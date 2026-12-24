@@ -179,6 +179,18 @@ fn every_recorded_question_gives_its_events() {
             );
             let closed = Event::RequestClosed { request: card.id };
             assert!(replayed.events[&answered].contains(&closed));
+            // Antigravity takes no second prompt while it waits for an answer.
+            if std::ptr::eq(traced, &ANTIGRAVITY) {
+                let steers = |line: usize| {
+                    let mut events = replayed.events[&line].iter();
+                    events.find_map(|event| match event {
+                        Event::Features(features) => Some(features.steer),
+                        _ => None,
+                    })
+                };
+                assert_eq!(steers(asked), Some(false), "{name}:{asked}");
+                assert_eq!(steers(answered), Some(true), "{name}:{answered}");
+            }
         }
     }
 

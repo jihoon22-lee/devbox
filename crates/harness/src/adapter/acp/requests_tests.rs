@@ -104,3 +104,82 @@ fn cancelled(id: u64) -> Value {
     let outcome = json!({"outcome": "cancelled"});
     json!({"jsonrpc": "2.0", "id": id, "result": {"outcome": outcome}})
 }
+
+/// What one event says, as far as the table of the plan does. `None` for what it leaves out.
+fn told(event: &Event) -> Option<String> {
+    Some(match event {
+        Event::Item(item) => match &item.body {
+            ChatItemBody::Request(card) => {
+                let ChatAsk::Permission {
+                    action,
+                    subject,
+                    files,
+                    reason,
+                    ..
+                } = &card.ask
+                else {
+                    panic!("an approval");
+                };
+                let mut said = format!("{} {action:?} {:?}", card.id, card.answers);
+                if !subject.is_empty() {
+                    said += &format!(" {subject:?}");
+                }
+                for file in files {
+                    said += &format!(" {:?} {} {:?}", file.change, file.path, file.diff);
+                }
+                if let Some(reason) = reason {
+                    said += &format!(" reason {reason:?}");
+                }
+                if let Some(about) = &card.about {
+                    said += &format!(" about {about}");
+                }
+                assert!(card.complete, "{said}");
+                said
+            }
+            ChatItemBody::Command {
+                command,
+                status,
+                output,
+                exit_code,
+                ..
+            } => match status {
+                ItemStatus::Running => format!("Command {command:?}"),
+                _ => format!(
+                    "Command {status:?} {command:?} {:?} {exit_code:?}",
+                    output.text
+                ),
+            },
+            ChatItemBody::Files { files, status, .. } => {
+                let mut said = format!("Files {status:?}");
+                for file in files {
+                    said += &format!(" {:?} {} {:?}", file.change, file.path, file.diff);
+                }
+                said
+            }
+            ChatItemBody::Tool {
+                name,
+                server,
+                status,
+                output,
+                ..
+            } => format!(
+                "Tool {status:?} {name} {} {:?}",
+                server.as_deref().unwrap_or("-"),
+                output.text
+            ),
+            ChatItemBody::Notice { code, text, .. } => {
+                format!("{code:?} {text} turn {:?}", item.turn)
+            }
+            _ => return None,
+        },
+        Event::RequestClosed { request } => format!("closed {request}"),
+        Event::Features(features) => format!("steer {}", features.steer),
+        Event::TurnEnded { end, .. } => format!("end {end:?}"),
+        Event::Tokens(count) => format!(
+            "tokens {} {} {} {}",
+            count.input, count.output, count.cache_read, count.cache_write
+        ),
+        Event::Accepted { .. } => "Accepted".into(),
+        _ => return None,
+    })
+}

@@ -18,7 +18,7 @@ pub use trust::files as trust_files;
 
 use crate::adapter::acp::{
     self, Asked, AvailableCommand, Call, ErrorReply, Holds, Initialized, NotTaken, Part, Remark,
-    Retry, SIGN_IN, Session,
+    Retry, SIGN_IN, Session, Steering,
 };
 use crate::adapter::checkout::{Seen, seen};
 use crate::adapter::{
@@ -309,6 +309,10 @@ impl Part for OpenCode {
 
     fn steers(&self, told: &Initialized) -> bool {
         said(told.meta.as_deref(), "/steering/supported")
+    }
+
+    fn steering(&self) -> Steering {
+        Steering::Request("_session/steering")
     }
 
     fn works(&self, told: &Initialized) -> bool {

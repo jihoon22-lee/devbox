@@ -92,6 +92,15 @@ pub(in crate::adapter) enum Retry {
     Again(String),
 }
 
+/// How an instruction gets into a turn that is going on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::adapter) enum Steering {
+    /// A second `session/prompt` while the first is open.
+    Prompt,
+    /// A request of the tool's own with the same fields as `session/prompt`.
+    Request(&'static str),
+}
+
 pub(in crate::adapter) trait Part: Tool {
     /// The lowest version that is opened.
     fn needs(&self) -> Option<&'static str> {
@@ -104,6 +113,9 @@ pub(in crate::adapter) trait Part: Tool {
     /// The tool said it takes an instruction into a running turn.
     fn steers(&self, _told: &Initialized) -> bool {
         false
+    }
+    fn steering(&self) -> Steering {
+        Steering::Prompt
     }
     /// The tool tells which background work it has.
     fn works(&self, _told: &Initialized) -> bool {

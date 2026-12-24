@@ -113,7 +113,9 @@ impl Session {
         if over && !completed {
             if self.call_refused(&held.id) {
                 status = ItemStatus::Refused;
-            } else if self.turn_refused() && self.state.turns.turn.as_deref() == Some(&held.turn) {
+            } else if self.stopping()
+                || self.turn_refused() && self.state.turns.turn.as_deref() == Some(&held.turn)
+            {
                 status = ItemStatus::Stopped;
             }
         }

@@ -120,7 +120,7 @@ impl Session {
             UserRequest::Question(_) => Asked::Question,
         };
         let number = id.get();
-        if self.turn_refused() {
+        if self.turn_refused() || self.stopping() {
             self.cancel(step, number, asked);
             return;
         }
@@ -276,20 +276,35 @@ impl Session {
             return;
         }
         // The tool drops the others of the turn without a word.
-        while let Some(at) = self
-            .state
-            .requests
-            .open
-            .iter()
-            .position(|other| other.turn == card.turn)
-        {
-            let other = &self.state.requests.open[at];
-            if other.answer.is_none() {
-                let (number, asked) = (other.number.clone(), other.asked());
-                self.cancel(step, &number, asked);
-            }
-            self.close_card(step, at);
+        let cards = |requests: &Requests| {
+            let mut others = requests.open.iter();
+            others.position(|other| other.turn == card.turn)
+        };
+        while let Some(at) = cards(&self.state.requests) {
+            self.drop_card(step, at);
         }
+    }
+
+    /// A stop closes every card and allows nothing.
+    pub(super) fn cancel_requests(&mut self, step: &mut Step) {
+        while !self.state.requests.open.is_empty() {
+            self.drop_card(step, 0);
+        }
+    }
+
+    /// Closes a card, with `cancelled` as its reply unless one was written.
+    fn drop_card(&mut self, step: &mut Step, at: usize) {
+        let card = &self.state.requests.open[at];
+        if card.answer.is_none() {
+            let (number, asked) = (card.number.clone(), card.asked());
+            self.cancel(step, &number, asked);
+        }
+        self.close_card(step, at);
+    }
+
+    /// A card of the open turn waits for its answer to arrive.
+    pub(super) fn asking(&self) -> bool {
+        !self.state.requests.open.is_empty()
     }
 
     /// The reply written as `write` did not arrive: the card was never answered. `false` when
@@ -307,12 +322,7 @@ impl Session {
         let Some(at) = self.card_of(id.get()) else {
             return;
         };
-        let card = &self.state.requests.open[at];
-        if card.answer.is_none() {
-            let asked = card.asked();
-            self.cancel(step, id.get(), asked);
-        }
-        self.close_card(step, at);
+        self.drop_card(step, at);
     }
 
     fn card_of(&self, number: &str) -> Option<usize> {
@@ -329,7 +339,9 @@ impl Session {
         let card = self.state.requests.open.remove(at);
         // A written refusal counts, also before it is known to have arrived.
         if card.refused() {
-            self.state.requests.refused_calls.push(card.call.clone());
+            if card.asked() == Asked::Permission {
+                self.state.requests.refused_calls.push(card.call.clone());
+            }
             self.state.requests.refused |= self.part.refusal_ends(card.asked());
         }
         step.events.push(Event::RequestClosed {
@@ -354,12 +366,13 @@ impl Session {
             && (requests.refused || written.any(|card| self.part.refusal_ends(card.asked())))
     }
 
+    /// An approval of the call was refused. A declined question refuses no call.
     pub(super) fn call_refused(&self, call: &str) -> bool {
         let requests = &self.state.requests;
         let mut written = requests.open.iter().filter(|card| card.refused());
         !call.is_empty()
             && (requests.refused_calls.iter().any(|refused| refused == call)
-                || written.any(|card| card.call == call))
+                || written.any(|card| card.call == call && card.asked() == Asked::Permission))
     }
 
     /// The end of a turn leaves no request, and nothing is written for it.

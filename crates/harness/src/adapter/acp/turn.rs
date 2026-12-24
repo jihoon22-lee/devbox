@@ -3,15 +3,13 @@
 use super::items::Held;
 use super::part::{NotTaken, Retry};
 use super::wire::{self, Content, ErrorReply, Update};
-use super::{MAX_MESSAGE, Phase, Session, message};
+use super::{MAX_MESSAGE, Session, message};
 use crate::adapter::{
-    ChatCommand, ChatContent, Event, FailReason, ItemUpdate, Step, TokenCount, TurnBy, TurnEnd,
-    WriteKind,
+    ChatCommand, Event, FailReason, ItemUpdate, Step, TokenCount, TurnBy, TurnEnd, WriteKind,
 };
 use crate::model::text::{Cleaner, clean, cut_end, short_id};
 use crate::model::{ChatItemBody, ItemStatus, NoticeCode, NoticeLevel};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use serde_json::value::RawValue;
 
 /// Said of a turn whose instruction is told not to have arrived, after the tool took it.
@@ -22,11 +20,13 @@ const MAX_COMMAND: usize = 256;
 /// An instruction whose reply has not come. Its text is not kept.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-struct Sent {
-    request: u64,
-    write: u64,
-    instruction: String,
-    accepted: bool,
+pub(super) struct Sent {
+    pub request: u64,
+    pub write: u64,
+    pub instruction: String,
+    pub accepted: bool,
+    /// Given into a turn that was going on.
+    pub steer: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -55,12 +55,12 @@ struct Text {
 pub(super) struct Turns {
     /// `Close` was given.
     pub closing: bool,
-    sent: Vec<Sent>,
+    pub sent: Vec<Sent>,
     /// The key of the open turn.
     pub turn: Option<String>,
     last_turn: u64,
     /// Numbers the items of the open turn.
-    last_item: u64,
+    pub last_item: u64,
     text: Option<Text>,
     /// The key of the open compaction.
     compaction: Option<String>,
@@ -71,37 +71,6 @@ pub(super) struct Turns {
 }
 
 impl Session {
-    pub(super) fn instruct(&mut self, step: &mut Step, id: String, content: &ChatContent) {
-        if self.state.phase != Phase::Opened {
-            return;
-        }
-        if self.state.turns.closing {
-            step.events.push(Event::Returned { instruction: id });
-            return;
-        }
-        let text = match content {
-            ChatContent::Text { text } => text.clone(),
-            ChatContent::Command { name, args } if args.is_empty() => format!("/{name}"),
-            ChatContent::Command { name, args } => format!("/{name} {args}"),
-        };
-        let params = json!({
-            "sessionId": self.state.conversation,
-            "prompt": [{"type": "text", "text": text}],
-        });
-        self.state.last_request += 1;
-        let request = self.state.last_request;
-        let line = wire::request(request, "session/prompt", &params);
-        let kind = WriteKind::Instruction(id.clone());
-        self.state.writes.push(step, kind, line);
-        let write = step.writes.last().map_or(0, |write| write.id);
-        self.state.turns.sent.push(Sent {
-            request,
-            write,
-            instruction: id,
-            accepted: false,
-        });
-    }
-
     pub(super) fn wrote(&mut self, step: &mut Step, id: u64) {
         let kind = self.state.writes.wrote(id);
         let waits = self.state.turns.sent.iter().any(|sent| sent.write == id);
@@ -115,6 +84,10 @@ impl Session {
     /// What did not arrive is given back. What the tool has shown to have taken cannot be: its
     /// turn fails.
     pub(super) fn not_written(&mut self, step: &mut Step, id: u64) {
+        if self.steer_lost(step, id) {
+            return;
+        }
+        self.stop_lost(id);
         let sent = &self.state.turns.sent;
         let at = sent.iter().position(|sent| sent.write == id);
         let answered = self.answer_lost(id);
@@ -125,17 +98,22 @@ impl Session {
         }
         // Its reply, if one comes all the same, is to a request nobody knows.
         let lost = at.map(|at| self.state.turns.sent.remove(at));
+        let not_sent = || TurnEnd::Failed {
+            reason: FailReason::Other,
+            message: NOT_SENT.into(),
+        };
         if lost.as_ref().is_some_and(|sent| !sent.accepted) {
+            // The turn waited for this one only.
+            if self.state.turns.sent.is_empty() && self.state.turns.turn.is_some() {
+                let earlier = self.state.control.earlier.clone();
+                self.end_turn(step, earlier.unwrap_or_else(not_sent));
+            }
             return;
         }
         step.events
             .retain(|event| !matches!(event, Event::Returned { .. }));
         if lost.is_some() && self.state.turns.sent.is_empty() {
-            let end = TurnEnd::Failed {
-                reason: FailReason::Other,
-                message: NOT_SENT.into(),
-            };
-            self.end_turn(step, end);
+            self.end_turn(step, not_sent());
         }
     }
 
@@ -167,9 +145,13 @@ impl Session {
             && !first.accepted
         {
             first.accepted = true;
+            let steer = first.steer;
             step.events.push(Event::Accepted {
                 instruction: first.instruction.clone(),
             });
+            if steer {
+                self.taken();
+            }
         }
         true
     }
@@ -182,7 +164,7 @@ impl Session {
         (key, turn)
     }
 
-    fn item(&mut self, step: &mut Step, open: bool, body: ChatItemBody) -> String {
+    pub(super) fn item(&mut self, step: &mut Step, open: bool, body: ChatItemBody) -> String {
         let (key, turn) = self.next_key();
         step.events.push(Event::Item(ItemUpdate {
             key: key.clone(),
@@ -193,7 +175,7 @@ impl Session {
         key
     }
 
-    fn warn(&mut self, step: &mut Step, text: &str) {
+    pub(super) fn warn(&mut self, step: &mut Step, text: &str) {
         let body = ChatItemBody::Notice {
             level: NoticeLevel::Warning,
             code: NoticeCode::Tool,
@@ -416,8 +398,11 @@ impl Session {
         let Sent {
             instruction,
             accepted,
+            steer,
             ..
         } = self.state.turns.sent.remove(at);
+        // The instruction is not of this turn, whose end it then does not name.
+        let mut untaken = false;
         let end = match reply {
             Ok(result) => {
                 let reply = wire::PromptReply::read(result);
@@ -426,13 +411,18 @@ impl Session {
                 }
                 if !accepted {
                     step.events.push(Event::Accepted { instruction });
+                    if steer {
+                        self.taken();
+                    }
                 }
                 stopped(reply.stop_reason.as_deref())
             }
             Err(error) => {
                 let said = message(&error.message);
                 if !accepted {
-                    step.events.push(match self.part.not_taken(error) {
+                    let not_taken = self.part.not_taken(error);
+                    untaken = not_taken.is_some();
+                    step.events.push(match not_taken {
                         None => Event::Accepted { instruction },
                         Some(NotTaken::Refused) => Event::Refused {
                             instruction,
@@ -449,9 +439,13 @@ impl Session {
         };
         // The turn goes on while another of its instructions waits.
         if self.state.turns.sent.is_empty() {
+            let earlier = self.state.control.earlier.clone();
+            let end = earlier.filter(|_| untaken).unwrap_or(end);
             let closing = self.state.turns.closing;
             let end = if closing { TurnEnd::Interrupted } else { end };
             self.end_turn(step, end);
+        } else if !untaken {
+            self.ended_earlier(step, end);
         }
         true
     }
@@ -480,7 +474,8 @@ impl Session {
     /// Closes what the turn left open, then ends it.
     fn end_turn(&mut self, step: &mut Step, mut end: TurnEnd) {
         // Whatever the tool calls the end of a turn the user refused.
-        if self.turn_refused() {
+        // A stopped turn too.
+        if self.turn_refused() || self.stopping() {
             end = TurnEnd::Interrupted;
         }
         // An error told as the last answer is how this turn ended.
@@ -493,7 +488,9 @@ impl Session {
                 message: message(&said),
             };
         }
+        let unread = self.unread(&end);
         self.close_text(step);
+        self.tell_earlier(step, &end);
         if let Some(key) = self.state.turns.compaction.take() {
             let status = match end {
                 TurnEnd::Completed => ItemStatus::Done,
@@ -507,6 +504,10 @@ impl Session {
         }
         self.end_calls(step, &end);
         self.end_requests(step);
+        if unread {
+            self.tell_unread(step);
+        }
+        self.end_control();
         if let Some(turn) = self.state.turns.turn.take() {
             step.events.push(Event::TurnEnded { turn, end });
         }

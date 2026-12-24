@@ -2,6 +2,7 @@
 //! tool does differently is its [`Part`].
 
 mod card;
+mod control;
 mod form;
 mod items;
 mod open;
@@ -11,6 +12,8 @@ mod settings;
 mod turn;
 mod wire;
 
+#[cfg(test)]
+mod control_tests;
 #[cfg(test)]
 mod form_tests;
 #[cfg(test)]
@@ -30,7 +33,7 @@ mod turn_tests;
 
 pub(in crate::adapter) use open::recall;
 pub(in crate::adapter) use part::{
-    Asked, Call, Change, Holds, NotTaken, Part, Remark, Retry, StepState,
+    Asked, Call, Change, Holds, NotTaken, Part, Remark, Retry, Steering, StepState,
 };
 pub(in crate::adapter) use wire::{
     AvailableCommand, ErrorReply, Initialized, SIGN_IN, SessionReply,
@@ -127,6 +130,8 @@ struct State {
     turns: turn::Turns,
     #[serde(default)]
     requests: requests::Requests,
+    #[serde(default)]
+    control: control::Control,
     /// Whether the last list of commands had `compact`. `None`: no list came.
     #[serde(default)]
     compact: Option<bool>,
@@ -169,6 +174,7 @@ impl Session {
             last_item: 0,
             turns: turn::Turns::default(),
             requests: requests::Requests::default(),
+            control: control::Control::default(),
             compact: None,
         };
         Self { part, state }
@@ -235,6 +241,7 @@ impl Session {
 
     fn reply(&mut self, step: &mut Step, id: u64, result: Result<Box<RawValue>, ErrorReply>) {
         if !self.answered(step, id, &result)
+            && !self.steered(step, id, &result)
             && let Some(pending) = self.state.pending.remove(&id)
         {
             self.opening(step, pending, result);
@@ -286,7 +293,9 @@ impl Session {
         }
         let known = self.part.features();
         let now = ChatFeatures {
-            steer: self.state.steers,
+            // A second prompt is turned down while the tool waits for an answer.
+            steer: self.state.steers
+                && !(self.part.steering() == Steering::Prompt && self.asking()),
             compact: self.state.compact.unwrap_or(known.compact),
             slash_text: true,
             work: self.state.works,
@@ -323,14 +332,12 @@ impl Adapter for Session {
             Input::Do(Command::Answer { request, answer }) => {
                 self.answer(&mut step, request, &answer);
             }
-            // What goes with an instruction is not taken yet.
-            Input::Do(
-                Command::Steer { .. }
-                | Command::Interrupt { .. }
-                | Command::Set { .. }
-                | Command::Compact
-                | Command::EndWork { .. },
-            ) => {}
+            Input::Do(Command::Steer { id, turn, content }) => {
+                self.steer(&mut step, id, &turn, &content);
+            }
+            Input::Do(Command::Interrupt { turn }) => self.interrupt(&mut step, turn),
+            // Not taken yet.
+            Input::Do(Command::Set { .. } | Command::Compact | Command::EndWork { .. }) => {}
             Input::Close => {
                 self.state.turns.closing = true;
                 step.process = Some(ProcessStep::CloseInput);

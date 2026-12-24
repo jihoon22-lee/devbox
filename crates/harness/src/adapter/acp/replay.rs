@@ -96,7 +96,8 @@ struct Run<'a> {
     prompted: Option<u64>,
     /// The adapter's id of a prompt by the trace's own: their replies come in any order.
     prompts: BTreeMap<String, u64>,
-    in_turn: bool,
+    /// The key of the open turn.
+    turn: Option<String>,
 }
 
 impl<'a> Run<'a> {
@@ -149,8 +150,8 @@ impl<'a> Run<'a> {
         }
         for event in &step.events {
             match event {
-                Event::TurnStarted { .. } => self.in_turn = true,
-                Event::TurnEnded { .. } => self.in_turn = false,
+                Event::TurnStarted { turn, .. } => self.turn = Some(turn.clone()),
+                Event::TurnEnded { .. } => self.turn = None,
                 _ => {}
             }
         }
@@ -316,7 +317,7 @@ fn follow(
         unmatched: BTreeMap::new(),
         prompted: None,
         prompts: BTreeMap::new(),
-        in_turn: false,
+        turn: None,
     };
     run.feed(Input::Started, 0, &methods);
     let followed_id = &followed.map(|at| lines[at]["msg"]["id"].clone());
@@ -349,17 +350,32 @@ fn follow(
                 continue;
             }
             let ours = msg["params"]["sessionId"].as_str() == conversation;
-            // An instruction into a running turn is not sent yet.
-            if msg["method"] == "session/prompt" && ours && !run.in_turn {
-                let text = msg["params"]["prompt"][0]["text"].as_str();
-                let instruct = Command::Instruct {
-                    id: format!("line-{}", at + 1),
-                    content: ChatContent::Text {
-                        text: text.unwrap_or_default().into(),
-                    },
+            let content = || ChatContent::Text {
+                text: msg["params"]["prompt"][0]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .into(),
+            };
+            let id = format!("line-{}", at + 1);
+            let command = match msg["method"].as_str() {
+                Some("session/prompt") if ours && run.turn.is_none() => Some(Command::Instruct {
+                    id,
+                    content: content(),
                     settings: Default::default(),
-                };
-                run.feed(Input::Do(instruct), at + 1, &methods);
+                }),
+                // One after the end of the turn names no turn that is open.
+                Some("session/prompt" | "_session/steering") if ours => Some(Command::Steer {
+                    id,
+                    turn: run.turn.clone().unwrap_or_default(),
+                    content: content(),
+                }),
+                Some("session/cancel") if ours => {
+                    run.turn.clone().map(|turn| Command::Interrupt { turn })
+                }
+                _ => None,
+            };
+            if let Some(command) = command {
+                run.feed(Input::Do(command), at + 1, &methods);
                 if let Some(id) = run.prompted.take() {
                     run.prompts.insert(msg["id"].to_string(), id);
                 }

@@ -3,84 +3,6 @@
 use super::*;
 use crate::adapter::acp::replay::{Replay, replay_from};
 
-/// What one event says, as far as the table of the plan does. `None` for what it leaves out.
-fn told(event: &Event) -> Option<String> {
-    Some(match event {
-        Event::Item(item) => match &item.body {
-            ChatItemBody::Request(card) => {
-                let ChatAsk::Permission {
-                    action,
-                    subject,
-                    files,
-                    reason,
-                    ..
-                } = &card.ask
-                else {
-                    panic!("an approval");
-                };
-                let mut said = format!("{} {action:?} {:?}", card.id, card.answers);
-                if !subject.is_empty() {
-                    said += &format!(" {subject:?}");
-                }
-                for file in files {
-                    said += &format!(" {:?} {} {:?}", file.change, file.path, file.diff);
-                }
-                if let Some(reason) = reason {
-                    said += &format!(" reason {reason:?}");
-                }
-                if let Some(about) = &card.about {
-                    said += &format!(" about {about}");
-                }
-                assert!(card.complete, "{said}");
-                said
-            }
-            ChatItemBody::Command {
-                command,
-                status,
-                output,
-                exit_code,
-                ..
-            } => match status {
-                ItemStatus::Running => format!("Command {command:?}"),
-                _ => format!(
-                    "Command {status:?} {command:?} {:?} {exit_code:?}",
-                    output.text
-                ),
-            },
-            ChatItemBody::Files { files, status, .. } => {
-                let mut said = format!("Files {status:?}");
-                for file in files {
-                    said += &format!(" {:?} {} {:?}", file.change, file.path, file.diff);
-                }
-                said
-            }
-            ChatItemBody::Tool {
-                name,
-                server,
-                status,
-                output,
-                ..
-            } => format!(
-                "Tool {status:?} {name} {} {:?}",
-                server.as_deref().unwrap_or("-"),
-                output.text
-            ),
-            ChatItemBody::Notice { code, text, .. } => {
-                format!("{code:?} {text} turn {:?}", item.turn)
-            }
-            _ => return None,
-        },
-        Event::RequestClosed { request } => format!("closed {request}"),
-        Event::TurnEnded { end, .. } => format!("end {end:?}"),
-        Event::Tokens(count) => format!(
-            "tokens {} {} {} {}",
-            count.input, count.output, count.cache_read, count.cache_write
-        ),
-        Event::Accepted { .. } => "Accepted".into(),
-        _ => return None,
-    })
-}
-
 /// A line and what it tells.
 type Row = (usize, &'static [&'static str]);
 
@@ -306,24 +228,30 @@ fn rows() -> Vec<Trace> {
                 (9, &["Accepted", "Command \"touch m-shape\""]),
                 (
                     10,
-                    &["g1-r1 Command [AllowOnce, RefuseAndStop] \"touch m-shape\" about g1-t1/1"],
+                    &[
+                        "g1-r1 Command [AllowOnce, RefuseAndStop] \"touch m-shape\" about g1-t1/1",
+                        "steer false",
+                    ],
                 ),
-                (11, &["closed g1-r1"]),
+                (11, &["closed g1-r1", "steer true"]),
                 (13, &["Command Done \"touch m-shape\" \"\" Some(0)"]),
-                (22, &["closed g1-r2"]),
+                (22, &["closed g1-r2", "steer true"]),
                 (24, &["Command Refused \"touch m-reject\" \"\" None"]),
                 (25, &["tokens 3009 60 0 0", "end Interrupted"]),
                 (53, &["Accepted", "Command \"touch two-a\""]),
                 (54, &["Command \"touch two-b\""]),
                 (
                     56,
-                    &["g1-r6 Command [AllowOnce, RefuseAndStop] \"touch two-a\" about g1-t6/1"],
+                    &[
+                        "g1-r6 Command [AllowOnce, RefuseAndStop] \"touch two-a\" about g1-t6/1",
+                        "steer false",
+                    ],
                 ),
                 (
                     58,
                     &["g1-r7 Command [AllowOnce, RefuseAndStop] \"touch two-b\" about g1-t6/2"],
                 ),
-                (60, &["closed g1-r6", "closed g1-r7"]),
+                (60, &["closed g1-r6", "closed g1-r7", "steer true"]),
                 (
                     62,
                     &[
@@ -343,13 +271,14 @@ fn rows() -> Vec<Trace> {
                     70,
                     &[
                         "g1-r8 Files [AllowOnce, RefuseAndStop] Add /fixture/1/work/new.txt \"@@ -0,0 +1,1 @@\\n+hello\\n\" about g1-t7/1",
+                        "steer false",
                     ],
                 ),
                 (
                     73,
                     &["Files Done Add /fixture/1/work/new.txt \"@@ -0,0 +1,1 @@\\n+hello\\n\""],
                 ),
-                (82, &["closed g1-r9"]),
+                (82, &["closed g1-r9", "steer true"]),
                 (
                     83,
                     &[
@@ -368,12 +297,14 @@ fn rows() -> Vec<Trace> {
                     11,
                     &[
                         "g1-r1 Files [AllowOnce, RefuseAndStop] Add /fixture/1/work/new.txt \"@@ -0,0 +1,1 @@\\n+hello\\n\" about g1-t1/1",
+                        "steer false",
                     ],
                 ),
                 (
                     23,
                     &[
                         "g1-r2 Files [AllowOnce, RefuseAndStop] Add /fixture/1/outside/o.txt \"@@ -0,0 +1,1 @@\\n+x\\n\\\\ No newline at end of file\\n\" about g1-t2/1",
+                        "steer false",
                     ],
                 ),
                 (32, &["Accepted", "Tool Running read_file - \"\""]),
@@ -381,6 +312,7 @@ fn rows() -> Vec<Trace> {
                     34,
                     &[
                         "g1-r3 Tool [AllowOnce, RefuseAndStop] \"read_file\\n{\\n  \\\"Path\\\": \\\"/fixture/1/outside/r.txt\\\"\\n}\" about g1-t3/1",
+                        "steer false",
                     ],
                 ),
                 (
@@ -405,6 +337,7 @@ fn rows() -> Vec<Trace> {
                     11,
                     &[
                         "g1-r1 Files [AllowOnce, RefuseAndStop] Edit /fixture/1/work/a.txt \"@@\\n-two\\n+TWO\\n\" reason \"같은 글이 여러 곳에 있으면 모두 바꿉니다.\" about g1-t1/1",
+                        "steer false",
                     ],
                 ),
                 (
@@ -417,12 +350,14 @@ fn rows() -> Vec<Trace> {
                     23,
                     &[
                         "g1-r2 Files [AllowOnce, RefuseAndStop] Edit /fixture/1/work/a.txt \"@@\\n-three\\n+3\\n@@\\n-nine\\n+9\\n\" reason \"같은 글이 여러 곳에 있으면 모두 바꿉니다.\" about g1-t2/1",
+                        "steer false",
                     ],
                 ),
                 (
                     33,
                     &[
                         "g1-r3 Files [AllowOnce, RefuseAndStop] Edit /fixture/1/work/a.txt \"@@\\n-nothere\\n+z\\n\" reason \"같은 글이 여러 곳에 있으면 모두 바꿉니다.\" about g1-t3/1",
+                        "steer false",
                     ],
                 ),
                 (
@@ -440,6 +375,7 @@ fn rows() -> Vec<Trace> {
                     43,
                     &[
                         "g1-r4 Files [AllowOnce, RefuseAndStop] Write /fixture/1/work/b.txt \"@@ -0,0 +1,1 @@\\n+new\\n\" reason \"같은 이름의 파일이 있으면 통째로 바꿉니다.\" about g1-t4/1",
+                        "steer false",
                     ],
                 ),
                 (
@@ -452,6 +388,7 @@ fn rows() -> Vec<Trace> {
                     54,
                     &[
                         "g1-r5 Files [AllowOnce, RefuseAndStop] Edit /fixture/1/work/b.txt \"@@\\n+more\\n\" reason \"파일 끝에 덧붙입니다.\" about g1-t5/1",
+                        "steer false",
                     ],
                 ),
                 (
@@ -476,9 +413,10 @@ fn rows() -> Vec<Trace> {
                     16,
                     &[
                         "g1-r1 Command [AllowOnce, RefuseAndStop] \"sleep 8; touch bg1\" about g1-t2/1",
+                        "steer false",
                     ],
                 ),
-                (17, &["closed g1-r1"]),
+                (17, &["closed g1-r1", "steer true"]),
                 (19, &[]),
                 (21, &["Command Done \"sleep 8; touch bg1\" \"\" Some(0)"]),
                 (22, &[]),
@@ -493,14 +431,20 @@ fn rows() -> Vec<Trace> {
                 (31, &["Accepted", "Tool Running whoami alpha \"\""]),
                 (
                     32,
-                    &["g1-r1 Tool [AllowOnce, RefuseAndStop] \"alpha · whoami\" about g1-t2/1"],
+                    &[
+                        "g1-r1 Tool [AllowOnce, RefuseAndStop] \"alpha · whoami\" about g1-t2/1",
+                        "steer false",
+                    ],
                 ),
-                (33, &["closed g1-r1"]),
+                (33, &["closed g1-r1", "steer true"]),
                 (35, &["Tool Done whoami alpha \"i am alpha-A\""]),
                 (60, &["UnknownRequest session/request_permission turn None"]),
                 (
                     71,
-                    &["g1-r2 Tool [AllowOnce, RefuseAndStop] \"alpha · whoami\" about g1-t3/1"],
+                    &[
+                        "g1-r2 Tool [AllowOnce, RefuseAndStop] \"alpha · whoami\" about g1-t3/1",
+                        "steer false",
+                    ],
                 ),
                 (77, &["tokens 5025 100 0 0", "end Completed"]),
             ],

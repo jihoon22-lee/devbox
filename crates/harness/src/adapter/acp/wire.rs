@@ -536,6 +536,16 @@ pub(super) fn request(id: u64, method: &str, params: &Value) -> String {
     json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string()
 }
 
+/// A line nothing is replied to.
+pub(super) fn notification(method: &str, params: &Value) -> String {
+    json!({"jsonrpc": "2.0", "method": method, "params": params}).to_string()
+}
+
+/// What became of a steering request, in the tool's word.
+pub(super) fn outcome(result: &RawValue) -> Option<String> {
+    field(&read::<Fields>(result)?, "outcome")
+}
+
 /// The reply to a request of the tool. `id` is its JSON.
 pub(super) fn result(id: &str, result: &Value) -> String {
     // Put together by hand so that the id stays as the tool wrote it.
