@@ -3,6 +3,7 @@ import { useRpcSession } from "../../rpc/RpcProvider";
 import { prune, targetsIn } from "../../workbench/layout";
 import { openTarget, type Show } from "../../workbench/open";
 import { changeLayout, useWorkbench } from "../../workbench/store";
+import { shellOf } from "../../workbench/target";
 import { useNewTerminal } from "./newTerminal";
 import { useSessions } from "./useSessions";
 
@@ -12,12 +13,12 @@ let launched: { ids: Set<string>; rev: string } | undefined;
 /** Keeps the shell panes in step with the shell list. The main window's `Shell` calls it once. */
 export function useShellPanes(): void {
   const shells = useWorkbench((state) =>
-    state.layout.tabs.some((tab) => targetsIn(tab.root).some((target) => target.kind === "terminal")),
+    state.layout.tabs.some((tab) => targetsIn(tab.root).some((target) => shellOf(target) !== undefined)),
   );
-  // A shell that ends by itself is not published: poll while the user looks at one.
+  // Neither the end of a shell nor its change of folder is published: poll while the user looks at one.
   const shown = useWorkbench((state) =>
     state.layout.tabs.some(
-      (tab) => tab.id === state.layout.active && targetsIn(tab.root).some((target) => target.kind === "terminal"),
+      (tab) => tab.id === state.layout.active && targetsIn(tab.root).some((target) => shellOf(target) !== undefined),
     ),
   );
   const list = useSessions({ enabled: shells, poll: shown });

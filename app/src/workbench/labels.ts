@@ -7,7 +7,7 @@ import { type Session, useSessions } from "../features/terminal/useSessions";
 import type { RpcClient } from "../rpc/client";
 import { useRpcSession } from "../rpc/RpcProvider";
 import { type Tab, targetsIn } from "./layout";
-import { type Target, type TargetOf, targetKey } from "./target";
+import { shellOf, type Target, type TargetOf, targetKey } from "./target";
 
 /** `mark` is the accessible name of a dot, such as "터미널 벨". */
 export interface Label {
@@ -94,7 +94,7 @@ export function useLabels(targets: Target[]): Map<string, Label> {
     queries: read.map((target) => ({ ...nameQuery(client, target), enabled: state === "ready" })),
   });
   const titles = new Map(read.map((target, index) => [targetKey(target), names[index]!.data?.title]));
-  const shells = targets.some((target) => target.kind === "terminal");
+  const shells = targets.some((target) => shellOf(target) !== undefined);
   const sessions = useSessions({ enabled: shells, poll: false });
   const shared = useOptionalProjectData();
   const ofProject = (target: Target) =>
@@ -103,8 +103,9 @@ export function useLabels(targets: Target[]): Map<string, Label> {
   const bells = useBells((state) => state.bells);
   return new Map(
     targets.map((target) => {
-      const session = target.kind === "terminal" && sessions.items.find((item) => item.id === target.id);
+      const session = sessions.items.find((item) => item.id === shellOf(target));
       let label = session ? shellLabel(session, shared ?? own, !!bells[session.id]) : labelOf(target);
+      if (session && target.kind === "folder") label = { title: `${session.title || "터미널"} 폴더` };
       if (ofProject(target)) {
         const projectId = target.kind === "source" ? target.projectId : (target as TargetOf<"document">).root.slice(8);
         label = { ...label, project: linkName(shared ?? own, projectId) };

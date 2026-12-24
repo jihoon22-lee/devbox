@@ -1,10 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo } from "react";
 import type { Methods } from "../../rpc/gen/rpc";
 import { messageFor } from "../../rpc/messages";
 import { useRpcQuery } from "../../rpc/query";
 import { shortFolder } from "../../shell/homePath";
+import { useStartSource } from "../../shell/startSource";
 import { Banner, Button, ErrorState, Tabs } from "../../ui";
+import { useKept } from "../../workbench/kept";
+import { PaneContext, usePane } from "../../workbench/pane";
 import { FolderChanges } from "./FolderChanges";
 import { FolderFile } from "./FolderFile";
 import s from "./Folders.module.css";
@@ -21,19 +24,32 @@ interface Props {
   canRegister?: boolean;
   /** What to say instead of the refusal when the folder is gone and cannot come back. */
   goneText?: string;
+  /** The view is the pane itself: it stays while the tab is hidden, and new work starts in its folder. */
+  inPane?: boolean;
+  /** Offers [닫기] where the folder could not be opened. */
+  onClose?: () => void;
 }
 
 /** A task's or a shell's folder, read-only. It knows nothing of the dialog or pane around it. */
 export function FolderView(props: Props) {
-  return <Opened key={JSON.stringify(props.target)} {...props} />;
+  const pane = usePane();
+  // A dialog opened from a pane keeps nothing: without the pane's ID `useKept` is ordinary state.
+  const apart = useMemo(() => ({ ...pane, id: undefined }), [pane]);
+  return (
+    <PaneContext.Provider value={props.inPane ? pane : apart}>
+      <Opened key={JSON.stringify(props.target)} {...props} />
+    </PaneContext.Provider>
+  );
 }
 
-function Opened({ target, currentPath, only, canRegister = true, goneText }: Props) {
+function Opened({ target, currentPath, only, canRegister = true, goneText, inPane, onClose }: Props) {
   const { view, notice, error, lost, reopen } = useFolderView(target);
   const qc = useQueryClient();
   const home = useRpcQuery("system.info", {}).data?.homeDir;
   const registration = useRegisterFolder();
-  const [tab, setTab] = useState("files");
+  const [tab, setTab] = useKept("folder.tab", "files");
+  const { active } = usePane();
+  useStartSource("page", inPane && active && view ? { kind: "folder", path: view.path } : undefined);
   // The general text for a lost connection is about changes; opening a folder only reads.
   const message =
     error &&
@@ -41,6 +57,11 @@ function Opened({ target, currentPath, only, canRegister = true, goneText }: Pro
       ? { title: "연결이 끊겨 폴더를 열지 못했습니다.", action: "연결되면 다시 여세요." }
       : messageFor(error.code, error.detail));
   const shownTab = only ?? (view?.git ? tab : "files");
+  const refresh = (shown: Methods["folders.open"]["result"]) => {
+    void qc.invalidateQueries({ predicate: (q) => readsView(q, shown.id) });
+    // Only opening tells whether the folder has become a repository. A shell that is elsewhere would be followed.
+    if (!shown.git && ("task" in target || currentPath === shown.path)) reopen();
+  };
   return (
     <div className={s.view}>
       {view && (
@@ -48,7 +69,7 @@ function Opened({ target, currentPath, only, canRegister = true, goneText }: Pro
           <span className={s.path} title={view.path}>
             {shortFolder(view.path, home)}
           </span>
-          <Button size="sm" onClick={() => void qc.invalidateQueries({ predicate: (q) => readsView(q, view.id) })}>
+          <Button size="sm" onClick={() => refresh(view)}>
             새로고침
           </Button>
         </header>
@@ -65,6 +86,7 @@ function Opened({ target, currentPath, only, canRegister = true, goneText }: Pro
               <>
                 {message.action && <span>{message.action}</span>}
                 <Button onClick={reopen}>다시 열기</Button>
+                {onClose && <Button onClick={onClose}>닫기</Button>}
               </>
             }
           />
@@ -105,7 +127,6 @@ function Opened({ target, currentPath, only, canRegister = true, goneText }: Pro
               onSelect={setTab}
             />
           )}
-          {/* Another folder has other files: what was picked does not carry over. */}
           <Body key={view.path} view={view} tab={shownTab} lost={lost} />
         </>
       )}
@@ -122,9 +143,10 @@ function Body({
   tab: string;
   lost: ReturnType<typeof useFolderView>["lost"];
 }) {
-  const [file, setFile] = useState<string>();
-  const [change, setChange] = useState<string>();
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set<string>());
+  // By path: another folder has other files.
+  const [file, setFile] = useKept<string | undefined>(`folder.file:${view.path}`, undefined);
+  const [change, setChange] = useKept<string | undefined>(`folder.change:${view.path}`, undefined);
+  const [expanded, setExpanded] = useKept<ReadonlySet<string>>(`folder.expanded:${view.path}`, () => new Set<string>());
   const toggle = (dir: string) =>
     setExpanded((open) => {
       const next = new Set(open);

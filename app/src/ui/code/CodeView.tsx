@@ -3,7 +3,7 @@ import { bracketMatching, indentOnInput } from "@codemirror/language";
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { Annotation, Compartment, EditorState, Transaction } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view";
-import { useLayoutEffect, useRef } from "react";
+import { type RefCallback, useLayoutEffect, useRef } from "react";
 import { loadLanguage } from "./languages";
 import { codePhrases } from "./phrases";
 import { codeTheme } from "./theme";
@@ -14,6 +14,8 @@ export interface CodeViewProps {
   readOnly?: boolean;
   onChange?: (text: string) => void;
   ariaLabel: string;
+  /** Given the editor's scrolling element, so that a read-only screen can keep its place. */
+  scrollRef?: RefCallback<HTMLElement>;
 }
 
 const externalValue = Annotation.define<boolean>();
@@ -32,7 +34,7 @@ function attributes(ariaLabel: string, readOnly: boolean) {
   });
 }
 
-export function CodeView({ value, language, readOnly = false, onChange, ariaLabel }: CodeViewProps) {
+export function CodeView({ value, language, readOnly = false, onChange, ariaLabel, scrollRef }: CodeViewProps) {
   const host = useRef<HTMLDivElement>(null);
   const initial = useRef({ value, readOnly, ariaLabel });
   const change = useRef(onChange);
@@ -87,6 +89,14 @@ export function CodeView({ value, language, readOnly = false, onChange, ariaLabe
       view.destroy();
     };
   }, []);
+
+  // Declared after the one that makes the editor, which therefore exists.
+  useLayoutEffect(() => {
+    const node = editor.current?.view.scrollDOM;
+    if (!node) return;
+    const cleanup = scrollRef?.(node);
+    return typeof cleanup === "function" ? cleanup : undefined;
+  }, [scrollRef]);
 
   useLayoutEffect(() => {
     const current = editor.current;

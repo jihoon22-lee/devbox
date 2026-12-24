@@ -10,9 +10,16 @@ import { useOptionalProjectData, useProjectList } from "../projects/ProjectData"
 const inside = (path: string, folder: string) =>
   path === folder || path.startsWith(folder === "/" ? "/" : `${folder}/`);
 
+/** A task's work folder is a child of a `*-agents` folder, as the project scan has it. */
+const inWorkFolders = (path: string) =>
+  path
+    .split("/")
+    .slice(0, -1)
+    .some((name) => name.endsWith("-agents"));
+
 /** Registering the viewed folder as a project. The list scope and tabs stay where they are. */
 export function useRegisterFolder(): {
-  /** False inside a registered project or a task's Git work folder, and while the projects are unknown. */
+  /** False inside a registered project or a work folder, and while the projects or the tasks are unknown. */
   offered(path: string): boolean;
   register(path: string): Promise<void>;
   pending: boolean;
@@ -21,14 +28,16 @@ export function useRegisterFolder(): {
   const own = useProjectList(!shared);
   const projects = (shared ?? own).data?.items;
   // The list the app already holds: Devbox removes a work folder later, so it is never a project.
-  const tasks = useAgentSummary()?.tasks;
+  const tasks = useAgentSummary()?.list.data?.items;
   const add = useRpcMutation("projects.add");
   const qc = useQueryClient();
   return {
     offered: (path) =>
       !!projects &&
+      !!tasks &&
+      !inWorkFolders(path) &&
       !projects.some((project) => inside(path, project.path)) &&
-      !tasks?.some((task) => task.worktreePath && inside(path, task.worktreePath)),
+      !tasks.some((task) => task.worktreePath && inside(path, task.worktreePath)),
     register: async (path) => {
       try {
         const project = await add.mutateAsync({ path });

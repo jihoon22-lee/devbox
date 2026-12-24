@@ -39,6 +39,12 @@ export function targetKey(target: Target): string {
   }
 }
 
+/** The shell a pane is about: its own, or the one whose folder it shows. */
+export function shellOf(target: Target): string | undefined {
+  if (target.kind === "terminal") return target.id;
+  return target.kind === "folder" && "session" in target ? target.session : undefined;
+}
+
 export const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 export const validId = (value: unknown): value is string =>

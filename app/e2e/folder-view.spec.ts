@@ -98,7 +98,7 @@ test("an unregistered repository is read without running it", async ({ page, sta
   const before = contents(join(repo, ".git"));
   await open(page, stack, "/terminal");
   await page.getByRole("button", { name: "새 터미널", exact: true }).click();
-  const pane = page.locator("[data-terminal-page] [data-terminal-session]");
+  const pane = page.locator("[data-workbench] [data-terminal-session]");
   // Drawn first: before that there is no status to wait out, and keys typed while attaching are dropped.
   await expect(pane.locator(".xterm-rows")).toBeVisible();
   await expect(pane.getByRole("status")).toHaveCount(0);
@@ -112,7 +112,7 @@ test("an unregistered repository is read without running it", async ({ page, sta
     .getByRole("button", { name: / 메뉴$/ })
     .click();
   await page.getByRole("menuitem", { name: "이 폴더 보기", exact: true }).click();
-  const view = page.getByRole("dialog", { name: /^이 폴더 보기/ });
+  const view = page.locator(`[data-pane-target="folder:session:${session}"]`);
   const files = view.getByRole("list", { name: "폴더의 파일" });
   await expect(files.getByRole("listitem").filter({ hasText: "file-link" })).toContainText("링크");
   await expect(files.getByRole("listitem").filter({ hasText: "folder-link" })).toContainText("링크");

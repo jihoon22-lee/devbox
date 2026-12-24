@@ -7,6 +7,7 @@ import { RpcProvider } from "../../rpc/RpcProvider";
 import { activeSource } from "../../shell/startSource";
 import { TooltipProvider } from "../../ui";
 import { setRatio } from "../../workbench/layout";
+import { openTarget } from "../../workbench/open";
 import { changeLayout, resetWorkbench, startWorkbench, useWorkbench } from "../../workbench/store";
 import { OLD_LAYOUT } from "../../workbench/test-old";
 import { ProjectDataProvider } from "../projects/ProjectData";
@@ -309,3 +310,11 @@ test.each([
     await waitFor(() => expect(attached.toSorted()).toEqual([...shown].toSorted()));
   },
 );
+
+test("an active folder pane of a shell keeps the shell list read, so a move is noticed", async () => {
+  openTarget({ kind: "folder", session: "s1" });
+  const wire = mount(<ShellPanesOnly />);
+  await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(1));
+  await act(async () => wire.reply("terminal.list", { rev: "1", items: [session("s1")] }));
+  await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(2), { timeout: 3000 });
+});

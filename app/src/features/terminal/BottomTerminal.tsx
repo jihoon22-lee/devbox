@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { compareRev } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
 import { useLayout } from "../../shell/layout";
@@ -7,22 +7,57 @@ import { useStartSource } from "../../shell/startSource";
 import { Button, EmptyState, ErrorState } from "../../ui";
 import { useCurrentProject } from "../projects/store";
 import { ensureBottomSession, projectKey, readBottomSession, rememberBottomSession } from "./bottomSession";
+import { ShellElsewhere } from "./ShellElsewhere";
+import { useShellPlace } from "./shown";
 import { TerminalView } from "./TerminalView";
 import { useCreateSession, useSessions } from "./useSessions";
 
 /** Everything and unlinked share the one shell that belongs to no project. */
 const bottomKey = (projectId: string | null) => (projectId ? projectKey(projectId) : "none");
 
+/** The last press of the bottom terminal's shortcut that was acted on. A panel drawn again does not repeat it. */
+let pressed = 0;
+/** For tests. */
+export const forgetBottomPress = () => {
+  pressed = 0;
+};
+
+/**
+ * The focus the bottom shell asks for: only for a new press of the shortcut, or [여기서 보기]. A press
+ * while a pane shows the shell takes it here. Attaching again by itself asks for none.
+ */
+function useBottomFocus(shown: string | undefined, place: ReturnType<typeof useShellPlace>) {
+  const bottomFocus = useNativeRuntime((state) => state.bottomFocus);
+  const [asked, setAsked] = useState<number>();
+  const wasHere = useRef(false);
+  useLayoutEffect(() => {
+    const here = !!shown && place.here;
+    if (shown && bottomFocus !== pressed) {
+      pressed = bottomFocus;
+      place.take();
+      setAsked(bottomFocus);
+    } else if (wasHere.current && !here) setAsked(undefined);
+    wasHere.current = here;
+  });
+  const takeHere = () => {
+    place.take();
+    setAsked(bottomFocus);
+  };
+  return { asked, takeHere };
+}
+
 export function BottomTerminal() {
   const projectId = useCurrentProject((state) => state.id) ?? null;
+  const key = bottomKey(projectId);
+  const [first] = useState(key);
   return (
     <div data-start-area="bottom" style={{ display: "contents" }}>
-      <ProjectBottomTerminal key={bottomKey(projectId)} projectId={projectId} />
+      {/* A change of scope is not an opening: it takes no shell from a pane. */}
+      <ProjectBottomTerminal key={key} projectId={projectId} switched={key !== first} />
     </div>
   );
 }
-function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
-  const focusRequest = useNativeRuntime((state) => state.bottomFocus);
+function ProjectBottomTerminal({ projectId, switched }: { projectId: string | null; switched: boolean }) {
   const client = useRpc();
   const project = bottomKey(projectId);
   const list = useSessions();
@@ -101,8 +136,12 @@ function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
     setPrepared(false);
     setId(undefined);
   };
-  const shown = prepared && !ended && !error && !list.isError ? id : undefined;
+  // A list that failed to load keeps the panel's place: a pane must not take the shell by that.
+  const held = prepared && !ended && !error ? id : undefined;
+  const shown = list.isError ? undefined : held;
   useStartSource("bottom", shown ? { kind: "terminal", id: shown } : undefined);
+  const place = useShellPlace(held, "bottom", attachOnly || switched);
+  const { asked, takeHere } = useBottomFocus(shown, place);
   if (list.isError)
     return (
       <ErrorState
@@ -117,10 +156,11 @@ function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
         action={<Button onClick={retryCreate}>다시 시도</Button>}
       />
     );
+  if (id && prepared && place.elsewhere) return <ShellElsewhere at={place.elsewhere} from="bottom" onTake={takeHere} />;
   if (id && prepared)
-    return (
+    return !place.here ? null : (
       <TerminalView
-        focusRequest={focusRequest || undefined}
+        focusRequest={asked}
         id={id}
         onClose={() => {
           rememberBottomSession(client, project);

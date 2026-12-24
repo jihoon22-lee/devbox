@@ -1,6 +1,7 @@
-import { Activity, Box, FileText, FolderGit2, Play, SquareDashed, SquareTerminal } from "lucide-react";
+import { Activity, Box, FileText, Folder, FolderGit2, Play, SquareDashed, SquareTerminal } from "lucide-react";
 import type { ReactNode } from "react";
 import { keyId } from "../features/documents/offlineJournal";
+import { FolderPane } from "../features/folders/FolderPane";
 import { NotePane } from "../features/notes/NotePane";
 import { openNotePopout } from "../features/notes/openNoteWindow";
 import { ContainerPane } from "../features/runs/ContainerPane";
@@ -48,6 +49,10 @@ export const KINDS: PaneKinds = {
     popout: (target) => openPopout("terminal", target.id),
     // A new shell in the folder of this one.
     split: (target, place) => void openNewTerminal({ place, beside: targetKey(target) }),
+  },
+  folder: {
+    icon: <Folder size={14} />,
+    render: (target) => <FolderPane target={"task" in target ? { task: target.task } : { session: target.session }} />,
   },
   document: {
     icon: <FileText size={14} />,

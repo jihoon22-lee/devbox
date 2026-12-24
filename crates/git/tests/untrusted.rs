@@ -332,6 +332,18 @@ async fn a_partial_clone_fetches_nothing() {
 }
 
 #[tokio::test]
+async fn a_file_marked_to_be_added_is_told_as_added() {
+    let Some(lab) = isolated("a_file_marked_to_be_added_is_told_as_added", |_| Vec::new()) else {
+        return;
+    };
+    let repo = lab.repo("repo", &[("a.txt", "one\n")], "");
+    write(&repo.join("planned.txt"), "later\n");
+    lab.git(&repo, &["add", "-N", "planned.txt"]);
+    let view = quiet_view(&lab, &repo).await;
+    assert_eq!(view.states(), [("planned.txt", Added)].into());
+}
+
+#[tokio::test]
 async fn inherited_git_variables_change_nothing() {
     let env = |root: &Path| {
         let script = root.join("bin/inherited-filter").display().to_string();
