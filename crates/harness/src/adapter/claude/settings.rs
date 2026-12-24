@@ -7,8 +7,8 @@ use crate::adapter::{Event, Step, WriteKind};
 use crate::model::{ReportedSettings, SettingKey};
 use serde_json::{Value, json};
 
-const NEW_SETTINGS: &str = "이 폴더에 Claude Code 설정이 새로 생겨 지금은 바꿀 수 없습니다. 대화를 다시 열 때 \
-                            그 설정을 쓸지 묻습니다.";
+const CHANGED_SETTINGS: &str = "이 폴더의 Claude Code 설정이 새로 생겼거나 바뀌어 지금은 바꿀 수 \
+                                없습니다. 대화를 다시 열면 바꿀 수 있습니다.";
 
 impl Pending {
     /// The `Set` this message is part of.
@@ -80,20 +80,68 @@ impl Session {
     /// `apply_flag_settings` reads every settings file again, so hooks and rules that came to
     /// the folder since the opening would start to work. `get_settings` turns nothing on and
     /// tells the files there are now.
-    fn let_in(&self, step: &mut Step, key: SettingKey, settings: &Settings) -> bool {
+    fn let_in(&self, step: &mut Step, key: SettingKey, body: &str) -> bool {
+        let settings: Settings = serde_json::from_str(body).unwrap_or_default();
         let Some(sources) = &settings.sources else {
             refuse(step, key, "");
             return false;
         };
-        let new = sources.iter().any(|source| match source.source.as_deref() {
-            Some("projectSettings") => !self.0.project_settings,
-            Some("localSettings") => !self.0.local_settings,
-            _ => false,
-        });
-        if new {
-            refuse(step, key, NEW_SETTINGS);
+        let has = |name: &str| {
+            let mut sources = sources.iter();
+            sources.any(|source| source.source.as_deref() == Some(name))
+        };
+        let (project, local) = (has("projectSettings"), has("localSettings"));
+        // One kind stands for several files, so the content is compared too.
+        let changed = match &self.0.folder_digest {
+            Some(digest) => {
+                project != self.0.project_settings
+                    || local != self.0.local_settings
+                    || *digest != wire::folder_digest(body)
+            }
+            None => project && !self.0.project_settings || local && !self.0.local_settings,
+        };
+        if changed {
+            refuse(step, key, CHANGED_SETTINGS);
         }
-        !new
+        !changed
+    }
+
+    /// What was held of `key` is told when the `Set` ended without an answer that says what holds
+    /// now. After the refusal: told before, the value asked for would end the `Set`.
+    pub(super) fn end_of_set(&mut self, step: &mut Step, key: SettingKey) {
+        if self.0.pending.values().any(|p| p.sets() == Some(key)) {
+            return;
+        }
+        let (model, mode) = match key {
+            SettingKey::Model => (self.0.held_model.take(), None),
+            SettingKey::Permission => (None, self.0.held_mode.take()),
+            SettingKey::Effort => (None, None),
+        };
+        let answered = |event: &Event| matches!(event, Event::Reported(_));
+        if !step.events.iter().any(answered) {
+            self.tell_changed(step, model, mode);
+        }
+    }
+
+    /// The values that differ from what was last told.
+    fn tell_changed(&mut self, step: &mut Step, model: Option<String>, mode: Option<String>) {
+        let model = model.filter(|model| self.0.model.as_ref() != Some(model));
+        let mode = mode.filter(|mode| self.0.mode.as_ref() != Some(mode));
+        if model.is_none() && mode.is_none() {
+            return;
+        }
+        let told = ReportedSettings {
+            model: model.as_deref().map(|model| self.name_of(model)),
+            effort: None,
+            permission: mode.as_deref().map(permission),
+        };
+        self.0.model = model.or(self.0.model.take());
+        self.0.mode = mode.clone().or(self.0.mode.take());
+        self.heard_mode();
+        step.events.push(Event::Reported(told));
+        if let Some(mode) = mode {
+            self.chose_by_plan(step, &mode);
+        }
     }
 
     pub(super) fn setting(
@@ -105,6 +153,17 @@ impl Session {
         let Some(key) = pending.sets() else {
             return;
         };
+        self.answered(step, key, pending, reply);
+        self.end_of_set(step, key);
+    }
+
+    fn answered(
+        &mut self,
+        step: &mut Step,
+        key: SettingKey,
+        pending: Pending,
+        reply: Result<Option<&str>, String>,
+    ) {
         let body = match reply {
             Ok(body) => body.unwrap_or("{}"),
             Err(error) => return refuse(step, key, message(&error)),
@@ -137,7 +196,7 @@ impl Session {
                 }
             }
             Pending::LookEffort { value } => {
-                if self.let_in(step, key, &settings()) {
+                if self.let_in(step, key, body) {
                     let request = json!({
                         "subtype": "apply_flag_settings",
                         "settings": {"effortLevel": value},
@@ -158,7 +217,7 @@ impl Session {
                 }
             }
             Pending::LookPermission(mode) => {
-                if self.let_in(step, key, &settings()) {
+                if self.let_in(step, key, body) {
                     let request = json!({
                         "subtype": "apply_flag_settings",
                         "settings": {"useAutoModeDuringPlan": false},
@@ -208,37 +267,24 @@ impl Session {
         }));
     }
 
-    /// `init` and `status`: what differs from what was last told, unless a `Set` of it is on its
-    /// way and will tell.
+    /// `init` and `status`: what differs from what was last told. While a `Set` of the key waits
+    /// it is held, so that it cannot end the `Set` before the answer does.
     pub(super) fn changed(&mut self, step: &mut Step, line: &wire::Line<'_>) {
         let Some(said) = line.read::<wire::Changed>() else {
             return;
         };
         let init = line.subtype.as_deref() == Some("init");
+        let mut model = said.model.filter(|_| init);
+        let mut mode = said.permission_mode;
         let setting = |key| (self.0.pending.values()).any(|pending| pending.sets() == Some(key));
-        let model = said
-            .model
-            .filter(|_| init && !setting(SettingKey::Model))
-            .filter(|model| self.0.model.as_ref() != Some(model));
-        let mode = said
-            .permission_mode
-            .filter(|_| !setting(SettingKey::Permission))
-            .filter(|mode| self.0.mode.as_ref() != Some(mode));
-        if model.is_none() && mode.is_none() {
-            return;
+        let (model_set, mode_set) = (setting(SettingKey::Model), setting(SettingKey::Permission));
+        if model_set {
+            self.0.held_model = model.take().or(self.0.held_model.take());
         }
-        let told = ReportedSettings {
-            model: model.as_deref().map(|model| self.name_of(model)),
-            effort: None,
-            permission: mode.as_deref().map(permission),
-        };
-        self.0.model = model.or(self.0.model.take());
-        self.0.mode = mode.clone().or(self.0.mode.take());
-        self.heard_mode();
-        step.events.push(Event::Reported(told));
-        if let Some(mode) = mode {
-            self.chose_by_plan(step, &mode);
+        if mode_set {
+            self.0.held_mode = mode.take().or(self.0.held_mode.take());
         }
+        self.tell_changed(step, model, mode);
     }
 
     pub(super) fn commands_changed(&mut self, step: &mut Step, line: &wire::Line<'_>) {

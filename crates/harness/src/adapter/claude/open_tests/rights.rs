@@ -109,7 +109,7 @@ fn rights_that_nobody_chose_are_narrowed() {
         Option<&'static str>,
         &'static [&'static str],
     );
-    let rows: [Row; 10] = [
+    let rows: [Row; 13] = [
         ("acceptEdits", Some("acceptEdits"), None, &["default"]),
         ("dontAsk", Some("dontAsk"), None, &["default"]),
         (
@@ -125,7 +125,16 @@ fn rights_that_nobody_chose_are_narrowed() {
             Some("plan"),
             &["default", "plan"],
         ),
-        ("plan", Some("plan"), None, &[]),
+        // The tool restored the plan: approving it must not return to a wider mode.
+        ("plan", Some("plan"), None, &["default", "plan"]),
+        ("auto", None, Some("bypassPermissions"), &["default"]),
+        (
+            "dontAsk",
+            Some("dontAsk"),
+            Some("bypassPermissions"),
+            &["default"],
+        ),
+        ("default", Some("default"), Some("acceptEdits"), &[]),
         ("acceptEdits", Some("acceptEdits"), Some("acceptEdits"), &[]),
         ("acceptEdits", None, None, &[]),
         ("auto", None, Some("auto"), &[]),
@@ -163,6 +172,40 @@ fn rights_that_nobody_chose_are_narrowed() {
     drive.reply("apply_flag_settings", json!({}));
     let permission = drive.reported().permission.clone().expect("a permission");
     assert_eq!(permission, ReportedPermission::default());
+}
+
+#[test]
+fn a_conversation_the_tool_reopens_in_plan_mode_returns_to_asking() {
+    for (folder, user) in [
+        (Some("acceptEdits"), None),
+        (None, Some("acceptEdits")),
+        (None, Some("bypassPermissions")),
+        (None, None),
+    ] {
+        let mut open = open_of("/w");
+        open.conversation = Some(Conversation {
+            id: super::ID.into(),
+            used: true,
+        });
+        open.trust = FolderSettings::Use;
+        open.shown = vec![PathBuf::from("/w/.claude/settings.json")];
+        let mut drive = Drive::new(open);
+        drive.questions(answering(Some("plan")), modes_of(folder, user));
+        assert_eq!(then_set(&drive), [mode("default"), mode("plan")]);
+    }
+}
+
+#[test]
+fn a_local_settings_file_narrows_like_the_project_one() {
+    let mut answer = settings();
+    answer["sources"] = json!([{"source": "localSettings",
+        "settings": {"permissions": {"defaultMode": "acceptEdits"}}}]);
+    let mut open = open_of("/w");
+    open.trust = FolderSettings::Use;
+    open.shown = vec![PathBuf::from("/w/.claude/settings.local.json")];
+    let mut drive = Drive::new(open);
+    drive.questions(answering(Some("acceptEdits")), answer);
+    assert_eq!(then_set(&drive), [mode("default")]);
 }
 
 #[test]

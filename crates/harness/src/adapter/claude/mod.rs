@@ -240,6 +240,11 @@ struct State {
     /// Which settings of the folder the tool had read when it opened.
     project_settings: bool,
     local_settings: bool,
+    /// Of what those settings held. `None` in a state saved before it was kept.
+    folder_digest: Option<String>,
+    /// What the tool told of a key while a `Set` of it waited.
+    held_model: Option<String>,
+    held_mode: Option<String>,
     /// This process was told to ask in plan mode too.
     asked_plan: bool,
     given: Vec<turn::Given>,
@@ -446,16 +451,19 @@ impl Session {
         let before = step.events.len();
         self.0.writes.not_written(id, step);
         self.answer_lost(step);
+        let mut refused = None;
         for event in &step.events[before..] {
             match event {
-                Event::SettingRefused { key, .. } => {
-                    self.0
-                        .pending
-                        .retain(|_, pending| pending.sets() != Some(*key));
-                }
+                Event::SettingRefused { key, .. } => refused = Some(*key),
                 Event::Returned { instruction } => self.forget(instruction),
                 _ => {}
             }
+        }
+        if let Some(key) = refused {
+            self.0
+                .pending
+                .retain(|_, pending| pending.sets() != Some(key));
+            self.end_of_set(step, key);
         }
     }
 

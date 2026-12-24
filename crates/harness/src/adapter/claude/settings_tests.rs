@@ -5,10 +5,8 @@ use super::replay::{Play, replay};
 use crate::adapter::*;
 use crate::model::*;
 use serde_json::{Value, json};
-use std::path::PathBuf;
 
-const NEW_SETTINGS: &str = "이 폴더에 Claude Code 설정이 새로 생겨 지금은 바꿀 수 없습니다. 대화를 다시 열 때 \
-                            그 설정을 쓸지 묻습니다.";
+mod folder;
 
 fn set(drive: &mut Drive, key: SettingKey, value: Option<&str>) -> Step {
     drive.command(Command::Set {
@@ -119,6 +117,8 @@ fn the_tools_own_model_is_that_of_the_users_settings() {
         (Some("sonnet"), "sonnet", "claude-sonnet-5-6"),
         (None, "default", "claude-opus-5-6"),
     ] {
+        // "default" is a word for the tool, not the name of a model.
+        let name = if sent == "default" { "opus" } else { sent };
         let mut drive = Drive::opened(open_of("/w"));
         let from = drive.sent.len();
         set(&mut drive, SettingKey::Model, None);
@@ -129,7 +129,7 @@ fn the_tools_own_model_is_that_of_the_users_settings() {
         drive.reply("set_model", json!({"model": resolved}));
         assert_eq!(since(&drive, from), [get(), model(sent), get()]);
         let step = drive.reply("get_settings", applied(resolved, Some("medium")));
-        assert_eq!(step.events, [model_and_effort(sent, "medium")]);
+        assert_eq!(step.events, [model_and_effort(name, "medium")]);
     }
 }
 
@@ -252,76 +252,54 @@ fn an_error_ends_the_setting_with_the_tools_words() {
 }
 
 #[test]
-fn settings_new_in_the_folder_are_not_let_in() {
-    let with = |names: &[&str]| {
-        let mut answer = settings();
-        let sources: Vec<Value> = names.iter().map(|name| json!({"source": name})).collect();
-        answer["sources"] = json!(sources);
-        answer
-    };
-    let mut unreadable = settings();
-    unreadable
-        .as_object_mut()
-        .expect("an object")
-        .remove("sources");
-    for (answer, message) in [
-        (with(&["projectSettings"]), NEW_SETTINGS),
-        (with(&["userSettings", "localSettings"]), NEW_SETTINGS),
-        // What cannot be looked at is not known to be unchanged.
-        (unreadable, ""),
-    ] {
-        let mut drive = Drive::opened(open_of("/w"));
-        let from = drive.sent.len();
-        set(&mut drive, SettingKey::Effort, Some("low"));
-        let step = drive.reply("get_settings", answer);
-        assert_eq!(step.events, [refused(SettingKey::Effort, message)]);
-        assert_eq!(since(&drive, from), [get()]);
+fn a_change_told_during_a_setting_that_is_refused_is_told_with_the_refusal() {
+    let changed_model = Event::Reported(ReportedSettings {
+        model: Some("sonnet".into()),
+        ..ReportedSettings::default()
+    });
+    for how in ["error", "lost", "settings"] {
+        let mut drive = opened_without_asking();
+        let input = Input::Do(Command::Set {
+            key: SettingKey::Permission,
+            value: Some("acceptEdits".into()),
+        });
+        let step = drive.unconfirmed(input);
+        // The value asked for: told first, it would end the `Set` before the refusal.
+        assert_eq!(
+            drive.line(&init("claude-opus-5-6", "acceptEdits")),
+            Step::default()
+        );
+        let step = match how {
+            "error" => drive.error("get_settings", "no"),
+            "lost" => drive.input(Input::NotWritten(step.writes[0].id)),
+            _ => {
+                let mut answer = settings();
+                answer["sources"] = json!([{"source": "projectSettings"}]);
+                drive.reply("get_settings", answer)
+            }
+        };
+        assert!(
+            matches!(step.events[0], Event::SettingRefused { .. }),
+            "{how}"
+        );
+        assert_eq!(step.events[1..], [permission("acceptEdits")], "{how}");
+        let again = init("claude-opus-5-6", "acceptEdits");
+        assert_eq!(drive.line(&again), Step::default(), "{how}");
     }
 
-    let mut drive = opened_without_asking();
-    let from = drive.sent.len();
-    set(&mut drive, SettingKey::Permission, Some("plan"));
-    let step = drive.reply("get_settings", with(&["projectSettings"]));
-    assert_eq!(step.events, [refused(SettingKey::Permission, NEW_SETTINGS)]);
-    assert_eq!(since(&drive, from), [get()]);
-    // Model needs no look; a second permission still looks first.
-    let from = drive.sent.len();
-    set(&mut drive, SettingKey::Model, Some("sonnet"));
-    drive.reply("set_model", json!({"model": "claude-sonnet-5-6"}));
-    drive.reply("get_settings", applied("claude-sonnet-5-6", None));
-    set(&mut drive, SettingKey::Permission, Some("acceptEdits"));
-    drive.reply("get_settings", settings());
-    drive.reply("apply_flag_settings", json!({}));
-    drive.reply("set_permission_mode", json!({"mode": "acceptEdits"}));
-    let wanted = [model("sonnet"), get(), get(), asks(), mode("acceptEdits")];
-    assert_eq!(since(&drive, from), wanted);
-
-    // A conversation that asked at the opening sends a permission as it is.
     let mut drive = Drive::opened(open_of("/w"));
-    let from = drive.sent.len();
-    set(&mut drive, SettingKey::Permission, Some("acceptEdits"));
-    assert_eq!(since(&drive, from), [mode("acceptEdits")]);
+    set(&mut drive, SettingKey::Model, Some("x"));
+    drive.line(&init("claude-sonnet-5-6", "default"));
+    let step = drive.error("set_model", "no");
+    let wanted = [refused(SettingKey::Model, "no"), changed_model];
+    assert_eq!(step.events, wanted);
 
-    // What was there at the opening does not stop a change, also after a reload.
-    for reload in [false, true] {
-        let mut open = open_of("/w");
-        open.trust = FolderSettings::Use;
-        open.shown = vec![PathBuf::from("/w/.claude/settings.json")];
-        let mut drive = Drive::opened_with(open, initialized(), with(&["projectSettings"]));
-        if reload {
-            let saved = drive.adapter.save();
-            drive.adapter = tool(Family::Claude).load(&saved).expect("loads");
-        }
-        let from = drive.sent.len();
-        set(&mut drive, SettingKey::Effort, Some("low"));
-        drive.reply("get_settings", with(&["projectSettings"]));
-        assert_eq!(since(&drive, from), [get(), effort(Some("low"))]);
-        drive.reply("apply_flag_settings", json!({}));
-        drive.reply("get_settings", applied("claude-opus-5-6", Some("low")));
-        set(&mut drive, SettingKey::Effort, Some("high"));
-        let step = drive.reply("get_settings", with(&["projectSettings", "localSettings"]));
-        assert_eq!(step.events, [refused(SettingKey::Effort, NEW_SETTINGS)]);
-    }
+    // A change the answer itself overtook is not told.
+    let mut drive = Drive::opened(open_of("/w"));
+    set(&mut drive, SettingKey::Permission, Some("acceptEdits"));
+    drive.line(&init("claude-opus-5-6", "plan"));
+    let step = drive.reply("set_permission_mode", json!({"mode": "acceptEdits"}));
+    assert_eq!(step.events, [permission("acceptEdits")]);
 }
 
 #[test]

@@ -94,6 +94,20 @@ fn a_secret_in_the_settings_is_never_kept() {
     assert!(drive.is_open());
     assert!(!drive.adapter.save().state.contains(SECRET));
     assert!(!format!("{:?}", drive.events).contains(SECRET));
+
+    // The settings of the folder are kept as a digest only.
+    let mut answer = settings();
+    answer["sources"] = json!([{"source": "projectSettings", "settings": {
+        "env": {"ANTHROPIC_API_KEY": SECRET},
+        "apiKeyHelper": SECRET,
+    }}]);
+    let mut open = open_of("/w");
+    open.trust = FolderSettings::Use;
+    open.shown = vec!["/w/.claude/settings.json".into()];
+    let drive = Drive::opened_with(open, initialized(), answer);
+    let saved = drive.adapter.save().state;
+    assert!(saved.contains("\"folderDigest\":\""), "{saved}");
+    assert!(!saved.contains(SECRET));
 }
 
 #[test]
@@ -110,7 +124,14 @@ fn a_saved_state_without_a_later_field_still_loads() {
     answer["current_permission_mode"] = json!("bypassPermissions");
     drive.reply("initialize", answer);
     drive.reply("get_settings", settings());
-    drive.reply("apply_flag_settings", json!({}));
+    // The mode the answer asks for stays unconfirmed.
+    let id = drive.sent.last().expect("a request")["request_id"].clone();
+    let answer = json!({"type": "control_response",
+        "response": {"subtype": "success", "request_id": id, "response": {}}});
+    drive.unconfirmed(Input::Line {
+        stream: Stream::Out,
+        bytes: answer.to_string().as_bytes(),
+    });
 
     let saved = drive.adapter.save();
     assert_eq!(saved.version, VERSION);
@@ -138,9 +159,8 @@ fn a_saved_state_without_a_later_field_still_loads() {
         "/settings/applied",
     ];
     for pointer in at {
-        let Some(object) = state.pointer(pointer).and_then(Value::as_object) else {
-            continue;
-        };
+        let object = state.pointer(pointer).and_then(Value::as_object);
+        let object = object.unwrap_or_else(|| panic!("no {pointer} in {state}"));
         for key in object.keys() {
             let mut state = state.clone();
             let object = state.pointer_mut(pointer).expect("there");

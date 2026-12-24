@@ -2,6 +2,7 @@
 //! Unknown fields are ignored. The answers hold the user's environment and secrets, so a type
 //! here has only the fields that are used.
 
+use crate::model::text::sha256_hex;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::value::RawValue;
@@ -46,6 +47,72 @@ fn each<'de, D: Deserializer<'de>, T: DeserializeOwned>(
         let read = |entry: Box<RawValue>| serde_json::from_str(entry.get()).ok();
         entries.into_iter().filter_map(read).collect()
     }))
+}
+
+/// Levels of a settings file whose keys are put in order; what is deeper is taken as written.
+const MAX_DEPTH: u32 = 64;
+
+#[derive(Deserialize)]
+struct RawSettings {
+    #[serde(default, deserialize_with = "each")]
+    sources: Option<Vec<RawSource>>,
+}
+
+#[derive(Deserialize)]
+struct RawSource {
+    #[serde(default, deserialize_with = "loose")]
+    source: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    settings: Option<Box<RawValue>>,
+}
+
+/// Tells whether the folder's settings in a `get_settings` answer are those of another one,
+/// without keeping anything of them: they hold variables and secrets.
+pub(super) fn folder_digest(body: &str) -> String {
+    let answer: Option<RawSettings> = serde_json::from_str(body).ok();
+    let mut text = String::new();
+    for source in answer
+        .and_then(|answer| answer.sources)
+        .into_iter()
+        .flatten()
+    {
+        let Some(name @ ("projectSettings" | "localSettings")) = source.source.as_deref() else {
+            continue;
+        };
+        text.push_str(name);
+        match &source.settings {
+            Some(settings) => ordered(settings.get(), MAX_DEPTH, &mut text),
+            None => text.push_str("null"),
+        }
+        text.push('\n');
+    }
+    sha256_hex(text.as_bytes())
+}
+
+/// `json` with the keys of its objects in order: the tool may write the same ones differently.
+fn ordered(json: &str, depth: u32, out: &mut String) {
+    let Some(depth) = depth.checked_sub(1) else {
+        return out.push_str(json);
+    };
+    if let Ok(object) = serde_json::from_str::<BTreeMap<String, Box<RawValue>>>(json) {
+        out.push('{');
+        for (key, value) in object {
+            out.push_str(&Value::from(key).to_string());
+            out.push(':');
+            ordered(value.get(), depth, out);
+            out.push(',');
+        }
+        out.push('}');
+    } else if let Ok(list) = serde_json::from_str::<Vec<Box<RawValue>>>(json) {
+        out.push('[');
+        for value in list {
+            ordered(value.get(), depth, out);
+            out.push(',');
+        }
+        out.push(']');
+    } else {
+        out.push_str(json);
+    }
 }
 
 /// One line of the tool.

@@ -243,8 +243,13 @@ fn user_set_plan_checks(settings: &Settings) -> bool {
 /// The mode to set when no permission was chosen and the folder or the tool decided a wider one
 /// than the user did.
 fn narrowed<'a>(mode: &str, settings: &'a Settings) -> Option<&'a str> {
-    // Plan is narrow already; a folder cannot turn on bypass, so the user or the profile did.
-    if mode == "plan" || mode == "bypassPermissions" {
+    // The tool restores the plan of a conversation that ended in it, and approving the plan goes
+    // back to the folder's or the user's mode unless it is entered from "default" again.
+    if mode == "plan" {
+        return Some("plan");
+    }
+    // A folder cannot turn on bypass, so the user or the profile did.
+    if mode == "bypassPermissions" {
         return None;
     }
     let user = OWN
@@ -326,7 +331,10 @@ impl Session {
                 self.heard_mode();
                 self.0.work = crons(answer.work_in_flight);
             }
-            Pending::Settings => self.0.settings = Some(read(body)),
+            Pending::Settings => {
+                self.0.folder_digest = Some(wire::folder_digest(body));
+                self.0.settings = Some(read(body));
+            }
             Pending::Asks => self.0.asked_plan = true,
             Pending::Model => {
                 let answer: wire::ModelSet = read(body);
@@ -477,12 +485,15 @@ impl Session {
 
     /// The name the user knows a model by.
     pub(super) fn name_of(&self, resolved: &str) -> String {
+        // "default" is our word for "the tool's own", not the name of a model.
         if let Some((sent, named)) = &self.0.named
             && named == resolved
+            && sent != "default"
         {
             return sent.clone();
         }
         if let Some(passed) = passed_model(&self.0.open)
+            && passed != "default"
             && (passed == resolved || self.resolves(passed, resolved))
         {
             return passed.to_owned();

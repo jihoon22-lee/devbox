@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
+mod lines;
 mod rights;
 mod saved;
 
@@ -502,25 +503,6 @@ fn another_conversation_is_never_opened() {
     assert_eq!(drive.command(command("i")), Step::default());
     assert_eq!(drive.sent.len(), written);
     assert_eq!(drive.events.len(), 1);
-}
-
-#[test]
-fn the_end_of_the_standard_error_says_why_it_could_not_open() {
-    let mut drive = Drive::new(open_of("/w"));
-    for text in ["a".repeat(5000), "the reason".into()] {
-        drive.input(Input::Line {
-            stream: Stream::Err,
-            bytes: text.as_bytes(),
-        });
-    }
-    drive.input(Input::Ended {
-        code: Some(1),
-        signal: None,
-    });
-    let Some(OpenFailure::Tool { message }) = drive.failure() else {
-        panic!("{:?}", drive.events);
-    };
-    assert!(message.len() <= 4 * 1024 && message.ends_with("the reason"));
 }
 
 #[test]
