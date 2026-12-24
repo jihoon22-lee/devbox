@@ -74,7 +74,7 @@ function part(piece: Piece, held: boolean, content: string, entries: Entry[], tr
 }
 
 const isList = (node: SyntaxNode) => node.name === "BulletList" || node.name === "OrderedList";
-const name = (label: string) => label.replace(/\s+/g, " ").trim().toLowerCase();
+export const name = (label: string) => label.replace(/\s+/g, " ").trim().toLowerCase();
 
 function looksUp(entry: Entry, tree: Tree, text: string) {
   if (!text.slice(entry.from, entry.to).includes("[")) return;
