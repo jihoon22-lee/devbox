@@ -7,8 +7,10 @@ The script is [{"on": <line>, "do": [<action>, ...]}]. Each line received takes 
 left with the same "on" (probe, open, instruct, steer, answer, interrupt, set, compact, endWork,
 close);
 without one, the default happens. An action {"flood": bytes, "piece": bytes} appends text in pieces
-(16 KiB without "piece"), and {"waitFor": path} goes on once that file is there. What was received is appended to <script.json>.received.jsonl,
-and what has to survive a restart is kept in <script.json>.state.json.
+(16 KiB without "piece"), and {"waitFor": path} goes on once that file is there. In the text of an
+event "$now" stands for the Unix time in milliseconds at which its line is written. What was
+received is appended to <script.json>.received.jsonl, and what has to survive a restart is kept in
+<script.json>.state.json.
 """
 
 import json
@@ -112,7 +114,8 @@ class Tool:
 
     def substitute(self, value):
         if isinstance(value, str):
-            for name, known in self.values.items():
+            now = {"now": str(time.time_ns() // 1_000_000)}
+            for name, known in (now | self.values).items():
                 value = value.replace("$" + name, known)
             return value
         if isinstance(value, list):

@@ -9,6 +9,7 @@ mod agents;
 pub mod chat;
 pub mod codex;
 pub mod hosts;
+pub mod private;
 pub mod runtime;
 pub mod settings;
 pub mod trust;

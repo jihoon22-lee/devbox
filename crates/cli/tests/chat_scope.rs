@@ -16,6 +16,7 @@ use std::{
 };
 use support::chat::*;
 use support::hosts::{alive, gone};
+use support::private;
 use support::{ChildGuard, TestDaemon};
 
 fn bus() -> String {
@@ -449,4 +450,40 @@ async fn resources_count_a_conversation() {
     ends(&client, "agents.close", &id, false).await;
     let counted = call(&client, "agents.resources", json!({})).await;
     assert_eq!(counted["items"], json!([]));
+}
+
+/// What systemd wrote about `unit`, once its start is there.
+async fn journal(unit: &str) -> Vec<u8> {
+    let read = || {
+        let output = Command::new("/usr/bin/timeout")
+            .args(["30s", "journalctl", "--user", "--no-pager", "-u", unit])
+            .output()
+            .expect("journalctl");
+        output.stdout
+    };
+    let told = |text: &[u8]| String::from_utf8_lossy(text).contains("Started ");
+    until("the journal has the start", || told(&read())).await;
+    read()
+}
+
+/// systemd names a scope after its command line, and the journal keeps that.
+#[tokio::test]
+#[ignore = "needs systemd user"]
+async fn the_scope_journal_says_nothing() {
+    let mut chat = Chat::new();
+    let _units = with_scopes(&mut chat.daemon);
+    chat.folder = chat.folder.with_file_name(private::FOLDER);
+    std::fs::create_dir(&chat.folder).expect("work folder");
+    chat.daemon.launch();
+    let client = chat.daemon.client().await;
+    let id = private::walk(&chat, &client).await;
+    for generation in 1..=private::LAUNCHES {
+        let unit = AgentScope::unit(&chat.daemon.instance, &id, generation);
+        let journal = journal(&unit).await;
+        assert!(
+            private::found(&journal).is_empty(),
+            "{}",
+            String::from_utf8_lossy(&journal)
+        );
+    }
 }
