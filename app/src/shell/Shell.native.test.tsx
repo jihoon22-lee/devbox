@@ -6,11 +6,12 @@ import { useNotifications } from "../features/notifications/store";
 import { useCurrentProject } from "../features/projects/store";
 import { ProjectWire, projects } from "../features/projects/test-wire";
 import { useApiTabs } from "../features/tools/api/store";
+import { useToolsView } from "../features/tools/toolsView";
 import { useTransformHandoff } from "../features/tools/transforms/handoff";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
 import { activePane } from "../workbench/layout";
-import { openTarget } from "../workbench/open";
+import { closeTargets, openTarget } from "../workbench/open";
 import { resetWorkbench, useWorkbench } from "../workbench/store";
 import { moveSections } from "../workbench/test-moved";
 import { useCommands } from "./commands";
@@ -29,6 +30,8 @@ const nativeReply = async (name: string) => (name === "activity_drain" ? { event
 beforeEach(() => {
   // A workbench that a test started would otherwise stay for the next one.
   resetWorkbench();
+  localStorage.clear();
+  useToolsView.setState({ view: {}, path: undefined });
   mocks.invoke.mockReset();
   mocks.listen.mockReset();
   mocks.label = "main";
@@ -149,7 +152,7 @@ test("the main window runs only navigation requests, preserving its own connecti
   expect(window.location.pathname).toBe("/agents");
   fireEvent.change(search, { target: { value: "새 API 요청" } });
   fireEvent.keyDown(search, { key: "Enter" });
-  await waitFor(() => expect(window.location.pathname).toBe("/tools"));
+  await screen.findByRole("region", { name: "도구" });
   expect(useApiTabs.getState().tabs).toHaveLength(1);
   expect(window.location.search).toContain("renderer=dom");
   view.unmount();
@@ -188,6 +191,39 @@ test("a popout must not replace the current transform input without consent, inc
   await waitFor(() => expect(screen.getByRole("textbox", { name: "입력" })).toHaveValue(selection.text));
   expect(JSON.stringify(writes.mock.calls)).not.toContain("editor");
   expect(location.href).not.toContain("editor");
+});
+
+test("a popout's text asks first also when the typed converter input is in a hidden tab", async () => {
+  await import("../features/tools/transforms/TransformsPage");
+  window.history.replaceState({}, "", "/tools?view=transforms&tool=json-format");
+  const listeners = trackListeners();
+  await setup();
+  const draft = '{"draft":"hidden"}';
+  fireEvent.change(await screen.findByRole("textbox", { name: "입력" }), { target: { value: draft } });
+  // Away from the tools section and its pane: nothing typed is on the screen now.
+  await act(async () => void openTarget({ kind: "run", id: "away" }));
+  await act(async () => listeners.emit("devbox://open-main", "go./notes"));
+  fireEvent.click(await screen.findByRole("button", { name: "화면 열기" }));
+  await waitFor(() => expect(location.pathname).toBe("/notes"));
+  const send = () =>
+    act(async () => listeners.emit("devbox://open-main", { text: '{"from":"editor"}', source: "editor" }));
+  await send();
+  fireEvent.click(await screen.findByRole("button", { name: "취소" }));
+  await act(async () => void openTarget({ kind: "page", name: "tools" }));
+  expect(await screen.findByRole("textbox", { name: "입력" })).toHaveValue(draft);
+  await act(async () => void openTarget({ kind: "run", id: "away" }));
+  await send();
+  fireEvent.click(await screen.findByRole("button", { name: "변환 도구에서 열기" }));
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "입력" })).toHaveValue('{"from":"editor"}'));
+  // Once the pane is closed there is nothing to lose.
+  await act(async () => void (await closeTargets(["page:tools"])));
+  await act(async () => listeners.emit("devbox://open-main", "go./notes"));
+  const confirm = screen.queryByRole("button", { name: "화면 열기" });
+  if (confirm) fireEvent.click(confirm);
+  await waitFor(() => expect(location.pathname).toBe("/notes"));
+  await send();
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "입력" })).toHaveValue('{"from":"editor"}'));
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test("a popout section shortcut keeps the current WebSocket URL until the main window approves", async () => {

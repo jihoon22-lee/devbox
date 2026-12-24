@@ -14,7 +14,7 @@ import { SourceRoute } from "../features/source/SourceRoute";
 import { PopoutTerminal } from "../features/terminal/PopoutTerminal";
 import { TerminalRoute } from "../features/terminal/TerminalRoute";
 import { toolsSearch } from "../features/tools/search";
-import { ToolsPage } from "../features/tools/ToolsPage";
+import { ToolsRoute } from "../features/tools/ToolsRoute";
 import type { RouterParts } from "./router";
 
 export { SettingsRoute };
@@ -25,7 +25,7 @@ export const PAGES: RouterParts["pages"] = {
   "/terminal": { component: TerminalRoute },
   "/runs": { component: RunsRoute, validateSearch: runsSearch },
   "/agents": { component: AgentsPage, validateSearch: agentsSearch },
-  "/tools": { component: ToolsPage, validateSearch: toolsSearch },
+  "/tools": { component: ToolsRoute, validateSearch: toolsSearch },
   "/search": { component: SearchRoute },
   "/notes": { component: NotesRoute, validateSearch: notesSearch },
 };

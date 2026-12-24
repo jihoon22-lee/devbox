@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ResponseRule } from "../../../rpc/gen/rpc";
 import { useRpcMutation, useRpcQuery, useTopicInvalidation } from "../../../rpc/query";
 import { Button, ConfirmDialog } from "../../../ui";
+import { useKept } from "../../../workbench/kept";
 import { useApiTabs } from "../api/store";
 import { fixtureToRule } from "./fixtureToRule";
 import { ListenerForm } from "./ListenerForm";
@@ -10,11 +11,11 @@ import { ReceivedList } from "./ReceivedList";
 import { RuleEditor } from "./RuleEditor";
 import { toRequest } from "./toRequest";
 export function WebhooksPanel({ openApi }: { openApi: () => void }) {
-  const [selected, setSelected] = useState("");
-  const [received, setReceived] = useState("");
+  const [selected, setSelected] = useKept("hook.listener", "");
+  const [received, setReceived] = useKept("hook.received", "");
   const [deleting, setDeleting] = useState<string>();
   const [notice, setNotice] = useState("");
-  const [preset, setPreset] = useState<{ key: string; rule: ResponseRule }>();
+  const [preset, setPreset] = useKept<{ key: string; rule: ResponseRule } | undefined>("hook.preset", undefined);
   const listeners = useRpcQuery("webhooks.listeners", {});
   const id = selected || listeners.data?.items[0]?.id || "";
   const listener = listeners.data?.items.find((l) => l.id === id);
@@ -37,6 +38,48 @@ export function WebhooksPanel({ openApi }: { openApi: () => void }) {
     upsert.error ||
     remove.error ||
     fixture.error;
+  // The lists are read again after the answer, not in a callback of `mutate`: that one is not called
+  // when the screen left in between.
+  async function startListener(params: { port: number; lan: boolean }, select: boolean) {
+    try {
+      const listener = await start.mutateAsync(params);
+      if (select) {
+        setSelected(listener.id);
+        setReceived("");
+        setPreset(undefined);
+        setDeleting(undefined);
+      }
+      void listeners.refetch();
+    } catch {
+      // Shown from the mutation's own error.
+    }
+  }
+  async function stopListener() {
+    try {
+      await stop.mutateAsync({ id });
+      void listeners.refetch();
+    } catch {
+      // Shown from the mutation's own error.
+    }
+  }
+  async function saveFixture(name: string) {
+    try {
+      const saved = await fixture.mutateAsync({ receivedId: received, name });
+      setPreset({ key: saved.id, rule: fixtureToRule(saved) });
+      setNotice("fixture를 저장했습니다. 아래 응답 규칙 초안을 편집할 수 있습니다.");
+    } catch {
+      // Shown from the mutation's own error.
+    }
+  }
+  async function removeRule(ruleId: string) {
+    try {
+      await remove.mutateAsync({ listenerId: id, id: ruleId });
+      setDeleting(undefined);
+      void rules.refetch();
+    } catch {
+      // Shown from the mutation's own error.
+    }
+  }
   function replay() {
     if (!detail.data || !listener) return;
     const draft = toRequest(detail.data, `http://127.0.0.1:${listener.port}`);
@@ -52,23 +95,7 @@ export function WebhooksPanel({ openApi }: { openApi: () => void }) {
   return (
     <section aria-label="웹훅">
       <h2>웹훅</h2>
-      <ListenerForm
-        busy={start.isPending}
-        onStart={(port, lan) =>
-          start.mutate(
-            { port, lan },
-            {
-              onSuccess: (l) => {
-                setSelected(l.id);
-                setReceived("");
-                setPreset(undefined);
-                setDeleting(undefined);
-                void listeners.refetch();
-              },
-            },
-          )
-        }
-      />
+      <ListenerForm busy={start.isPending} onStart={(port, lan) => void startListener({ port, lan }, true)} />
       {error && <p role="alert">웹훅 작업에 실패했습니다. 입력과 연결 상태를 확인해 주세요.</p>}
       {notice && <p role="status">{notice}</p>}
       <label>
@@ -94,38 +121,19 @@ export function WebhooksPanel({ openApi }: { openApi: () => void }) {
         <>
           <p>{listener.addresses.join(", ")}</p>
           {listener.running ? (
-            <Button onClick={() => stop.mutate({ id }, { onSuccess: () => void listeners.refetch() })}>
-              수신 중지
-            </Button>
+            <Button onClick={() => void stopListener()}>수신 중지</Button>
           ) : (
-            <Button
-              onClick={() =>
-                start.mutate({ port: listener.port, lan: listener.lan }, { onSuccess: () => void listeners.refetch() })
-              }
-            >
+            <Button onClick={() => void startListener({ port: listener.port, lan: listener.lan }, false)}>
               다시 시작
             </Button>
           )}
           <ReceivedList items={history.data?.items ?? []} select={setReceived} />
           {detail.data && (
-            <ReceivedDetail
-              detail={detail.data}
-              onReplay={replay}
-              onFixture={(name) =>
-                fixture.mutate(
-                  { receivedId: received, name },
-                  {
-                    onSuccess: (f) => {
-                      setPreset({ key: f.id, rule: fixtureToRule(f) });
-                      setNotice("fixture를 저장했습니다. 아래 응답 규칙 초안을 편집할 수 있습니다.");
-                    },
-                  },
-                )
-              }
-            />
+            <ReceivedDetail detail={detail.data} onReplay={replay} onFixture={(name) => void saveFixture(name)} />
           )}
           <RuleEditor
             key={preset?.key ?? id}
+            scope={preset?.key ?? id}
             initialRule={preset?.rule}
             items={rules.data?.items ?? []}
             onSave={async (rule) => {
@@ -144,16 +152,7 @@ export function WebhooksPanel({ openApi }: { openApi: () => void }) {
         confirmLabel="삭제"
         onCancel={() => setDeleting(undefined)}
         onConfirm={() => {
-          if (deleting)
-            remove.mutate(
-              { listenerId: id, id: deleting },
-              {
-                onSuccess: () => {
-                  setDeleting(undefined);
-                  void rules.refetch();
-                },
-              },
-            );
+          if (deleting) void removeRule(deleting);
         }}
       />
     </section>

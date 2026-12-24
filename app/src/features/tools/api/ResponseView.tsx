@@ -1,7 +1,8 @@
 /** 응답: 출처·상태·시간·크기, 헤더, 본문(JSON은 보기 좋게). 실패는 오류 표의 문구로 보인다. */
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo } from "react";
 import { messageFor } from "../../../rpc/messages";
 import { EmptyState, Tabs } from "../../../ui";
+import { useKept } from "../../../workbench/kept";
 import s from "./Api.module.css";
 import type { SentResponse } from "./backend";
 import type { RequestDraft } from "./model/draft";
@@ -35,7 +36,7 @@ export function ResponseView({
   failure?: { code: string; detail?: unknown; diagnosticId?: string };
   noteAction?: ReactNode;
 }) {
-  const [view, setView] = useState<"body" | "headers">("body");
+  const [view, setView] = useKept<"body" | "headers">("api.response", "body");
   const response = result?.response;
   const text = useMemo(() => (response ? bodyText(response) : ""), [response]);
   if (failure) {

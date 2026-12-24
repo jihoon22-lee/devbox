@@ -1,20 +1,25 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import { decodeFrame } from "../../rpc/frame";
-import { RpcProvider } from "../../rpc/RpcProvider";
+import { renderSection } from "../../workbench/test-area";
 import { ProjectWire } from "../projects/test-wire";
 import { emptyDraft } from "./api/model/draft";
 import { fileFromDraft } from "./api/model/fileDraft";
 import { useApiTabs } from "./api/store";
 import type { ToolsSearch } from "./search";
-import { ToolsPage } from "./ToolsPage";
+import { ToolsRoute } from "./ToolsRoute";
+import { ToolsSession } from "./ToolsSession";
+import { resetTools, showTools } from "./test-tools";
 
-let route: ToolsSearch = { view: "api", tool: "runner", root: "personal" };
-
-vi.mock("@tanstack/react-router", () => ({
-  useSearch: () => route,
-  useNavigate: () => vi.fn(),
-}));
+async function setup(wire: DelayedWire, route: ToolsSearch) {
+  renderSection(<ToolsRoute />, {
+    client: wire.client,
+    path: "/tools",
+    around: (tree) => <ToolsSession>{tree}</ToolsSession>,
+  });
+  await screen.findByRole("heading", { name: "API 컬렉션" });
+  showTools(route);
+}
 class DelayedWire extends ProjectWire {
   override send(frame: Uint8Array) {
     const message = JSON.parse(new TextDecoder().decode(decodeFrame(frame).body));
@@ -56,15 +61,11 @@ class DelayedWire extends ProjectWire {
 afterEach(() => {
   cleanup();
   useApiTabs.getState().reset();
-  route = { view: "api", tool: "runner", root: "personal" };
 });
+beforeEach(resetTools);
 it("initial runner navigation refreshes failed collection reads after Welcome without executing requests", async () => {
   const wire = new DelayedWire();
-  render(
-    <RpcProvider client={wire.client}>
-      <ToolsPage />
-    </RpcProvider>,
-  );
+  await setup(wire, { view: "api", tool: "runner", root: "personal" });
   await screen.findByRole("alert");
   expect(wire.requests("api.collections")).toHaveLength(0);
   act(() => wire.welcome());
@@ -76,13 +77,8 @@ it("initial runner navigation refreshes failed collection reads after Welcome wi
 });
 
 it("a direct request path waits for Welcome and later readiness does not reopen it over another tab", async () => {
-  route = { view: "api", root: "personal", path: "hello.request.json" };
   const wire = new DelayedWire();
-  render(
-    <RpcProvider client={wire.client}>
-      <ToolsPage />
-    </RpcProvider>,
-  );
+  await setup(wire, { view: "api", root: "personal", path: "hello.request.json" });
   await screen.findByRole("alert");
   act(() => wire.welcome());
   expect(await screen.findByRole("textbox", { name: "URL" })).toBeInTheDocument();

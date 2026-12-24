@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { downloadTextResult, ToolOutput, ToolTextArea } from "../frame";
+import { useToolState } from "../frame/toolState";
 import {
   formatMarkdownTable,
   MARKDOWN_TABLE_LIMITS,
@@ -95,7 +96,7 @@ function MarkdownTableErrorView({ error }: { error: MarkdownTableError }) {
 }
 
 export function MarkdownTableTool() {
-  const [input, setInput] = useState("");
+  const [input, setInput] = useToolState("input", "");
   const resolved = useMarkdownTableTransform(input);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
@@ -128,15 +129,18 @@ export function MarkdownTableTool() {
     setActionBusy(busy);
   }, []);
 
-  const handleInputChange = useCallback((value: string) => {
-    // Invalidate output actions synchronously, before the formatter effect or
-    // a pending clipboard promise can observe the next render.
-    actionRevision.current += 1;
-    actionBusyRef.current = false;
-    setActionBusy(false);
-    setActionError(null);
-    setInput(value);
-  }, []);
+  const handleInputChange = useCallback(
+    (value: string) => {
+      // Invalidate output actions synchronously, before the formatter effect or
+      // a pending clipboard promise can observe the next render.
+      actionRevision.current += 1;
+      actionBusyRef.current = false;
+      setActionBusy(false);
+      setActionError(null);
+      setInput(value);
+    },
+    [setInput],
+  );
 
   const copy = () => {
     if (!canAct || actionBusyRef.current) return;

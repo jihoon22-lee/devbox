@@ -18,7 +18,12 @@ type Router = ReturnType<typeof buildRouter>;
 /** A list beside the `Area` in the app's router and an `RpcProvider`. Shared by the sections that move here. */
 export function renderSection(
   list: ReactNode,
-  { client, path = "/runs", layout }: { client: RpcClient; path?: string; layout?: Layout },
+  {
+    client,
+    path = "/runs",
+    layout,
+    around = (tree) => tree,
+  }: { client: RpcClient; path?: string; layout?: Layout; around?: (tree: ReactNode) => ReactNode },
 ): RenderResult & { router: Router } {
   window.scrollTo = () => {};
   if (layout) resetWorkbench(layout);
@@ -47,9 +52,7 @@ export function renderSection(
     <RpcProvider client={client}>
       {/* The tasks sit above the body as in the app: a run's pane offers them. */}
       <AgentDataProvider>
-        <TooltipProvider>
-          <RouterProvider router={router} />
-        </TooltipProvider>
+        <TooltipProvider>{around(<RouterProvider router={router} />)}</TooltipProvider>
       </AgentDataProvider>
     </RpcProvider>,
   );

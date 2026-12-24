@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { localizedError } from "../../../../rpc/messages";
 import { CopyBtn, ToolOutput, ToolTextArea } from "../frame";
+import { useToolState } from "../frame/toolState";
 import { generateIds, hash } from "../lib/browser";
 import { IDENTIFIER_GENERATION_ERROR, type IdentifierKind, MAX_IDENTIFIER_BATCH } from "../lib/ids";
 
 const ALGORITHMS = ["md5", "sha256", "sha512"];
 
 export function HashTool() {
-  const [input, setInput] = useState("");
-  const [algorithm, setAlgorithm] = useState("sha256");
-  const [output, setOutput] = useState("");
+  const [input, setInput] = useToolState("input", "");
+  const [algorithm, setAlgorithm] = useToolState("algorithm", "sha256");
+  const [output, setOutput] = useToolState("output", "");
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
 
@@ -98,11 +99,11 @@ const IDENTIFIER_KINDS: ReadonlyArray<{ value: IdentifierKind; label: string }> 
 ];
 
 export function UuidTool() {
-  const [kind, setKind] = useState<IdentifierKind>("uuid-v4");
-  const [countText, setCountText] = useState("5");
-  const [uppercase, setUppercase] = useState(false);
-  const [hyphens, setHyphens] = useState(true);
-  const [list, setList] = useState<string[]>([]);
+  const [kind, setKind] = useToolState<IdentifierKind>("kind", "uuid-v4");
+  const [countText, setCountText] = useToolState("countText", "5");
+  const [uppercase, setUppercase] = useToolState("uppercase", false);
+  const [hyphens, setHyphens] = useToolState("hyphens", true);
+  const [list, setList] = useToolState<string[]>("list", []);
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const requestId = useRef(0);

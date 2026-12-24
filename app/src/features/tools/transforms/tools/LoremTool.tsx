@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { downloadTextResult, ToolOutput, ToolTextField } from "../frame";
+import { useToolState } from "../frame/toolState";
 import {
   generateLorem,
   LOREM_ERROR_MESSAGES,
@@ -30,10 +31,10 @@ const FIXED_INPUT_ERROR = "Lorem 입력을 붙여넣지 못했습니다.";
 
 /** Offline Lorem generator UI; generation itself is synchronous and therefore cannot overlap. */
 export function LoremTool() {
-  const [unit, setUnit] = useState<LoremUnit>("paragraphs");
-  const [countText, setCountText] = useState("3");
-  const [output, setOutput] = useState("");
-  const [generatedCount, setGeneratedCount] = useState<number | null>(null);
+  const [unit, setUnit] = useToolState<LoremUnit>("unit", "paragraphs");
+  const [countText, setCountText] = useToolState("countText", "3");
+  const [output, setOutput] = useToolState("output", "");
+  const [generatedCount, setGeneratedCount] = useToolState<number | null>("generatedCount", null);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
@@ -62,7 +63,7 @@ export function LoremTool() {
     setGeneratedCount(null);
     setError(null);
     setActionError(null);
-  }, []);
+  }, [setOutput, setGeneratedCount]);
 
   const onOutputBusyChange = useCallback((busy: boolean) => {
     actionBusyRef.current = busy;

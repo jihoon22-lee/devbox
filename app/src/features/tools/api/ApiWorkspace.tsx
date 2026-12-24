@@ -1,6 +1,7 @@
-/** 도구 본문(API): 열린 요청 탭 + 요청 | 응답 분할. 1100px 미만이면 응답이 아래로 간다. */
-import { useState } from "react";
+/** 도구 본문(API): 열린 요청 탭 + 요청 | 응답 분할. 칸의 폭이 760px 미만이면 응답이 아래로 간다. */
+import { useRef, useState } from "react";
 import { Button, EmptyState, SplitPane, Tabs } from "../../../ui";
+import { useKept } from "../../../workbench/kept";
 import s from "./Api.module.css";
 import { CodegenDialog } from "./CodegenDialog";
 import { useApiClosing } from "./editLock";
@@ -15,13 +16,14 @@ import { useNarrow } from "./useNarrow";
 export function ApiWorkspace() {
   const tab = useActiveTab();
   const environment = useApiTabs((state) => state.environment);
-  const narrow = useNarrow(1100);
-  const [ratio, setRatio] = useState(0.5);
-  const [view, setView] = useState<"response" | "history">("response");
+  const box = useRef<HTMLDivElement>(null);
+  const narrow = useNarrow(box, 760);
+  const [ratio, setRatio] = useKept("api.ratio", 0.5);
+  const [view, setView] = useKept<"response" | "history">("api.view", "response");
   const [codegen, setCodegen] = useState(false);
   const current = tab?.result ? new TextDecoder().decode(tab.result.response.body) : undefined;
   return (
-    <div className={s.workspace} inert={useApiClosing()}>
+    <div ref={box} className={s.workspace} inert={useApiClosing()}>
       <RequestTabs />
       {tab ? (
         <SplitPane dir={narrow ? "column" : "row"} ratio={ratio} onRatio={setRatio} label="요청·응답 크기 조절">

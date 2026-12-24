@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { downloadTextResult, ToolOutput, ToolTextArea } from "../frame";
+import { useToolState } from "../frame/toolState";
 import { useTransformInput } from "../handoff";
 import { type ByteEncoding, convertByteEncoding } from "../lib/byteCodec";
 
@@ -20,14 +21,16 @@ const OUTPUT_NAMES: Readonly<Record<ByteEncoding, string>> = {
 export function ByteCodecTool() {
   const initial = useTransformInput();
   const kind = initial?.candidate?.kind;
-  const [source, setSource] = useState<ByteEncoding>(
+  const [source, setSource] = useToolState<ByteEncoding>(
+    "source",
     kind === "base64" || kind === "base64url" || kind === "hex" ? kind : "utf8",
   );
   const transformer = initial?.candidate?.transformerId;
-  const [target, setTarget] = useState<ByteEncoding>(
+  const [target, setTarget] = useToolState<ByteEncoding>(
+    "target",
     transformer?.endsWith("-decode") ? "utf8" : transformer?.endsWith("-to-hex") ? "hex" : "base64",
   );
-  const [input, setInput] = useState(initial?.text ?? "");
+  const [input, setInput] = useToolState("input", initial?.text ?? "");
   const [actionError, setActionError] = useState<string | null>(null);
   const result = useMemo(() => convertByteEncoding(input, source, target), [input, source, target]);
 

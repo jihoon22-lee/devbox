@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { downloadTextResult, ToolOutput, ToolTextArea, ToolTextField } from "../frame";
+import { useToolState } from "../frame/toolState";
 import { convertJsonToTypescript } from "../lib/jsonTypescript";
 
 const DEFAULT_ROOT_TYPE_NAME = "RootObject";
 
 export function JsonTypescriptTool() {
-  const [rootTypeName, setRootTypeName] = useState(DEFAULT_ROOT_TYPE_NAME);
-  const [input, setInput] = useState("");
+  const [rootTypeName, setRootTypeName] = useToolState("rootTypeName", DEFAULT_ROOT_TYPE_NAME);
+  const [input, setInput] = useToolState("input", "");
   const [actionError, setActionError] = useState<string | null>(null);
   const result = useMemo(() => convertJsonToTypescript(input, rootTypeName), [input, rootTypeName]);
 

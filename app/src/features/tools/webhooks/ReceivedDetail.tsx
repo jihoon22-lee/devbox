@@ -1,7 +1,7 @@
-import { useState } from "react";
 import type { WebhookReceivedDetail } from "../../../rpc/gen/rpc";
 import { Button } from "../../../ui";
 import { CodeView } from "../../../ui/code/CodeView";
+import { useKept } from "../../../workbench/kept";
 import { useApiClosing } from "../api/editLock";
 export function ReceivedDetail({
   detail,
@@ -12,7 +12,7 @@ export function ReceivedDetail({
   onReplay: () => void;
   onFixture: (name: string) => void;
 }) {
-  const [name, setName] = useState("");
+  const [name, setName] = useKept("hook.fixture", "");
   const bytes = Uint8Array.from(atob(detail.bodyBase64), (c) => c.charCodeAt(0));
   let text: string;
   try {

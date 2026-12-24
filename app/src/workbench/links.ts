@@ -2,6 +2,8 @@ import { useRenameReport } from "../features/notes/renameReportStore";
 import { type Scope, useCurrentProject } from "../features/projects/store";
 import { revealRun } from "../features/runs/runReveal";
 import { sourceLink } from "../features/source/sourceLink";
+import { toolsSearch } from "../features/tools/search";
+import { useToolsView } from "../features/tools/toolsView";
 import { useLayout } from "../shell/layout";
 import { currentSection, goSection, showSection } from "./history";
 import { MOVED } from "./moved";
@@ -29,6 +31,7 @@ export const AGENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 export function readLink(pathname: string, search: Record<string, unknown>): Link | undefined {
   if (!MOVED.has(pathname)) return;
   if (pathname === "/notes") return noteLink(search);
+  if (pathname === "/tools") return toolsLink(search);
   let target: Target | undefined;
   if (pathname === "/runs") {
     target = parseTarget({ kind: "run", id: search.runId });
@@ -54,6 +57,17 @@ function noteLink({ path, rename }: Record<string, unknown>): Link | undefined {
     section: "/notes",
     ...(target && { target, place: "preview" as const }),
     ...(opId && { prepare: () => useRenameReport.getState().show(opId) }),
+  };
+}
+
+/** A bare address chooses the list only. */
+function toolsLink(search: Record<string, unknown>): Link | undefined {
+  const view = toolsSearch(search);
+  if (!Object.keys(view).length) return;
+  return {
+    section: "/tools",
+    target: { kind: "page", name: "tools" },
+    prepare: () => useToolsView.getState().show(view),
   };
 }
 

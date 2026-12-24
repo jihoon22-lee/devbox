@@ -7,8 +7,10 @@ import { useState } from "react";
 import type { CollectionRoot } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
 import { Button } from "../../../ui";
+import { useKept } from "../../../workbench/kept";
 import s from "./Api.module.css";
 import { SendFailure, useApiBackend } from "./backend";
+import { useAlive } from "./useAlive";
 import { useCollections } from "./useCollections";
 
 export interface RootChoice {
@@ -30,9 +32,10 @@ export const CHANGED_DURING_REVIEW = "검토하는 동안 파일이 바뀌었습
 const failureTitle = (error: unknown, fallback: string) =>
   error instanceof SendFailure ? messageText(error.code as never, error.detail, error.diagnosticId) : fallback;
 
-export function useProfileFile() {
+export function useProfileFile(name: "grpc" | "mcp") {
   const backend = useApiBackend();
-  const [file, setFile] = useState<LoadedFile | null>(null);
+  const alive = useAlive();
+  const [file, setFile] = useKept<LoadedFile | null>(`${name}.file`, null);
   const [notice, setNotice] = useState<string>();
   return {
     file,
@@ -43,6 +46,7 @@ export function useProfileFile() {
       setNotice(undefined);
       try {
         const read = await backend.read(root, path);
+        if (!alive.current) return null;
         const loaded = { root, path, digest: read.digest, reviewed: read.reviewed, text: read.text };
         setFile(loaded);
         return loaded;
@@ -57,6 +61,7 @@ export function useProfileFile() {
       try {
         await backend.review(file.root, file.path, file.digest);
         const again = await backend.read(file.root, file.path);
+        if (!alive.current) return null;
         if (again.digest !== file.digest) {
           setFile({ ...file, digest: again.digest, text: again.text, reviewed: again.reviewed });
           setNotice(CHANGED_DURING_REVIEW);

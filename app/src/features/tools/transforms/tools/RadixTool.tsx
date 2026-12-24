@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { downloadTextResult, ToolOutput, ToolTextField } from "../frame";
+import { useToolState } from "../frame/toolState";
 import { convertRadix, type RadixInputMode, type RadixOutputs } from "../lib/radix";
 
 const INPUT_MODES: ReadonlyArray<{ value: RadixInputMode; label: string }> = [
@@ -28,8 +29,8 @@ function combinedOutput(outputs: RadixOutputs): string {
 }
 
 export function RadixTool() {
-  const [mode, setMode] = useState<RadixInputMode>("auto");
-  const [input, setInput] = useState("");
+  const [mode, setMode] = useToolState<RadixInputMode>("mode", "auto");
+  const [input, setInput] = useToolState("input", "");
   const [actionError, setActionError] = useState<string | null>(null);
   const result = useMemo(() => convertRadix(input, mode), [input, mode]);
 

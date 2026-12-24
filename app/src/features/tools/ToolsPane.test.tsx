@@ -1,6 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
-import { ApiBackendProvider } from "./api/backend";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emptyDraft, setBodyKind } from "./api/model/draft";
 import { fileFromDraft } from "./api/model/fileDraft";
 import { prepareApiQuit } from "./api/quitGuard";
@@ -8,23 +7,24 @@ import { useApiTabs } from "./api/store";
 import { FakeBackend } from "./api/test-backend";
 import { bumpCollections } from "./api/useCollections";
 import { type ToolsSearch, toolsSearch } from "./search";
-import { ToolsView } from "./ToolsPage";
+import { renderTools, resetTools, showTools, stubWidth } from "./test-tools";
+import { useToolsView } from "./toolsView";
 
 afterEach(() => {
   cleanup();
   useApiTabs.getState().reset();
-  window.innerWidth = 1280;
+  vi.unstubAllGlobals();
 });
-function setup(search: ToolsSearch = { view: "api" }) {
-  render(
-    <ApiBackendProvider backend={new FakeBackend()}>
-      <ToolsView search={search} projectId={undefined} navigate={() => {}} />
-    </ApiBackendProvider>,
-  );
+beforeEach(resetTools);
+async function setup(search: ToolsSearch = { view: "api" }, backend = new FakeBackend()) {
+  const view = renderTools({ backend });
+  await screen.findByRole("heading", { name: "API 컬렉션" });
+  showTools(search);
+  return view;
 }
 
 it("tools_list_has_four_groups", async () => {
-  setup();
+  await setup();
   const list = screen.getByRole("complementary", { name: "목록" });
   const groups = within(list)
     .getAllByRole("heading", { level: 2 })
@@ -33,36 +33,19 @@ it("tools_list_has_four_groups", async () => {
   expect(await within(list).findByRole("tree", { name: "개인 컬렉션" })).toBeInTheDocument();
 });
 
-it("narrow_width_stacks_response_below", () => {
+it("narrow_width_stacks_response_below", async () => {
+  const pane = stubWidth(900);
   act(() => {
     useApiTabs.getState().openNew({ kind: "personal" });
   });
-  window.innerWidth = 1100;
-  setup();
-  expect(screen.getByRole("separator", { name: "요청·응답 크기 조절" })).toHaveAttribute(
-    "aria-orientation",
-    "vertical",
-  );
-  act(() => {
-    window.innerWidth = 1099;
-    window.dispatchEvent(new Event("resize"));
-  });
-  expect(screen.getByRole("separator", { name: "요청·응답 크기 조절" })).toHaveAttribute(
-    "aria-orientation",
-    "horizontal",
-  );
-  expect(screen.getByRole("separator", { name: "요청·응답 크기 조절" }).parentElement).toHaveAttribute(
-    "data-dir",
-    "column",
-  );
-  act(() => {
-    window.innerWidth = 1100;
-    window.dispatchEvent(new Event("resize"));
-  });
-  expect(screen.getByRole("separator", { name: "요청·응답 크기 조절" }).parentElement).toHaveAttribute(
-    "data-dir",
-    "row",
-  );
+  await setup();
+  const split = () => screen.getByRole("separator", { name: "요청·응답 크기 조절" });
+  expect(split()).toHaveAttribute("aria-orientation", "vertical");
+  pane.resize(700);
+  expect(split()).toHaveAttribute("aria-orientation", "horizontal");
+  expect(split().parentElement).toHaveAttribute("data-dir", "column");
+  pane.resize(760);
+  expect(split().parentElement).toHaveAttribute("data-dir", "row");
 });
 
 it.each([
@@ -76,7 +59,7 @@ it.each([
   const tabs = useApiTabs.getState();
   const key = tabs.openNew({ kind: "personal" });
   tabs.update(key, { draft: kind === "GraphQL" ? setBodyKind(emptyDraft(), "graphql") : emptyDraft() });
-  setup({ view: "api", tool });
+  await setup({ view: "api", tool });
   if (kind === "HTTP") expect(await screen.findByRole("button", { name: field })).toBeInTheDocument();
   else expect(await screen.findByLabelText(field)).toBeInTheDocument();
   for (const label of ["GraphQL 쿼리", "하위 프로토콜", "Last-Event-ID", "gRPC 대상", "연결 방식"]) {
@@ -90,15 +73,13 @@ it.each([
 });
 
 it("grpc_and_mcp_tools_open_from_the_list_and_search", async () => {
-  const seen: unknown[] = [];
-  const { rerender } = render(
-    <ApiBackendProvider backend={new FakeBackend()}>
-      <ToolsView search={{ view: "api" }} projectId={undefined} navigate={(next) => seen.push(next)} />
-    </ApiBackendProvider>,
-  );
+  await setup();
   const list = screen.getByRole("complementary", { name: "목록" });
-  within(list).getByRole("button", { name: "gRPC" }).click();
-  within(list).getByRole("button", { name: "MCP 서버 시험" }).click();
+  const seen: unknown[] = [];
+  for (const name of ["gRPC", "MCP 서버 시험"]) {
+    act(() => within(list).getByRole("button", { name }).click());
+    seen.push(useToolsView.getState().view);
+  }
   expect(seen).toEqual([
     { view: "api", tool: "grpc" },
     { view: "api", tool: "mcp" },
@@ -109,17 +90,13 @@ it("grpc_and_mcp_tools_open_from_the_list_and_search", async () => {
     ["grpc", "gRPC 대상"],
     ["mcp", "연결 방식"],
   ] as const) {
-    rerender(
-      <ApiBackendProvider backend={new FakeBackend()}>
-        <ToolsView search={{ view: "api", tool }} projectId={undefined} navigate={() => {}} />
-      </ApiBackendProvider>,
-    );
+    showTools({ view: "api", tool });
     expect(await screen.findByLabelText(label)).toBeInTheDocument();
   }
 });
 
-it("tools_list_environment_summary_names_the_current_environment", () => {
-  setup();
+it("tools_list_environment_summary_names_the_current_environment", async () => {
+  await setup();
   expect(screen.getByText("환경 · 없음")).toBeInTheDocument();
   act(() => useApiTabs.getState().setEnvironment({ name: "dev", variables: [] }));
   expect(screen.getByText("환경 · dev")).toBeInTheDocument();
@@ -142,19 +119,16 @@ it.each(["same", "other", "none"])(
           release = () => resolve({ text, digest, reviewed: true });
         }),
     );
-    const view = (path?: string) => (
-      <ApiBackendProvider backend={backend}>
-        <ToolsView search={{ view: "api", root: "personal", path }} projectId={undefined} navigate={() => {}} />
-      </ApiBackendProvider>
-    );
-    const { rerender } = render(view(first));
+    const view = (path?: string) => showTools({ view: "api", root: "personal", path });
+    await setup({ view: "api" }, backend);
+    view(first);
     expect(backend.read).toHaveBeenCalledOnce();
     const owner = new AbortController();
     try {
       act(() => {
         expect(prepareApiQuit(owner.signal)).toBeUndefined();
       });
-      rerender(view(next));
+      view(next);
       await act(async () => release());
       expect(useApiTabs.getState().tabs).toHaveLength(0);
       expect(backend.read).toHaveBeenCalledOnce();
@@ -182,11 +156,7 @@ it("a collection click from before quit cannot replace a new name draft after ro
       }),
   );
   useApiTabs.getState().openNew(root);
-  render(
-    <ApiBackendProvider backend={backend}>
-      <ToolsView search={{ view: "api" }} projectId={undefined} navigate={() => {}} />
-    </ApiBackendProvider>,
-  );
+  await setup({ view: "api" }, backend);
   fireEvent.click(await screen.findByRole("treeitem", { name: "first" }));
   expect(backend.read).toHaveBeenCalledOnce();
   const owner = new AbortController();
@@ -225,11 +195,7 @@ it.each(["edited", "composing"])("a route retry cannot discard a new name (%s)",
     act(() => {
       expect(prepareApiQuit(owner.signal)).toBeUndefined();
     });
-    render(
-      <ApiBackendProvider backend={backend}>
-        <ToolsView search={{ view: "api", root: "personal", path }} projectId={undefined} navigate={() => {}} />
-      </ApiBackendProvider>,
-    );
+    await setup({ view: "api", root: "personal", path }, backend);
     expect(backend.read).not.toHaveBeenCalled();
   } finally {
     await act(async () => owner.abort());

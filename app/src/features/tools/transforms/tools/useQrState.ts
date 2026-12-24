@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { downloadBinaryResult, downloadTextResult } from "../frame";
+import { useToolState } from "../frame/toolState";
 import { generateQr } from "../lib/browser";
 import {
   type GenerateQrRequest,
@@ -13,15 +14,15 @@ import {
 } from "../lib/qr";
 import { EMPTY_WIFI, FIXED_ACTION_ERROR } from "./qrConfiguration";
 export function useQrState() {
-  const [preset, setPreset] = useState<QrPreset>("text");
-  const [text, setText] = useState("");
-  const [url, setUrl] = useState("");
-  const [wifi, setWifi] = useState<WifiRequest>(EMPTY_WIFI);
-  const [versionText, setVersionText] = useState("auto");
-  const [errorCorrection, setErrorCorrection] = useState<QrErrorCorrection>("M");
-  const [sizeText, setSizeText] = useState("512");
-  const [quietZoneText, setQuietZoneText] = useState("4");
-  const [result, setResult] = useState<QrResult | null>(null);
+  const [preset, setPreset] = useToolState<QrPreset>("preset", "text");
+  const [text, setText] = useToolState("text", "");
+  const [url, setUrl] = useToolState("url", "");
+  const [wifi, setWifi] = useToolState<WifiRequest>("wifi", EMPTY_WIFI);
+  const [versionText, setVersionText] = useToolState("versionText", "auto");
+  const [errorCorrection, setErrorCorrection] = useToolState<QrErrorCorrection>("errorCorrection", "M");
+  const [sizeText, setSizeText] = useToolState("sizeText", "512");
+  const [quietZoneText, setQuietZoneText] = useToolState("quietZoneText", "4");
+  const [result, setResult] = useToolState<QrResult | null>("result", null);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);

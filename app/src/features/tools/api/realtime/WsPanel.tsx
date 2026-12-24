@@ -1,11 +1,12 @@
 /** WebSocket 도구: 대상·하위 프로토콜 → [연결 열기] → 메시지 목록·보내기·닫기. 화면을 떠나면 연결을 닫는다. */
 import { useState } from "react";
 import { Banner, Button } from "../../../../ui";
+import { useKept } from "../../../../workbench/kept";
 import s from "../Api.module.css";
 import { useApiTabs } from "../store";
 import { MessageComposer } from "./MessageComposer";
 import { MessageList } from "./MessageList";
-import { failureText, type Target, targetVariables, wsParams } from "./messages";
+import { failureText, LEFT_CONNECTION, type Target, targetVariables, wsParams } from "./messages";
 import { TargetFields } from "./TargetFields";
 import { useRealtime } from "./useRealtime";
 
@@ -25,10 +26,10 @@ export const emptyTarget = (): Target => ({
 });
 
 export function WsPanel() {
-  const [target, setTarget] = useState(emptyTarget);
-  const [subprotocols, setSubprotocols] = useState("");
+  const [target, setTarget] = useKept("ws.target", emptyTarget);
+  const [subprotocols, setSubprotocols] = useKept("ws.subprotocols", "");
   const [notice, setNotice] = useState<string>();
-  const rt = useRealtime();
+  const rt = useRealtime("ws");
   const busy = rt.log.status === "connecting" || rt.log.status === "open";
   const connect = () => {
     const { environment, session } = useApiTabs.getState();
@@ -63,6 +64,7 @@ export function WsPanel() {
           {rt.log.protocol ? ` · ${rt.log.protocol}` : ""}
         </span>
       </div>
+      {rt.left && <Banner tone="info">{LEFT_CONNECTION}</Banner>}
       {notice && <Banner tone="warn">{notice}</Banner>}
       {failure && <Banner tone="danger">{failure}</Banner>}
       <MessageList log={rt.log} label="WebSocket 메시지" />

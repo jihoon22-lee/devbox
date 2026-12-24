@@ -11,6 +11,8 @@ import { sendVariables } from "../sendState";
 import type { ActiveEnvironment } from "../store";
 import { ENV_REVIEW_BLOCK } from "../useSend";
 
+/** Shown when a hidden tab ended a connection. Nothing connects again by itself. */
+export const LEFT_CONNECTION = "화면을 떠나 연결을 닫았습니다. 다른 화면과 함께 보려면 칸을 나누세요.";
 export const MAX_ENTRIES = 5_000;
 export const MAX_ENTRY_BYTES = 16 * 1024 * 1024;
 /** 데몬 상한과 같다(`realtime/ws.rs` MAX_MESSAGE_BYTES). */

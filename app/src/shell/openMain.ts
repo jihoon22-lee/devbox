@@ -3,6 +3,7 @@ import { useAgentsUi } from "../features/agents/ui";
 import { useDocuments } from "../features/documents/store";
 import { SETTINGS_TABS, type SettingsTab } from "../features/settings/open";
 import { openNewTerminal } from "../features/terminal/newTerminal";
+import { hasToolInput } from "../features/tools/transforms/frame/toolState";
 import {
   type HandoffSource,
   MAX_HANDOFF_BYTES,
@@ -148,6 +149,8 @@ function navigation(value: unknown, showAgent: (id?: string) => void) {
         label: "선택을 변환 도구로 보내기",
         title: "분리 창에서 선택한 내용을 열까요?",
         confirmLabel: "변환 도구에서 열기",
+        // The text replaces what a converter holds, also one in a hidden tab.
+        replacesToolInput: true,
         run: () => void sendToTransforms(text, source),
       };
   }
@@ -178,7 +181,8 @@ export function receiveMainNavigation(
     // A composition counts too for a link: the question below would take the focus from it.
     const covered = action.addsBehind ? interrupted() : !!document.querySelector(OPEN_POPUP);
     if (covered && !action.addsBehind) return;
-    if (covered || action.kind === "overlay" || !mayReplaceInput()) {
+    const loses = mayReplaceInput() || (action.replacesToolInput && hasToolInput());
+    if (covered || action.kind === "overlay" || !loses) {
       action.run();
       return;
     }

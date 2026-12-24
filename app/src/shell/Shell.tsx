@@ -22,6 +22,7 @@ import { SourceSession } from "../features/source/session";
 import { useShellPanes } from "../features/terminal/shellPanes";
 import { TerminalCommands } from "../features/terminal/TerminalCommands";
 import { ToolsCommands } from "../features/tools/ToolsCommands";
+import { ToolsSession } from "../features/tools/ToolsSession";
 import { useRpcSession } from "../rpc/RpcProvider";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { ToastHost } from "../ui/Toast";
@@ -146,13 +147,14 @@ export function Shell() {
   useEffect(() => restorePreferences(), []);
   useShellKeys({ label, router, forward, showPalette, openProjects: setProjects });
   useBottomTabs(router);
+  const screens = <RouterProvider router={router} />;
   return (
     <ProjectDataProvider>
       <AgentDataProvider>
         {ownsAttention && <AttentionBridge location={attentionLocation} />}
         <ActivityUplink />
         <WorkspaceOwner value={ownsAttention}>
-          <RouterProvider router={router} />
+          {ownsAttention ? <ToolsSession>{screens}</ToolsSession> : screens}
         </WorkspaceOwner>
         <AgentCommands
           forward={forward}
@@ -183,7 +185,7 @@ export function Shell() {
             )}
             <ShellPanes />
             <TerminalCommands />
-            <ToolsCommands navigate={(search) => router.navigate({ to: "/tools", search })} />
+            <ToolsCommands />
             <SearchCommands navigate={() => void router.navigate({ to: "/search" })} />
             <SettingsCommands paletteOpen={palette} onLaunched={showLaunched} />
             <CommandPalette

@@ -8,6 +8,7 @@ import { GitPane } from "../features/source/GitPane";
 import { openNewTerminal } from "../features/terminal/newTerminal";
 import { openPopout } from "../features/terminal/popout";
 import { TerminalPane } from "../features/terminal/TerminalPane";
+import { ToolsPane } from "../features/tools/ToolsPane";
 import { useStartSource } from "../shell/startSource";
 import { Button, EmptyState } from "../ui";
 import { sourceOfEmpty } from "./menus";
@@ -75,6 +76,8 @@ export const KINDS: PaneKinds = {
     render: (target) =>
       target.name === "system" ? (
         <SystemPane />
+      ) : target.name === "tools" ? (
+        <ToolsPane />
       ) : (
         <CannotOpen onClose={() => void closeTargets([`page:${target.name}`])} />
       ),

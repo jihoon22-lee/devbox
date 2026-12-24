@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ToolOutput, ToolTextArea, ToolTextField } from "../frame";
+import { useToolState } from "../frame/toolState";
 import { useTransformInput } from "../handoff";
 import { verifyJwt } from "../lib/browser";
 import {
@@ -41,12 +42,12 @@ const STATUS_LABELS: Readonly<Record<JwtVerificationStatus, string>> = {
  * was checked, and the key field is never persisted or copied automatically.
  */
 export function JwtDecoder() {
-  const [token, setToken] = useState(useTransformInput()?.text ?? "");
-  const [key, setKey] = useState("");
-  const [keyEncoding, setKeyEncoding] = useState<JwtKeyEncoding>("utf8");
-  const [output, setOutput] = useState("");
+  const [token, setToken] = useToolState("token", useTransformInput()?.text ?? "");
+  const [key, setKey] = useToolState("key", "");
+  const [keyEncoding, setKeyEncoding] = useToolState<JwtKeyEncoding>("keyEncoding", "utf8");
+  const [output, setOutput] = useToolState("output", "");
   const [error, setError] = useState<string | null>(null);
-  const [status, setStatus] = useState<JwtVerificationStatus>("unverified");
+  const [status, setStatus] = useToolState<JwtVerificationStatus>("status", "unverified");
   const [running, setRunning] = useState(false);
   const sequence = useRef(0);
   const runningRef = useRef(false);

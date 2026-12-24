@@ -2,14 +2,18 @@
 import { useEffect, useRef, useState } from "react";
 import type { CollectionRoot, Pair } from "../../../rpc/gen/rpc";
 import { localizedError, messageText } from "../../../rpc/messages";
-import { Button } from "../../../ui";
+import { Banner, Button } from "../../../ui";
+import { useKept } from "../../../workbench/kept";
 import s from "./Api.module.css";
 import { SendFailure, useApiBackend } from "./backend";
 import { RunPlanView } from "./RunPlanView";
 import { MAX_RUN_DELAY_MS, type RunEntry, type RunStep, type RunSummary, runCollection } from "./runner/runner";
 import type { Session } from "./runner/session";
 import { toApiResponse } from "./sendEvents";
+import { rootKey } from "./store";
+import { useAlive } from "./useAlive";
 
+const LEFT = "화면을 떠나 실행을 멈췄습니다. 다른 화면과 함께 보려면 칸을 나누세요.";
 const STATUS: Record<RunStep["status"], string> = { passed: "통과", failed: "실패", error: "오류", skipped: "건너뜀" };
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -38,22 +42,39 @@ export function RunnerPanel({
   root?: CollectionRoot;
 }) {
   const backend = useApiBackend();
-  const [order, setOrder] = useState(entries);
-  const [steps, setSteps] = useState<RunStep[]>([]);
-  const [summary, setSummary] = useState<RunSummary>();
-  const [stopOnFailure, setStopOnFailure] = useState(false);
-  const [delayMs, setDelayMs] = useState(0);
+  const name = `run.${root ? rootKey(root) : ""}`;
+  // Request IDs: files read anew keep the chosen order.
+  const [ids, setIds] = useKept<string[]>(`${name}.order`, []);
+  const [steps, setSteps] = useKept<RunStep[]>(`${name}.steps`, []);
+  const [summary, setSummary] = useKept<RunSummary | undefined>(`${name}.summary`, undefined);
+  const [stopOnFailure, setStopOnFailure] = useKept(`${name}.stopOnFailure`, false);
+  const [delayMs, setDelayMs] = useKept(`${name}.delayMs`, 0);
   const [error, setError] = useState<string>();
-  const [runId, setRunId] = useState<string>();
+  const [runId, setRunId] = useKept<string | undefined>(`${name}.runId`, undefined);
+  const [left, setLeft] = useKept(`${name}.left`, false);
+  const alive = useAlive();
   const [running, setRunning] = useState(false);
   const controller = useRef<AbortController>(undefined);
-  useEffect(() => setOrder(entries), [entries]);
-  useEffect(() => () => controller.current?.abort(), []);
+  const rank = (entry: RunEntry) => {
+    const at = ids.indexOf(entry.id);
+    return at < 0 ? ids.length : at;
+  };
+  // Sorting keeps the files' own order for the ones that are new.
+  const order = entries.toSorted((a, b) => rank(a) - rank(b));
+  useEffect(
+    () => () => {
+      if (!controller.current) return;
+      controller.current.abort();
+      setLeft(true);
+    },
+    [setLeft],
+  );
   const names = new Map(order.map((entry) => [entry.id, entry.name]));
 
   async function run() {
     const abort = new AbortController();
     controller.current = abort;
+    setLeft(false);
     setSteps([]);
     setSummary(undefined);
     setError(undefined);
@@ -84,9 +105,10 @@ export function RunnerPanel({
             ),
         },
         abort.signal,
-        (step) => setSteps((previous) => [...previous, step]),
+        // After leaving, what the stopped run still reports is not a result.
+        (step) => alive.current && setSteps((previous) => [...previous, step]),
       );
-      setSummary(result);
+      if (alive.current) setSummary(result);
     } catch (failure) {
       if (abort.signal.aborted || (failure instanceof Error && failure.message === "cancelled")) {
         setError("실행을 중지했습니다.");
@@ -95,7 +117,7 @@ export function RunnerPanel({
       } else {
         setError(localizedError(failure, "실행하지 못했습니다."));
       }
-      setSummary(undefined);
+      if (alive.current) setSummary(undefined);
     } finally {
       controller.current = undefined;
       setRunning(false);
@@ -112,7 +134,7 @@ export function RunnerPanel({
       .join(", ");
   return (
     <div className={s.pane}>
-      <RunPlanView entries={order} disabled={running} onReorder={setOrder} />
+      <RunPlanView entries={order} disabled={running} onReorder={(next) => setIds(next.map((entry) => entry.id))} />
       <div className={s.bar}>
         <label className={s.bar}>
           <input type="checkbox" checked={stopOnFailure} onChange={(event) => setStopOnFailure(event.target.checked)} />
@@ -137,6 +159,7 @@ export function RunnerPanel({
           </Button>
         )}
       </div>
+      {left && <Banner tone="info">{LEFT}</Banner>}
       {error && <p role="alert">{error}</p>}
       {(steps.length > 0 || summary) && (
         <table className={s.results} aria-label="실행 결과">

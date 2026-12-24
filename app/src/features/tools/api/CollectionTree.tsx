@@ -2,6 +2,9 @@
 import { useState } from "react";
 import type { CollectionRoot } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
+import { startedHere } from "../../../workbench/input";
+import { interrupted } from "../../../workbench/open";
+import { openTools, useToolsView } from "../toolsView";
 import s from "./Api.module.css";
 import { SendFailure, useApiBackend } from "./backend";
 import { beginApiRead } from "./editLock";
@@ -21,10 +24,16 @@ export function CollectionTree({ root, label }: { root: CollectionRoot; label?: 
     const current = beginApiRead();
     if (!current) return;
     setError(undefined);
+    const stayed = startedHere();
+    const before = useToolsView.getState().view;
     try {
       const file = await backend.read(root, path);
       if (!current()) return;
       useApiTabs.getState().openFile(root, path, file.text, file.digest, file.reviewed);
+      // Another panel chosen meanwhile stays: switching away from it would end its connection.
+      const now = useToolsView.getState().view;
+      if (now !== before && ((now.view ?? "api") !== "api" || now.tool)) return;
+      openTools({ view: "api" }, { show: stayed() && !interrupted() ? "visible" : "behind" });
     } catch (failure) {
       if (!current()) return;
       const code = failure instanceof SendFailure ? failure.code : "internal";

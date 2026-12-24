@@ -1,16 +1,15 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import type { CollectionRoot } from "../../rpc/gen/rpc";
-import { ApiBackendProvider } from "./api/backend";
+import { useCurrentProject } from "../projects/store";
 import { resetEnvDrafts } from "./api/EnvEditor";
 import { emptyDraft, setAuthKind, updateAuth } from "./api/model/draft";
 import { fileFromDraft } from "./api/model/fileDraft";
 import { useApiTabs } from "./api/store";
 import { FakeBackend, textResponse } from "./api/test-backend";
 import type { ToolsSearch } from "./search";
-import { ToolsView } from "./ToolsPage";
+import { renderTools, resetTools, showTools } from "./test-tools";
 
 const project = { kind: "project", projectId: "owned-project" } as const;
 const personal = { kind: "personal" } as const;
@@ -18,10 +17,15 @@ const name = (root: CollectionRoot) => root.kind;
 const credential = (root: CollectionRoot) => `OWNED_${name(root).toUpperCase()}_ONLY_CREDENTIAL`;
 const endpoint = (root: CollectionRoot) => `https://${name(root)}-fixture.invalid/receive`;
 const active = () => useApiTabs.getState().environment;
+beforeEach(() => {
+  resetTools();
+  useCurrentProject.setState({ id: project.projectId });
+});
 afterEach(() => {
   cleanup();
   resetEnvDrafts();
   useApiTabs.getState().reset();
+  useCurrentProject.setState({ id: undefined });
 });
 
 async function setup(tabRoot: CollectionRoot = project) {
@@ -45,20 +49,12 @@ async function setup(tabRoot: CollectionRoot = project) {
     );
   }
   useApiTabs.getState().openNew(tabRoot);
-  let navigate!: (search: ToolsSearch) => void;
-  function Harness() {
-    const [search, setSearch] = useState<ToolsSearch>({ view: "api" });
-    navigate = setSearch;
-    return (
-      <ApiBackendProvider backend={backend}>
-        <ToolsView projectId={project.projectId} search={search} navigate={setSearch} />
-      </ApiBackendProvider>
-    );
-  }
-  render(<Harness />);
+  renderTools({ backend });
+  await screen.findByRole("heading", { name: "API 컬렉션" });
+  showTools({ view: "api" });
   const user = userEvent.setup();
   await user.click(screen.getByText(/^환경 · /, { selector: "summary" }));
-  return { backend, user, route: (search: ToolsSearch) => act(() => navigate(search)) };
+  return { backend, user, route: (search: ToolsSearch) => showTools(search) };
 }
 async function select(root: CollectionRoot, review = true) {
   const user = userEvent.setup();

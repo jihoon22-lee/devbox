@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { messageFor } from "../../../rpc/messages";
 import { Banner, Button, ConfirmDialog, Tabs } from "../../../ui";
+import { useKept } from "../../../workbench/kept";
 import s from "./Api.module.css";
 import { AuthEditor } from "./AuthEditor";
 import { BodyEditor } from "./BodyEditor";
@@ -39,7 +40,10 @@ function rowErrors(tab: ApiTab, list: keyof typeof ROWS): Record<number, string>
 
 export function RequestEditor({ tab }: { tab: ApiTab }) {
   const editor = useApiEditor();
-  const [section, setSection] = useState<Section>(() => (tab.draft.bodyKind === "graphql" ? "body" : "query"));
+  // One pane shows every request, so each names its own tab.
+  const [section, setSection] = useKept<Section>(`api.section:${tab.id}`, () =>
+    tab.draft.bodyKind === "graphql" ? "body" : "query",
+  );
   const [confirmReload, setConfirmReload] = useState<ApiTab>();
   const setDraft = (draft: RequestDraft) => useApiTabs.getState().setDraftById(tab.id, draft);
   const environment = useApiTabs((state) => state.environment);

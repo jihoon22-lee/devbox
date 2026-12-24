@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { localizedError } from "../../../../rpc/messages";
 import { ToolOutput, ToolTextArea, ToolTextField } from "../frame";
+import { useToolState } from "../frame/toolState";
 import { type RegexResult, runRegex, segments } from "../lib/regex";
 export function RegexTool() {
-  const [pattern, setPattern] = useState("");
-  const [flags, setFlags] = useState("u");
-  const [text, setText] = useState("");
+  const [pattern, setPattern] = useToolState("pattern", "");
+  const [flags, setFlags] = useToolState("flags", "u");
+  const [text, setText] = useToolState("text", "");
   const [result, setResult] = useState<RegexResult>({ matches: [], truncated: false });
   const [error, setError] = useState("");
   const [running, setRunning] = useState(false);

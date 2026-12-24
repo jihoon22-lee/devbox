@@ -63,7 +63,6 @@ test("the bottom shell is the active pane while it was focused last; other panel
   expect(activeSource()).toEqual({ kind: "terminal", id: "main" });
   for (const [name, path] of [
     ["에이전트", "/agents"],
-    ["도구", "/tools"],
     ["설정", "/settings"],
   ] as const) {
     fireEvent.click(screen.getByRole("button", { name }));
