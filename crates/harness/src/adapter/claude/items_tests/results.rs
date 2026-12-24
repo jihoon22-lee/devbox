@@ -95,3 +95,45 @@ fn a_file_written_over_shows_what_changed() {
     );
     assert_eq!(changed(json!([])), files("/g", edit, "", done));
 }
+
+#[test]
+fn every_character_written_into_a_file_is_shown() {
+    let odd = "rm x\rsafe\n\u{1b}]0;\nx\u{202e}y";
+    let written = "rm x\\u{d}safe\n\\u{1b}]0;\nx\\u{202e}y";
+    let closed = |name: &str, input: Value, result: Value| {
+        let mut drive = working();
+        drive.line(&uses("a", name, input));
+        let step = drive.line(&came(
+            "a",
+            "done",
+            false,
+            json!({"tool_use_result": result}),
+        ));
+        body(&step.events[0]).clone()
+    };
+
+    let wrote = closed(
+        "Write",
+        json!({"file_path": "/f", "content": odd}),
+        json!({"type": "create", "filePath": "/f", "content": odd}),
+    );
+    let lines: String = written.lines().map(|line| format!("+{line}\n")).collect();
+    let diff = format!("@@ -0,0 +1,3 @@\n{lines}");
+    assert_eq!(
+        wrote,
+        files("/f", ChatFileChange::Add, &diff, ItemStatus::Done)
+    );
+
+    let hunk = json!({"oldStart": 1, "oldLines": 0, "newStart": 1, "newLines": 3,
+        "lines": ["+rm x\rsafe", "+\u{1b}]0;", "+x\u{202e}y"]});
+    let edited = closed(
+        "Edit",
+        json!({"file_path": "/f", "old_string": "", "new_string": odd}),
+        json!({"filePath": "/f", "structuredPatch": [hunk]}),
+    );
+    let diff = format!("@@ -1,0 +1,3 @@\n{lines}");
+    assert_eq!(
+        edited,
+        files("/f", ChatFileChange::Edit, &diff, ItemStatus::Done)
+    );
+}

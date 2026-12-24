@@ -4,7 +4,7 @@ use super::items::{Held, OpenItem, files, marked};
 use super::{Session, wire};
 use crate::adapter::diff::whole;
 use crate::adapter::{Event, ItemUpdate, Step};
-use crate::model::text::{clean, short_id};
+use crate::model::text::{clean, patch, short_id};
 use crate::model::{ChatFileChange, ChatItemBody, ChatOutput, ItemStatus};
 use serde_json::value::RawValue;
 
@@ -73,7 +73,7 @@ fn exit_code(text: &str) -> Option<(i32, &str)> {
     Some((code.parse().ok()?, rest))
 }
 
-fn patch(hunks: &[wire::Hunk]) -> String {
+fn hunked(hunks: &[wire::Hunk]) -> String {
     let mut diff = String::new();
     for hunk in hunks {
         let number = |n: Option<u64>| n.unwrap_or_default();
@@ -96,11 +96,12 @@ fn patch(hunks: &[wire::Hunk]) -> String {
 /// result's replaces: a hook may have changed the input.
 fn changed(done: &wire::Done, path: &str) -> ChatItemBody {
     let (change, diff, actual) = if let Some(notebook) = &done.notebook_path {
-        let old = marked(done.old_source.as_deref().unwrap_or_default(), '-');
-        let new = marked(done.new_source.as_deref().unwrap_or_default(), '+');
+        // First, since `marked` and `whole` take the line endings apart.
+        let old = marked(&patch(done.old_source.as_deref().unwrap_or_default()), '-');
+        let new = marked(&patch(done.new_source.as_deref().unwrap_or_default()), '+');
         (ChatFileChange::Edit, old + &new, Some(notebook))
     } else if done.kind.as_deref() == Some("create") {
-        let content = texts(done.content.as_deref());
+        let content = patch(&texts(done.content.as_deref()));
         (
             ChatFileChange::Add,
             whole(&content, '+'),
@@ -108,10 +109,11 @@ fn changed(done: &wire::Done, path: &str) -> ChatItemBody {
         )
     } else {
         let hunks = done.structured_patch.as_deref().unwrap_or_default();
-        (ChatFileChange::Edit, patch(hunks), done.file_path.as_ref())
+        let diff = patch(&hunked(hunks));
+        (ChatFileChange::Edit, diff, done.file_path.as_ref())
     };
     let path = actual.map_or(path, String::as_str);
-    files(path, change, clean(&diff), ItemStatus::Done)
+    files(path, change, diff, ItemStatus::Done)
 }
 
 impl Session {
