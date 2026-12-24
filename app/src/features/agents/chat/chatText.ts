@@ -1,4 +1,5 @@
 import type {
+  ChatChoice,
   ChatFailure,
   ChatFileChange,
   ChatItemBody,
@@ -137,4 +138,16 @@ export function changeText(change: ChatFileChange): string {
     case "move":
       return `이동 → ${change.to}`;
   }
+}
+
+const CHOICE: Record<ChatChoice, string> = {
+  allowOnce: "이번만 허용",
+  allowChat: "이 대화에서 계속 허용",
+  refuse: "거절",
+  refuseAndStop: "거절하고 중단",
+  accept: "확인",
+};
+
+export function choiceLabel(choice: ChatChoice): string {
+  return CHOICE[choice];
 }

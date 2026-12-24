@@ -16,6 +16,8 @@ export interface ChatView {
   loadOlder(): void;
   /** Reads older rows until the row at `position` is in `items`. False: there is no such row. */
   load(position: number): Promise<boolean>;
+  /** Reads that one row again, if it is held. Ends once the answer is in `items`. */
+  reread(position: number): Promise<void>;
   conversation?: ChatConversation;
   /**
    * What became of an instruction that is not in `conversation.queue.items`. The state and the rows
@@ -237,6 +239,11 @@ function follow(
 
   return {
     sync,
+    async reread(position: number) {
+      await run(async () => {
+        if (holds(position)) await again(position);
+      });
+    },
     /** Reads the changes without a notice. */
     check: () => void run(asked > covered ? catchUp : changes),
     loadOlder() {
@@ -367,6 +374,7 @@ export function useChat(id: string, atEnd: { readonly current: boolean }): ChatV
   );
   const loadOlder = useCallback(() => reader.current?.loadOlder(), []);
   const load = useCallback((position: number) => reader.current?.load(position) ?? Promise.resolve(false), []);
+  const reread = useCallback((position: number) => reader.current?.reread(position) ?? Promise.resolve(), []);
   const { refetch } = conversation;
   const retry = useCallback(() => {
     reader.current?.sync();
@@ -383,6 +391,7 @@ export function useChat(id: string, atEnd: { readonly current: boolean }): ChatV
     hasOlder: view.timeline.more,
     loadOlder,
     load,
+    reread,
     conversation: conversation.data,
     gone,
     loading: !view.loaded && !error,

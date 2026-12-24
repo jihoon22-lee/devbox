@@ -277,3 +277,41 @@ test("a failure is told for a failed task only", async () => {
   await mount({ process: "starting", failure: { type: "lost" } }, chatTask("c", "preparing"));
   expect(line()).toBe("대화를 여는 중…");
 });
+
+test("a_request_far_above_is_shown", async () => {
+  const rows: ChatTimeline = {
+    items: [{ ...history.items[0]!, position: 200 }],
+    change: 1,
+    more: true,
+  };
+  const wire = await mount({ requests: [3] }, chatTask("c"), rows);
+  expect(screen.getByText("답을 기다리는 요청 1개")).toBeInTheDocument();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "요청 보기" })));
+  await waitFor(() => expect(wire.requests("agents.timeline").at(-1)).toMatchObject({ params: { before: 200 } }));
+  await act(async () =>
+    wire.reply("agents.timeline", {
+      items: [
+        {
+          position: 3,
+          atMs: 3,
+          turn: null,
+          open: true,
+          body: {
+            kind: "request",
+            id: "q",
+            ask: { type: "permission", action: "command", subject: "make far", files: [] },
+            answers: ["refuse"],
+            complete: true,
+            state: { type: "open" },
+          },
+          part: 0,
+          shown: "s",
+        },
+      ],
+      change: 1,
+      more: false,
+    }),
+  );
+  expect(await screen.findByText("make far")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "거절" })).toBeInTheDocument();
+});

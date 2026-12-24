@@ -1,0 +1,227 @@
+import { createContext, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { RpcError } from "../../../rpc/client";
+import type {
+  ChatAnswer,
+  ChatAsk,
+  ChatChoice,
+  ChatConversation,
+  ChatItemBody,
+  PermissionAction,
+  RequestState,
+  TimelineItem,
+} from "../../../rpc/gen/rpc";
+import { messageText } from "../../../rpc/messages";
+import { useRpcMutation } from "../../../rpc/query";
+import { useRpcSession } from "../../../rpc/RpcProvider";
+import { useKept } from "../../../workbench/kept";
+import { toAnswer } from "./answer";
+import { CardButton } from "./CardButton";
+import s from "./Chat.module.css";
+import type { ListPlace } from "./ChatItems";
+import { changeText, choiceLabel } from "./chatText";
+import { QuestionForm } from "./QuestionForm";
+import { asRpcError } from "./submission";
+
+/** What the cards of an open task answer with. Without it a conversation is only read. */
+export interface Answering {
+  task: string;
+  conversation?: ChatConversation;
+  reread(position: number): Promise<void>;
+  /** Puts a text at the end of the draft and goes to the composer. */
+  compose(text: string): void;
+}
+export const AnsweringContext = createContext<Answering | undefined>(undefined);
+
+/** A card that was just drawn or moved takes no yes: the press was aimed at what stood there. */
+const SETTLE_MS = 500;
+
+const TITLE: Record<PermissionAction, string> = {
+  command: "명령을 실행하려고 합니다",
+  files: "파일을 바꾸려고 합니다",
+  access: "권한을 더 요청합니다",
+  tool: "도구를 쓰려고 합니다",
+};
+const DONE: Record<ChatChoice, string> = {
+  allowOnce: "허용함",
+  allowChat: "이 대화에서 계속 허용함",
+  refuse: "거절함",
+  refuseAndStop: "거절함",
+  accept: "답함",
+};
+const refuses = (choice: ChatChoice) => choice === "refuse" || choice === "refuseAndStop";
+
+function stateLine(state: RequestState) {
+  switch (state.type) {
+    case "open":
+      return "답을 기다립니다";
+    case "answering":
+      return "답을 보내는 중…";
+    case "answered":
+      return state.answer.type === "choice" ? DONE[state.answer.choice] : "답함";
+    case "gone":
+      return "답하지 않고 끝난 요청입니다";
+  }
+}
+
+/** Everything that is asked, unfolded. */
+function Asked({ ask, form }: { ask: ChatAsk; form: boolean }) {
+  if (ask.type === "question")
+    return (
+      <>
+        {ask.asker && <p className={s.note}>{ask.asker}</p>}
+        <div className={s.text}>{ask.text}</div>
+        {!form && (
+          <ul className={s.files}>
+            {ask.fields.map((field, index) => (
+              <li key={index}>{field.label || field.name}</li>
+            ))}
+          </ul>
+        )}
+      </>
+    );
+  return (
+    <>
+      <strong>{TITLE[ask.action]}</strong>
+      <div className={s.code}>{ask.subject}</div>
+      {ask.folder && <p className={s.note}>{ask.folder}</p>}
+      {ask.reason && <div className={s.text}>{ask.reason}</div>}
+      {ask.files.length > 0 && (
+        <ul className={s.files}>
+          {ask.files.map((file, index) => (
+            <li key={index}>
+              <span>
+                {changeText(file.change)} {file.path}
+              </span>
+              {file.leftOut > 0 && <p className={s.note}>가운데 {Math.ceil(file.leftOut / 1024)}KB를 줄였습니다</p>}
+              <div className={s.code}>{file.diff}</div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+type Request = Extract<ChatItemBody, { kind: "request" }>;
+
+/** The buttons of an open request. */
+function Answers({
+  item,
+  body,
+  place,
+  chat,
+  failure,
+  onFailure,
+}: {
+  item: TimelineItem;
+  body: Request;
+  place: ListPlace;
+  chat: Answering;
+  failure?: RpcError;
+  onFailure(error: RpcError | undefined): void;
+}) {
+  const { client, state } = useRpcSession();
+  const respond = useRpcMutation("agents.respond");
+  const [locked, setLocked] = useState(false);
+  /** How often the daemon had greeted when an answer was lost. */
+  const [lost, setLost] = useState<number>();
+  const armed = useRef(0);
+  const { shown } = item;
+  const { conversation, reread } = chat;
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Counted again when what is shown changes.
+  useLayoutEffect(() => {
+    armed.current = performance.now();
+  }, [shown]);
+  const unlock = useRef(() => {
+    armed.current = performance.now();
+    setLocked(false);
+  }).current;
+  // The row is read once the daemon is back: before that nothing says what became of the answer.
+  useEffect(() => {
+    if (lost === undefined || state !== "ready" || client.welcomeCount <= lost) return;
+    setLost(undefined);
+    void reread(item.position).then(unlock);
+  }, [lost, state, client, reread, item.position, unlock]);
+
+  // A stop is on its way: the daemon allows nothing.
+  const stopping = !!conversation && (conversation.stopping !== null || conversation.interrupting);
+  const off = locked || state !== "ready" || !conversation || !shown;
+  const press = async (answer: ChatAnswer, allows: boolean) => {
+    if (off || !conversation || !shown) return;
+    if (allows && performance.now() - Math.max(armed.current, place.movedAt.current) < SETTLE_MS) return;
+    setLocked(true);
+    onFailure(undefined);
+    const welcomes = client.welcomeCount;
+    try {
+      await respond.mutateAsync({
+        id: chat.task,
+        generation: conversation.generation,
+        request: body.id,
+        shown,
+        answer,
+      });
+    } catch (failed) {
+      const error = asRpcError(failed);
+      // A lost connection is no refusal: the window says it, and nothing would take these words back.
+      if (error.code === "connection_lost") setLost(welcomes);
+      else {
+        onFailure(error);
+        await reread(item.position).then(unlock);
+      }
+    }
+  };
+
+  const key = `${body.id}:${shown}`;
+  const button = (choice: ChatChoice) => (
+    <CardButton
+      key={`${key}:${choice}`}
+      disabled={off || (stopping && !refuses(choice))}
+      onClick={() => void press({ type: "choice", choice }, !refuses(choice))}
+    >
+      {choiceLabel(choice)}
+    </CardButton>
+  );
+  const { ask, complete } = body;
+  const offered = complete ? body.answers : body.answers.filter(refuses);
+  const invalid =
+    failure?.code === "agents.answer_invalid" ? (failure.detail as { field?: string } | undefined)?.field : undefined;
+  return (
+    <>
+      {!complete && <p className={s.note}>내용을 모두 보일 수 없어 거절만 할 수 있습니다.</p>}
+      {complete && ask.type === "question" && ask.fields.length > 0 ? (
+        <QuestionForm
+          keep={`chat.form:${chat.task}:${body.id}`}
+          fields={ask.fields}
+          disabled={off || stopping}
+          invalid={invalid}
+          buttonKey={`${key}:send`}
+          onSend={(values) => void press(toAnswer(ask.fields, values), true)}
+        >
+          {offered.map(button)}
+        </QuestionForm>
+      ) : (
+        <div className={s.answers}>{offered.map(button)}</div>
+      )}
+    </>
+  );
+}
+
+/** An approval or a question, where it stands in the conversation. */
+export function RequestCard({ item, body, place }: { item: TimelineItem; body: Request; place: ListPlace }): ReactNode {
+  const chat = useContext(AnsweringContext);
+  // Kept beside the buttons: it is still said when another window has answered since.
+  const [failure, setFailure] = useKept<RpcError | undefined>(`chat.card:${chat?.task}:${body.id}`, undefined);
+  const open = body.state.type === "open";
+  const form = !!chat && open && body.complete && body.ask.type === "question" && body.ask.fields.length > 0;
+  return (
+    <>
+      <Asked ask={body.ask} form={form} />
+      <p className={s.note}>{stateLine(body.state)}</p>
+      {open && chat && (
+        <Answers item={item} body={body} place={place} chat={chat} failure={failure} onFailure={setFailure} />
+      )}
+      {failure && <p role="alert">{messageText(failure.code, failure.detail, failure.diagnosticId)}</p>}
+    </>
+  );
+}

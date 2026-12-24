@@ -4,6 +4,7 @@ import { Button } from "../../../ui";
 import { QueryError } from "../detail/QueryError";
 import s from "./Chat.module.css";
 import { ItemView } from "./ItemView";
+import { type Answering, AnsweringContext } from "./RequestCard";
 import { type ChatView, useChat } from "./useChat";
 
 /** What a row gets from the list. */
@@ -31,7 +32,15 @@ export function useListedChat(id: string) {
     },
     [read],
   );
-  return { view: { ...view, load } satisfies ChatView, atEnd, following };
+  /** The row the list is to go to. A new object for each press. */
+  const [wanted, setWanted] = useState<{ position: number }>();
+  const show = useCallback(
+    async (position: number) => {
+      if (await load(position)) setWanted({ position });
+    },
+    [load],
+  );
+  return { view: { ...view, load } satisfies ChatView, atEnd, following, wanted, show };
 }
 
 /** A request that wants an answer, or whose answer is on its way. */
@@ -44,11 +53,14 @@ function waits({ body }: TimelineItem) {
  * line being read where it is, and waits at a request that wants an answer.
  */
 export function ChatItems({
-  chat: { view, atEnd, following },
+  chat: { view, atEnd, following, wanted },
   workdir,
+  answering,
 }: {
   chat: ReturnType<typeof useListedChat>;
   workdir: string;
+  /** Without it the requests are only read. */
+  answering?: Answering;
 }) {
   const box = useRef<HTMLDivElement>(null);
   /** The first row on screen and how far below the top of the list it is. */
@@ -58,11 +70,18 @@ export function ChatItems({
   const movedAt = useRef(0);
   /** The reader pressed the heading of a fold, whose height has yet to change. */
   const folding = useRef(false);
+  /** Where each card stands below the top of the list. */
+  const cards = useRef(new Map<string, number>());
+  /** The last `wanted` the list went to. */
+  const went = useRef<object>(undefined);
   const [place] = useState<ListPlace>(() => ({ movedAt }));
 
   const rows = () => [...(box.current?.querySelectorAll<HTMLElement>("[data-position]") ?? [])];
   const below = (el: HTMLElement) => el.scrollHeight - el.clientHeight - el.scrollTop;
+  const places = (el: HTMLElement) =>
+    new Map(rows().flatMap((row) => (row.dataset.card ? [[row.dataset.position!, row.offsetTop - el.scrollTop]] : [])));
   const remember = (el: HTMLElement) => {
+    cards.current = places(el);
     const first = rows().find((row) => row.offsetTop + row.offsetHeight > el.scrollTop);
     anchor.current = first && { position: first.dataset.position!, offset: first.offsetTop - el.scrollTop };
     atEnd.current = following.current && below(el) <= END;
@@ -89,10 +108,20 @@ export function ChatItems({
       else if (card.offsetTop + card.offsetHeight > el.scrollTop + el.clientHeight)
         move(el, Math.max(el.scrollTop, Math.min(end, card.offsetTop)));
     }
+    const target = wanted !== went.current && rows().find((each) => each.dataset.position === String(wanted?.position));
+    if (target) {
+      went.current = wanted;
+      move(el, target.offsetTop);
+      following.current = below(el) <= END;
+    }
+    // A card may also move without a scroll, as when the one above it is answered.
+    for (const [position, top] of places(el))
+      if (Math.abs(top - (cards.current.get(position) ?? top)) >= 1) movedAt.current = performance.now();
     remember(el);
   });
 
   const { items, error, loading } = view;
+  const lastAnswer = items.findLast((item) => item.body.kind === "answer")?.position;
   return (
     <div className={s.items}>
       <QueryError query={{ error, refetch: async () => view.retry() }} />
@@ -132,11 +161,20 @@ export function ChatItems({
         )}
         {loading && <p className={s.note}>대화를 불러오는 중…</p>}
         {!loading && !error && items.length === 0 && <p className={s.note}>아직 주고받은 내용이 없습니다</p>}
-        {items.map((item) => (
-          <div key={item.position} className={s.row} data-position={item.position} data-card={waits(item) || undefined}>
-            <ItemView item={item} workdir={workdir} place={place} />
-          </div>
-        ))}
+        <AnsweringContext.Provider value={answering}>
+          {items.map((item) => (
+            <div
+              key={item.position}
+              className={s.row}
+              data-position={item.position}
+              data-card={waits(item) || undefined}
+              // Takes the focus of a button that goes away.
+              tabIndex={item.body.kind === "request" ? -1 : undefined}
+            >
+              <ItemView item={item} workdir={workdir} place={place} asks={item.position === lastAnswer} />
+            </div>
+          ))}
+        </AnsweringContext.Provider>
       </div>
     </div>
   );

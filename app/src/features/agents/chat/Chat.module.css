@@ -74,3 +74,30 @@
   border-top: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
+.answers,
+.waiting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.answers {
+  margin: var(--space-2) 0;
+}
+.waiting {
+  padding: var(--space-1) var(--space-3);
+  border-top: 1px solid var(--border);
+}
+.question fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.question label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-1) 0;
+  overflow-wrap: anywhere;
+}

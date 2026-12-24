@@ -1,0 +1,345 @@
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ChatAsk, ChatItemBody, RequestState, TimelineItem } from "../../../rpc/gen/rpc";
+import { RpcProvider } from "../../../rpc/RpcProvider";
+import { ProjectWire } from "../../projects/test-wire";
+import { useDrafts } from "../detail/drafts";
+import { chatTask, conversation } from "../test-fixtures";
+import { ChatTab } from "./ChatTab";
+
+let now = 1000;
+beforeEach(() => {
+  now = 1000;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  useDrafts.setState({ text: {}, revisions: {} });
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+type Body = Extract<ChatItemBody, { kind: "request" }>;
+const permission = (subject: string): ChatAsk => ({
+  type: "permission",
+  action: "command",
+  subject,
+  files: [{ path: "a.txt", change: { type: "edit" }, diff: "+one", leftOut: 0 }],
+});
+function card(position: number, over: Partial<Body> = {}, shown = `shown-${position}`): TimelineItem {
+  const state: RequestState = over.state ?? { type: "open" };
+  return {
+    position,
+    atMs: position,
+    turn: null,
+    open: state.type === "open" || state.type === "answering",
+    body: {
+      kind: "request",
+      id: `r${position}`,
+      ask: permission(`command-${position}`),
+      answers: ["allowOnce", "allowChat", "refuse", "refuseAndStop"],
+      complete: true,
+      ...over,
+      state,
+    },
+    part: 0,
+    shown: state.type === "open" ? shown : null,
+  };
+}
+const answered = (position: number) =>
+  card(position, { state: { type: "answered", answer: { type: "choice", choice: "refuse" } } });
+
+async function mount(items: TimelineItem[], over: Parameters<typeof conversation>[1] = {}) {
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <ChatTab task={chatTask("c")} />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("agents.timeline")).toHaveLength(1));
+  await act(async () => wire.reply("agents.timeline", { items, change: 1, more: false }));
+  await waitFor(() => expect(wire.requests("agents.conversation")).toHaveLength(1));
+  await act(async () => wire.reply("agents.conversation", conversation("c", over)));
+  // React Query tells its readers in a later task.
+  await act(() => new Promise((done) => setTimeout(done, 10)));
+  let change = 1;
+  /** A change notice and the answer to the read it asks for. */
+  const push = async (...rows: TimelineItem[]) => {
+    const reads = wire.requests("agents.timeline").length;
+    const sub = wire.sent.filter((m) => m.topic === "agents.timeline_changed").at(-1)!;
+    await act(async () =>
+      wire.deliver({
+        type: "event",
+        subId: sub.id,
+        rev: "2",
+        payload: { id: "c", change: ++change, head: 0, live: [] },
+      }),
+    );
+    await waitFor(() => expect(wire.requests("agents.timeline")).toHaveLength(reads + 1));
+    await act(async () => wire.reply("agents.timeline", { items: rows, change, more: false }));
+  };
+  /** Answers the read of one row. */
+  const row = async (item: TimelineItem) => {
+    await waitFor(() => expect(wire.requests("agents.timeline").at(-1)).toMatchObject({ params: { limit: 1 } }));
+    await act(async () => wire.reply("agents.timeline", { items: [item], change, more: false }));
+  };
+  const sent = () => wire.requests("agents.respond");
+  return { wire, push, row, sent };
+}
+const button = (name: string) => screen.getByRole("button", { name });
+const allow = () => button("이번만 허용");
+const buttons = () =>
+  within(screen.getByRole("log"))
+    .queryAllByRole("button")
+    .map((each) => each.textContent);
+const box = (position: number) => screen.getByRole("log").querySelector(`[data-position="${position}"]`);
+/** Enter on the focused button as a browser does it: the press clicks unless it is cancelled. */
+function enter(repeat = false) {
+  const target = document.activeElement as HTMLElement;
+  const press = createEvent.keyDown(target, { key: "Enter", repeat });
+  fireEvent(target, press);
+  if (!press.defaultPrevented && target instanceof HTMLButtonElement) fireEvent.click(target);
+}
+
+test("a card shows everything it asks for", async () => {
+  await mount([
+    card(1, {
+      ask: { ...permission("rm -rf build"), folder: "/work/x", reason: "정리" } as ChatAsk,
+    }),
+  ]);
+  const log = screen.getByRole("log");
+  for (const words of ["명령을 실행하려고 합니다", "rm -rf build", "/work/x", "정리", "수정 a.txt", "+one"])
+    expect(log.textContent).toContain(words);
+  expect(log.querySelector("details")).toBeNull();
+});
+
+test.each([
+  ["files", "파일을 바꾸려고 합니다"],
+  ["access", "권한을 더 요청합니다"],
+  ["tool", "도구를 쓰려고 합니다"],
+] as const)("a %s permission is titled", async (action, title) => {
+  await mount([card(1, { ask: { type: "permission", action, subject: "s", files: [] } })]);
+  expect(screen.getByText(title)).toBeInTheDocument();
+});
+
+test("only_offered_choices_are_drawn", async () => {
+  await mount([card(1, { answers: ["refuse", "allowOnce"] })]);
+  expect(buttons()).toEqual(["거절", "이번만 허용"]);
+});
+
+test("the_answer_carries_what_was_shown", async () => {
+  const chat = await mount([card(1)], { generation: 4 });
+  now += 600;
+  await act(async () => fireEvent.click(button("이 대화에서 계속 허용")));
+  expect(chat.sent()).toHaveLength(1);
+  expect(chat.sent()[0]).toMatchObject({
+    params: {
+      id: "c",
+      generation: 4,
+      request: "r1",
+      shown: "shown-1",
+      answer: { type: "choice", choice: "allowChat" },
+    },
+  });
+  // Locked while the answer is on its way.
+  expect(button("거절")).toBeDisabled();
+});
+
+test("a_late_enter_does_not_answer_the_next_request", async () => {
+  const chat = await mount([card(1)]);
+  button("거절").focus();
+  await act(async () => enter());
+  expect(chat.sent()).toHaveLength(1);
+  await act(async () => enter(true));
+  await chat.push(answered(1), card(2));
+  await act(async () => enter(true));
+  now += 600;
+  await act(async () => enter(true));
+  expect(chat.sent()).toHaveLength(1);
+});
+
+test("a_click_aimed_at_the_former_card_allows_nothing", async () => {
+  const chat = await mount([card(1)]);
+  now += 600;
+  await chat.push(answered(1), card(2));
+  now += 100;
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(0);
+  now += 600;
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(1);
+  expect(chat.sent()[0]).toMatchObject({ params: { request: "r2", shown: "shown-2" } });
+});
+
+test("a press just after the list moved allows nothing but may refuse", async () => {
+  // jsdom lays nothing out: every row is 100px in a view of 50px.
+  const offsets = new WeakMap<Element, number>();
+  let rows = 1;
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(50);
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(() => rows * 100);
+  vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function (this: Element) {
+    return offsets.get(this) ?? 0;
+  });
+  vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation(function (this: Element, value: number) {
+    offsets.set(this, value);
+  });
+  const answerRow: TimelineItem = {
+    position: 1,
+    atMs: 1,
+    turn: null,
+    open: false,
+    body: { kind: "answer", text: "a", questions: [] },
+    part: 0,
+    shown: null,
+  };
+  const chat = await mount([answerRow]);
+  rows = 2;
+  await chat.push(card(2));
+  now += 600;
+  rows = 3;
+  await chat.push({ ...answerRow, position: 3 });
+  now += 100;
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(0);
+  await act(async () => fireEvent.click(button("거절")));
+  expect(chat.sent()).toHaveLength(1);
+});
+
+test("a card that moves up into the place of another counts again", async () => {
+  // Every row is as high as its text is long, and nothing scrolls.
+  const tall = (el: Element) => el.textContent!.length;
+  Object.defineProperty(HTMLElement.prototype, "offsetTop", {
+    configurable: true,
+    get(this: Element) {
+      let top = 0;
+      for (let each = this.previousElementSibling; each; each = each.previousElementSibling) top += tall(each);
+      return top;
+    },
+  });
+  try {
+    const chat = await mount([card(1), card(2)]);
+    now += 600;
+    await chat.push(answered(1));
+    now += 100;
+    const second = within(box(2) as HTMLElement).getByRole("button", { name: "이번만 허용" });
+    await act(async () => fireEvent.click(second));
+    expect(chat.sent()).toHaveLength(0);
+    now += 600;
+    await act(async () => fireEvent.click(second));
+    expect(chat.sent()).toHaveLength(1);
+  } finally {
+    Reflect.deleteProperty(HTMLElement.prototype, "offsetTop");
+  }
+});
+
+test("a_request_that_changes_in_place_counts_again", async () => {
+  const chat = await mount([card(1)]);
+  now += 600;
+  allow().focus();
+  await chat.push(card(1, { ask: permission("another") }, "shown-new"));
+  now += 10;
+  await act(async () => enter());
+  expect(document.activeElement).toBe(box(1));
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(0);
+  now += 600;
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(1);
+  expect(chat.sent()[0]).toMatchObject({ params: { shown: "shown-new" } });
+});
+
+test("a_lost_answer_unlocks_the_card", async () => {
+  const chat = await mount([card(1)]);
+  now += 600;
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(1);
+  await act(async () => chat.wire.close());
+  expect(button("거절")).toBeDisabled();
+  const reads = chat.wire.requests("agents.timeline").length;
+  await act(async () => chat.wire.connect());
+  // The read of the resync, then the read of this row.
+  await waitFor(() => expect(chat.wire.requests("agents.timeline").length).toBeGreaterThan(reads));
+  await act(async () => chat.wire.reply("agents.timeline", { items: [], change: 1, more: false }));
+  await chat.row(card(1));
+  await chat.row(card(1));
+  await waitFor(() => expect(allow()).toBeEnabled());
+  now += 100;
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(1);
+  // The connection is told by the window, not by the card.
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  now += 600;
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(2);
+});
+
+test("a refusal of the daemon is said and unlocks the card", async () => {
+  const chat = await mount([card(1)]);
+  now += 600;
+  await act(async () => fireEvent.click(allow()));
+  await act(async () =>
+    chat.wire.deliver({ type: "response", id: chat.sent()[0]!.id, error: { code: "agents.chat_off" } }),
+  );
+  await chat.row(card(1));
+  await waitFor(() => expect(allow()).toBeEnabled());
+  expect(screen.getByRole("alert")).toHaveTextContent("도구가 종료된 상태입니다");
+  now += 100;
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(1);
+});
+
+test("an_incomplete_card_offers_no_yes", async () => {
+  const fields = [
+    {
+      name: "q1",
+      label: "색",
+      kind: "text" as const,
+      options: [],
+      preset: [],
+      required: false,
+      other: false,
+      secret: false,
+    },
+  ];
+  await mount([
+    card(1, { complete: false, answers: ["refuse"] }),
+    card(2, { complete: false, answers: ["refuse"], ask: { type: "question", text: "?", fields } }),
+  ]);
+  expect(screen.getAllByText("내용을 모두 보일 수 없어 거절만 할 수 있습니다.")).toHaveLength(2);
+  expect(buttons()).toEqual(["거절", "거절"]);
+  expect(screen.queryByRole("textbox", { name: "색" })).not.toBeInTheDocument();
+});
+
+test("two_windows", async () => {
+  const chat = await mount([card(1)]);
+  await chat.push(answered(1));
+  expect(buttons()).toEqual([]);
+  expect(screen.getByText("거절함")).toBeInTheDocument();
+});
+
+test("a_card_never_takes_the_focus", async () => {
+  const chat = await mount([]);
+  const composer = screen.getByRole("textbox", { name: "에이전트에게 보낼 지시" });
+  composer.focus();
+  await chat.push(card(1));
+  expect(allow()).toBeInTheDocument();
+  expect(document.activeElement).toBe(composer);
+  await act(async () => fireEvent.keyDown(composer, { key: "Enter", ctrlKey: true }));
+  expect(chat.sent()).toHaveLength(0);
+});
+
+test.each([
+  ["stopping", { stopping: 5 }],
+  ["interrupting", { interrupting: true }],
+] as const)("nothing can be allowed while %s", async (_name, state) => {
+  const question: ChatAsk = { type: "question", text: "?", fields: [] };
+  const field = { name: "q1", label: "색", kind: "text" as const, options: [], preset: [], required: false };
+  const form: ChatAsk = { type: "question", text: "?", fields: [{ ...field, other: false, secret: false }] };
+  const chat = await mount(
+    [card(1), card(2, { ask: question, answers: ["accept", "refuse"] }), card(3, { ask: form, answers: [] })],
+    state,
+  );
+  now += 600;
+  for (const name of ["이번만 허용", "이 대화에서 계속 허용", "확인", "답 보내기"]) expect(button(name)).toBeDisabled();
+  expect(button("거절하고 중단")).toBeEnabled();
+  await act(async () => fireEvent.click(screen.getAllByRole("button", { name: "거절" })[0]!));
+  expect(chat.sent()).toHaveLength(1);
+});

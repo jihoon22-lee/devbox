@@ -1,16 +1,11 @@
-import { memo, type ReactNode } from "react";
-import type {
-  ChatAnswer,
-  ChatFile,
-  ChatItemBody,
-  ChatOutput,
-  ItemStatus,
-  RequestState,
-  TimelineItem,
-} from "../../../rpc/gen/rpc";
+import { memo, type ReactNode, useContext } from "react";
+import type { ChatField, ChatFile, ChatOutput, ItemStatus, TimelineItem } from "../../../rpc/gen/rpc";
+import { toDraft } from "./answer";
 import s from "./Chat.module.css";
 import type { ListPlace } from "./ChatItems";
 import { changeText, noticeText, openTail } from "./chatText";
+import { QuestionForm } from "./QuestionForm";
+import { AnsweringContext, RequestCard } from "./RequestCard";
 
 const STATUS: Record<ItemStatus, string> = {
   running: "실행 중",
@@ -26,27 +21,6 @@ const COMPACTION: Record<ItemStatus, string> = {
   refused: "문맥을 압축하지 못했습니다",
   stopped: "문맥 압축을 중단했습니다",
 };
-const CHOICE: Record<Extract<ChatAnswer, { type: "choice" }>["choice"], string> = {
-  allowOnce: "허용함",
-  allowChat: "이 대화에서 계속 허용함",
-  refuse: "거절함",
-  refuseAndStop: "거절함",
-  accept: "답함",
-};
-
-function requestLine(state: RequestState) {
-  switch (state.type) {
-    case "open":
-      return "답을 기다립니다";
-    case "answering":
-      return "답을 보내는 중…";
-    case "answered":
-      return state.answer.type === "choice" ? CHOICE[state.answer.choice] : "답함";
-    case "gone":
-      return "답하지 않고 끝난 요청입니다";
-  }
-}
-
 /** Text of the tool as characters. While it still grows, only its end is drawn. */
 function Text({ text, open, className = s.text }: { text: string; open: boolean; className?: string }) {
   const end = open ? openTail(text) : { text, cut: false };
@@ -101,33 +75,27 @@ function Files({ files }: { files: ChatFile[] }) {
   );
 }
 
-function Request({ body }: { body: Extract<ChatItemBody, { kind: "request" }> }) {
-  const { ask } = body;
-  return (
-    <>
-      {ask.type === "permission" ? (
-        <>
-          <div className={s.code}>{ask.subject}</div>
-          {ask.folder && <p className={s.note}>{ask.folder}</p>}
-          {ask.reason && <div className={s.text}>{ask.reason}</div>}
-          {ask.files.length > 0 && <Files files={ask.files} />}
-        </>
-      ) : (
-        <>
-          <div className={s.text}>{ask.text}</div>
-          <ul className={s.files}>
-            {ask.fields.map((field, index) => (
-              <li key={index}>{field.label || field.name}</li>
-            ))}
-          </ul>
-        </>
-      )}
-      <p className={s.note}>{requestLine(body.state)}</p>
-    </>
-  );
+/** Questions the next instruction answers: a form under the last answer, else text. */
+function Questions({ fields, position, asks }: { fields: ChatField[]; position: number; asks: boolean }) {
+  const chat = useContext(AnsweringContext);
+  if (asks && chat && fields.length > 0)
+    return (
+      <QuestionForm
+        keep={`chat.form:${chat.task}:a${position}`}
+        fields={fields}
+        buttonKey={`a${position}`}
+        onSend={(values) => chat.compose(toDraft(fields, values))}
+      />
+    );
+  return fields.map((question, index) => (
+    <p key={index} className={s.text}>
+      {question.label || question.name}
+      {question.options.length > 0 && `: ${question.options.map((option) => option.label).join(", ")}`}
+    </p>
+  ));
 }
 
-function body(item: TimelineItem, workdir: string): ReactNode {
+function body(item: TimelineItem, workdir: string, place: ListPlace, asks: boolean): ReactNode {
   const { body, open } = item;
   switch (body.kind) {
     case "user":
@@ -141,12 +109,7 @@ function body(item: TimelineItem, workdir: string): ReactNode {
       return (
         <>
           <Text text={body.text} open={open} />
-          {body.questions.map((question, index) => (
-            <p key={index} className={s.text}>
-              {question.label || question.name}
-              {question.options.length > 0 && `: ${question.options.map((option) => option.label).join(", ")}`}
-            </p>
-          ))}
+          <Questions fields={body.questions} position={item.position} asks={asks} />
         </>
       );
     case "thinking":
@@ -195,7 +158,7 @@ function body(item: TimelineItem, workdir: string): ReactNode {
         </>
       );
     case "request":
-      return <Request body={body} />;
+      return <RequestCard item={item} body={body} place={place} />;
     case "compaction":
       return <p className={s.note}>{COMPACTION[body.status]}</p>;
     case "preparation":
@@ -224,11 +187,15 @@ function body(item: TimelineItem, workdir: string): ReactNode {
 export const ItemView = memo(function ItemView({
   item,
   workdir,
+  place,
+  asks,
 }: {
   item: TimelineItem;
   workdir: string;
-  /** For a card that moves the list (the next task's approvals). */
+  /** For a card that moves the list. */
   place: ListPlace;
+  /** This is the last answer: its questions can be answered. */
+  asks: boolean;
 }) {
-  return <>{body(item, workdir)}</>;
+  return <>{body(item, workdir, place, asks)}</>;
 });

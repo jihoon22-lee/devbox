@@ -559,3 +559,10 @@ test("two questions of one name are two lines", async () => {
   expect(screen.getAllByText("하나")).toHaveLength(2);
   expect(errors).not.toHaveBeenCalled();
 });
+
+test("a row asked for is scrolled to", async () => {
+  const chat = await mount(page(answers(1, 20), 1));
+  expect(chat.log().scrollTop).toBe(20 * ROW - VIEW);
+  await act(() => held.show(3));
+  expect(chat.log().scrollTop).toBe(2 * ROW);
+});
