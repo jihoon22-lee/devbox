@@ -23,6 +23,8 @@ mod work;
 #[cfg(test)]
 mod compact_tests;
 #[cfg(test)]
+mod fake_tests;
+#[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
 mod items_tests;
