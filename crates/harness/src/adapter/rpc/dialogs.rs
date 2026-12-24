@@ -340,10 +340,16 @@ impl Dialogs {
         self.close(step, turn);
     }
 
-    /// The turn has ended: its dialogs are forgotten without a word.
-    pub fn over(&mut self, turn: &str) {
-        self.open
-            .retain(|_, dialog| dialog.turn.as_deref() != Some(turn));
+    /// The turn has ended: its dialogs are forgotten without a word, except where an answer is
+    /// on its way, which has to end.
+    pub fn over(&mut self, step: &mut Step, pipe: &Pipe, turn: &str) {
+        self.open.retain(|request, dialog| {
+            let over = dialog.turn.as_deref() == Some(turn);
+            if over && dialog.answer.is_some_and(|write| pipe.writing(write)) {
+                closed(step, request.clone());
+            }
+            !over
+        });
     }
 
     /// Closes the dialogs without a turn that would have closed by themselves.

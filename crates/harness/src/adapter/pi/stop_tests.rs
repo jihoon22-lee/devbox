@@ -237,8 +237,11 @@ fn another_turn_is_not_stopped() {
 fn a_refused_stop_is_told() {
     for refused in [true, false] {
         let (mut drive, turn) = running();
+        fed(&mut drive, confirm("u0"));
         let step = stop(&mut drive, &turn);
         let step = if refused {
+            let cancelled = drive.step(Input::Wrote(step.writes[1].id));
+            assert_eq!(sent(&cancelled)[0]["cancelled"], true);
             let abort = sent(&step)[1].clone();
             fed(
                 &mut drive,

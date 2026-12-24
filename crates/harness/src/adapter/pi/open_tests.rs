@@ -69,6 +69,11 @@ impl Drive {
         self.line(Stream::Out, line)
     }
 
+    /// The rules of what is still owed, which a tool that ended is let off.
+    pub(super) fn owes_nothing(&self) {
+        check_contract(&self.trace).expect("nothing owed");
+    }
+
     pub(super) fn end(&mut self) -> Step {
         let step = self.step(Input::Ended {
             code: Some(0),

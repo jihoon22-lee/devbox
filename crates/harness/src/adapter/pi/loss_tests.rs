@@ -131,6 +131,8 @@ fn a_dialog_is_cancelled_only_once_the_abort_is_written() {
     let cancelled = wrote(&mut drive, &step, 1);
     assert_eq!(sent(&cancelled), [cancel("u1")]);
     assert_eq!(cancelled.events, [closed("g1-u1")]);
+    // A cancel that does not arrive is written once more.
+    assert_eq!(sent(&unsent(&mut drive, &cancelled, 0)), [cancel("u1")]);
     drive.end();
 }
 
@@ -163,8 +165,11 @@ fn a_dialog_that_comes_before_the_abort_is_written_is_shown() {
             assert_eq!(sent(&cancelled), [cancel("u1")]);
         } else {
             unsent(&mut drive, &step, 1);
-            assert_eq!(sent(&answer(&mut drive, "g1-u1")).len(), 1);
+            let answered = answer(&mut drive, "g1-u1");
+            assert_eq!(sent(&answered).len(), 1);
+            wrote(&mut drive, &answered, 0);
         }
+        drive.end();
     }
 }
 
@@ -208,6 +213,19 @@ fn an_answer_that_fails_after_a_stop_says_nothing() {
     assert_eq!(cancelled.events, [closed("g1-u1")]);
     assert_eq!(unsent(&mut drive, &first, 0).events, []);
     drive.end();
+}
+
+#[test]
+fn an_answer_that_fails_after_its_turn_ended_keeps_the_contract() {
+    let (mut drive, _) = running();
+    fed(&mut drive, confirm("u1"));
+    let first = answer(&mut drive, "g1-u1");
+    fed(
+        &mut drive,
+        json!({"type": "agent_settled", "aborted": false}),
+    );
+    assert_eq!(unsent(&mut drive, &first, 0).events, []);
+    drive.owes_nothing();
 }
 
 #[test]

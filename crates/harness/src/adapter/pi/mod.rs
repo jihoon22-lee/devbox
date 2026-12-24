@@ -281,7 +281,7 @@ impl Adapter for Session {
             } => {}
         }
         if let Some(turn) = turn.filter(|turn| self.turn_id().as_ref() != Some(turn)) {
-            self.0.dialogs.over(&turn);
+            self.0.dialogs.over(&mut step, &self.0.pipe, &turn);
             // Its answer must not end a later turn.
             self.0.pipe.give_up(|why| *why == Why::LastText);
         }

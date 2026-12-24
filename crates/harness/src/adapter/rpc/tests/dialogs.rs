@@ -349,7 +349,7 @@ fn a_timed_dialog_closes_by_itself() {
     chat.dialogs.handled(&mut step);
     assert_eq!(step.events, [closed("u4")]);
     let turn = chat.talk.turn.as_ref().expect("a turn").id.clone();
-    chat.dialogs.over(&turn);
+    chat.dialogs.over(&mut Step::default(), &chat.pipe, &turn);
     assert_eq!(chat.dialogs.wait(), None);
 }
 
