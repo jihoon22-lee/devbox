@@ -13,8 +13,10 @@ struct Steer {
     sent: String,
     /// The text of the tool's queue that is taken to be this one.
     queued: Option<String>,
-    /// Written while a stop was on its way: the queue was not emptied of it.
-    late: bool,
+    /// The number of its command: a stop takes back only what was written before it.
+    number: u64,
+    /// Lines were lost while it was on its way: only a line that names it says where it went.
+    lost: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -25,6 +27,9 @@ pub struct Handed {
     steers: Vec<Steer>,
     /// Lines were lost since the queue was told: it may not be the tool's queue any more.
     stale: bool,
+    /// Lines were lost since the queue was taken whole: a text that is not ours as it was sent
+    /// is not guessed to be the next one.
+    blind: bool,
 }
 
 fn hash(text: &str) -> String {
@@ -37,14 +42,16 @@ impl Handed {
             instruction: instruction.to_owned(),
             sent: hash(text),
             queued: None,
-            late: false,
+            number: 0,
+            lost: false,
         });
     }
 
-    /// This one was written after a stop, which therefore does not give it back.
-    pub fn late(&mut self, instruction: &str) {
+    pub fn numbered(&mut self, instruction: &str, number: u64) {
         for steer in &mut self.steers {
-            steer.late |= steer.instruction == instruction;
+            if steer.instruction == instruction {
+                steer.number = number;
+            }
         }
     }
 
@@ -60,12 +67,21 @@ impl Handed {
         self.stale = false;
     }
 
-    pub fn lost(&mut self) {
-        self.stale = true;
-    }
-
     pub fn stale(&self) -> bool {
         self.stale
+    }
+
+    pub fn lost(&mut self) {
+        self.stale = true;
+        self.blind = true;
+        for steer in &mut self.steers {
+            steer.lost = true;
+        }
+    }
+
+    /// Lines were lost while something that is still here was on its way.
+    pub fn doubted(&self) -> bool {
+        self.steers.iter().any(|steer| steer.lost)
     }
 
     fn pair(&mut self, added: &String) {
@@ -78,7 +94,10 @@ impl Handed {
             .iter()
             .position(unpaired_own)
             .or_else(|| steers.iter().position(mispaired))
-            .or_else(|| steers.iter().position(|steer| steer.queued.is_none()));
+            .or_else(|| {
+                let next = steers.iter().position(|steer| steer.queued.is_none());
+                next.filter(|_| !self.blind)
+            });
         if let Some(at) = at {
             self.steers[at].queued = Some(added.clone());
         }
@@ -113,15 +132,22 @@ impl Handed {
         texts.iter().filter_map(|text| self.said(text)).collect()
     }
 
-    /// The instructions that stood in the queue and left it without a word.
+    /// The instructions that stood in the queue and left it without a word, no line lost.
     pub fn gone(&mut self) -> Vec<String> {
+        self.taken(false)
+    }
+
+    /// Those that left it while lines were lost: where they went is not known.
+    pub fn gone_unheard(&mut self) -> Vec<String> {
+        self.taken(true)
+    }
+
+    fn taken(&mut self, lost: bool) -> Vec<String> {
         let queue = &self.queue;
         let mut gone = Vec::new();
         self.steers.retain(|steer| {
-            let left = steer
-                .queued
-                .as_ref()
-                .is_some_and(|queued| !queue.contains(queued));
+            let left = steer.lost == lost
+                && (steer.queued.as_ref()).is_some_and(|queued| !queue.contains(queued));
             if left {
                 gone.push(steer.instruction.clone());
             }
@@ -143,27 +169,20 @@ impl Handed {
     /// Takes everything that stood in the tool's queue: nothing stands there any more.
     pub fn rest(&mut self) -> Vec<String> {
         self.queue.clear();
-        self.stood(true)
+        self.blind = false;
+        self.rest_before(u64::MAX)
     }
 
-    /// [`Handed::rest`] after a stop, which leaves the steers written after it.
-    pub fn rest_before_stop(&mut self) -> Vec<String> {
-        self.stood(false)
-    }
-
-    fn stood(&mut self, late: bool) -> Vec<String> {
+    /// What stood there of the commands below `number`: a stop leaves those written after it.
+    pub fn rest_before(&mut self, number: u64) -> Vec<String> {
         let mut rest = Vec::new();
         self.steers.retain(|steer| {
-            let stood = steer.queued.is_some() && (late || !steer.late);
+            let stood = steer.queued.is_some() && steer.number < number;
             if stood {
                 rest.push(steer.instruction.clone());
             }
             !stood
         });
-        // Whatever is left was there before any stop that is still to come.
-        for steer in &mut self.steers {
-            steer.late = false;
-        }
         rest
     }
 

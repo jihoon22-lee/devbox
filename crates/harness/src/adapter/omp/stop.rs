@@ -98,7 +98,9 @@ impl Session {
         line: &Line<'_>,
         error: Option<&str>,
     ) {
-        let State { talk, runs, .. } = &mut self.0;
+        let State {
+            talk, runs, pipe, ..
+        } = &mut self.0;
         if error.is_some() {
             if talk.turn.as_ref().is_some_and(|open| open.id == turn) {
                 self.go_on(&turn);
@@ -113,7 +115,7 @@ impl Session {
             }
         }
         // omp's queue is empty now. What it did not name went in unheard, or was cut off.
-        let rest = talk.handed.rest_before_stop();
+        let rest = talk.handed.rest_before(pipe.heard());
         talk.unsure(step, rest.clone());
         if talk.turn.is_none() {
             for instruction in rest {

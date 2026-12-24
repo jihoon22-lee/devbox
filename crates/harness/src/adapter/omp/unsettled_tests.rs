@@ -22,6 +22,7 @@ fn said(events: &[Event]) -> Vec<String> {
             Event::AnswerFailed { .. } => Some("answer failed".into()),
             Event::Item(update) => match &update.body {
                 ChatItemBody::Notice { .. } => Some("notice".into()),
+                ChatItemBody::User { text, .. } => Some(format!("user {text}")),
                 _ => None,
             },
             _ => None,
@@ -123,7 +124,7 @@ fn a_steer_put_in_unheard_ends_once_omp_rests() {
     assert_eq!(ended, ["accepted i1", "end Completed"]);
     let asked = fed(&mut drive, json!({"type": "session_settled"}));
     let step = now(&mut drive, &asked, false);
-    assert_eq!(said(&step.events), ["accepted s1", "finished s1"]);
+    assert_eq!(said(&step.events), ["notice", "accepted s1", "finished s1"]);
 }
 
 #[test]
@@ -189,21 +190,24 @@ fn a_refused_instruction_is_not_told_as_accepted_after_a_loss() {
 }
 
 #[test]
-fn a_held_instruction_is_accepted_by_its_answer_or_at_the_end() {
+fn a_held_instruction_is_accepted_only_by_a_line_that_names_it() {
+    let mine = json!({"type": "message_start",
+        "message": {"role": "user", "content": [{"type": "text", "text": "ours"}]}});
+
+    // The response says only that omp has the text. Its message is drawn once, by the actor.
     let (mut drive, sent, _) = crossed();
     let step = fed(&mut drive, response(&sent));
+    assert_eq!(said(&step.events), Vec::<String>::new());
+    let step = fed(&mut drive, mine.clone());
     assert_eq!(said(&step.events), ["accepted i1"]);
 
     let (mut drive, sent, lost) = crossed();
-    let step = now(&mut drive, &lost, true);
-    assert_eq!(said(&step.events), Vec::<String>::new());
+    now(&mut drive, &lost, true);
     fed(&mut drive, json!({"type": "agent_end", "yielded": true}));
     let step = fed(&mut drive, result(&sent, "completed"));
     assert_eq!(said(&step.events), ["accepted i1", "end Completed"]);
 
     let (mut drive, _, _) = crossed();
-    let mine = json!({"type": "message_start",
-        "message": {"role": "user", "content": [{"type": "text", "text": "ours"}]}});
     let step = fed(&mut drive, mine);
     assert_eq!(said(&step.events), ["accepted i1"]);
 }
@@ -291,8 +295,154 @@ fn a_run_a_stop_killed_is_not_completed() {
 fn a_steer_written_after_one_stop_is_not_after_the_next() {
     let mut handed = crate::adapter::rpc::handed::Handed::default();
     handed.sent("s1", "one");
-    handed.late("s1");
-    handed.queue(&["one".to_owned()]);
-    assert_eq!(handed.rest_before_stop(), Vec::<String>::new());
-    assert_eq!(handed.rest_before_stop(), ["s1"]);
+    handed.numbered("s1", 3);
+    handed.sent("s2", "two");
+    handed.numbered("s2", 7);
+    handed.queue(&["one".to_owned(), "two".to_owned()]);
+    // Each stop takes only what was written before it.
+    assert_eq!(handed.rest_before(5), ["s1"]);
+    assert_eq!(handed.rest_before(9), ["s2"]);
+}
+
+/// The `prompt_result` of what `sent` wrote, for a run that the model took part in.
+fn invoked(sent: &Step, status: &str) -> Value {
+    let mut line = result(sent, status);
+    line["agentInvoked"] = true.into();
+    line
+}
+
+#[test]
+fn what_left_the_queue_unheard_is_not_surely_arrived_after_a_loss() {
+    let (mut drive, turn, sent) = waiting();
+    stop_written(&mut drive, &turn);
+    queue(&mut drive, &[]);
+    let lost = lose(&mut drive);
+    fed(&mut drive, invoked(&sent, "aborted"));
+    // A run of omp's own ends before the lost stop is settled.
+    fed(&mut drive, json!({"type": "agent_start"}));
+    now(&mut drive, &lost, true);
+    let step = fed(&mut drive, json!({"type": "agent_end", "yielded": true}));
+    assert_eq!(said(&step.events), ["end Completed"]);
+    let asked = fed(&mut drive, json!({"type": "session_settled"}));
+    let step = now(&mut drive, &asked, false);
+    assert_eq!(said(&step.events), ["notice", "accepted s1", "finished s1"]);
+}
+
+#[test]
+fn a_refusal_heard_only_by_its_result_is_a_refusal() {
+    for state_first in [true, false] {
+        let mut drive = chat();
+        let sent = instruct(&mut drive, "i1", "ours");
+        let lost = lose(&mut drive);
+        if state_first {
+            now(&mut drive, &lost, true);
+        }
+        let mut refused = result(&sent, "error");
+        refused["agentInvoked"] = false.into();
+        refused["error"]["message"] = "Agent is already processing.".into();
+        let step = fed(&mut drive, refused);
+        assert_eq!(said(&step.events), ["returned i1"], "{state_first}");
+    }
+}
+
+#[test]
+fn a_stop_written_after_the_question_is_not_given_up_by_its_answer() {
+    let (mut drive, turn, sent) = running();
+    let lost = lose(&mut drive);
+    let steered = steer(&mut drive, &turn, "s3", "three");
+    let stopped = stop_written(&mut drive, &turn);
+    fed(&mut drive, json!({"type": "agent_end", "yielded": true}));
+    fed(&mut drive, invoked(&sent, "completed"));
+    now(&mut drive, &lost, false);
+    fed(&mut drive, json!({"type": "agent_start"}));
+    queue(&mut drive, &["three"]);
+    fed(&mut drive, response(&steered));
+    let back = json!({"steering": [{"text": "three"}]});
+    let step = given_back(&mut drive, &stopped, back);
+    assert_eq!(said(&step.events), ["returned s3"]);
+}
+
+#[test]
+fn what_ran_is_not_told_as_given_back_after_a_loss() {
+    for status in ["aborted", "error"] {
+        let (mut drive, turn, sent) = running();
+        let first = steer(&mut drive, &turn, "s1", "one");
+        let second = steer(&mut drive, &turn, "s2", "two");
+        // The `queue_update` lines are lost.
+        let lost = lose(&mut drive);
+        now(&mut drive, &lost, true);
+        fed(&mut drive, response(&first));
+        fed(&mut drive, response(&second));
+        fed(&mut drive, invoked(&sent, "completed"));
+        let step = fed(&mut drive, invoked(&second, status));
+        assert_eq!(said(&step.events), ["notice", "accepted s2"], "{status}");
+    }
+}
+
+#[test]
+fn an_instruction_nothing_named_is_told_as_unsure_once_omp_rests() {
+    let (mut drive, turn, _) = running();
+    let steered = steer(&mut drive, &turn, "s1", "one");
+    let lost = lose(&mut drive);
+    now(&mut drive, &lost, true);
+    fed(&mut drive, response(&steered));
+    fed(&mut drive, json!({"type": "agent_end", "yielded": true}));
+    let asked = fed(&mut drive, json!({"type": "session_settled"}));
+    let asked = now(&mut drive, &asked, false);
+    let mut answer = response(&asked);
+    answer["data"] = json!({"text": "done"});
+    let step = fed(&mut drive, answer);
+    assert_eq!(said(&step.events), ["notice", "accepted i1", "end Quiet"]);
+    let asked = fed(&mut drive, json!({"type": "session_settled"}));
+    let step = now(&mut drive, &asked, false);
+    assert_eq!(said(&step.events), ["notice", "accepted s1", "finished s1"]);
+}
+
+#[test]
+fn after_a_loss_that_is_settled_a_message_is_taken_as_without_one() {
+    let mut drive = chat();
+    let lost = lose(&mut drive);
+    now(&mut drive, &lost, false);
+    let sent = instruct(&mut drive, "i1", "ours");
+    fed(&mut drive, response(&sent));
+    fed(&mut drive, json!({"type": "agent_start"}));
+    // An extension changed the text.
+    let message = json!({"role": "user", "content": [{"type": "text", "text": "changed"}]});
+    let step = fed(
+        &mut drive,
+        json!({"type": "message_start", "message": message}),
+    );
+    assert_eq!(said(&step.events), ["accepted i1"]);
+}
+
+#[test]
+fn a_message_said_twice_is_the_latest_instructions() {
+    let mut drive = chat();
+    let mine = json!({"type": "message_start",
+        "message": {"role": "user", "content": [{"type": "text", "text": "ours"}]}});
+    let sent = instruct(&mut drive, "i1", "ours");
+    fed(&mut drive, response(&sent));
+    fed(&mut drive, json!({"type": "agent_start"}));
+    fed(&mut drive, mine.clone());
+    fed(&mut drive, json!({"type": "agent_end", "yielded": true}));
+    fed(&mut drive, result(&sent, "completed"));
+    instruct(&mut drive, "i2", "ours");
+    lose(&mut drive);
+    fed(&mut drive, json!({"type": "agent_start"}));
+    let step = fed(&mut drive, mine);
+    assert_eq!(said(&step.events), ["accepted i2"]);
+}
+
+#[test]
+fn a_stop_written_after_the_last_text_was_asked_still_gives_back() {
+    let (mut drive, turn, _) = running();
+    let lost = lose(&mut drive);
+    let asked = now(&mut drive, &lost, false);
+    steer(&mut drive, &turn, "s1", "one");
+    let stopped = stop_written(&mut drive, &turn);
+    let mut answer = response(&asked);
+    answer["data"] = json!({"text": "done"});
+    fed(&mut drive, answer);
+    let step = given_back(&mut drive, &stopped, json!({"steering": [{"text": "one"}]}));
+    assert_eq!(said(&step.events), ["returned s1"]);
 }

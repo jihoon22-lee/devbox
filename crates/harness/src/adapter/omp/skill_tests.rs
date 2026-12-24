@@ -184,3 +184,19 @@ fn a_run_of_its_own_that_fails_with_a_skill_in_it_says_so_once() {
     let failed = "end Failed Other 400 scripted 400 (type=mock_error)";
     assert_eq!(got, [failed, "finished x"]);
 }
+
+#[test]
+fn a_skill_omp_says_after_lost_lines_is_accepted() {
+    let mut drive = chat();
+    let sent = instruct_with(&mut drive, "i1", skill(""));
+    drive.step(Input::Lost);
+    fed(&mut drive, json!({"type": "agent_start"}));
+    let step = fed(&mut drive, prompt_of("/skill:review"));
+    assert!(
+        heard(&step.events).contains(&"accepted i1".to_owned()),
+        "{step:?}"
+    );
+    // And its result says nothing more of it.
+    let step = fed(&mut drive, result(&sent, "completed"));
+    assert_eq!(heard(&step.events), ["end Completed"]);
+}

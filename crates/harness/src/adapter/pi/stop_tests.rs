@@ -341,3 +341,48 @@ fn a_lost_answer_of_the_emptied_queue_tells_nothing_as_surely_arrived() {
         "{step:?}"
     );
 }
+
+#[test]
+fn what_stood_in_the_queue_at_a_loss_is_not_surely_arrived_in_a_later_turn() {
+    let (mut drive, turn) = running();
+    let content = ChatContent::Text { text: "one".into() };
+    let steer = Command::Steer {
+        id: "s1".into(),
+        turn: turn.clone(),
+        content,
+    };
+    let steered = command(&mut drive, steer);
+    let queue = json!({"type": "queue_update", "steering": ["one"], "followUp": []});
+    fed(&mut drive, queue);
+    let mut queued = response_of(&steered, 0);
+    queued["data"] = json!({"disposition": "queued"});
+    fed(&mut drive, queued);
+    stop(&mut drive, &turn);
+    fed(
+        &mut drive,
+        json!({"type": "queue_update", "steering": [], "followUp": []}),
+    );
+    let lost = drive.step(Input::Lost);
+    fed(&mut drive, settled(true));
+    let next = super::turn_tests::instruct(&mut drive, "i2", "next");
+    let mut state = response_of(&lost, 0);
+    state["data"] = super::open_tests::state(super::open_tests::FRESH, "/w/s.jsonl", 1);
+    let emptied = fed(&mut drive, state);
+    let mut started = response_of(&next, 0);
+    started["data"] = json!({"disposition": "started"});
+    fed(&mut drive, started);
+    fed(&mut drive, json!({"type": "agent_start"}));
+    let asked = fed(&mut drive, settled(false));
+    let id = String::from("s1");
+    let told = Event::Accepted {
+        instruction: id.clone(),
+    };
+    assert!(!asked.events.contains(&told), "{asked:?}");
+    // The emptied queue gives nothing: it may have given s1 back before.
+    let step = fed(&mut drive, response_of(&emptied, 0));
+    assert!(
+        matches!(&step.events[..], [Event::Item(_), accepted, finished]
+            if *accepted == told && *finished == Event::Finished { instruction: id }),
+        "{step:?}"
+    );
+}

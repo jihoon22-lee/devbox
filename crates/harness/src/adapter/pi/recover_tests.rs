@@ -380,12 +380,15 @@ fn what_was_steered_into_a_lost_turn_is_settled() {
         assert_eq!(types(&step), ["get_session_stats", "clear_queue"]);
         let question = only(&step, "clear_queue");
         let data = json!({"steering": given_back, "followUp": []});
-        let step = run.answer(&question, data);
+        let mut step = run.answer(&question, data);
+        // Nothing names what left the queue in the lost lines.
+        assert!(matches!(step.events[0], Event::Item(_)) == given_back.is_empty());
+        step.events.retain(|event| !matches!(event, Event::Item(_)));
         let expected = if given_back.is_empty() {
             vec![
                 accepted("s20"),
-                finished("s20"),
                 accepted("s26"),
+                finished("s20"),
                 finished("s26"),
             ]
         } else {

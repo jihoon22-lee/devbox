@@ -57,16 +57,7 @@ impl Runs {
     pub fn after(&mut self, step: &mut Step, pipe: &mut Pipe, talk: &mut Talk) {
         self.prompt = None;
         self.lossy = false;
-        // Its answer can say nothing any more that changes what the turn showed.
-        if let Some(held) = self.held.take() {
-            pipe.give_up(|why| asked_for(why, &held.instruction));
-            let instruction = held.instruction;
-            // In its turn, which this step has just ended.
-            let ends = |event: &Event| matches!(event, Event::TurnEnded { .. });
-            let at = step.events.iter().position(ends);
-            let at = at.unwrap_or(step.events.len());
-            step.events.insert(at, Event::Accepted { instruction });
-        }
+        self.settle_doubt(pipe, talk);
         pipe.ask(step, Why::Stats, "get_session_stats", json!({}));
         if self.running {
             self.next(step, talk);
@@ -83,16 +74,15 @@ impl Runs {
             let prompt = |why: &Why| matches!(why, Why::Prompt { .. });
             let oldest = pipe.oldest(prompt).filter(|(number, _)| *number < below);
             if let Some((number, Why::Prompt { instruction, .. })) = oldest {
-                let taken = Taken {
-                    number,
-                    instruction: instruction.clone(),
-                };
-                if asked.is_some() {
-                    return self.hold(step, talk, taken);
-                }
-                // The state was answered and this was not: its answer is lost.
-                pipe.give_up(prompt);
-                self.waiting.push(taken);
+                let instruction = instruction.clone();
+                return self.hold(
+                    step,
+                    talk,
+                    Taken {
+                        number,
+                        instruction,
+                    },
+                );
             }
         }
         // A steer that omp has not answered may be what started it, so it is the user's.
@@ -106,21 +96,51 @@ impl Runs {
 
     /// Opens the turn that this instruction seems to have started. Its answer can still come
     /// and turn it down, so until then it only waits.
-    fn hold(&mut self, step: &mut Step, talk: &mut Talk, taken: Taken) {
+    pub(super) fn hold(&mut self, step: &mut Step, talk: &mut Talk, taken: Taken) {
         self.prompt = Some(taken.number);
         talk.start(step, TurnBy::User, false, None);
         let instruction = taken.instruction.clone();
+        // Its command was written, or this would not be its turn: a skill may be its own.
+        self.skills.answered(&instruction, taken.number, true);
         step.events.push(Event::Waiting { instruction });
         self.held = Some(taken);
     }
 
-    /// omp has nothing left: what still waits ended in lines that were lost.
-    pub fn idle(&mut self, step: &mut Step) {
+    /// Nothing from before a loss is left once omp is not running, nothing of ours waits or is
+    /// unanswered, and no question about lost lines is open: messages say again what they did.
+    fn settle_doubt(&mut self, pipe: &Pipe, talk: &Talk) {
+        let steered = talk.handed.any() || talk.handed.doubted();
+        let written = |why: &Why| matches!(why, Why::Prompt { .. } | Why::Steer { .. });
+        let waits = !self.waiting.is_empty() || steered || pipe.waits(written);
+        self.doubt &= self.running || waits || pipe.lost_state().is_some();
+    }
+
+    /// A line has shown that omp has this one: nothing more is held or waited for.
+    pub fn shown(&mut self, pipe: &mut Pipe, instruction: &str) {
+        if let Some(held) = self.held.take_if(|held| held.instruction == instruction) {
+            pipe.give_up(|why| asked_for(why, &held.instruction));
+        }
+    }
+
+    /// The turn of the held instruction ends and nothing has named it.
+    pub fn unheld(&mut self, step: &mut Step, pipe: &mut Pipe, talk: &mut Talk) {
+        if let Some(held) = self.held.take() {
+            pipe.give_up(|why| asked_for(why, &held.instruction));
+            talk.unsure(step, vec![held.instruction]);
+        }
+    }
+
+    /// omp has nothing left: what still waits ended in lines that were lost. Gives what of that
+    /// has not been said to be in the conversation.
+    pub fn idle(&mut self, step: &mut Step) -> Vec<String> {
         self.prompt = None;
+        let mut unheard = Vec::new();
         for taken in std::mem::take(&mut self.waiting) {
             if self.told.remove(&taken.instruction).is_some() {
                 let instruction = taken.instruction;
                 step.events.push(Event::Finished { instruction });
+            } else {
+                unheard.push(taken.instruction);
             }
         }
         // One that was said to be in a turn has ended with it.
@@ -129,6 +149,7 @@ impl Runs {
                 step.events.push(Event::Finished { instruction });
             }
         }
+        unheard
     }
 }
 
@@ -179,6 +200,7 @@ impl Session {
         // What was running before the loss says nothing of what runs now.
         self.0.runs.running = false;
         self.0.runs.lossy = true;
+        self.0.runs.doubt = true;
         if self.0.phase == Phase::Opened {
             self.ask_state(step, After::Lost);
         }
@@ -237,10 +259,7 @@ impl Session {
         } = &mut self.0;
         match &talk.turn {
             None if state.is_streaming => self.missed(step),
-            None if state.is_settled => {
-                runs.idle(step);
-                self.rested(step);
-            }
+            None if state.is_settled => self.rested(step),
             None => {}
             Some(_) if runs_on || unsettled => {}
             Some(turn) if turn.quiet => {
@@ -256,27 +275,24 @@ impl Session {
         }
     }
 
-    /// omp rests and no turn is open: a steer it still held for has gone in unheard, or was
-    /// given back by a stop whose answer is lost.
+    /// omp rests and no turn is open: what no line has named by now, nothing will.
     fn rested(&mut self, step: &mut Step) {
-        let State { talk, pipe, .. } = &mut self.0;
-        let rest = talk.handed.rest();
-        if pipe
-            .give_up(|why| matches!(why, Why::Stop { .. }))
-            .is_some()
-        {
-            talk.unsure(step, rest.clone());
-        } else {
-            for instruction in rest.clone() {
-                step.events.push(Event::Accepted { instruction });
-            }
-        }
+        let State {
+            talk, pipe, runs, ..
+        } = &mut self.0;
+        // A stop written after this state was asked is still to be answered.
+        pipe.give_up_before(pipe.heard(), |why| matches!(why, Why::Stop { .. }));
+        let mut rest = runs.idle(step);
+        rest.extend(talk.handed.rest());
+        runs.settle_doubt(pipe, talk);
+        talk.unsure(step, rest.clone());
         for instruction in rest {
             step.events.push(Event::Finished { instruction });
         }
     }
 
-    /// The answer of the held instruction. True when nothing more is to be done with it.
+    /// The answer of the held instruction. A success says only that omp has the text, so it is
+    /// held on. True when nothing more is to be done with it.
     pub(super) fn held_is(
         &mut self,
         step: &mut Step,
@@ -285,46 +301,57 @@ impl Session {
         invoked: Option<bool>,
     ) -> bool {
         let runs = &mut self.0.runs;
-        let Some(held) = runs.held.take_if(|held| held.number == number) else {
+        if runs.held.as_ref().is_none_or(|held| held.number != number) {
+            return false;
+        }
+        if error.is_none() && invoked != Some(false) {
+            return true;
+        }
+        // The turn is of a run of omp's own.
+        runs.prompt = None;
+        let held = runs.held.take();
+        if let (Some(held), Some(error)) = (held, error) {
+            step.events.push(turned_down(held.instruction, error));
+            return true;
+        }
+        false
+    }
+
+    /// After lost lines a message of the user can be of an instruction that nothing else here
+    /// knows by its text. True when it was one of ours.
+    pub(super) fn own_said(&mut self, step: &mut Step, line: &Line<'_>) -> bool {
+        let State {
+            talk, pipe, runs, ..
+        } = &mut self.0;
+        // The turn's own instruction takes the message as it is.
+        if !runs.doubt || talk.turn.as_ref().is_some_and(|turn| turn.first.is_some()) {
+            return false;
+        }
+        let message = line.read::<Messaged>().message;
+        if message.role != "user" {
+            return false;
+        }
+        runs.skills.said(&message.content);
+        if let Some(instruction) = talk.handed.said(&message.content) {
+            step.events.push(Event::Accepted { instruction });
+            return true;
+        }
+        // The latest of equal texts: an older one has had its end.
+        let hash = sha256_hex(message.content.as_bytes());
+        let Some(at) = runs.sent.iter().rposition(|(_, sent)| *sent == hash) else {
             return false;
         };
-        let instruction = held.instruction;
-        if let Some(error) = error {
-            // The turn is of a run of omp's own.
-            runs.prompt = None;
-            step.events.push(turned_down(instruction, error));
-        } else if invoked == Some(false) {
-            runs.prompt = None;
-            return false;
-        } else {
+        let (instruction, _) = runs.sent.remove(at);
+        if (runs.held.as_ref()).is_some_and(|held| held.instruction == instruction) {
+            runs.shown(pipe, &instruction);
+            step.events.push(Event::Accepted { instruction });
+        } else if runs.waiting.iter().any(|t| t.instruction == instruction)
+            && !runs.told.contains_key(&instruction)
+        {
+            runs.told.insert(instruction.clone(), false);
             step.events.push(Event::Accepted { instruction });
         }
         true
-    }
-
-    /// `prompt_result` says that the held instruction was turned down, its answer being lost.
-    pub(super) fn held_refused(&mut self, step: &mut Step, number: u64, error: &str) -> bool {
-        let held = self.0.runs.held.as_ref();
-        let Some(held) = held.filter(|held| held.number == number) else {
-            return false;
-        };
-        self.0.pipe.give_up(|why| asked_for(why, &held.instruction));
-        self.held_is(step, number, Some(error), None)
-    }
-
-    /// A message of the user that is the held instruction's own shows that it is in.
-    pub(super) fn held_said(&mut self, step: &mut Step, line: &Line<'_>) {
-        let runs = &mut self.0.runs;
-        let Some((latest, hash)) = &runs.latest else {
-            return;
-        };
-        let message = line.read::<Messaged>().message;
-        let own = message.role == "user" && sha256_hex(message.content.as_bytes()) == *hash;
-        if own && let Some(held) = runs.held.take_if(|held| held.instruction == *latest) {
-            self.0.pipe.give_up(|why| asked_for(why, &held.instruction));
-            let instruction = held.instruction;
-            step.events.push(Event::Accepted { instruction });
-        }
     }
 
     /// The response of `get_last_assistant_text`, asked for a turn that had ended unheard.
@@ -337,17 +364,11 @@ impl Session {
             jobs,
             ..
         } = &mut self.0;
-        let Some(turn) = &talk.turn else {
+        if talk.turn.is_none() {
             return;
-        };
-        // A stop whose answer has not come may have given steers back. The end of a turn that
-        // is stopping says so by itself.
-        let stopping = turn.stopping;
-        let unanswered = pipe.give_up(|why| matches!(why, Why::Stop { .. }));
-        if unanswered.is_some() && !stopping {
-            let rest = talk.handed.rest();
-            talk.unsure(step, rest);
         }
+        pipe.give_up_before(pipe.heard(), |why| matches!(why, Why::Stop { .. }));
+        runs.unheld(step, pipe, talk);
         let Some(turn) = &talk.turn else {
             return;
         };

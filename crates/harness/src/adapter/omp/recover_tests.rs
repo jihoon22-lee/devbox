@@ -191,10 +191,11 @@ fn a_turn_whose_end_was_lost_is_found_out() {
         run.play(3..=first);
         let lost = run.lose();
         let (_, said) = run.answer(&lost, now(true, false));
-        assert_said(&said, &["turn User"]);
+        // Only its own lines say that this run is the instruction's.
+        assert_said(&said, &["turn User", "waiting i3"]);
         let said = run.play(14..=69);
-        assert_said(&said[&14], &["accepted i3", "a open thinking \"plan it\""]);
-        assert_said(&said[&69], &["end Completed"]);
+        assert_said(&said[&14], &["a open thinking \"plan it\""]);
+        assert_said(&said[&69], &["accepted i3", "end Completed"]);
     }
 
     // The answer of the state comes after lines of the run, which speak first. The response of
@@ -217,9 +218,10 @@ fn a_turn_whose_end_was_lost_is_found_out() {
     assert_said(
         &said,
         &[
-            "… closed answer \"First request done.\"",
+            UNSURE,
             "accepted s21",
             "accepted s28",
+            "… closed answer \"First request done.\"",
             "end Completed",
         ],
     );
@@ -257,8 +259,8 @@ fn a_turn_whose_end_was_lost_is_found_out() {
     let mut run = Recorded::new("compact_manual");
     run.play(8..=9);
     let lost = run.lose();
-    let (step, _) = run.answer(&lost, rests());
-    assert_eq!(step, Step::default());
+    let (_, said) = run.answer(&lost, rests());
+    assert_said(&said, &[UNSURE, "accepted i8", "finished i8"]);
     let said = run.play(23..=27);
     assert_said(&said[&25], &["turn User"]);
     assert_said(&said[&27], &["accepted i23"]);
@@ -271,8 +273,8 @@ fn a_turn_whose_end_was_lost_is_found_out() {
     assert_eq!(step, Step::default());
     let said = run.play(25..=30);
     let answer = "… closed answer \"model saw it\"";
-    assert_said(&said[&25], &["turn User", "accepted i16", answer]);
-    assert_said(&said[&30], &["end Completed"]);
+    assert_said(&said[&25], &["turn User", "waiting i16", answer]);
+    assert_said(&said[&30], &["accepted i16", "end Completed"]);
 
     // Stopped.
     let mut run = Recorded::new("stop_command");
@@ -286,9 +288,9 @@ fn a_turn_whose_end_was_lost_is_found_out() {
     assert_said(
         &said,
         &[
-            "… closed answer \"Slow answer.\"",
             UNSURE,
             "accepted s67",
+            "… closed answer \"Slow answer.\"",
             "end Interrupted",
         ],
     );

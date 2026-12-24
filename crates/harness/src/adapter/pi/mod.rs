@@ -177,9 +177,6 @@ struct State {
     /// Instructions without a turn that the next state finishes.
     #[serde(default)]
     unfinished: Vec<String>,
-    /// The queue was being emptied when lines were lost: its answer may be one of them.
-    #[serde(default)]
-    emptying_unheard: bool,
     #[serde(default)]
     left: Option<Left>,
     /// The input of the tool is being closed.
@@ -203,7 +200,6 @@ impl State {
             dialogs: Dialogs::default(),
             session: String::new(),
             unfinished: Vec::new(),
-            emptying_unheard: false,
             left: None,
             closed: false,
         }

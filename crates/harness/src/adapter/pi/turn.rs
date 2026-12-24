@@ -216,8 +216,8 @@ impl Session {
             }
         }
         // What stood in the queue and was not given back cannot be told apart from what ran.
-        // After a lost answer it may also have been given back by that one.
-        let unheard = std::mem::take(&mut self.0.emptying_unheard);
+        // After lost lines it may also have been given back by an answer that was among them.
+        let unheard = self.0.talk.handed.doubted();
         if self.0.talk.turn.is_none() {
             let rest = self.0.talk.handed.rest();
             if unheard {

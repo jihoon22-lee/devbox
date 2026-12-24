@@ -163,6 +163,11 @@ impl Pipe {
         Some((number, why))
     }
 
+    /// A line that names command `number` came and its response did not: it is not to come.
+    pub fn named(&mut self, number: u64) -> Option<Why> {
+        self.asked.remove(&number).map(|asked| asked.why)
+    }
+
     /// The oldest command of this kind that waits for its response.
     pub fn oldest(&self, what: impl Fn(&Why) -> bool) -> Option<(u64, &Why)> {
         let mut asked = self.asked.iter();

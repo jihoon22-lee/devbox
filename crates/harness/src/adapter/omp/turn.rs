@@ -38,6 +38,9 @@ pub(super) fn turned_down(instruction: String, error: &str) -> Event {
     }
 }
 
+/// How many written instructions are kept to know their messages by.
+const KEPT: usize = 32;
+
 /// Which run answers which instruction.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -51,10 +54,13 @@ pub(super) struct Runs {
     pub running: bool,
     /// Lines were lost since the last turn ended.
     pub lossy: bool,
+    /// Lines have been lost: the end of a run no longer says what it took, and what omp had may
+    /// still come.
+    pub doubt: bool,
     /// The instruction that is taken to have started the open turn, its answer still to come.
     pub held: Option<Taken>,
-    /// The latest instruction and the hash of its text: its message shows that it is in.
-    pub latest: Option<(String, String)>,
+    /// What was written and the hash of its text: after lost lines its message names it.
+    pub sent: Vec<(String, String)>,
     /// Instructions said `Accepted` before the response of their command, and whether no turn
     /// was open then.
     pub told: BTreeMap<String, bool>,
@@ -71,6 +77,14 @@ pub(super) struct Taken {
 }
 
 impl Runs {
+    /// Keeps the latest ones only: a message of an older one is not to come.
+    fn wrote(&mut self, instruction: &str, hash: String) {
+        if self.sent.len() == KEPT {
+            self.sent.remove(0);
+        }
+        self.sent.push((instruction.to_owned(), hash));
+    }
+
     /// Opens the next turn: for the oldest instruction that waits, else for a steer that stands
     /// in omp's queue, else for the tool itself. omp goes on by itself with a steer that a failed
     /// or stopped run left.
@@ -87,6 +101,10 @@ impl Runs {
         let taken = self.waiting.remove(0);
         self.prompt = Some(taken.number);
         let told = self.told.remove(&taken.instruction).is_some();
+        // After lost lines only a line that names it says that this run is its own.
+        if !told && self.doubt {
+            return self.hold(step, talk, taken);
+        }
         let first = (!told).then_some(taken.instruction);
         talk.start(step, TurnBy::User, false, first);
     }
@@ -98,6 +116,7 @@ impl Runs {
             TurnEnd::Failed { message, .. } => Some(message.clone()),
             _ => None,
         };
+        self.unheld(step, pipe, talk);
         talk.end(step, how);
         self.after(step, pipe, talk);
     }
@@ -172,7 +191,7 @@ impl Session {
         }
         self.0.runs.skills.sent(&instruction, &text(content));
         let hash = sha256_hex(text(content).as_bytes());
-        self.0.runs.latest = Some((instruction.clone(), hash));
+        self.0.runs.wrote(&instruction, hash);
         let why = Why::Prompt {
             instruction,
             command: command(content),
@@ -227,15 +246,16 @@ impl Session {
         let text = text(content);
         self.0.talk.handed.sent(&instruction, &text);
         self.0.runs.skills.sent(&instruction, &text);
-        if self.0.pipe.waits(|why| matches!(why, Why::Stop { .. })) {
-            self.0.talk.handed.late(&instruction);
-        }
+        let hash = sha256_hex(text.as_bytes());
+        self.0.runs.wrote(&instruction, hash);
+        let id = instruction.clone();
         let why = Why::Steer {
             instruction,
             command: command(content),
         };
         let fields = json!({"message": text, "streamingBehavior": "steer"});
-        self.0.pipe.ask(step, why, "prompt", fields);
+        let number = self.0.pipe.ask(step, why, "prompt", fields);
+        self.0.talk.handed.numbered(&id, number);
     }
 
     /// The response of a `prompt` that steers.
@@ -350,12 +370,45 @@ impl Session {
             return;
         };
         let text = || fail::text(&said.error.message);
-        let turned = said.status == "error" && said.agent_invoked == Some(false);
-        if turned && self.held_refused(step, number, &said.error.message) {
-            return;
-        }
+        // It names its instruction, also when the response of that command is lost.
+        // Not one that has had its end already.
+        let unanswered = match self.0.pipe.named(number) {
+            Some(Why::Prompt { instruction, .. }) => {
+                Some(instruction).filter(|one| !self.0.runs.told.contains_key(one))
+            }
+            Some(Why::Steer { instruction, .. }) => {
+                Some(instruction).filter(|one| self.0.talk.handed.forget(one))
+            }
+            _ => None,
+        };
         let runs = &mut self.0.runs;
         runs.skills.over(number);
+        let mut held = runs.held.take_if(|held| held.number == number);
+        if said.status == "error" && said.agent_invoked == Some(false) {
+            let held = held.take().map(|held| held.instruction);
+            if held.is_some() {
+                runs.prompt = None;
+            }
+            if let Some(instruction) = held.or_else(|| unanswered.clone()) {
+                let event = turned_down(instruction, &said.error.message);
+                return step.events.push(event);
+            }
+        }
+        if said.status == "completed"
+            && let Some(held) = held.take()
+        {
+            let instruction = held.instruction;
+            step.events.push(Event::Accepted { instruction });
+        } else if let Some(held) = held {
+            runs.held = Some(held);
+        } else if let Some(instruction) = unanswered
+            && !runs.waiting.iter().any(|taken| taken.number == number)
+        {
+            runs.waiting.push(Taken {
+                number,
+                instruction,
+            });
+        }
         if runs.prompt == Some(number) && self.0.talk.turn.is_some() {
             let how = match said.status.as_str() {
                 "aborted" => TurnEnd::Interrupted,
@@ -378,6 +431,11 @@ impl Session {
         let instruction = runs.waiting.remove(at).instruction;
         let told = runs.told.contains_key(&instruction);
         match said.status.as_str() {
+            // The model took part, and the end of its run may be among the lost lines.
+            "aborted" | "error" if !told && runs.doubt && said.agent_invoked == Some(true) => {
+                self.0.talk.unsure(step, vec![instruction.clone()]);
+                self.handled(step, instruction);
+            }
             // Dropped before it reached the model.
             "aborted" if !told => step.events.push(Event::Returned { instruction }),
             "error" if !told => step.events.push(Event::Refused {
@@ -528,9 +586,10 @@ impl Session {
                 }
             }
             "message_start" | "message_end" if self.ended_by_message(step, line) => {}
+            // A message of ours is not drawn again: the actor has drawn it.
+            "message_start" if self.own_said(step, line) => {}
             _ => {
                 if line.kind == "message_start" {
-                    self.held_said(step, line);
                     self.skilled(step, line);
                 }
                 self.0.talk.read(step, line, items::fill);

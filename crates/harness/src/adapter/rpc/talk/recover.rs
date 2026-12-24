@@ -46,28 +46,25 @@ impl Talk {
         }
     }
 
-    /// Ends a turn whose end was lost. `last` is the text of the tool's last answer.
-    /// `emptied`: nothing stands in the tool's queue any more, so what waited there is accepted
-    /// before the end. `kept`: a command of the turn goes on in the background and stays open,
+    /// Ends a turn whose end was lost. `last` is the text of the tool's last answer. Nothing
+    /// names what the turn was given, so it is told as unsure.
+    /// `emptied`: nothing stands in the tool's queue any more, so what waited there is too. `kept`: a command of the turn goes on in the background and stays open,
     /// so the end is not a quiet one.
     pub fn recover(&mut self, step: &mut Step, last: Option<&str>, emptied: bool, kept: bool) {
-        let Some(stopping) = self.turn.as_ref().map(|turn| turn.stopping) else {
+        let Some(turn) = &mut self.turn else {
             return;
         };
+        let stopping = turn.stopping;
+        let mut rest: Vec<String> = turn.first.take().into_iter().collect();
+        if stopping || emptied {
+            rest.extend(self.handed.rest());
+        }
+        self.unsure(step, rest);
         let text = last
             .map(clean)
             .filter(|text| !text.is_empty() && self.answered.as_ref() != Some(&mark(text)));
         if let Some(text) = text {
             self.answer_was(step, text);
-        }
-        self.accept_first(step);
-        if stopping {
-            let rest = self.handed.rest();
-            self.unsure(step, rest);
-        } else if emptied {
-            for instruction in self.handed.rest() {
-                step.events.push(Event::Accepted { instruction });
-            }
         }
         let how = if stopping {
             TurnEnd::Interrupted

@@ -455,7 +455,9 @@ fn a_steer_whose_message_was_lost_ends_with_an_ordinary_stop() {
     let finished = Event::Finished {
         instruction: "s1".into(),
     };
-    assert_eq!(step.events, [accepted("s1"), finished]);
+    // Lines were lost and nothing names it: it is told as unsure.
+    assert!(matches!(step.events[0], Event::Item(_)), "{step:?}");
+    assert_eq!(step.events[1..], [accepted("s1"), finished]);
     drive.owes_nothing();
 }
 

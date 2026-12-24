@@ -34,10 +34,12 @@ impl Left {
         for instruction in talk.handed.gone() {
             step.events.push(Event::Accepted { instruction });
         }
-        if talk.handed.stale() {
-            let rest = talk.handed.rest();
-            talk.unsure(step, rest);
-        }
+        let rest = if talk.handed.stale() {
+            talk.handed.rest()
+        } else {
+            talk.handed.gone_unheard()
+        };
+        talk.unsure(step, rest);
         let end = TurnEnd::Failed {
             reason: FailReason::Other,
             message: MOVED.into(),

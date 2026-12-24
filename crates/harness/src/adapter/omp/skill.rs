@@ -78,7 +78,7 @@ impl Skills {
     }
 
     /// omp said the text as the user's: it was no skill.
-    fn said(&mut self, text: &str) {
+    pub(super) fn said(&mut self, text: &str) {
         let sent = sha256_hex(text.as_bytes());
         if let Some(at) = self.0.iter().position(|skill| skill.sent == sent) {
             self.0.remove(at);
@@ -139,8 +139,13 @@ impl Session {
             return;
         }
         let Invocation { name, prompt } = message.details;
-        let State { talk, runs, .. } = &mut self.0;
+        let State {
+            talk, runs, pipe, ..
+        } = &mut self.0;
+        // The one that opened the turn, or is held to have.
+        let held = || runs.held.as_ref().map(|held| held.instruction.clone());
         let first = talk.turn.as_ref().and_then(|turn| turn.first.clone());
+        let first = first.or_else(held);
         let opened = |instruction: &str| first.as_deref() == Some(instruction);
         let waits = |instruction: &str| {
             runs.waiting.iter().any(|t| t.instruction == instruction)
@@ -171,6 +176,7 @@ impl Session {
             runs.told.insert(instruction.clone(), false);
         }
         runs.skills.forget(&instruction);
+        runs.shown(pipe, &instruction);
         step.events.push(Event::Accepted { instruction });
     }
 }
