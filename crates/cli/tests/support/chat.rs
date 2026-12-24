@@ -366,3 +366,70 @@ pub fn instructs(received: &[Value]) -> usize {
         .filter(|line| line["command"]["type"] == "instruct")
         .count()
 }
+
+impl Chat {
+    /// A conversation whose tool is open and was told nothing.
+    pub async fn opened(&self, client: &Client) -> String {
+        let id = self.start(client, "").await;
+        task_when(client, &id, |task| task["chat"]["process"] == "on").await;
+        id
+    }
+
+    /// The text of each instruction the tool was given, in their order.
+    pub fn told(&self) -> Vec<String> {
+        self.received()
+            .iter()
+            .map(|line| &line["command"])
+            .filter(|command| command["type"] == "instruct" || command["type"] == "steer")
+            .filter_map(|command| command["content"]["text"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// `id:state` of the stored instructions, in their order.
+    pub async fn rows(&self) -> Vec<String> {
+        self.query("SELECT id||':'||state FROM agents_instructions ORDER BY place")
+            .await
+    }
+
+    /// The rows once `ready` holds.
+    pub async fn rows_when(&self, ready: impl Fn(&[String]) -> bool) -> Vec<String> {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let rows = self.rows().await;
+            if ready(&rows) {
+                return rows;
+            }
+            assert!(Instant::now() < deadline, "not in time: {rows:?}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+pub fn text(text: &str) -> Value {
+    json!({"type":"text","text":text})
+}
+
+/// The parameters of `agents.submit` in the first generation.
+pub fn submission(id: &str, request: &str, content: Value, how: &str) -> Value {
+    let how = match how.strip_prefix("steer:") {
+        Some(turn) => json!({"type":"steer","turn":turn}),
+        None => json!({"type":how}),
+    };
+    json!({"id":id,"requestId":request,"generation":1,"content":content,"how":how})
+}
+
+/// Submits `words` under a request number of the same name.
+pub async fn submit(client: &Client, id: &str, words: &str, how: &str) -> Value {
+    let params = submission(id, words, text(words), how);
+    call(client, "agents.submit", params).await
+}
+
+pub async fn change(client: &Client, id: &str, change: Value) -> Value {
+    let params = json!({"id":id,"generation":1,"change":change});
+    call(client, "agents.queue", params).await
+}
+
+/// The events that make a turn of the instruction and keep it open until `gate` is there.
+pub fn held_turn(gate: &Path) -> Vec<Value> {
+    vec![accepted(), turn_started(), json!({"waitFor":gate})]
+}

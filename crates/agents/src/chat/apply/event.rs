@@ -1,12 +1,17 @@
 //! What an adapter's event does to the store.
 
 use super::{Applying, TurnOver, chats, item};
-use crate::chat::model::*;
+use crate::chat::{model::*, queue};
 use crate::{model::Tokens, state::AgentState};
 use devbox_harness::{
-    adapter::{ChatContent, Conversation, Event, ItemUpdate, TurnBy, TurnEnd},
-    model::{ChatItemBody, ItemStatus, NoticeCode, NoticeLevel, ReportedSettings},
+    adapter::{ChatCommand, Conversation, Event, ItemUpdate, TurnBy, TurnEnd},
+    model::{ItemStatus, NoticeCode, NoticeLevel, ReportedSettings},
 };
+
+/// The list is written with every change of the record, so it is bounded.
+const MAX_COMMANDS: usize = 500;
+const MAX_DESCRIPTION: usize = 200;
+const MAX_COMMAND_NAME: usize = 256;
 
 impl Applying<'_, '_> {
     pub(super) fn event(&mut self, at_ms: i64, event: Event) -> rusqlite::Result<()> {
@@ -45,6 +50,8 @@ impl Applying<'_, '_> {
             Event::Returned { instruction } => {
                 self.give_back(at_ms, &instruction, InstructionState::Queued, None)?;
             }
+            Event::Waiting { instruction } => self.waiting(&instruction)?,
+            Event::Commands(commands) => self.commands(commands),
             Event::Item(update) => self.item(at_ms, update)?,
             Event::Closed { key, status } => self.close(&key, status, false)?,
             Event::RequestClosed { request } => {
@@ -52,14 +59,12 @@ impl Applying<'_, '_> {
             }
             // `Append` comes as `Change::Text`. The others are stored by later tasks.
             Event::Append { .. }
-            | Event::Waiting { .. }
             | Event::SettingRefused { .. }
             | Event::AnswerFailed { .. }
             | Event::InterruptFailed { .. }
             | Event::CompactFailed { .. }
             | Event::Chose { .. }
             | Event::Context { .. }
-            | Event::Commands(_)
             | Event::Work(_)
             | Event::Features(_)
             | Event::Models(_) => {}
@@ -87,6 +92,7 @@ impl Applying<'_, '_> {
         record.version = version;
         record.process = ChatProcess::On;
         if replaced {
+            queue::pause(self.tx, self.chat, PauseReason::Replaced)?;
             let code = NoticeCode::NewConversation;
             self.notice(at_ms, None, NoticeLevel::Info, code, "")?;
         }
@@ -171,7 +177,14 @@ impl Applying<'_, '_> {
                 }
             }
         }
-        item::unconfirm_sending(self.tx, self.chat, at_ms)?;
+        item::unconfirm_sending(self.tx, self.chat, at_ms, false)?;
+        match end {
+            TurnEnd::Interrupted => {
+                queue::pause(self.tx, self.chat, PauseReason::Interrupted)?;
+            }
+            TurnEnd::Failed { .. } => queue::pause(self.tx, self.chat, PauseReason::Failed)?,
+            TurnEnd::Completed | TurnEnd::Quiet => {}
+        }
         if !open.quiet {
             self.ended = Some(TurnOver {
                 turn: id,
@@ -209,18 +222,7 @@ impl Applying<'_, '_> {
             self.chat.record.awaiting_turn = Some(id.to_owned());
         }
         if let Some(stored) = stored {
-            let text = match stored.content {
-                ChatContent::Text { text } => text,
-                ChatContent::Command { name, args } => {
-                    format!("/{name} {args}").trim_end().to_owned()
-                }
-            };
-            let body = ChatItemBody::User {
-                text,
-                instruction: Some(id.to_owned()),
-            };
-            let key = item::user_key(id);
-            item::put(self.tx, self.chat, &key, false, at_ms, turn, body)?;
+            item::user(self.tx, self.chat, id, stored.content, at_ms, turn)?;
         }
         Ok(())
     }
@@ -242,8 +244,34 @@ impl Applying<'_, '_> {
         });
         if on_its_way {
             item::move_instruction(self.tx, self.chat, id, state, reason, at_ms)?;
+            queue::stop(&mut self.chat.record, PauseReason::Returned);
         }
         Ok(())
+    }
+
+    /// The tool holds it in its own line and reads it in a later turn.
+    fn waiting(&mut self, id: &str) -> rusqlite::Result<()> {
+        let Some((of, mut row)) = chats::instruction(self.tx, id)? else {
+            return Ok(());
+        };
+        if of == self.chat.id && row.state == InstructionState::Sending {
+            if let Some(stored) = &mut row.stored {
+                stored.in_tool = true;
+            }
+            chats::put_instruction(self.tx, self.chat, &row)?;
+        }
+        Ok(())
+    }
+
+    fn commands(&mut self, mut commands: Vec<ChatCommand>) {
+        commands.retain(|command| command.name.len() <= MAX_COMMAND_NAME);
+        commands.truncate(MAX_COMMANDS);
+        for command in &mut commands {
+            if let Some((end, _)) = command.description.char_indices().nth(MAX_DESCRIPTION) {
+                command.description.truncate(end);
+            }
+        }
+        self.chat.record.commands = Some(commands);
     }
 
     fn item(&mut self, at_ms: i64, update: ItemUpdate) -> rusqlite::Result<()> {

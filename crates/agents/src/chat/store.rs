@@ -149,15 +149,23 @@ pub fn new_chat(
         place: 1,
         state: InstructionState::Queued,
         version: 1,
-        hash: format!("{:x}", Sha256::digest(encode(&content)?)),
+        hash: content_hash(&content, &SubmitHow::Send)?,
         stored: Some(StoredInstruction {
             content,
             reason: None,
             at_ms: now_ms(),
+            in_tool: false,
         }),
     };
     put_instruction(tx, &mut chat, &row)?;
+    // It goes out ahead of anything sent or reserved while the tool opens.
+    chat.record.direct = Some(row.id);
     update(tx, &chat)
+}
+
+/// What one request number stands for.
+pub(super) fn content_hash(content: &ChatContent, how: &SubmitHow) -> rusqlite::Result<String> {
+    Ok(format!("{:x}", Sha256::digest(encode(&(content, how))?)))
 }
 
 /// Replaces the item of `key`, or adds one at the end. Its position.

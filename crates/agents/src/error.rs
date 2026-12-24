@@ -20,6 +20,22 @@ domain_error! {
         ChatTask {} = "agents.chat_task",
         // The profile cannot be started as a conversation. `tool` is its label.
         ChatUnsupported { tool: String } = "agents.chat_unsupported",
+        // The conversation was opened again since the window read it.
+        ChatChanged { generation: u32 } = "agents.chat_changed",
+        // The tool ended and is not connected.
+        ChatOff {} = "agents.chat_off",
+        // A send while the tool is answering or about to.
+        TurnRunning {} = "agents.turn_running",
+        // The answer to steer is over.
+        TurnOver {} = "agents.turn_over",
+        SteerUnavailable {} = "agents.steer_unavailable",
+        // The request number stands for another instruction.
+        InstructionReused {} = "agents.instruction_reused",
+        // Edited, removed or sent meanwhile.
+        InstructionChanged {} = "agents.instruction_changed",
+        // The tool reads text that starts with "/" as a command.
+        TextMayBeCommand {} = "agents.text_may_be_command",
+        CommandUnknown { name: String } = "agents.command_unknown",
         ProjectNotFound { id: String } = "agents.project_not_found",
         ProfileNotFound { id: String } = "agents.profile_not_found",
         BadState { state: String } = "agents.bad_state",

@@ -12,11 +12,15 @@ pub mod fault;
 pub(crate) mod launch;
 pub mod live;
 pub mod model;
+pub mod next;
+mod queue;
 pub mod state;
 pub mod store;
+mod submit;
 mod timeline;
 mod write;
 
+pub(crate) use submit::reads_as_command;
 pub use write::ChatWrite;
 
 use crate::{
@@ -154,6 +158,10 @@ mod apply_rule_tests;
 mod apply_tests;
 #[cfg(test)]
 mod launch_tests;
+#[cfg(test)]
+mod next_tests;
+#[cfg(test)]
+mod queue_tests;
 #[cfg(test)]
 mod state_tests;
 #[cfg(test)]

@@ -207,6 +207,7 @@ pub(crate) fn never_started(tx: &Transaction<'_>, task: &mut AgentTask) -> rusql
         }
     }
     chat.record.process = ChatProcess::Off;
+    chat.record.direct = None;
     chats::update(tx, &chat)?;
     let (waiting, unknown) = chats::waiting(tx, &task.id)?;
     task.chat = Some(ChatSummary {

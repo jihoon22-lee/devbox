@@ -1,7 +1,7 @@
 //! The types of a conversation: what the app is sent and what is stored.
 
 use devbox_harness::{
-    adapter::{ChatContent, Conversation, Open, OpenFailure, TokenCount, TurnBy},
+    adapter::{ChatCommand, ChatContent, Conversation, Open, OpenFailure, TokenCount, TurnBy},
     model::{ChatItemBody, ChosenSettings, ReportedSettings},
 };
 use serde::{Deserialize, Serialize};
@@ -103,6 +103,91 @@ pub enum InstructionState {
     Withdrawn,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SubmitInstruction {
+    pub id: String,
+    /// Chosen by the app: one number stands for one instruction for ever.
+    pub request_id: String,
+    pub generation: u32,
+    pub content: ChatContent,
+    pub how: SubmitHow,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum SubmitHow {
+    Send,
+    Queue,
+    Steer { turn: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedInstruction {
+    pub id: String,
+    pub content: ChatContent,
+    pub state: InstructionState,
+    pub reason: Option<String>,
+    pub version: u32,
+    pub at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChangeQueue {
+    pub id: String,
+    pub generation: u32,
+    pub change: QueueChange,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum QueueChange {
+    Edit {
+        instruction: String,
+        version: u32,
+        content: ChatContent,
+    },
+    Remove {
+        instruction: String,
+        version: u32,
+    },
+    Pause,
+    Resume,
+    /// The user decides about an unconfirmed instruction.
+    Settle {
+        instruction: String,
+        delivered: bool,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatQueue {
+    pub paused: Option<PauseReason>,
+    /// The instruction that goes out before the reservations, also while they are stopped.
+    pub direct: Option<String>,
+    /// The unfinished ones only.
+    pub items: Vec<QueuedInstruction>,
+}
+
+/// Why the reservations do not go out. `Unknown` and `Setting` are not stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum PauseReason {
+    User,
+    Interrupted,
+    Failed,
+    Restarted,
+    Ended,
+    Replaced,
+    Returned,
+    Unknown,
+    Trust,
+    Setting,
+}
+
 /// The stored body of a conversation.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -140,6 +225,13 @@ pub struct ChatRecord {
     /// What this generation is opened with, corrected by `Tool::recall`. The tool's arguments,
     /// variables and `Tool::open` all use this one.
     pub open: Option<Open>,
+    pub paused: Option<PauseReason>,
+    /// An instruction that goes out ahead of the reservations.
+    pub direct: Option<String>,
+    /// The commands the tool told of.
+    pub commands: Option<Vec<ChatCommand>>,
+    /// How many instructions have been sent so far.
+    pub sends: u64,
 }
 
 /// Why a conversation cannot go on as it is.
@@ -201,4 +293,7 @@ pub struct StoredInstruction {
     /// When it came to its present state.
     #[serde(default)]
     pub at_ms: i64,
+    /// The tool took it and holds it in its own line.
+    #[serde(default)]
+    pub in_tool: bool,
 }

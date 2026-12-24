@@ -158,6 +158,7 @@ impl Fixture {
                 },
                 reason: None,
                 at_ms: 1,
+                in_tool: false,
             }),
         };
         self.write(id, move |tx, chat, _| {

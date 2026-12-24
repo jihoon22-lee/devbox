@@ -82,6 +82,8 @@ method!(pub AgentsResources = "agents.resources", query, devbox_protocol::system
 method!(pub AgentsSetTitle = "agents.set_title", mutation, SetAgentTitle => AgentTask, AgentsError);
 method!(pub AgentsClose = "agents.close", mutation(always), CloseAgent => AgentTask, AgentsError);
 method!(pub AgentsTimeline = "agents.timeline", query, GetTimeline => ChatTimeline, AgentsError);
+method!(pub AgentsSubmit = "agents.submit", mutation, SubmitInstruction => QueuedInstruction, AgentsError);
+method!(pub AgentsQueue = "agents.queue", mutation, ChangeQueue => ChatQueue, AgentsError);
 topic!(pub AgentsTimelineChangedTopic = "agents.timeline_changed", TimelineChanged);
 topic!(pub AgentsChangedTopic = "agents.changed", AgentsChanged);
 topic!(pub AgentsAttentionTopic = "agents.attention", AgentsAttention);
@@ -115,6 +117,8 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsSetTitle>();
     e.method::<AgentsClose>();
     e.method::<AgentsTimeline>();
+    e.method::<AgentsSubmit>();
+    e.method::<AgentsQueue>();
     e.topic::<AgentsChangedTopic>();
     e.topic::<AgentsAttentionTopic>();
     e.topic::<AgentsTimelineChangedTopic>();

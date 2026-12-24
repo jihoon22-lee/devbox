@@ -5,6 +5,8 @@
 mod link;
 mod records;
 
+pub(super) use records::Ask;
+
 use super::{
     apply::{Change, apply},
     fault::Fault,
@@ -18,7 +20,7 @@ use crate::{
     service::{AgentsService, Result, now_ms},
 };
 use devbox_harness::{
-    adapter::{self, Input},
+    adapter::{self, ChatFeatures, Input},
     client::{HostClient, HostTarget},
 };
 use devbox_protocol::{Fail, Internal};
@@ -44,7 +46,17 @@ const OPEN: Duration = Duration::from_secs(90);
 const END: Duration = Duration::from_secs(10);
 
 pub(crate) enum ActorMessage {
-    Launch { reply: oneshot::Sender<Result<()>> },
+    Launch {
+        reply: oneshot::Sender<Result<()>>,
+    },
+    Submit {
+        request: SubmitInstruction,
+        reply: oneshot::Sender<Result<QueuedInstruction>>,
+    },
+    Queue {
+        request: ChangeQueue,
+        reply: oneshot::Sender<Result<ChatQueue>>,
+    },
 }
 
 /// A step of the adapter, or a write of what it said, panicked.
@@ -97,9 +109,40 @@ impl Actor {
         }
     }
 
+    /// What the tool of this task's profile can do, as known before it is asked.
+    async fn features(&mut self) -> Result<ChatFeatures> {
+        let task = self.svc.get(&self.id).await?;
+        let family = crate::profile::resolve(&self.svc.profiles, &task.profile)
+            .and_then(|profile| crate::profile::chat_family(&profile));
+        // Without its profile nothing is taken for harmless.
+        Ok(family.map_or(
+            ChatFeatures {
+                slash_text: true,
+                ..Default::default()
+            },
+            |family| adapter::tool(family).features(),
+        ))
+    }
+
+    async fn submit(&mut self, request: SubmitInstruction) -> Result<QueuedInstruction> {
+        let features = self.features().await?;
+        self.asked(Ask::submit(request, features)).await
+    }
+
+    async fn change_queue(&mut self, request: ChangeQueue) -> Result<ChatQueue> {
+        let features = self.features().await?;
+        self.asked(Ask::change(request, features)).await
+    }
+
     async fn handle(&mut self, message: ActorMessage) {
         match message {
             ActorMessage::Launch { reply } => self.start(reply).await,
+            ActorMessage::Submit { request, reply } => {
+                let _ = reply.send(self.submit(request).await);
+            }
+            ActorMessage::Queue { request, reply } => {
+                let _ = reply.send(self.change_queue(request).await);
+            }
         }
     }
 
@@ -293,13 +336,16 @@ impl Actor {
 
     /// Stops this conversation alone, leaves the host and the tool, and does not try again.
     async fn panicked(&mut self) {
-        let Some(link) = self.link.take() else {
-            return;
-        };
-        tracing::error!(agent = %self.id, generation = link.generation, "a conversation panicked");
+        if let Some(link) = self.link.take() {
+            self.broke(link.generation).await;
+        }
+    }
+
+    async fn broke(&mut self, generation: u32) {
+        tracing::error!(agent = %self.id, generation, "a conversation panicked");
         let stored = self
             .svc
-            .chat_write(&self.id, link.generation, |_, chat, _| {
+            .chat_write(&self.id, generation, |_, chat, _| {
                 chat.record.process = ChatProcess::Unknown;
                 Ok(())
             })

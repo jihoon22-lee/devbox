@@ -27,6 +27,7 @@ fn instruction(id: &str, state: InstructionState) -> InstructionRow {
             content: ChatContent::Text { text: "go".into() },
             reason: None,
             at_ms: 1,
+            in_tool: false,
         }),
     }
 }

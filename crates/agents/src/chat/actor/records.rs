@@ -2,17 +2,19 @@
 
 use super::{
     Actor, BATCH, BATCH_BYTES, OPEN, Panicked, SAVE,
-    link::{add_unsent, process_of, settings_of},
+    link::{Link, add_unsent, process_of, settings_of},
 };
 use crate::{
     chat::{
-        apply::{Change, apply},
+        apply::{Change, apply_then},
         fault::Fault,
-        model::*,
-        store::{self as chats, ReadChat},
+        queue::{decide, mark_sending},
+        store::{self as chats, ChatRow, ReadChat},
+        submit::Refusal,
         write::ChatWrite,
     },
-    service::now_ms,
+    model::{AgentTask, AgentsError},
+    service::{AgentsService, Result, now_ms},
 };
 use devbox_core::log::place_only;
 use devbox_harness::{
@@ -21,10 +23,70 @@ use devbox_harness::{
     model::text::clean,
     wire::{Entry, ToHost},
 };
-use devbox_protocol::Internal;
+use devbox_protocol::{Fail, Internal};
 use futures::FutureExt;
+use rusqlite::Transaction;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use tokio::time::{Duration, Instant, timeout};
+
+/// Decides an ask within the write: it checks, stores, and may name a command to write at once.
+type Act = dyn FnOnce(
+        &Transaction<'_>,
+        &mut ChatRow,
+        &AgentTask,
+        bool,
+    ) -> std::result::Result<Option<Command>, Refusal>
+    + Send;
+type Answered<T> = dyn FnOnce(&Transaction<'_>, &ChatRow) -> rusqlite::Result<T> + Send;
+
+/// Something the app asks of a conversation.
+pub(crate) struct Ask<T> {
+    pub act: Box<Act>,
+    pub answer: Box<Answered<T>>,
+    /// It is meant to make an instruction go out.
+    pub sends: bool,
+}
+
+impl AgentsService {
+    /// Gives the adapter `steer`, or else the instruction that `next_step` names, within the
+    /// write that stores it. Whether one went in.
+    fn send_next(
+        &self,
+        id: &str,
+        link: &mut Link,
+        tx: &Transaction<'_>,
+        chat: &mut ChatRow,
+        task: &AgentTask,
+        steer: Option<Command>,
+    ) -> rusqlite::Result<bool> {
+        let command = match steer {
+            Some(command) => command,
+            None => {
+                let Some(mut row) = decide(tx, chat, task)?.1 else {
+                    return Ok(false);
+                };
+                // Without a readable body there is nothing to send.
+                let Some(stored) = row.stored.clone() else {
+                    return Ok(false);
+                };
+                mark_sending(tx, chat, &mut row)?;
+                Command::Instruct {
+                    id: row.id,
+                    content: stored.content,
+                    settings: settings_of(link.tool, &link.open),
+                }
+            }
+        };
+        let before = link.writes.len();
+        if self.step(id, link, Input::Do(command), now_ms()).is_err() {
+            // The write of the conversation catches it, and nothing of it is stored.
+            std::panic::resume_unwind(Box::new("an adapter step panicked"));
+        }
+        let sent: Vec<u64> = link.writes[before..].iter().map(|write| write.id).collect();
+        link.instructions.extend(sent);
+        Ok(true)
+    }
+}
 
 impl Actor {
     /// Takes in what has arrived and stores it, at once unless it is added text alone.
@@ -127,119 +189,155 @@ impl Actor {
         Ok(())
     }
 
-    /// The first instruction, when the tool has just opened: the step that sends it.
-    async fn instruct(&mut self) -> std::result::Result<Option<String>, Panicked> {
-        if !self.link.as_ref().is_some_and(|link| link.opened) {
-            return Ok(None);
-        }
-        let id = self.id.clone();
-        let waiting = self.svc.db.read(move |tx| chats::unfinished(tx, &id)).await;
-        let Some(link) = &mut self.link else {
-            return Ok(None);
-        };
-        link.opened = false;
-        let first = waiting
-            .unwrap_or_default()
-            .into_iter()
-            .find(|row| row.state == InstructionState::Queued);
-        let Some((instruction, Some(stored))) = first.map(|row| (row.id, row.stored)) else {
-            return Ok(None);
-        };
-        let command = Command::Instruct {
-            id: instruction.clone(),
-            content: stored.content,
-            settings: settings_of(link.tool, &link.open),
-        };
-        let before = link.writes.len();
-        self.svc
-            .step(&self.id, link, Input::Do(command), now_ms())?;
-        let sent: Vec<u64> = link.writes[before..].iter().map(|write| write.id).collect();
-        link.instructions.extend(sent);
-        Ok(Some(instruction))
-    }
-
     /// Stores everything up to the last record taken, then sends, confirms and ends what that
     /// write decided. `send`: the host is still to be told something.
     pub(super) async fn commit(&mut self, send: bool) {
-        let sending = if send {
-            match self.instruct().await {
-                Ok(sending) => sending,
-                Err(Panicked) => return self.panicked().await,
+        // Without an ask only a failed write comes back, and it has let go of the connection.
+        if let Err(error) = self.transact::<()>(send, None).await {
+            self.log_failure(&error);
+        }
+    }
+
+    /// An ask of the app, decided and stored after what the host told so far.
+    pub(super) async fn asked<T: Send + 'static>(&mut self, ask: Ask<T>) -> Result<T> {
+        if self.link.is_some() {
+            self.commit(true).await;
+        }
+        let answer = self.transact(true, Some(ask)).await?;
+        answer.ok_or_else(|| Fail::Internal("an ask without an answer".into()))
+    }
+
+    /// One write: the changes of the records, what an app asked, the instruction that goes out
+    /// next, and the state that all of it leaves. Then what that write said to send.
+    async fn transact<T: Send + 'static>(
+        &mut self,
+        send: bool,
+        ask: Option<Ask<T>>,
+    ) -> Result<Option<T>> {
+        let generation = match &self.link {
+            Some(link) => link.generation,
+            None if ask.is_some() => self.row().await?.0.generation,
+            None => return Ok(None),
+        };
+        // The connection goes into the write to give the adapter the instruction there. An ask
+        // may be turned down, so then it goes only when it can take one.
+        let asking = ask.is_some();
+        let mut link = self
+            .link
+            .take_if(|link| !asking || link.takes_instructions());
+        let linked = link.is_some();
+        if let Some(link) = &mut link {
+            self.svc.seal(&self.id, link, false);
+            link.urgent = false;
+            link.save_at = None;
+            if std::mem::take(&mut link.instruction_written) {
+                self.svc.reached(Fault::SendWritten);
             }
-        } else {
-            None
-        };
-        let Some(link) = &mut self.link else {
-            return;
-        };
-        self.svc.seal(&self.id, link, false);
-        link.urgent = false;
-        link.save_at = None;
-        if std::mem::take(&mut link.instruction_written) {
-            self.svc.reached(Fault::SendWritten);
         }
-        let changes = std::mem::take(&mut link.changes);
-        let writes = std::mem::take(&mut link.writes);
-        let steps = std::mem::take(&mut link.steps);
-        if let Some(last) = writes.iter().map(|write| write.id).max() {
-            link.reached.sent = link.reached.sent.max(last);
-        }
-        let saved = link.adapter.as_ref().map(|adapter| {
-            let _place = place_only();
-            catch_unwind(AssertUnwindSafe(|| adapter.save()))
-        });
-        let Ok(saved) = saved.transpose() else {
-            return self.panicked().await;
-        };
-        let (reached, generation) = (link.reached, link.generation);
-        let instruction = sending.clone();
         let svc = self.svc.clone();
+        let id = self.id.clone();
         let stored = self
             .svc
             .chat_write(&self.id, generation, move |tx, chat, task| {
                 svc.reached(Fault::StorePanic);
-                if let Some(id) = &instruction
-                    && let Some((_, mut row)) =
-                        chats::instruction(tx, id).internal("read instruction")?
-                {
-                    row.state = InstructionState::Sending;
-                    if let Some(stored) = &mut row.stored {
-                        stored.at_ms = now_ms();
+                let mut command = None;
+                let mut sends = false;
+                let mut answer = None;
+                if let Some(ask) = ask {
+                    match (ask.act)(tx, chat, task, linked) {
+                        Ok(steer) => command = steer,
+                        Err(Refusal::Domain(error)) => {
+                            return Ok((link, Err(Fail::Domain(error)), false));
+                        }
+                        Err(Refusal::Sql(error)) => return Err(error).internal("store an ask"),
                     }
-                    chats::put_instruction(tx, chat, &row).internal("store instruction")?;
+                    sends = ask.sends;
+                    answer = Some(ask.answer);
                 }
-                apply(tx, chat, task, changes)?;
-                chat.applied_seq = reached.seq;
-                chat.record.written = reached.written;
-                chat.record.sent_write = reached.sent;
-                if saved.is_some() {
-                    chat.adapter = saved;
+                let changes = link
+                    .as_mut()
+                    .map(|link| std::mem::take(&mut link.changes))
+                    .unwrap_or_default();
+                let mut sent = false;
+                apply_then(tx, chat, task, changes, |tx, chat, task| {
+                    let Some(link) = &mut link else {
+                        return Ok(Vec::new());
+                    };
+                    if send && link.takes_instructions() {
+                        sent = svc.send_next(&id, link, tx, chat, task, command.take())?;
+                    }
+                    Ok(std::mem::take(&mut link.changes))
+                })?;
+                if let Some(link) = &mut link {
+                    link.urgent = false;
+                    if let Some(last) = link.writes.iter().map(|write| write.id).max() {
+                        link.reached.sent = link.reached.sent.max(last);
+                    }
+                    chat.applied_seq = link.reached.seq;
+                    chat.record.written = link.reached.written;
+                    chat.record.sent_write = link.reached.sent;
+                    if let Some(adapter) = &link.adapter {
+                        chat.adapter = Some(adapter.save());
+                    }
+                } else if sends {
+                    // Nothing could write it: what would have to go out now is not taken.
+                    let (open, next) = decide(tx, chat, task).internal("read instructions")?;
+                    if open || next.is_some() {
+                        return Err(AgentsError::ChatOff {}.into());
+                    }
                 }
-                Ok(())
+                let answer = answer
+                    .map(|answer| answer(tx, chat))
+                    .transpose()
+                    .internal("read the answer")?;
+                Ok((link, Ok(answer), sent))
             })
             .await;
-        match stored {
-            Ok(ChatWrite::Done(())) => {}
-            Ok(ChatWrite::Panicked) => return self.panicked().await,
+        let (link, answer, sent) = match stored {
+            Ok(ChatWrite::Done(done)) => done,
+            Ok(ChatWrite::Panicked) => {
+                self.link = None;
+                self.broke(generation).await;
+                return Err(Fail::Internal("a conversation panicked".into()));
+            }
             // Closed, or another generation: nothing of this one is wanted.
             Ok(ChatWrite::Over | ChatWrite::Unreadable) => {
                 self.link = None;
-                return;
+                // Nobody asked for anything: a task closed under its connection is no failure.
+                if !asking {
+                    return Ok(None);
+                }
+                let state = "closed".into();
+                return Err(AgentsError::BadState { state }.into());
             }
             // Not stored, so nothing is sent or confirmed: the stored state is where to go on.
+            // A refusal of an ask wrote nothing, and the connection stayed out of it.
             Err(error) => {
-                self.log_failure(&error);
-                self.link = None;
-                return;
+                if linked {
+                    self.link = None;
+                }
+                return Err(error);
             }
+        };
+        if linked {
+            self.link = link;
         }
+        let answer = answer?;
         self.stored().await;
-        if sending.is_some() {
+        if sent {
             self.svc.reached(Fault::SendStored);
         }
+        self.tell_host(send).await;
+        Ok(answer)
+    }
+
+    /// What the stored write said to send, confirm and end.
+    async fn tell_host(&mut self, send: bool) {
         let Some(link) = &mut self.link else {
             return;
         };
+        let writes = std::mem::take(&mut link.writes);
+        let steps = std::mem::take(&mut link.steps);
         if send {
             // A connection that is gone shows at the next read; the records come again.
             for write in writes {

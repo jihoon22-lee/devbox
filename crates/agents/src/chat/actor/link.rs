@@ -48,8 +48,6 @@ pub(super) struct Link {
     pub(super) save_at: Option<Instant>,
     pub(super) wake_at: Option<Instant>,
     pub(super) open_until: Option<Instant>,
-    /// `Opened` came and the first instruction was not given yet.
-    pub(super) opened: bool,
     /// The tool could not open.
     pub(super) open_failed: bool,
     /// We told the tool to end.
@@ -73,6 +71,11 @@ pub(super) struct Link {
 }
 
 impl Link {
+    /// An instruction written now reaches a tool that takes it.
+    pub(super) fn takes_instructions(&self) -> bool {
+        self.adapter.is_some() && !self.ending && !self.over && !self.open_failed
+    }
+
     pub(super) fn deadline(&self) -> Option<Instant> {
         let publish = (!self.unsent.is_empty()).then(|| self.published + PUBLISH);
         [self.save_at, self.wake_at, self.open_until, publish]
@@ -105,7 +108,6 @@ impl Link {
             save_at: None,
             wake_at: None,
             open_until: None,
-            opened: false,
             open_failed: false,
             ending: false,
             over: false,
@@ -180,10 +182,7 @@ impl AgentsService {
                 continue;
             }
             match &event {
-                Event::Opened { .. } => {
-                    link.opened = true;
-                    link.open_until = None;
-                }
+                Event::Opened { .. } => link.open_until = None,
                 Event::OpenFailed(_) => {
                     link.open_failed = true;
                     link.open_until = None;

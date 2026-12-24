@@ -2,8 +2,11 @@
 
 use crate::chat::model::*;
 use crate::chat::store::{self as chats, ChatRow, InstructionRow, ItemRow};
-use devbox_harness::model::{
-    ChatItemBody, ChatOutput, ItemStatus, NoticeCode, NoticeLevel, RequestState, text::clean,
+use devbox_harness::{
+    adapter::ChatContent,
+    model::{
+        ChatItemBody, ChatOutput, ItemStatus, NoticeCode, NoticeLevel, RequestState, text::clean,
+    },
 };
 use rusqlite::Transaction;
 
@@ -18,6 +21,26 @@ pub(super) fn bounded(text: &str) -> String {
 
 pub(super) fn user_key(instruction: &str) -> String {
     format!("i:{instruction}")
+}
+
+/// The item of an instruction that is in the conversation.
+pub(in crate::chat) fn user(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    instruction: &str,
+    content: ChatContent,
+    at_ms: i64,
+    turn: Option<String>,
+) -> rusqlite::Result<()> {
+    let text = match content {
+        ChatContent::Text { text } => text,
+        ChatContent::Command { name, args } => format!("/{name} {args}").trim_end().to_owned(),
+    };
+    let body = ChatItemBody::User {
+        text,
+        instruction: Some(instruction.to_owned()),
+    };
+    put(tx, chat, &user_key(instruction), false, at_ms, turn, body)
 }
 
 fn preparation_key(chat: &ChatRow) -> String {
@@ -222,6 +245,8 @@ pub(super) fn move_instruction(
     let before = row.state;
     row.state = state;
     if let Some(stored) = &mut row.stored {
+        // One given back is in no line of the tool any more.
+        stored.in_tool &= !matches!(state, InstructionState::Queued | InstructionState::Refused);
         stored.reason = reason;
         stored.at_ms = at_ms;
     }
@@ -229,15 +254,18 @@ pub(super) fn move_instruction(
     Ok(Some((before, row.stored)))
 }
 
-/// An instruction still being sent can no longer be confirmed. Whether there was one.
+/// An instruction still being sent can no longer be confirmed. Whether there was one. One in the
+/// tool's own line outlives a turn, and is lost only with the process (`gone`).
 pub(super) fn unconfirm_sending(
     tx: &Transaction<'_>,
     chat: &mut ChatRow,
     at_ms: i64,
+    gone: bool,
 ) -> rusqlite::Result<bool> {
     let sending: Vec<InstructionRow> = chats::unfinished(tx, &chat.id)?
         .into_iter()
         .filter(|row| row.state == InstructionState::Sending)
+        .filter(|row| gone || !row.stored.as_ref().is_some_and(|stored| stored.in_tool))
         .collect();
     for row in &sending {
         move_instruction(tx, chat, &row.id, InstructionState::Unknown, None, at_ms)?;

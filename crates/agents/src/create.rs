@@ -128,7 +128,7 @@ impl AgentsService {
         let tool = tool?;
         match chat {
             // The command-line checks of a first instruction do not apply: it goes over a pipe.
-            Some(settings) => chat_admit(&profile, settings)?,
+            Some(settings) => chat_admit(&profile, settings, prompt)?,
             None => {
                 crate::antigravity_service::work_folder_check(&profile, worktree)?;
                 crate::first_instruction::admit(&profile, prompt)?;
@@ -149,11 +149,16 @@ impl AgentsService {
     }
 }
 
-fn chat_admit(profile: &ToolProfile, settings: &ChosenSettings) -> Result<()> {
+fn chat_admit(profile: &ToolProfile, settings: &ChosenSettings, prompt: &str) -> Result<()> {
     let family =
         crate::profile::chat_family(profile).ok_or_else(|| AgentsError::ChatUnsupported {
             tool: profile.label.clone(),
         })?;
+    // The first instruction is sent like any other, so it is refused before a task exists.
+    let slash = adapter::tool(family).features().slash_text;
+    if slash && crate::chat::reads_as_command(prompt) {
+        return Err(AgentsError::TextMayBeCommand {}.into());
+    }
     let offered =
         adapter::tool(family).permissions(FolderSettings::NotAsked, &[], &profile.command);
     let permission_offered = settings

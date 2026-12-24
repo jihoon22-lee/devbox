@@ -4,8 +4,10 @@ use devbox_protocol::message::ClientKind;
 
 pub(crate) const APP_ONLY: &[&str] = &[
     "agents.close",
+    "agents.queue",
     "agents.set_title",
     "agents.start",
+    "agents.submit",
     "agents.timeline",
     "folders.changes",
     "folders.find",

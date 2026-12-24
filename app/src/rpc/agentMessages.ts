@@ -183,6 +183,33 @@ export const AGENT_MESSAGES: Messages<Domain> = {
             action: "파일을 읽을 수 있는지와 크기를 확인한 뒤 다시 검토하세요.",
           },
   "agents.chat_task": { title: "대화로 실행하는 작업입니다", action: "[대화]에서 이어 가세요." },
+  "agents.chat_changed": {
+    title: "그 사이 대화가 다시 열렸습니다",
+    action: "지금 내용을 확인하고 다시 보내세요.",
+  },
+  "agents.chat_off": { title: "도구가 종료된 상태입니다", action: "[재연결]한 뒤 다시 보내세요." },
+  "agents.turn_running": {
+    title: "답변 중이라 보내지 않았습니다",
+    action: "[전송 예약]을 누르거나 답변이 끝난 뒤 보내세요.",
+  },
+  "agents.turn_over": { title: "개입하려던 답변이 이미 끝났습니다", action: "[보내기]로 보내세요." },
+  "agents.steer_unavailable": { title: "지금은 개입할 수 없습니다", action: "[전송 예약]을 누르세요." },
+  "agents.instruction_reused": {
+    title: "같은 요청으로 다른 지시를 보냈습니다",
+    action: "지금 내용으로 보내려면 다시 누르세요.",
+  },
+  "agents.instruction_changed": {
+    title: "이미 바뀌었거나 보낸 지시입니다",
+    action: "예약 목록을 확인하세요.",
+  },
+  "agents.text_may_be_command": {
+    title: "/로 시작하는 글은 도구가 명령으로 실행할 수 있어 보내지 않았습니다",
+    action: "앞에 설명을 붙여 보내세요.",
+  },
+  "agents.command_unknown": (d) => ({
+    title: `이 도구에 없는 명령입니다: ${field(d, "name")}`,
+    action: "명령 목록에서 다시 고르세요.",
+  }),
   "agents.chat_unsupported": chatUnsupported,
   "agents.not_chat": { title: "대화로 시작한 작업이 아닙니다", action: "터미널에서 이어 가세요." },
   "agents.not_in_project": { title: "프로젝트에서 시작한 작업이 아니라 이 동작을 쓸 수 없습니다." },

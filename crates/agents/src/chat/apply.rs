@@ -8,7 +8,10 @@ mod event;
 mod item;
 mod note;
 
+pub(super) use item::user;
+
 use super::model::*;
+use super::queue;
 use super::store::{self as chats, ChatRow};
 use crate::{model::AgentTask, service::Result};
 use devbox_harness::{
@@ -132,8 +135,20 @@ pub fn apply(
     task: &mut AgentTask,
     changes: Vec<Change>,
 ) -> Result<()> {
+    apply_then(tx, chat, task, changes, |_, _, _| Ok(Vec::new()))
+}
+
+/// [`apply`], with `then` between the changes and the state: what it decides and the changes it
+/// answers are settled together with them, so no notice tells of a pause that was not one.
+pub(crate) fn apply_then(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    task: &mut AgentTask,
+    changes: Vec<Change>,
+    then: impl FnOnce(&Transaction<'_>, &mut ChatRow, &mut AgentTask) -> rusqlite::Result<Vec<Change>>,
+) -> Result<()> {
     Applying::new(tx, chat, task)
-        .run(changes)
+        .run(changes, then)
         .internal("apply conversation")
 }
 
@@ -155,7 +170,7 @@ pub fn process_over(
         left.answering |= item::is_answering(&row.stored.item);
         item::close(tx, chat, row, ItemStatus::Stopped, false)?;
     }
-    left.sending |= item::unconfirm_sending(tx, chat, at_ms)?;
+    left.sending |= item::unconfirm_sending(tx, chat, at_ms, true)?;
     chat.record.turn = None;
     chat.record.awaiting_turn = None;
     chat.record.tool_process = None;
@@ -175,6 +190,8 @@ struct Applying<'a, 't> {
     chat: &'a mut ChatRow,
     task: &'a mut AgentTask,
     failed_before: bool,
+    /// The process ended although nobody told it to.
+    broke_off: bool,
     /// When the failure appeared.
     failed_ms: i64,
     /// The keys of the requests that opened here, each with its time.
@@ -192,6 +209,7 @@ impl<'a, 't> Applying<'a, 't> {
             chat,
             task,
             failed_before,
+            broke_off: false,
             failed_ms: 0,
             asked: vec![],
             ended: None,
@@ -199,7 +217,22 @@ impl<'a, 't> Applying<'a, 't> {
         }
     }
 
-    fn run(mut self, changes: Vec<Change>) -> rusqlite::Result<()> {
+    fn run(
+        mut self,
+        changes: Vec<Change>,
+        then: impl FnOnce(
+            &Transaction<'_>,
+            &mut ChatRow,
+            &mut AgentTask,
+        ) -> rusqlite::Result<Vec<Change>>,
+    ) -> rusqlite::Result<()> {
+        self.take_in(changes)?;
+        let more = then(self.tx, self.chat, self.task)?;
+        self.take_in(more)?;
+        self.settle()
+    }
+
+    fn take_in(&mut self, changes: Vec<Change>) -> rusqlite::Result<()> {
         for change in changes {
             // Pieces are gathered: a text over its limit is copied whole by every append.
             if let Change::Text { key, part, text } = change {
@@ -227,7 +260,11 @@ impl<'a, 't> Applying<'a, 't> {
             }
         }
         self.write_texts()?;
-        self.settle()
+        let failed = !self.failed_before && self.chat.record.failure.is_some();
+        if failed || self.broke_off {
+            queue::pause(self.tx, self.chat, PauseReason::Ended)?;
+        }
+        Ok(())
     }
 
     fn write_texts(&mut self) -> rusqlite::Result<()> {
@@ -302,6 +339,7 @@ impl<'a, 't> Applying<'a, 't> {
         }
         let turn = self.open_turn();
         let left = process_over(self.tx, self.chat, at_ms)?;
+        self.broke_off |= !asked;
         if asked || self.chat.record.failure.is_some() {
             return Ok(());
         }
