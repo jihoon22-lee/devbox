@@ -171,3 +171,25 @@ fn a_start_without_the_folder_says_what_else_is_off() {
     assert_eq!(told(FolderSettings::NotAsked, false), None);
     assert_eq!(told(FolderSettings::Use, false), None);
 }
+
+#[test]
+fn an_early_error_of_a_tool_that_opens_is_still_said() {
+    let mut drive = Drive::new(open());
+    let told = json!({"type": "notice", "level": "error", "message": "broken"});
+    assert_eq!(drive.line(Stream::Out, told), Step::default());
+    drive.line(
+        Stream::Out,
+        json!({"type": "ready", "supportedProtocolVersions": [1]}),
+    );
+    let step = drive.told(state(FRESH));
+    let said = step.events.iter().find_map(|event| match event {
+        Event::Item(update) => Some(&update.body),
+        _ => None,
+    });
+    let expected = ChatItemBody::Notice {
+        level: NoticeLevel::Error,
+        code: NoticeCode::Tool,
+        text: "broken".into(),
+    };
+    assert_eq!(said, Some(&expected));
+}

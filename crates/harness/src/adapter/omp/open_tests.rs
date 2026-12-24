@@ -217,13 +217,14 @@ fn a_choice_that_cannot_be_kept_is_not_offered() {
         assert_eq!(offered(trust, &shown, "omp"), all, "{shown:?}");
     }
     assert_eq!(offered(NotAsked, &[], "omp --yolo-x"), all);
+    // omp still asks with it.
+    assert_eq!(offered(NotAsked, &[], "omp --plan-yolo"), all);
     for (trust, shown, command) in [
         (Use, vec!["/w/.omp/config.yml"], "omp"),
         (Use, vec!["/w/.omp/settings.json"], "omp"),
         (Use, vec!["/w/.env", "/w/.mcp.json"], "omp"),
         (NotAsked, vec![], "omp --yolo"),
         (NotAsked, vec![], "omp '--auto-approve'"),
-        (NotAsked, vec![], "omp --plan-yolo"),
         (NotAsked, vec![], "omp --yolo=true"),
     ] {
         assert_eq!(

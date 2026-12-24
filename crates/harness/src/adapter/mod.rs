@@ -249,6 +249,9 @@ pub struct Open {
     /// [`Tool::recall`] of a tool that needs it.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub program: String,
+    /// The command holds words that may change the mode. Written by [`Tool::recall`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unsure: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

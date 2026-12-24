@@ -132,13 +132,15 @@ pub(super) fn recall(open: &mut Open, place: &Place<'_>) {
     {
         conversation.used = true;
     }
+    open.unsure = !own::unasked(place.command) && own::rewritten(place.command);
     // A word of the command that ends approvals wins over whatever is chosen.
     let mode = if own::unasked(place.command) {
         "yolo".to_owned()
     } else {
         let chosen = open.settings.permission.take();
         chosen.filter(|mode| !mode.is_empty()).unwrap_or_else(|| {
-            let kept = own::said(place.command).or_else(|| own::written(place));
+            let said = || own::said(place.command).or_else(|| own::written(place));
+            let kept = (!open.unsure).then(said).flatten();
             kept.unwrap_or("always-ask").to_owned()
         })
     };
@@ -451,6 +453,10 @@ impl Session {
         let mut reported = self.0.settings.begin(&state);
         reported.permission = Some(permission(&self.0.open));
         step.events.push(Event::Reported(reported));
+        // An error said before `ready`, which did not keep the conversation from opening.
+        if let Some(reason) = self.0.reason.take() {
+            self.notice(step, "error", &reason);
+        }
         // An extension started a run while omp was opening.
         if state.is_streaming {
             self.0.runs.running = true;
@@ -520,10 +526,11 @@ impl Session {
     }
 }
 
-/// The mode the tool was opened with, unless the folder's settings may have won over it.
+/// The mode the tool was opened with, unless the folder's settings or the command may have won
+/// over it.
 fn permission(open: &Open) -> ReportedPermission {
     let mode = open.settings.permission.as_deref().unwrap_or_default();
-    let kept = mode == "yolo" || !overridden(open.trust, &open.shown);
+    let kept = mode == "yolo" || !(open.unsure || overridden(open.trust, &open.shown));
     let value = (!mode.is_empty() && kept).then(|| mode.to_owned());
     ReportedPermission {
         detail: value.clone().unwrap_or_default(),

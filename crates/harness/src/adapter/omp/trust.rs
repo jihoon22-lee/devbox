@@ -14,13 +14,14 @@ use std::path::{Path, PathBuf};
 pub const SETTINGS: [&str; 2] = [".omp/config.yml", ".omp/settings.json"];
 const COMMANDS: &str = ".omp/commands";
 /// In the work folder alone, besides [`SETTINGS`]: what is run, MCP servers, language servers.
-const EACH: [&str; 28] = [
+const EACH: [&str; 29] = [
     ".omp/extensions",
     ".omp/hooks/pre",
     ".omp/hooks/post",
     ".omp/tools",
     COMMANDS,
     ".omp/mcp.json",
+    ".omp/plugin-overrides.json",
     ".omp/.mcp.json",
     "mcp.json",
     ".mcp.json",

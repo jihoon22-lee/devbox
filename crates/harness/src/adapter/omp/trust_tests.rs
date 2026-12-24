@@ -8,7 +8,7 @@ use std::path::Path;
 use tempfile::TempDir;
 
 /// Everything asked about in the work folder under its own name, `.env` aside.
-const NAMES: [&str; 25] = [
+const NAMES: [&str; 26] = [
     ".claude/.mcp.json",
     ".claude/mcp.json",
     ".codex/config.toml",
@@ -25,6 +25,7 @@ const NAMES: [&str; 25] = [
     ".omp/lsp.yaml",
     ".omp/lsp.yml",
     ".omp/mcp.json",
+    ".omp/plugin-overrides.json",
     ".omp/settings.json",
     ".opencode/opencode.json",
     ".opencode/opencode.jsonc",
@@ -218,6 +219,7 @@ fn a_link_that_leads_nowhere_or_through_proc_counts_under_its_own_name() {
     let mut all: Vec<String> = [".omp/config.yml", ".omp/settings.json", ".omp/mcp.json"]
         .into_iter()
         .chain([".omp/.mcp.json", ".omp/lsp.json", ".omp/.lsp.json"])
+        .chain([".omp/plugin-overrides.json"])
         .chain([".omp/lsp.yaml", ".omp/.lsp.yaml"])
         .chain([".omp/lsp.yml", ".omp/.lsp.yml", MODULES])
         .chain(FOLDERS)

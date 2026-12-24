@@ -4,7 +4,7 @@
 
 use crate::adapter::Place;
 use crate::adapter::checkout::{Seen, file_within, seen};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const MODES: [&str; 4] = ["always-ask", "always-ask-cached", "write", "yolo"];
 /// For a mode the command gives and we cannot read, as a variable is: the narrowest, and never
@@ -33,10 +33,24 @@ fn is_flag(word: &str, name: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
 }
 
-/// The command ends approvals: a later `--approval-mode` loses to these words.
+/// The command ends approvals: a later `--approval-mode` loses to these words. `--plan-yolo` is
+/// not one: omp still asks under `--approval-mode always-ask`.
 pub(super) fn unasked(command: &str) -> bool {
-    let ending = ["--yolo", "--auto-approve", "--plan-yolo"];
+    let ending = ["--yolo", "--auto-approve"];
     words(command).any(|word| ending.iter().any(|name| is_flag(word, name)))
+}
+
+/// `bash -c` runs the command, so a word it rewrites may hold any flag. The program's own word is
+/// not one of them.
+pub(super) fn rewritten(command: &str) -> bool {
+    let assigns_before = command.split_whitespace().position(|word| !assigns(word));
+    let after = command.split_whitespace().map(unquoted);
+    command.contains('\n')
+        || after
+            .skip(assigns_before.map_or(usize::MAX, |at| at + 1))
+            .any(|word| {
+                word.starts_with(['~', '#']) || word.contains(|c| "$`\\\"';&|<>({*?[".contains(c))
+            })
 }
 
 /// The mode the words of the profile's command decide.
@@ -64,17 +78,50 @@ fn redirects(word: &str) -> bool {
     is_flag(word, "--profile") || is_flag(word, "--config") || (variable && word.contains('='))
 }
 
+/// An `.env` omp loads may name settings files that are laid over the user's, or move the folder
+/// they are read from. One that cannot be read may do either.
+fn moved(dotenv: &Path) -> bool {
+    if matches!(seen(dotenv), Ok(Seen::Absent)) {
+        return false;
+    }
+    let Ok(Some(bytes)) = file_within(dotenv, MAX_FILE) else {
+        return true;
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let names = ["CONFIG_FILES", "CODING_AGENT_DIR", "CONFIG_DIR", "PROFILE"];
+    // omp takes `OMP_` in such a file for `PI_`.
+    ["PI_", "OMP_"].iter().any(|start| {
+        names
+            .iter()
+            .any(|name| text.contains(&format!("{start}{name}")))
+    })
+}
+
 /// The mode the user's own settings file decides. `None` whenever the file could mean anything
 /// else.
 pub(super) fn written(place: &Place<'_>) -> Option<&'static str> {
-    let profiles = ["OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR"];
-    if words(place.command).any(redirects) || profiles.iter().any(|n| (place.var)(n).is_some()) {
+    let others = [
+        "OMP_PROFILE",
+        "PI_PROFILE",
+        "PI_CONFIG_DIR",
+        "PI_CONFIG_FILES",
+        "OMP_CONFIG_FILES",
+    ];
+    if words(place.command).any(redirects) || others.iter().any(|n| (place.var)(n).is_some()) {
         return None;
     }
     let folder = (place.var)("PI_CODING_AGENT_DIR").filter(|value| !value.is_empty());
     let folder = folder.map_or_else(|| place.home.join(".omp/agent"), PathBuf::from);
     // A relative one is relative to where omp starts.
     if !folder.is_absolute() || !matches!(seen(&folder.join("config.yaml")), Ok(Seen::Absent)) {
+        return None;
+    }
+    let dotenvs = [
+        place.home.join(".env"),
+        place.home.join(".omp/.env"),
+        folder.join(".env"),
+    ];
+    if dotenvs.iter().any(|dotenv| moved(dotenv)) {
         return None;
     }
     let bytes = file_within(&folder.join("config.yml"), MAX_FILE).ok()??;
@@ -119,13 +166,14 @@ fn parsed(text: &str) -> Option<&'static str> {
     mode(unquoted(value.trim()))
 }
 
+fn assigns(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
 /// The name of the program the command starts, for a text.
 pub(super) fn program(command: &str) -> String {
-    let assigns = |word: &&str| {
-        word.split_once('=').is_some_and(|(name, _)| {
-            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        })
-    };
     let started = command.split_whitespace().find(|word| !assigns(word));
     let name = started.and_then(|word| unquoted(word).rsplit('/').next());
     let plain = |c: char| c.is_alphanumeric() || "._-".contains(c);

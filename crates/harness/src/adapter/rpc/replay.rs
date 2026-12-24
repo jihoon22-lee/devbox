@@ -157,6 +157,7 @@ pub(in crate::adapter) fn default_open(family: Family, name: &str, from: usize) 
         unsettled: Vec::new(),
         client: "0.0.0".into(),
         program: String::new(),
+        unsure: false,
     };
     let mut held = (state["messageCount"].as_u64().unwrap_or(0) > 0)
         .then(|| (text(&state["sessionId"]), text(&state["sessionFile"])));

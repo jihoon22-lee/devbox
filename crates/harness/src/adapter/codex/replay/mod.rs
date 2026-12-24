@@ -281,6 +281,7 @@ pub(super) fn replay(name: &str, play: &Play<'_>) -> Replay {
         ignored: Vec::new(),
         client: "0.0.0".into(),
         program: String::new(),
+        unsure: false,
     };
     let ahead = lines
         .iter()

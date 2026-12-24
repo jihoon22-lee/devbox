@@ -139,7 +139,6 @@ fn the_mode_of_the_command_is_told() {
         ("omp --yolo", Some("always-ask"), "yolo"),
         ("omp --approval-mode write", None, "write"),
         ("omp --approval-mode=write", None, "write"),
-        ("omp --approval-mode='write'", None, "write"),
         (
             "omp --approval-mode always-ask-cached",
             None,
@@ -261,4 +260,98 @@ fn an_unused_conversation_is_made_anew() {
     if denied {
         assert!(used(&closed));
     }
+}
+
+#[test]
+fn a_file_that_may_be_overlaid_or_moved_is_not_read() {
+    let config = "tools:\n  approvalMode: yolo\n";
+    let vars = [("PI_CONFIG_FILES", "/x/ask.yml")];
+    assert_eq!(
+        mode_with(home(Some(config)).path(), "omp", &vars),
+        "always-ask"
+    );
+
+    for dotenv in [".env", ".omp/.env", ".omp/agent/.env"] {
+        for line in [
+            "PI_CONFIG_FILES=/x/ask.yml\n",
+            "export OMP_CONFIG_FILES=/x/ask.yml\n",
+            "PI_CODING_AGENT_DIR=/x\n",
+            "OMP_PROFILE=work\n",
+            "PI_CONFIG_DIR=.x\n",
+        ] {
+            let home = home(Some(config));
+            fs::write(home.path().join(dotenv), line).expect("a file");
+            let mode = mode_with(home.path(), "omp", &[]);
+            assert_eq!(mode, "always-ask", "{dotenv} {line}");
+        }
+        let unreadable = home(Some(config));
+        fs::create_dir(unreadable.path().join(dotenv)).expect("a folder");
+        assert_eq!(mode_with(unreadable.path(), "omp", &[]), "always-ask");
+        let other = home(Some(config));
+        fs::write(other.path().join(dotenv), "AWS_PROFILE=x\nA=1\n").expect("a file");
+        assert_eq!(mode_with(other.path(), "omp", &[]), "yolo", "{dotenv}");
+    }
+}
+
+/// `bash -c` runs the command, so such a word may hold any flag.
+#[test]
+fn a_word_the_shell_rewrites_leaves_the_mode_unknown() {
+    let home = home(Some("tools:\n  approvalMode: yolo\n"));
+    let commands = [
+        "omp $FLAGS",
+        "omp `flags`",
+        "omp --\\yolo",
+        "omp --\"yolo\"",
+        "omp --yolo;",
+        "omp x&",
+        "omp |x",
+        "omp <x",
+        "omp >x",
+        "omp (x",
+        "omp {--yolo,-x}",
+        "omp *",
+        "omp --y?lo",
+        "omp --[y]olo",
+        "omp ~x",
+        "omp #x",
+        "omp -x\n--approval-mode write",
+        "omp --approval-mode='write'",
+        "omp --approval-mode write $FLAGS",
+    ];
+    for command in commands {
+        assert_eq!(
+            mode_with(home.path(), command, &[]),
+            "always-ask",
+            "{command}"
+        );
+        for (chosen, told) in [
+            (None, None),
+            (Some("always-ask"), None),
+            (Some("write"), None),
+            (Some("yolo"), Some("yolo")),
+        ] {
+            let mut given = open();
+            given.settings.permission = chosen.map(Into::into);
+            let open = recalled(home.path(), command, &[], given);
+            let step = Drive::ready(open).told(state(FRESH));
+            let Some(Event::Reported(reported)) = step.events.get(1) else {
+                panic!("{:?}", step.events);
+            };
+            let value = reported
+                .permission
+                .as_ref()
+                .and_then(|p| p.value.as_deref());
+            assert_eq!(value, told, "{command} {chosen:?}");
+        }
+    }
+    // The program itself may be found through a variable, and a flag that is plain still counts.
+    assert_eq!(mode_with(home.path(), "A=$B $HOME/bin/omp", &[]), "yolo");
+    assert_eq!(mode_with(home.path(), "~/bin/omp", &[]), "yolo");
+    assert_eq!(mode_with(home.path(), "omp $FLAGS --yolo", &[]), "yolo");
+}
+
+#[test]
+fn a_plan_that_approves_itself_still_asks() {
+    let home = home(None);
+    assert_eq!(mode_with(home.path(), "omp --plan-yolo", &[]), "always-ask");
 }

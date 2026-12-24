@@ -25,6 +25,7 @@ pub(super) fn open(folder: &Path) -> Open {
         ignored: Vec::new(),
         client: "0.0.0".into(),
         program: String::new(),
+        unsure: false,
     }
 }
 
