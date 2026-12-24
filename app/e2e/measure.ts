@@ -2,7 +2,8 @@
 import { writeFileSync } from "node:fs";
 import type { Page, TestInfo } from "@playwright/test";
 
-export const SETS = 3;
+/** A run that alternates two builds takes one set at a time. */
+export const SETS = Number(process.env.DEVBOX_MEASURE_SETS) || 3;
 /** Fewer rounds only show that a spec works; a run of record leaves the variable unset. */
 export const RUNS = Number(process.env.DEVBOX_MEASURE_RUNS) || 30;
 export const WARMUP = 3;
