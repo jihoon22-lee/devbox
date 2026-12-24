@@ -1,0 +1,206 @@
+//! `agents.capabilities` for OpenCode and Antigravity, with a real daemon and `fake-acp.py`: what
+//! they can do is asked without a conversation, which either tool would keep.
+
+mod support;
+
+use devbox_cli::client::Client;
+use serde_json::{Value, json};
+use support::{acp::*, chat::*};
+
+async fn ask(client: &Client, profile: &str) -> Value {
+    let params = json!({"profile":profile,"fresh":true});
+    call(client, "agents.capabilities", params).await
+}
+
+/// What the daemon says of `tool` while the scripted one is set up as `setup` says.
+async fn answer(acp: &AcpChat, client: &Client, setup: &Value) -> Value {
+    acp.set_up(setup.clone());
+    ask(client, acp.tool.profile).await
+}
+
+/// The value, the label and the efforts of each model.
+fn models(ready: &Value) -> Vec<Value> {
+    let models = ready["models"].as_array().expect("models");
+    let told = |model: &Value| json!([model["value"], model["label"], model["efforts"]]);
+    models.iter().map(told).collect()
+}
+
+fn support_of<'a>(ready: &'a Value, item: &str) -> &'a Value {
+    let support = ready["support"].as_array().expect("support");
+    let found = support.iter().find(|one| one[0] == item);
+    &found.expect("item")[1]
+}
+
+/// How often the tool was started to list its models.
+fn lists(acp: &AcpChat) -> usize {
+    let lists = |start: &Value| {
+        let words = start["arguments"].as_array().expect("arguments");
+        words.contains(&json!("models"))
+    };
+    acp.starts().iter().filter(|start| lists(start)).count()
+}
+
+#[tokio::test]
+async fn a_tool_is_asked_without_a_conversation() {
+    let three = json!(["low", "medium", "high"]);
+    let rows = [
+        (
+            OPENCODE,
+            "2.6.3",
+            vec![
+                json!(["mock/m1", "mock/m1", []]),
+                json!(["mock/m2", "mock/m2", []]),
+            ],
+            vec!["ask"],
+            [json!(["acp"]), json!(["models", "--standalone"])],
+        ),
+        (
+            ANTIGRAVITY,
+            "1.6.3",
+            vec![
+                json!([
+                    "gemini-4-neon",
+                    "Gemini 4 Neon",
+                    ["low", "medium", "high", "xhigh"]
+                ]),
+                json!(["gemini-4-carbon", "Gemini 4 Carbon", three]),
+                json!(["gemini-3.6-flash", "Gemini 3.6 Flash", three]),
+                json!(["gemini-3.1-pro", "Gemini 3.1 Pro", ["low", "high"]]),
+            ],
+            vec!["plan", "default", "accept-edits"],
+            [json!(["acp", "--process-per-session"]), json!(["models"])],
+        ),
+    ];
+    for (tool, version, listed, permissions, runs) in rows {
+        let acp = AcpChat::launched(tool, json!({}));
+        let client = acp.chat.daemon.client().await;
+        let ready = ask(&client, tool.profile).await;
+        assert_eq!(ready["state"], "ready", "{ready}");
+        assert_eq!(ready["version"], version);
+        assert_eq!(models(&ready), listed);
+        let offered = ready["permissions"].as_array().expect("permissions");
+        let offered: Vec<_> = offered.iter().map(|choice| &choice["value"]).collect();
+        assert_eq!(offered, permissions);
+        assert_eq!(
+            ready["features"],
+            json!({"steer":true,"compact":true,"slashText":true,"work":true})
+        );
+        assert_eq!(ready["support"].as_array().expect("support").len(), 11);
+        assert_eq!(ready["ignored"], json!([]));
+
+        // One handshake and one list, in a folder of Devbox's own, and nothing is left of them.
+        let folder = acp.chat.daemon.paths.data_dir.join("agent-probe");
+        let starts = acp.starts();
+        let words = |start: &Value| {
+            assert_eq!(start["cwd"], json!(folder));
+            json!(start["arguments"].as_array().expect("arguments")[4..])
+        };
+        assert_eq!(starts.iter().map(words).collect::<Vec<_>>(), runs);
+        let lines = acp.received().into_iter();
+        let methods: Vec<_> = lines
+            .filter(|entry| entry.get("line").is_some())
+            .map(|entry| entry["line"]["method"].clone())
+            .collect();
+        assert_eq!(methods, ["initialize"], "{tool:?}");
+        assert_eq!(acp.conversations(), Vec::<String>::new());
+        assert_eq!(std::fs::read_dir(&folder).expect("folder").count(), 0);
+        assert_eq!(acp.tools(), Vec::<i32>::new());
+        // Asked once: a window that opens later is told what is known.
+        let known = json!({"profile":tool.profile});
+        assert_eq!(call(&client, "agents.capabilities", known).await, ready);
+        assert_eq!(acp.starts().len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn a_tool_that_is_not_ready_says_why() {
+    for (tool, needs) in [(OPENCODE, "2.6.3"), (ANTIGRAVITY, "1.6.3")] {
+        let mut acp = AcpChat::new(tool);
+        acp.profile(&format!("{} --no-such-option", tool.program));
+        acp.chat.daemon.launch();
+        let client = acp.chat.daemon.client().await;
+        let old = json!({"state":"old","version":"1.0.0","needs":needs});
+        let version = json!({"version":"1.0.0"});
+        assert_eq!(answer(&acp, &client, &version).await, old);
+
+        // OpenCode has models to use without signing in.
+        let signed_out = answer(&acp, &client, &json!({"signedOut":true})).await;
+        let state = if tool == OPENCODE { "ready" } else { "signIn" };
+        assert_eq!(signed_out["state"], state, "{signed_out}");
+
+        let said = "The data folder cannot be opened";
+        let error = json!({"errors":{"initialize":{"code":-32603,"message":said}}});
+        let failed = json!({"state":"failed","message":said});
+        assert_eq!(answer(&acp, &client, &error).await, failed);
+        // The tool's own words, which name the option.
+        acp.set_up(json!({}));
+        let failed = ask(&client, "other").await;
+        assert_eq!(failed["state"], "failed", "{failed}");
+        let message = failed["message"].as_str().expect("message");
+        assert!(message.contains("--no-such-option"), "{message}");
+        let log = acp.chat.log();
+        assert!(!log.contains(said) && !log.contains("no-such"), "{log}");
+
+        std::fs::remove_file(acp.program()).expect("remove the tool");
+        let missing = json!({"state":"missing","command":tool.program});
+        assert_eq!(answer(&acp, &client, &json!({})).await, missing);
+        assert_eq!(acp.got("session/new"), Vec::<Value>::new());
+    }
+}
+
+#[tokio::test]
+async fn what_opencode_does_not_say_does_not_work() {
+    let acp = AcpChat::launched(OPENCODE, json!({}));
+    let client = acp.chat.daemon.client().await;
+    let rows = [
+        ("steering", ["steer", "work"]),
+        ("opencode/child-session-updates", ["work", "steer"]),
+    ];
+    for (word, [lost, kept]) in rows {
+        let ready = answer(&acp, &client, &json!({"lacks":[word]})).await;
+        let told = |item| (support_of(&ready, item), &ready["features"][item]);
+        assert_eq!(told(lost), (&json!("no"), &json!(false)), "{word}");
+        assert_eq!(told(kept), (&json!("yes"), &json!(true)), "{word}");
+    }
+}
+
+#[tokio::test]
+async fn a_list_that_failed_is_asked_for_once_more() {
+    for tool in BOTH {
+        let acp = AcpChat::launched(tool, json!({}));
+        let client = acp.chat.daemon.client().await;
+        let ready = answer(&acp, &client, &json!({"failedLists":1})).await;
+        assert!(!models(&ready).is_empty(), "{tool:?}");
+        assert_eq!(lists(&acp), 2, "{tool:?}");
+        // Without a list it is ready all the same.
+        let ready = answer(&acp, &client, &json!({"failedLists":4})).await;
+        assert_eq!(
+            (&ready["state"], &ready["models"]),
+            (&json!("ready"), &Value::Null)
+        );
+        assert_eq!(lists(&acp), 4, "{tool:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_options_a_conversation_with_antigravity_drops_are_named() {
+    let named = |name: &str, rights: bool| json!({"name":name,"rights":rights});
+    let cases = [
+        ("agy --mode plan", vec![named("--mode", true)]),
+        // This one counts in a conversation as well.
+        ("agy --sandbox --mode plan", vec![named("--mode", false)]),
+        (
+            "nice agy --model gemini-4-carbon --effort low",
+            vec![named("--model", false), named("--effort", false)],
+        ),
+    ];
+    for (command, dropped) in cases {
+        let mut acp = AcpChat::new(ANTIGRAVITY);
+        acp.profile(command);
+        acp.chat.daemon.launch();
+        let client = acp.chat.daemon.client().await;
+        let ready = ask(&client, "other").await;
+        assert_eq!(ready["state"], "ready", "{ready}");
+        assert_eq!(ready["ignored"], json!(dropped), "{command}");
+    }
+}

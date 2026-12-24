@@ -74,6 +74,15 @@ impl AcpChat {
         acp
     }
 
+    pub fn program(&self) -> PathBuf {
+        self.chat
+            .daemon
+            .home
+            .path()
+            .join("bin")
+            .join(self.tool.program)
+    }
+
     /// Writes `fake.json`, which each process reads as it starts.
     pub fn set_up(&self, setup: Value) {
         std::fs::write(self.dir.join("fake.json"), setup.to_string()).expect("setup");

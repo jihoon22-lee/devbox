@@ -2,15 +2,18 @@
 """OpenCode 2.6.3 and Antigravity 1.6.3 for tests: the Agent Client Protocol over pipes, without a model.
 
     fake-acp.py --as opencode    --dir D acp
-    fake-acp.py --as antigravity --dir D [--dangerously-skip-permissions] acp --process-per-session
+    fake-acp.py --as antigravity --dir D [OPTIONS] acp --process-per-session
     fake-acp.py --as TOOL        --dir D --version
     fake-acp.py --as opencode    --dir D models --standalone
     fake-acp.py --as antigravity --dir D models
 
 It is started through a link or a two-line script named opencode or agy: the adapter knows OpenCode by that name.
-D holds fake.json, read at the start, which changes what happens: version, signedOut, delays {method: seconds}
-and errors {method: {code, message, data}}. The fake writes received.jsonl (how each process was started and every
-line it got) and conversations.json there. Several processes may share D.
+D holds fake.json, read at the start, which changes what happens: version, signedOut, delays {method: seconds},
+errors {method: {code, message, data}}, lacks [what OpenCode does not say of itself in a _meta] and failedLists (so
+many lists of the models fail first). The fake writes received.jsonl (how each process was started and every line it
+got) and conversations.json there. Several processes may share D.
+The OPTIONS of agy are --dangerously-skip-permissions, --sandbox and those a conversation drops without a word:
+--model M, --effort E and --mode M.
 The text of an instruction says what the "model" does: see fake_turns.py. The recorded lines beside this folder,
 in opencode/ and antigravity/, are what every line here is held to.
 """
@@ -32,6 +35,7 @@ from fake_turns import AntigravityTalk, OpenCodeTalk  # noqa: E402
 VERSIONS = {"opencode": "2.6.3", "antigravity": "1.6.3"}
 SKIP = "--dangerously-skip-permissions"
 VARIABLES = ("OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_CONFIG_CONTENT")
+DROPPED = ("--model", "--effort", "--mode")
 UNSIGNED = "Error: Please sign in to view available models. Launch the CLI without arguments to sign in."
 BAD_PARAMS, INTERNAL, SIGN_IN, NOT_FOUND = -32602, -32603, -32000, -32002
 
@@ -60,6 +64,11 @@ class Folder:
     def received(self, entry):
         with open(os.path.join(self.path, "received.jsonl"), "ab", 0) as file:
             file.write((json.dumps(entry, ensure_ascii=False) + "\n").encode())
+
+    def lists(self):
+        """How often the models were asked for, this time included."""
+        with open(os.path.join(self.path, "received.jsonl"), encoding="utf-8") as file:
+            return sum("models" in json.loads(line).get("arguments", []) for line in file)
 
     def conversations(self):
         return self.read("conversations.json")
@@ -229,6 +238,9 @@ class OpenCode(Fake):
     def fresh(self):
         return new_id("ses")
 
+    def said(self, meta):
+        return {name: value for name, value in meta.items() if name not in self.script.get("lacks", [])}
+
     def introduction(self):
         abilities = ("additionalDirectories", "close", "delete", "fork", "list", "resume")
         return {
@@ -238,14 +250,14 @@ class OpenCode(Fake):
                 "mcpCapabilities": {"http": True, "sse": False},
                 "promptCapabilities": {"embeddedContext": True, "image": True},
                 "sessionCapabilities": {ability: {} for ability in abilities},
-                "_meta": {"opencode/child-session-updates": True},
+                "_meta": self.said({"opencode/child-session-updates": True}),
             },
             "authMethods": [{
                 "description": "Run `opencode auth login` in the terminal",
                 "name": "Login with opencode",
                 "id": "opencode-login",
             }],
-            "_meta": {"steering": {"supported": True}},
+            "_meta": self.said({"steering": {"supported": True}}),
             "agentInfo": {"name": "OpenCode", "version": version(self.folder, "opencode")},
         }
 
@@ -463,6 +475,9 @@ def version(folder, tool):
 
 
 def list_models(folder, tool):
+    if folder.lists() <= folder.script.get("failedLists", 0):
+        print("Error: database is locked", file=sys.stderr)  # not recorded
+        return 1
     if tool == "opencode":
         print("\n".join(OpenCode.MODELS))
         return 0
@@ -493,6 +508,17 @@ def serve(folder, tool, skips):
         signal.pause()
 
 
+def without_options(words):
+    """What is left of the words for agy. The one that skips every question counts, and is looked at before."""
+    left, words = [], iter(words)
+    for word in words:
+        if word in DROPPED:
+            next(words, None)
+        elif word not in (SKIP, "--sandbox"):
+            left.append(word)
+    return left
+
+
 def run(words):
     given = words
     if len(words) < 4 or words[0] != "--as" or words[1] not in VERSIONS or words[2] != "--dir":
@@ -506,8 +532,8 @@ def run(words):
         "opencode": {name: os.environ[name] for name in VARIABLES if name in os.environ},
     })
     skips = tool == "antigravity" and SKIP in words
-    if skips:
-        words.remove(SKIP)
+    if tool == "antigravity":
+        words = without_options(words)
     if words == ["--version"]:
         print(version(folder, tool))
         return 0
