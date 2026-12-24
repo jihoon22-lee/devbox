@@ -25,6 +25,38 @@ const Chunk = memo(function Chunk({
   );
 });
 
+/** So many chunks are gone through together. */
+const TOGETHER = 50;
+
+interface Part {
+  chunks: readonly (readonly Block[])[];
+  /** The first of them that belongs to this part. */
+  from: number;
+  /** The one that still grows, if it is in this part. */
+  growing?: number;
+  open: boolean;
+  keep: string;
+  onPath: ChunkContext["onPath"];
+}
+
+const samePart = (before: Part, after: Part) => {
+  for (let index = after.from; index < after.from + TOGETHER; index++)
+    if (before.chunks[index] !== after.chunks[index]) return false;
+  const { growing, open, keep, onPath } = after;
+  return before.growing === growing && before.open === open && before.keep === keep && before.onPath === onPath;
+};
+
+/** A long answer has thousands of chunks: each piece of its text would have React go through all of them. */
+const Chunks = memo(
+  ({ chunks, from, growing, open, keep, onPath }: Part) =>
+    chunks.slice(from, from + TOGETHER).map((chunk, at) => (
+      <GrowingContext.Provider key={from + at} value={open && (from + at === growing || chunk[0]?.kind === "table")}>
+        <Chunk chunk={chunk} index={from + at} keep={keep} onPath={onPath} />
+      </GrowingContext.Provider>
+    )),
+  samePart,
+);
+
 export function Markdown({
   text,
   open,
@@ -55,16 +87,25 @@ export function Markdown({
         긴 답변을 그리는 중…
       </div>
     );
+  const { chunks } = reading;
+  const last = chunks.length - 1;
   return (
     <div className={softBreaks ? `${s.markdown} ${s.soft}` : s.markdown}>
-      {reading.chunks.map((chunk, index) => (
-        <GrowingContext.Provider
-          key={index}
-          value={open && (index === reading.chunks.length - 1 || chunk[0]?.kind === "table")}
-        >
-          <Chunk chunk={chunk} index={index} keep={keep} onPath={onPath && press} />
-        </GrowingContext.Provider>
-      ))}
+      {Array.from({ length: Math.ceil(chunks.length / TOGETHER) }, (_, part) => {
+        const from = part * TOGETHER;
+        const growing = open && last < from + TOGETHER ? last : undefined;
+        return (
+          <Chunks
+            key={from}
+            chunks={chunks}
+            from={from}
+            growing={growing}
+            open={open}
+            keep={keep}
+            onPath={onPath && press}
+          />
+        );
+      })}
     </div>
   );
 }
