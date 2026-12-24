@@ -9,6 +9,8 @@ export const editorStates = new Map<string, EditorState>();
 export const editorScrolls = new Map<string, StateEffect<unknown>>();
 export const activeEditors = new Map<string, EditorView>();
 export const editorSaves = new Map<string, (() => void) | undefined>();
+/** Documents whose editor extensions failed: they stay without them until they are closed. */
+export const failedLayers = new Set<string>();
 export function cacheEditor(id: string, state: EditorState) {
   if (useDocuments.getState().docs[id]) editorStates.set(id, state);
 }
@@ -23,6 +25,7 @@ useDocuments.subscribe(({ docs }, previous) => {
       editorStates.delete(id);
       editorSaves.delete(id);
       editorScrolls.delete(id);
+      failedLayers.delete(id);
       continue;
     }
     // Only the changed buffer needs a CodeMirror transaction. Serializing every

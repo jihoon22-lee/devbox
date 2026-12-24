@@ -2,16 +2,27 @@ import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { useCallback, useLayoutEffect, useRef } from "react";
 import type { DocKey } from "../../rpc/gen/rpc";
+import { codeColors } from "../../ui/code/theme";
 import {
   documentExtensions,
   editing,
   editingSlot,
+  fromStore,
   languageFor,
   languageSlot,
   placeholderState,
   replaceText,
 } from "./editorExtensions";
-import { activeEditors, cacheEditor, cacheScroll, editorSaves, editorScrolls, editorStates } from "./editorStates";
+import { layerFailed, layerSlot, setStateSafely, updateSafely, withLayer } from "./editorLayer";
+import {
+  activeEditors,
+  cacheEditor,
+  cacheScroll,
+  editorSaves,
+  editorScrolls,
+  editorStates,
+  failedLayers,
+} from "./editorStates";
 import type { DocState } from "./machine";
 import { keyId } from "./offlineJournal";
 import { useDocuments } from "./store";
@@ -27,6 +38,10 @@ export interface EditorHostProps {
   /** Extra extensions for every document state (read when a document is first shown; use refs for live data). */
   extensions?: Extension;
   onView?: (view: EditorView | null) => void;
+  /** What the edit view adds to a note: a module constant. Without it the slot stays empty. */
+  layer?: Extension;
+  /** The layer threw and is already off. Once for each document. */
+  onLayerFailed?(error: unknown): void;
 }
 
 const extraSlot = new Compartment();
@@ -44,6 +59,8 @@ export function EditorHost({
   ariaLabel = "문서 편집기",
   extensions,
   onView,
+  layer,
+  onLayerFailed,
 }: EditorHostProps) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -52,6 +69,8 @@ export function EditorHost({
   const save = useRef(onSave);
   const extra = useRef(extensions);
   const initialLabel = useRef(ariaLabel);
+  const wantedLayer = useRef(layer);
+  const tellFailed = useRef(onLayerFailed);
   const id = useDocuments((s) => {
     const wanted = keyId(docKey);
     return Object.values(s.docs).find((d) => keyId(d.key) === wanted)?.id;
@@ -63,10 +82,23 @@ export function EditorHost({
   const locked = readOnly || windowClosing || closing || !state || !EDITABLE.has(state);
   const kind = useDocuments((s) => (id ? s.docs[id]?.policy.kind : undefined)) ?? "note";
 
+  const lockedNow = useRef(locked);
+
   useLayoutEffect(() => {
     save.current = onSave;
     extra.current = extensions;
-  }, [onSave, extensions]);
+    wantedLayer.current = layer;
+    tellFailed.current = onLayerFailed;
+    lockedNow.current = locked;
+  }, [onSave, extensions, layer, onLayerFailed, locked]);
+
+  const reportFailure = useCallback((error: unknown) => {
+    const shown = active.current;
+    if (!shown || failedLayers.has(shown)) return;
+    failedLayers.add(shown);
+    console.error("note editor", error);
+    tellFailed.current?.(error);
+  }, []);
 
   // A kept scroll is put back at the editor's next measure. Until then the editor is still at the top and
   // must not be read: a remount (StrictMode) or a quick tab switch would keep that instead.
@@ -81,7 +113,13 @@ export function EditorHost({
       parent: host.current,
       state: placeholderState(initialLabel.current),
       dispatchTransactions(transactions, editor) {
-        editor.update(transactions);
+        const shown = active.current;
+        const result = updateSafely(editor, transactions, reportFailure);
+        for (const tr of transactions)
+          for (const effect of tr.effects) if (effect.is(layerFailed)) reportFailure(effect.value);
+        // A rebuilt editor ran no update listener, so what the user typed goes to the store from here.
+        if (result === "rebuilt" && shown && transactions.some((tr) => tr.docChanged && !tr.annotation(fromStore)))
+          useDocuments.getState().dispatch(shown, { type: "edit", text: editor.state.doc.toString() });
         if (active.current) cacheEditor(active.current, editor.state);
       },
     });
@@ -107,7 +145,7 @@ export function EditorHost({
       view.current = null;
       created.destroy();
     };
-  }, [keepScroll]);
+  }, [keepScroll, reportFailure]);
 
   // Swap the document's own state in (never just its text), creating it on first show.
   useLayoutEffect(() => {
@@ -136,7 +174,20 @@ export function EditorHost({
     editorSaves.set(doc.id, () =>
       save.current ? save.current() : useDocuments.getState().dispatch(doc.id, { type: "save" }),
     );
-    current.setState(next);
+    // A kept state comes back with the slot it left with, so all slots are matched before it is shown.
+    next = next.update({
+      effects: [
+        extraSlot.reconfigure(extra.current ?? []),
+        editingSlot.reconfigure(editing(lockedNow.current, ariaLabel)),
+      ],
+    }).state;
+    try {
+      next = withLayer(next, failedLayers.has(doc.id) ? undefined : wantedLayer.current);
+    } catch (error) {
+      next = withLayer(next, undefined);
+      reportFailure(error);
+    }
+    setStateSafely(current, next, reportFailure);
     const scroll = editorScrolls.get(doc.id);
     restoring.current = !!scroll;
     if (!scroll) return;
@@ -147,7 +198,15 @@ export function EditorHost({
         if (height) restoring.current = false;
       },
     });
-  }, [id, loaded, ariaLabel, keepScroll]);
+  }, [id, loaded, ariaLabel, keepScroll, reportFailure]);
+
+  useLayoutEffect(() => {
+    const current = view.current;
+    if (!current || !loaded || !id || active.current !== id) return;
+    const wanted = failedLayers.has(id) ? undefined : layer;
+    if (layerSlot.get(current.state) !== (wanted ?? codeColors))
+      current.dispatch({ effects: layerSlot.reconfigure(wanted ?? codeColors) });
+  }, [id, loaded, layer]);
 
   useLayoutEffect(() => {
     const current = view.current;

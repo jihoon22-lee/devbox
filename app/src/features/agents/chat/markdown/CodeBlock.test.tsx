@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { codeColors } from "../../../../ui/code/theme";
+import { tokenColors } from "../../../../ui/code/theme";
 import { OpenedContext } from "../opened";
 import { CodeBlock } from "./CodeBlock";
 import * as highlight from "./highlight";
@@ -85,11 +85,11 @@ describe("CodeBlock", () => {
   });
 
   it("gives every class the colour of the editor", async () => {
-    for (const { name, style } of codeColors) expect(highlight.tokenStyle(`tok-${name}`)).toEqual(style);
+    for (const { name, style } of tokenColors) expect(highlight.tokenStyle(`tok-${name}`)).toEqual(style);
     const view = render(block({ info: "ts", code: 'const a: number = f("s") /* c */;' }));
     await waitFor(() => expect(view.container.querySelector(".tok-keyword")).not.toBeNull());
     for (const span of view.container.querySelectorAll<HTMLElement>('[class^="tok-"]')) {
-      const color = codeColors.find(({ name }) => `tok-${name}` === span.className.split(" ")[0])!;
+      const color = tokenColors.find(({ name }) => `tok-${name}` === span.className.split(" ")[0])!;
       expect(span.style.color).toBe(color.style.color ?? "");
     }
   });

@@ -1,0 +1,327 @@
+import { EditorState, type Extension, RangeSet, StateField } from "@codemirror/state";
+import { Decoration, EditorView, runScopeHandlers, showTooltip, WidgetType } from "@codemirror/view";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { codeColors } from "../../../ui/code/theme";
+import { layerFailed, layerSlot } from "../../documents/editorLayer";
+import {
+  atoms,
+  bubble,
+  field,
+  filter,
+  guard,
+  handlers,
+  keys,
+  listener,
+  noteHost,
+  on,
+  plugin,
+  SafeWidget,
+} from "./guard";
+
+const rangeGeometry = ["getClientRects", "getBoundingClientRect"] as const;
+const originalGeometry = rangeGeometry.map((name) => Object.getOwnPropertyDescriptor(Range.prototype, name));
+beforeAll(() => {
+  Object.defineProperties(Range.prototype, {
+    getClientRects: { configurable: true, value: () => [] },
+    getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
+  });
+});
+afterAll(() => {
+  rangeGeometry.forEach((name, index) => {
+    const original = originalGeometry[index];
+    if (original) Object.defineProperty(Range.prototype, name, original);
+    else Reflect.deleteProperty(Range.prototype, name);
+  });
+});
+
+const views: EditorView[] = [];
+const leave = vi.fn();
+let errors: ReturnType<typeof vi.spyOn>;
+beforeEach(() => {
+  vi.useFakeTimers();
+  leave.mockReset();
+  errors = vi.spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => {
+  for (const view of views.splice(0)) view.destroy();
+  vi.runAllTimers();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+function mount(extension: Extension, doc = "one\ntwo", id = "doc-1") {
+  const told: unknown[] = [];
+  const host = { docId: () => id, leave };
+  const view = new EditorView({
+    parent: document.body,
+    state: EditorState.create({ doc, extensions: [noteHost.of(host), layerSlot.of([guard, extension, codeColors])] }),
+    dispatchTransactions(transactions, editor) {
+      editor.update(transactions);
+      for (const tr of transactions) for (const effect of tr.effects) if (effect.is(layerFailed)) told.push(effect);
+    },
+  });
+  views.push(view);
+  return { view, told };
+}
+/** The slot is emptied later, once, and the host hears of it. */
+function left({ view, told }: ReturnType<typeof mount>) {
+  vi.runAllTimers();
+  expect(layerSlot.get(view.state)).toBe(codeColors);
+  expect(leave).toHaveBeenCalledTimes(1);
+  expect(told).toHaveLength(1);
+  expect(errors).toHaveBeenCalledWith("note editor", expect.any(Error));
+}
+const fail = (): never => {
+  throw new Error("boom");
+};
+const type = (view: EditorView, insert = "x") => view.dispatch({ changes: { from: 0, insert } });
+const end = (view: EditorView) =>
+  view.dispatch({ changes: { from: view.state.doc.length - 3, to: view.state.doc.length } });
+
+describe("field", () => {
+  test("answers `empty` when create throws", () => {
+    const made = field<number>({ create: fail, update: (value) => value, empty: -1, moved: (value) => value });
+    const editor = mount(made);
+    expect(editor.view.state.field(made)).toBe(-1);
+    left(editor);
+  });
+
+  const marks = (moved: "moves" | "throws") =>
+    field({
+      create: () => Decoration.set(Decoration.mark({ class: "m" }).range(4, 7)),
+      update: fail,
+      empty: Decoration.none,
+      moved: moved === "moves" ? (value, changes) => value.map(changes) : fail,
+      provide: (own) => EditorView.decorations.from(own),
+    });
+
+  test("carries the former value over the change when update throws", () => {
+    const made = marks("moves");
+    const editor = mount(made);
+    type(editor.view);
+    expect(editor.view.state.field(made).iter().from).toBe(5);
+    // The decorations followed the text, so deleting the end does not throw again while drawing.
+    expect(() => end(editor.view)).not.toThrow();
+    expect(editor.view.state.doc.toString()).toBe("xone\n");
+    left(editor);
+  });
+
+  test("answers `empty` when `moved` throws too", () => {
+    const made = marks("throws");
+    const editor = mount(made);
+    type(editor.view);
+    expect(editor.view.state.field(made)).toBe(Decoration.none);
+    left(editor);
+  });
+});
+
+describe("plugin", () => {
+  test.each([
+    ["create", () => plugin(fail)],
+    ["update", () => plugin(() => ({ update: fail }))],
+  ])("leaves when %s throws", (_, make) => {
+    const editor = mount(make());
+    type(editor.view);
+    left(editor);
+  });
+
+  test("leaves when destroy throws", () => {
+    const made = plugin(() => ({ destroy: fail }));
+    const slot = [made];
+    const editor = mount(slot);
+    editor.view.dispatch({ effects: layerSlot.reconfigure([guard, codeColors]) });
+    vi.runAllTimers();
+    expect(leave).toHaveBeenCalledTimes(1);
+    expect(layerSlot.get(editor.view.state)).toBe(codeColors);
+  });
+
+  test("answers no decorations when they throw", () => {
+    const editor = mount(plugin(() => ({}), { decorations: fail }));
+    expect(editor.view.contentDOM.textContent).toBe("onetwo");
+    left(editor);
+  });
+
+  class Text extends WidgetType {
+    toDOM() {
+      const dom = document.createElement("b");
+      dom.textContent = "W";
+      return dom;
+    }
+  }
+
+  test.each([
+    ["a block widget", Decoration.widget({ widget: new Text(), block: true }).range(0)],
+    ["a replacement of a line break", Decoration.replace({ widget: new Text() }).range(1, 6)],
+  ])("drops only %s", (_, refused) => {
+    const kept = Decoration.mark({ class: "kept" }).range(4, 7);
+    const set = Decoration.set([refused, kept], true);
+    const editor = mount(plugin(() => ({}), { decorations: () => set }));
+    expect(editor.view.contentDOM.textContent).toBe("onetwo");
+    expect(editor.view.contentDOM.querySelector(".kept")?.textContent).toBe("two");
+    left(editor);
+  });
+
+  test("answers false when an event handler throws", () => {
+    const editor = mount(plugin(() => ({}), { eventHandlers: { mousedown: fail } }));
+    const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    editor.view.contentDOM.dispatchEvent(event);
+    left(editor);
+  });
+});
+
+test("atoms answers an empty set", () => {
+  const editor = mount(atoms(fail));
+  for (const read of editor.view.state.facet(EditorView.atomicRanges)) expect(read(editor.view)).toBe(RangeSet.empty);
+  left(editor);
+});
+
+test("handlers and keys have handled nothing when they throw", () => {
+  const editor = mount([handlers({ keydown: fail }), keys([{ key: "a", run: fail }])]);
+  expect(runScopeHandlers(editor.view, new KeyboardEvent("keydown", { key: "a" }), "editor")).toBe(false);
+  const event = new KeyboardEvent("keydown", { key: "b", bubbles: true, cancelable: true });
+  editor.view.contentDOM.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(false);
+  left(editor);
+});
+
+test("listener keeps the change", () => {
+  const editor = mount(listener(fail));
+  type(editor.view);
+  expect(editor.view.state.doc.toString()).toBe("xone\ntwo");
+  left(editor);
+});
+
+test("filter lets the change through as it came", () => {
+  const editor = mount(filter(fail));
+  type(editor.view);
+  expect(editor.view.state.doc.toString()).toBe("xone\ntwo");
+  left(editor);
+});
+
+describe("on", () => {
+  test("leaves when the listener throws", () => {
+    const editor = mount([]);
+    on(editor.view, document, "pointerup", fail);
+    document.dispatchEvent(new Event("pointerup"));
+    left(editor);
+  });
+
+  test.each([
+    ["is ended", (_: EditorView, off: () => void) => off()],
+    ["outlives its editor", (view: EditorView) => view.destroy()],
+    ["outlives the edit view", (view: EditorView) => view.dispatch({ effects: layerSlot.reconfigure(codeColors) })],
+  ])("hears nothing once it %s", (_, stop) => {
+    const { view } = mount([]);
+    const run = vi.fn();
+    const offs = [on(view, document, "pointerup", run), on(view, window, "pointermove", run)];
+    stop(view, () => {
+      for (const off of offs) off();
+    });
+    document.dispatchEvent(new Event("pointerup"));
+    window.dispatchEvent(new Event("pointermove"));
+    expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe("bubble", () => {
+  const tip = (create: ReturnType<typeof bubble>) => showTooltip.of({ pos: 0, create });
+
+  test("is an empty element when it cannot be made", () => {
+    const create = bubble(fail);
+    const editor = mount(tip(create));
+    expect(create(editor.view).dom.childNodes).toHaveLength(0);
+    left(editor);
+  });
+
+  test.each(["mount", "update", "destroy", "positioned"] as const)("leaves when %s throws", (name) => {
+    const editor = mount([]);
+    const made = bubble(() => ({ dom: document.createElement("div"), [name]: fail }))(editor.view);
+    expect(() => made[name]?.(undefined as never)).not.toThrow();
+    left(editor);
+  });
+});
+
+describe("SafeWidget", () => {
+  class Broken extends SafeWidget {
+    constructor(
+      private readonly at: "draw" | "redraw" | "same" | "owns" | "gone",
+      override readonly block = false,
+    ) {
+      super();
+    }
+    draw() {
+      if (this.at === "draw") fail();
+      return document.createElement("i");
+    }
+    override redraw() {
+      return this.at === "redraw" ? fail() : true;
+    }
+    same() {
+      return this.at === "same" ? fail() : true;
+    }
+    override owns() {
+      return this.at === "owns" ? fail() : false;
+    }
+    override gone() {
+      if (this.at === "gone") fail();
+    }
+  }
+
+  test.each([
+    ["a span in a line", false, "SPAN"],
+    ["a pre for a block", true, "PRE"],
+  ])("says it could not draw, as %s", (_, block, tag) => {
+    const made = StateField.define({
+      create: () => Decoration.set(Decoration.widget({ widget: new Broken("draw", block), block }).range(0)),
+      update: (value) => value,
+      provide: (own) => EditorView.decorations.from(own),
+    });
+    const editor = mount(made);
+    const failed = editor.view.contentDOM.querySelector(tag);
+    expect(failed?.textContent).toBe("이 블록을 그리지 못했습니다.");
+    left(editor);
+  });
+
+  test("answers for a redraw that throws", () => {
+    const editor = mount([]);
+    expect(new Broken("redraw").updateDOM(document.createElement("i"), editor.view)).toBe(false);
+    left(editor);
+  });
+
+  // These are not told their editor, so every note editor leaves.
+  test.each([
+    ["same", (widget: Broken) => expect(widget.eq(widget)).toBe(false)],
+    ["owns", (widget: Broken) => expect(widget.ignoreEvent(new Event("x"))).toBe(true)],
+    ["gone", (widget: Broken) => widget.destroy(document.createElement("i"))],
+  ] as const)("takes every note editor off when %s throws", (at, call) => {
+    const first = mount([]);
+    const second = mount([], "other", "doc-2");
+    call(new Broken(at));
+    vi.runAllTimers();
+    expect(leave).toHaveBeenCalledTimes(2);
+    for (const { view } of [first, second]) expect(layerSlot.get(view.state)).toBe(codeColors);
+  });
+});
+
+test("leaves only the editor that failed, and not one that shows another document by then", () => {
+  let id = "doc-1";
+  const run = vi.fn(fail);
+  const first = mount([]);
+  const second = new EditorView({
+    parent: document.body,
+    state: EditorState.create({
+      extensions: [noteHost.of({ docId: () => id, leave }), layerSlot.of([guard, listener(run), codeColors])],
+    }),
+  });
+  views.push(second);
+  second.dispatch({ changes: { from: 0, insert: "x" } });
+  id = "doc-2";
+  vi.runAllTimers();
+  expect(leave).not.toHaveBeenCalled();
+  expect(layerSlot.get(first.view.state)).not.toBe(codeColors);
+  second.dispatch({ changes: { from: 0, insert: "x" } });
+  vi.runAllTimers();
+  expect(leave).toHaveBeenCalledTimes(1);
+  expect(layerSlot.get(second.state)).toBe(codeColors);
+  expect(layerSlot.get(first.view.state)).not.toBe(codeColors);
+});

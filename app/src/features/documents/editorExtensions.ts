@@ -8,7 +8,8 @@ import { Annotation, Compartment, EditorState, type Extension, Prec, type Transa
 import { drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { loadLanguage } from "../../ui/code/languages";
 import { codePhrases } from "../../ui/code/phrases";
-import { codeTheme } from "../../ui/code/theme";
+import { codeColors, codeLook, codeTheme } from "../../ui/code/theme";
+import { layerSlot } from "./editorLayer";
 
 /** Marks text the store applied (external reload, restore, [disk]); it is not a user edit. */
 export const fromStore = Annotation.define<boolean>();
@@ -39,7 +40,8 @@ export interface DocumentHandlers {
 export function documentExtensions(handlers: DocumentHandlers, readOnly: boolean, label: string): Extension[] {
   return [
     Prec.highest(keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (handlers.save(), true) }])),
-    codeTheme,
+    codeLook,
+    layerSlot.of(codeColors),
     codePhrases,
     lineNumbers(),
     drawSelection(),
