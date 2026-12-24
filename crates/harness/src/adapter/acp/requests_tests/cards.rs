@@ -377,6 +377,44 @@ fn a_diff_does_not_stand_in_for_the_rest_of_the_request() {
     }
 }
 
+#[test]
+fn complete_follows_from_what_the_card_shows() {
+    // Antigravity drops the diff of an unnamed command, so nothing shows it.
+    let diff = json!({"type": "diff", "path": "/a", "newText": "x"});
+    let input = json!({"command": "ls"});
+    let call = json!({"toolCallId": "c", "rawInput": input, "content": [diff]});
+    assert!(!card(&ask(&mut asked(&Antigravity), 0, call).events).complete);
+
+    // The words for a path do not hide that the diff is of another file.
+    let edits = json!([{"Target": "a", "Replacement": "b"}]);
+    let input = json!({"Path": "/a", "Edits": edits, "Target": "a"});
+    let other = with_diffs(&Antigravity, "edit_file", input, &[("/b", "x")]);
+    assert!(!other.complete);
+    let reason = parts(&other).3.expect("a reason");
+    assert!(reason.contains("\nPath: /a"), "{reason}");
+}
+
+/// An OpenCode `edit` of `/a` with the diff of the whole file.
+fn whole_edit(input: Value, old: &str, new: &str) -> ChatRequest {
+    let diff = json!({"type": "diff", "path": "/a", "oldText": old, "newText": new});
+    let call = json!({"toolCallId": "c", "name": "edit", "rawInput": input, "content": [diff]});
+    card(&ask(&mut asked(&OpenCode), 0, call).events)
+}
+
+#[test]
+fn a_field_is_shown_only_when_the_diff_holds_it() {
+    let input = json!({"path": "/a", "oldString": "two", "newString": "TWO"});
+    let held = whole_edit(input.clone(), "one\ntwo\n", "one\nTWO\n");
+    assert_eq!((held.complete, parts(&held).3), (true, None));
+    let not = whole_edit(input.clone(), "one\ntwo\n", "one\n2\n");
+    assert_eq!(parts(&not).3, Some("newString: TWO"));
+    // Nothing changes by the diff, and the input says something does.
+    assert!(!whole_edit(input, "one\ntwo\n", "one\ntwo\n").complete);
+    let input = json!({"path": "/a", "mode": "x"});
+    let unknown = whole_edit(input, "one\n", "two\n");
+    assert_eq!(parts(&unknown).3, Some("mode: x\npath: /a"));
+}
+
 /// The diffs and whether the card can be allowed, of an Antigravity `edit_file`.
 fn edited(old: &str, new: &str) -> (String, bool) {
     let input = json!({"Path": "/a", "Target": old, "Replacement": new});

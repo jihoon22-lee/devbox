@@ -29,7 +29,9 @@ mod settings_tests;
 mod turn_tests;
 
 pub(in crate::adapter) use open::recall;
-pub(in crate::adapter) use part::{Asked, Call, Change, NotTaken, Part, Remark, Retry, StepState};
+pub(in crate::adapter) use part::{
+    Asked, Call, Change, Holds, NotTaken, Part, Remark, Retry, StepState,
+};
 pub(in crate::adapter) use wire::{
     AvailableCommand, ErrorReply, Initialized, SIGN_IN, SessionReply,
 };

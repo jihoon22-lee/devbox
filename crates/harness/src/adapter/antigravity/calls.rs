@@ -1,6 +1,6 @@
 //! The tools of Antigravity that have a form of their own, and what it puts around output.
 
-use crate::adapter::acp::{Call, Change, Remark, StepState};
+use crate::adapter::acp::{Call, Change, Holds, Remark, StepState};
 use crate::adapter::diff::{Sides, fragment, hunk};
 use crate::model::ChatFileChange;
 use serde_json::{Map, Value};
@@ -77,6 +77,17 @@ pub(super) fn shape(name: &str, input: &Map<String, Value>) -> Option<Call> {
             });
             steps.collect::<Option<Vec<_>>>().map(Call::Plan)
         }
+        _ => None,
+    }
+}
+
+/// The fields a diff can show.
+pub(super) fn holds(field: &str) -> Option<Holds> {
+    match field {
+        "Path" => Some(Holds::Path),
+        "Content" => Some(Holds::Content),
+        "Target" => Some(Holds::Old),
+        "Replacement" => Some(Holds::New),
         _ => None,
     }
 }

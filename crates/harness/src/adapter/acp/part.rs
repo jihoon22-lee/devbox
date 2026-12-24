@@ -72,6 +72,18 @@ pub(in crate::adapter) enum Remark {
     Words(&'static str),
 }
 
+/// What of a diff an input field stands for.
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::adapter) enum Holds {
+    Path,
+    /// The whole file after.
+    Content,
+    /// A part of the file before.
+    Old,
+    /// A part of the file after.
+    New,
+}
+
 /// What a line says of another try.
 pub(in crate::adapter) enum Retry {
     Same,
@@ -162,6 +174,10 @@ pub(in crate::adapter) trait Part: Tool {
     /// An input field that says nothing about what will happen.
     fn idle(&self, _field: &str) -> bool {
         false
+    }
+    /// `None`: no diff shows this input field.
+    fn holds(&self, _field: &str) -> Option<Holds> {
+        None
     }
     /// The diffs of a call that is not over hold the whole file, not only the replaced pieces.
     fn whole_diffs(&self) -> bool {

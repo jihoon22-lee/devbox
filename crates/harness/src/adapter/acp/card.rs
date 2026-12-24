@@ -1,8 +1,8 @@
 //! What the card of an approval shows of its request, and whether that is all of it.
 
 use super::Session;
-use super::part::{Call, Remark};
-use super::wire::ToolCall;
+use super::part::{Call, Holds, Remark};
+use super::wire::{ToolCall, ToolDiff};
 use crate::model::text::visible;
 use crate::model::{ChatAsk, ChatItemBody, PermissionAction};
 use serde_json::{Map, Value};
@@ -40,10 +40,16 @@ impl Session {
                     input: Value::Object(input.clone()),
                 };
             }
-            reason = self.remarks(call, own, &chosen, whole);
-            // A form of the tool's own that stands in for a diff has to name the same files.
+            let files_body = matches!(chosen, Call::Files(_));
+            let from_diffs = files_body
+                && !call.diffs.is_empty()
+                && (self.part.whole_diffs() || shaped.is_none());
+            reason = self.remarks(call, own, &chosen, whole, from_diffs);
+            // Diffs the part does not show as they are need a body of the same files, and diffs
+            // that stand in for the input have to be of what the input says.
             let dropped = !call.diffs.is_empty() && !self.part.whole_diffs();
-            let stands = !dropped || shaped.is_none_or(|shaped| self.same_files(call, &shaped));
+            let stands =
+                (!dropped || self.same_files(call, &chosen)) && (!from_diffs || self.answers(call));
             let all = match chosen {
                 Call::Files(changes) => {
                     action = PermissionAction::Files;
@@ -96,8 +102,8 @@ impl Session {
         (ask, shown)
     }
 
-    fn same_files(&self, call: &ToolCall, shaped: &Call) -> bool {
-        let Call::Files(changes) = shaped else {
+    fn same_files(&self, call: &ToolCall, body: &Call) -> bool {
+        let Call::Files(changes) = body else {
             return false;
         };
         let path = |path: &String| self.absolute(path.clone());
@@ -106,20 +112,49 @@ impl Session {
         named == diffed
     }
 
-    /// Whether the diffs that are shown have this value of an input field. Only the file and its
-    /// whole content can be looked for in them.
+    /// The diffs of the file the input names; all of them when it names none.
+    fn at_input<'a>(&'a self, call: &'a ToolCall) -> impl Iterator<Item = &'a ToolDiff> {
+        call.diffs.iter().filter(move |diff| {
+            let mut paths = self.fields(call, Holds::Path);
+            let path = self.absolute(diff.path.clone());
+            paths.all(|named| {
+                named
+                    .as_str()
+                    .is_some_and(|named| self.absolute(named.into()) == path)
+            })
+        })
+    }
+
+    fn fields<'a>(&'a self, call: &'a ToolCall, held: Holds) -> impl Iterator<Item = &'a Value> {
+        let fields = call.input.iter().flatten();
+        fields.filter_map(move |(field, value)| {
+            (self.part.holds(field) == Some(held)).then_some(value)
+        })
+    }
+
+    /// The diffs are of the file the input names, and change it when the input says so.
+    fn answers(&self, call: &ToolCall) -> bool {
+        let described = self
+            .fields(call, Holds::Old)
+            .ne(self.fields(call, Holds::New));
+        let changes = || self.at_input(call).any(changed);
+        self.at_input(call).next().is_some() && (call.name.is_none() || !described || changes())
+    }
+
+    /// Whether the diffs that are shown have this value of an input field.
     fn in_diffs(&self, call: &ToolCall, field: &str, value: &Value) -> bool {
         let Some(value) = value.as_str() else {
-            return true;
+            return false;
         };
-        match field {
-            "path" => {
-                let value = self.absolute(value.to_owned());
-                let mut paths = call.diffs.iter().map(|diff| diff.path.clone());
-                paths.any(|path| self.absolute(path) == value)
-            }
-            "content" => call.diffs.iter().any(|diff| diff.new == value),
-            _ => true,
+        let mut diffs = self.at_input(call);
+        match self.part.holds(field) {
+            Some(Holds::Path) => diffs.next().is_some(),
+            Some(Holds::Content) => diffs.any(|diff| diff.new == value),
+            Some(Holds::Old) => diffs.any(|diff| {
+                changed(diff) && diff.old.as_ref().is_some_and(|old| old.contains(value))
+            }),
+            Some(Holds::New) => diffs.any(|diff| changed(diff) && diff.new.contains(value)),
+            None => false,
         }
     }
 
@@ -132,12 +167,12 @@ impl Session {
         own: Option<std::mem::Discriminant<Call>>,
         chosen: &Call,
         whole: bool,
+        from_diffs: bool,
     ) -> Vec<String> {
         let name = call.name.as_deref().unwrap_or_default();
         // The part says `Shown` of the fields of its own form, which may not be what is shown.
         let as_formed = own == Some(discriminant(chosen));
         let unnamed_command = own.is_none() && matches!(chosen, Call::Command { .. });
-        let diffs = !call.diffs.is_empty() && self.part.whole_diffs();
         // A flag the part has words for when it is on says nothing when it is off.
         let off = |field: &str, value: &Value| {
             let says = |on| {
@@ -151,22 +186,32 @@ impl Session {
         let fields = call.input.iter().flatten();
         fields
             .filter(|(field, value)| !self.part.idle(field) && !off(field, value))
-            .filter_map(|(field, value)| {
+            .flat_map(|(field, value)| {
                 let listed = || {
                     let value = value
                         .as_str()
                         .map_or_else(|| value.to_string(), str::to_owned);
                     (!whole).then(|| visible(&format!("{field}: {value}")))
                 };
+                let held = || self.in_diffs(call, field, value);
                 match self.part.remark(name, field, value) {
-                    Remark::Words(words) => Some(words.to_owned()),
-                    Remark::Shown if as_formed && (!diffs || self.in_diffs(call, field, value)) => {
-                        None
+                    Remark::Words(words) => {
+                        // The words do not hide a path that is not the one of the diffs.
+                        let stray = from_diffs && self.part.holds(field) == Some(Holds::Path);
+                        let stray = (stray && !held()).then(listed).flatten();
+                        [Some(words.to_owned()), stray]
                     }
-                    _ if unnamed_command && field == "command" => None,
-                    Remark::Shown | Remark::Listed => listed(),
+                    Remark::Shown if as_formed && (!from_diffs || held()) => [None, None],
+                    _ if unnamed_command && field == "command" => [None, None],
+                    Remark::Shown | Remark::Listed => [None, listed()],
                 }
+                .into_iter()
+                .flatten()
             })
             .collect()
     }
+}
+
+fn changed(diff: &ToolDiff) -> bool {
+    diff.old.as_deref() != Some(diff.new.as_str())
 }
