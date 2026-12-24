@@ -3,11 +3,16 @@
 //! in `actor/idle.rs`.
 
 use super::{
+    apply::notice,
     model::{ChatFailure, ChatRecord, InstructionState},
-    store::InstructionRow,
+    store::{ChatRow, InstructionRow},
     work::StillRunning,
 };
-use devbox_harness::adapter::{OpenFailure, older};
+use devbox_harness::{
+    adapter::{OpenFailure, older},
+    model::{NoticeCode, NoticeLevel},
+};
+use rusqlite::Transaction;
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -115,4 +120,18 @@ pub(super) fn rest_failed(record: &ChatRecord) -> bool {
                 why: Gone | OtherConversation | Tool { .. }
             })
         )
+}
+
+/// [`rest_failed`], where the user is told of it once: each try to open it again can fail anew.
+pub(super) fn unrested(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    at_ms: i64,
+) -> rusqlite::Result<bool> {
+    let failed = rest_failed(&chat.record);
+    if failed && !std::mem::replace(&mut chat.record.idle_stop_told, true) {
+        let (level, code) = (NoticeLevel::Warning, NoticeCode::IdleStopOff);
+        notice(tx, chat, at_ms, None, level, code, "")?;
+    }
+    Ok(failed)
 }

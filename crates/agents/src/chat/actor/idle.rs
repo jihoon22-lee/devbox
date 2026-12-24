@@ -13,6 +13,7 @@ use crate::{
     service::Result,
 };
 use devbox_protocol::Internal;
+use futures::FutureExt;
 use std::sync::Arc;
 use tokio::{
     sync::oneshot,
@@ -57,16 +58,21 @@ impl Actor {
         may.then(|| (self.rest.used + limit).max(self.rest.again))
     }
 
-    /// Ends the tool if nothing is lost by it. What comes while the processes are read is a use
-    /// of the conversation: it goes to the present tool at once, and nothing is ended.
+    /// Ends the tool if nothing is lost by it.
     pub(super) async fn rest(&mut self) {
-        let limit = self.svc.idle_limit();
-        self.rest.again = Instant::now() + limit.min(LOOK);
+        self.rest.again = Instant::now() + self.svc.idle_limit().min(LOOK);
         let svc = self.svc.clone();
-        let task = match svc.get(&self.id).await {
-            Ok(task) => task,
-            Err(error) => return self.log_failure(&error),
-        };
+        match svc.get(&self.id).await {
+            Ok(task) => self.rest_after(svc.still_running(&task)).await,
+            Err(error) => self.log_failure(&error),
+        }
+    }
+
+    /// The same, where `scan` reads what still runs. What comes while it does is a use of the
+    /// conversation: it goes to the present tool at once, and nothing is ended.
+    pub(super) async fn rest_after(&mut self, scan: impl Future<Output = StillRunning>) {
+        let limit = self.svc.idle_limit();
+        let svc = self.svc.clone();
         let Some(link) = &mut self.link else {
             return;
         };
@@ -75,17 +81,22 @@ impl Actor {
             _ = svc.stop.cancelled() => return,
             Some(taken) = self.inbox.next() => return self.take_up(taken).await,
             entry = link.client.next() => return self.records(entry).await,
-            running = svc.still_running(&task) => running,
+            running = scan => running,
         };
         match self.may_rest(&running, limit).await {
             Ok(true) => {}
             Ok(false) => return,
             Err(error) => return self.log_failure(&error),
         }
-        tracing::info!(agent = %self.id, "ending the tool of a conversation that nobody uses");
-        if let Some(link) = &mut self.link {
-            link.rests = true;
+        let Some(link) = &mut self.link else {
+            return;
+        };
+        // The store was read meanwhile. A turn that began then would be cut off by the end.
+        if let Some(entry) = link.client.next().now_or_never() {
+            return self.records(entry).await;
         }
+        link.rests = true;
+        tracing::info!(agent = %self.id, "ending the tool of a conversation that nobody uses");
         let ended = self.end_tool().await;
         let later = std::mem::take(&mut self.rest.later);
         self.inbox.put_back(later);
@@ -155,13 +166,22 @@ impl Actor {
     }
 
     /// The tool is off. An instruction that came while it ended has it opened again.
-    async fn open_for_waiting(&mut self) {
+    pub(super) async fn open_for_waiting(&mut self) {
         if !self.opens(Sends::Settled).await {
             return;
         }
-        let Ok((chat, _)) = self.row().await else {
-            return;
-        };
+        if let Err(error) = self.open_for_stored().await {
+            self.log_failure(&error);
+        }
+        // It was answered already. Left with neither a tool nor a stop, it would have every
+        // [보내기] refused.
+        if self.off().await && self.opens(Sends::Settled).await {
+            self.hold_back(Arc::new(|_, _| Ok(()))).await;
+        }
+    }
+
+    async fn open_for_stored(&mut self) -> Result<()> {
+        let (chat, _) = self.row().await?;
         let ask = Ask {
             act: Box::new(|_, _, _, _| Ok(None)),
             answer: Arc::new(|_, _| Ok(())),
@@ -172,8 +192,6 @@ impl Actor {
         };
         let (reply, answered) = oneshot::channel();
         self.ask_to_send(ask, reply).await;
-        if let Ok(Err(error)) = answered.await {
-            self.log_failure(&error);
-        }
+        answered.await.unwrap_or(Ok(()))
     }
 }

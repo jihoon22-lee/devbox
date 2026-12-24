@@ -340,6 +340,8 @@ pub struct ChatRecord {
     pub models: Option<Vec<ChatModel>>,
     /// The tool was ended because nobody used it. The next `Opened` clears it.
     pub idle_stopped: bool,
+    /// The user was told that it could not be opened again after that. Cleared with it.
+    pub idle_stop_told: bool,
 }
 
 impl ChatRecord {

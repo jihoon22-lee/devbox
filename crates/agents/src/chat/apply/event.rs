@@ -131,6 +131,7 @@ impl Applying<'_, '_> {
         record.version = version;
         record.process = ChatProcess::On;
         record.idle_stopped = false;
+        record.idle_stop_told = false;
         settings::opened(record, at_ms);
         self.lists_work();
         if replaced {

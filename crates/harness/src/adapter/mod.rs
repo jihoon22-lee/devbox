@@ -108,7 +108,9 @@ pub trait Tool: Sync {
     ) -> Vec<PermissionChoice>;
     fn applies(&self, key: SettingKey, value: Option<&str>) -> Applies;
     /// The lowest version from which an idle tool may be ended and resumed later without loss.
-    /// `None` until that was checked, also when [`Tool::support`] says `Resume`.
+    /// `None` until that was checked, also when [`Tool::support`] says `Resume`. An adapter whose
+    /// `features.work` is false has nothing that says a subagent runs: it may name a version only
+    /// when its tool has no such work. Permissions given with `AllowChat` can end with the process.
     fn resume_proven(&self) -> Option<&'static str>;
     fn open(&self, open: Open) -> Box<dyn Adapter>;
     /// `None` when what was saved cannot be read.

@@ -429,8 +429,13 @@ impl Actor {
 
     /// Whether the tool is off and an instruction would have it opened again.
     pub(super) async fn off(&mut self) -> bool {
-        let Ok((ReadChat::Found(chat), task)) = self.stored_chat().await else {
-            return false;
+        let (chat, task) = match self.stored_chat().await {
+            Ok((ReadChat::Found(chat), task)) => (chat, task),
+            Ok(_) => return false,
+            Err(error) => {
+                self.log_failure(&error);
+                return false;
+            }
         };
         chat.generation > 0
             && chat.record.process == ChatProcess::Off
@@ -479,7 +484,13 @@ impl Actor {
         &mut self,
         read: Arc<Answered<T>>,
     ) -> Option<T> {
-        let (chat, _) = self.row().await.ok()?;
+        let (chat, _) = match self.row().await {
+            Ok(row) => row,
+            Err(error) => {
+                self.log_failure(&error);
+                return None;
+            }
+        };
         let stored = self
             .svc
             .chat_write(&self.id, chat.generation, move |tx, chat, _| {

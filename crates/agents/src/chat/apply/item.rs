@@ -87,7 +87,7 @@ pub(super) fn put(
     Ok(())
 }
 
-pub(super) fn notice(
+pub(in crate::chat) fn notice(
     tx: &Transaction<'_>,
     chat: &mut ChatRow,
     at_ms: i64,

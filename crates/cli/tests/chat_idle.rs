@@ -294,12 +294,18 @@ async fn a_failed_reopening_turns_it_off() {
     chat.write_script(on("open", vec![event("opened", said)]));
     submit(&client, &id, "more", "send").await;
     state(&client, &id, "failed").await;
-    let items = items(&client, &id).await;
-    let told = notices(&items, "idleStopOff");
-    assert_eq!(told.len(), 1, "{items:?}");
+    let all = items(&client, &id).await;
+    let told = notices(&all, "idleStopOff");
+    assert_eq!(told.len(), 1, "{all:?}");
     assert_eq!(told[0]["level"], "warning");
     // It is kept for the user, who has not seen it sent.
     assert_eq!(chat.told(), ["go"]);
+    // The warning is not repeated each time the user tries again.
+    call(&client, "agents.reopen", json!({"id":id,"generation":2})).await;
+    let failed = |task: &Value| task["chat"]["generation"] == 3 && task["state"] == "failed";
+    task_when(&client, &id, failed).await;
+    let all = items(&client, &id).await;
+    assert_eq!(notices(&all, "idleStopOff").len(), 1, "{all:?}");
     let another = started(&chat, &client, "other").await;
     state(&client, &another, "idle").await;
     let before = tools(&chat, &other);

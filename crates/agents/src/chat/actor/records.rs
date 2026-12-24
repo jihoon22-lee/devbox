@@ -9,7 +9,7 @@ use crate::{
     chat::{
         apply::{Change, apply_then},
         fault::Fault,
-        idle::rest_failed,
+        idle::unrested,
         model::{ChatProcess, InstructionState},
         procs::since_tool,
         queue::{Decided, decide, mark_sending},
@@ -395,6 +395,10 @@ impl Actor {
                             ..svc.send_next(&id, link, tx, chat, task, out)?
                         };
                     }
+                    // An opening that Devbox ends itself says nothing about the tool.
+                    if !link.ending {
+                        went.unrested = unrested(tx, chat, now_ms())?;
+                    }
                     Ok(std::mem::take(&mut link.changes))
                 })?;
                 if let Some(link) = &mut link {
@@ -408,7 +412,6 @@ impl Actor {
                     // With the write that says it is off: a daemon that ends here knows why.
                     let off = chat.record.process == ChatProcess::Off;
                     chat.record.idle_stopped |= link.rests && off;
-                    went.unrested = rest_failed(&chat.record);
                     if let Some(adapter) = &link.adapter {
                         chat.adapter = Some(adapter.save());
                     }
