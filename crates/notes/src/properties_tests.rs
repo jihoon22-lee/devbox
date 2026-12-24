@@ -91,14 +91,62 @@ fn other_lines_do_not_leak_into_a_value() {
         &["a: &n \"x", "b: y\""],
         &["? \"x", "b: y\""],
         &["? *n 'x", "b: y'"],
+        // A comment may start right after an opener, a comma or a closer.
+        &["a: [#x]", "b: y]"],
+        &["a: [x,#y]", "b: z]"],
+        &["a: {#x}", "b: y}"],
+        &["a: [[x]#]", "b: y]"],
+        &["a: [\"x\"#]", "b: y]"],
+        &["a: [x, # ]", "b: y]"],
+        // A quote behind an anchor or a `?` in brackets hides the bracket after it.
+        &["a: [&n \"]\",", "b: y]"],
+        &["a: [? \"]\",", "b: y]"],
+        // Closed with more behind it.
+        &["a: \"x", "  y\" \"z", "b: w\""],
+        // `\"bar` goes on the plain `foo`: the quote that seems to close opens one.
+        &["a:", "  p: foo", "    \"bar", "  q: [x, \"", "b: y\"]"],
+        &["a: foo", "  \"bar", "  \"", "b: y\""],
     ] {
         assert!(unreadable(open, "b"), "{open:?}");
+    }
+    // A value that closes on its own indented lines ends there.
+    for folded in [
+        &["memo: \"long text", "  goes on\""][..],
+        &["memo: '재시작 후 로그 점검: …", "  것이 많다 …'"],
+        &["tags: [a,", "  b]"],
+        &["tags:", "  [", "    aaa,", "    bbb,", "  ]"],
+        &["refs:", "  - \"a", "    b\""],
+        &["refs:", "- 'a", "", "  # b'", "- c"],
+        &["map:", "  k: 1", "  long: 'a", "", "    b'"],
+        &["tags: [a, # ]", "  b] # c"],
+    ] {
+        let lines = [folded, &["status: todo", "due: 2026-12-30"]].concat();
+        let key = folded[0].split(':').next().expect("name");
+        assert_eq!(value_of(&lines, "status"), text("todo"), "{folded:?}");
+        assert_eq!(value_of(&lines, "due"), text("2026-12-30"), "{folded:?}");
+        assert!(unreadable(&lines, key), "{folded:?}");
     }
     // PyYAML breaks a line at these, so a comment can hide a key.
     for hidden in ['\r', '\u{85}', '\u{2028}', '\u{2029}'] {
         let comment = format!("# c{hidden}a: 2");
         assert!(unreadable(&["a: 1", &comment], "a"), "{hidden:?}");
+        // What follows can be no key, fence or opener: only its own property suffers.
+        let memo = format!("memo: a{hidden}b");
+        let lines = [memo.as_str(), "status: todo"];
+        assert!(unreadable(&lines, "memo"), "{hidden:?}");
+        assert_eq!(value_of(&lines, "status"), text("todo"), "{hidden:?}");
+        // A comment can hide a list item of the key above it.
+        let item = format!("# c{hidden}- x");
+        let lines = ["b: 2", "a:", &item];
+        assert!(unreadable(&lines, "a"), "{hidden:?}");
+        assert_eq!(value_of(&lines, "b"), text("2"), "{hidden:?}");
+        for dangerous in ["\"x", "[x", "--- x", "? x", "c:"] {
+            let line = format!("m: 1{hidden}{dangerous}");
+            assert!(unreadable(&["a: 1", &line], "a"), "{hidden:?} {dangerous}");
+        }
     }
+    // A tab before the colon is not part of the name.
+    assert!(unreadable(&["status\t: x"], "status"));
 }
 
 #[test]
@@ -146,6 +194,24 @@ fn line_numbers_and_borders_match_todays_reader() {
     assert!(matches!(read_front(&sized(MAX_FRONT)), Front::Closed(_)));
     assert!(matches!(read_front(&sized(MAX_FRONT + 1)), Front::TooLarge));
 
+    // The writer cuts the text at these positions.
+    let middle = ["키: 값 😀", "# 주석", "", "b:", "  - 글"];
+    for eol in ["\n", "\r\n"] {
+        let source = ["---", &middle.join(eol), "---", "본문"].join(eol);
+        let block = closed(&source);
+        let lines: Vec<&str> = block
+            .lines
+            .iter()
+            .map(|line| &block.text[line.start..line.end])
+            .collect();
+        assert_eq!(lines, middle, "{eol:?}");
+        assert_eq!(
+            &block.text[block.close..],
+            ["---", "본문"].join(eol),
+            "{eol:?}"
+        );
+    }
+
     // The text of a value is cut at 200 characters, not bytes.
     let long = front(&[&format!("a: {}", "글".repeat(300))]);
     let block = closed(&long);
@@ -169,7 +235,7 @@ fn no_cut_or_changed_input_stops_the_reader() {
             read_front(&format!("{}{mark}{}", &source[..at], &source[next..]));
         }
     }
-    // Long runs of openers are read once, not once per opener.
+    // The reader also comes back from long runs of openers.
     for run in ["- ", "a: ", "? ", "[", "\"", "'", "&a "] {
         let line = format!("a: 1\n{}", run.repeat(30_000 / run.len()));
         read_front(&front(&[&line]));

@@ -2,11 +2,15 @@
 //! A value is either read as both PyYAML and npm `yaml` read it, or it is
 //! `Unsupported` and only its text is kept. Never a guess.
 
+mod open;
+
 use std::collections::HashMap;
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+use self::open::{Open, leaves_open};
 
 /// A value as it travels between the screen and the daemon. No value is null.
 /// No type is decided here.
@@ -129,26 +133,65 @@ struct Draft {
 
 fn read_block(text: &str, lines: Vec<Line>, close: usize) -> Block<'_> {
     let mut drafts: Vec<Draft> = Vec::new();
-    // A quote or a bracket left open may run over every line after it.
+    // A quote or a bracket that its own indented lines may still close.
+    let mut pending: Option<Open> = None;
+    // Once one may run over unindented lines, nothing after it is certain.
     let mut swallowed = false;
     // Some reader breaks a line where we do not, so any key may hide there.
     let mut hidden_break = false;
+    // The least indent of a line of the last key that a deeper line may go on,
+    // as a plain or block scalar. What opens there may be only its text.
+    let mut scalar_indent: Option<usize> = None;
     for (index, line) in lines.iter().enumerate() {
         let content = &text[line.start..line.end];
-        hidden_break |= content.contains(['\r', '\u{85}', '\u{2028}', '\u{2029}']);
+        let broken = content.contains(BREAKS);
+        hidden_break |= broken && may_hide(content);
         let unindented = content.trim_start_matches(' ');
-        if unindented.is_empty() || unindented.starts_with('#') {
+        let aside = unindented.is_empty() || unindented.starts_with('#');
+        if let Some(mut open) = pending.take() {
+            if aside || content.starts_with([' ', '\t']) {
+                match open.feed(content) {
+                    None => pending = Some(open),
+                    Some(length) => {
+                        let rest = content[length..].trim_start_matches([' ', '\t']);
+                        swallowed |= !(rest.is_empty() || rest.starts_with('#'));
+                    }
+                }
+                if let Some(draft) = drafts.last_mut() {
+                    draft.bad = true;
+                    draft.last = index;
+                }
+                swallowed |= broken && pending.take().is_some();
+                continue;
+            }
+            swallowed = true;
+        }
+        if aside {
+            // What follows the break may be an item of the key above.
+            if let Some(draft) = drafts.last_mut() {
+                draft.bad |= broken;
+            }
             continue;
         }
         if content.starts_with([' ', '\t']) || content == "-" || content.starts_with("- ") {
             let Some(draft) = drafts.last_mut() else {
-                swallowed |= leaves_open(content);
+                swallowed |= leaves_open(content).is_some();
                 continue;
             };
             draft.dependents.push(index);
             draft.last = index;
+            let indent = content.len() - content.trim_start_matches([' ', '\t']).len();
             // The text of a `|` or `>` scalar cannot reach an unindented line.
-            swallowed |= !text[draft.value.clone()].starts_with(['|', '>']) && leaves_open(content);
+            if !text[draft.value.clone()].starts_with(['|', '>']) {
+                pending = leaves_open(content);
+                if scalar_indent.is_some_and(|least| least < indent) {
+                    swallowed |= pending.take().is_some();
+                }
+            }
+            let end = content.trim_end_matches([' ', '\t']);
+            if !(end.ends_with(':') || end.trim_start_matches([' ', '\t']) == "-") {
+                scalar_indent = Some(scalar_indent.map_or(indent, |least| least.min(indent)));
+            }
         } else if let Some((key, after)) = key_line(content) {
             let value = content[after..].trim_start_matches(' ');
             drafts.push(Draft {
@@ -159,14 +202,16 @@ fn read_block(text: &str, lines: Vec<Line>, close: usize) -> Block<'_> {
                 last: index,
                 bad: swallowed || has_bad_char(content) || content[..after].contains('\t'),
             });
-            swallowed |= leaves_open(content);
+            scalar_indent = (!value.is_empty() && !value.starts_with('#')).then_some(0);
+            pending = leaves_open(content);
         } else {
             if let Some(draft) = drafts.last_mut() {
                 draft.bad = true;
                 draft.last = index;
             }
-            swallowed |= leaves_open(content);
+            swallowed |= leaves_open(content).is_some();
         }
+        swallowed |= broken && pending.take().is_some();
     }
 
     let mut entries = Vec::with_capacity(drafts.len());
@@ -214,6 +259,21 @@ fn raw_text(source: &str) -> String {
     head.replace("\r\n", "\n").chars().take(MAX_RAW).collect()
 }
 
+/// Where PyYAML ends a line besides LF.
+const BREAKS: [char; 4] = ['\r', '\u{85}', '\u{2028}', '\u{2029}'];
+
+/// Whether the text after such a break could be a key, a fence or the opener of
+/// a quote or a bracket.
+fn may_hide(line: &str) -> bool {
+    line.split(BREAKS).skip(1).any(|part| {
+        let part = part.trim_start_matches([' ', '\t']);
+        part.contains([':', '"', '\'', '[', '{'])
+            || ["---", "...", "?"]
+                .iter()
+                .any(|start| part.starts_with(start))
+    })
+}
+
 /// Characters that a reader rejects or changes when they stand raw. A tab is
 /// judged where it stands: a quoted scalar may hold one.
 fn has_bad_char(line: &str) -> bool {
@@ -248,7 +308,8 @@ fn key_line(content: &str) -> Option<(String, usize)> {
             return None;
         }
         let colon = content.find(':')?;
-        let name = content[..colon].trim_end_matches(' ');
+        // A tab here marks the entry bad; it is no part of the name.
+        let name = content[..colon].trim_end_matches([' ', '\t']);
         if name.is_empty() || name.contains('#') {
             return None;
         }
@@ -445,117 +506,4 @@ fn hex(chars: &mut std::str::Chars<'_>, digits: u32) -> Option<u32> {
     (0..digits).try_fold(0, |number, _| {
         Some(number * 16 + chars.next()?.to_digit(16)?)
     })
-}
-
-/// Whether a line opens a quote or a bracket that it does not close. It follows
-/// the places where YAML starts a node: after indent, `- `, `? `, an anchor, a
-/// tag, an alias and a colon.
-fn leaves_open(line: &str) -> bool {
-    let mut rest = line;
-    loop {
-        rest = rest.trim_start_matches([' ', '\t']);
-        let Some(first) = rest.chars().next() else {
-            return false;
-        };
-        match first {
-            '#' => return false,
-            '"' | '\'' => {
-                let Some(length) = quote_length(rest) else {
-                    return true;
-                };
-                // A quoted name: its value comes after the colon.
-                let after = rest[length..].trim_start_matches([' ', '\t']);
-                let Some(value) = after.strip_prefix(':') else {
-                    return false;
-                };
-                rest = value;
-            }
-            '[' | '{' => return !closes(rest),
-            '&' | '!' | '*' => {
-                let Some(end) = rest.find([' ', '\t']) else {
-                    return false;
-                };
-                rest = &rest[end..];
-            }
-            '-' | '?' | ':' if rest[1..].starts_with([' ', '\t']) => rest = &rest[1..],
-            _ => {
-                let Some(at) = value_colon(rest) else {
-                    return false;
-                };
-                rest = &rest[at + 1..];
-            }
-        }
-    }
-}
-
-/// The first colon before a comment that a space or a tab follows.
-fn value_colon(plain: &str) -> Option<usize> {
-    let mut previous = ' ';
-    let mut chars = plain.char_indices().peekable();
-    while let Some((at, c)) = chars.next() {
-        if c == '#' && matches!(previous, ' ' | '\t') {
-            return None;
-        }
-        if c == ':' && matches!(chars.peek(), Some((_, ' ' | '\t'))) {
-            return Some(at);
-        }
-        previous = c;
-    }
-    None
-}
-
-/// The length of the quoted scalar at the start, whatever its escapes are.
-fn quote_length(source: &str) -> Option<usize> {
-    let mut chars = source.chars();
-    let quote = chars.next()?;
-    while let Some(c) = chars.next() {
-        if c == '\\' && quote == '"' {
-            chars.next();
-        } else if c == quote {
-            if quote == '\'' && chars.as_str().starts_with('\'') {
-                chars.next();
-                continue;
-            }
-            return Some(source.len() - chars.as_str().len());
-        }
-    }
-    None
-}
-
-/// Whether the bracket at the start closes on this line.
-fn closes(flow: &str) -> bool {
-    let mut depth = 0usize;
-    let mut node_start = true;
-    let mut previous = ' ';
-    let mut rest = flow;
-    while let Some(c) = rest.chars().next() {
-        let mut length = c.len_utf8();
-        match c {
-            '"' | '\'' if node_start => {
-                let Some(quote) = quote_length(rest) else {
-                    return false;
-                };
-                length = quote;
-                node_start = false;
-            }
-            '#' if matches!(previous, ' ' | '\t') => return false,
-            '[' | '{' => {
-                depth += 1;
-                node_start = true;
-            }
-            ']' | '}' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return true;
-                }
-                node_start = false;
-            }
-            ',' | ':' => node_start = true,
-            ' ' | '\t' => {}
-            _ => node_start = false,
-        }
-        previous = c;
-        rest = &rest[length..];
-    }
-    false
 }
