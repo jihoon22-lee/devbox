@@ -288,6 +288,7 @@ fn rows(
 }
 
 impl NoteIndex {
+    #[allow(dead_code)]
     pub async fn database_at(
         &self,
         templates: &str,
@@ -328,6 +329,7 @@ impl NoteIndex {
             .read(move |tx| rows(tx, &templates, &database))
             .await
     }
+    #[allow(dead_code)]
     pub async fn row_at(
         &self,
         templates: &str,

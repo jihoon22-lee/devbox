@@ -48,6 +48,7 @@ export const KNOWLEDGE_MESSAGES: Messages<Domain> = {
     action: "파일과 폴더의 읽기 권한, 노트 수(최대 20,000개)를 확인한 뒤 다시 시도해 주세요.",
   },
   "notes.stale_cursor": { title: "노트 목록이 바뀌었습니다.", action: "목록을 처음부터 다시 불러와 주세요." },
+  "notes.scanning": { title: "노트를 아직 읽는 중이라 확인하지 못했습니다.", action: "잠시 뒤 다시 시도해 주세요." },
   "notes.too_large": {
     title: "노트가 너무 크거나 복잡해 처리하지 못했습니다.",
     action: "내용을 줄이거나 나눈 뒤 다시 시도해 주세요.",

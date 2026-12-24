@@ -4,13 +4,18 @@
 //! never written to logs or error details.
 mod append_once;
 pub mod attachments;
+// The changes of a row also call `accept`.
+#[allow(dead_code)]
+mod cell_types;
 mod code_spans;
 mod daily;
 mod daily_ops;
-// The database views, which read these, are not built yet.
-#[allow(dead_code)]
 mod database_index;
-// Nothing calls the reader of a definition yet: the index and the database views do.
+mod database_model;
+mod database_pages;
+mod database_query;
+mod database_view;
+// Its whole reading is for the changes of a definition.
 #[allow(dead_code)]
 mod definition;
 #[allow(dead_code)]
@@ -31,7 +36,7 @@ mod model;
 mod nesting;
 mod ops;
 mod pace;
-// Only the writer calls the reader yet: the index and the database views do.
+// The writer, which reads where values stand, has no caller yet.
 #[allow(dead_code)]
 mod properties;
 // Nothing calls the writer yet: the changes of a row do.
@@ -51,8 +56,10 @@ mod tree;
 mod updates;
 mod vault;
 
+pub use cell_types::ValueProblem;
 pub use daily::{SUMMARY_END, replace_summary, summary_start};
 pub use database_index::RowProblem;
+pub use database_model::*;
 pub use definition::{
     Choice, Definition, DefinitionProblem, Dir, Field, FieldType, Filter, Op, ProblemKind, Sort,
     View, ViewType,
@@ -70,6 +77,8 @@ pub use settings::{NotesSettings, SettingsError};
 pub use tagged::{TaggedNote, TaggedNotes, WithTag};
 
 method!(pub NotesRead = "notes.read", query, NotePath => NoteContent, NotesError);
+method!(pub NotesDatabaseView = "notes.database_view", query, ViewParams => DatabaseView, NotesError);
+method!(pub NotesRow = "notes.row", query, RowParams => RowOfNote, NotesError);
 method!(pub NotesTree = "notes.tree", query, TreeParams => NoteTree, NotesError);
 method!(pub NotesCreate = "notes.create", mutation, CreateNote => CreatedNote, NotesError);
 method!(pub NotesDelete = "notes.delete", mutation(reversible), NotePath => Trashed, NotesError);
@@ -97,6 +106,8 @@ topic!(pub NotesRenameIncompleteTopic = "notes.rename_incomplete", RenameIncompl
 
 pub fn export<X: Exporter>(x: &mut X) {
     x.method::<NotesRead>();
+    x.method::<NotesDatabaseView>();
+    x.method::<NotesRow>();
     x.method::<NotesSelectResponseTarget>();
     x.method::<NotesAppendResponse>();
     x.method::<NotesTree>();
@@ -131,6 +142,10 @@ mod daily_guard_tests;
 mod daily_tests;
 #[cfg(test)]
 mod database_index_tests;
+#[cfg(test)]
+mod database_query_tests;
+#[cfg(test)]
+mod database_view_tests;
 #[cfg(test)]
 mod definition_tests;
 #[cfg(test)]

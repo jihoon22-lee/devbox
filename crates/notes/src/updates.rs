@@ -6,6 +6,7 @@ use crate::tree::Snapshots;
 use crate::vault::{self, hidden, is_note};
 use crate::{NotesChangedTopic, R};
 use devbox_protocol::{Fail, Internal};
+use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 const CHANGED_PATHS: usize = 256;
 pub(crate) const BATCH: usize = 500;
@@ -137,10 +138,14 @@ impl NotesService {
         told.paths.extend(gone);
         told.databases |= databases;
         if !incomplete {
+            // The whole vault was read: nothing is left behind.
+            let missed = self.missed();
+            self.s.behind.lock().expect("behind").clear();
             told.flipped = self.mark_tree(|tree| {
                 tree.scanned = true;
                 tree.unread.clear();
             });
+            told.databases |= self.missed() != missed;
         }
         if incomplete {
             *partial = Some(revision);
@@ -209,6 +214,25 @@ impl NotesService {
         Ok(())
     }
 
+    /// Refreshes again what a refresh left out. Takes no lock and reads no file when
+    /// there is nothing.
+    pub(crate) async fn catch_up(&self) -> R<()> {
+        if self.s.behind.lock().expect("behind").is_empty() {
+            return Ok(());
+        }
+        let mut partial = self.s.update.lock().await;
+        let behind = self.s.behind.lock().expect("behind").clone();
+        self.refresh_locked(behind.into_iter().collect(), &mut partial)
+            .await
+    }
+
+    /// A folder or a note may be missing from the index for want of reading or writing.
+    pub(crate) fn missed(&self) -> bool {
+        self.s.scan_failed.load(Ordering::SeqCst)
+            || !self.s.behind.lock().expect("behind").is_empty()
+            || !self.s.tree.lock().expect("tree").unread.is_empty()
+    }
+
     /// Re-reads the given vault paths (notes, or removed folders).
     pub(crate) async fn refresh(&self, paths: Vec<String>) -> R<()> {
         let mut partial = self.s.update.lock().await;
@@ -216,7 +240,20 @@ impl NotesService {
     }
     async fn refresh_locked(&self, paths: Vec<String>, partial: &mut Option<u64>) -> R<()> {
         let mut told = Told::default();
-        let result = self.read_again(paths, partial, &mut told).await;
+        let missed = self.missed();
+        let mut done = BTreeSet::new();
+        let wanted: Vec<String> = paths.iter().filter(|p| !hidden(p)).cloned().collect();
+        let result = self.read_again(paths, partial, &mut told, &mut done).await;
+        {
+            let mut behind = self.s.behind.lock().expect("behind");
+            for path in wanted {
+                match done.contains(&path) {
+                    true => behind.remove(&path),
+                    false => behind.insert(path),
+                };
+            }
+        }
+        told.databases |= self.missed() != missed;
         // Also after a failure: the next scan skips what was written here as unchanged.
         self.changed(told);
         result
@@ -226,6 +263,7 @@ impl NotesService {
         paths: Vec<String>,
         partial: &mut Option<u64>,
         told: &mut Told,
+        done: &mut BTreeSet<String>,
     ) -> R<()> {
         // Read, or found to be gone: no longer missing for want of reading.
         let mut settled = Vec::new();
@@ -237,13 +275,16 @@ impl NotesService {
             let read = tokio::task::spawn_blocking(move || vault::read_checked(&root, &rel))
                 .await
                 .internal("read note")?;
-            if !matches!(&read, Err(e) if e.kind() != std::io::ErrorKind::NotFound) {
+            let readable = !matches!(&read, Err(e) if e.kind() != std::io::ErrorKind::NotFound);
+            if readable {
                 settled.push(path.clone());
             }
+            let name = path.clone();
             match read {
                 Ok((hash, text)) if is_note(&path) => {
                     let known = self.s.index.hash_of(path.clone()).await;
                     if known.internal("read note index")?.as_deref() == Some(hash.as_str()) {
+                        done.insert(name);
                         continue;
                     }
                     let note = analyze(&path, hash, text.as_deref());
@@ -277,6 +318,10 @@ impl NotesService {
                     told.paths.extend(gone);
                     told.databases |= databases;
                 }
+            }
+            // The index has what the file says.
+            if readable {
+                done.insert(name);
             }
         }
         told.flipped |= self.mark_tree(|tree| {

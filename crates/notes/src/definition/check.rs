@@ -374,7 +374,7 @@ fn filter(at: &At, fields: &HashMap<&str, &Field>) -> Result<Filter, Bad> {
 }
 
 /// `-?(0|[1-9][0-9]*)(\.[0-9]+)?` and finite: what both YAML readers read alike.
-fn number(text: &str) -> bool {
+pub(crate) fn number(text: &str) -> bool {
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let unsigned = text.strip_prefix('-').unwrap_or(text);
     let (whole, fraction) = unsigned
@@ -388,7 +388,7 @@ fn number(text: &str) -> bool {
 }
 
 /// A day that exists, as `YYYY-MM-DD` from the year 1.
-fn date(text: &str) -> bool {
+pub(crate) fn date(text: &str) -> bool {
     let shaped = text.len() == 10
         && text.bytes().enumerate().all(|(n, b)| {
             if n == 4 || n == 7 {

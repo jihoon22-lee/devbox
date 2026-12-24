@@ -1,0 +1,138 @@
+//! What the database views answer: one view's rows in pages, and the row of one note.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::database_index::RowProblem;
+use crate::definition::{Definition, DefinitionProblem};
+use crate::properties::CellValue;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DatabaseAt {
+    Path { path: String },
+    Id { id: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ViewParams {
+    pub at: DatabaseAt,
+    pub view: Option<String>,
+    pub cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DatabaseView {
+    /// Version of the database views.
+    pub rev: String,
+    pub path: String,
+    pub title: String,
+    pub id: Option<String>,
+    /// Only one of this and `problem` is there.
+    pub definition: Option<Definition>,
+    pub problem: Option<DefinitionProblem>,
+    /// The view that is drawn: the first one when the asked ID is not there.
+    pub view: Option<String>,
+    /// One for a table. A board has one for each choice and one for the rest. A cursor
+    /// gets its group only.
+    pub groups: Vec<RowGroup>,
+    /// Rows that pass the filters.
+    pub count: u32,
+    /// All rows of this database.
+    pub total: u32,
+    pub incomplete: Option<Incomplete>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RowGroup {
+    pub option: Option<String>,
+    pub count: u32,
+    pub rows: Vec<Row>,
+    pub next_cursor: Option<String>,
+}
+
+/// A view's rows have the cells of its columns and `groupBy` only, `notes.row` those of
+/// every field. A property without a value has no cell.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Row {
+    pub path: String,
+    pub id: Option<String>,
+    pub title: String,
+    pub cells: BTreeMap<String, Cell>,
+    pub problem: Option<RowProblem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Cell {
+    pub value: Option<CellValue>,
+    pub issue: Option<CellIssue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CellIssue {
+    /// The shape of the value is not read.
+    Unread { raw: String, line: u32 },
+    /// Read as text, but not a value of this type.
+    Invalid,
+    /// Over 1,000 characters: `value` has the first 200.
+    Long,
+    /// Choices the definition does not have. `suggest` is the value of the choice that
+    /// has one of them as its name.
+    Unknown {
+        items: Vec<String>,
+        suggest: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Incomplete {
+    /// The first scan has not ended.
+    pub scanning: bool,
+    /// A folder or a note could not be read, or the index could not be written.
+    pub failed: bool,
+    /// Notes that are not read as text.
+    pub unread: u32,
+    pub unread_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "by", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RowAt {
+    Path { path: String },
+    Id { database: String, id: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct RowParams {
+    pub at: RowAt,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RowOfNote {
+    pub rev: String,
+    /// `null` for a note that is not a row.
+    pub row: Option<Row>,
+    pub database: Option<String>,
+    /// `null` when no definition has the row's database ID.
+    pub page: Option<DatabasePage>,
+    pub definition: Option<Definition>,
+    pub problem: Option<DefinitionProblem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct DatabasePage {
+    pub path: String,
+    pub title: String,
+}

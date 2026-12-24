@@ -225,6 +225,8 @@ domain_error! {
         TargetUnsaved = "notes.target_unsaved",
         LinkScanIncomplete = "notes.link_scan_incomplete",
         StaleCursor = "notes.stale_cursor",
+        // The first scan has not ended, so what was not found may still be there.
+        Scanning = "notes.scanning",
         TooLarge { limit: u64 } = "notes.too_large",
         OpenUnsaved = "notes.open_unsaved",
         SummaryBroken = "notes.summary_broken",

@@ -3,6 +3,9 @@
 
 mod check;
 
+// The one grammar of a number and a date, also of a stored value.
+pub(crate) use check::{date, number};
+
 use std::ops::Range;
 
 use data_encoding::HEXLOWER;

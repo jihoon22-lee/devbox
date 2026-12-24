@@ -1,7 +1,8 @@
 mod support;
 use devbox_notes::{
-    CreateNote, DailyParams, InsertSummary, NotePath, NotesBacklinks, NotesCreate, NotesDaily,
-    NotesInsertSummary, NotesRename, NotesRenameStatus, RenameNote, RenameOp, RenameState,
+    CreateNote, DailyParams, DatabaseAt, InsertSummary, NotePath, NotesBacklinks, NotesCreate,
+    NotesDaily, NotesDatabaseView, NotesInsertSummary, NotesRename, NotesRenameStatus, NotesRow,
+    RenameNote, RenameOp, RenameState, RowAt, RowParams, ViewParams,
 };
 use std::time::{Duration, Instant};
 use support::TestDaemon;
@@ -442,4 +443,66 @@ async fn markdown_subpage_of_a_hash_name_resolves_and_links_back_over_rpc() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+#[tokio::test]
+async fn a_database_view_and_a_row_come_from_a_running_daemon() {
+    let page = "```devbox-db\n{\"version\":1,\"id\":\"ops\",\"fields\":[],\"views\":[{\"id\":\"all\",\"name\":\"전체\",\"type\":\"table\",\"columns\":[],\"filters\":[],\"sort\":[]}]}\n```\n";
+    let mut d = TestDaemon::fixture();
+    let vault = d.home.path().join("notes");
+    std::fs::create_dir_all(&vault).expect("owned fixture");
+    std::fs::write(vault.join("db.md"), page).expect("owned fixture");
+    std::fs::write(vault.join("row.md"), "---\ndevbox-row: ops/a1\n---\n").expect("owned fixture");
+    d.launch();
+    let client = d.client().await;
+    let asked = ViewParams {
+        at: DatabaseAt::Path {
+            path: "db.md".into(),
+        },
+        view: None,
+        cursor: None,
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let view = loop {
+        let view = support::bounded(client.call::<NotesDatabaseView>(&asked))
+            .await
+            .expect("notes.database_view");
+        if view.total == 1 || Instant::now() >= deadline {
+            break view;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!((view.view.as_deref(), view.total), (Some("all"), 1));
+    // The row is indexed now, so its definition is found.
+    let row = support::bounded(client.call::<NotesRow>(&RowParams {
+        at: RowAt::Path {
+            path: "row.md".into(),
+        },
+    }))
+    .await
+    .expect("notes.row");
+    assert_eq!(row.database.as_deref(), Some("ops"));
+    d.stop();
+
+    let mut d = with_config("[notes]\nvault = 'relative'\n");
+    d.launch();
+    let client = d.client().await;
+    for (method, params) in [
+        (
+            "notes.database_view",
+            serde_json::json!({"at": {"by": "path", "path": "db.md"}, "view": null, "cursor": null}),
+        ),
+        (
+            "notes.row",
+            serde_json::json!({"at": {"by": "path", "path": "row.md"}}),
+        ),
+    ] {
+        match client.raw_call(method, params, None).await {
+            Err(devbox_cli::client::ClientError::Rpc { code, .. }) => {
+                assert_eq!(code, "notes.disabled", "{method}")
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+    d.stop();
 }

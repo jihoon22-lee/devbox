@@ -13,7 +13,7 @@ use devbox_core::{CoreError, Hub, HubMessage, IndexDb};
 use devbox_documents::{DocKey, DocumentChanged, DocumentsError, DocumentsService};
 use devbox_protocol::router::BoxFuture;
 use devbox_protocol::{Fail, Internal, Topic};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -95,6 +95,10 @@ pub(crate) struct Inner {
     /// The last scan failed, was cut short, or could not read a folder or a note.
     pub scan_failed: AtomicBool,
     pub tree: Mutex<crate::tree::Snapshots>,
+    /// Paths a refresh could not read or index, until one does.
+    pub behind: Mutex<BTreeSet<String>>,
+    /// The orders that the pages of database views walk.
+    pub pages: Mutex<crate::database_pages::Orders>,
     /// Serializes updates. While a complete scan is outstanding, the guarded
     /// revision tracks saves already processed for the readable paths only.
     pub update: tokio::sync::Mutex<Option<u64>>,
@@ -151,6 +155,8 @@ impl NotesService {
                 first_scan_ended: AtomicBool::new(false),
                 scan_failed: AtomicBool::new(false),
                 tree: Mutex::default(),
+                behind: Mutex::default(),
+                pages: Mutex::default(),
                 update: tokio::sync::Mutex::new(Some(0)),
                 committed: AtomicU64::new(0),
                 rename_dir: c.rename_dir,
