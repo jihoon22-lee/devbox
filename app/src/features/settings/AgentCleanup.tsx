@@ -1,5 +1,5 @@
 import { CancelledError } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { WORKTREE_DELETE_WARNING } from "../../rpc/agentMessages";
 import { cleanupMessage } from "../../rpc/cleanupMessages";
 import { RpcError } from "../../rpc/client";
@@ -11,27 +11,16 @@ import { exactQuery, isInvalidationPending } from "../../rpc/revisions";
 import { Button, ConfirmDialog } from "../../ui";
 import { useCurrentProject } from "../projects/store";
 import { isProjectTrustError, useProjectTrust } from "../projects/useProjectTrust";
+import { CleanupLists, OFF_BASE } from "./CleanupLists";
 import { QueryResult } from "./QueryResult";
 
 type Params = Methods["agents.cleanup"]["params"];
-/**
- * Next to an item the daemon lists in `offBase`: a task closed by squash or PR whose automatic
- * cleanup stopped. Its branch's individual commits are absent from the base branch.
- */
-const OFF_BASE = "스쿼시·PR로 닫힘 — 브랜치의 개별 커밋은 기준 브랜치에 없습니다";
-/**
- * The daemon lists apart (`submodules`) a closed task's work folder that passes every check but
- * holds initialized submodules: Git removes it only with force, which devbox never uses. It is
- * shown with how to remove it, outside the selectable items.
- */
-const KEPT = "직접 지울 작업 폴더";
 const RECHECK = "정리 후보를 다시 확인해 주세요.";
 export function AgentCleanup({ projectId }: { projectId: string }) {
   const { client, qc } = useRpcSession();
   const key = ["agents.cleanup_candidates", { projectId }] as const;
-  const candidates = useRpcQuery(...key);
-  const offBase = new Set(candidates.data?.offBase);
-  const noteId = useId();
+  // A shell that leaves a folder sends no event, so a kept answer would still call it used.
+  const candidates = useRpcQuery(...key, { staleTime: 0 });
   useTopicInvalidation("agents.changed", [key]);
   const cleanup = useRpcMutation("agents.cleanup");
   const trust = useProjectTrust(projectId);
@@ -197,59 +186,23 @@ export function AgentCleanup({ projectId }: { projectId: string }) {
   const refreshing = candidates.isFetching || client.state !== "ready";
   const stale = !!snapshot && !refreshing && !stillChecked();
   const available = selection();
-  const warningId = candidates.data?.worktrees.length ? `${noteId}-ignored` : undefined;
   const summary = `현재 프로젝트의 작업 폴더 ${snapshot?.worktrees.length ?? 0}개와 브랜치 ${snapshot?.branches.length ?? 0}개를 삭제합니다.`;
   return (
     <section aria-label="정리 후보">
       <h3>현재 프로젝트의 정리 후보</h3>
       <p>닫힌 작업의 폴더와 브랜치 중 삭제할 항목을 선택하세요.</p>
+      {/* A second read would cancel the one a press is waiting for. */}
+      <Button disabled={cleanup.isPending || preparing} onClick={() => void candidates.refetch()}>
+        정리 목록 새로고침
+      </Button>
       <QueryResult pending={candidates.isPending} error={candidates.error} retry={() => void candidates.refetch()}>
-        {(["worktrees", "branches"] as const).map((kind) => (
-          <fieldset
-            key={kind}
+        {candidates.data && (
+          <CleanupLists
+            data={candidates.data}
+            selected={available}
             disabled={cleanup.isPending || preparing || !!snapshot}
-            aria-describedby={kind === "worktrees" ? warningId : undefined}
-          >
-            <legend>{kind === "worktrees" ? "작업 폴더" : "브랜치"}</legend>
-            {kind === "worktrees" && warningId && <p id={warningId}>{WORKTREE_DELETE_WARNING}</p>}
-            {candidates.data?.[kind].map((value, index) => {
-              const note = offBase.has(value) ? `${noteId}-${kind}-${index}` : undefined;
-              return (
-                <p key={value}>
-                  <label>
-                    <input
-                      type="checkbox"
-                      aria-describedby={note}
-                      checked={available[kind].includes(value)}
-                      onChange={(event) => toggle(kind, value, event.target.checked)}
-                    />{" "}
-                    {value}
-                  </label>
-                  {note && <small id={note}> {OFF_BASE}</small>}
-                </p>
-              );
-            })}
-          </fieldset>
-        ))}
-        {candidates.data && !candidates.data.worktrees.length && !candidates.data.branches.length && (
-          <p>정리할 항목이 없습니다</p>
-        )}
-        {!!candidates.data?.submodules?.length && (
-          <section aria-label={KEPT}>
-            <h4>{KEPT}</h4>
-            {candidates.data.submodules.map((path) => {
-              const message = messageFor("agents.worktree_has_submodules", { path });
-              return (
-                <p key={path}>
-                  {path}
-                  <small>
-                    {" "}
-                    {message.title} {message.action}
-                  </small>
-                </p>
-              );
-            })}
-          </section>
+            onToggle={toggle}
+          />
         )}
       </QueryResult>
       <Button

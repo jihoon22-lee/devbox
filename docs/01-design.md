@@ -95,7 +95,8 @@
 | 프로젝트 | WSL 경로 프로젝트 등록·자동 탐색(`~/projects`, 에이전트 worktree 위치는 제외), clone으로 추가, worktree 목록, 즐겨찾기 | 유지 | `projects-engine`, `workspace-core`, ProjectWizard(clone만) |
 | 프로젝트 | 시작 구성 `[launch]`: 서비스·터미널·worktree 없는 에이전트 작업·열 편집기를 한 번에 시작 | 단순화 | profiles/templates/Development Sessions를 하나로 |
 | 프로젝트 | 프로젝트 설정 파일 `.devbox/devbox.toml`(선택, Git 공유). 다른 `.devbox/` 파일(v0.9.0의 `project.json` 등)은 무시 | 신규 | 두 PC 간 공유 수단 |
-| 에이전트 | 작업 생성: 제목·도구 프로필·기준 브랜치 선택 → worktree(또는 "worktree 없이 현재 체크아웃에서") → 준비(`[agent] copy`·`setup`) → tmux 세션 → 도구 실행 + 초기 지시문 | 유지·강화 | `agent_hub` |
+| 에이전트 | 작업 생성: 도구 프로필·위치·지시문 → tmux 세션 → 도구 실행 + 초기 지시문. 위치는 독립 폴더(작업마다 새 폴더)·고른 폴더·프로젝트 폴더·작업 폴더(worktree, 기준 브랜치 선택)이고, 프로젝트 없이도 시작한다. 준비(`[agent] copy`·`setup`)는 작업 폴더와 프로젝트 폴더에서만 한다. 제목은 비우면 지시문의 첫 줄(알려진 토큰은 가림)로 짓고 나중에 고칠 수 있다 | 유지·강화 | `agent_hub` |
+| 에이전트 | 폴더 보기: 작업이나 셸의 실제 폴더에서 파일과 Git 변경을 읽기 전용으로 본다. 등록하지 않은 폴더의 저장소 명령은 실행하지 않는다(§9.2). 고치려면 프로젝트로 등록 | 신규 | 1.1.0 |
 | 에이전트 | 목록: 긴급순(입력 대기 → 실패 → 검토 대기 → 실행 중 → 준비 중 → 닫힘). 행마다 hook 메시지 한 줄, 경과 시간, CPU·메모리, 토큰 합계, 변경 파일 수, 기준 대비 뒤처짐 | 강화 | `agent_resources`, `agent_usage` |
 | 에이전트 | 격자 보기: 여러 에이전트 터미널을 읽기 전용으로 동시에(분리 창 가능) | 신규 | |
 | 에이전트 | 상태 감지: 기본 도구 5종(Claude Code·Codex·opencode·pi·Antigravity). 연결은 작업 실행마다 주입하고 사용자 설정은 건드리지 않음. Claude Code hooks(`--settings`)·Codex `notify`(`-c`, 턴 완료 후보)와 rollout 기록·opencode 플러그인(`OPENCODE_CONFIG_CONTENT`, 권한 요청·질문)·pi 확장(`-e`, 준비 알림·폴더 신뢰 질문)·Antigravity hook 폴더(작업 폴더 옆 `<작업 폴더>.agy-hooks`의 `.agents/hooks.json`을 `agy --add-dir`로 작업 공간에 더함, `SessionStart`·`PreInvocation`·`Stop`만 등록, 작업 폴더가 있어야 하고 작업 폴더와 함께 지움(작업 표시 파일과 `.agents/hooks.json` 말고 다른 것이 들어 있으면 지우지 않고 남김), 폴더 신뢰 질문에는 답하지 않음) → `devbox agent event` → 데몬. 승인·입력 대기 화면은 `hooks` 계열마다 늘 붙는 기본 패턴(`family_patterns.rs`)과 프로필의 `waitingPatterns`로 tmux 화면에서 알아봄. `DEVBOX_AGENT_ID`가 없으면 hook·플러그인·확장은 아무것도 하지 않음 | 신규 | 화면 긁기 대신 공식 hook(PL-5). 4종 연결은 S7-5·S7-7·S7-8, Antigravity는 1.0.0 뒤(#672) |
@@ -388,7 +389,7 @@ set -sq extended-keys-format csi-u
   - `Subscribe{id, topic, params}` → 응답 `{subId, rev}`, 이후 `Event{subId, rev, payload}` / `Resync{subId}` / `Unsubscribe{subId}`
   - 스트림은 `kind: stream` 메서드의 응답으로 `{streamId}`를 받아 연다. 데이터는 종류 1 프레임, 끝은 FIN으로 표시한다.
 - **버전:** 앱·데몬·CLI는 같은 빌드에서 나온다. `Hello` 버전이 다르면 앱이 데몬을 다시 배치한다. 호환 협상은 하지 않는다.
-  - 업데이트 전에 시작한 에이전트 도구 세션의 hook과 MCP 서버는 예전 실행 파일을 계속 쓴다. 그래서 `client`가 `cli`·`mcp`인 연결은 `protocol`만 같으면 버전이 달라도 받아들이고, `Welcome.version`에 클라이언트 버전을 그대로 돌려준다(rc.1의 `Client::connect`도 자기 버전이 돌아와야 연결한다). 앱·dev·test 연결은 지금처럼 같은 버전이어야 한다. 앱은 데몬 버전을 `system.info`로 읽는다(S7-1).
+  - 업데이트 전에 시작한 에이전트 도구 세션의 hook과 MCP 서버는 예전 실행 파일을 계속 쓴다. 그래서 `client`가 `cli`·`mcp`인 연결은 `protocol`만 같으면 버전이 달라도 받아들이고, `Welcome.version`에 클라이언트 버전을 그대로 돌려준다(rc.1의 `Client::connect`도 자기 버전이 돌아와야 연결한다). 앱·dev·test 연결은 지금처럼 같은 버전이어야 한다. 앱은 데몬 버전을 `system.info`로 읽는다(S7-1). 1.1보다 앞선 버전의 `cli`·`mcp` 연결에 답하는 `agents.list`에서는 그 버전이 읽지 못하는 작업(프로젝트가 없는 작업 등)을 뺀다. 그런 작업 하나가 목록 전체를 읽지 못하게 만들기 때문이다.
 
 ### 5.2 타입 계약과 생성
 
@@ -403,7 +404,7 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
 
 - **종류:** `query`, `mutation`, `subscription`, `stream`.
 - **확인 정책 `confirm`:** `none`, `always`, `reversible`(되돌리기 알림). 화면은 이 값으로 확인 대화상자나 되돌리기 알림을 자동으로 붙인다.
-- **본 것과 실행할 것의 결속(IR-11, AR-F01):** `confirm = always` 메서드의 파라미터는 확인 대화상자가 보여 준 대상 상태의 `expect`를 담는다(예: 병합·push·pull은 `{ branch, headOid, upstreamOid }`, 폐기는 `{ headOid, unmergedCount }`, 프로세스 종료는 `{ pid, startTimeMs }`). 데몬은 실행 직전 현재 상태와 비교해 다르면 실행하지 않고 `<domain>.state_changed`(세부 = 지금 상태, 예: `{ head, base, unmerged }`)를 돌려준다. 화면은 새 상태로 확인을 다시 받는다. 외부 프로그램과의 완전한 원자성을 주장하지 않는다. 확인 이후 바뀐 상태를 실행하지 않는 것이 목적이다.
+- **본 것과 실행할 것의 결속(IR-11, AR-F01):** `confirm = always` 메서드의 파라미터는 확인 대화상자가 보여 준 대상 상태의 `expect`를 담는다(예: 병합·push·pull은 `{ branch, headOid, upstreamOid }`, 폐기는 `{ headOid, unmergedCount }`, 프로세스 종료는 `{ pid, startTimeMs }`). 데몬은 실행 직전 현재 상태와 비교해 다르면 실행하지 않고 `<domain>.state_changed`(세부 = 지금 상태, 예: `{ head, base, unmerged }`)를 돌려준다. 화면은 새 상태로 확인을 다시 받는다. 외부 프로그램과의 완전한 원자성을 주장하지 않는다. 확인 이후 바뀐 상태를 실행하지 않는 것이 목적이다. 예외는 `agents.close`다. 확인 창이 보여 주는 것은 도구가 도는지뿐이라 `expect` 대신 `stopRunning`을 받는다. 도구가 돈다고 보여 준 창만 `true`를 보내고, `false`인데 도구가 살아 있으면 `agents.tool_running`이다.
 - **매크로가 만드는 것:**
   - 메서드마다 `impl Method { const NAME; const KIND; const CONFIRM; type Params; type Output; type Error; }`, 주제마다 `impl Topic { const NAME; type Payload; }`
   - 데몬은 `Router::add::<M, _, _>(handler)`로 메서드를 등록하고, `Router::names()`로 등록 목록을 낸다. 선언했는데 등록하지 않은 메서드는 데몬의 `every_declared_method_is_routed` 시험이 잡는다(03 Task 13).
@@ -432,7 +433,7 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
   - 클라이언트 전용 `connection_lost`(결과 불명)
 - **커밋 뒤 부분 실패:** Err로 돌려주지 않는다. `Ok({ value, warnings: Warning[] })`로 돌려준다(예: 저장은 됐고 색인은 미뤄짐).
 - **잘린 결과:** 상한에 걸려 잘렸으면 결과의 bool 표시(`truncated`, 부분별로는 `bodyTruncated`·`historyTruncated`·`previewTruncated`·`tokensTruncated`)를 `true`로 둔다. 잘린 이유는 싣지 않는다(ADR 0005 유지).
-- **멱등성:** 생성형 mutation(`agents.create`, `runtime.start` 등)은 `clientRequestId`로 멱등 처리한다. 데몬은 10분간 결과를 기억한다. 재시작 뒤에는 기억이 없으므로 화면은 "결과 확인 필요" 후 상태를 다시 읽는다.
+- **멱등성:** 생성형 mutation(`agents.create`, `runtime.start` 등)은 `clientRequestId`로 멱등 처리한다. 데몬은 10분간 결과를 기억한다. 재시작 뒤에는 기억이 없으므로 화면은 "결과 확인 필요" 후 상태를 다시 읽는다. `agents.start`는 다르다. 화면이 정한 요청 번호(`requestId`)와 요청 내용의 해시를 작업과 함께 DB에 저장하므로, 시간이 지났거나 데몬이 다시 시작했거나 작업이 끝났어도 같은 번호는 그 작업을 답한다. 내용이 다르면 `agents.request_reused`다.
 - **문구:** `app/src/rpc/messages.ts`는 `{ [C in RpcErrorCode]: Message | ((detail) => Message) }` 객체 리터럴이다. 빠진 키와 남는 키가 모두 컴파일 오류가 된다.
 
 ### 5.4 브리지와 Tauri 연결
@@ -545,6 +546,7 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
 | `~/.config/devbox/api/` | 개인 API 컬렉션·환경(비밀은 참조만) | dotfiles로 공유 |
 | `<프로젝트>/.devbox/api/`, `.devbox/prompts/` | 프로젝트 API 컬렉션, 지시문 템플릿 | Git |
 | `~/notes`(설정 가능) | 노트 vault | Git |
+| `~/devbox-work/<제목>-<작업 ID 8자>`(prod. 다른 인스턴스는 `~/devbox-<i>-work`) | 독립 폴더 작업의 폴더(0700). 작업을 끝내도 Devbox가 지우지 않는다 | PC별 |
 | `%LOCALAPPDATA%\io.github.jihoon22lee.devbox\` | 창 상태, 앱 로그(7일) | PC별 |
 
 - 설정은 파일이 원장이다. 화면에서 바꾸면 해당 파일에 쓴다. DB에는 화면 상태처럼 파일로 둘 필요가 없는 것만 둔다.
@@ -618,8 +620,8 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 
 | 섹션 | 배치 | 핵심 동작 |
 |---|---|---|
-| 에이전트 | [목록 \| 격자] 전환. 목록: 긴급순 그룹(입력 대기·실패·검토 대기·실행 중·준비 중·닫힘 24시간), 행에 hook 메시지 한 줄. 상세: 머리줄(작업·프로젝트·브랜치·도구·상태·경과·CPU·메모리·토큰·뒤처짐) + 동작 버튼 + 탭(터미널·변경·커밋·실행) + 지시 작성란(Enter 줄바꿈, Ctrl+Enter 보내기) | 새 작업(Ctrl+Shift+N), 다음 입력 대기로(Ctrl+Shift+J), 이어서 지시, 테스트 실행, 기준 반영, 병합▾·PR·폐기, 재개, 새 창 |
-| 터미널 | 목록: 조회 범위의 터미널(이름·폴더로 찾기). 본문: 탭 + 분할(칸마다 tmux 세션) | 새 터미널, 분할, 프로젝트 연결 바꾸기, 분리 창, 검색, 선택을 변환 도구로 |
+| 에이전트 | [목록 \| 격자] 전환. 목록: 긴급순 그룹(입력 대기·실패·검토 대기·실행 중·준비 중·닫힘 24시간), 행에 hook 메시지 한 줄. 상세: 머리줄(작업·프로젝트·폴더·브랜치·도구·상태·경과·CPU·메모리·토큰·뒤처짐) + 동작 버튼 + 탭(터미널·파일·변경·커밋·실행·지시. 기준 브랜치가 없는 작업은 커밋·실행이 없고 변경이 폴더 보기다) + 지시 작성란(Enter 줄바꿈, Ctrl+Enter 보내기). 새 작업 창: 도구·위치(독립 폴더·폴더 선택·프로젝트·작업 폴더)·지시문, 접힌 [자세히]. 처음 위치는 활성 칸의 폴더이고, 없으면 조회 범위가 프로젝트일 때 그 작업 폴더, 아니면 독립 폴더. 초안은 성공할 때까지 남긴다 | 새 작업(Ctrl+Shift+N), 다음 입력 대기로(Ctrl+Shift+J), 이어서 지시, 테스트 실행, 기준 반영, 병합▾·PR·폐기, 세션 끝내기, 프로젝트로 등록, 현재 범위만, 재개, 새 창 |
+| 터미널 | 목록: 조회 범위의 터미널(이름·폴더로 찾기). 본문: 탭 + 분할(칸마다 tmux 세션) | 새 터미널, 분할, 프로젝트 연결 바꾸기, 이 폴더 보기(읽기 전용 파일·변경), 분리 창, 검색, 선택을 변환 도구로 |
 | 실행 | 목록: 서비스·작업·예약·컨테이너 그룹(상태 점. 컨테이너 그룹은 현재 프로젝트의 컨테이너 + 접힌 '다른 컨테이너'). 목록 위 [포트 목록]·[프로세스 목록]·[사용자 서비스]·[WSL 리소스]. 본문: 선택한 실행의 로그(가상 스크롤, 시각·스트림 열) + 위쪽 포트·자원 칩 | 시작·중지·재시작, 로그 검색·필터·소스 병합, 포트 열기·점유 종료, 문제 이동 |
 | 소스 | 목록 위 [파일 \| 변경 \| 브랜치] 전환. 본문: 편집기 탭·diff 탭·충돌 해결 | 파일 편집, stage/commit/push, 충돌 해결, 정리, 미리보기 |
 | 노트 | 목록: 폴더 트리 + 태그 + 활동(일·주). 본문: 편집기(미리보기 분할), 오른쪽 백링크(접기) | 새 노트, 일일 기록(Ctrl+Alt+D), 빠른 캡처, 노트에서 에이전트 작업 |
@@ -792,6 +794,8 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 - `sys.rs`: OS·외부 명령
 - `tests/`
 
+`agents.start`·`agents.set_title`·`agents.close`와 `folders.*`는 앱 채널에서만 받는다. 셸의 `devbox` 명령과 MCP는 부를 수 없다.
+
 | crate | 책임 | 주요 메서드(예) | 이벤트 |
 |---|---|---|---|
 | `protocol` | 프레임·메시지·`method!`·`topic!`·`domain_error!`·라우터·공통 오류 | — | — |
@@ -801,7 +805,8 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 | `projects` | 프로젝트·worktree 목록, 탐색, clone, `.devbox/devbox.toml` 읽기·감시, 시작 구성 | `projects.list/add/clone/remove/launch` | `projects.changed` |
 | `git` | git CLI(porcelain v2): 상태·diff·hunk·commit·branch·stash·log·blame·remote·충돌·worktree·rebase·정리·gh PR | `git.status/diff/stage/commit/...` | `git.changed`(조회한 checkout의 Git 폴더를 500ms마다 확인. 5분 동안 쓰지 않은 감시는 마지막 `git.changed`를 내고 멈춘다. 128개를 넘으면 가장 오래 쓰지 않은 감시를 바꾼다) |
 | `terminal` | tmux 서버·세션 관리, PTY attach 스트림, 스크롤백 선채움, 격자용 읽기 전용 attach, 프로필, 셸의 실제 폴더 조회, 프로젝트 연결과 연 방법(직접·시작 구성) 기록 | `terminal.list/create/attach/resize/close/set_project/current_directory` | `terminal.changed`, 스트림 |
-| `agents` | 에이전트 작업 상태 기계(§9.2), 준비·hook·재개·기록 고정·기준 반영·정리, 자원·토큰, 도구 프로필·템플릿·포트 | `agents.create/list/send/resume/rebase/merge/pr/discard/cleanup` | `agents.changed`, `agents.attention` |
+| `agents` | 에이전트 작업 상태 기계(§9.2), 준비·hook·재개·기록 고정·기준 반영·정리, 자원·토큰, 도구 프로필·템플릿·포트 | `agents.start/create/set_title/list/send/resume/close/rebase/merge/pr/discard/cleanup` | `agents.changed`, `agents.attention` |
+| `folders` | 작업·셸의 실제 폴더를 읽기 전용으로 여는 보기(최대 64개, 데몬이 다시 시작하면 없어짐): 목록·내용·찾기·Git 변경. 화면이 보낸 경로는 받지 않고 색인·감시·LSP에 넣지 않는다 | `folders.open/tree/read/find/changes/patch` | — |
 | `runtime` | 작업·서비스·예약 정의(DB + toml 병합), `systemd-run` 실행, 실행 래퍼 보고, cron(DST), 놓친 예약, Windows 대상 동기화·실행, Docker 컨테이너 | `runtime.list/start/stop/restart/logs/containers` | `runtime.changed`, 로그 스트림 |
 | `observe` | 포트(`/proc/net/tcp*`)·프로세스(`/proc`)·사용자 systemd unit 목록(읽기 전용)·문제 추출·WSL 자원(PSI·meminfo·df)·로그 소스(파일 tail·컨테이너 로그) | `observe.ports/processes/units/problems/system` | `observe.problems.changed` |
 | `lsp` | 서버 수명(프로젝트·언어별, 세션 0개부터 15분 유휴 종료), 메시지 단위 중계(데몬이 Content-Length 프레이밍을 벗기고 붙여 JSON 문자열을 주고받음, `@codemirror/lsp-client`의 `Transport`와 맞춤) + `publishDiagnostics` 엿보기, URI 권위, UTF-16 위치만 광고, 재시작 백오프(5분 3회 초과면 실패), 서버 감지·설치 명령. `/mnt/c`의 Windows 쪽 변경은 inotify가 감지하지 못함 | `lsp.open/close/servers/install` | 스트림, `lsp.restarted` |
@@ -863,21 +868,26 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 
 | 상태 | 뜻 | 들어오는 조건 |
 |---|---|---|
-| `preparing` | worktree 생성·copy·setup 실행 중 | 생성 직후 |
+| `preparing` | worktree 생성·copy·setup 실행 중(독립 폴더·고른 폴더는 도구를 여는 동안) | 생성 직후 |
 | `running` | 도구가 일하는 중 | 준비 완료 후 도구 시작, 지시 전송(Antigravity의 처음 지시는 빈 입력창에서 devbox가 보냄), hook `UserPromptSubmit`·도구 사용, Antigravity hook `PreInvocation` |
 | `waiting` | 사용자 입력 필요(권한 요청·질문) | Claude hook `PermissionRequest` 즉시, `Notification` 권한/입력 알림 fallback, (보조) 일정 시간 출력 없음 + 프롬프트 패턴 |
 | `idle` | 턴 종료, 다음 지시를 기다림 | Claude hook `Stop`, Codex `notify`(agent-turn-complete), Antigravity hook `Stop`, 지시 없이 시작한 launch(재개한 Claude·Codex·Antigravity, 지시문 없이 만든 Antigravity 작업)가 빈 입력창에 있을 때 |
 | `failed` | 준비 실패, 도구 비정상 종료, 도구가 작업의 대화가 아닌 대화를 엶 | setup 실패, scope 종료 코드 ≠ 0, 재개한 Antigravity의 첫 hook 대화 id가 작업의 것과 다름(`session_mismatch`, 도구는 계속 돈다) |
 | `review` | 사용자가 "검토 시작"을 눌렀거나 도구가 정상 종료 | 사용자 동작, scope 종료 코드 = 0 |
-| `closed` | 병합·PR 생성 후 닫기·폐기 | 사용자 동작 |
+| `closed` | 병합·PR 생성 후 닫기·폐기·세션 끝내기·목록에서 정리 | 사용자 동작. 닫힘 사유는 `merged`·`pullRequest`·`discarded`·`ended`(끝냄)·`archived`(Claude 대화를 잃은 작업의 정리) |
 
 - 목록의 "입력 대기" 그룹은 `waiting`과 `idle`이다. 행에 어느 쪽인지 표시한다. 세션이 없고 `closed`가 아니면 [재개]를 보인다.
+- **위치와 연결:** 작업이 도는 곳(`location`: `managed`·`directory`·`project`·`worktree`)과 목록에서 묶는 프로젝트(`projectId`, 없을 수 있음)는 따로다. 신뢰·복사·준비·정리 명령·테스트·병합·PR·정리는 `project`·`worktree`에만 적용한다. 앞의 둘은 연결한 프로젝트가 있어도 그 규칙이 없고, 시작할 때 Git을 보지 않는다.
+- **끝내기:** 작업 폴더가 없고 기준 브랜치도 없는 작업(`managed`·`directory`, Git 없는 `project`)과 기준 브랜치가 없어진 `project` 작업은 `agents.close`로 도구를 멈추고 `ended`로 닫는다. 폴더는 보지도 지우지도 않는다. 나머지는 병합·PR·폐기로 닫는다.
+- **재개의 폴더:** `managed`·`directory`는 저장한 `workdir`가 지금도 링크 없이 같은 폴더를 가리킬 때만 재개한다(`agents.folder_invalid`).
 - **전이 규칙:**
   - 도구 프로세스 종료는 scope unit 종료로 안다. 종료 코드가 128+신호이면 `failed(reason=killed:<신호>)`로 둔다. 다른 도구(이 PC의 wsl-resource-guard는 사용자 scope 프로세스를 화면에서 끝낼 수 있다)나 커널 OOM이 끝낸 경우다. 화면은 "외부에서 종료됨"과 [재개]를 보인다.
   - 재부팅 뒤 데몬이 시작하면, `running`·`waiting`·`idle`인 작업 중 tmux 세션이 없는 것을 `failed(reason=session_lost)`로 바꾸고 [재개]를 제공한다.
 - **worktree 위치:** `<프로젝트 상위 폴더>/<프로젝트 이름>-agents/<slug>`.
   - 프로젝트 자동 탐색에서 `*-agents` 폴더는 제외한다.
   - 이 폴더는 등록한 프로젝트의 쓰기 허용 범위(§12)에 포함된다.
+- **폴더 규칙:** 저장하는 `workdir`는 링크를 푼 절대 경로다. Devbox의 데이터·설정·unit 폴더 안에서는 시작하지 않는다(`agents.folder_private`). Devbox가 지우는 폴더는 `worktree` 작업의 작업 폴더뿐이고(폐기, 병합·PR 뒤의 자동 정리, 정리 목록), 다른 열린 작업·살아 있는 셸·끝나지 않은 실행이 그 폴더나 그 아래를 쓰면 지우지 않는다(`agents.folder_in_use`). 쓰는 곳을 읽지 못해도 지우지 않는다. 편집기·Windows 프로그램이 연 폴더와 셸 뒤에서 도는 프로그램의 폴더는 알 수 없다.
+- **신뢰하지 않은 폴더의 Git:** 폴더 보기의 변경은 `git status --porcelain=v2 --ignore-submodules=dirty`와 파일별 `git diff --no-ext-diff --no-textconv`로 읽고, 그 밖에는 설정 이름·HEAD·속성 조회(`config`·`rev-parse`·`check-attr`)만 실행한다. `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `GIT_NO_LAZY_FETCH=1`, 색인을 고치지 않는 설정으로 실행하고, 설정된 필터(`clean`·`process`·`required`)는 환경 변수로 비운다. 필터를 비울 수 없는 옛 Git(2.31 미만)에 필터가 설정돼 있거나, 지연 fetch를 끌 수 없는 옛 Git에서 부분 복제 저장소를 열면 변경을 열지 않는다(`folders.git_unsupported`). 파일 보기와 찾기는 된다.
 - **브랜치:** `agent/<slug>`. 겹치면 `-2…-99`를 붙인다(`agent_hub/plan.rs` 이식).
 - **hook 주입(PL-5):** 사용자 설정 파일(`~/.claude/settings.json`, `~/.codex/config.toml`)은 건드리지 않고 실행 인자로만 넣는다.
   - Claude: `claude --settings <데이터 폴더>/agent-hooks/claude.json`. `PermissionRequest`(즉시 → `waiting`), `Notification`(stdin의 `notification_type`이 `permission_prompt`·`agent_needs_input` → `waiting`, `idle_prompt` → `idle`. `idle_prompt`는 턴이 끝난 뒤 60초 넘게 입력이 없을 때 오는 알림이라 질문이 아니다. 알 수 없는 notification_type은 무시), `Stop`(→ `idle`), `UserPromptSubmit`(→ `running`), `SessionStart`(세션 ID 기록)을 `<devbox> agent event --from claude`로 보낸다. stdin JSON의 `session_id`·`message`를 쓴다.
@@ -1016,7 +1026,9 @@ CV·AR이 확정한 v0.9.0 결함을 새 구조에서 어떻게 막는지 적는
 - 비밀은 DPAPI 봉인 키로 암호화한다. 로그·파일·인자·MCP 응답에 평문을 남기지 않는다.
 - 개인정보 규칙은 fail-closed로 동작한다.
 - Markdown을 살균하고, CSP를 적용한다.
-- 파일 쓰기·삭제는 등록한 프로젝트(에이전트 worktree 폴더 포함)·vault·devbox 데이터 폴더 안에서만 한다(`realpath` 확인 + `O_NOFOLLOW`).
+- 파일 쓰기·삭제는 등록한 프로젝트(에이전트 worktree 폴더 포함)·vault·devbox 데이터 폴더 안에서만 한다(`realpath` 확인 + `O_NOFOLLOW`). 독립 폴더는 만들기만 한다.
+- 프로젝트 밖의 폴더에서는 사용자가 앱에서 시작한 에이전트 도구만 돈다. 폴더에서 시작하는 메서드와 폴더 보기는 앱 채널에서만 받는다.
+- 폴더 보기는 읽기 전용이다. 연 폴더에서 링크를 따라가지 않고 열며, Devbox의 데이터·설정·unit 폴더는 목록·내용·찾기·변경에 넣지 않는다. 등록하지 않은 저장소의 명령(hook·fsmonitor·필터·외부 diff·textconv·지연 fetch)은 실행하지 않는다(§9.2).
 - MCP 쓰기 도구는 기본으로 끈다.
 - 외부 프로젝트를 처음 등록할 때 Git 실행 설정(`core.fsmonitor`·`core.hooksPath`·`filter.*`·`diff.external`)을 한 번 검사하고 경고한다.
 

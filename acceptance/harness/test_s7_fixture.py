@@ -71,6 +71,8 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(fixture.project_files('P-TOOLS'), {'README.md': fixture.README})
 
     def test_accept_paths_are_accept_only(self):
+        self.assertIn(fixture.HOME / 'devbox-accept-work', fixture.accept_paths())
+        self.assertNotIn(fixture.HOME / 'devbox-work', fixture.accept_paths())
         for path in fixture.accept_paths():
             self.assertIn('accept', str(path))
             self.assertNotRegex(str(path), r'devbox@|/devbox/prod|devbox-tmux@')

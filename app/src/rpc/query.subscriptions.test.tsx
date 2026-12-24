@@ -75,6 +75,8 @@ test.each(["initial", "remount"])(
     if (mode === "remount") {
       show();
       show(panel);
+      // The cleanup list is read again on every mount; a press waits for that read.
+      await step(() => wire.reply(method, { worktrees: [], branches: ["agent/closed"] }));
     }
     fireEvent.click(screen.getByRole("checkbox", { name: "agent/closed" }));
     fireEvent.click(screen.getByRole("button", { name: "선택 항목 정리" }));

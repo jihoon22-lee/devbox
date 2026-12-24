@@ -18,6 +18,7 @@ pub struct Services {
     pub projects: Arc<ProjectsService>,
     pub terminal: Arc<devbox_terminal::TerminalService>,
     pub agents: Arc<devbox_agents::AgentsService>,
+    pub folders: Arc<devbox_folders::FoldersService>,
     pub observe: Arc<devbox_observe::ObserveService>,
     pub git: Arc<devbox_git::service::GitService>,
     pub deps: Arc<devbox_deps::service::DepsService>,

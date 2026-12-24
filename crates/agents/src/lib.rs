@@ -1,4 +1,6 @@
+mod close;
 pub mod command_path;
+mod error;
 pub mod hooks;
 pub mod model;
 pub mod plan;
@@ -6,16 +8,22 @@ pub mod plugin_event;
 pub mod profile;
 pub mod service;
 pub mod start;
+mod start_task;
 pub mod state;
 pub mod store;
+mod title;
 pub mod tracker;
 pub use actions::AgentTestSpec;
+pub use close::CloseAgent;
 use devbox_core::Migration;
 use devbox_protocol::{Exporter, method, topic};
+pub use in_use::{FolderUser, FolderUserKind, UsedFolder};
 pub use lifecycle::KnownTasks;
 pub use limits::{contains_command_line, input as validate_input};
 pub use model::*;
 pub use service::{AgentRuntime, AgentsService};
+pub use start_task::{StartAgentTask, StartTarget};
+pub use title::{SetAgentTitle, TitleExpect};
 pub const MIGRATIONS: &[Migration] = &[
     Migration {
         domain: "agents",
@@ -32,8 +40,14 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 3,
         sql: store::MIGRATION_3,
     },
+    Migration {
+        domain: "agents",
+        version: 4,
+        sql: store::MIGRATION_4,
+    },
 ];
 method!(pub AgentsCreate = "agents.create", mutation, CreateAgentTask => AgentTask, AgentsError);
+method!(pub AgentsStart = "agents.start", mutation, StartAgentTask => AgentTask, AgentsError);
 method!(pub AgentsListMethod = "agents.list", query, ListAgents => AgentsList, AgentsError);
 method!(pub AgentsGet = "agents.get", query, GetAgent => AgentTask, AgentsError);
 method!(pub AgentsProfiles = "agents.profiles", query, devbox_protocol::system::PingParams => AgentProfiles, AgentsError);
@@ -52,16 +66,19 @@ method!(pub AgentsDiscard = "agents.discard", mutation(always), DiscardAgent => 
 method!(pub AgentsTest = "agents.test", mutation, GetAgent => AgentTest, AgentsError);
 method!(pub AgentsCleanupCandidates = "agents.cleanup_candidates", query, CleanupCandidates => CleanupOptions, AgentsError);
 method!(pub AgentsCleanup = "agents.cleanup", mutation(always), CleanupAgents => devbox_protocol::Done, AgentsError);
-method!(pub AgentsChanges = "agents.changes", query, GetAgent => AgentChanges, AgentsError);
+method!(pub AgentsChanges = "agents.changes", query, GetAgent => Option<AgentChanges>, AgentsError);
 method!(pub AgentsPatch = "agents.patch", query, GetAgentPatch => AgentPatch, AgentsError);
 method!(pub AgentsCommits = "agents.commits", query, GetAgent => AgentCommits, AgentsError);
 method!(pub AgentsUsage = "agents.usage", query, GetAgent => AgentUsage, AgentsError);
 method!(pub AgentsGitStats = "agents.git_stats", query, devbox_protocol::system::PingParams => AgentGitStats, AgentsError);
 method!(pub AgentsResources = "agents.resources", query, devbox_protocol::system::PingParams => AgentResources, AgentsError);
+method!(pub AgentsSetTitle = "agents.set_title", mutation, SetAgentTitle => AgentTask, AgentsError);
+method!(pub AgentsClose = "agents.close", mutation(always), CloseAgent => AgentTask, AgentsError);
 topic!(pub AgentsChangedTopic = "agents.changed", AgentsChanged);
 topic!(pub AgentsAttentionTopic = "agents.attention", AgentsAttention);
 pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsCreate>();
+    e.method::<AgentsStart>();
     e.method::<AgentsListMethod>();
     e.method::<AgentsGet>();
     e.method::<AgentsProfiles>();
@@ -86,6 +103,8 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsUsage>();
     e.method::<AgentsGitStats>();
     e.method::<AgentsResources>();
+    e.method::<AgentsSetTitle>();
+    e.method::<AgentsClose>();
     e.topic::<AgentsChangedTopic>();
     e.topic::<AgentsAttentionTopic>();
 }
@@ -100,9 +119,12 @@ mod copy_error;
 mod create;
 mod events;
 mod first_instruction;
+mod folder;
+mod in_use;
 mod prepare;
 mod prompt_arg;
 mod ready;
+mod reserve;
 mod tool_lifecycle;
 
 mod lifecycle;
@@ -121,13 +143,18 @@ mod usage_plugins;
 mod bounded;
 
 mod closed_review;
+mod discard;
 mod discard_snapshot;
 mod family_patterns;
 mod limits;
 mod listing;
 mod metrics;
+mod owner;
 mod resources;
 mod send;
 mod watch;
 
 mod run_worktree;
+
+#[cfg(test)]
+mod schema_tests;

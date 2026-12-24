@@ -160,7 +160,7 @@ test.each([
   ["running", task("a1", "running")],
   ["preparing", task("a1", "preparing")],
   ["closed", task("a1", "closed")],
-  ["without a folder", { ...task("a1", "idle"), worktreePath: null, branch: null }],
+  ["without a folder", { ...task("a1", "idle"), worktreePath: null, branch: null, location: "project" as const }],
 ])("a task %s reads no folder and shows no notice", async (_name, item) => {
   const { wire } = await renderActions(item);
   // The project's settings are read in the same pass as the folder would be.

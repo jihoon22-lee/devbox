@@ -94,8 +94,8 @@ async fn case(mode: &str) {
             let task = fixture.svc.get(&reserved.id).await.expect("prepared task");
             assert_ne!(task.state, AgentState::Failed, "{task:?}");
             assert_eq!(
-                task.base_branch,
-                if index == 2 { "feature" } else { "main" }
+                task.base_branch.as_deref(),
+                Some(if index == 2 { "feature" } else { "main" })
             );
             assert!(
                 task.terminal_id.is_some(),
@@ -106,7 +106,8 @@ async fn case(mode: &str) {
                 .svc
                 .changes(&task.id)
                 .await
-                .expect("valid base supports review");
+                .expect("valid base supports review")
+                .expect("a task with a base");
             fixture
                 .svc
                 .discard_check(&task.id)

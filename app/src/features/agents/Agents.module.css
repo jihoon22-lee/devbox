@@ -139,7 +139,7 @@
   flex-direction: column;
   gap: var(--space-2);
 }
-.form input:not([type="checkbox"]),
+.form input:not([type="checkbox"], [type="radio"]),
 .form .control {
   box-sizing: border-box;
   width: 100%;
@@ -148,7 +148,7 @@
   padding: 0 var(--space-2);
   border-radius: var(--radius-sm);
 }
-.form input:not([type="checkbox"]),
+.form input:not([type="checkbox"], [type="radio"]),
 .form button.control {
   height: var(--control-lg);
 }
@@ -161,10 +161,9 @@
   gap: var(--space-1);
   min-width: 0;
 }
-.pair {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-2);
+/* A select takes half the row, so a long name is cut instead of stretching its list. */
+.half {
+  width: calc(50% - var(--space-1));
 }
 .form p {
   margin: 0;
@@ -216,4 +215,33 @@
   align-items: baseline;
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-2);
+}
+.places {
+  /* A fieldset is otherwise as wide as its longest name, which then never gets cut. */
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.places p {
+  margin: 0;
+}
+.choices,
+.folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+.folder span {
+  overflow-wrap: anywhere;
+}
+.more > summary {
+  cursor: pointer;
+}
+.more > :not(summary) {
+  margin-top: var(--space-2);
 }

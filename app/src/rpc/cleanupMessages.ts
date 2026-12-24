@@ -1,6 +1,6 @@
 import { CLEANUP_ACTION, CLEANUP_LIST, SAVE_WORKTREE_CHANGES, teardownFailed } from "./agentMessages";
 import type { ErrorCode } from "./client";
-import { files, type Message } from "./messageDetail";
+import { files, folderInUse, folderUseUnknown, type Message } from "./messageDetail";
 import { messageFor } from "./messages";
 
 // Cleanup cannot distinguish teardown output from concurrent edits. A new commit would
@@ -43,6 +43,8 @@ export function cleanupMessage(code: ErrorCode, detail: unknown, where: "notice"
     return { title, action: `${action} ${again} ${finished}` };
   }
   if (code === "agents.teardown_failed") return teardownFailed(detail, where);
+  if (code === "agents.folder_in_use") return folderInUse(detail, again);
+  if (code === "agents.folder_use_unknown") return folderUseUnknown(again);
   const message = messageFor(code, detail);
   if (where === "list") return message;
   // A folder devbox does not remove: the notice keeps how to remove it, then points to the list.

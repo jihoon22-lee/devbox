@@ -1,5 +1,5 @@
 import { Button } from "../../ui";
-import { useCurrentProject } from "../projects/store";
+import { scopeOf, useCurrentProject } from "../projects/store";
 import s from "./Agents.module.css";
 import { type AgentStateFilter, type AgentTask, isAgentFilterActive, type ToolProfile, toolLabel } from "./model";
 import { useAgentsUi } from "./ui";
@@ -25,8 +25,8 @@ export function AgentFilterBar({
   const filter = useAgentsUi((state) => state.filter);
   const setFilter = useAgentsUi((state) => state.setFilter);
   const resetFilter = useAgentsUi((state) => state.resetFilter);
-  const currentProjectId = useCurrentProject((state) => state.id);
-  const active = isAgentFilterActive(filter, currentProjectId);
+  const scope = scopeOf(useCurrentProject());
+  const active = isAgentFilterActive(filter, scope);
 
   const profileIds = new Set<string>();
   for (const profile of profiles ?? []) profileIds.add(profile.id);
@@ -39,14 +39,15 @@ export function AgentFilterBar({
 
   return (
     <div className={s.filters} role="group" aria-label="에이전트 작업 필터">
-      <Button
-        size="sm"
-        aria-pressed={filter.currentProjectOnly && Boolean(currentProjectId)}
-        disabled={!currentProjectId && !filter.currentProjectOnly}
-        onClick={() => setFilter({ currentProjectOnly: !filter.currentProjectOnly })}
-      >
-        현재 프로젝트만
-      </Button>
+      {scope.kind !== "all" && (
+        <Button
+          size="sm"
+          aria-pressed={filter.currentScopeOnly}
+          onClick={() => setFilter({ currentScopeOnly: !filter.currentScopeOnly })}
+        >
+          현재 범위만
+        </Button>
+      )}
       <select
         className={s.filterSelect}
         aria-label="도구 필터"

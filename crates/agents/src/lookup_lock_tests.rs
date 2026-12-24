@@ -61,7 +61,7 @@ async fn held_fixture() -> (Fixture, Arc<Held>) {
 async fn seed(f: &Fixture, id: &str, running: bool, phase: &str) -> AgentTask {
     let task: AgentTask = serde_json::from_value(serde_json::json!({
         "id":id,"projectId":f.project,"title":"Owned","profile":"held","baseBranch":"main",
-        "branch":null,"worktreePath":null,"workdir":f.repo,"sessionId":null,
+        "branch":null,"worktreePath":null,"location":"project","workdir":f.repo,"sessionId":null,
         "terminalId":running.then_some("t-owned-gone"),"state":if running {"running"} else {"failed"},
         "toolExited":!running,"reason":null,"attention":null,"port":20000,"prompt":"owned",
         "followUps":[],"tokens":null,"prUrl":null,"closedHow":null,"createdMs":0,"updatedMs":0,

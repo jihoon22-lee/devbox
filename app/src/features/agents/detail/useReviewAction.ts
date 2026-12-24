@@ -8,12 +8,12 @@ import { confirmPolicy, useRpcMutation, useRpcQuery } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { useToasts } from "../../../ui";
 import { isProjectTrustError, useProjectTrust } from "../../projects/useProjectTrust";
-import type { AgentTask } from "../model";
+import { type AgentTask, ownerProject } from "../model";
 import { useAgentResult } from "./data";
 import { openAgentPr } from "./links";
 import { freshReviewPatch, reviewSnapshot } from "./reviewPatch";
 
-type Changes = Methods["agents.changes"]["result"];
+type Changes = NonNullable<Methods["agents.changes"]["result"]>;
 type Check = Methods["agents.discard_check"]["result"];
 type Intent =
   | { kind: "merge"; strategy: MergeKind; message: string | null }
@@ -32,7 +32,12 @@ const mergeMethod: Record<MergeKind, string> = {
   squash: "커밋 하나로 합치기",
   rebase: "기준 위로 커밋 옮기기",
 };
-export function useReviewAction(task: AgentTask, onConflict: (files: string[]) => void) {
+export function useReviewAction(
+  task: AgentTask,
+  onConflict: (files: string[]) => void,
+  /** The base of a task without a work folder is gone: it is ended, not discarded. */
+  onBaseGone: () => void,
+) {
   const trust = useProjectTrust(`${task.id}:${task.projectId}:${task.state}`);
   const changes = useRpcQuery("agents.changes", { id: task.id }, { enabled: false });
   const check = useRpcQuery("agents.discard_check", { id: task.id }, { enabled: false });
@@ -69,10 +74,13 @@ export function useReviewAction(task: AgentTask, onConflict: (files: string[]) =
     return `${message.title} ${message.action ?? ""}${error.diagnosticId ? ` · 진단 ${error.diagnosticId}` : ""}`;
   };
   const refresh = async (intent: Intent, stamp: number) => {
+    // Only a task with a project's rights offers these actions.
+    const owner = ownerProject(task);
+    if (!owner) return false;
     setLoading(true);
     if (
       !(await trust.ensure({
-        id: task.projectId,
+        id: owner,
         operation: intent.kind,
         agentId: task.id,
         worktrees: [],
@@ -122,6 +130,11 @@ export function useReviewAction(task: AgentTask, onConflict: (files: string[]) =
     }
     if (stamp !== version.current) return;
     setLoading(false);
+    if (intent.kind === "discard" && !task.worktreePath && response.error?.code === "agents.no_base_branch") {
+      setSnapshot(undefined);
+      onBaseGone();
+      return false;
+    }
     const failed = reviewed.find((result) => result.status === "rejected");
     if (response.error || !response.data || failed) {
       const error =

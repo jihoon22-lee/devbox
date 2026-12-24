@@ -14,7 +14,8 @@ pub fn checked_title(title: &str) -> Result<&str, AgentsError> {
     }
 }
 
-pub fn slug(title: &str, now_ms: u64) -> String {
+/// The ASCII letters and digits of `title` as a name, empty when it has none.
+pub(crate) fn ascii_slug(title: &str) -> String {
     let mut out = String::new();
     for b in title.bytes() {
         if out.len() == MAX_SLUG_BYTES {
@@ -26,11 +27,16 @@ pub fn slug(title: &str, now_ms: u64) -> String {
             out.push('-');
         }
     }
-    let out = out.trim_end_matches('-');
+    out.truncate(out.trim_end_matches('-').len());
+    out
+}
+
+pub fn slug(title: &str, now_ms: u64) -> String {
+    let out = ascii_slug(title);
     if out.is_empty() {
         format!("task-{}", now_ms / 1000)
     } else {
-        out.into()
+        out
     }
 }
 

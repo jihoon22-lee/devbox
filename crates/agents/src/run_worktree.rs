@@ -8,7 +8,7 @@ impl AgentsService {
     pub async fn run_worktree(&self, project_id: &str, id: &str) -> Result<(String, u16)> {
         let _guard = self.actions.lock().await;
         let task = self.get(id).await?;
-        if task.project_id != project_id {
+        if task.owner_project()? != project_id {
             return Err(AgentsError::UnsafeWorktree.into());
         }
         open(&task)?;

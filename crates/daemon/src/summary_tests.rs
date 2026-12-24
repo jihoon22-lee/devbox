@@ -80,6 +80,12 @@ async fn summary_lists_closed_agent_tasks_and_commits_of_the_day() {
                 None,
                 "2026-10-21T16:00:00+09:00",
             ),
+            task(
+                "정리한 글",
+                CloseHow::Ended,
+                None,
+                "2026-10-21T17:00:00+09:00",
+            ),
         ],
         commits: Commits {
             items: vec![Commit {
@@ -102,6 +108,7 @@ async fn summary_lists_closed_agent_tasks_and_commits_of_the_day() {
         "{out}"
     );
     assert!(out.contains("  - 실험 · 폐기\n"), "{out}");
+    assert!(out.contains("  - 정리한 글 · 끝냄\n"), "{out}");
     assert!(
         !out.contains("어제 일"),
         "yesterday's task is left out: {out}"
@@ -407,14 +414,14 @@ async fn summary_lists_open_agent_tasks_only_for_today() {
             OpenTask {
                 title: "진행 중 작업".into(),
                 state: AgentState::Running,
-                project: "devbox".into(),
+                project: Some("devbox".into()),
                 branch: Some("feat/a".into()),
                 updated_ms: 20,
             },
             OpenTask {
                 title: "승인 대기 작업".into(),
                 state: AgentState::Waiting,
-                project: "devbox".into(),
+                project: Some("devbox".into()),
                 branch: None,
                 updated_ms: 10,
             },
@@ -443,4 +450,33 @@ async fn summary_lists_open_agent_tasks_only_for_today() {
 
     let past = compose(&fake, &day("2026-10-20"), now).await.expect("past");
     assert!(!past.contains("열린 에이전트 작업"), "{past}");
+}
+
+#[tokio::test]
+async fn an_open_task_without_a_project_names_only_its_state() {
+    let fake = Fake {
+        open_tasks: vec![OpenTask {
+            title: "제목".into(),
+            state: AgentState::Running,
+            project: None,
+            branch: None,
+            updated_ms: 1,
+        }],
+        ..Fake::default()
+    };
+    let now = at("2026-10-21T18:00:00+09:00");
+    let out = compose(&fake, &day("2026-10-21"), now)
+        .await
+        .expect("today");
+    assert!(out.contains("  - 제목 · 실행 중\n"), "{out}");
+}
+
+#[test]
+fn only_a_task_with_a_work_folder_is_called_discarded() {
+    use devbox_agents::TaskLocation;
+    let shown = |location| how(closed_as(Some(CloseHow::Discarded), location));
+    assert_eq!(shown(TaskLocation::Worktree), "폐기");
+    assert_eq!(shown(TaskLocation::Project), "끝냄");
+    let merged = closed_as(Some(CloseHow::Merged), TaskLocation::Project);
+    assert_eq!(how(merged), "병합됨");
 }

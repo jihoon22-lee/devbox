@@ -48,7 +48,8 @@ test("a popout forwards only global commands and shortcuts to the latest handler
     expect(ids()).toEqual(globals);
     for (const id of globals) act(() => items().get(id)!.run());
     shortcuts();
-    expect(forward.mock.calls).toEqual([...globals, ...globals].map((id) => [id]));
+    const sent = [{ newAgent: null }, "agents.nextWaiting"];
+    expect(forward.mock.calls).toEqual([...sent, ...sent].map((request) => [request]));
   }
   view.unmount();
   expect(ids()).toEqual([]);

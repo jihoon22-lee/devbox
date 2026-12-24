@@ -12,7 +12,7 @@
   font-size: 18px;
   margin: 0 0 6px;
 }
-/* The title takes the row; the header's own action keeps its size at the end. */
+/* [제목 고치기] stays beside the title; the header's own action keeps its size at the end. */
 .heading {
   display: flex;
   align-items: center;
@@ -20,13 +20,32 @@
   margin-bottom: 6px;
 }
 .heading h1 {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
 }
 .heading > button {
   flex: none;
+}
+.heading > .repeat {
+  margin-inline-start: auto;
+}
+.titleEdit {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.titleEdit input {
+  flex: 1;
+  min-width: 12rem;
+}
+.titleEdit p {
+  flex-basis: 100%;
+  margin: 0;
 }
 .identity,
 .metrics,
@@ -74,6 +93,11 @@
   min-height: 0;
   overflow: auto;
   position: relative;
+}
+.folder {
+  box-sizing: border-box;
+  height: 100%;
+  padding: 8px;
 }
 .terminal {
   height: 100%;

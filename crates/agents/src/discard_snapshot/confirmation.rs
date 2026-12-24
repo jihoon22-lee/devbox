@@ -194,7 +194,11 @@ impl AgentsService {
         let Some((project, dir, _)) = settled(self.owned_worktree(&task).await)? else {
             return Ok(None);
         };
-        let base = devbox_git::run::resolve(Path::new(&project.path), &task.base_branch)
+        // Without a base the locked path refuses with its code.
+        let Ok(base_branch) = task.base() else {
+            return Ok(None);
+        };
+        let base = devbox_git::run::resolve(Path::new(&project.path), base_branch)
             .await
             .map_err(git_failure)?;
         self.snapshot(&dir, &p.expect.head_oid, &base)

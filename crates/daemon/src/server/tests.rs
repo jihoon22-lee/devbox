@@ -53,6 +53,9 @@ fn daemon(temp: &tempfile::TempDir, started: Arc<tokio::sync::Notify>) -> Arc<Da
                 uptime_ms: 0,
             })
         })
+        .register::<devbox_agents::AgentsListMethod, _, _>(|s, _, p| async move {
+            s.agents.list(p).await
+        })
         .register::<ProjectsScan, _, _>(move |_, _, _| {
             let started = started.clone();
             async move {
@@ -342,6 +345,101 @@ async fn cli_and_mcp_hello_accept_another_version_with_the_same_protocol() {
             .expect("fixture result")
             .expect("fixture result");
     }
+    d.dedupe.tracker.close();
+    bounded(d.dedupe.tracker.wait()).await;
+}
+
+/// The fields of a v1.0.5 task that a task of this version can leave empty or extend.
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskOf105 {
+    id: String,
+    #[allow(dead_code)]
+    project_id: String,
+    #[allow(dead_code)]
+    base_branch: String,
+    #[allow(dead_code)]
+    closed_how: Option<ClosedHowOf105>,
+}
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum ClosedHowOf105 {
+    Merged,
+    PullRequest,
+    Discarded,
+    Archived,
+}
+#[derive(Debug, serde::Deserialize)]
+struct ListOf105 {
+    items: Vec<TaskOf105>,
+}
+
+async fn listed_as(d: &Arc<Daemon>, version: &str) -> Box<RawValue> {
+    let (peer, server) = UnixStream::pair().expect("fixture result");
+    let serving = tokio::spawn(connection(server, d.clone(), CancellationToken::new()));
+    let mut wire = Wire::new(peer, FrameCodec::default());
+    wire.send(json_frame(0, &hello_as(ClientKind::Mcp, version)))
+        .await
+        .expect("fixture result");
+    receive(&mut wire).await;
+    wire.send(json_frame(0, &request(1, "agents.list")))
+        .await
+        .expect("fixture result");
+    let ServerMessage::Response {
+        result: Some(result),
+        ..
+    } = receive(&mut wire).await
+    else {
+        panic!("agents.list answers");
+    };
+    drop(wire);
+    bounded(serving)
+        .await
+        .expect("fixture result")
+        .expect("fixture result");
+    result
+}
+
+#[tokio::test]
+async fn an_older_mcp_still_reads_the_task_list() {
+    let temp = tempfile::tempdir().expect("fixture result");
+    let d = daemon(&temp, Arc::new(tokio::sync::Notify::new()));
+    let task = |id: &str, project: Option<&str>, base: Option<&str>| {
+        serde_json::from_value::<devbox_agents::AgentTask>(serde_json::json!({
+            "id":id,"projectId":project,"title":id,"profile":"claude","baseBranch":base,
+            "branch":null,"worktreePath":null,"location":if project.is_some() {"project"} else {"managed"},
+            "workdir":"/owned","sessionId":null,"terminalId":null,"state":"idle","reason":null,
+            "attention":null,"port":20000,"prompt":"","followUps":[],"tokens":null,"prUrl":null,
+            "closedHow":null,"createdMs":0,"updatedMs":0,"closedMs":null
+        }))
+        .expect("fixture task")
+    };
+    let rows = [
+        task("ordinary", Some("p"), Some("main")),
+        task("unlinked", None, None),
+    ];
+    d.services
+        .db
+        .write(move |tx| {
+            rows.iter()
+                .try_for_each(|row| devbox_agents::store::put(tx, row))
+        })
+        .await
+        .expect("fixture tasks");
+    let ids = |list: Box<RawValue>| {
+        let list: ListOf105 = serde_json::from_str(list.get()).expect("the old shape reads it all");
+        list.items.into_iter().map(|t| t.id).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(listed_as(&d, "1.0.0").await), ["ordinary"]);
+    let current = listed_as(&d, crate::VERSION).await;
+    let current: serde_json::Value = serde_json::from_str(current.get()).expect("answer");
+    let all: Vec<_> = current["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|t| t["id"].as_str().expect("id"))
+        .collect();
+    assert_eq!(all, ["ordinary", "unlinked"]);
     d.dedupe.tracker.close();
     bounded(d.dedupe.tracker.wait()).await;
 }

@@ -1,24 +1,20 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { confirmPolicy, useRpcMutation, useRpcQuery } from "../../rpc/query";
+import { shortFolder } from "../../shell/homePath";
 import { Button, ConfirmDialog, EmptyState, ErrorState } from "../../ui";
 import { useOptionalProjectData, useProjectList } from "../projects/ProjectData";
 import type { Scope } from "../projects/store";
 import { useTerminalFocus } from "./focus";
 import { linkName } from "./linkName";
 import { openPopout } from "./popout";
+import { SessionFolderDialog } from "./SessionFolderDialog";
 import { SessionProjectDialog } from "./SessionProjectDialog";
 import { SessionRow } from "./SessionRow";
 import s from "./TerminalPage.module.css";
 import type { Session } from "./useSessions";
 
 const TITLES = { all: "전체 터미널", unlinked: "미연결 터미널", project: "프로젝트 터미널" };
-/** The home folder as `~`; other folders, and every folder while home is unknown, stay as they are. */
-function shortFolder(path: string, home?: string) {
-  if (!home) return path;
-  if (path === home) return "~";
-  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
-}
 
 export function SessionList({
   sessions,
@@ -50,6 +46,8 @@ export function SessionList({
   const [ending, setEnding] = useState<Session>();
   // Held here: the row goes away when its shell leaves the list, and the dialog must not.
   const [linking, setLinking] = useState<Session>();
+  // The ID alone: the folder view follows where the shell is now.
+  const [viewing, setViewing] = useState<{ id: string; title: string; kind: Session["kind"] }>();
   const [error, setError] = useState<string>();
   const [query, setQuery] = useState("");
   const home = useRpcQuery("system.info", {}).data?.homeDir;
@@ -146,6 +144,7 @@ export function SessionList({
             void openPopout("terminal", session.id).catch(() => setError("새 창을 열지 못했습니다. 다시 시도하세요"));
           }}
           onChangeProject={() => setLinking(session)}
+          onViewFolder={() => setViewing({ id: session.id, title: session.title, kind: session.kind })}
           onMoveToSplit={onMoveToSplit && ((dir) => onMoveToSplit(session.id, dir))}
           onEnd={() => {
             if (confirmPolicy("terminal.close") === "always") setEnding(session);
@@ -153,6 +152,13 @@ export function SessionList({
         />
       ))}
       {linking && <SessionProjectDialog session={linking} onClose={() => setLinking(undefined)} />}
+      {viewing && (
+        <SessionFolderDialog
+          session={viewing}
+          currentPath={sessions.find((session) => session.id === viewing.id)?.currentPath}
+          onClose={() => setViewing(undefined)}
+        />
+      )}
       <ConfirmDialog
         open={!!ending}
         title={`터미널 끝내기 · ${ending?.title ?? ""}`}

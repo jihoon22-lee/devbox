@@ -7,6 +7,7 @@ use crate::{
     store,
 };
 use devbox_protocol::{Fail, Internal};
+use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 const SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
@@ -42,7 +43,7 @@ impl AgentsService {
             .map_err(git_failure)?;
         let snapshot = ClosedReview {
             changes: AgentChanges {
-                base: task.base_branch.clone(),
+                base: task.base()?.into(),
                 ahead,
                 behind,
                 head_oid: head.into(),
@@ -75,11 +76,35 @@ impl AgentsService {
             Closure::PullRequest { url } => (CloseHow::PullRequest, Some(url), None),
             Closure::Discarded => (CloseHow::Discarded, None, None),
         };
+        let count = u32::try_from(review.commits.len())
+            .map_err(|_| Fail::Internal("closed commit count overflow".into()))?;
+        self.close_task(id, how, usage, move |tx, task| {
+            task.closed_commits = Some(count);
+            // Rebase can rewrite the source. Cleanup tracks its actual final head,
+            // while the immutable review retains the exact pair the user confirmed.
+            task.closed_head_oid = Some(cleanup_head);
+            // Cleanup offers a squash's source branch only while this commit is on the
+            // base branch, so it is part of the close, not a later write.
+            task.closed_merge_oid = merge;
+            task.pr_url = url;
+            store::put_closed_review(tx, &task.id, &review)
+        })
+        .await
+    }
+
+    /// The write that closes a task, for every way of closing but archiving a conversation
+    /// (`archive_conversation`), which stops no tool and records no usage. `also` adds what only that way
+    /// records, in the same transaction.
+    pub(crate) async fn close_task(
+        &self,
+        id: &str,
+        how: CloseHow,
+        usage: AgentUsage,
+        also: impl FnOnce(&Transaction<'_>, &mut AgentTask) -> rusqlite::Result<()> + Send + 'static,
+    ) -> Result<()> {
         let id = id.to_owned();
         let hub = self.hub.clone();
         let approvals = self.approvals.clone();
-        let count = u32::try_from(review.commits.len())
-            .map_err(|_| Fail::Internal("closed commit count overflow".into()))?;
         self.db
             .write_checked_with_commit(
                 move |tx| {
@@ -102,18 +127,10 @@ impl AgentsService {
                     }
                     task.closed_how = Some(how);
                     task.closed_ms = Some(now_ms());
-                    task.closed_commits = Some(count);
-                    // Rebase can rewrite the source. Cleanup tracks its actual final head,
-                    // while the immutable review retains the exact pair the user confirmed.
-                    task.closed_head_oid = Some(cleanup_head);
-                    // Cleanup offers a squash's source branch only while this commit is on the
-                    // base branch, so it is part of the close, not a later write.
-                    task.closed_merge_oid = merge;
-                    task.pr_url = url;
                     let queued = first_instruction::is_queued(&task);
+                    also(tx, &mut task)?;
                     apply_event(&mut task, &AgentEvent::Closed { how }, now_ms());
                     approvals.forget(&id);
-                    store::put_closed_review(tx, &id, &review)?;
                     store::put(tx, &task)?;
                     Ok(Ok((task, previous, queued)))
                 },
@@ -123,7 +140,7 @@ impl AgentsService {
                 },
             )
             .await
-            .internal("freeze closed agent record")?
+            .internal("close agent record")?
             .map_err(Fail::Domain)?;
         Ok(())
     }

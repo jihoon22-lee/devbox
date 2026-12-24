@@ -80,6 +80,7 @@ pub(super) async fn ended(session: Option<&str>) -> (Ended, PathBuf) {
             let mut task = crate::store::get(tx, "a")?.expect("owned task");
             task.branch = Some("agent/fix".into());
             task.worktree_path = Some(folder.clone());
+            task.location = crate::model::TaskLocation::Worktree;
             task.workdir = folder;
             crate::store::put(tx, &task)?;
             let mut binding = crate::store::binding(tx, "a")?.expect("owned binding");

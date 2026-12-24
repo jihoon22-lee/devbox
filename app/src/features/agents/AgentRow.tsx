@@ -10,7 +10,7 @@ import { agentTaskKeys } from "./AgentData";
 import { AgentStateMark } from "./AgentStateMark";
 import s from "./Agents.module.css";
 import { ConversationRecovery } from "./ConversationRecovery";
-import { type AgentTask, attentionNote, failureLabel } from "./model";
+import { type AgentTask, attentionNote, failureLabel, ownerProject } from "./model";
 import { TokenMetrics } from "./TokenMetrics";
 
 function testBadge(run: Run) {
@@ -45,7 +45,7 @@ function TaskAge({ createdMs, baseNow }: { createdMs: number; baseNow: number })
 export function AgentRow({
   task,
   selected,
-  projectName,
+  place,
   toolName,
   now,
   stats,
@@ -54,7 +54,7 @@ export function AgentRow({
 }: {
   task: AgentTask;
   selected: boolean;
-  projectName: string;
+  place: string;
   toolName: string;
   now: number;
   stats?: Methods["agents.git_stats"]["result"]["items"][number];
@@ -73,11 +73,12 @@ export function AgentRow({
     observer.observe(row.current);
     return () => observer.disconnect();
   }, []);
+  const owner = ownerProject(task);
   const history = useRpcQuery(
     "runtime.runs",
-    { projectId: task.projectId, agentId: task.id, limit: 1 },
+    { projectId: owner ?? "", agentId: task.id, limit: 1 },
     {
-      enabled: pageVisible && onScreen,
+      enabled: !!owner && pageVisible && onScreen,
     },
   );
   const latestTest = history.data?.items[0];
@@ -119,8 +120,8 @@ export function AgentRow({
           <strong>{task.title}</strong>
           <TaskAge createdMs={task.createdMs} baseNow={now} />
         </span>
-        <span className={s.muted}>
-          {projectName} · {toolName}
+        <span className={s.muted} title={task.workdir}>
+          {place} · {toolName}
         </span>
         <span className={s.status}>
           <AgentStateMark state={task.state} firstInstruction={task.firstInstruction} />

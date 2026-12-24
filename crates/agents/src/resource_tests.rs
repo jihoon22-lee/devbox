@@ -20,6 +20,15 @@ mod action_review_tests;
 #[path = "lookup_lock_tests.rs"]
 mod lookup_lock_tests;
 
+#[path = "title_tests.rs"]
+mod title_tests;
+
+#[path = "start_task_tests.rs"]
+mod start_task_tests;
+
+#[path = "close_tests.rs"]
+mod close_tests;
+
 #[tokio::test]
 async fn list_pages_count_escaped_json_bytes_and_return_every_task() {
     let fixture = Fixture::new().await;
@@ -32,7 +41,7 @@ async fn list_pages_count_escaped_json_bytes_and_return_every_task() {
                 let task: AgentTask = serde_json::from_value(serde_json::json!({
                     "id":format!("fixture-{index:03}"),"projectId":project,
                     "title":"Fixture","profile":"fixture","baseBranch":"main",
-                    "branch":null,"worktreePath":null,"workdir":"/owned/fixture",
+                    "branch":null,"worktreePath":null,"location":"project","workdir":"/owned/fixture",
                     "sessionId":null,"terminalId":null,"state":"idle","reason":null,
                     "attention":null,"port":20000,"prompt":"\"".repeat(60 * 1024),
                     "followUps":[],"tokens":null,"prUrl":null,"closedHow":null,
@@ -90,7 +99,7 @@ async fn output_watcher_observes_waiting_and_resumed_tasks_beyond_the_first_rpc_
         for id in ["a-first", "z-last"] {
             let task: AgentTask = serde_json::from_value(serde_json::json!({
                 "id":id,"projectId":project,"title":"Fixture","profile":"codex","baseBranch":"main",
-                "branch":null,"worktreePath":null,"workdir":"/owned/fixture","sessionId":null,"terminalId":format!("terminal-{id}"),
+                "branch":null,"worktreePath":null,"location":"project","workdir":"/owned/fixture","sessionId":null,"terminalId":format!("terminal-{id}"),
                 "state":"running","reason":null,"attention":null,"port":20000,"prompt":"p".repeat(64*1024),
                 "followUps":(0..7).map(|at| serde_json::json!({"atMs":at,"text":"x".repeat(48*1024)})).collect::<Vec<_>>(),
                 "tokens":null,"prUrl":null,"closedHow":null,"createdMs":0,"updatedMs":0,"closedMs":null

@@ -285,6 +285,7 @@ async fn unscoped_notify_can_discover_the_primary_but_cannot_switch_conversation
     f.svc
         .update("a", |task| {
             task.worktree_path = Some(task.workdir.clone());
+            task.location = crate::model::TaskLocation::Worktree;
             true
         })
         .await

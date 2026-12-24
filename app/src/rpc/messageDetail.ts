@@ -46,7 +46,7 @@ const toolLabel = (d: unknown) => {
 /** A new task of a tool that keeps its connection beside the work folder, started without one. */
 export const workFolderRequired = (d: unknown) => ({
   title: `${toolLabel(d)}${toolLabel(d) === "이 도구" ? "의" : ""} 작업에는 작업 폴더가 필요합니다.`,
-  action: "[작업 폴더 만들기]를 켜고 다시 시작하세요.",
+  action: "위치를 [작업 폴더]로 바꾸고 다시 시작하세요.",
 });
 /** A first instruction devbox would paste into the tool, which the tool would run as a command. */
 export const firstInstructionCommand = (d: unknown) => ({
@@ -76,3 +76,30 @@ export const configFile = (d: unknown) => {
 };
 /** Settings are read when the daemon starts, so a fixed file applies after a restart. */
 export const restart = "설정 → 앱 진단 → [다시 설정]을 눌러 주세요.";
+/** A folder user's kind as the UI names it. */
+const USER_KINDS: Record<string, string> = { agent: "작업", terminal: "터미널", run: "실행" };
+/** The first three users of `folder_in_use`, then how many of `total` are left. */
+const folderUsers = (d: unknown) => {
+  const list = field(d, "users");
+  const shown = (Array.isArray(list) ? list : [])
+    .slice(0, 3)
+    .map((user) => `${USER_KINDS[String(field(user, "kind"))] ?? ""} "${String(field(user, "name"))}"`);
+  const total = field(d, "total");
+  const rest = typeof total === "number" ? total - shown.length : 0;
+  return `${shown.join(", ")}${rest > 0 ? ` 외 ${rest}개` : ""}`;
+};
+/** A work folder something else is inside. `next` is what to do once it has left. */
+export const folderInUse = (d: unknown, next: string): Message => {
+  const users = folderUsers(d);
+  // "외 2개" takes its particle; a quoted name's is not known.
+  const particle = users.endsWith("개") ? "를" : "을(를)";
+  return {
+    title: "다른 곳에서 쓰고 있어 작업 폴더를 지우지 않았습니다.",
+    action: `${users}${particle} 끝내거나 다른 폴더로 옮긴 뒤 ${next}`,
+  };
+};
+/** Devbox could not ask who is inside, so it removed nothing. */
+export const folderUseUnknown = (next: string): Message => ({
+  title: "작업 폴더를 쓰는 곳이 있는지 확인하지 못해 지우지 않았습니다.",
+  action: `잠시 뒤 ${next}`,
+});

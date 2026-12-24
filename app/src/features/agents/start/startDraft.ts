@@ -1,0 +1,67 @@
+import { create } from "zustand";
+import { persist } from "zustand/middleware";
+import { safeStorage } from "../detail/storage";
+
+/** Everything the new task form holds. */
+export interface StartDraft {
+  requestId: string;
+  kind: "managed" | "directory" | "project" | "worktree";
+  /** The folder of a `directory` start. */
+  path: string;
+  /** The project of `project` and `worktree`, the link of the others. */
+  projectId: string | null;
+  profile: string | null;
+  prompt: string;
+  title: string;
+  baseBranch: string;
+  /** The edited branch name; `null` while it follows the title. */
+  branch: string | null;
+  truncated?: boolean;
+}
+
+const KINDS: string[] = ["managed", "directory", "project", "worktree"];
+/** A stored value of another shape counts as none. */
+function parseStartDraft(value: unknown): StartDraft | undefined {
+  if (!value || typeof value !== "object") return;
+  const draft = value as Record<string, unknown>;
+  const text = (key: string) => typeof draft[key] === "string";
+  const optional = (key: string) => draft[key] === null || text(key);
+  if (!["requestId", "path", "prompt", "title", "baseBranch"].every(text)) return;
+  if (!["projectId", "profile", "branch"].every(optional)) return;
+  if (!KINDS.includes(draft.kind as string)) return;
+  return value as StartDraft;
+}
+
+const STORAGE_KEY = "devbox.startDraft";
+
+/** The unfinished new task, kept on this PC until it starts or is emptied. */
+export const useStartDraft = create<{ draft?: StartDraft; save(draft: StartDraft): void; clear(): void }>()(
+  persist(
+    (set) => ({
+      draft: undefined,
+      save: (draft) => set({ draft }),
+      clear: () => set({ draft: undefined }),
+    }),
+    {
+      name: STORAGE_KEY,
+      storage: safeStorage,
+      partialize: (state) => ({ draft: state.draft }),
+      merge: (saved, current) => ({
+        ...current,
+        draft: parseStartDraft((saved as { draft?: unknown } | null)?.draft),
+      }),
+    },
+  ),
+);
+
+// Another window (a note popout) writes the same key. Only the next opening reads it: an open form
+// holds its own copy.
+window.addEventListener("storage", (event) => {
+  if (event.key !== STORAGE_KEY && event.key !== null) return;
+  try {
+    if (event.storageArea && event.storageArea !== localStorage) return;
+  } catch {
+    return;
+  }
+  void useStartDraft.persist.rehydrate();
+});

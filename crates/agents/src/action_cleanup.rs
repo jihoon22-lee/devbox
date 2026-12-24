@@ -36,7 +36,7 @@ impl AgentsService {
         let Some(config) = config else {
             return Ok(());
         };
-        if config.project_id() != task.project_id {
+        if config.project_id() != task.owner_project()? {
             return Err(AgentsError::UnsafeWorktree.into());
         }
         crate::limits::teardown_commands(&config.config().agent.teardown)?;
@@ -70,7 +70,7 @@ impl AgentsService {
     ) -> Result<Option<devbox_projects::trust::AuthorizedConfig>> {
         let snapshot = self
             .projects
-            .teardown_snapshot(&task.project_id)
+            .teardown_snapshot(task.owner_project()?)
             .await
             .map_err(project_trust_failure)?;
         if snapshot
@@ -130,10 +130,11 @@ impl AgentsService {
         let (project, wt, branch) = self.owned_worktree(&task).await?;
         let repo = Path::new(&project.path);
         if snapshot.as_ref().is_some_and(|s| {
-            s.project_id() != task.project_id || s.canonical_path() != project.path
+            task.owner_project().ok() != Some(s.project_id()) || s.canonical_path() != project.path
         }) {
             return Err(AgentsError::UnsafeWorktree.into());
         }
+        self.require_unused_folder(&task, &wt).await?;
         // Do not stop a second time; only optional teardown and Git removal remain.
         self.cleanup_teardown(&task, &wt, snapshot).await?;
         self.owned_worktree(&task).await?;
@@ -156,6 +157,7 @@ impl AgentsService {
             return Err(AgentsError::UnsafeWorktree.into());
         }
         self.verify_cleanup_folder(&wt).await?;
+        self.require_unused_folder(&task, &wt).await?;
         devbox_git::mutate::worktree_remove(repo, &wt, false)
             .await
             .map_err(git_failure)?;

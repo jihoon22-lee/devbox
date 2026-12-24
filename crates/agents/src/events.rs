@@ -33,7 +33,7 @@ pub(crate) fn announce(hub: &Hub, task: &AgentTask, rev: u64) {
                 .unwrap_or_default(),
             title: Some(task.title.clone()),
             profile: Some(task.profile.clone()),
-            project_id: Some(task.project_id.clone()),
+            project_id: task.project_id.clone(),
         },
     );
 }

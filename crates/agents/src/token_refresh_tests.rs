@@ -106,7 +106,7 @@ impl Fixture {
         let workdir = workdir.to_string_lossy().into_owned();
         let task: AgentTask = serde_json::from_value(json!({
             "id":"a","projectId":"p","title":"Owned tokens","profile":profile,"baseBranch":"main",
-            "branch":null,"worktreePath":null,"workdir":workdir,"sessionId":session,
+            "branch":null,"worktreePath":null,"location":"project","workdir":workdir,"sessionId":session,
             "terminalId":null,"state":"running","reason":null,"attention":null,"port":20000,
             "prompt":"owned prompt","followUps":[],"tokens":null,"prUrl":null,"closedHow":null,
             "createdMs":0,"updatedMs":0,"closedMs":null

@@ -195,7 +195,7 @@ test("a popout section shortcut keeps the current WebSocket URL until the main w
   expect(await screen.findByRole("dialog", { name: "분리 창에서 요청한 화면을 열까요?" })).toHaveTextContent(
     "노트 열기",
   );
-  await receive("agents.new");
+  await receive({ newAgent: { kind: "terminal", id: "t1" } });
   fireEvent.click(screen.getByRole("button", { name: "취소" }));
   expect(input).toHaveValue("wss://example.invalid");
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -204,7 +204,7 @@ test("a popout section shortcut keeps the current WebSocket URL until the main w
   expect(screen.getByRole("dialog")).toHaveTextContent("노트 열기");
   fireEvent.click(screen.getByRole("button", { name: "화면 열기" }));
   await waitFor(() => expect(location.pathname).toBe("/notes"));
-  expect(wire.requests("agents.create")).toHaveLength(0);
+  expect(wire.requests("agents.start")).toHaveLength(0);
 });
 
 test("a popout task link waits for confirmation without saving the current webhook rule", async () => {

@@ -1,4 +1,5 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useRpcQuery } from "../../rpc/query";
 import { SectionLayout } from "../../shell/SectionLayout";
 import { Banner, Button, Kbd } from "../../ui";
 import { openSettings } from "../settings/open";
@@ -18,6 +19,7 @@ export function AgentsPage() {
   const { id, view } = useSearch({ strict: false }) as ReturnType<typeof agentsSearch>;
   const navigate = useNavigate();
   const data = useAgentsData();
+  const home = useRpcQuery("system.info", {}).data?.homeDir;
   const setCreating = useAgentsUi((state) => state.setCreating);
   const select = (id: string) =>
     void navigate({
@@ -80,7 +82,7 @@ export function AgentsPage() {
       }
     >
       {view === "grid" ? (
-        <AgentGrid tasks={data.groups.flatMap((group) => group.items)} stats={data.stats} onOpen={select} />
+        <AgentGrid tasks={data.groups.flatMap((group) => group.items)} stats={data.stats} home={home} onOpen={select} />
       ) : id ? (
         <AgentDetail key={id} id={id} data={data} />
       ) : (

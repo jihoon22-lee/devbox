@@ -5,7 +5,7 @@ use devbox_protocol::Fail;
 async fn seed(f: &Fixture, marker: Option<&str>) -> AgentTask {
     let task: AgentTask = serde_json::from_value(serde_json::json!({
         "id":"resume-review","projectId":f.project,"title":"Owned resume","profile":"missing-profile","baseBranch":"main",
-        "branch":null,"worktreePath":null,"workdir":f.repo,"sessionId":null,"terminalId":null,
+        "branch":null,"worktreePath":null,"location":"project","workdir":f.repo,"sessionId":null,"terminalId":null,
         "state":"failed","toolExited":true,"reason":"arbitrary-reason","attention":null,"port":20000,"prompt":"owned",
         "followUps":[],"tokens":null,"prUrl":null,"closedHow":null,"createdMs":0,"updatedMs":0,"closedMs":null
     })).expect("owned task");
@@ -98,6 +98,7 @@ async fn preparation_failure_cannot_convert_worktree_resume_to_inline() {
             task.tool_exited = false;
             task.branch = Some("agent/never-created".into());
             task.worktree_path = Some(format!("{}/never-created", task.workdir));
+            task.location = crate::model::TaskLocation::Worktree;
             task.workdir = task.worktree_path.clone().expect("planned path");
             crate::store::put(tx, &task)
         })

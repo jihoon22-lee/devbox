@@ -13,6 +13,29 @@ CREATE TABLE agents_tasks (
 CREATE INDEX agents_tasks_project ON agents_tasks(project_id);
 CREATE INDEX agents_tasks_state ON agents_tasks(state);";
 
+/// Lets a task have no project and records where each one works. A body that is not a JSON object
+/// is copied byte for byte. `rowid` is copied because `IdleCursor` walks in its order.
+pub const MIGRATION_4: &str = "
+CREATE TABLE agents_tasks_4 (
+  id TEXT PRIMARY KEY, project_id TEXT, state TEXT NOT NULL, updated_ms INTEGER NOT NULL,
+  closed_ms INTEGER, body TEXT NOT NULL, request_id TEXT UNIQUE, request_hash TEXT);
+INSERT INTO agents_tasks_4(rowid,id,project_id,state,updated_ms,closed_ms,body)
+  SELECT rowid,id,project_id,state,updated_ms,closed_ms,
+    CASE WHEN json_valid(body) THEN CASE WHEN json_type(body)='object' THEN json_set(body,'$.location',
+      CASE WHEN json_extract(body,'$.worktreePath') IS NULL THEN 'project' ELSE 'worktree' END)
+    ELSE body END ELSE body END
+  FROM agents_tasks;
+CREATE TABLE agents_runtime_4 (id TEXT PRIMARY KEY REFERENCES agents_tasks_4(id), body TEXT NOT NULL);
+INSERT INTO agents_runtime_4(rowid,id,body) SELECT rowid,id,body FROM agents_runtime;
+CREATE TABLE agents_closed_reviews_4 (id TEXT PRIMARY KEY REFERENCES agents_tasks_4(id), body TEXT NOT NULL);
+INSERT INTO agents_closed_reviews_4(rowid,id,body) SELECT rowid,id,body FROM agents_closed_reviews;
+DROP TABLE agents_runtime; DROP TABLE agents_closed_reviews; DROP TABLE agents_tasks;
+ALTER TABLE agents_tasks_4 RENAME TO agents_tasks;
+ALTER TABLE agents_runtime_4 RENAME TO agents_runtime;
+ALTER TABLE agents_closed_reviews_4 RENAME TO agents_closed_reviews;
+CREATE INDEX agents_tasks_project ON agents_tasks(project_id);
+CREATE INDEX agents_tasks_state ON agents_tasks(state);";
+
 pub fn put(tx: &Transaction<'_>, task: &AgentTask) -> rusqlite::Result<()> {
     let body = serde_json::to_string(task)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
@@ -24,6 +47,48 @@ pub fn put(tx: &Transaction<'_>, task: &AgentTask) -> rusqlite::Result<()> {
     let state = serde_json::to_string(&task.state)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
     tx.execute("INSERT INTO agents_tasks(id,project_id,state,updated_ms,closed_ms,body) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id,state=excluded.state,updated_ms=excluded.updated_ms,closed_ms=excluded.closed_ms,body=excluded.body", params![task.id,task.project_id,state.trim_matches('"'),task.updated_ms,task.closed_ms,body])?;
+    Ok(())
+}
+
+/// The task an `agents.start` request made, with the hash of what it asked for.
+pub(crate) fn requested(
+    tx: &Transaction<'_>,
+    request_id: &str,
+) -> rusqlite::Result<Option<(AgentTask, String)>> {
+    tx.query_row(
+        "SELECT body,request_hash FROM agents_tasks WHERE request_id=?1",
+        [request_id],
+        |row| Ok((decode(row)?, row.get(1)?)),
+    )
+    .optional()
+}
+
+/// Whether another task, closed ones too, was started in `folder` as a `directory` task. The
+/// `CASE` keeps one broken body from failing the question.
+pub(crate) fn directory_task_in(
+    tx: &Transaction<'_>,
+    id: &str,
+    folder: &str,
+) -> rusqlite::Result<bool> {
+    tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agents_tasks WHERE id!=?1 AND CASE WHEN json_valid(body)
+  THEN json_extract(body,'$.location')='directory' AND json_extract(body,'$.workdir')=?2 ELSE 0 END)",
+        [id, folder],
+        |row| row.get(0),
+    )
+}
+
+/// Kept in columns of their own, which `put` leaves alone.
+pub(crate) fn set_request(
+    tx: &Transaction<'_>,
+    id: &str,
+    request_id: &str,
+    hash: &str,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE agents_tasks SET request_id=?2,request_hash=?3 WHERE id=?1",
+        params![id, request_id, hash],
+    )?;
     Ok(())
 }
 
@@ -173,10 +238,10 @@ mod tests {
     fn task(id: &str) -> AgentTask {
         AgentTask {
             id: id.into(),
-            project_id: "p".into(),
+            project_id: Some("p".into()),
             title: "Title".into(),
             profile: "claude".into(),
-            base_branch: "main".into(),
+            base_branch: Some("main".into()),
             branch: Some("agent/fix".into()),
             worktree_path: Some("/tmp/owned".into()),
             workdir: "/tmp/owned".into(),
@@ -219,6 +284,7 @@ mod tests {
             activity_seq: 0,
             starting_since_ms: None,
             first_instruction: None,
+            location: crate::model::TaskLocation::Worktree,
         }
     }
     #[test]
@@ -267,7 +333,7 @@ mod tests {
             serde_json::to_string(&get(&tx, "live").expect("get").expect("exists")).expect("json"),
             serde_json::to_string(&original).expect("json")
         );
-        original.project_id = "other".into();
+        original.project_id = Some("other".into());
         original.state = AgentState::Idle;
         original.updated_ms = 20;
         put(&tx, &original).expect("upsert");

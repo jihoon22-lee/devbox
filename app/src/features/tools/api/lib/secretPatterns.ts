@@ -19,7 +19,8 @@ export function redactKnownTokenPatterns(value: string): string {
     (match, reference: string | undefined) => (reference ? match : "[REDACTED]"),
   );
   // Scan maximal runs once; an unanchored JWT regex retries quadratically on long plain bodies.
+  // The dots that may end a sentence behind a JWT are kept.
   return prefixed.replace(/[A-Za-z0-9_.-]+/g, (word) =>
-    /^[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}$/.test(word) ? "[REDACTED]" : word,
+    word.replace(/^[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(\.*)$/, "[REDACTED]$1"),
   );
 }

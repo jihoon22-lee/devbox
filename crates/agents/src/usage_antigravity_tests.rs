@@ -24,7 +24,7 @@ fn counts(usage: &AgentUsage) -> Option<(u64, u64, u64, u64)> {
 fn task(session: Option<&str>) -> AgentTask {
     serde_json::from_value(serde_json::json!({
         "id":"a","projectId":"p","title":"t","profile":"antigravity","baseBranch":"main",
-        "branch":"agent/fix","worktreePath":"/w/fix","workdir":"/w/fix","sessionId":session,
+        "branch":"agent/fix","worktreePath":"/w/fix","location":"worktree","workdir":"/w/fix","sessionId":session,
         "terminalId":null,"state":"idle","reason":null,"attention":null,"port":20000,
         "prompt":"prompt","followUps":[],"tokens":null,"prUrl":null,"closedHow":null,
         "createdMs":0,"updatedMs":0,"closedMs":null

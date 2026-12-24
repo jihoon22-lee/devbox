@@ -11,7 +11,7 @@ async fn seed(
 ) -> AgentTask {
     let task: AgentTask = serde_json::from_value(serde_json::json!({
         "id":"tool-recovery","projectId":f.project,"title":"Owned recovery","profile":"missing","baseBranch":"main",
-        "branch":null,"worktreePath":null,"workdir":f.repo,"sessionId":null,"terminalId":terminal,
+        "branch":null,"worktreePath":null,"location":"project","workdir":f.repo,"sessionId":null,"terminalId":terminal,
         "state":state,"toolExited":exited,"reason":null,"attention":null,"port":20000,"prompt":"",
         "followUps":[],"tokens":null,"prUrl":null,"closedHow":null,"createdMs":0,"updatedMs":0,"closedMs":null
     })).expect("owned task");
@@ -186,6 +186,7 @@ async fn late_reconcile_only_touches_tasks_unchanged_since_the_first_attempt() {
     created.terminal_id = None;
     created.branch = Some("agent/created".into());
     created.worktree_path = Some(f.root.path().join("absent").to_string_lossy().into_owned());
+    created.location = crate::model::TaskLocation::Worktree;
     put(&f, created.clone()).await;
     relaunched.terminal_id = Some("new-terminal".into());
     put(&f, relaunched.clone()).await;

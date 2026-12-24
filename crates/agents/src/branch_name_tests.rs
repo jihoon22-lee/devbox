@@ -32,7 +32,7 @@ fn named(f: &Fixture, name: &str) -> CreateAgentTask {
 fn recorded(project: &str, branch: &str) -> AgentTask {
     serde_json::from_value(serde_json::json!({
         "id":"a-recorded","projectId":project,"title":"Recorded","profile":"claude",
-        "baseBranch":"main","branch":branch,"worktreePath":null,"workdir":"/owned/fixture",
+        "baseBranch":"main","branch":branch,"worktreePath":null,"location":"project","workdir":"/owned/fixture",
         "sessionId":null,"terminalId":null,"state":"closed","reason":null,"attention":null,
         "port":20000,"prompt":"","followUps":[],"tokens":null,"prUrl":null,"closedHow":null,
         "createdMs":0,"updatedMs":0,"closedMs":0
@@ -160,6 +160,13 @@ async fn a_nested_branch_takes_the_name_it_lives_under() {
     };
     let task = f.svc.create(derived).await.expect("numbered name");
     assert_eq!(task.branch.as_deref(), Some("agent/login-2"));
+    assert_eq!(task.location, TaskLocation::Worktree);
+    let inline = CreateAgentTask {
+        worktree: false,
+        ..f.request()
+    };
+    let inline = f.svc.create(inline).await.expect("project folder task");
+    assert_eq!(inline.location, TaskLocation::Project);
     f.drain().await;
     let branches = devbox_git::branches(&f.repo).await.expect("branches");
     assert!(branches.contains(&"agent/login-2".into()), "{branches:?}");

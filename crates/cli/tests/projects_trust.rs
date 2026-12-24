@@ -135,8 +135,19 @@ async fn unchanged_approval_executes_setup_test_teardown_and_survives_daemon_res
     assert!(wt.join("setup-approved").exists());
     d.restart();
     let c = d.client().await;
-    call(&c, "agents.test", json!({"id":id})).await;
+    let test = call(&c, "agents.test", json!({"id":id})).await;
     wait_file(&wt.join("test-approved")).await;
+    // A run that has not ended still uses the work folder, which a discard then keeps.
+    let run = test["runId"].as_str().expect("run");
+    runtime
+        .wait(
+            &c,
+            &project,
+            run,
+            devbox_runtime::RunState::Exited,
+            Duration::from_secs(5),
+        )
+        .await;
     let check = call(&c, "agents.discard_check", json!({"id":id})).await;
     let closed = call(
         &c,

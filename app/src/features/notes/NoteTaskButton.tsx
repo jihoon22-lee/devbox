@@ -16,7 +16,8 @@ export function NoteTaskButton({ host, text }: { host: RefObject<HTMLElement | n
             .filter((range) => !range.empty)
             .map((range) => view.state.sliceDoc(range.from, range.to))
             .join("\n") ?? "";
-        useAgentsUi.getState().setCreating(true, noteTaskPrompt(text, selected));
+        // No active folder: a tool does not start in the folder the note is in.
+        useAgentsUi.getState().setCreating(true, noteTaskPrompt(text, selected), null);
       }}
     >
       에이전트 작업 만들기

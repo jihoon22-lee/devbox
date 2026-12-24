@@ -16,6 +16,8 @@ mod discard_persistence_tests;
 mod discard_snapshot_tests;
 #[path = "hidden_index_tests.rs"]
 mod hidden_index_tests;
+#[path = "in_use_tests.rs"]
+mod in_use_tests;
 #[path = "manual_cleanup_tests.rs"]
 mod manual_cleanup_tests;
 #[path = "merge_retry_tests.rs"]
@@ -56,7 +58,7 @@ async fn action_fixture() -> (Fixture, AgentTask, PathBuf) {
     git(&wt, &["commit", "-m", "agent"]);
     let task: AgentTask = serde_json::from_value(serde_json::json!({
         "id":"review-task","projectId":fixture.project,"title":"Review","profile":"claude","baseBranch":"main",
-        "branch":"agent/review","worktreePath":wt,"workdir":wt,"sessionId":null,"terminalId":null,
+        "branch":"agent/review","worktreePath":wt,"location":"worktree","workdir":wt,"sessionId":null,"terminalId":null,
         "state":"idle","reason":null,"attention":null,"port":20000,"prompt":"owned prompt","followUps":[],
         "tokens":null,"prUrl":null,"closedHow":null,"createdMs":0,"updatedMs":0,"closedMs":null
     })).expect("owned task");
@@ -76,7 +78,12 @@ async fn action_fixture() -> (Fixture, AgentTask, PathBuf) {
 }
 
 async fn expect(fixture: &Fixture, task: &AgentTask) -> ReviewExpect {
-    let changes = fixture.svc.changes(&task.id).await.expect("review");
+    let changes = fixture
+        .svc
+        .changes(&task.id)
+        .await
+        .expect("review")
+        .expect("a task with a base");
     ReviewExpect {
         head_oid: changes.head_oid,
         base_oid: Some(changes.base_oid),
@@ -456,3 +463,6 @@ exec "$DEVBOX_REVIEW_REAL_GIT" "$@"
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[path = "owner_tests.rs"]
+mod owner_tests;

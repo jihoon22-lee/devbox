@@ -30,7 +30,11 @@ export type AgentRebaseStatus = { owned: boolean, files: Array<string>, };
 export type AgentResource = { id: string, cpuPercent: number | null, memoryBytes: number | null, };
 export type AgentResources = { items: Array<AgentResource>, };
 export type AgentState = "preparing" | "running" | "waiting" | "idle" | "failed" | "review" | "closed";
-export type AgentTask = { id: string, projectId: string, title: string, profile: string, baseBranch: string, branch: string | null, worktreePath: string | null, workdir: string, sessionId: string | null, terminalId: string | null, toolExited: boolean, state: AgentState, reason: string | null, attention: Attention | null, port: number, prompt: string, followUps: Array<FollowUp>, tokens: Tokens | null, tokensTruncated: boolean, activitySeq: number, prUrl: string | null, closedHow: CloseHow | null, createdMs: number, updatedMs: number, closedMs: number | null, closedCommits: number | null, closedHeadOid: string | null, 
+export type AgentTask = { id: string, 
+/**
+ * The project the task is listed under. Ask `owner_project` for rights.
+ */
+projectId: string | null, title: string, profile: string, baseBranch: string | null, branch: string | null, worktreePath: string | null, workdir: string, sessionId: string | null, terminalId: string | null, toolExited: boolean, state: AgentState, reason: string | null, attention: Attention | null, port: number, prompt: string, followUps: Array<FollowUp>, tokens: Tokens | null, tokensTruncated: boolean, activitySeq: number, prUrl: string | null, closedHow: CloseHow | null, createdMs: number, updatedMs: number, closedMs: number | null, closedCommits: number | null, closedHeadOid: string | null, 
 /**
  * The commit a merge close made on the base branch: the merge or squash commit, or the rebased
  * head. Recorded with the close itself; tasks merged before it was recorded have none.
@@ -46,12 +50,16 @@ startingSinceMs: number | null,
  * prompt argument (Antigravity). Tasks of the other tools, and ones started without a
  * prompt, have none.
  */
-firstInstruction?: FirstInstruction, };
+firstInstruction?: FirstInstruction, 
+/**
+ * Where the task works.
+ */
+location: TaskLocation, };
 export type AgentTest = { runId: string, };
 export type AgentUsage = { tokens: Tokens | null, truncated: boolean, };
 export type AgentsAttention = { id: string, state: AgentState, message: string, atMs?: number, seq?: number, title?: string, profile?: string, projectId?: string, };
 export type AgentsChanged = { rev: string, id: string, };
-export type AgentsError = { "code": "agents.title_invalid" } | { "code": "agents.slug_exhausted" } | { "code": "agents.not_found", "detail": { id: string, } } | { "code": "agents.project_not_found", "detail": { id: string, } } | { "code": "agents.profile_not_found", "detail": { id: string, } } | { "code": "agents.bad_state", "detail": { state: string, } } | { "code": "agents.worktree_dirty", "detail": { files: Array<string>, } } | { "code": "agents.worktree_changes_hidden" } | { "code": "agents.base_dirty", "detail": { files: Array<string>, } } | { "code": "agents.base_not_checked_out", "detail": { branch: string, } } | { "code": "agents.conflict", "detail": { files: Array<string>, } } | { "code": "agents.unmerged_commits", "detail": { count: number, } } | { "code": "agents.gh_missing" } | { "code": "agents.not_repo" } | { "code": "agents.state_changed", "detail": { head: string, base: string, unmerged: number, } } | { "code": "agents.operation_in_progress" } | { "code": "agents.unsafe_worktree" } | { "code": "agents.branch_exists", "detail": { branch: string, } } | { "code": "agents.worktree_add_partial", "detail": { branch: string, path: string, path_exists: boolean, branch_exists: boolean | null, worktree_registered: boolean | null, } } | { "code": "agents.invalid_input" } | { "code": "agents.session_missing" } | { "code": "agents.session_metadata", "detail": { diagnostic: Diagnostic, } } | { "code": "agents.input_too_large", "detail": { limit_bytes: number, } } | { "code": "agents.control_characters" } | { "code": "agents.pr_title_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.squash_message_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.teardown_command_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.teardown_command_invalid" } | { "code": "agents.teardown_failed", "detail": { index: number, exit_code: number | null, } } | { "code": "agents.worktree_has_submodules", "detail": { path: string, } } | { "code": "agents.delivery_unknown" } | { "code": "agents.awaiting_input" } | { "code": "agents.tool_starting" } | { "code": "agents.claude_conversation_unavailable" } | { "code": "agents.resume_unavailable" } | { "code": "agents.review_unavailable" } | { "code": "agents.discard_snapshot_unavailable", "detail": { reason: string, } } | { "code": "agents.list_changed" } | { "code": "agents.project_trust_required", "detail": { id: string, } } | { "code": "agents.tool_missing", "detail": { command: string, } } | { "code": "agents.work_folder_required", "detail": { tool: string, } } | { "code": "agents.hooks_folder_exists", "detail": { path: string, } } | { "code": "agents.first_instruction_command", "detail": { tool: string, } } | { "code": "agents.prompt_option", "detail": { tool: string, } } | { "code": "agents.copy_failed", "detail": { path: string | null, reason: string, } } | { "code": "agents.pane_capture_unavailable" } | { "code": "agents.exit_command_blocked", "detail": { command: string, } };
+export type AgentsError = { "code": "agents.title_invalid" } | { "code": "agents.title_changed", "detail": { title: string, } } | { "code": "agents.request_reused", "detail": { title: string, } } | { "code": "agents.slug_exhausted" } | { "code": "agents.folder_invalid", "detail": { path: string, } } | { "code": "agents.folder_private", "detail": { path: string, } } | { "code": "agents.not_found", "detail": { id: string, } } | { "code": "agents.project_not_found", "detail": { id: string, } } | { "code": "agents.profile_not_found", "detail": { id: string, } } | { "code": "agents.bad_state", "detail": { state: string, } } | { "code": "agents.worktree_dirty", "detail": { files: Array<string>, } } | { "code": "agents.worktree_changes_hidden" } | { "code": "agents.base_dirty", "detail": { files: Array<string>, } } | { "code": "agents.base_not_checked_out", "detail": { branch: string, } } | { "code": "agents.conflict", "detail": { files: Array<string>, } } | { "code": "agents.unmerged_commits", "detail": { count: number, } } | { "code": "agents.gh_missing" } | { "code": "agents.not_repo" } | { "code": "agents.not_in_project" } | { "code": "agents.no_base_branch" } | { "code": "agents.state_changed", "detail": { head: string, base: string, unmerged: number, } } | { "code": "agents.operation_in_progress" } | { "code": "agents.unsafe_worktree" } | { "code": "agents.folder_in_use", "detail": { users: Array<FolderUser>, total: number, } } | { "code": "agents.folder_use_unknown" } | { "code": "agents.branch_exists", "detail": { branch: string, } } | { "code": "agents.worktree_add_partial", "detail": { branch: string, path: string, path_exists: boolean, branch_exists: boolean | null, worktree_registered: boolean | null, } } | { "code": "agents.invalid_input" } | { "code": "agents.session_missing" } | { "code": "agents.session_metadata", "detail": { diagnostic: Diagnostic, } } | { "code": "agents.input_too_large", "detail": { limit_bytes: number, } } | { "code": "agents.control_characters" } | { "code": "agents.pr_title_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.squash_message_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.teardown_command_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.teardown_command_invalid" } | { "code": "agents.teardown_failed", "detail": { index: number, exit_code: number | null, } } | { "code": "agents.worktree_has_submodules", "detail": { path: string, } } | { "code": "agents.delivery_unknown" } | { "code": "agents.awaiting_input" } | { "code": "agents.tool_starting" } | { "code": "agents.claude_conversation_unavailable" } | { "code": "agents.resume_unavailable" } | { "code": "agents.review_unavailable" } | { "code": "agents.tool_running" } | { "code": "agents.close_unavailable" } | { "code": "agents.discard_snapshot_unavailable", "detail": { reason: string, } } | { "code": "agents.list_changed" } | { "code": "agents.project_trust_required", "detail": { id: string, } } | { "code": "agents.tool_missing", "detail": { command: string, } } | { "code": "agents.work_folder_required", "detail": { tool: string, } } | { "code": "agents.hooks_folder_exists", "detail": { path: string, } } | { "code": "agents.first_instruction_command", "detail": { tool: string, } } | { "code": "agents.prompt_option", "detail": { tool: string, } } | { "code": "agents.copy_failed", "detail": { path: string | null, reason: string, } } | { "code": "agents.pane_capture_unavailable" } | { "code": "agents.exit_command_blocked", "detail": { command: string, } };
 export type AgentsList = { rev: string, items: Array<AgentTask>, nextAfterId?: string, };
 export type ApiError = { "code": "api.invalid_header", "detail": { index: number, field: string, reason: string, } } | { "code": "api.invalid_cookie", "detail": { index: number, reason: string, } } | { "code": "api.invalid_url", "detail": { reason: string, } } | { "code": "api.invalid_method" } | { "code": "api.invalid_body", "detail": { reason: string, } } | { "code": "api.invalid_input", "detail": { field: string, reason: string, } } | { "code": "api.variable_missing", "detail": { names: Array<string>, } } | { "code": "api.secret_missing", "detail": { names: Array<string>, } } | { "code": "secrets_locked" } | { "code": "secrets.key_mismatch" } | { "code": "api.file_missing", "detail": { part: number, } } | { "code": "api.too_large", "detail": { limit: number, } } | { "code": "api.redaction_failed", "detail": { reason: string, } } | { "code": "api.tls_invalid", "detail": { reason: string, } } | { "code": "api.oauth_failed", "detail": { stage: string, } } | { "code": "api.network", "detail": { kind: string, } } | { "code": "api.stream_unsupported" } | { "code": "api.stream_rejected", "detail": { status: number, reason: string, } } | { "code": "api.too_many_streams", "detail": { limit: number, } } | { "code": "api.history_not_found" } | { "code": "api.response_export_failed", "detail": { reason: string, } } | { "code": "api.collection_path_invalid" } | { "code": "api.collection_conflict", "detail": { digest: string | null, } } | { "code": "api.collection_too_large", "detail": { limit: number, } } | { "code": "api.collection_not_found" } | { "code": "api.storage_sensitive_body" } | { "code": "api.project_not_found" } | { "code": "api.grpc", "detail": { reason: string, } } | { "code": "api.review_required" } | { "code": "api.mcp", "detail": { reason: string, } };
 export type AppMs = { app: string, ms: number, };
@@ -105,9 +113,19 @@ offBase?: Array<string>,
  * Git removes such a folder only with force, which devbox never uses, so neither it nor its
  * branch is offered: the list names it with how to remove it.
  */
-submodules?: Array<string>, };
+submodules?: Array<string>, 
+/**
+ * Work folders that would be offered but something is inside; neither they nor their
+ * branches are.
+ */
+inUse?: Array<UsedFolder>, };
 export type CloneProject = { url: string, dir: string | null, };
-export type CloseHow = "merged" | "pullRequest" | "discarded" | "archived";
+export type CloseAgent = { id: string, 
+/**
+ * Only a confirmation that showed the tool running sends true.
+ */
+stopRunning: boolean, };
+export type CloseHow = "merged" | "pullRequest" | "discarded" | "archived" | "ended";
 export type CloseSession = { id: string, };
 export type CollectionExpect = { "kind": "digest", digest: string, } | { "kind": "absent" };
 export type CollectionFile = { path: string, size: number, digest: string | null, 
@@ -301,6 +319,49 @@ atMs: number,
  */
 reason?: FirstInstructionReason, };
 export type FirstInstructionReason = "unobserved";
+export type FolderChange = { path: string, status: FolderChangeStatus, 
+/**
+ * A configured filter applies, which did not run.
+ */
+filtered: boolean, 
+/**
+ * Another Git repository inside the folder.
+ */
+repository: boolean, 
+/**
+ * A symbolic link or a submodule on disk now: neither has a content to read.
+ */
+link: boolean, submodule: boolean, };
+export type FolderChangeStatus = "added" | "modified" | "deleted" | "conflicted" | "untracked";
+export type FolderChanges = { items: Array<FolderChange>, truncated: boolean, };
+export type FolderCursor = { after: string, rev: string, };
+export type FolderEntry = { name: string, kind: EntryKind, };
+export type FolderFile = { text: string | null, size: number, unreadable: ReadOnlyReason | null, };
+export type FolderFileQuery = { view: string, path: string, };
+export type FolderFind = { view: string, query: string, 
+/**
+ * 1 to 200.
+ */
+limit: number, };
+export type FolderHit = { path: string, kind: EntryKind, };
+export type FolderHits = { items: Array<FolderHit>, 
+/**
+ * The folder holds more files than are searched.
+ */
+truncated: boolean, };
+export type FolderPatch = { patch: string, truncated: boolean, 
+/**
+ * The partial clone has not downloaded what the patch needs.
+ */
+missing: boolean, };
+export type FolderTarget = { "task": string } | { "session": string };
+export type FolderTree = { entries: Array<FolderEntry>, nextCursor: FolderCursor | null, };
+export type FolderTreeQuery = { view: string, dir: string, showHidden: boolean, cursor: FolderCursor | null, };
+export type FolderUser = { kind: FolderUserKind, id: string, name: string, };
+export type FolderUserKind = "agent" | "terminal" | "run";
+export type FolderView = { id: string, path: string, git: boolean, };
+export type FolderViewRef = { view: string, };
+export type FoldersError = { "code": "folders.source_not_found" } | { "code": "folders.gone", "detail": { path: string, } } | { "code": "folders.private", "detail": { path: string, } } | { "code": "folders.not_found" } | { "code": "folders.entry_not_found" } | { "code": "folders.state_changed" } | { "code": "folders.limit_exceeded" } | { "code": "folders.invalid_input" } | { "code": "folders.no_permission" } | { "code": "folders.not_repo" } | { "code": "folders.git_unsupported" } | { "code": "folders.git_failed" } | { "code": "folders.diff_too_large" } | { "code": "folders.diff_not_text" };
 export type FollowUp = { atMs: number, text: string, instructionId?: string, delivery?: InstructionDelivery, };
 export type GetAgent = { id: string, };
 export type GetAgentPatch = { id: string, path: string, };
@@ -739,6 +800,7 @@ export type SessionLink = { projectId: string | null, };
 export type SessionList = { rev: string, items: Array<TerminalSession>, nextAfterId?: string, };
 export type SessionOrigin = "direct" | "launch";
 export type SetActivityAliases = { id: string, expected: Array<string>, aliases: Array<string>, };
+export type SetAgentTitle = { id: string, title: string, expect: TitleExpect, };
 export type SetFavorite = { id: string, favorite: boolean, };
 export type SetRules = { rules: PrivacyRules, 
 /**
@@ -780,8 +842,18 @@ url: string, headers: Array<HeaderRow>, tls: TlsOptions, env: EnvSnapshot,
  * 첫 연결부터 보낼 `Last-Event-ID`(재연결은 마지막으로 받은 id를 쓴다).
  */
 lastEventId: string | null, origin: RequestOrigin | null, };
+export type StartAgentTask = { 
+/**
+ * Chosen by the app: 1 to 128 bytes of letters, digits, `-` and `_`.
+ */
+requestId: string, target: StartTarget, 
+/**
+ * Left out or blank, the daemon names the task from the instruction.
+ */
+title: string | null, profile: string, prompt: string, };
 export type StartLimit = { burst: number, intervalSec: number, };
 export type StartRun = { projectId: string, id: string, worktree: string | null, };
+export type StartTarget = { "kind": "project", projectId: string, } | { "kind": "worktree", projectId: string, baseBranch: string | null, branch: string | null, } | { "kind": "managed", projectId: string | null, } | { "kind": "directory", path: string, projectId: string | null, };
 export type StartupProblem = { "kind": "configFile", file: string, message: string, } | { "kind": "configSection", file: string, section: string, message: string, effect: SectionEffect, } | { "kind": "agentsReconcile", message: string, } | { "kind": "activityRules", file: string, message: string, local: boolean, };
 export type StashEntry = { oid: string, reference: string, subject: string, };
 export type Status = "ok" | "warn" | "fail";
@@ -806,6 +878,7 @@ export type TakeDocument = { key: DocKey, windowId: string,
  */
 policy?: DocPolicy, };
 export type TaskDef = { id: string, command: string, cwd: string | null, env: { [key in string]: string }, target: RunTarget, dependsOn: Array<string>, worktree: string | null, secrets: Array<string>, };
+export type TaskLocation = "managed" | "directory" | "project" | "worktree";
 export type TemplateItem = { name: string, path: string, };
 export type TemplateProblem = "not_found" | "unknown_placeholder" | "invalid_content" | "invalid_target" | "invalid_title" | "invalid_date" | "invalid_time" | "output_too_large";
 export type Templates = { items: Array<TemplateItem>, };
@@ -826,6 +899,7 @@ export type TerminalSession = { id: string, projectId: string | null, title: str
  */
 currentPath?: string, };
 export type TextEdit = { fromUtf16: number, toUtf16: number, text: string, };
+export type TitleExpect = { title: string, };
 export type TitleMs = { app: string, title: string, ms: number, };
 export type TlsOptions = { verify: boolean, caPath: string | null, clientCertPath: string | null, clientKeyPath: string | null, };
 export type Tokens = { input: number, output: number, cacheRead: number, cacheWrite: number, };
@@ -866,6 +940,7 @@ projectsUnavailable: boolean, reason?: UnitsUnavailableReason, items: Array<User
 truncated: boolean, };
 export type UnitsUnavailableReason = "cliMissing" | "managerUnavailable";
 export type Upstream = { remote: string, destinationRef: string, };
+export type UsedFolder = { path: string, users: Array<FolderUser>, total: number, };
 export type UserUnitInfo = { name: string, description: string, loadState: string, activeState: string, subState: string, kind: UserUnitKind, 
 /**
  * A timer's next run. One that counts from boot or from its last run is converted to
@@ -929,9 +1004,10 @@ export interface Methods {
   "activity.rules": { kind: "query"; confirm: "none"; params: NoParams; result: RulesView; error: ActivityError };
   "activity.set_rules": { kind: "mutation"; confirm: "none"; params: SetRules; result: RulesRev; error: ActivityError };
   "activity.status": { kind: "query"; confirm: "none"; params: NoParams; result: ActivityStatus; error: ActivityError };
-  "agents.changes": { kind: "query"; confirm: "none"; params: GetAgent; result: AgentChanges; error: AgentsError };
+  "agents.changes": { kind: "query"; confirm: "none"; params: GetAgent; result: AgentChanges | null; error: AgentsError };
   "agents.cleanup": { kind: "mutation"; confirm: "always"; params: CleanupAgents; result: Done; error: AgentsError };
   "agents.cleanup_candidates": { kind: "query"; confirm: "none"; params: CleanupCandidates; result: CleanupOptions; error: AgentsError };
+  "agents.close": { kind: "mutation"; confirm: "always"; params: CloseAgent; result: AgentTask; error: AgentsError };
   "agents.commits": { kind: "query"; confirm: "none"; params: GetAgent; result: AgentCommits; error: AgentsError };
   "agents.create": { kind: "mutation"; confirm: "none"; params: CreateAgentTask; result: AgentTask; error: AgentsError };
   "agents.discard": { kind: "mutation"; confirm: "always"; params: DiscardAgent; result: AgentTask; error: AgentsError };
@@ -952,6 +1028,8 @@ export interface Methods {
   "agents.resume": { kind: "mutation"; confirm: "none"; params: GetAgent; result: AgentTask; error: AgentsError };
   "agents.review": { kind: "mutation"; confirm: "none"; params: GetAgent; result: AgentTask; error: AgentsError };
   "agents.send": { kind: "mutation"; confirm: "none"; params: SendToAgent; result: AgentTask; error: AgentsError };
+  "agents.set_title": { kind: "mutation"; confirm: "none"; params: SetAgentTitle; result: AgentTask; error: AgentsError };
+  "agents.start": { kind: "mutation"; confirm: "none"; params: StartAgentTask; result: AgentTask; error: AgentsError };
   "agents.test": { kind: "mutation"; confirm: "none"; params: GetAgent; result: AgentTest; error: AgentsError };
   "agents.usage": { kind: "query"; confirm: "none"; params: GetAgent; result: AgentUsage; error: AgentsError };
   "api.collection_delete": { kind: "mutation"; confirm: "always"; params: DeleteFile; result: Done; error: ApiError };
@@ -989,6 +1067,12 @@ export interface Methods {
   "files.preview": { kind: "query"; confirm: "none"; params: PreviewFile; result: SourcePreview; error: FilesError };
   "files.stat": { kind: "query"; confirm: "none"; params: FileKey; result: EntryInfo; error: FilesError };
   "files.tree": { kind: "query"; confirm: "none"; params: FileTreeQuery; result: FileTree; error: FilesError };
+  "folders.changes": { kind: "query"; confirm: "none"; params: FolderViewRef; result: FolderChanges; error: FoldersError };
+  "folders.find": { kind: "query"; confirm: "none"; params: FolderFind; result: FolderHits; error: FoldersError };
+  "folders.open": { kind: "query"; confirm: "none"; params: FolderTarget; result: FolderView; error: FoldersError };
+  "folders.patch": { kind: "query"; confirm: "none"; params: FolderFileQuery; result: FolderPatch; error: FoldersError };
+  "folders.read": { kind: "query"; confirm: "none"; params: FolderFileQuery; result: FolderFile; error: FoldersError };
+  "folders.tree": { kind: "query"; confirm: "none"; params: FolderTreeQuery; result: FolderTree; error: FoldersError };
   "git.blame": { kind: "query"; confirm: "none"; params: GitPathQuery; result: Array<BlameLine>; error: SourceGitError };
   "git.branch_delete": { kind: "mutation"; confirm: "always"; params: GitBranchDeleteParams; result: Done; error: SourceGitError };
   "git.branches": { kind: "query"; confirm: "none"; params: GitTargetQuery; result: Array<SourceBranch>; error: SourceGitError };
@@ -1153,6 +1237,7 @@ export const METHOD_INFO = {
   "agents.changes": { kind: "query", confirm: "none" },
   "agents.cleanup": { kind: "mutation", confirm: "always" },
   "agents.cleanup_candidates": { kind: "query", confirm: "none" },
+  "agents.close": { kind: "mutation", confirm: "always" },
   "agents.commits": { kind: "query", confirm: "none" },
   "agents.create": { kind: "mutation", confirm: "none" },
   "agents.discard": { kind: "mutation", confirm: "always" },
@@ -1173,6 +1258,8 @@ export const METHOD_INFO = {
   "agents.resume": { kind: "mutation", confirm: "none" },
   "agents.review": { kind: "mutation", confirm: "none" },
   "agents.send": { kind: "mutation", confirm: "none" },
+  "agents.set_title": { kind: "mutation", confirm: "none" },
+  "agents.start": { kind: "mutation", confirm: "none" },
   "agents.test": { kind: "mutation", confirm: "none" },
   "agents.usage": { kind: "query", confirm: "none" },
   "api.collection_delete": { kind: "mutation", confirm: "always" },
@@ -1210,6 +1297,12 @@ export const METHOD_INFO = {
   "files.preview": { kind: "query", confirm: "none" },
   "files.stat": { kind: "query", confirm: "none" },
   "files.tree": { kind: "query", confirm: "none" },
+  "folders.changes": { kind: "query", confirm: "none" },
+  "folders.find": { kind: "query", confirm: "none" },
+  "folders.open": { kind: "query", confirm: "none" },
+  "folders.patch": { kind: "query", confirm: "none" },
+  "folders.read": { kind: "query", confirm: "none" },
+  "folders.tree": { kind: "query", confirm: "none" },
   "git.blame": { kind: "query", confirm: "none" },
   "git.branch_delete": { kind: "mutation", confirm: "always" },
   "git.branches": { kind: "query", confirm: "none" },
@@ -1350,6 +1443,7 @@ export const RPC_ERROR_CODES = [
   "agents.base_not_checked_out",
   "agents.branch_exists",
   "agents.claude_conversation_unavailable",
+  "agents.close_unavailable",
   "agents.conflict",
   "agents.control_characters",
   "agents.copy_failed",
@@ -1357,12 +1451,18 @@ export const RPC_ERROR_CODES = [
   "agents.discard_snapshot_unavailable",
   "agents.exit_command_blocked",
   "agents.first_instruction_command",
+  "agents.folder_in_use",
+  "agents.folder_invalid",
+  "agents.folder_private",
+  "agents.folder_use_unknown",
   "agents.gh_missing",
   "agents.hooks_folder_exists",
   "agents.input_too_large",
   "agents.invalid_input",
   "agents.list_changed",
+  "agents.no_base_branch",
   "agents.not_found",
+  "agents.not_in_project",
   "agents.not_repo",
   "agents.operation_in_progress",
   "agents.pane_capture_unavailable",
@@ -1371,6 +1471,7 @@ export const RPC_ERROR_CODES = [
   "agents.project_not_found",
   "agents.project_trust_required",
   "agents.prompt_option",
+  "agents.request_reused",
   "agents.resume_unavailable",
   "agents.review_unavailable",
   "agents.session_metadata",
@@ -1381,8 +1482,10 @@ export const RPC_ERROR_CODES = [
   "agents.teardown_command_invalid",
   "agents.teardown_command_too_long",
   "agents.teardown_failed",
+  "agents.title_changed",
   "agents.title_invalid",
   "agents.tool_missing",
+  "agents.tool_running",
   "agents.tool_starting",
   "agents.unmerged_commits",
   "agents.unsafe_worktree",
@@ -1450,6 +1553,20 @@ export const RPC_ERROR_CODES = [
   "files.not_found",
   "files.out_of_scope",
   "files.state_changed",
+  "folders.diff_not_text",
+  "folders.diff_too_large",
+  "folders.entry_not_found",
+  "folders.git_failed",
+  "folders.git_unsupported",
+  "folders.gone",
+  "folders.invalid_input",
+  "folders.limit_exceeded",
+  "folders.no_permission",
+  "folders.not_found",
+  "folders.not_repo",
+  "folders.private",
+  "folders.source_not_found",
+  "folders.state_changed",
   "git.conflict_partial",
   "git.conflict_stale",
   "git.invalid_target",

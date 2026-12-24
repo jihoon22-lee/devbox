@@ -390,6 +390,21 @@ async fn a_dead_pane_has_no_folder_though_its_number_names_a_process() {
         .new_session("live", &folder, Some("sleep 30"), &[])
         .await
         .expect("owned fixture session");
+    // On a slow machine the pane may not stand in its folder yet: wait for the program.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while owned
+            .tmux
+            .list()
+            .await
+            .expect("list")
+            .iter()
+            .any(|row| row.name == "live" && row.command == "tmux")
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the program starts");
     let pid = owned
         .tmux
         .run_utf8(&["display-message", "-p", "-t", "=live:", "#{pane_pid}"])

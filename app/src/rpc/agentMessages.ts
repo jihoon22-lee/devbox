@@ -3,6 +3,8 @@ import {
   field,
   files,
   firstInstructionCommand,
+  folderInUse,
+  folderUseUnknown,
   hooksFolderExists,
   launchWorkFolderRequired,
   type Message,
@@ -130,6 +132,9 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     title: "하위 모듈이 있는 작업 폴더는 devbox가 지우지 않습니다.",
     action: `${WORKTREE_DELETE_WARNING} 하위 모듈의 변경은 커밋하고 커밋은 push한 뒤 프로젝트 폴더의 터미널에서 git worktree remove --force ${path(d) ? shellQuote(path(d)) : "<폴더>"}로 직접 지우세요.`,
   }),
+  // For a discard. A closed task's cleanup says its own next step (`cleanupMessages.ts`).
+  "agents.folder_in_use": (d) => folderInUse(d, "다시 시도하세요."),
+  "agents.folder_use_unknown": folderUseUnknown("다시 시도하세요."),
   "agents.delivery_unknown": {
     title: "지시 전달 결과를 확인할 수 없습니다.",
     action: "터미널을 확인한 뒤 새 지시를 보내세요. 자동으로 다시 보내지 않습니다.",
@@ -155,6 +160,14 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     title: "에이전트를 이어서 실행할 수 없습니다.",
     action: "이전 도구 실행을 확인할 수 없습니다. 새 작업을 만들어 주세요.",
   },
+  "agents.tool_running": {
+    title: "도구가 아직 실행 중입니다.",
+    action: "도구까지 끝내려면 확인 창에서 [세션 끝내기]를 누르세요.",
+  },
+  "agents.close_unavailable": {
+    title: "이 작업은 폐기나 병합으로 닫습니다.",
+    action: "작업을 다시 열어 확인해 주세요.",
+  },
   "agents.review_unavailable": {
     title: "고정된 검토 객체를 찾을 수 없습니다.",
     action: "저장된 작업과 커밋 기록은 유지됩니다. Git 객체 보관 상태를 확인해 주세요.",
@@ -168,6 +181,8 @@ export const AGENT_MESSAGES: Messages<Domain> = {
             title: "삭제할 파일의 상태를 확인하지 못했습니다.",
             action: "파일을 읽을 수 있는지와 크기를 확인한 뒤 다시 검토하세요.",
           },
+  "agents.not_in_project": { title: "프로젝트에서 시작한 작업이 아니라 이 동작을 쓸 수 없습니다." },
+  "agents.no_base_branch": { title: "기준 브랜치가 없는 작업이라 이 동작을 쓸 수 없습니다." },
   "agents.list_changed": { title: "목록을 읽는 동안 작업이 바뀌었습니다.", action: "목록을 다시 확인해 주세요." },
   "agents.project_trust_required": {
     title: "프로젝트 명령 실행 승인이 필요합니다.",
@@ -226,6 +241,22 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     title: "에이전트 작업 제목을 확인해 주세요.",
     action: "120자 이내의 제목을 입력해 주세요.",
   },
+  "agents.title_changed": (d) => ({
+    title: `그사이 제목이 바뀌었습니다: ${field(d, "title")}`,
+    action: "그래도 고치려면 다시 저장하세요.",
+  }),
+  "agents.request_reused": (d) => ({
+    title: `이 요청으로 이미 시작한 작업이 있습니다: ${field(d, "title")}`,
+    action: "지금 내용으로 따로 시작하려면 [시작]을 다시 누르세요.",
+  }),
+  "agents.folder_invalid": (d) => ({
+    title: `폴더를 열 수 없습니다: ${field(d, "path")}`,
+    action: "WSL 안에 있고 열 권한이 있는 폴더인지 확인해 주세요.",
+  }),
+  "agents.folder_private": (d) => ({
+    title: `Devbox가 쓰는 폴더에서는 시작할 수 없습니다: ${field(d, "path")}`,
+    action: "다른 폴더를 선택하세요.",
+  }),
   "agents.slug_exhausted": {
     title: "같은 이름의 에이전트 작업이 너무 많습니다.",
     action: "다른 제목을 입력하거나 브랜치 이름을 직접 입력해 주세요.",

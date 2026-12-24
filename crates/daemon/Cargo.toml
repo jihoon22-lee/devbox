@@ -13,6 +13,7 @@ devbox-api.workspace = true
 devbox-core.workspace = true
 devbox-deps.workspace = true
 devbox-documents.workspace = true
+devbox-folders.workspace = true
 devbox-git.workspace = true
 devbox-lsp.workspace = true
 devbox-notes.workspace = true

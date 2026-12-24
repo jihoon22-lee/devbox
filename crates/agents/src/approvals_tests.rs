@@ -9,7 +9,7 @@ struct Hooks {
 }
 impl Hooks {
     fn new() -> Self {
-        let task = serde_json::from_str(r#"{"id":"a","projectId":"p","title":"x","profile":"claude","baseBranch":"main","branch":null,"worktreePath":null,"workdir":"/owned","sessionId":null,"terminalId":"term","state":"running","reason":null,"attention":null,"port":20000,"prompt":"","followUps":[],"tokens":null,"prUrl":null,"closedHow":null,"createdMs":0,"updatedMs":0,"closedMs":null}"#).expect("owned fixture");
+        let task = serde_json::from_str(r#"{"id":"a","projectId":"p","title":"x","profile":"claude","baseBranch":"main","branch":null,"worktreePath":null,"location":"project","workdir":"/owned","sessionId":null,"terminalId":"term","state":"running","reason":null,"attention":null,"port":20000,"prompt":"","followUps":[],"tokens":null,"prUrl":null,"closedHow":null,"createdMs":0,"updatedMs":0,"closedMs":null}"#).expect("owned fixture");
         Self {
             approvals: Approvals::default(),
             task,

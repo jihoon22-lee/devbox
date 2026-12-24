@@ -369,8 +369,12 @@ export function FolderDialog(props: {
 - 파일은 `crates/documents/src/scope.rs`처럼 연 폴더에서부터 링크를 따라가지 않고 연다. 크기와 이진 파일 제한은 기존 미리보기를 따른다. Devbox의 데이터·상태·실행 파일과 unit(`knowledge.rs`의 `private`)은 홈에서 연 보기에서도 목록·내용·변경에 넣지 않는다.
 - **Git 조회.** `crates/git/src/run.rs`의 실행을 재사용하고 연 폴더 아래의 변경만 보인다. 지금의 변경 목록(`git diff --name-status`)은 쓰지 않는다. Git 2.53의 시험 저장소에서 이 명령은 `GIT_OPTIONAL_LOCKS=0`에서도 색인을 고쳐 쓰고 `post-index-change` hook과 하위 모듈의 필터를 실행했다.
   - 목록은 `git status --porcelain=v2 --ignore-submodules=dirty`로, 내용은 `PATCH_DIFF`에 같은 하위 모듈 옵션을 더해 읽는다. 둘 다 `core.hooksPath=/dev/null`과 `GIT_NO_LAZY_FETCH=1`로 실행한다. 받아 오지 않은 객체가 있으면 그 파일의 내용만 볼 수 없다고 알린다. `GIT_NO_LAZY_FETCH`를 모르는 옛 Git에서는 부분 복제 저장소의 변경을 열지 않는다.
-  - clean 필터는 저장소 설정과 전역 설정(Git LFS 등) 어디에 있든 실행하지 않는다. 설정된 필터 이름을 모두 읽어 `clean`과 `process`는 비우고 `required`는 끈 값을 환경 변수 `GIT_CONFIG_KEY_n`·`GIT_CONFIG_VALUE_n`으로 덮는다. `-c`로는 이름에 `=`가 든 필터를 덮지 못했다. 필터를 쓰는 파일은 바뀌지 않았어도 바뀐 것으로 보일 수 있다고 알린다.
+  - clean 필터는 저장소 설정과 전역 설정(Git LFS 등) 어디에 있든 실행하지 않는다. 설정된 필터 이름을 모두 읽어 `clean`과 `process`는 비우고 `required`는 끈 값을 환경 변수 `GIT_CONFIG_KEY_n`·`GIT_CONFIG_VALUE_n`으로 덮는다. `-c`로는 이름에 `=`가 든 필터를 덮지 못했다. 필터를 쓰는 파일은 바뀌지 않았어도 바뀐 것으로 보일 수 있다고 알린다. 필터를 비울 수 없는 옛 Git(2.31 미만)에 필터가 설정돼 있으면 변경을 열지 않는다.
 - 검색 색인, 파일 감시, 언어 서버, 작업 자동 감지에 넣지 않는다. `folders.find`는 [`@` 자동 완성](05-agent-experience.md)에 쓴다. 등록한 프로젝트의 작업도 본 폴더가 아니라 그 작업의 실제 폴더에서 찾는다. Git 폴더에서는 `git ls-files`로 추적 중인 파일과 무시하지 않은 새 파일을 찾고, 그 밖의 폴더는 직접 훑는다. 폴더는 찾은 경로에서 뽑는다. 홈처럼 큰 폴더에서도 파일 20,000개에서 멈추고 일부 결과임을 알린다. 편집하려면 [프로젝트로 등록]을 누른다.
+
+### 상세화 (2026-12-23)
+
+[과제 3.0~3.14](tasks/pr03-ws-01.md). 구현 전 독립 검토 한 번에서 차단 1건·중요 5건·사소 11건을 받아 모두 반영했다.
 
 ## UI-01 · PR04 · 공통 탭과 분할
 

@@ -43,7 +43,7 @@ async fn resolve(s: &Services, target: &SourceTarget) -> R<PathBuf> {
             .get(id)
             .await
             .map_err(|_| SourceGitError::InvalidTarget)?;
-        if task.project_id != target.project_id {
+        if task.owner_project().ok() != Some(target.project_id.as_str()) {
             return Err(SourceGitError::InvalidTarget.into());
         }
         s.agents

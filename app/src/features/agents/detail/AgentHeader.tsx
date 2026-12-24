@@ -3,12 +3,13 @@ import { useRpcQuery } from "../../../rpc/query";
 import { Button } from "../../../ui";
 import { AgentStateMark } from "../AgentStateMark";
 import type { AgentTask } from "../model";
-import { attentionNote, failureLabel } from "../model";
+import { attentionNote, failureLabel, ownerProject, repeatKind } from "../model";
 import { TokenMetrics } from "../TokenMetrics";
 import { useAgentsUi } from "../ui";
 import { CleanupNotice } from "./CleanupNotice";
 import s from "./Detail.module.css";
 import { openAgentPr } from "./links";
+import { TitleEditor } from "./TitleEditor";
 
 function elapsed(seconds: number) {
   const minutes = Math.floor(seconds / 60);
@@ -19,7 +20,8 @@ function elapsed(seconds: number) {
 }
 export function AgentHeader({
   task,
-  projectName,
+  place,
+  folder,
   toolName,
   now,
   resource,
@@ -27,7 +29,10 @@ export function AgentHeader({
   popout = false,
 }: {
   task: AgentTask;
-  projectName: string;
+  /** The project or folder the task is shown under (`taskPlace`). */
+  place: string;
+  /** A folder task's folder (`taskFolder`), named beside a linked project. */
+  folder?: string;
   toolName: string;
   now: number;
   resource?: Methods["agents.resources"]["result"]["items"][number];
@@ -42,14 +47,23 @@ export function AgentHeader({
   return (
     <header className={s.header}>
       <div className={s.heading}>
-        <h1>{task.title}</h1>
-        {/* Open or closed: only fills the new task form with the first prompt and the project. [시작] starts it.
+        <TitleEditor key={task.id} task={task} />
+        {/* Open or closed: only fills the new task form with the first prompt, the place and the project. [시작] starts it.
             Not in a popout: the form opens the new task in the window it started from, which would turn the
             popout into the agents page. */}
         {!popout && (
           <Button
             size="sm"
-            onClick={() => useAgentsUi.getState().setCreating(true, { prompt: task.prompt, projectId: task.projectId })}
+            className={s.repeat}
+            onClick={() =>
+              useAgentsUi.getState().setCreating(true, {
+                prompt: task.prompt,
+                kind: repeatKind(task),
+                projectId: task.projectId,
+                // A folder of its own is made anew; a chosen folder is the same one.
+                ...(task.location === "directory" ? { path: task.workdir } : {}),
+              })
+            }
           >
             같은 지시로 새 작업
           </Button>
@@ -57,8 +71,9 @@ export function AgentHeader({
       </div>
       <div className={s.identity}>
         <AgentStateMark state={task.state} firstInstruction={task.firstInstruction} />
-        <span>{projectName}</span>
-        <span>{task.branch ?? task.baseBranch}</span>
+        <span title={task.workdir}>{place}</span>
+        {folder && folder !== place && <span title={task.workdir}>{folder}</span>}
+        {(task.branch ?? task.baseBranch) && <span>{task.branch ?? task.baseBranch}</span>}
         <span>{toolName}</span>
       </div>
       <div className={s.metrics}>
@@ -81,7 +96,9 @@ export function AgentHeader({
               ? "PR 생성"
               : task.closedHow === "archived"
                 ? "목록에서 정리"
-                : "폐기"}{" "}
+                : task.closedHow === "ended" || task.location !== "worktree"
+                  ? "끝냄"
+                  : "폐기"}{" "}
           · {new Date(task.closedMs ?? task.updatedMs).toLocaleString("ko")}
           {task.prUrl && (
             <Button size="sm" onClick={() => openAgentPr(task.prUrl!)}>
@@ -90,7 +107,7 @@ export function AgentHeader({
           )}
         </p>
       )}
-      {task.cleanupError && <CleanupNotice error={task.cleanupError} projectId={task.projectId} popout={popout} />}
+      {task.cleanupError && <CleanupNotice error={task.cleanupError} projectId={ownerProject(task)} popout={popout} />}
     </header>
   );
 }

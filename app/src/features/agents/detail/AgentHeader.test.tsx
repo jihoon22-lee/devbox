@@ -10,7 +10,7 @@ import { useAgentsUi } from "../ui";
 import { AgentHeader } from "./AgentHeader";
 
 test.each(["running", "idle", "closed"] as const)(
-  "[같은 지시로 새 작업] on a %s task opens the new task form with only its first prompt and project",
+  "[같은 지시로 새 작업] on a %s task opens the new task form with only its first prompt, place and project",
   async (state) => {
     useAgentsUi.getState().setCreating(false);
     const wire = new ProjectWire();
@@ -23,7 +23,7 @@ test.each(["running", "idle", "closed"] as const)(
             prompt: "원래 지시",
             followUps: [{ atMs: 2000, text: "이어서 보낸 지시", delivery: "delivered" }],
           }}
-          projectName="family"
+          place="family"
           toolName="Codex"
           now={999999}
         />
@@ -31,9 +31,12 @@ test.each(["running", "idle", "closed"] as const)(
     );
     try {
       await userEvent.click(screen.getByRole("button", { name: "같은 지시로 새 작업" }));
-      // Title, base branch and work folder keep the form's own defaults; nothing is started from here.
-      expect(useAgentsUi.getState()).toMatchObject({ creating: true, draft: { prompt: "원래 지시", projectId: "b" } });
-      expect(Object.keys(useAgentsUi.getState().draft ?? {}).sort()).toEqual(["projectId", "prompt"]);
+      // Title and base branch keep the form's own defaults; nothing is started from here.
+      expect(useAgentsUi.getState()).toMatchObject({
+        creating: true,
+        draft: { prompt: "원래 지시", kind: "worktree", projectId: "b" },
+      });
+      expect(Object.keys(useAgentsUi.getState().draft ?? {}).sort()).toEqual(["kind", "projectId", "prompt"]);
       expect(
         wire.sent.filter(
           (message) =>
@@ -47,6 +50,30 @@ test.each(["running", "idle", "closed"] as const)(
   },
 );
 
+// A real project start stores its base branch too: only the reason tells a failed preparation apart.
+test.each([
+  ["project start", "project", "main", null, { kind: "project" }],
+  ["project task whose tool failed", "project", "main", "exit:1", { kind: "project" }],
+  ["work folder that could not be made", "project", "main", "branch_exists", { kind: "worktree" }],
+  ["chosen folder", "directory", null, null, { kind: "directory", path: "/srv/app" }],
+  ["new folder", "managed", null, null, { kind: "managed" }],
+] as const)("[같은 지시로 새 작업] after a %s proposes that place", async (_, location, baseBranch, reason, place) => {
+  useAgentsUi.getState().setCreating(false);
+  render(
+    <RpcProvider client={new ProjectWire().client}>
+      <AgentHeader
+        task={{ ...task("a"), location, baseBranch, reason, projectId: null, workdir: "/srv/app", prompt: "p" }}
+        place="~"
+        toolName="Codex"
+        now={1}
+      />
+    </RpcProvider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "같은 지시로 새 작업" }));
+  expect(useAgentsUi.getState().draft).toEqual({ prompt: "p", projectId: null, ...place });
+  useAgentsUi.getState().setCreating(false);
+});
+
 test("header shows raw overlapping token counters, fixed closed age and cleanup diagnostics", async () => {
   const wire = new ProjectWire();
   const item = {
@@ -57,7 +84,7 @@ test("header shows raw overlapping token counters, fixed closed age and cleanup 
   };
   render(
     <RpcProvider client={wire.client}>
-      <AgentHeader task={item} projectName="fixture" toolName="Codex" now={999999} />
+      <AgentHeader task={item} place="fixture" toolName="Codex" now={999999} />
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.requests("agents.usage")).toHaveLength(1));
@@ -82,7 +109,7 @@ function header(cleanupError: string) {
     <RpcProvider client={wire.client}>
       <AgentHeader
         task={{ ...task("a", "closed", 1000), closedHow: "merged", cleanupError }}
-        projectName="fixture"
+        place="fixture"
         toolName="Codex"
         now={999999}
       />
@@ -206,7 +233,7 @@ test("no cleanup notice is shown when nothing was left behind", () => {
   const wire = new ProjectWire();
   render(
     <RpcProvider client={wire.client}>
-      <AgentHeader task={task("a", "closed", 1000)} projectName="fixture" toolName="Codex" now={999999} />
+      <AgentHeader task={task("a", "closed", 1000)} place="fixture" toolName="Codex" now={999999} />
     </RpcProvider>,
   );
   expect(screen.queryByText(/정리하지 못한 항목/)).not.toBeInTheDocument();
@@ -228,7 +255,7 @@ test("cleanup notice links directly to agents settings for the task project exce
     };
     const { rerender } = render(
       <RpcProvider client={wire.client}>
-        <AgentHeader task={item} projectName="fixture" toolName="Codex" now={999999} />
+        <AgentHeader task={item} place="fixture" toolName="Codex" now={999999} />
       </RpcProvider>,
     );
     await userEvent.click(screen.getByRole("button", { name: "정리 후보 보기" }));
@@ -237,7 +264,7 @@ test("cleanup notice links directly to agents settings for the task project exce
     expect(nav).toHaveBeenCalledOnce();
     rerender(
       <RpcProvider client={wire.client}>
-        <AgentHeader task={item} projectName="fixture" toolName="Codex" now={999999} popout />
+        <AgentHeader task={item} place="fixture" toolName="Codex" now={999999} popout />
       </RpcProvider>,
     );
     expect(screen.queryByRole("button", { name: "정리 후보 보기" })).toBeNull();
@@ -252,7 +279,7 @@ test("elapsed time uses days and hours for long-running tasks", () => {
     <RpcProvider client={wire.client}>
       <AgentHeader
         task={task("a", "running", 1000)}
-        projectName="fixture"
+        place="fixture"
         toolName="Codex"
         now={1000 + 26 * 3600_000}
         behind={0}
@@ -261,4 +288,56 @@ test("elapsed time uses days and hours for long-running tasks", () => {
   );
   expect(screen.getByText("경과 1일 2시간")).toBeInTheDocument();
   expect(screen.queryByText("뒤처짐 0")).not.toBeInTheDocument();
+});
+
+test("a cleanup stopped by a used folder names the users and sends the user to the list", () => {
+  const detail = { users: [{ kind: "terminal", id: "t1", name: "zsh" }], total: 1 };
+  header(JSON.stringify({ code: "agents.folder_in_use", detail }));
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    '다른 곳에서 쓰고 있어 작업 폴더를 지우지 않았습니다. 터미널 "zsh"을(를) 끝내거나 다른 폴더로 옮긴 뒤 설정 → 에이전트 → 정리 후보에서 다시 정리하세요.',
+  );
+});
+
+test("a cleanup stopped because the users could not be read sends the user to the list", () => {
+  header(JSON.stringify({ code: "agents.folder_use_unknown" }));
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "작업 폴더를 쓰는 곳이 있는지 확인하지 못해 지우지 않았습니다. 잠시 뒤 설정 → 에이전트 → 정리 후보에서 다시 정리하세요.",
+  );
+});
+
+test.each(["managed", "directory"] as const)(
+  "a %s task linked to a project has no [정리 후보 보기]: it has no work folder to clean up",
+  (location) => {
+    const wire = new ProjectWire();
+    render(
+      <RpcProvider client={wire.client}>
+        <AgentHeader
+          task={{ ...task("a", "closed", 1000), location, cleanupError: '{"code":"agents.folder_use_unknown"}' }}
+          place="devbox"
+          toolName="Codex"
+          now={999999}
+        />
+      </RpcProvider>,
+    );
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "정리 후보 보기" })).toBeNull();
+  },
+);
+
+test.each([
+  ["worktree", "폐기"],
+  ["project", "끝냄"],
+] as const)("a discarded %s task reads %s", (location, word) => {
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <AgentHeader
+        task={{ ...task("a", "closed", 1000), location, closedHow: "discarded" }}
+        place="fixture"
+        toolName="Codex"
+        now={999999}
+      />
+    </RpcProvider>,
+  );
+  expect(screen.getByText(new RegExp(`닫힘 · ${word} ·`))).toBeInTheDocument();
 });

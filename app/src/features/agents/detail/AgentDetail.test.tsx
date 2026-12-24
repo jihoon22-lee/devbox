@@ -173,3 +173,31 @@ test("an archived task still offers the work folder that was kept", async () => 
   await screen.findByText("목록에서 정리한 작업입니다");
   expect(activeSource()).toEqual({ kind: "folder", path: "/fixture/worktree" });
 });
+
+test("[파일] of a closed task whose work folder is gone says so and offers no reopening", async () => {
+  const wire = new ProjectWire({ trustNotRequired: true });
+  render(
+    <RpcProvider client={wire.client}>
+      <TooltipProvider>
+        <AgentDataProvider>
+          <ProjectDataProvider>
+            <Detail />
+          </ProjectDataProvider>
+        </AgentDataProvider>
+      </TooltipProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("agents.get")).toHaveLength(1));
+  await act(async () => wire.reply("agents.get", { ...task("w", "closed"), closedHow: "merged" }));
+  await userEvent.click(await screen.findByRole("tab", { name: "파일" }));
+  await waitFor(() => expect(wire.requests("folders.open")).toHaveLength(1));
+  await act(async () =>
+    wire.deliver({
+      type: "response",
+      id: wire.request("folders.open").id,
+      error: { code: "folders.gone", detail: { path: "/fixture/worktree" } },
+    }),
+  );
+  expect(await screen.findByText("작업 폴더가 없거나 열 수 없습니다.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "다시 열기" })).not.toBeInTheDocument();
+});

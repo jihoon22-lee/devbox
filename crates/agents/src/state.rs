@@ -20,6 +20,7 @@ pub enum CloseHow {
     PullRequest,
     Discarded,
     Archived,
+    Ended,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

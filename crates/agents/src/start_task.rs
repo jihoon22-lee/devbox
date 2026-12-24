@@ -1,0 +1,305 @@
+//! `agents.start`: the app's start. The app names each request and keeps the name with its draft,
+//! so pressing start again after a lost answer, a reload or a daemon restart answers the task the
+//! request already made.
+use crate::{
+    create::{base_branch, new_id},
+    model::*,
+    profile::ToolProfile,
+    reserve::{NewBranch, NewTask},
+    service::{AgentsService, Result},
+    store,
+};
+use devbox_protocol::{Fail, Internal};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{path::Path, sync::Arc};
+use ts_rs::TS;
+
+/// Where the new task works.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum StartTarget {
+    /// The project's own folder.
+    Project { project_id: String },
+    /// A new work folder and branch of the project.
+    Worktree {
+        project_id: String,
+        base_branch: Option<String>,
+        branch: Option<String>,
+    },
+    /// A folder Devbox makes for this task alone. The project only groups it in lists.
+    Managed { project_id: Option<String> },
+    /// A folder the user chose. The project only groups it in lists.
+    Directory {
+        path: String,
+        project_id: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StartAgentTask {
+    /// Chosen by the app: 1 to 128 bytes of letters, digits, `-` and `_`.
+    pub request_id: String,
+    pub target: StartTarget,
+    /// Left out or blank, the daemon names the task from the instruction.
+    pub title: Option<String>,
+    pub profile: String,
+    pub prompt: String,
+}
+
+/// What makes two requests the same one: everything but the ID, as received.
+fn content_hash(p: &StartAgentTask) -> Result<String> {
+    let content = serde_json::to_vec(&(&p.target, &p.title, &p.profile, &p.prompt))
+        .internal("encode start request")?;
+    Ok(format!("{:x}", Sha256::digest(content)))
+}
+
+impl AgentsService {
+    pub async fn start(self: &Arc<Self>, p: StartAgentTask) -> Result<AgentTask> {
+        crate::limits::identity(&p.request_id)?;
+        let hash = content_hash(&p)?;
+        // Before every other check: the trust, profile or project the first start had may be gone.
+        if let Some(task) = self.requested(&p.request_id, &hash).await? {
+            return Ok(task);
+        }
+        crate::limits::input(&p.prompt)?;
+        let given_title = match p.title.as_deref().filter(|title| !title.trim().is_empty()) {
+            Some(title) => Some(crate::plan::checked_title(title)?.to_owned()),
+            None => None,
+        };
+        let start = Start {
+            title: given_title,
+            prompt: p.prompt,
+            profile_id: p.profile,
+            request: (p.request_id, hash),
+        };
+        match p.target {
+            StartTarget::Project { project_id } => {
+                self.start_in_project(start, project_id, None).await
+            }
+            StartTarget::Worktree {
+                project_id,
+                base_branch,
+                branch,
+            } => {
+                self.start_in_project(start, project_id, Some((base_branch, branch)))
+                    .await
+            }
+            StartTarget::Managed { project_id } => {
+                self.start_in_folder(start, None, project_id).await
+            }
+            StartTarget::Directory { path, project_id } => {
+                self.start_in_folder(start, Some(path), project_id).await
+            }
+        }
+    }
+
+    /// In the project's folder, or in a new work folder when `worktree` names its base and branch.
+    async fn start_in_project(
+        self: &Arc<Self>,
+        start: Start,
+        project_id: String,
+        worktree: Option<(Option<String>, Option<String>)>,
+    ) -> Result<AgentTask> {
+        let is_worktree = worktree.is_some();
+        let (base, branch) = worktree.unwrap_or_default();
+        let given = match branch.as_deref() {
+            Some(name) => Some(crate::plan::explicit_slug(name)?.to_owned()),
+            None => None,
+        };
+        let snapshot = self
+            .projects
+            .setup_snapshot(&project_id)
+            .await
+            .map_err(project_trust_failure)?;
+        let profile = crate::profile::resolve(&self.profiles, &start.profile_id);
+        let tool = match &profile {
+            Some(profile) => self.resolve_tool(profile).await,
+            None => Ok(None),
+        };
+        let _reservation = self.reservations.lock().await;
+        // Again: the same request may have made its task while this one was on its way here.
+        let (request_id, hash) = &start.request;
+        if let Some(task) = self.requested(request_id, hash).await? {
+            return Ok(task);
+        }
+        let (project, profile, tool) = self
+            .admit(
+                &project_id,
+                &start.profile_id,
+                profile,
+                tool,
+                is_worktree,
+                &start.prompt,
+                &snapshot,
+            )
+            .await?;
+        let repo = Path::new(&project.path);
+        let (base, branch) = if is_worktree {
+            let base = base_branch(repo, base).await?;
+            let taken = crate::create::agent_slugs(repo, true).await?;
+            (Some(base), Some(NewBranch { given, taken }))
+        } else {
+            (checked_out(repo).await?, None)
+        };
+        let title = start.title(&profile);
+        self.reserve(NewTask {
+            id: new_id(),
+            location: if is_worktree {
+                TaskLocation::Worktree
+            } else {
+                TaskLocation::Project
+            },
+            link: Some(project_id),
+            project: Some((project, snapshot)),
+            folder: None,
+            base,
+            branch,
+            title,
+            profile,
+            tool,
+            prompt: start.prompt,
+            request: Some(start.request),
+        })
+        .await
+    }
+
+    /// In the folder `path`, or without one in a new folder of the task's own. No project rule
+    /// applies, so neither the project's configuration nor Git is read.
+    pub(crate) async fn start_in_folder(
+        self: &Arc<Self>,
+        start: Start,
+        path: Option<String>,
+        link: Option<String>,
+    ) -> Result<AgentTask> {
+        let profile = crate::profile::resolve(&self.profiles, &start.profile_id);
+        let tool = match &profile {
+            Some(profile) => self.resolve_tool(profile).await,
+            None => Ok(None),
+        };
+        let _reservation = self.reservations.lock().await;
+        let (request_id, hash) = &start.request;
+        if let Some(task) = self.requested(request_id, hash).await? {
+            return Ok(task);
+        }
+        if let Some(id) = &link {
+            self.linked_project(id).await?;
+        }
+        let (profile, tool) =
+            self.admit_tool(&start.profile_id, profile, tool, false, &start.prompt)?;
+        let chosen = match &path {
+            Some(path) => Some(self.checked_folder(path).await?),
+            None => None,
+        };
+        let id = new_id();
+        let title = start.title(&profile);
+        let location = if chosen.is_some() {
+            TaskLocation::Directory
+        } else {
+            TaskLocation::Managed
+        };
+        // Last: nothing above is left to refuse once a folder exists.
+        let (folder, made) = match chosen {
+            Some(folder) => (folder, None),
+            None => {
+                let folder = self.task_folder(&title, &id).await?;
+                (folder.clone(), Some(folder))
+            }
+        };
+        let stored = self
+            .reserve(NewTask {
+                id: id.clone(),
+                location,
+                link,
+                project: None,
+                folder: Some(folder),
+                base: None,
+                branch: None,
+                title,
+                profile,
+                tool,
+                prompt: start.prompt,
+                request: Some(start.request),
+            })
+            .await;
+        // Not stored, or the request had a task already: nothing uses the folder. `remove_dir`
+        // leaves one that is not empty.
+        if let Some(made) = made
+            && !stored.as_ref().is_ok_and(|task| task.id == id)
+            && tokio::fs::remove_dir(&made).await.is_err()
+        {
+            tracing::warn!(agent = %id, "unused task folder was not removed");
+        }
+        stored
+    }
+
+    /// The task `request_id` already made, as it is now.
+    async fn requested(&self, request_id: &str, hash: &str) -> Result<Option<AgentTask>> {
+        let id = request_id.to_owned();
+        let found = self
+            .db
+            .read(move |tx| store::requested(tx, &id))
+            .await
+            .internal("read start request")?;
+        found
+            .map(|found| same_request(found, hash).map_err(Fail::Domain))
+            .transpose()
+    }
+}
+
+/// What every target starts with.
+pub(crate) struct Start {
+    /// The title the request gave.
+    pub title: Option<String>,
+    pub prompt: String,
+    pub profile_id: String,
+    /// The request ID and the hash of what it asked for.
+    pub request: (String, String),
+}
+
+impl Start {
+    /// Branch and folder names come from this title only, so a masked token stays out of them.
+    fn title(&self, profile: &ToolProfile) -> String {
+        self.title.clone().unwrap_or_else(|| {
+            crate::title::auto_title(
+                &self.prompt,
+                &profile.label,
+                chrono::Local::now().naive_local(),
+            )
+        })
+    }
+}
+
+/// The task of an earlier request, unless that one asked for something else.
+pub(crate) fn same_request(
+    (task, stored): (AgentTask, String),
+    hash: &str,
+) -> std::result::Result<AgentTask, AgentsError> {
+    if stored == hash {
+        Ok(task)
+    } else {
+        Err(AgentsError::RequestReused { title: task.title })
+    }
+}
+
+/// The base of a task in the project's own folder: the branch checked out there. A folder without
+/// Git or without a first commit has none. A detached HEAD is refused.
+async fn checked_out(repo: &Path) -> Result<Option<String>> {
+    let branch = match devbox_git::current_branch(repo).await {
+        Ok(branch) => branch.ok_or(AgentsError::InvalidInput)?,
+        Err(devbox_git::GitError::NotRepo) => return Ok(None),
+        Err(other) => return Err(git_failure(other)),
+    };
+    // A repository without a commit names its branch all the same, but nothing resolves it.
+    match devbox_git::run::resolve(repo, &branch).await {
+        Ok(_) => Ok(Some(branch)),
+        Err(devbox_git::GitError::Failed { .. }) => Ok(None),
+        Err(other) => Err(git_failure(other)),
+    }
+}

@@ -25,13 +25,14 @@ impl AgentsService {
         let _guard = self.actions.lock().await;
         let task = self.get(id).await?;
         open(&task)?;
+        let project_id = task.owner_project()?.to_owned();
         let project = self
             .projects
-            .get(&task.project_id)
+            .get(&project_id)
             .await
             .map_err(|e| devbox_protocol::Fail::Internal(format!("test project: {e:?}")))?
             .ok_or(AgentsError::ProjectNotFound {
-                id: task.project_id.clone(),
+                id: project_id.clone(),
             })?;
         let cwd = if task.worktree_path.is_some() {
             self.owned_worktree(&task).await?.1
@@ -40,7 +41,7 @@ impl AgentsService {
         };
         let snapshot = self
             .projects
-            .test_snapshot(&task.project_id)
+            .test_snapshot(&project_id)
             .await
             .map_err(project_trust_failure)?
             .ok_or(AgentsError::InvalidInput)?;
@@ -54,7 +55,7 @@ impl AgentsService {
             .clone()
             .ok_or(AgentsError::InvalidInput)?;
         runner(AgentTestSpec {
-            project_id: task.project_id,
+            project_id,
             cwd,
             command,
             snapshot,

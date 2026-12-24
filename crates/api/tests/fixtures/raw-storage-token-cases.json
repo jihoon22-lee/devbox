@@ -158,5 +158,10 @@
     "label": "sk_ token immediately following secret reference",
     "text": "{{secret:TOKEN}}sk_abcdefghijklmnop",
     "sensitive": true
+  },
+  {
+    "label": "JWT that ends a sentence",
+    "text": "The token is aaaaaaaaaa.bbbbbbbbbb.cccccccccc.",
+    "sensitive": true
   }
 ]

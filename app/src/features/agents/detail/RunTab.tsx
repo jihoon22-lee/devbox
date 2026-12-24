@@ -9,7 +9,7 @@ import { Button, EmptyState, Tooltip } from "../../../ui";
 import { useProjectTrust } from "../../projects/useProjectTrust";
 import { LogView } from "../../runs/LogView";
 import { resultLabel } from "../../runs/runPresentation";
-import type { AgentTask } from "../model";
+import { type AgentTask, ownerProject } from "../model";
 import s from "./Detail.module.css";
 import { useAgentResult } from "./data";
 import { readFailureLogs } from "./failureLogs";
@@ -33,13 +33,16 @@ export function RunTab({ task }: { task: AgentTask }) {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [sent, setSent] = useState<string | null>(null);
   const { client, state } = useRpcSession();
-  const config = useRpcQuery("projects.config", { id: task.projectId });
-  const runs = useRpcQuery("runtime.runs", { projectId: task.projectId, agentId: task.id, limit: 20 });
+  // Tests are the project's: without one there is nothing to read or run.
+  const owner = ownerProject(task);
+  const listed = { projectId: owner ?? "", agentId: task.id, limit: 20 };
+  const config = useRpcQuery("projects.config", { id: owner ?? "" }, { enabled: !!owner });
+  const runs = useRpcQuery("runtime.runs", listed, { enabled: !!owner });
   const history = runs.data?.items ?? [];
   const id = selected ?? history[0]?.id;
   const detail = useRpcQuery("runtime.get", { runId: id ?? "" }, { enabled: !!id });
   useTopicInvalidation("runtime.changed", [
-    ["runtime.runs", { projectId: task.projectId, agentId: task.id, limit: 20 }],
+    ["runtime.runs", listed],
     // Switching the selection keeps the subscription and its history query live.
     ["runtime.get"],
   ]);
@@ -54,12 +57,12 @@ export function RunTab({ task }: { task: AgentTask }) {
   }, [lifetime]);
   const hasTest = !!config.data?.config.agent.test && !config.data.error;
   const run = async () => {
-    if (pending.current || task.state === "closed") return;
+    if (pending.current || !owner || task.state === "closed") return;
     pending.current = true;
     try {
       if (
         !(await trust.ensure({
-          id: task.projectId,
+          id: owner,
           operation: "test",
           agentId: task.id,
           worktrees: [],
@@ -112,6 +115,7 @@ export function RunTab({ task }: { task: AgentTask }) {
       </span>
     </Tooltip>
   );
+  if (!owner) return <EmptyState title={messageText("agents.not_in_project")} />;
   return (
     <div className={s.runTab}>
       {trust.dialog}
@@ -158,8 +162,8 @@ export function RunTab({ task }: { task: AgentTask }) {
           <div className={s.runLogs}>
             <LogView
               sources={[{ kind: "run", runId: id }]}
-              projectId={task.projectId}
-              onOpenLocation={(location) => openFileLocation(client, task.projectId, location)}
+              projectId={owner}
+              onOpenLocation={(location) => openFileLocation(client, owner ?? "", location)}
             />
           </div>
         </>

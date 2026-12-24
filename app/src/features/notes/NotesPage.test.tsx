@@ -177,7 +177,9 @@ test("note selection opens a draft agent task without executing it", async () =>
   view?.dispatch({ selection: { anchor: 0, head: 5 } });
   await userEvent.click(screen.getByRole("button", { name: "에이전트 작업 만들기" }));
   expect(useAgentsUi.getState()).toMatchObject({ creating: true, draft: { prompt: "alpha", truncated: false } });
-  expect(wire.requests("agents.create")).toHaveLength(0);
+  // No active folder: the note's own folder is not where the tool starts.
+  expect(useAgentsUi.getState().source).toBeNull();
+  expect(wire.requests("agents.start")).toHaveLength(0);
   useAgentsUi.getState().setCreating(false);
 });
 

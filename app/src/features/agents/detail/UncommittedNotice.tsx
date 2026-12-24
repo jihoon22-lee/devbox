@@ -1,7 +1,7 @@
 import { useRpcQuery } from "../../../rpc/query";
 import { usePageVisible } from "../../../shell/visibility";
 import { Banner, Button } from "../../../ui";
-import type { AgentTask } from "../model";
+import { type AgentTask, ownerProject } from "../model";
 import { useDrafts } from "./drafts";
 
 type Props = { task: AgentTask; onCompose?: () => void };
@@ -24,7 +24,7 @@ function FolderChanges({ task, onCompose }: Props) {
   // The task's own folder, which the daemon finds from the task, read like the status bar's Git chip.
   const status = useRpcQuery(
     "git.overview",
-    { target: { projectId: task.projectId, worktreeId: task.id } },
+    { target: { projectId: ownerProject(task) ?? "", worktreeId: task.id } },
     { enabled: visible, staleTime: 0, refetchInterval: visible ? 15000 : false },
   );
   if (!status.isFetchedAfterMount) return null;

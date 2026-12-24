@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { Methods } from "../../rpc/gen/rpc";
+import { useRpcQuery } from "../../rpc/query";
 import { Button, EmptyState, useToasts } from "../../ui";
 import { useOptionalProjectData } from "../projects/ProjectData";
-import { useCurrentProject } from "../projects/store";
+import { scopeOf, useCurrentProject } from "../projects/store";
 import { openPopout } from "../terminal/popout";
 import { TerminalView } from "../terminal/TerminalView";
 import { usePopoutTitle } from "../terminal/usePopoutTitle";
@@ -13,20 +14,20 @@ import s from "./AgentGrid.module.css";
 import { AgentStateMark } from "./AgentStateMark";
 import { QueryError } from "./detail/QueryError";
 import { useAgentsData } from "./hooks";
-import { type AgentTask, attentionNote, filterTasks, isAgentFilterActive, toolLabel } from "./model";
+import { type AgentTask, attentionNote, filterTasks, isAgentFilterActive, taskPlace, toolLabel } from "./model";
 import { useAgentsUi } from "./ui";
 
 type GitStat = Methods["agents.git_stats"]["result"]["items"][number];
 
 function Tile({
   task,
-  projectName,
+  place,
   toolName,
   stat,
   onOpen,
 }: {
   task: AgentTask;
-  projectName: string;
+  place: string;
   toolName: string;
   stat?: GitStat;
   onOpen: (id: string) => void;
@@ -77,8 +78,8 @@ function Tile({
               {note}
             </span>
           )}
-          <span id={`${id}-source`} className={s.source}>
-            {projectName} · {toolName}
+          <span id={`${id}-source`} className={s.source} title={task.workdir}>
+            {place} · {toolName}
             {statParts.length > 0 ? ` · ${statParts.join(" · ")}` : ""}
           </span>
         </span>
@@ -89,22 +90,24 @@ function Tile({
 export function AgentGrid({
   tasks,
   stats,
+  home,
   onOpen,
 }: {
   tasks: AgentTask[];
   stats?: Map<string, GitStat>;
+  /** The WSL home folder, written as `~` in a folder task's path. */
+  home?: string;
   onOpen: (id: string) => void;
 }) {
   // The shell's shared project and profile lists, with the agent list's fallbacks when one is missing.
   const projects = useOptionalProjectData();
   const profiles = useAgentSummary()?.profiles.data?.items;
-  const currentProjectId = useCurrentProject((state) => state.id);
+  const scope = scopeOf(useCurrentProject());
   const filter = useAgentsUi((state) => state.filter);
   const resetFilter = useAgentsUi((state) => state.resetFilter);
-  const names = new Map((projects?.data?.items ?? []).map((project) => [project.id, project.name]));
   const openTasks = tasks.filter((task) => task.state !== "closed");
-  const filterActive = isAgentFilterActive(filter, currentProjectId);
-  const visibleTasks = filterActive ? filterTasks(openTasks, filter, currentProjectId) : openTasks;
+  const filterActive = isAgentFilterActive(filter, scope);
+  const visibleTasks = filterActive ? filterTasks(openTasks, filter, scope) : openTasks;
   const columns = visibleTasks.length < 5 ? 2 : visibleTasks.length < 10 ? 3 : 4;
   return (
     <div className={s.wrap}>
@@ -145,7 +148,7 @@ export function AgentGrid({
             <Tile
               key={task.id}
               task={task}
-              projectName={names.get(task.projectId) ?? "프로젝트를 찾을 수 없음"}
+              place={taskPlace(task, projects?.data?.items, home)}
               toolName={toolLabel(profiles, task.profile)}
               stat={stats?.get(task.id)}
               onOpen={onOpen}
@@ -159,12 +162,14 @@ export function AgentGrid({
 export function PopoutAgentGrid() {
   usePopoutTitle("에이전트 격자");
   const data = useAgentsData();
+  const home = useRpcQuery("system.info", {}).data?.homeDir;
   if (data.list.error) return <QueryError query={data.list} />;
   if (!data.list.data) return <p role="status">에이전트 작업을 불러오는 중…</p>;
   return (
     <AgentGrid
       tasks={data.groups.flatMap((group) => group.items)}
       stats={data.stats}
+      home={home}
       onOpen={(id) =>
         void openPopout("agent", id).catch(() =>
           useToasts.getState().push({ tone: "danger", title: "새 창을 열지 못했습니다" }),

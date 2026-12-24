@@ -1,5 +1,6 @@
 use crate::{
     cleanup_safety::Release,
+    in_use::UsedFolder,
     model::*,
     service::{AgentsService, Result},
     state::AgentState,
@@ -25,13 +26,14 @@ impl AgentsService {
         &self,
         task: &AgentTask,
     ) -> Result<(devbox_projects::Project, PathBuf, String)> {
+        let project_id = task.owner_project()?;
         let project = self
             .projects
-            .get(&task.project_id)
+            .get(project_id)
             .await
             .map_err(|e| Fail::Internal(format!("agent ownership project: {e:?}")))?
             .ok_or_else(|| AgentsError::ProjectNotFound {
-                id: task.project_id.clone(),
+                id: project_id.into(),
             })?;
         let (Some(path), Some(branch)) = (&task.worktree_path, &task.branch) else {
             return Err(AgentsError::UnsafeWorktree.into());
@@ -99,13 +101,14 @@ impl AgentsService {
         if task.state != AgentState::Closed {
             return Err(AgentsError::UnsafeWorktree.into());
         }
+        let project_id = task.owner_project()?;
         let project = self
             .projects
-            .get(&task.project_id)
+            .get(project_id)
             .await
             .map_err(|e| Fail::Internal(format!("agent ownership project: {e:?}")))?
             .ok_or_else(|| AgentsError::ProjectNotFound {
-                id: task.project_id.clone(),
+                id: project_id.into(),
             })?;
         let (Some(path), Some(branch)) = (&task.worktree_path, &task.branch) else {
             return Err(AgentsError::UnsafeWorktree.into());
@@ -133,7 +136,7 @@ impl AgentsService {
         if !binding.is_some_and(|b| b.resources == Resources::Owned) {
             return Err(AgentsError::UnsafeWorktree.into());
         }
-        let tasks = self.cleanup_tasks(&task.project_id).await?;
+        let tasks = self.cleanup_tasks(project_id).await?;
         if tasks.iter().any(|t| {
             t.state != AgentState::Closed
                 && (t.branch == task.branch || t.worktree_path == task.worktree_path)
@@ -179,7 +182,7 @@ impl AgentsService {
                 Ok(store::list(tx, i64::MIN)?
                     .into_iter()
                     .filter(|t| {
-                        t.project_id == project_id
+                        t.owner_project().ok() == Some(project_id.as_str())
                             && t.closed_how != Some(crate::state::CloseHow::Archived)
                     })
                     .collect())
@@ -190,6 +193,8 @@ impl AgentsService {
 
     pub async fn cleanup_candidates(&self, p: CleanupCandidates) -> Result<CleanupOptions> {
         let tasks = self.cleanup_tasks(&p.project_id).await?;
+        let users = self.folder_users().await?;
+        let mut in_use = Vec::new();
         let mut worktrees = Vec::new();
         let mut branches = Vec::new();
         let mut off_base = Vec::new();
@@ -243,6 +248,12 @@ impl AgentsService {
                 }
                 continue;
             }
+            // A used folder is named apart, before the submodule split: its teardown must not run.
+            let used_by = users.of(task, &path);
+            if !used_by.is_empty() {
+                in_use.push(UsedFolder::new(&path, used_by));
+                continue;
+            }
             // Only now, with every other rule held: Git removes a folder with initialized
             // submodules only with force, so it is named apart and neither it nor its branch is
             // offered. Without an answer it is not offered either.
@@ -273,11 +284,14 @@ impl AgentsService {
             list.sort();
             list.dedup();
         }
+        in_use.sort_by(|a, b| a.path.cmp(&b.path));
+        in_use.dedup_by(|a, b| a.path == b.path);
         Ok(CleanupOptions {
             worktrees,
             branches,
             off_base,
             submodules,
+            in_use,
         })
     }
 
@@ -288,6 +302,14 @@ impl AgentsService {
                 project_id: p.project_id.clone(),
             })
             .await?;
+        // Before the membership check: a used folder is not among the offered ones.
+        if let Some(used) = candidates
+            .in_use
+            .iter()
+            .find(|used| p.worktrees.contains(&used.path))
+        {
+            return Err(used.refusal());
+        }
         let selected_paths: HashSet<_> = p.worktrees.iter().collect();
         let selected_branches: HashSet<_> = p.branches.iter().collect();
         let tasks = self.cleanup_tasks(&p.project_id).await?;
@@ -358,7 +380,8 @@ impl AgentsService {
             {
                 let (project, _, _) = self.owned_worktree(task).await?;
                 if snapshot.as_ref().is_some_and(|s| {
-                    s.canonical_path() != project.path || s.project_id() != task.project_id
+                    s.canonical_path() != project.path
+                        || task.owner_project().ok() != Some(s.project_id())
                 }) {
                     return Err(AgentsError::UnsafeWorktree.into());
                 }
@@ -401,10 +424,10 @@ impl AgentsService {
                     head: devbox_git::run::resolve(&path, "HEAD")
                         .await
                         .map_err(git_failure)?,
-                    base: devbox_git::run::resolve(&path, &task.base_branch)
+                    base: devbox_git::run::resolve(&path, task.base()?)
                         .await
                         .map_err(git_failure)?,
-                    unmerged: devbox_git::mutate::unmerged_count(&path, &branch, &task.base_branch)
+                    unmerged: devbox_git::mutate::unmerged_count(&path, &branch, task.base()?)
                         .await
                         .map_err(git_failure)?,
                 }
@@ -448,6 +471,7 @@ impl AgentsService {
                 }
                 return Err(error);
             }
+            self.require_unused_folder(&task, &path).await?;
             devbox_git::mutate::worktree_remove(Path::new(&project.path), &path, false)
                 .await
                 .map_err(git_failure)?;

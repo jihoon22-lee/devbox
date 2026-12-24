@@ -307,7 +307,7 @@ async fn review_regression_live_review_agents_are_sampled_until_exit() {
         "printf 'LoadState=loaded\\nActiveState=active\\nInvocationID={INVOCATION}\\nCPUUsageNSec=1000000000\\nMemoryCurrent=77\\n'"
     ));
     *svc.resource_samples.lock().await = sampler;
-    let task: AgentTask = serde_json::from_str(r#"{"id":"a","projectId":"p","title":"inline","profile":"codex","baseBranch":"main","branch":null,"worktreePath":null,"workdir":"/owned","sessionId":null,"terminalId":"owned-term","state":"running","reason":null,"attention":null,"port":20000,"prompt":"","followUps":[],"tokens":null,"prUrl":null,"closedHow":null,"createdMs":0,"updatedMs":0,"closedMs":null}"#).expect("owned fixture");
+    let task: AgentTask = serde_json::from_str(r#"{"id":"a","projectId":"p","title":"inline","profile":"codex","baseBranch":"main","branch":null,"worktreePath":null,"location":"project","workdir":"/owned","sessionId":null,"terminalId":"owned-term","state":"running","reason":null,"attention":null,"port":20000,"prompt":"","followUps":[],"tokens":null,"prUrl":null,"closedHow":null,"createdMs":0,"updatedMs":0,"closedMs":null}"#).expect("owned fixture");
     svc.db
         .write(move |tx| {
             store::put(tx, &task)?;
@@ -354,6 +354,11 @@ async fn review_regression_live_review_agents_are_sampled_until_exit() {
                 );
                 task.worktree_path = (mode.ends_with("worktree")).then(|| "/owned/worktree".into());
                 task.branch = (mode.ends_with("worktree")).then(|| "agent/owned".into());
+                task.location = if mode.ends_with("worktree") {
+                    crate::model::TaskLocation::Worktree
+                } else {
+                    crate::model::TaskLocation::Project
+                };
                 let mut binding = store::binding(tx, "a")?.expect("owned binding");
                 binding.resources = if mode == "owned-worktree" {
                     crate::tracker::Resources::Owned

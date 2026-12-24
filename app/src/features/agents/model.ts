@@ -1,6 +1,27 @@
 import type { Methods } from "../../rpc/gen/rpc";
+import { shortFolder } from "../../shell/homePath";
+import type { Scope } from "../projects/store";
 export type AgentTask = Methods["agents.get"]["result"];
 export type ToolProfile = Methods["agents.profiles"]["result"]["items"][number];
+const inProject = (location: AgentTask["location"]) => location === "project" || location === "worktree";
+/** The project whose rules apply to the task. A folder task, linked or not, has none. */
+export function ownerProject(task: Pick<AgentTask, "location" | "projectId">): string | undefined {
+  return inProject(task.location) ? (task.projectId ?? undefined) : undefined;
+}
+/** The name lists show a task under: its project, or a folder task's folder without one. */
+export function taskPlace(
+  task: AgentTask,
+  projects: { id: string; name: string }[] | undefined,
+  home?: string,
+): string {
+  const name = projects?.find((project) => project.id === task.projectId)?.name;
+  if (name) return name;
+  return inProject(task.location) ? "프로젝트를 찾을 수 없음" : shortFolder(task.workdir, home);
+}
+/** A folder task's folder, for where no project names it. */
+export function taskFolder(task: AgentTask, home?: string) {
+  return inProject(task.location) ? undefined : shortFolder(task.workdir, home);
+}
 const GROUPS = [
   { key: "attention", label: "입력·지시 대기", states: ["waiting", "idle"], oldestFirst: true },
   { key: "failed", label: "실패", states: ["failed"], oldestFirst: false },
@@ -26,21 +47,27 @@ export function groupByUrgency(tasks: AgentTask[], nowMs: number) {
 }
 export type AgentStateFilter = "all" | "attention" | "running" | "review" | "failed" | "closed";
 export interface AgentFilter {
-  currentProjectOnly: boolean;
+  currentScopeOnly: boolean;
   profile: string;
   state: AgentStateFilter;
 }
 export const DEFAULT_AGENT_FILTER: AgentFilter = {
-  currentProjectOnly: false,
+  currentScopeOnly: false,
   profile: "",
   state: "all",
 };
-export function isAgentFilterActive(filter: AgentFilter, currentProjectId: string | null | undefined) {
-  return (filter.currentProjectOnly && Boolean(currentProjectId)) || filter.profile !== "" || filter.state !== "all";
+/** The scope "all" holds every task, so a kept [현재 범위만] filters nothing there. */
+export function isAgentFilterActive(filter: AgentFilter, scope: Scope): boolean {
+  return (filter.currentScopeOnly && scope.kind !== "all") || filter.profile !== "" || filter.state !== "all";
 }
-export function filterTasks(tasks: AgentTask[], filter: AgentFilter, currentProjectId: string | null | undefined) {
+/** A link to a project is what places a task in its scope, also a folder task's. */
+function inScope(task: AgentTask, scope: Scope) {
+  if (scope.kind === "all") return true;
+  return scope.kind === "project" ? task.projectId === scope.id : !task.projectId;
+}
+export function filterTasks(tasks: AgentTask[], filter: AgentFilter, scope: Scope): AgentTask[] {
   return tasks.filter((task) => {
-    if (filter.currentProjectOnly && currentProjectId && task.projectId !== currentProjectId) return false;
+    if (filter.currentScopeOnly && !inScope(task, scope)) return false;
     if (filter.profile && task.profile !== filter.profile) return false;
     if (filter.state === "attention") return task.state === "waiting" || task.state === "idle";
     if (filter.state === "running") return task.state === "running" || task.state === "preparing";
@@ -151,6 +178,15 @@ export function attentionNote(task: AgentTask) {
 /** The tool's name from the profile list, or the task's profile id while the list is missing or lacks it. */
 export function toolLabel(profiles: ToolProfile[] | undefined, profile: string) {
   return profiles?.find((p) => p.id === profile)?.label ?? profile;
+}
+/** The place [같은 지시로 새 작업] proposes: the task's own, except after a work folder that could not be made. */
+export function repeatKind(task: Pick<AgentTask, "location" | "baseBranch" | "reason">): AgentTask["location"] {
+  // Such a task says `project`, and so does a real project start with its base branch: only the reason differs.
+  const reason = task.reason ?? "";
+  const unprepared =
+    ["branch_exists", "worktree_add_partial", "preparation_failed"].includes(reason) ||
+    reason.startsWith("copy_failed:");
+  return task.location === "project" && task.baseBranch && unprepared ? "worktree" : task.location;
 }
 export function failureLabel(reason: string | null) {
   if (reason === "claude_conversation_missing") return "이 작업에서 재개할 Claude Code 대화 기록을 찾지 못했습니다.";

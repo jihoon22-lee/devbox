@@ -133,6 +133,50 @@ async fn bulk_preflight_preserves_every_resource_and_branch_only_cleanup_needs_n
     assert!(!Path::new(closed[0]["worktreePath"].as_str().expect("worktree")).exists());
 }
 
+/// The app asks for consent before it reads the list again. A folder that became used has to pass
+/// here, so that the read can then say who is inside.
+#[tokio::test]
+async fn a_cleanup_preview_accepts_a_folder_that_became_used() {
+    let (mut d, repo) = fixture(false);
+    write(&repo, "[agent]\nteardown=['true']\n");
+    d.git(Path::new(&repo), &["add", ".devbox/devbox.toml"]);
+    d.git(Path::new(&repo), &["commit", "-qm", "owned configuration"]);
+    d.launch();
+    let c = d.client().await;
+    let project = d.add_project(&c, &repo).await;
+    let id = create(&c, &project, "Used", true).await;
+    let task = d.wait_for(&c, &id, "review", Duration::from_secs(10)).await;
+    commit_change(&d, &task, "change.txt");
+    let closed = merge(&c, &id).await;
+    let wt = closed["worktreePath"].clone();
+    call(
+        &c,
+        "terminal.create",
+        json!({"projectId":null,"cwd":wt,"title":"zsh"}),
+    )
+    .await;
+    let list = call(
+        &c,
+        "agents.cleanup_candidates",
+        json!({"projectId":project}),
+    )
+    .await;
+    assert_eq!(list["inUse"][0]["path"], wt);
+    assert_eq!(list["worktrees"], json!([]));
+
+    let preview = |path: &Value| json!({"id":project,"operation":"cleanup","worktrees":[path]});
+    let view = call(&c, "projects.trust_preview", preview(&wt)).await;
+    assert_eq!(view["executionDirectories"], json!([wt]));
+    assert_eq!(view["requiresApproval"], true);
+    refused(
+        &c,
+        "projects.trust_preview",
+        preview(&json!(repo)),
+        "projects.trust_context_invalid",
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn inline_end_does_not_require_unrelated_unapproved_teardown() {
     let (mut d, repo) = fixture(true);

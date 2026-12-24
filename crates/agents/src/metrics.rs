@@ -233,26 +233,28 @@ impl AgentsService {
         let results = stream::iter(tasks.map(|task| async move {
             let id = task.id;
             let result = async {
-                let changes = self.changes(&id).await?;
+                let Some(changes) = self.changes(&id).await? else {
+                    return Ok(None);
+                };
                 let changed_files = u32::try_from(changes.files.len())
                     .map_err(|_| Fail::Internal("changed file count overflow".into()))?;
                 let (added, removed) = changes.files.iter().fold((0u32, 0u32), |(a, r), f| {
                     (a.saturating_add(f.added), r.saturating_add(f.removed))
                 });
-                Ok(AgentGitStat {
+                Ok(Some(AgentGitStat {
                     id: id.clone(),
                     changed_files,
                     added,
                     removed,
                     ahead: changes.ahead,
                     behind: changes.behind,
-                })
+                }))
             }
             .await;
             (id, result)
         }))
         .buffered(4)
-        .collect::<Vec<(String, Result<AgentGitStat>)>>()
+        .collect::<Vec<(String, Result<Option<AgentGitStat>>)>>()
         .await;
         let mut stats = AgentGitStats {
             items: vec![],
@@ -260,7 +262,7 @@ impl AgentsService {
         };
         for (id, result) in results {
             match result {
-                Ok(item) => stats.items.push(item),
+                Ok(item) => stats.items.extend(item),
                 Err(error) => {
                     tracing::warn!(?error, agent = %id, "agent Git stats unavailable");
                     stats.failures.push(AgentGitFailure {

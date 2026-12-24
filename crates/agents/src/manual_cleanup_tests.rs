@@ -228,7 +228,7 @@ async fn manual_cleanup_never_touches_the_note_of_another_task() {
         .expect("other head");
     let other: AgentTask = serde_json::from_value(serde_json::json!({
         "id":"other-task","projectId":fixture.project,"title":"Other","profile":"claude","baseBranch":"main",
-        "branch":"agent/other","worktreePath":other_wt,"workdir":other_wt,"sessionId":null,"terminalId":null,
+        "branch":"agent/other","worktreePath":other_wt,"location":"worktree","workdir":other_wt,"sessionId":null,"terminalId":null,
         "state":"closed","reason":null,"attention":null,"port":20001,"prompt":"","followUps":[],
         "tokens":null,"prUrl":null,"closedHow":"merged","createdMs":0,"updatedMs":0,"closedMs":1,
         "closedHeadOid":head

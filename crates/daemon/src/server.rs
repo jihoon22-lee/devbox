@@ -29,6 +29,8 @@ struct Channel {
     native_generation: u64,
     hello: bool,
     client: Option<devbox_protocol::message::ClientKind>,
+    /// A CLI or MCP binary that predates the current task shape.
+    older: bool,
     generation: CancellationToken,
     inflight: Arc<Mutex<HashMap<u32, CancellationToken>>>,
     subscriptions: HashMap<u32, tokio::task::JoinHandle<()>>,
@@ -39,6 +41,7 @@ impl Default for Channel {
             native_generation: NATIVE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             hello: false,
             client: None,
+            older: false,
             generation: CancellationToken::new(),
             inflight: Arc::default(),
             subscriptions: HashMap::new(),
@@ -291,6 +294,8 @@ async fn handle(
                 return Err(invalid("duplicate hello or instance mismatch"));
             }
             let accepted = hello_accepts(client, &version, protocol, d.services.version);
+            state.older = matches!(client, ClientKind::Cli | ClientKind::Mcp)
+                && crate::older_client::is_older(&version, d.services.version);
             let welcome = ServerMessage::Welcome {
                 // `Client::connect` (rc.1 included) needs Welcome to repeat its own version,
                 // so an accepted older CLI/MCP binary gets it back; a rejection reports ours.
@@ -357,7 +362,7 @@ async fn handle(
             } else if method == "activity.ingest" {
                 ch != 0 && state.client == Some(ClientKind::App)
             } else {
-                true
+                crate::app_only::allowed(&method, ch, state.client, &d.services.paths.instance)
             };
             if !allowed {
                 return send(
@@ -489,6 +494,7 @@ async fn handle(
                 state.generation.clone(),
             );
             let opener = streams.opener(ch, generation.clone(), tx.clone());
+            let older = state.older;
             let tracker = d.dedupe.tracker.clone();
             tracker.spawn(async move {
                 let result = d
@@ -505,6 +511,11 @@ async fn handle(
                         client_request_id,
                     )
                     .await;
+                // Filtered after dedupe, which keeps the whole answer.
+                let result = match result {
+                    Ok(answer) if older => Ok(crate::older_client::readable(&method, answer)),
+                    other => other,
+                };
                 // Removal follows enqueue, so a reused id cannot overtake its old reply.
                 let _ = send(&tx, ch, &generation, response(id, result)).await;
                 inflight.lock().expect("requests").remove(&id);

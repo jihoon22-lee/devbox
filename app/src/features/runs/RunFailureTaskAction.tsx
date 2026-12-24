@@ -7,6 +7,7 @@ import { Button, Menu } from "../../ui";
 import { useAgentSummary } from "../agents/AgentData";
 import { useDrafts } from "../agents/detail/drafts";
 import { readFailureLogs } from "../agents/detail/failureLogs";
+import { ownerProject } from "../agents/model";
 import { useAgentsUi } from "../agents/ui";
 import s from "./RunsPage.module.css";
 import { resultLabel } from "./runPresentation";
@@ -43,7 +44,9 @@ export function RunFailureTaskAction({ run, onOpenAgent }: { run: Run; onOpenAge
     },
     [],
   );
-  const openTasks = (agents?.tasks ?? []).filter((task) => task.projectId === run.projectId && task.state !== "closed");
+  const openTasks = (agents?.tasks ?? []).filter(
+    (task) => ownerProject(task) === run.projectId && task.state !== "closed",
+  );
   const titleCounts = new Map<string, number>();
   for (const task of openTasks) titleCounts.set(task.title, (titleCounts.get(task.title) ?? 0) + 1);
   const readDraft = async (deliver: (prompt: string) => void) => {
@@ -69,9 +72,12 @@ export function RunFailureTaskAction({ run, onOpenAgent }: { run: Run; onOpenAge
   };
   const draftNew = () =>
     readDraft((prompt) =>
-      useAgentsUi
-        .getState()
-        .setCreating(true, { title: `Fix failed run ${run.defId}`, projectId: run.projectId, prompt }),
+      useAgentsUi.getState().setCreating(true, {
+        title: `Fix failed run ${run.defId}`,
+        kind: "worktree",
+        projectId: run.projectId,
+        prompt,
+      }),
     );
   const appendToTask = (agentId: string) =>
     readDraft((prompt) => {

@@ -12,7 +12,7 @@ import { useAgentsUi } from "./ui";
 
 beforeEach(() => {
   useAgentsUi.getState().resetFilter();
-  useCurrentProject.setState({ id: undefined });
+  useCurrentProject.setState({ id: undefined, unlinked: false });
 });
 function List() {
   return <AgentList data={useAgentsData()} onSelect={() => {}} header={null} />;
@@ -36,14 +36,14 @@ async function setup(items: typeof projects, tasks: ReturnType<typeof task>[] = 
   });
   return wire;
 }
-// [프로젝트 추가] and [새 에이전트 작업] are the body's actions (AgentsPage.test.tsx), so they stay in view with the list collapsed.
+// [새 에이전트 작업] is the body's action (AgentsPage.test.tsx), so it stays in view with the list collapsed.
 test.each([
-  ["no project is registered", [], "프로젝트를 추가한 뒤 새 에이전트 작업을 만들 수 있습니다."],
-  ["projects exist", projects, "새 에이전트 작업으로 도구와 지시문을 선택하세요."],
-])("the empty list keeps its title and leaves the action to the body: %s", async (_, items, body) => {
+  ["no project is registered", []],
+  ["projects exist", projects],
+])("the empty list keeps its title and leaves the action to the body: %s", async (_, items) => {
   await setup(items);
   expect(await screen.findByText("에이전트 작업이 없습니다")).toBeInTheDocument();
-  expect(screen.getByText(body)).toBeInTheDocument();
+  expect(screen.getByText("새 에이전트 작업으로 도구와 지시문을 선택하세요.")).toBeInTheDocument();
   expect(screen.queryByRole("button")).toBeNull();
 });
 
@@ -55,7 +55,7 @@ test("filter bar narrows tasks and resets when no task matches", async () => {
   ]);
   expect(await screen.findByText("작업 t1")).toBeInTheDocument();
   expect(screen.getByText("작업 t2")).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "현재 프로젝트만" }));
+  await userEvent.click(screen.getByRole("button", { name: "현재 범위만" }));
   expect(screen.getByText("작업 t1")).toBeInTheDocument();
   expect(screen.queryByText("작업 t2")).toBeNull();
   await userEvent.selectOptions(screen.getByLabelText("도구 필터"), "codex");

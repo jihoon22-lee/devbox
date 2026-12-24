@@ -1,6 +1,7 @@
 pub mod crypto;
 pub mod keystore;
 mod model;
+pub mod patterns;
 pub mod redact;
 mod service;
 mod store;

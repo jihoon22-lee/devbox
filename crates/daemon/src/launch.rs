@@ -207,8 +207,8 @@ pub async fn summary(s: Arc<Services>, _: SummaryProjects) -> Result<ProjectSumm
                 id: project.id.clone(), branch: None, dirty: None, ahead: None, behind: None,
                 terminals: terminals.iter().filter(|terminal| terminal.alive && terminal.project_id.as_deref() == Some(&project.id)).count() as u32,
                 agents: ProjectAgentCounts {
-                    open: agents.iter().filter(|agent| agent.project_id == project.id && agent.state != AgentState::Closed).count() as u32,
-                    attention: agents.iter().filter(|agent| agent.project_id == project.id && agent.state != AgentState::Closed && devbox_agents::state::is_attention(agent.state)).count() as u32,
+                    open: agents.iter().filter(|agent| agent.project_id.as_deref() == Some(project.id.as_str()) && agent.state != AgentState::Closed).count() as u32,
+                    attention: agents.iter().filter(|agent| agent.project_id.as_deref() == Some(project.id.as_str()) && agent.state != AgentState::Closed && devbox_agents::state::is_attention(agent.state)).count() as u32,
                 }, error: None,
             };
             let path = Path::new(&project.path);

@@ -3,6 +3,7 @@
 //! closed that day, failed runs/schedules and total recorded activity time.
 use super::state::Services;
 use chrono::{DateTime, NaiveDate, TimeZone};
+use devbox_agents::TaskLocation;
 use devbox_agents::state::{AgentState, CloseHow};
 use devbox_notes::{InsertSummary, NotesError, SummaryInserted};
 use devbox_protocol::Fail;
@@ -72,7 +73,7 @@ pub(super) struct ClosedTask {
 pub(super) struct OpenTask {
     pub title: String,
     pub state: AgentState,
-    pub project: String,
+    pub project: Option<String>,
     pub branch: Option<String>,
     pub updated_ms: i64,
 }
@@ -145,12 +146,20 @@ fn section(out: &mut String, title: &str, lines: Vec<String>) {
         out.push_str(&format!("  - 외 {more}개\n"));
     }
 }
+/// Only a work folder's task loses a folder and a branch by a discard. Any other just ended.
+fn closed_as(how: Option<CloseHow>, location: TaskLocation) -> Option<CloseHow> {
+    match how {
+        Some(CloseHow::Discarded) if location != TaskLocation::Worktree => Some(CloseHow::Ended),
+        other => other,
+    }
+}
 fn how(how: Option<CloseHow>) -> &'static str {
     match how {
         Some(CloseHow::Merged) => "병합됨",
         Some(CloseHow::PullRequest) => "PR",
         Some(CloseHow::Discarded) => "폐기",
         Some(CloseHow::Archived) => "목록에서 정리",
+        Some(CloseHow::Ended) => "끝냄",
         None => "닫힘",
     }
 }
@@ -271,12 +280,10 @@ pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -
     let open_lines = open_tasks
         .iter()
         .map(|t| {
-            let mut line = format!(
-                "{} · {} · {}",
-                clean(&t.title),
-                agent_state_label(t.state),
-                clean(&t.project)
-            );
+            let mut line = format!("{} · {}", clean(&t.title), agent_state_label(t.state));
+            if let Some(project) = &t.project {
+                line.push_str(&format!(" · {}", clean(project)));
+            }
             if let Some(branch) = t.branch.as_deref().map(clean).filter(|b| !b.is_empty()) {
                 line.push_str(&format!(" ({branch})"));
             }
@@ -376,7 +383,7 @@ impl SummarySources for Live {
                 Some(ClosedTask {
                     closed_ms: t.closed_ms?,
                     title: t.title,
-                    how: t.closed_how,
+                    how: closed_as(t.closed_how, t.location),
                     pr_url: t.pr_url,
                 })
             })
@@ -402,7 +409,7 @@ impl SummarySources for Live {
             .map(|t| OpenTask {
                 title: t.title,
                 state: t.state,
-                project: name(&t.project_id),
+                project: t.project_id.as_deref().map(name),
                 branch: t.branch,
                 updated_ms: t.updated_ms,
             })

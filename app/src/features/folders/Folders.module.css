@@ -1,0 +1,116 @@
+.view {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+/* The tab bar keeps its height; the panes give way. */
+.view > :has(> [role="tablist"]) {
+  flex: none;
+}
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.path {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+.split {
+  flex: 1;
+  /* Banners and a large UI scale must not squeeze the panes away; the dialog scrolls then. */
+  min-height: 200px;
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) 3fr;
+  grid-template-rows: minmax(0, 1fr);
+  border: 1px solid var(--border);
+}
+.side {
+  min-width: 0;
+  overflow: auto;
+  padding: var(--space-2);
+  border-right: 1px solid var(--border);
+}
+.content {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+/* Code and patches are as high as the pane, so their scrollbars stay in sight. */
+.code {
+  flex: 1;
+  min-height: 0;
+}
+.code > div {
+  height: 100%;
+}
+.content > section {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+/* The section scrolls both ways; the diff inside it must not scroll on its own. */
+.content > section > div {
+  overflow: visible;
+}
+.tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tree .tree {
+  padding-left: var(--space-4);
+}
+.entry {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  padding: var(--space-1);
+  border: 0;
+  background: none;
+  color: var(--fg);
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.entry[aria-current] {
+  background: var(--selection);
+}
+/* A long path wraps; the label beside it does not. */
+.entry small,
+.link small {
+  flex: none;
+}
+/* Lines up a file with the name of a folder, past its chevron. */
+.leaf {
+  padding-left: calc(var(--space-1) * 2 + 14px);
+}
+.change {
+  justify-content: space-between;
+}
+.link {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-1) var(--space-1) calc(var(--space-1) * 2 + 14px);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+.note {
+  margin: 0;
+  padding: var(--space-2);
+  color: var(--fg-muted);
+}
+@media (forced-colors: active) {
+  .entry[aria-current] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

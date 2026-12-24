@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Command, createCommandGroup } from "../../shell/commands";
 import { type Binding, useKeymap } from "../../shell/keymap";
+import { activeSource, type StartSource } from "../../shell/startSource";
 import { useAgentData } from "./AgentData";
 import { nextWaiting, stateLabel, type ToolProfile, toolLabel } from "./model";
 import { NewTaskDialog } from "./NewTaskDialog";
@@ -22,7 +23,7 @@ export function AgentCommands({
 }: {
   navigate: (id?: string) => void;
   currentId: () => string | undefined;
-  forward?: (command: "agents.new" | "agents.nextWaiting") => void;
+  forward?: (request: "agents.nextWaiting" | { newAgent: StartSource | null }) => void;
 }) {
   const data = useAgentData();
   const { creating, setCreating } = useAgentsUi();
@@ -40,7 +41,7 @@ export function AgentCommands({
         scope: "app",
         label: "새 에이전트 작업",
         run: () => {
-          if (forward) return forward("agents.new");
+          if (forward) return forward({ newAgent: activeSource() ?? null });
           setCreating(true);
           actions.current.navigate();
         },

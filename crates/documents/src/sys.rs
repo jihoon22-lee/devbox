@@ -367,13 +367,17 @@ pub struct Content {
     pub read_only: Option<ReadOnlyReason>,
 }
 pub fn classify(file: &DiskFile, max_wire: usize) -> Content {
+    classify_bytes(file.bytes.as_deref(), max_wire)
+}
+/// The kind of a file from its bytes alone; `None` is one that was too large to keep.
+pub fn classify_bytes(bytes: Option<&[u8]>, max_wire: usize) -> Content {
     let refuse = |reason| Content {
         text: None,
         eol: Eol::Lf,
         bom: false,
         read_only: Some(reason),
     };
-    let Some(bytes) = &file.bytes else {
+    let Some(bytes) = bytes else {
         return refuse(ReadOnlyReason::TooLarge);
     };
     if bytes.contains(&0) {

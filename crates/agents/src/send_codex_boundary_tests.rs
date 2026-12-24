@@ -84,7 +84,7 @@ async fn shared_launch() -> Ended {
     let now = now_ms();
     let task: AgentTask = serde_json::from_value(serde_json::json!({
         "id":"a","projectId":"p","title":"Owned","profile":"codex","baseBranch":"main",
-        "branch":null,"worktreePath":null,"workdir":workdir,"sessionId":null,"terminalId":null,
+        "branch":null,"worktreePath":null,"location":"project","workdir":workdir,"sessionId":null,"terminalId":null,
         "state":"preparing","reason":null,"attention":null,"port":20000,"prompt":"owned prompt",
         "followUps":[],"tokens":null,"prUrl":null,"closedHow":null,
         "createdMs":now,"updatedMs":now,"closedMs":null
@@ -107,7 +107,7 @@ async fn shared_launch() -> Ended {
         .expect("project");
     let setup = f.svc.projects.setup_snapshot("p").await.expect("no setup");
     f.svc
-        .prepare(&f.task().await, &profile, None, &project, &setup)
+        .prepare(&f.task().await, &profile, None, Some((&project, &setup)))
         .await
         .expect("launch");
     f.tool_started().await;

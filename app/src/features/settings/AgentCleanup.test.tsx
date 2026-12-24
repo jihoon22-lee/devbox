@@ -112,6 +112,58 @@ test("a cleanup refused for submodules gives the command that removes the folder
   expect(alert).toHaveTextContent(SUBMODULES);
 });
 
+const USED = {
+  path: "/fixture/used",
+  users: [
+    { kind: "agent", id: "a1", name: "로그인 고치기" },
+    { kind: "terminal", id: "t1", name: "zsh" },
+  ],
+  total: 2,
+};
+
+test("a used folder is listed apart with who uses it, and cannot be selected", async () => {
+  await showList({ worktrees: [], branches: [], inUse: [USED] });
+  const used = await screen.findByRole("region", { name: "사용 중인 폴더" });
+  expect(used).toHaveTextContent(
+    '/fixture/used 다른 곳에서 쓰고 있어 작업 폴더를 지우지 않았습니다. 작업 "로그인 고치기", 터미널 "zsh"을(를) 끝내거나 다른 폴더로 옮긴 뒤 다시 정리하세요.',
+  );
+  expect(used).not.toHaveTextContent("정리 후보에서");
+  expect(within(used).queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "선택 항목 정리" })).toBeDisabled();
+});
+
+test("a used folder can be selected once a refresh finds it free", async () => {
+  const wire = await showList({ worktrees: [], branches: [], inUse: [USED] });
+  await screen.findByRole("region", { name: "사용 중인 폴더" });
+  await userEvent.click(screen.getByRole("button", { name: "정리 목록 새로고침" }));
+  await waitFor(() => expect(wire.requests("agents.cleanup_candidates")).toHaveLength(2));
+  await act(async () => wire.reply("agents.cleanup_candidates", { worktrees: [USED.path], branches: [] }));
+  await userEvent.click(await screen.findByRole("checkbox", { name: USED.path }));
+  expect(screen.queryByRole("region", { name: "사용 중인 폴더" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "선택 항목 정리" })).toBeEnabled();
+});
+
+test("returning to the list reads it again, since a shell that left sends no event", async () => {
+  const wire = new ProjectWire({ trustNotRequired: true });
+  useCurrentProject.getState().set("owned");
+  const view = (shown: boolean) => (
+    <RpcProvider client={wire.client}>{shown && <AgentCleanup projectId="owned" />}</RpcProvider>
+  );
+  const { rerender } = render(view(true));
+  await waitFor(() => expect(wire.requests("agents.cleanup_candidates")).toHaveLength(1));
+  await act(async () => wire.reply("agents.cleanup_candidates", { worktrees: [], branches: [], inUse: [USED] }));
+  await screen.findByRole("region", { name: "사용 중인 폴더" });
+  rerender(view(false));
+  rerender(view(true));
+  await waitFor(() => expect(wire.requests("agents.cleanup_candidates")).toHaveLength(2));
+});
+
+test("a cleanup refused for a used folder names who uses it and says to clean up again", async () => {
+  const alert = await refuse({ code: "agents.folder_in_use", detail: { users: USED.users, total: 2 } });
+  expect(alert).toHaveTextContent('터미널 "zsh"을(를) 끝내거나 다른 폴더로 옮긴 뒤 다시 정리하세요.');
+  expect(alert).not.toHaveTextContent("다시 시도하세요");
+});
+
 const OFF_BASE = "스쿼시·PR로 닫힘 — 브랜치의 개별 커밋은 기준 브랜치에 없습니다";
 const MIXED = {
   worktrees: [WORKTREE, "/fixture/merged"],
@@ -159,10 +211,13 @@ test.each(["custom", "collision"])(
     if (mode === "custom") qc.setQueryData([CANDIDATES, { projectId: "owned" }], BRANCH_ONLY);
     show = true;
     rerender();
+    // The list is read on mount even with a kept answer; a press waits for that read.
+    await waitFor(() => expect(wire.requests(CANDIDATES)).toHaveLength(1));
+    await act(async () => wire.reply(CANDIDATES, BRANCH_ONLY));
     await userEvent.click(await screen.findByRole("checkbox", { name: BRANCH }));
     const scan = vi.spyOn(qc.getQueryCache(), "getAll");
     await userEvent.click(screen.getByRole("button", { name: "선택 항목 정리" }));
-    expect(wire.requests(CANDIDATES)).toHaveLength(mode === "custom" ? 1 : 0);
+    expect(wire.requests(CANDIDATES)).toHaveLength(mode === "custom" ? 2 : 1);
     if (mode === "custom") {
       await act(async () => wire.reply(CANDIDATES, BRANCH_ONLY));
       expect(await screen.findByRole("dialog")).toHaveTextContent(BRANCH);
@@ -395,4 +450,24 @@ test("cleanup rechecks after a lost reply and retries the same intent against th
   await userEvent.click(within(fresh).getByRole("button", { name: "정리" }));
   await waitFor(() => expect(wire.requests("agents.cleanup")).toHaveLength(2));
   expect(wire.request("agents.cleanup", 1).clientRequestId).toBe(first.clientRequestId);
+});
+
+test("a list that could not be read says why in words, not by its code", async () => {
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <AgentCleanup projectId="a" />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("agents.cleanup_candidates")).toHaveLength(1));
+  await act(async () =>
+    wire.deliver({
+      type: "response",
+      id: wire.request("agents.cleanup_candidates").id,
+      error: { code: "agents.folder_use_unknown" },
+    }),
+  );
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("작업 폴더를 쓰는 곳이 있는지 확인하지 못해 지우지 않았습니다.");
+  expect(alert).not.toHaveTextContent("agents.folder_use_unknown");
 });

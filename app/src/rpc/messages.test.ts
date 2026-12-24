@@ -35,10 +35,10 @@ test("agent errors use actual generated file details and terminal codes", () => 
 });
 
 test("a tool that needs a work folder says so and where to turn one on", () => {
-  // The new task window: the checkbox is right there.
+  // The new task window: the choice of place is right there.
   expect(messageFor("agents.work_folder_required", { tool: "Antigravity" })).toEqual({
     title: "Antigravity 작업에는 작업 폴더가 필요합니다.",
-    action: "[작업 폴더 만들기]를 켜고 다시 시작하세요.",
+    action: "위치를 [작업 폴더]로 바꾸고 다시 시작하세요.",
   });
   // A project's start configuration: the entry is in the project's file.
   expect(messageFor("projects.launch_work_folder_required", { tool: "Antigravity" })).toEqual({
@@ -317,4 +317,25 @@ test("stream_rejected without status omits HTTP undefined, unknown codes fall ba
   expect(localizedError(new Error("ENOENT: no such file or directory, open 'C:\\Users\\지훈\\a'"), "기본")).toBe(
     "기본",
   );
+});
+
+const USERS = [
+  { kind: "agent", id: "a1", name: "로그인 고치기" },
+  { kind: "terminal", id: "t1", name: "zsh" },
+  { kind: "run", id: "r1", name: "web" },
+  { kind: "terminal", id: "t2", name: "fish" },
+];
+
+test("a used work folder names three of its users and counts the rest", () => {
+  expect(messageFor("agents.folder_in_use", { users: USERS, total: 25 })).toEqual({
+    title: "다른 곳에서 쓰고 있어 작업 폴더를 지우지 않았습니다.",
+    action: '작업 "로그인 고치기", 터미널 "zsh", 실행 "web" 외 22개를 끝내거나 다른 폴더로 옮긴 뒤 다시 시도하세요.',
+  });
+  expect(messageFor("agents.folder_in_use", { users: USERS.slice(0, 2), total: 2 }).action).toBe(
+    '작업 "로그인 고치기", 터미널 "zsh"을(를) 끝내거나 다른 폴더로 옮긴 뒤 다시 시도하세요.',
+  );
+  expect(messageFor("agents.folder_use_unknown")).toEqual({
+    title: "작업 폴더를 쓰는 곳이 있는지 확인하지 못해 지우지 않았습니다.",
+    action: "잠시 뒤 다시 시도하세요.",
+  });
 });

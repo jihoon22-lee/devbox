@@ -10,6 +10,7 @@ import {
   isAgentFilterActive,
   nextWaiting,
   previewBranch,
+  repeatKind,
   titleSlug,
 } from "./model";
 import { profiles, task } from "./test-fixtures";
@@ -53,20 +54,31 @@ test("filterTasks filters by project, profile, and state buckets", () => {
     { ...task("b3", "failed"), projectId: "b", profile: "claude" },
     { ...task("b4", "closed"), projectId: "b", profile: "claude" },
   ];
-  expect(isAgentFilterActive(DEFAULT_AGENT_FILTER, "a")).toBe(false);
-  expect(isAgentFilterActive({ ...DEFAULT_AGENT_FILTER, currentProjectOnly: true }, null)).toBe(false);
-  expect(isAgentFilterActive({ ...DEFAULT_AGENT_FILTER, currentProjectOnly: true }, "a")).toBe(true);
-  expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, currentProjectOnly: true }, "a").map((t) => t.id)).toEqual([
+  const all = { kind: "all" } as const;
+  const unlinked = { kind: "unlinked" } as const;
+  const inA = { kind: "project", id: "a" } as const;
+  const only = { ...DEFAULT_AGENT_FILTER, currentScopeOnly: true };
+  expect(isAgentFilterActive(DEFAULT_AGENT_FILTER, inA)).toBe(false);
+  // Everything is in the scope "all": a kept choice filters nothing there.
+  expect(isAgentFilterActive(only, all)).toBe(false);
+  expect(isAgentFilterActive(only, unlinked)).toBe(true);
+  expect(isAgentFilterActive(only, inA)).toBe(true);
+  const mixed = [
+    ...items,
+    { ...task("link", "running"), projectId: "a", location: "managed" as const },
+    { ...task("free", "running"), projectId: null, location: "directory" as const },
+  ];
+  const ids = (scope: Parameters<typeof filterTasks>[2]) => filterTasks(mixed, only, scope).map((t) => t.id);
+  expect(ids(inA)).toEqual(["a1", "a2", "link"]);
+  expect(ids(unlinked)).toEqual(["free"]);
+  expect(ids(all)).toHaveLength(mixed.length);
+  expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, profile: "codex" }, all).map((t) => t.id)).toEqual(["a2", "b2"]);
+  expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, state: "attention" }, all).map((t) => t.id)).toEqual([
     "a1",
     "a2",
   ]);
-  expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, profile: "codex" }, "a").map((t) => t.id)).toEqual(["a2", "b2"]);
-  expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, state: "attention" }, "a").map((t) => t.id)).toEqual([
-    "a1",
-    "a2",
-  ]);
-  expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, state: "running" }, "a").map((t) => t.id)).toEqual(["b1"]);
-  expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, state: "failed" }, "a").map((t) => t.id)).toEqual(["b3"]);
+  expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, state: "running" }, all).map((t) => t.id)).toEqual(["b1"]);
+  expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, state: "failed" }, all).map((t) => t.id)).toEqual(["b3"]);
 });
 
 test("counts attention and detects missing hooks of every hooked profile after 90 seconds", () => {
@@ -200,4 +212,21 @@ test("failure reasons display session loss, external kill, exit and setup", () =
   expect(failureLabel("copy_failed:unsafe_path")).toContain("심볼릭 링크");
   expect(failureLabel("resume_failed")).toBe("에이전트 작업이 실패했습니다");
   expect(failureLabel(null)).toBe("에이전트 작업이 실패했습니다");
+});
+
+test.each([
+  ["branch_exists", "worktree"],
+  ["worktree_add_partial", "worktree"],
+  ["preparation_failed", "worktree"],
+  ["copy_failed:exists:.env", "worktree"],
+  ["setup:1", "project"],
+  [null, "project"],
+])("a project task with a base branch and the reason %s is repeated as %s", (reason, kind) => {
+  expect(repeatKind({ location: "project", baseBranch: "main", reason })).toBe(kind);
+});
+
+test("any other task is repeated where it was", () => {
+  expect(repeatKind({ location: "project", baseBranch: null, reason: "preparation_failed" })).toBe("project");
+  for (const location of ["worktree", "directory", "managed"] as const)
+    expect(repeatKind({ location, baseBranch: "main", reason: "branch_exists" })).toBe(location);
 });

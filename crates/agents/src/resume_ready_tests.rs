@@ -108,7 +108,7 @@ impl Ended {
         }
         let task: AgentTask = serde_json::from_value(serde_json::json!({
             "id":"a","projectId":"p","title":"Owned resume","profile":profile,"baseBranch":"main",
-            "branch":null,"worktreePath":null,"workdir":workdir,"sessionId":session,
+            "branch":null,"worktreePath":null,"location":"project","workdir":workdir,"sessionId":session,
             "terminalId":null,"state":"review","toolExited":true,"reason":null,"attention":null,
             "port":20000,
             "prompt":"owned prompt","followUps":[],"tokens":null,"prUrl":null,"closedHow":null,

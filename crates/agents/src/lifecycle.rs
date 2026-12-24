@@ -186,9 +186,11 @@ impl AgentsService {
                 old.thread_id = Some(candidate.thread_id.clone());
                 old.rollout = None;
             }
-        } else if task.worktree_path.is_none() && old.thread_id.is_none() && old.launch_id.is_some()
+        } else if old.thread_id.is_none()
+            && old.launch_id.is_some()
+            && self.shares_folder(task).await?
         {
-            // In a shared checkout even a single matching rollout may belong to another CLI.
+            // In a shared folder even a single matching rollout may belong to another CLI.
             // Wait for this launch's notify instead of guessing during a poll or resume.
             if let Some(poll) = poll {
                 poll.defer();
@@ -237,6 +239,18 @@ impl AgentsService {
             }
         }
         Err(AgentsError::SessionMetadata { diagnostic: last }.into())
+    }
+    /// Whether another tool may work in the task's folder: the task has no work folder of its
+    /// own, or someone chose that folder for a `directory` task.
+    async fn shares_folder(&self, task: &AgentTask) -> Result<bool> {
+        if task.worktree_path.is_none() {
+            return Ok(true);
+        }
+        let (id, folder) = (task.id.clone(), task.workdir.clone());
+        self.db
+            .read(move |tx| store::directory_task_in(tx, &id, &folder))
+            .await
+            .internal("read tasks of the folder")
     }
     /// Saves `saved`, the binding a read of Codex's metadata built from the one stored before it.
     /// A resume or a newer turn stored meanwhile wins. What the metadata does not hold stays as

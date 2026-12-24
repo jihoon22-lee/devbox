@@ -69,13 +69,14 @@ impl AgentsService {
         Ok(AgentRebaseStatus { owned, files })
     }
     pub(crate) async fn query_directory(&self, task: &AgentTask) -> Result<PathBuf> {
+        let project_id = task.owner_project()?;
         let project = self
             .projects
-            .get(&task.project_id)
+            .get(project_id)
             .await
             .map_err(|e| Fail::Internal(format!("agent query project: {e:?}")))?
             .ok_or_else(|| AgentsError::ProjectNotFound {
-                id: task.project_id.clone(),
+                id: project_id.into(),
             })?;
         let directory = match &task.worktree_path {
             Some(path) => match std::fs::symlink_metadata(path) {
@@ -99,16 +100,20 @@ impl AgentsService {
         Ok(directory)
     }
 
-    pub async fn changes(&self, id: &str) -> Result<AgentChanges> {
+    /// `None` for a task with nothing to compare against (see `AgentTask::base`), open or ended.
+    pub async fn changes(&self, id: &str) -> Result<Option<AgentChanges>> {
         let task = self.get(id).await?;
+        let Ok(base_branch) = task.base() else {
+            return Ok(None);
+        };
         if task.state == AgentState::Closed {
-            return Ok(self.closed_review(id).await?.changes);
+            return Ok(Some(self.closed_review(id).await?.changes));
         }
         let dir = self.query_directory(&task).await?;
         let head_oid = devbox_git::run::resolve(&dir, "HEAD")
             .await
             .map_err(git_failure)?;
-        let base_oid = devbox_git::run::resolve(&dir, &task.base_branch)
+        let base_oid = devbox_git::run::resolve(&dir, base_branch)
             .await
             .map_err(git_failure)?;
         let files = devbox_git::changed_files(&dir, &base_oid)
@@ -117,24 +122,25 @@ impl AgentsService {
         let (ahead, behind) = devbox_git::ahead_behind(&dir, &base_oid, &head_oid)
             .await
             .map_err(git_failure)?;
-        query_snapshot(&dir, &task.base_branch, &head_oid, &base_oid).await?;
-        Ok(AgentChanges {
-            base: task.base_branch,
+        query_snapshot(&dir, base_branch, &head_oid, &base_oid).await?;
+        Ok(Some(AgentChanges {
+            base: base_branch.into(),
             ahead,
             behind,
             head_oid,
             base_oid,
             files,
-        })
+        }))
     }
 
     pub async fn patch(&self, p: GetAgentPatch) -> Result<AgentPatch> {
         let task = self.get(&p.id).await?;
+        let base_branch = task.base()?;
         if task.state == AgentState::Closed {
             let review = self.closed_review(&p.id).await?;
             let project = self
                 .projects
-                .get(&task.project_id)
+                .get(task.owner_project()?)
                 .await
                 .map_err(|e| Fail::Internal(format!("closed review project: {e:?}")))?
                 .ok_or(AgentsError::ReviewUnavailable)?;
@@ -157,7 +163,7 @@ impl AgentsService {
             ));
         }
         let dir = self.query_directory(&task).await?;
-        let base = devbox_git::run::resolve(&dir, &task.base_branch)
+        let base = devbox_git::run::resolve(&dir, base_branch)
             .await
             .map_err(git_failure)?;
         Ok(bounded_patch(
@@ -169,6 +175,9 @@ impl AgentsService {
 
     pub async fn commits(&self, id: &str) -> Result<AgentCommits> {
         let task = self.get(id).await?;
+        let Ok(base_branch) = task.base() else {
+            return Ok(AgentCommits { items: vec![] });
+        };
         if task.state == AgentState::Closed {
             return Ok(AgentCommits {
                 items: self.closed_review(id).await?.commits,
@@ -178,25 +187,31 @@ impl AgentsService {
         let head = devbox_git::run::resolve(&dir, "HEAD")
             .await
             .map_err(git_failure)?;
-        let base = devbox_git::run::resolve(&dir, &task.base_branch)
+        let base = devbox_git::run::resolve(&dir, base_branch)
             .await
             .map_err(git_failure)?;
         let items = devbox_git::log_range(&dir, &base)
             .await
             .map_err(git_failure)?;
-        query_snapshot(&dir, &task.base_branch, &head, &base).await?;
+        query_snapshot(&dir, base_branch, &head, &base).await?;
         Ok(AgentCommits { items })
     }
 
     pub async fn discard_check(&self, id: &str) -> Result<DiscardCheck> {
         let task = self.get(id).await?;
+        let base_branch = task.base()?;
         let dir = self.query_directory(&task).await?;
         let head_oid = devbox_git::run::resolve(&dir, "HEAD")
             .await
             .map_err(git_failure)?;
-        let base = devbox_git::run::resolve(&dir, &task.base_branch)
-            .await
-            .map_err(git_failure)?;
+        let base = match devbox_git::run::resolve(&dir, base_branch).await {
+            Ok(base) => base,
+            // Without a work folder of its own, the app then ends the task with `agents.close`.
+            Err(_) if crate::close::ends_here(&task).await => {
+                return Err(AgentsError::NoBaseBranch.into());
+            }
+            Err(error) => return Err(git_failure(error)),
+        };
         let unmerged_commits = devbox_git::mutate::unmerged_count(&dir, &head_oid, &base)
             .await
             .map_err(git_failure)?;
@@ -209,7 +224,7 @@ impl AgentsService {
         } else {
             (None, SubmoduleState::None)
         };
-        query_snapshot(&dir, &task.base_branch, &head_oid, &base).await?;
+        query_snapshot(&dir, base_branch, &head_oid, &base).await?;
         Ok(DiscardCheck {
             head_oid,
             unmerged_commits,
