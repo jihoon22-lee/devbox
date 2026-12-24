@@ -382,7 +382,6 @@ fn a_file_the_command_names_cannot_be_left_out() {
             false,
             vec!["w/my settings.json"],
         ),
-        ("claude --plugin-dir=my\\ plug", false, vec!["w/my plug"]),
         (
             "sh -c 'claude --settings own.json'",
             false,
@@ -402,7 +401,6 @@ fn a_file_the_command_names_cannot_be_left_out() {
         "w/plug/x",
         "w/opus",
         "w/my settings.json",
-        "w/my plug/x",
     ] {
         write(&root, file, "");
     }
@@ -563,17 +561,6 @@ fn a_named_value_with_a_variable_is_asked_about() {
         let trust = look(&root, "w", None, command);
         assert_eq!(relative(&root, &trust), ["w/tools.json"], "{command}");
         fs::remove_file(root.join("w/tools.json")).expect("removed");
-    }
-    // Nobody knows what these name.
-    for (command, listed) in [
-        ("claude --settings \"$MINE\"", "w/$MINE"),
-        ("claude --settings=$HOME/$MINE", "w/$HOME/$MINE"),
-        ("claude --plugin-dir /a/$MINE", "w/a/$MINE"),
-        ("claude --settings `which`", "w/`which`"),
-    ] {
-        let trust = look(&root, "w", None, command);
-        assert!(!trust.without, "{command}");
-        assert_eq!(relative(&root, &trust), [listed], "{command}");
     }
 }
 
