@@ -41,6 +41,9 @@ impl Retry {
 pub(crate) enum Pending {
     Occurrence(i64),
     Retry(Retry),
+    /// The owner's definitions could not be read, and only a change can tell when they can.
+    /// What came due before this boundary is missed then, not late.
+    Unread(i64),
 }
 
 impl Pending {
@@ -48,6 +51,15 @@ impl Pending {
         match self {
             Self::Occurrence(at) => at <= now,
             Self::Retry(retry) => retry.at <= instant,
+            Self::Unread(_) => false,
+        }
+    }
+    /// The startup boundary the next scan of the owner still has to use.
+    pub fn startup(self) -> Option<i64> {
+        match self {
+            Self::Occurrence(_) => None,
+            Self::Retry(retry) => retry.startup,
+            Self::Unread(startup) => Some(startup),
         }
     }
 }
@@ -72,17 +84,18 @@ impl Timers {
             return false;
         }
         for timer in self.owners.values_mut() {
-            *timer = Pending::Retry(match *timer {
-                Pending::Occurrence(_) => Retry {
+            *timer = match *timer {
+                Pending::Occurrence(_) => Pending::Retry(Retry {
                     at: instant,
                     seconds: 0,
                     startup: Some(now),
-                },
-                Pending::Retry(retry) => Retry {
+                }),
+                Pending::Retry(retry) => Pending::Retry(Retry {
                     startup: Some(now),
                     ..retry
-                },
-            });
+                }),
+                Pending::Unread(_) => Pending::Unread(now),
+            };
         }
         if let Some(retry) = &mut self.discovery {
             retry.startup = Some(now);
@@ -95,11 +108,12 @@ impl Timers {
         let deadline = self
             .owners
             .values()
-            .map(|item| match item {
+            .filter_map(|item| match item {
                 Pending::Occurrence(at) => {
-                    instant + Duration::from_millis(at.saturating_sub(now).max(0) as u64)
+                    Some(instant + Duration::from_millis(at.saturating_sub(now).max(0) as u64))
                 }
-                Pending::Retry(retry) => retry.at,
+                Pending::Retry(retry) => Some(retry.at),
+                Pending::Unread(_) => None,
             })
             .chain(self.discovery.map(|retry| retry.at))
             .min();

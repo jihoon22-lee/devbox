@@ -77,7 +77,7 @@ impl Scheduler {
             .values()
             .filter_map(|timer| match timer {
                 Pending::Occurrence(at) => Some(*at),
-                Pending::Retry(_) => None,
+                Pending::Retry(_) | Pending::Unread(_) => None,
             })
             .min())
     }
@@ -140,16 +140,17 @@ impl Scheduler {
         let mut failure = None;
         let mut writer_busy = false;
         for owner in owners {
-            let previous = match timers.owners.get(&owner) {
+            let waited = timers.owners.get(&owner).copied();
+            let previous = match waited {
                 Some(Pending::Retry(retry)) if retry.at > instant => continue,
-                Some(Pending::Retry(retry)) => Some(*retry),
+                Some(Pending::Retry(retry)) => Some(retry),
                 _ => None,
             };
-            let cutoff = previous.and_then(|retry| retry.startup).or(startup);
+            let cutoff = waited.and_then(Pending::startup).or(startup);
             if !writer_busy {
                 match self.tick_owner(&owner, now, cutoff).await {
-                    Ok(Some(at)) => {
-                        timers.owners.insert(owner, Pending::Occurrence(at));
+                    Ok(Some(pending)) => {
+                        timers.owners.insert(owner, pending);
                         continue;
                     }
                     Ok(None) => {
@@ -175,11 +176,7 @@ impl Scheduler {
         owner: &RunOwner,
         now: i64,
         startup: Option<i64>,
-    ) -> Result<Option<i64>, ScheduleFailure> {
-        // What comes due while the daemon stops is missed at its next start, not lost.
-        if self.service.stopping.is_cancelled() {
-            return Ok(None);
-        }
+    ) -> Result<Option<Pending>, ScheduleFailure> {
         let mut earliest = None;
         // Personal work has no project file to read or to trust.
         let (file, trust, approval_stamp) = match owner.project_id() {
@@ -189,7 +186,8 @@ impl Scheduler {
                     state.trust,
                     state.approval_stamp.unwrap_or_default(),
                 ),
-                Err(Fail::Domain(_)) => return Ok(None), // Never authorize cached definitions.
+                // Never authorize cached definitions.
+                Err(Fail::Domain(_)) => return Ok(startup.map(Pending::Unread)),
                 Err(error) => return Err(project_error(error).into()),
             },
             None => (Vec::new(), TrustPreviewStatus::NotRequired, String::new()),
@@ -197,7 +195,7 @@ impl Scheduler {
         let (local, _) = self.service.local(owner).await?;
         let merged = match merge(file, local) {
             Ok(merged) => merged,
-            Err(_) => return Ok(None),
+            Err(_) => return Ok(startup.map(Pending::Unread)),
         };
         let stored = owner.clone();
         let known = self
@@ -280,6 +278,10 @@ impl Scheduler {
             };
             let mut future = next(def, cursor)?;
             if let Some(at) = future.filter(|at| *at <= now) {
+                // What comes due while the daemon stops is missed at its next start, not lost.
+                if self.service.stopping.is_cancelled() {
+                    return Ok(None);
+                }
                 // A retry can straddle the first live occurrence. Coalesce only
                 // through startup, leaving the next live deadline in the queue.
                 let missed = startup.filter(|cutoff| at < *cutoff);
@@ -350,7 +352,7 @@ impl Scheduler {
                 earliest = Some(earliest.map_or(next, |prior: i64| prior.min(next)));
             }
         }
-        Ok(earliest)
+        Ok(earliest.map(Pending::Occurrence))
     }
     pub(crate) async fn stop(&self) {
         let mut workers = self.workers.lock().await;
