@@ -6,6 +6,7 @@ import { commandMark, commandMarks, commandNames, markWhole, setMark } from "./c
 const typed: Mark = { origin: "typed" };
 const outside: Mark = { origin: "outside" };
 const review: Mark = { name: "review", origin: "typed" };
+const late: Mark = { ...review, late: true };
 
 /** An editor without its screen. Each letter is an undo step of its own. */
 function editor(names = ["review", "usage", "rename"], text = "", mark = typed) {
@@ -128,10 +129,15 @@ test("a list that comes late gives the mark, one that lacks the name takes none 
   box.type("/review ");
   expect(box.mark()).toEqual(typed);
   box.list(["review"]);
-  expect(box.mark()).toEqual(review);
+  expect(box.mark()).toEqual(late);
   box.list(["other"]);
+  expect(box.mark()).toEqual(late);
+  // Now the user has seen it and goes on.
   box.type("a");
   expect(box.mark()).toEqual(review);
+  box.undo();
+  expect(box.mark()).toEqual(late);
+  box.redo();
   // The list is no step of the user's.
   for (const _ of "a ") box.undo();
   expect([box.text(), box.mark()]).toEqual(["/review", typed]);
@@ -202,7 +208,7 @@ test("a name with nothing behind it is marked as it is sent", () => {
     if (spec) box.does(spec);
     return box.mark();
   };
-  expect(sent("/review")).toEqual(review);
+  expect(sent("/review")).toEqual(late);
   expect(sent("/review", "paste")).toEqual(outside);
   expect(sent("/unknown")).toEqual(typed);
   expect(sent("review")).toEqual(typed);

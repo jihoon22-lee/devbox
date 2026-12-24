@@ -117,6 +117,25 @@ test("a mark stays while the first word does", () => {
   expect(now()).toEqual([undefined, "outside"]);
 });
 
+test("a mark of a list that came later is known in this window only and is no other version", async () => {
+  fresh();
+  const { write } = useDrafts.getState();
+  const late: Mark = { name: "review", origin: "typed", late: true };
+  write("a", "/review a", { origin: "typed" });
+  write("a", "/review a", late);
+  expect(draftOf("a")).toEqual({ text: "/review a", command: "review", origin: "typed", late: true, version: 1 });
+  expect(storedState().marks).toEqual({ a: { origin: "typed" } });
+  // An undo that brings it back is an edit. Another window still has to wait for its own list.
+  write("a", "/review ab", { name: "review", origin: "typed" });
+  write("a", "/review a", late);
+  expect(draftOf("a")).toMatchObject({ late: true, version: 3 });
+  expect((await otherWindow()).getState()).toMatchObject({
+    text: { a: "/review a" },
+    marks: { a: { origin: "typed" } },
+  });
+  expect((await otherWindow()).getState().marks.a?.name).toBeUndefined();
+});
+
 test("each change is another version of its own draft", () => {
   fresh();
   const { set, write } = useDrafts.getState();

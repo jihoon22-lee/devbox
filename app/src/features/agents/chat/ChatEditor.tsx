@@ -45,13 +45,19 @@ function openEditor(parent: HTMLElement, task: string, onSubmit: () => void): Op
   let composing = false;
   /** The last letters reach the editor's state only after the event that ends a composition. */
   let ending: ReturnType<typeof setTimeout> | undefined;
+  let writing = false;
+  /** How often another text was taken in, and how often it had been as the mouse button last went down. */
+  let taking = 0;
+  let pressed: number | undefined;
 
   const write = () => {
     const own = view.state.doc.toString();
     const between = own && tail && !own.endsWith("\n") && !tail.startsWith("\n") ? "\n" : "";
     const mark: Mark = own || !tail ? view.state.field(commandMark) : { origin: "outside" };
-    stored = { text: own + between + tail, version: stored.version + 1 };
-    useDrafts.getState().write(task, stored.text, mark);
+    writing = true;
+    useDrafts.getState().write(task, own + between + tail, mark);
+    writing = false;
+    stored = draftOf(task);
   };
   const view = new EditorView({
     parent,
@@ -66,12 +72,12 @@ function openEditor(parent: HTMLElement, task: string, onSubmit: () => void): Op
     const now = draftOf(task);
     stored = now;
     tail = "";
+    if (now.text !== view.state.doc.toString()) taking++;
     const spec = taken(view.state, now, cursorToEnd);
     if (spec) view.dispatch(spec);
   };
   const unsubscribe = useDrafts.subscribe(() => {
-    // Nothing new, or what this editor just wrote.
-    if ((useDrafts.getState().revisions[task] ?? 0) === stored.version) return;
+    if (writing || (useDrafts.getState().revisions[task] ?? 0) === stored.version) return;
     if (!composing && ending === undefined) return take(true);
     const now = draftOf(task);
     const more = putBehind(stored.text, now.text);
@@ -120,8 +126,14 @@ function openEditor(parent: HTMLElement, task: string, onSubmit: () => void): Op
       if (!composing) take(false);
     }, 0);
   });
+  const page = { capture: true, signal: closed.signal };
+  parent.ownerDocument.addEventListener("pointerdown", () => void (pressed = taking), page);
+  parent.ownerDocument.addEventListener("keydown", () => void (pressed = undefined), page);
   return {
-    submit: keys.submit,
+    submit() {
+      // The click ends a press that began before the text now in the box was there to be seen.
+      if (pressed === undefined || pressed === taking) keys.submit();
+    },
     focus: () => view.focus(),
     settings: (placeholder, commands) => view.dispatch(newSettings(placeholder, commands)),
     asText() {
@@ -144,6 +156,7 @@ export function ChatEditor({
   task,
   placeholder,
   commands,
+  outAsText = false,
   focusRequest,
   onSubmit,
 }: {
@@ -153,6 +166,8 @@ export function ChatEditor({
   placeholder: string;
   /** The names that can be marked, none while the tool has not told them. */
   commands: readonly string[];
+  /** The draft goes out as a text whatever its mark says, so the mark is not shown. */
+  outAsText?: boolean;
   focusRequest?: number;
   /** Once per press. What to send is `draftOf(task)`. */
   onSubmit(): void;
@@ -183,8 +198,8 @@ export function ChatEditor({
   }, [focusRequest]);
   return (
     <div className={s.write}>
-      <div ref={box} className={s.editor} />
-      {marked !== undefined && (
+      <div ref={box} className={s.editor} data-as-text={outAsText || undefined} />
+      {marked !== undefined && !outAsText && (
         <p role="status">
           명령으로 보냅니다: /{marked}{" "}
           <Button

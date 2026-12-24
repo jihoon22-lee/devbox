@@ -51,9 +51,9 @@ const look = EditorView.theme({
   ".cm-path": { backgroundColor: "var(--selection)", borderRadius: "var(--radius-sm)" },
 });
 
-/** `changed` is told when the text or the mark is another one by the user's doing. */
-export const editorExtensions = ({ command: name, origin }: Draft, changed: () => void): Extension => [
-  commandMarks({ name, origin }),
+/** `changed` is told when the text or the mark is another one, but not of what was read from the store. */
+export const editorExtensions = ({ command: name, origin, late }: Draft, changed: () => void): Extension => [
+  commandMarks({ name, origin, late }),
   pathMarks,
   history(),
   EditorView.lineWrapping,
@@ -72,9 +72,9 @@ export const editorExtensions = ({ command: name, origin }: Draft, changed: () =
 
 /** Makes the editor hold `draft`: only the part that differs is changed. */
 export function taken(state: EditorState, draft: Draft, cursorToEnd: boolean): TransactionSpec | undefined {
-  const { text, command: name, origin } = draft;
+  const { text, command: name, origin, late } = draft;
   const held = state.doc.toString();
-  const mark = { name, origin };
+  const mark = { name, origin, late };
   if (held === text && sameMark(state.field(commandMark), mark)) return undefined;
   const most = Math.min(held.length, text.length);
   let from = 0;

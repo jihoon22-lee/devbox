@@ -43,11 +43,13 @@ function markAfter(mark: Mark, tr: Transaction): Mark {
   if (!word) return TYPED;
   if (putInto(tr, word)) return OUTSIDE;
   const name = word.slice(1);
-  if (mark.name === name) return mark;
   const { origin } = mark;
+  // Who writes on with a mark that a list gave has seen it.
+  if (mark.name === name) return tr.docChanged ? { name, origin } : mark;
   // Whatever is behind the first word starts with a space or a line break.
   const ended = tr.state.doc.length > word.length;
-  return origin === "typed" && ended && names.includes(name) ? { name, origin } : { origin };
+  if (origin !== "typed" || !ended || !names.includes(name)) return { origin };
+  return tr.docChanged ? { name, origin } : { name, origin, late: true };
 }
 
 const command = Decoration.mark({ class: "cm-command" });
@@ -81,5 +83,6 @@ export function markWhole(state: EditorState): TransactionSpec | undefined {
   const whole = word.length > 0 && word.length === state.doc.length;
   if (name !== undefined || origin !== "typed" || !whole) return undefined;
   const sent = word.slice(1);
-  return state.facet(commandNames).includes(sent) ? { effects: setMark.of({ name: sent, origin }) } : undefined;
+  if (!state.facet(commandNames).includes(sent)) return undefined;
+  return { effects: setMark.of({ name: sent, origin, late: true }) };
 }

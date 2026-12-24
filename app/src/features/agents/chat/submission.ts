@@ -67,6 +67,13 @@ export function textHash(text: string): string {
   return `${text.length}.${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`;
 }
 
+const heldFor = (book: Book, task: string, hash: string) => {
+  const same = (sent: Sent) => sent.task === task && sent.hash === hash;
+  return book.sent.find(same) ?? [...mine.values()].find(same);
+};
+/** Whether a content went out and has no answer yet, from this window or another one. */
+export const isOut = (task: string, key: string) => !!heldFor(read(), task, textHash(key));
+
 /**
  * The number and way to send a content with: those of the unanswered request for it, if there is one.
  * `key` is its `contentKey`: a text and a command that read the same are two requests.
@@ -74,8 +81,7 @@ export function textHash(text: string): string {
 export function submission(task: string, key: string, how: Submission["how"]): Submission {
   const book = read();
   const hash = textHash(key);
-  const same = (sent: Sent) => sent.task === task && sent.hash === hash;
-  const held = book.sent.find(same) ?? [...mine.values()].find(same);
+  const held = heldFor(book, task, hash);
   const next: Sent = held ?? { task, hash, how, requestId: crypto.randomUUID() };
   if (!held) write({ ...book, sent: [...book.sent, next] });
   mine.set(next.requestId, next);

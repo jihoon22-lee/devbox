@@ -9,19 +9,26 @@ import { useKept } from "../../../workbench/kept";
 import { usePane } from "../../../workbench/pane";
 import { usePreferences } from "../../settings/preferences";
 import { keysText } from "../detail/composeKey";
-import { draftOf, markSending, useDrafts, useSending } from "../detail/drafts";
+import detail from "../detail/Detail.module.css";
+import { type Draft, draftOf, markSending, useDrafts, useSending } from "../detail/drafts";
 import { type AgentTask, ownWorktree } from "../model";
-import s from "./Chat.module.css";
 import { ChatEditor, type ChatEditorHandle } from "./ChatEditor";
 import { useList } from "./ChatList";
 import { contentKey, contentOf } from "./content";
 import type { Feed } from "./feed";
-import { asRpcError, known, pending, settled, submission, textHash, unanswered } from "./submission";
+import { asRpcError, isOut, known, pending, settled, submission, textHash, unanswered } from "./submission";
 import { useAskFirst } from "./useAskFirst";
 import { useConversation, useDelivered } from "./useFeed";
 
 /** Why the last press did not send. `requestId`: of a request that may still have arrived. */
 type Notice = { error: RpcError; requestId: string } | "withdrawn";
+
+const plain = ({ text }: Draft) => contentOf({ text });
+/**
+ * Whether the draft went out as a text that has no answer yet, and only a list that came later marked it. The next
+ * press repeats that text then: it may have arrived, and as a command it would be a second instruction.
+ */
+const isOutAsText = (task: string, draft = draftOf(task)) => !!draft.late && isOut(task, contentKey(plain(draft)));
 
 /** Forgets the numbers the daemon is seen to have: those requests did arrive. */
 function useArrived(
@@ -33,7 +40,9 @@ function useArrived(
   useEffect(() => {
     const ids = [...(queue?.items.map((item) => item.id) ?? []), ...delivered];
     for (const { requestId, hash } of known(task, ids)) {
-      if (textHash(contentKey(contentOf(draftOf(task)))) === hash) useDrafts.getState().set(task, "");
+      const draft = draftOf(task);
+      const contents = draft.late ? [contentOf(draft), plain(draft)] : [contentOf(draft)];
+      if (contents.some((content) => textHash(contentKey(content)) === hash)) useDrafts.getState().set(task, "");
       // What was said about the lost answer no longer holds.
       setNotice((now) => (now && now !== "withdrawn" && now.requestId === requestId ? undefined : now));
     }
@@ -42,17 +51,11 @@ function useArrived(
 
 const NONE: readonly string[] = [];
 
-/**
- * The names of the tool's commands. A list that comes while a text is on its way waits: the mark it puts on
- * that text would make it look edited, and it would stay in the box after it was sent.
- */
-function useCommands(feed: Feed, sending: boolean): readonly string[] {
+/** The names of the tool's commands. */
+function useCommands(feed: Feed): readonly string[] {
   // As one text, which stays the same while the conversation is read again and again.
   const told = useConversation(feed, (now) => now.commands?.map((command) => command.name).join("\n"));
-  const names = useMemo(() => (told ? told.split("\n") : NONE), [told]);
-  const shown = useRef<{ feed?: Feed; names: readonly string[] }>({ names: NONE });
-  if (!sending) shown.current = { feed, names };
-  return shown.current.feed === feed ? shown.current.names : NONE;
+  return useMemo(() => (told ? told.split("\n") : NONE), [told]);
 }
 
 /**
@@ -96,7 +99,8 @@ export function Composer({
   // Outside this screen: after a look at another tab the same text is not offered again.
   const sending = useSending((state) => !!state.keys[id]);
   useArrived(id, queue, delivered, setNotice);
-  const commands = useCommands(feed, sending);
+  const commands = useCommands(feed);
+  const outAsText = useDrafts(() => isOutAsText(id));
   const editor = useRef<ChatEditorHandle>(null);
   const { focusRequest: opened, holdsFocus } = usePane();
   // A conversation that was opened can be written in at once, as a shell can.
@@ -113,10 +117,14 @@ export function Composer({
     process === "starting" ||
     state !== "ready";
   const send = () => {
+    const draft = draftOf(id);
+    if (generation === undefined || blocked || !draft.text.trim() || useSending.getState().keys[id]) return;
+    const content = isOutAsText(id, draft) ? plain(draft) : contentOf(draft);
+    // From here on the mark is the draft's own: a window that is opened anew repeats the command too.
+    if (content.type === "command" && draft.late)
+      useDrafts.getState().write(id, draft.text, { name: content.name, origin: draft.origin });
     // What happens after the answer goes by this alone: the screen may show another task by then.
-    const sent = { task: id, ...draftOf(id) };
-    if (generation === undefined || blocked || !sent.text.trim() || useSending.getState().keys[id]) return;
-    const content = contentOf(sent);
+    const sent = { task: id, version: draftOf(id).version };
     const { requestId, how } = submission(sent.task, contentKey(content), busy ? "queue" : "send");
     markSending(sent.task, true);
     setNotice(undefined);
@@ -170,7 +178,7 @@ export function Composer({
   return (
     <>
       <form
-        className={s.compose}
+        className={detail.compose}
         onSubmit={(event) => {
           event.preventDefault();
           editor.current?.submit();
@@ -182,6 +190,7 @@ export function Composer({
           task={id}
           placeholder={`다음 지시를 쓰세요. ${keysText(enterSends, "보내기")}`}
           commands={commands}
+          outAsText={outAsText}
           focusRequest={focusRequest}
           onSubmit={send}
         />

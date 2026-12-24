@@ -16,12 +16,18 @@ export function appendLast(draft: string, text: string): string {
 export interface Mark {
   name?: string;
   origin: "typed" | "outside";
+  /**
+   * The name is from a list of commands that came after the text was written. That is no edit: the version
+   * stays, and neither the storage nor another window is told.
+   */
+  late?: boolean;
 }
 export interface Draft {
   text: string;
   /** The name it is marked with. */
   command?: string;
   origin: Mark["origin"];
+  late?: boolean;
   /** Another one after each change, wherever it came from. */
   version: number;
 }
@@ -35,13 +41,13 @@ interface Drafts {
   marks: Record<string, Mark>;
 }
 const firstWord = (text: string) => /^\S*/.exec(text)?.[0] ?? "";
-export const sameMark = (a?: Mark, b?: Mark) => a?.name === b?.name && a?.origin === b?.origin;
+export const sameMark = (a?: Mark, b?: Mark) => a?.name === b?.name && a?.origin === b?.origin && !a?.late === !b?.late;
 
 /** The mark that holds for `text`. A first word like a command that nothing is known of was not typed here. */
 function markOf(text: string, stored: Mark | undefined): Mark {
   if (!text.startsWith("/")) return { origin: "typed" };
-  const { name, origin } = stored ?? { origin: "outside" };
-  return name !== undefined && firstWord(text) === `/${name}` ? { name, origin } : { origin };
+  const { name, origin, late } = stored ?? { origin: "outside" };
+  return name !== undefined && firstWord(text) === `/${name}` ? { name, origin, late } : { origin };
 }
 
 function withMark(marks: Record<string, Mark>, id: string, mark: Mark | undefined) {
@@ -54,7 +60,7 @@ function markMap(value: unknown): Record<string, Mark> {
   const marks: Record<string, Mark> = {};
   for (const [id, mark] of Object.entries(value as Record<string, Partial<Mark> | null>)) {
     if (mark?.origin !== "typed" && mark?.origin !== "outside") continue;
-    marks[id] = { origin: mark.origin, ...(typeof mark.name === "string" && { name: mark.name }) };
+    marks[id] = { origin: mark.origin, ...(typeof mark.name === "string" && !mark.late && { name: mark.name }) };
   }
   return marks;
 }
@@ -104,7 +110,12 @@ export const useDrafts = create<
           const same = firstWord(text) === firstWord(get().text[id] ?? "");
           put(id, text, same ? get().marks[id] : undefined);
         },
-        write: put,
+        write: (id, text, mark) => {
+          const now = draftOf(id);
+          // What another window sent, or still holds, must not look edited.
+          if (mark.late && now.origin === "typed" && now.text === text) set({ marks: withMark(get().marks, id, mark) });
+          else put(id, text, mark);
+        },
         append: (id, text) => {
           const previous = get().text[id] ?? "";
           get().set(id, `${previous}${previous && !previous.endsWith("\n") ? "\n" : ""}${text}`);
@@ -143,8 +154,8 @@ function store(id: string, { text, marks }: Drafts) {
 export function draftOf(task: string): Draft {
   const { text, marks, revisions } = useDrafts.getState();
   const own = (text[task] ?? "").replace(/\r\n?/g, "\n");
-  const { name, origin } = markOf(own, marks[task]);
-  return { text: own, command: name, origin, version: revisions[task] ?? 0 };
+  const { name, origin, late } = markOf(own, marks[task]);
+  return { text: own, command: name, origin, late, version: revisions[task] ?? 0 };
 }
 
 // Every window shows the same drafts, so that a text sent in one is not sent again from another. A box

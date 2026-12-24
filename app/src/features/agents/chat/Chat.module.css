@@ -337,26 +337,13 @@
   margin: var(--space-1) 0;
   overflow-wrap: anywhere;
 }
-.compose {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--space-2);
-  padding: var(--space-2);
-  border-top: 1px solid var(--border);
-}
-.compose p {
-  margin: 0;
-}
-.compose > p {
-  width: 100%;
-}
+/* Inside the form of `detail/Detail.module.css`. */
 .write {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
   min-width: 200px;
-}
-.write p {
-  margin-top: var(--space-1);
   overflow-wrap: anywhere;
 }
 /* As `ui/TextArea`. What is inside is dressed in `editor/extensions.ts`. */
@@ -369,4 +356,7 @@
 .editor:focus-within {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+.editor[data-as-text] :global(.cm-command) {
+  color: inherit;
 }
