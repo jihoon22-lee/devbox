@@ -1,6 +1,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { loadavg } from "node:os";
+import { dirname, join } from "node:path";
 import type { Page } from "@playwright/test";
+import { bigNote, PICTURE } from "./big-note";
 import {
   attachJson,
   livePane,
@@ -8,6 +10,7 @@ import {
   percentile,
   RUNS,
   sampleSets,
+  SETS,
   startChat,
   useWords,
   WAIT_MS,
@@ -19,7 +22,7 @@ import { expect, test } from "./support";
 test.skip(!process.env.DEVBOX_MEASURE, "측정할 때만 실행한다");
 test.use({ runtimeEnabled: true });
 
-const TARGETS = ["shell", "agent", "note", "log", "chat"] as const;
+const TARGETS = ["shell", "agent", "note", "log", "chat", "blocks"] as const;
 type Name = (typeof TARGETS)[number] | "anchor";
 
 /** What tells that a target is drawn: `text` is in sight inside `lines` (or `root` itself). */
@@ -49,7 +52,7 @@ const section = (page: Page, label: string) =>
  * last press.
  */
 async function lastPressOnSections(page: Page, name: Name) {
-  if (name === "note") return section(page, "노트");
+  if (name === "note" || name === "blocks") return section(page, "노트");
   if (name === "log") return section(page, "실행");
   if (name === "chat") {
     await section(page, "에이전트").click();
@@ -154,6 +157,16 @@ test("time from the last press to an open target being shown again", async ({ pa
   const lines = Array.from({ length: 5000 }, (_, line) => `${String(line).padStart(4, "0")} ${"note ".repeat(7)}`);
   lines[0] = "tab-note-first".padEnd(40, " .");
   writeFileSync(join(vault, "big.md"), `${lines.join("\n")}\n`);
+  // 256 KiB with many blocks, which an editor that draws them has to draw again on every return.
+  writeFileSync(join(vault, "blocks.md"), bigNote(256 * 1024));
+  mkdirSync(join(vault, dirname(PICTURE)), { recursive: true });
+  writeFileSync(
+    join(vault, PICTURE),
+    Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg==",
+      "base64",
+    ),
+  );
 
   await stack.rpc("runtime.define", {
     projectId,
@@ -274,6 +287,15 @@ test("time from the last press to an open target being shown again", async ({ pa
   await present("chat");
   await ready("chat");
 
+  // Only a screen with tabs: the sections' own path would send this name to the terminal.
+  if (workbench) {
+    shown.blocks = { root: '[aria-label="노트 편집기"]', text: "큰 노트", editable: true };
+    await present("blocks");
+    await page.locator('button[title="blocks.md"]').click();
+    await ready("blocks");
+  }
+  const targetNames = TARGETS.filter((name) => workbench || name !== "blocks");
+
   const select = async (name: Name) => {
     const tabId = tabIds.get(name);
     if (!tabId) return lastPressOnSections(page, name);
@@ -289,10 +311,11 @@ test("time from the last press to an open target being shown again", async ({ pa
     note: false,
     log: false,
     chat: false,
+    blocks: false,
   };
   const measure = async () => {
     const times = {} as Record<(typeof TARGETS)[number], Times>;
-    for (const name of TARGETS) {
+    for (const name of targetNames) {
       await (await select("anchor")).click();
       // The anchor's tab may already be the one on screen, and then pressing it leaves the keyboard on the tab.
       await page.locator(shown.anchor.root).click();
@@ -305,7 +328,20 @@ test("time from the last press to an open target being shown again", async ({ pa
     }
     return times;
   };
-  const sets = await sampleSets(measure);
+  // The load and the time of every round, to note beside each set how busy the machine was.
+  const rounds: { at: string; before: number; after: number }[] = [];
+  const noted = async () => {
+    const round = { at: new Date().toISOString(), before: loadavg()[0] as number, after: 0 };
+    const times = await measure();
+    rounds.push({ ...round, after: loadavg()[0] as number });
+    return times;
+  };
+  const sets = await sampleSets(noted);
+  const setLoads = Array.from({ length: SETS }, (_, set) => {
+    const own = rounds.slice(WARMUP + set * RUNS, WARMUP + (set + 1) * RUNS);
+    return { started: own[0]?.at, load: [own[0]?.before, own.at(-1)?.after] };
+  });
+  const load = { before: rounds[0]?.before, after: rounds.at(-1)?.after };
 
   const summarize = (values: number[][]) => {
     const each = values.map((set) => ({ p50: percentile(set, 0.5), p95: percentile(set, 0.95) }));
@@ -322,7 +358,7 @@ test("time from the last press to an open target being shown again", async ({ pa
     };
   };
   const targets = Object.fromEntries(
-    TARGETS.map((name) => [
+    targetNames.map((name) => [
       name,
       {
         measured: focuses[name] ? ["drawn", "focused"] : ["drawn"],
@@ -339,6 +375,9 @@ test("time from the last press to an open target being shown again", async ({ pa
     tabs: [...tabIds.keys()],
     runsPerSet: RUNS,
     warmup: WARMUP,
+    startedAt: rounds[0]?.at,
+    load,
+    setLoads,
     targets,
   });
 });
