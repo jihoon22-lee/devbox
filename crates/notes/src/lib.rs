@@ -28,9 +28,12 @@ mod model;
 mod nesting;
 mod ops;
 mod pace;
-// Nothing calls the reader yet: the writer and the database views do.
+// Only the writer calls the reader yet: the index and the database views do.
 #[allow(dead_code)]
 mod properties;
+// Nothing calls the writer yet: the changes of a row do.
+#[allow(dead_code)]
+mod properties_write;
 mod reading;
 mod rename;
 mod rename_edits;
@@ -158,6 +161,9 @@ mod insert_tests;
 
 #[cfg(test)]
 mod properties_tests;
+
+#[cfg(test)]
+mod properties_write_tests;
 
 #[cfg(test)]
 mod reading_tests;

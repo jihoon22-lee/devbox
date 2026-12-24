@@ -8,8 +8,12 @@ const RESERVED: [&str; 9] = ["true", "false", "yes", "no", "on", "off", "null", 
 const TAKEN: [&str; 4] = ["title", "tags", "aliases", "cssclasses"];
 
 /// A letter is Unicode Alphabetic and a digit is ASCII, never `is_alphanumeric`.
-fn part(c: char) -> bool {
+pub(crate) fn part(c: char) -> bool {
     c.is_alphabetic() || c.is_ascii_digit() || matches!(c, '-' | '_')
+}
+
+pub(crate) fn reserved(s: &str) -> bool {
+    RESERVED.iter().any(|word| s.eq_ignore_ascii_case(word))
 }
 
 fn word(s: &str, start: fn(char) -> bool) -> bool {
@@ -28,10 +32,7 @@ pub(crate) fn valid_key(s: &str) -> bool {
 
 /// The stored value of a choice.
 pub(crate) fn valid_choice(s: &str) -> bool {
-    word(s, char::is_alphabetic)
-        && !RESERVED
-            .iter()
-            .any(|reserved| s.eq_ignore_ascii_case(reserved))
+    word(s, char::is_alphabetic) && !reserved(s)
 }
 
 /// The ID a name suggests. `letter` is for what has to start with a letter (a key or a

@@ -45,6 +45,9 @@ pub(crate) struct Block<'a> {
     pub lines: Vec<Line>,
     /// Where the closing fence starts.
     pub close: usize,
+    /// The line because of which a new key before the closing fence would not be
+    /// certain, or would name a key twice for YAML.
+    pub no_new_key: Option<u32>,
     entries: Vec<Entry>,
     twice: Option<(usize, u32)>,
 }
@@ -75,6 +78,18 @@ pub(crate) struct Entry {
     pub value: Option<CellValue>,
     /// The text after the colon with its dependent lines, cut at 200 characters.
     pub raw: String,
+    /// Where the value stands on the key line, without spaces and comment. Empty
+    /// when nothing is written there.
+    pub at: Range<usize>,
+    /// What a list holds, in the order of the file.
+    pub items: Vec<Item>,
+}
+
+pub(crate) struct Item {
+    /// `None` when the item is null: it is no part of the value.
+    pub text: Option<String>,
+    /// The item inside the brackets, or its whole line in a block list.
+    pub at: Range<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,16 +153,21 @@ fn read_block(text: &str, lines: Vec<Line>, close: usize) -> Block<'_> {
         .map(|line| &text[line.start..line.end])
         .collect();
     let mut drafts: Vec<Draft> = Vec::new();
-    // Once something may run over unindented lines, nothing after it is certain.
-    let mut swallowed = false;
-    // Some reader breaks a line where we do not, so any key may hide there.
-    let mut hidden_break = false;
+    // Something from here on may run over unindented lines: nothing after it is certain.
+    let mut open = None;
+    // Some reader breaks a line here where we do not, so any key may hide there.
+    let mut hidden_break = None;
+    // The first line that is not `name: value` and may be the start of a mapping,
+    // a key or the end of the document.
+    let mut foreign = None;
     // The first line of the key or the stray line that the lines below go with.
-    let mut head = 0;
+    let mut head = contents.iter().position(|line| !aside(line)).unwrap_or(0);
     let mut head_is_key = false;
     for (index, &content) in contents.iter().enumerate() {
         let broken = content.contains(BREAKS);
-        hidden_break |= broken && may_hide(content);
+        if broken && may_hide(content) {
+            hidden_break.get_or_insert(index);
+        }
         if aside(content) {
             // What follows the break may be an item of the key above.
             if let Some(draft) = drafts.last_mut() {
@@ -159,10 +179,14 @@ fn read_block(text: &str, lines: Vec<Line>, close: usize) -> Block<'_> {
             if let Some(draft) = drafts.last_mut() {
                 draft.dependents.push(index);
                 draft.last = index;
+            } else {
+                foreign.get_or_insert(index);
             }
             continue;
         }
-        swallowed |= !certain(&contents[head..index], head_is_key);
+        if !certain(&contents[head..index], head_is_key) {
+            open.get_or_insert(head);
+        }
         head = index;
         let key = key_line(content);
         head_is_key = key.is_some();
@@ -175,43 +199,61 @@ fn read_block(text: &str, lines: Vec<Line>, close: usize) -> Block<'_> {
                 value: end - value.len()..end,
                 dependents: Vec::new(),
                 last: index,
-                bad: swallowed || has_bad_char(content) || content[..after].contains('\t'),
+                bad: open.is_some() || has_bad_char(content) || content[..after].contains('\t'),
             });
         } else if let Some(draft) = drafts.last_mut() {
             draft.bad = true;
             draft.last = index;
+            if is_marker(content) || content.starts_with(['?', '&', '*', '!']) {
+                foreign.get_or_insert(index);
+            }
+        } else {
+            foreign.get_or_insert(index);
         }
     }
+    if !certain(&contents[head..], head_is_key) {
+        open.get_or_insert(head);
+    }
+    // Line 1 is the opening fence. MAX_FRONT keeps the count far below u32.
+    let number = |index: usize| index as u32 + 2;
 
     let mut entries = Vec::with_capacity(drafts.len());
     let mut seen = HashMap::new();
     let mut twice = None;
     for draft in drafts {
-        // Line 1 is the opening fence. MAX_FRONT keeps the count far below u32.
-        let number = draft.line as u32 + 2;
+        let line = number(draft.line);
         if let Some(&first) = seen.get(&draft.key) {
-            twice = twice.or(Some((first, number)));
+            twice = twice.or(Some((first, line)));
         } else {
             seen.insert(draft.key.clone(), entries.len());
         }
-        let read = if draft.bad || hidden_break {
+        let read = if draft.bad || hidden_break.is_some() {
             None
         } else {
-            read_value(text, &lines, &draft)
+            read_value(text, &lines, close, &draft)
         };
-        let (form, value) = read.unwrap_or((Form::Unsupported, None));
+        let read = read.unwrap_or(Read {
+            form: Form::Unsupported,
+            value: None,
+            length: 0,
+            items: Vec::new(),
+        });
         entries.push(Entry {
             raw: raw_text(&text[draft.value.start..lines[draft.last].end]),
             key: draft.key,
-            line: number,
-            form,
-            value,
+            line,
+            form: read.form,
+            value: read.value,
+            at: draft.value.start..draft.value.start + read.length,
+            items: read.items,
         });
     }
+    let first = [foreign, open, hidden_break].into_iter().flatten().min();
     Block {
         text,
         lines,
         close,
+        no_new_key: first.map(number),
         entries,
         twice,
     }
@@ -257,12 +299,22 @@ fn may_hide(line: &str) -> bool {
 /// Characters that a reader rejects or changes when they stand raw. A tab is
 /// judged where it stands: a quoted scalar may hold one.
 fn has_bad_char(line: &str) -> bool {
-    line.chars().any(|c| {
-        (c.is_control() && c != '\t')
-            || matches!(
-                c,
-                '\u{2028}' | '\u{2029}' | '\u{feff}' | '\u{fffe}' | '\u{ffff}'
-            )
+    line.chars().any(|c| c != '\t' && is_bad(c))
+}
+
+pub(crate) fn is_bad(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{2028}' | '\u{2029}' | '\u{feff}' | '\u{fffe}' | '\u{ffff}'
+        )
+}
+
+/// A line that starts or ends a YAML document.
+fn is_marker(line: &str) -> bool {
+    ["---", "..."].iter().any(|marker| {
+        line.strip_prefix(marker)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
     })
 }
 
@@ -275,16 +327,14 @@ fn key_line(content: &str) -> Option<(String, usize)> {
         rest.starts_with(':')
             .then(|| (name, content.len() - rest.len()))?
     } else {
-        let marker = ["---", "..."].iter().any(|marker| {
-            content
-                .strip_prefix(marker)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
-        });
         let spaced = matches!(
             content[first.len_utf8()..].chars().next(),
             None | Some(' ' | '\t')
         );
-        if marker || ",[]{}#&*!|>%@`".contains(first) || (matches!(first, '-' | '?') && spaced) {
+        if is_marker(content)
+            || ",[]{}#&*!|>%@`".contains(first)
+            || (matches!(first, '-' | '?') && spaced)
+        {
             return None;
         }
         let colon = content.find(':')?;
@@ -300,15 +350,39 @@ fn key_line(content: &str) -> Option<(String, usize)> {
     (rest.is_empty() || rest.starts_with([' ', '\t'])).then_some((name, after))
 }
 
-fn read_value(text: &str, lines: &[Line], draft: &Draft) -> Option<(Form, Option<CellValue>)> {
+struct Read {
+    form: Form,
+    value: Option<CellValue>,
+    /// Bytes of the value on the key line.
+    length: usize,
+    items: Vec<Item>,
+}
+
+fn read_list(form: Form, items: Vec<Item>, length: usize) -> Read {
+    let texts = items.iter().filter_map(|item| item.text.clone());
+    Read {
+        form,
+        value: Some(CellValue::List(texts.collect())),
+        length,
+        items,
+    }
+}
+
+/// `close` is where the lines end.
+fn read_value(text: &str, lines: &[Line], close: usize, draft: &Draft) -> Option<Read> {
     let value = &text[draft.value.clone()];
     if draft.dependents.is_empty() {
         return if value.starts_with('[') {
-            let items = flow_list(value)?;
-            Some((Form::FlowList, Some(CellValue::List(items))))
+            let (items, length) = flow_list(value, draft.value.start)?;
+            Some(read_list(Form::FlowList, items, length))
         } else {
-            let (form, read) = scalar(value)?;
-            Some((form, read.map(CellValue::Text)))
+            let (form, read, length) = scalar(value)?;
+            Some(Read {
+                form,
+                value: read.map(CellValue::Text),
+                length,
+                items: Vec::new(),
+            })
         };
     }
     // Only a list may follow, and only below a value that is not written at all.
@@ -326,9 +400,13 @@ fn read_value(text: &str, lines: &[Line], draft: &Draft) -> Option<(Form, Option
         {
             return None;
         }
-        items.extend(scalar(item[1..].trim_start_matches(' '))?.1);
+        let end = lines.get(index + 1).map_or(close, |next| next.start);
+        items.push(Item {
+            text: scalar(item[1..].trim_start_matches(' '))?.1,
+            at: lines[index].start..end,
+        });
     }
-    Some((Form::BlockList, Some(CellValue::List(items))))
+    Some(read_list(Form::BlockList, items, 0))
 }
 
 /// Only spaces, or a comment after a space, may follow a value on its line.
@@ -338,10 +416,11 @@ fn ends_line(rest: &str) -> bool {
 }
 
 /// A value written on one line, other than a flow list. `value` starts at its
-/// first character that is not a space. `None` means unsupported.
-fn scalar(value: &str) -> Option<(Form, Option<String>)> {
+/// first character that is not a space. The number is its bytes without what
+/// follows it. `None` means unsupported.
+fn scalar(value: &str) -> Option<(Form, Option<String>, usize)> {
     let Some(first) = value.chars().next() else {
-        return Some((Form::Empty, None));
+        return Some((Form::Empty, None, 0));
     };
     match first {
         '"' | '\'' => {
@@ -351,9 +430,9 @@ fn scalar(value: &str) -> Option<(Form, Option<String>)> {
             } else {
                 Form::Single
             };
-            ends_line(&value[length..]).then_some((form, Some(read)))
+            ends_line(&value[length..]).then_some((form, Some(read), length))
         }
-        '#' => (!value.contains('\t')).then_some((Form::Empty, None)),
+        '#' => (!value.contains('\t')).then_some((Form::Empty, None, 0)),
         _ => {
             if value.contains('\t') {
                 return None;
@@ -364,8 +443,8 @@ fn scalar(value: &str) -> Option<(Form, Option<String>)> {
                 return None;
             }
             Some(match plain {
-                "~" | "null" | "Null" | "NULL" => (Form::Empty, None),
-                _ => (Form::Plain, Some(plain.to_owned())),
+                "~" | "null" | "Null" | "NULL" => (Form::Empty, None, plain.len()),
+                _ => (Form::Plain, Some(plain.to_owned()), plain.len()),
             })
         }
     }
@@ -384,18 +463,23 @@ fn plain_start(plain: &str) -> bool {
         && !matches!(plain, "=" | "<<")
 }
 
-/// The items of a `[…]` that closes on its line.
-fn flow_list(value: &str) -> Option<Vec<String>> {
+/// The items of a `[…]` that closes on its line, and its length. `start` is where
+/// `value` stands in the text.
+fn flow_list(value: &str, start: usize) -> Option<(Vec<Item>, usize)> {
     let mut rest = value.strip_prefix('[')?;
     let mut items = Vec::new();
     loop {
         rest = rest.trim_start_matches(' ');
         if let Some(after) = rest.strip_prefix(']') {
-            return ends_line(after).then_some(items);
+            return ends_line(after).then_some((items, value.len() - after.len()));
         }
+        let at = start + value.len() - rest.len();
         if rest.starts_with(['"', '\'']) {
             let (item, length) = quoted(rest)?;
-            items.push(item);
+            items.push(Item {
+                text: Some(item),
+                at: at..at + length,
+            });
             rest = rest[length..].trim_start_matches(' ');
         } else {
             let end = rest.find([',', '[', ']', '{', '}'])?;
@@ -411,9 +495,11 @@ fn flow_list(value: &str) -> Option<Vec<String>> {
             {
                 return None;
             }
-            if !matches!(item, "~" | "null" | "Null" | "NULL") {
-                items.push(item.to_owned());
-            }
+            let null = matches!(item, "~" | "null" | "Null" | "NULL");
+            items.push(Item {
+                text: (!null).then(|| item.to_owned()),
+                at: at..at + item.len(),
+            });
             rest = &rest[end..];
         }
         if let Some(after) = rest.strip_prefix(',') {

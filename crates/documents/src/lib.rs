@@ -21,7 +21,7 @@ mod scope;
 mod service;
 mod startup;
 mod sys;
-pub use sys::{Content, classify_bytes};
+pub use sys::{Content, classify_bytes, decode_text, encode_text};
 mod watch;
 mod write;
 pub use commits::{COMMIT_HISTORY, CommittedChanges};
