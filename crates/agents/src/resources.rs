@@ -2,7 +2,7 @@
 use devbox_core::agent_scope::AgentScope;
 use std::{
     collections::HashMap,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::Stdio,
     time::{Duration, Instant},
 };
@@ -220,6 +220,34 @@ pub(crate) async fn list_scopes(
             })
         })
         .collect())
+}
+
+/// The cgroup of a running scope, below the root of all cgroups. Any other answer is an error: a
+/// scope that has ended has none, and what is not its own must not be read or ended for it.
+pub(crate) async fn control_group(
+    program: &Path,
+    unit: &str,
+    timeout: Duration,
+) -> Result<PathBuf, ResourceError> {
+    let args = [
+        "--user",
+        "show",
+        "-p",
+        "ControlGroup",
+        "--value",
+        "--",
+        unit,
+    ];
+    let stdout = run_bounded(program, &args, timeout, MAX_OUTPUT).await?;
+    let group = std::str::from_utf8(&stdout).map_err(|_| ResourceError::InvalidOutput)?;
+    let group = group.trim_end().strip_prefix('/').map(PathBuf::from);
+    group
+        .filter(|group| {
+            let mut parts = group.components();
+            parts.all(|part| matches!(part, Component::Normal(_)))
+                && group.file_name() == Some(unit.as_ref())
+        })
+        .ok_or(ResourceError::InvalidOutput)
 }
 
 /// The standard output of a successful run, within `timeout` and `limit`.

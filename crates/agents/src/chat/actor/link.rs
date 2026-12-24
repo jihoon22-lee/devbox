@@ -70,6 +70,8 @@ pub(super) struct Link {
     pub(super) over: bool,
     /// This generation's preparation has its item.
     pub(super) preparing: bool,
+    /// This generation was given an instruction, and what ran before it is stored.
+    pub(super) instructed: bool,
     /// The writes that carry an instruction, and whether one was just confirmed.
     pub(super) instructions: HashSet<u64>,
     pub(super) instruction_written: bool,
@@ -126,6 +128,7 @@ impl Link {
             ending: false,
             over: false,
             preparing: false,
+            instructed: chat.record.baseline.is_some(),
             instructions: HashSet::new(),
             instruction_written: false,
             unsent: Vec::new(),

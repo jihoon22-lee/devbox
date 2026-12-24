@@ -4,8 +4,9 @@ use super::*;
 use crate::{CloseAgent, StartAgentTask, StartTarget, state::CloseHow};
 use devbox_protocol::Fail;
 
-/// An open task in `folder` whose terminal runs `cat` and whose launch recorded `phase`.
 const SEEDED: &str = "a00000000000000000000000000000e4d";
+
+/// An open task in `folder` whose terminal runs `cat` and whose launch recorded `phase`.
 async fn seed(f: &Fixture, location: &str, folder: &Path, phase: &str) -> AgentTask {
     let terminal = f
         .svc

@@ -13,6 +13,7 @@ pub(crate) mod launch;
 pub mod live;
 pub mod model;
 pub mod next;
+pub(crate) mod procs;
 mod queue;
 pub mod reopen;
 mod requests;
@@ -22,6 +23,7 @@ pub mod store;
 mod submit;
 mod timeline;
 pub mod wire;
+pub(crate) mod work;
 mod write;
 
 pub(crate) use submit::reads_as_command;
@@ -32,7 +34,7 @@ use crate::{
     service::{AgentsService, Result},
     state::AgentState,
 };
-use actor::{Actor, ActorMessage};
+use actor::{Actor, ActorMessage, Inbox};
 use devbox_protocol::Fail;
 use restore::Found;
 use std::{
@@ -82,12 +84,7 @@ impl Chats {
         id: &str,
         command: impl FnOnce(oneshot::Sender<Result<T>>) -> ActorMessage,
     ) -> Result<T> {
-        let gone = |what: &str| Fail::Internal(format!("conversation actor: {what}"));
-        let service = self
-            .service
-            .get()
-            .and_then(Weak::upgrade)
-            .ok_or_else(|| gone("no service"))?;
+        let service = self.service()?;
         let task = service.get(id).await?;
         if task.mode != AgentMode::Chat {
             return Err(AgentsError::NotChat {}.into());
@@ -112,7 +109,19 @@ impl Chats {
                 let _ = sender.send(message);
             }
         }
-        answered.await.map_err(|_| gone("left without an answer"))?
+        let gone = |_| Fail::Internal("conversation actor: left without an answer".into());
+        answered.await.map_err(gone)?
+    }
+
+    fn service(&self) -> Result<Arc<AgentsService>> {
+        let service = self.service.get().and_then(Weak::upgrade);
+        service.ok_or_else(|| Fail::Internal("conversation actor: no service".into()))
+    }
+
+    /// Ends the tool of a conversation, held or not, and stores that it is off. What the tool
+    /// started apart stays.
+    pub(crate) async fn stop(&self, id: &str) -> Result<()> {
+        self.ask(id, |reply| ActorMessage::Stop { reply }).await
     }
 
     fn spawn<'a>(
@@ -125,10 +134,8 @@ impl Chats {
         let (sender, receiver) = mpsc::unbounded_channel();
         // Without the start's own pass, the first actor of a conversation stops what waits.
         let stop_waiting = !locked(&self.stopped).contains(id);
-        let actor = Actor::new(service.clone(), id.to_owned());
-        service
-            .background
-            .spawn(actor.run(receiver, found, stop_waiting));
+        let actor = Actor::new(service.clone(), id.to_owned(), receiver);
+        service.background.spawn(actor.run(found, stop_waiting));
         actors.entry(id.to_owned()).insert_entry(sender).into_mut()
     }
 
@@ -166,13 +173,9 @@ impl Chats {
     }
 
     /// The next message for an actor that wants to leave. Without one it is taken off the map.
-    fn leave(
-        &self,
-        id: &str,
-        messages: &mut mpsc::UnboundedReceiver<ActorMessage>,
-    ) -> Option<ActorMessage> {
+    fn leave(&self, id: &str, inbox: &mut Inbox) -> Option<ActorMessage> {
         let mut actors = locked(&self.actors);
-        let message = messages.try_recv().ok();
+        let message = inbox.take();
         if message.is_none() {
             actors.remove(id);
         }
@@ -195,6 +198,8 @@ mod launch_tests;
 #[cfg(test)]
 mod next_tests;
 #[cfg(test)]
+mod procs_tests;
+#[cfg(test)]
 mod queue_tests;
 #[cfg(test)]
 mod reopen_tests;
@@ -214,3 +219,5 @@ mod test_fixture;
 mod timeline_tests;
 #[cfg(test)]
 mod wire_tests;
+#[cfg(test)]
+mod work_tests;

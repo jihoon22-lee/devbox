@@ -2,7 +2,7 @@
 //! closes, and its files stay. A folder task's folder is never looked at, so one that vanished does
 //! not block it.
 use crate::{
-    actions::open,
+    actions::can_end,
     model::*,
     service::{AgentsService, Result},
     state::CloseHow,
@@ -52,11 +52,12 @@ impl AgentsService {
     pub async fn close(&self, p: CloseAgent) -> Result<AgentTask> {
         let _guard = self.actions.lock().await;
         let task = self.get(&p.id).await?;
-        crate::actions::cli_only(&task)?;
-        open(&task)?;
+        let _held = self.hold_chat(&task, p.stop_running).await?;
+        can_end(&task)?;
         if !ends_here(&task).await {
             return Err(AgentsError::CloseUnavailable.into());
         }
+        // A conversation has no terminal, and was asked about.
         if !p.stop_running && self.tool_alive(&task).await? {
             return Err(AgentsError::ToolRunning.into());
         }

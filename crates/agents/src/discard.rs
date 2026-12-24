@@ -1,6 +1,7 @@
 //! Discard: end a task and remove the work folder and branch devbox made for it.
 use crate::{
-    actions::open,
+    actions::can_end,
+    chat::model::ChatProcess,
     closed_review::Closure,
     model::*,
     service::{AgentsService, Result},
@@ -8,15 +9,24 @@ use crate::{
 use devbox_protocol::Fail;
 use std::path::Path;
 
+/// Whether nothing of the task ran when this discard began. One that cannot be read never says so:
+/// for it the receipt, which names the generation, decides alone.
+fn ended(task: &AgentTask) -> bool {
+    let chat = task.chat.as_ref();
+    chat.map_or(task.tool_exited, |chat| {
+        matches!(chat.process, ChatProcess::Off | ChatProcess::Unknown)
+    })
+}
+
 impl AgentsService {
     pub async fn discard(&self, p: DiscardAgent) -> Result<AgentTask> {
         // Hash before the lock; under it, the confirmed hash is checked again by metadata only.
         let hashed = self.hash_for_discard(&p).await;
         let _guard = self.actions.lock().await;
         let task = self.get(&p.id).await?;
-        crate::actions::cli_only(&task)?;
+        let _held = self.hold_chat(&task, p.stop_running).await?;
         let base_branch = task.base()?;
-        open(&task)?;
+        can_end(&task)?;
         if task.worktree_path.is_none() && task.branch.is_none() {
             let project_id = task.owner_project()?;
             let project = self
@@ -121,7 +131,7 @@ impl AgentsService {
             .unwrap_or_default();
         let receipt = self.discard_retry.lock().await.take();
         // Repeating a teardown which rewrites its log would invalidate every confirmation.
-        if !task.tool_exited || receipt != Some(hashed.receipt(&task, commands, &hashed.stamp)) {
+        if !ended(&task) || receipt != Some(hashed.receipt(&task, commands, &hashed.stamp)) {
             self.teardown_commands(&task, &snapshot).await?;
         }
         // A concurrent writer can change a file while teardown is running. We cannot

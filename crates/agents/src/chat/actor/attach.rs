@@ -42,7 +42,7 @@ pub(super) const AGAIN: Duration = Duration::from_secs(1);
 const LEFT_WAIT: Duration = Duration::from_secs(2);
 
 /// The pid and start time name a process that still runs.
-pub(super) fn runs(process: (i32, u64)) -> bool {
+pub(in crate::chat) fn runs(process: (i32, u64)) -> bool {
     let zombie = std::fs::read_to_string(format!("/proc/{}/stat", process.0))
         .ok()
         .and_then(|stat| Some(stat.rsplit_once(')')?.1.trim_start().starts_with('Z')));

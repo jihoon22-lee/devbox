@@ -1,7 +1,7 @@
 //! The rows of conversations. Writing goes through `AgentsService::chat_write`.
 
 use super::model::*;
-use crate::service::now_ms;
+use crate::{model::AgentTask, service::now_ms};
 use devbox_harness::{
     adapter::{ChatContent, Saved},
     model::ChatItemBody,
@@ -374,4 +374,26 @@ pub(super) fn waiting(c: &Connection, chat: &str) -> rusqlite::Result<(u32, bool
         [chat],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )
+}
+
+/// Whether an instruction is on its way to the tool.
+pub(super) fn sending(c: &Connection, chat: &str) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agents_instructions WHERE chat=?1 AND state='sending')",
+        [chat],
+        |row| row.get(0),
+    )
+}
+
+/// Takes back what waits, in the write that closes its task. Only the rows' state changes, so
+/// that a conversation that cannot be read closes too. A command-line task has nothing of it.
+pub(crate) fn withdraw(tx: &Transaction<'_>, task: &mut AgentTask) -> rusqlite::Result<()> {
+    if let Some(chat) = &mut task.chat {
+        tx.execute(
+            "UPDATE agents_instructions SET state='withdrawn' WHERE chat=?1 AND state='queued'",
+            [&task.id],
+        )?;
+        chat.waiting = 0;
+    }
+    Ok(())
 }

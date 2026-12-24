@@ -1,4 +1,5 @@
 use crate::{
+    chat::model::ChatProcess,
     model::*,
     service::{AgentsService, Result, changed},
     state::AgentState,
@@ -171,6 +172,13 @@ impl AgentsService {
                 truncated: task.tokens_truncated,
             });
         }
+        // The tool of a conversation tells its tokens, and they are stored with what it says.
+        if task.mode == AgentMode::Chat {
+            return Ok(AgentUsage {
+                tokens: task.tokens,
+                truncated: task.tokens_truncated,
+            });
+        }
         let Some(profile) = crate::profile::resolve(&self.profiles, &task.profile) else {
             tracing::debug!(agent = %task.id, profile = %task.profile, "agent usage source unavailable");
             return Ok(AgentUsage {
@@ -299,6 +307,37 @@ impl AgentsService {
             })
             .await
             .internal("read owned agent resource scopes")?;
+        // Each with what tells its launches apart.
+        let live: Vec<(String, i64)> = tasks
+            .into_iter()
+            .filter_map(|(task, binding)| {
+                let binding = binding?;
+                if task.tool_exited
+                    || !matches!(
+                        task.state,
+                        AgentState::Running
+                            | AgentState::Waiting
+                            | AgentState::Idle
+                            | AgentState::Review
+                    )
+                    || ((task.worktree_path.is_some() || task.branch.is_some())
+                        && binding.resources != crate::tracker::Resources::Owned)
+                {
+                    return None;
+                }
+                if let Some(chat) = &task.chat {
+                    let on = chat.process == ChatProcess::On;
+                    return on.then(|| (task.id.clone(), i64::from(chat.generation)));
+                }
+                let terminal = task.terminal_id.as_ref()?;
+                let there = sessions.iter().any(|s| &s.name == terminal);
+                there.then_some((task.id, binding.launch_ms))
+            })
+            .collect();
+        if live.is_empty() {
+            sampler.retain(&[]);
+            return Ok(AgentResources { items: vec![] });
+        }
         let instance = self.paths.instance.as_str();
         // One list for every task. Without it no task's usage is known.
         let pattern = AgentScope::pattern(instance, "");
@@ -311,35 +350,13 @@ impl AgentsService {
         };
         let mut items = Vec::new();
         let mut scopes = Vec::new();
-        for (task, binding) in tasks {
-            let Some(binding) = binding else { continue };
-            if task.tool_exited
-                || !matches!(
-                    task.state,
-                    AgentState::Running
-                        | AgentState::Waiting
-                        | AgentState::Idle
-                        | AgentState::Review
-                )
-                || ((task.worktree_path.is_some() || task.branch.is_some())
-                    && binding.resources != crate::tracker::Resources::Owned)
-                || !task
-                    .terminal_id
-                    .as_ref()
-                    .is_some_and(|id| sessions.iter().any(|s| &s.name == id))
-            {
-                continue;
-            }
+        for (id, launch) in live {
             let mut samples = Vec::new();
-            for live in listed.iter().filter(|listed| {
-                listed.scope.instance == instance && listed.scope.id == task.id && listed.alive()
+            for scope in listed.iter().filter(|listed| {
+                listed.scope.instance == instance && listed.scope.id == id && listed.alive()
             }) {
-                samples.push(
-                    sampler
-                        .sample(&task.id, &live.unit, binding.launch_ms, &self.stop)
-                        .await,
-                );
-                scopes.push(live.unit.clone());
+                samples.push(sampler.sample(&id, &scope.unit, launch, &self.stop).await);
+                scopes.push(scope.unit.clone());
             }
             // A sum with an unread part is unknown, and so is the sum of no live scope.
             let cpu_percent = samples
@@ -353,7 +370,7 @@ impl AgentsService {
                 .collect::<Option<Vec<_>>>()
                 .and_then(|parts| parts.into_iter().reduce(u64::saturating_add));
             items.push(AgentResource {
-                id: task.id,
+                id,
                 cpu_percent,
                 memory_bytes,
             });

@@ -113,15 +113,26 @@ impl Actor {
         self.host(chat, task).await;
     }
 
-    /// `agents.reopen`.
+    /// `agents.reopen`. With a tool still there it only checks.
     pub(super) async fn reopen(
         &mut self,
         request: ReopenChat,
-        reply: oneshot::Sender<Result<AgentTask>>,
+        reply: oneshot::Sender<Result<Option<AgentTask>>>,
     ) {
-        match self.reopen_for_user(request).await {
+        let raised = match self
+            .may_reopen(Some(request.generation), ReopenFor::User)
+            .await
+        {
+            Ok(true) => {
+                let _ = reply.send(Ok(None));
+                return;
+            }
+            Ok(false) => self.reopen_as(ReopenFor::User, false).await,
+            Err(error) => Err(error),
+        };
+        match raised {
             Ok((chat, task)) => {
-                let _ = reply.send(self.svc.get(&self.id).await);
+                let _ = reply.send(self.svc.get(&self.id).await.map(Some));
                 self.svc.reached(Fault::ReopenStored);
                 self.host(chat, task).await;
             }
@@ -131,8 +142,46 @@ impl Actor {
         }
     }
 
-    /// Every refusal comes before the new generation.
-    async fn reopen_for_user(&mut self, request: ReopenChat) -> Result<(ChatRow, AgentTask)> {
+    /// The same for whoever holds the conversation: what is there is ended.
+    pub(super) async fn reopen_held(
+        &mut self,
+        why: ReopenFor,
+        stop_running: bool,
+        reply: oneshot::Sender<Result<()>>,
+    ) {
+        let raised = match self.may_reopen(None, why).await {
+            Ok(_) => self.reopen_as(why, stop_running).await,
+            Err(error) => Err(error),
+        };
+        match raised {
+            Ok((chat, task)) => {
+                let _ = reply.send(Ok(()));
+                self.svc.reached(Fault::ReopenStored);
+                self.host(chat, task).await;
+            }
+            Err(error) => {
+                let _ = reply.send(Err(error));
+            }
+        }
+    }
+
+    /// `stop_running`: the user was shown what the task still runs and confirmed that it ends.
+    /// Nobody was asked otherwise, and what earlier generations left goes on.
+    async fn reopen_as(
+        &mut self,
+        why: ReopenFor,
+        stop_running: bool,
+    ) -> Result<(ChatRow, AgentTask)> {
+        self.clear_way(why).await?;
+        if stop_running {
+            self.svc.end_processes(&self.id).await?;
+        }
+        self.raise(Some(why)).await
+    }
+
+    /// Every refusal but of what still runs, and whether a tool has to be ended first.
+    /// `generation` is the one the user saw.
+    async fn may_reopen(&mut self, generation: Option<u32>, why: ReopenFor) -> Result<bool> {
         // The table reads what the tool told so far.
         if self.link.is_some() {
             self.commit(true).await;
@@ -143,14 +192,14 @@ impl Actor {
             ReadChat::Unreadable { .. } => return Err(AgentsError::ResumeUnavailable.into()),
             ReadChat::Absent => return Err(AgentsError::NotChat {}.into()),
         };
-        if request.generation != chat.generation {
+        if generation.is_some_and(|generation| generation != chat.generation) {
             let generation = chat.generation;
             return Err(AgentsError::ChatChanged { generation }.into());
         }
         let standing = self.standing(&chat, &task).await?;
-        may_open(ReopenFor::User, &standing, now_ms())?;
-        self.clear_way(ReopenFor::User).await?;
-        self.raise(Some(ReopenFor::User)).await
+        may_open(why, &standing, now_ms())?;
+        work_folder(&task).await?;
+        Ok(self.link.is_some() || chat.record.process != ChatProcess::Off)
     }
 
     async fn standing(&mut self, chat: &ChatRow, task: &AgentTask) -> Result<Standing> {

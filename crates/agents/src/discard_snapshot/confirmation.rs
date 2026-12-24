@@ -29,9 +29,12 @@ impl DiscardSnapshot {
     pub(crate) fn receipt(&self, task: &AgentTask, commands: &[String], stamp: &str) -> [u8; 32] {
         let mut key = Sha256::new();
         field(&mut key, task.id.as_bytes());
+        // The launch: a conversation has no terminal but counts its launches.
+        let generation = task.chat.as_ref().map(|chat| chat.generation.to_string());
+        let launch = generation.as_ref().or(task.terminal_id.as_ref());
         field(
             &mut key,
-            task.terminal_id.as_deref().unwrap_or_default().as_bytes(),
+            launch.map(String::as_str).unwrap_or_default().as_bytes(),
         );
         field(&mut key, self.dir.as_os_str().as_encoded_bytes());
         field(&mut key, self.head.as_bytes());
@@ -188,7 +191,7 @@ impl AgentsService {
         let Some(task) = settled(self.get(&p.id).await)? else {
             return Ok(None);
         };
-        if crate::actions::open(&task).is_err() {
+        if crate::actions::can_end(&task).is_err() {
             return Ok(None);
         }
         let Some((project, dir, _)) = settled(self.owned_worktree(&task).await)? else {

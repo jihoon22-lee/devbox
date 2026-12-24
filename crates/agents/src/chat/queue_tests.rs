@@ -41,7 +41,7 @@ async fn asked(f: &Fixture, id: &str, request: &str, how: SubmitHow) {
 /// What the actor does after a write: `next_step`, and the instruction it names is marked.
 async fn send_next(f: &Fixture, id: &str) -> Option<String> {
     f.write(id, |tx, chat, task| {
-        let Some(mut row) = decide(tx, chat, task)?.1 else {
+        let Some(mut row) = decide(tx, chat, task, false)?.1 else {
             return Ok(None);
         };
         mark_sending(tx, chat, &mut row)?;

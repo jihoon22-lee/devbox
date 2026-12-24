@@ -27,6 +27,15 @@ pub(crate) fn open(task: &AgentTask) -> Result<()> {
     }
     Ok(())
 }
+/// Whether a task can be closed or discarded. Unlike a command-line task a conversation can while
+/// its preparation runs, which has no terminal to stop it in.
+pub(crate) fn can_end(task: &AgentTask) -> Result<()> {
+    let started = task.chat.as_ref().is_some_and(|chat| chat.generation > 0);
+    if task.state == AgentState::Preparing && started {
+        return Ok(());
+    }
+    open(task)
+}
 async fn rebase_markers_absent(worktree: &Path) -> Result<bool> {
     for marker in ["rebase-merge", "rebase-apply"] {
         let path = devbox_git::run::git(
@@ -51,6 +60,9 @@ impl AgentsService {
     pub(crate) async fn record_quiesced(&self, id: &str) -> Result<()> {
         self.update(id, |task| {
             let now = now_ms();
+            if task.mode == AgentMode::Chat {
+                return apply_event(task, &AgentEvent::UserReview, now);
+            }
             let exited = !task.tool_exited;
             task.tool_exited = true;
             let unsent = crate::first_instruction::cancel(task, now);
@@ -142,10 +154,11 @@ impl AgentsService {
             .internal("record owned rebase")?;
         Ok(())
     }
-    pub async fn rebase(&self, id: &str) -> Result<AgentRebase> {
+    pub async fn rebase(&self, p: RebaseAgent) -> Result<AgentRebase> {
+        let id = p.id.as_str();
         let _guard = self.actions.lock().await;
         let task = self.get(id).await?;
-        cli_only(&task)?;
+        let _held = self.hold_chat(&task, p.stop_running).await?;
         let base_branch = task.base()?;
         open(&task)?;
         let (project, wt, branch) = self.owned_worktree(&task).await?;
@@ -240,7 +253,6 @@ impl AgentsService {
     pub async fn rebase_abort(&self, id: &str) -> Result<AgentTask> {
         let _guard = self.actions.lock().await;
         let task = self.get(id).await?;
-        cli_only(&task)?;
         task.base()?;
         open(&task)?;
         let (_, wt, branch) = self.owned_worktree(&task).await?;
@@ -282,7 +294,7 @@ impl AgentsService {
     pub async fn merge(&self, p: MergeAgent) -> Result<AgentTask> {
         let _guard = self.actions.lock().await;
         let task = self.get(&p.id).await?;
-        cli_only(&task)?;
+        let _held = self.hold_chat(&task, p.stop_running).await?;
         let base_branch = task.base()?;
         open(&task)?;
         let message = p
@@ -370,7 +382,7 @@ impl AgentsService {
     pub async fn pr(&self, p: PrAgent) -> Result<AgentTask> {
         let _guard = self.actions.lock().await;
         let task = self.get(&p.id).await?;
-        cli_only(&task)?;
+        let _held = self.hold_chat(&task, p.stop_running).await?;
         let base_branch = task.base()?;
         open(&task)?;
         crate::limits::pr_title(p.title.as_deref().unwrap_or(&task.title))?;

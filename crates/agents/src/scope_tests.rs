@@ -6,14 +6,16 @@ use std::{fs, path::PathBuf, process::Command};
 
 const TASK: &str = "a0123456789abcdef0123456789abcdef";
 
-/// `list-units` shows each unit's state, `stop` moves it to the one given for after a stop
+/// `list-units` shows every unit's state, whatever it is asked for, and writes how it was asked to
+/// `lists`. `stop` moves it to the one given for after a stop
 /// (`null` unloads it), and `reset-failed` fails. Every change is written to `calls`.
 const SYSTEMCTL: &str = r#"#!/usr/bin/env python3
-import sys,os,json,fnmatch,pathlib
+import sys,os,json,pathlib
 root=pathlib.Path(os.environ['DEVBOX_SCOPES']); a=sys.argv[1:]
 units=json.loads((root/'units').read_text())
 if a[1]=='list-units':
-    print(json.dumps([{'unit':u,'active':s[0]} for u,s in units.items() if s[0] and fnmatch.fnmatch(u,a[-1])]))
+    with (root/'lists').open('a') as lists: lists.write(' '.join(a)+'\n')
+    print(json.dumps([{'unit':u,'active':s[0]} for u,s in units.items() if s[0]]))
     sys.exit(0)
 with (root/'calls').open('a') as calls: calls.write(' '.join(a[1:])+'\n')
 if a[1]!='stop': sys.exit(1)
@@ -31,11 +33,17 @@ impl Scopes {
     }
     /// Each scope's number, its state now and its state after a stop.
     fn load(&self, units: &[(u32, &str, Option<&str>)]) {
+        let units = units.iter();
+        self.load_units(
+            units
+                .map(|(generation, now, after)| (self.unit(*generation), *now, *after))
+                .collect(),
+        );
+    }
+    fn load_units(&self, units: Vec<(String, &str, Option<&str>)>) {
         let units: serde_json::Map<_, _> = units
-            .iter()
-            .map(|(generation, now, after)| {
-                (self.unit(*generation), serde_json::json!([now, after]))
-            })
+            .into_iter()
+            .map(|(unit, now, after)| (unit, serde_json::json!([now, after])))
             .collect();
         fs::write(
             self.root.join("units"),
@@ -160,5 +168,48 @@ fn one_generation_is_stopped_alone() {
         assert_eq!(s.calls(), Vec::<String>::new());
         s.f.svc.stop_scope(TASK, 4).await.expect("ended");
         assert_eq!(s.calls(), [format!("reset-failed {}", s.unit(4))]);
+    });
+}
+
+#[test]
+fn a_list_is_asked_for_as_json() {
+    with_scopes("a_list_is_asked_for_as_json", |s| async move {
+        s.load(&[(1, "active", None)]);
+        s.f.svc.task_scopes(TASK).await.expect("listed");
+        let pattern = AgentScope::pattern(s.f.svc.paths.instance.as_str(), TASK);
+        assert_eq!(
+            fs::read_to_string(s.root.join("lists")).expect("lists"),
+            format!("--user list-units --all --no-legend --output=json {pattern}\n")
+        );
+    });
+}
+
+#[test]
+fn a_scope_of_another_instance_is_left_alone() {
+    with_scopes(
+        "a_scope_of_another_instance_is_left_alone",
+        |s| async move {
+            let foreign = AgentScope::unit("test-other", TASK, 1);
+            s.load_units(vec![(foreign, "active", None), (s.unit(2), "active", None)]);
+            s.f.svc.quiesce(&s.task()).await.expect("stopped");
+            assert_eq!(s.calls(), [format!("stop {}", s.unit(2))]);
+        },
+    );
+}
+
+#[test]
+fn a_scope_without_a_number_is_stopped_with_a_numbered_one() {
+    let test = "a_scope_without_a_number_is_stopped_with_a_numbered_one";
+    with_scopes(test, |s| async move {
+        let old = format!(
+            "devbox-{}-agent-{TASK}.scope",
+            s.f.svc.paths.instance.as_str()
+        );
+        s.load_units(vec![
+            (s.unit(1), "active", None),
+            (old.clone(), "active", None),
+        ]);
+        s.f.svc.quiesce(&s.task()).await.expect("stopped");
+        assert_eq!(s.calls(), [format!("stop {old} {}", s.unit(1))]);
     });
 }

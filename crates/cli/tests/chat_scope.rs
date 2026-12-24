@@ -189,9 +189,7 @@ async fn a_command_line_tool_is_stopped_in_its_numbered_scope() {
 
 /// The process a tool of `chat` started apart.
 fn spawned(chat: &Chat) -> i32 {
-    let received = chat.received();
-    let pid = received.iter().find_map(|line| line["spawned"].as_i64());
-    pid.expect("spawned") as i32
+    *chat.spawned().first().expect("spawned")
 }
 
 /// A sleep in the scope of the generation that runs, started apart like a server.
@@ -252,7 +250,7 @@ async fn a_failed_opening_ends_only_its_own_scope() {
 
 #[tokio::test]
 #[ignore = "needs systemd user"]
-async fn a_tool_that_does_not_close_is_ended_without_what_it_left() {
+async fn a_tool_that_does_not_close_is_ended_with_what_was_named() {
     let mut chat = Chat::new();
     let _units = with_scopes(&mut chat.daemon);
     chat.daemon.launch();
@@ -265,12 +263,7 @@ async fn a_tool_that_does_not_close_is_ended_without_what_it_left() {
     let client = chat.daemon.client().await;
     let id = chat.start(&client, "go").await;
     turn_open(&chat).await;
-    until("the tool left a server", || {
-        chat.received()
-            .iter()
-            .any(|line| line.get("spawned").is_some())
-    })
-    .await;
+    until("the tool left a server", || !chat.spawned().is_empty()).await;
     let server = spawned(&chat);
     let turn = chat.record().await["turn"]["id"].clone();
     let params = json!({"id":id,"generation":1,"what":{"type":"turn","turn":turn}});
@@ -279,11 +272,16 @@ async fn a_tool_that_does_not_close_is_ended_without_what_it_left() {
     chat.execute("UPDATE agents_chats SET body=json_set(body,'$.stopping',0)")
         .await;
     chat.write_script(json!([]));
-    call(&client, "agents.reopen", json!({"id":id,"generation":1})).await;
+    let left = refused(&client, "agents.reopen", json!({"id":id,"generation":1})).await;
+    assert_eq!(left.0, "agents.work_running");
+    assert_eq!(left.1["items"], json!(["sleep 300"]));
+    assert!(alive(server), "nothing ends before the user has said so");
+    let params = json!({"id":id,"generation":1,"stopRunning":true});
+    call(&client, "agents.reopen", params).await;
     task_when(&client, &id, |task| task["chat"]["process"] == "on").await;
-    assert!(alive(server), "what the tool left stays");
+    assert!(!alive(server), "what was named is ended");
     let second = AgentScope::unit(&chat.daemon.instance, &id, 2);
-    assert!(units(&chat.daemon.instance).contains(&second));
+    assert_eq!(units(&chat.daemon.instance), [second]);
 }
 
 /// A host of `generation` in its numbered scope, as a daemon of before left it. Its tool leaves a
@@ -325,8 +323,14 @@ async fn old_host(chat: &Chat, id: &str, generation: u32, deaf: bool) -> (ChildG
         .args(host.get_args());
     let run = ChildGuard(run.spawn().expect("scope"));
     let read = || std::fs::read_to_string(&pid_file).ok()?.trim().parse().ok();
+    // The shell tells the pid before `setsid` has run, and until then a signal to the tool's group
+    // ends the server too.
+    let apart = |pid: i32| {
+        let name = std::fs::read_to_string(format!("/proc/{pid}/comm"));
+        name.is_ok_and(|name| name == "sleep\n")
+    };
     until("the tool left a server", || {
-        spec.socket.exists() && read().is_some()
+        spec.socket.exists() && read().is_some_and(apart)
     })
     .await;
     (run, read().expect("server"))
@@ -398,4 +402,51 @@ async fn a_tool_that_asks_to_be_killed_keeps_its_scope() {
     assert!(alive(spawned(&chat)), "what the tool left stays");
     let first = AgentScope::unit(&chat.daemon.instance, &id, 1);
     assert!(units(&chat.daemon.instance).contains(&first));
+}
+
+#[tokio::test]
+#[ignore = "needs systemd user"]
+async fn a_detached_server_is_found_and_ended() {
+    let mut chat = Chat::new();
+    let _units = with_scopes(&mut chat.daemon);
+    chat.daemon.launch();
+    let mut actions = leaves_a_sleep().to_vec();
+    actions.push(json!({"exit":1}));
+    chat.write_script(on("instruct", actions));
+    let client = chat.daemon.client().await;
+    let id = chat.start(&client, "go").await;
+    state(&client, &id, "failed").await;
+    let server = spawned(&chat);
+    chat.write_script(json!([]));
+    call(&client, "agents.reopen", json!({"id":id,"generation":1})).await;
+    task_when(&client, &id, |task| task["chat"]["process"] == "on").await;
+    let scopes = [1, 2].map(|of| AgentScope::unit(&chat.daemon.instance, &id, of));
+    let listed = units(&chat.daemon.instance);
+    assert!(scopes.iter().all(|unit| listed.contains(unit)));
+    assert_eq!(
+        still_runs(&client, "agents.close", &id).await,
+        json!({"turn":false,"items":["sleep 300"],"total":1,"known":true})
+    );
+    assert!(alive(server));
+    let closed = ends(&client, "agents.close", &id, true).await;
+    assert_eq!(closed["state"], "closed");
+    assert!(!alive(server));
+    assert_eq!(units(&chat.daemon.instance), Vec::<String>::new());
+}
+
+#[tokio::test]
+#[ignore = "needs systemd user"]
+async fn resources_count_a_conversation() {
+    let mut chat = Chat::new();
+    let _units = with_scopes(&mut chat.daemon);
+    chat.daemon.launch();
+    let client = chat.daemon.client().await;
+    let id = chat.opened(&client).await;
+    let counted = call(&client, "agents.resources", json!({})).await;
+    assert_eq!(counted["items"][0]["id"], id, "{counted}");
+    let memory = counted["items"][0]["memoryBytes"].as_u64();
+    assert!(memory.is_some_and(|bytes| bytes > 0), "{counted}");
+    ends(&client, "agents.close", &id, false).await;
+    let counted = call(&client, "agents.resources", json!({})).await;
+    assert_eq!(counted["items"], json!([]));
 }

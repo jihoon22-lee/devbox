@@ -131,6 +131,7 @@ impl AgentsService {
                     also(tx, &mut task)?;
                     apply_event(&mut task, &AgentEvent::Closed { how }, now_ms());
                     approvals.forget(&id);
+                    crate::chat::store::withdraw(tx, &mut task)?;
                     store::put(tx, &task)?;
                     Ok(Ok((task, previous, queued)))
                 },

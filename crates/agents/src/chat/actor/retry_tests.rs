@@ -11,7 +11,10 @@ use crate::chat::reopen::ReopenFor;
 use crate::{state::AgentState, store};
 use devbox_harness::adapter::TurnBy;
 use futures::FutureExt;
-use tokio::{sync::oneshot, time::Instant};
+use tokio::{
+    sync::{mpsc, oneshot},
+    time::Instant,
+};
 
 async fn sql(f: &Fixture, sql: &'static str) {
     let written = f.svc.db.write(move |tx| tx.execute_batch(sql)).await;
@@ -22,9 +25,14 @@ const HOLD: &str = "ALTER TABLE agents_chats RENAME TO held";
 const NO_WRITE: &str =
     "CREATE TRIGGER nope BEFORE UPDATE ON agents_chats BEGIN SELECT RAISE(ABORT,'nope'); END";
 
+fn actor(f: &Fixture) -> Actor {
+    let (_, messages) = mpsc::unbounded_channel();
+    Actor::new(f.svc.clone(), "a".into(), messages)
+}
+
 /// An actor that waits for the host of `generation`, which is not there.
 fn waits_for(f: &Fixture, generation: u32, then: After) -> Actor {
-    let mut actor = Actor::new(f.svc.clone(), "a".into());
+    let mut actor = actor(f);
     actor.watch = Some(Watch::Gone {
         at: Instant::now(),
         socket: actor.target(generation).socket,
@@ -59,7 +67,7 @@ async fn a_conversation_that_is_not_read_is_looked_at_again() {
     let f = Fixture::new();
     f.chat("a", AgentState::Running).await;
     sql(&f, HOLD).await;
-    let mut actor = Actor::new(f.svc.clone(), "a".into());
+    let mut actor = actor(&f);
     let _ = actor.arrive(None).await;
     assert!(actor.watch.is_some());
 }
@@ -69,7 +77,7 @@ async fn a_launch_is_not_answered_before_the_arrival() {
     let f = Fixture::new();
     f.chat("a", AgentState::Running).await;
     sql(&f, HOLD).await;
-    let mut actor = Actor::new(f.svc.clone(), "a".into());
+    let mut actor = actor(&f);
     let _ = actor.arrive(None).await;
     let (reply, answered) = oneshot::channel();
     actor.handle(ActorMessage::Launch { reply }).await;
@@ -121,7 +129,7 @@ async fn a_reopening_does_not_go_past_a_loss_that_is_not_stored() {
 async fn what_cannot_be_read_counts_as_open_and_as_going_out() {
     let f = Fixture::new();
     f.chat("a", AgentState::Running).await;
-    let mut actor = Actor::new(f.svc.clone(), "a".into());
+    let mut actor = actor(&f);
     sql(&f, "ALTER TABLE agents_instructions RENAME TO kept").await;
     assert!(actor.opens(Sends::Now).await, "the instructions");
     sql(&f, HOLD).await;

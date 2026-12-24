@@ -9,6 +9,7 @@ use crate::{
     chat::{
         apply::{Change, apply_then},
         fault::Fault,
+        model::{ChatProcess, InstructionState},
         queue::{decide, mark_sending},
         store::{self as chats, ChatRow, ReadChat},
         submit::Refusal,
@@ -19,7 +20,7 @@ use crate::{
 };
 use devbox_core::log::place_only;
 use devbox_harness::{
-    adapter::{Command, Input, ProcessStep},
+    adapter::{Command, Event, Input, ProcessStep},
     client::Received,
     model::text::clean,
     wire::{Entry, ToHost},
@@ -60,6 +61,15 @@ pub(crate) enum Sends {
     Waiting,
 }
 
+/// What may go out with a write.
+struct Out {
+    steer: Option<Command>,
+    /// The task is being ended.
+    held: bool,
+    /// What runs right before the first instruction of a generation.
+    baseline: Option<Vec<(i32, u64)>>,
+}
+
 impl AgentsService {
     /// Gives the adapter `steer`, or else the instruction that `next_step` names, within the
     /// write that stores it. Whether one went in.
@@ -70,12 +80,12 @@ impl AgentsService {
         tx: &Transaction<'_>,
         chat: &mut ChatRow,
         task: &AgentTask,
-        steer: Option<Command>,
+        out: Out,
     ) -> rusqlite::Result<bool> {
-        let command = match steer {
+        let command = match out.steer {
             Some(command) => command,
             None => {
-                let Some(mut row) = decide(tx, chat, task)?.1 else {
+                let Some(mut row) = decide(tx, chat, task, out.held)?.1 else {
                     return Ok(false);
                 };
                 // Without a readable body there is nothing to send.
@@ -90,6 +100,10 @@ impl AgentsService {
                 }
             }
         };
+        // One that nobody read is empty: then all that runs is asked about.
+        let baseline = &mut chat.record.baseline;
+        baseline.get_or_insert_with(|| out.baseline.unwrap_or_default());
+        link.instructed = true;
         let before = link.writes.len();
         self.give(id, link, command);
         let sent: Vec<u64> = link.writes[before..].iter().map(|write| write.id).collect();
@@ -246,7 +260,14 @@ impl Actor {
             .link
             .take_if(|link| !asking || link.takes_instructions());
         let linked = link.is_some();
+        let held = self.inbox.held();
+        let mut baseline = None;
         if let Some(link) = &mut link {
+            let sends = ask.as_ref().is_some_and(|ask| ask.sends != Sends::Nothing);
+            if send && !held && self.may_instruct(link, sends).await {
+                let read = self.svc.processes(&self.id, generation).await;
+                baseline = read.ok().map(|processes| processes.now);
+            }
             self.svc.seal(&self.id, link, false);
             link.urgent = false;
             link.save_at = None;
@@ -293,7 +314,12 @@ impl Actor {
                             answered = matches!(other, Command::Answer { .. });
                             svc.give(&id, link, other);
                         }
-                        sent = svc.send_next(&id, link, tx, chat, task, command.take())?;
+                        let out = Out {
+                            steer: command.take(),
+                            held,
+                            baseline: baseline.take(),
+                        };
+                        sent = svc.send_next(&id, link, tx, chat, task, out)?;
                     }
                     Ok(std::mem::take(&mut link.changes))
                 })?;
@@ -311,7 +337,7 @@ impl Actor {
                 } else if sends {
                     // Nothing could write it: what would have to go out now is not taken,
                     // unless the tool is off and opened again for it.
-                    let (off, next) = decide(tx, chat, task).internal("read instructions")?;
+                    let (off, next) = decide(tx, chat, task, held).internal("read instructions")?;
                     if next.is_some() {
                         return Err(AgentsError::ChatOff {}.into());
                     }
@@ -368,6 +394,35 @@ impl Actor {
         }
         self.tell_host(send).await;
         Ok(answer)
+    }
+
+    /// Whether the next write can give an open tool its first instruction. `sends`: it stores one.
+    async fn may_instruct(&mut self, link: &mut Link, sends: bool) -> bool {
+        if link.instructed || !link.takes_instructions() {
+            return false;
+        }
+        let id = self.id.clone();
+        let read = self
+            .svc
+            .db
+            .read(move |tx| {
+                let on = matches!(chats::read(tx, &id)?, ReadChat::Found(chat)
+                    if chat.record.process == ChatProcess::On);
+                let queued = |row: &chats::InstructionRow| row.state == InstructionState::Queued;
+                Ok((on, chats::unfinished(tx, &id)?.iter().any(queued)))
+            })
+            .await;
+        let opens = |change: &Change| {
+            matches!(
+                change,
+                Change::Event {
+                    event: Event::Opened { .. },
+                    ..
+                }
+            )
+        };
+        // Without an answer the write will hardly be stored either.
+        read.is_ok_and(|(on, waits)| (on || link.changes.iter().any(opens)) && (sends || waits))
     }
 
     /// What the stored write said to send, confirm and end.

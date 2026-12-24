@@ -258,9 +258,9 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_agents::AgentsReview, _, _>(|s, _, p| async move {
             s.agents.review(&p.id).await
         })
-        .register::<devbox_agents::AgentsRebase, _, _>(|s, _, p| async move {
-            s.agents.rebase(&p.id).await
-        })
+        .register::<devbox_agents::AgentsRebase, _, _>(
+            |s, _, p| async move { s.agents.rebase(p).await },
+        )
         .register::<devbox_agents::AgentsRebaseAbort, _, _>(|s, _, p| async move {
             s.agents.rebase_abort(&p.id).await
         })

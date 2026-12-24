@@ -34,6 +34,10 @@ impl Actor {
         link.open_until = None;
         link.ending = true;
         let (generation, host) = (link.generation, link.host);
+        if link.adapter.is_none() {
+            // Nothing could tell a tool to close: the preparation still runs.
+            let _ = link.client.send(ToHost::Terminate, Vec::new());
+        }
         if self
             .svc
             .step(&self.id, link, Input::Close, now_ms())

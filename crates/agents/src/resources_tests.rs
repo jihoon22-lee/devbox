@@ -1,5 +1,7 @@
 use super::*;
 #[cfg(unix)]
+use crate::chat::model::{ChatProcess, ChatSummary};
+#[cfg(unix)]
 use devbox_core::agent_scope::AgentScope;
 
 const SCOPE: &str = "devbox-test-agent-a0123456789abcdef0123456789abcdef-1.scope";
@@ -439,5 +441,76 @@ async fn resources_add_up_every_live_scope() {
                 assert!((sum - expected).abs() < 3.0, "{sum}");
             }
         }
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn scopes_are_listed_only_for_a_live_task() {
+    use crate::{model::AgentMode, state::AgentState, store};
+    let live = live_task().await;
+    let unit = AgentScope::unit(live.svc.paths.instance.as_str(), TASK, 2);
+    let (dir, mut sampler) = provider(&format!(
+        "case \"$2\" in list-units) echo x >> \"$0.lists\"; echo '[{{\"unit\":\"{unit}\",\"active\":\"active\"}}]';; *) printf 'LoadState=loaded\\nActiveState=active\\nMemoryCurrent=77\\n';; esac"
+    ));
+    sampler.timeout = Duration::from_secs(10);
+    *live.svc.resource_samples.lock().await = sampler;
+    let lists = || std::fs::read_to_string(dir.path().join("systemctl.lists")).unwrap_or_default();
+    let write = async |process: ChatProcess, state: AgentState| {
+        let written = live.svc.db.write(move |tx| {
+            let mut task = store::get(tx, TASK)?.expect("owned task");
+            task.mode = AgentMode::Chat;
+            task.terminal_id = None;
+            task.state = state;
+            task.chat = Some(ChatSummary {
+                generation: 2,
+                process,
+                waiting: 0,
+                unknown: false,
+            });
+            store::put(tx, &task)
+        });
+        written.await.expect("owned write");
+    };
+    for (process, state) in [
+        (ChatProcess::Off, AgentState::Idle),
+        (ChatProcess::Unknown, AgentState::Idle),
+        (ChatProcess::On, AgentState::Closed),
+    ] {
+        write(process, state).await;
+        let items = live.svc.resources().await.expect("resources").items;
+        assert_eq!((items.len(), lists().as_str()), (0, ""), "{process:?}");
+    }
+    write(ChatProcess::On, AgentState::Idle).await;
+    let items = live.svc.resources().await.expect("resources").items;
+    assert_eq!((items.len(), lists().as_str()), (1, "x\n"));
+    assert_eq!(items[0].memory_bytes, Some(77));
+    let launches = &live.svc.resource_samples.lock().await.launches;
+    assert_eq!(
+        launches.get(&unit),
+        Some(&2),
+        "the generation is the launch"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn only_a_scopes_own_cgroup_is_taken() {
+    let own = format!("/user.slice/app.slice/{SCOPE}");
+    for (answer, taken) in [
+        (own.as_str(), true),
+        ("", false),
+        ("/", false),
+        ("/user.slice", false),
+        (&own[1..], false),
+        (&format!("/user.slice/../{SCOPE}"), false),
+        (&format!("{own}/inner"), false),
+    ] {
+        let (_dir, sampler) = provider(&format!(
+            "[ \"$*\" = '--user show -p ControlGroup --value -- {SCOPE}' ] || exit 2\necho '{answer}'"
+        ));
+        let group = control_group(&sampler.program, SCOPE, Duration::from_secs(10)).await;
+        let expected = taken.then(|| PathBuf::from(&own[1..]));
+        assert_eq!(group.ok(), expected, "{answer}");
     }
 }

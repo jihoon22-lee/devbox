@@ -4,6 +4,7 @@
 
 mod attach;
 mod end_host;
+mod hold;
 mod link;
 mod records;
 mod reopen;
@@ -11,18 +12,22 @@ mod reopen;
 mod retry_tests;
 mod watch;
 
+pub(super) use attach::runs;
+pub(super) use hold::Inbox;
 pub(super) use records::{Ask, Sends};
 
 use super::{
     apply::{Change, apply},
     launch::{LaunchError, TAKE_OVER},
     model::*,
+    reopen::ReopenFor,
     restore::Found,
     store::{self as chats, ChatRow, ReadChat},
 };
 use crate::{
     model::{AgentTask, AgentsError},
     service::{AgentsService, Result, now_ms},
+    state::AgentState,
 };
 use devbox_harness::{
     adapter::{self, ChatFeatures, Input},
@@ -30,7 +35,7 @@ use devbox_harness::{
 };
 use devbox_protocol::{Fail, Internal};
 use link::{Link, process_of};
-use std::{path::PathBuf, sync::Arc};
+use std::{convert::Infallible, path::PathBuf, sync::Arc};
 use tokio::{
     sync::{mpsc, oneshot},
     time::{Duration, Instant, sleep, sleep_until, timeout_at},
@@ -54,9 +59,24 @@ pub(crate) enum ActorMessage {
     Launch {
         reply: oneshot::Sender<Result<()>>,
     },
+    /// Without a task in its answer there is a tool to end first, which only `ReopenHeld` does.
     Reopen {
         request: ReopenChat,
-        reply: oneshot::Sender<Result<AgentTask>>,
+        reply: oneshot::Sender<Result<Option<AgentTask>>>,
+    },
+    /// Everything but the next two waits from now on, until the sender of `until` is gone.
+    Hold {
+        until: oneshot::Receiver<Infallible>,
+        reply: oneshot::Sender<Result<()>>,
+    },
+    Stop {
+        reply: oneshot::Sender<Result<()>>,
+    },
+    /// `stop_running`: the user confirmed that everything of this task ends.
+    ReopenHeld {
+        why: ReopenFor,
+        stop_running: bool,
+        reply: oneshot::Sender<Result<()>>,
     },
     Submit {
         request: SubmitInstruction,
@@ -80,6 +100,9 @@ pub(crate) enum ActorMessage {
 fn refuse(message: ActorMessage, error: Fail<AgentsError>) {
     match message {
         ActorMessage::Launch { reply }
+        | ActorMessage::Hold { reply, .. }
+        | ActorMessage::Stop { reply }
+        | ActorMessage::ReopenHeld { reply, .. }
         | ActorMessage::Respond { reply, .. }
         | ActorMessage::Interrupt { reply, .. } => {
             let _ = reply.send(Err(error));
@@ -93,6 +116,13 @@ fn refuse(message: ActorMessage, error: Fail<AgentsError>) {
         ActorMessage::Queue { reply, .. } => {
             let _ = reply.send(Err(error));
         }
+    }
+}
+
+async fn until(at: Option<Instant>) {
+    match at {
+        Some(at) => sleep_until(at).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -131,6 +161,7 @@ enum After {
 pub(super) struct Actor {
     svc: Arc<AgentsService>,
     id: String,
+    inbox: Inbox,
     link: Option<Box<Link>>,
     watch: Option<Watch>,
     /// An ask of this actor stored an instruction that a tool which is off has to get.
@@ -140,10 +171,15 @@ pub(super) struct Actor {
 }
 
 impl Actor {
-    pub(super) fn new(svc: Arc<AgentsService>, id: String) -> Self {
+    pub(super) fn new(
+        svc: Arc<AgentsService>,
+        id: String,
+        messages: mpsc::UnboundedReceiver<ActorMessage>,
+    ) -> Self {
         Self {
             svc,
             id,
+            inbox: Inbox::new(messages),
             link: None,
             watch: None,
             open_wanted: false,
@@ -153,12 +189,7 @@ impl Actor {
 
     /// `found`: what the daemon's start saw of this task's hosts. `stop_waiting`: that start
     /// did not stop what waits here.
-    pub(super) async fn run(
-        mut self,
-        mut messages: mpsc::UnboundedReceiver<ActorMessage>,
-        found: Option<Found>,
-        stop_waiting: bool,
-    ) {
+    pub(super) async fn run(mut self, found: Option<Found>, stop_waiting: bool) {
         let stop = self.svc.stop.clone();
         self.unstopped = stop_waiting;
         if let Err(error) = self.begin(found).await {
@@ -170,19 +201,22 @@ impl Actor {
                 self.log_failure(&error);
             }
             let Some(link) = &mut self.link else {
-                if let Some(watch) = &self.watch {
-                    let at = match watch {
-                        Watch::Again(at) | Watch::Arrive(at, _) | Watch::Gone { at, .. } => *at,
-                    };
+                let at = self.watch.as_ref().map(|watch| match watch {
+                    Watch::Again(at) | Watch::Arrive(at, _) | Watch::Gone { at, .. } => *at,
+                });
+                if at.is_some() || self.inbox.held() {
                     tokio::select! {
                         biased;
-                        _ = stop.cancelled() => self.watch = None,
-                        Some(message) = messages.recv() => self.handle(message).await,
-                        _ = sleep_until(at) => self.look().await,
+                        _ = stop.cancelled() => {
+                            self.watch = None;
+                            self.inbox.let_go();
+                        }
+                        Some(taken) = self.inbox.next() => self.take_up(taken).await,
+                        () = until(at) => self.look().await,
                     }
                     continue;
                 }
-                match self.svc.chats.leave(&self.id, &mut messages) {
+                match self.svc.chats.leave(&self.id, &mut self.inbox) {
                     Some(message) => {
                         self.handle(message).await;
                         continue;
@@ -195,13 +229,8 @@ impl Actor {
             tokio::select! {
                 biased;
                 _ = stop.cancelled() => self.release().await,
-                Some(message) = messages.recv() => self.handle(message).await,
-                () = async {
-                    match deadline {
-                        Some(at) => sleep_until(at).await,
-                        None => std::future::pending().await,
-                    }
-                } => self.due().await,
+                Some(taken) = self.inbox.next() => self.take_up(taken).await,
+                () = until(deadline) => self.due().await,
                 entry = link.client.next() => self.records(entry).await,
             }
         }
@@ -222,9 +251,15 @@ impl Actor {
         ))
     }
 
-    /// While a process of before is out of reach nothing is opened, sent or set.
+    /// A task that closed while its conversation was held takes nothing any more. While a process
+    /// of before is out of reach nothing is opened, sent or set.
     async fn refuse_old(&mut self, message: ActorMessage) -> Option<ActorMessage> {
         let task = self.svc.get(&self.id).await;
+        if matches!(&task, Ok(task) if task.state == AgentState::Closed) {
+            let state = "closed".into();
+            refuse(message, AgentsError::BadState { state }.into());
+            return None;
+        }
         let unknown = task.is_ok_and(|task| {
             task.chat
                 .is_some_and(|chat| chat.process == ChatProcess::Unknown)
@@ -235,8 +270,11 @@ impl Actor {
             return Some(message);
         }
         match message {
-            // It is what ends a process of before.
-            message @ ActorMessage::Reopen { .. } => Some(message),
+            // They are what ends a process of before.
+            message @ (ActorMessage::Reopen { .. }
+            | ActorMessage::Hold { .. }
+            | ActorMessage::Stop { .. }
+            | ActorMessage::ReopenHeld { .. }) => Some(message),
             // What only changes the store.
             ActorMessage::Queue { ref request, .. }
                 if !matches!(request.change, QueueChange::Resume) =>
@@ -267,6 +305,15 @@ impl Actor {
         match message {
             ActorMessage::Launch { reply } => self.start(reply).await,
             ActorMessage::Reopen { request, reply } => self.reopen(request, reply).await,
+            ActorMessage::Hold { until, reply } => self.hold(until, reply).await,
+            ActorMessage::Stop { reply } => {
+                let _ = reply.send(self.stop().await);
+            }
+            ActorMessage::ReopenHeld {
+                why,
+                stop_running,
+                reply,
+            } => self.reopen_held(why, stop_running, reply).await,
             ActorMessage::Submit { request, reply } => match self.features().await {
                 Ok(features) => {
                     self.ask_to_send(Ask::submit(request, features), reply)

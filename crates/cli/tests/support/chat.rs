@@ -175,6 +175,13 @@ impl Chat {
         self.processes("agent-host")
     }
 
+    /// The processes the tools of `synth` started apart, in their order.
+    pub fn spawned(&self) -> Vec<i32> {
+        let received = self.received();
+        let pids = received.iter().filter_map(|line| line["spawned"].as_i64());
+        pids.map(|pid| pid as i32).collect()
+    }
+
     /// The scripted tools of `synth`, without the shells around them.
     pub fn tools(&self) -> Vec<i32> {
         let script = self.script.to_str().expect("path").to_owned();
@@ -504,4 +511,37 @@ pub fn notices<'a>(items: &'a [Value], code: &str) -> Vec<&'a Value> {
         .into_iter()
         .filter(|body| body["code"] == code)
         .collect()
+}
+
+/// The parameters of an ending of the task as the user sees it now.
+pub async fn ending(client: &Client, method: &str, id: &str, stop_running: bool) -> Value {
+    let mut params = json!({"id":id,"stopRunning":stop_running});
+    if !matches!(method, "agents.close" | "agents.rebase") {
+        let check = call(client, "agents.discard_check", json!({"id":id})).await;
+        params["expect"] = json!({"headOid":check["headOid"],
+            "unmergedCommits":check["unmergedCommits"],
+            "discardFingerprint":check["fingerprint"]});
+    }
+    if matches!(method, "agents.merge" | "agents.pr") {
+        let changes = call(client, "agents.changes", json!({"id":id})).await;
+        params["expect"]["baseOid"] = changes["baseOid"].clone();
+    }
+    if method == "agents.merge" {
+        params["strategy"] = json!("squash");
+    }
+    params
+}
+
+/// What an ending without a confirmation says still runs.
+pub async fn still_runs(client: &Client, method: &str, id: &str) -> Value {
+    let params = ending(client, method, id, false).await;
+    let (code, detail) = refused(client, method, params).await;
+    assert_eq!(code, "agents.work_running", "{method}: {detail}");
+    detail
+}
+
+/// Ends the task with `method`; `stop_running` as the user confirmed.
+pub async fn ends(client: &Client, method: &str, id: &str, stop_running: bool) -> Value {
+    let params = ending(client, method, id, stop_running).await;
+    call(client, method, params).await
 }

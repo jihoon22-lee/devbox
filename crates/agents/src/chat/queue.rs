@@ -29,14 +29,15 @@ pub(crate) fn stop(record: &mut ChatRecord, reason: PauseReason) {
 }
 
 /// Stops the reservations, when there are any, after something that ended or changed the work.
-/// After the tool ended or the daemon restarted an instruction that is not out yet becomes a
-/// reservation too: connecting again must send nothing.
+/// After the tool ended, also because the user ended it, or the daemon restarted an instruction
+/// that is not out yet becomes a reservation too: connecting again must send nothing.
 pub fn pause(
     tx: &Transaction<'_>,
     chat: &mut ChatRow,
     reason: PauseReason,
 ) -> rusqlite::Result<()> {
-    if matches!(reason, PauseReason::Ended | PauseReason::Restarted) {
+    use PauseReason::{Ended, Restarted, User};
+    if matches!(reason, Ended | Restarted | User) {
         reserve_direct(tx, chat)?;
     }
     let direct = chat.record.direct.as_deref();
@@ -117,10 +118,12 @@ pub(super) fn chat_queue(tx: &Transaction<'_>, chat: &ChatRow) -> rusqlite::Resu
 }
 
 /// What [`next_step`] says of the stored conversation: the answer, with the instruction to send.
+/// `held`: the task is being ended.
 pub(super) fn decide(
     tx: &Transaction<'_>,
     chat: &ChatRow,
     task: &AgentTask,
+    held: bool,
 ) -> rusqlite::Result<(bool, Option<InstructionRow>)> {
     let record = &chat.record;
     // What needs no body first: most writes end here while an answer streams.
@@ -128,11 +131,7 @@ pub(super) fn decide(
     if record.turn.is_some() || record.awaiting_turn.is_some() || stopped {
         return Ok((false, None));
     }
-    let sending: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM agents_instructions WHERE chat=?1 AND state='sending')",
-        [&chat.id],
-        |row| row.get(0),
-    )?;
+    let sending = chats::sending(tx, &chat.id)?;
     if sending {
         return Ok((false, None));
     }
@@ -149,7 +148,7 @@ pub(super) fn decide(
         .filter(|id| queue.iter().any(|row| row.id == *id));
     let next = next_step(&Snapshot {
         process: record.process,
-        held: record.failure.is_some() || task.state == AgentState::Failed,
+        held: held || record.failure.is_some() || task.state == AgentState::Failed,
         turn: record.turn.is_some(),
         requests: chats::open_requests(tx, &chat.id)?.len(),
         sending,

@@ -56,7 +56,7 @@ async fn a_reservation_made_during_a_stop_waits() {
         assert_eq!(paused, Some(PauseReason::Interrupted), "{id}");
         let next = f
             .write(id, |tx, chat, task| {
-                let Some(mut row) = decide(tx, chat, task)?.1 else {
+                let Some(mut row) = decide(tx, chat, task, false)?.1 else {
                     return Ok(None);
                 };
                 mark_sending(tx, chat, &mut row)?;

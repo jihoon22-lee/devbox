@@ -76,9 +76,24 @@ pub(crate) fn may_open(
 impl AgentsService {
     /// Answers once the new generation is stored; what fails later shows as the task's state.
     pub async fn reopen(&self, p: ReopenChat) -> Result<AgentTask> {
-        let id = p.id.clone();
-        self.chats
+        let (id, generation, stop_running) = (p.id.clone(), p.generation, p.stop_running);
+        let opened = self
+            .chats
             .ask(&id, |reply| ActorMessage::Reopen { request: p, reply })
-            .await
+            .await?;
+        if let Some(task) = opened {
+            return Ok(task);
+        }
+        // A tool is still there, with what it runs.
+        let held = self.hold_chat(&self.get(&id).await?, stop_running).await?;
+        let present = self.get(&id).await?.chat.map_or(0, |chat| chat.generation);
+        if present != generation {
+            return Err(AgentsError::ChatChanged {
+                generation: present,
+            }
+            .into());
+        }
+        held.reopen(ReopenFor::User).await?;
+        self.get(&id).await
     }
 }

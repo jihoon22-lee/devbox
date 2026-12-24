@@ -11,6 +11,13 @@ async fn reopen(client: &devbox_cli::client::Client, id: &str, generation: u32) 
     call(client, "agents.reopen", params).await
 }
 
+/// The same for one whose tool has to be ended first, once the user has said yes to that.
+async fn reopen_confirmed(client: &devbox_cli::client::Client, id: &str, generation: u32) -> Value {
+    assert_eq!(refusal(client, id, generation).await, "agents.work_running");
+    let params = json!({"id":id,"generation":generation,"stopRunning":true});
+    call(client, "agents.reopen", params).await
+}
+
 async fn refusal(client: &devbox_cli::client::Client, id: &str, generation: u32) -> String {
     let params = json!({"id":id,"generation":generation});
     refused(client, "agents.reopen", params).await.0
@@ -199,7 +206,7 @@ async fn a_stop_that_is_not_answered() {
     chat.execute("UPDATE agents_chats SET body=json_set(body,'$.stopping',0)")
         .await;
     chat.write_script(json!([]));
-    reopen(&client, &id, 1).await;
+    reopen_confirmed(&client, &id, 1).await;
     opened_as(&client, &id, 2).await;
     assert_eq!(chat.record().await["paused"], "ended");
     assert_eq!(chat.told(), ["go"]);
@@ -223,7 +230,7 @@ async fn an_instruction_without_a_word() {
         .await;
     tool_has(&chat, "X");
     chat.write_script(json!([]));
-    reopen(&client, &id, 1).await;
+    reopen_confirmed(&client, &id, 1).await;
     opened_as(&client, &id, 2).await;
     chat.rows_when(|rows| rows.iter().any(|row| row == "X:accepted"))
         .await;
@@ -495,7 +502,7 @@ async fn a_host_of_another_protocol() {
     chat.relaunch();
     let client = chat.daemon.client().await;
     unknown(&client, &id).await;
-    reopen(&client, &id, 1).await;
+    reopen_confirmed(&client, &id, 1).await;
     opened_as(&client, &id, 2).await;
     let patience = std::time::Instant::now() + PATIENCE;
     let ended = loop {
@@ -521,7 +528,7 @@ async fn a_host_that_cannot_be_taken_up() {
     chat.relaunch();
     let client = chat.daemon.client().await;
     unknown(&client, &id).await;
-    reopen(&client, &id, 1).await;
+    reopen_confirmed(&client, &id, 1).await;
     opened_as(&client, &id, 2).await;
 }
 
@@ -556,11 +563,13 @@ async fn a_host_that_never_leaves() {
     chat.relaunch();
     let client = chat.daemon.client().await;
     unknown(&client, &id).await;
-    assert_eq!(refusal(&client, &id, 1).await, "agents.old_process");
+    let confirmed = json!({"id":id,"generation":1,"stopRunning":true});
+    let (code, _) = refused(&client, "agents.reopen", confirmed.clone()).await;
+    assert_eq!(code, "agents.old_process");
     fake.abort();
     let _ = fake.await;
     let _ = std::fs::remove_file(&socket);
-    reopen(&client, &id, 1).await;
+    call(&client, "agents.reopen", confirmed).await;
     opened_as(&client, &id, 2).await;
 }
 

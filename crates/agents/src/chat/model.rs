@@ -303,6 +303,9 @@ pub struct ChatRecord {
     pub interrupting: bool,
     /// The requests whose answer asked for that stop too and has not failed.
     pub stop_answers: Vec<String>,
+    /// What ran in this generation, `(pid, start time)`, right before its first instruction went
+    /// out: the tool's own servers. `None` before that; empty when it could not be read.
+    pub baseline: Option<Vec<(i32, u64)>>,
 }
 
 impl ChatRecord {

@@ -220,7 +220,14 @@ async fn child_rebase(mode: &str) {
     git(&fixture.repo, &["add", "tracked"]);
     git(&fixture.repo, &["commit", "-m", "base conflict"]);
     assert!(
-        fixture.svc.rebase(&task.id).await.is_err(),
+        fixture
+            .svc
+            .rebase(RebaseAgent {
+                id: task.id.clone(),
+                stop_running: false
+            })
+            .await
+            .is_err(),
         "status inspection is deliberately failed after the owned rebase starts"
     );
     let id = task.id.clone();

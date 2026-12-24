@@ -1,7 +1,9 @@
 use crate::{
+    chat::fault::Fault,
     model::*,
     resources::list_scopes,
     service::{AgentsService, Result, now_ms},
+    state::AgentState,
 };
 use devbox_core::agent_scope::AgentScope;
 use devbox_protocol::{Fail, Internal};
@@ -16,7 +18,21 @@ pub(crate) struct TaskScope {
 }
 
 impl AgentsService {
+    /// Ends everything of a task. The caller has the lock of the actions, and holds an open
+    /// conversation.
     pub(crate) async fn quiesce(&self, task: &AgentTask) -> Result<()> {
+        if task.mode == AgentMode::Chat {
+            // A closed one has no tool any more, only what its tools left.
+            let open = task.state != AgentState::Closed;
+            if open {
+                self.chats.stop(&task.id).await?;
+            }
+            self.end_processes(&task.id).await?;
+            if open {
+                self.reached(Fault::CloseStopped);
+            }
+            return Ok(());
+        }
         if let Some(session) = &task.terminal_id {
             self.terminal.close_internal(session).await.map_err(|e| {
                 devbox_protocol::Fail::Internal(format!("close owned agent terminal: {e:?}"))

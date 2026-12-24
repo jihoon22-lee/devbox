@@ -1,0 +1,254 @@
+//! Holding a conversation while its task ends, and the write that closes it.
+
+use super::{
+    model::*,
+    store::{self as chats, InstructionRow},
+    test_fixture::Fixture,
+    work::HeldChat,
+};
+use crate::{
+    model::{AgentMode, AgentUsage, AgentsError, Tokens},
+    service::Result,
+    state::{AgentState, CloseHow},
+    store,
+};
+use devbox_harness::adapter::{ChatContent, TurnBy};
+use devbox_protocol::Fail;
+use std::{future::Future, pin::pin, time::Duration};
+use tokio::time::timeout;
+
+/// Two conversations whose tools have ended.
+async fn conversations() -> Fixture {
+    let f = Fixture::new();
+    f.svc.chats.connect(&f.svc);
+    for id in ["a", "b"] {
+        f.chat(id, AgentState::Idle).await;
+        f.write(id, |_, chat, _| {
+            chat.record.process = ChatProcess::Off;
+            Ok(())
+        })
+        .await;
+    }
+    f
+}
+
+async fn hold(f: &Fixture, id: &str, stop_running: bool) -> Result<HeldChat> {
+    let task = f.svc.get(id).await.expect("task");
+    f.svc.hold_chat(&task, stop_running).await
+}
+
+async fn paused(f: &Fixture, id: &str) -> Result<ChatQueue> {
+    let request = ChangeQueue {
+        id: id.into(),
+        generation: 1,
+        change: QueueChange::Pause,
+        trust: None,
+    };
+    f.svc.change_queue(request).await
+}
+
+async fn waits<T>(asked: impl Future<Output = T>) -> bool {
+    timeout(Duration::from_millis(200), asked).await.is_err()
+}
+
+const SOON: Duration = Duration::from_secs(10);
+
+#[tokio::test]
+async fn a_held_conversation_answers_once_it_is_let_go() {
+    let f = conversations().await;
+    let held = hold(&f, "a", true).await.expect("held");
+    let mut asked = pin!(paused(&f, "a"));
+    let mut second = pin!(hold(&f, "a", true));
+    assert!(waits(&mut asked).await);
+    assert!(waits(&mut second).await, "one holds it at a time");
+    paused(&f, "b").await.expect("another is not held");
+    f.svc
+        .chats
+        .stop("a")
+        .await
+        .expect("the holder ends the tool");
+    drop(held);
+    let answered = timeout(SOON, asked).await.expect("answered");
+    answered.expect("done");
+    let second = timeout(SOON, second).await.expect("held next");
+    drop(second.expect("held"));
+    f.svc.chats.stop("a").await.expect("and without a hold");
+}
+
+#[tokio::test]
+async fn a_refused_or_cut_off_hold_lets_go() {
+    let f = conversations().await;
+    f.write("a", |_, chat, _| {
+        chat.record.turn = Some(OpenTurn {
+            id: "t".into(),
+            by: TurnBy::User,
+            quiet: false,
+            started_ms: 1,
+        });
+        Ok(())
+    })
+    .await;
+    let refused = hold(&f, "a", false).await.err().expect("a turn is open");
+    assert!(
+        matches!(
+            refused,
+            Fail::Domain(AgentsError::WorkRunning {
+                turn: true,
+                total: 0,
+                known: true,
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+    let first = hold(&f, "a", true).await.expect("held");
+    // Nobody waits for this one any more when its turn comes.
+    assert!(waits(hold(&f, "a", true)).await);
+    drop(first);
+    let answered = timeout(SOON, paused(&f, "a")).await.expect("answered");
+    answered.expect("done");
+}
+
+#[tokio::test]
+async fn a_task_closed_under_its_hold_takes_nothing_more() {
+    let f = conversations().await;
+    let held = hold(&f, "a", true).await.expect("held");
+    let mut asked = pin!(paused(&f, "a"));
+    assert!(waits(&mut asked).await);
+    close(&f, "a").await;
+    drop(held);
+    let refused = timeout(SOON, asked).await.expect("answered");
+    let refused = refused.expect_err("closed");
+    assert!(
+        matches!(&refused, Fail::Domain(AgentsError::BadState { state }) if state == "closed"),
+        "{refused:?}"
+    );
+}
+
+async fn close(f: &Fixture, id: &str) {
+    let usage = AgentUsage {
+        tokens: None,
+        truncated: false,
+    };
+    let closed = f.svc.close_task(id, CloseHow::Ended, usage, |_, _| Ok(()));
+    closed.await.expect("closed");
+}
+
+#[tokio::test]
+async fn closing_takes_back_what_waits() {
+    let f = conversations().await;
+    let queued = [
+        ("waits", InstructionState::Queued),
+        ("went", InstructionState::Accepted),
+        ("lost", InstructionState::Unknown),
+    ];
+    for id in ["a", "b"] {
+        f.write(id, move |tx, chat, _| {
+            for (place, (name, state)) in (1..).zip(queued) {
+                let row = InstructionRow {
+                    id: format!("{id}-{name}"),
+                    place,
+                    state,
+                    version: 1,
+                    hash: "hash".into(),
+                    stored: Some(StoredInstruction {
+                        content: ChatContent::Text { text: "go".into() },
+                        reason: None,
+                        at_ms: 1,
+                        in_tool: false,
+                    }),
+                };
+                chats::put_instruction(tx, chat, &row)?;
+            }
+            Ok(())
+        })
+        .await;
+    }
+    // Neither the conversation nor the instructions can be read.
+    let broken = f.svc.db.write(|tx| {
+        tx.execute_batch(
+            "UPDATE agents_chats SET body='{'; UPDATE agents_instructions SET body='{'",
+        )
+    });
+    broken.await.expect("owned write");
+    close(&f, "a").await;
+    let read = f.svc.db.read(|tx| {
+        let mut rows = tx.prepare("SELECT id||':'||state FROM agents_instructions ORDER BY id")?;
+        let rows = rows.query_map([], |row| row.get(0))?;
+        rows.collect::<rusqlite::Result<Vec<String>>>()
+    });
+    assert_eq!(
+        read.await.expect("rows"),
+        [
+            "a-lost:unknown",
+            "a-waits:withdrawn",
+            "a-went:accepted",
+            "b-lost:unknown",
+            "b-waits:queued",
+            "b-went:accepted"
+        ]
+    );
+    let task = f.svc.get("a").await.expect("task");
+    let chat = task.chat.expect("summary");
+    assert_eq!((chat.waiting, chat.unknown), (0, true));
+}
+
+#[tokio::test]
+async fn a_command_line_task_is_not_held() {
+    let f = Fixture::new();
+    let mut task = super::test_fixture::task("c", "cli", AgentState::Running);
+    task.mode = AgentMode::Cli;
+    let row = task.clone();
+    let stored = f.svc.db.write(move |tx| store::put(tx, &row));
+    stored.await.expect("owned write");
+    // It has no actor to ask, and nothing of it is looked at.
+    f.svc.hold_chat(&task, false).await.expect("nothing to do");
+}
+
+#[tokio::test]
+async fn what_is_on_its_way_is_a_turn_and_what_is_not_read_is_not_known() {
+    let sending = "INSERT INTO agents_instructions(id,chat,place,state,version,hash,body) \
+                   VALUES('i','a',1,'sending',1,'h','{}')";
+    let cases = [
+        ("", (false, true)),
+        (
+            "UPDATE agents_chats SET body=json_set(body,'$.awaitingTurn','i')",
+            (true, true),
+        ),
+        (sending, (true, true)),
+        (
+            "UPDATE agents_chats SET body=json_set(body,'$.process','unknown')",
+            (false, false),
+        ),
+        ("UPDATE agents_chats SET body='{'", (false, false)),
+        ("ALTER TABLE agents_chats RENAME TO held", (false, false)),
+    ];
+    for (sql, expected) in cases {
+        let f = conversations().await;
+        let done = f.svc.db.write(move |tx| tx.execute_batch(sql));
+        done.await.expect("owned write");
+        let task = f.svc.get("a").await.expect("task");
+        let left = f.svc.still_running(&task).await;
+        assert_eq!((left.turn, left.known), expected, "{sql}");
+        assert_eq!((left.items.len(), left.total), (0, 0), "{sql}");
+    }
+}
+
+#[tokio::test]
+async fn the_tokens_of_a_conversation_are_those_its_tool_told() {
+    let f = conversations().await;
+    let told = Tokens {
+        input: 5,
+        output: 7,
+        cache_read: 0,
+        cache_write: 0,
+    };
+    let tokens = told.clone();
+    f.write("a", move |_, _, task| {
+        task.tokens = Some(tokens);
+        Ok(())
+    })
+    .await;
+    let usage = f.svc.usage("a").await.expect("usage");
+    assert_eq!((usage.tokens, usage.truncated), (Some(told), false));
+}

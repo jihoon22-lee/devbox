@@ -69,7 +69,17 @@ async fn git_actions(f: &Fixture, id: &str) -> Vec<(&'static str, String)> {
         discard_fingerprint: None,
     };
     vec![
-        ("rebase", code(f.svc.rebase(id).await)),
+        (
+            "rebase",
+            code(
+                f.svc
+                    .rebase(RebaseAgent {
+                        id: id.into(),
+                        stop_running: false,
+                    })
+                    .await,
+            ),
+        ),
         ("rebase_abort", code(f.svc.rebase_abort(id).await)),
         (
             "merge",
