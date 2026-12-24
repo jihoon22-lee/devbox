@@ -176,6 +176,27 @@ async fn a_secret_that_ends_with_its_line_is_masked_in_the_last_line_too() {
 }
 
 #[tokio::test]
+async fn a_value_a_program_escaped_is_masked_in_lines_and_titles() {
+    let store = store(&["p@ss/w&rd"]).await;
+    let lines = [
+        r#"{"password":"p@ss\/w\u0026rd"}"#,
+        "GET /login?password=p%40ss%2Fw%26rd&next=%2F",
+    ];
+    let mut request = request(lines.map(|text| line(web(), text)).into());
+    request.titles[0].title = "/logs/p%40ss%2fw%26rd.log".into();
+    let quote = quote(&store.open, request).await.expect("quote");
+    assert_eq!(
+        texts(&quote),
+        [
+            r#"{"password":"[REDACTED]"}"#,
+            "GET /login?password=[REDACTED]&next=%2F"
+        ]
+    );
+    assert!(quote.text.starts_with("출처: /logs/[REDACTED].log\n"));
+    assert_eq!(quote.masked, 3);
+}
+
+#[tokio::test]
 async fn long_lines_are_cut_after_masking() {
     let store = store(&[SECRET]).await;
     let limit = 4 * 1024;

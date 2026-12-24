@@ -2,7 +2,10 @@
 //! Lines, titles and what was masked never reach a log or the text of an error.
 use devbox_observe::{LogQuote, LogStream, ObserveError, QuoteLine, QuoteLogs, validate_sources};
 use devbox_protocol::Fail;
-use devbox_secrets::{SecretsError, SecretsService, mask::MASK};
+use devbox_secrets::{
+    SecretsError, SecretsService,
+    mask::{Known, MASK},
+};
 use std::{fmt::Write as _, ops::Range};
 
 type R<T> = Result<T, Fail<ObserveError>>;
@@ -25,6 +28,14 @@ struct Shown {
 
 pub(super) async fn quote(secrets: &SecretsService, p: QuoteLogs) -> R<LogQuote> {
     check(&p)?;
+    // Read once and after the lines: a value stored before them is among these.
+    let known = secrets.known().await.map_err(failed)?;
+    // Long lines take a while to search, which must not hold up the terminals.
+    let quote = tokio::task::spawn_blocking(move || masked_quote(&known, &p));
+    quote.await.map_err(|_| unmaskable())
+}
+
+fn masked_quote(known: &Known, p: &QuoteLogs) -> LogQuote {
     let mut titles = Vec::with_capacity(p.titles.len());
     let mut lines = Vec::with_capacity(p.lines.len());
     for (index, title) in p.titles.iter().enumerate() {
@@ -32,7 +43,7 @@ pub(super) async fn quote(secrets: &SecretsService, p: QuoteLogs) -> R<LogQuote>
         let own: Vec<_> = own
             .filter(|(_, line)| line.source == title.source)
             .collect();
-        for (at, text) in masked(secrets, &own).await? {
+        for (at, text) in masked(known, &own) {
             let text = shown(&p.lines[at], &text);
             lines.push(Shown {
                 at,
@@ -40,12 +51,12 @@ pub(super) async fn quote(secrets: &SecretsService, p: QuoteLogs) -> R<LogQuote>
                 text,
             });
         }
-        let title = secrets.mask_known(&title.title).await.map_err(failed)?.text;
+        let title = known.mask(&title.title).text;
         let end = title.char_indices().nth(MAX_TITLE);
         titles.push(head(&title, end.map_or(title.len(), |(end, _)| end)).to_owned());
     }
     lines.sort_unstable_by_key(|line| line.at);
-    Ok(compose(&titles, &lines, p.skipped))
+    compose(&titles, &lines, p.skipped)
 }
 
 fn check(p: &QuoteLogs) -> R<()> {
@@ -72,13 +83,13 @@ fn check(p: &QuoteLogs) -> R<()> {
 
 /// The lines of one source, searched as one text: a secret may have several lines, and the screen
 /// shows lines of other sources between them.
-async fn masked(secrets: &SecretsService, own: &[(usize, &QuoteLine)]) -> R<Vec<(usize, String)>> {
+fn masked(known: &Known, own: &[(usize, &QuoteLine)]) -> Vec<(usize, String)> {
     let mut text = String::new();
     for (_, line) in own {
         text.push_str(&line.text);
         text.push('\n');
     }
-    let found = secrets.find_known(&text).await.map_err(failed)?;
+    let found = known.find(&text);
     let mut start = 0;
     let mut rest = Vec::with_capacity(own.len());
     for (at, line) in own {
@@ -86,7 +97,7 @@ async fn masked(secrets: &SecretsService, own: &[(usize, &QuoteLine)]) -> R<Vec<
         start = place.end + 1;
         rest.extend(unmasked(&text, place, &found).map(|text| (*at, text)));
     }
-    Ok(rest)
+    rest
 }
 
 /// One line with its masks. A mask over several lines stands in the first of them, and a later
@@ -173,6 +184,10 @@ fn failed(error: Fail<SecretsError>) -> Fail<ObserveError> {
         Fail::Domain(SecretsError::Locked) => ObserveError::SecretsLocked.into(),
         Fail::Domain(SecretsError::KeyMismatch) => ObserveError::SecretKeyMismatch.into(),
         // The others may name a secret, and an internal error is logged.
-        _ => Fail::Internal("mask a log quote".into()),
+        _ => unmaskable(),
     }
+}
+
+fn unmaskable() -> Fail<ObserveError> {
+    Fail::Internal("mask a log quote".into())
 }
