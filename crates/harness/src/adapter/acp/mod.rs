@@ -208,6 +208,7 @@ impl Session {
                 params,
                 long,
             }) => {
+                self.number_used(step, &id);
                 let session = wire::session_of(params.as_deref());
                 let ours = self.state.phase == Phase::Opened
                     && session.as_deref() == Some(self.state.conversation.as_str());

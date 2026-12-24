@@ -533,9 +533,20 @@ fn every_recorded_answer_is_written_as_the_trace_has_it() {
         let lines = traced.lines(name);
         let replayed = played(traced, name, opening);
         let last = rows.iter().map(|(line, _)| *line).max().unwrap_or(0);
-        let mut seen = 0;
         for (at, line) in lines.iter().enumerate().take(last) {
             let msg = &line["msg"];
+            let events = replayed.events.get(&(at + 1)).into_iter().flatten();
+            let carded = events.into_iter().any(|event| {
+                matches!(event, Event::Item(item)
+                    if matches!(item.body, ChatItemBody::Request(_)))
+            });
+            if line["dir"] == "in" && carded {
+                let replies = replayed.writes.iter();
+                let replies = replies
+                    .filter(|sent| sent["method"].is_null() && sent["id"] == msg["id"])
+                    .count();
+                assert_eq!(replies, 1, "{name}:{}", at + 1);
+            }
             // A reply that picks none of the options is a probe of the tool, not an answer.
             let option = &msg["result"]["outcome"]["optionId"];
             let offered = lines.iter().any(|asked| {
@@ -547,12 +558,28 @@ fn every_recorded_answer_is_written_as_the_trace_has_it() {
             if line["dir"] != "out" || !offered {
                 continue;
             }
+            // Nothing is written for a card that the refusal of another has closed.
             let ours = replayed.sent.get(&(at + 1)).into_iter().flatten();
             for reply in ours.filter(|reply| reply["id"] == msg["id"]) {
                 assert_eq!(reply["result"], msg["result"], "{name}:{}", at + 1);
-                seen += 1;
             }
         }
-        assert!(seen > 0, "{name}");
+    }
+    // What the tool drops with a refusal is cancelled: no client of the traces did that.
+    let cancelled = serde_json::json!({"outcome": {"outcome": "cancelled"}});
+    for (traced, name, line, id) in [
+        (&OPENCODE, "05-permissions", 56, serde_json::json!(6)),
+        (
+            &ANTIGRAVITY,
+            "05-permissions",
+            60,
+            serde_json::json!("jetski-acp-front:8"),
+        ),
+    ] {
+        let replayed = replay(traced, name);
+        let found = replayed.sent[&line]
+            .iter()
+            .any(|sent| sent["id"] == id && sent["result"] == cancelled);
+        assert!(found, "{name}:{line}");
     }
 }

@@ -1,7 +1,7 @@
 //! The tools of Antigravity that have a form of their own, and what it puts around output.
 
 use crate::adapter::acp::{Call, Change, Remark, StepState};
-use crate::adapter::diff::{fragment, hunk};
+use crate::adapter::diff::{Sides, fragment, hunk};
 use crate::model::ChatFileChange;
 use serde_json::{Map, Value};
 
@@ -9,9 +9,18 @@ use serde_json::{Map, Value};
 pub(super) fn shape(name: &str, input: &Map<String, Value>) -> Option<Call> {
     let text = |field: &str| input.get(field).and_then(Value::as_str);
     let flag = |field: &str| input.get(field) == Some(&Value::Bool(true));
-    let file = |kind, diff| {
+    let whole = |diff| Sides {
+        diff,
+        hidden: false,
+    };
+    let file = |kind, Sides { diff, hidden }| {
         let path = text("Path")?.to_owned();
-        Some(Call::Files(vec![Change { path, kind, diff }]))
+        Some(Call::Files(vec![Change {
+            path,
+            kind,
+            diff,
+            hidden,
+        }]))
     };
     match name {
         // No field says the folder.
@@ -30,12 +39,17 @@ pub(super) fn shape(name: &str, input: &Map<String, Value>) -> Option<Call> {
             } else {
                 ChatFileChange::Add
             };
-            file(kind, hunk("", content))
+            file(kind, whole(hunk("", content)))
         }
         "edit_file" => {
             let piece = |edit: &Value| {
                 let old = edit["Target"].as_str()?;
                 Some(fragment(old, edit["Replacement"].as_str()?))
+            };
+            let joined = |mut all: Sides, piece: Sides| {
+                all.diff.push_str(&piece.diff);
+                all.hidden |= piece.hidden;
+                all
             };
             let diff = match input.get("Edits") {
                 // Beside `Edits` they are not used, so the whole input has to be shown.
@@ -43,8 +57,8 @@ pub(super) fn shape(name: &str, input: &Map<String, Value>) -> Option<Call> {
                     return None;
                 }
                 Some(edits) => {
-                    let pieces = edits.as_array()?.iter().map(piece);
-                    pieces.collect::<Option<String>>()?
+                    let mut pieces = edits.as_array()?.iter().map(piece);
+                    pieces.try_fold(whole(String::new()), |all, piece| Some(joined(all, piece?)))?
                 }
                 None => fragment(text("Target")?, text("Replacement")?),
             };

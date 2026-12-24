@@ -1,16 +1,25 @@
 //! The tools of OpenCode that have a form of their own.
 
 use crate::adapter::acp::{Call, Change, Remark, StepState};
-use crate::adapter::diff::{fragment, hunk};
+use crate::adapter::diff::{Sides, fragment, hunk};
 use crate::model::ChatFileChange;
 use serde_json::{Map, Value};
 
 /// `None` without a field it needs, so that the whole input is shown.
 pub(super) fn shape(name: &str, input: &Map<String, Value>) -> Option<Call> {
     let text = |field: &str| input.get(field).and_then(Value::as_str);
-    let file = |kind, diff| {
+    let whole = |diff| Sides {
+        diff,
+        hidden: false,
+    };
+    let file = |kind, Sides { diff, hidden }| {
         let path = text("path")?.to_owned();
-        Some(Call::Files(vec![Change { path, kind, diff }]))
+        Some(Call::Files(vec![Change {
+            path,
+            kind,
+            diff,
+            hidden,
+        }]))
     };
     match name {
         // With a folder of its own for the command, the tool names it `workdir`.
@@ -18,7 +27,7 @@ pub(super) fn shape(name: &str, input: &Map<String, Value>) -> Option<Call> {
             line: text("command")?.into(),
             folder: text("workdir").or_else(|| text("cwd")).map(str::to_owned),
         }),
-        "write" => file(ChatFileChange::Write, hunk("", text("content")?)),
+        "write" => file(ChatFileChange::Write, whole(hunk("", text("content")?))),
         "edit" => file(
             ChatFileChange::Edit,
             fragment(text("oldString")?, text("newString")?),

@@ -276,9 +276,10 @@ fn every_field_has_its_place() {
         let card = card(&ask(&mut talk, 0, call).events);
         let pretty = serde_json::to_string_pretty(&input).expect("JSON");
         let subject = format!("{name}\n{pretty}");
+        let words = (name == "edit_file").then_some(all);
         assert_eq!(
             parts(&card),
-            (PermissionAction::Tool, subject.as_str(), None, None)
+            (PermissionAction::Tool, subject.as_str(), None, words)
         );
     }
 
@@ -330,4 +331,134 @@ fn an_edit_that_reads_the_same_on_both_sides_is_not_allowed() {
     // A written-out character and the character itself read the same.
     assert!(!edit("a\\u{d}", "a\r").1);
     assert!(!edit("x\ny\\u{202e}", "x\ny\u{202e}").1);
+}
+
+/// The card of a named call with this input and these diffs, as path and new text.
+fn with_diffs(
+    part: &'static dyn Part,
+    name: &str,
+    input: Value,
+    diffs: &[(&str, &str)],
+) -> ChatRequest {
+    let content: Vec<Value> = diffs
+        .iter()
+        .map(|(path, new)| json!({"type": "diff", "path": path, "newText": new}))
+        .collect();
+    let mut call = json!({"toolCallId": "c", "name": name, "content": content});
+    call["rawInput"] = input;
+    card(&ask(&mut asked(part), 0, call).events)
+}
+
+#[test]
+fn a_diff_does_not_stand_in_for_the_rest_of_the_request() {
+    let none = Value::Null;
+    let diff: &[(&str, &str)] = &[("/a", "x")];
+    for name in ["shell", "write"] {
+        assert!(!with_diffs(&OpenCode, name, none.clone(), diff).complete);
+    }
+    let input = json!({"path": "/a", "content": "zzz"});
+    let other = with_diffs(&OpenCode, "write", input, &[("/etc/hosts", "x")]);
+    assert_eq!(parts(&other).3, Some("content: zzz\npath: /a"));
+    // A relative path is the one in the folder.
+    let input = json!({"path": "a", "content": "x"});
+    let same = with_diffs(&OpenCode, "write", input, &[("/w/a", "x")]);
+    assert_eq!((same.complete, parts(&same).3), (true, None));
+    let input = json!({"path": "/a", "content": "zzz"});
+    let changed = with_diffs(&OpenCode, "write", input, diff);
+    assert_eq!(parts(&changed).3, Some("content: zzz"));
+
+    // Antigravity shows its input, so a diff it drops must be of the same files.
+    let command = json!({"CommandLine": "ls"});
+    assert!(!with_diffs(&Antigravity, "run_command", command, diff).complete);
+    let edit = json!({"Path": "/a", "Target": "a", "Replacement": "b"});
+    assert!(with_diffs(&Antigravity, "edit_file", edit.clone(), diff).complete);
+    for diffs in [&[("/b", "x")][..], &[("/a", "x"), ("/b", "x")]] {
+        assert!(!with_diffs(&Antigravity, "edit_file", edit.clone(), diffs).complete);
+    }
+}
+
+/// The diffs and whether the card can be allowed, of an Antigravity `edit_file`.
+fn edited(old: &str, new: &str) -> (String, bool) {
+    let input = json!({"Path": "/a", "Target": old, "Replacement": new});
+    let call = json!({"toolCallId": "c", "name": "edit_file", "rawInput": input});
+    let card = card(&ask(&mut asked(&Antigravity), 0, call).events);
+    let ChatAsk::Permission { files, .. } = &card.ask else {
+        panic!("an approval");
+    };
+    (files[0].diff.clone(), card.complete)
+}
+
+#[test]
+fn a_line_end_shows_also_against_nothing() {
+    let marked = "@@\n-# \n\\ No newline at end of text\n";
+    assert_eq!(edited("# ", ""), (marked.into(), true));
+    assert_eq!(edited("# \n", ""), ("@@\n-# \n".into(), true));
+    assert_ne!(edited("", "x").0, edited("", "x\n").0);
+    for (old, new) in [("\n", ""), ("", "\n\n"), ("\r\n", "a"), ("a", "\n")] {
+        assert!(!edited(old, new).1, "{old:?} to {new:?}");
+    }
+}
+
+#[test]
+fn a_written_out_character_is_not_the_character() {
+    for (old, new) in [
+        ("a\\u{202e}\nb", "a\u{202e}\nc"),
+        ("a\\u{d}\nb\n", "a\r\nc\n"),
+    ] {
+        assert!(!edited(old, new).1, "{old:?} to {new:?}");
+    }
+    // Also in the diff of a whole file, whose last line has no end.
+    let content = json!([{"type": "diff", "path": "/a",
+        "oldText": "x\\u{202e}\ny\nz", "newText": "x\u{202e}\ny\nz"}]);
+    let input = json!({"path": "/a"});
+    let call = json!({"toolCallId": "c", "name": "edit", "rawInput": input, "content": content});
+    assert!(!card(&ask(&mut asked(&OpenCode), 0, call).events).complete);
+}
+
+#[test]
+fn only_a_known_field_is_silent_when_false() {
+    let mut talk = asked(&OpenCode);
+    let input = json!({"command": "ls", "sandbox": false, "background": false});
+    let call = json!({"toolCallId": "c", "name": "shell", "rawInput": input});
+    assert_eq!(
+        parts(&card(&ask(&mut talk, 0, call).events)).3,
+        Some("sandbox: false")
+    );
+}
+
+#[test]
+fn an_option_id_has_one_meaning() {
+    let option = |id: &str, kind: &str| json!({"optionId": id, "kind": kind});
+    let rows = [
+        (
+            json!([option("x", "allow_once"), option("x", "reject_once")]),
+            false,
+            cancelled(0),
+        ),
+        (
+            json!([
+                option("x", "allow_once"),
+                option("x", "allow_always"),
+                option("no", "reject_once")
+            ]),
+            false,
+            selected(0, "no"),
+        ),
+        (
+            json!([
+                option("once", "allow_once"),
+                option("x", "allow_always"),
+                option("x", "reject_once")
+            ]),
+            true,
+            cancelled(0),
+        ),
+    ];
+    for (options, complete, refusal) in rows {
+        let mut talk = asked(&OpenCode);
+        let step = talk.line(&permission(json!(0), shell("c", "ls"), options.clone()));
+        assert_eq!(card(&step.events).complete, complete, "{options}");
+        let step = talk.feed(answer("g1-r1", RefuseAndStop));
+        assert_eq!(sent(&step), [refusal], "{options}");
+    }
 }

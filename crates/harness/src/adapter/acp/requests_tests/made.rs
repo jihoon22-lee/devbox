@@ -285,3 +285,23 @@ fn only_so_many_requests_are_open() {
         [Event::Item(item)] if matches!(item.body, ChatItemBody::Notice { .. })
     ));
 }
+
+#[test]
+fn a_number_has_one_card_whatever_uses_it_again() {
+    let mut elsewhere = permission(json!(0), shell("d", "ls"), options());
+    elsewhere["params"]["sessionId"] = json!("other");
+    let url = json!({"sessionId": "n1", "mode": "url"});
+    for line in [
+        json!({"id": 0, "method": "fs/read_text_file", "params": {}}),
+        json!({"id": 0, "method": "elicitation/create", "params": url}),
+        elsewhere,
+    ] {
+        let mut talk = asked(&OpenCode);
+        ask(&mut talk, 0, shell("c", "ls"));
+        let step = talk.line(&line);
+        assert_eq!(step.events[0], closed_request("g1-r1"), "{line}");
+        assert_eq!(sent(&step)[0]["error"]["code"], -32601, "{line}");
+        let old = talk.feed(answer("g1-r1", AllowOnce));
+        assert!(old.writes.is_empty(), "{line}");
+    }
+}

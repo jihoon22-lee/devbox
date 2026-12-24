@@ -338,17 +338,27 @@ pub(super) fn permission(params: Option<&RawValue>) -> PermissionRequest {
     }
     let options: Vec<Box<RawValue>> = field(&params, "options").unwrap_or_default();
     let options: Vec<Fields> = options.iter().filter_map(|option| read(option)).collect();
-    let of = |kind: &'static str| {
-        let matching = options
+    let kind = |option: &Fields| field::<String>(option, "kind").unwrap_or_default();
+    let named = |option: &Fields| field::<String>(option, "optionId");
+    let ids = |wanted: &'static str| {
+        let matching = options.iter().filter(move |option| kind(option) == wanted);
+        matching.map(move |option| named(option).filter(|id| id.len() <= MAX_REQUEST_ID))
+    };
+    // An id that means two things may be taken for either.
+    let only = |id: &String| {
+        let same = options
             .iter()
-            .filter(move |option| field::<String>(option, "kind").as_deref() == Some(kind));
-        matching.map(|option| {
-            field::<String>(option, "optionId").filter(|id| id.len() <= MAX_REQUEST_ID)
-        })
+            .filter(|option| named(option).as_ref() == Some(id));
+        same.count() == 1
+    };
+    let allows = |id: &String| {
+        options
+            .iter()
+            .any(|option| kind(option).starts_with("allow") && named(option).as_ref() == Some(id))
     };
     PermissionRequest {
-        allow: of("allow_once").collect(),
-        reject: of("reject_once").find_map(|id| id),
+        allow: ids("allow_once").map(|id| id.filter(only)).collect(),
+        reject: ids("reject_once").flatten().find(|id| !allows(id)),
         call,
         unreadable,
         texts,

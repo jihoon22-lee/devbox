@@ -33,6 +33,8 @@ pub(in crate::adapter) struct Change {
     pub path: String,
     pub kind: ChatFileChange,
     pub diff: String,
+    /// The texts differ in a way the diff does not show.
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

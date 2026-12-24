@@ -177,6 +177,16 @@ impl<'a> Run<'a> {
 
 /// What the trace's reply to a request chose. A card that can only be refused is refused.
 fn chosen(asked: &Value, reply: &Value, card: &ChatRequest) -> ChatAnswer {
+    // The card's values are the words of the options, the trace's are the tool's constants.
+    let worded = |name: &str, value: String| {
+        let property = &asked["params"]["requestedSchema"]["properties"][name];
+        let listed = [&property["oneOf"], &property["items"]["anyOf"]];
+        let mut listed = listed.into_iter().filter_map(Value::as_array).flatten();
+        let title = listed
+            .find(|choice| choice["const"] == value.as_str())
+            .and_then(|choice| choice["title"].as_str());
+        title.map_or(value, str::to_owned)
+    };
     let result = &reply["result"];
     let refuse = ChatAnswer::Choice {
         choice: ChatChoice::Refuse,
@@ -219,6 +229,11 @@ fn chosen(asked: &Value, reply: &Value, card: &ChatRequest) -> ChatAnswer {
         let values: Vec<String> = match value.as_array() {
             Some(all) => all.iter().map(text).collect(),
             None => vec![text(value)],
+        };
+        // What was typed stays as it is.
+        let values: Vec<String> = match owner {
+            Some(_) => values,
+            None => values.into_iter().map(|v| worded(name, v)).collect(),
         };
         match given.iter_mut().find(|answer| answer.name == name) {
             Some(answer) => answer.values.extend(values),

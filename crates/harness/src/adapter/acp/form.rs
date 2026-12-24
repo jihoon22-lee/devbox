@@ -7,6 +7,7 @@ use crate::model::{ChatField, FieldAnswer, FieldKind, FieldOption, is_date};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Map, Number, Value};
+use std::collections::HashMap;
 
 /// The type a field's answer goes back as.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -28,8 +29,8 @@ enum Type {
 pub(super) struct Slot {
     name: String,
     kind: Type,
-    /// The values that can be picked.
-    values: Vec<String>,
+    /// What can be picked: the words on the card and the tool's value for them.
+    values: Vec<(String, String)>,
     /// The field that takes a typed answer of this one.
     typed: Option<String>,
 }
@@ -90,10 +91,10 @@ fn one(name: &str, property: &RawValue) -> Option<(ChatField, Slot)> {
         (Some(title), Some(description)) => format!("{title}: {description}"),
         (title, description) => title.or(description).unwrap_or(name).to_owned(),
     };
-    let mut options = Vec::new();
+    let mut options: Vec<Choice> = Vec::new();
     let (slot, kind) = match text("type")?? {
         "boolean" => {
-            options = vec![option("true", "예", None), option("false", "아니요", None)];
+            options = vec![choice("true", "예", None), choice("false", "아니요", None)];
             (Type::Boolean, FieldKind::One)
         }
         "number" => (Type::Number, FieldKind::Number),
@@ -112,25 +113,40 @@ fn one(name: &str, property: &RawValue) -> Option<(ChatField, Slot)> {
         },
         _ => return None,
     };
-    // Picked values go back as they are, and a typed preset as it was shown.
+    // What is picked is told by the words on the card, so they name one value each.
+    let mut said = HashMap::new();
+    for (option, value) in &options {
+        if said
+            .insert(option.label.as_str(), value)
+            .is_some_and(|other| other != value)
+        {
+            return None;
+        }
+    }
+    // A preset is written as the card shows it: the words of an option, or the text itself.
     let written = |value: &Value| {
         let value = match value {
             Value::String(text) => text.clone(),
             Value::Bool(_) | Value::Number(_) => value.to_string(),
             _ => return None,
         };
-        Some(if options.is_empty() {
-            visible(&value)
-        } else {
-            value
-        })
+        if options.is_empty() {
+            return Some(Some(visible(&value)));
+        }
+        let listed = options.iter().find(|(_, listed)| *listed == value);
+        Some(listed.map(|(option, _)| option.value.clone()))
     };
     let preset = match property.get("default") {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(all)) => all.iter().map(written).collect::<Option<_>>()?,
         Some(value) => vec![written(value)?],
     };
-    let values = options.iter().map(|option| option.value.clone()).collect();
+    let preset = preset.into_iter().flatten().collect();
+    let values = options
+        .iter()
+        .map(|(option, value)| (option.value.clone(), value.clone()))
+        .collect();
+    let options = options.into_iter().map(|(option, _)| option).collect();
     let field = ChatField {
         name: name.to_owned(),
         label: visible(&label),
@@ -148,18 +164,21 @@ fn one(name: &str, property: &RawValue) -> Option<(ChatField, Slot)> {
     Some((field, slot))
 }
 
+/// An option of the card and the tool's value for it.
+type Choice = (FieldOption, String);
+
 /// The options of `oneOf`, `anyOf` or `enum`: `Some(None)` without any of them, `None` for one
 /// that cannot be used.
-fn choices(property: &Map<String, Value>) -> Option<Option<Vec<FieldOption>>> {
+fn choices(property: &Map<String, Value>) -> Option<Option<Vec<Choice>>> {
     if let Some(listed) = property.get("oneOf").or_else(|| property.get("anyOf")) {
-        let listed = listed.as_array()?.iter().map(|choice| {
-            let text = |key: &str| match choice.get(key) {
+        let listed = listed.as_array()?.iter().map(|listed| {
+            let text = |key: &str| match listed.get(key) {
                 None | Some(Value::Null) => Some(None),
                 Some(value) => value.as_str().map(Some),
             };
-            let value = choice.get("const")?.as_str()?;
-            let label = text("title")?.unwrap_or(value);
-            Some(option(value, label, text("description")?))
+            let value = listed.get("const")?.as_str()?;
+            let title = text("title")?.filter(|title| !title.is_empty());
+            Some(choice(value, title.unwrap_or(value), text("description")?))
         });
         let listed: Vec<_> = listed.collect::<Option<_>>()?;
         return (!listed.is_empty()).then_some(Some(listed));
@@ -169,18 +188,20 @@ fn choices(property: &Map<String, Value>) -> Option<Option<Vec<FieldOption>>> {
     };
     let listed = listed.as_array()?.iter().map(|value| {
         let value = value.as_str()?;
-        Some(option(value, value, None))
+        Some(choice(value, value, None))
     });
     let listed: Vec<_> = listed.collect::<Option<_>>()?;
     (!listed.is_empty()).then_some(Some(listed))
 }
 
-fn option(value: &str, label: &str, description: Option<&str>) -> FieldOption {
-    FieldOption {
-        value: value.to_owned(),
-        label: visible(label),
+/// The card's value is the words as the tool gave them.
+fn choice(value: &str, words: &str, description: Option<&str>) -> Choice {
+    let option = FieldOption {
+        value: words.to_owned(),
+        label: visible(words),
         description: description.map(visible),
-    }
+    };
+    (option, value.to_owned())
 }
 
 /// The `content` of an accepted form. `None` for a field the card does not have and for a value
@@ -195,20 +216,29 @@ pub(super) fn content(slots: &[Slot], answers: &[FieldAnswer]) -> Option<Map<Str
         {
             return None;
         }
-        // An option may itself be the empty string.
-        let given = answer
-            .values
-            .iter()
-            .filter(|value| !value.is_empty() || slot.values.contains(value));
-        let (listed, typed): (Vec<&String>, Vec<&String>) = match slot.kind {
-            Type::One | Type::Many | Type::Boolean => {
-                given.partition(|value| slot.values.contains(value))
-            }
-            _ => (given.collect(), Vec::new()),
+        // Words on the card are that option; any other text was typed.
+        let value_of = |words: &str| {
+            let mut listed = slot.values.iter();
+            listed
+                .find(|(listed, _)| listed == words)
+                .map(|(_, value)| value.as_str())
         };
+        // An option may itself be the empty string.
+        let given = answer.values.iter().map(String::as_str);
+        let given = given.filter(|words| !words.is_empty() || value_of(words).is_some());
+        let mut listed: Vec<&str> = Vec::new();
+        let mut typed: Vec<&str> = Vec::new();
+        for words in given {
+            match slot.kind {
+                Type::One | Type::Many | Type::Boolean => match value_of(words) {
+                    Some(value) => listed.push(value),
+                    None => typed.push(words),
+                },
+                _ => listed.push(words),
+            }
+        }
         if let Some(field) = &slot.typed {
             if !typed.is_empty() {
-                let typed: Vec<&str> = typed.iter().map(|value| value.as_str()).collect();
                 content.insert(field.clone(), Value::String(typed.join(", ")));
             }
         } else if !typed.is_empty() {
@@ -216,10 +246,7 @@ pub(super) fn content(slots: &[Slot], answers: &[FieldAnswer]) -> Option<Map<Str
         }
         let value = match (slot.kind, listed.as_slice()) {
             (_, []) => continue,
-            (Type::Many, all) => all
-                .iter()
-                .map(|value| Value::from(value.as_str()))
-                .collect(),
+            (Type::Many, all) => all.iter().map(|value| Value::from(*value)).collect(),
             (kind, &[value]) => typed_value(kind, value)?,
             _ => return None,
         };

@@ -120,10 +120,6 @@ impl Session {
             UserRequest::Question(_) => Asked::Question,
         };
         let number = id.get();
-        // A button of the earlier card must not answer this one.
-        if let Some(at) = self.card_of(number) {
-            self.close_card(step, at);
-        }
         if self.turn_refused() {
             self.cancel(step, number, asked);
             return;
@@ -199,6 +195,14 @@ impl Session {
             open: true,
             body,
         }));
+    }
+
+    /// A request with the number of an open card closes it, whatever it turns out to ask: a
+    /// button of the card must not answer the new one.
+    pub(super) fn number_used(&mut self, step: &mut Step, id: &RawValue) {
+        if let Some(at) = self.card_of(id.get()) {
+            self.close_card(step, at);
+        }
     }
 
     /// The card of an approval: what it asks, what it offers beside refusing and what is kept.

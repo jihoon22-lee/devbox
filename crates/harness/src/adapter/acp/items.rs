@@ -3,7 +3,7 @@
 use super::Session;
 use super::part::{Call, Change, StepState};
 use super::wire::{ToolCall, ToolDiff};
-use crate::adapter::diff::{fragment, hunk};
+use crate::adapter::diff::{Sides, alike, fragment, hunk};
 use crate::adapter::{Event, ItemUpdate, Step, TurnEnd};
 use crate::model::text::{clean, cut_end, patch, short_id, visible};
 use crate::model::{ChatFile, ChatFileChange, ChatItemBody, ChatOutput, ItemStatus};
@@ -179,7 +179,7 @@ impl Session {
     ) -> Call {
         let diffs = &call.diffs;
         if !diffs.is_empty() && (completed || self.part.whole_diffs()) {
-            return files(diffs, hunk);
+            return files(diffs, hunked);
         }
         if let Some(shaped) = name.and_then(|name| self.shaped(name, call)) {
             return shaped;
@@ -250,7 +250,10 @@ impl Session {
         for change in changes {
             let path = self.absolute(change.path);
             match joined.iter_mut().find(|file| file.path == path) {
-                Some(file) => file.diff.push_str(&change.diff),
+                Some(file) => {
+                    file.diff.push_str(&change.diff);
+                    file.hidden |= change.hidden;
+                }
                 None => joined.push(Change { path, ..change }),
             }
         }
@@ -264,7 +267,7 @@ impl Session {
     }
 
     /// Relative to the conversation's folder. The tool reads `~` as the home folder.
-    fn absolute(&self, path: String) -> String {
+    pub(super) fn absolute(&self, path: String) -> String {
         if path.starts_with('~') {
             return path;
         }
@@ -361,14 +364,26 @@ fn whole(name: Option<&str>, title: Option<&str>, input: Option<&Map<String, Val
     }
 }
 
-fn files(diffs: &[ToolDiff], diff: fn(&str, &str) -> String) -> Call {
-    let changes = diffs.iter().map(|changed| Change {
-        path: changed.path.clone(),
-        kind: match changed.old {
-            Some(_) => ChatFileChange::Edit,
-            None => ChatFileChange::Add,
-        },
-        diff: diff(changed.old.as_deref().unwrap_or_default(), &changed.new),
+fn hunked(old: &str, new: &str) -> Sides {
+    Sides {
+        diff: hunk(old, new),
+        hidden: alike(old, new),
+    }
+}
+
+fn files(diffs: &[ToolDiff], sides: fn(&str, &str) -> Sides) -> Call {
+    let changes = diffs.iter().map(|changed| {
+        let old = changed.old.as_deref();
+        let Sides { diff, hidden } = sides(old.unwrap_or_default(), &changed.new);
+        Change {
+            path: changed.path.clone(),
+            kind: match old {
+                Some(_) => ChatFileChange::Edit,
+                None => ChatFileChange::Add,
+            },
+            diff,
+            hidden,
+        }
     });
     Call::Files(changes.collect())
 }

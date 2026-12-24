@@ -273,18 +273,18 @@ fn each_kind_of_field() {
     assert_eq!(
         fields[0].options,
         [
-            option("a", "A", Some("d")),
+            option("A", "A", Some("d")),
             option("b\u{7}", "b\\u{7}", None)
         ]
     );
     assert_eq!(
         fields[4].options,
-        [option("true", "예", None), option("false", "아니요", None)]
+        [option("예", "예", None), option("아니요", "아니요", None)]
     );
     let presets: Vec<_> = fields.iter().map(|field| field.preset.join(",")).collect();
     assert_eq!(
         presets,
-        ["", "x", "", "1", "false", "", "3", "", "p\\u{1b}"]
+        ["", "X", "", "1", "아니요", "", "3", "", "p\\u{1b}"]
     );
     let required: Vec<_> = fields.iter().map(|field| field.required).collect();
     assert_eq!(required.iter().filter(|required| **required).count(), 1);
@@ -292,7 +292,7 @@ fn each_kind_of_field() {
     let step = answer(
         &mut talk,
         given(&[
-            ("b", &["true"]),
+            ("b", &["예"]),
             ("n", &["7"]),
             ("d", &["2026-12-24"]),
             ("t", &[""]),
@@ -413,6 +413,53 @@ fn a_typed_answer_goes_to_its_own_field() {
         let mut content = json!({"q1": ["x"]});
         content[format!("q1_{suffix}")] = json!("more, again");
         assert_eq!(result(&step), accept(content), "{suffix}");
+    }
+}
+
+/// Antigravity's values are ordinals: "2" must not mean the second option when it is typed.
+#[test]
+fn an_answer_is_told_by_the_words_on_the_card() {
+    let listed = r#"[{"const":"1","title":"three"},{"const":"2","title":"five"},{"const":"3"}]"#;
+    let rows = [
+        (
+            format!(r#"{{"type":"string","oneOf":{listed},"default":"2"}}"#),
+            vec![
+                (&["2"][..], json!({"q1_other": "2"})),
+                (&["five"], json!({"q1": "2"})),
+                (&["3"], json!({"q1": "3"})),
+            ],
+        ),
+        (
+            format!(r#"{{"type":"array","items":{{"anyOf":{listed}}},"default":["2"]}}"#),
+            vec![(&["three", "2"][..], json!({"q1": ["1"], "q1_other": "2"}))],
+        ),
+    ];
+    for (property, answers) in rows {
+        for (values, content) in answers {
+            let properties = format!(r#"{{"q1":{property},"q1_other":{{"type":"string"}}}}"#);
+            let mut talk = asked(&Antigravity);
+            let card = ask(&mut talk, &properties);
+            let shown: Vec<_> = fields(&card)[0]
+                .options
+                .iter()
+                .map(|option| option.value.as_str())
+                .collect();
+            assert_eq!(shown, ["three", "five", "3"]);
+            assert_eq!(fields(&card)[0].preset, ["five"]);
+            let step = answer(&mut talk, given(&[("q1", values)]));
+            assert_eq!(result(&step), accept(content), "{values:?}");
+        }
+    }
+    let alike = [
+        r#"[{"const":"a","title":"x"},{"const":"b","title":"x"}]"#,
+        r#"[{"const":"a","title":"x\u202e"},{"const":"b","title":"x\\u{202e}"}]"#,
+        r#"[{"const":"five"},{"const":"2","title":"five"}]"#,
+    ];
+    for listed in alike {
+        let properties = format!(r#"{{"q":{{"type":"string","oneOf":{listed}}}}}"#);
+        let card = ask(&mut asked(&Antigravity), &properties);
+        assert!(!card.complete, "{listed}");
+        assert_eq!(card.answers, [Refuse], "{listed}");
     }
 }
 
