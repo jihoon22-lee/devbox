@@ -4,13 +4,12 @@ use super::{Session, State, items};
 use crate::adapter::rpc::items::ToolLine;
 use crate::adapter::rpc::pipe::Why;
 use crate::adapter::rpc::wire::{Line, odd};
-use crate::adapter::rpc::{message, text};
+use crate::adapter::rpc::{command, message, text, turned_down};
 use crate::adapter::{ChatContent, Event, Step, TurnBy, TurnEnd};
 use serde::Deserialize;
 use serde_json::json;
 
-/// What Pi answers when a run it started by itself crossed our instruction. It is not the user's
-/// mistake, so the instruction goes back to the queue instead of being refused.
+/// What Pi answers when a run it started by itself crossed our instruction.
 const BUSY: [&str; 2] = [
     "Agent is already processing",
     "Cannot submit a prompt while compaction is in progress",
@@ -77,26 +76,6 @@ struct Settled {
     aborted: bool,
 }
 
-/// The name of an instruction sent as a command.
-fn command(content: &ChatContent) -> Option<String> {
-    match content {
-        ChatContent::Command { name, .. } => Some(name.clone()),
-        ChatContent::Text { .. } => None,
-    }
-}
-
-/// How an instruction ends that Pi answered with an error.
-fn turned_down(instruction: String, error: &str) -> Event {
-    if BUSY.iter().any(|busy| error.contains(busy)) {
-        Event::Returned { instruction }
-    } else {
-        Event::Refused {
-            instruction,
-            message: message(error),
-        }
-    }
-}
-
 impl Session {
     pub(super) fn instruct(&mut self, step: &mut Step, instruction: String, content: &ChatContent) {
         if self.0.closed {
@@ -120,7 +99,7 @@ impl Session {
         error: Option<&str>,
     ) {
         if let Some(error) = error {
-            step.events.push(turned_down(instruction, error));
+            step.events.push(turned_down(instruction, error, &BUSY));
         } else if line.read::<Accepting>().data.disposition == "started" {
             self.started(step, instruction);
         } else {
@@ -168,7 +147,7 @@ impl Session {
         let handed = &mut self.0.talk.handed;
         if let Some(error) = error {
             if handed.forget(&instruction) {
-                step.events.push(turned_down(instruction, error));
+                step.events.push(turned_down(instruction, error, &BUSY));
             }
             return;
         }
@@ -288,17 +267,6 @@ impl Session {
         }
     }
 
-    pub(super) fn compact(&mut self, step: &mut Step) {
-        // Pi stops a run to compact, so it is not asked while one goes.
-        if self.0.talk.turn.is_some() {
-            step.events.push(Event::CompactFailed {
-                message: String::new(),
-            });
-            return;
-        }
-        self.0.pipe.ask(step, Why::Compact, "compact", json!({}));
-    }
-
     /// The response of `compact`.
     pub(super) fn compacted(&mut self, step: &mut Step, error: Option<&str>) {
         let talk = &mut self.0.talk;
@@ -315,14 +283,12 @@ impl Session {
                     .pipe
                     .ask(step, Why::Stats, "get_session_stats", json!({}));
             }
-            // The line of its start was lost.
-            None if error.is_none() => {
-                talk.start(step, TurnBy::User, true, None);
-                talk.end(step, TurnEnd::Completed);
-            }
-            _ => step.events.push(Event::CompactFailed {
-                message: message(error.unwrap_or_default()),
-            }),
+            _ => match error {
+                None => talk.compacted(step),
+                Some(error) => step.events.push(Event::CompactFailed {
+                    message: message(error),
+                }),
+            },
         }
     }
 

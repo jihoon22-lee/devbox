@@ -20,20 +20,67 @@ pub(in crate::adapter) mod replay;
 #[cfg(test)]
 mod tests;
 
-use crate::adapter::{ChatContent, Open, OpenFailure};
+use crate::adapter::{ChatContent, Event, Open, OpenFailure, Step};
 use crate::model::text::{clean, cut_end, visible};
+use pipe::{Pipe, Why};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::path::PathBuf;
+use talk::Talk;
 
 const MAX_MESSAGE: usize = 4 * 1024;
 /// How much of its standard error explains why the tool could not open.
 const MAX_STDERR: usize = 4 * 1024;
+const CUT: &str = "\n(너무 길어 앞부분만 보입니다.)";
 
 /// A tool's text for a message of ours: cleaned, at most 4 KiB.
 pub fn message(text: &str) -> String {
     let mut text = clean(text);
     cut_end(&mut text, MAX_MESSAGE);
     text
+}
+
+/// The same for a notice, which also says that it was cut.
+pub fn notice(text: &str) -> String {
+    let mut text = clean(text);
+    if text.len() > MAX_MESSAGE {
+        cut_end(&mut text, MAX_MESSAGE - CUT.len());
+        text += CUT;
+    }
+    text
+}
+
+/// The name, without "/", of an instruction sent as a command.
+pub fn command(content: &ChatContent) -> Option<String> {
+    match content {
+        ChatContent::Command { name, .. } => Some(name.clone()),
+        ChatContent::Text { .. } => None,
+    }
+}
+
+/// How an instruction ends that the tool answered with an error. `busy` is what it says when a
+/// run it started by itself crossed the instruction. That is not the user's mistake, so the
+/// instruction goes back to the queue instead of being refused.
+pub fn turned_down(instruction: String, error: &str, busy: &[&str]) -> Event {
+    if busy.iter().any(|busy| error.contains(busy)) {
+        Event::Returned { instruction }
+    } else {
+        Event::Refused {
+            instruction,
+            message: message(error),
+        }
+    }
+}
+
+/// Asked only between turns, where it is certain to stop nothing: Pi ends a run to compact.
+pub fn compact(step: &mut Step, pipe: &mut Pipe, talk: &Talk) {
+    if talk.turn.is_some() {
+        step.events.push(Event::CompactFailed {
+            message: String::new(),
+        });
+        return;
+    }
+    pipe.ask(step, Why::Compact, "compact", json!({}));
 }
 
 /// What is sent for an instruction: the text as it is, or "/name args" without a trailing blank.

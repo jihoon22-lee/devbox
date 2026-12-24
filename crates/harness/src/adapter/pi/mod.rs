@@ -28,13 +28,13 @@ mod turn_tests;
 #[cfg(test)]
 pub(in crate::adapter) use open::efforts;
 
-use super::rpc::Complaint;
 use super::rpc::dialogs::Dialogs;
 use super::rpc::left::Left;
 use super::rpc::pipe::{Pipe, Why};
 use super::rpc::probe::{self, Asks, Opens, Probing};
 use super::rpc::settings::Settings;
 use super::rpc::talk::Talk;
+use super::rpc::{self, Complaint};
 use super::{
     Adapter, ChatFeatures, Command, Event, FolderSettings, IgnoredOption, Input, Open, Place,
     Probe, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles, WriteKind,
@@ -277,7 +277,7 @@ impl Adapter for Session {
             }
             Input::Do(Command::Compact) => {
                 if self.0.phase == Phase::Opened {
-                    self.compact(&mut step);
+                    rpc::compact(&mut step, &mut self.0.pipe, &self.0.talk);
                 }
             }
             Input::Do(Command::Set { key, value }) => {

@@ -1,12 +1,13 @@
 //! What is asked after lines were lost, or after a command of an extension, and what follows
 //! from the answers.
 
-use super::turn::{Runs, Taken, turned_down};
+use super::turn::{BUSY, Runs, Taken};
 use super::{Phase, Session, State};
 use crate::adapter::rpc::left::Left;
 use crate::adapter::rpc::pipe::{After, Pipe, Why};
 use crate::adapter::rpc::settings::ToolState;
 use crate::adapter::rpc::talk::Talk;
+use crate::adapter::rpc::turned_down;
 use crate::adapter::rpc::wire::{Line, odd, said};
 use crate::adapter::{Event, Input, Step, TurnBy, TurnEnd};
 use crate::model::text::sha256_hex;
@@ -314,7 +315,8 @@ impl Session {
         runs.prompt = None;
         let held = runs.held.take();
         if let (Some(held), Some(error)) = (held, error) {
-            step.events.push(turned_down(held.instruction, error));
+            step.events
+                .push(turned_down(held.instruction, error, &BUSY));
             return true;
         }
         false

@@ -28,6 +28,55 @@ pub(super) fn plain(path: &str) -> bool {
     !path.starts_with(['@', '[']) && !path.contains(':')
 }
 
+/// A path without the brackets omp takes off around a whole one, and without the tag of a file
+/// after the last `#` in them.
+pub(super) fn unwrapped(path: &str) -> &str {
+    let inner = path.trim_end().strip_prefix('[');
+    let Some(inner) = inner.and_then(|rest| rest.strip_suffix(']')) else {
+        return path;
+    };
+    let named = match inner.rsplit_once('#') {
+        Some((named, tag)) => {
+            let tagged = tag.len() == 4 && tag.bytes().all(|byte| byte.is_ascii_hexdigit());
+            tagged.then_some(named)
+        }
+        None => Some(inner),
+    };
+    named.filter(|named| !named.is_empty()).unwrap_or(path)
+}
+
+/// The paths in an input of omp's `edit`, as they are written there. None when it is given in
+/// another way than omp's own.
+pub(super) fn opened(input: &str) -> Vec<String> {
+    let blank = |line: &&str| line.trim().is_empty();
+    let mut lines = input.lines().skip_while(blank).peekable();
+    if !lines.peek().is_some_and(|line| line.starts_with(OPEN)) {
+        return Vec::new();
+    }
+    let read = |named: &str| {
+        let quoted = named.starts_with('"').then(|| serde_json::from_str(named));
+        match quoted {
+            Some(Ok(read)) => read,
+            _ => named.to_owned(),
+        }
+    };
+    let named = lines.filter_map(|line| line.strip_prefix(OPEN));
+    let named = named.map(|named| read(named.trim()));
+    named.filter(|named| !named.is_empty()).collect()
+}
+
+/// Where omp edits a path. It drops an `@` before one that is not of the folder. One with a
+/// colon it reads its own way, so that is shown as it is written.
+fn placed(folder: &Path, named: &str) -> String {
+    let named = unwrapped(named);
+    if named.contains(':') {
+        return named.to_owned();
+    }
+    let bare = named.strip_prefix('@');
+    let bare = bare.filter(|rest| rest.starts_with(['/', '~']));
+    path(folder, bare.unwrap_or(named))
+}
+
 /// omp's `Draw`.
 pub(super) fn draw(line: &ToolLine, folder: &Path) -> Option<ChatItemBody> {
     let args = line.args.as_deref().map(RawValue::get)?;
@@ -36,15 +85,9 @@ pub(super) fn draw(line: &ToolLine, folder: &Path) -> Option<ChatItemBody> {
     match line.tool_name.as_str() {
         "edit" => {
             let mut files: Vec<ChatFile> = Vec::new();
-            for named in said.input.lines().filter_map(|l| l.strip_prefix(OPEN)) {
-                let named = named.trim();
-                let quoted = named.starts_with('"').then(|| serde_json::from_str(named));
-                let named: String = match quoted {
-                    Some(Ok(read)) => read,
-                    _ => named.to_owned(),
-                };
-                let shown = visible(&path(folder, &named));
-                if !named.is_empty() && files.iter().all(|file| file.path != shown) {
+            for named in opened(&said.input) {
+                let shown = visible(&placed(folder, &named));
+                if files.iter().all(|file| file.path != shown) {
                     files.push(changed(shown, ChatFileChange::Edit, String::new()));
                 }
             }

@@ -3,7 +3,7 @@
 use super::handed::Handed;
 use super::items::{Call, Draw, Fill, ToolLine, ToolResult};
 use super::wire::{Line, odd, said};
-use super::{fail, message};
+use super::{fail, notice};
 use crate::adapter::{Event, ItemUpdate, Open, Step, TurnBy, TurnEnd};
 use crate::model::text::{clean, short_id};
 use crate::model::{ChatAnswer, ChatChoice, ChatItemBody, ItemStatus, NoticeCode, NoticeLevel};
@@ -69,6 +69,8 @@ pub struct Talk {
     retry: Option<String>,
     /// The key and the turn of the open compaction.
     compacting: Option<(String, Option<String>)>,
+    /// A compaction we asked for has succeeded, and no turn has said so yet.
+    compacted: bool,
     /// The SHA-256 of the last answer that was shown whole.
     answered: Option<String>,
     /// The message that streams has shown an answer.
@@ -199,6 +201,22 @@ impl Talk {
             turn: turn.id,
             end: how,
         });
+        self.tell_compacted(step);
+    }
+
+    /// A compaction we asked for has succeeded without a turn of its own: the line of its start
+    /// was lost, or the tool had begun a run by itself. It is told by one as soon as no other is
+    /// open.
+    pub fn compacted(&mut self, step: &mut Step) {
+        self.compacted = true;
+        self.tell_compacted(step);
+    }
+
+    fn tell_compacted(&mut self, step: &mut Step) {
+        if self.turn.is_none() && std::mem::take(&mut self.compacted) {
+            self.start(step, TurnBy::User, true, None);
+            self.end(step, TurnEnd::Completed);
+        }
     }
 
     /// `Failed` when the last answer failed, else `Completed`.
@@ -316,7 +334,7 @@ impl Talk {
 
     pub fn notice(&mut self, step: &mut Step, level: NoticeLevel, code: NoticeCode, text: &str) {
         let (key, turn) = self.next_key();
-        let text = message(text);
+        let text = notice(text);
         tell(
             step,
             key,

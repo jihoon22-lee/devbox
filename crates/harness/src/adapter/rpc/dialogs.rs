@@ -42,7 +42,9 @@ pub enum Reply {
     Approval {
         /// `short_id(toolCallId)`. Empty for a call made inside another or not known.
         call: String,
-        tool: String,
+        /// Under what an allowance for the conversation is noted.
+        #[serde(default)]
+        kept: String,
         once: Option<String>,
         chat: Option<String>,
         refuse: Option<String>,

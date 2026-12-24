@@ -4,6 +4,7 @@ use super::open_tests::{Drive, written};
 use super::steer_tests::state_answered;
 use super::turn_tests::read::{chat, command, fed, instruct_with, reads, recorded, response, told};
 use crate::adapter::*;
+use crate::model::ChatItemBody;
 use serde_json::{Value, json};
 
 /// The notice of a skill's text, which omp says for itself.
@@ -199,4 +200,26 @@ fn a_skill_omp_says_after_lost_lines_is_accepted() {
     // And its result says nothing more of it.
     let step = fed(&mut drive, result(&sent, "completed"));
     assert_eq!(heard(&step.events), ["end Completed"]);
+}
+
+#[test]
+fn a_notice_that_is_cut_says_so() {
+    const CUT: &str = "…\n(너무 길어 앞부분만 보입니다.)";
+    for (length, cut) in [(4 * 1024, false), (4 * 1024 + 1, true), (90_000, true)] {
+        let mut drive = chat();
+        fed(&mut drive, json!({"type": "agent_start"}));
+        let mut line = prompt_of("/skill:review");
+        line["message"]["content"] = "s".repeat(length).into();
+        let events = fed(&mut drive, line).events;
+        let [Event::Item(update)] = &events[..] else {
+            panic!("{events:?}");
+        };
+        let ChatItemBody::Notice { text, .. } = &update.body else {
+            panic!("{:?}", update.body);
+        };
+        assert_eq!(text.ends_with(CUT), cut, "{length}");
+        assert_eq!(text.len(), 4 * 1024, "{length}");
+        let kept = text.strip_suffix(CUT).unwrap_or(text);
+        assert!(kept.bytes().all(|byte| byte == b's'), "{length}");
+    }
 }

@@ -130,12 +130,11 @@ impl Run<'_> {
         if !self.requests.contains(&request) {
             return None;
         }
-        let answer = if let Some(Reply::Approval { tool, .. }) = self.reply(&request) {
+        let answer = if let Some(Reply::Approval { .. }) = self.reply(&request) {
             let value = text(&msg["value"]);
-            let kept = format!("Approve {tool} for this session");
             let choice = match value.as_str() {
                 "Approve" | "Approve Once" => ChatChoice::AllowOnce,
-                _ if value == kept => ChatChoice::AllowChat,
+                _ if value.ends_with(" for this session") => ChatChoice::AllowChat,
                 _ => ChatChoice::Refuse,
             };
             ChatAnswer::Choice { choice }

@@ -296,11 +296,16 @@ fn runs_of_long_titles() {
 
     let reason = |lines: &[&str]| format!("{:?}", lines.join("\n"));
     let edit = "@@:open big.txt\n@@:find\nq\n@@:rep\nr";
-    // The lines of the title of `task` are its input, which the card shows.
-    let task = format!(
-        "… ask Tool \"task\\n{{…\" why {} {ALL} about …",
-        reason(&[DELEGATED, KEEP_TOOL])
-    );
+    let task = |said: &[&str]| {
+        format!(
+            "… ask Tool \"task\\n{{…\" why {} {ALL} about …",
+            reason(said)
+        )
+    };
+    // Its tasks name no agent, which only the title then says. The other's input does.
+    let agents = "Batch agents: task ×1";
+    let batch = task(&[DELEGATED, KEEP_TOOL, "omp의 설명:", agents]);
+    let task = task(&[DELEGATED, KEEP_TOOL]);
     let eval = format!(
         "… ask Tool \"eval\\nprint(1)\\nprint(2)\" why {} {ALL} about …",
         reason(&["language: \"py\"", KEEP_TOOL])
@@ -324,7 +329,7 @@ fn runs_of_long_titles() {
                 )],
             ),
             (50, &["… closed files … Refused"]),
-            (62, &[&task]),
+            (62, &[&batch]),
             (64, &["… closed tool task … Refused"]),
             (76, &[&task]),
             (78, &["… closed tool task … Refused"]),

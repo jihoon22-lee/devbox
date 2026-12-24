@@ -1,5 +1,6 @@
 //! Steers and compaction, against the recorded runs.
 
+use super::Omp;
 use super::open_tests::{Drive, FRESH, state, written};
 use super::turn_tests::read::{chat, command, fed, instruct, instruct_with, reads, response, told};
 use crate::adapter::*;
@@ -421,4 +422,38 @@ fn an_error_ends_an_instruction_by_what_was_already_said_of_it() {
         let got: Vec<String> = events.iter().filter_map(|e| told(e, &mut keys)).collect();
         assert_eq!(got, want, "{steered} {turn} {printed} {error:?} {result:?}");
     }
+}
+
+#[test]
+fn a_compaction_within_a_run_of_omps_own_is_over_with_that_run() {
+    let mut drive = chat();
+    let sent = command(&mut drive, Command::Compact);
+    fed(&mut drive, json!({"type": "agent_start"}));
+    fed(&mut drive, json!({"type": "manual_compaction_start"}));
+    fed(&mut drive, json!({"type": "manual_compaction_end"}));
+    assert_eq!(fed(&mut drive, response(&sent)).events, []);
+    // It is kept: the daemon can be started anew here.
+    drive.adapter = Omp.load(&drive.adapter.save()).expect("loads");
+    let step = fed(&mut drive, json!({"type": "agent_end", "yielded": true}));
+    let [
+        Event::TurnEnded { turn: own, .. },
+        Event::TurnStarted {
+            turn,
+            by: TurnBy::User,
+            quiet: true,
+        },
+        Event::TurnEnded {
+            turn: ended,
+            end: TurnEnd::Completed,
+        },
+    ] = &step.events[..]
+    else {
+        panic!("{:?}", step.events);
+    };
+    assert!(own != turn && turn == ended);
+    // Said once.
+    fed(&mut drive, json!({"type": "agent_start"}));
+    let step = fed(&mut drive, json!({"type": "agent_end", "yielded": true}));
+    assert!(matches!(&step.events[..], [Event::TurnEnded { .. }]));
+    drive.end();
 }

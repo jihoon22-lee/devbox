@@ -1,5 +1,6 @@
 //! Steering a turn that runs, and compacting when asked.
 
+use super::Pi;
 use super::turn_tests::{begun, chat, command, fed, instruct, reads, response, sent};
 use crate::adapter::*;
 use crate::model::*;
@@ -251,5 +252,40 @@ fn a_steer_that_did_not_arrive_is_forgotten() {
     fed(&mut drive, queued(&[]));
     assert_eq!(fed(&mut drive, said("look here")).events, [accepted("s2")]);
     fed(&mut drive, settled(false));
+    drive.end();
+}
+
+#[test]
+fn a_compaction_within_a_run_of_pis_own_is_over_with_that_run() {
+    let mut drive = chat();
+    let step = command(&mut drive, Command::Compact);
+    let id = sent(&step)[0]["id"].clone();
+    fed(&mut drive, json!({"type": "agent_start"}));
+    let done = json!({"type": "response", "id": id, "command": "compact", "success": true});
+    assert_eq!(fed(&mut drive, done).events, []);
+    drive.adapter = Pi.load(&drive.adapter.save()).expect("loads");
+    let step = fed(&mut drive, settled(true));
+    let [
+        Event::TurnEnded {
+            end: TurnEnd::Interrupted,
+            ..
+        },
+        Event::TurnStarted {
+            turn,
+            by: TurnBy::User,
+            quiet: true,
+        },
+        Event::TurnEnded {
+            turn: ended,
+            end: TurnEnd::Completed,
+        },
+    ] = &step.events[..]
+    else {
+        panic!("{:?}", step.events);
+    };
+    assert_eq!(turn, ended);
+    fed(&mut drive, json!({"type": "agent_start"}));
+    let step = fed(&mut drive, settled(false));
+    assert!(matches!(&step.events[..], [Event::TurnEnded { .. }]));
     drive.end();
 }

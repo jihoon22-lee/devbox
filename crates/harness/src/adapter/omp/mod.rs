@@ -8,6 +8,7 @@ mod launch;
 mod open;
 mod own;
 mod recover;
+mod rights;
 mod skill;
 mod stop;
 pub mod trust;
@@ -43,13 +44,13 @@ mod unsettled_tests;
 #[cfg(test)]
 mod work_tests;
 
-use super::rpc::Complaint;
 use super::rpc::dialogs::Dialogs;
 use super::rpc::left::Left;
 use super::rpc::pipe::{Pipe, Why};
 use super::rpc::probe::{self, Asks, Opens, Probing};
 use super::rpc::settings::Settings;
 use super::rpc::talk::Talk;
+use super::rpc::{self, Complaint};
 use super::{
     Adapter, ChatFeatures, Command, Event, FolderSettings, Helper, IgnoredOption, Input, Open,
     Place, Probe, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles,
@@ -235,7 +236,7 @@ struct State {
     #[serde(default)]
     dialogs: Dialogs,
     #[serde(default)]
-    rights: approval::Rights,
+    rights: rights::Rights,
     /// The calls of `ask` of the latest answer of the model that have not ended.
     #[serde(default)]
     asking: BTreeSet<String>,
@@ -274,7 +275,7 @@ impl State {
             jobs: work::Jobs::default(),
             talk,
             dialogs: Dialogs::default(),
-            rights: approval::Rights::default(),
+            rights: rights::Rights::default(),
             asking: BTreeSet::new(),
             runs: turn::Runs::default(),
             session: String::new(),
@@ -335,7 +336,7 @@ impl Adapter for Session {
             }
             Input::Do(Command::Compact) => {
                 if self.0.phase == Phase::Opened {
-                    self.compact(&mut step);
+                    rpc::compact(&mut step, &mut self.0.pipe, &self.0.talk);
                 }
             }
             Input::Do(Command::EndWork { work }) => {

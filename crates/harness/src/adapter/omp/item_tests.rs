@@ -358,3 +358,29 @@ fn the_state_holds_nothing_that_was_said() {
     let saved = drive.adapter.save().state;
     assert!(!saved.contains("secret"), "{saved}");
 }
+
+#[test]
+fn an_edit_outside_the_folder_is_not_drawn_inside() {
+    for (named, shown) in [
+        ("@/abs/a", "/abs/a"),
+        ("[/abs/a]", "/abs/a"),
+        ("[/abs/a#b#1A2B]", "/abs/a#b"),
+        ("[@/abs/a#1A2B]", "/abs/a"),
+        ("@~/a", "~/a"),
+        ("@file:///abs/a", "@file:///abs/a"),
+        (r"C:\omp97\win.txt", r"C:\omp97\win.txt"),
+        ("[a.txt#1A2B]", "/w/a.txt"),
+        // Names of files in the folder.
+        ("@a.txt", "/w/@a.txt"),
+        ("@[/abs/a]", "/w/@[/abs/a]"),
+        ("[a.txt#no]", "/w/[a.txt#no]"),
+        ("[a.txt", "/w/[a.txt"),
+        ("[]", "/w/[]"),
+    ] {
+        let mut drive = running();
+        let input = format!("@@:open {named}\n@@:find\nx");
+        let events = started(&mut drive, "edit", json!({"input": input}));
+        let files = [(shown, &ChatFileChange::Edit, "")];
+        assert_eq!(diffs(body(&events)), files, "{named}");
+    }
+}

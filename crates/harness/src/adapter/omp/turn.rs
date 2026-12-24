@@ -7,7 +7,7 @@ use crate::adapter::rpc::items::ToolLine;
 use crate::adapter::rpc::pipe::{After, Pipe, Why, number};
 use crate::adapter::rpc::talk::Talk;
 use crate::adapter::rpc::wire::{Line, odd, said};
-use crate::adapter::rpc::{fail, message, text};
+use crate::adapter::rpc::{command, fail, message, text, turned_down};
 use crate::adapter::{ChatContent, Event, Step, TurnBy, TurnEnd};
 use crate::model::text::{clean, sha256_hex, short_id, visible};
 use crate::model::{ChatItemBody, ChatOutput, ItemStatus, NoticeCode, NoticeLevel};
@@ -17,27 +17,7 @@ use serde_json::value::RawValue;
 use std::collections::BTreeMap;
 
 /// What omp answers when a run it started by itself crossed our instruction.
-const BUSY: &str = "Agent is already processing";
-
-/// The name, without "/", of an instruction sent as a command.
-fn command(content: &ChatContent) -> Option<String> {
-    match content {
-        ChatContent::Command { name, .. } => Some(name.clone()),
-        ChatContent::Text { .. } => None,
-    }
-}
-
-/// How an instruction ends that omp answered with an error.
-pub(super) fn turned_down(instruction: String, error: &str) -> Event {
-    if error.contains(BUSY) {
-        Event::Returned { instruction }
-    } else {
-        Event::Refused {
-            instruction,
-            message: message(error),
-        }
-    }
-}
+pub(super) const BUSY: [&str; 1] = ["Agent is already processing"];
 
 /// How many written instructions are kept to know their messages by.
 const KEPT: usize = 32;
@@ -226,7 +206,7 @@ impl Session {
                 self.warn(step, error);
                 self.handled(step, instruction);
             } else {
-                step.events.push(turned_down(instruction, error));
+                step.events.push(turned_down(instruction, error, &BUSY));
             }
         } else if invoked == Some(false) {
             self.without_turn(step, instruction);
@@ -285,7 +265,7 @@ impl Session {
         }
         if let Some(error) = error {
             let Some(between) = told else {
-                return step.events.push(turned_down(instruction, error));
+                return step.events.push(turned_down(instruction, error, &BUSY));
             };
             self.0.runs.told.remove(&instruction);
             self.warn(step, error);
@@ -320,33 +300,23 @@ impl Session {
         }
     }
 
-    pub(super) fn compact(&mut self, step: &mut Step) {
-        // Only between turns is it certain to stop nothing.
-        if self.0.talk.turn.is_some() {
-            step.events.push(Event::CompactFailed {
-                message: String::new(),
-            });
-            return;
-        }
-        self.0.pipe.ask(step, Why::Compact, "compact", json!({}));
-    }
-
     /// The response of `compact`, which ends the turn of a compaction we asked for.
     pub(super) fn compacted(&mut self, step: &mut Step, error: Option<&str>) {
         let State {
             talk, runs, pipe, ..
         } = &mut self.0;
-        match &talk.turn {
+        match (&talk.turn, error) {
             // Why it failed is already told by its item and notice.
-            Some(turn) if turn.quiet => runs.over(step, pipe, talk, TurnEnd::Completed),
+            (Some(turn), _) if turn.quiet => runs.over(step, pipe, talk, TurnEnd::Completed),
+            (Some(_), None) => talk.compacted(step),
             // The line of its start was lost.
-            None if error.is_none() => {
-                talk.start(step, TurnBy::User, true, None);
+            (None, None) => {
                 runs.prompt = None;
+                talk.compacted(step);
                 runs.over(step, pipe, talk, TurnEnd::Completed);
             }
-            _ => step.events.push(Event::CompactFailed {
-                message: message(error.unwrap_or_default()),
+            (_, Some(error)) => step.events.push(Event::CompactFailed {
+                message: message(error),
             }),
         }
     }
@@ -391,7 +361,7 @@ impl Session {
                 runs.prompt = None;
             }
             if let Some(instruction) = held.or_else(|| unanswered.clone()) {
-                let event = turned_down(instruction, &said.error.message);
+                let event = turned_down(instruction, &said.error.message, &BUSY);
                 return step.events.push(event);
             }
         }
