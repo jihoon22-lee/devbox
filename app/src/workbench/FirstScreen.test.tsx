@@ -14,11 +14,12 @@ import { activeSource, useStartSource } from "../shell/startSource";
 import { TooltipProvider, useToasts } from "../ui";
 import { Area } from "./Area";
 import { goSection } from "./history";
+import { watchInput } from "./input";
 import { KINDS, type PaneKinds } from "./kinds";
-import { type Layout, targetsIn } from "./layout";
+import { type Layout, prune, targetsIn } from "./layout";
 import { splitPane } from "./menus";
 import { newTab, openTarget, requestFocus } from "./open";
-import { resetWorkbench, useWorkbench } from "./store";
+import { changeLayout, resetWorkbench, useWorkbench } from "./store";
 import { targetKey } from "./target";
 import { fakeKinds, mounts, section } from "./test-kinds";
 
@@ -39,6 +40,7 @@ const kinds: PaneKinds = {
   ...fakeKinds,
   agent: { icon: <i />, render: (target) => <Task id={target.id} /> },
   empty: KINDS.empty!,
+  document: { icon: <i />, render: () => <i /> },
 };
 
 const task = (id: string, over: Partial<AgentTask> = {}) =>
@@ -94,11 +96,17 @@ beforeEach(() => {
   });
 });
 
+/** As `Shell` does it: the new note asks where the user went while it was made. */
+function Watch() {
+  useEffect(() => watchInput(window), []);
+  return null;
+}
 const show = () =>
   render(
     <RpcProvider client={wire.client}>
       <AgentDataProvider>
         <TooltipProvider>
+          <Watch />
           <TerminalCommands />
           <Area kinds={kinds} />
         </TooltipProvider>
@@ -175,13 +183,53 @@ test("with both lists failed the three buttons stay and a new shell is still ask
   await waitFor(() => expect(wire.requests("terminal.create")).toHaveLength(1));
 });
 
-test("the new task button opens the start window and the note button makes a note", async () => {
-  wire.handlers["notes.create"] = () => ({ path: "새 노트.md", rev: { hash: "h", size: 1, mtimeNs: "1", ino: "1" } });
+test("the new task button opens the start window", async () => {
   show();
   await userEvent.click(button(starts[0]!));
   expect(useAgentsUi.getState().creating).toBe(true);
+});
+
+const made = { path: "새 노트.md", rev: { hash: "h", size: 1, mtimeNs: "1", ino: "1" } };
+const note = targetKey({ kind: "document", root: "vault", path: "새 노트.md" });
+
+test("a new note fills the pane it was asked from", async () => {
+  wire.handlers["notes.create"] = () => made;
+  show();
+  act(() => newTab());
+  await userEvent.click(button(starts[2]!));
+  await waitFor(() => expect(layout().tabs.flatMap((tab) => targetsIn(tab.root))).toHaveLength(1));
+  await waitFor(() => expect(tabKeys()).toEqual([note]));
+  // The key has quotes, which a selector cannot hold.
+  expect(document.activeElement?.getAttribute("data-pane-target")).toBe(note);
+});
+
+test("a note made after its pane was filled opens behind and leaves the focus", async () => {
+  tasks = [task("W", { state: "waiting" })];
+  let answer!: (result: typeof made) => void;
+  wire.handlers["notes.create"] = () => new Promise<typeof made>((resolve) => (answer = resolve));
+  show();
+  act(() => newTab());
+  const waiting = await screen.findByRole("region", { name: "입력 대기" });
   await userEvent.click(button(starts[2]!));
   await waitFor(() => expect(wire.requests("notes.create")).toHaveLength(1));
+  await userEvent.click(within(waiting).getByRole("button"));
+  await act(async () => answer(made));
+  await waitFor(() => expect(layout().tabs).toHaveLength(2));
+  expect(tabKeys(0)).toEqual(["agent:W"]);
+  expect(tabKeys(1)).toEqual([note]);
+  expect(layout().active).toBe(layout().tabs[0]!.id);
+  expect(section("agent:W")).toHaveFocus();
+});
+
+test("a last shell that ends by itself puts the focus on no button, so a typed Enter starts nothing", async () => {
+  show();
+  open({ kind: "terminal", id: "s1" });
+  act(() => screen.getByRole("textbox", { name: "s1 입력" }).focus());
+  act(() => void changeLayout((layout) => prune(layout, (target) => target.kind !== "terminal")));
+  expect(layout().tabs).toHaveLength(0);
+  expect(document.body).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  expect(useAgentsUi.getState().creating).toBe(false);
 });
 
 test("five waiting tasks at most, and the rest are left to the agent list", async () => {

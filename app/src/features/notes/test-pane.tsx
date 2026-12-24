@@ -6,6 +6,7 @@ import { Area } from "../../workbench/Area";
 import { followDocuments } from "../../workbench/documents";
 import { watchInput } from "../../workbench/input";
 import { KINDS, type PaneKinds } from "../../workbench/kinds";
+import { AgentDataProvider } from "../agents/AgentData";
 import { DocumentCloseDialog } from "../documents/DocumentCloseDialog";
 import { memoryJournal, type OfflineJournal } from "../documents/offlineJournal";
 import { NotesRoute } from "./NotesRoute";
@@ -39,7 +40,10 @@ export function showNotes(wire: NotesWire, journal: OfflineJournal = memoryJourn
         <Follow />
         <NotesSession journal={journal} windowId="main" />
         <NotesRoute />
-        <Area kinds={kinds} />
+        {/* The first screen lists the tasks. */}
+        <AgentDataProvider>
+          <Area kinds={kinds} />
+        </AgentDataProvider>
         <DocumentCloseDialog />
         <ToastHost />
       </RpcProvider>

@@ -112,12 +112,16 @@ export function newTab(): void {
   else openTarget({ kind: "empty", id: crypto.randomUUID() });
 }
 
-/** Takes panes out of the layout. A pane that had the focus passes it on. */
+/** Set when the user closed the pane that held the focus and none is left. The body reads and clears it. */
+export const emptied = { byUser: false };
+
+/** Takes panes out of the layout, for something the user did. A pane that had the focus passes it on. */
 export function dropPanes(keys: string[]): void {
   const held = document.activeElement?.closest("[data-pane-target]")?.getAttribute("data-pane-target");
   const layout = keys.reduce(closePane, useWorkbench.getState().layout);
   const active = activePane(layout);
   const passed = held && keys.includes(held) && active;
+  if (held && keys.includes(held) && !active) emptied.byUser = true;
   useWorkbench.setState(passed ? { layout, focus: request(targetKey(active)) } : { layout });
 }
 

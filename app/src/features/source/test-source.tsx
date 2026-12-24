@@ -12,6 +12,7 @@ import { Area } from "../../workbench/Area";
 import { watchInput } from "../../workbench/input";
 import { activePane } from "../../workbench/layout";
 import { resetWorkbench, useWorkbench } from "../../workbench/store";
+import { AgentDataProvider } from "../agents/AgentData";
 import { DocumentCloseDialog } from "../documents/DocumentCloseDialog";
 import { memoryJournal } from "../documents/offlineJournal";
 import { NotesSession } from "../notes/session";
@@ -115,7 +116,10 @@ function Frame() {
   return (
     <>
       <SectionLayout list={<Outlet />}>
-        <Area />
+        {/* The first screen lists the tasks. */}
+        <AgentDataProvider>
+          <Area />
+        </AgentDataProvider>
       </SectionLayout>
       <ToastHost />
     </>

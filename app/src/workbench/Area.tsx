@@ -9,7 +9,7 @@ import { KINDS, type PaneKinds } from "./kinds";
 import { useLabels } from "./labels";
 import { activePane, targetsIn } from "./layout";
 import { MovePaneDialog } from "./MovePaneDialog";
-import { bodyDrawn, requestFocus } from "./open";
+import { bodyDrawn, emptied, requestFocus } from "./open";
 import { PaneCommands } from "./PaneCommands";
 import { departed } from "./PaneFrame";
 import { PaneTree } from "./PaneTree";
@@ -46,12 +46,14 @@ export function Area({ kinds = KINDS }: { kinds?: PaneKinds }) {
     if (active && nowhere() && !popupOpen()) requestFocus(targetKey(active));
   }, []);
   // A pane that went by itself hands the focus to the next frame only, never into its screen:
-  // what the user types next must not land in another shell. With no tab left it is the first button.
+  // what the user types next must not land in another shell. With no tab left only a close of the
+  // user's own gives it to the first button: a key typed ahead must not press it.
   useEffect(() => {
     if (!departed.focused) return;
     departed.focused = false;
-    const next = layout.active ? ":scope > [data-active]" : "button";
-    if (nowhere() && !popupOpen() && !composing())
+    const next = layout.active ? ":scope > [data-active]" : emptied.byUser ? "button" : undefined;
+    emptied.byUser = false;
+    if (next && nowhere() && !popupOpen() && !composing())
       panel.current?.querySelector<HTMLElement>(next)?.focus({ preventScroll: true });
   }, [layout]);
 
