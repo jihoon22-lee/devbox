@@ -80,6 +80,7 @@ impl RuntimeService {
         let mut unknown = false;
         let hit_limit = start_limit_hit(
             &unit,
+            value.run.project_id.is_none(),
             value.restart,
             value.start_limit.as_ref(),
             record.as_ref(),
@@ -239,12 +240,21 @@ fn polling_deadline(
 
 fn start_limit_hit(
     unit: &devbox_core::systemd::UnitState,
+    personal: bool,
     policy: RestartPolicy,
     limit: Option<&StartLimit>,
     exit: Option<&exit_record::ExitRecord>,
 ) -> bool {
     if unit.result == "start-limit-hit" {
         return true;
+    }
+    // Its folder, not the limit, ended the restarts of this service.
+    if personal
+        && unit
+            .main_status
+            .is_some_and(|s| launch::FOLDER_EXITS.contains(&s))
+    {
+        return false;
     }
     let Some(limit) = limit else {
         return false;
@@ -321,6 +331,7 @@ mod tests {
             result: "exit-code".into(),
             n_restarts: 3,
             main_pid: None,
+            main_status: Some(1),
             invocation_id: Some("attempt".into()),
         };
         let mut limit = StartLimit {
@@ -337,18 +348,21 @@ mod tests {
         };
         assert!(start_limit_hit(
             &unit,
+            false,
             RestartPolicy::OnFailure,
             Some(&limit),
             Some(&exit)
         ));
         assert!(!start_limit_hit(
             &unit,
+            false,
             RestartPolicy::No,
             Some(&limit),
             Some(&exit)
         ));
         assert!(!start_limit_hit(
             &unit,
+            false,
             RestartPolicy::OnFailure,
             Some(&limit),
             None
@@ -356,6 +370,7 @@ mod tests {
         limit.interval_sec = 0;
         assert!(!start_limit_hit(
             &unit,
+            false,
             RestartPolicy::OnFailure,
             Some(&limit),
             Some(&exit)
@@ -364,6 +379,7 @@ mod tests {
         unit.n_restarts = 2;
         assert!(!start_limit_hit(
             &unit,
+            false,
             RestartPolicy::OnFailure,
             Some(&limit),
             Some(&exit)
@@ -373,6 +389,7 @@ mod tests {
         unit.sub_state = "auto-restart".into();
         assert!(!start_limit_hit(
             &unit,
+            false,
             RestartPolicy::OnFailure,
             Some(&limit),
             Some(&exit)
@@ -382,6 +399,7 @@ mod tests {
         unit.result = "resources".into();
         assert!(!start_limit_hit(
             &unit,
+            false,
             RestartPolicy::OnFailure,
             Some(&limit),
             Some(&exit)
@@ -389,10 +407,52 @@ mod tests {
         unit.result = "start-limit-hit".into();
         assert!(start_limit_hit(
             &unit,
+            false,
             RestartPolicy::OnFailure,
             Some(&limit),
             None
         ));
+    }
+    /// The wrapper's refusal ends the unit with 79, a folder systemd cannot enter with 200.
+    #[test]
+    fn a_personal_service_kept_out_of_its_folder_reached_no_start_limit() {
+        let mut unit = devbox_core::systemd::UnitState {
+            load_state: "loaded".into(),
+            active_state: "failed".into(),
+            sub_state: "failed".into(),
+            result: "exit-code".into(),
+            n_restarts: 7,
+            main_pid: None,
+            main_status: None,
+            invocation_id: None,
+        };
+        let mut exit = exit_record::ExitRecord {
+            attempt_id: "attempt".into(),
+            code: Some(79),
+            signal: None,
+            ended_ms: 1,
+            by: exit_record::ExitSource::Wrapper,
+            service_result: None,
+        };
+        let limit = StartLimit::default();
+        let hit = |unit: &_, personal, exit: &_| {
+            let policy = RestartPolicy::OnFailure;
+            start_limit_hit(unit, personal, policy, Some(&limit), Some(exit))
+        };
+        for (status, recorded) in [(79, 79), (200, 1)] {
+            unit.main_status = Some(status);
+            exit.code = Some(recorded);
+            assert!(!hit(&unit, true, &exit), "{status}");
+            // A project's command may end with the same code and is restarted.
+            assert!(hit(&unit, false, &exit), "{status}");
+        }
+        // A personal command's own 79 leaves its unit with 1, so it is restarted as well.
+        unit.main_status = Some(1);
+        exit.code = Some(79);
+        assert!(hit(&unit, true, &exit));
+        unit.main_status = Some(79);
+        unit.result = "start-limit-hit".into();
+        assert!(hit(&unit, true, &exit), "systemd says so");
     }
     #[test]
     fn service_observation_deadline_survives_frequent_run_changes() {

@@ -3,7 +3,7 @@
 use devbox_runtime::{
     FolderCheck,
     exit_record::{ExitRecord, ExitSource, ExitStore, Exited, now_ms},
-    launch::{FOLDER_CHANGED_EXIT, SAVED_FOLDER_ENV},
+    launch::{FOLDER_CHANGED_EXIT, FOLDER_EXITS, SAVED_FOLDER_ENV},
     logfile::{Stream, Writer},
 };
 use std::{os::unix::process::ExitStatusExt, path::Path, process::ExitStatus};
@@ -47,10 +47,12 @@ pub(crate) async fn refusal(run: &str, attempt: &str) -> anyhow::Result<Option<E
     Ok(Some(ExitStatus::from_raw(FOLDER_CHANGED_EXIT << 8)))
 }
 
-/// A command of a personal run that itself ends with the refusal's code must not end the
-/// unit with it, or systemd would not restart its service. The record keeps the real code.
+/// A command of a personal run that itself ends with one of the folder's codes must not end
+/// the unit with it, or systemd would not restart its service. The record keeps the real code.
 pub(crate) fn unit_status(status: ExitStatus) -> ExitStatus {
-    if std::env::var_os(SAVED_FOLDER_ENV).is_some() && status.code() == Some(FOLDER_CHANGED_EXIT) {
+    if std::env::var_os(SAVED_FOLDER_ENV).is_some()
+        && status.code().is_some_and(|c| FOLDER_EXITS.contains(&c))
+    {
         ExitStatus::from_raw(1 << 8)
     } else {
         status

@@ -147,6 +147,10 @@ pub fn unit_args_with_executable(
 pub const SAVED_FOLDER_ENV: &str = "DEVBOX_RUN_FOLDER";
 /// The wrapper's exit code when it starts nothing elsewhere; systemd does not retry it.
 pub const FOLDER_CHANGED_EXIT: i32 = 79;
+/// systemd's own exit code when it cannot enter the working folder (`EXIT_CHDIR`).
+const NO_FOLDER_EXIT: i32 = 200;
+/// How a personal run's unit ends when its folder kept the command from starting.
+pub const FOLDER_EXITS: [i32; 2] = [FOLDER_CHANGED_EXIT, NO_FOLDER_EXIT];
 
 /// What a personal run's unit has beyond a project's. The folder goes in as environment: the
 /// command line is the unit's description, which the journal records.
@@ -156,11 +160,12 @@ pub(crate) fn keep_in_folder(args: &mut Vec<String>, folder: &str) {
         .position(|arg| arg == "--")
         .expect("the command follows the unit's options");
     let saved = transient_quote(&format!("{SAVED_FOLDER_ENV}={folder}"));
+    let [changed, gone] = FOLDER_EXITS;
     args.splice(
         command..command,
         [
             format!("--property=Environment={saved}"),
-            format!("--property=RestartPreventExitStatus={FOLDER_CHANGED_EXIT}"),
+            format!("--property=RestartPreventExitStatus={changed} {gone}"),
         ],
     );
 }

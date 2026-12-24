@@ -13,6 +13,8 @@ pub struct UnitState {
     pub result: String,
     pub n_restarts: u32,
     pub main_pid: Option<u32>,
+    /// How the last main process ended: its exit code or the number of its signal.
+    pub main_status: Option<i32>,
     pub invocation_id: Option<String>,
 }
 impl Systemd {
@@ -36,7 +38,7 @@ impl Systemd {
             &[
                 "--user",
                 "show",
-                "--property=LoadState,ActiveState,SubState,Result,NRestarts,MainPID,InvocationID",
+                "--property=LoadState,ActiveState,SubState,Result,NRestarts,MainPID,ExecMainStatus,InvocationID",
                 "--",
                 unit,
             ],
@@ -97,6 +99,7 @@ fn parse_state(bytes: &[u8]) -> Result<UnitState, CoreError> {
         result: fields.get("Result").copied().unwrap_or_default().to_owned(),
         n_restarts: number("NRestarts")?,
         main_pid: (main_pid != 0).then_some(main_pid),
+        main_status: fields.get("ExecMainStatus").and_then(|v| v.parse().ok()),
         invocation_id: fields
             .get("InvocationID")
             .filter(|id| !id.is_empty())

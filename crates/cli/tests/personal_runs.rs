@@ -256,6 +256,40 @@ async fn a_service_restarted_by_systemd_stays_out_of_a_replaced_folder() {
 
 #[tokio::test]
 #[ignore = "needs systemd user"]
+async fn a_service_whose_folder_is_gone_is_not_restarted_over_and_over() {
+    let f = RuntimeFixture::new();
+    let c = f.daemon.client().await;
+    let server = folder(&f, "server");
+    let home = f.daemon.home.path().canonicalize().expect("fixture home");
+    let script = format!(
+        "while [ ! -f {crash} ]; do sleep 0.05; done; exit 1",
+        crash = home.join("crash").display()
+    );
+    let mut def = service("server", &script, &server, &[]);
+    if let RunDef::Service(def) = &mut def {
+        def.restart = RestartPolicy::OnFailure;
+        def.restart_sec = 1;
+    }
+    define(&c, def).await;
+    let run = start(&f, &c, "server").await;
+    wait(&c, &run.id, RunState::Running).await;
+
+    std::fs::rename(&server, home.join("server-old")).expect("owned folder");
+    std::fs::write(home.join("crash"), "").expect("let the command fail");
+    let value = |key: &str| f.show(&run.unit).get(key).cloned();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while value("ExecMainStatus").as_deref() != Some("200") {
+        assert!(Instant::now() < deadline, "systemd did not try again");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Long enough for the next automatic restart, had there been one.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(value("NRestarts").as_deref(), Some("1"));
+    assert_eq!(value("ActiveState").as_deref(), Some("failed"));
+}
+
+#[tokio::test]
+#[ignore = "needs systemd user"]
 async fn a_folder_replaced_while_a_restart_stops_the_old_run_starts_nothing() {
     let f = RuntimeFixture::new();
     let c = f.daemon.client().await;

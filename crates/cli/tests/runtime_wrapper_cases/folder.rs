@@ -38,6 +38,17 @@ fn a_command_in_the_saved_folder_runs_and_its_own_79_stays_restartable() {
     assert_eq!(seen, "unset");
 }
 
+/// systemd ends a unit with 200 when it cannot enter the folder, and that is not retried either.
+#[test]
+fn a_personal_commands_own_200_stays_restartable() {
+    let f = Fixture::new();
+    let work = folder(&f, "work");
+    assert_eq!(run(&f, "exec", &work, Some(&work), "exit 200"), Some(1));
+    assert_eq!(f.exit().code, Some(200));
+    let f = Fixture::new();
+    assert_eq!(run(&f, "exec", &work, None, "exit 200"), Some(200));
+}
+
 #[test]
 fn a_project_run_is_not_checked() {
     let f = Fixture::new();

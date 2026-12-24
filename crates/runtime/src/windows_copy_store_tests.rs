@@ -173,6 +173,7 @@ async fn pending_submission_cannot_be_confused_with_a_reused_units_old_inactive_
                 sub_state: "dead".into(),
                 result: "success".into(),
                 main_pid: None,
+                main_status: None,
                 invocation_id: Some("old-attempt".into()),
                 n_restarts: 0,
             };
