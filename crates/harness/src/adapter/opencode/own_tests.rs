@@ -6,7 +6,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
-const ASKS: &str = r#"{"permissions":[]}"#;
+const ASKS: &str = r#"{"permissions":[{"action":"shell","resource":"*","effect":"ask"}]}"#;
 
 fn write(root: &Path, file: &str, text: &str) {
     let path = root.join(file);
@@ -48,6 +48,7 @@ fn says(
         ..Open::default()
     };
     says_what_is_asked(
+        &root.join("etc"),
         &Place {
             folder: &folder,
             home: &root.join("home"),
@@ -136,7 +137,7 @@ fn a_rule_counts_wherever_opencode_reads_it() {
         &[],
         &[(
             "OPENCODE_CONFIG_CONTENT",
-            r#"{"agents":{"build":{"permissions":[]}}}"#
+            r#"{"agents":{"build":{"permission":"ask"}}}"#
         )]
     ));
 }
@@ -166,14 +167,54 @@ fn comments_and_commas_are_read_over() {
         "{/* a */ \"a\": \"// \\\"permissions\\\"\", // b\n\"permission\": {\"bash\": \"ask\",},}"
     ));
     assert!(!read(
-        "{\"a\": 1 /* \"permissions\": [] */ // \"permission\": 1\n}"
+        "{\"a\": 1 /* \"permission\": \"ask\" */ // \"permission\": \"ask\"\n}"
     ));
-    assert!(!read("{\"permissions\": []"));
-    assert!(!read("{\"permissions\": []} /* never closed"));
-    assert!(!read("[{\"permissions\": []}]"));
+    assert!(!read("{\"permission\": \"ask\""));
+    assert!(!read("{\"permission\": \"ask\"} /* never closed"));
+    assert!(!read("[{\"permission\": \"ask\"}]"));
     let large = format!(
-        "{{\"permissions\": [], \"a\": \"{}\"}}",
+        "{{\"permission\": \"ask\", \"a\": \"{}\"}}",
         "x".repeat(1 << 20)
     );
     assert!(!read(&large));
+}
+
+/// What OpenCode throws away says nothing, and then it would run everything unasked.
+#[test]
+fn only_a_rule_opencode_keeps_counts() {
+    let read = |text: &str| {
+        let (_keep, root) = root();
+        let variables = [("OPENCODE_CONFIG_CONTENT", text)];
+        says(&root, "home/p", FolderSettings::NotAsked, &[], &variables)
+    };
+    for kept in [
+        r#"{"permissions":[{"action":"shell","resource":"*","effect":"deny"}]}"#,
+        r#"{"permission":"deny"}"#,
+        r#"{"permission":{"bash":"ask","edit":{"*":"deny","a":"allow"}}}"#,
+    ] {
+        assert!(read(kept), "{kept}");
+    }
+    for thrown in [
+        r#"{"permissions":[]}"#,
+        r#"{"permissions":{"bash":"ask"}}"#,
+        r#"{"permissions":"ask"}"#,
+        r#"{"permissions":[{"action":"shell","effect":"ask"}]}"#,
+        r#"{"permissions":[{"action":"shell","resource":"*","effect":"never"}]}"#,
+        r#"{"permissions":[{"action":"*","resource":"*","effect":"ask"},{"action":1}]}"#,
+        r#"{"permission":null}"#,
+        r#"{"permission":{}}"#,
+        r#"{"permission":"never"}"#,
+        r#"{"permission":["ask"]}"#,
+        r#"{"permission":{"bash":true}}"#,
+        r#"{"permission":{"bash":{"*":1}}}"#,
+    ] {
+        assert!(!read(thrown), "{thrown}");
+    }
+}
+
+#[test]
+fn a_file_of_the_system_counts() {
+    let (_keep, root) = root();
+    write(&root, "etc/opencode.jsonc", ASKS);
+    assert!(says(&root, "home/p", FolderSettings::NotAsked, &[], &[]));
 }

@@ -1,6 +1,7 @@
 //! What Devbox reads and sets before it starts OpenCode.
 
 mod calls;
+mod denials;
 mod environment;
 mod own;
 mod trust;
@@ -18,6 +19,7 @@ pub use trust::files as trust_files;
 use crate::adapter::acp::{
     self, AvailableCommand, Call, ErrorReply, Initialized, NotTaken, Part, Retry, SIGN_IN, Session,
 };
+use crate::adapter::checkout::{Seen, seen};
 use crate::adapter::{
     Adapter, ChatFeatures, FailReason, FolderSettings, Helper, Open, Place, Saved, Support,
     SupportItem, Tool, TrustFiles,
@@ -26,7 +28,7 @@ use crate::model::{Applies, PermissionChoice, ReportedPermission, SettingKey};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const OPENCODE_MIN_VERSION: &str = "2.6.3";
@@ -35,17 +37,40 @@ pub const OPENCODE_MIN_VERSION: &str = "2.6.3";
 pub const ASK: &str = "ask";
 
 const DISABLE_PROJECT: &str = "OPENCODE_DISABLE_PROJECT_CONFIG";
+/// The newer name, which wins over the other one.
+const PROJECT_DISABLE: &str = "OPENCODE_CONFIG_PROJECT_DISABLE";
 const CONTENT: &str = "OPENCODE_CONFIG_CONTENT";
 
 /// The command sets a variable of ours itself, and `name=value command` wins over what we give.
 /// Looked for as text: this is no shell.
+/// Its settings win over the variable. The tests of this crate look at no file of the PC.
+const SYSTEM: &str = if cfg!(test) {
+    "/nonexistent-in-tests"
+} else {
+    "/etc/opencode"
+};
+
 fn overrides(command: &str) -> bool {
-    command.contains(DISABLE_PROJECT) || command.contains(CONTENT)
+    [DISABLE_PROJECT, PROJECT_DISABLE, CONTENT]
+        .iter()
+        .any(|name| command.contains(name))
 }
 
-/// Empty when the folder's plugins could approve in the user's place, or the command decides.
+/// A settings file of the system is there, or cannot be looked at.
+fn system_decides(system: &Path) -> bool {
+    trust::SETTINGS
+        .iter()
+        .any(|name| !matches!(seen(&system.join(name)), Ok(Seen::Absent)))
+}
+
+/// Empty when the folder's plugins could approve in the user's place, or the command or the system
+/// decides.
 pub fn permissions(trust: FolderSettings, command: &str) -> Vec<PermissionChoice> {
-    if trust == FolderSettings::Use || overrides(command) {
+    permissions_in(Path::new(SYSTEM), trust, command)
+}
+
+fn permissions_in(system: &Path, trust: FolderSettings, command: &str) -> Vec<PermissionChoice> {
+    if trust == FolderSettings::Use || overrides(command) || system_decides(system) {
         return Vec::new();
     }
     vec![PermissionChoice {
@@ -53,8 +78,8 @@ pub fn permissions(trust: FolderSettings, command: &str) -> Vec<PermissionChoice
         label: "실행 전에 묻기".into(),
         note: "폴더 안의 파일을 읽고 찾는 것 말고는 모두 먼저 묻습니다. 이 폴더와 위 폴더의 \
                OpenCode 설정은 쓰지 않습니다. OpenCode에서 항상 허용하기로 저장한 것과 내가 만든 \
-               에이전트에 따로 허용해 둔 것은 묻지 않습니다. 내가 만든 에이전트로 하던 대화는 \
-               build 에이전트로 바뀝니다."
+               에이전트에 따로 허용해 둔 것은 묻지 않을 수 있습니다. 내가 만든 에이전트로 하던 \
+               대화는 build 에이전트로 바뀝니다."
             .into(),
     }]
 }

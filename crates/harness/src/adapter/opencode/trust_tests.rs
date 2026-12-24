@@ -192,7 +192,7 @@ fn asking_is_offered_unless_the_folder_decides() {
         assert_eq!(shown, [(ASK, "실행 전에 묻기")]);
         assert_eq!(
             choices[0].note,
-            "폴더 안의 파일을 읽고 찾는 것 말고는 모두 먼저 묻습니다. 이 폴더와 위 폴더의 OpenCode 설정은 쓰지 않습니다. OpenCode에서 항상 허용하기로 저장한 것과 내가 만든 에이전트에 따로 허용해 둔 것은 묻지 않습니다. 내가 만든 에이전트로 하던 대화는 build 에이전트로 바뀝니다."
+            "폴더 안의 파일을 읽고 찾는 것 말고는 모두 먼저 묻습니다. 이 폴더와 위 폴더의 OpenCode 설정은 쓰지 않습니다. OpenCode에서 항상 허용하기로 저장한 것과 내가 만든 에이전트에 따로 허용해 둔 것은 묻지 않을 수 있습니다. 내가 만든 에이전트로 하던 대화는 build 에이전트로 바뀝니다."
         );
     }
     assert!(permissions(FolderSettings::Use, "opencode").is_empty());
@@ -204,6 +204,7 @@ fn a_command_that_sets_the_same_variable_takes_the_choice_away() {
     for command in [
         "OPENCODE_CONFIG_CONTENT='{}' opencode",
         "env OPENCODE_DISABLE_PROJECT_CONFIG=0 opencode",
+        "OPENCODE_CONFIG_PROJECT_DISABLE=0 opencode",
     ] {
         let place = Place {
             folder: &root,

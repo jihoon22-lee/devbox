@@ -1,14 +1,15 @@
 //! What the settings a conversation reads already say about asking.
 
-use super::CONTENT;
 use super::trust::{FOLDERS, SETTINGS};
+use super::{CONTENT, DISABLE_PROJECT, PROJECT_DISABLE};
 use crate::adapter::checkout::{Seen, seen};
 use crate::adapter::{FolderSettings, Open, Place};
+use serde_json::Value;
 use serde_json::value::RawValue;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
-use std::io::Read;
+use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 /// The values are kept as written: in a permission object the last match wins, so the order of
@@ -70,23 +71,71 @@ fn plain(text: &str) -> String {
     out
 }
 
-fn says(text: &str) -> bool {
-    object(text)
-        .is_some_and(|own| own.contains_key("permissions") || own.contains_key("permission"))
+const EFFECTS: [&str; 3] = ["allow", "ask", "deny"];
+
+/// Only what OpenCode keeps is a decision: what it throws away leaves everything unasked.
+fn says(config: &Object) -> bool {
+    let value =
+        |name: &str| -> Option<Value> { serde_json::from_str(config.get(name)?.get()).ok() };
+    let effect = |value: &Value| value.as_str().is_some_and(|word| EFFECTS.contains(&word));
+    let rule = |rule: &Value| {
+        rule["action"].is_string() && rule["resource"].is_string() && effect(&rule["effect"])
+    };
+    let new = value("permissions").is_some_and(|list| {
+        list.as_array()
+            .is_some_and(|list| !list.is_empty() && list.iter().all(rule))
+    });
+    let words =
+        |tools: &serde_json::Map<String, Value>| !tools.is_empty() && tools.values().all(effect);
+    let old = value("permission").is_some_and(|old| match old.as_object() {
+        Some(tools) => {
+            !tools.is_empty()
+                && tools
+                    .values()
+                    .all(|tool| effect(tool) || tool.as_object().is_some_and(words))
+        }
+        None => effect(&old),
+    });
+    new || old
+}
+
+/// The settings in a file: `None` when there is none, an error when what it says cannot be known.
+pub(super) fn read(path: &Path) -> io::Result<Option<Object>> {
+    let unknown = || io::Error::new(ErrorKind::InvalidData, "a settings file cannot be read");
+    match seen(path)? {
+        Seen::Absent => return Ok(None),
+        Seen::There => {}
+        Seen::Unsure => return Err(unknown()),
+    }
+    let meta = fs::metadata(path)?;
+    if meta.is_dir() {
+        return Ok(None);
+    }
+    // Anything but a file could hang or never end.
+    if !meta.is_file() {
+        return Err(unknown());
+    }
+    let mut text = String::new();
+    fs::File::open(path)?
+        .take(MAX_SIZE + 1)
+        .read_to_string(&mut text)?;
+    if text.len() as u64 > MAX_SIZE {
+        return Err(unknown());
+    }
+    let text = plain(text.trim_start_matches('\u{feff}'));
+    if text.trim().is_empty() {
+        return Ok(Some(Object::new()));
+    }
+    serde_json::from_str(&text).map(Some).map_err(|_| unknown())
 }
 
 /// A file the tool may see otherwise than we do decides nothing, and neither does one that cannot
 /// be read: then it is asked.
 fn file_says(path: &Path) -> bool {
-    if !matches!(seen(path), Ok(Seen::There)) || !fs::metadata(path).is_ok_and(|m| m.is_file()) {
-        return false;
-    }
-    let mut text = String::new();
-    fs::File::open(path)
-        .and_then(|file| file.take(MAX_SIZE + 1).read_to_string(&mut text))
-        .is_ok()
-        && text.len() as u64 <= MAX_SIZE
-        && says(&text)
+    read(path)
+        .ok()
+        .flatten()
+        .is_some_and(|config| says(&config))
 }
 
 /// A file of the folder that OpenCode reads as settings, not a plugin or the like of that name.
@@ -103,11 +152,9 @@ fn is_settings(file: &Path) -> bool {
     is_one_of(file.file_name(), &SETTINGS) && !listed
 }
 
-/// Some settings file that this conversation reads says at its top level what is asked.
-pub(super) fn says_what_is_asked(place: &Place<'_>, open: &Open) -> bool {
-    if (place.var)(CONTENT).is_some_and(|text| text.to_str().is_some_and(says)) {
-        return true;
-    }
+/// The settings files this conversation reads, apart from the variable. `every` adds those below
+/// home although the project is left out, so that what they forbid is not lost with them.
+pub(super) fn files(place: &Place<'_>, open: &Open, every: bool) -> Vec<PathBuf> {
     let var = |name: &str| {
         (place.var)(name)
             .filter(|value| !value.is_empty())
@@ -120,7 +167,7 @@ pub(super) fn says_what_is_asked(place: &Place<'_>, open: &Open) -> bool {
     });
     let mut folders = vec![config];
     let home = fs::canonicalize(place.home).unwrap_or_else(|_| place.home.to_owned());
-    if open.trust != FolderSettings::Without && place.folder.starts_with(&home) {
+    if (every || open.trust != FolderSettings::Without) && place.folder.starts_with(&home) {
         folders.push(home.join(".opencode"));
         folders.push(home);
     }
@@ -137,5 +184,26 @@ pub(super) fn says_what_is_asked(place: &Place<'_>, open: &Open) -> bool {
         )
         .chain(shown.cloned())
         // A relative path of a variable counts from where the tool is started.
-        .any(|file| file_says(&place.folder.join(file)))
+        .map(|file| place.folder.join(file))
+        .collect()
+}
+
+/// Some settings file that this conversation reads says at its top level what is asked.
+pub(super) fn says_what_is_asked(system: &Path, place: &Place<'_>, open: &Open) -> bool {
+    let variable = (place.var)(CONTENT)
+        .and_then(|text| object(text.to_str()?))
+        .is_some_and(|config| says(&config));
+    // A command that leaves the project out drops the same files as `Without` does.
+    let left_out = [DISABLE_PROJECT, PROJECT_DISABLE]
+        .iter()
+        .any(|name| place.command.contains(name));
+    let mut read = open.clone();
+    if left_out {
+        read.trust = FolderSettings::Without;
+    }
+    variable
+        || files(place, &read, false)
+            .into_iter()
+            .chain(SETTINGS.map(|name| system.join(name)))
+            .any(|file| file_says(&file))
 }
