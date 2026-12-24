@@ -194,5 +194,16 @@ test("a container read that starts again does not show the kept lines twice", ()
   // The read starts with the container's last lines: two that are kept, one more at the same moment, one later.
   const sent = [at(1, "one"), at(2, "two"), at(2, "two more"), at(3, "three")];
   act(() => onData(new TextEncoder().encode(sent.map((line) => `${JSON.stringify(line)}\n`).join("")), vi.fn()));
-  expect(result.current.lines).toEqual([at(1, "one"), at(2, "two"), { gap: true }, at(2, "two more"), at(3, "three")]);
+  // Nothing is missing between them, so no gap is shown.
+  expect(result.current.lines).toEqual([at(1, "one"), at(2, "two"), at(2, "two more"), at(3, "three")]);
+});
+
+test("a container read that does not reach a kept line shows that lines are missing", () => {
+  const container = { kind: "container", id: "web" } as const;
+  const at = (second: number, text: string) =>
+    ({ src: container, ts: `2026-12-20T00:00:0${second}.000000000Z`, stream: "stdout", text }) as const;
+  const kept = { current: { key: logKey([container], {}), rows: [at(1, "one")], top: 0 } };
+  const { result } = renderHook(() => useLogLines([container], {}, 0, kept));
+  act(() => handlers().onData(new TextEncoder().encode(`${JSON.stringify(at(3, "three"))}\n`), vi.fn()));
+  expect(result.current.lines).toEqual([at(1, "one"), { gap: true }, at(3, "three")]);
 });

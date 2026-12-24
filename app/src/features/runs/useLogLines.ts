@@ -86,12 +86,16 @@ export function useLogLines(
       shown = true;
       catchingUp = false;
       window.clearTimeout(deadline);
-      const lines = added ? live.snapshot().filter(added) : live.snapshot();
+      const all = live.snapshot();
+      const lines = added ? all.filter(added) : all;
+      // The read of one container that reached a kept line lost nothing in between: no gap then.
+      const whole = lines.length < all.length && params.sources.length === 1 && params.sources[0]!.kind === "container";
+      const old = whole ? before?.log.rows : before?.rows;
       const view: LogSnapshot = !before?.tail
         ? { lines, error, ended }
         : lines.length
-          ? { lines: [...before.rows, ...lines].slice(-MAX_ROWS), error, ended }
-          : { lines: before.rows, held: true, error, ended };
+          ? { lines: [...old!, ...lines].slice(-MAX_ROWS), error, ended }
+          : { lines: old!, held: true, error, ended };
       setSnapshot({ request, view });
     };
     const finish = (error: string | null = null) => {
