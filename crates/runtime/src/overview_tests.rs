@@ -471,3 +471,20 @@ async fn a_shadowed_definition_is_not_a_row() {
         }
     );
 }
+
+#[tokio::test]
+async fn a_schedule_of_the_project_file_needs_approval_on_a_local_task() {
+    let f = Fixture::new().await;
+    define(&f, &f.project, vec![task("t"), schedule("local", "t")]).await;
+    f.write("[[schedule]]\nid='filed'\ntask='t'\ncron='0 3 * * *'\n");
+
+    let overview = ask(&f, all()).await;
+    let needs = |id| match &row(&overview, id).definition {
+        DefinitionState::Known { needs_approval, .. } => *needs_approval,
+        other => panic!("{other:?}"),
+    };
+    // The scheduler refuses it: the schedule itself comes from the project file.
+    assert!(needs("filed"));
+    assert!(!needs("local"));
+    assert!(!needs("t"));
+}

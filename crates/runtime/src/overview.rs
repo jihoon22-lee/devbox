@@ -1,7 +1,7 @@
 //! `runtime.overview`: the runs of every project, in pages of one snapshot.
 use crate::{
     overview_read::{Call, Listing},
-    service::{PAGE_BYTES, project_error},
+    service::{PAGE_BYTES, PAGE_ROWS, json_bytes, project_error},
     *,
 };
 use devbox_projects::{ListProjects, Project};
@@ -11,7 +11,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PAGE_ROWS: usize = 256;
 const SNAPSHOTS: usize = 4;
 const SNAPSHOT_IDLE: Duration = Duration::from_secs(30);
 
@@ -33,6 +32,14 @@ struct Snapshot {
 pub(crate) struct Pages(Mutex<Vec<Snapshot>>);
 
 impl Pages {
+    /// Lets a test reach the idle limit without waiting for it.
+    #[cfg(test)]
+    pub(crate) fn age(&self, by: Duration) {
+        for snapshot in self.0.lock().expect("overview snapshots").iter_mut() {
+            snapshot.used = snapshot.used.checked_sub(by).expect("an older mark");
+        }
+    }
+
     fn keep(&self, snapshot: Snapshot) {
         let mut kept = self.0.lock().expect("overview snapshots");
         kept.retain(|s| s.used.elapsed() < SNAPSHOT_IDLE);
@@ -118,12 +125,6 @@ fn page(
         .transpose()?
         .map(cursor);
     Ok(page)
-}
-
-fn json_bytes<T: serde::Serialize>(value: &T) -> R<usize> {
-    Ok(serde_json::to_vec(value)
-        .internal("measure the overview")?
-        .len())
 }
 
 impl RuntimeService {

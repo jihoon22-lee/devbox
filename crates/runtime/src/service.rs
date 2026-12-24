@@ -13,7 +13,7 @@ use std::sync::{
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 pub(crate) const PAGE_BYTES: usize = 768 * 1024;
-const PAGE_ROWS: usize = 256;
+pub(crate) const PAGE_ROWS: usize = 256;
 
 pub struct RuntimeService {
     pub(crate) db: Db,
@@ -424,7 +424,7 @@ impl RuntimeService {
     }
 }
 
-fn json_bytes<T: serde::Serialize>(value: &T) -> R<usize> {
+pub(crate) fn json_bytes<T: serde::Serialize>(value: &T) -> R<usize> {
     Ok(serde_json::to_vec(value)
         .internal("measure execution list")?
         .len())

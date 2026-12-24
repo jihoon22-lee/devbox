@@ -274,6 +274,8 @@ impl RuntimeService {
         call: Call,
     ) -> Flight {
         let (send, done) = watch::channel(None);
+        // Before the spawn: the read must not begin ahead of its own mark.
+        let started = Instant::now();
         let service = self.clone();
         tokio::spawn(async move {
             let read = async {
@@ -303,7 +305,7 @@ impl RuntimeService {
             send.send_replace(Some(read));
         });
         Flight {
-            started: Instant::now(),
+            started,
             rev: call.rev,
             done,
         }
@@ -370,21 +372,23 @@ impl RuntimeService {
         let approval = matches!(state.trust, TrustPreviewStatus::ApprovalRequired);
         let mut defs = Vec::with_capacity(merged.defs.len());
         for definition in &merged.defs {
-            let (group, target, schedule) = match &definition.def {
-                RunDef::Service(d) => (OverviewGroup::Service, &d.id, None),
-                RunDef::Task(d) => (OverviewGroup::Task, &d.id, None),
+            let (group, schedule) = match &definition.def {
+                RunDef::Service(_) => (OverviewGroup::Service, None),
+                RunDef::Task(_) => (OverviewGroup::Task, None),
                 RunDef::Schedule(d) => {
                     let Ok(encoded) = serde_json::to_string(definition) else {
                         return unavailable(UnavailableReason::Failed, "schedule");
                     };
-                    (OverviewGroup::Schedule, &d.task, Some((d.clone(), encoded)))
+                    (OverviewGroup::Schedule, Some((d.clone(), encoded)))
                 }
             };
+            // The order begins with the definition itself, as the scheduler's does.
+            let order = merged.order_for(definition.def.id());
             defs.push(CachedDef {
                 id: definition.def.id().into(),
                 group,
                 source: definition.source,
-                needs_approval: approval && merged.uses_project_file(&merged.order_for(target)),
+                needs_approval: approval && merged.uses_project_file(&order),
                 schedule,
             });
         }

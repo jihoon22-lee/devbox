@@ -1,6 +1,7 @@
 //! Filters, pages and timing of `runtime.overview`.
 use crate::{
     overview_tests::{add, all, ask, claim, define, ids, put, schedule, service, stored, task},
+    service::PAGE_BYTES,
     service_tests::Fixture,
     *,
 };
@@ -65,6 +66,79 @@ async fn pages_come_from_one_read() {
     let renamed = ask(&f, all()).await.next_cursor;
     add(&f, "another").await;
     invalid_cursor(f.runs.overview(next(&renamed)).await);
+}
+
+#[tokio::test]
+async fn a_page_stays_within_its_byte_budget() {
+    let f = Fixture::new().await;
+    // Each row names its definition twice, so 256 of these would be 2 MiB.
+    let definition = "d".repeat(4_000);
+    put(
+        &f,
+        (0..200)
+            .map(|n| {
+                let id = format!("run-{n:03}");
+                stored(
+                    &id,
+                    &f.project,
+                    &definition,
+                    1,
+                    RunKind::Task,
+                    RunState::Running,
+                )
+            })
+            .collect(),
+    )
+    .await;
+
+    let mut listed = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = ask(&f, OverviewQuery { cursor, ..all() }).await;
+        let bytes = serde_json::to_vec(&page).expect("page").len();
+        assert!(bytes <= PAGE_BYTES, "{bytes}");
+        cursor = page.next_cursor.clone();
+        if cursor.is_some() {
+            // Full: one more row would not have fitted.
+            let row = serde_json::to_vec(&page.rows[0]).expect("row").len();
+            assert!(bytes + 2 * row > PAGE_BYTES, "{bytes}");
+            assert!(page.rows.len() < 256);
+        }
+        listed.extend(
+            page.rows
+                .into_iter()
+                .map(|row| row.run.expect("live").run.id),
+        );
+        if cursor.is_none() {
+            break;
+        }
+    }
+    let expected: Vec<_> = (0..200).map(|n| format!("run-{n:03}")).collect();
+    assert_eq!(listed, expected);
+}
+
+#[tokio::test]
+async fn a_snapshot_left_idle_for_thirty_seconds_is_dropped() {
+    let f = Fixture::new().await;
+    define(
+        &f,
+        &f.project,
+        (0..300).map(|n| task(&format!("t{n:03}"))).collect(),
+    )
+    .await;
+    let cursor = ask(&f, all()).await.next_cursor;
+    let next = || OverviewQuery {
+        cursor: cursor.clone(),
+        ..all()
+    };
+
+    f.runs.pages.age(std::time::Duration::from_secs(29));
+    // Using it starts the thirty seconds again.
+    ask(&f, next()).await;
+    f.runs.pages.age(std::time::Duration::from_secs(29));
+    ask(&f, next()).await;
+    f.runs.pages.age(std::time::Duration::from_secs(30));
+    invalid_cursor(f.runs.overview(next()).await);
 }
 
 #[tokio::test]
