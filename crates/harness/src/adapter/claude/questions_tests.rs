@@ -257,6 +257,47 @@ fn approving_a_plan_changes_the_chosen_permission() {
     assert_eq!(chosen(&drive.line(&says("default"))), []);
 }
 
+#[test]
+fn only_an_approved_plan_chooses_and_never_over_a_newer_choice() {
+    let set = |drive: &mut Drive, mode: &str| {
+        drive.command(Command::Set {
+            key: SettingKey::Permission,
+            value: Some(mode.into()),
+        })
+    };
+    let chose = |value: &str| Event::Chose {
+        key: SettingKey::Permission,
+        value: Some(value.into()),
+    };
+
+    // The user picked a permission after the approval: what the tool does later is not a choice.
+    let mut drive = working();
+    drive.line(&says("plan"));
+    answered(&mut drive, ChatChoice::AllowOnce);
+    set(&mut drive, "acceptEdits");
+    let step = drive.reply("set_permission_mode", json!({"mode": "acceptEdits"}));
+    assert_eq!(chosen(&step), []);
+    assert_eq!(chosen(&drive.line(&says("default"))), []);
+
+    // The pick was refused: what the approval led to still counts.
+    let mut drive = working();
+    drive.line(&says("plan"));
+    answered(&mut drive, ChatChoice::AllowOnce);
+    set(&mut drive, "default");
+    assert_eq!(chosen(&drive.line(&says("acceptEdits"))), []);
+    let step = drive.error("set_permission_mode", "no");
+    assert_eq!(chosen(&step), [chose("acceptEdits")]);
+
+    // A plan the tool entered while a pick waited is nothing the approval led to.
+    let mut drive = working();
+    set(&mut drive, "acceptEdits");
+    drive.line(&says("plan"));
+    answered(&mut drive, ChatChoice::AllowOnce);
+    let step = drive.error("set_permission_mode", "no");
+    assert_eq!(chosen(&step), []);
+    assert_eq!(chosen(&drive.line(&says("default"))), [chose("default")]);
+}
+
 /// What the card of a plan says comes after it.
 fn after(drive: &mut Drive) -> String {
     let step = drive.line(&asks("p", "ExitPlanMode", plan()));
@@ -271,6 +312,14 @@ fn after(drive: &mut Drive) -> String {
 
 fn comes(name: &str) -> String {
     format!("승인하면 계획 세우기를 끝내고 바로 시작합니다. 그 뒤의 권한은 \"{name}\"입니다.")
+}
+
+/// The rest of an opening into plan mode, which is entered from "default".
+fn entered(drive: &mut Drive) {
+    drive.reply("apply_flag_settings", json!({}));
+    drive.reply("set_permission_mode", json!({"mode": "default"}));
+    drive.reply("set_permission_mode", json!({"mode": "plan"}));
+    assert!(drive.is_open());
 }
 
 fn first_says(mode: &str) -> Value {
@@ -290,16 +339,13 @@ fn the_card_says_what_comes_after_the_plan() {
     for first in ["bypassPermissions", "plan", "plan"] {
         let mut drive = Drive::new(open(Some("plan")));
         drive.questions(first_says(first), settings());
-        drive.reply("apply_flag_settings", json!({}));
-        if first != "plan" {
-            drive.reply("set_permission_mode", json!({"mode": "default"}));
-            drive.reply("set_permission_mode", json!({"mode": "plan"}));
-        }
-        assert!(drive.is_open());
+        entered(&mut drive);
         assert_eq!(after(&mut turn(drive)), comes("실행 전에 묻기"), "{first}");
     }
 
-    let drive = Drive::opened_with(open(None), first_says("plan"), settings());
+    let mut drive = Drive::new(open(None));
+    drive.questions(first_says("plan"), settings());
+    entered(&mut drive);
     assert_eq!(after(&mut turn(drive)), comes("실행 전에 묻기"));
 
     let drive = Drive::opened_with(open(None), first_says("bypassPermissions"), settings());

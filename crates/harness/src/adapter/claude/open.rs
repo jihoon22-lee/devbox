@@ -505,7 +505,6 @@ impl Session {
 
     fn opened(&mut self, step: &mut Step) {
         self.0.phase = Phase::Opened;
-        self.opened_in_plan();
         self.0.stderr = String::new();
         let applied = self.0.settings.take().and_then(|settings| settings.applied);
         let effort = applied.and_then(|applied| applied.effort);

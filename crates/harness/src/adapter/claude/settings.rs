@@ -233,6 +233,8 @@ impl Session {
                 let answer: wire::ModeSet = serde_json::from_str(body).unwrap_or_default();
                 let held = answer.mode.as_ref() == Some(&sent);
                 if let Some(mode) = answer.mode {
+                    // A pick that was answered is newer than the approval of a plan.
+                    self.0.plan_approved = false;
                     step.events.push(Event::Reported(ReportedSettings {
                         permission: Some(permission(&mode)),
                         ..ReportedSettings::default()

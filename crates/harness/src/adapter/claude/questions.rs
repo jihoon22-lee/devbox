@@ -194,13 +194,6 @@ impl Session {
         }
     }
 
-    /// A tool that opened in plan mode was never heard in another: it asks before it runs.
-    pub(super) fn opened_in_plan(&mut self) {
-        if self.0.mode.as_deref() == Some("plan") && self.0.before_plan.is_none() {
-            self.0.before_plan = Some("default".to_owned());
-        }
-    }
-
     /// What the card of a plan says comes after it.
     pub(super) fn after_plan(&self) -> String {
         let after = match self.0.before_plan.as_deref() {
@@ -216,8 +209,9 @@ impl Session {
     }
 
     /// The tool changed its mode after the user approved a plan: that was the user's choice.
+    /// An approved plan never leads into a plan; the model can enter one by itself.
     pub(super) fn chose_by_plan(&mut self, step: &mut Step, mode: &str) {
-        if std::mem::take(&mut self.0.plan_approved) {
+        if mode != "plan" && std::mem::take(&mut self.0.plan_approved) {
             step.events.push(Event::Chose {
                 key: SettingKey::Permission,
                 value: open::rank(mode).map(|_| mode.to_owned()),
