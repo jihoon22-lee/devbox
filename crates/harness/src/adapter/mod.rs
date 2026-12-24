@@ -20,6 +20,7 @@ mod family;
 mod features;
 mod found;
 pub mod opencode;
+pub mod pi;
 mod probe;
 pub mod rpc;
 pub mod synthetic;
