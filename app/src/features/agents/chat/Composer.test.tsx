@@ -3,7 +3,7 @@ import type { ChatConversation, TimelineItem } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { draftOf, useDrafts, useSending } from "../detail/drafts";
 import { chatTask } from "../test-fixtures";
-import { forgetWindow, returns } from "./submission";
+import { forgetWindow, intoDraft, returns } from "./submission";
 import { button, commandLine, mount, names, type Props, row, turn } from "./test-composer";
 import { boxText, chatEditor, composeText, pasteText, pressKey, typeText } from "./testing";
 
@@ -446,6 +446,19 @@ test("a_pasted_slash_line_goes_as_text", async () => {
   await chat.sent(1);
   expect(chat.params().content).toEqual({ type: "text", text: "/usage 12% of the disk 이게 뭐지" });
 });
+
+test.each([["the list of commands is there"], ["the list is not there yet"]])(
+  "a_returned_command_is_sent_as_a_command, %s",
+  async (list) => {
+    const chat = await mount({ state: list.includes("not") ? {} : names("review", "usage") });
+    act(() => intoDraft("c", "/review a", "review"));
+    expect(boxText()).toBe("/review a");
+    expect(commandLine()).toBe("명령으로 보냅니다: /review 글로 바꾸기");
+    chat.press();
+    await chat.sent(1);
+    expect(chat.params().content).toEqual({ type: "command", name: "review", args: "a" });
+  },
+);
 
 /** A look at another tab. */
 async function awayAndBack(chat: Awaited<ReturnType<typeof mount>>, state: Partial<ChatConversation>) {

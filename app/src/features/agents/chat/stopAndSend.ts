@@ -82,7 +82,7 @@ export async function stopAndSend(client: RpcClient, feed: Feed, turn: string): 
     // The stop was refused or its answer was lost.
   } finally {
     // It was not sent now, but may have been before.
-    if (last.message === UNCONFIRMED) keep(task, draft.text, outAs(task, contentKey(draft.content)));
+    if (last.message === UNCONFIRMED) keep(task, draft, outAs(task, contentKey(draft.content)));
     release();
     markSending(task, false);
     put(task, last);

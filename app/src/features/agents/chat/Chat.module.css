@@ -301,18 +301,64 @@
   padding: 0 var(--space-3);
 }
 .queue {
-  max-height: 30%;
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  max-height: 40%;
   padding: var(--space-1) var(--space-3);
   border-top: 1px solid var(--border);
 }
-.queue ul {
+.queue > * {
+  flex: none;
+}
+.queue > .note {
   margin: 0;
-  padding: 0;
+}
+/* Its head and what was refused stay in sight. */
+.queue > ul {
+  flex: 0 1 auto;
+  min-height: 0;
+  /* Room for the outline of what has the focus. */
+  margin: 0 -3px;
+  padding: 0 3px;
+  overflow: auto;
   list-style: none;
 }
 .queue li {
   padding: var(--space-1) 0;
+}
+.queue .status {
+  align-items: center;
+}
+/* A reserved instruction: its first lines, or all of it. */
+.reserved {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.start,
+.whole {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.start {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.whole {
+  max-height: 12lh;
+  overflow: auto;
+}
+/* What became of the instruction that is being edited. */
+.place:not(:empty) {
+  max-height: 4lh;
+  margin-bottom: var(--space-1);
+  overflow: auto;
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .process {
   display: flex;

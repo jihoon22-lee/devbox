@@ -54,6 +54,19 @@ export function useFates(feed: Feed, instructions: string[]) {
   return fates.split(",") as ReturnType<Feed["gone"]>[];
 }
 
+/** The text `instruction` went out with, while its row is held. */
+export function sentTextOf(feed: Feed, instruction: string): string | undefined {
+  const bodyAt = (position: number) => feed.row(position)?.body;
+  const at = feed.positions().findLast((position) => {
+    const body = bodyAt(position);
+    return body?.kind === "user" && body.instruction === instruction;
+  });
+  const body = at === undefined ? undefined : bodyAt(at);
+  return body?.kind === "user" ? body.text : undefined;
+}
+export const useSentText = (feed: Feed, instruction: string) =>
+  usePart(feed, "rows", () => sentTextOf(feed, instruction));
+
 /** A preparation command is running. */
 export function usePreparing(feed: Feed): boolean {
   const at = usePart(feed, "rows", () =>

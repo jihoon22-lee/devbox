@@ -113,6 +113,13 @@ test("ending a conversation sends no confirmation first", async () => {
   expect(await sent(wire, "agents.close", 2)).toEqual({ id: "a1", stopRunning: true, confirmed: "s1" });
 });
 
+test("ending a conversation tells of the reserved instructions that will not go out", async () => {
+  await show({ ...inPlace, chat: { ...inPlace.chat!, waiting: 2 } });
+  await fromMenu("세션 끝내기");
+  const confirm = await screen.findByRole("dialog", { name: "세션 끝내기 · 작업 a1" });
+  expect(confirm).toHaveAccessibleDescription(/지시할 수 없습니다\. 예약한 지시 2개는 보내지 않습니다\. 폴더와 파일은/);
+});
+
 test("a command-line task sends its merge without a confirmation of running work", async () => {
   const { wire } = await show({ ...task("a1", "review"), toolExited: true });
   await userEvent.click(screen.getByRole("button", { name: "병합" }));

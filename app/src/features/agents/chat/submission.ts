@@ -16,8 +16,12 @@ export interface Submission {
   how: SendHow;
 }
 type Sent = Submission & { task: string; hash: string };
-/** An instruction on its way back to the draft. */
-type Returning = { task: string; instruction: string; text: string };
+/** A text on its way back to the draft, with the name of the command it was. */
+interface Back {
+  text: string;
+  command?: string;
+}
+type Returning = Back & { task: string; instruction: string };
 interface Book {
   sent: Sent[];
   back: Returning[];
@@ -130,29 +134,39 @@ export function known(task: string, ids: string[]): { requestId: string; hash: s
 }
 
 /** Kept before the daemon is asked to take an instruction back: afterwards its text is nowhere else. */
-export function returning(task: string, instruction: string, text: string): void {
+export function returning(task: string, instruction: string, text: string, command?: string): void {
   const book = read();
   const back = book.back.filter((entry) => entry.task !== task || entry.instruction !== instruction);
-  write({ ...book, back: [...back, { task, instruction, text }] });
+  write({ ...book, back: [...back, { task, instruction, text, command }] });
   asked.add(instruction);
 }
 
 export const askedHere = (instruction: string) => asked.has(instruction);
 
 /** Takes the text out. */
-export function returned(task: string, instruction: string): string | undefined {
+export function returned(task: string, instruction: string): Back | undefined {
   const book = read();
   const found = book.back.find((entry) => entry.task === task && entry.instruction === instruction);
   if (found) write({ ...book, back: book.back.filter((entry) => entry !== found) });
   asked.delete(instruction);
-  return found?.text;
+  return found && { text: found.text, command: found.command };
 }
 
 /** The texts of this task that are still on their way. */
-export function returns(task: string): { instruction: string; text: string }[] {
+export function returns(task: string): (Back & { instruction: string })[] {
   return read()
     .back.filter((entry) => entry.task === task)
-    .map(({ instruction, text }) => ({ instruction, text }));
+    .map(({ instruction, text, command }) => ({ instruction, text, command }));
+}
+
+/**
+ * The one way a text comes back into the draft: from the queue, or because it did not go. Only an empty draft can take
+ * it as a command.
+ */
+export function intoDraft(task: string, text: string, command?: string): void {
+  const drafts = useDrafts.getState();
+  if (drafts.text[task]?.trim()) putLast(task, text);
+  else drafts.write(task, text, command === undefined ? { origin: "outside" } : { name: command, origin: "typed" });
 }
 
 /**
@@ -197,11 +211,12 @@ export function outgoing(task: string): Outgoing {
  * `requestId` it certainly did not go, and is added to the draft. With the one it may have arrived with, the queue's
  * list has it and says so. Answers whether it is there.
  */
-export function keep(task: string, text: string, requestId?: string): boolean {
+export function keep(task: string, { content, text }: Omit<Outgoing, "version">, requestId?: string): boolean {
   const now = draftOf(task).text.trim();
   if (now.startsWith(text) || now.endsWith(text)) return false;
-  if (requestId === undefined) putLast(task, text);
-  else returning(task, requestId, text);
+  const command = content.type === "command" ? content.name : undefined;
+  if (requestId === undefined) intoDraft(task, text, command);
+  else returning(task, requestId, text, command);
   return requestId !== undefined;
 }
 
@@ -212,10 +227,11 @@ export function keep(task: string, text: string, requestId?: string): boolean {
  */
 export async function post(
   task: string,
-  { content, text, version }: Outgoing,
+  { version, ...out }: Outgoing,
   how: SendHow,
   call: (request: Pick<SubmitInstruction, "requestId" | "content" | "how">) => Promise<QueuedInstruction | undefined>,
 ): Promise<{ how: SendHow } | { notice: Notice } | undefined> {
+  const { content } = out;
   const draft = draftOf(task);
   if (content.type === "command" && draft.late && draft.version === version) {
     // From here on the mark is the draft's own: a window that is opened anew repeats the command too.
@@ -234,13 +250,13 @@ export async function post(
     const row = await call({ requestId, content, how: way });
     // Cancelled: the text and its number stay for the next press.
     if (!row) {
-      keep(task, text, before);
+      keep(task, out, before);
       return undefined;
     }
     settled(requestId);
     const notice = row.state === "withdrawn" ? "withdrawn" : anew && row.state === "accepted" ? "repeated" : undefined;
     if (notice) {
-      keep(task, text);
+      keep(task, out);
       return { notice };
     }
     if (draftOf(task).version === version) useDrafts.getState().set(task, "");
@@ -251,6 +267,6 @@ export async function post(
     if (!lost) settled(requestId);
     // Seen to have arrived already: nothing is left to confirm.
     else if (!pending(requestId)) return undefined;
-    return { notice: { error, requestId, listed: keep(task, text, lost ? requestId : undefined) } };
+    return { notice: { error, requestId, listed: keep(task, out, lost ? requestId : undefined) } };
   }
 }
