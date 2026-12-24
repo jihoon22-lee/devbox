@@ -360,7 +360,6 @@ fn a_file_the_command_names_cannot_be_left_out() {
     let commands = [
         ("claude", true, vec![]),
         ("claude --mcp-config=/x/a.json", true, vec![]),
-        ("claude --settings '{\"a\": 1}'", true, vec![]),
         ("claude --plugin-dir ~/p", true, vec![]),
         ("claude --setting-sources project", true, vec![]),
         (
@@ -375,18 +374,6 @@ fn a_file_the_command_names_cannot_be_left_out() {
         ),
         ("claude --settings=own.json", false, vec!["w/own.json"]),
         (own.as_str(), false, vec!["w/own.json"]),
-        ("claude --plugin-dir \"plug\"", false, vec!["w/plug"]),
-        // One word to a shell, though it has a space.
-        (
-            "claude --settings \"my settings.json\"",
-            false,
-            vec!["w/my settings.json"],
-        ),
-        (
-            "sh -c 'claude --settings own.json'",
-            false,
-            vec!["w/own.json"],
-        ),
     ];
     // What is not there yet cannot be left out either.
     for (command, without, _) in &commands {
@@ -394,14 +381,7 @@ fn a_file_the_command_names_cannot_be_left_out() {
         assert_eq!(trust.without, *without, "{command}");
         assert_eq!(trust.files, Vec::<PathBuf>::new(), "{command}");
     }
-    for file in [
-        "w/tools.json",
-        "w/b.json",
-        "w/own.json",
-        "w/plug/x",
-        "w/opus",
-        "w/my settings.json",
-    ] {
+    for file in ["w/tools.json", "w/b.json", "w/own.json", "w/opus"] {
         write(&root, file, "");
     }
     write(&root, "home/p/x", "");
@@ -543,24 +523,6 @@ fn a_named_link_that_leaves_the_folder_counts() {
         let trust = look(&root, "w", None, &command);
         assert!(!trust.without, "{name}");
         assert_eq!(relative(&root, &trust), [format!("w/{name}")], "{name}");
-    }
-}
-
-#[test]
-fn a_named_value_with_a_variable_is_asked_about() {
-    let (_keep, root) = root();
-    fs::create_dir_all(root.join("w")).expect("folder");
-    for command in [
-        "claude --settings $PWD/tools.json",
-        "claude --mcp-config \"${PWD}/tools.json\"",
-    ] {
-        let trust = look(&root, "w", None, command);
-        assert!(!trust.without, "{command}");
-        assert_eq!(trust.files, Vec::<PathBuf>::new(), "{command}");
-        write(&root, "w/tools.json", "");
-        let trust = look(&root, "w", None, command);
-        assert_eq!(relative(&root, &trust), ["w/tools.json"], "{command}");
-        fs::remove_file(root.join("w/tools.json")).expect("removed");
     }
 }
 

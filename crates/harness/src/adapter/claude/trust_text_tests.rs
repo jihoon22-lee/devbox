@@ -232,56 +232,67 @@ fn the_usual_layouts_do_not_list_git() {
     assert_eq!(found(&root, "s"), Vec::<String>::new());
 }
 
-/// Commands that name nothing of the folder: nobody is asked.
+/// Plain commands: the words are what they say, and only what is in the folder is asked about.
 #[test]
-fn a_command_that_names_nothing_of_the_folder_asks_nothing() {
+fn a_plain_command_is_read_as_written() {
     let (_keep, root) = root();
-    fs::create_dir_all(root.join("w")).expect("folder");
-    let json = r#"{"mcpServers": {"a": {"command": "x", "args": ["*"]}}}"#;
-    for command in [
-        "claude",
-        "claude --model x",
-        "claude --settings ~/.claude/work.json",
-        "claude --settings=$HOME/work.json",
-        "claude --mcp-config \"${HOME}/a.json\"",
-        "claude --mcp-config '{\"mcpServers\":{}}'",
-        "FOO=$BAR claude",
-        &format!("claude --mcp-config '{json}'"),
-        &format!("claude --mcp-config='{json}' --model opus"),
-    ] {
+    for file in ["w/a.json", "w/b.json", "p/plugin", "home/x.json"] {
+        write(&root, file, "");
+    }
+    let rows: [(&str, bool, &[&str]); 9] = [
+        ("claude", true, &[]),
+        ("claude --model opus", true, &[]),
+        ("FOO=$BAR claude", true, &[]),
+        ("claude --settings /etc/x.json", true, &[]),
+        ("claude --settings ~/x.json", true, &[]),
+        (
+            "CLAUDE_CONFIG_DIR=/a/b claude\t--settings /etc/x.json",
+            true,
+            &[],
+        ),
+        (
+            "FOO=1 claude --mcp-config a.json b.json",
+            false,
+            &["w/a.json", "w/b.json"],
+        ),
+        ("/usr/bin/claude --plugin-dir=../p", false, &["w/../p"]),
+        ("claude --settings c.json", false, &[]),
+    ];
+    for (command, without, files) in rows {
         let trust = look(&root, "w", command).expect("readable");
-        assert!(trust.without, "{command}");
-        assert_eq!(listed(&root, &trust), Vec::<String>::new(), "{command}");
+        assert_eq!(trust.without, without, "{command}");
+        assert_eq!(listed(&root, &trust), files, "{command}");
     }
 }
 
-/// What a shell would do with these is not worked out: the user is shown what is written.
+/// Anything else is not worked out: the user is shown what is written from each option on.
 #[test]
 fn a_command_that_is_not_plain_is_asked_about() {
     let (_keep, root) = root();
     fs::create_dir_all(root.join("w")).expect("folder");
     for command in [
-        "claude --settings $MINE",
-        "claude --settings \"$MINE\"",
-        "claude --settings $HOME/$MINE",
-        "claude --settings `which`",
+        "bash -c 'claude --settings own.json; true'",
+        "sh -c 'cd sub && claude --settings own.json'",
+        "bash -c 'claude --settings \"own file.json\"'",
+        "claude --settings '$HOME/own.json'",
+        "claude --settings \"~/own.json\"",
+        "claude --settings=~/own.json",
+        "claude\u{3000}--settings own.json",
+        "claude --settings own\u{3000}.json",
+        "env --chd=sub claude --settings own.json",
+        "env -Csub claude --settings own.json",
+        "X=/p/claude env --chdir=sub claude --settings own.json",
+        "npx claude --settings own.json",
+        "cd sub && claude --settings own.json",
+        "claude 2>&- --settings own.json",
+        "claude --settings $PWD/own.json",
         "claude --settings *.json",
-        "claude --settings own?.json",
-        "claude --settings own[1].json",
-        "claude --settings {a,b}.json",
-        "claude --settings ~bob/x.json",
-        "claude --settings $'x\\'y'",
-        "claude --mcp-config <(cat servers)",
-        "claude --settings /x;true",
-        "cd sub && claude --settings /x",
-        "claude 2>&- --settings /x",
-        "claude --settings /x | cat",
-        "claude --settings my\\ file",
-        "claude --settings /x # note",
-        "claude\n--settings /x",
-        "env -C sub claude --settings /x",
-        "env -Csub claude --settings /x",
-        "env --chdir=sub claude --settings /x",
+        "claude --settings ~bob/own.json",
+        "claude --settings a~/own.json",
+        "claude --mcp-config '{\"mcpServers\":{}}'",
+        "claude  --settings own.json",
+        "claude\n--settings own.json",
+        "mytool --settings own.json",
     ] {
         let trust = look(&root, "w", command).expect("readable");
         assert!(!trust.without, "{command}");
@@ -289,11 +300,31 @@ fn a_command_that_is_not_plain_is_asked_about() {
         let written = &command[from.expect("an option")..];
         assert_eq!(listed(&root, &trust), [format!("w/{written}")], "{command}");
     }
-    // One entry for each option.
-    let command = "claude --plugin-dir $A --settings b";
+    // One entry for each option, also for one that stands before the tool.
+    let command = "X=--plugin-dir claude --settings b";
     let trust = look(&root, "w", command).expect("readable");
     assert_eq!(
         listed(&root, &trust),
-        ["w/--plugin-dir $A --settings b", "w/--settings b"]
+        ["w/--plugin-dir claude --settings b", "w/--settings b"]
     );
+}
+
+#[test]
+fn a_line_separator_in_a_path_is_not_plain() {
+    for separator in ['\u{2028}', '\u{2029}'] {
+        let (_keep, root) = root();
+        let name = format!("g{separator}h");
+        fs::create_dir_all(root.join("w").join(&name)).expect("folder");
+        write(&root, "w/.git", format!("gitdir: {name}\n"));
+        assert_eq!(found(&root, "w"), ["w/.git"]);
+    }
+}
+
+#[test]
+fn a_commondir_link_that_leads_nowhere_is_asked_about() {
+    let (_keep, root) = root();
+    write(&root, "w/.git", "gitdir: g\n");
+    fs::create_dir_all(root.join("w/g")).expect("folder");
+    symlink("gone", root.join("w/g/commondir")).expect("link");
+    assert_eq!(found(&root, "w"), ["w/.git"]);
 }

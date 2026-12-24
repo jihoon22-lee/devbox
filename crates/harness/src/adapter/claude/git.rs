@@ -49,6 +49,8 @@ impl GitWays {
             if git.passes_proc(&file)? {
                 continue;
             }
+            // A link to nothing may lead somewhere for another program.
+            git.unsure |= seen(&file)? == Seen::Unsure;
             let Some(text) = small_file(&file)? else {
                 continue;
             };
@@ -130,7 +132,10 @@ impl GitWays {
         if let Some(written) = written
             && std::str::from_utf8(written).is_ok_and(|written| {
                 !written.is_empty()
-                    && !written.contains(char::is_control)
+                    // Some programs end a line at the two separators too.
+                    && !written.contains(|c: char| {
+                        c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
+                    })
                     && written == trimmed_text(written)
             })
         {
