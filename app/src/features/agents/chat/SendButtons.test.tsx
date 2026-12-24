@@ -222,6 +222,26 @@ describe.each<[string, Props["state"], string]>([
   });
 });
 
+test.each([
+  ["withdrawn", "앞서 되돌린 지시라 보내지 않았습니다. 다시 누르면 새로 보냅니다."],
+  ["accepted", "이미 보낸 지시라 보내지 않았습니다. 다시 누르면 새로 보냅니다."],
+] as const)("a number that is %s already leaves its text behind the new draft, and says so", async (state, why) => {
+  const chat = await mount();
+  chat.type("보낼 글");
+  chat.press();
+  await chat.sent(1);
+  await chat.lose();
+  // Written again, so it may be meant as a second instruction.
+  chat.type("다른 글");
+  chat.type("보낼 글");
+  chat.press();
+  await chat.sent(2);
+  chat.type("다시 쓴 글");
+  await chat.answer({ state });
+  expect(boxText()).toBe("다시 쓴 글\n\n보낼 글");
+  expect(screen.getByRole("alert").textContent).toBe(`${why} 앞의 글은 지금 쓰던 글 끝에 넣었습니다.`);
+});
+
 type Mounted = Awaited<ReturnType<typeof mount>>;
 test.each<[string, (chat: Mounted) => Promise<void>, string]>([
   ["a refusal", (chat) => chat.refuse("agents.turn_running"), "보낼 글"],
