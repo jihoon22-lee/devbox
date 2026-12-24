@@ -1,7 +1,7 @@
 //! The turns of a conversation and what is in them. It writes no command.
 
 use super::handed::Handed;
-use super::items::{Call, Fill, ToolLine, ToolResult};
+use super::items::{Call, Draw, Fill, ToolLine, ToolResult};
 use super::wire::{Line, odd, said};
 use super::{fail, message};
 use crate::adapter::{Event, ItemUpdate, Open, Step, TurnBy, TurnEnd};
@@ -274,7 +274,7 @@ impl Talk {
     }
 
     /// `tool_execution_start`.
-    pub fn begin(&mut self, step: &mut Step, line: &ToolLine) {
+    pub fn begin(&mut self, step: &mut Step, line: &ToolLine, draw: Draw) {
         self.accept_first(step);
         let id = short_id(&line.tool_call_id);
         if let Some(earlier) = self.calls.remove(&id) {
@@ -284,7 +284,7 @@ impl Talk {
             });
         }
         let (key, turn) = self.next_key();
-        let call = Call::started(step, line, &self.folder, key, turn);
+        let call = Call::started(step, line, &self.folder, draw, key, turn);
         self.calls.insert(id, call);
     }
 
@@ -353,6 +353,12 @@ impl Talk {
         );
     }
 
+    /// A closed item that belongs to no turn, also while one is open.
+    pub fn aside(&mut self, step: &mut Step, body: ChatItemBody) {
+        let key = self.own_key();
+        tell(step, key, None, false, body);
+    }
+
     /// Our id of a request the tool asked with `id`.
     pub fn request_id(&self, id: &str) -> String {
         format!("g{}-{}", self.generation, short_id(id))
@@ -369,11 +375,13 @@ impl Talk {
                 turn.items += 1;
                 (format!("{}/{}", turn.id, turn.items), Some(turn.id.clone()))
             }
-            None => {
-                self.items += 1;
-                (format!("g{}/{}", self.generation, self.items), None)
-            }
+            None => (self.own_key(), None),
         }
+    }
+
+    fn own_key(&mut self) -> String {
+        self.items += 1;
+        format!("g{}/{}", self.generation, self.items)
     }
 
     /// The tool has the instruction that opened the turn: it said its text, or it answers it and

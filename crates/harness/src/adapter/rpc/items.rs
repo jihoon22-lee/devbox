@@ -46,6 +46,10 @@ pub struct ToolResult {
 /// Puts a finished result into the item the call was started with. Each tool has its own.
 pub type Fill = fn(&mut ChatItemBody, &ToolResult);
 
+/// The item of a starting call where a tool differs from what `Talk::begin` draws. `None`: as it
+/// draws it.
+pub type Draw = fn(&ToolLine, folder: &Path) -> Option<ChatItemBody>;
+
 /// A call that has not ended.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -68,11 +72,13 @@ impl Call {
         step: &mut Step,
         line: &ToolLine,
         folder: &Path,
+        draw: Draw,
         key: String,
         turn: Option<String>,
     ) -> Self {
         let args = line.args.as_deref().map(RawValue::get);
-        let mut body = body(&line.tool_name, args, folder);
+        let drawn = draw(line, folder);
+        let mut body = drawn.unwrap_or_else(|| body(&line.tool_name, args, folder));
         body.bound();
         let mut input = args.unwrap_or_default().to_owned();
         input.truncate(input.floor_char_boundary(MAX_INPUT));
@@ -178,16 +184,20 @@ struct Args {
     content: Option<String>,
 }
 
-/// Where a path of a tool is: in the work folder, unless it names another place by itself.
-fn placed(folder: &Path, path: &str) -> String {
-    let scheme = path.split_once("://").is_some_and(|(name, _)| {
+/// Whether this is `<name>://…`, which names no file of the folder.
+pub fn addressed(path: &str) -> bool {
+    path.split_once("://").is_some_and(|(name, _)| {
         let of_a_scheme = |byte: u8| byte.is_ascii_alphanumeric() || b"+.-".contains(&byte);
         !name.is_empty() && name.bytes().all(of_a_scheme)
-    });
-    if scheme || path.starts_with('~') {
-        path.to_owned()
+    })
+}
+
+/// The path as it is shown: joined to the folder when it is relative; `~…` and `<name>://…` stay.
+pub fn path(folder: &Path, said: &str) -> String {
+    if addressed(said) || said.starts_with('~') {
+        said.to_owned()
     } else {
-        folder.join(path).to_string_lossy().into_owned()
+        folder.join(said).to_string_lossy().into_owned()
     }
 }
 
@@ -200,9 +210,9 @@ fn body(name: &str, args: Option<&str>, folder: &Path) -> ChatItemBody {
         .and_then(|args| serde_json::from_str(args).ok())
         .unwrap_or_default();
     let status = ItemStatus::Running;
-    let file = |path: &str, change, diff: String| ChatItemBody::Files {
+    let file = |said: &str, change, diff: String| ChatItemBody::Files {
         files: vec![ChatFile {
-            path: visible(&placed(folder, path)),
+            path: visible(&path(folder, said)),
             change,
             diff,
             left_out: 0,

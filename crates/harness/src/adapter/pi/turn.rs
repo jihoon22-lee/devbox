@@ -341,7 +341,7 @@ impl Session {
         match line.kind.as_str() {
             "agent_start" => self.run_started(step),
             "agent_settled" => self.settled(step, line),
-            "tool_execution_start" => talk.begin(step, &line.read()),
+            "tool_execution_start" => talk.begin(step, &line.read(), |_, _| None),
             "tool_execution_update" => {
                 let call: ToolLine = line.read();
                 talk.grow(step, &call.tool_call_id, &call.partial_result.text);

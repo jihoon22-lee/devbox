@@ -102,6 +102,13 @@ fn line(fields: Value, name: &str, id: &str) -> String {
     Value::Object(line).to_string()
 }
 
+/// The number of an id of ours: exactly "d<n>".
+pub fn number(id: &str) -> Option<u64> {
+    let number: u64 = id.strip_prefix('d')?.parse().ok()?;
+    // `parse` also reads "+2" and "02".
+    (id == format!("d{number}")).then_some(number)
+}
+
 impl Pipe {
     /// Writes `{"id":"d<n>","type":<name>,…fields}`, n from 1. Gives n.
     pub fn ask(&mut self, step: &mut Step, why: Why, name: &str, fields: Value) -> u64 {
@@ -141,11 +148,7 @@ impl Pipe {
 
     /// The number and the reason of the command with this id. Once.
     pub fn answered(&mut self, id: &str) -> Option<(u64, Why)> {
-        let number: u64 = id.strip_prefix('d')?.parse().ok()?;
-        // `parse` also reads "+2" and "02".
-        if id != format!("d{number}") {
-            return None;
-        }
+        let number = number(id)?;
         let Asked { why, write } = self.asked.remove(&number)?;
         self.heard = number;
         // These are answered in the order they reach the tool: one written before this state and
@@ -158,6 +161,14 @@ impl Pipe {
             });
         }
         Some((number, why))
+    }
+
+    /// The oldest command of this kind that waits for its response.
+    pub fn oldest(&self, what: impl Fn(&Why) -> bool) -> Option<(u64, &Why)> {
+        let mut asked = self.asked.iter();
+        asked
+            .find(|(_, asked)| what(&asked.why))
+            .map(|(number, asked)| (*number, &asked.why))
     }
 
     /// Stops waiting for the oldest command of this kind. Its response will say nothing.

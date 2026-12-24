@@ -392,11 +392,16 @@ impl Run<'_> {
         if msg["command"] == "get_state" && Some(at) != self.opening {
             return None;
         }
-        let asked = self
-            .lines
-            .iter()
-            .rfind(|(line, out)| *line < at && out["dir"] == "out" && out["msg"]["id"] == msg["id"])
-            .and_then(|(line, _)| self.converted.get(line));
+        let asked = self.asked_at(at, &msg["id"]);
+        // omp can answer one prompt twice, so its pairing is kept.
+        if msg["command"] == "prompt"
+            && self.family == Family::Omp
+            && let Some(id) = asked
+        {
+            let mut msg = msg.clone();
+            msg["id"] = id.as_str().into();
+            return Some(msg);
+        }
         let waits = |sent: &Value| match asked {
             Some(id) => sent["id"] == id.as_str(),
             None => sent["type"] == msg["command"],
@@ -474,6 +479,7 @@ pub(in crate::adapter) fn replay(family: Family, name: &str, play: &Play<'_>) ->
 
     let lines = run.lines.clone();
     let mut ended = false;
+    let mut left_open = false;
     let mut before = lines[0].1["ms"].as_u64().unwrap_or(0);
     for &(at, line) in &lines[1..] {
         run.at = at;
@@ -486,6 +492,8 @@ pub(in crate::adapter) fn replay(family: Family, name: &str, play: &Play<'_>) ->
                 }
                 let msg = if msg["type"] == "response" {
                     run.response(at, msg)
+                } else if msg["type"] == "prompt_result" {
+                    Some(run.resulted(msg))
                 } else {
                     if msg["type"] == "thinking_level_changed" {
                         run.level_changed(msg);
@@ -519,7 +527,9 @@ pub(in crate::adapter) fn replay(family: Family, name: &str, play: &Play<'_>) ->
                     run.step(input, at);
                 }
                 // A tool that ended while open owes nothing more, so this is asked before.
-                if run.opened {
+                // This recording ends with its turn still open.
+                left_open = family == Family::Omp && name == "steer_approval";
+                if run.opened && !left_open {
                     run.contract.finish().expect("nothing left open");
                 }
                 let code = msg["exit"].as_i64().and_then(|code| code.try_into().ok());
@@ -530,7 +540,7 @@ pub(in crate::adapter) fn replay(family: Family, name: &str, play: &Play<'_>) ->
             _ => {}
         }
     }
-    if (!ended || !run.opened)
+    if (!ended || !run.opened || left_open)
         && let Err(broken) = run.contract.finish()
     {
         panic!("{name}@{spawn}: {broken:?}");

@@ -10,7 +10,7 @@ use crate::adapter::rpc::pipe::{After, Why};
 use crate::adapter::rpc::settings::{ToolState, flags, wanted};
 use crate::adapter::rpc::wire::{Line, odd, said};
 use crate::adapter::rpc::{Record, message};
-use crate::adapter::{Event, FolderSettings, Open, OpenFailure, Place, Step};
+use crate::adapter::{Event, FolderSettings, Open, OpenFailure, Place, Step, TurnBy};
 use crate::model::text::visible;
 use crate::model::{NoticeCode, NoticeLevel, PermissionChoice, ReportedPermission};
 use serde::Deserialize;
@@ -311,6 +311,11 @@ impl Session {
             "thinking_level_changed" | "model_changed" | "retry_fallback_applied" if !opening => {
                 self.0.settings.changed(step, &mut self.0.pipe);
             }
+            "notice" => {
+                let told: Told = line.read();
+                self.notice(step, &told.level, &told.message);
+            }
+            _ if !opening => self.talked(step, &line),
             _ => {}
         }
     }
@@ -385,7 +390,7 @@ impl Session {
 
     fn response(&mut self, step: &mut Step, line: &Line<'_>) {
         let head: Head = line.read();
-        let Some((_, why)) = self.0.pipe.answered(&head.id) else {
+        let Some((number, why)) = self.0.pipe.answered(&head.id) else {
             return;
         };
         let error = (!head.success).then_some(head.error.as_str());
@@ -409,6 +414,9 @@ impl Session {
                 lists::models(step, &listed, self.0.standing.as_deref(), efforts);
             }
             Why::Stats if head.success => lists::totals(step, line),
+            Why::Prompt { instruction, .. } => {
+                self.prompted(step, number, instruction, line, error);
+            }
             _ => {}
         }
     }
@@ -432,6 +440,11 @@ impl Session {
         let mut reported = self.0.settings.begin(&state);
         reported.permission = Some(permission(&self.0.open));
         step.events.push(Event::Reported(reported));
+        // An extension started a run while omp was opening.
+        if state.is_streaming {
+            self.0.runs.running = true;
+            self.0.talk.start(step, TurnBy::Tool, false, None);
+        }
         let open = &self.0.open;
         if open.trust == FolderSettings::Without && open.conversation.is_none() {
             self.notice(step, "", WITHOUT);

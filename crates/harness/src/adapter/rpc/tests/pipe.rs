@@ -1,4 +1,4 @@
-use crate::adapter::rpc::pipe::{After, Pipe, Why};
+use crate::adapter::rpc::pipe::{After, Pipe, Why, number};
 use crate::adapter::{Event, Step, WriteKind};
 use crate::model::SettingKey;
 use serde_json::json;
@@ -153,4 +153,30 @@ fn an_answered_state_ends_the_wait_for_the_earlier_ones() {
     assert_eq!(pipe.answered("d1"), None);
     assert!(pipe.answered("d2").is_some());
     assert!(pipe.answered("d4").is_some());
+}
+
+#[test]
+fn the_oldest_command_of_a_kind_is_found() {
+    let mut pipe = Pipe::default();
+    let mut step = Step::default();
+    let prompt = |instruction: &str| Why::Prompt {
+        instruction: instruction.into(),
+        command: None,
+    };
+    pipe.ask(&mut step, Why::Stats, "get_session_stats", json!({}));
+    pipe.ask(&mut step, prompt("first"), "prompt", json!({}));
+    pipe.ask(&mut step, prompt("second"), "prompt", json!({}));
+    let is_prompt = |why: &Why| matches!(why, Why::Prompt { .. });
+    assert_eq!(pipe.oldest(is_prompt), Some((2, &prompt("first"))));
+    pipe.answered("d2");
+    assert_eq!(pipe.oldest(is_prompt), Some((3, &prompt("second"))));
+    assert_eq!(pipe.oldest(|why| *why == Why::Compact), None);
+}
+
+#[test]
+fn only_our_own_numbers_are_read() {
+    assert_eq!(number("d3"), Some(3));
+    for id in ["d03", "d+3", "D3", "3", "?", ""] {
+        assert_eq!(number(id), None, "{id}");
+    }
 }

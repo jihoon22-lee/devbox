@@ -263,8 +263,9 @@ fn each_run_opens_as_recorded() {
         .map(|(line, sent)| (*line, sent))
         .collect();
     let types: Vec<&Value> = written.iter().map(|(_, sent)| &sent["type"]).collect();
+    // What follows is of the turns.
     assert_eq!(
-        types,
+        types[..5],
         [
             "set_event_filter",
             "get_state",
@@ -311,12 +312,15 @@ fn each_run_opens_as_recorded() {
 
     let stats = run("stats", 1, |_| {});
     assert_eq!(chosen(stats.at(7)), [tokens(0, 0, 0), context(9731)]);
+    assert_eq!(chosen(stats.at(24)), [tokens(1000, 40, 0), context(1000)]);
+    assert_eq!(chosen(stats.at(57))[0], tokens(3000, 120, 0));
     let resumed = run("stats", 61, |open| {
         let id = "0f0e0d0c-1111-4222-8333-44445555bbbb";
         stored(open, id, "/fixture/1/a/b/work", true);
     });
     opened(&chosen(resumed.at(62)));
     assert_eq!(chosen(resumed.at(67))[0], tokens(3000, 120, 0));
+    assert_eq!(chosen(resumed.at(84))[0], tokens(4000, 160, 0));
     let cache = run("cache", 1, |_| {});
     assert_eq!(chosen(cache.at(22))[0], tokens(1000, 40, 400));
 }

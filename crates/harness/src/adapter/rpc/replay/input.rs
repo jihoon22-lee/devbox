@@ -54,6 +54,7 @@ impl Run<'_> {
             turn: String::new(),
             content: content(&text(&msg["message"])),
         };
+        let omp = self.family == Family::Omp;
         let (key, value) = match msg["type"].as_str()? {
             "prompt" if msg["streamingBehavior"].is_null() => {
                 return Some(Command::Instruct {
@@ -62,10 +63,12 @@ impl Run<'_> {
                     settings: ChosenSettings::default(),
                 });
             }
-            "prompt" if msg["streamingBehavior"] == "steer" => return Some(steer()),
-            "steer" => return Some(steer()),
-            // omp's adapter does not compact yet, so nothing would end it.
-            "compact" if self.family != Family::Omp => return Some(Command::Compact),
+            // omp's adapter does not steer or compact yet: nothing would end these.
+            "prompt" if !omp && msg["streamingBehavior"] == "steer" => return Some(steer()),
+            "steer" if !omp => return Some(steer()),
+            "compact" if !omp => return Some(Command::Compact),
+            // omp's adapter does not stop or answer yet.
+            "abort" | "abort_and_restore_queue" | "extension_ui_response" if omp => return None,
             // Emptying the queue and then stopping is one press of the user.
             "abort" if self.wrote_last == "clear_queue" => return None,
             "abort" | "clear_queue" => {
@@ -87,6 +90,23 @@ impl Run<'_> {
             key,
             value: Some(value),
         })
+    }
+
+    /// A `prompt_result` of omp, with the id of the command of ours that the recorded line of its
+    /// prompt was turned into, else one that is none of ours.
+    pub(super) fn resulted(&self, msg: &Value) -> Value {
+        let asked = self.asked_at(self.at, &msg["id"]);
+        let mut msg = msg.clone();
+        msg["id"] = asked.map_or("?", String::as_str).into();
+        msg
+    }
+
+    /// The id of what the adapter wrote for the latest recorded line before `at` with this id.
+    pub(super) fn asked_at(&self, at: usize, id: &Value) -> Option<&String> {
+        self.lines
+            .iter()
+            .rfind(|(line, out)| *line < at && out["dir"] == "out" && out["msg"]["id"] == *id)
+            .and_then(|(line, _)| self.converted.get(line))
     }
 
     /// The answer of a dialog that is still open for the adapter.

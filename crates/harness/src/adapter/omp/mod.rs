@@ -1,15 +1,21 @@
 //! `omp --mode rpc-ui`: JSON lines over pipes, one conversation per process.
 
+mod items;
 mod open;
 mod own;
 pub mod trust;
+mod turn;
 
+#[cfg(test)]
+mod item_tests;
 #[cfg(test)]
 mod open_tests;
 #[cfg(test)]
 mod own_tests;
 #[cfg(test)]
 mod trust_tests;
+#[cfg(test)]
+mod turn_tests;
 
 use super::rpc::Complaint;
 use super::rpc::dialogs::Dialogs;
@@ -170,6 +176,11 @@ struct State {
     talk: Talk,
     #[serde(default)]
     dialogs: Dialogs,
+    #[serde(default)]
+    runs: turn::Runs,
+    /// The input of the tool is being closed.
+    #[serde(default)]
+    closed: bool,
 }
 
 impl State {
@@ -191,6 +202,8 @@ impl State {
             jobs: false,
             talk,
             dialogs: Dialogs::default(),
+            runs: turn::Runs::default(),
+            closed: false,
         }
     }
 }
@@ -225,9 +238,18 @@ impl Adapter for Session {
                     self.0.settings.set(&mut step, &mut self.0.pipe, key, value);
                 }
             }
-            // Turns are not read yet.
+            Input::Do(Command::Instruct { id, content, .. }) => {
+                // A value of `settings` that applies by itself has already been set.
+                if self.0.phase == Phase::Opened {
+                    self.instruct(&mut step, id, &content);
+                }
+            }
+            // The other actions are not read yet.
             Input::Do(_) => {}
-            Input::Close => step.process = Some(ProcessStep::CloseInput),
+            Input::Close => {
+                self.0.closed = true;
+                step.process = Some(ProcessStep::CloseInput);
+            }
             Input::Ended { .. } => self.ended(&mut step),
             Input::Lost | Input::TooLong { .. } | Input::Wake => {}
         }

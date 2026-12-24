@@ -2,6 +2,7 @@
 
 use super::{Drive, FRESH, open, state, written};
 use crate::adapter::omp::Omp;
+use crate::adapter::omp::turn_tests::read::{fed, instruct, response};
 use crate::adapter::rpc::replay::{Play, replay, runs};
 use crate::adapter::*;
 use crate::model::SettingKey;
@@ -60,7 +61,11 @@ fn a_saved_state_without_a_later_field_still_loads() {
         Stream::Out,
         json!({"type": "notice", "level": "error", "message": "x"}),
     );
-    for drive in [before, after, failing] {
+    let mut taken = Drive::ready(open());
+    taken.told(state(FRESH));
+    let sent = instruct(&mut taken, "i1", "go");
+    fed(&mut taken, response(&sent));
+    for drive in [before, after, failing, taken] {
         let saved = drive.adapter.save();
         let fields: serde_json::Map<String, Value> =
             serde_json::from_str(&saved.state).expect("an object");
