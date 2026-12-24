@@ -24,6 +24,25 @@ pub const STORED: [&str; 7] = [INSTRUCTION, ANSWER, TITLE, FOLDER, COMMAND, STDE
 /// How many times [`walk`] starts the tool.
 pub const LAUNCHES: u32 = 3;
 
+/// A conversation that is over.
+pub struct Walked {
+    pub id: String,
+    /// The tool's own number of it.
+    conversation: String,
+}
+
+impl Walked {
+    /// No line of `text` tells what was said or which conversation of the tool's it was.
+    pub fn untold(&self, place: &str, text: &[u8]) {
+        for line in text.split(|byte| *byte == b'\n') {
+            let shown = String::from_utf8_lossy(line).replace('\0', " ");
+            let told = found(line);
+            assert!(told.is_empty(), "{place}: {shown}");
+            assert!(!shown.contains(&self.conversation), "{place}: {shown}");
+        }
+    }
+}
+
 /// The markers that `text` holds.
 pub fn found(text: &[u8]) -> Vec<&'static str> {
     let holds = |marker: &&str| {
@@ -107,7 +126,7 @@ fn no_start_file(chat: &Chat, id: &str, generation: u32) {
 /// tool die, opens it again, fails to open it a third time, and ends the conversation. The tool
 /// runs [`LAUNCHES`] times.
 /// The folder of `chat` must be named with [`FOLDER`].
-pub async fn walk(chat: &Chat, client: &Client) -> String {
+pub async fn walk(chat: &Chat, client: &Client) -> Walked {
     assert!(chat.folder.ends_with(FOLDER));
     chat.write_script(talkative());
     let mut request = chat.request(INSTRUCTION);
@@ -152,8 +171,11 @@ pub async fn walk(chat: &Chat, client: &Client) -> String {
     })
     .await;
     no_start_file(chat, &id, LAUNCHES);
-    let failure = chat.record().await["failure"].clone();
+    let record = chat.record().await;
+    let failure = &record["failure"];
     assert_eq!(failure["why"]["message"], STDERR, "{failure}");
+    let conversation = record["conversation"]["id"].as_str().expect("the tool's");
+    let conversation = conversation.to_owned();
     let closed = ends(client, "agents.close", &id, false).await;
     assert_eq!(closed["state"], "closed");
     let received = chat.received();
@@ -163,5 +185,5 @@ pub async fn walk(chat: &Chat, client: &Client) -> String {
             .any(|line| line.to_string().contains(SECRET)),
         "the tool got the secret"
     );
-    id
+    Walked { id, conversation }
 }

@@ -408,6 +408,35 @@ fn an_older_daemon_refuses_the_new_schema() {
     assert_eq!(dump(&backup), records);
 }
 
+/// The way back of the guide. A copy would leave the backup in its place, and the next update would
+/// keep that one instead of what the older daemon has written since.
+#[test]
+fn a_backup_moved_into_place_is_made_anew_at_the_next_upgrade() {
+    let records = fixture();
+    let owned = OwnedDb::schema_three(&records);
+    drop(owned.upgrade());
+    let database = owned.root.path().join("devbox.db");
+    let backup = owned.backups().join("devbox-pre-test.db");
+    // The last connection takes the log away: left here, it would be read into the moved file.
+    let log = owned.root.path().join("devbox.db-wal");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while log.exists() {
+        assert!(std::time::Instant::now() < deadline, "the database closes");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    std::fs::rename(&backup, &database).expect("moved into place");
+    drop(
+        owned
+            .open(schema_three())
+            .expect("the older daemon opens it"),
+    );
+    let later = "UPDATE agents_tasks SET updated_ms=updated_ms+1";
+    owned.connect().execute(later, []).expect("later work");
+    let since = dump(&owned.connect());
+    drop(owned.upgrade());
+    assert_eq!(dump(&Connection::open(backup).expect("backup")), since);
+}
+
 #[test]
 fn schema_five_keeps_the_tasks_and_reads_them_as_command_line_ones() {
     let records = fixture();

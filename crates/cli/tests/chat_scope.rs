@@ -476,14 +476,9 @@ async fn the_scope_journal_says_nothing() {
     std::fs::create_dir(&chat.folder).expect("work folder");
     chat.daemon.launch();
     let client = chat.daemon.client().await;
-    let id = private::walk(&chat, &client).await;
+    let walked = private::walk(&chat, &client).await;
     for generation in 1..=private::LAUNCHES {
-        let unit = AgentScope::unit(&chat.daemon.instance, &id, generation);
-        let journal = journal(&unit).await;
-        assert!(
-            private::found(&journal).is_empty(),
-            "{}",
-            String::from_utf8_lossy(&journal)
-        );
+        let unit = AgentScope::unit(&chat.daemon.instance, &walked.id, generation);
+        walked.untold("journal", &journal(&unit).await);
     }
 }

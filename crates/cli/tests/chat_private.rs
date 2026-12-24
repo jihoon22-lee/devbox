@@ -67,11 +67,10 @@ fn shown(arguments: &[u8]) -> String {
     String::from_utf8_lossy(arguments).replace('\0', " ")
 }
 
-/// No line of `text` has a marker.
-fn says_nothing(place: &str, text: &[u8]) {
-    for line in text.split(|byte| *byte == b'\n') {
-        assert!(found(line).is_empty(), "{place}: {}", shown(line));
-    }
+/// The host itself: `<devbox> --instance <instance> agent-host …`. What starts it has these words too,
+/// further back.
+fn is_host(arguments: &[u8]) -> bool {
+    arguments.split(|byte| *byte == 0).nth(3) == Some(b"agent-host")
 }
 
 #[tokio::test]
@@ -104,7 +103,7 @@ async fn nothing_of_a_conversation_is_logged_or_passed_in_arguments() {
     })
     .await;
     let client = chat.daemon.client().await;
-    let id = walk(&chat, &client).await;
+    let walked = walk(&chat, &client).await;
 
     // Before the daemon ends: closing the database empties its write-ahead log.
     let mut database = read(&chat.daemon.paths.db_path).expect("database");
@@ -123,27 +122,29 @@ async fn nothing_of_a_conversation_is_logged_or_passed_in_arguments() {
     let log = chat.log();
     let ready = log.matches("daemon ready").count();
     assert_eq!(ready, 2, "the file and the standard error");
-    assert!(log.contains(&id), "the log speaks of this conversation");
-    says_nothing("log", log.as_bytes());
+    assert!(
+        log.contains(&walked.id),
+        "the log speaks of this conversation"
+    );
+    walked.untold("log", log.as_bytes());
     let output = read(home.join("stdout")).expect("standard output");
-    says_nothing("standard output", &output);
+    walked.untold("standard output", &output);
 
     let runs = read(home.join("runs")).expect("systemd-run ran");
     assert_eq!(
         shown(&runs).matches(" agent-host ").count(),
         LAUNCHES as usize
     );
-    says_nothing("systemd-run", &runs);
+    walked.untold("systemd-run", &runs);
     let files = std::fs::read_to_string(home.join("start-files")).expect("listed");
     assert_eq!(files.lines().count(), LAUNCHES as usize, "{files}");
     let processes = watch.end();
-    let is_host = |of: &&Vec<u8>| of.split(|byte| *byte == 0).any(|it| it == b"agent-host");
-    let hosts: Vec<_> = processes.iter().filter(is_host).collect();
+    let hosts: Vec<_> = processes.iter().filter(|of| is_host(of)).collect();
     assert!(!hosts.is_empty(), "the hosts were seen");
     for host in hosts {
-        says_nothing("host", host);
+        walked.untold("host", host);
     }
-    // The tool's own line and Git are told the folder: it is theirs.
+    // The tool's own line and Git are told the folder: it is theirs. So is the tool its conversation.
     for process in &processes {
         let mut told = found(process);
         told.retain(|marker| *marker != FOLDER);
