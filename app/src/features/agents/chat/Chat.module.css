@@ -300,15 +300,59 @@
 .permission {
   padding: 0 var(--space-3);
 }
-/* The head. What stands under one setting goes under all of them. */
+/* The head: the settings, the context and the folder, side by side where there is room. */
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-xs);
+}
+/* What stands under one setting goes under all of them. */
 .settings {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0 var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  border-bottom: 1px solid var(--border);
-  font-size: var(--text-xs);
+  min-width: 0;
+}
+.headPart {
+  min-width: 0;
+  max-width: 100%;
+}
+.headLine,
+.meter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+}
+.headLine {
+  padding: 0 var(--space-3);
+  overflow-wrap: anywhere;
+}
+/* Its width is told by the words beside it. */
+.bar {
+  width: 64px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--border-strong);
+}
+.bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.folder {
+  min-width: 0;
+}
+.said {
+  margin: 0;
+  padding: 0 var(--space-3);
+  color: var(--fg-muted);
 }
 /* As far in as the text of a button. */
 .settings > span {

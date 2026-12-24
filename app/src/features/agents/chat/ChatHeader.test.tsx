@@ -273,7 +273,8 @@ test("a_closed_conversation_only_shows", async () => {
   cleanup();
   await mount({ ...state, process: "unknown" });
   expect(head()).toHaveTextContent("모델: 지금 A · 다음 지시부터 B");
-  expect(screen.queryByRole("button")).toBeNull();
+  // A shell in the folder can still be opened.
+  expect(within(head()).queryByRole("button")).toBeNull();
 });
 
 test("a failed conversation and one that is off can be given other settings", async () => {

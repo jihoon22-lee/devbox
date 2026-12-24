@@ -199,6 +199,8 @@ test("a text that may have arrived in place of the answer is on the list, not in
 test("closing_the_tab_sends_nothing", async () => {
   const items = [instruction("i1", { state: "queued" }), instruction("i2", { state: "queued" })];
   const wire = await mount({ turn, queue: { paused: null, direct: null, items } });
+  // A question that is still out would be taken back with the tab.
+  await act(async () => wire.reply("system.info", { homeDir: "/home/u" }));
   const before = wire.sent.length;
   await act(async () => wire.show(null));
   const after = wire.sent.slice(before);

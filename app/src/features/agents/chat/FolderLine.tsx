@@ -1,0 +1,98 @@
+import { replaceEqualDeep } from "@tanstack/react-query";
+import { type ReactNode, useRef } from "react";
+import { useRpcMutation, useRpcQuery } from "../../../rpc/query";
+import { useRpcSession } from "../../../rpc/RpcProvider";
+import { shortFolder } from "../../../shell/homePath";
+import { Button } from "../../../ui";
+import { openNewTerminal } from "../../terminal/newTerminal";
+import { useAgentResult } from "../detail/data";
+import { type AgentTask, ownWorktree } from "../model";
+import s from "./Chat.module.css";
+import type { Feed } from "./feed";
+import { useAskFirst } from "./useAskFirst";
+import { useConversation } from "./useFeed";
+import { useHeadSaid } from "./useHeadSaid";
+
+const SETTINGS = { use: "이 폴더의 도구 설정을 씁니다", without: "이 폴더의 도구 설정을 쓰지 않습니다" };
+
+/** The same object while what is drawn is the same. */
+function useFolderPart(feed: Feed) {
+  const held = useRef<ReturnType<typeof part>>(undefined);
+  const part = (chat: NonNullable<ReturnType<Feed["conversation"]>>) => ({
+    settings: chat.folderSettings,
+    busy: !!chat.turn || chat.sending !== null || chat.process === "starting",
+    generation: chat.generation,
+    turn: chat.turn?.id,
+  });
+  return useConversation(feed, (chat) => {
+    held.current = replaceEqualDeep(held.current, part(chat));
+    return held.current;
+  });
+}
+
+/** The folder the tool really works in, and what it does with the folder's own settings. */
+export function FolderLine({ feed, task, popout }: { feed: Feed; task: AgentTask; popout?: boolean }): ReactNode {
+  const view = useFolderPart(feed);
+  const home = useRpcQuery("system.info", {}).data?.homeDir;
+  const { state } = useRpcSession();
+  const reopen = useRpcMutation("agents.reopen");
+  const ask = useAskFirst();
+  const apply = useAgentResult();
+  const blocked = view?.busy ? "답변이 끝난 뒤에 바꿀 수 있습니다." : undefined;
+  const said = useHeadSaid(blocked, view?.turn);
+  if (!view) return null;
+
+  const closed = task.state === "closed";
+  const branch = task.branch ?? task.baseBranch;
+  const { settings, generation } = view;
+  const waiting = reopen.isPending || ask.asking;
+  const off = !!blocked || waiting || state !== "ready";
+  const [name, busyName] =
+    settings === "notAsked" ? ["폴더 설정 다시 확인", "다시 확인하는 중…"] : ["바꾸기", "바꾸는 중…"];
+  /** Ends the tool and opens the same conversation again; nothing is sent to it. */
+  const change = () => {
+    if (waiting || state !== "ready") return;
+    if (blocked) return said.tell();
+    void said.attempt(async () => {
+      const reopened = await ask.run(
+        "다시 열기",
+        (answers) => reopen.mutateAsync({ id: task.id, generation, askAgain: true, ...answers }),
+        ownWorktree(task),
+      );
+      if (!reopened) return;
+      apply(reopened);
+      feed.retry();
+    });
+  };
+  return (
+    <div className={s.headPart}>
+      <div className={s.headLine}>
+        <span className={s.folder}>
+          <span title={task.workdir}>{shortFolder(task.workdir, home)}</span>
+          {branch && ` · ${branch}`}
+        </span>
+        {settings && settings !== "notAsked" && <span>{SETTINGS[settings]}</span>}
+        {settings && !closed && (
+          <Button size="sm" variant="ghost" aria-disabled={off || undefined} onClick={change}>
+            {reopen.isPending ? busyName : name}
+          </Button>
+        )}
+        {!popout && !closed && (
+          <Button
+            size="sm"
+            variant="ghost"
+            // A held Enter clicks again and again.
+            onKeyDown={(event) => event.repeat && event.preventDefault()}
+            onClick={() => void openNewTerminal({ at: { folder: task.workdir } })}
+          >
+            여기서 터미널 열기
+          </Button>
+        )}
+      </div>
+      <p role="status" className={s.said}>
+        {said.text}
+      </p>
+      {ask.dialogs}
+    </div>
+  );
+}
