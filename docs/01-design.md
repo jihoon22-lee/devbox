@@ -161,7 +161,7 @@
 | API 응답을 노트에 붙이기 | 단순화 | 초안 보관함·전달 기록은 폐기 |
 | 웹훅·모의 서버: 리스너(포트·LAN 허용), 실시간 수신 기록, 응답 규칙(경로·메서드·순서 응답), fixture 저장·재전송, chunked·100-continue·바이너리 | 유지 | `webhook-core` |
 | 변환 도구 21종(JSON 4, 인코딩 7, 시간 1, 텍스트 3, 보안 3, 정규식 1, 차이 1, JWT 1) + 자동 감지·도구 제안 + 최근 사용 도구. 명령 팔레트에서 클립보드 값으로 실행, 편집기·로그·터미널 선택을 변환 도구로 보내기 | 유지 | `api-studio-tools.json`, transforms, `selection_send` |
-| 개발 환경 점검: WSL·systemd·linger(권장)·WSL 유휴 종료 설정(`instanceIdleTimeout`·`vmIdleTimeout`)·tmux 버전·inotify 한도·잡아 둔 사용자 환경(PATH)·git·node·rust·docker·gh 버전과 gh 인증 상태·에이전트 CLI 5종(claude·codex·opencode·pi·agy)의 경로·출처(대화형 셸·로그인 셸)·버전(devbox가 확인한 가장 낮은 버전보다 낮으면 경고)·claude·codex 인증 파일 존재·hook은 작업마다 연결함(전역 설정은 읽지 않음). 관련 도구 설치(Windows: winget, WSL: 터미널 세션에서 명령 실행) | 유지 | `installation-tools` |
+| 개발 환경 점검: WSL·systemd·linger(권장)·WSL 유휴 종료 설정(`instanceIdleTimeout`·`vmIdleTimeout`)·tmux 버전·inotify 한도·잡아 둔 사용자 환경(PATH)·git·node·rust·docker·gh 버전과 gh 인증 상태·에이전트 CLI 5종(claude·codex·opencode·pi·agy)의 경로·출처(대화형 셸·로그인 셸)·버전(devbox가 확인한 가장 낮은 버전보다 낮으면 경고)·claude·codex 인증 파일 존재·hook은 작업마다 연결함(전역 설정은 읽지 않음). 관련 도구 설치(Windows: winget, WSL: 터미널 세션에서 명령 실행). 도구마다 결과(정상·업데이트 필요·설치되어 있지 않음·확인하지 못함·문제 있음), 로그인 셸·대화형 셸의 경로와 Devbox가 쓰는 쪽, 버전, 로그인 상태를 한 칸에 보이고, 즐겨찾기와 도구 하나·전체의 다시 점검을 둔다. 설치는 확인한 뒤에만 시작한다 | 유지 | `installation-tools` |
 
 ### 2.5 공통
 
@@ -475,6 +475,7 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
   - R8: 관찰 시각(`observedMs`·`lastSyncedMs` 등)만 바뀐 상태는 rev를 올리지 않고 `*.changed`도 내지 않는다. 관찰 시각은 상태 표시용 별도 필드로만 보낸다(CV-F07).
 - **예외: 대화.** 대화의 항목과 상태는 공용 훅이 아니라 작업마다 하나인 `Feed`가 읽는다(`app/src/features/agents/chat/feed.ts`). 화면이 행마다 알림을 받아, 글 한 조각에 그 행 하나만 다시 그리려는 것이다. `agents.timeline`·`agents.conversation`을 따로 조회하지 않는다.
 - 폴링은 기본적으로 쓰지 않는다. 이벤트 원천이 없는 관찰 대상(포트·프로세스·WSL 자원)만, 화면이 보일 때 2–5초 간격으로 조회한다. 창을 트레이로 닫거나 최소화한 동안은 보이지 않는 것으로 보고, 다시 보이면 곧바로 한 번 조회한다.
+- 실행 목록(`runtime.overview`)은 `runtime.changed`가 올 때(1초에 한 번까지) 읽고, 읽지 못한 프로젝트가 있을 때만 30초마다 다시 읽는다. 실행 목록이 보이는 동안 `runtime.containers`는 5초, `observe.units`는 10초마다 읽는다. 상태줄의 `observe.port_list`는 3초이며 그 안의 컨테이너 포트는 30초 안에 읽은 것(`containers: "recent"`)을 쓴다. 컨테이너 포트는 실행 목록이나 포트 목록이 보이면 10초 안에, Devbox가 시작·중지·재시작한 뒤에는 3초 안에 다시 읽는다. [포트 목록]이 보이면 `containers: "now"`로 읽는다. 목록을 접거나 보이지 않으면 읽지 않는다.
 
 ### 5.6 dev-gateway
 
@@ -647,7 +648,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 |---|---|---|
 | 에이전트 | [목록 \| 격자] 전환. 칸: 작업 상세, 격자. 목록: 긴급순 그룹(입력 대기·실패·검토 대기·실행 중·준비 중·닫힘 24시간), 행에 hook 메시지 한 줄. 상세: 머리줄(작업·프로젝트·폴더·브랜치·도구·상태·경과·CPU·메모리·토큰·뒤처짐) + 동작 버튼 + 탭(터미널·파일·변경·커밋·실행·지시. 기준 브랜치가 없는 작업은 커밋·실행이 없고 변경이 폴더 보기다) + 지시 작성란(Enter 줄바꿈, Ctrl+Enter 보내기). 대화로 하는 작업의 [대화] 탭: 머리(설정·문맥·폴더), 대화 목록, 승인·질문 카드, 도구가 띄운 작업, 상태 줄, 예약, 요청 줄, 작성칸. 새 작업 창: 도구·위치(독립 폴더·폴더 선택·프로젝트·작업 폴더)·지시문, 접힌 [자세히]. 처음 위치는 활성 칸의 폴더이고, 없으면 조회 범위가 프로젝트일 때 그 작업 폴더, 아니면 독립 폴더. 초안은 성공할 때까지 남긴다 | 새 작업(Ctrl+Shift+N), 다음 입력 대기로(Ctrl+Shift+J), 이어서 지시, 테스트 실행, 기준 반영, 병합▾·PR·폐기, 세션 끝내기, 프로젝트로 등록, 현재 범위만, 재개, 새 창 |
 | 터미널 | 목록: 조회 범위의 터미널(이름·폴더로 찾기). 칸: 셸(tmux 세션), 폴더 보기 | 새 터미널, 분할, 프로젝트 연결 바꾸기, 이 폴더 보기(읽기 전용 파일·변경), 분리 창, 검색, 선택을 변환 도구로 |
-| 실행 | 목록: 서비스·작업·예약·컨테이너 그룹(상태 점. 컨테이너 그룹은 현재 프로젝트의 컨테이너 + 접힌 '다른 컨테이너'). 목록 위 [포트 목록]·[프로세스 목록]·[사용자 서비스]·[WSL 리소스]. 칸: 실행의 로그(가상 스크롤, 시각·스트림 열) + 위쪽 포트·자원 칩, 컨테이너, 시스템 상태 | 시작·중지·재시작, 로그 검색·필터·소스 병합, 포트 열기·점유 종료, 문제 이동 |
+| 실행 | 목록: 서비스·작업·예약·정의 없는 실행·컨테이너(Compose 묶음·단독, 범위가 프로젝트면 접힌 '다른 컨테이너')·사용자 서비스. 조회 범위(프로젝트·전체·미연결)는 목록만 바꾼다. 읽지 못한 프로젝트는 빈 곳으로 보이지 않고 목록 위에 까닭을 보인다. 목록 위 [작업 추가]·[시스템 상태]와 찾기·상태·유형 필터. 칸: 실행·컨테이너의 로그(가상 스크롤, 시각·스트림 열) + 위쪽 포트·자원 칩, 시스템 상태(포트·프로세스·사용자 서비스·WSL 리소스) | 시작·중지·재시작, 로그 검색·필터·소스 병합, 대화에 인용, 포트 열기·점유 종료, 문제 이동 |
 | 소스 | 목록 위 [파일 \| 변경 \| 브랜치] 전환. 칸: 파일마다 편집기, 프로젝트마다 Git 도구(비교·커밋 기록·브랜치·충돌 해결) | 파일 편집, stage/commit/push, 충돌 해결, 정리, 미리보기 |
 | 노트 | 목록: 폴더 트리 + 태그 + 활동(일·주). 칸: 편집기(미리보기 분할), 오른쪽 백링크(접기) | 새 노트, 일일 기록(Ctrl+Alt+D), 빠른 캡처, 노트에서 에이전트 작업 |
 | 도구 | 목록: API 컬렉션 트리 · 웹훅 · 변환 도구 · 개발 환경 점검. 칸: 도구(요청 \| 응답 2분할, 칸 폭이 760px 미만이면 응답이 아래로, 요청 종류에 맞는 패널만) | 보내기(Ctrl+Enter), 저장, 코드 생성, 가져오기, 응답을 노트에 |
@@ -845,8 +846,8 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 | `harness` | 대화의 도구와 말하는 층: 호스트(`devbox agent-host`)와 그 소켓 통신, 도구에 상관없는 항목·요청·설정의 모델, 도구마다의 어댑터(Codex, Claude Code, 시험용 합성 도구). 작업·프로젝트·DB를 모르고 다른 `devbox-*` crate에 기대지 않는다 | — | — |
 | `agents` | 에이전트 작업 상태 기계(§9.2), 준비·hook·재개·기록 고정·기준 반영·정리, 자원·토큰, 도구 프로필·템플릿·포트. 대화의 저장·예약·승인·다시 열기 | `agents.start/create/set_title/list/send/resume/close/rebase/merge/pr/discard/cleanup`, 대화 `agents.capabilities/conversation/timeline/submit/queue/respond/interrupt/configure/compact/reopen` | `agents.changed`, `agents.attention`, `agents.timeline_changed` |
 | `folders` | 작업·셸의 실제 폴더를 읽기 전용으로 여는 보기(최대 64개, 데몬이 다시 시작하면 없어짐): 목록·내용·찾기·Git 변경. 화면이 보낸 경로는 받지 않고 색인·감시·LSP에 넣지 않는다 | `folders.open/tree/read/find/changes/patch` | — |
-| `runtime` | 작업·서비스·예약 정의(DB + toml 병합), `systemd-run` 실행, 실행 래퍼 보고, cron(DST), 놓친 예약, Windows 대상 동기화·실행, Docker 컨테이너 | `runtime.list/start/stop/restart/logs/containers` | `runtime.changed`, 로그 스트림 |
-| `observe` | 포트(`/proc/net/tcp*`)·프로세스(`/proc`)·사용자 systemd unit 목록(읽기 전용)·문제 추출·WSL 자원(PSI·meminfo·df)·로그 소스(파일 tail·컨테이너 로그) | `observe.port_list/processes/units/problems/system` | `observe.problems.changed` |
+| `runtime` | 작업·서비스·예약 정의(DB + toml 병합), `systemd-run` 실행, 실행 래퍼 보고, cron(DST), 놓친 예약, Windows 대상 동기화·실행, Docker 컨테이너. 실행 목록은 `runtime.overview`가 범위·필터를 데몬에서 적용해 커서로 나눠 주고, 지난 실행은 `runtime.runs`의 커서로 이어 읽는다(시작 시각 내림차순·실행 ID 오름차순, 최대 256건). 스키마 6은 이 조회의 열과 색인을 더한다 | `runtime.overview/list/runs/start/stop/restart/logs/containers` | `runtime.changed`, 로그 스트림 |
+| `observe` | 포트(`/proc/net/tcp*`)·프로세스(`/proc`)·사용자 systemd unit 목록(읽기 전용)·문제 추출·WSL 자원(PSI·meminfo·df)·로그 소스(파일 tail·컨테이너 로그) | `observe.port_list/processes/units/problems/system`, `logs.search/quote`(인용은 저장한 비밀 값과 알려진 토큰 형식만 가린다) | `observe.problems.changed` |
 | `lsp` | 서버 수명(프로젝트·언어별, 세션 0개부터 15분 유휴 종료), 메시지 단위 중계(데몬이 Content-Length 프레이밍을 벗기고 붙여 JSON 문자열을 주고받음, `@codemirror/lsp-client`의 `Transport`와 맞춤) + `publishDiagnostics` 엿보기, URI 권위, UTF-16 위치만 광고, 재시작 백오프(5분 3회 초과면 실패), 서버 감지·설치 명령. `/mnt/c`의 Windows 쪽 변경은 inotify가 감지하지 못함 | `lsp.open/close/servers/install` | 스트림, `lsp.restarted` |
 | `documents` | 문서 lease·읽기·저장(CAS·원자적 교체·mode/EOL/BOM 보존)·저널·rename·외부 변경 감시. 저널은 데이터 폴더(`<data>/journals/`)에만 둔다. 원자적 교체의 같은 폴더 임시 파일은 `.devbox-tmp-<난수>` 이름을 쓰고, 트리·감시·색인·링크 재작성에서 제외하며, 데몬 시작 때 1시간 넘은 것을 지운다(CV-F06) | `documents.claim/release/save/journal/rename` | `documents.changed` |
 | `notes` | vault·frontmatter·위키링크·백링크·템플릿·첨부·링크 재작성·일일 기록·살균 HTML | `notes.tree/daily/render/links/...` | `notes.changed` |
