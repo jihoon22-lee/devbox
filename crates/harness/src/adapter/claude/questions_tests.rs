@@ -471,3 +471,67 @@ fn card_of(events: &[Event]) -> ChatRequest {
         ..Step::default()
     })
 }
+
+/// A tool's line with half a character is mended before anything reads it, so what the card shows,
+/// what is compared and what is given back are the same text.
+#[test]
+fn half_a_character_is_shown_and_given_back_alike() {
+    let raw = |drive: &mut Drive, line: Value| {
+        let line = line.to_string().replace("HALF", "\\ud83d");
+        drive.input(super::replay::out(line.as_bytes()))
+    };
+    let mut drive = working();
+    let asked = question("WhichHALF?", false);
+    let step = raw(
+        &mut drive,
+        asks("q", "AskUserQuestion", json!({"questions": [asked]})),
+    );
+    let ChatAsk::Question { fields, .. } = card(&step).ask else {
+        panic!("a question");
+    };
+    assert_eq!(fields[0].label, "Which\u{fffd}?");
+    let step = drive.command(fill(&[("q1", &["Auth"])]));
+    let given = &sent(&step)[0]["response"]["response"]["updatedInput"];
+    assert_eq!(given["questions"][0]["question"], "Which\u{fffd}?");
+    assert_eq!(given["answers"], json!({"Which\u{fffd}?": "Auth"}));
+
+    let call = json!({"type": "assistant", "session_id": ID, "message": {"id": "msg_1",
+        "content": [{"type": "tool_use", "id": "t", "name": "Bash",
+            "input": {"command": "echo HALF"}}]}});
+    raw(&mut drive, call);
+    let step = raw(
+        &mut drive,
+        asks("b", "Bash", json!({"command": "echo HALF"})),
+    );
+    // The item is not told again: it already shows what would run.
+    assert_eq!(step.events.len(), 1);
+    let ChatAsk::Permission { subject, .. } = card(&step).ask else {
+        panic!("a permission");
+    };
+    assert_eq!(subject, "echo \u{fffd}");
+}
+
+#[test]
+fn a_card_is_about_the_newest_call_of_a_reused_id() {
+    let call = |name: &str, input: Value| {
+        json!({"type": "assistant", "session_id": ID, "message": {"id": "msg_1",
+            "content": [{"type": "tool_use", "id": "t", "name": name, "input": input}]}})
+    };
+    let mut drive = working();
+    drive.line(&call("Bash", json!({"command": "a"})));
+    drive.line(
+        &json!({"type": "user", "session_id": ID, "message": {"role": "user",
+        "content": [{"type": "tool_result", "tool_use_id": "t", "content": "ok"}]}}),
+    );
+    drive.line(&call("Bash", json!({"command": "b"})));
+    let step = drive.line(&asks("b", "Bash", json!({"command": "b"})));
+    assert_eq!(card(&step).about.as_deref(), Some("g1-t1/t~2"));
+
+    let mut drive = working();
+    for wanted in ["g1-t1/t", "g1-t1/t~2"] {
+        let step = drive.line(&call("ExitPlanMode", plan()));
+        assert!(matches!(&step.events[..], [Event::Item(item)] if item.key == wanted));
+    }
+    let step = drive.line(&asks("p", "ExitPlanMode", plan()));
+    assert_eq!(card(&step).about.as_deref(), Some("g1-t1/t~2"));
+}
