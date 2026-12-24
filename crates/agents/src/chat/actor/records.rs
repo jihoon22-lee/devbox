@@ -31,7 +31,10 @@ use devbox_harness::{
 use devbox_protocol::{Fail, Internal};
 use futures::FutureExt;
 use rusqlite::Transaction;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::Arc,
+};
 use tokio::time::{Duration, Instant, timeout};
 
 /// Decides an ask within the write: it checks, stores, and may name a command to write at once.
@@ -42,12 +45,14 @@ type Act = dyn FnOnce(
         bool,
     ) -> std::result::Result<Option<Command>, Refusal>
     + Send;
-type Answered<T> = dyn FnOnce(&Transaction<'_>, &ChatRow) -> rusqlite::Result<T> + Send;
+pub(super) type Answered<T> =
+    dyn Fn(&Transaction<'_>, &ChatRow) -> rusqlite::Result<T> + Send + Sync;
 
 /// Something the app asks of a conversation.
 pub(crate) struct Ask<T> {
     pub act: Box<Act>,
-    pub answer: Box<Answered<T>>,
+    /// Read again where something else is stored before it is sent.
+    pub answer: Arc<Answered<T>>,
     pub sends: Sends,
     /// The one the window saw.
     pub generation: u32,

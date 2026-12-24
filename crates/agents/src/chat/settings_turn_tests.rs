@@ -18,7 +18,7 @@ use crate::{
     state::AgentState,
 };
 use devbox_harness::{
-    adapter::Event,
+    adapter::{Event, TurnBy, TurnEnd},
     model::{ChosenSettings, ReportedPermission, ReportedSettings, SettingKey},
 };
 use rusqlite::Transaction;
@@ -378,6 +378,63 @@ async fn paused(f: &Fixture) -> Option<PauseReason> {
         .await
 }
 
+const QUESTION: &str = "폴더의 도구 설정을 확인해야 이어 갑니다";
+
+#[tokio::test]
+async fn a_question_about_the_folder_outlives_a_turn_of_the_tool() {
+    let f = Fixture::new();
+    changed_in_a_turn(&f, Permission, "wide", false).await;
+    assert_eq!(step(&f, vec![completed("t1")]).await, "reopen");
+    f.write("a", |tx, chat, task| {
+        hold_for_trust(tx, chat, task, 7).expect("held");
+        Ok(())
+    })
+    .await;
+    let question = async || {
+        let (state, notice) = shown(&f).await;
+        let (number, words) = notice.expect("told");
+        assert_eq!((state, words.as_str()), (AgentState::Idle, QUESTION));
+        number
+    };
+    let first = question().await;
+    for (turn, end) in [
+        ("t2", TurnEnd::Completed),
+        ("t3", TurnEnd::Interrupted),
+        ("t4", TurnEnd::Quiet),
+    ] {
+        let before = question().await;
+        let begins = event(Event::TurnStarted {
+            turn: turn.into(),
+            by: TurnBy::Tool,
+            quiet: false,
+        });
+        step(&f, vec![begins]).await;
+        assert_eq!(shown(&f).await, GOES_ON, "{turn}");
+        step(&f, vec![ended(turn, end)]).await;
+        let after = question().await;
+        assert!(after > before, "{turn}");
+        // Once.
+        step(&f, Vec::new()).await;
+        assert_eq!(question().await, after, "{turn}");
+    }
+    // An answered one is not told again.
+    f.write("a", |_, chat, _| {
+        settings::trusted(&mut chat.record);
+        settings::put_off(&mut chat.record, 8);
+        Ok(())
+    })
+    .await;
+    let begins = event(Event::TurnStarted {
+        turn: "t5".into(),
+        by: TurnBy::Tool,
+        quiet: false,
+    });
+    step(&f, vec![begins, completed("t5")]).await;
+    let (_, notice) = shown(&f).await;
+    assert_ne!(notice.expect("the end of the turn").1, QUESTION);
+    assert!(first > 0);
+}
+
 #[tokio::test]
 async fn a_question_about_the_folder_leaves_an_earlier_stop() {
     use PauseReason::{Ended, Returned, Trust, User};
@@ -405,8 +462,7 @@ async fn a_question_about_the_folder_leaves_an_earlier_stop() {
         })
         .await;
         let (state, notice) = shown(&f).await;
-        let question = "폴더의 도구 설정을 확인해야 이어 갑니다";
-        assert_eq!(notice.expect("told").1, question, "{before:?}");
+        assert_eq!(notice.expect("told").1, QUESTION, "{before:?}");
         assert_eq!(state, AgentState::Idle);
         assert_eq!(paused(&f).await, Some(seen), "{before:?}");
         assert_eq!(step(&f, Vec::new()).await, "nothing");

@@ -17,6 +17,7 @@ use crate::{
 use devbox_harness::adapter::Command;
 use devbox_protocol::Done;
 use rusqlite::Transaction;
+use std::sync::Arc;
 
 /// Every check comes before the write. A window that lost the answer asks again, and the tool is
 /// not told a second time.
@@ -44,7 +45,7 @@ impl Ask<()> {
             generation: p.generation,
             trust: None,
             act: Box::new(move |tx, chat, _, linked| compact(tx, chat, &p, linked)),
-            answer: Box::new(|_, _| Ok(())),
+            answer: Arc::new(|_, _| Ok(())),
         }
     }
 }

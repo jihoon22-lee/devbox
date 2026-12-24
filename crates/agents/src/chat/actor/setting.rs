@@ -49,19 +49,19 @@ impl Actor {
         Ok(reopens)
     }
 
-    /// The change waited for the end of a turn. What the tool started meanwhile was named to
-    /// nobody, so with anything left the user is asked first, and also where nobody has answered
-    /// for the folder.
+    /// The change waited for the end of a turn. Where nobody has answered for the folder the user
+    /// is asked first, and so with anything the tool left running: it was named to nobody. That
+    /// is looked at last, because the tool can begin something while the folder is read.
     pub(super) async fn open_for_setting(&mut self) {
-        let raised = match self.svc.get(&self.id).await {
-            Ok(task) if !self.svc.still_running(&task).await.none() => {
-                return self.put_off().await;
-            }
-            Ok(_) => match self.trusted(None, false).await {
-                Ok(()) => self.reopen_as(ReopenFor::Setting, false).await,
-                Err(error) if needs_answer(&error) => return self.ask_first().await,
+        let raised = match self.trusted(None, false).await {
+            Ok(()) => match self.svc.get(&self.id).await {
+                Ok(task) if !self.svc.still_running(&task).await.none() => {
+                    return self.put_off().await;
+                }
+                Ok(_) => self.reopen_as(ReopenFor::Setting, false).await,
                 Err(error) => Err(error),
             },
+            Err(error) if needs_answer(&error) => return self.ask_first().await,
             Err(error) => Err(error),
         };
         match raised {

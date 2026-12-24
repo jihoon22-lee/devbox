@@ -21,18 +21,26 @@ fn yes() -> Value {
 /// The permission was changed during a turn with A behind it, and until its end the folder got a
 /// settings file. `paused`: the user stopped the queue as well.
 async fn asks_after_a_turn(paused: bool) -> (Chat, Client, String) {
+    asks_after(vec![], Some(paused)).await
+}
+
+/// `also`: what the tool does in the turn. `reserves`: A waits, in a queue that is stopped or not.
+async fn asks_after(also: Vec<Value>, reserves: Option<bool>) -> (Chat, Client, String) {
     let chat = Chat::launched();
     let gate = chat.daemon.home.path().join("gate");
     let mut turn = held_turn(&gate);
+    turn.extend(also);
     turn.push(turn_ended());
     chat.write_script(json!([rule("instruct", turn)]));
     let client = chat.daemon.client().await;
     let id = opened_with(&chat, &client, json!({"permission":"narrow"})).await;
     submit(&client, &id, "go", "send").await;
     turn_open(&chat).await;
-    submit(&client, &id, "A", "queue").await;
-    if paused {
-        change(&client, &id, json!({"type":"pause"})).await;
+    if let Some(paused) = reserves {
+        submit(&client, &id, "A", "queue").await;
+        if paused {
+            change(&client, &id, json!({"type":"pause"})).await;
+        }
     }
     configure(&client, &id, wide(), yes()).await;
     put(&chat.folder, CONFIG);
@@ -79,6 +87,32 @@ async fn a_setting_that_must_ask_about_the_folder_waits() {
     assert_eq!(opened["settings"]["permission"], "wide");
     assert_eq!(opened["trust"], "use");
     assert_eq!(chat.told(), ["go", "A"]);
+}
+
+#[tokio::test]
+async fn an_answer_takes_the_question_away() {
+    let (_chat, client, id) = asks_after(vec![], None).await;
+    let resume = json!({"id":id,"generation":1,"change":{"type":"resume"}});
+    let question = asked(&client, "agents.queue", resume.clone()).await;
+    call(&client, "agents.queue", with(&resume, &question, "use")).await;
+    let read = on_in(&client, &id, 2).await;
+    assert!(settled(&read), "{read}");
+    assert_eq!(state(&client, &id, "idle").await["attention"], Value::Null);
+}
+
+/// The folder comes first. What still runs is looked at right before the tool would end.
+#[tokio::test]
+async fn what_still_runs_is_asked_about_after_the_folder() {
+    let server = json!({"spawn":["sleep","300"]});
+    let (chat, client, id) = asks_after(vec![server], None).await;
+    let seq = told(&client, &id).await;
+    still_asks(&client, &id, "trust", &seq).await;
+    let resume = json!({"id":id,"generation":1,"change":{"type":"resume"}});
+    let question = asked(&client, "agents.queue", resume.clone()).await;
+    call(&client, "agents.queue", with(&resume, &question, "use")).await;
+    let read = conversation_when(&client, &id, |read| pending(read).0 == "confirm").await;
+    assert_eq!(read["generation"], 1);
+    assert_eq!(opens(&chat).len(), 1);
 }
 
 #[tokio::test]

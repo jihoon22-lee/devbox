@@ -17,6 +17,7 @@ use crate::{
 };
 use devbox_harness::adapter::{ChatContent, ChatFeatures};
 use rusqlite::Transaction;
+use std::sync::Arc;
 
 /// What `sends` is taken down by for the place of a sent instruction, so that one which comes back
 /// stands ahead of every reservation that was never sent.
@@ -342,7 +343,7 @@ impl Ask<ChatQueue> {
             act: Box::new(move |tx, chat, task, _| {
                 change(tx, chat, task, &p, features).map(|()| None)
             }),
-            answer: Box::new(chat_queue),
+            answer: Arc::new(chat_queue),
         }
     }
 }

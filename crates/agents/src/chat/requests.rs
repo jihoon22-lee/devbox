@@ -17,6 +17,7 @@ use devbox_harness::{
 };
 use devbox_protocol::Done;
 use rusqlite::Transaction;
+use std::sync::Arc;
 
 /// The answer as it is stored: without the values of secret fields.
 fn redacted(ask: &ChatAsk, answer: &ChatAnswer) -> ChatAnswer {
@@ -185,7 +186,7 @@ impl Ask<()> {
             generation: p.generation,
             trust: None,
             act: Box::new(move |tx, chat, _, linked| respond(tx, chat, &p, linked)),
-            answer: Box::new(|_, _| Ok(())),
+            answer: Arc::new(|_, _| Ok(())),
         }
     }
 
@@ -195,7 +196,7 @@ impl Ask<()> {
             generation: p.generation,
             trust: None,
             act: Box::new(move |tx, chat, _, linked| interrupt(tx, chat, &p, linked)),
-            answer: Box::new(|_, _| Ok(())),
+            answer: Arc::new(|_, _| Ok(())),
         }
     }
 }

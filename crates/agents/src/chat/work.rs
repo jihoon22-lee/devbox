@@ -69,6 +69,9 @@ struct Stored {
     record: Option<ChatRecord>,
     /// An instruction is being sent.
     sending: bool,
+    /// The database did not answer, so nothing is known. `record` alone can also be missing
+    /// because this version cannot read it.
+    failed: bool,
 }
 
 impl Stored {
@@ -83,6 +86,10 @@ impl Stored {
             // Nothing more goes out of a conversation that cannot be read.
             instruction: (open || self.sending).then(|| record.map_or(0, |record| record.sends)),
         }
+    }
+
+    fn known_to(&self, state: &str) -> bool {
+        !self.failed && self.shown().known_to(state)
     }
 }
 
@@ -216,10 +223,12 @@ impl AgentsService {
                 generation: chat.generation,
                 record: Some(chat.record),
                 sending,
+                failed: false,
             },
             read => Stored {
                 generation: task.chat.map_or(0, |chat| chat.generation),
                 record: None,
+                failed: read.is_err(),
                 sending: read.is_ok_and(|(_, sending)| sending),
             },
         }
@@ -296,7 +305,7 @@ impl AgentsService {
             .ask(&task.id, |reply| ActorMessage::Hold { until, reply })
             .await?;
         let asked = match confirmed {
-            Some(state) if stop_running => self.stored(task).await.shown().known_to(state),
+            Some(state) if stop_running => self.stored(task).await.known_to(state),
             _ => false,
         };
         let held = HeldChat {

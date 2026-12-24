@@ -1,5 +1,6 @@
 //! The rows of conversations. Writing goes through `AgentsService::chat_write`.
 
+use super::apply::process_over;
 use super::model::*;
 use super::wire::TrustChoice;
 use crate::{model::AgentTask, service::now_ms};
@@ -400,23 +401,27 @@ pub(super) fn sending(c: &Connection, chat: &str) -> rusqlite::Result<bool> {
 }
 
 /// The conversation's part of the write that closes its task: what waits is taken back, and nothing
-/// runs any more, because the processes were ended before. One that cannot be read closes too: of
-/// what waits only the rows' state changes. A command-line task has nothing of it.
+/// runs any more, because the processes were ended before. Where that end was not stored yet,
+/// nothing may stay open for good: no later write would close it. One that cannot be read closes
+/// too: of what waits only the rows' state changes. A command-line task has nothing of it.
 pub(crate) fn withdraw(tx: &Transaction<'_>, task: &mut AgentTask) -> rusqlite::Result<()> {
     if let Some(chat) = &mut task.chat {
         tx.execute(
             "UPDATE agents_instructions SET state='withdrawn' WHERE chat=?1 AND state='queued'",
             [&task.id],
         )?;
-        chat.waiting = 0;
         chat.process = ChatProcess::Off;
         if let ReadChat::Found(mut row) = read(tx, &task.id)?
             && row.record.process != ChatProcess::Off
         {
-            row.record.process = ChatProcess::Off;
+            // An end that was asked for. The task is closed already: its state and its alert are
+            // not settled again.
+            process_over(tx, &mut row, now_ms())?;
+            row.record.untold = None;
             row.record.head += 1;
             update(tx, &row)?;
         }
+        (chat.waiting, chat.unknown) = waiting(tx, &task.id)?;
     }
     Ok(())
 }

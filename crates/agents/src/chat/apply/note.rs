@@ -5,6 +5,7 @@ use crate::chat::{
     model::*,
     next::PendingSetting,
     state::{ChatFacts, task_state},
+    trust::tell_question,
 };
 use crate::{
     limits::attention_message,
@@ -61,6 +62,13 @@ impl Applying<'_, '_> {
             .collect();
         let goes_on = self.goes_on()?;
         let record = &self.chat.record;
+        // A turn the tool began by itself took the question's alert away, and nobody else brings
+        // it back: it is not tried again while it is asked.
+        let question = self
+            .ended
+            .as_ref()
+            .filter(|over| !over.held_back && settings::asks_trust(record))
+            .map(|over| over.at_ms);
         let sending = goes_on
             || record.awaiting_turn.is_some()
             || chats::unfinished(self.tx, &self.chat.id)?
@@ -131,6 +139,11 @@ impl Applying<'_, '_> {
             // Its request is answered and another still waits: the same alert, not a new one.
             alert.message = attention_message(&asks(request));
             alert.request = Some(row.position);
+        }
+        if let Some(at_ms) = question
+            && state == AgentState::Idle
+        {
+            tell_question(self.task, at_ms);
         }
         Ok(())
     }

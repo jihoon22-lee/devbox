@@ -15,6 +15,7 @@ use crate::{
 use devbox_harness::adapter::{ChatCommand, ChatContent, ChatFeatures, Command};
 use devbox_protocol::{Fail, Internal};
 use rusqlite::{Connection, Transaction};
+use std::sync::Arc;
 
 /// The most text the reservations hold together.
 const QUEUED_BYTES: usize = 1024 * 1024;
@@ -243,7 +244,7 @@ impl Ask<QueuedInstruction> {
             act: Box::new(move |tx, chat, task, linked| {
                 submit(tx, chat, task, &p, features, linked)
             }),
-            answer: Box::new(move |tx, _| {
+            answer: Arc::new(move |tx, _| {
                 let row = chats::instruction(tx, &request)?;
                 row.map(|(_, row)| view(row))
                     .ok_or(rusqlite::Error::QueryReturnedNoRows)

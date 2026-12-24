@@ -5,6 +5,7 @@ use super::{
     Actor, Ask, END, Sends, Watch,
     attach::runs,
     end_host::{Ended, gone},
+    records::Answered,
 };
 use crate::{
     chat::{
@@ -25,7 +26,7 @@ use crate::{
 };
 use devbox_harness::adapter::ChatContent;
 use devbox_protocol::{Fail, Internal};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 use tokio::{sync::oneshot, time::Duration};
 
 pub(super) async fn work_folder(task: &AgentTask) -> Result<String> {
@@ -451,6 +452,7 @@ impl Actor {
                 }
             };
         }
+        let read = ask.answer.clone();
         let answer = self.asked(ask).await;
         if !std::mem::take(&mut self.open_wanted) {
             let _ = reply.send(answer);
@@ -462,26 +464,33 @@ impl Actor {
                 self.svc.reached(Fault::ReopenStored);
                 self.host(chat, task).await;
             }
+            // It is stored: refused, the window would forget its number and send it once more.
             Err(error) => {
-                self.hold_back().await;
-                let _ = reply.send(Err(error));
+                self.log_failure(&error);
+                let held = self.hold_back(read).await;
+                let _ = reply.send(held.map_or(answer, Ok));
             }
         }
     }
 
-    /// What was stored for a tool that could not be opened waits with the reservations.
-    async fn hold_back(&mut self) {
-        let Ok((chat, _)) = self.row().await else {
-            return;
-        };
-        let stored: std::result::Result<_, Fail<AgentsError>> = self
+    /// What was stored for a tool that could not be opened waits with the reservations. Answers
+    /// `read` as it is then, unless that cannot be stored.
+    async fn hold_back<T: Send + 'static>(&mut self, read: Arc<Answered<T>>) -> Option<T> {
+        let (chat, _) = self.row().await.ok()?;
+        let stored = self
             .svc
-            .chat_write(&self.id, chat.generation, |tx, chat, _| {
-                pause(tx, chat, PauseReason::Ended).internal("pause instructions")
+            .chat_write(&self.id, chat.generation, move |tx, chat, _| {
+                pause(tx, chat, PauseReason::Ended).internal("pause instructions")?;
+                read(tx, chat).internal("read the answer")
             })
             .await;
-        if let Err(error) = stored {
-            self.log_failure(&error);
+        match stored {
+            Ok(ChatWrite::Done(answer)) => Some(answer),
+            Ok(_) => None,
+            Err(error) => {
+                self.log_failure(&error);
+                None
+            }
         }
     }
 }

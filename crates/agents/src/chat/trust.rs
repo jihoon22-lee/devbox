@@ -215,7 +215,7 @@ pub(super) fn stop_for_trust(chat: &mut ChatRow, task: &mut AgentTask, at_ms: i6
     let before = chat.record.paused;
     stop(&mut chat.record, PauseReason::Trust);
     if chat.record.paused != before {
-        tell(task, at_ms);
+        tell_question(task, at_ms);
     }
 }
 
@@ -231,11 +231,11 @@ pub(super) fn hold_for_trust(
     settings::ask_trust(&mut chat.record);
     // The end of the turn is told first: the notice left is the one that needs the user.
     apply(tx, chat, task, Vec::new())?;
-    tell(task, at_ms);
+    tell_question(task, at_ms);
     Ok(())
 }
 
-fn tell(task: &mut AgentTask, at_ms: i64) {
+pub(super) fn tell_question(task: &mut AgentTask, at_ms: i64) {
     alert(task, "idle", QUESTION, at_ms);
 }
 

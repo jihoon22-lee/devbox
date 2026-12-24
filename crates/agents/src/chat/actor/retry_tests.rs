@@ -3,8 +3,8 @@
 use super::{
     super::{
         model::{
-            ChatProcess, ChatRecord, OpenTurn, PauseReason, QueuedInstruction, SubmitHow,
-            SubmitInstruction,
+            ChangeQueue, ChatProcess, ChatQueue, ChatRecord, OpenTurn, PauseReason, QueueChange,
+            QueuedInstruction, SubmitHow, SubmitInstruction,
         },
         settings_tests::{changed, rows, running},
         test_fixture::Fixture,
@@ -305,4 +305,39 @@ async fn a_repeated_request_of_an_older_generation_gets_what_it_stored() {
     let again = reserve(&mut actor).await.expect("the same");
     assert_eq!((again.id, again.at_ms), (first.id, first.at_ms));
     assert_eq!(f.row("a").await.generation, 2);
+}
+
+/// A conversation is written, but none of its generations can be raised.
+const NO_RAISE: &str = "CREATE TRIGGER nope BEFORE UPDATE ON agents_chats \
+    WHEN NEW.generation<>OLD.generation BEGIN SELECT RAISE(ABORT,'nope'); END";
+
+#[tokio::test]
+async fn what_is_stored_is_answered_when_the_tool_cannot_be_opened() {
+    let f = Fixture::new();
+    let _folder = stopped_for_trust(&f).await;
+    sql(&f, NO_RAISE).await;
+    let mut actor = actor(&f);
+    let stored = reserve(&mut actor).await.expect("it is stored");
+    assert_eq!(stored.id, "r");
+    let row = f.row("a").await;
+    assert_eq!(row.generation, 1);
+    assert_eq!(row.record.paused, Some(PauseReason::Ended));
+
+    // Going on fails in the same way: the queue is answered as it is afterwards.
+    let (reply, answered) = oneshot::channel();
+    let request = ChangeQueue {
+        id: "a".into(),
+        generation: 1,
+        change: QueueChange::Resume,
+        trust: None,
+    };
+    actor.handle(ActorMessage::Queue { request, reply }).await;
+    let ChatQueue { paused, items, .. } = answered.await.expect("answer").expect("it is stored");
+    assert_eq!(paused, Some(PauseReason::Ended));
+    assert_eq!(items.len(), 1);
+
+    // The same request once more is no second instruction.
+    sql(&f, "DROP TRIGGER nope").await;
+    reserve(&mut actor).await.expect("the same");
+    assert_eq!(f.dump("a").await.len(), 3);
 }

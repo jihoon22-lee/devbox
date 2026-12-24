@@ -24,6 +24,7 @@ use devbox_harness::{
 };
 use rusqlite::{Connection, Transaction};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 const KEYS: [SettingKey; 3] = [
     SettingKey::Model,
@@ -479,7 +480,7 @@ impl Ask<bool> {
                 }
                 Ok(None)
             }),
-            answer: Box::new(move |tx, chat| {
+            answer: Arc::new(move |tx, chat| {
                 if held {
                     reopens(tx, chat, key)
                 } else {

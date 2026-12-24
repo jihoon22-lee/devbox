@@ -1,6 +1,7 @@
 //! Holding a conversation while its task ends, and the write that closes it.
 
 use super::{
+    apply_fixture::{approval, said, started},
     model::*,
     procs::of_task,
     store::{self as chats, InstructionRow},
@@ -162,6 +163,32 @@ async fn a_confirmation_covers_the_instruction_it_was_shown() {
 }
 
 #[tokio::test]
+async fn a_confirmation_does_not_pass_when_nothing_was_read() {
+    let f = conversations().await;
+    let sql = async |sql: &'static str| {
+        let written = f.svc.db.write(move |tx| tx.execute_batch(sql)).await;
+        written.expect("owned write");
+    };
+    let first = hold(&f, "a", None).await.expect("held");
+    let mut next = pin!(hold(&f, "a", Some("1:")));
+    assert!(waits(&mut next).await);
+    sql("ALTER TABLE agents_instructions RENAME TO away").await;
+    drop(first);
+    // What was confirmed may not be what runs now, so it is named again.
+    let refused = next.await.err();
+    assert!(
+        matches!(
+            refused,
+            Some(Fail::Domain(AgentsError::WorkRunning { known: false, .. }))
+        ),
+        "{refused:?}"
+    );
+    // One that was read and makes no sense never will: it must still be possible to end it.
+    sql("ALTER TABLE away RENAME TO agents_instructions; UPDATE agents_chats SET body='{'").await;
+    hold(&f, "a", Some("1:")).await.expect("confirmed");
+}
+
+#[tokio::test]
 async fn a_task_closed_under_its_hold_takes_nothing_more() {
     let f = conversations().await;
     let held = hold(&f, "a", None).await.expect("held");
@@ -287,6 +314,44 @@ async fn nothing_runs_in_a_closed_conversation() {
     let after = f.row("a").await.record;
     assert_eq!(after.process, ChatProcess::Off);
     assert_eq!(after.head, before.head + 1);
+}
+
+/// Its host stayed when it was told to end, in the middle of a turn.
+#[tokio::test]
+async fn a_closed_conversation_keeps_nothing_open() {
+    let f = conversations().await;
+    f.write("a", |_, chat, _| {
+        chat.record.process = ChatProcess::On;
+        chat.record.started = true;
+        chat.record.untold = Some(("t0".into(), 1));
+        Ok(())
+    })
+    .await;
+    f.instruct("a", "sent", InstructionState::Sending).await;
+    f.instruct("a", "waits", InstructionState::Queued).await;
+    let open = vec![
+        started("t"),
+        said("answer", "t", true, "half"),
+        approval("request", Some("t"), "rm"),
+    ];
+    f.apply("a", open).await;
+    f.write("a", |_, chat, _| {
+        chat.record.process = ChatProcess::Unknown;
+        Ok(())
+    })
+    .await;
+    close(&f, "a").await;
+    let task = f.svc.get("a").await.expect("task");
+    assert_eq!(task.state, AgentState::Closed);
+    assert_eq!(task.attention, None, "nothing is told of it");
+    let summary = task.chat.expect("summary");
+    assert_eq!((summary.waiting, summary.unknown), (0, true));
+    let row = f.row("a").await;
+    assert_eq!(row.record.process, ChatProcess::Off);
+    assert_eq!((row.record.turn, row.record.awaiting_turn), (None, None));
+    assert_eq!(row.record.untold, None);
+    let read = f.svc.db.read(|tx| Ok(chats::open_items(tx, "a")?.len()));
+    assert_eq!(read.await.expect("items"), 0);
 }
 
 /// The process ignores SIGTERM too.
