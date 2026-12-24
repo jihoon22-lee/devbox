@@ -28,14 +28,13 @@ test("waiting_and_idle_rows_keep_visible_status_with_messages", async () => {
           place="devbox"
           toolName="Claude Code"
           now={1000}
-          onSelect={() => {}}
         />
       ))}
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.client.state).toBe("ready"));
   const shown = (id: string, label: string) => {
-    const open = screen.getByRole("button", { name: new RegExp(`작업 ${id}`) });
+    const open = screen.getByRole("button", { name: new RegExp(`작업 ${id}(?! 메뉴)`) });
     const name = within(open).getByText(label, { exact: true });
     const note = within(open).getByText(message, { exact: true });
     // The message sits next to the state name; it does not replace it.
@@ -77,14 +76,7 @@ test("restated_attention_messages_leave_only_the_state", async () => {
         const item = { ...task(id, state), attention: { kind, message, atMs: 1 } };
         return (
           <div key={id}>
-            <AgentRow
-              task={item}
-              selected={false}
-              place="devbox"
-              toolName="Claude Code"
-              now={1000}
-              onSelect={() => {}}
-            />
+            <AgentRow task={item} selected={false} place="devbox" toolName="Claude Code" now={1000} />
             <AgentHeader task={item} place="devbox" toolName="Claude Code" now={1000} />
           </div>
         );
@@ -93,7 +85,7 @@ test("restated_attention_messages_leave_only_the_state", async () => {
   );
   await waitFor(() => expect(wire.client.state).toBe("ready"));
   for (const { id, message, shown, name } of cases) {
-    const row = screen.getByRole("button", { name: new RegExp(`작업 ${id}`) });
+    const row = screen.getByRole("button", { name: new RegExp(`작업 ${id}(?! 메뉴)`) });
     const header = screen.getByRole("heading", { name: `작업 ${id}` }).closest("header")!;
     for (const surface of [row, header]) {
       expect(within(surface).getByText(name, { exact: true })).toBeInTheDocument();
@@ -140,7 +132,6 @@ test("selected row uses actual resource/token fields and hides unavailable metri
         now={60001}
         stats={{ id: "r", changedFiles: 2, added: 0, removed: 0, ahead: 1, behind: 3 }}
         resources={{ id: "r", cpuPercent: null, memoryBytes: 1048576 * 64 }}
-        onSelect={() => {}}
       />
     </RpcProvider>,
   );
@@ -163,7 +154,7 @@ test("a missing Claude conversation offers explicit recovery choices", async () 
   const item = { ...task("ended", "failed"), reason: "claude_conversation_missing", toolExited: true };
   render(
     <RpcProvider client={wire.client}>
-      <AgentRow task={item} selected={false} place="project" toolName="Claude Code" now={1000} onSelect={() => {}} />
+      <AgentRow task={item} selected={false} place="project" toolName="Claude Code" now={1000} />
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.client.state).toBe("ready"));
@@ -189,7 +180,6 @@ test("external kill displays explicit resume, typed failure then confirmed retry
         place="devbox"
         toolName="Claude Code"
         now={1000}
-        onSelect={() => {}}
       />
     </RpcProvider>,
   );
@@ -220,7 +210,6 @@ test.each(["codex", "removed-profile"])(
           place="devbox"
           toolName={profile}
           now={1000}
-          onSelect={() => {}}
         />
       </RpcProvider>,
     );
@@ -244,7 +233,6 @@ test("unknown token usage stays hidden even when the record is truncated", async
         place="devbox"
         toolName="removed-profile"
         now={1000}
-        onSelect={() => {}}
       />
     </RpcProvider>,
   );
@@ -277,7 +265,6 @@ test("row renders diff counts and fetches its own latest test only when visible"
         toolName="Claude Code"
         now={1000}
         stats={{ id: "m", changedFiles: 3, added: 18, removed: 4, ahead: 2, behind: 0 }}
-        onSelect={() => {}}
       />
     </RpcProvider>,
   );

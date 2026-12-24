@@ -5,6 +5,7 @@ import { messageFor } from "../../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Banner, Button, ConfirmDialog, Dialog, Menu, Tooltip } from "../../../ui";
+import { useKept } from "../../../workbench/kept";
 import { useRegisterFolder } from "../../folders/useRegisterFolder";
 import { useProjectTrust } from "../../projects/useProjectTrust";
 import { MergePanel } from "../../source/merge/MergePanel";
@@ -67,14 +68,15 @@ export function AgentActions({
   const apply = useAgentResult(),
     refresh = useAgentRefresh();
   const { state } = useRpcSession();
-  const [preflightConflict, setConflict] = useState<string[]>();
+  // Kept by the pane: a failure shows also when its answer came while another tab was in front.
+  const [preflightConflict, setConflict] = useKept<string[] | undefined>("actions.conflict", undefined);
   const rebaseConflict =
     rebaseStatus.isFetchedAfterMount && !rebaseStatus.isFetching && !rebaseStatus.error && rebaseStatus.data?.owned;
   const conflict = rebaseConflict ? rebaseStatus.data?.files : preflightConflict;
   const [mergeOpen, setMergeOpen] = useState(false);
   const [rebaseAsked, setRebaseAsked] = useState(false);
   const [preparing, setPreparing] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useKept("actions.error", "");
   const [edit, setEdit] = useState<EditIntent>();
   const guard = useRef(false);
   const workspace = useWorkspaceItems(task);

@@ -40,15 +40,15 @@ export function readLink(pathname: string, search: Record<string, unknown>): Lin
     // Without a run the address names a project, and perhaps a definition in its list.
     if (!target) return projectLink(search);
   } else if (pathname === "/source") return sourceLink(search);
-  // The grid view names no task of its own.
-  else if (
-    pathname === "/agents" &&
-    search.view !== "grid" &&
-    typeof search.id === "string" &&
-    AGENT_ID.test(search.id)
-  )
-    target = { kind: "agent", id: search.id };
+  else if (pathname === "/agents") return agentLink(search);
   return target && { section: pathname, target };
+}
+
+function agentLink({ id, view }: Record<string, unknown>): Link | undefined {
+  // The grid is a target of its own; a task named beside it is not opened.
+  if (view === "grid") return { section: "/agents", target: { kind: "page", name: "agents-grid" } };
+  if (typeof id !== "string" || !AGENT_ID.test(id)) return;
+  return { section: "/agents", target: { kind: "agent", id }, place: "preview" };
 }
 
 function noteLink({ path, rename }: Record<string, unknown>): Link | undefined {
@@ -99,11 +99,13 @@ function isInFront(target: Target): boolean {
 /** `outside`: nobody pressed anything here, so a dialog, a menu or a composition is not disturbed. */
 export function applyLink(link: Link, { outside = false }: { outside?: boolean } = {}): boolean {
   const behind = outside && interrupted();
+  // A task asked for from outside keeps its tab: it must not take the place of one the user is looking through.
+  const place = outside && link.target?.kind === "agent" ? undefined : link.place;
   if (link.target) {
     // Behind a dialog or a composition the pane on screen is left as it is.
     if (behind && isInFront(link.target)) return false;
     // Before anything changes: a link that is refused changes nothing.
-    if (!admits(link.target, { place: link.place, seen: !behind })) return false;
+    if (!admits(link.target, { place, seen: !behind })) return false;
   }
   link.prepare?.(behind);
   if (!behind) {
@@ -115,6 +117,6 @@ export function applyLink(link: Link, { outside = false }: { outside?: boolean }
     else if (link.section && !link.target) useLayout.getState().showList();
   }
   if (!link.target) return !behind;
-  if (outside) return openFromOutside(link.target, link.place);
-  return link.place ? openTarget(link.target, { place: link.place }) : openTarget(link.target);
+  if (outside) return openFromOutside(link.target, place);
+  return place ? openTarget(link.target, { place }) : openTarget(link.target);
 }

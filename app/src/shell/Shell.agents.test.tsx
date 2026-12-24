@@ -7,12 +7,18 @@ import { useCurrentProject } from "../features/projects/store";
 import { ProjectWire, projects } from "../features/projects/test-wire";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
-import { resetWorkbench } from "../workbench/store";
+import { activePane } from "../workbench/layout";
+import { resetWorkbench, useWorkbench } from "../workbench/store";
 import { useCommands } from "./commands";
 import { useLayout } from "./layout";
 import { Shell } from "./Shell";
 
 vi.mock("../features/terminal/TerminalView", () => ({ TerminalView: () => <div /> }));
+
+const shownTask = () => {
+  const target = activePane(useWorkbench.getState().layout);
+  return target?.kind === "agent" ? target.id : undefined;
+};
 
 async function setup(path: string) {
   useAgentsUi.getState().setCreating(false);
@@ -69,14 +75,15 @@ test("shared badges and global waiting navigation work outside agents and preser
   expect(await screen.findByRole("button", { name: "에이전트 4(입력 대기 2)" })).toBeInTheDocument();
   expect(screen.getByLabelText("주의가 필요한 에이전트 작업 4개")).toBeInTheDocument();
   fireEvent.keyDown(window, { code: "KeyJ", ctrlKey: true, shiftKey: true });
-  await waitFor(() => expect(window.location.search).toContain("id=w"));
-  expect(screen.getByRole("button", { current: true })).toHaveTextContent("작업 w");
+  await waitFor(() => expect(shownTask()).toBe("w"));
+  // The list on the left is still the notes'.
+  expect(window.location.pathname).toBe("/notes");
   expect(window.location.search).toContain("gateway=");
   expect(window.location.search).toContain("renderer=dom");
   act(() => useCommands.getState().items.get("agents.nextWaiting")!.run());
-  await waitFor(() => expect(window.location.search).toContain("id=new-waiting"));
+  await waitFor(() => expect(shownTask()).toBe("new-waiting"));
   act(() => useCommands.getState().items.get("agents.nextWaiting")!.run());
-  await waitFor(() => expect(window.location.search).toContain("id=i"));
+  await waitFor(() => expect(shownTask()).toBe("i"));
   expect(wire.requests("agents.list")).toHaveLength(2);
   expect(wire.sent.filter((m) => m.topic === "agents.changed")).toHaveLength(1);
   view.unmount();
@@ -95,7 +102,7 @@ test("global new opens a single dialog and IME/modal guards block duplicate shor
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-test("unknown selected id presents typed detail error and keeps gateway; invalid view validates to list", async () => {
+test("unknown selected id presents typed detail error in its pane and keeps gateway", async () => {
   const { wire } = await setup("/agents?id=missing&view=invalid&gateway=ws%3A%2F%2Ffixture&renderer=webgl");
   await waitFor(() => expect(wire.requests("agents.get")).toHaveLength(1));
   await act(async () =>
@@ -107,7 +114,7 @@ test("unknown selected id presents typed detail error and keeps gateway; invalid
   );
   expect(await screen.findByRole("alert")).toHaveTextContent("에이전트 작업을 찾을 수 없습니다");
   expect(window.location.search).toContain("gateway=");
-  expect(screen.getByRole("button", { name: "목록" })).toHaveAttribute("aria-pressed", "true");
+  expect(shownTask()).toBe("missing");
 });
 
 test("confirmed new selection survives stale list and a failed refresh", async () => {
@@ -122,10 +129,11 @@ test("confirmed new selection survives stale list and a failed refresh", async (
   await act(async () => wire.reply("agents.start", { ...task("new", "preparing"), title: "New task" }));
   await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(2));
   await act(async () => wire.fail("agents.list"));
-  await waitFor(() => expect(window.location.search).toContain("id=new"));
+  await waitFor(() => expect(shownTask()).toBe("new"));
   expect(screen.queryByRole("dialog")).toBeNull();
+  // The started task's pane takes the focus, not what had it before the dialog.
+  await waitFor(() => expect(document.activeElement).toHaveAttribute("data-pane-target", "agent:new"));
   expect(await screen.findByRole("article", { name: "에이전트 작업 상세" })).toHaveTextContent("New task");
-  expect(screen.queryByRole("button", { name: "작업 new" })).toBeNull();
   expect(window.location.search).toContain("gateway=");
 });
 
@@ -272,7 +280,7 @@ test("the popout agent window offers no [같은 지시로 새 작업]; the main 
   expect(within(main).getByRole("button", { name: "같은 지시로 새 작업" })).toBeInTheDocument();
 });
 
-test("grid selection keeps routing search and popout grid never mounts attention bridge", async () => {
+test("a grid tile keeps routing search and popout grid never mounts attention bridge", async () => {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -283,8 +291,7 @@ test("grid selection keeps routing search and popout grid never mounts attention
   const { wire, view } = await setup("/agents?view=grid&gateway=ws%3A%2F%2Ffixture&renderer=dom");
   expect(await screen.findByRole("button", { name: "작업 w 터미널 미리보기" })).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "작업 w 터미널 미리보기" }));
-  await waitFor(() => expect(window.location.search).toContain("view=list"));
-  expect(window.location.search).toContain("id=w");
+  await waitFor(() => expect(shownTask()).toBe("w"));
   expect(window.location.search).toContain("gateway=");
   expect(window.location.search).toContain("renderer=dom");
   expect(wire.sent.filter((message) => message.topic === "agents.attention")).toHaveLength(1);

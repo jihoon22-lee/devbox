@@ -1,11 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { messageFor } from "../../rpc/messages";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { ProjectDataProvider } from "../projects/ProjectData";
 import { useCurrentProject } from "../projects/store";
 import { ProjectWire, projects } from "../projects/test-wire";
 import { AgentDataProvider } from "./AgentData";
-import { AgentGrid } from "./AgentGrid";
+import { AgentGrid, GridPane } from "./AgentGrid";
 import { AgentList } from "./AgentList";
 import { AgentRow } from "./AgentRow";
 import { AgentHeader } from "./detail/AgentHeader";
@@ -81,37 +82,6 @@ test("closed work never appears in grid previews or column counts", () => {
   });
 });
 
-function Grid() {
-  const data = useAgentsData();
-  return <AgentGrid tasks={data.tasks} onOpen={() => {}} />;
-}
-test.each([
-  { name: "no project", items: [], action: "새 에이전트 작업" },
-  { name: "closed work only", items: projects, action: "새 에이전트 작업" },
-])("빈 격자도 다음 동작을 보인다: $name", async ({ items, action }) => {
-  useAgentsUi.getState().setCreating(false);
-  const wire = new ProjectWire();
-  render(
-    <RpcProvider client={wire.client}>
-      <ProjectDataProvider>
-        <AgentDataProvider>
-          <Grid />
-        </AgentDataProvider>
-      </ProjectDataProvider>
-    </RpcProvider>,
-  );
-  await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
-  // Until both lists arrive the grid decides nothing: no "no work" text and no action.
-  expect(screen.queryAllByRole("button").map((button) => button.textContent)).toEqual(["새 창으로"]);
-  await act(async () => {
-    wire.reply("projects.list", { rev: "1", items });
-    wire.reply("agents.list", { rev: "1", items: [task("closed", "closed", Date.now())] });
-  });
-  expect(screen.queryByRole("region", { name: "에이전트 터미널 격자" })).toBeNull();
-  await userEvent.click(await screen.findByRole("button", { name: action }));
-  expect(useAgentsUi.getState().creating).toBe(true);
-});
-
 test("agent_state_mark_matches_across_list_header_and_grid", async () => {
   const wire = new ProjectWire();
   const items = [
@@ -123,7 +93,7 @@ test("agent_state_mark_matches_across_list_header_and_grid", async () => {
     <RpcProvider client={wire.client}>
       {items.map((item) => (
         <div key={item.id}>
-          <AgentRow task={item} selected={false} place="devbox" toolName="Claude Code" now={1000} onSelect={() => {}} />
+          <AgentRow task={item} selected={false} place="devbox" toolName="Claude Code" now={1000} />
           <AgentHeader task={item} place="devbox" toolName="Claude Code" now={1000} />
         </div>
       ))}
@@ -138,7 +108,7 @@ test("agent_state_mark_matches_across_list_header_and_grid", async () => {
   } as const;
   for (const [id, want] of Object.entries(expected)) {
     const surfaces = {
-      row: screen.getByRole("button", { name: new RegExp(`작업 ${id}(?! 터미널 미리보기)`) }),
+      row: screen.getByRole("button", { name: new RegExp(`작업 ${id}(?! 터미널 미리보기| 메뉴)`) }),
       header: screen.getByRole("heading", { name: `작업 ${id}` }).closest("header")!,
       grid: screen.getByRole("button", { name: `작업 ${id} 터미널 미리보기` }),
     };
@@ -178,7 +148,7 @@ function ListAndGrid() {
   return (
     <>
       <div data-testid="list">
-        <AgentList data={data} onSelect={() => {}} header={null} />
+        <AgentList data={data} header={null} />
       </div>
       <div data-testid="grid">
         <AgentGrid tasks={data.tasks} onOpen={() => {}} />
@@ -207,7 +177,9 @@ test.each([
     wire.reply("agents.list", { rev: "1", items: [{ ...task("c"), profile: "codex" }] });
     if (profileList) wire.reply("agents.profiles", profileList);
   });
-  const row = within(await screen.findByRole("region", { name: "실행 중" })).getByRole("button");
+  const row = within(await screen.findByRole("region", { name: "실행 중" })).getByRole("button", {
+    name: /^작업 c(?! 메뉴)/,
+  });
   // The second line of the row: project · tool.
   expect(row.children[1]).toHaveTextContent(new RegExp(`^app · ${tool}$`));
   const tile = screen.getByRole("button", { name: "작업 c 터미널 미리보기" });
@@ -287,4 +259,61 @@ test("the scope of everything has no [현재 범위만], and a kept choice hides
   const every = scoped.map((item) => item.id);
   expect(shown("list")).toEqual(every);
   expect(shown("grid")).toEqual(every);
+});
+
+/** The grid's pane with both lists requested and unanswered. */
+async function mountPane() {
+  const wire = new ProjectWire();
+  useAgentsUi.getState().setCreating(false);
+  render(
+    <RpcProvider client={wire.client}>
+      <ProjectDataProvider>
+        <AgentDataProvider>
+          <GridPane />
+        </AgentDataProvider>
+      </ProjectDataProvider>
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(1));
+  await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(1));
+  return wire;
+}
+const offered = () => screen.queryByRole("button", { name: "새 에이전트 작업" });
+
+test.each([
+  ["no task", []],
+  ["closed work only", [task("c", "closed", Date.now())]],
+])("the empty grid offers a new task, also before the project list arrives: %s", async (_, items) => {
+  const wire = await mountPane();
+  // Nothing is decided before the list arrives.
+  expect(offered()).toBeNull();
+  await act(async () => wire.reply("agents.list", { rev: "1", items }));
+  expect(await screen.findByText("열린 에이전트 작업이 없습니다")).toBeInTheDocument();
+  await userEvent.click(offered()!);
+  expect(useAgentsUi.getState().creating).toBe(true);
+  useAgentsUi.getState().setCreating(false);
+});
+
+test("the empty grid shows a failed project list beside its action", async () => {
+  const wire = await mountPane();
+  await act(async () => {
+    wire.fail("projects.list");
+    wire.reply("agents.list", { rev: "1", items: [] });
+  });
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(messageFor("internal").title);
+  expect(offered()).toBeInTheDocument();
+  await userEvent.click(within(alert).getByRole("button", { name: "다시 확인" }));
+  await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(2));
+  await act(async () => wire.reply("projects.list", { rev: "1", items: [] }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+test("the grid's pane shows a failed task list and reads it again", async () => {
+  const wire = await mountPane();
+  await act(async () => wire.fail("agents.list"));
+  const alert = await screen.findByRole("alert");
+  expect(offered()).toBeNull();
+  await userEvent.click(within(alert).getByRole("button", { name: "다시 확인" }));
+  await waitFor(() => expect(wire.requests("agents.list")).toHaveLength(2));
 });

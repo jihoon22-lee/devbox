@@ -65,7 +65,7 @@ function Screens() {
   return (
     <>
       <section aria-label="목록">
-        <AgentList data={data} onSelect={() => {}} header={null} />
+        <AgentList data={data} header={null} />
       </section>
       <AgentGrid tasks={data.tasks} home={home} onOpen={() => {}} />
       <AgentDetail id="w" data={data} />

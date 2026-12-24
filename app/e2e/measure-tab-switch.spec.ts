@@ -40,7 +40,8 @@ async function lastPressOnSections(page: Page, name: Name) {
   if (name === "log") return section(page, "실행");
   if (name === "agent") {
     await section(page, "에이전트").click();
-    return page.getByRole("button").filter({ has: page.getByText("Waiting one", { exact: true }) });
+    const list = page.getByRole("complementary", { name: "목록" });
+    return list.getByRole("button").filter({ has: page.getByText("Waiting one", { exact: true }) });
   }
   if (new URL(page.url()).pathname !== "/terminal") await section(page, "터미널").click();
   // The anchor's tab was opened first.

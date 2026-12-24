@@ -1,7 +1,7 @@
 import { homeOf, MOVED } from "./moved";
 
-test("the runs, notes, source, terminal and tools sections have moved, and each kind of target has its section", () => {
-  expect([...MOVED]).toEqual(["/runs", "/notes", "/source", "/terminal", "/tools"]);
+test("the runs, notes, source, terminal, tools and agents sections have moved, and each kind of target has its section", () => {
+  expect([...MOVED]).toEqual(["/runs", "/notes", "/source", "/terminal", "/tools", "/agents"]);
   expect(homeOf({ kind: "terminal", id: "t" })).toBe("/terminal");
   expect(homeOf({ kind: "agent", id: "a" })).toBe("/agents");
   expect(homeOf({ kind: "document", root: "vault", path: "a.md" })).toBe("/notes");

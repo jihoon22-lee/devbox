@@ -2,10 +2,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Command, createCommandGroup } from "../../shell/commands";
 import { type Binding, useKeymap } from "../../shell/keymap";
 import { activeSource, type StartSource } from "../../shell/startSource";
+import { activePane } from "../../workbench/layout";
+import { openTarget } from "../../workbench/open";
+import { useWorkbench } from "../../workbench/store";
 import { useAgentData } from "./AgentData";
 import { nextWaiting, stateLabel, type ToolProfile, toolLabel } from "./model";
 import { NewTaskDialog } from "./NewTaskDialog";
-import { useAgentsUi } from "./ui";
+import { agentCursor, useAgentsUi } from "./ui";
 
 interface TaskCommand {
   taskId: string;
@@ -16,21 +19,30 @@ interface TaskCommand {
   command: Command;
 }
 
+/** A look at a task: the next one may take its tab. */
+const look = (id: string) => void openTarget({ kind: "agent", id }, { place: "preview" });
+
 export function AgentCommands({
-  navigate,
-  currentId,
   forward,
 }: {
-  navigate: (id?: string) => void;
-  currentId: () => string | undefined;
-  forward?: (request: "agents.nextWaiting" | { newAgent: StartSource | null }) => void;
+  forward?: (request: "agents.nextWaiting" | { newAgent: StartSource | null } | { agent: string }) => void;
 }) {
   const data = useAgentData();
   const { creating, setCreating } = useAgentsUi();
-  const actions = useRef({ navigate, currentId, data });
+  const groups = useRef(data.groups);
   useLayoutEffect(() => {
-    actions.current = { navigate, currentId, data };
-  }, [navigate, currentId, data]);
+    groups.current = data.groups;
+  }, [data.groups]);
+  useLayoutEffect(() => {
+    if (forward) return;
+    agentCursor.next = () => {
+      const active = activePane(useWorkbench.getState().layout);
+      return nextWaiting(groups.current, active?.kind === "agent" ? active.id : undefined);
+    };
+    return () => {
+      agentCursor.next = undefined;
+    };
+  }, [forward]);
   const bindings = useMemo<Binding[]>(
     () => [
       {
@@ -40,11 +52,8 @@ export function AgentCommands({
         shift: true,
         scope: "app",
         label: "새 에이전트 작업",
-        run: () => {
-          if (forward) return forward({ newAgent: activeSource() ?? null });
-          setCreating(true);
-          actions.current.navigate();
-        },
+        // Only the form: the section and the body stay until a task has started.
+        run: () => (forward ? forward({ newAgent: activeSource() ?? null }) : setCreating(true)),
       },
       {
         id: "agents.nextWaiting",
@@ -55,8 +64,8 @@ export function AgentCommands({
         label: "다음 입력 대기",
         run: () => {
           if (forward) return forward("agents.nextWaiting");
-          const id = nextWaiting(actions.current.data.groups, actions.current.currentId());
-          if (id) actions.current.navigate(id);
+          const id = agentCursor.next?.();
+          if (id) look(id);
         },
       },
     ],
@@ -93,9 +102,7 @@ export function AgentCommands({
         const label = `작업으로 이동: ${title} · ${toolLabel(profiles, profile)} · ${state}`;
         const existing = group.get(id);
         const command =
-          existing?.label === label
-            ? existing
-            : { id, label, fallbackGroup: "agents.open", run: () => actions.current.navigate(taskId) };
+          existing?.label === label ? existing : { id, label, fallbackGroup: "agents.open", run: () => look(taskId) };
         cache.current[index] = { taskId, title, profile, profiles, state, command };
         commands.push(command);
       }
@@ -104,5 +111,7 @@ export function AgentCommands({
     cache.current.length = index;
     group.replace(commands);
   }, [bindings, data.tasks, profiles, group, forward]);
-  return <NewTaskDialog open={creating} onOpenChange={setCreating} onCreated={(id) => actions.current.navigate(id)} />;
+  // In a popout the started task belongs to the main window.
+  const started = (id: string) => (forward ? forward({ agent: id }) : void openTarget({ kind: "agent", id }));
+  return <NewTaskDialog open={creating} onOpenChange={setCreating} onCreated={started} />;
 }

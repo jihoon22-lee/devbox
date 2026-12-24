@@ -125,9 +125,7 @@ test("pressed-selection-survives-hover-and-blur", async ({ page, stack }) => {
   for (const theme of THEMES) {
     await test.step(theme.name, async () => {
       await showTheme(page, at("/agents", stack.gatewayUrl), theme);
-      const list = page.getByRole("button", { name: "목록", exact: true });
       const grid = page.getByRole("button", { name: "격자", exact: true });
-      await expect(list).toHaveAttribute("aria-pressed", "true");
       await expect(grid).toHaveAttribute("aria-pressed", "false");
       const [accent, selection, border] = await Promise.all(
         ["--accent", "--selection", "--border"].map((name) => resolve(page, name)),
@@ -138,7 +136,6 @@ test("pressed-selection-survives-hover-and-blur", async ({ page, stack }) => {
         expectVisibleMark(seen.border, backdrop(seen.layers), backdrop(seen.layers.slice(1)), `${label} border`);
         expectReadable(seen, label);
       };
-      expectPressed(await look(list), "pressed [목록]");
       expect((await look(grid)).border).toBe(border);
       // The activity bar IconButton gets the same single 1px border and fill, with no extra outline or shadow.
       const section = page.getByRole("navigation", { name: "섹션" }).getByRole("button", { name: "에이전트" });
@@ -146,27 +143,18 @@ test("pressed-selection-survives-hover-and-blur", async ({ page, stack }) => {
       const icon = await look(section);
       expectPressed(icon, "pressed activity bar icon");
       expect(icon).toMatchObject({ borderWidth: "1px", outlineStyle: "none", boxShadow: "none" });
-      // The generic hover fill (--bg-3) must not replace the pressed fill.
-      await list.hover();
-      expectPressed(await look(list), "hovered pressed [목록]");
       await grid.click();
       await expect(grid).toHaveAttribute("aria-pressed", "true");
-      await expect(list).toHaveAttribute("aria-pressed", "false");
-      // The keyboard focus ring (a box-shadow) is the same on a pressed and an unpressed button.
-      await page.keyboard.press("Shift+Tab");
-      await expect(list).toBeFocused();
-      const ring = (await look(list)).boxShadow;
-      expect(ring).not.toBe("none");
-      await page.keyboard.press("Tab");
-      await expect(grid).toBeFocused();
-      expect((await look(grid)).boxShadow).toBe(ring);
-      // With focus and pointer gone, only the chosen view keeps the mark.
+      // The generic hover fill (--bg-3) must not replace the pressed fill.
+      await grid.hover();
+      expectPressed(await look(grid), "hovered pressed [격자]");
+      // With focus and pointer gone, the pane in front keeps the mark.
       await grid.blur();
       await page.mouse.move(0, 0);
       expectPressed(await look(grid), "pressed [격자] after blur");
-      const unpressed = await look(list);
-      expect(unpressed.border).toBe(border);
-      expect(unpressed.border).not.toBe(accent);
+      // The next theme starts without the grid's tab.
+      await page.getByRole("button", { name: /격자 닫기$/ }).click();
+      await expect(grid).toHaveAttribute("aria-pressed", "false");
     });
   }
 });
@@ -351,14 +339,6 @@ test("forced-colors-keep-highlight-on-pressed-selected-and-highlighted-items", a
       const [highlight, highlightText, canvas] = await Promise.all(
         ["Highlight", "HighlightText", "Canvas"].map((name) => resolve(page, name)),
       );
-      const list = page.getByRole("button", { name: "목록", exact: true });
-      await expect(list).toHaveAttribute("aria-pressed", "true");
-      expect((await look(list)).border, "pressed button border").toBe(highlight);
-      const grid = await look(page.getByRole("button", { name: "격자", exact: true }));
-      expect(grid.border, "unpressed button border").not.toBe(highlight);
-      await list.hover();
-      expect((await look(list)).border, "hovered pressed button border").toBe(highlight);
-
       await page.getByRole("button", { name: "명령 팔레트 열기" }).click();
       const options = page.getByRole("dialog", { name: "명령" }).getByRole("option");
       const option = options.first();

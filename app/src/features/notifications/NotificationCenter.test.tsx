@@ -5,9 +5,9 @@ import { RpcProvider } from "../../rpc/RpcProvider";
 import { buildRouter } from "../../shell/router";
 import { TooltipProvider } from "../../ui";
 import { Area } from "../../workbench/Area";
-import { LIMITS } from "../../workbench/layout";
+import { activePane, LIMITS } from "../../workbench/layout";
 import { openTarget } from "../../workbench/open";
-import { resetWorkbench } from "../../workbench/store";
+import { resetWorkbench, useWorkbench } from "../../workbench/store";
 import { Wired } from "../../workbench/test-kinds";
 import { moveSections } from "../../workbench/test-moved";
 import { AgentDataProvider } from "../agents/AgentData";
@@ -20,6 +20,7 @@ afterEach(() => {
   cleanup();
   useNotifications.getState().clear();
   useNotifications.getState().clearIdleSnooze();
+  resetWorkbench();
 });
 function setup() {
   const router = buildRouter(
@@ -48,12 +49,8 @@ test("bell opens a keyboard popover; target activation reads only its notice, cl
   expect(screen.getAllByText("방금")).toHaveLength(2);
   await userEvent.click(screen.getByRole("button", { name: /작업 A/ }));
   await waitFor(() => expect(router.state.location.pathname).toBe("/agents"));
-  expect(router.state.location.search).toMatchObject({
-    id: "a",
-    view: "list",
-    gateway: "ws://fixture",
-    renderer: "dom",
-  });
+  expect(router.state.location.search).toMatchObject({ gateway: "ws://fixture", renderer: "dom" });
+  expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "agent", id: "a" });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(useNotifications.getState().unread).toBe(1);
 });

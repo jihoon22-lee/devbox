@@ -6,6 +6,7 @@ import { useRpcMutation, useRpcQuery, useTopicInvalidation } from "../../../rpc/
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { openFileLocation } from "../../../shell/fileLocation";
 import { Button, EmptyState, Tooltip } from "../../../ui";
+import { useKept } from "../../../workbench/kept";
 import { useProjectTrust } from "../../projects/useProjectTrust";
 import { LogView } from "../../runs/LogView";
 import { resultLabel } from "../../runs/runPresentation";
@@ -31,7 +32,8 @@ export function RunTab({ task }: { task: AgentTask }) {
   const sending = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [sent, setSent] = useState<string | null>(null);
+  // Kept by the pane, so that the same log is not sent twice after a look at another tab.
+  const [sent, setSent] = useKept<string | null>("run.sent", null);
   const { client, state } = useRpcSession();
   // Tests are the project's: without one there is nothing to read or run.
   const owner = ownerProject(task);
@@ -91,9 +93,10 @@ export function RunTab({ task }: { task: AgentTask }) {
       setSent(id);
       setFeedback("실패 로그를 보냈습니다.");
     } catch (error) {
+      // Before the abort check: the log may have arrived also when this screen has gone.
+      if (error instanceof RpcError && error.code === "agents.delivery_unknown") setSent(id);
       if (controller.signal.aborted) return;
       if (error instanceof RpcError) {
-        if (error.code === "agents.delivery_unknown") setSent(id);
         setFeedback(messageText(error.code, error.detail, error.diagnosticId));
       } else setFeedback(localizedError(error, "실패 로그를 보내지 못했습니다."));
     } finally {

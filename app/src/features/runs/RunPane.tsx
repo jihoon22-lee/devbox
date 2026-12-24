@@ -43,7 +43,7 @@ export function useLogActions(projectId: string | undefined) {
     setEditor,
     openLocation: projectId ? openLocation : undefined,
     pin: projectId ? pin : undefined,
-    openAgent: (agentId: string) => void navigate({ to: "/agents", search: { id: agentId, view: "list" } }),
+    openAgent: (agentId: string) => void openTarget({ kind: "agent", id: agentId }, { place: "preview" }),
   };
 }
 

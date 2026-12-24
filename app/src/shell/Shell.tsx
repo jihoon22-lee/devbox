@@ -84,24 +84,12 @@ export function Shell() {
       popouts: POPOUTS,
     });
   }, [ownsAttention, label]);
-  const attentionLocation = useMemo(() => () => router.state.location, [router]);
-  const showAgent = useMemo(
-    () => (id?: string) => {
-      if (forward) {
-        if (id) forward({ agent: id });
-        return;
-      }
-      void router.navigate({
-        to: "/agents",
-        search: (previous: Record<string, unknown>) => ({ ...previous, id, view: "list" }),
-      });
-    },
-    [router, forward],
-  );
+  // A request of another window that names no task shows the list.
+  const showAgents = useMemo(() => () => goSection("/agents"), []);
   const [request, setRequest] = useState<MainNavigationPrompt>();
   useEffect(
-    () => (ownsAttention ? receiveMainNavigation(showAgent, setRequest) : forwardSelections()),
-    [ownsAttention, showAgent],
+    () => (ownsAttention ? receiveMainNavigation(showAgents, setRequest) : forwardSelections()),
+    [ownsAttention, showAgents],
   );
   useLayoutEffect(() => {
     if (!ownsAttention) return protectPopoutHistory(router.history);
@@ -140,7 +128,7 @@ export function Shell() {
   // Shells opened tabs of their own; without one the list of what did start is shown.
   const showLaunched = (result: { terminals: number; agents: number; services: number }) => {
     if (result.terminals > 0) return;
-    if (result.agents > 0) void router.navigate({ to: "/agents" });
+    if (result.agents > 0) goSection("/agents");
     else if (result.services > 0) goSection("/runs");
   };
   const showPalette = useMemo(() => () => (forward ? forward("palette") : setPalette(true)), [forward]);
@@ -151,21 +139,12 @@ export function Shell() {
   return (
     <ProjectDataProvider>
       <AgentDataProvider>
-        {ownsAttention && <AttentionBridge location={attentionLocation} />}
+        {ownsAttention && <AttentionBridge />}
         <ActivityUplink />
         <WorkspaceOwner value={ownsAttention}>
           {ownsAttention ? <ToolsSession>{screens}</ToolsSession> : screens}
         </WorkspaceOwner>
-        <AgentCommands
-          forward={forward}
-          navigate={showAgent}
-          currentId={() => {
-            const search = router.state.location.search as Record<string, unknown>;
-            return router.state.location.pathname === "/agents" && typeof search.id === "string"
-              ? search.id
-              : undefined;
-          }}
-        />
+        <AgentCommands forward={forward} />
         <NotesCommands navigate={() => goSection("/notes")} />
         <SourceSession restore={ownsAttention} />
         <SourceCommands forward={forward} />

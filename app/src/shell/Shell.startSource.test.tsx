@@ -61,16 +61,15 @@ test("the bottom shell is the active pane while it was focused last; other panel
   act(() => useLayout.setState({ bottomOpen: true, bottomTab: "logs" }));
   act(() => screen.getByRole("tab", { name: "로그" }).focus());
   expect(activeSource()).toEqual({ kind: "terminal", id: "main" });
-  for (const [name, path] of [
-    ["에이전트", "/agents"],
-    ["설정", "/settings"],
-  ] as const) {
-    fireEvent.click(screen.getByRole("button", { name }));
-    await waitFor(() => expect(window.location.pathname.startsWith(path)).toBe(true));
-    await waitFor(() => expect(activeSource()).toBeUndefined());
-    act(() => screen.getByRole("tab", { name: "문제" }).click());
-    expect(activeSource()).toBeUndefined();
-  }
+  // Agents change the list only: the shell's pane stays where it was.
+  fireEvent.click(screen.getByRole("button", { name: "에이전트" }));
+  await waitFor(() => expect(window.location.pathname).toBe("/agents"));
+  expect(activeSource()).toEqual({ kind: "terminal", id: "main" });
+  fireEvent.click(screen.getByRole("button", { name: "설정" }));
+  await waitFor(() => expect(window.location.pathname.startsWith("/settings")).toBe(true));
+  await waitFor(() => expect(activeSource()).toBeUndefined());
+  act(() => screen.getByRole("tab", { name: "문제" }).click());
+  expect(activeSource()).toBeUndefined();
   view.unmount();
   localStorage.clear();
   window.history.replaceState({}, "", "/");

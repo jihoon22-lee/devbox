@@ -1,4 +1,5 @@
 import { queryOptions, useQueries } from "@tanstack/react-query";
+import { useAgentSummary } from "../features/agents/AgentData";
 import { folderOf, stem } from "../features/notes/notePaths";
 import { useOptionalProjectData, useProjectList } from "../features/projects/ProjectData";
 import { useBells } from "../features/terminal/focus";
@@ -101,6 +102,7 @@ export function useLabels(targets: Target[]): Map<string, Label> {
     target.kind === "source" || (target.kind === "document" && target.root !== "vault");
   const own = useProjectList((shells || targets.some(ofProject)) && !shared);
   const bells = useBells((state) => state.bells);
+  const tasks = useAgentSummary()?.tasks;
   return new Map(
     targets.map((target) => {
       const session = sessions.items.find((item) => item.id === shellOf(target));
@@ -110,6 +112,10 @@ export function useLabels(targets: Target[]): Map<string, Label> {
         const projectId = target.kind === "source" ? target.projectId : (target as TargetOf<"document">).root.slice(8);
         label = { ...label, project: linkName(shared ?? own, projectId) };
       }
+      // A task's pane and its folder go by the task's title, while the list has it.
+      const taskId = target.kind === "agent" ? target.id : target.kind === "folder" && "task" in target && target.task;
+      const task = taskId ? tasks?.find((item) => item.id === taskId) : undefined;
+      if (task) label = { title: target.kind === "folder" ? `${task.title} 폴더` : task.title };
       const title = titles.get(targetKey(target));
       return [targetKey(target), title ? { ...label, title } : label];
     }),

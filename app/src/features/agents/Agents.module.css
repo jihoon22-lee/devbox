@@ -73,7 +73,14 @@
   background: var(--warn);
   pointer-events: none;
 }
+.top {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
 .open {
+  min-width: 0;
+  flex: 1;
   border: 0;
   background: transparent;
   width: 100%;

@@ -87,7 +87,8 @@ test("status navigation renders port and system details and returns to runs with
   fireEvent.click(await screen.findByRole("button", { name: "포트 8080" }));
   expect(await screen.findByRole("heading", { name: "포트 목록" })).toBeInTheDocument();
   expect(screen.getByText("owned")).toBeInTheDocument();
-  expect(window.location.pathname).toBe("/runs");
+  // Beside the body already: the list on the left stays.
+  expect(window.location.pathname).toBe("/agents");
   expect(screen.getByRole("navigation", { name: "시스템 상태" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "포트 목록" })).toHaveAttribute("aria-current", "page");
   fireEvent.click(screen.getByRole("button", { name: "WSL 10/20GB" }));

@@ -1,4 +1,3 @@
-import { useNavigate } from "@tanstack/react-router";
 import { useAgentSummary } from "../features/agents/AgentData";
 import { memoryLabel, useSystemMetrics } from "../features/runs/systemMetrics";
 import { openSystem } from "../features/runs/systemView";
@@ -44,7 +43,6 @@ export function StatusBar() {
   const { system, ports } = useSystemMetrics();
   const portText = portSummary(ports.data ?? []);
   const actionStyle = { background: "transparent", border: 0, cursor: "pointer", color: "inherit" };
-  const navigate = useNavigate();
   const { state, daemonVersion } = useConnection();
   return (
     <footer
@@ -71,7 +69,7 @@ export function StatusBar() {
         <button
           type="button"
           style={{ background: "transparent", border: 0, cursor: "pointer" }}
-          onClick={() => void navigate({ to: "/agents" })}
+          onClick={() => goSection("/agents")}
         >
           에이전트 {agents.tasks.filter((task) => task.state !== "closed").length}(입력 대기 {agents.waiting})
         </button>

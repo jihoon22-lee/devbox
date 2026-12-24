@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { near, pixelsOf, type Rgba } from "./pixels";
@@ -321,4 +321,21 @@ test("목록은 메뉴와 대화상자가 열려도 보이고, 닫히면 초점�
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toBeHidden();
   await expect(more).toBeFocused();
+});
+
+test("a narrow agent pane puts the changed files above the diff", async ({ page, stack }) => {
+  const id = await stack.waitingAgent("Narrow one");
+  writeFileSync(join((await stack.rpc("agents.get", { id })).worktreePath as string, "narrow.txt"), "one line\n");
+  await page.setViewportSize({ width: 470, height: 800 });
+  await page.goto(at(`/agents?id=${id}&renderer=dom`, stack.gatewayUrl));
+  const detail = page.getByRole("article", { name: "에이전트 작업 상세" });
+  await detail.getByRole("tab", { name: "변경", exact: true }).click();
+  const files = detail.locator('[class*="_files_"]');
+  await expect(files).toContainText("narrow.txt");
+  const pane = await box(page.locator(`[data-pane-target="agent:${id}"]`));
+  expect(pane.width, "pane width").toBeLessThan(560);
+  const [list, patch] = [await box(files), await box(detail.locator('[class*="_patch_"]'))];
+  expect(list.y + list.height, "files end above the diff").toBeLessThanOrEqual(patch.y + 0.5);
+  expect(Math.abs(patch.width - list.width), "the diff takes the whole width").toBeLessThanOrEqual(1);
+  expect(Math.abs(pane.width - patch.width), "the diff is as wide as the pane").toBeLessThanOrEqual(40);
 });

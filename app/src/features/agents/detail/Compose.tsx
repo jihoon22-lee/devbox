@@ -4,6 +4,7 @@ import { messageFor } from "../../../rpc/messages";
 import { useRpcMutation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button, Kbd, TextArea } from "../../../ui";
+import { useKept } from "../../../workbench/kept";
 import type { AgentTask } from "../model";
 import s from "./Detail.module.css";
 import { useAgentResult } from "./data";
@@ -26,6 +27,8 @@ export function Compose({
   const text = useDrafts((state) => state.text[agentId] ?? "");
   const send = useRpcMutation("agents.send");
   const result = useAgentResult();
+  // Why the last instruction did not go: kept by the pane until the next one is sent.
+  const [failure, setFailure] = useKept<RpcError | undefined>("compose.failure", undefined);
   const { state } = useRpcSession();
   const box = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false),
@@ -62,12 +65,14 @@ export function Compose({
     if ((drafts.text[agentId] ?? "") !== value) drafts.set(agentId, value);
     const revision = useDrafts.getState().revisions[agentId];
     pending.current = true;
+    setFailure(undefined);
     void (async () => {
       try {
         const task = await send.mutateAsync({ id: capturedId, text: value.trim() });
         result(task);
         if (useDrafts.getState().revisions[capturedId] === revision) useDrafts.getState().set(capturedId, "");
       } catch (error) {
+        setFailure(error instanceof RpcError ? error : new RpcError("internal"));
         if (
           error instanceof RpcError &&
           error.code === "agents.delivery_unknown" &&
@@ -77,19 +82,18 @@ export function Compose({
           // Consume this submission while preserving any later edit revision.
           useDrafts.getState().set(capturedId, "");
         }
-        /* The typed mutation error remains beside the draft. */
       } finally {
         pending.current = false;
       }
     })();
   };
-  const error = send.error && messageFor(send.error.code, send.error.detail);
+  const error = failure && messageFor(failure.code, failure.detail);
   // The daemon can refuse on what the screen shows before the task's state says so; the waiting
   // notice has the button once it does.
   const toTerminal =
     !waiting &&
     onShowTerminal &&
-    (send.error?.code === "agents.awaiting_input" || send.error?.code === "agents.tool_starting");
+    (failure?.code === "agents.awaiting_input" || failure?.code === "agents.tool_starting");
   return (
     <form
       className={s.compose}
@@ -155,7 +159,7 @@ export function Compose({
       {error && (
         <p role="alert">
           {error.title} {error.action}
-          {send.error?.diagnosticId && ` · 진단 ${send.error.diagnosticId}`}
+          {failure?.diagnosticId && ` · 진단 ${failure.diagnosticId}`}
           {toTerminal && (
             <>
               {" "}

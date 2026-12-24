@@ -204,7 +204,9 @@ test("a dedicated folder becomes a project", async ({ page, stack }) => {
   writeFileSync(join(folder, "report.txt"), "first draft\n");
 
   await open(page, stack, `/agents`);
+  // The first screen beside the list offers the same task.
   await page
+    .getByRole("complementary", { name: "목록" })
     .getByRole("button")
     .filter({ has: page.getByText("Write the report", { exact: true }) })
     .click();

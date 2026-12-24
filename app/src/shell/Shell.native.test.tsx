@@ -99,10 +99,10 @@ test("main Shell consumes cold intent after mounting and second-instance activat
     name === "pending_navigation" ? intent(1, "a1") : nativeReply(name),
   );
   const { wire, view } = await setup();
-  await waitFor(() => expect(window.location.search).toContain("id=a1"));
+  const shown = () => activePane(useWorkbench.getState().layout);
+  await waitFor(() => expect(shown()).toEqual({ kind: "agent", id: "a1" }));
   await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("acknowledge_navigation", { sequence: 1 }));
   expect(window.location.pathname).toBe("/agents");
-  expect(window.location.search).toContain("view=list");
   expect(window.location.search).toContain("gateway=");
   // The pending native notification queue and direct popout requests have separate listeners.
   await waitFor(() => expect(listeners.count("devbox://update")).toBe(1));
@@ -116,10 +116,9 @@ test("main Shell consumes cold intent after mounting and second-instance activat
   ]);
   const subscriptions = wire.sent.filter((message) => message.topic === "agents.attention");
   fireEvent.click(screen.getByRole("button", { name: "격자" }));
-  await waitFor(() => expect(window.location.search).toContain("view=grid"));
+  expect(shown()).toEqual({ kind: "page", name: "agents-grid" });
   await act(async () => listeners.emit("devbox://navigate", intent(2, "b2")));
-  await waitFor(() => expect(window.location.search).toContain("id=b2"));
-  expect(window.location.search).toContain("view=list");
+  await waitFor(() => expect(shown()).toEqual({ kind: "agent", id: "b2" }));
   expect(wire.sent.filter((message) => message.topic === "agents.attention")).toHaveLength(subscriptions.length);
   view.unmount();
   expect(listeners.names()).toEqual([]);
@@ -145,7 +144,7 @@ test("the main window runs only navigation requests, preserving its own connecti
   await waitFor(() => expect(window.location.pathname).toBe("/notes"));
   expect(window.location.search).toContain("gateway=");
   await receive("agents.nextWaiting");
-  await waitFor(() => expect(window.location.search).toContain("id=a1"));
+  await waitFor(() => expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "agent", id: "a1" }));
   await receive("palette");
   const search = await screen.findByRole("combobox", { name: "명령 검색" });
   await receive("go./tools");
@@ -387,6 +386,8 @@ test.each(["all", "unlinked", "a"])(
     if (scope === "a") useCurrentProject.getState().set("a");
     else if (scope === "unlinked") useCurrentProject.getState().showUnlinked();
     else useCurrentProject.getState().set(undefined);
+    // A screen with no list of shells of its own, so that opening the panel reads them anew.
+    window.history.replaceState({}, "", "/settings");
     try {
       const { wire, view } = await setup();
       const { useNativeRuntime } = await import("./nativeRuntime");
@@ -503,3 +504,42 @@ test.each(["new task dialog", "Korean composition"])(
     resetWorkbench();
   },
 );
+
+test("typing Korean in the new-task dialog while a task starts to wait, and a popout's requests, move nothing", async () => {
+  useNotifications.getState().clear();
+  window.history.replaceState({}, "", "/agents");
+  const listeners = trackListeners();
+  const { wire, view } = await setup();
+  await waitFor(() => expect(listeners.count("devbox://open-main")).toBe(1));
+  await waitFor(() => expect(wire.sent.some((message) => message.topic === "agents.attention")).toBe(true));
+  act(() => void openTarget({ kind: "run", id: "seen" }));
+  act(() => useAgentsUi.getState().setCreating(true));
+  const field = (await screen.findByRole("textbox", { name: "지시문" })) as HTMLTextAreaElement;
+  act(() => field.focus());
+  fireEvent.compositionStart(field);
+  fireEvent.input(field, { target: { value: "쓰던 글" } });
+
+  const subscription = wire.sent.filter((message) => message.topic === "agents.attention").at(-1)!;
+  await act(async () =>
+    wire.deliver({
+      type: "event",
+      subId: subscription.id,
+      rev: "2",
+      payload: { id: "a1", state: "waiting", message: "입력 확인" },
+    }),
+  );
+  expect(useNotifications.getState().unread).toBe(1);
+  expect(useWorkbench.getState().layout.tabs).toHaveLength(1);
+  expect(document.activeElement).toBe(field);
+
+  await act(async () => listeners.emit("devbox://open-main", "agents.new"));
+  await act(async () => listeners.emit("devbox://open-main", { agent: "a1" }));
+  const { layout } = useWorkbench.getState();
+  expect(layout.tabs).toHaveLength(2);
+  expect(activePane(layout)).toEqual({ kind: "run", id: "seen" });
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  expect(document.activeElement).toBe(field);
+  expect(field).toHaveValue("쓰던 글");
+  act(() => useAgentsUi.getState().setCreating(false));
+  view.unmount();
+});

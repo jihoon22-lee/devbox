@@ -43,7 +43,14 @@ test("an address of a moved section gives its target", () => {
   expect(readLink("/agents", { id: "a_1-B", view: "list" })).toEqual({
     section: "/agents",
     target: { kind: "agent", id: "a_1-B" },
+    place: "preview",
   });
+});
+
+test("the grid address of the agents section is the grid's own tab, whatever task it also names", () => {
+  const grid = { section: "/agents", target: { kind: "page", name: "agents-grid" } };
+  expect(readLink("/agents", { view: "grid" })).toEqual(grid);
+  expect(readLink("/agents", { view: "grid", id: "a1" })).toEqual(grid);
 });
 
 test("a source address names a file of a project, or only the project for the list", () => {
@@ -77,7 +84,7 @@ test("anything else gives nothing: an unmoved section, no target, or a value tod
     ["/agents", { id: "" }],
     ["/agents", { id: "../x" }],
     ["/agents", { id: "a".repeat(129) }],
-    ["/agents", { id: "a1", view: "grid" }],
+    ["/agents", { view: "list" }],
   ] as const)
     expect(readLink(path, search), JSON.stringify([path, search])).toBeUndefined();
   moved.clear();
@@ -92,6 +99,15 @@ test("applying a link prepares the screen first, then shows scope and target", (
   expect(useCurrentProject.getState().id).toBe("p");
   expect(applyLink({ scope: { kind: "unlinked" } })).toBe(true);
   expect(useCurrentProject.getState()).toMatchObject({ id: undefined, unlinked: true });
+});
+
+test("a task asked for from outside takes a tab of its own, a pressed one the preview tab", () => {
+  openTarget(run("looked"), { place: "preview" });
+  openTarget(run("seen"));
+  applyLink(readLink("/agents", { id: "a1" })!, { outside: true });
+  expect(all()).toEqual([run("looked"), run("seen"), { kind: "agent", id: "a1" }]);
+  applyLink(readLink("/agents", { id: "a2" })!);
+  expect(all()).toEqual([{ kind: "agent", id: "a2" }, run("seen"), { kind: "agent", id: "a1" }]);
 });
 
 test.each(["dialog", "composition"])("a target nobody asked for stays behind during a %s", (kind) => {

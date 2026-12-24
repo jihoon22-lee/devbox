@@ -1,5 +1,7 @@
-import { Activity, Box, FileText, Folder, FolderGit2, Play, SquareDashed, SquareTerminal } from "lucide-react";
+import { Activity, Bot, Box, FileText, Folder, FolderGit2, Play, SquareDashed, SquareTerminal } from "lucide-react";
 import type { ReactNode } from "react";
+import { GridPane } from "../features/agents/AgentGrid";
+import { AgentPane } from "../features/agents/AgentPane";
 import { keyId } from "../features/documents/offlineJournal";
 import { FolderPane } from "../features/folders/FolderPane";
 import { NotePane } from "../features/notes/NotePane";
@@ -50,6 +52,11 @@ export const KINDS: PaneKinds = {
     // A new shell in the folder of this one.
     split: (target, place) => void openNewTerminal({ place, beside: targetKey(target) }),
   },
+  agent: {
+    icon: <Bot size={14} />,
+    render: (target) => <AgentPane id={target.id} />,
+    popout: (target) => openPopout("agent", target.id),
+  },
   folder: {
     icon: <Folder size={14} />,
     render: (target) => <FolderPane target={"task" in target ? { task: target.task } : { session: target.session }} />,
@@ -72,6 +79,8 @@ export const KINDS: PaneKinds = {
         <SystemPane />
       ) : target.name === "tools" ? (
         <ToolsPane />
+      ) : target.name === "agents-grid" ? (
+        <GridPane />
       ) : (
         <CannotOpen onClose={() => void closeTargets([`page:${target.name}`])} />
       ),

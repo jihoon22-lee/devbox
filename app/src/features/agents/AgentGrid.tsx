@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { Methods } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
 import { Button, EmptyState, useToasts } from "../../ui";
+import { openTarget } from "../../workbench/open";
 import { useOptionalProjectData } from "../projects/ProjectData";
 import { scopeOf, useCurrentProject } from "../projects/store";
 import { openPopout } from "../terminal/popout";
@@ -127,8 +128,8 @@ export function AgentGrid({
         </Button>
       </div>
       {!openTasks.length ? (
-        // The same next action as the list view's body; it reads the shared lists, so only an empty grid needs them.
-        <AgentEmpty onOpen={onOpen} />
+        // It reads the shared lists, so only an empty grid needs them.
+        <AgentEmpty />
       ) : !visibleTasks.length ? (
         <EmptyState
           title="조건에 맞는 에이전트 작업이 없습니다"
@@ -159,17 +160,26 @@ export function AgentGrid({
     </div>
   );
 }
-export function PopoutAgentGrid() {
-  usePopoutTitle("에이전트 격자");
+/** The grid once the tasks are read. */
+function ListedGrid({ onOpen }: { onOpen: (id: string) => void }) {
   const data = useAgentsData();
   const home = useRpcQuery("system.info", {}).data?.homeDir;
   if (data.list.error) return <QueryError query={data.list} />;
   if (!data.list.data) return <p role="status">에이전트 작업을 불러오는 중…</p>;
   return (
-    <AgentGrid
-      tasks={data.groups.flatMap((group) => group.items)}
-      stats={data.stats}
-      home={home}
+    <AgentGrid tasks={data.groups.flatMap((group) => group.items)} stats={data.stats} home={home} onOpen={onOpen} />
+  );
+}
+
+/** A tile looks at its task in another tab; the grid's own tab stays. */
+export function GridPane() {
+  return <ListedGrid onOpen={(id) => void openTarget({ kind: "agent", id }, { place: "preview" })} />;
+}
+
+export function PopoutAgentGrid() {
+  usePopoutTitle("에이전트 격자");
+  return (
+    <ListedGrid
       onOpen={(id) =>
         void openPopout("agent", id).catch(() =>
           useToasts.getState().push({ tone: "danger", title: "새 창을 열지 못했습니다" }),

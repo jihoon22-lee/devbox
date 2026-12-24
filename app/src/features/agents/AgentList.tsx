@@ -17,13 +17,11 @@ import { useAgentsUi } from "./ui";
 export function AgentList({
   data,
   selected,
-  onSelect,
   header,
   banner,
 }: {
   data: ReturnType<typeof useAgentsData>;
   selected?: string;
-  onSelect: (id: string) => void;
   header: ReactNode;
   banner?: ReactNode;
 }) {
@@ -100,7 +98,6 @@ export function AgentList({
         </p>
       )}
       {bulkError && <p role="alert">{bulkError}</p>}
-      {/* [새 에이전트 작업] is the body's action (AgentEmpty), so a collapsed list does not hide them. */}
       {data.list.data &&
         !error &&
         groups.length === 0 &&
@@ -141,7 +138,6 @@ export function AgentList({
                 toolName={toolLabel(data.profiles.data?.items, task.profile)}
                 stats={data.stats.get(task.id)}
                 resources={data.resources.get(task.id)}
-                onSelect={onSelect}
               />
             ))}
           </section>

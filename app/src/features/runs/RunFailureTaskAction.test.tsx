@@ -2,7 +2,8 @@ import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { LogLine, Run } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
-import { resetWorkbench } from "../../workbench/store";
+import { activePane } from "../../workbench/layout";
+import { resetWorkbench, useWorkbench } from "../../workbench/store";
 import { renderSection } from "../../workbench/test-area";
 import { useDrafts } from "../agents/detail/drafts";
 import { NewTaskDialog } from "../agents/NewTaskDialog";
@@ -221,7 +222,9 @@ test("failed run appends masked log draft to an existing open agent task without
   await userEvent.click(await screen.findByRole("menuitem", { name: "열린 작업" }));
   await waitFor(() => expect(wire.requests("logs.search")).toHaveLength(1));
   await act(async () => wire.reply("logs.search", { items: [row("failure detail", "run-9")], nextCursor: null }));
-  await waitFor(() => expect(router.state.location.search).toMatchObject({ id: "a-open" }));
+  await waitFor(() => expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "agent", id: "a-open" }));
+  // The list stays: only the body shows the task.
+  expect(router.state.location.pathname).toBe("/runs");
   expect(useDrafts.getState().text["a-open"]).toContain("실행 ID run-9");
   expect(useDrafts.getState().text["a-open"]).toContain("> failure detail");
   expect(wire.requests("agents.send")).toHaveLength(0);

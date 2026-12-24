@@ -1,5 +1,5 @@
 import { PopoutAgentGrid } from "../features/agents/AgentGrid";
-import { AgentsPage, agentsSearch } from "../features/agents/AgentsPage";
+import { AgentsRoute, agentsSearch } from "../features/agents/AgentsRoute";
 import { PopoutAgent } from "../features/agents/detail/AgentDetail";
 import { CaptureWindow } from "../features/capture/CaptureWindow";
 import { NotesRoute, notesSearch } from "../features/notes/NotesRoute";
@@ -24,7 +24,7 @@ export const PAGES: RouterParts["pages"] = {
   "/source": { component: SourceRoute, validateSearch: sourceSearch },
   "/terminal": { component: TerminalRoute },
   "/runs": { component: RunsRoute, validateSearch: runsSearch },
-  "/agents": { component: AgentsPage, validateSearch: agentsSearch },
+  "/agents": { component: AgentsRoute, validateSearch: agentsSearch },
   "/tools": { component: ToolsRoute, validateSearch: toolsSearch },
   "/search": { component: SearchRoute },
   "/notes": { component: NotesRoute, validateSearch: notesSearch },

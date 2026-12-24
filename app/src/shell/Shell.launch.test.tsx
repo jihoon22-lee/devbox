@@ -60,12 +60,14 @@ test("launch opens its exact sessions through Shell navigation and fences a stal
       config: { agent: {}, launch: { services: [], terminals: [{ name: "web" }, { name: "logs" }], agents: [] } },
     }),
   );
+  // The body's first screen has read the shells once already.
+  const read = wire.requests("terminal.list").length;
   await userEvent.click(await screen.findByRole("button", { name: "devbox 시작 구성 실행" }));
   await waitFor(() => expect(wire.requests("projects.launch")).toHaveLength(1));
   await act(async () =>
     wire.reply("projects.launch", { terminals: 2, agents: 0, terminalIds: ["web-id", "logs-id"], rev: "10" }),
   );
-  await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(1));
+  await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(read + 1));
   await act(async () => wire.reply("terminal.list", { rev: "9", items: [] }));
   await waitFor(() => expect(cache.getQueryState(["terminal.list", { projectId: null }])?.fetchStatus).toBe("idle"));
   const opened = () =>
@@ -78,7 +80,7 @@ test("launch opens its exact sessions through Shell navigation and fences a stal
   await act(async () => {
     refresh = cache.invalidateQueries({ queryKey: ["terminal.list"] });
   });
-  await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(2));
+  await waitFor(() => expect(wire.requests("terminal.list")).toHaveLength(read + 2));
   await act(async () => {
     wire.reply("terminal.list", { rev: "10", items: [terminal("web-id", "web"), terminal("logs-id", "logs")] });
     await refresh;

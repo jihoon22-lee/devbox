@@ -5,6 +5,8 @@ import { useEffect } from "react";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { CommandPalette } from "../../shell/CommandPalette";
 import { useCommands } from "../../shell/commands";
+import { activePane } from "../../workbench/layout";
+import { resetWorkbench, useWorkbench } from "../../workbench/store";
 import { AgentCommands } from "../agents/AgentCommands";
 import { AgentDataProvider } from "../agents/AgentData";
 import { profiles, task } from "../agents/test-fixtures";
@@ -23,7 +25,7 @@ afterEach(() => {
 test("registers open agent tasks, direct settings tabs, and current-project launch in command palette", async () => {
   useCurrentProject.setState({ id: "a" });
   const wire = new ProjectWire({ trustNotRequired: true });
-  const navAgent = vi.fn();
+  resetWorkbench();
   const navSettings = vi.fn();
   const onLaunched = vi.fn();
   const unreg = registerSettingsNavigation(navSettings);
@@ -32,7 +34,7 @@ test("registers open agent tasks, direct settings tabs, and current-project laun
       <RpcProvider client={wire.client}>
         <ProjectDataProvider>
           <AgentDataProvider>
-            <AgentCommands navigate={navAgent} currentId={() => undefined} />
+            <AgentCommands />
             <SettingsCommands paletteOpen onLaunched={onLaunched} />
           </AgentDataProvider>
         </ProjectDataProvider>
@@ -63,7 +65,7 @@ test("registers open agent tasks, direct settings tabs, and current-project laun
     expect(taskCmd?.label).toBe("작업으로 이동: 로그인 고치기 · Codex · 입력 대기");
     expect(list.get("agents.open.closed-1")).toBeUndefined();
     taskCmd?.run();
-    expect(navAgent).toHaveBeenCalledWith("open-1");
+    expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "agent", id: "open-1" });
 
     const diagCmd = list.get("settings.tab.diagnostics");
     expect(diagCmd?.label).toBe("설정: 앱 진단");

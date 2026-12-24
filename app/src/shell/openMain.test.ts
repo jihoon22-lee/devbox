@@ -1,11 +1,11 @@
 import { act, fireEvent } from "@testing-library/react";
+import { agentCursor } from "../features/agents/ui";
 import { useDocuments } from "../features/documents/store";
 import { handleNewTerminals } from "../features/terminal/newTerminal";
 import { registerTransformsNavigation, useTransformHandoff } from "../features/tools/transforms/handoff";
 import { useToasts } from "../ui/Toast";
 import { watchInput } from "../workbench/input";
 import { activePane, closePane } from "../workbench/layout";
-import { MOVED } from "../workbench/moved";
 import { openTarget } from "../workbench/open";
 import { resetWorkbench, useWorkbench } from "../workbench/store";
 import { useCommands } from "./commands";
@@ -144,6 +144,7 @@ test("an edited inline form is protected and stale, closing or disposed confirma
 test("main accepts only the selected text in memory, never a supplied tool or executable action", () => {
   const navigate = vi.fn();
   const agent = vi.fn();
+  resetWorkbench();
   const stop = receiveMainNavigation(agent, vi.fn());
   const release = registerTransformsNavigation(navigate);
   const writes = vi.spyOn(Storage.prototype, "setItem");
@@ -154,8 +155,9 @@ test("main accepts only the selected text in memory, never a supplied tool or ex
     request({ source: "clipboard", text: "abc" });
     expect(agent).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
+    expect(useWorkbench.getState().layout.tabs).toHaveLength(0);
     request({ agent: "created" });
-    expect(agent).toHaveBeenCalledExactlyOnceWith("created");
+    expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "agent", id: "created" });
     const text = '{"password":"fixture-private"}';
     request({ source: "editor", text, tool: "runner", path: "forbidden" });
     expect(navigate).toHaveBeenCalledExactlyOnceWith({ view: "transforms", tool: "json-format" });
@@ -263,8 +265,6 @@ function openMainEvent(detail: unknown) {
 
 test("an agent a popout asks for goes through the link of a moved section and stays behind a composition", () => {
   resetWorkbench();
-  const moved = MOVED as Set<string>;
-  moved.add("/agents");
   const stopInput = watchInput(window);
   const showAgent = vi.fn();
   const prompt = vi.fn();
@@ -303,7 +303,40 @@ test("an agent a popout asks for goes through the link of a moved section and st
     field.parentElement!.remove();
     stop();
     stopInput();
-    moved.delete("/agents");
+    resetWorkbench();
+  }
+});
+
+test("the next waiting task a popout asks for stays behind a composition in a shell", () => {
+  resetWorkbench();
+  const stopInput = watchInput(window);
+  agentCursor.next = () => "w1";
+  const run = vi.fn();
+  const remove = useCommands.getState().register({ id: "agents.nextWaiting", label: "다음 입력 대기", run });
+  const stop = receiveMainNavigation(vi.fn(), vi.fn());
+  const pane = document.body.appendChild(document.createElement("div"));
+  pane.dataset.keyscope = "terminal";
+  const field = pane.appendChild(document.createElement("textarea"));
+  field.className = "xterm-helper-textarea";
+  try {
+    openTarget({ kind: "run", id: "seen" });
+    field.focus();
+    fireEvent.compositionStart(field);
+    openMainEvent("agents.nextWaiting");
+    const { layout } = useWorkbench.getState();
+    expect(layout.tabs).toHaveLength(2);
+    expect(activePane(layout)).toEqual({ kind: "run", id: "seen" });
+    expect(document.activeElement).toBe(field);
+    expect(run).not.toHaveBeenCalled();
+    fireEvent.compositionEnd(field);
+    openMainEvent("agents.nextWaiting");
+    expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "agent", id: "w1" });
+  } finally {
+    pane.remove();
+    remove();
+    stop();
+    stopInput();
+    agentCursor.next = undefined;
     resetWorkbench();
   }
 });

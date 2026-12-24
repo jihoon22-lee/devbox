@@ -1,5 +1,5 @@
 import { emitTo, listen } from "@tauri-apps/api/event";
-import { useAgentsUi } from "../features/agents/ui";
+import { agentCursor, useAgentsUi } from "../features/agents/ui";
 import { useDocuments } from "../features/documents/store";
 import { SETTINGS_TABS, type SettingsTab } from "../features/settings/open";
 import { openNewTerminal } from "../features/terminal/newTerminal";
@@ -89,10 +89,42 @@ export interface MainNavigationPrompt {
   answer(approved: boolean): void;
 }
 
-function navigation(value: unknown, showAgent: (id?: string) => void) {
+interface Action {
+  kind: string;
+  label: string;
+  run(): void;
+  /** Of the question before a move that loses typed input. */
+  title?: string;
+  confirmLabel?: string;
+  /** Runs instead of `run` when the user answered that question. */
+  approved?(): void;
+  addsBehind?: boolean;
+  replacesToolInput?: boolean;
+}
+
+function agentRequest(id: string, label: string): Action | undefined {
+  const link = readLink("/agents", { id });
+  if (!link) return;
+  return {
+    kind: "page",
+    label,
+    run: () => void applyLink(link, { outside: true }),
+    // The user's own answer: the dialog that asked is still closing and must not count as in front.
+    approved: () => void applyLink(link),
+    // Only adds a tab while something is in front, so it need not wait for that or ask.
+    addsBehind: true,
+  };
+}
+
+function navigation(value: unknown, showAgents: () => void): Action | undefined {
   if (typeof value === "string" && allowed.has(value)) {
     const command = useCommands.getState().items.get(value);
     if (!command) return;
+    // It opens a task, so it is treated as a request for that task.
+    if (value === "agents.nextWaiting") {
+      const id = agentCursor.next?.();
+      return id ? agentRequest(id, command.label) : undefined;
+    }
     return {
       kind: value === "palette" || value === "projects.open" ? "overlay" : "page",
       label: command.label,
@@ -100,19 +132,8 @@ function navigation(value: unknown, showAgent: (id?: string) => void) {
     };
   }
   if (!value || typeof value !== "object") return;
-  if ("agent" in value && typeof value.agent === "string" && AGENT_ID.test(value.agent)) {
-    const id = value.agent;
-    const link = readLink("/agents", { id });
-    return {
-      kind: "page",
-      label: "에이전트 작업 열기",
-      run: link ? () => void applyLink(link, { outside: true }) : () => showAgent(id),
-      // The user's own answer: the dialog that asked is still closing and must not count as in front.
-      approved: link && (() => void applyLink(link)),
-      // Only adds a tab while something is in front, so it need not wait for that or ask.
-      addsBehind: !!link,
-    };
-  }
+  if ("agent" in value && typeof value.agent === "string" && AGENT_ID.test(value.agent))
+    return agentRequest(value.agent, "에이전트 작업 열기");
   if ("newTerminal" in value) {
     const source = parseStartSource(value.newTerminal);
     if (source === undefined) return;
@@ -132,7 +153,7 @@ function navigation(value: unknown, showAgent: (id?: string) => void) {
       label: "새 에이전트 작업",
       run: () => {
         useAgentsUi.getState().setCreating(true, undefined, source);
-        showAgent();
+        showAgents();
       },
     };
   }
@@ -156,10 +177,7 @@ function navigation(value: unknown, showAgent: (id?: string) => void) {
   }
 }
 
-export function receiveMainNavigation(
-  showAgent: (id?: string) => void,
-  prompt: (request?: MainNavigationPrompt) => void,
-) {
+export function receiveMainNavigation(showAgents: () => void, prompt: (request?: MainNavigationPrompt) => void) {
   let disposed = false;
   let pending: MainNavigationPrompt | undefined;
   // Tools and settings hold drafts even in controls that are not currently visible. Elsewhere
@@ -176,7 +194,7 @@ export function receiveMainNavigation(
     Array.from(document.querySelectorAll(fields)).some((field) => edited.has(field));
   const receive = (value: unknown) => {
     if (disposed || pending || useDocuments.getState().windowClosing) return;
-    const action = navigation(value, showAgent);
+    const action = navigation(value, showAgents);
     if (!action) return;
     // A composition counts too for a link: the question below would take the focus from it.
     const covered = action.addsBehind ? interrupted() : !!document.querySelector(OPEN_POPUP);

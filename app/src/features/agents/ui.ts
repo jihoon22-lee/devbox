@@ -7,6 +7,9 @@ const MAX_DETAIL_TABS = 100;
 
 /** What the new task form starts from. Missing fields keep the form's usual defaults; nothing starts until [시작]. */
 export type AgentDraft = { prompt: string } & Partial<Omit<StartDraft, "requestId" | "prompt">>;
+/** The waiting task after the one in the active pane, set while the main window's commands are mounted. */
+export const agentCursor: { next?: () => string | undefined } = {};
+
 export const useAgentsUi = create<{
   creating: boolean;
   draft?: AgentDraft;
