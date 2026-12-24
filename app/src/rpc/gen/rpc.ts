@@ -707,7 +707,8 @@ hour: number, ms: number, };
 export type Hunk = { id: string, patch: string, };
 export type IgnoredOption = { name: string, 
 /**
- * It is about approvals or the sandbox.
+ * It is about approvals or the sandbox, and nothing the command says of these holds: the
+ * start window tells the user so.
  */
 rights: boolean, };
 export type ImageProblem = "empty" | "too_large" | "unsupported" | "dimensions" | "encoding";
