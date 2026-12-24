@@ -3,7 +3,7 @@
  * the text of the store is always the text of the editor and what is held here.
  */
 import { isolateHistory } from "@codemirror/commands";
-import { presentableDiff } from "@codemirror/merge";
+import { diff } from "@codemirror/merge";
 import {
   ChangeSet,
   type ChangeSpec,
@@ -34,9 +34,12 @@ export const heldChanges = (state: EditorState): ChangeSet | null => state.field
 /** The lines of a text as the editor counts them. The daemon leaves a CR that stands alone in the text. */
 const sameLines = (text: string) => text.replace(/\r\n?/g, "\n");
 
-/** The difference of two texts as changes that lie apart. `presentableDiff` splits no surrogate pair. */
+/**
+ * The difference of two texts as changes that lie apart. `diff` splits no surrogate pair. `presentableDiff`
+ * would widen a change to the whole word: over the syllable that is composed, or over the cursor.
+ */
 export function outsideChanges(from: string, to: string): ChangeSpec[] {
-  return presentableDiff(from, to, { scanLimit: 500, timeout: 100 }).map(({ fromA, toA, fromB, toB }) => ({
+  return diff(from, to, { scanLimit: 500, timeout: 100 }).map(({ fromA, toA, fromB, toB }) => ({
     from: fromA,
     to: toA,
     insert: to.slice(fromB, toB),

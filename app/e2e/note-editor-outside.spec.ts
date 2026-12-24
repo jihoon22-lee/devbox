@@ -38,6 +38,8 @@ async function check(editor: EditorPage, whole: string, failed = 0) {
 }
 
 interface Case {
+  /** The word that is typed, `하나의` when nothing is said. */
+  word?: string;
   /** The note with this word, with or without what came from outside. */
   note(word: string, outside: boolean): string;
   /** How far the word is from the end of its line. */
@@ -69,6 +71,12 @@ const cases: Record<string, Case> = {
     note: (word, outside) => `첫 문단\n\n둘째 ${word}${outside ? "\n- 09:05 덧붙인 줄" : ""}`,
     at: { 2: [["", "\n- 09:05 덧붙인 줄"]] },
   },
+  "in the word itself": {
+    word: "을",
+    note: (word, outside) => `둘째 ${outside ? "대화" : "세션"}${word} 닫는다`,
+    back: " 닫는다".length,
+    at: { 2: [["세션", "대화"]] },
+  },
   "in the front matter": {
     note: (word, outside) => `---\ntags: [${outside ? "가, 나" : "가"}]\n---\n\n둘째 ${word}\n`,
     at: { 3: [["[가]", "[가, 나]"]] },
@@ -87,15 +95,15 @@ const cases: Record<string, Case> = {
 };
 
 /** Undoes step by step. No step takes the word and what came from outside together. */
-async function undoApart(editor: EditorPage, { note }: Case) {
-  const words = [word, "하나", "하", ""];
+async function undoApart(editor: EditorPage, { word: whole = word, note }: Case) {
+  const words = Array.from({ length: whole.length + 1 }, (_, i) => whole.slice(0, whole.length - i));
   const at = (text: string) => {
     for (const outside of [true, false])
       for (const now of words) if (note(now, outside) === text) return { word: now, outside };
     throw new Error(`Neither the word nor what came from outside: ${text}`);
   };
   let last = at((await call(editor, "read")).text);
-  expect(last).toEqual({ word, outside: true });
+  expect(last).toEqual({ word: whole, outside: true });
   while (last.word || last.outside) {
     const now = at(await call(editor, "undoOnce"));
     expect(now).not.toEqual(last);
@@ -107,13 +115,13 @@ async function undoApart(editor: EditorPage, { note }: Case) {
 async function typeWord(editor: EditorPage, one: Case, layer?: string) {
   await editor.open(one.note("", false), { layer });
   await toWord(editor, one.back);
-  await editor.ime.type(word, {
+  await editor.ime.type(one.word ?? word, {
     onStep: async (n) => {
       const pairs = one.at[n];
       if (pairs) await call(editor, "rewrite", pairs);
     },
   });
-  await check(editor, one.note(word, true), layer ? 1 : 0);
+  await check(editor, one.note(one.word ?? word, true), layer ? 1 : 0);
   await undoApart(editor, one);
 }
 

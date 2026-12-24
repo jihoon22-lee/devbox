@@ -33,11 +33,10 @@ const LINES = ["가", "나다", "a b", "\n", "\n\n", "😀", "😁", "👨‍�
 const PIECES = [...LINES, "\r\n", "\r"];
 const writing = (random: Numbers, pieces = PIECES, most = 12) =>
   Array.from({ length: random.below(most) }, () => random.pick(pieces)).join("");
-/** A place up to `end` that is not in the middle of a surrogate pair. */
-const place = (random: Numbers, text: string, end = text.length) => {
-  const at = random.below(Math.min(end, text.length) + 1);
-  return /[\uDC00-\uDFFF]/.test(text.charAt(at)) ? at + 1 : at;
-};
+/** `at`, or the place behind the surrogate pair it is in the middle of. */
+const whole = (text: string, at: number) => (/[\uDC00-\uDFFF]/.test(text.charAt(at)) ? at + 1 : at);
+const place = (random: Numbers, text: string, end = text.length) =>
+  whole(text, random.below(Math.min(end, text.length) + 1));
 /** The text with up to three places changed. */
 function changed(random: Numbers, text: string, pieces = PIECES): string {
   let out = text;
@@ -49,6 +48,14 @@ function changed(random: Numbers, text: string, pieces = PIECES): string {
   return out;
 }
 const sameLines = (text: string) => text.replace(/\r\n?/g, "\n");
+/** The text with a few characters from `at` on replaced by ones no text has yet: what is kept can be told. */
+function rewritten(random: Numbers, text: string, at: number): string {
+  const from = whole(text, Math.min(Math.max(at, 0), text.length));
+  const to = whole(text, Math.min(from + random.below(9), text.length));
+  const put = Array.from({ length: random.below(4) }, () => String.fromCharCode(0x4e00 + unused++));
+  return text.slice(0, from) + put.join("") + text.slice(to);
+}
+let unused = 0;
 
 /** An edit view that throws when `breaks` says so: while the state is computed, or while it is drawn. */
 const failing = {
@@ -159,6 +166,45 @@ describe("text held during a composition", () => {
     expect(text()).toBe(word.replace("하", "하나"));
     undo(view);
     expect(text()).toBe(start);
+  });
+
+  test.each([
+    ["the noun before its particle", "이 세션¦ 닫는다", "으", "이 대화으 닫는다", "을", "이 대화을 닫는다"],
+    ["the end of a long noun", "프로젝트¦ 확인", "르", "프로그램르 확인", "를", "프로그램를 확인"],
+    ["marks around the noun", "문서¦ 보기", "르", "[문서](a.md)르 보기", "를", "[문서](a.md)를 보기"],
+    ["both sides of the syllable", "(¦)", "하", "[하]", "한", "[한]"],
+    ["the noun, and the syllable is deleted", "이 세션¦ 닫는다", "으", "이 대화으 닫는다", "", "이 대화 닫는다"],
+  ])("a change in the word itself does not double the syllable: %s", (_, before, syllable, outside, last, after) => {
+    open(before);
+    const start = text();
+    const at = view.state.selection.main.head;
+    compose("compositionstart");
+    type(syllable, "input.type.compose.start");
+    bringIn(view, outside);
+    view.dispatch({
+      changes: { from: at, to: at + 1, insert: last },
+      selection: { anchor: at + last.length },
+      userEvent: "input.type.compose",
+    });
+    const word = text();
+    expect(fullText(view.state)).toBe(after);
+    compose("compositionend");
+    vi.runAllTimers();
+    expect(text()).toBe(after);
+    undo(view);
+    expect(text()).toBe(word);
+    undo(view);
+    expect(text()).toBe(start);
+  });
+
+  test.each([
+    ["이 세션¦을 닫는다", "이 대화을 닫는다", "이 대화¦을 닫는다"],
+    ["const user¦Name = 1;", "const userLabel = 1;", "const user¦Label = 1;"],
+  ])("the cursor keeps its place in a word that is changed when nothing is composed: %s", (before, outside, after) => {
+    open(before);
+    bringIn(view, outside);
+    const { head } = view.state.selection.main;
+    expect(`${text().slice(0, head)}¦${text().slice(head)}`).toBe(after);
   });
 
   test("three changes that come one after the other go in as one step", () => {
@@ -294,9 +340,36 @@ describe("in the editor of the documents", () => {
           if (state) expect(state.doc.toString(), step).toBe(sameLines(stored(path)));
         }
       };
+      /** Composes a syllable while the text close to it changes, and ends it as another one or as none. */
+      const word = async (step: string) => {
+        if (composing(editor())) compose("compositionend");
+        await pass(0);
+        const text = editor().state.doc.toString();
+        const at = place(random, text);
+        const put = (to: number, insert: string) =>
+          act(() =>
+            editor().dispatch({
+              changes: { from: at, to, insert },
+              selection: { anchor: at + insert.length },
+              userEvent: "input.type.compose",
+            }),
+          );
+        const left = rewritten(random, text.slice(0, at), at - random.below(10));
+        const right = rewritten(random, text.slice(at), random.below(10));
+        const last = random.pick(["한", ""]);
+        compose("compositionstart");
+        put(at, "하");
+        // One side after the other. In both at once the difference is not always the one that was made.
+        act(() => docs().replace(key(shown), `${left}하${text.slice(at)}`));
+        act(() => docs().replace(key(shown), `${left}하${right}`));
+        put(at + 1, last);
+        compose("compositionend");
+        await pass(1500);
+        expect(disk(shown), step).toBe(left + last + right);
+      };
       for (let i = 0; i < (failures ? 1000 : 2000); i++) {
         const view = editor();
-        const what = random.below(10);
+        const what = random.below(11);
         if (what < 4) {
           const now = view.state.doc.toString();
           // Composed text grows at the cursor; other changes of the user are anywhere.
@@ -323,7 +396,8 @@ describe("in the editor of the documents", () => {
         } else if (what === 8) {
           if (random.chance(0.5)) act(() => void undo(view));
           else await pass(random.pick([0, 300, 1500]));
-        } else {
+        } else if (what === 9) await word(`word ${i}`);
+        else {
           shown = random.pick(paths);
           // The edit view gets another chance, to fail more than once in each document.
           failedLayers.clear();

@@ -1,5 +1,5 @@
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
-import { EditorView, showPanel } from "@codemirror/view";
+import { Decoration, EditorView, showPanel, WidgetType } from "@codemirror/view";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { composing, heldSinceComposing, watchComposition, whenQuiet } from "./composition";
 
@@ -92,13 +92,33 @@ test("a field inside the editor composes too", () => {
   expect(run).toHaveBeenCalledTimes(1);
 });
 
-test("a field that is taken away while it is composed in holds nothing up", () => {
+test("a field that is taken away while it is composed in holds nothing up", async () => {
   const run = vi.fn();
   at("compositionstart", cell());
   whenQuiet(view, run);
   cell().remove();
   expect(composing(view)).toBe(false);
   view.dispatch({ changes: { from: 0, insert: "새 " } });
+  await Promise.resolve();
+  vi.runAllTimers();
+  expect(run).toHaveBeenCalledTimes(1);
+});
+
+test("a field that CodeMirror takes away while it is composed in holds nothing up", async () => {
+  class Cell extends WidgetType {
+    toDOM() {
+      return document.createElement("input");
+    }
+  }
+  const drawn = new Compartment();
+  const cells = EditorView.decorations.of(Decoration.set(Decoration.widget({ widget: new Cell() }).range(0)));
+  view.setState(state([watchComposition, drawn.of(cells)]));
+  const run = vi.fn();
+  at("compositionstart", cell());
+  whenQuiet(view, run);
+  view.dispatch({ effects: drawn.reconfigure([]) });
+  expect(composing(view)).toBe(false);
+  await Promise.resolve();
   vi.runAllTimers();
   expect(run).toHaveBeenCalledTimes(1);
 });

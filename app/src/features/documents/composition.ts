@@ -124,12 +124,15 @@ export const watchComposition: Extension = [
     };
     for (const [type, listen] of Object.entries(listeners)) view.dom.addEventListener(type, listen, true);
     return {
-      update({ state }) {
-        const { at } = watch;
-        if (at && !state.facet(EditorView.editable) && view.contentDOM.contains(at))
-          queueMicrotask(() => lose(view, watch));
-        // The element composed in was taken out of the page, and no end came for it.
-        else if (watch.waiting.length && quiet(view)) startBeat(view, watch);
+      update() {
+        if (!watch.at && !watch.waiting.length) return;
+        // Later, because the editor draws after this, and may take the element composed in out of the page.
+        queueMicrotask(() => {
+          const { at } = watch;
+          if (at && !view.state.facet(EditorView.editable) && view.contentDOM.contains(at)) lose(view, watch);
+          // No end comes for an element that is gone.
+          else if (watch.waiting.length && quiet(view)) startBeat(view, watch);
+        });
       },
       destroy() {
         for (const [type, listen] of Object.entries(listeners)) view.dom.removeEventListener(type, listen, true);

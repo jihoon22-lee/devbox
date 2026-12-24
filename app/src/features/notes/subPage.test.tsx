@@ -217,6 +217,33 @@ test("a parent another window took keeps its text; [링크 다시 넣기] puts t
   expect(screen.queryByRole("button", { name: "링크 다시 넣기" })).toBeNull();
 });
 
+test("[링크 다시 넣기] pressed twice during a composition puts one link in, and the line is back when none went in", async () => {
+  await ask();
+  await takeAway();
+  await answered();
+  const compose = (type: "compositionstart" | "compositionend") =>
+    act(() => void view().contentDOM.dispatchEvent(new CompositionEvent(type, { bubbles: true })));
+  const pressTwice = async () => {
+    const again = await screen.findByRole("button", { name: "링크 다시 넣기" });
+    await userEvent.click(note().getByRole("button", { name: "여기로 가져오기" }));
+    await waitFor(() => expect(again).toBeEnabled());
+    compose("compositionstart");
+    await userEvent.dblClick(again);
+    expect(screen.queryByRole("button", { name: "링크 다시 넣기" })).toBeNull();
+    expect(parentDoc()?.text).toBe("부모 글");
+  };
+
+  await pressTwice();
+  await takeAway();
+  expect(await screen.findAllByRole("button", { name: "링크 다시 넣기" })).toHaveLength(1);
+  expect(parentDoc()?.text).toBe("부모 글");
+
+  await pressTwice();
+  compose("compositionend");
+  await waitFor(() => expect(parentDoc()?.text).toBe(linked));
+  expect(screen.queryByRole("button", { name: "링크 다시 넣기" })).toBeNull();
+});
+
 test("a parent behind another tab still gets the link, once", async () => {
   wire.docs.write(noteKey("다른.md"), "다른 글");
   await ask();
