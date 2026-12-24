@@ -7,7 +7,6 @@ import {
   folderInUse,
   folderUseUnknown,
   hooksFolderExists,
-  launchWorkFolderRequired,
   type Message,
   type Messages,
   path,
@@ -454,7 +453,6 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     action: "프로젝트 시작 구성과 도구 프로필을 확인해 주세요.",
   },
   "projects.launch_tool_missing": toolMissing,
-  "projects.launch_work_folder_required": launchWorkFolderRequired,
   "projects.launch_failed": {
     title: "시작 구성을 일부 실행하지 못했습니다.",
     action: "이미 시작한 터미널·에이전트·서비스를 확인한 뒤 다시 시도해 주세요.",

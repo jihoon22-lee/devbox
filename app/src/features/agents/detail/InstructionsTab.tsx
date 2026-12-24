@@ -21,10 +21,14 @@ function deliveryLabel(delivery: Delivery, closed: boolean) {
 }
 
 /** A first instruction's delivery, with why it was not sent where the task's own record does not show it. */
-function firstDelivery(first: NonNullable<AgentTask["firstInstruction"]>, closed: boolean) {
-  const label = deliveryLabel(first.delivery, closed);
-  return first.reason === "unobserved"
-    ? `${label}: Devbox가 꺼져 있던 동안의 입력을 알 수 없어 보내지 않았습니다. 필요하면 직접 보내세요.`
+function firstDelivery(first: NonNullable<AgentTask["firstInstruction"]>, task: AgentTask) {
+  const label = deliveryLabel(first.delivery, task.state === "closed");
+  if (first.reason === "unobserved")
+    return `${label}: Devbox가 꺼져 있던 동안의 입력을 알 수 없어 보내지 않았습니다. 필요하면 직접 보내세요.`;
+  // Without a work folder devbox sends nothing: while the task has a terminal, the user types it.
+  const typed = ["preparing", "running", "waiting", "idle"].includes(task.state);
+  return first.delivery === "notSent" && task.worktreePath === null && typed
+    ? `${label}: 이 작업에는 작업 폴더가 없어 첫 지시를 넣지 않았습니다. 터미널에 직접 입력해 주세요.`
     : label;
 }
 
@@ -87,7 +91,7 @@ export const InstructionsTab = memo(function InstructionsTab({ task }: { task: A
           label="처음 지시"
           atMs={task.createdMs}
           text={task.prompt}
-          delivery={task.firstInstruction && firstDelivery(task.firstInstruction, task.state === "closed")}
+          delivery={task.firstInstruction && firstDelivery(task.firstInstruction, task)}
           empty="지시문 없이 시작했습니다."
         />
         {followUps.map(({ followUp, index }) => (

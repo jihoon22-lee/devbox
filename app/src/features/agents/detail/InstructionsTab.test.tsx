@@ -225,6 +225,13 @@ test("a first instruction devbox sends itself shows where its delivery stands", 
       "보내지 않음: Devbox가 꺼져 있던 동안의 입력을 알 수 없어 보내지 않았습니다. 필요하면 직접 보내세요.",
     ),
   ).toBeInTheDocument();
+  // Without a work folder devbox sends nothing: the tab asks the user to type it, while there is a terminal to.
+  const hookless = { ...sent("notSent"), worktreePath: null, location: "managed" as const };
+  rerender(<InstructionsTab task={hookless} />);
+  const typeIt = "보내지 않음: 이 작업에는 작업 폴더가 없어 첫 지시를 넣지 않았습니다. 터미널에 직접 입력해 주세요.";
+  expect(within(first()).getByText(typeIt)).toBeInTheDocument();
+  rerender(<InstructionsTab task={{ ...hookless, state: "closed" }} />);
+  expect(within(first()).getByText("보내지 않음")).toBeInTheDocument();
   // The other tools take the prompt as an argument: their first instruction has no delivery mark.
   rerender(<InstructionsTab task={{ ...task("a", "running", 50), prompt: "고쳐 주세요" }} />);
   expect(first()).not.toHaveTextContent(/전달|보내는 중|보내지 않음|보냅니다/);

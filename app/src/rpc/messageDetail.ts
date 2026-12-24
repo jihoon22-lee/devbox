@@ -69,11 +69,6 @@ export const hooksFolderExists = (d: unknown) => ({
   title: `작업 폴더 옆에 이 작업의 것이 아닌 폴더가 이미 있어 시작하지 못했습니다: ${path(d)}`,
   action: "그 폴더를 지우거나 이름을 바꾼 뒤 다시 시도하세요.",
 });
-/** The same for an agent entry of a project's start configuration. */
-export const launchWorkFolderRequired = (d: unknown) => ({
-  title: `시작 구성의 ${toolLabel(d)} 에이전트에는 작업 폴더가 필요합니다.`,
-  action: ".devbox/devbox.toml의 [launch] agents에서 그 항목에 worktree = true를 적은 뒤 다시 시작하세요.",
-});
 export const check = "입력란을 확인해 주세요.";
 export const configFile = (d: unknown) => {
   const file = field(d, "file");
