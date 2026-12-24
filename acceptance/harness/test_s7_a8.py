@@ -300,6 +300,38 @@ class A8Window(unittest.TestCase):
         # A shown phase may have the one child of the 30 s read, or none.
         self.assertEqual(a8_decision.decide(a8_ctx(V0=a8_phase('V0', 1), R1=a8_phase('R1', 1)))[0], 'PASS')
 
+    def test_a_window_that_reads_once_and_stands_still_does_not_pass(self):
+        for name in ('S1', 'R1'):
+            burst = a8_phase(name, per=[10700, 0, 0, 0, 0, 0, 0, 0], rate=1337.5)
+            status, reason, details = a8_decision.decide(a8_ctx(**{name: burst}))
+            self.assertEqual((status, details['failKinds']), ('FAIL', [a8_decision.FROZEN]), name)
+            self.assertIn('1 active second at least 2 s apart in %s (needs >= 2)' % name, reason)
+            # One read cut in two by a second border is still one read.
+            cut = a8_phase(name, per=[5300, 5400, 0, 0, 0, 0, 0, 0], rate=1337.5)
+            self.assertEqual(a8_decision.decide(a8_ctx(**{name: cut}))[0], 'FAIL', name)
+
+    def test_a_v0_that_does_not_poll_is_no_reference(self):
+        # The app's start alone: loads in the first seconds, then nothing. No judgment, and never a PASS.
+        loads = a8_phase('V0', per=[30000, 20000, 9000, 0, 0, 0, 0, 0, 0, 0, 0, 0], rate=4916.0)
+        for ctx in (a8_ctx(V0=loads), a8_ctx(V0=loads, S1=a8_frozen('S1'), R1=a8_frozen('R1'))):
+            status, reason, details = a8_decision.decide(ctx)
+            self.assertEqual((status, details['notRunKind'], details['mode'], details['failKinds']), ('NOT_RUN', 'no-signal', None, []))
+            self.assertIn('V0 did not poll: 2 active seconds at least 2 s apart (needs >= 3)', reason)
+
+    def test_reads_that_fall_unluckily_on_second_borders_still_pass(self):
+        def reads(name, at):
+            # A read every 3 s from `at`, each cut in half by the next second border.
+            seconds = {p[0]: p[3] for p in a8_decision.PLAN}[name]
+            per = [0] * int(seconds)
+            for start in range(at, int(seconds), 3):
+                per[start] += 5300
+                if start + 1 < len(per):
+                    per[start + 1] += 5400
+            return a8_phase(name, per=per, rate=sum(per) / seconds)
+        for at in (0, 1, 2):
+            status, reason, _ = a8_decision.decide(a8_ctx(V0=reads('V0', at), S1=reads('S1', at), R1=reads('R1', at)))
+            self.assertEqual((status, reason), ('PASS', None), at)
+
     def test_decision_names_the_two_failures_apart(self):
         # A shown phase as quiet as a hidden one is the frozen-data failure, named by phase.
         for name in ('S1', 'R1'):
@@ -326,7 +358,7 @@ class A8Window(unittest.TestCase):
         neither = a8_ctx(V0=a8_phase('V0', rate=0.0, bridges=0))
         status, reason, _ = a8_decision.decide(neither)
         self.assertEqual(status, 'NOT_RUN')
-        self.assertIn('No accept bridge traffic in V0', reason)
+        self.assertIn('V0 did not poll', reason)
         changed = dict(a8_ctx(), daemonChanged=31.5)
         self.assertEqual(a8_decision.decide(changed)[0], 'NOT_RUN')
         self.assertIn('The accept daemon changed during A8 (31.5 s', a8_decision.decide(changed)[1])

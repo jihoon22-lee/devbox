@@ -8,17 +8,21 @@ from common import redact_text
 PLAN = (('V0', 'visible', None, 12.0), ('H1', 'hidden', 'close', 12.0), ('S1', 'visible', 'launch', 8.0),
         ('M1', 'hidden', 'minimize', 12.0), ('R1', 'visible', 'restore', 8.0))
 SETTLE = 2.0
-# The signal of a shown window is the accept bridge's bytes: the status bar reads the port list every 3 s, but its `docker`
-# child comes at most every 30 s, so a phase may well have none. S1 and R1 move more than 25 % of V0's bytes per second,
-# with a second above that within 3 s of the action (the poll on show is at once; without it the interval restarts at 3 s).
-# The action is the moment the agent posted SC_RESTORE, or the moment the second start ended (it hands over to the
-# running app before it ends), both read on the agent's stopwatch. A hidden phase does not poll: no `docker` child after
-# the settle, and the bridge moves at most 25 % of V0's bytes per second (the event stream stays). Without bridge traffic
-# in V0 there is no signal (NOT_RUN no-signal). Inside a window the sampler may not leave more than 0.5 s between two
-# samples (as W1-F), nor the child reads more than 0.2 s between two reads: a gap that long could hide a whole `docker`
-# child.
-THRESHOLDS = {'firstActiveSeconds': 3.0, 'hiddenChildren': 0, 'hiddenBridgeShare': 0.25, 'maxStepSeconds': 0.5,
-              'maxChildGapSeconds': 0.2}
+# The signal of a polling window is the accept bridge's bytes: the status bar reads the port list every 3 s, but its `docker`
+# child comes at most every 30 s, so a phase may well have none. A second is active when the bridge moved more than 25 % of
+# V0's bytes per second in it, and active seconds count only when at least 2 s apart (a read that a second border cuts in
+# two counts once). S1 and R1 move more than 25 % of V0's bytes per second, have their first active second within 3 s of
+# the action (the poll on show is at once; without it the interval restarts at 3 s) and at least 2 counted ones: a window
+# that reads once and stands still fails. V0 is the reference only with at least 3 counted ones, so that the loads of the
+# app's start alone are not one; without them there is no signal (NOT_RUN no-signal). Reads every 3 s give 3 in the 8 s of
+# S1 and R1 and 4 in the 12 s of V0, one to spare. The action is the moment the agent posted SC_RESTORE, or the moment the
+# second start ended (it hands over to the running app before it ends), both read on the agent's stopwatch. A hidden phase
+# does not poll: no `docker` child after the settle, and the bridge moves at most 25 % of V0's bytes per second (the event
+# stream stays). The bytes do not say which query moved them. Inside a window the sampler may not leave more than 0.5 s
+# between two samples (as W1-F), nor the child reads more than 0.2 s between two reads: a gap that long could hide a whole
+# `docker` child.
+THRESHOLDS = {'firstActiveSeconds': 3.0, 'activeApartSeconds': 2, 'shownActive': 2, 'referenceActive': 3,
+              'hiddenChildren': 0, 'hiddenBridgeShare': 0.25, 'maxStepSeconds': 0.5, 'maxChildGapSeconds': 0.2}
 # Seconds. The agent's own waits inside them: 1.5 s for a posted message's effect; 5 s for the second start to end and
 # 2 s for the window to show.
 TIMEOUTS = {'ready': 20.0, 'close': 5.0, 'minimize': 5.0, 'restore': 5.0, 'state': 3.0, 'launch': 10.0, 'end': 3.0, 'idle': 3.0}
@@ -127,12 +131,25 @@ def step_problem(command, reply, ready):
     return None
 
 
+def active_seconds(row, reference):
+    """The indexes of the row's active seconds that count: each at least `activeApartSeconds` after the one before."""
+    floor = THRESHOLDS['hiddenBridgeShare'] * reference
+    counted = []
+    for k, moved in enumerate(row['bridgePerSecond']):
+        if moved > floor and (not counted or k - counted[-1] >= THRESHOLDS['activeApartSeconds']):
+            counted.append(k)
+    return counted
+
+
+def said_active(count):
+    return '%d active second%s at least %d s apart' % (count, '' if count == 1 else 's', THRESHOLDS['activeApartSeconds'])
+
+
 def judge(phases, reference):
     """(FAIL lines, FAIL kinds, each phase's bridge share of V0) of the phases observed to their end, with V0's bridge bytes
     per second as the reference. A shown phase that stayed quiet is the frozen-data failure; a hidden phase that did not is
     #678 not fixed."""
     t = THRESHOLDS
-    floor = t['hiddenBridgeShare'] * reference
     lines, kinds, shares = [], [], {}
     for name, kind, command, seconds in PLAN:
         row = phases.get(name)
@@ -142,11 +159,13 @@ def judge(phases, reference):
         shares[name] = share
         problems = []
         if kind == 'visible' and command:
-            active = next((k for k, moved in enumerate(row['bridgePerSecond']) if moved > floor), None)
+            active = active_seconds(row, reference)
             if share <= t['hiddenBridgeShare']:
                 problems.append('bridge %g B/s, %s of V0 (needs more than %d%%)' % (row['bridgeRate'], percent(share), t['hiddenBridgeShare'] * 100))
-            if active is None or active >= t['firstActiveSeconds']:
+            if not active or active[0] >= t['firstActiveSeconds']:
                 problems.append('no second above %d%% of V0 within %g s of %s' % (t['hiddenBridgeShare'] * 100, t['firstActiveSeconds'], ACTION[command]))
+            if len(active) < t['shownActive']:
+                problems.append('%s in %s (needs >= %d)' % (said_active(len(active)), name, t['shownActive']))
         elif kind == 'hidden':
             if row['children'] > t['hiddenChildren']:
                 problems.append('%d `docker` children after the %g s settle (needs %d)' % (row['children'], SETTLE, t['hiddenChildren']))
@@ -198,8 +217,8 @@ def decide(ctx):
             health = 'sampler-gap', 'The WSL child reads left %g s without a read in %s (more than %g s), so a short `docker` child could be missed' % (
                 reads[0], reads[1], THRESHOLDS['maxChildGapSeconds'])
     v0 = phases.get('V0')
-    bridged = bool(v0 and v0['bridges'] and v0['bridgeBytes'] > 0)
-    mode = 'bridge' if bridged else None
+    polled = len(active_seconds(v0, v0['bridgeRate'])) if v0 and v0['bridges'] and v0['bridgeBytes'] > 0 else 0
+    mode = 'bridge' if polled >= THRESHOLDS['referenceActive'] else None
     details['mode'] = mode
     lines, kinds, shares = judge(phases, v0['bridgeRate']) if mode and not health else ([], [], {})
     details.update(failKinds=kinds, bridgeShares=shares)
@@ -230,5 +249,6 @@ def decide(ctx):
         return 'NOT_RUN', '; '.join(reasons) + note, details
     if mode is None:
         details['notRunKind'] = 'no-signal'
-        return 'NOT_RUN', 'No accept bridge traffic in V0: there is no signal to judge the phases by', details
+        return 'NOT_RUN', 'V0 did not poll: %s (needs >= %d), so there is no reference to judge the phases by' % (
+            said_active(polled), THRESHOLDS['referenceActive']), details
     return 'PASS', None, details

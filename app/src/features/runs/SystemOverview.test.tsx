@@ -130,6 +130,29 @@ test.each([
   expect(screen.queryByText("프로젝트 목록을 읽지 못해 소속을 표시할 수 없습니다.") !== null).toBe(state === "read");
 });
 
+test("a re-read that fails keeps the rows it had, under the reason", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <SystemOverview view="ports" />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("observe.port_list")).toHaveLength(1));
+  const host = { port: 8123, proto: "tcp", addr: "127.0.0.1", pid: null, process: "owned", startTimeMs: null };
+  await act(async () => wire.reply("observe.port_list", list([host])));
+  expect(await screen.findByText("8123")).toBeVisible();
+  const table = screen.getByRole("table");
+  await act(async () => vi.advanceTimersByTimeAsync(3100));
+  await act(async () => wire.fail("observe.port_list"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("포트를 불러오지 못했습니다");
+  // The same table, not one drawn anew: an open menu stays.
+  expect(screen.getByRole("table")).toBe(table);
+  expect(screen.getByText("8123")).toBeVisible();
+  expect(screen.getByRole("button", { name: "다시 시도" })).toBeVisible();
+  vi.useRealTimers();
+});
+
 test("user units overview polls only its own read-only query and retries a failure", async () => {
   const wire = new ProjectWire();
   render(

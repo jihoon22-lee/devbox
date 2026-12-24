@@ -1,4 +1,4 @@
-import type { UseQueryResult } from "@tanstack/react-query";
+import { type UseQueryResult, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { create } from "zustand";
 import type { RpcError } from "../../rpc/client";
@@ -56,6 +56,11 @@ export function usePortList(
     // A caller that joins between two reads takes the last answer instead of reading once more.
     staleTime: INTERVAL_MS - 500,
   });
+  // Marked stale while hidden: shown again, the list is read at once, however short the time.
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (!visible) void qc.invalidateQueries({ queryKey: ["observe.port_list"], refetchType: "none" });
+  }, [visible, qc]);
   const recent = useRpcQuery("observe.port_list", { containers: "recent" }, read("recent"));
   const now = useRpcQuery("observe.port_list", { containers: "now" }, read("now"));
   const [active, other] = fresh ? [now, recent] : [recent, now];

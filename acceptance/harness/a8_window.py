@@ -19,7 +19,8 @@ Five phases, right after A2, on the window as A2 left it:
 
 A visible phase is observed from the moment its command was sent, a hidden one from its answer plus the settle; samples
 in between belong to no phase. Two signals, read inside WSL from /proc only (no RPC during the case): the bytes the accept
-bridge processes moved (/proc/<pid>/io rchar + wchar), every 100 ms, which say whether a shown or hidden window polled,
+bridge processes moved (/proc/<pid>/io rchar + wchar), every 100 ms, which say whether a shown window went on polling
+(more than one burst) and a hidden one stopped,
 and the `docker` children of the accept daemon, read every 20 ms, of which a hidden window may have none. The Windows side is one long-lived window agent, native-window.ps1: one command per stdin line,
 one JSON line back. The phases' thresholds and the decision are in a8_decision.py.
 """

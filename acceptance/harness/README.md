@@ -283,7 +283,8 @@ only after an independent review of these files.
   - The signals are WSL `/proc` reads only. The `docker` children of the daemon that A2's instance proof holds (its PID,
     unit InvocationID and binary) are read every 20 ms, because a `docker ps` lived 30–40 ms on this PC. The daemon
     reads the containers only every 30 s, so these children judge the hidden phases only (none allowed); a shown phase
-    is judged by the bridge bytes. The read and
+    is judged by the bridge bytes: at least two active seconds two apart in S1 and R1, and three in V0, the reference.
+    The read and
     written bytes of the accept bridges (`devbox bridge` on that binary with `DEVBOX_INSTANCE=accept`) are read every
     100 ms; a bridge found later (a reconnect) counts from that read.
   - How the window is left (`windowLeft`):

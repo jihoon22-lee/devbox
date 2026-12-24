@@ -86,6 +86,8 @@ export class RunWire extends ProjectWire {
   holdList = false;
   /** The overview's rows instead of those made from `defs` and `runs`. */
   rows?: OverviewRow[];
+  /** `observe.port_list` waits for the test to answer it. */
+  holdPorts = false;
   /** The listening ports instead of the one of `run-1`. */
   ports?: { port: number; runId: string }[];
   /** Answers `projects.list` by itself. */
@@ -160,6 +162,7 @@ export class RunWire extends ProjectWire {
         result = { items: this.schedules };
         break;
       case "observe.port_list": {
+        if (this.holdPorts) return;
         const items = this.ports?.map((port) => ({ ...port, proto: "tcp", addr: "127.0.0.1" })) ?? [
           {
             port: 8123,

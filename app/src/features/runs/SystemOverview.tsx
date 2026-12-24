@@ -62,7 +62,7 @@ export function SystemOverview({ view, projectId }: { view: ObservationView; pro
         </p>
       )}
       {view === "ports" && projectId && <p>현재 프로젝트 관련 포트를 먼저 표시합니다.</p>}
-      {query.isError ? (
+      {query.isError && (
         <ErrorState
           title={
             unitsError?.title ??
@@ -79,7 +79,23 @@ export function SystemOverview({ view, projectId }: { view: ObservationView; pro
             </>
           }
         />
-      ) : query.isPending ? (
+      )}
+      {view === "ports" ? (
+        // A re-read that failed says so above and keeps what was read.
+        ports.data ? (
+          <>
+            <PortsUnread containers={ports.data.containers} />
+            {ports.data.projectsUnavailable && <p>프로젝트 목록을 읽지 못해 소속을 표시할 수 없습니다.</p>}
+            {ports.data.items.length ? (
+              <PortsTable ports={ports.data.items} actions={actions} projectId={projectId} />
+            ) : (
+              <p>열린 포트가 없습니다.</p>
+            )}
+          </>
+        ) : (
+          ports.isPending && <p role="status">불러오는 중…</p>
+        )
+      ) : query.isError ? null : query.isPending ? (
         <p role="status">불러오는 중…</p>
       ) : view === "system" && system.data ? (
         <dl>
@@ -104,24 +120,10 @@ export function SystemOverview({ view, projectId }: { view: ObservationView; pro
         </dl>
       ) : view === "units" ? (
         units.data && <UserUnits result={units.data} projectId={projectId} />
-      ) : view === "processes" ? (
-        processes.data?.length ? (
-          <ProcessesTable processes={processes.data} actions={actions} />
-        ) : (
-          <p>프로세스가 없습니다.</p>
-        )
+      ) : processes.data?.length ? (
+        <ProcessesTable processes={processes.data} actions={actions} />
       ) : (
-        ports.data && (
-          <>
-            <PortsUnread containers={ports.data.containers} />
-            {ports.data.projectsUnavailable && <p>프로젝트 목록을 읽지 못해 소속을 표시할 수 없습니다.</p>}
-            {ports.data.items.length ? (
-              <PortsTable ports={ports.data.items} actions={actions} projectId={projectId} />
-            ) : (
-              <p>열린 포트가 없습니다.</p>
-            )}
-          </>
-        )
+        <p>프로세스가 없습니다.</p>
       )}
     </section>
   );

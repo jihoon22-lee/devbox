@@ -65,14 +65,16 @@ The driver prints `{status, evidenceDirectory, cases}` at the end.
   250 ms from before the first W1 run to the end of W1-F. Any console window that appears after the first sample
   fails (a), whoever owns it, the user's own windows included. (a) is NOT_RUN when the largest gap is over 500 ms, a
   sample is skipped or cut, or the watcher ends early.
-- A8 passes when S1 and R1 move more than 25 % of V0's bridge bytes per second, with a second above that within 3 s of
-  the action, and H1 and M1 have no `docker` child after the settle and at most 25 % of V0's bytes per second. The
+- A second is active when the bridge moved more than 25 % of V0's bytes per second in it; active seconds count when at
+  least 2 s apart. A8 passes when V0 has at least 3 counted ones, S1 and R1 move more than 25 % of V0's bytes per second
+  with at least 2 counted ones, the first within 3 s of the action, and H1 and M1 have no `docker` child after the settle and at most 25 % of V0's bytes per second. The
   action is the moment the agent posted SC_RESTORE, or the moment the second start ended (it hands over first), both on
   the agent's stopwatch. A shown phase needs no `docker` child: the daemon reads the containers only every 30 s.
   - A shown phase without polls fails as `visible-without-polling` (frozen data). A hidden phase with polls fails as
     `hidden-with-polling` (#678 not fixed). A window or app that went fails as `window-gone`, a second app that kept
     running as `second-instance`.
-  - Without bridge traffic in V0 A8 is NOT_RUN (`no-signal`). So is a gap of more than 0.5 s between samples or 0.2 s
+  - A V0 without its 3 active seconds (no traffic, or the loads of the start alone) is no reference: A8 is NOT_RUN
+    (`no-signal`). So is a gap of more than 0.5 s between samples or 0.2 s
     between child reads, a changed daemon, a command whose effect did not show, and `user-active`. The row's
     `notRunKind` names which.
 

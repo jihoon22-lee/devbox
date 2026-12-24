@@ -1,27 +1,47 @@
 import { focusManager } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { RpcProvider } from "../../rpc/RpcProvider";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { create } from "zustand";
+import { useLayout } from "../../shell/layout";
 import { StatusBar } from "../../shell/StatusBar";
 import { resetWorkbench } from "../../workbench/store";
-import { ProjectWire } from "../projects/test-wire";
+import { renderSection } from "../../workbench/test-area";
+import { useCurrentProject } from "../projects/store";
 import { RunChips } from "./RunChips";
+import { RunsRoute } from "./RunsRoute";
 import { SystemOverview } from "./SystemOverview";
-import { usePortList } from "./systemMetrics";
-import { runFixture } from "./test-wire";
+import { RunWire, runFixture } from "./test-wire";
 
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
+beforeEach(() => {
+  resetWorkbench();
+  useCurrentProject.setState({ id: "p", unlinked: false });
+  useLayout.setState({ listCollapsed: false, listAutoCollapsed: false });
+  useShown.setState({ view: undefined });
+});
 afterEach(() => {
   focusManager.setFocused(undefined);
   vi.useRealTimers();
   vi.restoreAllMocks();
   resetWorkbench();
+  useCurrentProject.setState({ id: undefined, unlinked: false });
+  useLayout.setState({ listCollapsed: false, listAutoCollapsed: false });
 });
 
-/** What `RunsRoute` reads of the port list. */
-function ListRead() {
-  usePortList();
-  return null;
+/** Which view the system pane shows, if it is open. */
+const useShown = create<{ view?: "ports" | "processes" }>(() => ({}));
+/** Every place of a window that reads the port list. */
+function Screen() {
+  const view = useShown((state) => state.view);
+  return (
+    <>
+      <StatusBar />
+      <RunChips run={runFixture} />
+      <RunsRoute />
+      {view && <SystemOverview key={view} view={view} />}
+    </>
+  );
 }
+const kinds = (wire: RunWire) =>
+  wire.requests("observe.port_list").map((request) => (request.params as { containers: string }).containers);
 const list = (port: number) => ({
   items: [{ port, proto: "tcp", addr: "127.0.0.1", pid: null, process: null, startTimeMs: null, runId: "run-1" }],
   projectsUnavailable: false,
@@ -32,18 +52,11 @@ test("one window reads the port list once every 3 seconds, and freshly only whil
   vi.useFakeTimers({ shouldAdvanceTime: true });
   let visible = true;
   vi.spyOn(document, "visibilityState", "get").mockImplementation(() => (visible ? "visible" : "hidden"));
-  const wire = new ProjectWire();
-  const tree = (view?: "ports" | "processes") => (
-    <RpcProvider client={wire.client}>
-      <StatusBar />
-      <RunChips run={runFixture} />
-      <ListRead />
-      {view && <SystemOverview key={view} view={view} />}
-    </RpcProvider>
-  );
-  const rendered = render(tree());
-  const asked = () =>
-    wire.requests("observe.port_list").map((request) => (request.params as { containers: string }).containers);
+  const wire = new RunWire();
+  wire.holdPorts = true;
+  renderSection(<Screen />, { client: wire.client });
+  const show = (view: "ports" | "processes") => act(() => useShown.setState({ view }));
+  const asked = () => kinds(wire);
   const answer = (port: number) =>
     act(async () => {
       wire.reply("observe.port_list", list(port));
@@ -51,7 +64,7 @@ test("one window reads the port list once every 3 seconds, and freshly only whil
       await vi.advanceTimersByTimeAsync(1);
     });
   const pass = () => act(async () => vi.advanceTimersByTimeAsync(3100));
-  const status = () => within(screen.getByRole("contentinfo")).getByRole("button", { name: /^포트/ });
+  const status = () => screen.getByRole("button", { name: /^포트 (\d[\d, ]*|—|없음|조회 실패)$/ });
   await waitFor(() => expect(asked()).toEqual(["recent"]));
   await answer(1000);
   await pass();
@@ -59,7 +72,7 @@ test("one window reads the port list once every 3 seconds, and freshly only whil
   await answer(1001);
 
   // Opened: one fresh read, and no recent one with it or after it.
-  rendered.rerender(tree("ports"));
+  show("ports");
   expect(status()).toHaveTextContent("포트 1001");
   await waitFor(() => expect(asked()).toEqual(["recent", "recent", "now"]));
   expect(status()).toHaveTextContent("포트 1001");
@@ -70,7 +83,7 @@ test("one window reads the port list once every 3 seconds, and freshly only whil
   await answer(2001);
 
   // Closed: the last fresh answer stays until the next recent one.
-  rendered.rerender(tree("processes"));
+  show("processes");
   await waitFor(() => expect(asked()).toEqual(["recent", "recent", "now", "now", "recent"]));
   expect(status()).toHaveTextContent("포트 2001");
   await answer(3000);
@@ -91,4 +104,27 @@ test("one window reads the port list once every 3 seconds, and freshly only whil
     fireEvent(document, new Event("visibilitychange"));
   });
   await waitFor(() => expect(asked()).toHaveLength(before + 1));
+  await answer(3002);
+
+  // Hidden for less than the interval, it still reads at once when shown.
+  for (const next of [false, true])
+    await act(async () => {
+      visible = next;
+      fireEvent(document, new Event("visibilitychange"));
+    });
+  await waitFor(() => expect(asked()).toHaveLength(before + 2));
+});
+
+test("the run list reads the port list itself, and not while it is folded", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  useLayout.setState({ listCollapsed: true });
+  const wire = new RunWire();
+  renderSection(<RunsRoute />, { client: wire.client });
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
+  await act(async () => vi.advanceTimersByTimeAsync(7000));
+  expect(kinds(wire)).toEqual([]);
+  await act(async () => useLayout.setState({ listCollapsed: false }));
+  await waitFor(() => expect(kinds(wire)).toEqual(["recent"]));
+  await act(async () => vi.advanceTimersByTimeAsync(3100));
+  expect(kinds(wire)).toEqual(["recent", "recent"]);
 });

@@ -47,9 +47,12 @@ class A8Proc:
 
 def a8_phase(name, children=0, rate=1000.0, step=0.1, bridges=1, per=None, reads=0.02):
     kind, command, seconds = {p[0]: p[1:] for p in a8_decision.PLAN}[name]
+    if per is None:
+        # A shown window reads every 3 s; a hidden one only has its event stream.
+        per = [rate * 3 if k % 3 == 0 else 0 for k in range(int(seconds))] if kind == 'visible' and rate >= 1000 else [rate] * int(seconds)
     return {'phase': name, 'kind': kind, 'seconds': seconds, 'children': children, 'childTimes': [], 'childArgs': [],
             'bridgeBytes': rate * seconds, 'bridgeRate': rate,
-            'bridgePerSecond': per if per is not None else [rate] * int(seconds), 'bridges': bridges, 'reaped': {'cminflt': 7, 'cticks': 1},
+            'bridgePerSecond': per, 'bridges': bridges, 'reaped': {'cminflt': 7, 'cticks': 1},
             'samples': int(seconds * 10), 'maxStepSeconds': step, 'childReads': int(seconds * 50), 'maxChildGapSeconds': reads,
             'bridgeReconnects': 0}
 
