@@ -116,6 +116,29 @@ test("a paste behind the name leaves it the user's own", () => {
   expect(box.mark()).toEqual(review);
 });
 
+test("the mark of a name with spaces stays while the whole name does", () => {
+  const skill: Mark = { name: "My Skill", origin: "typed" };
+  const picked = () => {
+    const box = editor(["My Skill"], "/My Skill a", skill);
+    box.type("b");
+    expect(box.mark()).toEqual(skill);
+    return box;
+  };
+  const box = picked();
+  box.paste(" /usage 12%");
+  box.erase(9, 10);
+  expect([box.text(), box.mark()]).toEqual(["/My Skillab /usage 12%", typed]);
+  box.undo();
+  expect(box.mark()).toEqual(skill);
+  // Its second word is as much a part of it as the first.
+  box.erase(7, 9);
+  expect(box.mark()).toEqual(typed);
+  const pasted = picked();
+  pasted.go(6);
+  pasted.paste("x");
+  expect([pasted.text(), pasted.mark()]).toEqual(["/My Skxill ab", outside]);
+});
+
 test("a text that no longer starts with the stroke starts anew", () => {
   const box = editor();
   box.paste("/usage 12%");

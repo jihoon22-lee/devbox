@@ -4,6 +4,8 @@ test.each<[string, string | undefined, ReturnType<typeof contentOf>]>([
   ["/review  a\nb", "review", { type: "command", name: "review", args: "a\nb" }],
   ["/review", "review", { type: "command", name: "review", args: "" }],
   ["/review\n끝 \n", "review", { type: "command", name: "review", args: "끝" }],
+  ["/My Skill a b", "My Skill", { type: "command", name: "My Skill", args: "a b" }],
+  ["/My Skills", "My Skill", { type: "text", text: "/My Skills" }],
   // The mark alone makes no command: the text has to say it too.
   ["review a", "review", { type: "text", text: "review a" }],
   ["/reviewer a", "review", { type: "text", text: "/reviewer a" }],

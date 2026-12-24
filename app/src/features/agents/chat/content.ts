@@ -1,10 +1,11 @@
 import type { ChatContent } from "../../../rpc/gen/rpc";
+import { behindName } from "../detail/drafts";
 
 /** What a draft goes out as: a command only if it is marked and its text still starts with that name. */
 export function contentOf({ text, command }: { text: string; command?: string }): ChatContent {
-  if (command !== undefined && text.startsWith(`/${command}`)) {
-    const args = text.slice(command.length + 1);
-    if (!args || /^\s/.test(args)) return { type: "command", name: command, args: args.trim() };
+  if (command !== undefined) {
+    const args = behindName(text, command);
+    if (args !== undefined) return { type: "command", name: command, args: args.trim() };
   }
   return { type: "text", text: text.trim() };
 }

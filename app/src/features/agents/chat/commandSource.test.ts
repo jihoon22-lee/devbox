@@ -48,6 +48,12 @@ describe("find", () => {
     expect(names(commands, "")).toEqual(commands.map(({ name }) => name));
   });
 
+  test("a name that is written in full comes before the longer ones", () => {
+    const commands = [command("review-pr"), command("Review"), command("review-all")];
+    for (const query of ["review", "REVIEW"])
+      expect(names(commands, query)).toEqual(["Review", "review-pr", "review-all"]);
+  });
+
   test.each(["skill:first-skill", "my_first", "Not-First"])("a part of `%s` starts with it", (name) => {
     expect(names([command("the1first"), command(name)], "first")).toEqual([name, "the1first"]);
   });

@@ -117,6 +117,20 @@ test("a mark stays while the first word does", () => {
   expect(now()).toEqual([undefined, "outside"]);
 });
 
+test("the mark of a name with spaces stays while the whole name does", () => {
+  fresh();
+  const { set, write } = useDrafts.getState();
+  write("a", "/My Skill a", { name: "My Skill", origin: "typed" });
+  expect(draftOf("a").command).toBe("My Skill");
+  set("a", "/My Skill b");
+  expect(draftOf("a")).toMatchObject({ command: "My Skill", origin: "typed" });
+  for (const text of ["/My Skills b", "/My other"]) {
+    write("a", "/My Skill a", { name: "My Skill", origin: "typed" });
+    set("a", text);
+    expect(draftOf("a")).toMatchObject({ command: undefined, origin: "outside" });
+  }
+});
+
 test("a mark of a list that came later is known in this window only and is no other version", async () => {
   fresh();
   const { write } = useDrafts.getState();

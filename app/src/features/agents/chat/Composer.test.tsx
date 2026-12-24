@@ -5,7 +5,7 @@ import { draftOf, useDrafts, useSending } from "../detail/drafts";
 import { chatTask } from "../test-fixtures";
 import { forgetWindow } from "./submission";
 import { button, commandLine, mount, names, type Props, row, turn } from "./test-composer";
-import { boxText, chatEditor, composeText, pasteText, typeText } from "./testing";
+import { boxText, chatEditor, composeText, pasteText, pressKey, typeText } from "./testing";
 
 beforeEach(() => {
   localStorage.clear();
@@ -450,19 +450,27 @@ const TOLD = "로그인처럼 터미널 화면이 필요한 명령은 여기에 
 const suggestLine = () => screen.queryByText(TOLD, { exact: false });
 const candidates = () => screen.queryAllByRole("option").map((option) => option.textContent);
 
-test("the line of what is looked for and the line of the command are never there together", async () => {
+test("the_line_of_the_command_is_there_whenever_one_goes_out", async () => {
   const chat = await mount({ state: names("re", "rev") });
   typeText("/re a");
   expect([commandLine(), suggestLine()]).toEqual(["명령으로 보냅니다: /re 글로 바꾸기", null]);
   act(() => chatEditor().dispatch({ selection: { anchor: 3 } }));
   typeText("v");
-  // Marked at once, but the cursor is still in the word.
   await waitFor(() => expect(candidates()).toEqual(["/rev"]));
-  expect(useDrafts.getState().marks.c).toMatchObject({ name: "rev" });
-  expect([commandLine(), suggestLine()]).toEqual([undefined, expect.anything()]);
-  act(() => chatEditor().dispatch({ selection: { anchor: 6 } }));
+  // Marked at once, while the cursor is still in the word: what is said of the search gives way.
   expect([commandLine(), suggestLine()]).toEqual(["명령으로 보냅니다: /rev 글로 바꾸기", null]);
-  expect(chat.wire.requests("agents.submit")).toHaveLength(0);
+  pressKey({ key: "Backspace" });
+  pressKey({ key: "Backspace" });
+  await waitFor(() => expect(candidates()).toEqual(["/re", "/rev"]));
+  expect([commandLine(), suggestLine()]).toEqual([undefined, expect.anything()]);
+  typeText("e");
+  await waitFor(() => expect(commandLine()).toBe("명령으로 보냅니다: /re 글로 바꾸기"));
+  // As a text it is not completed to a command either.
+  fireEvent.click(button(/^글로 바꾸기$/));
+  expect([candidates(), commandLine(), suggestLine()]).toEqual([[], undefined, null]);
+  chat.press();
+  await chat.sent(1);
+  expect(chat.params().content).toEqual({ type: "text", text: "/re a" });
 });
 
 test("another_task_offers_its_own_commands_only", async () => {

@@ -4,6 +4,7 @@ import { setEnterSends } from "../../settings/preferences";
 import { appendLast, draftOf, useDrafts } from "../detail/drafts";
 import { ChatEditor } from "./ChatEditor";
 import { commandSource } from "./commandSource";
+import { contentOf } from "./content";
 import type { Found, SuggestNow, SuggestSource } from "./suggest";
 import { boxText, chatEditor, composeText, pasteText, pressKey, typeText } from "./testing";
 
@@ -118,6 +119,35 @@ test.each(["Enter", "Tab"])("a_pick_writes_and_does_not_send: %s", async (key) =
   expect(onSubmit).not.toHaveBeenCalled();
 });
 
+test("a_name_typed_in_full_is_the_one_that_is_picked", async () => {
+  open([
+    { name: "review-all", description: "" },
+    { name: "review-pr", description: "" },
+    { name: "review", description: "" },
+  ]);
+  await type("/");
+  later();
+  // Also after another one was chosen on the way.
+  pressKey({ key: "ArrowDown" });
+  for (const letter of "revie") await type(letter);
+  expect(chosen()).toBe("/review-pr");
+  await type("w");
+  expect(chosen()).toBe("/review");
+  pressKey({ key: "Enter" });
+  expect([boxText(), marked()]).toEqual(["/review ", "review"]);
+});
+
+test("a_picked_name_with_a_space_goes_out_as_that_command", async () => {
+  open([{ name: "My Skill", description: "" }]);
+  await type("/my");
+  later();
+  pressKey({ key: "Enter" });
+  await type("a b");
+  expect(boxText()).toBe("/My Skill a b");
+  expect(screen.getByRole("status")).toHaveTextContent("명령으로 보냅니다: /My Skill");
+  expect(contentOf(draftOf("a"))).toEqual({ type: "command", name: "My Skill", args: "a b" });
+});
+
 test("a click picks as well, and the box keeps the focus", async () => {
   const { onSubmit, box } = open();
   await type("/");
@@ -127,6 +157,21 @@ test("a click picks as well, and the box keeps the focus", async () => {
   expect([boxText(), marked()]).toEqual(["/rename ", "rename"]);
   expect(box()).toHaveFocus();
   expect(onSubmit).not.toHaveBeenCalled();
+});
+
+test("a_click_during_a_composition_picks_nothing", async () => {
+  const { box } = open();
+  await type("/");
+  fireEvent.compositionStart(box());
+  composeText("이");
+  await settled();
+  const press = createEvent.mouseDown(screen.getByRole("option"));
+  fireEvent(screen.getByRole("option"), press);
+  // The box keeps the focus, and with it the syllable.
+  expect([press.defaultPrevented, boxText()]).toEqual([true, "/이"]);
+  fireEvent.compositionEnd(box());
+  fireEvent.mouseDown(screen.getByRole("option"));
+  expect([boxText(), marked()]).toEqual(["/rename ", "rename"]);
 });
 
 test("a pick takes the whole word and the space that is there", async () => {
@@ -294,6 +339,23 @@ test("Esc closes it until the next letter", async () => {
   expect(options()).toHaveLength(2);
 });
 
+/** Longer than a search that was started for a deletion takes. */
+const searched = () => act(() => new Promise<void>((done) => setTimeout(done, 80)));
+
+test.each([
+  ["Esc", "v", () => pressKey({ key: "Escape" })],
+  ["a moved cursor", "ev", () => act(() => chatEditor().dispatch({ selection: { anchor: 3 }, userEvent: "select" }))],
+])("a_deletion_does_not_open_again_what_was_closed_by %s", async (_, letter, close) => {
+  open();
+  await type("/rev");
+  close();
+  pressKey({ key: "Backspace" });
+  await searched();
+  expect(options()).toEqual([]);
+  await type(letter);
+  expect(labels()).toEqual(["/review"]);
+});
+
 test("a_list_that_comes_late_opens_where_the_user_waits", async () => {
   const { told, show } = open(null);
   await type("/re");
@@ -303,6 +365,26 @@ test("a_list_that_comes_late_opens_where_the_user_waits", async () => {
   await waitFor(() => expect(labels()).toEqual(["/review", "/rename"]));
   show([{ name: "reset", description: "" }]);
   await waitFor(() => expect(labels()).toEqual(["/reset"]));
+});
+
+test("a_list_that_is_told_anew_keeps_the_choice_and_waits_before_a_pick", async () => {
+  const { show } = open();
+  await type("/re");
+  later();
+  pressKey({ key: "ArrowDown" });
+  expect(chosen()).toBe("/rename");
+  show([{ name: "reset", description: "" }, ...COMMANDS.map((command) => ({ ...command }))]);
+  // It counts from the drawing.
+  later();
+  await waitFor(() => expect(labels()).toEqual(["/reset", "/review", "/rename"]));
+  expect(chosen()).toBe("/rename");
+  // Nobody has seen this list yet.
+  pressKey({ key: "Enter" });
+  pressKey({ key: "ArrowUp" });
+  expect([boxText(), chosen(), cursor()]).toEqual(["/re", "/rename", 3]);
+  later();
+  pressKey({ key: "Enter" });
+  expect([boxText(), marked()]).toEqual(["/rename ", "rename"]);
 });
 
 test("a list that comes late opens nowhere else", async () => {
@@ -334,6 +416,22 @@ test("deleting_searches_again", async () => {
   pressKey({ key: "Backspace" });
   await settled();
   expect([options(), told.at(-1)]).toEqual([[], undefined]);
+});
+
+test("deleting goes on with a list that is shown, and catches up with several at once", async () => {
+  open();
+  await type("/rview");
+  act(() => chatEditor().dispatch({ selection: { anchor: 2 } }));
+  await type("e");
+  expect(options()).toHaveLength(2);
+  pressKey({ key: "Delete" });
+  await waitFor(() => expect(labels()).toEqual(["/review", "/rename"]));
+  expect(boxText()).toBe("/reiew");
+  pressKey({ key: "a", ctrlKey: true });
+  await type("/rexyz");
+  expect(options()).toEqual([]);
+  for (const _ of "xyz") pressKey({ key: "Backspace" });
+  await waitFor(() => expect(labels()).toEqual(["/review", "/rename"]));
 });
 
 test("the first source that fits is asked, and an answer that takes its time holds up nothing", async () => {

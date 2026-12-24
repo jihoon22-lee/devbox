@@ -63,7 +63,7 @@ test("a_command_cannot_steer", async () => {
   expect(boxText()).toBe("/usage");
 });
 
-describe.each(["review"])("the command /%s, picked from the list", (name) => {
+describe.each(["review", "My Skill"])("the command /%s, picked from the list", (name) => {
   type Chat = Awaited<ReturnType<typeof mount>>;
   const told = names("compact", name);
   const byKey = async (chat: Chat) => chat.press();

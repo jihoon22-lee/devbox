@@ -9,7 +9,7 @@ import {
   type TransactionSpec,
 } from "@codemirror/state";
 import { Decoration, EditorView } from "@codemirror/view";
-import { type Mark, sameMark } from "../../detail/drafts";
+import { firstWord, type Mark, sameMark } from "../../detail/drafts";
 
 /** The names a mark can be put on. Empty until the tool told of its commands. */
 export const commandNames = Facet.define<readonly string[], readonly string[]>({ combine: (lists) => lists[0] ?? [] });
@@ -20,13 +20,16 @@ const TYPED: Mark = { origin: "typed" };
 const OUTSIDE: Mark = { origin: "outside" };
 const PUT_IN = ["input.paste", "input.drop", "move.drop"];
 
-/** The first word with its stroke, "" if the text starts with something else. */
-const firstWord = (state: EditorState) => /^\/\S*/.exec(state.doc.line(1).text)?.[0] ?? "";
+/** The first word with its stroke, or the whole name it is `marked` with. "" if the text starts with something else. */
+function wordOf(state: EditorState, marked?: string): string {
+  const { text } = state.doc.line(1);
+  return text.startsWith("/") ? firstWord(text, marked) : "";
+}
 
-/** Whether a paste or a drop had a part in the first word. */
-function putInto(tr: Transaction, word: string): boolean {
+/** Whether a paste or a drop had a part in the first word, which was `before`. */
+function putInto(tr: Transaction, word: string, before: string): boolean {
   if (!PUT_IN.some((event) => tr.isUserEvent(event))) return false;
-  let into = word !== firstWord(tr.startState);
+  let into = word !== before;
   tr.changes.iterChangedRanges((_fromA, _toA, from, to) => {
     if (from < to && from < word.length) into = true;
   });
@@ -39,9 +42,9 @@ function markAfter(mark: Mark, tr: Transaction): Mark {
   if (given) return given.value;
   const names = tr.state.facet(commandNames);
   if (!tr.docChanged && names === tr.startState.facet(commandNames)) return mark;
-  const word = firstWord(tr.state);
+  const word = wordOf(tr.state, mark.name);
   if (!word) return TYPED;
-  if (putInto(tr, word)) return OUTSIDE;
+  if (putInto(tr, word, wordOf(tr.startState, mark.name))) return OUTSIDE;
   const name = word.slice(1);
   const { origin } = mark;
   // Who writes on with a mark that a list gave has seen it.
@@ -79,7 +82,7 @@ export const commandMarks = (mark: Mark): Extension => [
 /** Of a name with nothing behind it, which gets its mark only as it is sent. */
 export function markWhole(state: EditorState): TransactionSpec | undefined {
   const { name, origin } = state.field(commandMark);
-  const word = firstWord(state);
+  const word = wordOf(state);
   const whole = word.length > 0 && word.length === state.doc.length;
   if (name !== undefined || origin !== "typed" || !whole) return undefined;
   const sent = word.slice(1);

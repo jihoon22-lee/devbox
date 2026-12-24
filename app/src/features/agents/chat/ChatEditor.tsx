@@ -121,6 +121,14 @@ function openEditor(
   // While capturing: CodeMirror gives no keys to its handlers during a composition.
   const on = <K extends keyof HTMLElementEventMap>(type: K, does: (event: HTMLElementEventMap[K]) => void) =>
     view.contentDOM.addEventListener(type, does, { capture: true, signal: closed.signal });
+  // Of a click on a candidate: its text would go in under the syllable, which the input method still holds and
+  // would write once more, and no event would tell that the composition is over.
+  const hold = (event: Event) => {
+    if (!composing) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  list.addEventListener("mousedown", hold, { capture: true, signal: closed.signal });
   on("keydown", (event) => {
     const { key, code, keyCode, isComposing, repeat, ctrlKey, shiftKey, altKey, metaKey } = event;
     const pressed = { key, code, keyCode, isComposing, repeat, ctrlKey, shiftKey, altKey, metaKey };
@@ -154,6 +162,8 @@ function openEditor(
     focus: () => view.focus(),
     settings: (...settings) => view.dispatch(newSettings(...settings)),
     asText() {
+      // The next Enter would complete it to a command again.
+      leaveSuggestions(view);
       view.dispatch({ effects: setMark.of({ origin: "outside" }) });
       view.focus();
     },
@@ -192,14 +202,18 @@ export function ChatEditor({
   commands: readonly string[];
   /** The draft goes out as a text whatever its mark says, so the mark is not shown. */
   outAsText?: boolean;
-  /** Where candidates come from. The first one with a part at the cursor is the only one asked. */
+  /**
+   * Where candidates come from. The first one with a part at the cursor is the only one asked. Has to stay the
+   * same array while the sources do: another one is a list told anew, is searched at once, and `onSuggest` hears
+   * of it. With a new one at each drawing that never ends, and no candidate can be picked.
+   */
   suggest?: readonly SuggestSource[];
   /** The last search, while the cursor stays in its word: also after Esc closed the list. */
   onSuggest?(now: SuggestNow | undefined): void;
   focusRequest?: number;
   /** Once per press. What to send is `draftOf(task)`. */
   onSubmit(): void;
-  /** What stands under the box instead of the line of the command. */
+  /** What stands under the box as long as the line that names the command does not. */
   children?: ReactNode;
 }): ReactNode {
   const box = useRef<HTMLDivElement>(null);
@@ -248,20 +262,21 @@ export function ChatEditor({
       <div ref={box} className={s.editor} data-as-text={outAsText || undefined}>
         <div ref={list} className={s.list} />
       </div>
-      {children ??
-        (marked !== undefined && !outAsText && (
-          <p role="status">
-            명령으로 보냅니다: /{marked}{" "}
-            <Button
-              size="sm"
-              // The focus stays where the text is.
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => editor.current?.asText()}
-            >
-              글로 바꾸기
-            </Button>
-          </p>
-        ))}
+      {marked !== undefined && !outAsText ? (
+        <p role="status">
+          명령으로 보냅니다: /{marked}{" "}
+          <Button
+            size="sm"
+            // The focus stays where the text is.
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => editor.current?.asText()}
+          >
+            글로 바꾸기
+          </Button>
+        </p>
+      ) : (
+        children
+      )}
     </div>
   );
 }

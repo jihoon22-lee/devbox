@@ -4,11 +4,13 @@ import type { SuggestSource } from "./suggest";
 /** How well a command fits, the best first. `query` is in lower case. */
 function rank({ name, description }: ChatCommand, query: string): number {
   const low = name.toLowerCase();
-  if (low.startsWith(query)) return 0;
+  // Otherwise a pick would make a longer one of a name that is written in full.
+  if (low === query) return 0;
+  if (low.startsWith(query)) return 1;
   // `first` finds `skill:first-skill`.
-  if ([...low.matchAll(/[:\-_]/g)].some(({ index }) => low.startsWith(query, index + 1))) return 1;
-  if (low.includes(query)) return 2;
-  return description.toLowerCase().includes(query) ? 3 : 4;
+  if ([...low.matchAll(/[:\-_]/g)].some(({ index }) => low.startsWith(query, index + 1))) return 2;
+  if (low.includes(query)) return 3;
+  return description.toLowerCase().includes(query) ? 4 : 5;
 }
 
 /** The commands a tool told of, for a first word that starts with `/`. `null`: it has not told yet. */
@@ -26,7 +28,7 @@ export function commandSource(commands: readonly ChatCommand[] | null): SuggestS
       const low = query.toLowerCase();
       const items = commands
         .map((command) => ({ command, rank: rank(command, low) }))
-        .filter((each) => each.rank < 4)
+        .filter((each) => each.rank < 5)
         .sort((a, b) => a.rank - b.rank)
         .map(({ command: { name, description } }) => ({
           label: `/${name}`,

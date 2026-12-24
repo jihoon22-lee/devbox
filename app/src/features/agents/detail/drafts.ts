@@ -40,14 +40,21 @@ interface Drafts {
   text: Record<string, string>;
   marks: Record<string, Mark>;
 }
-const firstWord = (text: string) => /^\S*/.exec(text)?.[0] ?? "";
+/** What is behind `/name` at the start of a text, "" if nothing is. Nothing if the text starts with another word. */
+export function behindName(text: string, name: string): string | undefined {
+  const rest = text.startsWith(`/${name}`) ? text.slice(name.length + 1) : undefined;
+  return rest && !/^\s/.test(rest) ? undefined : rest;
+}
+/** The first word, or the whole name the text is `marked` with: a name can have spaces in it. */
+export const firstWord = (text: string, marked?: string): string =>
+  marked !== undefined && behindName(text, marked) !== undefined ? `/${marked}` : (/^\S*/.exec(text)?.[0] ?? "");
 export const sameMark = (a?: Mark, b?: Mark) => a?.name === b?.name && a?.origin === b?.origin && !a?.late === !b?.late;
 
 /** The mark that holds for `text`. A first word like a command that nothing is known of was not typed here. */
 function markOf(text: string, stored: Mark | undefined): Mark {
   if (!text.startsWith("/")) return { origin: "typed" };
   const { name, origin, late } = stored ?? { origin: "outside" };
-  return name !== undefined && firstWord(text) === `/${name}` ? { name, origin, late } : { origin };
+  return name !== undefined && behindName(text, name) !== undefined ? { name, origin, late } : { origin };
 }
 
 function withMark(marks: Record<string, Mark>, id: string, mark: Mark | undefined) {
@@ -107,7 +114,8 @@ export const useDrafts = create<
         marks: {},
         revisions: {},
         set: (id, text) => {
-          const same = firstWord(text) === firstWord(get().text[id] ?? "");
+          const name = get().marks[id]?.name;
+          const same = firstWord(text, name) === firstWord(get().text[id] ?? "", name);
           put(id, text, same ? get().marks[id] : undefined);
         },
         write: (id, text, mark) => {

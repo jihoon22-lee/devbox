@@ -60,8 +60,24 @@ const looking = StateField.define<boolean>({
 
 /** Also while it is dimmed because the next letter is looked for: a pick does nothing then, and the key is spent. */
 export const listShown = (state: EditorState): boolean => state.facet(showTooltip).some(Boolean);
-export const pickSuggestion: Command = acceptCompletion;
-/** Until the word changes again. */
+
+/**
+ * Since when a list is there that was told anew while the user looked at another one, `Infinity` until it is
+ * drawn. CodeMirror counts the time in which a list takes no key only from when it opened.
+ */
+const renewed = StateField.define<number>({
+  create: () => 0,
+  update(since, tr) {
+    const told = tr.startState.facet(suggestSources) !== tr.state.facet(suggestSources);
+    if (told && listShown(tr.startState)) return Number.POSITIVE_INFINITY;
+    return since === Number.POSITIVE_INFINITY && completionStatus(tr.state) === "active" ? Date.now() : since;
+  },
+});
+/** As `interactionDelay`. */
+const tooEarly = (state: EditorState) => Date.now() - state.field(renewed) < 75;
+
+export const pickSuggestion: Command = (view) => !tooEarly(view.state) && acceptCompletion(view);
+/** Until the next letter that is typed. */
 export const closeList: Command = closeCompletion;
 /** Nothing is looked for any more. */
 export function leaveSuggestions(view: EditorView): void {
@@ -87,18 +103,32 @@ function completionOf({ label, detail, insert, command }: Suggestion): Completio
     },
   };
 }
-// Also without items: after `null` CodeMirror would not ask again for what was typed in the meantime.
-const resultOf = ({ from, to }: Place, found?: Found): CompletionResult => ({
-  from,
-  to,
-  options: found?.items.map(completionOf) ?? [],
-  filter: false,
-});
+
+/**
+ * What is found, as CodeMirror takes it. It knows the chosen candidate by its object, so one that is found
+ * again stays the same object, also when the list was told anew.
+ */
+function results() {
+  let last = { typed: "", options: new Map<string, Completion>() };
+  return (place: Place, typed: string, found?: Found): CompletionResult => {
+    const items = found?.items ?? [];
+    // What was chosen before gives way to the one that has just been written in full.
+    const full = typed !== last.typed && items[0]?.insert.trim().toLowerCase() === typed.toLowerCase();
+    const options = new Map<string, Completion>();
+    for (const item of items) {
+      const key = JSON.stringify([item.label, item.detail, item.insert, item.command]);
+      options.set(key, (!full && last.options.get(key)) || completionOf(item));
+    }
+    last = { typed, options };
+    // Also without options: after `null` CodeMirror would not ask again for what was typed in the meantime.
+    return { from: place.from, to: place.to, options: [...options.values()], filter: false };
+  };
+}
 
 const move = (forward: boolean, by?: "page"): Command => {
   const run = moveCompletionSelection(forward, by);
   // The cursor stays where it is also when it is too early for a move.
-  return (view) => run(view) || listShown(view.state);
+  return (view) => (!tooEarly(view.state) && run(view)) || listShown(view.state);
 };
 
 const SELECTED = ".cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]";
@@ -147,14 +177,16 @@ export function suggestList(parent: HTMLElement, tell: (now: SuggestNow | undefi
     now = next;
     tell(next);
   };
+  const resultOf = results();
   const search = ({ state, view }: CompletionContext): CompletionResult | Promise<CompletionResult> | null => {
     const place = state.field(looking) ? placeIn(state) : undefined;
     if (!place) return null;
     const { source, query } = place;
+    const typed = state.sliceDoc(place.from, state.selection.main.head);
     const found = source.find(query);
     if (!(found instanceof Promise)) {
       say({ source: source.id, query, found });
-      return resultOf(place, found);
+      return resultOf(place, typed, found);
     }
     const asked = { source: source.id, query };
     say(asked);
@@ -162,11 +194,12 @@ export function suggestList(parent: HTMLElement, tell: (now: SuggestNow | undefi
       const here = view && placeIn(view.state);
       // Otherwise the next search is on its way, or none is wanted.
       if (found && now === asked && here?.source === source && here.query === query) say({ ...asked, found });
-      return resultOf(place, found);
+      return resultOf(place, typed, found);
     });
   };
   return [
     looking,
+    renewed,
     look,
     EditorState.phrases.of({ Completions: "후보" }),
     // The default place, `fixed`, is off by the zoom of the page.
@@ -196,11 +229,14 @@ export function suggestList(parent: HTMLElement, tell: (now: SuggestNow | undefi
         if (startState.field(looking)) closeCompletion(view);
         return say(undefined);
       }
-      // CodeMirror stops at a search that found nothing: it goes on only with the next typed letter.
-      const deleted = transactions.some((tr) => tr.isUserEvent("delete")) && completionStatus(state) === null;
+      // CodeMirror stops at a search that found nothing, and at some deletions: it goes on only with the next
+      // typed letter. A list the user closed stays closed until then.
+      const none = now?.found?.items.length === 0;
+      const stopped = completionStatus(state) === null;
+      const deleted = transactions.some((tr) => tr.isUserEvent("delete"));
       const told = startState.facet(suggestSources) !== state.facet(suggestSources);
-      // A list the user closed stays closed.
-      if (deleted || (told && (listShown(state) || !now?.found?.items.length))) startCompletion(view);
+      if ((deleted && stopped && (none || listShown(startState))) || (told && (none || !stopped)))
+        startCompletion(view);
     }),
   ];
 }
