@@ -148,11 +148,12 @@ impl Pipe {
         }
         let why = self.asked.remove(&number)?.why;
         self.heard = number;
-        // Answers come in order: an earlier state that is still awaited was lost, and would keep
-        // another one from being asked.
+        // These are answered in the order they are asked: one asked before this state and still
+        // awaited was lost, and would keep another one from being asked.
         if matches!(why, Why::State { .. }) {
             self.asked.retain(|&earlier, asked| {
-                earlier > number || !matches!(asked.why, Why::State { .. })
+                let in_order = matches!(asked.why, Why::State { .. } | Why::LastText | Why::Queue);
+                earlier > number || !in_order
             });
         }
         Some((number, why))
@@ -160,8 +161,30 @@ impl Pipe {
 
     /// Stops waiting for the oldest command of this kind. Its response will say nothing.
     pub fn give_up(&mut self, what: impl Fn(&Why) -> bool) -> Option<Why> {
-        let number = *self.asked.iter().find(|(_, asked)| what(&asked.why))?.0;
+        self.give_up_before(u64::MAX, what)
+    }
+
+    /// [`Pipe::give_up`] among the commands with a number below `number`.
+    pub fn give_up_before(&mut self, number: u64, what: impl Fn(&Why) -> bool) -> Option<Why> {
+        let mut earlier = self.asked.range(..number);
+        let number = *earlier.find(|(_, asked)| what(&asked.why))?.0;
         self.asked.remove(&number).map(|asked| asked.why)
+    }
+
+    /// The number of the state asked because lines were lost, while it is unanswered.
+    pub fn lost_state(&self) -> Option<u64> {
+        let lost = Why::State { after: After::Lost };
+        let mut asked = self.asked.iter();
+        asked
+            .find(|(_, asked)| asked.why == lost)
+            .map(|(number, _)| *number)
+    }
+
+    /// Whether a command with a number below `number` waits.
+    pub fn waits_before(&self, number: u64, what: impl Fn(&Why) -> bool) -> bool {
+        self.asked
+            .range(..number)
+            .any(|(_, asked)| what(&asked.why))
     }
 
     /// The number of the command answered last, so that of the response being read.
@@ -171,6 +194,11 @@ impl Pipe {
 
     pub fn waits(&self, what: impl Fn(&Why) -> bool) -> bool {
         self.asked.values().any(|asked| what(&asked.why))
+    }
+
+    /// Whether this write is still on its way.
+    pub fn writing(&self, id: u64) -> bool {
+        self.writes.pending(id)
     }
 
     pub fn wrote(&mut self, id: u64) -> Option<WriteKind> {

@@ -64,6 +64,7 @@ impl Session {
     }
 
     pub(super) fn lost(&mut self, step: &mut Step) {
+        self.0.talk.handed.lost();
         if self.0.phase == Phase::Opened {
             self.ask_state(step, After::Lost);
         }
@@ -72,10 +73,19 @@ impl Session {
     /// Lines were lost, and this is what Pi does now.
     pub(super) fn found(&mut self, step: &mut Step, state: &ToolState) {
         let talk = &mut self.0.talk;
-        match &talk.turn {
-            None if state.is_streaming => self.begun_unseen(step),
+        match &mut talk.turn {
+            None if state.is_streaming => {
+                let below = self.0.pipe.heard();
+                self.begun_unseen(step, below);
+            }
             None => {}
             Some(_) if state.is_streaming || state.is_compacting => {}
+            // Pi has not been recorded between "started" and `agent_start`, so whether it says
+            // it streams there is not known: ask once more.
+            Some(turn) if turn.unstarted => {
+                turn.unstarted = false;
+                self.ask_state(step, After::Lost);
+            }
             Some(turn) if turn.quiet => {
                 let how = if turn.stopping {
                     TurnEnd::Interrupted
@@ -92,11 +102,18 @@ impl Session {
             }
             Some(_) => {}
         }
+        // What is still in the queue of a run that is over stays there until it is taken out.
+        let asked = self.0.pipe.waits(|why| *why == Why::Queue);
+        if self.0.talk.turn.is_none() && self.0.talk.handed.any() && !asked {
+            self.0.pipe.ask(step, Why::Queue, "clear_queue", json!({}));
+        }
     }
 
-    /// Opens the turn whose start was lost.
-    pub(super) fn begun_unseen(&mut self, step: &mut Step) {
-        let asked = self.0.pipe.give_up(|why| matches!(why, Why::Prompt { .. }));
+    /// Opens the turn whose start was lost. Only a prompt with a number below `below` can have
+    /// started it.
+    pub(super) fn begun_unseen(&mut self, step: &mut Step, below: u64) {
+        let prompt = |why: &Why| matches!(why, Why::Prompt { .. });
+        let asked = self.0.pipe.give_up_before(below, prompt);
         let steered = |why: &Why| matches!(why, Why::Steer { .. });
         let (by, first) = match asked {
             Some(Why::Prompt { instruction, .. }) => (TurnBy::User, Some(instruction)),
@@ -104,6 +121,9 @@ impl Session {
             _ => (TurnBy::Tool, None),
         };
         self.0.talk.start(step, by, false, first);
+        if let Some(turn) = &self.0.talk.turn {
+            self.0.dialogs.found(&turn.id);
+        }
     }
 
     /// The response of `get_last_assistant_text`, asked for a turn that had ended unheard.

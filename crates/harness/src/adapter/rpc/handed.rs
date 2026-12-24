@@ -21,6 +21,8 @@ pub struct Handed {
     /// The tool's queue as it last told it.
     queue: Vec<String>,
     steers: Vec<Steer>,
+    /// Lines were lost since the queue was told: it may not be the tool's queue any more.
+    stale: bool,
 }
 
 fn hash(text: &str) -> String {
@@ -45,6 +47,15 @@ impl Handed {
             }
         }
         self.queue = queue;
+        self.stale = false;
+    }
+
+    pub fn lost(&mut self) {
+        self.stale = true;
+    }
+
+    pub fn stale(&self) -> bool {
+        self.stale
     }
 
     fn pair(&mut self, added: &String) {

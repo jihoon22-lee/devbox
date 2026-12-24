@@ -10,6 +10,13 @@ use crate::model::{ChatItemBody, NoticeCode, NoticeLevel};
 const UNSURE: &str =
     "이어 말한 지시가 전달됐는지 확인하지 못했습니다. 답에 반영되지 않았으면 다시 보내세요.";
 
+/// What an answer is known by. The tool trims the one it gives as its last and may join its blocks
+/// in another way, so space does not count.
+fn mark(text: &str) -> String {
+    let words: String = text.split_whitespace().collect();
+    sha256_hex(words.as_bytes())
+}
+
 impl Talk {
     /// Whether this line belongs to a turn whose start never came.
     pub fn headless(&self, line: &Line<'_>) -> bool {
@@ -25,7 +32,18 @@ impl Talk {
 
     /// Keeps the hash of an answer that was shown whole.
     pub(super) fn showed(&mut self, text: &str) {
-        self.answered = Some(sha256_hex(clean(text).as_bytes()));
+        self.answered = Some(mark(&clean(text)));
+    }
+
+    /// Says of these steers that it is not known whether they arrived. They are not returned:
+    /// sending one again could run it twice.
+    pub fn unsure(&mut self, step: &mut Step, rest: Vec<String>) {
+        if !rest.is_empty() {
+            self.notice(step, NoticeLevel::Warning, NoticeCode::Tool, UNSURE);
+            for instruction in rest {
+                step.events.push(Event::Accepted { instruction });
+            }
+        }
     }
 
     /// Ends a turn whose end was lost. `last` is the text of the tool's last answer.
@@ -33,25 +51,16 @@ impl Talk {
         let Some(stopping) = self.turn.as_ref().map(|turn| turn.stopping) else {
             return;
         };
-        let text = last.map(clean).filter(|text| {
-            !text.is_empty() && self.answered.as_ref() != Some(&sha256_hex(text.as_bytes()))
-        });
+        let text = last
+            .map(clean)
+            .filter(|text| !text.is_empty() && self.answered.as_ref() != Some(&mark(text)));
         if let Some(text) = text {
             self.answer_was(step, text);
         }
         self.accept_first(step);
-        // A steer that was not heard of is not said to be returned: sending it again could run it
-        // twice.
-        let rest = if stopping {
-            self.handed.rest()
-        } else {
-            Vec::new()
-        };
-        if !rest.is_empty() {
-            self.notice(step, NoticeLevel::Warning, NoticeCode::Tool, UNSURE);
-            for instruction in rest {
-                step.events.push(Event::Accepted { instruction });
-            }
+        if stopping {
+            let rest = self.handed.rest();
+            self.unsure(step, rest);
         }
         let how = if stopping {
             TurnEnd::Interrupted

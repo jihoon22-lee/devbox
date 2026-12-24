@@ -65,6 +65,11 @@ impl Writes {
         Some(self.sent.remove(at))
     }
 
+    /// Neither confirmed nor failed yet.
+    pub fn pending(&self, id: u64) -> bool {
+        self.sent.iter().any(|sent| sent.id == id)
+    }
+
     /// The kind of a write that reached the tool.
     pub fn wrote(&mut self, id: u64) -> Option<WriteKind> {
         self.take(id).map(|sent| sent.kind)

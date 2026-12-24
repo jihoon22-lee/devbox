@@ -140,6 +140,12 @@ pub fn card(asked: &Asked) -> Option<Card> {
             (text, vec![field("답", FieldKind::Text)])
         }
         "editor" => {
+            // A preset goes back as it is, so one the user cannot see whole cannot be sent.
+            let hidden = |text: &String| {
+                let plain = text.replace("\r\n", "\n");
+                visible(&plain) != plain
+            };
+            complete &= !asked.prefill.as_ref().is_some_and(hidden);
             let filled = ChatField {
                 // Goes back to the tool as it is, like the value of an option.
                 preset: asked.prefill.iter().cloned().collect(),
@@ -167,9 +173,19 @@ struct Dialog {
     /// The tool's own id.
     to: String,
     turn: Option<String>,
+    /// A turn whose start was found after the dialog came: its stop cancels this one too.
+    found: Option<String>,
+    /// The write of the user's last answer.
+    answer: Option<u64>,
     /// In milliseconds. The tool goes on by itself after it and does not say so.
     timeout: Option<u64>,
     reply: Reply,
+}
+
+impl Dialog {
+    fn of(&self, turn: &str) -> bool {
+        self.turn.as_deref() == Some(turn) || self.found.as_deref() == Some(turn)
+    }
 }
 
 /// The dialogs the tool waits for, by our id of the request.
@@ -220,8 +236,8 @@ impl Dialogs {
             let (level, code) = (NoticeLevel::Warning, NoticeCode::UnknownRequest);
             return talk.notice(step, level, code, &method);
         };
-        // The user has said to stop: nothing more is asked of them.
-        if talk.turn.as_ref().is_some_and(|turn| turn.stopping) {
+        // The stop is there: nothing more is asked of the user.
+        if talk.turn.as_ref().is_some_and(|turn| turn.abort_written) {
             return cancelled(step, pipe, &asked.id);
         }
         let request = talk.request_id(&asked.id);
@@ -244,6 +260,8 @@ impl Dialogs {
         let dialog = Dialog {
             to: asked.id.clone(),
             turn,
+            found: None,
+            answer: None,
             timeout: asked.timeout,
             reply: card.reply,
         };
@@ -251,9 +269,13 @@ impl Dialogs {
     }
 
     pub fn answer(&mut self, step: &mut Step, pipe: &mut Pipe, request: &str, answer: &ChatAnswer) {
-        let Some(dialog) = self.open.get(request) else {
+        let Some(dialog) = self.open.get_mut(request) else {
             return closed(step, request.to_owned());
         };
+        // One answer at a time.
+        if dialog.answer.is_some_and(|write| pipe.writing(write)) {
+            return;
+        }
         let fields = match (&dialog.reply, answer) {
             (Reply::Confirm, ChatAnswer::Choice { choice }) => {
                 json!({"confirmed": *choice == ChatChoice::Accept})
@@ -268,12 +290,26 @@ impl Dialogs {
             (Reply::Value, ChatAnswer::Choice { .. }) => json!({"cancelled": true}),
         };
         pipe.reply(step, Some(request), &dialog.to, fields);
+        dialog.answer = step.writes.last().map(|write| write.id);
     }
 
     /// The answer has reached the tool.
     pub fn wrote(&mut self, step: &mut Step, request: &str) {
         self.open.remove(request);
         closed(step, request.to_owned());
+    }
+
+    pub fn is_open(&self, request: &str) -> bool {
+        self.open.contains_key(request)
+    }
+
+    /// The start of `turn` was found late: the dialogs without a turn may be its own.
+    pub fn found(&mut self, turn: &str) {
+        for dialog in self.open.values_mut() {
+            if dialog.turn.is_none() {
+                dialog.found = Some(turn.to_owned());
+            }
+        }
     }
 
     /// Takes out what `gone` picks, with a `RequestClosed` for each.
@@ -289,7 +325,7 @@ impl Dialogs {
 
     /// Closes the dialogs of this turn without an answer.
     pub fn close(&mut self, step: &mut Step, turn: &str) {
-        self.close_where(step, |dialog| dialog.turn.as_deref() == Some(turn));
+        self.close_where(step, |dialog| dialog.of(turn));
     }
 
     pub fn close_all(&mut self, step: &mut Step) {
@@ -298,8 +334,7 @@ impl Dialogs {
 
     /// Cancels every dialog of this turn.
     pub fn cancel(&mut self, step: &mut Step, pipe: &mut Pipe, turn: &str) {
-        let of_turn = |dialog: &Dialog| dialog.turn.as_deref() == Some(turn);
-        for dialog in self.open.values().filter(|dialog| of_turn(dialog)) {
+        for dialog in self.open.values().filter(|dialog| dialog.of(turn)) {
             cancelled(step, pipe, &dialog.to);
         }
         self.close(step, turn);

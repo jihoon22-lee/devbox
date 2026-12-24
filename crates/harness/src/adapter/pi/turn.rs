@@ -122,15 +122,22 @@ impl Session {
         if let Some(error) = error {
             step.events.push(turned_down(instruction, error));
         } else if line.read::<Accepting>().data.disposition == "started" {
-            // Pi says this before the `agent_start` of the run.
-            let talk = &mut self.0.talk;
-            talk.start(step, TurnBy::User, false, Some(instruction));
+            self.started(step, instruction);
         } else {
             // An extension has handled it: there is no turn.
             step.events.push(Event::Accepted {
                 instruction: instruction.clone(),
             });
             self.handled(step, instruction);
+        }
+    }
+
+    /// Pi says it started a run for this instruction, before the `agent_start` of that run.
+    fn started(&mut self, step: &mut Step, instruction: String) {
+        let talk = &mut self.0.talk;
+        talk.start(step, TurnBy::User, false, Some(instruction));
+        if let Some(turn) = &mut talk.turn {
+            turn.unstarted = true;
         }
     }
 
@@ -175,8 +182,7 @@ impl Session {
             // The turn ended meanwhile.
             "started" => {
                 handed.forget(&instruction);
-                let talk = &mut self.0.talk;
-                talk.start(step, TurnBy::User, false, Some(instruction));
+                self.started(step, instruction);
             }
             _ => {
                 if handed.forget(&instruction) {
@@ -221,7 +227,8 @@ impl Session {
     }
 
     /// The order is a safety rule: a dialog that is cancelled before the abort can be read by
-    /// its extension as "go on" and run a command.
+    /// its extension as "go on" and run a command. So they are cancelled only once the abort is
+    /// written.
     pub(super) fn interrupt(&mut self, step: &mut Step, turn: String) {
         let open = self.0.talk.turn.as_mut().filter(|open| open.id == turn);
         let Some(open) = open else {
@@ -229,18 +236,33 @@ impl Session {
             return;
         };
         open.stopping = true;
-        let State { pipe, dialogs, .. } = &mut self.0;
+        let pipe = &mut self.0.pipe;
         // So that no steer left in the queue runs after the stop.
         pipe.ask(step, Why::Queue, "clear_queue", json!({}));
         let why = Why::Stop { turn: turn.clone() };
         pipe.ask(step, why, "abort", json!({}));
-        dialogs.cancel(step, pipe, &turn);
+    }
+
+    /// The `abort` of `turn` has reached Pi.
+    pub(super) fn abort_written(&mut self, step: &mut Step, turn: &str) {
+        let State {
+            talk,
+            dialogs,
+            pipe,
+            ..
+        } = &mut self.0;
+        let open = talk.turn.as_mut().filter(|open| open.id == turn);
+        if let Some(open) = open.filter(|open| open.stopping) {
+            open.abort_written = true;
+            dialogs.cancel(step, pipe, turn);
+        }
     }
 
     /// The stop of `turn` did not happen.
     pub(super) fn go_on(&mut self, turn: &str) {
         if let Some(open) = self.0.talk.turn.as_mut().filter(|open| open.id == turn) {
             open.stopping = false;
+            open.abort_written = false;
         }
     }
 
@@ -299,7 +321,9 @@ impl Session {
     /// A line that is about turns and what is in them.
     pub(super) fn talked(&mut self, step: &mut Step, line: &Line<'_>, opening: bool) {
         if !opening && self.0.talk.headless(line) {
-            self.begun_unseen(step);
+            // A prompt written after the question about the lost lines did not start this run.
+            let below = self.0.pipe.lost_state().unwrap_or(u64::MAX);
+            self.begun_unseen(step, below);
         }
         let talk = &mut self.0.talk;
         if opening {
@@ -315,13 +339,7 @@ impl Session {
             return;
         }
         match line.kind.as_str() {
-            "agent_start" => {
-                if talk.turn.is_none() {
-                    talk.start(step, TurnBy::Tool, false, None);
-                } else {
-                    talk.went_on(step);
-                }
-            }
+            "agent_start" => self.run_started(step),
             "agent_settled" => self.settled(step, line),
             "tool_execution_start" => talk.begin(step, &line.read()),
             "tool_execution_update" => {
@@ -347,6 +365,22 @@ impl Session {
             _ => {
                 talk.read(step, line, items::fill);
             }
+        }
+    }
+
+    fn run_started(&mut self, step: &mut Step) {
+        // The answer must not end the turn of this run.
+        self.0.pipe.give_up(|why| *why == Why::LastText);
+        if let Some(turn) = &mut self.0.talk.turn {
+            turn.unstarted = false;
+            return self.0.talk.went_on(step);
+        }
+        // The response of a prompt that was sent before lines were lost may be among them.
+        let prompt = |why: &Why| matches!(why, Why::Prompt { .. });
+        let lost = self.0.pipe.lost_state();
+        match lost.filter(|below| self.0.pipe.waits_before(*below, prompt)) {
+            Some(below) => self.begun_unseen(step, below),
+            None => self.0.talk.start(step, TurnBy::Tool, false, None),
         }
     }
 

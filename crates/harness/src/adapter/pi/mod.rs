@@ -11,6 +11,8 @@ mod item_tests;
 #[cfg(test)]
 mod left_tests;
 #[cfg(test)]
+mod loss_tests;
+#[cfg(test)]
 mod open_tests;
 #[cfg(test)]
 mod recover_tests;
@@ -224,11 +226,11 @@ impl Adapter for Session {
                 stream: Stream::Err,
                 bytes,
             } => self.complained(bytes),
-            Input::Wrote(id) => {
-                if let Some(WriteKind::Answer(request)) = self.0.pipe.wrote(id) {
-                    self.0.dialogs.wrote(&mut step, &request);
-                }
-            }
+            Input::Wrote(id) => match self.0.pipe.wrote(id) {
+                Some(WriteKind::Answer(request)) => self.0.dialogs.wrote(&mut step, &request),
+                Some(WriteKind::Interrupt(turn)) => self.abort_written(&mut step, &turn),
+                _ => {}
+            },
             Input::NotWritten(id) => self.not_written(&mut step, id),
             Input::Do(Command::Instruct { id, content, .. }) => {
                 // A value of `settings` that applies by itself has already been set.
@@ -316,6 +318,7 @@ impl Session {
             Input::NotWritten(id) => {
                 let mut unsent = Step::default();
                 self.0.pipe.not_written(id, &mut unsent);
+                self.of_open_requests(&mut unsent.events);
                 step.events = unsent.events;
             }
             Input::Wake => {
@@ -328,6 +331,14 @@ impl Session {
         }
     }
 
+    /// Takes out the failed answers of requests that are closed, which would open them again.
+    fn of_open_requests(&self, events: &mut Vec<Event>) {
+        events.retain(|event| match event {
+            Event::AnswerFailed { request, .. } => self.0.dialogs.is_open(request),
+            _ => true,
+        });
+    }
+
     /// Only the first outcome of the opening counts.
     fn fail(&mut self, step: &mut Step, failure: super::OpenFailure) {
         if self.0.phase == Phase::Opening {
@@ -338,9 +349,9 @@ impl Session {
     }
 
     fn not_written(&mut self, step: &mut Step, id: u64) {
-        let before = step.events.len();
         self.0.pipe.not_written(id, step);
-        for event in &step.events[before..] {
+        self.of_open_requests(&mut step.events);
+        for event in &step.events {
             match event {
                 Event::SettingRefused { .. } => self.0.settings.forget(),
                 // Else a later steer of the same text would be taken for this one.

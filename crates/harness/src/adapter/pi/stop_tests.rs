@@ -200,10 +200,12 @@ fn the_queue_is_emptied_before_the_stop_and_the_dialogs_after_it() {
         .iter()
         .map(|line| line["type"].clone())
         .collect();
-    assert_eq!(types, ["clear_queue", "abort", "extension_ui_response"]);
+    assert_eq!(types, ["clear_queue", "abort"]);
+    assert_eq!(step.events, []);
+    let step = drive.step(Input::Wrote(step.writes[1].id));
     assert_eq!(
-        sent(&step)[2],
-        json!({"type": "extension_ui_response", "id": "u1", "cancelled": true})
+        sent(&step),
+        [json!({"type": "extension_ui_response", "id": "u1", "cancelled": true})]
     );
     let request = "g1-u1".into();
     assert_eq!(step.events, [Event::RequestClosed { request }]);
@@ -212,7 +214,8 @@ fn the_queue_is_emptied_before_the_stop_and_the_dialogs_after_it() {
 #[test]
 fn a_dialog_that_comes_while_stopping_is_cancelled() {
     let (mut drive, turn) = running();
-    stop(&mut drive, &turn);
+    let step = stop(&mut drive, &turn);
+    drive.step(Input::Wrote(step.writes[1].id));
     let step = fed(&mut drive, confirm("u1"));
     assert_eq!(step.events, []);
     assert_eq!(

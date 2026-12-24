@@ -25,6 +25,10 @@ pub struct Turn {
     pub quiet: bool,
     /// The user pressed interrupt.
     pub stopping: bool,
+    /// The stop has reached the tool: only then are dialogs cancelled.
+    pub abort_written: bool,
+    /// The tool said it started the run and has not been seen to run yet.
+    pub unstarted: bool,
     /// The instruction that opened it. Taken when the tool says its text.
     pub first: Option<String>,
     /// The number of its latest item.

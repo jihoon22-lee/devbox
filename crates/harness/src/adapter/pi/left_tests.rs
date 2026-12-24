@@ -163,6 +163,11 @@ fn what_is_open_is_closed_when_the_conversation_is_left() {
         response(&steer, json!({"disposition": "queued"})),
     );
     let lost = drive.step(Input::Lost);
+    // Told again, so it is known to stand in the queue still.
+    fed(
+        &mut drive,
+        json!({"type": "queue_update", "steering": ["also"], "followUp": []}),
+    );
     let step = fed(&mut drive, response(&lost, elsewhere()));
     let [
         Event::RequestClosed { .. },
