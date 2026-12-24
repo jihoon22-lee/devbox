@@ -7,14 +7,17 @@ import { useRpcMutation, useRpcQuery } from "../../../rpc/query";
 import { useRpc } from "../../../rpc/RpcProvider";
 
 type Busy = "all" | "refresh" | ReadonlySet<string> | null;
-/** `at`: when the answer that stayed on the screen was read. A newer one ends the failure. */
-type Failed = { error: RpcError; at: number | undefined };
+/**
+ * Failed checks by card, or "all" for a full one. `at`: when the full answer that stayed on the screen
+ * was read; a newer one ends the failure.
+ */
+type Failed = Partial<Record<string, { error: RpcError; at: number }>>;
 const KEY = ["system.doctor", {}] as const;
 
 /** One for every place that shows the check, so that all of them say the same. */
-const useChecking = create<{ busy: Busy; failed: Failed | null; notice: string }>(() => ({
+const useChecking = create<{ busy: Busy; failed: Failed; notice: string }>(() => ({
   busy: null,
-  failed: null,
+  failed: {},
   notice: "",
 }));
 let screens = 0;
@@ -23,6 +26,11 @@ let screens = 0;
 const failure = (error: unknown): RpcError | null => {
   const known = error instanceof RpcError ? error : new RpcError("internal");
   return known.code === "daemon_restarting" || known.code === "connection_lost" ? null : known;
+};
+
+const fail = (key: string, cause: unknown, at: number) => {
+  const error = failure(cause);
+  if (error) useChecking.setState(({ failed }) => ({ failed: { ...failed, [key]: { error, at } } }));
 };
 
 /** What the last [셸 환경 다시 읽기] said. */
@@ -46,28 +54,36 @@ export function useDoctor(): {
     return () => {
       screens -= 1;
       // What was said about an earlier visit is not said again on the next one.
-      if (!screens) useChecking.setState({ failed: null, notice: "" });
+      if (!screens) useChecking.setState({ failed: {}, notice: "" });
     };
   }, []);
 
   const run = async (ids?: string[]) => {
     const before = useChecking.getState().busy;
     const others = before instanceof Set ? [...before] : [];
-    useChecking.setState({ busy: ids ? new Set([...others, ...ids]) : "all", failed: null });
+    useChecking.setState({ busy: ids ? new Set([...others, ...ids]) : "all" });
+    // A card is known by its first row, the tool's own.
+    const key = ids?.[0] ?? "all";
     try {
       const report = await client.call("system.doctor", ids ? { only: ids } : {});
-      if (!ids) qc.setQueryData<DoctorReport>(KEY, report);
-      else
-        qc.setQueryData<DoctorReport>(
-          KEY,
-          (old) => old && merge(old, ids, report),
-          // The other rows are as old as they were.
-          { updatedAt: qc.getQueryState(KEY)?.dataUpdatedAt },
-        );
+      if (!ids) {
+        qc.setQueryData<DoctorReport>(KEY, report);
+        useChecking.setState({ failed: {} });
+        return true;
+      }
+      const state = qc.getQueryState(KEY);
+      // Putting the rows in clears the query's own error, and that one is about every row.
+      if (state?.error) fail("all", state.error, state.dataUpdatedAt);
+      qc.setQueryData<DoctorReport>(
+        KEY,
+        (old) => old && merge(old, ids, report),
+        // The other rows are as old as they were.
+        { updatedAt: state?.dataUpdatedAt },
+      );
+      useChecking.setState(({ failed: { [key]: _, ...failed } }) => ({ failed }));
       return true;
     } catch (cause) {
-      const error = failure(cause);
-      if (error) useChecking.setState({ failed: { error, at: qc.getQueryState(KEY)?.dataUpdatedAt } });
+      fail(key, cause, qc.getQueryState(KEY)?.dataUpdatedAt ?? 0);
       return false;
     } finally {
       const now = useChecking.getState().busy;
@@ -76,11 +92,13 @@ export function useDoctor(): {
     }
   };
 
+  const kept = Object.values(failed).find((held) => held?.at === query.dataUpdatedAt);
   return {
     report: query.data,
     readMs: query.dataUpdatedAt || undefined,
-    error: failed && failed.at === query.dataUpdatedAt ? failed.error : query.error ? failure(query.error) : null,
-    busy,
+    error: kept?.error ?? (query.error ? failure(query.error) : null),
+    // A full check that runs by itself (after a reconnect, or a stale answer) is one too.
+    busy: busy !== "refresh" && query.data && query.isFetching ? "all" : busy,
     async recheck(ids) {
       const now = useChecking.getState().busy;
       if (now && (typeof now === "string" || !ids || ids.some((id) => now.has(id)))) return false;

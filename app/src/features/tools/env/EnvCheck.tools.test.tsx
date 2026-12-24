@@ -36,7 +36,10 @@ const claude = () => [
   plainRow("auth.claude"),
   plainRow("hook.claude"),
 ];
-const press = (name: string, button: string) => inCard(name).getByRole("button", { name: button });
+/** These three carry the tool's name in their accessible name. */
+const NAMED = ["다시 점검", "즐겨찾기", "설치 안내"];
+const press = (name: string, button: string) =>
+  inCard(name).getByRole("button", { name: NAMED.includes(button) ? `${name} ${button}` : button });
 
 it("shows both shells' executables and marks the one in use", async () => {
   const { user } = await showEnv([...claude(), toolRow("git", { interactive: found("/opt/git") })]);
@@ -289,7 +292,7 @@ it("puts favourites first in the order added and ignores an ID no row has", asyn
 it("shows one check in both places of the screen", async () => {
   const { wire, user, answer } = await showEnv([toolRow("git")], { screens: 2 });
   const both = () => screen.getAllByRole("article", { name: "Git" });
-  await user.click(within(both()[0]!).getByRole("button", { name: "다시 점검" }));
+  await user.click(within(both()[0]!).getByRole("button", { name: "Git 다시 점검" }));
   expect(wire.requests("system.doctor")).toHaveLength(2);
   for (const one of both()) expect(one).toHaveTextContent("점검 중…");
   await answer("system.doctor", { checks: [toolRow("git", { version: "3.0.0" })] });

@@ -114,6 +114,7 @@ export function ToolDetail({
   agent,
   profile,
   chat,
+  signInHint,
   disabled,
 }: {
   tool: ToolCheck;
@@ -121,6 +122,7 @@ export function ToolDetail({
   agent: boolean;
   profile: string | undefined;
   chat: ReturnType<typeof useChatCheck>;
+  signInHint: string | null | undefined;
   disabled: boolean;
 }) {
   const { login, interactive, runs, signIn } = tool;
@@ -133,6 +135,7 @@ export function ToolDetail({
         <p>두 셸이 다른 실행 파일을 가리킵니다.</p>
       )}
       {signIn && <p>{SIGN_IN[signIn]}</p>}
+      {signInHint && <p>{signInHint}</p>}
       <TerminalFolder disabled={disabled} />
       {agent && (
         <div>
