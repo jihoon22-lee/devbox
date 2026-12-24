@@ -9,11 +9,9 @@ import { openNewTerminal } from "../features/terminal/newTerminal";
 import { openPopout } from "../features/terminal/popout";
 import { TerminalPane } from "../features/terminal/TerminalPane";
 import { ToolsPane } from "../features/tools/ToolsPane";
-import { useStartSource } from "../shell/startSource";
 import { Button, EmptyState } from "../ui";
-import { sourceOfEmpty } from "./menus";
+import { FirstScreen } from "./FirstScreen";
 import { closeTargets } from "./open";
-import { usePane } from "./pane";
 import { type Target, type TargetOf, targetKey } from "./target";
 
 export interface PaneKind<K extends Target["kind"]> {
@@ -27,15 +25,6 @@ export interface PaneKind<K extends Target["kind"]> {
   split?(target: TargetOf<K>, place: "right" | "down"): void;
 }
 export type PaneKinds = { [K in Target["kind"]]?: PaneKind<K> };
-
-export const FirstScreen = () => <EmptyState title="왼쪽 목록에서 항목을 선택하세요" />;
-
-/** A pane split off another one hands on the folder that one was in. */
-function EmptyPane({ id }: { id: string }) {
-  const { active } = usePane();
-  useStartSource("page", active ? sourceOfEmpty(id) : undefined);
-  return <FirstScreen />;
-}
 
 export function CannotOpen({ onClose }: { onClose: () => void }) {
   return (
@@ -82,5 +71,9 @@ export const KINDS: PaneKinds = {
         <CannotOpen onClose={() => void closeTargets([`page:${target.name}`])} />
       ),
   },
-  empty: { icon: <SquareDashed size={14} />, render: (target) => <EmptyPane id={target.id} /> },
+  empty: {
+    icon: <SquareDashed size={14} />,
+    ownsFocus: true,
+    render: (target) => <FirstScreen id={target.id} />,
+  },
 };

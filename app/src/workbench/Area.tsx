@@ -3,8 +3,9 @@ import { popupOpen } from "../shell/keymap";
 import { usePageVisible } from "../shell/visibility";
 import { DropOverlay } from "./DropOverlay";
 import { cancelDrag } from "./drag";
+import { FirstScreen } from "./FirstScreen";
 import { composing } from "./input";
-import { FirstScreen, KINDS, type PaneKinds } from "./kinds";
+import { KINDS, type PaneKinds } from "./kinds";
 import { useLabels } from "./labels";
 import { activePane, targetsIn } from "./layout";
 import { MovePaneDialog } from "./MovePaneDialog";
@@ -12,6 +13,7 @@ import { bodyDrawn, requestFocus } from "./open";
 import { PaneCommands } from "./PaneCommands";
 import { departed } from "./PaneFrame";
 import { PaneTree } from "./PaneTree";
+import { PaneContext } from "./pane";
 import { useWorkbench } from "./store";
 import { TabStrip } from "./TabStrip";
 import { targetKey } from "./target";
@@ -23,6 +25,8 @@ function WatchWindow() {
   return null;
 }
 
+/** With no tab the first screen stands where the active pane would. */
+const NO_TAB = { active: true, holdsFocus: () => true };
 const nowhere = () => !document.activeElement || document.activeElement === document.body;
 
 /** The body of the main window: a row of tabs, and the panes of the active one. */
@@ -42,12 +46,13 @@ export function Area({ kinds = KINDS }: { kinds?: PaneKinds }) {
     if (active && nowhere() && !popupOpen()) requestFocus(targetKey(active));
   }, []);
   // A pane that went by itself hands the focus to the next frame only, never into its screen:
-  // what the user types next must not land in another shell.
+  // what the user types next must not land in another shell. With no tab left it is the first button.
   useEffect(() => {
     if (!departed.focused) return;
     departed.focused = false;
-    if (layout.active && nowhere() && !popupOpen() && !composing())
-      panel.current?.querySelector<HTMLElement>(":scope > [data-active]")?.focus({ preventScroll: true });
+    const next = layout.active ? ":scope > [data-active]" : "button";
+    if (nowhere() && !popupOpen() && !composing())
+      panel.current?.querySelector<HTMLElement>(next)?.focus({ preventScroll: true });
   }, [layout]);
 
   return (
@@ -64,7 +69,13 @@ export function Area({ kinds = KINDS }: { kinds?: PaneKinds }) {
         data-region="pane"
         aria-labelledby={tab && ids.tab(tab.id)}
       >
-        {tab ? <PaneTree tab={tab} kinds={kinds} labels={labels} /> : <FirstScreen />}
+        {tab ? (
+          <PaneTree tab={tab} kinds={kinds} labels={labels} />
+        ) : (
+          <PaneContext.Provider value={NO_TAB}>
+            <FirstScreen />
+          </PaneContext.Provider>
+        )}
       </div>
       <DropOverlay />
       <MovePaneDialog tabs={layout.tabs} labels={labels} />

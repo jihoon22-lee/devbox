@@ -13,7 +13,7 @@ import { moveSections } from "../../workbench/test-moved";
 import { AgentDataProvider } from "../agents/AgentData";
 import { task } from "../agents/test-fixtures";
 import { ProjectWire } from "../projects/test-wire";
-import { NotificationCenter, relativeTime } from "./NotificationCenter";
+import { NotificationCenter } from "./NotificationCenter";
 import { useNotifications } from "./store";
 
 afterEach(() => {
@@ -70,12 +70,6 @@ test("all read and clear keep the center open; escape closes and returns focus",
   await userEvent.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(bell).toHaveFocus();
-});
-test("relative times clamp future timestamps and display minute, hour and day", () => {
-  expect(relativeTime(2, 1)).toBe("방금");
-  expect(relativeTime(0, 120_000)).toBe("2분 전");
-  expect(relativeTime(0, 3600_000)).toBe("1시간 전");
-  expect(relativeTime(0, 86400_000)).toBe("1일 전");
 });
 test("안 읽은 알림에만 '읽지 않음' 표시가 있다", async () => {
   act(() => {

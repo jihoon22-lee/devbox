@@ -1,8 +1,10 @@
 /** Shared by the tests of shell panes: the list beside the body, as `/terminal` shows them. */
+
 import { Area } from "../../workbench/Area";
 import { openPane, targetsIn } from "../../workbench/layout";
 import { changeLayout, useWorkbench } from "../../workbench/store";
 import { type Target, targetKey } from "../../workbench/target";
+import { AgentDataProvider } from "../agents/AgentData";
 import { useShellPanes } from "./shellPanes";
 import { TerminalRoute } from "./TerminalRoute";
 
@@ -11,7 +13,10 @@ export function ShellScreen() {
   return (
     <>
       <TerminalRoute />
-      <Area />
+      {/* The first screen lists the tasks. */}
+      <AgentDataProvider>
+        <Area />
+      </AgentDataProvider>
     </>
   );
 }

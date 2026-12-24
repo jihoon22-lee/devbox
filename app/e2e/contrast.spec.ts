@@ -273,7 +273,8 @@ test("primary-kbd-and-danger-highlight-meet-contrast", async ({ page, stack }) =
   for (const theme of THEMES) {
     await test.step(theme.name, async () => {
       await showTheme(page, at("/agents", stack.gatewayUrl), theme);
-      const primary = page.getByRole("button", { name: "새 에이전트 작업 Ctrl+Shift+N", exact: true });
+      const list = page.getByRole("complementary", { name: "목록" });
+      const primary = list.getByRole("button", { name: "새 에이전트 작업 Ctrl+Shift+N", exact: true });
       const chip = primary.locator("kbd");
       expectReadable(await look(chip), "shortcut chip in [새 에이전트 작업]");
       await primary.hover();
@@ -413,7 +414,8 @@ test("forced-colors-keep-highlight-on-pressed-selected-and-highlighted-items", a
       await page.keyboard.press("Escape");
 
       await page.goto(at("/agents", stack.gatewayUrl));
-      await page.getByRole("button", { name: "새 에이전트 작업 Ctrl+Shift+N", exact: true }).click();
+      const actions = page.getByRole("complementary", { name: "목록" });
+      await actions.getByRole("button", { name: "새 에이전트 작업 Ctrl+Shift+N", exact: true }).click();
       await page.getByRole("combobox", { name: "도구", exact: true }).press("Enter");
       const listbox = page.getByRole("listbox");
       await expect(listbox).toBeVisible();

@@ -46,6 +46,7 @@ test("real frame activity navigation survives a throwing section", async () => {
   );
   const { Frame } = await import("./Frame");
   const { TooltipProvider } = await import("../ui");
+  const { AgentDataProvider } = await import("../features/agents/AgentData");
   function Broken() {
     throw Error("owned render failure");
     return null;
@@ -61,9 +62,11 @@ test("real frame activity navigation survives a throwing section", async () => {
   });
   render(
     <RpcProvider client={new ProjectWire().client}>
-      <TooltipProvider>
-        <RouterProvider router={router} />
-      </TooltipProvider>
+      <AgentDataProvider>
+        <TooltipProvider>
+          <RouterProvider router={router} />
+        </TooltipProvider>
+      </AgentDataProvider>
     </RpcProvider>,
   );
   await screen.findByText("화면을 표시하지 못했습니다");

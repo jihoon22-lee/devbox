@@ -222,8 +222,10 @@ test("a source shell that ended asks for the folder and opens the request as a t
   expect(screen.getByRole("textbox", { name: "폴더" })).toHaveValue("/last/here");
   await listed(wire, [session("s1", { alive: false })], "1", 2);
   await waitFor(() => expect(shells()).toEqual([]));
+  // The body with no tab reads the shells for its first screen.
+  await listed(wire, [session("s1", { alive: false })], "1", 3);
   await pickProjectFolder(wire);
-  await listed(wire, [session("s1", { alive: false }), session("s2")], "2", 3);
+  await listed(wire, [session("s1", { alive: false }), session("s2")], "2", 4);
   await waitFor(() => expect(shells()).toEqual([["s2"]]));
   await waitFor(() => expect(screen.getByRole("textbox", { name: "view s2" })).toHaveFocus());
 });

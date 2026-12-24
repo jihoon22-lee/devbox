@@ -1,5 +1,6 @@
 import { act, render } from "@testing-library/react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { AgentDataProvider } from "../features/agents/AgentData";
 import { ProjectWire } from "../features/projects/test-wire";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
@@ -27,7 +28,12 @@ export const fakeKinds: PaneKinds = {
 /** `Area` names its tabs from the daemon: a connection that answers nothing but the hello. */
 export function Wired({ children }: { children: ReactNode }) {
   const [client] = useState(() => new ProjectWire().client);
-  return <RpcProvider client={client}>{children}</RpcProvider>;
+  return (
+    <RpcProvider client={client}>
+      {/* The first screen lists the tasks. */}
+      <AgentDataProvider>{children}</AgentDataProvider>
+    </RpcProvider>
+  );
 }
 export const renderArea = (kinds: PaneKinds = fakeKinds) =>
   render(

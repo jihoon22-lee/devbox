@@ -2,6 +2,7 @@ import * as D from "@radix-ui/react-dialog";
 import { useNavigate } from "@tanstack/react-router";
 import { Bell, X } from "lucide-react";
 import { useRef, useState } from "react";
+import { relativeTime } from "../../shell/relativeTime";
 import { useVisibleClock } from "../../shell/visibility";
 import { Button } from "../../ui/Button";
 import { applyLink, readLink } from "../../workbench/links";
@@ -9,16 +10,6 @@ import { useAgentSummary } from "../agents/AgentData";
 import { failureLabel } from "../agents/model";
 import s from "./NotificationCenter.module.css";
 import { safeTarget, useNotifications } from "./store";
-export function relativeTime(atMs: number, now: number) {
-  const minutes = Math.floor(Math.max(0, now - atMs) / 60_000);
-  return minutes === 0
-    ? "방금"
-    : minutes < 60
-      ? `${minutes}분 전`
-      : minutes < 1440
-        ? `${Math.floor(minutes / 60)}시간 전`
-        : `${Math.floor(minutes / 1440)}일 전`;
-}
 export function NotificationCenter() {
   const [open, setOpen] = useState(false);
   const { items, unread, idleSnoozeUntilMs, markRead, markAllRead, clear, snoozeIdle, clearIdleSnooze } =

@@ -15,7 +15,7 @@ test("a new note saves itself a second after typing", async ({ page, stack }) =>
   const vault = vaultOf(stack.home);
   await page.goto(notesUrl(stack.gatewayUrl));
   await expect(page.getByText("데몬 연결됨")).toBeVisible();
-  await page.getByRole("button", { name: "새 노트", exact: true }).click();
+  await page.getByRole("complementary", { name: "목록" }).getByRole("button", { name: "새 노트", exact: true }).click();
   const editor = page.getByRole("textbox", { name: "노트 편집기" });
   await expect(editor).toHaveAttribute("aria-readonly", "false");
   await editor.click();

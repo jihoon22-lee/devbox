@@ -216,7 +216,7 @@ test("typing or pasting in a preview pane keeps its tab; Ctrl+C and arrows do no
 
 test("with no tab the first screen is shown and none is made", () => {
   renderArea();
-  expect(screen.getByText("왼쪽 목록에서 항목을 선택하세요")).toBeVisible();
+  expect(screen.getByRole("button", { name: "새 노트" })).toBeVisible();
   expect(layout().tabs).toHaveLength(0);
   expect(screen.getByRole("button", { name: "새 탭" })).toBeVisible();
 });
@@ -227,12 +227,12 @@ test("the new tab button opens an empty pane, and only focuses the one that is a
   expect(tabs()).toHaveLength(1);
   expect(tabs()[0]).toHaveTextContent("첫 화면");
   const only = document.querySelector<HTMLElement>('[data-pane-target^="empty:"]')!;
-  expect(only).toHaveFocus();
-  expect(within(only).getByText("왼쪽 목록에서 항목을 선택하세요")).toBeVisible();
+  const first = within(only).getByRole("button", { name: "새 에이전트 작업 Ctrl+Shift+N" });
+  expect(first).toHaveFocus();
   act(() => screen.getByRole("button", { name: "새 탭" }).focus());
   act(() => newTab());
   expect(tabs()).toHaveLength(1);
-  expect(only).toHaveFocus();
+  expect(first).toHaveFocus();
   // The bar never scrolls the button away.
   expect(screen.getByRole("tablist")).not.toContainElement(screen.getByRole("button", { name: "새 탭" }));
 });
