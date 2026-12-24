@@ -77,9 +77,17 @@ fn validate_schema_versions(
 pub fn current_rev(tx: &Transaction<'_>) -> rusqlite::Result<u64> {
     revision(tx)
 }
+// Lets a test fail a publication after the link, as a disk error would.
+#[cfg(test)]
+thread_local!(static FAIL_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
 // Directory fsync makes publication and retention ordering durable on the WSL host.
 #[cfg(unix)]
 fn sync_directory(dir: &Path) -> Result<(), CoreError> {
+    #[cfg(test)]
+    if FAIL_SYNC.get() {
+        return Err(invalid("injected sync failure"));
+    }
     std::fs::File::open(dir)
         .and_then(|f| f.sync_all())
         .map_err(crate::io_err("sync backups directory"))
@@ -210,7 +218,10 @@ fn backup_at(
             return Err(invalid("owned backup must be a regular file"));
         }
     }
+    // A resumed copy may predate work done since, so it is taken again.
+    let mut resumed = false;
     if previous.as_ref().is_none_or(|r| r.name != name) && resume_publication(dir, &name)? {
+        resumed = true;
         if let Some(prior) = &previous {
             remove_previous(dir, &prior.name, &name)?;
             sync_directory(dir)?;
@@ -220,7 +231,7 @@ fn backup_at(
             .and_then(|bytes| serde_json::from_slice(&bytes).ok());
     }
     let owned_target = previous.as_ref().is_some_and(|r| r.name == name) && target.is_file();
-    if owned_target && previous.as_ref().is_some_and(|r| r.batch == batch) {
+    if owned_target && !resumed && previous.as_ref().is_some_and(|r| r.batch == batch) {
         return Ok(());
     }
     if !owned_target && std::fs::symlink_metadata(&target).is_ok() {
@@ -234,6 +245,8 @@ fn backup_at(
         .open(temporary)
         .map_err(crate::io_err("reserve backup"))?;
     drop(reserved);
+    // The new name is linked but has no receipt: the staged files are its only proof.
+    let mut unproven = false;
     let result = (|| {
         conn.execute(
             "VACUUM INTO ?1",
@@ -271,13 +284,15 @@ fn backup_at(
                     .map_err(crate::io_err("replace owned backup"))?;
             } else {
                 std::fs::hard_link(temporary, &target).map_err(crate::io_err("publish backup"))?;
+                unproven = true;
             }
             sync_directory(dir)?;
             std::fs::rename(&receipt_temp, &receipt)
                 .map_err(crate::io_err("publish backup receipt"))?;
+            unproven = false;
             Ok(())
         })();
-        if publish.is_err() {
+        if publish.is_err() && !unproven {
             let _ = std::fs::remove_file(&receipt_temp);
         }
         publish?;
@@ -288,7 +303,9 @@ fn backup_at(
         sync_directory(dir)?;
         Ok(())
     })();
-    let _ = std::fs::remove_file(temporary);
+    if !unproven {
+        let _ = std::fs::remove_file(temporary);
+    }
     result
 }
 impl Db {

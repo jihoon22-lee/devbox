@@ -11,7 +11,7 @@ pub enum RunOwner {
 }
 
 impl RunOwner {
-    /// The `owner` column, which locks and schedule timers share. Never a project ID.
+    /// The `owner` column, which locks share. Never a project ID.
     pub fn key(&self) -> String {
         match self {
             Self::Personal => "personal".into(),

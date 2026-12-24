@@ -57,20 +57,48 @@ fn names(backups: &Path) -> Vec<String> {
     names
 }
 
+fn items(database: &Path) -> Vec<String> {
+    let conn = Connection::open(database).expect("database");
+    let mut query = conn.prepare("SELECT name FROM t_items").expect("query");
+    query
+        .query_map([], |row| row.get(0))
+        .expect("rows")
+        .collect::<rusqlite::Result<_>>()
+        .expect("names")
+}
+
+#[test]
+fn an_error_after_the_link_keeps_the_proof_for_the_next_start() {
+    let root = tempfile::tempdir().expect("owned fixture");
+    let db = root.path().join("devbox.db");
+    let backups = root.path().join("backups");
+    drop(Db::open(&db, &backups, "1", &[V1]).expect("first version"));
+    drop(Db::open(&db, &backups, "2", &[V1, V2]).expect("second version"));
+
+    FAIL_SYNC.set(true);
+    let failed = Db::open(&db, &backups, "3", &[V1, V2, V3]);
+    FAIL_SYNC.set(false);
+    assert!(failed.is_err());
+
+    drop(Db::open(&db, &backups, "3", &[V1, V2, V3]).expect("the next start"));
+    assert_eq!(names(&backups), [".devbox-backup", "devbox-pre-3.db"]);
+}
+
 #[test]
 fn a_stop_between_the_link_and_its_receipt_does_not_block_the_next_start() {
     let root = interrupted();
     let db = root.path().join("devbox.db");
     let backups = root.path().join("backups");
-    let finished = std::fs::read(backups.join("devbox-pre-3.db")).expect("linked backup");
+    // Somebody went back to the old version and worked before this start.
+    Connection::open(&db)
+        .expect("database")
+        .execute("INSERT INTO t_items(name) VALUES('since')", [])
+        .expect("later work");
 
     drop(Db::open(&db, &backups, "3", &[V1, V2, V3]).expect("the next start"));
 
     assert_eq!(names(&backups), [".devbox-backup", "devbox-pre-3.db"]);
-    assert_eq!(
-        std::fs::read(backups.join("devbox-pre-3.db")).expect("kept backup"),
-        finished
-    );
+    assert_eq!(items(&backups.join("devbox-pre-3.db")), ["since"]);
     let receipt = std::fs::read_to_string(backups.join(".devbox-backup")).expect("receipt");
     assert!(receipt.contains("devbox-pre-3.db"), "{receipt}");
 }

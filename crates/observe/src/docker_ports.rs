@@ -127,7 +127,7 @@ pub fn merge(mut host: Vec<PortInfo>, published: Vec<PortInfo>) -> R<(Vec<PortIn
     Ok((host, complete))
 }
 /// A host listener on a published endpoint names that container, and takes its project unless it
-/// has one.
+/// has one or belongs to a run: a run without a project is personal.
 fn inherit_projects(host: &mut [PortInfo], published: &[PortInfo]) {
     for row in host {
         let Some(owner) = published
@@ -140,7 +140,7 @@ fn inherit_projects(host: &mut [PortInfo], published: &[PortInfo]) {
         if row.label.is_none() {
             row.label = owner.label.clone();
         }
-        if row.project_id.is_none() {
+        if row.project_id.is_none() && row.run_id.is_none() {
             row.project_id = owner.project_id.clone();
         }
     }
@@ -239,6 +239,10 @@ mod tests {
             host("::", 8080, Some("run-project")),
             host("127.0.0.1", 8080, None),
             host("0.0.0.0", 8081, None),
+            PortInfo {
+                run_id: Some("personal".into()),
+                ..host("0.0.0.0", 8080, None)
+            },
         ];
         inherit_projects(&mut rows, &published);
         assert_eq!(rows[0].project_id.as_deref(), Some("app"));
@@ -252,6 +256,7 @@ mod tests {
             "another address is another listener"
         );
         assert_eq!(rows[3].project_id, None, "another port");
+        assert_eq!(rows[4].project_id, None, "a personal run stays personal");
         assert!(
             rows.iter().all(|r| r.container_id.is_none()),
             "a host process stays a host process"
