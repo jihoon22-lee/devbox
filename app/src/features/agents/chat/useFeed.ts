@@ -1,0 +1,38 @@
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+import type { ChatConversation, TimelineItem } from "../../../rpc/gen/rpc";
+import { useRpc } from "../../../rpc/RpcProvider";
+import { usePageVisible } from "../../../shell/visibility";
+import { type Feed, feedOf } from "./feed";
+
+/** The feed of a conversation, held while this is drawn and the window can be seen. */
+export function useFeed(id: string): Feed {
+  const client = useRpc();
+  const visible = usePageVisible();
+  const feed = feedOf(client, id);
+  useEffect(() => (visible ? feed.retain() : undefined), [feed, visible]);
+  return feed;
+}
+
+function usePart<T>(feed: Feed, what: Parameters<Feed["subscribe"]>[0], get: () => T): T {
+  const subscribe = useCallback((run: () => void) => feed.subscribe(what, run), [feed, what]);
+  return useSyncExternalStore(subscribe, get);
+}
+
+export const usePositions = (feed: Feed): readonly number[] => usePart(feed, "rows", () => feed.positions());
+
+export const useRow = (feed: Feed, position: number): TimelineItem | undefined =>
+  usePart(feed, position, () => feed.row(position));
+
+export function useConversation(feed: Feed): ChatConversation | undefined;
+/** `pick` gives a value or a part of the conversation as it is: its answers are compared by identity. */
+export function useConversation<T>(feed: Feed, pick: (now: ChatConversation) => T): T | undefined;
+export function useConversation<T>(feed: Feed, pick?: (now: ChatConversation) => T) {
+  return usePart(feed, "conversation", () => {
+    const now = feed.conversation();
+    return now && pick ? pick(now) : now;
+  });
+}
+
+export const useEdges = (feed: Feed) => usePart(feed, "rows", () => feed.edges());
+
+export const useFeedStatus = (feed: Feed) => usePart(feed, "status", () => feed.status());

@@ -1,0 +1,208 @@
+import type { RpcClient, RpcError } from "../../../rpc/client";
+import type { ChatConversation, TimelineItem } from "../../../rpc/gen/rpc";
+import { follow } from "./feedReader";
+import { blank, gone, type Store, takeState } from "./feedStore";
+import { around, type Timeline } from "./timeline";
+
+/** Rows kept of a conversation nobody looks at, and how many conversations a window keeps. */
+const AWAY = 300;
+const KEPT = 8;
+
+type What = number | "rows" | "conversation" | "status" | "delivered";
+
+/** One conversation of this window. What did not change stays the same object. */
+export interface Feed {
+  readonly id: string;
+  /** The same array while no row comes or goes. */
+  positions(): readonly number[];
+  row(position: number): TimelineItem | undefined;
+  conversation(): ChatConversation | undefined;
+  /** Whether there is more before and after the held rows. */
+  edges(): { older: boolean; newer: boolean };
+  status(): { loading: boolean; error: RpcError | null };
+  /** The instructions of all `user` rows read, also rows let go since. */
+  delivered(): ReadonlySet<string>;
+  /**
+   * What became of an instruction that is not in `conversation.queue.items`. Not being listed
+   * does not mean it was taken back. `reading`: wait. `unsure`: it cannot be told.
+   */
+  gone(instruction: string): "sent" | "notSent" | "reading" | "unsure";
+  /** The place of the last answer. `undefined` also while the end is not held. */
+  lastAnswer(): number | undefined;
+  /** A number stands for the row at that place. `edges` and `lastAnswer` are told as `rows`. */
+  subscribe(what: What, run: () => void): () => void;
+  loadOlder(): void;
+  loadNewer(): void;
+  retry(): void;
+  /** Holds the end of the conversation. */
+  toEnd(): Promise<void>;
+  /** Reads until the row at `position` is held. False: there is no such row, or the task changed. */
+  show(position: number): Promise<boolean>;
+  /** Reads that one row again, if it is held. Ends once the answer is taken. */
+  reread(position: number): Promise<void>;
+  /** The answer of `agents.configure`. */
+  accept(next: ChatConversation): void;
+  /** Where the reader is: it decides which rows are let go, and where to start again. */
+  place(at: number | "end"): void;
+  /** Subscribes while anyone holds it. */
+  retain(): () => void;
+}
+
+interface Feeds {
+  byId: Map<string, Held>;
+  used: Set<Held>;
+  /** Let go, the one left longest ago first. */
+  left: Set<Held>;
+}
+const windows = new WeakMap<RpcClient, Feeds>();
+
+export function feedOf(client: RpcClient, id: string): Feed {
+  let feeds = windows.get(client);
+  if (!feeds) {
+    feeds = { byId: new Map(), used: new Set(), left: new Set() };
+    windows.set(client, feeds);
+  }
+  let feed = feeds.byId.get(id);
+  if (!feed) {
+    feed = new Held(client, id, feeds);
+    feeds.byId.set(id, feed);
+  }
+  return feed;
+}
+
+function evict({ byId, used, left }: Feeds) {
+  for (const oldest of left) {
+    if (used.size + left.size <= KEPT) return;
+    left.delete(oldest);
+    if (byId.get(oldest.id) === oldest) byId.delete(oldest.id);
+  }
+}
+
+const positionsOf = (items: TimelineItem[]) => items.map((item) => item.position);
+
+class Held implements Feed {
+  private readonly store: Store;
+  private reader?: ReturnType<typeof follow>;
+  private holders = 0;
+  private readonly listeners = new Map<What, Set<() => void>>();
+  /** What was last told. */
+  private timeline: Timeline;
+  private rows = new Map<number, TimelineItem>();
+  private places: readonly number[] = [];
+  private around = { older: false, newer: false };
+  private answered?: number;
+  private state: { loading: boolean; error: RpcError | null } = { loading: true, error: null };
+  private told?: ChatConversation;
+  private sent: ReadonlySet<string>;
+  private judged = 0;
+
+  constructor(
+    private readonly client: RpcClient,
+    readonly id: string,
+    private readonly feeds: Feeds,
+  ) {
+    this.store = blank(id);
+    this.timeline = this.store.timeline;
+    this.sent = this.store.delivered;
+  }
+
+  positions = () => this.places;
+  row = (position: number) => this.rows.get(position);
+  conversation = () => this.told;
+  edges = () => this.around;
+  status = () => this.state;
+  delivered = () => this.sent;
+  lastAnswer = () => this.answered;
+  gone = (instruction: string) => gone(this.store, instruction);
+
+  subscribe = (what: What, run: () => void) => {
+    let set = this.listeners.get(what);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(what, set);
+    }
+    set.add(run);
+    return () => {
+      set.delete(run);
+      if (!set.size && this.listeners.get(what) === set) this.listeners.delete(what);
+    };
+  };
+  loadOlder = () => this.reader?.loadOlder();
+  loadNewer = () => this.reader?.loadNewer();
+  retry = () => this.reader?.retry();
+  toEnd = () => this.reader?.toEnd() ?? Promise.resolve();
+  show = (position: number) => this.reader?.show(position) ?? Promise.resolve(false);
+  reread = (position: number) => this.reader?.reread(position) ?? Promise.resolve();
+  accept = (next: ChatConversation) => {
+    if (this.reader) return this.reader.accept(next);
+    takeState(this.store, next, ++this.store.asks);
+    this.publish();
+  };
+  place = (at: number | "end") => {
+    this.store.at = at;
+  };
+  retain = () => {
+    if (++this.holders === 1) {
+      const { left, used, byId } = this.feeds;
+      left.delete(this);
+      used.add(this);
+      if (!byId.has(this.id)) byId.set(this.id, this);
+      evict(this.feeds);
+      this.reader = follow(this.client, this.store, this.publish);
+    }
+    let holding = true;
+    return () => {
+      if (!holding) return;
+      holding = false;
+      if (--this.holders) return;
+      this.reader?.close();
+      this.reader = undefined;
+      this.store.timeline = around(this.store.timeline, this.store.at, AWAY);
+      this.publish();
+      this.feeds.used.delete(this);
+      this.feeds.left.add(this);
+      evict(this.feeds);
+    };
+  };
+
+  /** Tells those whose part changed, after every part is in place. */
+  private readonly publish = () => {
+    const { store } = this;
+    const changed: What[] = [];
+    if (store.timeline !== this.timeline) {
+      this.timeline = store.timeline;
+      const { items, more, newer } = store.timeline;
+      const before = this.rows;
+      this.rows = new Map(items.map((item) => [item.position, item]));
+      for (const what of this.listeners.keys())
+        if (typeof what === "number" && before.get(what) !== this.rows.get(what)) changed.push(what);
+      // Held rows have no gap, so the ends and the count tell them apart.
+      const same =
+        items.length === this.places.length &&
+        items[0]?.position === this.places[0] &&
+        items.at(-1)?.position === this.places.at(-1);
+      if (!same) this.places = positionsOf(items);
+      const moved = more !== this.around.older || newer !== this.around.newer;
+      if (moved) this.around = { older: more, newer };
+      const answered = newer ? undefined : items.findLast((item) => item.body.kind === "answer")?.position;
+      if (!same || moved || answered !== this.answered) changed.push("rows");
+      this.answered = answered;
+    }
+    if (store.conversation !== this.told) {
+      this.told = store.conversation;
+      changed.push("conversation");
+    }
+    const error = store.readError ?? store.stateError;
+    const loading = !store.loaded && !error;
+    if (loading !== this.state.loading || error !== this.state.error) {
+      this.state = { loading, error };
+      changed.push("status");
+    }
+    if (store.judged !== this.judged) {
+      this.judged = store.judged;
+      this.sent = store.delivered;
+      changed.push("delivered");
+    }
+    for (const what of changed) for (const run of [...(this.listeners.get(what) ?? [])]) run();
+  };
+}

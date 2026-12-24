@@ -83,7 +83,7 @@ function follow(
   let covered = 0;
 
   const trim = () => {
-    if (!loading && atEnd.current) store.timeline = trimmed(store.timeline, KEEP);
+    if (!loading && atEnd.current) store.timeline = trimmed(store.timeline, KEEP, "older");
   };
   const join = () => {
     if (!live.length) return;
