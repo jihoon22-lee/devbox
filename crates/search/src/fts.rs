@@ -48,7 +48,7 @@ fn prefix_char(c: char) -> bool {
 
 /// unicode61 joins 서버API into one token. Start a new word where the query's
 /// non-Hangul prefix begins. The reverse direction already matches by prefix.
-fn indexed_text(text: &str) -> Cow<'_, str> {
+pub fn indexed_text(text: &str) -> Cow<'_, str> {
     if text.is_ascii() {
         return Cow::Borrowed(text);
     }
@@ -72,7 +72,7 @@ fn indexed_text(text: &str) -> Cow<'_, str> {
 
 /// Check the word boundary in the source so a prefix after Hangul can match
 /// without shifting any byte offsets. Hangul runs still match substrings.
-fn fts_matches(marks: &RegexMatcher, body: &str) -> Vec<Range<usize>> {
+pub fn fts_matches(marks: &RegexMatcher, body: &str) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     let mut offset = 0;
     while let Ok(Some(m)) = marks.find_at(body.as_bytes(), offset) {
@@ -141,7 +141,7 @@ pub(crate) fn build_fts_query(input: &str) -> String {
 
 /// A MATCH expression and the highlight pattern for its terms.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FtsQuery {
+pub struct FtsQuery {
     pub expr: String,
     pub highlight: String,
 }
@@ -150,7 +150,7 @@ pub(crate) struct FtsQuery {
 /// `grams` prefix; other runs are quoted prefix terms of `title`/`body`
 /// ([`build_fts_query`]). User text never reaches MATCH unquoted. `None` when no
 /// run has a letter or digit (the caller scans instead).
-pub(crate) fn fts_query(text: &str) -> Option<FtsQuery> {
+pub fn fts_query(text: &str) -> Option<FtsQuery> {
     let (mut exprs, mut highlights) = (Vec::new(), Vec::new());
     for term in text.split_whitespace() {
         let mut runs: Vec<(bool, String)> = Vec::new();

@@ -92,6 +92,32 @@ async fn a_shell_client_cannot_rename_a_task() {
     assert_eq!(title(&test, &id).await, "Renamed");
 }
 
+#[tokio::test]
+async fn only_the_app_searches_past_tasks() {
+    let d = fixture();
+    let words = json!({"text":"past"});
+    for kind in [ClientKind::Cli, ClientKind::Mcp] {
+        let other = bounded(Client::connect(&d.socket, kind, &d.instance))
+            .await
+            .expect("fixture client");
+        let result = bounded(other.raw_call("agents.history", words.clone(), None)).await;
+        assert!(
+            matches!(&result, Err(ClientError::Rpc { code, .. }) if code == "method_not_found"),
+            "{kind:?}: {result:?}"
+        );
+    }
+    // A daemon that has not opened its index answers with an error.
+    let reply = renderer(&d, "agents.history", words).await;
+    let ServerMessage::Response {
+        result: Some(page), ..
+    } = &reply
+    else {
+        panic!("{reply:?}");
+    };
+    let page: Value = serde_json::from_str(page.get()).expect("page");
+    assert_eq!(page["items"], json!([]));
+}
+
 /// One Hello and one subscription on `channel`.
 async fn subscribe(d: &TestDaemon, client: ClientKind, channel: u32, topic: &str) -> ServerMessage {
     let stream = tokio::net::UnixStream::connect(&d.socket)

@@ -8,6 +8,7 @@ pub(crate) const APP_ONLY: &[&str] = &[
     "agents.compact",
     "agents.configure",
     "agents.conversation",
+    "agents.history",
     "agents.interrupt",
     "agents.preset_delete",
     "agents.preset_save",

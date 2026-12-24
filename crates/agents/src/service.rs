@@ -75,6 +75,8 @@ pub struct AgentsService {
     /// the watcher's first sight of its pane (see `first_instruction`). Kept in memory, so no
     /// change of the clock moves a task to either side.
     pub(crate) created: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// The index of past tasks. Unset while it is not open: they are listed but not searched.
+    pub(crate) history: OnceLock<crate::history::HistoryIndex>,
 }
 pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -136,6 +138,7 @@ impl AgentsService {
             conversations: runtime.conversations,
             unobserved: Default::default(),
             created: Default::default(),
+            history: OnceLock::new(),
         }
     }
     pub fn profiles(&self) -> AgentProfiles {

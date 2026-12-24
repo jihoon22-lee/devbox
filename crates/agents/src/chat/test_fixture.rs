@@ -192,7 +192,7 @@ fn synth() -> ToolProfile {
     .expect("owned profile")
 }
 
-pub(super) fn task(id: &str, mode: &str, state: AgentState) -> AgentTask {
+pub(crate) fn task(id: &str, mode: &str, state: AgentState) -> AgentTask {
     serde_json::from_value(json!({
         "id":id,"projectId":"p","title":"제목","profile":"codex","baseBranch":"main",
         "branch":"agent/x","worktreePath":"/owned/work","location":"worktree","workdir":"/owned/work",
@@ -203,7 +203,7 @@ pub(super) fn task(id: &str, mode: &str, state: AgentState) -> AgentTask {
     .expect("owned task")
 }
 
-pub(super) fn item(body: ChatItemBody) -> StoredItem {
+pub(crate) fn item(body: ChatItemBody) -> StoredItem {
     StoredItem {
         at_ms: 1,
         generation: 1,
@@ -213,7 +213,7 @@ pub(super) fn item(body: ChatItemBody) -> StoredItem {
     }
 }
 
-pub(super) fn answer(text: &str) -> StoredItem {
+pub(crate) fn answer(text: &str) -> StoredItem {
     item(ChatItemBody::Answer {
         text: text.into(),
         questions: vec![],

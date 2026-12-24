@@ -21,6 +21,13 @@ pub use saved::MIGRATIONS;
 pub use service::{ProjectRoot, ProjectRoots, SearchConfig, SearchService};
 pub use settings::{SearchSettings, SettingsError};
 
+/// How a text is put into an FTS5 table, asked for and shown, for another domain that searches
+/// Korean text the way notes do.
+pub mod text {
+    pub use crate::fts::{FtsQuery, fts_matches, fts_query, grams, indexed_text};
+    pub use crate::snippet::excerpt;
+}
+
 method!(pub SearchQueryStream = "search.query", stream, SearchQuery => StreamOpened, SearchError);
 method!(pub SearchNotes = "search.notes", query, NotesQuery => NoteHits, SearchError);
 method!(pub SearchSaved = "search.saved", query, NoParams => SavedSearches, SearchError);

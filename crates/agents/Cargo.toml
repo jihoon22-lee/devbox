@@ -12,6 +12,7 @@ devbox-core.workspace = true
 devbox-git.workspace = true
 devbox-harness.workspace = true
 devbox-protocol.workspace = true
+devbox-search.workspace = true
 devbox-secrets.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
