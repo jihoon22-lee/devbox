@@ -134,6 +134,7 @@ test("a_conversation_that_is_gone_offers_a_new_start", async () => {
   expect(useAgentsUi.getState().draft).toEqual({
     prompt: "고쳐 줘",
     profile: "claude",
+    mode: "cli",
     kind: "directory",
     path: "/fixture/worktree",
   });
@@ -145,6 +146,7 @@ test("a_conversation_that_is_gone_offers_a_new_start", async () => {
   expect(useAgentsUi.getState().draft).toEqual({
     prompt: "고쳐 줘",
     profile: "claude",
+    mode: "cli",
     kind: "project",
     projectId: "a",
   });
@@ -168,7 +170,7 @@ test("a conversation that never had a tool can only be started as a new task", a
   expect(button("재연결")).toBeNull();
   expect(button("터미널에서 새로 시작")).toBeNull();
   fireEvent.click(button("같은 지시로 새 작업")!);
-  expect(useAgentsUi.getState().draft).toEqual({ prompt: "고쳐 줘", kind: "worktree", projectId: "a" });
+  expect(useAgentsUi.getState().draft).toEqual({ prompt: "고쳐 줘", kind: "worktree", projectId: "a", mode: "chat" });
 
   cleanup();
   await mount({ generation: 0, process: "off" }, failed(), true);

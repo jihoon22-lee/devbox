@@ -71,6 +71,7 @@ test("snapshots chosen profile, project, template, branch and worktree; guards I
     title: "Fix login",
     profile: "codex",
     prompt: "버그: Fix login\ndevelop devbox {{other}}",
+    mode: "cli",
   });
   await userEvent.keyboard("{Escape}");
   expect(changed).not.toHaveBeenCalled();
@@ -427,6 +428,7 @@ test("korean_title_requires_a_branch_name", async () => {
     title: "로그인 수정",
     profile: "claude",
     prompt: "",
+    mode: "cli",
   });
 });
 

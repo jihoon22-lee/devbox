@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import type { AgentMode } from "../../../rpc/gen/rpc";
 import { safeStorage } from "../detail/storage";
 
 /** Everything the new task form holds. */
@@ -16,6 +17,8 @@ export interface StartDraft {
   baseBranch: string;
   /** The edited branch name; `null` while it follows the title. */
   branch: string | null;
+  /** Only when chosen by hand or filled from a task: else the tool's answer decides. */
+  mode?: AgentMode;
   truncated?: boolean;
 }
 
@@ -29,6 +32,7 @@ function parseStartDraft(value: unknown): StartDraft | undefined {
   if (!["requestId", "path", "prompt", "title", "baseBranch"].every(text)) return;
   if (!["projectId", "profile", "branch"].every(optional)) return;
   if (!KINDS.includes(draft.kind as string)) return;
+  if (![undefined, "cli", "chat"].includes(draft.mode as string | undefined)) return;
   return value as StartDraft;
 }
 

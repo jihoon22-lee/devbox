@@ -1,0 +1,50 @@
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ChatSupport } from "../../../rpc/gen/rpc";
+import { RpcProvider } from "../../../rpc/RpcProvider";
+import { useCurrentProject } from "../../projects/store";
+import { projects } from "../../projects/test-wire";
+import { NewTaskDialog } from "../NewTaskDialog";
+import { profiles } from "../test-fixtures";
+import { type AgentDraft, useAgentsUi } from "../ui";
+import { StartWire } from "./start-wire";
+import { useStartDraft } from "./startDraft";
+
+/** Every test starts from an empty form of project a. */
+export function emptyForm() {
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+  useStartDraft.getState().clear();
+  localStorage.clear();
+  useCurrentProject.getState().set("a");
+}
+
+/**
+ * The start dialog with its lists read. `support` answers every `agents.capabilities`; `null` leaves
+ * the question to the test.
+ */
+export async function openStart(support: ChatSupport | null, filled?: AgentDraft) {
+  useAgentsUi.getState().setCreating(true, filled, null);
+  const wire = new StartWire({});
+  wire.capabilities = support;
+  const view = render(
+    <RpcProvider client={wire.client}>
+      <NewTaskDialog open onOpenChange={vi.fn()} onCreated={vi.fn()} />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("agents.profiles")).toHaveLength(1));
+  await act(async () => {
+    wire.reply("projects.list", { rev: "1", items: projects });
+    wire.reply("agents.profiles", { items: profiles });
+  });
+  await waitFor(() => expect(wire.requests("agents.capabilities").length).toBeGreaterThan(0));
+  return { wire, view };
+}
+
+export const radio = (name: "대화" | "터미널") => screen.getByRole("radio", { name });
+export const startButton = () => screen.getByRole("button", { name: "시작" });
+
+export async function pickTool(label: string) {
+  act(() => screen.getByRole("combobox", { name: "도구" }).focus());
+  await userEvent.keyboard("{Enter}");
+  await userEvent.click(await screen.findByRole("option", { name: label }));
+}

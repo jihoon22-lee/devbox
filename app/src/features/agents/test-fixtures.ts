@@ -54,6 +54,23 @@ export function chatTask(id: string, state: Methods["agents.get"]["result"]["sta
   };
 }
 
+/** A tool that can hold a conversation and was seen to hold one. */
+export function chatReady(
+  over: Partial<Extract<Methods["agents.capabilities"]["result"], { state: "ready" }>> = {},
+): Extract<Methods["agents.capabilities"]["result"], { state: "ready" }> {
+  return {
+    state: "ready",
+    version: "0.180.0",
+    worked: "0.180.0",
+    models: [],
+    permissions: [],
+    features: { steer: true, compact: true, slashText: false, work: true },
+    support: [],
+    ignored: [],
+    ...over,
+  };
+}
+
 /** A conversation at rest, its tool running. */
 export function conversation(
   id: string,

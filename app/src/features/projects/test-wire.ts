@@ -1,7 +1,10 @@
 import { RpcClient, type Transport, type TransportState } from "../../rpc/client";
 import { decodeFrame, jsonFrame } from "../../rpc/frame";
+import type { ChatSupport } from "../../rpc/gen/rpc";
 import { trustPreview } from "./trust-fixtures";
 export class ProjectWire implements Transport {
+  /** What `agents.capabilities` is answered with by itself; `null` leaves the question open. */
+  capabilities: ChatSupport | null = { state: "unsupported" };
   constructor(private options: { trustNotRequired?: boolean } = {}) {}
   sent: Record<string, unknown>[] = [];
   frames = new Set<(frame: Uint8Array) => void>();
@@ -28,6 +31,9 @@ export class ProjectWire implements Transport {
   send(frame: Uint8Array) {
     const msg = JSON.parse(new TextDecoder().decode(decodeFrame(frame).body));
     this.sent.push(msg);
+    const support = this.capabilities;
+    if (msg.method === "agents.capabilities" && support)
+      queueMicrotask(() => this.deliver({ type: "response", id: msg.id, result: support }));
     if (msg.method === "projects.trust_preview" && this.options.trustNotRequired)
       queueMicrotask(() =>
         this.deliver({

@@ -193,6 +193,7 @@ function Status({
                       create({
                         prompt: task.prompt,
                         profile: task.profile,
+                        mode: "cli",
                         ...(task.location === "project"
                           ? { kind: "project", projectId: task.projectId }
                           : { kind: "directory", path: task.workdir }),

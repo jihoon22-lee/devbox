@@ -61,6 +61,7 @@ test("a draft's title, project, base branch and place fill the form, and only [�
     title: "Same again",
     profile: "claude",
     prompt: "원래 지시",
+    mode: "cli",
   });
 });
 

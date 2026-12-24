@@ -175,6 +175,15 @@
 .form p {
   margin: 0;
 }
+/* What the chosen tool answered about conversations. */
+.facts {
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+.said {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .check {
   display: flex;
   align-items: center;

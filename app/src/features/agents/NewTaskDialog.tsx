@@ -10,9 +10,11 @@ import { useProjectTrust } from "../projects/useProjectTrust";
 import { agentTaskKeys } from "./AgentData";
 import s from "./Agents.module.css";
 import { useBranchName } from "./BranchName";
+import { useAskFirst } from "./chat/useAskFirst";
 import { rememberedProfile, rememberProfile } from "./lastProfile";
 import { DraftChoice } from "./start/DraftChoice";
 import { LocationField } from "./start/LocationField";
+import { ModeField, useHeldStart, useStartMode } from "./start/ModeField";
 import { MoreFields, titleProblem } from "./start/MoreFields";
 import { useStartDraft } from "./start/startDraft";
 import { inProject, startTarget } from "./start/startPlace";
@@ -61,6 +63,8 @@ function NewTaskForm({
   const create = useRpcMutation("agents.start");
   const target = `${kind}:${draft.projectId}`;
   const trust = useProjectTrust(target);
+  const ask = useAskFirst();
+  const way = useStartMode(profile?.id, draft.mode);
   const mounted = useRef(true);
   const current = useRef(target);
   current.current = target;
@@ -86,12 +90,15 @@ function NewTaskForm({
     !needsFolder &&
     !badTitle &&
     !branch.problem &&
+    !way.blocked &&
     !profiles.isError;
   const submit = async () => {
     if (inFlight.current || !ready || !profile) return;
+    const { mode } = way;
+    if (way.asking || !mode) return waiting.hold();
     inFlight.current = true;
-    // What is sent is what is stored, so the same draft sends the same request again. A link to a
-    // project the list no longer has is dropped.
+    // What is sent is what is stored, so the same draft sends the same request again (a way not chosen
+    // by hand follows the tool's answer). A link to a project the list no longer has is dropped.
     const sent = {
       ...draft,
       profile: profile.id,
@@ -105,13 +112,20 @@ function NewTaskForm({
         if (!(await trust.ensure({ id, operation: "create", agentId: null, worktrees: [], worktree }))) return;
         if (!mounted.current || current.current !== target || !isRegisteredProject(qc, id)) return;
       }
-      const result = await create.mutateAsync({
+      const request = {
         requestId: sent.requestId,
         target: startTarget(sent),
         title: sent.title.trim() || null,
         profile: sent.profile,
         prompt: sent.prompt,
-      });
+        mode,
+      };
+      const result = await ask.run(
+        "시작",
+        (answers) => create.mutateAsync({ ...request, ...answers }),
+        sent.kind === "worktree" ? {} : undefined,
+      );
+      if (!result) return;
       rememberProfile(rules ? sent.projectId! : undefined, sent.profile);
       useStartDraft.getState().clear();
       // A mutation result has no list revision. Cache only its own detail, then
@@ -128,6 +142,8 @@ function NewTaskForm({
       inFlight.current = false;
     }
   };
+  const waiting = useHeldStart(way, draft, profile?.id, ready, () => void submit());
+  const starting = create.isPending || waiting.held;
   const change: typeof update = (patch) => {
     // A refusal of the folder does not describe another one.
     if (patch.kind !== undefined || patch.path !== undefined) create.reset();
@@ -162,7 +178,7 @@ function NewTaskForm({
         footer={
           <>
             <Button
-              disabled={create.isPending || trust.pending}
+              disabled={create.isPending || trust.pending || ask.asking}
               onClick={() => {
                 trust.cancel();
                 create.reset();
@@ -176,10 +192,10 @@ function NewTaskForm({
             </Button>
             <Button
               variant="primary"
-              disabled={!ready || create.isPending || trust.pending}
+              disabled={!ready || starting || trust.pending || ask.asking}
               onClick={() => void submit()}
             >
-              {create.isPending ? "시작 중…" : "시작"}
+              {starting ? "시작 중…" : "시작"}
             </Button>
           </>
         }
@@ -212,11 +228,21 @@ function NewTaskForm({
               className={s.control}
               label="도구"
               value={profile?.id ?? ""}
-              onChange={(id) => update({ profile: id })}
+              // A way chosen for one tool says nothing about another.
+              onChange={(id) => update({ profile: id, mode: undefined })}
               disabled={create.isPending}
               options={options.map((p) => ({ value: p.id, label: p.label }))}
             />
           </div>
+          {profile && (
+            <ModeField
+              state={way}
+              tool={profile.label}
+              disabled={create.isPending}
+              // With the tool: a change of project must not carry the choice to another one.
+              onPick={(mode) => update({ mode, profile: profile.id })}
+            />
+          )}
           {needsFolder && <p role="status">Antigravity는 아직 작업 폴더에서만 시작할 수 있습니다.</p>}
           {profiles.data?.items.length === 0 && <p>사용할 도구가 없습니다. 설정에서 에이전트 도구를 확인해 주세요.</p>}
           <LocationField
@@ -260,10 +286,13 @@ function NewTaskForm({
             <p role="status">프로젝트와 도구를 불러오는 중…</p>
           )}
           {trust.notice && <p role="alert">{trust.notice}</p>}
-          {!folderRefused && said && <p role="alert">{create.error?.code === "connection_lost" ? LOST : said}</p>}
+          {!folderRefused && !ask.asking && said && (
+            <p role="alert">{create.error?.code === "connection_lost" ? LOST : said}</p>
+          )}
         </form>
       </Dialog>
       {trust.dialog}
+      {ask.dialogs}
     </>
   );
 }

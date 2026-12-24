@@ -42,7 +42,8 @@ export function AgentHeader({
     <header className={s.header}>
       <div className={s.heading}>
         <TitleEditor key={task.id} task={task} />
-        {/* Open or closed: only fills the new task form with the first prompt, the place and the project. [시작] starts it.
+        {/* Open or closed: only fills the new task form with the first prompt, place, project and way of running.
+            [시작] starts it.
             Not in a popout: the form opens the new task in the window it started from, which would turn the
             popout into the agents page. */}
         {!popout && (

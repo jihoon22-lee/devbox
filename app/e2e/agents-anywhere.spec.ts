@@ -36,15 +36,21 @@ const selected = async (page: Page) => {
   return (await pane.getAttribute("data-pane-target"))?.slice("agent:".length) as string;
 };
 
+/** These tools hold no conversation: once the daemon has answered, [터미널] is chosen. */
+const terminalChosen = (page: Page) =>
+  expect(startDialog(page).getByRole("radio", { name: "터미널", exact: true })).toBeChecked();
+
 async function openStart(page: Page) {
   await page.keyboard.press("Control+Shift+N");
   await expect(startDialog(page).getByLabel("지시문", { exact: true })).toBeFocused();
+  await terminalChosen(page);
   return startDialog(page);
 }
 
 async function chooseTool(page: Page, label: string) {
   await startDialog(page).getByRole("combobox", { name: "도구", exact: true }).click();
   await page.getByRole("option", { name: label, exact: true }).click();
+  await terminalChosen(page);
 }
 
 async function chooseFolder(page: Page, path: string) {
