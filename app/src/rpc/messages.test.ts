@@ -254,8 +254,6 @@ test("a row that is not changed says why, in the note's own lines", () => {
 });
 
 test("a definition that is not changed says what is wrong and in which line", () => {
-  const title = (problem: Partial<DefinitionProblem>) =>
-    messageFor("notes.definition_problem", { problem: { paths: [], ...problem } }).title;
   const texts: [Partial<DefinitionProblem>, string][] = [
     [{ kind: "open_fence", line: 3 }, "`devbox-db` 블록이 닫히지 않았습니다. (3번째 줄)"],
     [
@@ -286,10 +284,13 @@ test("a definition that is not changed says what is wrong and in which line", ()
     [{ kind: "limit", line: 4, found: "33겹(32겹까지)" }, "한도를 넘었습니다: 33겹(32겹까지) (4번째 줄)"],
     [{ kind: "same_id", paths: ["a.md", "b.md"] }, "같은 ID의 데이터베이스가 또 있습니다."],
   ];
-  for (const [problem, text] of texts) expect(title(problem)).toBe(`정의에 문제가 있어 바꾸지 않았습니다. ${text}`);
-  expect(messageFor("notes.definition_problem", { problem: { kind: "bad_json", paths: [] } }).action).toBe(
-    "원문에서 고쳐 주세요.",
-  );
+  // Without a line it is the change that cannot be, and the page is right.
+  for (const [problem, text] of texts)
+    expect(messageFor("notes.definition_problem", { problem: { paths: [], ...problem } })).toEqual(
+      problem.line
+        ? { title: `정의에 문제가 있어 바꾸지 않았습니다. ${text}`, action: "원문에서 고쳐 주세요." }
+        : { title: "이렇게 바꿀 수 없습니다.", action: text },
+    );
   expect(messageFor("notes.definition_problem").title).toBe("정의에 문제가 있어 바꾸지 않았습니다.");
   expect(messageFor("notes.field_in_use", { views: ["상태별"] })).toEqual({
     title: "이 속성으로 묶은 보드가 있어 지우지 않았습니다: 상태별.",

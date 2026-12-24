@@ -55,10 +55,18 @@ async fn an_open_page_is_changed_by_its_window() -> T {
         read(&both(&draft))
     );
 
-    // Its unsaved text has another definition, which nobody else has seen.
-    let (n, _open, _rx) = opened(&other).await;
-    assert_eq!(domain(send(&n, p.clone()).await), stale());
-    assert_eq!(n.read("db.md"), start);
+    // Its unsaved text has another definition or none. Reading the page again would show
+    // what was shown before, so it is told what is in the way.
+    let gone = "# 운영\n".to_owned();
+    for unsaved in [&other, &gone] {
+        let (n, _open, _rx) = opened(unsaved).await;
+        assert_eq!(domain(send(&n, p.clone()).await), NotesError::OpenUnsaved);
+        assert_eq!(n.read("db.md"), start);
+        // Saved in between by somebody else: that one is to be read first.
+        n.write("db.md", both(&start));
+        assert_eq!(domain(send(&n, p.clone()).await), stale());
+        assert_eq!(n.read("db.md"), both(&start));
+    }
     Ok(())
 }
 

@@ -24,6 +24,10 @@ const END: &str = "\n뒤 글\t\n\n~~~text\n```devbox-db\n```\n~~~\n끝";
 fn page(json: &str) -> String {
     format!("{TOP}```devbox-db\n{json}```\n{END}")
 }
+/// The same block between fences that this app does not write itself.
+fn tildes(json: &str) -> String {
+    format!("{TOP}  ~~~~devbox-db extra\n{json}  ~~~~\n{END}")
+}
 /// The same file as another program on Windows writes it.
 fn windows(text: &str) -> String {
     format!("\u{feff}{}", text.replace('\n', "\r\n"))
@@ -158,6 +162,7 @@ async fn each_change_writes_the_listed_definition() -> T {
         for (file, expected) in [
             (page(&before), page(&after)),
             (windows(&page(&compact)), windows(&page(&after))),
+            (tildes(&compact), tildes(&after)),
         ] {
             n.write("db.md", &file);
             let p = request(&read(&file), wanted.clone());

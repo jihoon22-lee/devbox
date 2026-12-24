@@ -2,6 +2,7 @@
 //! is read, compared and changed inside `edit_note`, on its newest text. Only what is
 //! between the two fences changes, and what this app does not know there stays.
 
+use devbox_documents::DocKind;
 use devbox_protocol::Fail;
 use serde::Serialize;
 
@@ -28,13 +29,30 @@ impl NotesService {
             return Err(changed(ChangedPart::Definition));
         }
         let done = |saved: &str| edit(&p, Some(saved)).is_ok_and(|text| text == saved);
-        let text = self
-            .edit_shown(&p.path, |text| edit(&p, text), done)
-            .await?;
+        let text = self.edit_shown(&p.path, |text| edit(&p, text), done).await;
+        let text = match text {
+            // The page is as it was shown, so only a window's unsaved text is not. Reading
+            // the page again would show nothing new.
+            Err(Fail::Domain(NotesError::StateChanged { .. })) if self.is_shown(&p).await => {
+                return Err(NotesError::OpenUnsaved.into());
+            }
+            text => text?,
+        };
         match read_page(&text) {
             Page::Ready { definition, .. } => Ok(DatabaseUpdated { definition }),
             _ => Err(Fail::Internal("read changed definition".into())),
         }
+    }
+
+    /// Whether the file has the definition that was shown.
+    async fn is_shown(&self, p: &UpdateDatabase) -> bool {
+        let key = self.key(&p.path);
+        let disk = self.s.docs.read_disk(&key, DocKind::Note).await;
+        let text = disk.ok().and_then(|disk| disk.text);
+        text.is_some_and(|text| match read_page(&text) {
+            Page::Ready { definition, .. } => definition.id == p.id && definition.rev == p.rev,
+            _ => false,
+        })
     }
 }
 

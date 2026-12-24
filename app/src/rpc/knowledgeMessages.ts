@@ -158,6 +158,8 @@ export const KNOWLEDGE_MESSAGES: Messages<Domain> = {
   "notes.invalid_value": (d) => ({ title: invalidValue(field(d, "problem") as ValueProblem) }),
   "notes.definition_problem": (d) => {
     const problem = field(d, "problem") as DefinitionProblem | undefined;
+    // The page is right and what was asked for is not: there is nothing to do in the source.
+    if (problem && !problem.line) return { title: "이렇게 바꿀 수 없습니다.", action: definitionText(problem) };
     return { title: problem ? `${notDefined} ${definitionText(problem)}` : notDefined, action: fixInSource };
   },
   "notes.field_in_use": (d) => {
