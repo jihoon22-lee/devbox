@@ -1,7 +1,11 @@
 //! `agents.capabilities`, and what the daemon remembers of the tools it asked. A tool is asked
 //! without a conversation; one question runs at a time for one command and program file.
 
-use super::{launch::tool_line, probe, store as chats, wire::*};
+use super::{
+    launch::{CHAINED, ends_elsewhere, tool_line},
+    probe, store as chats,
+    wire::*,
+};
 use crate::{
     command_path::{ResolvedCommand, plain_words, program_of, version},
     model::AgentsError,
@@ -122,23 +126,26 @@ fn starts_the_tool(family: Family, command: &str) -> bool {
     }
 }
 
-/// What a conversation drops of the profile's command. `None` when it cannot be read as words,
-/// of which the window says that no right of the command holds: Claude Code keeps most of them.
+/// What a conversation drops of the profile's command. `None` when it cannot be read as words.
 pub(super) fn ignored(family: Family, command: &str) -> Option<Vec<IgnoredOption>> {
-    let Some(words) = plain_words(command) else {
-        return (family == Family::Claude).then(Vec::new);
-    };
+    let words = plain_words(command)?;
     let name = tool_name(family);
     let tool = |word: &String| word.rsplit('/').next() == Some(name.as_str());
-    let after = match words.iter().position(tool) {
-        Some(tool) => tool + 1,
-        // Behind a wrapper such as `npx` the words before the first option may name the tool.
-        None => {
-            let option = words.iter().position(|word| word.starts_with('-'));
-            option.unwrap_or(words.len())
-        }
+    let tool = words.iter().position(tool);
+    // Without the tool's own word those before the first option may name it, as in `npx <package>`.
+    let option = words.iter().position(|word| word.starts_with('-'));
+    let option = option.unwrap_or(words.len());
+    // Behind an option that word may be a value, and the options before it the tool's.
+    let doubt = tool.is_some_and(|tool| option < tool);
+    let from = match tool {
+        Some(tool) if !doubt || family == Family::Claude => tool + 1,
+        _ => option,
     };
-    Some(adapter::tool(family).ignored(&words[after..]))
+    let mut found = adapter::tool(family).ignored(&words[from..]);
+    if doubt && family == Family::Claude {
+        found.iter_mut().for_each(|option| option.rights = false);
+    }
+    Some(found)
 }
 
 async fn key_of(profile: &ToolProfile, family: Family, found: Option<ResolvedCommand>) -> Key {
@@ -173,6 +180,10 @@ impl AgentsService {
         let Some(family) = chat_family(&profile) else {
             return Ok(ChatSupport::Unsupported);
         };
+        if ends_elsewhere(family, &profile.command) {
+            let message = CHAINED.to_owned();
+            return Ok(ChatSupport::Failed { message });
+        }
         // A tool installed or updated a moment ago is looked up again.
         if let (true, Some(program)) = (p.fresh, program_of(&profile.command)) {
             let path = std::env::var_os("PATH").unwrap_or_default();
@@ -388,7 +399,7 @@ mod tests {
     fn what_follows_the_tools_own_word_is_looked_at() {
         const PROMPTS: &str = "--permission-prompt-tool";
         use Family::{Claude, Codex};
-        let cases: [(Family, &str, Option<&[&str]>); 19] = [
+        let cases: [(Family, &str, Option<&[&str]>); 20] = [
             (Claude, "claude hi", Some(&["hi"])),
             (Claude, "/opt/claude 'fix it' --verbose", Some(&["fix it"])),
             (Claude, "~/.local/bin/claude 'fix it'", Some(&["fix it"])),
@@ -412,15 +423,20 @@ mod tests {
                 "npx @anthropic-ai/claude-code --permission-prompt-tool x",
                 Some(&[PROMPTS]),
             ),
-            // Not said to be cannot be read: the window would say that no right of it holds.
-            (
-                Claude,
-                "claude --dangerously-skip-permissions && true",
-                Some(&[]),
-            ),
+            (Claude, "claude --settings \"$HOME/x.json\"", None),
             (Codex, "codex --sandbox x", Some(&["--sandbox"])),
             (Codex, "npx codex --sandbox x", Some(&["--sandbox"])),
-            (Codex, "npx -y codex --sandbox x", Some(&["--sandbox"])),
+            // The word may be the value of an option of the tool's.
+            (
+                Codex,
+                "npx @openai/codex@latest --sandbox read-only --cd ~/src/codex",
+                Some(&["--sandbox", "--cd"]),
+            ),
+            (
+                Codex,
+                "npx -y codex --sandbox x",
+                Some(&["-y", "--sandbox"]),
+            ),
             (Codex, "codex && true", None),
         ];
         for (family, command, expected) in cases {
@@ -431,6 +447,15 @@ mod tests {
             });
             assert_eq!(names.as_deref(), expected, "{command}");
         }
+
+        let rights = |command: &str| {
+            let found = ignored(Claude, command).expect("words");
+            found.iter().map(|option| option.rights).collect::<Vec<_>>()
+        };
+        let hidden = "npx @anthropic-ai/claude-code --dangerously-skip-permissions \
+                      --add-dir ~/src/claude --permission-prompt-tool x";
+        assert_eq!(rights(hidden), [false]);
+        assert_eq!(rights("nice claude --permission-prompt-tool x"), [true]);
     }
 
     #[tokio::test]

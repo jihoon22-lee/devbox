@@ -1,4 +1,5 @@
-//! A profile's command read as words, when the shell would not change what they mean.
+//! A profile's command read as words, when the shell would not change what they mean, and where
+//! words appended to it go.
 
 /// The shell gives these a meaning outside quotes.
 const OUTSIDE_QUOTES: &[char] = &[
@@ -78,6 +79,91 @@ fn split(command: &str) -> Option<Vec<Word>> {
     }
     words.extend(word);
     quote.is_none().then_some(words)
+}
+
+/// Whether words appended to `command` go to `program`, the file name of a tool. Behind an operator
+/// of the shell they do only when what follows it starts that program, and behind a comment never.
+/// Also true when that cannot be told.
+pub(crate) fn end_reaches(command: &str, program: &str) -> bool {
+    let Some(words) = after_operator(command) else {
+        return true;
+    };
+    let before =
+        |word: &Word| word.assignment || ["command", "env", "exec"].contains(&word.text.as_str());
+    let starts = words.iter().find(|word| !before(word));
+    starts.is_some_and(|word| word.text.rsplit('/').next() == Some(program))
+}
+
+/// The words after the last operator, as they are written but without quotes: none when a comment
+/// ends the command. `None` when there is no operator, or it cannot be told what is one.
+fn after_operator(command: &str) -> Option<Vec<Word>> {
+    let mut chars = command.chars().peekable();
+    let mut words = Vec::new();
+    let mut word: Option<Word> = None;
+    let mut found = false;
+    // The character before this one, unless it was quoted.
+    let mut last = None;
+    while let Some(c) = chars.next() {
+        let before = last.replace(c);
+        let redirects = match c {
+            '&' => matches!(before, Some('<' | '>')) || chars.peek() == Some(&'>'),
+            '|' => before == Some('>'),
+            _ => false,
+        };
+        match c {
+            ' ' | '\t' => {
+                words.extend(word.take());
+                continue;
+            }
+            '\n' | ';' | '&' | '|' if !redirects => {
+                (found, word) = (true, None);
+                words.clear();
+                continue;
+            }
+            '#' if word.is_none() => {
+                found = true;
+                words.clear();
+                if !chars.any(|c| c == '\n') {
+                    return Some(words);
+                }
+                continue;
+            }
+            // Other commands inside this one.
+            '(' | ')' | '`' => return None,
+            '\\' if chars.next_if_eq(&'\n').is_some() => continue,
+            _ => {}
+        }
+        let current = word.get_or_insert_with(|| Word {
+            text: String::new(),
+            assignment: false,
+        });
+        let close = match c {
+            // `$'…'` ends elsewhere.
+            '\'' if before == Some('$') => return None,
+            '\'' | '"' => Some(c),
+            '{' if before == Some('$') => Some('}'),
+            _ => None,
+        };
+        if let Some(close) = close {
+            loop {
+                match chars.next()? {
+                    end if end == close => break,
+                    '`' if close != '\'' => return None,
+                    '$' if close != '\'' && chars.peek() == Some(&'(') => return None,
+                    '\\' if close != '\'' => current.text.push(chars.next()?),
+                    inside => current.text.push(inside),
+                }
+            }
+        } else if c == '\\' {
+            current.text.push(chars.next()?);
+            last = None;
+        } else {
+            current.assignment |= c == '=' && is_name(&current.text);
+            current.text.push(c);
+        }
+    }
+    words.extend(word);
+    found.then_some(words)
 }
 
 fn is_name(text: &str) -> bool {

@@ -27,7 +27,7 @@ const NOT_RIGHTS: [&str; 5] = [
 ];
 
 /// In safe mode no hook, server or skill of the user runs. What still can is the `apiKeyHelper` of
-/// a settings file the command names: the sign-in may come from it, and the user wrote it there.
+/// the user's own settings or of a settings file the command names: the sign-in may come from it.
 /// The id makes a command that opens an earlier conversation fail instead of doing so; no record
 /// is made under it.
 pub(super) fn arguments() -> Vec<String> {

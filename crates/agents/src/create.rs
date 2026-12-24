@@ -1,11 +1,15 @@
 use crate::{
+    chat::launch::ends_elsewhere,
     command_path::ResolvedCommand,
     model::*,
     profile::ToolProfile,
     reserve::{NewBranch, NewTask},
     service::{AgentsService, Result},
 };
-use devbox_harness::{adapter, model::ChosenSettings};
+use devbox_harness::{
+    adapter::{self, Family},
+    model::ChosenSettings,
+};
 use devbox_projects::{Project, trust::SetupSnapshot};
 use devbox_protocol::Fail;
 use std::{collections::HashSet, path::Path, sync::Arc};
@@ -147,8 +151,10 @@ impl AgentsService {
 }
 
 fn chat_admit(profile: &ToolProfile, settings: &ChosenSettings, prompt: &str) -> Result<()> {
-    let family =
-        crate::profile::chat_family(profile).ok_or_else(|| AgentsError::ChatUnsupported {
+    let runs = |family: &Family| !ends_elsewhere(*family, &profile.command);
+    let family = crate::profile::chat_family(profile)
+        .filter(runs)
+        .ok_or_else(|| AgentsError::ChatUnsupported {
             tool: profile.label.clone(),
         })?;
     // The first instruction is sent like any other, so it is refused before a task exists.

@@ -9,9 +9,10 @@ use super::{
     write::ChatWrite,
 };
 use crate::{
-    command_path::{ResolvedCommand, program_of, tool_path},
+    command_path::{ResolvedCommand, end_reaches, program_of, tool_path},
     model::{AgentTask, AgentsError},
     profile::ToolProfile,
+    reserve::tool_name,
     service::{AgentsService, Result, now_ms},
 };
 use devbox_core::{agent_scope::AgentScope, log::place_only};
@@ -94,6 +95,16 @@ pub(super) fn place<'a>(folder: &'a Path, home: &'a Path, command: &'a str) -> P
 pub(super) struct ToolLine {
     pub tool: String,
     pub path: Option<String>,
+}
+
+/// Said of a command that [`ends_elsewhere`].
+pub(super) const CHAINED: &str =
+    "명령에 다른 명령이 이어져 있어 대화로 열 수 없습니다. [터미널]에서 여세요.";
+
+/// Whether the arguments that [`tool_line`] gets appended would not go to the tool, such as to
+/// `true` in `claude && true`: it would then run as it does in a terminal, so it is not started.
+pub(crate) fn ends_elsewhere(family: Family, command: &str) -> bool {
+    !end_reaches(command, &tool_name(family))
 }
 
 /// `found` is the program the lookup gave for the profile's command.
@@ -348,6 +359,11 @@ impl AgentsService {
         let (profile, family) = self
             .chat_profile(task)
             .map_err(|_| LaunchError::refused())?;
+        // The profile may have changed since the start was admitted.
+        if ends_elsewhere(family, &profile.command) {
+            let text = CHAINED.to_owned();
+            return Err(LaunchError::Refused { text });
+        }
         let tool = adapter::tool(family);
         // Nothing looks again after the preparation commands of a new work folder: they run with
         // all the rights of the user, so a settings file they write can do nothing more.

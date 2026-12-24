@@ -1,6 +1,6 @@
 use super::apply::{Change, apply};
 use super::apply_fixture::event;
-use super::launch::{CallError, call_tool, open_of, raise_generation, recalled};
+use super::launch::{CallError, call_tool, ends_elsewhere, open_of, raise_generation, recalled};
 use super::model::*;
 use super::test_fixture::Fixture;
 use super::write::ChatWrite;
@@ -204,6 +204,69 @@ fn the_code_of_a_failed_preparation_names_no_folder() {
         launch_id: None,
     };
     assert_eq!(failure.code(), "agents.folder_invalid");
+}
+
+#[test]
+fn arguments_that_would_not_reach_the_tool_are_seen() {
+    let elsewhere = [
+        "claude --x && true",
+        "claude || true",
+        "claude; true",
+        "claude ;",
+        "claude | tee log",
+        "claude 2>&1 | tee log",
+        "claude |& tee log",
+        "claude &",
+        "claude 2>&1&",
+        "claude\ntrue",
+        "claude\n",
+        "claude # mine",
+        "claude #",
+        "claude && true # then claude",
+        // The end only names the tool's folder.
+        "claude; cd ~/src/claude",
+        "claude | tee ~/logs/claude",
+        "claude && \"$HOME/bin/other\"",
+        "{ claude; }",
+        "cd /x && codex",
+    ];
+    for command in elsewhere {
+        assert!(ends_elsewhere(Family::Claude, command), "{command:?}");
+    }
+    let reaching = [
+        "claude",
+        "$HOME/bin/claude --x",
+        "\"${HOME:-/a;b#c}/bin/claude\"",
+        "${HOME:-/a;b}/bin/claude",
+        "my-wrapper --x",
+        "claude --append-system-prompt 'a && b; c | d & e # f\ng'",
+        "claude --append-system-prompt \"a && b; \\\"c | d & e # f\ng\"",
+        "claude a\\&b a#b \\; \\# c",
+        "claude --x \\\n --y",
+        // A redirection does not end the command.
+        "claude 2>&1",
+        "claude &>log",
+        "claude >|log <&3",
+        // The end is the tool's.
+        "cd ~/src && claude --x",
+        ". ~/.nvm/nvm.sh; exec claude",
+        "true\nA=1 env B=2 ~/.local/bin/claude --x",
+        "# mine\nclaude",
+        "cd x && '/opt/my tools/claude'",
+        "cd x && $HOME/bin/claude",
+        // In doubt it goes on.
+        "claude --x \"$(cat a; true)\" && true",
+        "claude `a; b`",
+        "claude --settings <(a | b)",
+        "claude 'open && true",
+    ];
+    for command in reaching {
+        assert!(!ends_elsewhere(Family::Claude, command), "{command:?}");
+    }
+    assert!(ends_elsewhere(Family::Codex, "codex && true"));
+    assert!(!ends_elsewhere(Family::Codex, "true && codex"));
+    assert!(ends_elsewhere(Family::Synthetic, "python3 tool.py && true"));
+    assert!(!ends_elsewhere(Family::Synthetic, "python3 tool.py"));
 }
 
 /// How the generation before was opened says nothing about the files that are there now.

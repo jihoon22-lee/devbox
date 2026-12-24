@@ -366,3 +366,44 @@ async fn what_the_window_says_is_dropped_does_not_hold() {
     let record = claude.chat.record().await;
     assert_eq!(record["reported"]["permission"]["value"], "default");
 }
+
+#[tokio::test]
+async fn a_command_whose_end_is_not_the_tools_starts_nothing() {
+    let mut claude = Claude::launched(json!({}));
+    let client = claude.chat.daemon.client().await;
+    let id = start(&client, claude.request("hi")).await;
+    state(&client, &id, "idle").await;
+    kill_hosts(&claude).await;
+    off(&client, &id).await;
+    drop(client);
+    claude.chat.terminate(PATIENCE).await;
+    let chained = |id: &str, hooks: &str| {
+        let command = format!("{hooks} --verbose && true");
+        format!(
+            "[[agents.profiles]]\nid='{id}'\nlabel='{id}'\ncommand='{command}'\nhooks='{hooks}'\n"
+        )
+    };
+    let profiles = chained("claude", "claude") + &chained("other", "codex");
+    claude.chat.daemon.write_config(&profiles);
+    claude.chat.relaunch();
+    let client = claude.chat.daemon.client().await;
+
+    let said = "명령에 다른 명령이 이어져 있어 대화로 열 수 없습니다. [터미널]에서 여세요.";
+    for profile in ["claude", "other"] {
+        let answer = call(&client, "agents.capabilities", json!({"profile":profile})).await;
+        assert_eq!(answer, json!({"state":"failed","message":said}));
+    }
+    let (code, _) = refused(&client, "agents.start", claude.request("hi")).await;
+    assert_eq!(code, "agents.chat_unsupported");
+    let tasks = call(&client, "agents.list", json!({})).await;
+    assert_eq!(tasks["items"].as_array().expect("tasks").len(), 1);
+
+    reopen(&client, &id, 1).await;
+    task_when(&client, &id, |task| {
+        task["chat"]["generation"] == 2 && task["state"] == "failed"
+    })
+    .await;
+    let failure = claude.chat.record().await["failure"].clone();
+    assert_eq!(failure, json!({"type":"start","text":said}));
+    assert_eq!(claude.starts().len(), 1);
+}

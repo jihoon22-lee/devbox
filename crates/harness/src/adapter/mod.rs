@@ -178,7 +178,8 @@ pub struct ChatFeatures {
 #[serde(rename_all = "camelCase")]
 pub struct IgnoredOption {
     pub name: String,
-    /// It is about approvals or the sandbox.
+    /// It is about approvals or the sandbox, and nothing the command says of these holds: the
+    /// start window tells the user so.
     pub rights: bool,
 }
 

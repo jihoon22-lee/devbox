@@ -10,7 +10,7 @@
 //! A lookup never starts the program it finds. [`version`] does: the environment check asks the
 //! agent CLIs it knows for theirs, and conversations ask a tool that does not say its own.
 mod words;
-pub(crate) use words::plain_words;
+pub(crate) use words::{end_reaches, plain_words};
 
 use futures::future::BoxFuture;
 use std::{
