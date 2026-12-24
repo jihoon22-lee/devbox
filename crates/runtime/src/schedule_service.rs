@@ -1,4 +1,5 @@
 use crate::{
+    owner_schema::project_owner,
     schedule_model::ScheduleClaim,
     service::{project_error, publish_changed},
     *,
@@ -91,10 +92,10 @@ impl RuntimeService {
         project: &str,
         id: &str,
     ) -> Result<(), ScheduleFailure> {
-        let project = project.to_owned();
+        let owner = project_owner(project);
         let id = id.to_owned();
         self.db
-            .write(move |tx| schedule_store::remove(tx, &project, &id))
+            .write(move |tx| schedule_store::remove(tx, &owner, &id))
             .await
             .map_err(|e| ScheduleFailure::Write("remove schedule cursor", e))?;
         Ok(())
@@ -118,14 +119,14 @@ impl RuntimeService {
             };
             // An edit may have removed and re-added a definition while we
             // waited. Read its marker together with the local definitions.
-            let id = project.clone();
+            let owner = project_owner(&project);
             let stamp = state.approval_stamp.unwrap_or_default();
             let (pending, local) = self
                 .db
                 .read(move |tx| {
                     Ok((
-                        schedule_store::pending(tx, &id, &stamp, state.approved_ms)?,
-                        store::definitions(tx, &id)?,
+                        schedule_store::pending(tx, &owner, &stamp, state.approved_ms)?,
+                        store::definitions(tx, &owner)?,
                     ))
                 })
                 .await
@@ -172,14 +173,14 @@ impl RuntimeService {
         for definition in merged.defs {
             let encoded = serde_json::to_string(&definition).internal("encode current schedule")?;
             if let RunDef::Schedule(def) = definition.def {
-                let project = p.project_id.clone();
+                let owner = project_owner(&p.project_id);
                 let id = def.id.clone();
                 let (state, last) = self
                     .db
                     .read(move |tx| {
                         Ok((
-                            schedule_store::state(tx, &project, &id)?,
-                            schedule_store::last(tx, &project, &id)?,
+                            schedule_store::state(tx, &owner, &id)?,
+                            schedule_store::last(tx, &owner, &id)?,
                         ))
                     })
                     .await

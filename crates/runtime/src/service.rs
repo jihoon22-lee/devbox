@@ -1,4 +1,4 @@
-use crate::*;
+use crate::{owner_schema::project_owner, *};
 use devbox_core::{Db, Hub, current_rev};
 use devbox_projects::{
     ProjectsError, ProjectsService,
@@ -81,9 +81,9 @@ impl RuntimeService {
     }
 
     pub(crate) async fn local(&self, id: &str) -> R<(Vec<RunDef>, u64)> {
-        let id = id.to_owned();
+        let owner = project_owner(id);
         self.db
-            .read(move |tx| Ok((store::definitions(tx, &id)?, current_rev(tx)?)))
+            .read(move |tx| Ok((store::definitions(tx, &owner)?, current_rev(tx)?)))
             .await
             .internal("read local execution definitions")
     }
@@ -134,18 +134,18 @@ impl RuntimeService {
             .iter()
             .map(|(_, d)| d.def.id().to_owned())
             .collect();
-        let project = p.project_id.clone();
+        let owner = project_owner(&p.project_id);
         let (representatives, orphans, run_rev) = self
             .db
             .read(move |tx| {
                 let mut runs = HashMap::new();
                 for id in ids {
-                    if let Some(run) = crate::run_store::representative(tx, &project, &id)? {
+                    if let Some(run) = crate::run_store::representative(tx, &owner, &id)? {
                         runs.insert(id, run.run);
                     }
                 }
                 let orphans: Vec<Run> = match defined {
-                    Some(defined) => crate::run_store::live_services(tx, &project, None)?
+                    Some(defined) => crate::run_store::live_services(tx, &owner, None)?
                         .into_iter()
                         .map(|stored| stored.run)
                         .filter(|run| !defined.contains(&run.def_id))
@@ -342,7 +342,7 @@ impl RuntimeService {
                     .db
                     .write_checked_with_commit(
                         move |tx| {
-                            store::define(tx, &project, &def)?;
+                            store::define(tx, &project_owner(&project), &def)?;
                             Ok(Ok::<_, RuntimeError>(()))
                         },
                         move |_, rev| publish_changed(&hub, &area, &event_project, rev),
@@ -436,7 +436,7 @@ impl RuntimeService {
                 .db
                 .write_checked_with_commit(
                     move |tx| {
-                        store::undefine(tx, &project, &p.id)?;
+                        store::undefine(tx, &project_owner(&project), &p.id)?;
                         Ok(Ok::<_, RuntimeError>(()))
                     },
                     move |_, rev| publish_changed(&hub, &area, &event_project, rev),

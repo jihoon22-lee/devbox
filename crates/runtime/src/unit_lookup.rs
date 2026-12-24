@@ -85,7 +85,7 @@ mod tests {
                 let state = match n { 0 => "starting", 1 => "running", 2 => "restarting", _ => "exited" };
                 let kind = if n % 2 == 0 { "service" } else { "task" };
                 let body = serde_json::json!({"run":{"state":state,"kind":kind,"defId":"same-definition"}}).to_string();
-                tx.execute("INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,?3,?4)", (format!("summary-{n}"), if n == 2 {&other} else {&project}, n, body))?;
+                tx.execute("INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES(?1,'project:'||?2,?2,?3,?4)", (format!("summary-{n}"), if n == 2 {&other} else {&project}, n, body))?;
             }
             Ok(())
         }).await.expect("fixture result");

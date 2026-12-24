@@ -248,7 +248,7 @@ mod integration_tests {
                 agent_id: None, windows: Some(devbox_runtime::WindowsRun { directory: r"C:\dev\source\old".into(), notice: "owned fixture".into() }),
             };
             let body = serde_json::json!({ "run": run, "source_cwd": original, "restart": "no", "start_limit": null, "worktree": null, "start_limit_notified": false }).to_string();
-            tx.execute("INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES('old-run',?1,1,?2)", [&project_id, &body])?;
+            tx.execute("INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES('old-run','project:'||?1,?1,1,?2)", [&project_id, &body])?;
             Ok(())
         }).await.expect("fixture result");
         services

@@ -70,7 +70,7 @@ impl Server {
             .db
             .write(move |tx| {
                 tx.execute(
-                    "INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,?3,?4)",
+                    "INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES(?1,'project:'||?2,?2,?3,?4)",
                     (&id, &project, started, &row),
                 )?;
                 Ok(())

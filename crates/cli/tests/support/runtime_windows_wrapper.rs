@@ -79,7 +79,7 @@ async fn insert(f: &RuntimeFixture, project: &str, id: &str, def: &RunDef) -> Ru
             (&row.id, &row.project_id, reader.to_string()),
         )?;
         tx.execute(
-            "INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,?3,?4)",
+            "INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES(?1,'project:'||?2,?2,?3,?4)",
             (&row.id, &row.project_id, row.started_ms, &body),
         )?;
         Ok(())

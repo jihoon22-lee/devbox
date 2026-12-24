@@ -161,7 +161,7 @@ async fn ui_definition_pages_are_bounded_and_include_later_definitions() {
             let id = format!("task-{i:03}");
             crate::store::define(
                 tx,
-                &project,
+                &crate::owner_schema::project_owner(&project),
                 &RunDef::Task(TaskDef {
                     id: id.clone(),
                     command: "true".into(),
@@ -325,7 +325,7 @@ async fn list_includes_live_service_runs_whose_definition_was_removed() {
             let id = format!("task-{i:03}");
             crate::store::define(
                 tx,
-                &project,
+                &crate::owner_schema::project_owner(&project),
                 &RunDef::Task(TaskDef {
                     id,
                     command: "true".into(),
@@ -335,7 +335,7 @@ async fn list_includes_live_service_runs_whose_definition_was_removed() {
         }
         crate::store::define(
             tx,
-            &project,
+            &crate::owner_schema::project_owner(&project),
             &RunDef::Service(ServiceDef {
                 id: "web".into(),
                 command: "true".into(),
@@ -431,8 +431,8 @@ async fn a_full_first_page_keeps_the_orphan_and_moves_a_definition_to_the_next()
     let second = padded("big-b", rest);
     let project = f.project.clone();
     f.db.write(move |tx| {
-        crate::store::define(tx, &project, &first)?;
-        crate::store::define(tx, &project, &second)
+        crate::store::define(tx, &crate::owner_schema::project_owner(&project), &first)?;
+        crate::store::define(tx, &crate::owner_schema::project_owner(&project), &second)
     })
     .await
     .expect("fixture definitions");
@@ -490,9 +490,11 @@ async fn stopping_an_orphan_service_by_run_id_clears_live_services() {
     assert_eq!(stopped.state, RunState::Stopped);
     let project = f.project.clone();
     let live =
-        f.db.read(move |tx| run_store::live_services(tx, &project, None))
-            .await
-            .expect("live services");
+        f.db.read(move |tx| {
+            run_store::live_services(tx, &crate::owner_schema::project_owner(&project), None)
+        })
+        .await
+        .expect("live services");
     assert!(live.is_empty(), "{live:?}");
     assert!(list().await.expect("list").runs.is_empty());
     remove().await.expect("nothing holds the project any more");

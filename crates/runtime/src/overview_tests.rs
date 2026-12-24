@@ -52,7 +52,7 @@ pub(crate) async fn define(f: &Fixture, project: &str, defs: Vec<RunDef>) {
     let project = project.to_owned();
     f.db.write(move |tx| {
         for def in &defs {
-            crate::store::define(tx, &project, def)?;
+            crate::store::define(tx, &crate::owner_schema::project_owner(&project), def)?;
         }
         Ok(())
     })
@@ -121,7 +121,7 @@ pub(crate) async fn claim(
     let result = serde_json::to_string(&result).expect("outcome");
     f.db.write(move |tx| {
         tx.execute(
-            "INSERT INTO runtime_schedule_claims(project_id,schedule_id,at_ms,task,result,run_id) VALUES(?1,?2,?3,'t',?4,?5)",
+            "INSERT INTO runtime_schedule_claims(owner,project_id,schedule_id,at_ms,task,result,run_id) VALUES('project:'||?1,?1,?2,?3,'t',?4,?5)",
             rusqlite::params![project, id, at, result, run],
         )?;
         Ok(())

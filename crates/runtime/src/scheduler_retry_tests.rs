@@ -58,8 +58,8 @@ async fn add_scheduled_projects(h: &Harness, count: usize) {
                     rusqlite::params![name, folder.to_string_lossy()],
                 )?;
                 tx.execute(
-                    "INSERT INTO runtime_definitions
-                 SELECT ?1,id,body FROM runtime_definitions WHERE project_id=?2",
+                    "INSERT INTO runtime_definitions(owner,project_id,id,body)
+                 SELECT 'project:'||?1,?1,id,body FROM runtime_definitions WHERE project_id=?2",
                     [&name, &source],
                 )?;
             }

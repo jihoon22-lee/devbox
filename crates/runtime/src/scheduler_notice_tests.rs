@@ -251,7 +251,11 @@ async fn scheduler_v4_upgrade_recovers_only_the_open_skip_and_preserves_history(
                 missed: MissedPolicy::RunOnce,
                 ..Default::default()
             });
-            store::define(tx, "p", &def)?;
+            // Schema 4 rows, written as that version did.
+            tx.execute(
+                "INSERT INTO runtime_definitions(project_id,id,body) VALUES('p',?1,?2)",
+                [id, &serde_json::to_string(&def).expect("definition")],
+            )?;
             let body = serde_json::to_string(&Definition {
                 def,
                 source: DefinitionSource::ThisPc,
@@ -333,7 +337,7 @@ async fn scheduler_v4_upgrade_recovers_only_the_open_skip_and_preserves_history(
     );
     let (cursor, history) = db
         .read(|tx| {
-            let cursor = schedule_store::state(tx, "p", "daily")?
+            let cursor = schedule_store::state(tx, "project:p", "daily")?
                 .expect("state")
                 .cursor;
             let count: i64 =
@@ -348,9 +352,9 @@ async fn scheduler_v4_upgrade_recovers_only_the_open_skip_and_preserves_history(
     db.write(|tx| {
         tx.execute_batch(
             r#"
-        INSERT INTO runtime_schedule_claims(project_id,schedule_id,at_ms,task,result) VALUES
-          ('p','missed',660000,'task','"skippedTrust"'),
-          ('p','reapproved',660000,'task','"skippedTrust"');
+        INSERT INTO runtime_schedule_claims(owner,project_id,schedule_id,at_ms,task,result) VALUES
+          ('project:p','p','missed',660000,'task','"skippedTrust"'),
+          ('project:p','p','reapproved',660000,'task','"skippedTrust"');
     "#,
         )
     })
@@ -518,7 +522,8 @@ fn scheduler_runtime_schema_can_be_created_without_project_tables() {
         &root.path().join("db"),
         &root.path().join("backups"),
         "1.0.5",
-        MIGRATIONS,
+        // Schema 7 rebuilds the tables and copies rows into ones that name projects.
+        &MIGRATIONS[..6],
     )
     .expect("runtime-only migrations");
 }

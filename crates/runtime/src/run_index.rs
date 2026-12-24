@@ -1,26 +1,44 @@
 //! Schema 6 and the run queries that depend on its indexes.
-use crate::run_store;
+use crate::{owner_schema::project_owner, run_store};
 use rusqlite::{ToSql, Transaction};
 use sha2::{Digest, Sha256};
 
-/// Both columns are computed from the body, so writers stay unchanged. A broken
-/// body must not fail the migration: it has no definition and is not live.
-pub const MIGRATION_6: &str = "
-ALTER TABLE runtime_runs ADD COLUMN def_id TEXT GENERATED ALWAYS AS
-   (CASE WHEN json_valid(body) THEN json_extract(body,'$.run.defId') END) VIRTUAL;
-ALTER TABLE runtime_runs ADD COLUMN live INTEGER GENERATED ALWAYS AS
-   (CASE WHEN json_valid(body) THEN json_extract(body,'$.run.state') IN ('starting','running','restarting') ELSE 0 END) VIRTUAL;
+/// The two columns computed from the body, so writers stay unchanged. A broken body must
+/// not fail a migration: it has no definition and is not live. Schema 7 declares them again.
+macro_rules! def_id_column {
+    () => {
+        "def_id TEXT GENERATED ALWAYS AS
+   (CASE WHEN json_valid(body) THEN json_extract(body,'$.run.defId') END) VIRTUAL"
+    };
+}
+macro_rules! live_column {
+    () => {
+        "live INTEGER GENERATED ALWAYS AS
+   (CASE WHEN json_valid(body) THEN json_extract(body,'$.run.state') IN ('starting','running','restarting') ELSE 0 END) VIRTUAL"
+    };
+}
+pub(crate) use {def_id_column, live_column};
+
+pub const MIGRATION_6: &str = concat!(
+    "
+ALTER TABLE runtime_runs ADD COLUMN ",
+    def_id_column!(),
+    ";
+ALTER TABLE runtime_runs ADD COLUMN ",
+    live_column!(),
+    ";
 CREATE INDEX runtime_runs_started ON runtime_runs(started_ms DESC, id);
 CREATE INDEX runtime_runs_definition ON runtime_runs(project_id, def_id, started_ms DESC, id);
 CREATE INDEX runtime_runs_live ON runtime_runs(started_ms DESC, id) WHERE live=1;
-";
+"
+);
 
 // `live=1` stays a literal: SQLite uses a partial index only when the text of the
 // query implies its condition. With a project condition the index is also named,
 // or SQLite reads every run of that project through an index that starts with it.
-pub(crate) const LIVE_SERVICES: &str = "SELECT id,body FROM runtime_runs INDEXED BY runtime_runs_live WHERE live=1 AND project_id=?1 AND (?2 IS NULL OR (def_id=?2 AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.worktree') IS ?3)) AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')='service' ORDER BY json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.ready') DESC,started_ms DESC,id";
-pub(crate) const REPRESENTATIVE_LIVE: &str = "SELECT id,body FROM runtime_runs INDEXED BY runtime_runs_live WHERE live=1 AND project_id=?1 AND def_id=?2 AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')!='agentTest' ORDER BY started_ms DESC,id";
-pub(crate) const REPRESENTATIVE_NEWEST: &str = "SELECT id,body FROM runtime_runs WHERE project_id=?1 AND def_id=?2 AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')!='agentTest' ORDER BY started_ms DESC,id";
+pub(crate) const LIVE_SERVICES: &str = "SELECT id,body FROM runtime_runs INDEXED BY runtime_runs_live WHERE live=1 AND owner=?1 AND (?2 IS NULL OR (def_id=?2 AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.worktree') IS ?3)) AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')='service' ORDER BY json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.ready') DESC,started_ms DESC,id";
+pub(crate) const REPRESENTATIVE_LIVE: &str = "SELECT id,body FROM runtime_runs INDEXED BY runtime_runs_live WHERE live=1 AND owner=?1 AND def_id=?2 AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')!='agentTest' ORDER BY started_ms DESC,id";
+pub(crate) const REPRESENTATIVE_NEWEST: &str = "SELECT id,body FROM runtime_runs WHERE owner=?1 AND def_id=?2 AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')!='agentTest' ORDER BY started_ms DESC,id";
 pub(crate) const HAS_LIVE_SERVICES: &str = "SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE live=1 AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')='service')";
 pub(crate) const LIVE_SERVICE_IDS: &str = "SELECT id FROM runtime_runs WHERE live=1 AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')='service' ORDER BY started_ms DESC,id";
 pub(crate) const LIVE_RUNS: &str =
@@ -50,9 +68,9 @@ impl Filters<'_> {
 /// form of them would keep SQLite from seeking. The others are always there.
 pub(crate) fn list_sql(project: bool, definition: bool, after: bool) -> String {
     let project = if project {
-        "project_id=:project"
+        "owner=:owner"
     } else {
-        ":project IS NULL"
+        ":owner IS NULL"
     };
     let definition = if definition {
         " AND def_id=:definition"
@@ -86,6 +104,7 @@ pub(crate) fn page(
 ) -> rusqlite::Result<Option<Page>> {
     const BATCH: u32 = 64;
     let read = BATCH + 1;
+    let owner = filters.project.map(project_owner);
     let mut items = Vec::new();
     for _ in 0..(1024 / BATCH) {
         let after = position.as_ref().map(|(at, id)| (*at, id.as_str()));
@@ -95,7 +114,7 @@ pub(crate) fn page(
             after.is_some(),
         );
         let mut params: Vec<(&str, &dyn ToSql)> = vec![
-            (":project", &filters.project),
+            (":owner", &owner),
             (":agent", &filters.agent),
             (":limit", &read),
         ];

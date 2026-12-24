@@ -20,10 +20,10 @@ pub struct RunLogPage {
 impl RuntimeService {
     /// Bounded observation history; no SQL or runtime storage layout escapes to observe.
     pub async fn problem_runs(&self, project_id: &str) -> R<RunLogPage> {
-        let project = project_id.to_owned();
+        let owner = crate::owner_schema::project_owner(project_id);
         let mut runs = self
             .db
-            .read(move |tx| crate::run_store::problem_history(tx, &project))
+            .read(move |tx| crate::run_store::problem_history(tx, &owner))
             .await
             .internal("read problem run metadata")?;
         let truncated = runs.len() > 128;

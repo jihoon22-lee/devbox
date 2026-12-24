@@ -1,4 +1,8 @@
-use crate::{RestartPolicy, Run, run_index};
+use crate::{
+    RestartPolicy, Run,
+    owner_schema::{project_of, project_owner},
+    run_index,
+};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
@@ -47,12 +51,14 @@ pub(crate) fn get(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<Option<Sto
 pub(crate) fn put(tx: &Transaction<'_>, value: &StoredRun) -> rusqlite::Result<()> {
     let body = serde_json::to_string(value)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    let owner = project_owner(&value.run.project_id);
     tx.execute(
-        "INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,?3,?4)
+        "INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES(?1,?2,?3,?4,?5)
         ON CONFLICT(id) DO UPDATE SET started_ms=excluded.started_ms,body=excluded.body",
         params![
             value.run.id,
-            value.run.project_id,
+            owner,
+            project_of(&owner),
             value.run.started_ms,
             body
         ],
@@ -79,28 +85,28 @@ fn unreadable(id: &str) {
 
 pub(crate) fn problem_history(
     tx: &Transaction<'_>,
-    project: &str,
+    owner: &str,
 ) -> rusqlite::Result<Vec<StoredRun>> {
     tx.prepare(
-        "SELECT id,body FROM runtime_runs WHERE project_id=?1 AND live=0 ORDER BY started_ms DESC,id",
+        "SELECT id,body FROM runtime_runs WHERE owner=?1 AND live=0 ORDER BY started_ms DESC,id",
     )?
-    .query_map([project],readable)?
+    .query_map([owner],readable)?
     .filter_map(Result::transpose)
     .take(129)
     .collect()
 }
 
-/// Live service runs of the whole project, or of one definition identity
+/// Live service runs of the whole owner, or of one definition identity
 /// (worktree, definition id), ready first, then newest.
 /// `IS` also matches the NULL worktree of a start that named none.
 pub(crate) fn live_services(
     tx: &Transaction<'_>,
-    project: &str,
+    owner: &str,
     identity: Option<(Option<&str>, &str)>,
 ) -> rusqlite::Result<Vec<StoredRun>> {
     let (worktree, definition) = identity.unzip();
     tx.prepare(run_index::LIVE_SERVICES)?
-        .query_map(params![project, definition, worktree.flatten()], readable)?
+        .query_map(params![owner, definition, worktree.flatten()], readable)?
         .filter_map(Result::transpose)
         .collect()
 }
@@ -108,32 +114,32 @@ pub(crate) fn live_services(
 /// Prefer a live invocation; history volume cannot evict a running service.
 pub(crate) fn representative(
     tx: &Transaction<'_>,
-    project: &str,
+    owner: &str,
     definition: &str,
 ) -> rusqlite::Result<Option<StoredRun>> {
-    match find(tx, run_index::REPRESENTATIVE_LIVE, project, definition)? {
+    match find(tx, run_index::REPRESENTATIVE_LIVE, owner, definition)? {
         Some(run) => Ok(Some(run)),
-        None => newest(tx, project, definition),
+        None => newest(tx, owner, definition),
     }
 }
 
 /// The newest run of one definition, live or not.
 pub(crate) fn newest(
     tx: &Transaction<'_>,
-    project: &str,
+    owner: &str,
     definition: &str,
 ) -> rusqlite::Result<Option<StoredRun>> {
-    find(tx, run_index::REPRESENTATIVE_NEWEST, project, definition)
+    find(tx, run_index::REPRESENTATIVE_NEWEST, owner, definition)
 }
 
 fn find(
     tx: &Transaction<'_>,
     query: &str,
-    project: &str,
+    owner: &str,
     definition: &str,
 ) -> rusqlite::Result<Option<StoredRun>> {
     tx.prepare_cached(query)?
-        .query_map(params![project, definition], readable)?
+        .query_map(params![owner, definition], readable)?
         .find_map(Result::transpose)
         .transpose()
 }

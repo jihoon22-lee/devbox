@@ -1,5 +1,5 @@
 //! A dependency service that is already running is reused, not launched again.
-use crate::{run_store::StoredRun, *};
+use crate::{owner_schema::project_owner, run_store::StoredRun, *};
 use devbox_protocol::Internal;
 use std::time::Duration;
 use tokio::sync::OwnedMutexGuard;
@@ -29,7 +29,7 @@ impl RuntimeService {
         let RunDef::Service(_) = def else {
             return Ok(Vec::new());
         };
-        let project = prepared.project_id.clone();
+        let owner = project_owner(&prepared.project_id);
         let worktree = prepared.worktree.clone();
         let id = def.id().to_owned();
         self.db
@@ -37,7 +37,7 @@ impl RuntimeService {
                 // This exact identity may already be working. An unreadable
                 // candidate is safe to omit only in a display query.
                 let mut query = tx.prepare(run_index::LIVE_SERVICES)?;
-                let mut rows = query.query(rusqlite::params![project, id, worktree])?;
+                let mut rows = query.query(rusqlite::params![owner, id, worktree])?;
                 let mut candidates = Vec::new();
                 while let Some(row) = rows.next()? {
                     let Some(run) = run_store::readable(row)? else {

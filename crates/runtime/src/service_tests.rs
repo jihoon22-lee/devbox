@@ -294,7 +294,11 @@ async fn lists_paginate_by_rows_and_json_bytes_without_omitting_shadowed_rows() 
                     ..Default::default()
                 };
                 value.env.insert("DATA".into(), payload.clone());
-                store::define(tx, &project, &RunDef::Task(value))?;
+                store::define(
+                    tx,
+                    &crate::owner_schema::project_owner(&project),
+                    &RunDef::Task(value),
+                )?;
             }
             Ok(())
         })

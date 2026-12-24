@@ -32,6 +32,9 @@ mod overview;
 mod overview_model;
 mod overview_read;
 mod overview_rows;
+mod owner_schema;
+#[cfg(test)]
+mod owner_schema_tests;
 mod reconcile;
 mod run_index;
 #[cfg(test)]
@@ -93,6 +96,11 @@ pub const MIGRATIONS: &[Migration] = &[
         domain: "runtime",
         version: 6,
         sql: run_index::MIGRATION_6,
+    },
+    Migration {
+        domain: "runtime",
+        version: 7,
+        sql: owner_schema::MIGRATION_7,
     },
 ];
 

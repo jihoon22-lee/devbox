@@ -1,5 +1,6 @@
 //! Event-driven scheduling. Each due occurrence is durably claimed before launching a worker.
 use crate::{
+    owner_schema::project_owner,
     schedule_model::ScheduleClaim,
     schedule_service::{ScheduleFailure, next},
     service::project_error,
@@ -258,11 +259,11 @@ impl Scheduler {
             Ok(merged) => merged,
             Err(_) => return Ok(None),
         };
-        let pid = project_id.to_owned();
+        let owner = project_owner(project_id);
         let known = self
             .service
             .db
-            .read(move |tx| schedule_store::ids(tx, &pid))
+            .read(move |tx| schedule_store::ids(tx, &owner))
             .await
             .internal("read schedule identities")?;
         for id in known {
@@ -280,12 +281,12 @@ impl Scheduler {
             };
             let encoded =
                 serde_json::to_string(definition).internal("encode schedule definition")?;
-            let pid = project_id.to_owned();
+            let owner = project_owner(project_id);
             let id = def.id.clone();
             let previous = self
                 .service
                 .db
-                .read(move |tx| schedule_store::state(tx, &pid, &id))
+                .read(move |tx| schedule_store::state(tx, &owner, &id))
                 .await
                 .internal("read schedule cursor")?;
             let approval_stamp = state.approval_stamp.clone().unwrap_or_default();
@@ -300,13 +301,13 @@ impl Scheduler {
                     if previous.approval_stamp != approval_stamp
                         || previous.has_notice && !keep_notice
                     {
-                        let pid = project_id.to_owned();
+                        let owner = project_owner(project_id);
                         let id = def.id.clone();
                         let approval_stamp = approval_stamp.clone();
                         self.service
                             .db
                             .write(move |tx| {
-                                schedule_store::clear_notice(tx, &pid, &id, &approval_stamp)
+                                schedule_store::clear_notice(tx, &owner, &id, &approval_stamp)
                             })
                             .await
                             .map_err(|e| {
@@ -316,7 +317,7 @@ impl Scheduler {
                     previous.cursor
                 }
                 _ => {
-                    let pid = project_id.to_owned();
+                    let owner = project_owner(project_id);
                     let id = def.id.clone();
                     let encoded = encoded.clone();
                     self.service
@@ -324,7 +325,7 @@ impl Scheduler {
                         .write(move |tx| {
                             schedule_store::establish(
                                 tx,
-                                &pid,
+                                &owner,
                                 &id,
                                 &encoded,
                                 now,

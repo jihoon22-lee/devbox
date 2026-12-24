@@ -2,6 +2,7 @@
 //! transaction.
 use crate::{
     overview_rows::{rows, state},
+    owner_schema::project_owner,
     run_store::StoredRun,
     schedule_store, *,
 };
@@ -431,16 +432,17 @@ impl RuntimeService {
                     .map(|s| (s.run.project_id.as_str(), s.run.def_id.as_str()))
                     .collect();
                 for (project, defs) in &wanted {
+                    let owner = project_owner(project);
                     for def in defs.iter() {
                         let key = || (project.clone(), def.id.clone());
                         if def.schedule.is_some() {
                             let record = (
-                                schedule_store::state(tx, project, &def.id)?,
-                                schedule_store::last(tx, project, &def.id)?,
+                                schedule_store::state(tx, &owner, &def.id)?,
+                                schedule_store::last(tx, &owner, &def.id)?,
                             );
                             stored.schedules.insert(key(), record);
                         } else if !live.contains(&(project.as_str(), def.id.as_str()))
-                            && let Some(run) = crate::run_store::newest(tx, project, &def.id)?
+                            && let Some(run) = crate::run_store::newest(tx, &owner, &def.id)?
                         {
                             stored.newest.insert(key(), run);
                         }

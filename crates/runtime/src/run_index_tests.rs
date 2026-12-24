@@ -357,11 +357,11 @@ async fn every_run_query_uses_its_index() {
         ));
         queries.push((
             run_index::list_sql(true, false, after),
-            "runtime_runs_project",
+            "runtime_runs_owner",
         ));
         queries.push((
             run_index::list_sql(true, true, after),
-            "runtime_runs_definition (project_id=? AND def_id=?",
+            "runtime_runs_definition (owner=? AND def_id=?",
         ));
     }
     for (sql, index) in queries {

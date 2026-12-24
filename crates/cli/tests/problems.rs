@@ -68,7 +68,7 @@ impl Fixture {
             .db
             .write(move |tx| {
                 tx.execute(
-                    "INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,1,?3)",
+                    "INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES(?1,'project:'||?2,?2,1,?3)",
                     (&id, &project, &row),
                 )?;
                 Ok(())
@@ -271,7 +271,7 @@ async fn problems_metadata_keeps_live_history_and_manual_starting_has_no_previou
         for i in 0..300 {
             let id=format!("history-{i}");
             let row=serde_json::json!({"run":{"id":id,"projectId":p,"defId":"fixture","kind":"task","state":if i==0 {"running"} else {"stopped"},"exit":null,"startedMs":i,"endedMs":null,"restarts":0,"unit":"devbox-test-problems.service","ready":false,"pid":null,"port":null,"attemptId":"old"},"restart":"no","start_limit":null,"worktree":null,"start_limit_notified":false}).to_string();
-            tx.execute("INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,?3,?4)",(&id,&p,i,&row))?;
+            tx.execute("INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES(?1,'project:'||?2,?2,?3,?4)",(&id,&p,i,&row))?;
         } Ok(())
     }).await.expect("fixture result");
     let store =
@@ -364,7 +364,7 @@ async fn problems_watch_a_later_run_directory_and_explicit_old_runs_outside_hist
         for i in 0..130 {
             let id=format!("new-{i}");
             let row=serde_json::json!({"run":{"id":id,"projectId":project,"defId":"fixture","kind":"task","state":"stopped","exit":null,"startedMs":i+10,"endedMs":null,"restarts":0,"unit":"devbox-test-problems.service","ready":false,"pid":null,"port":null,"attemptId":null},"restart":"no","start_limit":null,"worktree":null,"start_limit_notified":false}).to_string();
-            tx.execute("INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,?3,?4)",(&id,&project,i+10,&row))?;
+            tx.execute("INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES(?1,'project:'||?2,?2,?3,?4)",(&id,&project,i+10,&row))?;
         }Ok(())
     }).await.expect("fixture result");
     // Explicit log lookup still follows this run outside automatic history.
