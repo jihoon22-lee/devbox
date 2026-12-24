@@ -152,22 +152,6 @@ struct Printed {
     text: String,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Messaged {
-    #[serde(deserialize_with = "odd")]
-    message: Kind,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct Kind {
-    #[serde(deserialize_with = "odd")]
-    role: String,
-    #[serde(deserialize_with = "odd")]
-    custom_type: String,
-}
-
 impl Session {
     pub(super) fn instruct(&mut self, step: &mut Step, instruction: String, content: &ChatContent) {
         if self.0.closed {
@@ -328,7 +312,7 @@ impl Session {
         step.events.push(Event::Finished { instruction });
     }
 
-    fn warn(&mut self, step: &mut Step, text: &str) {
+    pub(super) fn warn(&mut self, step: &mut Step, text: &str) {
         let (level, code) = (NoticeLevel::Warning, NoticeCode::Tool);
         self.0.talk.notice(step, level, code, text);
     }
@@ -384,10 +368,14 @@ impl Session {
                 } | Why::Steer {
                     command: Some(_),
                     ..
-                }
+                } | Why::EndWork { .. }
             )
         };
         let waiting = match self.0.pipe.oldest(of_a_command) {
+            Some((_, Why::EndWork { work })) => {
+                let work = work.clone();
+                return self.kill_said(step, &work, text);
+            }
             Some((
                 _,
                 Why::Prompt {
@@ -457,12 +445,13 @@ impl Session {
             }
             "tool_execution_update" => {
                 let call: ToolLine = line.read();
-                talk.grow(step, &call.tool_call_id, &call.partial_result.text);
+                if !self.0.jobs.told(step, &call.partial_result) {
+                    talk.grow(step, &call.tool_call_id, &call.partial_result.text);
+                }
             }
             "tool_execution_end" => {
                 let call: ToolLine = line.read();
-                let (id, failed) = (&call.tool_call_id, call.is_error);
-                talk.done(step, id, &call.result, failed, items::fill);
+                self.called(step, &call.tool_call_id, &call.result, call.is_error);
             }
             "manual_compaction_start" => {
                 // A compaction we asked for has a turn of its own.
@@ -485,16 +474,10 @@ impl Session {
                     talk.compaction(step, line, false);
                 }
             }
-            // The report of finished background work is said to the model, not to the user.
-            "message_start" | "message_end" if async_result(line) => {}
+            "message_start" | "message_end" if self.ended_by_message(step, line) => {}
             _ => {
-                talk.read(step, line, items::fill);
+                self.0.talk.read(step, line, items::fill);
             }
         }
     }
-}
-
-fn async_result(line: &Line<'_>) -> bool {
-    let message = line.read::<Messaged>().message;
-    message.role == "custom" && message.custom_type == "async-result"
 }

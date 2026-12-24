@@ -78,7 +78,17 @@ fn a_saved_state_without_a_later_field_still_loads() {
         &mut steered,
         json!({"type": "queue_update", "steering": ["look"]}),
     );
-    for drive in [before, after, failing, taken, steered] {
+    let mut working = Drive::ready(open());
+    working.told(state(FRESH));
+    for line in [
+        json!({"type": "tool_execution_start", "toolCallId": "c", "toolName": "bash",
+            "args": {"command": "sleep 9"}}),
+        json!({"type": "tool_execution_end", "toolCallId": "c", "toolName": "bash",
+            "result": {"details": {"async": {"state": "running", "jobId": "sleep-1"}}}}),
+    ] {
+        fed(&mut working, line);
+    }
+    for drive in [before, after, failing, taken, steered, working] {
         let saved = drive.adapter.save();
         let fields: serde_json::Map<String, Value> =
             serde_json::from_str(&saved.state).expect("an object");

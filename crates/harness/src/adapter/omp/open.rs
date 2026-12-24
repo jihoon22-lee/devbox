@@ -381,7 +381,7 @@ impl Session {
 
     fn commands(&mut self, step: &mut Step, listed: Vec<Listed>) {
         let builtin = |c: &Listed| c.source == "builtin";
-        self.0.jobs = listed.iter().any(|c| builtin(c) && c.name == "jobs");
+        self.0.builtin_jobs = listed.iter().any(|c| builtin(c) && c.name == "jobs");
         let shown = listed.into_iter().filter(|c| match c.source.as_str() {
             "builtin" => BUILTIN.contains(&c.name.as_str()),
             "skill" | "extension" | "custom" | "file" => true,
@@ -423,6 +423,11 @@ impl Session {
                 self.steered(step, number, instruction, line, error);
             }
             Why::Compact => self.compacted(step, error),
+            Why::EndWork { .. } => {
+                if let Some(error) = error {
+                    self.warn(step, error);
+                }
+            }
             _ => {}
         }
     }

@@ -102,6 +102,13 @@ pub(in crate::adapter::omp) fn told(
         }
         Event::Append { key, text } => format!("{} += {text:?}", item(key)),
         Event::Closed { key, status } => format!("{} ends {status:?}", item(key)),
+        Event::Work(Some(work)) => {
+            let work: Vec<String> = work
+                .iter()
+                .map(|w| format!("{} {:?} {}", w.id, w.command, w.process))
+                .collect();
+            format!("work [{}]", work.join(", "))
+        }
         _ => return None,
     })
 }

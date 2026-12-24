@@ -5,6 +5,7 @@ mod open;
 mod own;
 pub mod trust;
 mod turn;
+mod work;
 
 #[cfg(test)]
 mod item_tests;
@@ -18,6 +19,8 @@ mod steer_tests;
 mod trust_tests;
 #[cfg(test)]
 mod turn_tests;
+#[cfg(test)]
+mod work_tests;
 
 use super::rpc::Complaint;
 use super::rpc::dialogs::Dialogs;
@@ -173,7 +176,9 @@ struct State {
     standing: Option<String>,
     /// The list of commands has the builtin that ends background work.
     #[serde(default)]
-    jobs: bool,
+    builtin_jobs: bool,
+    #[serde(default)]
+    jobs: work::Jobs,
     #[serde(default)]
     talk: Talk,
     #[serde(default)]
@@ -201,7 +206,8 @@ impl State {
             gone: false,
             in_use: false,
             standing: None,
-            jobs: false,
+            builtin_jobs: false,
+            jobs: work::Jobs::default(),
             talk,
             dialogs: Dialogs::default(),
             runs: turn::Runs::default(),
@@ -248,6 +254,11 @@ impl Adapter for Session {
             Input::Do(Command::Compact) => {
                 if self.0.phase == Phase::Opened {
                     self.compact(&mut step);
+                }
+            }
+            Input::Do(Command::EndWork { work }) => {
+                if self.0.phase == Phase::Opened {
+                    self.end_work(&mut step, work);
                 }
             }
             // The other actions are not read yet.
