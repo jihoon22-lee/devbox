@@ -1,8 +1,9 @@
 import { RpcError } from "../../../rpc/client";
 import type { ChatContent, QueuedInstruction, SubmitInstruction } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
-import { type Draft, draftOf, putLast, useDrafts } from "../detail/drafts";
+import { type Draft, draftOf, endsIn, putLast, useDrafts } from "../detail/drafts";
 import { contentKey, contentOf } from "./content";
+import type { Feed } from "./feed";
 import type { SendHow } from "./useSend";
 
 /**
@@ -170,16 +171,25 @@ export function intoDraft(task: string, text: string, command?: string): void {
 }
 
 /**
- * Why the last press did not send. `requestId`: of a request that may still have arrived. `listed`: so may its text,
- * which is not in the draft any more.
+ * Where a text went that the draft does not have any more: to the list of those that may have arrived, or to the end
+ * of what the draft holds now.
  */
-export type Notice = { error: RpcError; requestId: string; listed?: boolean } | "withdrawn" | "repeated";
-export function unsentText(notice: Notice): string {
-  if (notice === "withdrawn") return "앞서 되돌린 지시라 보내지 않았습니다. 다시 누르면 새로 보냅니다.";
-  if (notice === "repeated") return "이미 보낸 지시라 보내지 않았습니다. 다시 누르면 새로 보냅니다.";
-  if (notice.listed) return "앞의 지시를 보냈는지 확인하지 못했습니다. 이미 보냈을 수 있으니 대화에서 확인하세요.";
-  return messageText(notice.error.code, notice.error.detail, notice.error.diagnosticId);
+export type Kept = "listed" | "behind";
+/** Why the last press did not send. `requestId`: of a request that may still have arrived. */
+export interface Notice {
+  why: RpcError | "withdrawn" | "repeated";
+  requestId?: string;
+  kept?: Kept;
 }
+export function unsentText({ why, kept }: Notice): string {
+  if (kept === "listed") return "앞의 지시를 보냈는지 확인하지 못했습니다. 이미 보냈을 수 있으니 대화에서 확인하세요.";
+  if (why === "withdrawn") return withKept("앞서 되돌린 지시라 보내지 않았습니다. 다시 누르면 새로 보냅니다.", kept);
+  if (why === "repeated") return withKept("이미 보낸 지시라 보내지 않았습니다. 다시 누르면 새로 보냅니다.", kept);
+  return withKept(messageText(why.code, why.detail, why.diagnosticId), kept);
+}
+/** Says as well that the draft has more in it than was written there. */
+export const withKept = (said: string, kept?: Kept) =>
+  kept === "behind" ? `${said} 앞의 글은 지금 쓰던 글 끝에 넣었습니다.` : said;
 
 const plain = ({ text }: Draft) => contentOf({ text });
 /**
@@ -206,32 +216,44 @@ export function outgoing(task: string): Outgoing {
   return { content, text: draft.text.trim(), version: draft.version };
 }
 
+const startsWith = (draft: string, text: string) => draft.startsWith(text) && /^(\s|$)/.test(draft.slice(text.length));
+
 /**
- * Keeps a text that was not seen to go, unless the draft, which could be changed meanwhile, still has it. Without a
- * `requestId` it certainly did not go, and is added to the draft. With the one it may have arrived with, the queue's
- * list has it and says so. Answers whether it is there.
+ * Keeps a text that was not seen to go, unless the draft, which could be changed meanwhile, still begins or ends with
+ * it. Without a `requestId` it certainly did not go, and is added to the draft. With the one it may have arrived with,
+ * the queue's list has it, and says so once the conversation was read again. Answers where it went, if that has to
+ * be said.
  */
-export function keep(task: string, { content, text }: Omit<Outgoing, "version">, requestId?: string): boolean {
-  const now = draftOf(task).text.trim();
-  if (now.startsWith(text) || now.endsWith(text)) return false;
+export function keep(
+  feed: Pick<Feed, "id" | "missed">,
+  { content, text }: Omit<Outgoing, "version">,
+  requestId?: string,
+): Kept | undefined {
+  if (requestId !== undefined) feed.missed(requestId);
+  const now = draftOf(feed.id).text.trim();
+  if (startsWith(now, text) || endsIn(now, text)) return undefined;
   const command = content.type === "command" ? content.name : undefined;
-  if (requestId === undefined) intoDraft(task, text, command);
-  else returning(task, requestId, text, command);
-  return requestId !== undefined;
+  if (requestId === undefined) {
+    intoDraft(feed.id, text, command);
+    return now ? "behind" : undefined;
+  }
+  returning(feed.id, requestId, text, command);
+  return "listed";
 }
 
 /**
- * Sends what was taken from the draft of `task`, and empties the draft unless it was changed since. Answers how it
+ * Sends what was taken from the draft of the task, and empties the draft unless it was changed since. Answers how it
  * went out, or why it did not: the text is kept then. `undefined`: the user cancelled, or it was seen to have arrived
  * although the answer was lost.
  */
 export async function post(
-  task: string,
+  feed: Pick<Feed, "id" | "missed">,
   { version, ...out }: Outgoing,
   how: SendHow,
   call: (request: Pick<SubmitInstruction, "requestId" | "content" | "how">) => Promise<QueuedInstruction | undefined>,
 ): Promise<{ how: SendHow } | { notice: Notice } | undefined> {
   const { content } = out;
+  const task = feed.id;
   const draft = draftOf(task);
   if (content.type === "command" && draft.late && draft.version === version) {
     // From here on the mark is the draft's own: a window that is opened anew repeats the command too.
@@ -244,29 +266,31 @@ export async function post(
   if (before === undefined) firstSent.set(requestId, version);
   // The same words written again, or found by another window, may be meant as a second instruction.
   const anew = before !== undefined && firstSent.get(requestId) !== version;
+  /** The daemon said what became of the number, also of an earlier request whose answer was lost. */
+  const answered = () => {
+    settled(requestId);
+    returned(task, requestId);
+  };
   const way: SubmitInstruction["how"] =
     typeof sent.how === "string" ? { type: sent.how } : { type: "steer", turn: sent.how.steer };
   try {
     const row = await call({ requestId, content, how: way });
     // Cancelled: the text and its number stay for the next press.
     if (!row) {
-      keep(task, out, before);
+      keep(feed, out, before);
       return undefined;
     }
-    settled(requestId);
-    const notice = row.state === "withdrawn" ? "withdrawn" : anew && row.state === "accepted" ? "repeated" : undefined;
-    if (notice) {
-      keep(task, out);
-      return { notice };
-    }
+    answered();
+    const why = row.state === "withdrawn" ? "withdrawn" : anew && row.state === "accepted" ? "repeated" : undefined;
+    if (why) return { notice: { why, kept: keep(feed, out) } };
     if (draftOf(task).version === version) useDrafts.getState().set(task, "");
     return { how: sent.how };
   } catch (failed) {
-    const error = asRpcError(failed);
-    const lost = unanswered(error);
-    if (!lost) settled(requestId);
+    const why = asRpcError(failed);
+    const lost = unanswered(why);
+    if (!lost) answered();
     // Seen to have arrived already: nothing is left to confirm.
     else if (!pending(requestId)) return undefined;
-    return { notice: { error, requestId, listed: keep(task, out, lost ? requestId : undefined) } };
+    return { notice: { why, requestId, kept: keep(feed, out, lost ? requestId : undefined) } };
   }
 }

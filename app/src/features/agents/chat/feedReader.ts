@@ -1,6 +1,6 @@
 import { type RpcClient, RpcError } from "../../../rpc/client";
 import type { ChatConversation, LiveText, Methods, TimelineChanged, TimelineItem } from "../../../rpc/gen/rpc";
-import { deliver, forget, type Store, takeState, type Waiting } from "./feedStore";
+import { deliver, finish, forget, type Store, takeState, type Waiting } from "./feedStore";
 import { around, empty, keeping, type Timeline, withChanges, withLive, withNewer, withOlder } from "./timeline";
 
 /** Rows kept while the reader follows the end, and while the reader is elsewhere. */
@@ -183,9 +183,7 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
     const number = ++store.started;
     await newest();
     returning = false;
-    // Told only when this read settles one that left the queue.
-    for (const from of store.dropped.values()) if (store.finished <= from && from < number) store.judged++;
-    store.finished = number;
+    finish(store, number);
     store.readError = null;
   };
   const again = async (position: number) => {

@@ -9,14 +9,14 @@ import { contentKey } from "./content";
 import type { Feed } from "./feed";
 import { useList } from "./listHandle";
 import { forgetMessage, lastRun, stopAndSend, useStopAndSend } from "./stopAndSend";
-import { known, type Notice, outgoing, post, textHash, unsentText, written } from "./submission";
+import { known, type Notice, outgoing, post, returned, textHash, unsentText, written } from "./submission";
 import { useAskFirst } from "./useAskFirst";
 import { useConversation, useDelivered } from "./useFeed";
 
 /** Now, after the reservations, or into the answer that is being made. */
 export type SendHow = "send" | "queue" | { steer: string };
 
-/** Forgets the numbers the daemon is seen to have: those requests did arrive. */
+/** Forgets the numbers the daemon is seen to have, and the texts kept for them: those requests did arrive. */
 function useArrived(
   task: string,
   queue: ChatQueue | undefined,
@@ -28,8 +28,9 @@ function useArrived(
     for (const { requestId, hash } of known(task, ids)) {
       if (written(draftOf(task)).some((content) => textHash(contentKey(content)) === hash))
         useDrafts.getState().set(task, "");
+      returned(task, requestId);
       // What was said about the lost answer no longer holds.
-      setNotice((now) => (typeof now === "object" && now.requestId === requestId ? undefined : now));
+      setNotice((now) => (now?.requestId === requestId ? undefined : now));
       forgetMessage(task, requestId);
     }
   }, [task, queue, delivered, setNotice]);
@@ -92,7 +93,7 @@ export function useSend(
     begin();
     // Awaited: callbacks given to `mutate` are not called once the tab is hidden.
     void (async () => {
-      const done = await post(id, draft, how, (request) =>
+      const done = await post(feed, draft, how, (request) =>
         ask.run(
           "보내기",
           (answers) => submit.mutateAsync({ id, generation, ...request, ...answers }),

@@ -1,4 +1,4 @@
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { ProjectWire } from "../../projects/test-wire";
 import { feedOf } from "./feed";
 import {
@@ -320,6 +320,55 @@ describe("what_left_the_queue", () => {
     await act(async () => chat.notice(0, [], 3));
     await chat.state(listing(3, "i1"));
     expect(chat.gone("i1")).toBe("reading");
+  });
+});
+
+describe("the answer to a request was lost", () => {
+  test.each(["sent", "unsure"])("a state and rows asked for after that tell: %s", async (fate) => {
+    const chat = await listed();
+    const count = chat.states().length;
+    // This read is on its way as the answer is lost: it may be older than the instruction.
+    await act(async () => chat.notice(1, [], 2));
+    await chat.stated(count + 1);
+    await act(async () => chat.feed().missed("m"));
+    expect(chat.gone("m")).toBe("reading");
+    await chat.state(listing(2, "i1"));
+    await chat.stated(count + 2);
+    expect(chat.reads()).toHaveLength(1);
+    await chat.state(listing(2, "i1"));
+    await chat.asked(2);
+    expect(chat.gone("m")).toBe("reading");
+    chat.told.mockClear();
+    await chat.reply(timelinePage(fate === "sent" ? [sentRow(2, "m")] : [], 2));
+    expect(chat.gone("m")).toBe(fate);
+    expect(chat.told).toHaveBeenCalledTimes(1);
+  });
+
+  test("a window that is opened anew cannot tell before it has the rows", async () => {
+    const chat = await mountFeed();
+    await chat.state(listing(1));
+    expect(chat.feed().gone("m")).toBe("reading");
+    await chat.reply(timelinePage([], 1));
+    expect(chat.feed().gone("m")).toBe("unsure");
+  });
+
+  test("without a connection nothing can be told before it is back", async () => {
+    const chat = await listed();
+    const count = chat.states().length;
+    await act(async () => chat.wire.close());
+    await act(async () => chat.feed().missed("m"));
+    expect(chat.gone("m")).toBe("reading");
+    await act(async () => chat.wire.connect());
+    await chat.asked(2);
+    await chat.reply(timelinePage([], 1));
+    expect(chat.gone("m")).toBe("reading");
+    await waitFor(() => expect(chat.states().length).toBeGreaterThan(count));
+    await chat.state(listing(1, "i1"));
+    // Those rows were asked for before the state.
+    expect(chat.gone("m")).toBe("reading");
+    await chat.asked(3);
+    await chat.reply(timelinePage([], 1));
+    expect(chat.gone("m")).toBe("unsure");
   });
 });
 

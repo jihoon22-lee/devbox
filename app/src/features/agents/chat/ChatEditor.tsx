@@ -220,7 +220,8 @@ export function ChatEditor({
   const list = useRef<HTMLDivElement>(null);
   const editor = useRef<Opened>(null);
   const marked = useDrafts(() => draftOf(task).command);
-  // A send that waited runs as the screen is then, not as it was at the press.
+  // The one of the last drawing, also for a send that waited for a composition: what the screen said at the press is
+  // for the caller to keep.
   const latest = useRef(onSubmit);
   latest.current = onSubmit;
   const told = useRef(onSuggest);

@@ -27,6 +27,11 @@ export interface Feed {
    * does not mean it was taken back. `reading`: wait. `unsure`: it cannot be told.
    */
   gone(instruction: string): "sent" | "notSent" | "reading" | "unsure";
+  /**
+   * The request that carried `instruction` had no answer. `gone` says `reading` of it until the state and the rows
+   * were read again, which this asks for.
+   */
+  missed(instruction: string): void;
   /** The place of the last answer. `undefined` also while the end is not held. */
   lastAnswer(): number | undefined;
   /** The last row the conversation is known to have, also while the end is not held. 0: none. */
@@ -154,6 +159,13 @@ class Held implements Feed {
   };
   reread = (position: number) => this.reader?.reread(position) ?? Promise.resolve(false);
   restate = () => this.reader?.restate() ?? Promise.resolve(false);
+  missed = (instruction: string) => {
+    this.store.missed.set(instruction, { asks: this.store.asks });
+    this.store.judged++;
+    this.publish();
+    // The rows are read after it.
+    void this.restate();
+  };
   accept = (next: ChatConversation) => {
     if (this.reader) return this.reader.accept(next);
     takeState(this.store, next, ++this.store.asks);

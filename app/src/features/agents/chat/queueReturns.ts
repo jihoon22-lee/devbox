@@ -43,8 +43,8 @@ export async function takeBack(
 }
 
 /**
- * Settles the texts whose taking back had no answer, once their rows have left the queue, and answers those the user
- * has to decide about. `settled`: what was said about the lost answer no longer holds.
+ * Settles the texts whose taking back or sending had no answer, once their rows are not in the queue, and answers
+ * those that are nowhere else, for the user to decide about once their `fate` is read. `settled`: what was said about the lost answer no longer holds.
  */
 export function useLostReturns(feed: Feed, items: QueuedInstruction[], settled: () => void) {
   const { id } = feed;
@@ -66,7 +66,7 @@ export function useLostReturns(feed: Feed, items: QueuedInstruction[], settled: 
       settled();
     }
   });
-  // Offered instead: what this window cannot tell, and what another window asked for, whose draft the text
-  // is meant for. That window may be closed by now.
-  return away.filter(({ instruction, fate }) => fate === "unsure" || (fate === "notSent" && !askedHere(instruction)));
+  // Shown instead: what is still being read, what this window cannot tell, and what another window asked for, whose
+  // draft the text is meant for. That window may be closed by now.
+  return away.filter(({ instruction, fate }) => fate !== "sent" && !(fate === "notSent" && askedHere(instruction)));
 }

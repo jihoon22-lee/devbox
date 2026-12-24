@@ -11,6 +11,7 @@ import { rpcWrapper } from "./testing";
 import { useFeed } from "./useFeed";
 
 const UNCONFIRMED = "중단을 확인하지 못해 보내지 않았습니다. 지금 상태를 보고 다시 보내세요.";
+const ADDED = "앞의 글은 지금 쓰던 글 끝에 넣었습니다.";
 const MAYBE = "앞의 지시를 보냈는지 확인하지 못했습니다. 이미 보냈을 수 있으니 대화에서 확인하세요.";
 
 beforeEach(() => {
@@ -225,8 +226,10 @@ const ways: [string, (chat: Chat) => Promise<void>, string][] = [
 describe.each(ways)("when %s", (_name, fail, message) => {
   test.each([
     ["is unchanged", "대신 할 일", "대신 할 일"],
-    ["goes on", "대신 할 일과 그 다음", "대신 할 일과 그 다음"],
+    ["goes on", "대신 할 일 그리고 그 다음", "대신 할 일 그리고 그 다음"],
     ["has it at its end", "먼저\n대신 할 일", "먼저\n대신 할 일"],
+    ["only begins alike", "대신 할 일과 그 다음", "대신 할 일과 그 다음\n\n대신 할 일"],
+    ["only ends alike", "그대신 할 일", "그대신 할 일\n\n대신 할 일"],
     ["is another one", "다시 고친 글", "다시 고친 글\n\n대신 할 일"],
     ["was emptied", "", "대신 할 일"],
   ])("the text of the press is in the draft, once, that %s", async (_draft, draft, kept) => {
@@ -239,7 +242,22 @@ describe.each(ways)("when %s", (_name, fail, message) => {
     expect(draftOf("c").text).toBe(kept);
     expect(returns("c")).toEqual([]);
     expect(lastRun("c").message).toContain(message);
+    // Said where it was put behind other words.
+    expect(lastRun("c").message!.endsWith(ADDED)).toBe(kept !== draft && draft !== "");
   });
+});
+
+test("a text that another window reserved meanwhile does not come back into the draft", async () => {
+  const chat = await answering();
+  // That window emptied the draft, which they share.
+  act(() => useDrafts.getState().set("c", ""));
+  const items = [row("i1", { state: "queued", content: { type: "text", text: "대신 할 일" } })];
+  await chat.become({ turn, queue: { paused: null, direct: null, items } });
+  await chat.refuse("agents.interrupt", "agents.turn_over");
+  await chat.done;
+  expect(draftOf("c").text).toBe("");
+  expect(returns("c")).toEqual([]);
+  expect(lastRun("c").message).toBe(UNCONFIRMED);
 });
 
 /** The instruction went out, and the connection broke before the answer. */
@@ -249,7 +267,7 @@ const lose = async (chat: Chat) => {
   await act(async () => chat.wire.close());
   await chat.done;
 };
-test.each(["대신 할 일", "대신 할 일과 그 다음"])("after a lost answer the draft '%s' stays", async (draft) => {
+test.each(["대신 할 일", "대신 할 일 그리고 그 다음"])("after a lost answer the draft '%s' stays", async (draft) => {
   const chat = await answering();
   act(() => useDrafts.getState().set("c", draft));
   await lose(chat);

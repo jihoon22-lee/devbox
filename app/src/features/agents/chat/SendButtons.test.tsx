@@ -191,15 +191,18 @@ describe.each<[string, Props["state"], string]>([
 
   test.each([
     ["is in the draft once", "보낼 글"],
-    ["is in the draft once, that goes on", "보낼 글과 더"],
+    ["is in the draft once, that goes on", "보낼 글 그리고 더"],
     ["is at the end of another draft", "다시 쓴 글", "다시 쓴 글\n\n보낼 글"],
+    ["is at the end of a draft that only begins alike", "보낼 글자", "보낼 글자\n\n보낼 글"],
   ])("%s after a refusal", async (_name, draft, kept = draft) => {
     const chat = await sent();
     chat.type(draft);
     await chat.refuse(`agents.${code}`);
     expect(boxText()).toBe(kept);
     expect(returns("c")).toEqual([]);
-    expect(screen.getByRole("alert")).not.toHaveTextContent("이미 보냈을 수 있으니");
+    const said = screen.getByRole("alert").textContent!;
+    expect(said).not.toContain("이미 보냈을 수 있으니");
+    expect(said.endsWith(" 앞의 글은 지금 쓰던 글 끝에 넣었습니다.")).toBe(kept !== draft);
   });
 
   test("may have arrived after a lost answer, and is not added to another draft", async () => {
@@ -212,7 +215,34 @@ describe.each<[string, Props["state"], string]>([
     expect(screen.getByRole("alert").textContent).toBe(
       "앞의 지시를 보냈는지 확인하지 못했습니다. 이미 보냈을 수 있으니 대화에서 확인하세요.",
     );
+    // Seen to have arrived: it stands in the queue now.
+    chat.show({ state: { ...state, queue: { paused: null, direct: null, items: [row(requestId)] } } });
+    await waitFor(() => expect(returns("c")).toEqual([]));
+    expect(boxText()).toBe("다시 쓴 글");
   });
+});
+
+type Mounted = Awaited<ReturnType<typeof mount>>;
+test.each<[string, (chat: Mounted) => Promise<void>, string]>([
+  ["a refusal", (chat) => chat.refuse("agents.turn_running"), "보낼 글"],
+  ["that it was withdrawn", (chat) => chat.answer({ state: "withdrawn" }), "보낼 글"],
+  ["that it is sent", (chat) => chat.answer(), ""],
+])("the next answer to the same number settles the text that may have arrived: %s", async (_name, answer, left) => {
+  const chat = await mount();
+  chat.type("보낼 글");
+  chat.press();
+  await chat.sent(1);
+  chat.type("다시 쓴 글");
+  await chat.lose();
+  const { requestId } = chat.params();
+  expect(returns("c")).toHaveLength(1);
+  chat.type("보낼 글");
+  chat.press();
+  await chat.sent(2);
+  expect(chat.params().requestId).toBe(requestId);
+  await answer(chat);
+  expect(returns("c")).toEqual([]);
+  expect(boxText()).toBe(left);
 });
 
 test("the key sends as the button said when it was pressed, also after the last letter", async () => {

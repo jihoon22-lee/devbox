@@ -3,7 +3,7 @@ import type { RpcClient } from "../../../rpc/client";
 import { draftOf, markSending, useSending } from "../detail/drafts";
 import { contentKey } from "./content";
 import type { Feed } from "./feed";
-import { keep, outAs, outgoing, post, unsentText } from "./submission";
+import { keep, outAs, outgoing, post, unsentText, withKept } from "./submission";
 
 /** How long the answer may take to end. */
 const WAIT_MS = 10_000;
@@ -69,20 +69,24 @@ export async function stopAndSend(client: RpcClient, feed: Feed, turn: string): 
   try {
     await client.call("agents.interrupt", { id: task, generation, what: { type: "turn", turn } });
     if (await over(feed, generation, turn)) {
-      const done = await post(task, draft, "send", (request) =>
+      const done = await post(feed, draft, "send", (request) =>
         client.call("agents.submit", { id: task, generation, ...request }),
       );
       if (done && "notice" in done) {
         const { notice } = done;
-        const requestId = typeof notice === "object" ? notice.requestId : undefined;
-        last = { running: false, message: unsentText(notice), requestId };
+        last = { running: false, message: unsentText(notice), requestId: notice.requestId };
       } else last = { running: false, sent: done?.how !== "queue" };
     }
   } catch {
     // The stop was refused or its answer was lost.
   } finally {
-    // It was not sent now, but may have been before.
-    if (last.message === UNCONFIRMED) keep(task, draft, outAs(task, contentKey(draft.content)));
+    if (last.message === UNCONFIRMED) {
+      const key = contentKey(draft.content);
+      // Another window may have reserved the same text meanwhile, out of the draft that they share.
+      const reserved = feed.conversation()?.queue.items.some(({ content }) => contentKey(content) === key);
+      // It was not sent now, but may have been before.
+      if (!reserved) last = { running: false, message: withKept(UNCONFIRMED, keep(feed, draft, outAs(task, key))) };
+    }
     release();
     markSending(task, false);
     put(task, last);

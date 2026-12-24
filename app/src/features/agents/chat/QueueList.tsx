@@ -71,6 +71,23 @@ function CheckedLine({ task, check }: { task: string; check?: RecordCheck }) {
   );
 }
 
+/** Of an instruction that is not listed and was not seen to arrive. `off`: no connection, so it may arrive unseen. */
+function LostNote({ off, restore, close }: { off: boolean; restore(): void; close(): void }) {
+  return (
+    <>
+      <p className={s.note}>이 지시가 목록에 없습니다. 이미 보냈을 수 있으니 대화에서 확인하세요.</p>
+      <div className={s.status}>
+        <PassingButton size="sm" off={off} onClick={restore}>
+          초안으로 옮기기
+        </PassingButton>
+        <PassingButton size="sm" off={off} onClick={close}>
+          닫기
+        </PassingButton>
+      </div>
+    </>
+  );
+}
+
 function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: ChatQueue }) {
   const { id } = task;
   const { paused, items, direct } = queue;
@@ -197,30 +214,24 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
                   {rows(ahead)}
                   <QueueEdit feed={feed} task={task} />
                   {rows(behind)}
-                  {lost.map(({ instruction, text }) => (
+                  {lost.map(({ instruction, text, fate }) => (
                     <QueueRow key={instruction} instruction={instruction}>
                       <div className={s.text}>{text}</div>
-                      <p className={s.note}>이 지시가 목록에 없습니다. 이미 보냈을 수 있으니 대화에서 확인하세요.</p>
-                      <div className={s.status}>
-                        <PassingButton
-                          size="sm"
-                          onClick={() => {
+                      {fate === "reading" ? (
+                        <p className={s.note}>지시가 어떻게 되었는지 확인하는 중…</p>
+                      ) : (
+                        <LostNote
+                          off={state !== "ready"}
+                          restore={() => {
                             restore(id, instruction);
                             redraw();
                           }}
-                        >
-                          초안으로 옮기기
-                        </PassingButton>
-                        <PassingButton
-                          size="sm"
-                          onClick={() => {
+                          close={() => {
                             returned(id, instruction);
                             redraw();
                           }}
-                        >
-                          닫기
-                        </PassingButton>
-                      </div>
+                        />
+                      )}
                     </QueueRow>
                   ))}
                 </ul>

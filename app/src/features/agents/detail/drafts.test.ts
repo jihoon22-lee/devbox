@@ -11,6 +11,8 @@ test("a returned text goes after the draft unless the draft already ends with it
   expect(appendLast("계속해서 고쳐 줘", "계속")).toBe("계속해서 고쳐 줘\n\n계속");
   expect(appendLast("먼저\n", "계속")).toBe("먼저\n\n계속");
   expect(appendLast("먼저\n\n계속", "계속")).toBe("먼저\n\n계속");
+  // The end of a longer word is not the text.
+  expect(appendLast("그대로계속", "계속")).toBe("그대로계속\n\n계속");
 });
 
 const stored = (text: Record<string, string>, marks?: Record<string, Mark>) =>

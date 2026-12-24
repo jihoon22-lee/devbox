@@ -2,12 +2,16 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { safeStorage, stringMap } from "./storage";
 
+/** Whether `draft` ends with `text` as words of their own, not with the end of a longer word. */
+export const endsIn = (draft: string, text: string) =>
+  draft.endsWith(text) && /(^|\s)$/.test(draft.slice(0, draft.length - text.length));
+
 /**
  * `draft` with `text` at its end, a blank line between. Unlike `appendOnce` only an end that is
  * `text` counts as already there: a short instruction is often part of a longer draft.
  */
 export function appendLast(draft: string, text: string): string {
-  if (draft.endsWith(text)) return draft;
+  if (endsIn(draft, text)) return draft;
   const before = draft.replace(/\n+$/, "");
   return before ? `${before}\n\n${text}` : text;
 }

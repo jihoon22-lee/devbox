@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ChatConversation, ChatPending } from "../../../rpc/gen/rpc";
+import type { ChatConversation, ChatPending, TimelineItem } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import buttonStyles from "../../../ui/Button.module.css";
 import { ProjectWire } from "../../projects/test-wire";
@@ -135,7 +135,18 @@ test.each<[string, string, string, Partial<ChatConversation>]>([
   expect(off()).toBe(false);
 });
 
-test("a text that was sent before a new one was written is on the list if it may have arrived", async () => {
+const CHECKING = "지시가 어떻게 되었는지 확인하는 중…";
+const listed = () => within(screen.getByRole("region", { name: "예약 목록" }));
+/** The state and the rows are read again after an answer was lost. */
+async function readAgain(wire: Awaited<ReturnType<typeof mount>>, items: TimelineItem[] = []) {
+  await waitFor(() => expect(wire.requests("agents.conversation")).toHaveLength(2));
+  await wire.become({});
+  await waitFor(() => expect(wire.requests("agents.timeline")).toHaveLength(2));
+  expect(listed().getByText(CHECKING)).toBeInTheDocument();
+  await act(async () => wire.reply("agents.timeline", { items, change: 2, more: false }));
+}
+
+test("a text whose answer was lost stands on the list until it is seen to have arrived", async () => {
   const wire = await mount();
   act(() => typeText("보낼 글"));
   act(() => pressKey({ key: "Enter", ctrlKey: true }));
@@ -143,7 +154,16 @@ test("a text that was sent before a new one was written is on the list if it may
   act(() => useDrafts.getState().set("c", "그 다음 일"));
   await act(async () => wire.fail("agents.submit"));
   expect(boxText()).toBe("그 다음 일");
-  expect(within(screen.getByRole("region", { name: "예약 목록" })).getByText("보낼 글")).toBeInTheDocument();
+  expect(listed().getByText("보낼 글")).toBeInTheDocument();
+  expect(listed().getByText(CHECKING)).toBeInTheDocument();
+  // Nobody can know yet: nothing is offered.
+  expect(listed().queryByRole("button")).toBeNull();
+  const { requestId } = wire.request("agents.submit").params as { requestId: string };
+  const body = { kind: "user", text: "보낼 글", instruction: requestId } as const;
+  await readAgain(wire, [{ position: 2, atMs: 2, turn: null, open: false, body, part: 0, shown: null }]);
+  expect(screen.queryByRole("region", { name: "예약 목록" })).toBeNull();
+  expect(boxText()).toBe("그 다음 일");
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("a text that may have arrived in place of the answer is on the list, not in the draft", async () => {
@@ -158,10 +178,19 @@ test("a text that may have arrived in place of the answer is on the list, not in
   await waitFor(() => expect(wire.requests("agents.submit")).toHaveLength(1));
   await act(async () => wire.fail("agents.submit"));
   expect(boxText()).toBe("그 다음 일");
-  const list = within(screen.getByRole("region", { name: "예약 목록" }));
-  expect(list.getByText("대신 할 일")).toBeInTheDocument();
-  expect(list.getByText(/이미 보냈을 수 있으니 대화에서 확인하세요/)).toBeInTheDocument();
-  fireEvent.click(list.getByRole("button", { name: "초안으로 옮기기" }));
+  expect(listed().getByText("대신 할 일")).toBeInTheDocument();
+  await readAgain(wire);
+  expect(listed().queryByText(CHECKING)).toBeNull();
+  expect(listed().getByText(/이미 보냈을 수 있으니 대화에서 확인하세요/)).toBeInTheDocument();
+  const back = listed().getByRole("button", { name: "초안으로 옮기기" });
+  // Without a connection it cannot be seen whether it arrived meanwhile.
+  await act(async () => wire.close());
+  expect(back).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(back);
+  expect(boxText()).toBe("그 다음 일");
+  await act(async () => wire.connect());
+  await waitFor(() => expect(back).not.toHaveAttribute("aria-disabled"));
+  fireEvent.click(back);
   expect(boxText()).toBe("그 다음 일\n\n대신 할 일");
 });
 
