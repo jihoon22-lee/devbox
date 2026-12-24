@@ -29,6 +29,10 @@ pub struct NoteTree {
     pub items: Vec<TreeItem>,
     pub next_cursor: Option<String>,
     pub truncated: bool,
+    /// The vault is still being read for the first time, or the last scan could not read a
+    /// folder or a note: a note that is not listed may still exist.
+    #[serde(default)]
+    pub incomplete: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]

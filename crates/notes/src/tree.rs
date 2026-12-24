@@ -18,10 +18,14 @@ struct Snapshot {
     made_ms: u64,
     items: Arc<Vec<TreeItem>>,
     truncated: bool,
+    /// Listed before the whole vault had been read.
+    partial: bool,
 }
 #[derive(Default)]
 pub(crate) struct Snapshots {
     list: VecDeque<Snapshot>,
+    /// The last scan read every folder and note. False until the first one ends.
+    pub(crate) whole: bool,
 }
 impl Snapshots {
     fn prune(&mut self, now: u64) {
@@ -31,12 +35,13 @@ impl Snapshots {
             self.list.pop_front();
         }
     }
-    fn get(&mut self, rev: u64, now: u64) -> Option<(Arc<Vec<TreeItem>>, bool)> {
+    /// `(items, truncated, partial)`
+    fn get(&mut self, rev: u64, now: u64) -> Option<(Arc<Vec<TreeItem>>, bool, bool)> {
         self.prune(now);
         self.list
             .iter()
             .find(|s| s.rev == rev)
-            .map(|s| (s.items.clone(), s.truncated))
+            .map(|s| (s.items.clone(), s.truncated, s.partial))
     }
     fn put(&mut self, rev: u64, now: u64, items: Arc<Vec<TreeItem>>, truncated: bool) {
         self.list.retain(|s| s.rev != rev);
@@ -45,6 +50,7 @@ impl Snapshots {
             made_ms: now,
             items,
             truncated,
+            partial: !self.whole,
         });
         self.prune(now);
     }
@@ -87,12 +93,14 @@ fn parse_cursor(cursor: &str) -> Option<(u64, usize)> {
 impl NotesService {
     pub async fn tree(&self, p: TreeParams) -> R<NoteTree> {
         let now = (self.s.clock)();
-        let (rev, offset, items, truncated) = match p.cursor.as_deref() {
+        // Read before `rev` and the listing: a scan publishes its notes before it says so.
+        let whole = self.s.tree.lock().expect("tree").whole;
+        let (rev, offset, items, truncated, incomplete) = match p.cursor.as_deref() {
             None => {
                 let rev = self.rev();
                 let cached = self.s.tree.lock().expect("tree").get(rev, now);
                 let (items, truncated) = match cached {
-                    Some(hit) => hit,
+                    Some((items, truncated, _)) => (items, truncated),
                     None => {
                         let list = self.s.index.list().await.internal("read note index")?;
                         let (items, truncated) = items(list);
@@ -102,16 +110,16 @@ impl NotesService {
                         (items, truncated)
                     }
                 };
-                (rev, 0, items, truncated)
+                (rev, 0, items, truncated, !whole)
             }
             Some(cursor) => {
                 let (rev, offset) = parse_cursor(cursor).ok_or(NotesError::InvalidInput)?;
                 let hit = self.s.tree.lock().expect("tree").get(rev, now);
-                let (items, truncated) = hit.ok_or(NotesError::StaleCursor)?;
+                let (items, truncated, partial) = hit.ok_or(NotesError::StaleCursor)?;
                 if offset > items.len() {
                     return Err(NotesError::InvalidInput.into());
                 }
-                (rev, offset, items, truncated)
+                (rev, offset, items, truncated, partial || !whole)
             }
         };
         let (mut page, mut bytes) = (Vec::new(), 0);
@@ -130,6 +138,7 @@ impl NotesService {
             items: page,
             next_cursor: more.then(|| format!("{rev}:{next}")),
             truncated: truncated && !more,
+            incomplete,
         })
     }
 }

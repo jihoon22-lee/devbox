@@ -134,6 +134,12 @@ async fn invalid_notes_and_search_settings_turn_those_features_off() {
     .expect("system.info JSON");
     // With notes off no vault is named, not even the default one.
     assert_eq!(info.get("notesVault"), None, "{info}");
+    assert_eq!(info.get("notesVaultReal"), None, "{info}");
+    let tagged = serde_json::json!({ "tag": "a", "cursor": null });
+    assert_eq!(
+        refused(client.raw_call("notes.with_tag", &tagged, None).await),
+        "notes.disabled"
+    );
     assert_eq!(
         info["homeDir"],
         d.home.path().display().to_string().as_str()
@@ -213,6 +219,54 @@ async fn a_valid_local_notes_section_does_not_rescue_an_invalid_shared_one() {
         "{problems:?}"
     );
     assert!(!d.home.path().join("n").exists());
+}
+
+/// The app files its favorites under the vault's real folder, however the settings spell it.
+#[tokio::test]
+async fn system_info_names_the_real_folder_of_the_vault() {
+    let mut d = with_config("[notes]\nvault = \"~/link\"\n");
+    let home = d.home.path().to_path_buf();
+    let (link, real) = (home.join("link"), home.join("real"));
+    std::fs::create_dir(&real).expect("fixture vault");
+    std::os::unix::fs::symlink(&real, &link).expect("fixture link");
+    // Test hook: `canonicalize` does not answer while this file exists.
+    let stall = home.join("stall");
+    d.extra_env.push((
+        "DEVBOX_TEST_VAULT_REAL_STALL".into(),
+        stall.display().to_string(),
+    ));
+    d.launch();
+    let client = d.client().await;
+    let info = || async {
+        let answer = support::bounded(client.raw_call("system.info", serde_json::json!({}), None))
+            .await
+            .expect("system.info");
+        serde_json::from_str::<serde_json::Value>(&answer).expect("system.info JSON")
+    };
+    let real = real.canonicalize().expect("real vault");
+    let real_text = real.display().to_string();
+
+    let first = info().await;
+    assert_eq!(first["notesVault"], link.display().to_string().as_str());
+    assert_eq!(first["notesVaultReal"], real_text.as_str());
+
+    std::fs::write(&stall, "").expect("stall");
+    let asked = Instant::now();
+    let stalled = info().await;
+    let waited = asked.elapsed();
+    std::fs::remove_file(&stall).expect("release");
+    assert_eq!(stalled["notesVaultReal"], real_text.as_str(), "{stalled}");
+    // One second in the daemon, and room for a loaded machine.
+    assert!(
+        (Duration::from_millis(900)..Duration::from_secs(4)).contains(&waited),
+        "{waited:?}"
+    );
+
+    std::fs::remove_dir_all(&real).expect("remove the fixture vault");
+    let gone = info().await;
+    assert_eq!(gone.get("notesVaultReal"), None, "{gone}");
+    assert_eq!(gone["notesVault"], link.display().to_string().as_str());
+    d.stop();
 }
 
 /// AR-D01 through the real daemon: it stops right after moving the note (test hook,

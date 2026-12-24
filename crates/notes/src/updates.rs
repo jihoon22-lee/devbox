@@ -108,6 +108,7 @@ impl NotesService {
             .internal("write note index")?;
         changed.extend(gone);
         self.changed(changed);
+        self.s.tree.lock().expect("tree").whole = !incomplete;
         if incomplete {
             *partial = Some(revision);
         } else {
@@ -216,6 +217,7 @@ impl NotesService {
                     // that its references disappeared with the index entry.
                     if error.kind() != std::io::ErrorKind::NotFound {
                         partial.get_or_insert_with(|| self.s.committed.load(Ordering::SeqCst));
+                        self.s.tree.lock().expect("tree").whole = false;
                     }
                     self.s.sink.removed(vec![path.clone()]).await;
                     let gone = self.s.index.remove(vec![path]).await;

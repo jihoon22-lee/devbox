@@ -34,6 +34,11 @@ pub struct DaemonInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub notes_vault: Option<String>,
+    /// The vault folder with symbolic links followed. Absent while notes are off or when
+    /// the folder is not found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub notes_vault_real: Option<String>,
 }
 
 /// A startup problem the daemon worked around instead of exiting. `file` is absolute.
@@ -285,10 +290,14 @@ mod tests {
         let legacy = serde_json::json!({"version":"test", "instance":"test", "pid":1,
             "startedMs":1, "dataDir":"/fixture", "configPath":"/fixture/config"});
         let old: DaemonInfo = serde_json::from_value(legacy.clone()).expect("old daemon metadata");
-        assert_eq!((old.home_dir, old.notes_vault), (None, None));
+        assert_eq!(
+            (old.home_dir, old.notes_vault, old.notes_vault_real),
+            (None, None, None)
+        );
         let mut with_folders = legacy;
         with_folders["homeDir"] = "/home/u".into();
         with_folders["notesVault"] = "/home/u/notes".into();
+        with_folders["notesVaultReal"] = "/srv/notes".into();
         let info: DaemonInfo =
             serde_json::from_value(with_folders.clone()).expect("daemon folders");
         assert_eq!(
@@ -299,5 +308,6 @@ mod tests {
         let decl = DaemonInfo::decl(&config);
         assert!(decl.contains("homeDir?: string"), "{decl}");
         assert!(decl.contains("notesVault?: string"), "{decl}");
+        assert!(decl.contains("notesVaultReal?: string"), "{decl}");
     }
 }

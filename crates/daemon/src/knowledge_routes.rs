@@ -95,6 +95,10 @@ pub(super) fn register(router: Router<Services>) -> Router<Services> {
             notes_on(&s)?;
             s.notes.tags(p).await
         })
+        .register::<notes::NotesWithTag, _, _>(|s, _, p| async move {
+            notes_on(&s)?;
+            s.notes.with_tag(p).await
+        })
         .register::<notes::NotesBacklinks, _, _>(|s, _, p| async move {
             notes_on(&s)?;
             s.notes.backlinks(p).await

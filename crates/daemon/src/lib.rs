@@ -264,6 +264,7 @@ fn build_services_with_runtime(
         deps,
         documents: knowledge.documents,
         notes: knowledge.notes,
+        vault_real: Default::default(),
         search: knowledge.search,
         activity,
     }))

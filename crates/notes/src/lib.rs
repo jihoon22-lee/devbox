@@ -28,6 +28,7 @@ mod rename_resume;
 pub mod render;
 mod service;
 mod settings;
+mod tagged;
 pub mod templates;
 mod tree;
 mod updates;
@@ -42,6 +43,7 @@ pub use model::*;
 pub use rename::StopAt;
 pub use service::{Clock, NotesConfig, NotesService, PcName, Today};
 pub use settings::{NotesSettings, SettingsError};
+pub use tagged::{TaggedNote, TaggedNotes, WithTag};
 
 method!(pub NotesRead = "notes.read", query, NotePath => NoteContent, NotesError);
 method!(pub NotesTree = "notes.tree", query, TreeParams => NoteTree, NotesError);
@@ -49,6 +51,7 @@ method!(pub NotesCreate = "notes.create", mutation, CreateNote => CreatedNote, N
 method!(pub NotesDelete = "notes.delete", mutation(reversible), NotePath => Trashed, NotesError);
 method!(pub NotesRestore = "notes.restore", mutation, RestoreNote => Done, NotesError);
 method!(pub NotesTags = "notes.tags", query, NoParams => Tags, NotesError);
+method!(pub NotesWithTag = "notes.with_tag", query, WithTag => TaggedNotes, NotesError);
 method!(pub NotesBacklinks = "notes.backlinks", query, NotePath => Backlinks, NotesError);
 method!(pub NotesResolve = "notes.resolve", query, ResolveLink => ResolvedLink, NotesError);
 method!(pub NotesRender = "notes.render", query, RenderNote => RenderedNote, NotesError);
@@ -77,6 +80,7 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<NotesDelete>();
     x.method::<NotesRestore>();
     x.method::<NotesTags>();
+    x.method::<NotesWithTag>();
     x.method::<NotesBacklinks>();
     x.method::<NotesResolve>();
     x.method::<NotesRender>();
@@ -113,6 +117,8 @@ mod rename_tests;
 mod render_tests;
 #[cfg(test)]
 mod sink_tests;
+#[cfg(test)]
+mod tagged_tests;
 #[cfg(test)]
 mod vault_tests;
 

@@ -284,6 +284,27 @@ impl NoteIndex {
             })
             .await
     }
+    /// The notes carrying `tag` as `(path, title)`, in path order: up to `limit` of those
+    /// after `after`.
+    pub async fn with_tag(
+        &self,
+        tag: String,
+        after: Option<String>,
+        limit: usize,
+    ) -> Result<Vec<(String, String)>, CoreError> {
+        self.db
+            .read(move |tx| {
+                let mut st = tx.prepare(
+                    "SELECT f.path, f.title FROM notes_tags t JOIN notes_files f ON f.path = t.path
+                     WHERE t.tag = ?1 AND (?2 IS NULL OR f.path > ?2) ORDER BY f.path LIMIT ?3",
+                )?;
+                st.query_map(params![tag, after, limit as i64], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?
+                .collect()
+            })
+            .await
+    }
     /// Every note `(path, title)` sorted by path.
     pub async fn list(&self) -> Result<Vec<(String, String)>, CoreError> {
         self.db
