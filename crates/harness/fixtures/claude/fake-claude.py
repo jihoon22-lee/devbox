@@ -72,11 +72,15 @@ class Fake(Model):
         with self.changed:
             try:
                 print(json.dumps(message, ensure_ascii=False), flush=True)
-            except OSError:  # nobody reads: end now, and leave no command behind
-                for process in self.processes:
-                    if process.poll() is None:
-                        kill(process)
-                os._exit(1)
+            except OSError:  # nobody reads
+                self.give_up()
+
+    def give_up(self):
+        """Ends now, with 1, and leaves no command behind."""
+        for process in self.processes:
+            if process.poll() is None:
+                kill(process)
+        os._exit(1)
 
     def say(self, kind, **fields):
         message = {"type": kind, **fields, "uuid": new_id(), "session_id": self.session}
@@ -98,7 +102,7 @@ class Fake(Model):
             message = json.loads(line)
         except ValueError as error:
             print(f"Error parsing streaming input line (type=unknown, {len(line)} chars): {error}", file=sys.stderr)
-            os._exit(1)
+            self.give_up()
         self.log(line=message)
         kind = message.get("type")
         if kind == "control_request":

@@ -1,7 +1,7 @@
 //! What an answer allows, and what each word of the fake ends as.
 
 use super::run::{Folders, Launch, Run};
-use super::{closed, commands, in_order};
+use super::{UNTIL_GO, closed, commands, go, in_order};
 use crate::adapter::*;
 use crate::model::*;
 use serde_json::json;
@@ -144,14 +144,15 @@ fn every_word_ends_as_it_should() {
     run.give(Input::Do(Command::Compact));
     let events = run.until(|event| matches!(event, Event::TurnEnded { .. }));
     let quiet = |event: &Event| matches!(event, Event::TurnStarted { quiet: true, .. });
-    let compacted = |event: &Event| {
-        matches!(
-            event,
-            Event::Closed {
-                status: ItemStatus::Done,
-                ..
-            }
-        )
+    let compaction = events.iter().find_map(|event| match event {
+        Event::Item(item) if matches!(item.body, ChatItemBody::Compaction { .. }) => {
+            Some(item.key.clone())
+        }
+        _ => None,
+    });
+    let compacted = Event::Closed {
+        key: compaction.expect("a compaction"),
+        status: ItemStatus::Done,
     };
     let completed = |event: &Event| {
         matches!(
@@ -162,12 +163,7 @@ fn every_word_ends_as_it_should() {
             }
         )
     };
-    in_order(&events, &[&quiet, &compacted, &completed]);
-    let is_compaction = |event: &Event| {
-        matches!(event, Event::Item(item)
-            if matches!(item.body, ChatItemBody::Compaction { .. }))
-    };
-    in_order(&events, &[&is_compaction]);
+    in_order(&events, &[&quiet, &|e| *e == compacted, &completed]);
 
     let mut set = |key, value: &str| {
         let value = Some(value.to_owned());
@@ -202,12 +198,15 @@ fn every_word_ends_as_it_should() {
     let events = allowed(&mut run);
     assert_eq!(commands(&events), [(ItemStatus::Failed, Some(1), "")]);
 
-    run.say("run: touch began; sleep 1");
+    run.say(&format!("run: touch began; {UNTIL_GO}"));
     let (card, _, turn) = run.request();
     let turn = turn.expect("a turn");
     run.choose(&card, ChatChoice::AllowOnce);
     run.wait_for_file(&folders, "began");
     let steered = run.steer(&turn, "steered");
+    // Queued before the command ends, so the running turn takes it.
+    run.line(|line| line["command_uuid"] == steered.as_str() && line["state"] == "queued");
+    go(&folders);
     let events = run.until(|event| matches!(event, Event::TurnEnded { .. }));
     let done = |event: &Event| closed(event).is_some_and(|(_, s)| s == ItemStatus::Done);
     let accepted =

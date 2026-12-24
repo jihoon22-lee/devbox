@@ -289,10 +289,13 @@ class Model:
         if not by:
             return False
         with self.changed:
-            if turn.stopped:
+            if turn.stopped or below and below["agent_id"] not in self.tasks:
                 self.stopped_call(call, "stopped_before_run", below)
             process = self.start(given["command"], subprocess.PIPE)
-            self.running = self.running if below else (process, call)
+            if below:  # kept with its agent: what ends the agent ends the command
+                self.tasks[below["agent_id"]]["process"] = process
+            else:
+                self.running = (process, call)
         out = process.communicate()[0].decode("utf-8", "replace").rstrip("\n")
         with self.changed:
             self.running = self.running if below else None

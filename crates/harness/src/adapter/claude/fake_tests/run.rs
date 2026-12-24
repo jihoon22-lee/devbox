@@ -249,6 +249,11 @@ impl Run {
             .is_some_and(|stdin| stdin.write_all(bytes).is_ok())
     }
 
+    /// SIGTERM, past the adapter.
+    pub fn terminate(&self) {
+        self.signal(rustix::process::Signal::TERM);
+    }
+
     fn signal(&self, signal: rustix::process::Signal) {
         let pid = rustix::process::Pid::from_child(&self.child);
         // It may have ended by itself.

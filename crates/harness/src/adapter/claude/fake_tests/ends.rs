@@ -1,7 +1,7 @@
 //! How a process ends: a crash, a tool that cannot be opened and work in the background.
 
 use super::run::{Folders, Launch, Run};
-use super::{closed, in_order};
+use super::{STAYS, UNTIL_GO, assert_gone, closed, go, in_order, pid};
 use crate::adapter::*;
 use crate::model::*;
 use serde_json::json;
@@ -143,10 +143,13 @@ fn work_in_the_background_ends_with_the_tool() {
     let folders = Folders::new(json!({}));
     let mut run = Run::start(&folders, Launch::default());
     run.opened();
-    run.say("background: sleep 0.3");
+    run.say(&format!("background: {UNTIL_GO}"));
     let (card, _, _) = run.request();
     run.choose(&card, ChatChoice::AllowOnce);
-    let events = run.until(tool_turn);
+    let over = |event: &Event| matches!(event, Event::TurnEnded { turn, .. } if turn == "g1-t1");
+    let mut events = run.until(over);
+    go(&folders);
+    events.extend(run.until(tool_turn));
 
     let left = |event: &Event| {
         matches!(event, Event::Item(item)
@@ -156,7 +159,7 @@ fn work_in_the_background_ends_with_the_tool() {
     let listed = |event: &Event| {
         matches!(event, Event::Work(Some(work))
             if matches!(&work[..], [one]
-                if one.command == "sleep 0.3" && one.turn.as_deref() == Some("g1-t1")))
+                if one.command == UNTIL_GO && one.turn.as_deref() == Some("g1-t1")))
     };
     let first_over = |event: &Event| matches!(event, Event::TurnEnded { turn, end: TurnEnd::Completed } if turn == "g1-t1");
     let done = |event: &Event| closed(event).is_some_and(|(_, s)| s == ItemStatus::Done);
@@ -245,6 +248,45 @@ fn an_agent_asks_after_the_turn_is_over() {
         run.ended();
         let marker = (answer == ChatChoice::AllowOnce).then(|| "x\n".to_owned());
         assert_eq!(folders.marker("marker"), marker, "{answer:?}");
+        run.close();
+    }
+}
+
+#[test]
+fn the_command_of_an_agent_dies_with_it() {
+    for way in ["SIGTERM", "interrupt", "stop_task"] {
+        let folders = Folders::new(json!({}));
+        let mut run = Run::start(&folders, Launch::default());
+        run.opened();
+        run.say(&format!("agent: {STAYS}"));
+        run.ended();
+        let (card, _, _) = run.request();
+        run.choose(&card, ChatChoice::AllowOnce);
+        let command = pid(&folders);
+        match way {
+            "SIGTERM" => {
+                run.terminate();
+                assert_eq!(run.finish(), (Some(143), None));
+                assert_gone(command);
+                continue;
+            }
+            "interrupt" => {
+                run.say("slow: 5");
+                run.until(|event| matches!(event, Event::Append { .. }));
+                run.interrupt("g1-t2");
+                run.ended();
+            }
+            _ => {
+                let work = run.events.iter().find_map(|event| match event {
+                    Event::Work(Some(work)) => work.first().map(|work| work.id.clone()),
+                    _ => None,
+                });
+                let work = work.expect("the agent");
+                run.give(Input::Do(Command::EndWork { work }));
+                run.until(|event| is_work(event, 0));
+            }
+        }
+        assert_gone(command);
         run.close();
     }
 }
