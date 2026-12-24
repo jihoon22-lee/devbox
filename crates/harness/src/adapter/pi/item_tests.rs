@@ -300,3 +300,30 @@ fn the_state_holds_nothing_that_was_said() {
     }
     assert!(state.contains("\"texts\""));
 }
+
+#[test]
+fn a_write_to_a_path_that_is_not_plain_claims_no_file() {
+    // Pi drops an `@` in front, so `@/abs` is outside the folder.
+    for path in [
+        "@/abs/at.txt",
+        "@notes.md",
+        "file:///etc/hosts",
+        "a:b",
+        "[x]",
+    ] {
+        let mut drive = running();
+        let args = json!({"path": path, "content": "x"});
+        let lines = [
+            start("c", "write", args),
+            end("c", json!({"content": [text("done")]}), false),
+        ];
+        for line in lines {
+            let step = fed(&mut drive, line);
+            let body = &item(&step).body;
+            assert!(
+                matches!(body, ChatItemBody::Tool { .. }),
+                "{path}: {body:?}"
+            );
+        }
+    }
+}

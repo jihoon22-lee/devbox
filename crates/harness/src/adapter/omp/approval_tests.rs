@@ -296,21 +296,11 @@ fn runs_of_long_titles() {
 
     let reason = |lines: &[&str]| format!("{:?}", lines.join("\n"));
     let edit = "@@:open big.txt\n@@:find\nq\n@@:rep\nr";
-    let task = |lines: &[&str]| {
-        format!(
-            "… ask Tool \"task\\n{{…\" why {} {ALL} about …",
-            reason(lines)
-        )
-    };
-    let batch = task(&[
-        DELEGATED,
-        KEEP_TOOL,
-        "omp의 설명:",
-        "Agent: task",
-        "Batch agents: task ×1",
-        "Agent: task",
-    ]);
-    let single = task(&[DELEGATED, KEEP_TOOL, "omp의 설명:", "Agent: task"]);
+    // The lines of the title of `task` are its input, which the card shows.
+    let task = format!(
+        "… ask Tool \"task\\n{{…\" why {} {ALL} about …",
+        reason(&[DELEGATED, KEEP_TOOL])
+    );
     let eval = format!(
         "… ask Tool \"eval\\nprint(1)\\nprint(2)\" why {} {ALL} about …",
         reason(&["language: \"py\"", KEEP_TOOL])
@@ -334,9 +324,9 @@ fn runs_of_long_titles() {
                 )],
             ),
             (50, &["… closed files … Refused"]),
-            (62, &[&batch]),
+            (62, &[&task]),
             (64, &["… closed tool task … Refused"]),
-            (76, &[&single]),
+            (76, &[&task]),
             (78, &["… closed tool task … Refused"]),
             (90, &[&eval]),
             (92, &["… closed tool eval … Refused"]),
@@ -392,7 +382,7 @@ fn runs_of_other_tools() {
             (
                 19,
                 &[&format!(
-                    "… ask Tool \"task\\n{{…\" why \"{DELEGATED}\\n{KEEP_TOOL}\\n…\" {ALL} about …"
+                    "… ask Tool \"task\\n{{…\" why \"{DELEGATED}\\n{KEEP_TOOL}\" {ALL} about …"
                 )],
             ),
             (20, &["closed …"]),

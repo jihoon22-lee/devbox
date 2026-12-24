@@ -211,6 +211,14 @@ pub fn addressed(path: &str) -> bool {
     })
 }
 
+/// Whether this is surely the path of a file of the folder or one that is shown as it is. The
+/// tools read the others their own way: Pi drops an `@` in front, so `@/…` leaves the folder;
+/// omp also takes a row of a database (`app.db:users:1`), a service (`[proc://dev/kill]`) and a
+/// file of Windows (`C:\…`).
+pub fn plain(path: &str) -> bool {
+    !path.starts_with(['@', '[']) && !path.contains(':')
+}
+
 /// The path as it is shown: joined to the folder when it is relative; `~…` and `<name>://…` stay.
 pub fn path(folder: &Path, said: &str) -> String {
     if addressed(said) || said.starts_with('~') {
@@ -260,7 +268,7 @@ fn body(name: &str, args: Option<&str>, folder: &Path) -> ChatItemBody {
                 content: Some(content),
                 ..
             },
-        ) => {
+        ) if plain(&path) => {
             // First, since `whole` takes the line endings apart.
             let written = patch(&content);
             file(&path, ChatFileChange::Write, whole(&written, '+'))

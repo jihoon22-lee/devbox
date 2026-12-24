@@ -45,3 +45,39 @@ fn a_cut_card_says_why_it_cannot_be_allowed() {
     assert!(reason.contains(UNTOLD), "{reason}");
     assert!(!reason.contains("계속 허용하면"), "{reason}");
 }
+
+#[test]
+fn an_unasked_write_is_said_unless_it_is_for_a_service() {
+    let long = "x".repeat(300 * 1024);
+    let cases = [
+        ("@/abs/at.txt", "x", true),
+        ("app.db:users:1", "", true),
+        (":/abs/co.txt", "x", true),
+        ("[/abs/br.txt]", "x", true),
+        (r"C:\omp97\win.txt", "x", true),
+        // Its arguments are too long to be read again.
+        ("a", &long, true),
+        ("[proc://dev/kill]", "", false),
+        ("proc://dev/kill", "", false),
+    ];
+    for (path, content, said) in cases {
+        let mut drive = opened(Some("always-ask"));
+        let args = json!({"path": path, "content": content});
+        let steps = [
+            begin(&mut drive, "c", "write", args),
+            end(&mut drive, "c", false, json!({})),
+        ];
+        let expected: &[String] = if said { &[unasked("write")] } else { &[] };
+        assert_eq!(notices(&steps), expected, "{path}");
+    }
+}
+
+#[test]
+fn the_input_in_a_title_is_not_said_as_omps_description() {
+    let mut drive = chat();
+    begin(&mut drive, "c", "read", json!({"path": "a"}));
+    let title = "Allow tool: read\nPath: a";
+    let step = fed(&mut drive, select("u", "c", title, &options("read")));
+    let reason = shown(request(&step).1).3.to_owned();
+    assert_eq!(reason, KEEP_TOOL);
+}

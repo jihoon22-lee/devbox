@@ -1,13 +1,12 @@
 //! Approvals of omp and the dialogs of its extensions: the card of an approval, what an answer
 //! to it allows, and the notice about what ran unasked.
 
-use super::items::plain;
 use super::work::Jobs;
 use super::{Session, State, form};
 use crate::adapter::Step;
 use crate::adapter::diff::whole;
 use crate::adapter::rpc::dialogs::{self, Asked, Card, Reply};
-use crate::adapter::rpc::items::{Call, ELIDED, ToolResult, path};
+use crate::adapter::rpc::items::{Call, ELIDED, ToolResult, addressed, path, plain};
 use crate::adapter::rpc::talk::Talk;
 use crate::model::text::{patch, short_id, visible};
 use crate::model::{
@@ -127,12 +126,30 @@ fn of_omp(line: &str) -> bool {
     line.starts_with("Origin: ") || line.starts_with("Reason: ")
 }
 
+/// The tools of omp 19.8.0 that have a title of their own, which says their input. The others,
+/// MCP and extension tools among them, are titled with `Arguments:`, and without any not at all.
+const OWN_TITLE: [&str; 14] = [
+    "ast_edit",
+    "ast_grep",
+    "bash",
+    "debug",
+    "edit",
+    "eval",
+    "find",
+    "glob",
+    "grep",
+    "lsp",
+    "read",
+    "task",
+    "web_search",
+    "write",
+];
+
 /// Whether the title of a call made inside another says all of its input. It has no other source.
 fn told_whole(tool: &str, title: &str) -> bool {
     let mut lines = title.lines().skip(1).skip_while(|line| of_omp(line));
-    // Without arguments omp sends the one line. Its own tools always have theirs in the title.
-    let own = matches!(tool, "bash" | "write" | "edit" | "eval");
-    if !own && title.lines().count() == 1 {
+    // Without arguments omp says nothing after what it says of the call.
+    if !OWN_TITLE.contains(&tool) && title.lines().skip(1).all(of_omp) {
         return !elided(title);
     }
     let says_input = match lines.next() {
@@ -149,8 +166,7 @@ fn told_whole(tool: &str, title: &str) -> bool {
 fn said_by_omp<'a>(tool: &str, title: &'a str) -> Vec<&'a str> {
     let lines: Vec<&str> = title.lines().skip(1).collect();
     let first = lines.iter().take_while(|line| of_omp(line)).count();
-    let own = matches!(tool, "bash" | "write" | "edit" | "eval");
-    let all = !own && lines.get(first) != Some(&"Arguments:");
+    let all = !OWN_TITLE.contains(&tool) && lines.get(first) != Some(&"Arguments:");
     let count = if all { lines.len() } else { first };
     lines[..count].to_vec()
 }
@@ -331,6 +347,21 @@ fn written_card(asked: &Asked, talk: &Talk, jobs: &Jobs, fits: bool) -> Card {
     }
 }
 
+/// Whether a `write` or an `edit` is one that omp asks about in `always-ask`. Read from what the
+/// call was given: the item of a path that is not plain shows no file.
+fn changes_a_file(call: &Call) -> bool {
+    // Arguments too long to be read again do not say that it was no file.
+    let Ok(args) = serde_json::from_str::<Map<String, Value>>(&call.input) else {
+        return call.cut;
+    };
+    let path = args.get("path").and_then(Value::as_str);
+    if call.name == "edit" {
+        return path.is_some() || args.get("input").is_some_and(Value::is_string);
+    }
+    // Writing to a service changes no file: `proc://…`, which omp also takes in brackets.
+    path.is_some_and(|path| !addressed(path.strip_prefix('[').unwrap_or(path)))
+}
+
 /// Whether the result of a command says that it called tools, which are asked about one by one.
 fn called_tools(result: &ToolResult) -> bool {
     let raw = result.details.as_deref().map(|raw| raw.get());
@@ -386,12 +417,11 @@ impl Rights {
         let Some(mode) = permission.filter(|mode| *mode != "yolo") else {
             return;
         };
-        let files = matches!(call.body, Some(ChatItemBody::Files { .. }));
         let asks = match call.name.as_str() {
             "bash" => !called_tools(result),
             "eval" | "task" => true,
             // `always-ask-cached` does not ask again for what the user remembered in omp.
-            "write" | "edit" => files && mode == "always-ask",
+            "write" | "edit" => mode == "always-ask" && changes_a_file(call),
             _ => false,
         };
         if self.told || call.asked || !asks || self.allowed.contains(&call.name) {
