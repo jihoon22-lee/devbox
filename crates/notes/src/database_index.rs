@@ -262,13 +262,7 @@ fn rows(
         "SELECT path, title, data FROM notes_rows WHERE database = ?2 AND {OUTSIDE} ORDER BY path"
     ))?;
     let mut rows: Vec<IndexedRow> = st
-        .query_map(params![templates, database], |r| {
-            Ok(IndexedRow {
-                path: r.get(0)?,
-                title: r.get(1)?,
-                record: from_json(r, 2)?,
-            })
-        })?
+        .query_map(params![templates, database], indexed_row)?
         .collect::<rusqlite::Result<_>>()?;
     let mut shared: HashMap<String, Vec<String>> = HashMap::new();
     for row in &rows {
@@ -277,14 +271,28 @@ fn rows(
         }
     }
     for row in &mut rows {
-        let paths = row.record.row.as_ref().and_then(|id| shared.get(id));
-        if let Some(paths) = paths.filter(|paths| paths.len() > 1) {
-            row.record.problem = Some(RowProblem::SameId {
-                paths: paths.clone(),
-            });
+        if let Some(paths) = row.record.row.as_ref().and_then(|id| shared.get(id)) {
+            mark_same_row(row, paths);
         }
     }
     Ok(rows)
+}
+
+fn indexed_row(r: &Row<'_>) -> rusqlite::Result<IndexedRow> {
+    Ok(IndexedRow {
+        path: r.get(0)?,
+        title: r.get(1)?,
+        record: from_json(r, 2)?,
+    })
+}
+
+/// `paths` are the notes of one database with the row's ID, itself among them.
+fn mark_same_row(row: &mut IndexedRow, paths: &[String]) {
+    if paths.len() > 1 {
+        row.record.problem = Some(RowProblem::SameId {
+            paths: paths.to_vec(),
+        });
+    }
 }
 
 impl NoteIndex {
@@ -338,18 +346,29 @@ impl NoteIndex {
         let templates = templates.to_owned();
         self.db
             .read(move |tx| {
-                let database: Option<String> = tx
+                let row = tx
                     .query_row(
-                        &format!("SELECT database FROM notes_rows WHERE path = ?2 AND {OUTSIDE}"),
+                        &format!(
+                            "SELECT path, title, data FROM notes_rows WHERE path = ?2 AND {OUTSIDE}"
+                        ),
                         params![templates, path],
-                        |r| r.get(0),
+                        indexed_row,
                     )
                     .optional()?;
-                let Some(database) = database else {
+                let Some(mut row) = row else {
                     return Ok(None);
                 };
-                let rows = rows(tx, &templates, &database)?;
-                Ok(rows.into_iter().find(|row| row.path == path))
+                if let Some(id) = &row.record.row {
+                    let mut st = tx.prepare(&format!(
+                        "SELECT path FROM notes_rows
+                         WHERE database = ?2 AND row = ?3 AND {OUTSIDE} ORDER BY path"
+                    ))?;
+                    let paths: Vec<String> = st
+                        .query_map(params![templates, row.record.database, id], |r| r.get(0))?
+                        .collect::<rusqlite::Result<_>>()?;
+                    mark_same_row(&mut row, &paths);
+                }
+                Ok(Some(row))
             })
             .await
     }

@@ -1,8 +1,11 @@
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use devbox_core::{HubMessage, HubReceiver, IndexDb};
+use devbox_protocol::router::BoxFuture;
 use sha2::{Digest, Sha256};
+use tokio::sync::{Notify, Semaphore};
 
 use crate::database_index::{IndexedDatabase, IndexedRow, RowProblem, StoredValue};
 use crate::fixture::*;
@@ -68,10 +71,11 @@ async fn rows_and_definitions_are_stored_as_read() -> T {
         ("rows/no-slash.md", &row("ops", "")),
         ("rows/no-id.md", &row("\"ops/\"", "")),
         ("rows/bad-id.md", &row("ops/a b", "")),
+        ("rows/bad-twice.md", &row("ops/a b", "k: 1\nk: 2\n")),
         ("rows/bad-database.md", &row("o ps/x", "")),
         ("rows/twice.md", &row("ops/t", "k: 1\nk: 2\n")),
         ("rows/same-1.md", &row("ops/s", "")),
-        ("rows/same-2.md", &row("'ops/s'", "")),
+        ("rows/same-2.md", &row("'ops/s'", "k: 1\nk: 2\n")),
         ("rows/other.md", &row("other/s", "")),
         ("rows/list.md", "---\ndevbox-row: [ops/l]\n---\n"),
         ("rows/open.md", "---\ndevbox-row: ops/o\n"),
@@ -94,6 +98,7 @@ async fn rows_and_definitions_are_stored_as_read() -> T {
         [
             "rows/a.md",
             "rows/bad-id.md",
+            "rows/bad-twice.md",
             "rows/bom.md",
             "rows/no-id.md",
             "rows/no-slash.md",
@@ -139,6 +144,10 @@ async fn rows_and_definitions_are_stored_as_read() -> T {
         (&bad.row, &bad.problem),
         (&None, &Some(RowProblem::BadRowId))
     );
+    assert!(matches!(
+        at("rows/bad-twice.md").problem,
+        Some(RowProblem::Twice { .. })
+    ));
     let twice = at("rows/twice.md");
     assert_eq!(
         twice.problem,
@@ -154,7 +163,13 @@ async fn rows_and_definitions_are_stored_as_read() -> T {
         paths: vec!["rows/same-1.md".into(), "rows/same-2.md".into()],
     });
     assert_eq!(at("rows/same-1.md").problem, same);
+    // Said over the note's own problem: this one also has a name twice.
     assert_eq!(at("rows/same-2.md").problem, same);
+    // A template with the same row ID is not counted.
+    assert_eq!(
+        row_at(&n, "rows/a.md").await.and_then(|r| r.record.problem),
+        None
+    );
     assert_eq!(
         row_at(&n, "rows/same-2.md").await.map(|r| r.record.problem),
         Some(same)
@@ -283,7 +298,7 @@ async fn only_a_changed_row_or_definition_moves_the_version() -> T {
     assert_eq!(after(&n, &mut rx, &["r.md"]).await, (1, false), "body only");
     n.write("r.md", row("ops/a", "status: done\n"));
     assert_eq!(after(&n, &mut rx, &["r.md"]).await, (2, true), "value");
-    n.write("r.md", row("ops/a", "title: 새 제목\nstatus: done\n"));
+    n.write("r.md", row("ops/a", "status: done\ntitle: 새 제목\n"));
     assert_eq!(after(&n, &mut rx, &["r.md"]).await, (3, true), "title");
     std::fs::rename(n.vault().join("r.md"), n.vault().join("s.md"))?;
     assert_eq!(
@@ -390,6 +405,14 @@ async fn a_moved_or_restored_row_keeps_its_id() -> T {
     moved("sub/s.md").await;
     assert_eq!(n.read("sub/s.md"), text_of);
 
+    // A `devbox-row` edited by hand moves the row to that database.
+    n.write("sub/s.md", text_of.replace("ops/a", "other/a"));
+    refresh(&n, &["sub/s.md"]).await?;
+    assert!(rows(&n, "ops").await.is_empty());
+    assert_eq!(paths(&rows(&n, "other").await), ["sub/s.md"]);
+    n.write("sub/s.md", &text_of);
+    refresh(&n, &["sub/s.md"]).await?;
+
     // Removing the definition page leaves the rows.
     std::fs::remove_file(n.vault().join("db.md"))?;
     n.svc.rescan().await.map_err(|e| format!("{e:?}"))?;
@@ -418,6 +441,77 @@ async fn a_failed_index_write_is_repaired_by_the_next_start() -> T {
     n.restart();
     n.svc.rescan().await.map_err(|e| format!("{e:?}"))?;
     assert_eq!(status(rows(&n, "ops").await), text("done"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refresh_that_fails_midway_still_tells_what_it_wrote() -> T {
+    let n = fixture(&[("a.md", &row("ops/a", "")), ("b.md", &row("ops/b", ""))]).await;
+    let db = IndexDb::open(&n.data.join("index.db"))?;
+    db.write(|tx| {
+        tx.execute_batch(
+            "CREATE TRIGGER owned_row_failure BEFORE INSERT ON notes_rows WHEN NEW.path = 'b.md'
+             BEGIN SELECT RAISE(ABORT, 'owned row failure'); END;",
+        )
+    })
+    .await?;
+    let before = version(&n);
+    n.write("a.md", row("ops/a", "status: done\n"));
+    n.write("b.md", row("ops/b", "status: done\n"));
+    let mut rx = n.hub.subscribe("notes.changed");
+    assert!(refresh(&n, &["a.md", "b.md"]).await.is_err());
+    let told = published(&mut rx).await.expect("the first write");
+    assert_eq!((told.paths, told.databases), (vec!["a.md".into()], true));
+    assert_eq!(version(&n), before + 1);
+    Ok(())
+}
+
+/// Holds each indexing call until the test lets it go.
+struct Held {
+    entered: Arc<Notify>,
+    go: Arc<Semaphore>,
+}
+impl NoteSink for Held {
+    fn indexed(&self, _: Vec<SinkNote>) -> BoxFuture<()> {
+        let (entered, go) = (self.entered.clone(), self.go.clone());
+        Box::pin(async move {
+            entered.notify_one();
+            go.acquire().await.expect("open gate").forget();
+        })
+    }
+    fn removed(&self, _: Vec<String>) -> BoxFuture<()> {
+        Box::pin(async {})
+    }
+}
+
+#[tokio::test]
+async fn each_batch_of_a_scan_is_told_before_the_next_one() -> T {
+    let mut n = Nx::empty();
+    n.write("a.md", row("ops/a", ""));
+    n.write("b.md", row("ops/b", ""));
+    let (entered, go) = (Arc::new(Notify::new()), Arc::new(Semaphore::new(0)));
+    let held = Held {
+        entered: entered.clone(),
+        go: go.clone(),
+    };
+    n.restart_with(Arc::new(held), false);
+    let mut rx = n.hub.subscribe("notes.changed");
+    let svc = n.svc.clone();
+    let scan = tokio::spawn(async move { svc.rescan_by(1).await });
+    let next = || tokio::time::timeout(Duration::from_secs(10), entered.notified());
+    next().await?;
+    assert_eq!(version(&n), 0);
+    go.add_permits(1);
+    next().await?;
+    let told = published(&mut rx).await.expect("the first batch");
+    assert_eq!((told.paths, told.databases), (vec!["a.md".into()], true));
+    assert_eq!(version(&n), 1);
+    assert!(!n.svc.s.first_scan_ended.load(Ordering::SeqCst));
+    go.add_permits(1);
+    scan.await?.map_err(|e| format!("{e:?}"))?;
+    let told = published(&mut rx).await.expect("the end of the scan");
+    assert_eq!((told.paths, told.databases), (vec!["b.md".into()], true));
+    assert_eq!(version(&n), 2);
     Ok(())
 }
 

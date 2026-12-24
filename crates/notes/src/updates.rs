@@ -49,7 +49,7 @@ impl NotesService {
                 self.s.committed.store(changes.revision, Ordering::SeqCst);
             }
         } else {
-            self.rescan_locked(&mut partial).await?;
+            self.rescan_locked(&mut partial, BATCH).await?;
         }
         if require_links && partial.is_some() {
             return Err(NotesError::LinkScanIncomplete.into());
@@ -59,20 +59,24 @@ impl NotesService {
 
     /// Full scan: unchanged hashes are skipped, missing notes removed.
     pub async fn rescan(&self) -> R<()> {
-        let mut partial = self.s.update.lock().await;
-        self.rescan_locked(&mut partial).await
+        self.rescan_by(BATCH).await
     }
-    async fn rescan_locked(&self, partial: &mut Option<u64>) -> R<()> {
+    /// [`Self::rescan`] writing `batch` notes at a time (tests use a small one).
+    pub(crate) async fn rescan_by(&self, batch: usize) -> R<()> {
+        let mut partial = self.s.update.lock().await;
+        self.rescan_locked(&mut partial, batch).await
+    }
+    async fn rescan_locked(&self, partial: &mut Option<u64>, batch: usize) -> R<()> {
         let mut told = Told::default();
-        let result = self.scan_vault(partial, &mut told).await;
+        let result = self.scan_vault(partial, batch, &mut told).await;
         // The flags first: whoever hears the notice reads them.
         let failed = result.is_err() || told.incomplete;
         told.databases |= self.s.scan_failed.swap(failed, Ordering::SeqCst) != failed;
         told.databases |= !self.s.first_scan_ended.swap(true, Ordering::SeqCst);
-        self.changed(told);
+        self.changed(&mut told);
         result
     }
-    async fn scan_vault(&self, partial: &mut Option<u64>, told: &mut Told) -> R<()> {
+    async fn scan_vault(&self, partial: &mut Option<u64>, batch: usize, told: &mut Told) -> R<()> {
         // A failed scan must not make later link planning trust an old index.
         partial.get_or_insert_with(|| self.s.committed.load(Ordering::SeqCst));
         let revision = self.s.docs.commit_revision();
@@ -107,8 +111,8 @@ impl NotesService {
         let mut fresh = fresh;
         let mut bodies = bodies;
         while !fresh.is_empty() {
-            let rest = fresh.split_off(fresh.len().min(BATCH));
-            let rest_bodies = bodies.split_off(bodies.len().min(BATCH));
+            let rest = fresh.split_off(fresh.len().min(batch));
+            let rest_bodies = bodies.split_off(bodies.len().min(batch));
             let sink = fresh.iter().zip(bodies).map(|(n, body)| SinkNote {
                 path: n.path.clone(),
                 title: n.title.clone(),
@@ -125,6 +129,10 @@ impl NotesService {
                 .internal("write note index")?;
             told.paths.extend(paths);
             fresh = rest;
+            // Readers do not wait for the scan: the new tables need a new version now.
+            if told.databases && !fresh.is_empty() {
+                self.changed(told);
+            }
         }
         if !removed.is_empty() {
             self.s.sink.removed(removed.clone()).await;
@@ -255,7 +263,7 @@ impl NotesService {
         }
         told.databases |= self.missed() != missed;
         // Also after a failure: the next scan skips what was written here as unchanged.
-        self.changed(told);
+        self.changed(&mut told);
         result
     }
     async fn read_again(
@@ -336,13 +344,11 @@ impl NotesService {
     }
     /// Screens read again on a new `rev`, so a flip of the tree's completeness is told
     /// even when no note changed.
-    fn changed(&self, told: Told) {
-        let Told {
-            mut paths,
-            flipped,
-            databases,
-            ..
-        } = told;
+    /// Takes what is told; `incomplete` stays for the end of the scan.
+    fn changed(&self, told: &mut Told) {
+        let mut paths = std::mem::take(&mut told.paths);
+        let flipped = std::mem::take(&mut told.flipped);
+        let databases = std::mem::take(&mut told.databases);
         if paths.is_empty() && !flipped && !databases {
             return;
         }
