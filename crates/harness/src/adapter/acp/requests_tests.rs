@@ -1,5 +1,6 @@
 //! Approvals, against the recorded traces and made-up lines.
 
+mod cards;
 mod made;
 mod recorded;
 

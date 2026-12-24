@@ -279,7 +279,7 @@ impl Session {
                 Call::Files(changes) => {
                     action = PermissionAction::Files;
                     files = self.files(changes, visible);
-                    true
+                    !files.iter().any(|file| reads_alike(&file.diff))
                 }
                 chosen => match self.item_body(chosen) {
                     ChatItemBody::Command {
@@ -482,6 +482,38 @@ impl Session {
         self.state.requests.refused = false;
         self.state.requests.refused_calls.clear();
     }
+}
+
+/// A hunk whose removed and added lines read the same changes something the card cannot show:
+/// a written-out character and the character itself.
+fn reads_alike(diff: &str) -> bool {
+    let (mut old, mut new) = (Vec::new(), Vec::new());
+    let mut added = false;
+    for line in diff.lines().chain(["@@"]) {
+        match line.split_at_checked(1) {
+            Some(("@", _)) => {
+                if !old.is_empty() && old == new {
+                    return true;
+                }
+                old.clear();
+                new.clear();
+            }
+            Some(("-", text)) => {
+                old.push(text);
+                added = false;
+            }
+            Some(("+", text)) => {
+                new.push(text);
+                added = true;
+            }
+            // The mark of a missing line end belongs to the side above it.
+            Some(("\\", mark)) => {
+                if added { &mut new } else { &mut old }.push(mark);
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The result that answers a card, and whether it refuses. `None`: the card does not offer it.
