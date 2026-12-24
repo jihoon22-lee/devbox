@@ -4,7 +4,7 @@ use super::apply::Change;
 use super::apply_fixture::*;
 use super::model::*;
 use super::test_fixture::Fixture;
-use crate::state::AgentState;
+use crate::{model::Attention, state::AgentState};
 use devbox_core::HubMessage;
 use devbox_harness::{
     adapter::{Event, FailReason, TurnBy, TurnEnd},
@@ -56,14 +56,14 @@ fn tool_turn(turn: &str, quiet: bool) -> Change {
     })
 }
 
-/// The state, the number of alerts and the notices of the timeline.
+/// The state, the number of alerts, the alert and the notices of the timeline.
 async fn outcome(
     f: &Fixture,
     id: &str,
     before: AgentState,
     changes: Vec<Change>,
     together: bool,
-) -> (AgentState, u64, Vec<NoticeCode>) {
+) -> (AgentState, u64, Option<Attention>, Vec<NoticeCode>) {
     f.chat(id, before).await;
     if together {
         f.apply(id, changes).await;
@@ -73,7 +73,13 @@ async fn outcome(
         }
     }
     let task = f.task(id).await;
-    (task.state, task.activity_seq, notices(&f.items(id).await))
+    let items = f.items(id).await;
+    (
+        task.state,
+        task.activity_seq,
+        task.attention,
+        notices(&items),
+    )
 }
 
 #[tokio::test]
@@ -94,18 +100,33 @@ async fn batching_changes_neither_the_state_nor_the_alerts() {
             completed("q"),
         ]
     };
-    for (name, before, script) in [
+    // The last change of this one is missing: the quiet turn still runs.
+    let compacting = || {
+        let mut changes = quiet();
+        changes.pop();
+        changes
+    };
+    for (name, before, state, script) in [
         (
             "review",
             AgentState::Review,
+            AgentState::Idle,
             &review as &dyn Fn() -> Vec<Change>,
         ),
-        ("quiet", AgentState::Idle, &quiet),
+        ("quiet", AgentState::Idle, AgentState::Idle, &quiet),
+        (
+            "compacting",
+            AgentState::Idle,
+            AgentState::Running,
+            &compacting,
+        ),
     ] {
         let one = outcome(&f, &format!("{name}-one"), before, script(), true).await;
         let many = outcome(&f, &format!("{name}-many"), before, script(), false).await;
         assert_eq!(one, many, "{name}");
-        assert_eq!((one.0, one.1), (AgentState::Idle, 1), "{name}");
+        assert_eq!((one.0, one.1), (state, 1), "{name}");
+        let kind = one.2.as_ref().map(|alert| alert.kind.as_str());
+        assert_eq!(kind, Some("idle"), "{name}");
     }
 }
 

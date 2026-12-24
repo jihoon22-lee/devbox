@@ -299,7 +299,13 @@ impl AgentsService {
                         if let Err(error) =
                             svc.prepare(&task, &profile, tool.as_ref(), project).await
                         {
-                            tracing::error!(?error,agent=%task.id,"agent preparation failed");
+                            // A conversation's error can name the work folder: the code alone.
+                            if task.mode == AgentMode::Chat {
+                                let code = error.code();
+                                tracing::error!(%code,agent=%task.id,"agent preparation failed");
+                            } else {
+                                tracing::error!(?error,agent=%task.id,"agent preparation failed");
+                            }
                             let _ = svc.preparation_failed(&task.id, &error).await;
                         }
                     });

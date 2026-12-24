@@ -2,9 +2,9 @@
 //! without being asked.
 
 use std::{
-    fs::{self, DirBuilder},
+    fs,
     io::ErrorKind,
-    os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
@@ -18,10 +18,8 @@ pub(super) fn ready(data_dir: &Path) -> Result<PathBuf, String> {
             folder.display()
         )
     };
-    match DirBuilder::new().mode(0o700).create(&folder) {
-        // The umask may have taken the owner's bits.
-        Ok(()) => fs::set_permissions(&folder, fs::Permissions::from_mode(0o700))
-            .map_err(|_| unprepared())?,
+    match crate::folder::create_private(&folder) {
+        Ok(()) => {}
         Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
         Err(_) => return Err(unprepared()),
     }

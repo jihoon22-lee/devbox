@@ -82,6 +82,19 @@ impl From<Fail<AgentsError>> for PreparationFailure {
         }
     }
 }
+impl PreparationFailure {
+    /// What may be logged: an error's detail can hold a path or a user's text.
+    pub(crate) fn code(&self) -> String {
+        let error = match self {
+            Self::Failed { error, .. } | Self::CleanupIncomplete { error, .. } => error,
+            Self::Superseded => return "superseded".into(),
+        };
+        match error.as_ref() {
+            Fail::Domain(code) => code.to_string(),
+            Fail::Internal(_) => "internal".into(),
+        }
+    }
+}
 type PreparationResult = std::result::Result<(), PreparationFailure>;
 impl AgentsService {
     /// The profile's CLI, found the way the user's terminal finds it, before anything is created.

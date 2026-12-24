@@ -140,18 +140,23 @@ async fn a_stopped_turn_says_so() {
 async fn a_turn_of_the_tool_says_so_and_a_quiet_one_tells_nothing() {
     let f = Fixture::new();
     f.running("a").await;
-    for (turn, quiet) in [("t", false), ("q", true)] {
+    let turn = |turn: &str, quiet| {
         let start = event(Event::TurnStarted {
             turn: turn.into(),
             by: TurnBy::Tool,
             quiet,
         });
-        f.apply("a", vec![start, completed(turn)]).await;
-    }
+        vec![start, completed(turn)]
+    };
+    f.apply("a", turn("t", false)).await;
+    let told = f.task("a").await.attention;
+    assert!(told.is_some());
+    f.apply("a", turn("q", true)).await;
     let items = f.items("a").await;
     assert_eq!(notices(&items), [NoticeCode::StartedByTool]);
     assert_eq!(items[0].turn.as_deref(), Some("t"));
-    assert_eq!(f.task("a").await.attention, None);
+    // The quiet one tells nothing and takes nothing away.
+    assert_eq!(f.task("a").await.attention, told);
 }
 
 #[tokio::test]

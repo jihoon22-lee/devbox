@@ -11,7 +11,7 @@ use std::{
 };
 
 /// A folder of the user's own only: mode 0700, and `AlreadyExists` when the name is taken.
-fn create_private(path: &Path) -> std::io::Result<()> {
+pub(crate) fn create_private(path: &Path) -> std::io::Result<()> {
     std::fs::DirBuilder::new().mode(0o700).create(path)?;
     // The umask may have taken the owner's bits.
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))

@@ -197,6 +197,8 @@ struct Applying<'a, 't> {
     /// The keys of the requests that opened here, each with its time.
     asked: Vec<(String, i64)>,
     ended: Option<TurnOver>,
+    /// A quiet turn ended here.
+    quiet_over: bool,
     /// Added text that is not written yet, by item.
     texts: Vec<(String, Vec<(u32, String)>)>,
 }
@@ -213,6 +215,7 @@ impl<'a, 't> Applying<'a, 't> {
             failed_ms: 0,
             asked: vec![],
             ended: None,
+            quiet_over: false,
             texts: vec![],
         }
     }

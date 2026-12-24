@@ -6,6 +6,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
+use tokio::time::Instant;
 
 /// How long the opening values may take.
 const OPENING: Duration = Duration::from_secs(30);
@@ -65,6 +66,17 @@ impl AgentsService {
         };
         if !once.swap(true, Ordering::SeqCst) {
             panic!("PRIVATE-text");
+        }
+    }
+
+    /// Brings the limit for a tool to open closer when a test asks for it.
+    pub(super) fn shorten_open(&self, until: &mut Option<Instant>) {
+        let limit: Option<u64> = self
+            .test_only()
+            .then(|| std::env::var("DEVBOX_TEST_OPEN_MS").ok()?.parse().ok())
+            .flatten();
+        if let (Some(limit), Some(until)) = (limit, until) {
+            *until = (*until).min(Instant::now() + Duration::from_millis(limit));
         }
     }
 

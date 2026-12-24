@@ -164,3 +164,16 @@ async fn a_new_generation_forgets_the_old_permission() {
     let reported = reported_after(&f, "b", vec![told, opened()]).await;
     assert_eq!(reported.permission, Some(narrow));
 }
+
+/// A conversation's preparation logs this and nothing else of its error.
+#[test]
+fn the_code_of_a_failed_preparation_names_no_folder() {
+    let error = crate::model::AgentsError::FolderInvalid {
+        path: "/home/someone/secret".into(),
+    };
+    let failure = crate::prepare::PreparationFailure::Failed {
+        error: Box::new(error.into()),
+        launch_id: None,
+    };
+    assert_eq!(failure.code(), "agents.folder_invalid");
+}

@@ -93,6 +93,7 @@ impl Actor {
                     None => return,
                 }
             };
+            self.svc.shorten_open(&mut link.open_until);
             let deadline = link.deadline();
             tokio::select! {
                 biased;
@@ -225,9 +226,10 @@ impl Actor {
 
     async fn start_failed(&mut self, generation: u32, error: LaunchError) {
         if matches!(error, LaunchError::NoAnswer)
-            && let Err(error) = self.svc.withdraw_start(&self.id, generation).await
+            && let Err(stuck) = self.svc.withdraw_start(&self.id, generation).await
         {
-            self.log_failure(&error);
+            self.log_failure(&stuck);
+            return self.not_taken_back(generation, error.failure()).await;
         }
         let failure = error.failure();
         let at_ms = now_ms();
@@ -239,6 +241,22 @@ impl Actor {
             .svc
             .chat_write(&self.id, generation, move |tx, chat, task| {
                 apply(tx, chat, task, changes)
+            })
+            .await;
+        if let Err(error) = stored {
+            self.log_failure(&error);
+        }
+    }
+
+    /// The generation may still run: its failure is stored and its process is not `Off`.
+    async fn not_taken_back(&mut self, generation: u32, failure: ChatFailure) {
+        tracing::error!(agent = %self.id, generation, "a start was not taken back");
+        let at_ms = now_ms();
+        let stored = self
+            .svc
+            .chat_write(&self.id, generation, move |tx, chat, task| {
+                chat.record.process = ChatProcess::Unknown;
+                apply(tx, chat, task, vec![Change::Failed { at_ms, failure }])
             })
             .await;
         if let Err(error) = stored {
@@ -404,7 +422,16 @@ impl Actor {
         let Some(mut link) = self.link.take() else {
             return Ok(());
         };
-        self.svc.withdraw_start(&self.id, generation).await?;
+        if let Err(error) = self.svc.withdraw_start(&self.id, generation).await {
+            // What was taken in is stored; the generation is not over.
+            self.link = Some(link);
+            self.release().await;
+            let failure = ChatFailure::Start {
+                text: String::new(),
+            };
+            self.not_taken_back(generation, failure).await;
+            return Err(error);
+        }
         if !self.svc.use_scope
             && let Ok(pid) = i32::try_from(host_pid)
         {

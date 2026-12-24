@@ -88,7 +88,7 @@ impl Applying<'_, '_> {
                 previous_idle: None,
                 request: note.request,
             });
-        } else if changed {
+        } else if changed && !self.kept_over_a_quiet_turn() {
             // An old notice must not stay beside another state.
             self.task.attention = None;
         } else if let Some(alert) = &mut self.task.attention
@@ -104,12 +104,34 @@ impl Applying<'_, '_> {
         Ok(())
     }
 
+    fn runs_quietly(&self) -> bool {
+        self.chat
+            .record
+            .turn
+            .as_ref()
+            .is_some_and(|turn| turn.quiet)
+    }
+
+    /// The alert of a turn stays while a quiet turn runs and after it. One that asks does not.
+    fn kept_over_a_quiet_turn(&self) -> bool {
+        (self.quiet_over || self.runs_quietly())
+            && self
+                .task
+                .attention
+                .as_ref()
+                .is_some_and(|alert| alert.kind != "input")
+    }
+
     fn turn_note(&self, state: AgentState) -> rusqlite::Result<Option<Note>> {
         let Some(over) = &self.ended else {
             return Ok(None);
         };
         Ok(match &over.end {
-            TurnEnd::Completed | TurnEnd::Quiet if state == AgentState::Idle => {
+            // A quiet turn that already runs does not hide how the one before it ended.
+            TurnEnd::Completed | TurnEnd::Quiet
+                if state == AgentState::Idle
+                    || (state == AgentState::Running && self.runs_quietly()) =>
+            {
                 let answer = chats::last_answer(self.tx, &self.chat.id, &over.turn)?;
                 let line = answer.as_deref().and_then(first_line);
                 let message = line.unwrap_or("다음 지시를 기다립니다");

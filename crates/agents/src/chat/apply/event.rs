@@ -122,7 +122,10 @@ impl Applying<'_, '_> {
             quiet,
             started_ms: at_ms,
         });
-        self.task.attention = None;
+        // A quiet turn never takes away what a turn of the user left.
+        if !quiet {
+            self.task.attention = None;
+        }
         // A turn that starts and ends in one batch must leave what two batches leave.
         if self.task.state == AgentState::Review {
             self.task.state = AgentState::Running;
@@ -185,6 +188,7 @@ impl Applying<'_, '_> {
             TurnEnd::Failed { .. } => queue::pause(self.tx, self.chat, PauseReason::Failed)?,
             TurnEnd::Completed | TurnEnd::Quiet => {}
         }
+        self.quiet_over |= open.quiet;
         if !open.quiet {
             self.ended = Some(TurnOver {
                 turn: id,
