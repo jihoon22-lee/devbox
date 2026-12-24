@@ -5,6 +5,7 @@ import { RpcProvider } from "../../../rpc/RpcProvider";
 import { ProjectWire } from "../../projects/test-wire";
 import { task } from "../test-fixtures";
 import { Compose, useDrafts } from "./Compose";
+import { composingDrafts } from "./drafts";
 
 beforeEach(() => useDrafts.setState({ text: {} }));
 async function setup(props: Partial<ComponentProps<typeof Compose>> = {}) {
@@ -159,4 +160,34 @@ test("another refusal does not point to the terminal, and the waiting notice nev
     </RpcProvider>,
   );
   expect(screen.getAllByRole("button", { name: "터미널 보기" })).toHaveLength(1);
+});
+
+test("the box says while its draft is being composed, also when it goes away in between", async () => {
+  const { box, view } = await setup();
+  fireEvent.compositionStart(box);
+  expect(composingDrafts.has("a1")).toBe(true);
+  fireEvent.compositionEnd(box);
+  expect(composingDrafts.has("a1")).toBe(false);
+  fireEvent.compositionStart(box);
+  view.unmount();
+  expect(composingDrafts.has("a1")).toBe(false);
+});
+
+test("a send still on its way does not clear newer text that came from the other window", async () => {
+  const { wire, box } = await setup();
+  fireEvent.change(box, { target: { value: "보낸 지시" } });
+  fireEvent.submit(box.closest("form")!);
+  await waitFor(() => expect(wire.requests("agents.send")).toHaveLength(1));
+  const stored = (a1: string) => JSON.stringify({ state: { text: { a1 } }, version: 0 });
+  act(() => {
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: "devbox.agentDrafts",
+        oldValue: stored("보낸 지시"),
+        newValue: stored("저기서 쓴 새 지시"),
+      }),
+    );
+  });
+  await act(async () => wire.reply("agents.send", task("a1")));
+  expect(box).toHaveValue("저기서 쓴 새 지시");
 });

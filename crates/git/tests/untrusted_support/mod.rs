@@ -76,6 +76,13 @@ impl Lab {
             .env("PATH", std::env::var_os("PATH").expect("PATH"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
+            // A commit would start git's maintenance in the background, which writes into the
+            // repository while a test compares it. The code under test does not get these.
+            .env("GIT_CONFIG_COUNT", "2")
+            .env("GIT_CONFIG_KEY_0", "maintenance.auto")
+            .env("GIT_CONFIG_VALUE_0", "false")
+            .env("GIT_CONFIG_KEY_1", "gc.auto")
+            .env("GIT_CONFIG_VALUE_1", "0")
             .env("LC_ALL", "C");
         for who in ["AUTHOR", "COMMITTER"] {
             command

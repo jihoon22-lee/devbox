@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { RpcProvider } from "../../../rpc/RpcProvider";
+import { PaneContext } from "../../../workbench/pane";
 import { ProjectWire } from "../../projects/test-wire";
 import { task } from "../test-fixtures";
 import { TitleEditor } from "./TitleEditor";
@@ -105,4 +106,37 @@ test("a refused save is one sentence with its diagnostic ID once", async () => {
   expect((await screen.findByRole("alert")).textContent).toBe(
     "에이전트 작업 제목을 확인해 주세요. 120자 이내의 제목을 입력해 주세요. · 진단 d-1",
   );
+});
+
+test("a half-typed title stays through a hidden tab, takes no focus back, and a save answered then closes it", async () => {
+  const wire = new ProjectWire();
+  const item = { ...task("a", "running", 1000), title: "처음 제목" };
+  const info = { id: 9101, key: "agent:a", active: true, holdsFocus: () => true };
+  const page = (shown: boolean) => (
+    <RpcProvider client={wire.client}>
+      {shown && (
+        <PaneContext.Provider value={info}>
+          <TitleEditor task={item} />
+        </PaneContext.Provider>
+      )}
+    </RpcProvider>
+  );
+  const view = render(page(true));
+  fireEvent.click(screen.getByRole("button", { name: "제목 고치기" }));
+  const input = () => screen.getByRole("textbox", { name: "작업 제목" });
+  expect(input()).toHaveFocus();
+  fireEvent.change(input(), { target: { value: "쓰던 제목" } });
+  view.rerender(page(false));
+  view.rerender(page(true));
+  expect(input()).toHaveValue("쓰던 제목");
+  expect(input()).not.toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "저장" }));
+  await waitFor(() => expect(sent(wire)).toHaveLength(1));
+  view.rerender(page(false));
+  view.rerender(page(true));
+  fireEvent.click(screen.getByRole("button", { name: "저장" }));
+  await act(async () => {});
+  expect(sent(wire)).toHaveLength(1);
+  await act(async () => wire.reply("agents.set_title", { ...item, title: "쓰던 제목" }));
+  await waitFor(() => expect(screen.queryByRole("textbox")).not.toBeInTheDocument());
 });

@@ -106,6 +106,9 @@ interface Action {
 const unkeptInput = () =>
   Array.from(document.querySelectorAll<HTMLInputElement>("[data-unkept]")).some((field) => field.value !== "");
 
+/** A connection or a collection run that switching its pane to another tool would end. */
+const liveWork = () => !!document.querySelector("[data-live]");
+
 /** `look`: the next one may take its tab, as when it is asked for in the main window itself. */
 function agentRequest(id: string, label: string, look = false): Action | undefined {
   const link = readLink("/agents", { id });
@@ -174,8 +177,8 @@ function navigation(value: unknown, showAgents: () => void, listEdited: () => bo
         label: "선택을 변환 도구로 보내기",
         title: "분리 창에서 선택한 내용을 열까요?",
         confirmLabel: "변환 도구에서 열기",
-        // The text replaces what a converter holds, also one in a hidden tab.
-        loses: () => hasToolInput() || unkeptInput(),
+        // The text replaces what a converter holds, also one in a hidden tab, and the tool on screen.
+        loses: () => hasToolInput() || unkeptInput() || liveWork(),
         run: () => void sendToTransforms(text, source),
       };
   }

@@ -40,7 +40,7 @@ export function WsPanel() {
   };
   const failure = rt.log.failure && failureText(rt.log.failure);
   return (
-    <section className={s.pane} aria-label="WebSocket">
+    <section className={s.pane} aria-label="WebSocket" data-live={busy || undefined}>
       <div className={s.bar}>
         <TargetFields target={target} placeholder="wss://… 또는 {{wsUrl}}" onChange={setTarget} />
         {busy ? (

@@ -62,3 +62,24 @@ it("reorders_entries_before_running", async () => {
     .map((item) => item.getAttribute("aria-label"));
   expect(names).toEqual(["1. b", "2. a"]);
 });
+
+it("marks a collection run as live while it runs", async () => {
+  const user = userEvent.setup();
+  const backend = new FakeBackend();
+  let answer!: () => void;
+  backend.reply = () =>
+    new Promise((resolve) => {
+      answer = () => resolve(textResponse("{}"));
+    });
+  render(
+    <ApiBackendProvider backend={backend}>
+      <RunnerPanel entries={[entry("a", {})]} environment={[]} session={new Session()} />
+    </ApiBackendProvider>,
+  );
+  expect(document.querySelector("[data-live]")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "실행" }));
+  await waitFor(() => expect(backend.send).toHaveBeenCalledOnce());
+  expect(document.querySelector("[data-live]")).not.toBeNull();
+  answer();
+  await waitFor(() => expect(document.querySelector("[data-live]")).toBeNull());
+});

@@ -25,7 +25,7 @@ export function SsePanel() {
   };
   const failure = rt.log.failure && failureText(rt.log.failure);
   return (
-    <section className={s.pane} aria-label="SSE">
+    <section className={s.pane} aria-label="SSE" data-live={busy || undefined}>
       <div className={s.bar}>
         <TargetFields target={target} placeholder="https://…/events 또는 {{baseUrl}}/events" onChange={setTarget} />
         {busy ? (

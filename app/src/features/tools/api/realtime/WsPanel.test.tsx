@@ -49,6 +49,7 @@ it("ws_panel_opens_sends_shows_messages_and_closes", async () => {
   expect(status()).toHaveTextContent("연결 중");
   act(() => session.emit({ type: "open", protocol: "chat" }));
   expect(status()).toHaveTextContent("열림 · chat");
+  expect(document.querySelector("[data-live]")).not.toBeNull();
 
   await user.type(screen.getByLabelText("보낼 메시지"), "ping");
   await user.click(screen.getByRole("button", { name: "보내기" }));
@@ -81,6 +82,7 @@ it("ws_panel_opens_sends_shows_messages_and_closes", async () => {
   await user.click(screen.getByRole("button", { name: "연결 닫기" }));
   expect(session.closed).toBe(true);
   expect(status()).toHaveTextContent("닫힘");
+  expect(document.querySelector("[data-live]")).toBeNull();
 });
 
 it("leaving_the_panel_closes_the_connection", async () => {

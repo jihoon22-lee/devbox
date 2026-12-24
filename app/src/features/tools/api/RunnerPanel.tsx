@@ -133,7 +133,7 @@ export function RunnerPanel({
       )
       .join(", ");
   return (
-    <div className={s.pane}>
+    <div className={s.pane} data-live={running || undefined}>
       <RunPlanView entries={order} disabled={running} onReorder={(next) => setIds(next.map((entry) => entry.id))} />
       <div className={s.bar}>
         <label className={s.bar}>

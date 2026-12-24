@@ -8,7 +8,7 @@ import { useKept } from "../../../workbench/kept";
 import type { AgentTask } from "../model";
 import s from "./Detail.module.css";
 import { useAgentResult } from "./data";
-import { markSending, useDrafts, useSending } from "./drafts";
+import { composingDrafts, markSending, useDrafts, useSending } from "./drafts";
 
 export { useDrafts } from "./drafts";
 export function Compose({
@@ -40,7 +40,7 @@ export function Compose({
   const waiting = agentState === "waiting";
   // Waiting with a live tool, the action row's [터미널에서 응답] is the one primary action: [보내기] does not look like one.
   const answerInTerminal = waiting && !disabled;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Changing the target cancels its queued composition intent.
+  // Changing the target cancels its queued composition intent.
   useEffect(() => {
     lifetime.current++;
     composing.current = false;
@@ -49,6 +49,7 @@ export function Compose({
     return () => {
       lifetime.current++;
       queued.current = false;
+      composingDrafts.delete(agentId);
     };
   }, [agentId]);
   useEffect(() => {
@@ -113,9 +114,11 @@ export function Compose({
         onChange={(event) => useDrafts.getState().set(agentId, event.target.value)}
         onCompositionStart={() => {
           composing.current = true;
+          composingDrafts.add(agentId);
         }}
         onCompositionEnd={(event) => {
           composing.current = false;
+          composingDrafts.delete(agentId);
           const value = event.currentTarget.value;
           useDrafts.getState().set(agentId, value);
           if (!queued.current) return;

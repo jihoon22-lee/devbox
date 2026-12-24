@@ -122,7 +122,11 @@ export function GrpcPanel({ roots }: { roots: RootChoice[] }) {
   const latest = calls[0];
   const shownNotice = notice ?? profile.notice;
   return (
-    <section className={s.pane} aria-label="gRPC">
+    <section
+      className={s.pane}
+      aria-label="gRPC"
+      data-live={calls.some((call) => call.status === "running") || undefined}
+    >
       <ProfileFiles roots={roots} suffix={GRPC_FILE_SUFFIX} label="gRPC 파일" onOpen={(r, p) => void open(r, p)} />
       {blocked && (
         <Banner

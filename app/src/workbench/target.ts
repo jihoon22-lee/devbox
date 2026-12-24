@@ -53,7 +53,7 @@ export const validId = (value: unknown): value is string =>
 /** Notes follow the same rules for path parts as project files, and are Markdown. */
 function validDocument(root: unknown, path: unknown): boolean {
   if (root !== "vault") return validCodeKey({ root, path });
-  return validCodeKey({ root: "project:_", path }) && String(path).endsWith(".md");
+  return validCodeKey({ root: "project:_", path }) && /\.md$/i.test(String(path));
 }
 
 /** `undefined` for a wrong shape; a kind this version does not know is kept as `unknown`. */

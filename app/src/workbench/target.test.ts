@@ -67,6 +67,8 @@ describe("targets", () => {
 
   test("notes and project files are both documents", () => {
     expect(parseTarget({ kind: "document", root: "vault", path: "dir/a.md" })).toBeDefined();
+    // The daemon takes the extension in any case.
+    expect(parseTarget({ kind: "document", root: "vault", path: "README.MD" })).toBeDefined();
     expect(parseTarget({ kind: "document", root: "project:p", path: "src/a.ts" })).toBeDefined();
     expect(parseTarget({ kind: "terminal", id: "x".repeat(256) })).toBeDefined();
   });

@@ -306,6 +306,33 @@ test("another list asks only for typing in the list, and a task or an overlay ne
     resetWorkbench();
   }
 });
+test("text from a popout asks first while the tools pane holds a connection or a run", () => {
+  const send = vi.fn();
+  const off = registerTransformsNavigation(send);
+  let prompt: MainNavigationPrompt | undefined;
+  const stop = receiveMainNavigation(vi.fn(), (request) => {
+    prompt = request;
+  });
+  const live = document.body.appendChild(document.createElement("section"));
+  live.setAttribute("data-live", "true");
+  try {
+    openMainEvent({ text: "selected", source: "log" });
+    expect(prompt).toMatchObject({ confirmLabel: "변환 도구에서 열기" });
+    expect(send).not.toHaveBeenCalled();
+    prompt!.answer(false);
+    prompt = undefined;
+    live.remove();
+    openMainEvent({ text: "selected", source: "log" });
+    expect(prompt).toBeUndefined();
+    expect(send).toHaveBeenCalledOnce();
+  } finally {
+    stop();
+    off();
+    live.remove();
+    useTransformHandoff.setState({ pending: undefined });
+  }
+});
+
 function openMainEvent(detail: unknown) {
   window.dispatchEvent(new CustomEvent("devbox://open-main", { detail, cancelable: true }));
 }

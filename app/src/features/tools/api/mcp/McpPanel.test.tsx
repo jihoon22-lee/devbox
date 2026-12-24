@@ -163,6 +163,7 @@ it("tool_calls_wait_for_ready_and_send_arguments_verbatim", async () => {
     }),
   );
   await screen.findByText(/fixture/);
+  expect(document.querySelector("[data-live]")).not.toBeNull();
   expect(screen.getByRole("button", { name: "도구" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("button", { name: "리소스" })).toHaveAttribute("aria-pressed", "false");
   await waitFor(() => expect(session.sent).toHaveLength(1));
@@ -181,6 +182,7 @@ it("tool_calls_wait_for_ready_and_send_arguments_verbatim", async () => {
   expect(await screen.findByRole("region", { name: "MCP 결과" })).toHaveTextContent("echoed");
   await user.click(screen.getByRole("button", { name: "연결 닫기" }));
   expect(session.closed).toBe(true);
+  expect(document.querySelector("[data-live]")).toBeNull();
   view.unmount();
 });
 
