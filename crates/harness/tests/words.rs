@@ -1,5 +1,5 @@
-//! The words both fake tools know: each is a real process behind its own adapter, and the same
-//! instruction makes the same common events with either.
+//! The words every fake tool knows: each is a real process behind its own adapter, and the same
+//! instruction makes the same common events with all of them, but for what a tool cannot do.
 #![cfg(unix)]
 
 use devbox_harness::adapter::*;
@@ -126,18 +126,28 @@ fn transcript(family: Family) -> Vec<(&'static str, Vec<String>)> {
     std::fs::write(place.folder().join("say.json"), say.to_string()).expect("say");
     let mut live = Live::open(&place, "f-1", None);
     live.opened();
+    let question = if family == Family::OpenCode {
+        "q0"
+    } else {
+        "q1"
+    };
     let fields = ChatAnswer::Fields {
         fields: vec![FieldAnswer {
-            name: "q1".into(),
+            name: question.into(),
             values: vec!["빨강".into()],
         }],
+    };
+    let refuse = match family {
+        // A refusal ends their turn, and is offered as what it does.
+        Family::OpenCode | Family::Antigravity => ChatChoice::RefuseAndStop,
+        _ => ChatChoice::Refuse,
     };
     let words = [
         ("run: echo hi", Some(choice(ChatChoice::AllowOnce))),
         ("run: echo no; exit 3", Some(choice(ChatChoice::AllowOnce))),
-        ("run: touch refused", Some(choice(ChatChoice::Refuse))),
+        ("run: touch refused", Some(choice(refuse))),
         ("patch: a.txt", Some(choice(ChatChoice::AllowOnce))),
-        ("patch: a.txt", Some(choice(ChatChoice::Refuse))),
+        ("patch: a.txt", Some(choice(refuse))),
         ("patch: a.txt", Some(choice(ChatChoice::AllowOnce))),
         ("ask", Some(fields)),
         ("slow: 0.6", None),
@@ -160,7 +170,8 @@ fn transcript(family: Family) -> Vec<(&'static str, Vec<String>)> {
                     Family::Codex => &[false, false],
                     // Every question has to be answered and has something to pick.
                     Family::Claude => &[true],
-                    family => unreachable!("{family:?} has no words yet"),
+                    // The same, but it can go without an answer.
+                    Family::OpenCode | Family::Antigravity => &[false],
                 };
                 assert_eq!(required(&before), wanted, "{family:?}");
             }
@@ -268,8 +279,9 @@ fn a_word_listens_while_it_works() {
                 "{family:?} {word}: {ended:?}"
             );
         }
-        // Claude Code answers in a turn of its own: see its own tests.
-        if family == Family::Claude {
+        // Claude Code answers in a turn of its own: see its own tests. OpenCode and Antigravity
+        // answer once they have said what they were saying: see `acp.rs`.
+        if !BOTH.contains(&family) {
             continue;
         }
         // And it goes on with the next one.
@@ -376,8 +388,7 @@ fn the_settings_in_use_are_told() {
         let (usual, other) = match family {
             Family::Synthetic => ("small", "large"),
             Family::Codex => ("fake-model", "fake-other"),
-            Family::Claude => unreachable!("an instruction names no model"),
-            family => unreachable!("{family:?} has no words yet"),
+            _ => unreachable!("an instruction names no model"),
         };
         if family == Family::Codex {
             let model = |name: &str, is_default: bool| {
@@ -465,6 +476,13 @@ fn work_after(live: &mut Live, turn: &[Event]) -> Vec<ChatWork> {
     told.unwrap_or_else(|| live.work())
 }
 
+/// The command that a word left running last.
+fn spawned(place: &Place) -> Option<u64> {
+    let record = place.record();
+    let mut lines = record.iter().rev();
+    lines.find_map(|line| line["spawned"].as_u64())
+}
+
 #[test]
 fn a_command_that_stays_is_one_piece_of_work_until_it_is_ended() {
     for family in ALL {
@@ -479,16 +497,15 @@ fn a_command_that_stays_is_one_piece_of_work_until_it_is_ended() {
         );
         let work = work_after(&mut live, &events);
         assert_eq!(work.len(), 1, "{family:?}: {work:?}");
-        let pid = place
-            .record()
-            .iter()
-            .find_map(|line| line["spawned"].as_u64());
-        let pid = pid.expect("the sleep");
-        assert!(running(pid), "{family:?}");
+        let pid = spawned(&place);
+        assert_eq!(pid.is_some(), work[0].process, "{family:?}: {work:?}");
+        assert!(pid.is_none_or(running), "{family:?}");
         live.command(Command::EndWork {
             work: work[0].id.clone(),
         });
         assert_eq!(live.work(), [], "{family:?}");
+        // A subagent and a schedule are no commands: see `acp.rs`.
+        let Some(pid) = pid else { continue };
         let started = Instant::now();
         while running(pid) {
             assert!(started.elapsed() < PATIENCE, "{family:?}: the sleep stays");
@@ -499,12 +516,7 @@ fn a_command_that_stays_is_one_piece_of_work_until_it_is_ended() {
         live.say("stay: 60");
         let events = live.turn();
         assert_eq!(work_after(&mut live, &events).len(), 1, "{family:?}");
-        let pid = place
-            .record()
-            .iter()
-            .rev()
-            .find_map(|line| line["spawned"].as_u64());
-        let pid = pid.expect("the second sleep");
+        let pid = spawned(&place).expect("the second sleep");
         assert!(running(pid), "{family:?}");
         drop(live);
         let started = Instant::now();

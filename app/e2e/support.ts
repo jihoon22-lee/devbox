@@ -123,6 +123,10 @@ export class Stack {
   readonly codexHome = join(this.home, "codex");
   /** `CLAUDE_CONFIG_DIR`, for the tool of the profile "Claude Fake", for the same reason. */
   readonly claudeHome = join(this.home, "claude");
+  /** The script `opencode` of the profile "OpenCode Fake", and what its fake reads and writes. */
+  readonly opencodeHome = join(this.home, "opencode");
+  /** The same with `agy`, of the profile "Antigravity Fake". */
+  readonly antigravityHome = join(this.home, "antigravity");
   private readonly web: ReturnType<typeof endpoints>;
   private readonly workerCache?: ViteCache;
   private ownCache?: ViteCache;
@@ -208,12 +212,25 @@ export class Stack {
       };
       const codex = fake("codex");
       const claude = fake("claude");
+      const acp = quoted(resolve("../crates/harness/fixtures/acp/fake-acp.py"));
+      /** Unquoted: a command that Devbox cannot read as OpenCode itself leaves no permission to choose. */
+      const script = (program: string, as: string, folder: string) => {
+        mkdirSync(folder);
+        const path = join(fakeBin, program);
+        const call = `exec python3 -B ${acp} --as ${as} --dir ${quoted(folder)} "$@"`;
+        writeFileSync(path, `#!/bin/sh\n${call}\n`, { mode: 0o700 });
+        return path;
+      };
+      const opencode = script("opencode", "opencode", this.opencodeHome);
+      const antigravity = script("agy", "antigravity", this.antigravityHome);
       writeFileSync(
         join(config, "config.toml"),
         `[[agents.profiles]]\nid="fake"\nlabel="Fake"\ncommand=${JSON.stringify(command)}\nhooks="claude"\n` +
           `[[agents.profiles]]\nid="chat"\nlabel="Chat Fake"\ncommand=${JSON.stringify(chat)}\nhooks="synthetic"\n` +
           `[[agents.profiles]]\nid="codex-fake"\nlabel="Codex Fake"\ncommand=${JSON.stringify(codex)}\nhooks="codex"\n` +
-          `[[agents.profiles]]\nid="claude-fake"\nlabel="Claude Fake"\ncommand=${JSON.stringify(claude)}\nhooks="claude"\n`,
+          `[[agents.profiles]]\nid="claude-fake"\nlabel="Claude Fake"\ncommand=${JSON.stringify(claude)}\nhooks="claude"\n` +
+          `[[agents.profiles]]\nid="opencode-fake"\nlabel="OpenCode Fake"\ncommand=${JSON.stringify(opencode)}\nhooks="opencode"\n` +
+          `[[agents.profiles]]\nid="antigravity-fake"\nlabel="Antigravity Fake"\ncommand=${JSON.stringify(antigravity)}\nhooks="antigravity"\n`,
       );
       if (options.runtime) this.runtime = new RuntimeResources(this.instance, this.env);
     } catch (error) {

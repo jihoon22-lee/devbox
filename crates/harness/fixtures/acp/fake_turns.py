@@ -34,6 +34,7 @@ class OpenCodeTalk(Talk):
         ("reject", "reject_once", "Reject"),
     ]
     CANCELLED = {"stopReason": "cancelled", "_meta": {}}
+    QUESTION = ("Pick", "Which one?", {"bun": "fast", "npm": "slow"})
     asked = 0  # requests are numbered from 0 by the process
 
     def __init__(self, fake, id, folder):
@@ -95,11 +96,13 @@ class OpenCodeTalk(Talk):
             return
         reply = {**self.CANCELLED, "stopReason": reason}
         if run.calls and run.stopped != "term":
-            size = 100000 if self.fake.folder.conversations()[self.id]["model"] == "mock/m1" else 50000
-            self.update("usage_update", used=self.used, size=size, cost={"amount": 0, "currency": "USD"})
+            self.update("usage_update", used=self.used, size=self.size(), cost={"amount": 0, "currency": "USD"})
             output = 20 * run.calls
             reply["usage"] = {"inputTokens": run.input, "outputTokens": output, "totalTokens": run.input + output}
         self.fake.result(run.prompt, reply)
+
+    def size(self):
+        return 100000 if self.fake.folder.conversations()[self.id]["model"] == "mock/m1" else 50000
 
     def message(self):
         self.message_id = new_id("msg")
@@ -110,7 +113,7 @@ class OpenCodeTalk(Talk):
 
     def counted(self):
         self.count += 1
-        self.used = 1020 + self.count
+        self.used = self.full()
         self.run.calls += 1
         self.run.input += 1000 + self.count
 
@@ -212,14 +215,14 @@ class OpenCodeTalk(Talk):
         self.say("written")
 
     def on_ask(self):
-        choices = {"bun": "fast", "npm": "slow"}
+        header, question, choices = self.QUESTION
         listed = [{"label": name, "description": about} for name, about in choices.items()]
-        asked = {"question": "Which one?", "header": "Pick", "options": listed}
+        asked = {"question": question, "header": header, "options": listed}
         call = self.tool("question", "other", "question", {"questions": [asked]})
         choices = [{"const": name, "title": name, "description": about} for name, about in choices.items()]
         form = {"type": "object", "required": [], "properties": {
-            "q0": {"type": "string", "title": "Pick", "description": "Which one?", "oneOf": choices},
-            "q0_custom": {"type": "string", "title": "Pick (other)", "description": "Type your own answer"},
+            "q0": {"type": "string", "title": header, "description": question, "oneOf": choices},
+            "q0_custom": {"type": "string", "title": f"{header} (other)", "description": "Type your own answer"},
         }}
         id, OpenCodeTalk.asked = OpenCodeTalk.asked, OpenCodeTalk.asked + 1
         try:
@@ -233,8 +236,8 @@ class OpenCodeTalk(Talk):
         content = result["content"]
         said = ", ".join(content.values())
         self.done(call, {"answers": [list(content.values())], "truncated": False},
-                  f'User has answered your questions: "Which one?"="{said}".')
-        self.say("answered: " + json.dumps(content, ensure_ascii=False, sort_keys=True))
+                  f'User has answered your questions: "{question}"="{said}".')
+        self.go_on("answered: " + json.dumps(content, ensure_ascii=False, sort_keys=True))
 
     def on_fail(self, name):
         if name == "auth":
@@ -282,7 +285,7 @@ class OpenCodeTalk(Talk):
         self.child(child, "status", status="running")
         ticks = round(float(seconds) * 10)
         threading.Thread(target=self.tick, args=(child, ticks), daemon=True).start()
-        self.say("started")
+        self.go_on("started")
 
     def child(self, id, type, **fields):
         """Of a closed conversation nothing is told, though its subagents go on."""
@@ -317,6 +320,7 @@ class OpenCodeTalk(Talk):
 
 class AntigravityTalk(Talk):
     SIZE = 1048576
+    QUESTION = ("Which one?", ["bun", "npm"])
     asked = 1  # the first request of the process is number 2
 
     def __init__(self, fake, id, folder):
@@ -429,7 +433,7 @@ class AntigravityTalk(Talk):
         self.count += 1
         self.run.calls += 1
         self.run.input += 1000 + self.count
-        self.used = self.used if compacting else 1020 + self.count
+        self.used = self.used if compacting else self.full()
         ours = {"_meta": {"antigravity": {"turnUsage": self.usage(self.run)}}} if not self.run.own else {}
         self.update("usage_update", used=self.used, size=self.SIZE, **ours)
         self.lead, self.spoken = "\n\n", False
@@ -530,12 +534,14 @@ class AntigravityTalk(Talk):
 
     def on_ask(self):
         """Also without an answer the turn goes on."""
-        given = {"questions": [{"question": "Which one?", "options": ["bun", "npm"]}]}
+        question, names = self.QUESTION
+        given = {"questions": [{"question": question, "options": names}]}
         call = self.tool("ask_question", "other", "Run ask_question", given, status="pending")
-        choices = [{"const": "1", "title": "bun"}, {"const": "2", "title": "npm"}]
+        choices = [{"const": str(number), "title": name} for number, name in enumerate(names, 1)]
         form = {"type": "object", "properties": {
-            "q1": {"type": "string", "title": "Which one?", "oneOf": choices},
-            "q1_other": {"type": "string", "title": "Other", "description": "Optional free-form answer to: Which one?"},
+            "q1": {"type": "string", "title": question, "oneOf": choices},
+            "q1_other": {"type": "string", "title": "Other",
+                         "description": f"Optional free-form answer to: {question}"},
         }}
         try:
             result = self.ask("elicitation/create", toolCallId=call["toolCallId"], mode="form",

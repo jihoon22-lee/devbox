@@ -14,8 +14,8 @@ many lists of the models fail first). The fake writes received.jsonl (how each p
 got) and conversations.json there. Several processes may share D.
 The OPTIONS of agy are --dangerously-skip-permissions, --sandbox and those a conversation drops without a word:
 --model M, --effort E and --mode M.
-The text of an instruction says what the "model" does: see fake_turns.py. The recorded lines beside this folder,
-in opencode/ and antigravity/, are what every line here is held to.
+The text of an instruction says what the "model" does: see fake_turns.py, or fake_words.py with "words": true in
+fake.json. The recorded lines beside this folder, in opencode/ and antigravity/, are what every line here is held to.
 """
 
 import contextlib
@@ -31,6 +31,7 @@ import traceback
 sys.dont_write_bytecode = True  # the folder is a part of the repository
 from fake_talk import new_id, now  # noqa: E402
 from fake_turns import AntigravityTalk, OpenCodeTalk  # noqa: E402
+from fake_words import speaking  # noqa: E402
 
 VERSIONS = {"opencode": "2.6.3", "antigravity": "1.6.3"}
 SKIP = "--dangerously-skip-permissions"
@@ -53,6 +54,7 @@ class Folder:
     def __init__(self, path):
         self.path = path
         self.script = self.read("fake.json")
+        self.words = self.script.get("words") is True
 
     def read(self, name):
         try:
@@ -62,6 +64,8 @@ class Folder:
             return {}
 
     def received(self, entry):
+        if self.words:  # one record holds what several conversations were given
+            entry = {"folder": os.getcwd(), **entry}
         with open(os.path.join(self.path, "received.jsonl"), "ab", 0) as file:
             file.write((json.dumps(entry, ensure_ascii=False) + "\n").encode())
 
@@ -452,7 +456,7 @@ class Antigravity(Fake):
             raise Refused(SIGN_IN, "Authentication required")
         super().on_session_new(request, params)
         conversation = list(self.talks)[-1]
-        self.update(conversation, "usage_update", {"used": 0, "size": AntigravityTalk.SIZE})
+        self.update(conversation, "usage_update", {"used": 0, "size": self.Talk.SIZE})
 
     def on_session_resume(self, request, params):
         """In any folder. The settings go back to the tool's own."""
@@ -474,25 +478,30 @@ def version(folder, tool):
     return folder.script.get("version", VERSIONS[tool])
 
 
+def tool_of(folder, name):
+    tool = {"opencode": OpenCode, "antigravity": Antigravity}[name]
+    return speaking(tool) if folder.words else tool
+
+
 def list_models(folder, tool):
     if folder.lists() <= folder.script.get("failedLists", 0):
         print("Error: database is locked", file=sys.stderr)  # not recorded
         return 1
     if tool == "opencode":
-        print("\n".join(OpenCode.MODELS))
+        print("\n".join(tool_of(folder, tool).MODELS))
         return 0
     print("Fetching available models...", file=sys.stderr)
     if folder.script.get("signedOut"):
         print(UNSIGNED, file=sys.stderr)
         return 1
-    for model, (name, efforts) in Antigravity.MODELS.items():
+    for model, (name, efforts) in tool_of(folder, tool).MODELS.items():
         for effort in efforts:
             print(f"{model}-{effort}\t{pair_name(name, effort)}")
     return 0
 
 
 def serve(folder, tool, skips):
-    fake = {"opencode": OpenCode, "antigravity": Antigravity}[tool](folder, skips)
+    fake = tool_of(folder, tool)(folder, skips)
 
     def fault(failed):
         """A fault of the fake ends it: a test must not wait for a thread that is gone."""

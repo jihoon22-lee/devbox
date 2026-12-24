@@ -198,6 +198,9 @@ class Talk:
     def act(self, text):
         if self.run.stopped:
             raise Stopped
+        self.play(text)
+
+    def play(self, text):
         known = WORDS.fullmatch(text)
         if known:
             getattr(self, "on_" + known[1])(known[2])
@@ -205,6 +208,10 @@ class Talk:
             getattr(self, "on_" + text.strip("/"))()
         else:
             self.say(f"echo: {text}")
+
+    def full(self):
+        """How much of its context the conversation fills after this call of the model."""
+        return 1020 + self.count
 
     def say(self, *pieces, pause=0.0):
         """A message of the model, with a wait after every piece but the last."""

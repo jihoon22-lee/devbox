@@ -265,7 +265,7 @@ for (const tool of CHAT_TOOLS) {
       await expect(queue(page)).toContainText("touch b.txt");
       await allow(popup).focus();
       const pressed = await pressTooSoon(popup, "이번만 허용");
-      await log(page).getByRole("button", { name: "거절", exact: true }).click();
+      await tool.refuse(page);
       const buttons = await pressed();
       expect(buttons).toContain("이번만 허용");
       await expect(allow(popup)).toBeVisible();

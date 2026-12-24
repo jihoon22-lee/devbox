@@ -4,6 +4,9 @@
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Locator, Page } from "@playwright/test";
+import { queue } from "./chatQueue";
+import { log } from "./chatScreen";
 import type { Stack } from "./support";
 
 const SETTINGS = ["model", "effort", "permission"] as const;
@@ -18,7 +21,7 @@ export type Received =
   | { what: "instruct" | "steer"; text: string; command: boolean };
 
 export interface ChatTool {
-  name: "synthetic" | "codex" | "claude";
+  name: "synthetic" | "codex" | "claude" | "opencode" | "antigravity";
   /** As the start form names it. */
   profile: string;
   /** Whether it may take a text that begins with `/` for a command, so that the daemon does not send one. */
@@ -41,6 +44,8 @@ export interface ChatTool {
   };
   /** Writes the script of the tool, before it is started. */
   prepare(stack: Stack): void;
+  /** Refuses the open approval. What is reserved goes on after it. */
+  refuse(page: Page): Promise<void>;
   /** What the tool was given, in the order it came. `folder`: only by the conversations in that work folder. */
   received(stack: Stack, folder?: string): Received[];
 }
@@ -71,6 +76,14 @@ const CODEX_MODELS = MODELS.map(({ value, label, isDefault }) => ({
 }));
 /** This tool names a model by its value. The first one is its own. */
 const CLAUDE_MODELS = ["opus", "sonnet", REFUSES] as const;
+
+const press = (within: Locator, name: string) => within.getByRole("button", { name, exact: true }).click();
+const refuse = (page: Page) => press(log(page), "거절");
+/** For a tool whose answer ends with a refusal: its one button says so, and a stop holds what is reserved. */
+async function refuseAndStop(page: Page) {
+  await press(log(page), "거절하고 중단");
+  await press(queue(page), "계속");
+}
 
 /** The lines a tool wrote down. The last one may still be on its way. */
 function linesOf<Line extends { folder?: string }>(path: string, folder: string | undefined): Line[] {
@@ -221,6 +234,37 @@ function claude(lines: ClaudeLine[]): Received[] {
   });
 }
 
+interface AcpLine {
+  folder?: string;
+  line?: { method?: string; result?: object; params?: { prompt?: { text: string }[] } };
+}
+
+const writeWords = (folder: string) =>
+  writeFileSync(join(folder, "fake.json"), JSON.stringify({ words: true, commands: COMMANDS }));
+
+/** OpenCode and Antigravity. What goes into an answer of Antigravity is a prompt like any other. */
+function acp({ line }: AcpLine): Received[] {
+  // Without a method it is an answer to what the tool asked.
+  if (line?.result) return [{ what: "answer" }];
+  switch (line?.method) {
+    case "session/new":
+    case "session/resume":
+      return [{ what: "open" }];
+    case "session/cancel":
+      return [{ what: "interrupt" }];
+    case "session/prompt":
+    case "_session/steering": {
+      const text = line.params!.prompt!.map((part) => part.text).join("\n");
+      // Not an instruction: Devbox compacts the context with it.
+      if (text === "/compact") return [];
+      const what = line.method === "session/prompt" ? "instruct" : "steer";
+      // A text that begins with `/` is never sent as one.
+      return [{ what, text, command: text.startsWith("/") }];
+    }
+  }
+  return [];
+}
+
 export const CHAT_TOOLS: ChatTool[] = [
   {
     name: "synthetic",
@@ -237,6 +281,7 @@ export const CHAT_TOOLS: ChatTool[] = [
     },
     prepare: (stack) =>
       writeFileSync(stack.chatScript, JSON.stringify([{ on: "words", commands: COMMANDS, models: SYNTHETIC_MODELS }])),
+    refuse,
     received: (stack, folder) => synthetic(linesOf<SyntheticLine>(`${stack.chatScript}.received.jsonl`, folder)),
   },
   {
@@ -253,6 +298,7 @@ export const CHAT_TOOLS: ChatTool[] = [
     },
     prepare: (stack) =>
       writeFileSync(join(stack.codexHome, "fake.json"), JSON.stringify({ skills: COMMANDS, models: CODEX_MODELS })),
+    refuse,
     received: (stack, folder) =>
       linesOf<CodexLine>(join(stack.codexHome, "fake-received.jsonl"), folder).flatMap(codex),
   },
@@ -273,7 +319,24 @@ export const CHAT_TOOLS: ChatTool[] = [
         join(stack.claudeHome, "fake.json"),
         JSON.stringify({ words: true, commands: COMMANDS, models: CLAUDE_MODELS }),
       ),
+    refuse,
     received: (stack, folder) => claude(linesOf<ClaudeLine>(join(stack.claudeHome, "fake-received.jsonl"), folder)),
+  },
+  {
+    name: "opencode",
+    profile: "OpenCode Fake",
+    slashText: true,
+    prepare: (stack) => writeWords(stack.opencodeHome),
+    refuse: refuseAndStop,
+    received: (stack, folder) => linesOf<AcpLine>(join(stack.opencodeHome, "received.jsonl"), folder).flatMap(acp),
+  },
+  {
+    name: "antigravity",
+    profile: "Antigravity Fake",
+    slashText: true,
+    prepare: (stack) => writeWords(stack.antigravityHome),
+    refuse: refuseAndStop,
+    received: (stack, folder) => linesOf<AcpLine>(join(stack.antigravityHome, "received.jsonl"), folder).flatMap(acp),
   },
 ];
 
