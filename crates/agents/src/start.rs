@@ -4,6 +4,10 @@ use crate::plan::sh_quote;
 use crate::profile::Hooks;
 use devbox_core::agent_scope::AgentScope;
 
+#[path = "start_opencode.rs"]
+mod opencode;
+pub(crate) use opencode::STANDALONE_MARK;
+
 pub struct StartPlan {
     pub devbox: String,
     pub instance: String,
@@ -76,6 +80,12 @@ pub fn render_start_script(p: &StartPlan) -> String {
         // The CLI found for this task, and the interpreter its `#!/usr/bin/env` line names.
         Some(dir) => s.push_str(&format!("export PATH={}:\"$PATH\"\n", sh_quote(dir))),
         None => {}
+    }
+    // Asked before the plugin is configured, so the question loads nothing of devbox's.
+    if p.hooks == Hooks::Opencode {
+        let (lines, option) = opencode::server_choice(&tool, &p.phase_file);
+        s.push_str(&lines);
+        tool.push_str(option);
     }
     if let (Hooks::Opencode, Some(plugin)) = (p.hooks, &p.hook_file) {
         // opencode merges this into the user's own config, so their plugins still load.
@@ -416,14 +426,14 @@ mod tests {
         let mut p = plan();
         p.hooks = Hooks::Opencode;
         p.tool_command = "opencode".into();
-        p.hook_file = Some("/d/agent-hooks/opencode-plugin-0123456789abcdef.ts".into());
+        p.hook_file = Some("/d/agent-hooks/opencode-plugin-0123456789abcdef".into());
         p
     }
     #[test]
     fn opencode_launch_exports_plugin_config_and_uses_prompt_equals() {
         let s = render_start_script(&opencode_plan());
-        let config = r#"export OPENCODE_CONFIG_CONTENT='{"plugin":["file:///d/agent-hooks/opencode-plugin-0123456789abcdef.ts"]}'"#;
-        let tool = r#"opencode --prompt="$(cat '/d/prompt.md')""#;
+        let config = r#"export OPENCODE_CONFIG_CONTENT='{"plugin":["file:///d/agent-hooks/opencode-plugin-0123456789abcdef"]}'"#;
+        let tool = r#"opencode $standalone --prompt="$(cat '/d/prompt.md')""#;
         let (before, after) = s.split_once(config).expect("plugin config line");
         assert!(before.contains("printf 'tool\\n'"), "after setup: {s}");
         assert!(after.contains(tool), "{s}");
@@ -436,9 +446,9 @@ mod tests {
         p.hook_file = None;
         assert!(!render_start_script(&p).contains("OPENCODE_CONFIG_CONTENT"));
         // Characters a URL or JSON would misread are percent-encoded.
-        p.hook_file = Some("/d/it's a #1 100% \"폴더\"?/opencode-plugin-x.ts".into());
+        p.hook_file = Some("/d/it's a #1 100% \"폴더\"?/opencode-plugin-x".into());
         assert!(render_start_script(&p).contains(
-            r#"{"plugin":["file:///d/it%27s%20a%20%231%20100%25%20%22%ED%8F%B4%EB%8D%94%22%3F/opencode-plugin-x.ts"]}"#
+            r#"{"plugin":["file:///d/it%27s%20a%20%231%20100%25%20%22%ED%8F%B4%EB%8D%94%22%3F/opencode-plugin-x"]}"#
         ));
     }
     #[test]
@@ -446,14 +456,14 @@ mod tests {
         let mut p = opencode_plan();
         p.resume_session = Some("ses_9".into());
         let s = render_start_script(&p);
-        assert!(s.contains("-- opencode -s 'ses_9'\n"), "{s}");
+        assert!(s.contains("-- opencode $standalone -s 'ses_9'\n"), "{s}");
         assert!(s.contains("export OPENCODE_CONFIG_CONTENT="), "{s}");
         assert!(!s.contains("--prompt") && !s.contains("$(cat"), "{s}");
         // A resume without a known session opens the tool with neither argument.
         p.resume_session = None;
         p.prompt_file = None;
         let s = render_start_script(&p);
-        assert!(s.contains("-- opencode\n"), "{s}");
+        assert!(s.contains("-- opencode $standalone\n"), "{s}");
     }
     #[test]
     fn resume_and_custom_profiles_have_no_prompt_argument() {
@@ -476,6 +486,9 @@ mod tests {
 #[cfg(test)]
 #[path = "start_antigravity_tests.rs"]
 mod antigravity_tests;
+#[cfg(all(test, unix))]
+#[path = "start_opencode_tests.rs"]
+mod opencode_tests;
 #[cfg(test)]
 #[path = "start_pi_tests.rs"]
 mod pi_tests;

@@ -120,10 +120,11 @@ impl AgentsService {
                 .into()
             })
     }
-    /// The file a session loads devbox's connection from: the Claude settings, the opencode
-    /// plugin or the pi extension, content-addressed under `agent-hooks/`. Codex takes an
-    /// argument instead.
+    /// What a session loads devbox's connection from: the Claude settings or the pi extension, or
+    /// the folder whose `index.ts` is the opencode plugin (opencode 2 loads no plugin file),
+    /// content-addressed under `agent-hooks/`. Codex takes an argument instead.
     pub(crate) async fn hook_file(&self, hooks: Hooks) -> Result<Option<String>> {
+        // The last of each is the extension of a file, or the file name in a folder.
         let (stem, ext, body) = match hooks {
             // A changed devbox path gets a new file; running sessions keep their old one,
             // including the pre-content-addressed `claude.json`.
@@ -134,7 +135,7 @@ impl AgentsService {
             ),
             Hooks::Opencode => (
                 "opencode-plugin",
-                "ts",
+                "index.ts",
                 crate::plugin_event::OPENCODE_PLUGIN.to_owned(),
             ),
             Hooks::Pi => (
@@ -148,7 +149,10 @@ impl AgentsService {
         let dir = self.paths.data_dir.join("agent-hooks");
         let path = tokio::task::spawn_blocking(move || -> std::io::Result<std::path::PathBuf> {
             private_dir(&dir)?;
-            crate::artifacts::write_artifact(&dir, stem, ext, &body)
+            match hooks {
+                Hooks::Opencode => crate::artifacts::write_artifact_folder(&dir, stem, ext, &body),
+                _ => crate::artifacts::write_artifact(&dir, stem, ext, &body),
+            }
         })
         .await
         .map_err(|e| internal("agent hooks", e))?

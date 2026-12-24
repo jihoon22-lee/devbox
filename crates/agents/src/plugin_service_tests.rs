@@ -266,6 +266,24 @@ async fn closing_retries_a_failed_opencode_export_once() {
     assert_eq!(calls(), 4);
 }
 
+/// opencode 2 has no `export`: its launch leaves a mark, and its tokens stay unknown.
+#[tokio::test]
+async fn opencode_2_is_never_asked_to_export_its_session() {
+    let f = Fixture::new().await;
+    fake_opencode(&f);
+    opencode_session(&f, "ses_taskroot").await;
+    let data = f.svc.paths.data_dir.join("agents/a");
+    fs::create_dir_all(&data).expect("owned task folder");
+    fs::write(data.join(crate::start::STANDALONE_MARK), "").expect("owned mark");
+    for _ in 0..2 {
+        let usage = f.svc.usage("a").await.expect("usage");
+        assert_eq!((usage.tokens, usage.truncated), (None, false));
+    }
+    let closing = f.svc.closure_usage("a").await;
+    assert_eq!((closing.tokens, closing.truncated), (None, false));
+    assert!(!f.root.path().join("calls").exists(), "nothing was run");
+}
+
 #[tokio::test]
 async fn an_opencode_question_waits_with_the_question_copy() {
     let f = Fixture::new().await;

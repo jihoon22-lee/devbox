@@ -244,6 +244,11 @@ impl AgentsService {
         if !runs_opencode {
             return AgentUsage::default();
         }
+        // opencode 2 has no `export`: its tokens stay unknown, and nothing is run for them.
+        let task_data = self.paths.data_dir.join("agents").join(&task.id);
+        if task_data.join(crate::start::STANDALONE_MARK).exists() {
+            return AgentUsage::default();
+        }
         if let Some(usage) = self.exports.get(&task.id, session, closing) {
             return usage;
         }

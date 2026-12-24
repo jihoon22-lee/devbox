@@ -1,0 +1,123 @@
+use super::tests::plan;
+use super::*;
+use std::{fs, path::Path, process::Command};
+
+/// An opencode that answers `--help` with or without `--standalone`, noting what that question
+/// could see, and otherwise notes the arguments of its launch.
+fn fake(root: &Path, has_standalone: bool) -> String {
+    let tool = root.join("opencode");
+    let option = if has_standalone {
+        "  --standalone  Run without the shared server"
+    } else {
+        "  --port  Port to listen on"
+    };
+    let help = root.join("help-env");
+    let args = root.join("args");
+    devbox_test_support::write_executable(
+        &tool,
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = --help ]; then printf '%s\\n' \"${{DEVBOX_AGENT_ID-unset}} ${{DEVBOX_AGENT_LAUNCH-unset}} ${{OPENCODE_CONFIG_CONTENT-unset}}\" >> {help}; printf '%s\\n' {option} >&2; exit 0; fi\nfor arg; do printf '%s\\n' \"$arg\"; done > {args}\nprintf '%s' \"$DEVBOX_AGENT_ID\" > {id}\n",
+            help = sh_quote(help.to_str().expect("UTF-8")),
+            args = sh_quote(args.to_str().expect("UTF-8")),
+            option = sh_quote(option),
+            id = sh_quote(root.join("tool-id").to_str().expect("UTF-8")),
+        ),
+    );
+    sh_quote(tool.to_str().expect("UTF-8"))
+}
+
+struct Ran {
+    args: String,
+    help: Option<String>,
+    marked: bool,
+}
+
+fn run(root: &Path, p: &StartPlan) -> Ran {
+    for file in ["args", "help-env"] {
+        let _ = fs::remove_file(root.join(file));
+    }
+    let script = root.join("start.sh");
+    fs::write(&script, render_start_script(p)).expect("owned script");
+    let output = Command::new("/bin/bash")
+        .arg(&script)
+        .env("PATH", "/usr/bin:/bin")
+        .env_remove("OPENCODE_CONFIG_CONTENT")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("owned script runs");
+    assert!(output.status.success(), "{output:?}");
+    Ran {
+        args: fs::read_to_string(root.join("args")).expect("tool arguments"),
+        help: fs::read_to_string(root.join("help-env")).ok(),
+        marked: root.join(STANDALONE_MARK).exists(),
+    }
+}
+
+fn opencode(root: &Path, command: String) -> StartPlan {
+    let devbox = root.join("devbox");
+    devbox_test_support::write_executable(&devbox, "#!/bin/sh\nexit 0\n");
+    let prompt = root.join("prompt.md");
+    fs::write(&prompt, "fix it").expect("owned prompt");
+    let mut p = plan();
+    p.devbox = devbox.to_string_lossy().into_owned();
+    p.workdir = root.to_string_lossy().into_owned();
+    p.phase_file = root.join("phase").to_string_lossy().into_owned();
+    p.setup = vec![];
+    p.use_scope = false;
+    p.hooks = Hooks::Opencode;
+    p.tool_command = command;
+    p.hook_file = Some("/d/agent-hooks/opencode-plugin-0123456789abcdef".into());
+    p.prompt_file = Some(prompt.to_string_lossy().into_owned());
+    p
+}
+
+#[test]
+fn a_start_and_a_resume_add_standalone_only_when_the_help_names_it() {
+    for has in [true, false] {
+        let root = tempfile::tempdir().expect("owned folder");
+        let mut p = opencode(root.path(), fake(root.path(), has));
+        let flag = if has { "--standalone\n" } else { "" };
+        let ran = run(root.path(), &p);
+        assert_eq!(ran.args, format!("{flag}--prompt=fix it\n"), "{has}");
+        // Asked once, with neither the task's names nor the plugin.
+        assert_eq!(ran.help.as_deref(), Some("unset unset unset\n"), "{has}");
+        assert_eq!(ran.marked, has);
+        // The tool itself still gets the task's id.
+        let id = fs::read_to_string(root.path().join("tool-id")).expect("tool id");
+        assert_eq!(id, "a1");
+        p.resume_session = Some("ses_9".into());
+        p.prompt_file = None;
+        assert_eq!(run(root.path(), &p).args, format!("{flag}-s\nses_9\n"));
+    }
+}
+
+#[test]
+fn an_older_tool_after_a_newer_one_clears_the_mark() {
+    let root = tempfile::tempdir().expect("owned folder");
+    let p = opencode(root.path(), fake(root.path(), true));
+    assert!(run(root.path(), &p).marked);
+    fake(root.path(), false);
+    assert!(!run(root.path(), &p).marked);
+}
+
+#[test]
+fn a_command_that_already_chooses_its_server_is_not_asked_or_changed() {
+    for chosen in ["--standalone", "--server http://x", "--server=http://x"] {
+        let root = tempfile::tempdir().expect("owned folder");
+        let command = format!("{} {chosen}", fake(root.path(), true));
+        let mut p = opencode(root.path(), command);
+        p.prompt_file = None;
+        let ran = run(root.path(), &p);
+        let expected: String = chosen.split(' ').map(|a| format!("{a}\n")).collect();
+        assert_eq!(ran.args, expected);
+        assert_eq!(ran.help, None, "{chosen}");
+        // Only opencode 2 has either option.
+        assert!(ran.marked, "{chosen}");
+    }
+}
+
+#[test]
+fn other_tools_are_never_asked() {
+    let s = render_start_script(&plan());
+    assert!(!s.contains("--help") && !s.contains("standalone"), "{s}");
+}
