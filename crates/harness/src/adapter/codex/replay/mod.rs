@@ -280,6 +280,7 @@ pub(super) fn replay(name: &str, play: &Play<'_>) -> Replay {
         unsettled: play.unsettled.iter().map(|id| (*id).to_owned()).collect(),
         ignored: Vec::new(),
         client: "0.0.0".into(),
+        program: String::new(),
     };
     let ahead = lines
         .iter()

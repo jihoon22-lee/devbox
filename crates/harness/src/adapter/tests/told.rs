@@ -14,7 +14,8 @@ fn families() -> impl Iterator<Item = Family> {
         Family::Synthetic => Some(Family::Antigravity),
         Family::Antigravity => Some(Family::OpenCode),
         Family::OpenCode => Some(Family::Pi),
-        Family::Pi => None,
+        Family::Pi => Some(Family::Omp),
+        Family::Omp => None,
     })
 }
 

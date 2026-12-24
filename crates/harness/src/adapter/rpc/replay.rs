@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 const FRESH: &str = "f1111111-2222-4333-8444-555555555555";
 /// For a run that answers but has no opening `get_state`.
 const MADE_FILE: &str = "/fixture/1/made.jsonl";
+/// The file of a resumed Oh My Pi run that has no opening `get_state`.
+const NO_FILE: &str = "/fixture/1/nope.jsonl";
 
 #[derive(Default)]
 pub(in crate::adapter) struct Play<'a> {
@@ -60,6 +62,7 @@ impl Replay {
 fn folder_of(family: Family) -> PathBuf {
     let version = match family {
         Family::Pi => "pi/1.10.0",
+        Family::Omp => "omp/19.8.0",
         Family::Codex | Family::Synthetic => panic!("no traces of this kind for {family:?}"),
     };
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -153,11 +156,21 @@ pub(in crate::adapter) fn default_open(family: Family, name: &str, from: usize) 
         shown: Vec::new(),
         unsettled: Vec::new(),
         client: "0.0.0".into(),
+        program: String::new(),
     };
-    if state["messageCount"].as_u64().unwrap_or(0) > 0 {
+    let mut held = (state["messageCount"].as_u64().unwrap_or(0) > 0)
+        .then(|| (text(&state["sessionId"]), text(&state["sessionFile"])));
+    // Oh My Pi resumed a conversation and did not say which.
+    if state.is_null()
+        && let Some(args) = run[0].1["msg"]["spawn"]["args"].as_array()
+        && let Some(at) = args.iter().position(|arg| arg == "--resume")
+    {
+        held = Some((text(&args[at + 1]), NO_FILE.into()));
+    }
+    if let Some((id, file)) = held {
         let record = crate::adapter::rpc::Record {
-            id: text(&state["sessionId"]),
-            file: text(&state["sessionFile"]).into(),
+            id,
+            file: file.into(),
             folder,
         };
         open.conversation = Some(Conversation {
@@ -189,6 +202,10 @@ impl Held {
             }
             Some("set_thinking_level") => {
                 if let Some(level) = self.level.take() {
+                    // Only Oh My Pi says what was configured, and its state has the field.
+                    if self.state.get("configuredThinkingLevel").is_some() {
+                        self.state["configuredThinkingLevel"] = level.clone();
+                    }
                     self.state["thinkingLevel"] = level;
                 }
             }
@@ -199,6 +216,8 @@ impl Held {
 
 struct Run<'a> {
     family: Family,
+    /// The id of the conversation the adapter asks for.
+    asked: String,
     adapter: Box<dyn Adapter>,
     contract: Contract,
     reload: bool,
@@ -228,10 +247,12 @@ enum Next {
 }
 
 impl Run<'_> {
+    /// Whether the tool said anything it could be asked after.
     fn has_responses(&self) -> bool {
-        self.lines
-            .iter()
-            .any(|(_, line)| line["dir"] == "in" && line["msg"]["type"] == "response")
+        self.lines.iter().any(|(_, line)| {
+            let kind = &line["msg"]["type"];
+            line["dir"] == "in" && (kind == "response" || kind == "ready")
+        })
     }
 
     /// Whether the rest of the run has a response to `command` that no waiting command takes.
@@ -263,13 +284,15 @@ impl Run<'_> {
             "get_state" if !opening => reply(true, self.held.state.clone()),
             "get_state" if self.opening.is_some() || !self.has_responses() => None,
             "get_state" => {
-                let id = sent_id(&self.replay.args).unwrap_or(FRESH);
+                let id = &self.asked;
                 self.held.state = json!({
                     "model": {"provider": "mock", "id": "mock-a"}, "thinkingLevel": "medium",
                     "sessionId": id, "sessionFile": MADE_FILE, "messageCount": 0,
                 });
                 reply(true, self.held.state.clone())
             }
+            // Not in every recording of Oh My Pi.
+            "set_event_filter" if !self.recorded(command) => reply(true, Value::Null),
             "set_model" | "set_thinking_level" if !converted => {
                 if command == "set_thinking_level" {
                     self.held.level = Some(sent["level"].clone());
@@ -284,6 +307,25 @@ impl Run<'_> {
             _ if converted || self.recorded(command) => None,
             _ => reply(false, Value::Null),
         }
+    }
+
+    /// Pi says the level as `level`; Oh My Pi what is set and what it then is.
+    fn level_changed(&mut self, msg: &Value) {
+        let state = &mut self.held.state;
+        if self.family == Family::Omp {
+            let configured = &msg["configured"];
+            let level = &msg["thinkingLevel"];
+            let set = if configured.is_null() {
+                level
+            } else {
+                configured
+            };
+            state["configuredThinkingLevel"] = set.clone();
+            state["thinkingLevel"] = level.clone();
+        } else {
+            state["thinkingLevel"] = msg["level"].clone();
+        }
+        self.held.level = None;
     }
 
     fn step(&mut self, input: Input<'_>, line: usize) {
@@ -371,10 +413,13 @@ impl Run<'_> {
     }
 }
 
-/// The id the arguments ask for.
-fn sent_id(args: &[String]) -> Option<&str> {
-    let at = args.iter().position(|arg| arg == "--session-id")?;
-    args.get(at + 1).map(String::as_str)
+/// The id `open` asks for: of the record of a used conversation, else the fresh one.
+fn asked_id(open: &Open) -> String {
+    let used = open.conversation.as_ref().is_some_and(|c| c.used);
+    let record = used.then(|| crate::adapter::rpc::Record::of(open).ok().flatten());
+    record
+        .flatten()
+        .map_or_else(|| open.fresh.clone(), |record| record.id)
 }
 
 fn out(bytes: &[u8]) -> Input<'_> {
@@ -394,10 +439,12 @@ pub(in crate::adapter) fn replay(family: Family, name: &str, play: &Play<'_>) ->
         .unwrap_or_else(|| default_open(family, name, spawn));
     let args = tool(family).arguments(&open);
     let generation = open.generation;
+    let asked = asked_id(&open);
     let adapter = tool(family).open(open);
     let saved = adapter.save();
     let mut run = Run {
         family,
+        asked,
         adapter,
         contract: Contract::default(),
         reload: play.reload,
@@ -441,8 +488,7 @@ pub(in crate::adapter) fn replay(family: Family, name: &str, play: &Play<'_>) ->
                     run.response(at, msg)
                 } else {
                     if msg["type"] == "thinking_level_changed" {
-                        run.held.state["thinkingLevel"] = msg["level"].clone();
-                        run.held.level = None;
+                        run.level_changed(msg);
                     }
                     Some(msg.clone())
                 };

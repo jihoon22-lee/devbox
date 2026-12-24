@@ -28,6 +28,16 @@ pub struct Model {
     /// Pi: what each level is sent as; `null` hides it.
     #[serde(deserialize_with = "odd")]
     pub thinking_level_map: BTreeMap<String, Option<String>>,
+    /// Oh My Pi: the levels, besides "off" and "auto".
+    #[serde(deserialize_with = "odd")]
+    pub thinking: Option<Thinking>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Thinking {
+    #[serde(deserialize_with = "odd")]
+    pub efforts: Vec<String>,
 }
 
 impl Model {

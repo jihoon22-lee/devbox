@@ -1,4 +1,249 @@
+//! `omp --mode rpc-ui`: JSON lines over pipes, one conversation per process.
+
+mod open;
+mod own;
 pub mod trust;
 
 #[cfg(test)]
+mod open_tests;
+#[cfg(test)]
+mod own_tests;
+#[cfg(test)]
 mod trust_tests;
+
+use super::rpc::Complaint;
+use super::rpc::dialogs::Dialogs;
+use super::rpc::pipe::Pipe;
+use super::rpc::settings::Settings;
+use super::rpc::talk::Talk;
+use super::{
+    Adapter, ChatFeatures, Command, Event, FolderSettings, Helper, Input, Open, Place, ProcessStep,
+    Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles,
+};
+use crate::model::{Applies, PermissionChoice, SettingKey};
+use serde::{Deserialize, Serialize};
+use std::io;
+use std::path::PathBuf;
+use std::time::Duration;
+
+const VERSION: u32 = 1;
+pub const OMP_MIN_VERSION: &str = "19.8.0";
+/// What omp was seen to do with `OMP_MIN_VERSION`.
+const SUPPORT: [(SupportItem, Support); 11] = {
+    use Support::{No, Unknown, Yes};
+    use SupportItem::*;
+    [
+        (Approval, Yes),
+        (Question, Yes),
+        (Interrupt, Yes),
+        (Steer, Yes),
+        (Resume, Yes),
+        (History, No),
+        (Commands, Yes),
+        (Context, Yes),
+        (Compact, Yes),
+        (Work, Yes),
+        (Delegation, Unknown),
+    ]
+};
+
+pub struct Omp;
+
+impl Tool for Omp {
+    fn support(&self) -> &'static [(SupportItem, Support)] {
+        &SUPPORT
+    }
+
+    fn features(&self) -> ChatFeatures {
+        ChatFeatures {
+            steer: true,
+            compact: true,
+            slash_text: true,
+            work: true,
+        }
+    }
+
+    fn recall(&self, open: &mut Open, place: &Place<'_>) -> io::Result<()> {
+        open::recall(open, place);
+        Ok(())
+    }
+
+    /// omp loads the `.env` of the folder it starts in.
+    fn start_apart(&self, trust: FolderSettings) -> bool {
+        trust != FolderSettings::Use
+    }
+
+    fn helpers(&self) -> &'static [Helper] {
+        &[Helper {
+            name: "omp daemon",
+            children: true,
+            work: Some("omp"),
+        }]
+    }
+
+    fn arguments(&self, open: &Open) -> Vec<String> {
+        open::arguments(open)
+    }
+
+    fn trust_files(&self, place: &Place<'_>) -> io::Result<TrustFiles> {
+        trust::files(place)
+    }
+
+    fn permissions(
+        &self,
+        trust: FolderSettings,
+        shown: &[PathBuf],
+        command: &str,
+    ) -> Vec<PermissionChoice> {
+        open::permissions(trust, shown, command)
+    }
+
+    fn applies(&self, key: SettingKey, _value: Option<&str>) -> Applies {
+        match key {
+            SettingKey::Model | SettingKey::Effort => Applies::ByItself,
+            SettingKey::Permission => Applies::Reopen,
+        }
+    }
+
+    fn resume_proven(&self) -> Option<&'static str> {
+        None
+    }
+
+    fn open(&self, open: Open) -> Box<dyn Adapter> {
+        Box::new(Session(State::new(open)))
+    }
+
+    fn load(&self, saved: &Saved) -> Option<Box<dyn Adapter>> {
+        if saved.version != VERSION {
+            return None;
+        }
+        let mut state: State = serde_json::from_str(&saved.state).ok()?;
+        state.talk.place(&state.open);
+        Some(Box::new(Session(state)))
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Phase {
+    #[default]
+    Opening,
+    Opened,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct State {
+    // No default: a state without it is not loaded.
+    open: Open,
+    #[serde(default)]
+    pipe: Pipe,
+    #[serde(default)]
+    settings: Settings,
+    #[serde(default)]
+    phase: Phase,
+    /// omp has said `ready`.
+    #[serde(default)]
+    ready: bool,
+    /// The end of the standard error, kept only until the tool is open.
+    #[serde(default)]
+    complaint: Complaint,
+    /// Why omp said it cannot open, before `ready`.
+    #[serde(default)]
+    reason: Option<String>,
+    /// The standard error said that nobody is signed in, or that the conversation is gone.
+    #[serde(default)]
+    signed_out: bool,
+    #[serde(default)]
+    gone: bool,
+    /// Another process writes the conversation.
+    #[serde(default)]
+    in_use: bool,
+    /// The model omp said it chose by itself.
+    #[serde(default)]
+    standing: Option<String>,
+    /// The list of commands has the builtin that ends background work.
+    #[serde(default)]
+    jobs: bool,
+    #[serde(default)]
+    talk: Talk,
+    #[serde(default)]
+    dialogs: Dialogs,
+}
+
+impl State {
+    fn new(open: Open) -> Self {
+        let mut talk = Talk::default();
+        talk.place(&open);
+        Self {
+            open,
+            pipe: Pipe::default(),
+            settings: Settings::default(),
+            phase: Phase::default(),
+            ready: false,
+            complaint: Complaint::default(),
+            reason: None,
+            signed_out: false,
+            gone: false,
+            in_use: false,
+            standing: None,
+            jobs: false,
+            talk,
+            dialogs: Dialogs::default(),
+        }
+    }
+}
+
+pub(super) struct Session(State);
+
+impl Adapter for Session {
+    fn step(&mut self, input: Input<'_>) -> Step {
+        let mut step = Step::default();
+        match input {
+            Input::Started => self.start(&mut step),
+            Input::Line {
+                stream: Stream::Out,
+                bytes,
+            } => self.line(&mut step, bytes),
+            Input::Line {
+                stream: Stream::Err,
+                bytes,
+            } => self.complained(bytes),
+            Input::Wrote(id) => {
+                self.0.pipe.wrote(id);
+            }
+            Input::NotWritten(id) => {
+                self.0.pipe.not_written(id, &mut step);
+                let refused = |event: &Event| matches!(event, Event::SettingRefused { .. });
+                if step.events.iter().any(refused) {
+                    self.0.settings.forget();
+                }
+            }
+            Input::Do(Command::Set { key, value }) => {
+                if self.0.phase == Phase::Opened {
+                    self.0.settings.set(&mut step, &mut self.0.pipe, key, value);
+                }
+            }
+            // Turns are not read yet.
+            Input::Do(_) => {}
+            Input::Close => step.process = Some(ProcessStep::CloseInput),
+            Input::Ended { .. } => self.ended(&mut step),
+            Input::Lost | Input::TooLong { .. } | Input::Wake => {}
+        }
+        step
+    }
+
+    fn wake(&self) -> Option<Duration> {
+        None
+    }
+
+    fn save(&self) -> Saved {
+        // Strings, numbers, UTF-8 paths and maps with such keys always serialize.
+        let state = serde_json::to_string(&self.0).unwrap_or_default();
+        Saved {
+            version: VERSION,
+            state,
+        }
+    }
+}

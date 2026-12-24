@@ -219,11 +219,13 @@ impl Contract {
             Input::Ended { .. } => {
                 self.ended = true;
                 if self.opened.is_none() {
+                    // A tool may end with words that say why: signed out, or no such conversation.
+                    use OpenFailure::{Gone, SignIn, Tool};
                     let failed =
-                        |e: &Event| matches!(e, Event::OpenFailed(OpenFailure::Tool { .. }));
+                        |e: &Event| matches!(e, Event::OpenFailed(Tool { .. } | SignIn | Gone));
                     hold(
                         step.events.iter().any(failed),
-                        "Ended before Opened is OpenFailed(Tool)",
+                        "Ended before Opened is OpenFailed(Tool, SignIn or Gone)",
                     )?;
                 } else {
                     hold(step.events.is_empty(), "Ended after Opened has no events")?;

@@ -1,0 +1,243 @@
+use super::Omp;
+use super::open_tests::{Drive, FRESH, STORED, open, state};
+use crate::adapter::rpc::Record;
+use crate::adapter::*;
+use crate::model::ReportedPermission;
+use std::ffi::OsString;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use tempfile::TempDir;
+
+/// A temporary HOME, with the settings file of omp when a text is given.
+fn home(config: Option<&str>) -> TempDir {
+    let home = tempfile::tempdir().expect("a folder");
+    fs::create_dir_all(home.path().join(".omp/agent")).expect("folders");
+    if let Some(config) = config {
+        fs::write(home.path().join(".omp/agent/config.yml"), config).expect("a file");
+    }
+    home
+}
+
+fn recalled(home: &Path, command: &str, vars: &[(&str, &str)], given: Open) -> Open {
+    let var = |name: &str| {
+        vars.iter()
+            .find(|(var, _)| *var == name)
+            .map(|(_, value)| OsString::from(value))
+    };
+    let place = Place {
+        folder: Path::new("/w"),
+        home,
+        var: &var,
+        command,
+    };
+    let mut recalled = given;
+    Omp.recall(&mut recalled, &place).expect("never an error");
+    recalled
+}
+
+fn mode_with(home: &Path, command: &str, vars: &[(&str, &str)]) -> String {
+    let open = recalled(home, command, vars, open());
+    open.settings.permission.expect("a mode")
+}
+
+fn mode_of(config: &str) -> String {
+    mode_with(home(Some(config)).path(), "omp", &[])
+}
+
+#[test]
+fn nobody_chose_so_omp_asks() {
+    assert_eq!(mode_with(home(None).path(), "omp", &[]), "always-ask");
+    assert_eq!(
+        mode_of("tools:\n  approvalMode: always-ask-cached"),
+        "always-ask-cached"
+    );
+    assert_eq!(
+        mode_of(
+            "tools:\n  # how\n  approvalMode: 'yolo' # fast\n  approval:\n    bash: allow\nx: true\n"
+        ),
+        "yolo"
+    );
+    assert_eq!(
+        mode_of("a: 1\r\n\r\ntools: # t\r\n  x: 1\r\n  approvalMode: \"write\""),
+        "write"
+    );
+
+    for config in [
+        "tools: { approvalMode: write }\n",
+        "tools:\n  approvalMode: write\ntools:\n  x: 1\n",
+        "other:\n  approvalMode: write\n",
+        "tools:\n  x: 1\nother:\n  approvalMode: write\n",
+        "tools:\n  deeper:\n    approvalMode: write\n",
+        "tools:\n  x: 1\n\tapprovalMode: write\n",
+        "tools:\n  approvalMode: ask\n",
+        "tools:\n  # approvalMode: write\n",
+        "tools:\n  approvalMode: 'write\n",
+        "tools:\n  approvalMode:write\n",
+        "tools: x\n  approvalMode: write\n",
+        "x: 1\rtools:\n  approvalMode: write\n",
+    ] {
+        assert_eq!(mode_of(config), "always-ask", "{config:?}");
+    }
+
+    let yolo = "tools:\n  approvalMode: yolo\n";
+    let large = format!("{yolo}# {}\n", "a".repeat(1024 * 1024));
+    assert_eq!(mode_of(&large), "always-ask");
+
+    let beside = home(Some(yolo));
+    fs::write(beside.path().join(".omp/agent/config.yaml"), "").expect("a file");
+    assert_eq!(mode_with(beside.path(), "omp", &[]), "always-ask");
+    let folder = home(None);
+    fs::create_dir(folder.path().join(".omp/agent/config.yml")).expect("a folder");
+    assert_eq!(mode_with(folder.path(), "omp", &[]), "always-ask");
+
+    let home = home(Some(yolo));
+    assert_eq!(mode_with(home.path(), "omp", &[]), "yolo");
+    for command in [
+        "omp --profile work",
+        "omp --profile=work",
+        "omp --config x.yml",
+        "omp --config=x.yml",
+        "PI_CODING_AGENT_DIR=/x omp",
+        "env OMP_ANY=1 omp",
+        "HOME=/x omp",
+    ] {
+        assert_eq!(
+            mode_with(home.path(), command, &[]),
+            "always-ask",
+            "{command}"
+        );
+    }
+    for name in ["OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR"] {
+        let vars = [(name, "work")];
+        assert_eq!(mode_with(home.path(), "omp", &vars), "always-ask", "{name}");
+    }
+}
+
+#[test]
+fn the_users_own_folder_of_omp_is_where_the_variable_says() {
+    let home = home(Some("tools:\n  approvalMode: yolo\n"));
+    let other = tempfile::tempdir().expect("a folder");
+    fs::write(
+        other.path().join("config.yml"),
+        "tools:\n  approvalMode: write\n",
+    )
+    .expect("a file");
+    let at = other.path().to_str().expect("UTF-8");
+    let dir = "PI_CODING_AGENT_DIR";
+    assert_eq!(mode_with(home.path(), "omp", &[(dir, at)]), "write");
+    assert_eq!(mode_with(home.path(), "omp", &[(dir, "")]), "yolo");
+    // It would be read from where omp starts.
+    assert_eq!(mode_with(home.path(), "omp", &[(dir, "x")]), "always-ask");
+}
+
+#[test]
+fn the_mode_of_the_command_is_told() {
+    let home = home(Some("tools:\n  approvalMode: yolo\n"));
+    for (command, chosen, expected) in [
+        ("omp --yolo", None, "yolo"),
+        ("omp --yolo", Some("always-ask"), "yolo"),
+        ("omp --approval-mode write", None, "write"),
+        ("omp --approval-mode=write", None, "write"),
+        ("omp --approval-mode='write'", None, "write"),
+        (
+            "omp --approval-mode always-ask-cached",
+            None,
+            "always-ask-cached",
+        ),
+        (
+            "omp --approval-mode yolo --approval-mode write",
+            None,
+            "write",
+        ),
+        (
+            "omp --approval-mode write",
+            Some("always-ask"),
+            "always-ask",
+        ),
+        ("omp", Some("write"), "write"),
+    ] {
+        let mut given = open();
+        given.settings.permission = chosen.map(Into::into);
+        given.settings.model = Some("mock/mock-a".into());
+        given.unsettled = vec!["i1".into()];
+        let mut expected_open = given.clone();
+        expected_open.settings.permission = Some(expected.into());
+        expected_open.unsettled = Vec::new();
+        expected_open.program = "omp".into();
+        let open = recalled(home.path(), command, &[], given);
+        assert_eq!(open, expected_open, "{command}");
+    }
+
+    let program = |command: &str| recalled(home.path(), command, &[], open()).program;
+    assert_eq!(program("A=1 '/opt/omp-dev' -e x"), "omp-dev");
+    assert_eq!(program(""), "omp");
+    assert_eq!(program("\"$OMP\""), "omp");
+}
+
+#[test]
+fn what_the_folder_can_override_is_not_told() {
+    for (mode, told) in [("always-ask", None), ("yolo", Some("yolo"))] {
+        let mut given = open();
+        given.trust = FolderSettings::Use;
+        given.shown = vec!["/w/.omp/config.yml".into()];
+        given.settings.permission = Some(mode.into());
+        let arguments = Omp.arguments(&given);
+        assert!(arguments.windows(2).any(|w| w == ["--approval-mode", mode]));
+        let step = Drive::ready(given).told(state(FRESH));
+        let Some(Event::Reported(reported)) = step.events.get(1) else {
+            panic!("{:?}", step.events);
+        };
+        let expected = ReportedPermission {
+            value: told.map(Into::into),
+            detail: told.unwrap_or_default().into(),
+        };
+        assert_eq!(reported.permission, Some(expected));
+    }
+}
+
+#[test]
+fn an_unused_conversation_is_made_anew() {
+    let home = home(None);
+    let folder = tempfile::tempdir().expect("a folder");
+    let file = folder.path().join("sessions/s.jsonl");
+    let record = Record {
+        id: STORED.into(),
+        file: file.clone(),
+        folder: "/w".into(),
+    };
+    let mut given = open();
+    given.conversation = Some(Conversation {
+        id: serde_json::to_string(&record).expect("a record"),
+        used: false,
+    });
+    let used = |open: &Open| open.conversation.as_ref().expect("stored").used;
+
+    let gone = recalled(home.path(), "omp", &[], given.clone());
+    assert!(!used(&gone));
+    let arguments = Omp.arguments(&gone);
+    assert!(arguments.windows(2).any(|w| w == ["--session-id", FRESH]));
+    let step = Drive::ready(gone).told(state(FRESH));
+    assert!(matches!(
+        step.events.first(),
+        Some(Event::Opened { replaced: true, .. })
+    ));
+
+    let sessions = folder.path().join("sessions");
+    fs::create_dir(&sessions).expect("a folder");
+    fs::write(&file, "x").expect("a file");
+    let there = recalled(home.path(), "omp", &[], given.clone());
+    assert!(used(&there));
+    let arguments = Omp.arguments(&there);
+    let resume = ["--resume", file.to_str().expect("UTF-8")];
+    assert!(arguments.windows(2).any(|w| w == resume));
+
+    fs::set_permissions(&sessions, fs::Permissions::from_mode(0o000)).expect("closed");
+    // Root reads it all the same.
+    let denied = fs::metadata(&file).is_err();
+    let closed = recalled(home.path(), "omp", &[], given);
+    fs::set_permissions(&sessions, fs::Permissions::from_mode(0o700)).expect("opened");
+    if denied {
+        assert!(used(&closed));
+    }
+}
