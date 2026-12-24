@@ -12,7 +12,7 @@ use crate::database_index::{DatabaseRecord, IndexedRow, RowProblem};
 use crate::database_model::*;
 use crate::database_pages::{Cursor, wire};
 use crate::database_query::TypedRow;
-use crate::definition::{DefinitionProblem, Field, ProblemKind};
+use crate::definition::{Definition, DefinitionProblem, Field, ProblemKind};
 use crate::index::{Analyzed, analyze};
 use crate::service::NotesService;
 use crate::vault;
@@ -186,7 +186,7 @@ impl NotesService {
         })
     }
 
-    fn template(&self, path: &str) -> bool {
+    pub(crate) fn template(&self, path: &str) -> bool {
         let folder = &self.s.settings.templates_folder;
         path.strip_prefix(folder.as_str())
             .is_some_and(|rest| rest.starts_with('/'))
@@ -238,6 +238,20 @@ impl NotesService {
         self.page(path, note.title, record).await
     }
 
+    /// The definition the screen showed, as its page says now. Other views do not matter.
+    pub(crate) async fn shown_definition(&self, shown: &ShownDatabase) -> R<Definition> {
+        let found = match self.page_at(shown.path.clone()).await {
+            Ok(read) => read.record.found.ok(),
+            // No page there, or none that is read.
+            Err(devbox_protocol::Fail::Domain(_)) => None,
+            Err(error) => return Err(error),
+        };
+        let same = |d: &Definition| d.id == shown.id && d.fields_rev == shown.fields_rev;
+        let (what, current) = (ChangedPart::Definition, None);
+        let found = found.filter(same);
+        Ok(found.ok_or(NotesError::StateChanged { what, current })?)
+    }
+
     /// The first page in path order that the index and its file say has `id`.
     async fn page_with(&self, id: &str) -> R<Option<Read>> {
         for path in self.indexed_pages(id).await? {
@@ -287,7 +301,7 @@ impl NotesService {
         Ok(found.into_iter().map(|page| page.path).collect())
     }
 
-    async fn rows(&self, database: &str) -> R<Vec<IndexedRow>> {
+    pub(crate) async fn rows(&self, database: &str) -> R<Vec<IndexedRow>> {
         let templates = &self.s.settings.templates_folder;
         let rows = self.s.index.rows_of(templates, database.into()).await;
         rows.internal("read note index")

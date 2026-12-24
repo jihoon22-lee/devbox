@@ -26,6 +26,7 @@ pub(crate) const APP_ONLY: &[&str] = &[
     "logs.quote",
     "notes.insert",
     "notes.insert_preview",
+    "notes.row_update",
     // What a personal schedule runs is what the user confirmed in the app.
     "runtime.schedule_use",
 ];

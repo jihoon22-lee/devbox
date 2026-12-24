@@ -1,11 +1,10 @@
 //! Note vault rules: frontmatter, wiki/Markdown links and backlinks, templates,
 //! image attachments, sanitized rendering and the `index.db` `notes` domain.
 //! Every write goes through `devbox-documents`. Note text, titles and paths are
-//! never written to logs or error details.
+//! never written to logs. They are in an error's detail only when a row is not changed:
+//! the value or the property in the way, or the notes that share its ID.
 mod append_once;
 pub mod attachments;
-// The changes of a row also call `accept`.
-#[allow(dead_code)]
 mod cell_types;
 mod code_spans;
 mod daily;
@@ -25,7 +24,6 @@ mod response_journal;
 mod response_model;
 pub use response_model::*;
 pub mod frontmatter;
-#[allow(dead_code)]
 mod ids;
 mod index;
 mod insert;
@@ -36,11 +34,7 @@ mod model;
 mod nesting;
 mod ops;
 mod pace;
-// The writer, which reads where values stand, has no caller yet.
-#[allow(dead_code)]
 mod properties;
-// Nothing calls the writer yet: the changes of a row do.
-#[allow(dead_code)]
 mod properties_write;
 mod reading;
 mod rename;
@@ -48,6 +42,7 @@ mod rename_edits;
 mod rename_journal;
 mod rename_resume;
 pub mod render;
+mod row_ops;
 mod service;
 mod settings;
 mod tagged;
@@ -79,6 +74,7 @@ pub use tagged::{TaggedNote, TaggedNotes, WithTag};
 method!(pub NotesRead = "notes.read", query, NotePath => NoteContent, NotesError);
 method!(pub NotesDatabaseView = "notes.database_view", query, ViewParams => DatabaseView, NotesError);
 method!(pub NotesRow = "notes.row", query, RowParams => RowOfNote, NotesError);
+method!(pub NotesRowUpdate = "notes.row_update", mutation, UpdateRow => RowUpdated, NotesError);
 method!(pub NotesTree = "notes.tree", query, TreeParams => NoteTree, NotesError);
 method!(pub NotesCreate = "notes.create", mutation, CreateNote => CreatedNote, NotesError);
 method!(pub NotesDelete = "notes.delete", mutation(reversible), NotePath => Trashed, NotesError);
@@ -108,6 +104,7 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<NotesRead>();
     x.method::<NotesDatabaseView>();
     x.method::<NotesRow>();
+    x.method::<NotesRowUpdate>();
     x.method::<NotesSelectResponseTarget>();
     x.method::<NotesAppendResponse>();
     x.method::<NotesTree>();
@@ -158,6 +155,8 @@ mod rename_guard_tests;
 mod rename_tests;
 #[cfg(test)]
 mod render_tests;
+#[cfg(test)]
+mod row_ops_tests;
 #[cfg(test)]
 mod sink_tests;
 #[cfg(test)]

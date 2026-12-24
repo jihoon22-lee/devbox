@@ -63,3 +63,16 @@ pub(crate) fn propose(name: &str, letter: bool) -> String {
         String::new()
     }
 }
+
+/// `id`, or with the first number from 2 that is not used. Never longer than an ID may be.
+pub(crate) fn free(id: &str, used: impl Fn(&str) -> bool) -> String {
+    let mut free = id.to_owned();
+    let mut number = 1;
+    while used(&free) {
+        number += 1;
+        let end = format!("-{number}");
+        free = id.chars().take(MAX_CHARS - end.len()).collect();
+        free += &end;
+    }
+    free
+}

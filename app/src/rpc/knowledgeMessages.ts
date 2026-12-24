@@ -1,7 +1,78 @@
-import { type Messages, restart } from "./messageDetail";
+import type { ChangedPart, FrontProblem, RowProblem, ValueProblem } from "./gen/rpc";
+import { field, type Message, type Messages, restart } from "./messageDetail";
 import { responseExportMessage } from "./responseExportMessage";
 
 type Domain = "documents" | "search" | "notes";
+
+/** What was shown and is not so any more. */
+const stateChanged = (detail: unknown): Message => {
+  switch (field(detail, "what") as ChangedPart | undefined) {
+    case "definition":
+      return {
+        title: "속성이나 선택지가 그사이 바뀌어 저장하지 않았습니다.",
+        action: "새 정의를 확인한 뒤 다시 시도해 주세요.",
+      };
+    case "row":
+      return {
+        title: "이 노트가 옮겨졌거나 더는 이 데이터베이스의 행이 아닙니다.",
+        action: "목록을 확인한 뒤 다시 시도해 주세요.",
+      };
+    case "value":
+      return {
+        title: "다른 곳에서 이 값을 먼저 바꿨습니다.",
+        action: "지금 값을 확인한 뒤 다시 시도해 주세요.",
+      };
+    default:
+      return { title: "그사이 바뀌어 저장하지 않았습니다.", action: "지금 내용을 확인한 뒤 다시 시도해 주세요." };
+  }
+};
+const fixInSource = "원문에서 고쳐 주세요.";
+const twice = (key: string, first: number, second: number) =>
+  `속성 \`${key}\`가 두 번 있습니다(${first}번째 줄, ${second}번째 줄).`;
+const rowProblem = (detail: unknown): Message => {
+  const problem = field(detail, "problem") as RowProblem | undefined;
+  switch (problem?.kind) {
+    case "twice":
+      return { title: twice(problem.key, problem.first, problem.second), action: fixInSource };
+    case "bad_row_id":
+      return { title: "행 ID에 쓸 수 없는 글자가 있습니다.", action: fixInSource };
+    default:
+      return {
+        title: "같은 행 ID를 쓰는 노트가 또 있습니다.",
+        action: "[새 행으로 만들기]로 하나에 새 ID를 붙여 주세요.",
+      };
+  }
+};
+const frontTitle = (problem: FrontProblem | undefined): string => {
+  switch (problem?.kind) {
+    case "open":
+      return "맨 앞의 `---`가 닫히지 않아 속성을 고칠 수 없습니다.";
+    case "too_large":
+      return "속성이 64 KiB를 넘어 고칠 수 없습니다.";
+    case "twice":
+      return twice(problem.key, problem.first, problem.second);
+    case "unread":
+      return `이 값은 여기서 고칠 수 없는 모양입니다(${problem.line}번째 줄).`;
+    case "not_properties":
+      return `맨 앞 \`---\` 사이에 \`이름: 값\`이 아닌 줄이나 겹친 구조가 있어 속성을 더할 수 없습니다(${problem.line}번째 줄).`;
+    default:
+      return "이 노트의 속성은 여기서 고칠 수 없습니다.";
+  }
+};
+const invalidValue = (problem: ValueProblem | undefined): string => {
+  switch (problem?.kind) {
+    case "number":
+      return "숫자만 적을 수 있습니다. 예: 12, -3.5";
+    case "date":
+      return "있는 날짜를 YYYY-MM-DD로 적어 주세요.";
+    case "option":
+      return "없는 선택지입니다.";
+    case "long":
+      return "1,000자까지 적을 수 있습니다.";
+    default:
+      return "이 속성에 쓸 수 없는 값입니다.";
+  }
+};
 /** Messages for documents, search and notes. */
 export const KNOWLEDGE_MESSAGES: Messages<Domain> = {
   "documents.not_empty": { title: "빈 폴더만 삭제할 수 있습니다." },
@@ -49,6 +120,10 @@ export const KNOWLEDGE_MESSAGES: Messages<Domain> = {
   },
   "notes.stale_cursor": { title: "노트 목록이 바뀌었습니다.", action: "목록을 처음부터 다시 불러와 주세요." },
   "notes.scanning": { title: "노트를 아직 읽는 중이라 확인하지 못했습니다.", action: "잠시 뒤 다시 시도해 주세요." },
+  "notes.state_changed": stateChanged,
+  "notes.row_problem": rowProblem,
+  "notes.front_problem": (d) => ({ title: frontTitle(field(d, "problem") as FrontProblem), action: fixInSource }),
+  "notes.invalid_value": (d) => ({ title: invalidValue(field(d, "problem") as ValueProblem) }),
   "notes.too_large": {
     title: "노트가 너무 크거나 복잡해 처리하지 못했습니다.",
     action: "내용을 줄이거나 나눈 뒤 다시 시도해 주세요.",

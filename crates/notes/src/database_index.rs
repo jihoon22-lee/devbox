@@ -13,7 +13,7 @@ use crate::ids::valid_id;
 use crate::index::NoteIndex;
 use crate::properties::{CellValue, Form, Front, read_front};
 
-const ROW_KEY: &str = "devbox-row";
+pub(crate) const ROW_KEY: &str = "devbox-row";
 /// Keys of a row that are not values: the note already has them, or they name the row.
 const NOT_VALUES: [&str; 3] = ["title", "tags", ROW_KEY];
 const UNREAD_SHOWN: u32 = 5;

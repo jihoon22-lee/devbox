@@ -388,3 +388,52 @@ async fn a_large_schedule_returns_a_size_error_and_the_same_client_can_ping() {
     stop.cancel();
     serve.await.expect("join").expect("stop");
 }
+
+#[tokio::test]
+async fn a_shell_client_cannot_change_a_row() {
+    let d = fixture();
+    let vault = d.home.path().join("notes");
+    std::fs::create_dir_all(&vault).expect("owned vault");
+    let database = "```devbox-db\n{\"version\":1,\"id\":\"ops\",\"fields\":[{\"key\":\"memo\",\"type\":\"text\",\"name\":\"Memo\"}],\"views\":[]}\n```\n";
+    std::fs::write(vault.join("db.md"), database).expect("owned page");
+    let row = "---\ndevbox-row: ops/r1\nmemo: old # kept\n---\nbody\n";
+    std::fs::write(vault.join("r.md"), row).expect("owned row");
+    let test = d.client().await;
+    let asked = json!({"at":{"by":"path","path":"db.md"},"view":null,"cursor":null});
+    let shown = bounded(test.raw_call("notes.database_view", asked, None)).await;
+    let shown: Value = serde_json::from_str(&shown.expect("notes.database_view")).expect("view");
+    let fields = &shown["definition"]["fieldsRev"];
+    let params = json!({
+        "database":{"path":"db.md","id":"ops","fieldsRev":fields},
+        "path":"r.md",
+        "row":"r1",
+        "change":{"kind":"set","key":"memo","was":"old","value":"new"},
+        "view":null,
+    });
+    for kind in [ClientKind::Cli, ClientKind::Mcp] {
+        let other = bounded(Client::connect(&d.socket, kind, &d.instance))
+            .await
+            .expect("fixture client");
+        let result = bounded(other.raw_call("notes.row_update", params.clone(), None)).await;
+        assert!(
+            matches!(&result, Err(ClientError::Rpc { code, .. }) if code == "method_not_found"),
+            "{kind:?}: {result:?}"
+        );
+        let saved = std::fs::read_to_string(vault.join("r.md")).expect("note");
+        assert_eq!(saved, row, "{kind:?}");
+    }
+    let reply = renderer(&d, "notes.row_update", params).await;
+    let ServerMessage::Response {
+        error: None,
+        result: Some(result),
+        ..
+    } = &reply
+    else {
+        panic!("{reply:?}");
+    };
+    let updated: Value = serde_json::from_str(result.get()).expect("row");
+    let expected = json!({"path":"r.md","row":"r1","value":"new","left":null});
+    assert_eq!(updated, expected);
+    let saved = std::fs::read_to_string(vault.join("r.md")).expect("note");
+    assert_eq!(saved, row.replace("old", "new"));
+}

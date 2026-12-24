@@ -205,9 +205,7 @@ impl Nx {
     }
     /// `(inode, mtime ns)`: a rewrite replaces the file, so both change.
     pub fn identity(&self, rel: &str) -> (u64, i64) {
-        use std::os::unix::fs::MetadataExt;
-        let m = std::fs::metadata(self.vault().join(rel)).expect("fixture note metadata");
-        (m.ino(), m.mtime_nsec() + m.mtime() * 1_000_000_000)
+        identity(&self.vault().join(rel))
     }
     /// Opens `rel` in window `window`; with `draft`, also journals unsaved text.
     pub async fn open_note(
@@ -244,6 +242,12 @@ impl Nx {
         }
         claimed
     }
+}
+/// [`Nx::identity`] where the fixture cannot be borrowed.
+pub fn identity(path: &Path) -> (u64, i64) {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(path).expect("fixture note metadata");
+    (m.ino(), m.mtime_nsec() + m.mtime() * 1_000_000_000)
 }
 pub fn failed(status: &RenameStatus) -> Vec<(&str, RewriteFailure)> {
     status

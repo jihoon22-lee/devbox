@@ -1,4 +1,5 @@
 //! What the database views answer: one view's rows in pages, and the row of one note.
+//! What a change of one row says and gets.
 
 use std::collections::BTreeMap;
 
@@ -6,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::database_index::RowProblem;
-use crate::definition::{Definition, DefinitionProblem};
+use crate::definition::{Definition, DefinitionProblem, Filter};
 use crate::properties::CellValue;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -135,4 +136,79 @@ pub struct RowOfNote {
 pub struct DatabasePage {
     pub path: String,
     pub title: String,
+}
+
+/// The definition the screen showed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ShownDatabase {
+    pub path: String,
+    pub id: String,
+    pub fields_rev: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateRow {
+    pub database: ShownDatabase,
+    pub path: String,
+    /// The row ID that was shown. `null` when the row had none.
+    pub row: Option<String>,
+    pub change: RowChange,
+    /// The view that was shown: the answer says when its filters leave the row out.
+    pub view: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RowChange {
+    Set {
+        key: String,
+        /// `Cell.value` as it was shown.
+        was: Option<CellValue>,
+        value: Option<CellValue>,
+    },
+    /// A new row ID, for a note that shares its own with another.
+    NewId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct RowUpdated {
+    pub path: String,
+    pub row: String,
+    /// The property as `Cell.value` now. `null` for a new row ID.
+    pub value: Option<CellValue>,
+    /// The first filter of `view` that the row does not pass now.
+    pub left: Option<Filter>,
+}
+
+/// What is no longer as it was shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangedPart {
+    Definition,
+    Row,
+    Value,
+}
+
+/// Why the front matter of a note is not changed. Lines are those of the file, from 1.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum FrontProblem {
+    Open,
+    TooLarge,
+    Twice {
+        key: String,
+        first: u32,
+        second: u32,
+    },
+    /// The value that is there is not one that is changed here.
+    Unread {
+        line: u32,
+    },
+    /// No property can be added because of this line.
+    NotProperties {
+        line: u32,
+    },
 }

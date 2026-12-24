@@ -213,6 +213,46 @@ test("response export distinguishes pending history from unavailable provenance 
   }
 });
 
+test("a row that is not changed says why, in the note's own lines", () => {
+  const title = (code: "notes.front_problem" | "notes.row_problem" | "notes.invalid_value", problem: unknown) =>
+    messageFor(code, { problem }).title;
+  expect(messageFor("notes.state_changed", { what: "value", current: "done" })).toEqual({
+    title: "다른 곳에서 이 값을 먼저 바꿨습니다.",
+    action: "지금 값을 확인한 뒤 다시 시도해 주세요.",
+  });
+  expect(messageFor("notes.state_changed", { what: "row", current: null }).title).toContain(
+    "더는 이 데이터베이스의 행이",
+  );
+  expect(messageFor("notes.state_changed", { what: "definition", current: null }).title).toContain("속성이나 선택지가");
+  expect(title("notes.front_problem", { kind: "open" })).toBe("맨 앞의 `---`가 닫히지 않아 속성을 고칠 수 없습니다.");
+  expect(title("notes.front_problem", { kind: "too_large" })).toBe("속성이 64 KiB를 넘어 고칠 수 없습니다.");
+  expect(title("notes.front_problem", { kind: "twice", key: "status", first: 2, second: 4 })).toBe(
+    "속성 `status`가 두 번 있습니다(2번째 줄, 4번째 줄).",
+  );
+  expect(title("notes.front_problem", { kind: "unread", line: 7 })).toBe(
+    "이 값은 여기서 고칠 수 없는 모양입니다(7번째 줄).",
+  );
+  // Also for nested and unclosed values.
+  expect(title("notes.front_problem", { kind: "not_properties", line: 3 })).toBe(
+    "맨 앞 `---` 사이에 `이름: 값`이 아닌 줄이나 겹친 구조가 있어 속성을 더할 수 없습니다(3번째 줄).",
+  );
+  expect(messageFor("notes.front_problem", { problem: { kind: "open" } }).action).toBe("원문에서 고쳐 주세요.");
+  expect(messageFor("notes.row_problem", { problem: { kind: "same_id", paths: ["a.md", "b.md"] } })).toEqual({
+    title: "같은 행 ID를 쓰는 노트가 또 있습니다.",
+    action: "[새 행으로 만들기]로 하나에 새 ID를 붙여 주세요.",
+  });
+  expect(title("notes.row_problem", { kind: "bad_row_id" })).toBe("행 ID에 쓸 수 없는 글자가 있습니다.");
+  const values = [
+    [{ kind: "number" }, "숫자만 적을 수 있습니다. 예: 12, -3.5"],
+    [{ kind: "date" }, "있는 날짜를 YYYY-MM-DD로 적어 주세요."],
+    [{ kind: "option", value: "x" }, "없는 선택지입니다."],
+    [{ kind: "long" }, "1,000자까지 적을 수 있습니다."],
+    [{ kind: "checkbox" }, "이 속성에 쓸 수 없는 값입니다."],
+    [{ kind: "shape" }, "이 속성에 쓸 수 없는 값입니다."],
+  ] as const;
+  for (const [problem, text] of values) expect(title("notes.invalid_value", problem)).toBe(text);
+});
+
 test("no message attaches the wrong particle to 파일", () => {
   const detail = { file: "/f/config.toml", path: "/p", files: ["a.rs"], names: ["N"], message: "m", index: 0 };
   for (const code of [...RPC_ERROR_CODES, "connection_lost"] as const)

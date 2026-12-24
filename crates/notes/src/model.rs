@@ -3,6 +3,11 @@ use devbox_protocol::domain_error;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::cell_types::ValueProblem;
+use crate::database_index::RowProblem;
+use crate::database_model::{ChangedPart, FrontProblem};
+use crate::properties::CellValue;
+
 /// Parameters for methods that take none.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -227,6 +232,11 @@ domain_error! {
         StaleCursor = "notes.stale_cursor",
         // The first scan has not ended, so what was not found may still be there.
         Scanning = "notes.scanning",
+        // What a row's change was based on is not there any more. `current` is of `value` only.
+        StateChanged { what: ChangedPart, current: Option<CellValue> } = "notes.state_changed",
+        RowProblem { problem: RowProblem } = "notes.row_problem",
+        FrontProblem { problem: FrontProblem } = "notes.front_problem",
+        InvalidValue { problem: ValueProblem } = "notes.invalid_value",
         TooLarge { limit: u64 } = "notes.too_large",
         OpenUnsaved = "notes.open_unsaved",
         SummaryBroken = "notes.summary_broken",

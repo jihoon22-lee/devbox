@@ -102,6 +102,9 @@ pub(crate) struct Inner {
     /// Serializes updates. While a complete scan is outstanding, the guarded
     /// revision tracks saves already processed for the readable paths only.
     pub update: tokio::sync::Mutex<Option<u64>>,
+    /// Held from before the used IDs are read until the index has the new one, so that
+    /// two requests never write one ID. Always taken before `update`.
+    pub ids: tokio::sync::Mutex<()>,
     /// Last fully indexed commit snapshot, including link sources.
     pub committed: AtomicU64,
     pub rename_dir: PathBuf,
@@ -158,6 +161,7 @@ impl NotesService {
                 behind: Mutex::default(),
                 pages: Mutex::default(),
                 update: tokio::sync::Mutex::new(Some(0)),
+                ids: tokio::sync::Mutex::default(),
                 committed: AtomicU64::new(0),
                 rename_dir: c.rename_dir,
                 stop: c.stop,

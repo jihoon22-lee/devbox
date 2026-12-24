@@ -173,7 +173,7 @@ impl NotesService {
     /// `edit` maps the current text (`None` = absent) to the new text; `done(draft,
     /// saved)` tells whether a window's saved note carries the edit it applied to
     /// its buffer `draft`.
-    async fn edit_note(
+    pub(crate) async fn edit_note(
         &self,
         path: &str,
         edit: impl Fn(Option<&str>) -> R<String>,

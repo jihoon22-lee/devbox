@@ -83,6 +83,10 @@ pub(super) fn register(router: Router<Services>) -> Router<Services> {
             notes_on(&s)?;
             s.notes.row(p).await
         })
+        .register::<notes::NotesRowUpdate, _, _>(|s, _, p| async move {
+            notes_on(&s)?;
+            s.notes.row_update(p).await
+        })
         .register::<notes::NotesTree, _, _>(|s, _, p| async move {
             notes_on(&s)?;
             s.notes.tree(p).await
