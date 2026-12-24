@@ -55,7 +55,11 @@ impl Open {
             let spaced = matches!(next, None | Some(' ' | '\t'));
             match c {
                 // PyYAML starts a comment wherever a token may start.
-                '#' if self.node_start || self.closed || matches!(previous, ' ' | '\t') => break,
+                '#' if self.node_start || self.closed || matches!(previous, ' ' | '\t') => {
+                    // The comment ended any plain text: a `:` below marks a value.
+                    self.closed = true;
+                    break;
+                }
                 ' ' | '\t' => {}
                 '"' | '\'' if self.node_start => self.quote = Some(c),
                 '[' | '{' => {
@@ -75,7 +79,8 @@ impl Open {
                     self.node_start = true;
                     self.closed = false;
                 }
-                ':' if self.closed
+                ':' if self.node_start
+                    || self.closed
                     || spaced
                     || matches!(next, Some(',' | '[' | ']' | '{' | '}')) =>
                 {
@@ -94,7 +99,9 @@ impl Open {
                         self.lost = true;
                         return None;
                     }
-                    while chars.next_if(|&(_, c)| !" \t,[]{}".contains(c)).is_some() {}
+                    // A `:` ends an anchor or an alias name; a tag may hold one.
+                    let ends = if c == '!' { " \t,[]{}" } else { " \t,[]{}:" };
+                    while chars.next_if(|&(_, c)| !ends.contains(c)).is_some() {}
                 }
                 _ => {
                     self.node_start = false;

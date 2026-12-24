@@ -105,7 +105,6 @@ fn other_lines_do_not_leak_into_a_value() {
         &["a: \"x", "  y\" \"z", "b: w\""],
         // `\"bar` goes on the plain `foo`: the quote that seems to close opens one.
         &["a:", "  p: foo", "    \"bar", "  q: [x, \"", "b: y\"]"],
-        &["a: foo", "  \"bar", "  \"", "b: y\""],
         // `foo` goes on over every line deeper than `p`, not only deeper than itself.
         &[
             "a:",
@@ -131,9 +130,20 @@ fn other_lines_do_not_leak_into_a_value() {
             "  q: [x, \"",
             "b: y\"]",
         ],
+        // In brackets a `:` that starts a token marks a value, and a quote opens after it.
+        &["a: [? :\"]", "b: x\" ]"],
+        &["a: [&n:\"]", "b: x\" ]"],
+        &["a: [? k # c", "  :\"]", "b: x\"]"],
+        // `''` leaves the quote open.
+        &["a: '인용''z", "b: y'"],
     ] {
         assert!(unreadable(open, "b"), "{open:?}");
     }
+    // `"bar` is more of the plain `foo`, so `b` stands by itself, as PyYAML reads it.
+    assert_eq!(
+        value_of(&["a: foo", "  \"bar", "  \"", "b: y\""], "b"),
+        text("y\"")
+    );
     // A value that closes on its own indented lines ends there.
     for folded in [
         &["memo: \"long text", "  goes on\""][..],
@@ -162,19 +172,49 @@ fn other_lines_do_not_leak_into_a_value() {
         &["tags: [왜?, 할일]"],
         &["refs: [https://a.b/c?d=1]"],
         &["m: {u: https://a.b/c?d=1}"],
+        // In a plain text that goes on, quotes, brackets and `#` open nothing.
+        &["memo: I think that", "  it's fine"],
+        &["memo: 지난주에 정리한", "  [긴급] 항목"],
+        &["memo: 지난주에 정리한", "  C# 코드"],
+        &["m:", "- I think that", "  it's fine", "- b"],
+        &["m:", "  - 지난주에 정리한", "    [긴급] \"항목 C# {x"],
+        &["m:", "  - a", "   \"b"],
+        &["m:", "- a", "", "  it's b"],
+        &["m: first", "  # c", "  second #"],
     ] {
         let lines = [certain, &["status: todo"]].concat();
         assert_eq!(value_of(&lines, "status"), text("todo"), "{certain:?}");
+    }
+    // Text after a value that closed on its line spoils that key only.
+    for titled in [
+        &["title: [긴급] 서버 점검"][..],
+        &["title: \"인용\" 뒤의 글"],
+        &["source: [제목](https://a.b)"],
+        &["title: {{title}} 회의"],
+        &["refs:", "  - [긴급] 점검"],
+        &["refs:", "- \"인용\" 뒤", "- b"],
+        &["refs:", "  [긴급] 점검"],
+    ] {
+        let lines = [titled, &["status: todo"]].concat();
+        let key = titled[0].split(':').next().expect("name");
+        assert_eq!(value_of(&lines, "status"), text("todo"), "{titled:?}");
+        assert!(unreadable(&lines, key), "{titled:?}");
     }
     // Everything else leaves the later keys unread, a nested mapping too.
     for uncertain in [
         &["m:", "  k: 1"][..],
         &["people:", "  - name: x"],
-        &["m: first", "  # c", "  second #"],
         &["m: first", "- second"],
+        &["m: first", "  it's: x"],
+        &["m: first", "  more:"],
+        &["m:", "  - first", "    it's: x"],
+        &["m:", "  - first", "    more:"],
+        // A colon after the closer makes it a name.
+        &["m: \"x\" : y"],
+        &["m: [x]:y"],
+        &["m:", "  - \"x\": y"],
         &["m: \"x\"", "  y"],
         &["m: &n |", "  x"],
-        &["m:", "  - a", "   \"b"],
         &["m:", "  -", "   b"],
         &["m:", "  - \"a", "  b\""],
         &["m: [a,", "b]"],

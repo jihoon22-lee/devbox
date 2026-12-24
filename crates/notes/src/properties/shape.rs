@@ -2,20 +2,24 @@
 //! bracket run over unindented lines, so this is an allow-list: a key's own
 //! lines are one of these shapes, or every later key is `Unsupported`.
 //!
-//! Blank and comment lines go with any shape. "Deeper" is indented, and "closes"
-//! means that nothing but a space and a comment follows.
+//! Blank and comment lines go with any shape. "Deeper" is indented. A quote or a
+//! flow "closes" on the line it starts on when no `:` follows it: other text there
+//! spoils only its own key. Over deeper lines, nothing but a space and a comment
+//! may follow.
 //!
 //! 1. Nothing opens on the key line and nothing follows it.
 //! 2. A quoted text on the key line goes on over deeper lines and closes.
 //! 3. A flow list or mapping, on the key line or alone on the first deeper line,
 //!    goes on over deeper lines and closes.
-//! 4. A block list. Each item is empty, a plain text (its deeper lines as in 6),
+//! 4. A block list. Each item is empty, a plain text (its deeper lines as in 7),
 //!    a quoted text (which may go on over deeper lines and close) or a one-line
 //!    flow list.
 //! 5. A `|` or `>` block with its indicators and an optional comment. Its deeper
 //!    lines are text.
-//! 6. A plain value, on the key line or the first deeper line, whose deeper
-//!    lines hold no quote, bracket, `#`, `: ` or a line that ends in `:`.
+//! 6. A plain value on the first deeper line, whose deeper lines hold no quote,
+//!    bracket, `#`, `: ` or a line that ends in `:`.
+//! 7. A plain value on the key line. Its deeper lines hold no `: ` and none ends
+//!    in `:`; a quote, a bracket or `#` in them opens nothing.
 //!
 //! Lines under no key are certain when none of them leaves anything open.
 
@@ -46,7 +50,8 @@ pub(super) fn key_is_certain(key_line: &str, value: &str, body: &[&str]) -> bool
         }
         Some(start) => {
             leaves_open(key_line).is_none()
-                && (first.is_none() || (!"&*!|>".contains(start) && plain_lines(body)))
+                && (first.is_none()
+                    || (plain_start(start) && body.iter().all(|line| goes_on(line))))
         }
     }
 }
@@ -88,7 +93,11 @@ fn closed_after(start: &str, rest: &[&str], indent: usize) -> Option<usize> {
         if let Some(length) = open.feed(line) {
             let after = &line[length..];
             let text = after.trim_start_matches([' ', '\t']);
-            let ends = text.is_empty() || (text.len() < after.len() && text.starts_with('#'));
+            let ends = if used == 0 {
+                !text.starts_with(':')
+            } else {
+                text.is_empty() || (text.len() < after.len() && text.starts_with('#'))
+            };
             return ends.then_some(used);
         }
         line = rest.get(used)?;
@@ -153,10 +162,15 @@ fn block_list(lines: &[&str]) -> bool {
                 while let Some(&next) = lines.get(at) {
                     let deeper = next.len() - next.trim_start_matches(' ').len() > spaces
                         || (spaces == 0 && indented(next));
+                    // A blank line does not end a plain text; a comment does.
+                    if next.trim_start_matches([' ', '\t']).is_empty() {
+                        at += 1;
+                        continue;
+                    }
                     if aside(next) || !deeper {
                         break;
                     }
-                    if !plain_lines(&[next]) {
+                    if !(plain.starts_with(plain_start) && goes_on(next)) {
                         return false;
                     }
                     at += 1;
@@ -167,14 +181,24 @@ fn block_list(lines: &[&str]) -> bool {
     true
 }
 
+/// Whether a plain text may start like this, so that deeper lines go on it.
+fn plain_start(first: char) -> bool {
+    !",[]{}#&*!|>'\"%@`".contains(first)
+}
+
+/// A line below a plain text that already stands after its key or its `-`: it
+/// can only be more of that text, unless it names something.
+fn goes_on(line: &str) -> bool {
+    aside(line)
+        || (indented(line)
+            && !line.contains(": ")
+            && !line.contains(":\t")
+            && !line.trim_end_matches([' ', '\t']).ends_with(':'))
+}
+
 /// Lines that can only go on a plain text: nothing in them opens or names.
 fn plain_lines(lines: &[&str]) -> bool {
     lines.iter().all(|line| {
-        aside(line)
-            || (indented(line)
-                && !line.contains(['"', '\'', '[', ']', '{', '}', '#'])
-                && !line.contains(": ")
-                && !line.contains(":\t")
-                && !line.trim_end_matches([' ', '\t']).ends_with(':'))
+        aside(line) || (goes_on(line) && !line.contains(['"', '\'', '[', ']', '{', '}', '#']))
     })
 }
