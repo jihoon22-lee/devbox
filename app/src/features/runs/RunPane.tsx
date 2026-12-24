@@ -1,4 +1,3 @@
-import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import type { LogSource } from "../../rpc/gen/rpc";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
@@ -24,7 +23,6 @@ import s from "./RunsPage.module.css";
 /** What a pane of a run and of a container share: where file locations open, and pinning to the bottom panel. */
 export function useLogActions(projectId: string | undefined) {
   const client = useRpc();
-  const navigate = useNavigate();
   const [editor, setEditor] = useKept<LogEditorTarget>("editor", "devbox");
   const openLocation = useLogLocationOpener(client, projectId ?? "", editor, (key, { line, column = 1 }) => {
     openFile(key, { location: { line, column } });
