@@ -76,9 +76,21 @@ fn another_conversation_is_left_at_once() {
     drive.command(steer("v", text("x")));
     drive.line(&life("v", "queued"));
     drive.command(steer("w", text("x")));
+    drive.line(
+        &json!({"type": "assistant", "session_id": ID, "message": {"id": "msg_1",
+        "content": [{"type": "tool_use", "id": "toolu_1", "name": "Bash",
+            "input": {"command": "sleep 9"}}]}}),
+    );
     let step = drive.line(&other);
     let left = failed(FailReason::Other, "도구가 다른 대화로 넘어가서 멈췄습니다.");
-    assert_eq!(step.events, [ended("g1-t1", left.clone()), returned("v")]);
+    let closed = Event::Closed {
+        key: "g1-t1/toolu_1".into(),
+        status: ItemStatus::Stopped,
+    };
+    assert_eq!(
+        step.events,
+        [closed, ended("g1-t1", left.clone()), returned("v")]
+    );
     assert_eq!(step.process, Some(ProcessStep::Terminate));
 
     let mut drive = opened();

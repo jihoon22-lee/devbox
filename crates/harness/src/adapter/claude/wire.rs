@@ -173,18 +173,37 @@ pub(super) struct Lifecycle {
 pub(super) struct StreamEvent {
     #[serde(default, deserialize_with = "loose")]
     pub event: Option<Event>,
+    #[serde(default, deserialize_with = "loose")]
+    pub abandoned_blocks: Option<Abandoned>,
 }
 
 #[derive(Deserialize)]
 pub(super) struct Event {
+    #[serde(rename = "type", default, deserialize_with = "loose")]
+    pub kind: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub index: Option<u32>,
+    #[serde(default, deserialize_with = "loose")]
+    pub message: Option<Message>,
     #[serde(default, deserialize_with = "loose")]
     pub delta: Option<Delta>,
+}
+
+/// The answer the tool gave up and writes again, as `message_stop` says it.
+#[derive(Deserialize)]
+pub(super) struct Abandoned {
+    #[serde(default, deserialize_with = "loose")]
+    pub api_message_id: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub from_block_index: Option<u32>,
 }
 
 #[derive(Deserialize)]
 pub(super) struct Delta {
     #[serde(default, deserialize_with = "loose")]
     pub text: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub thinking: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -202,6 +221,8 @@ pub(super) struct Assistant {
 #[derive(Default, Deserialize)]
 pub(super) struct Message {
     #[serde(default, deserialize_with = "loose")]
+    pub id: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
     pub model: Option<String>,
     #[serde(default, deserialize_with = "each")]
     pub content: Option<Vec<Block>>,
@@ -213,6 +234,150 @@ pub(super) struct Block {
     pub kind: Option<String>,
     #[serde(default, deserialize_with = "loose")]
     pub text: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub thinking: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub id: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub name: Option<String>,
+    /// Kept as written: it is shown letter for letter.
+    #[serde(default, deserialize_with = "loose")]
+    pub input: Option<Box<RawValue>>,
+}
+
+/// What a tool call's input says of a file or a command. Unknown fields are ignored.
+#[derive(Default, Deserialize)]
+pub(super) struct Input {
+    #[serde(default, deserialize_with = "loose")]
+    pub command: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub file_path: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub content: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub old_string: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub new_string: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub notebook_path: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub new_source: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub edit_mode: Option<String>,
+}
+
+/// A `user` line of the tool: the results of calls among others.
+#[derive(Deserialize)]
+pub(super) struct Returned {
+    #[serde(default, rename = "isReplay", deserialize_with = "loose")]
+    pub is_replay: Option<bool>,
+    #[serde(default, rename = "isSynthetic", deserialize_with = "loose")]
+    pub is_synthetic: Option<bool>,
+    #[serde(default, deserialize_with = "loose")]
+    pub message: Option<ReturnedMessage>,
+    /// An object, or the text of an error.
+    #[serde(default, deserialize_with = "loose")]
+    pub tool_use_result: Option<Box<RawValue>>,
+    #[serde(default, deserialize_with = "each")]
+    pub tool_result_meta: Option<Vec<Meta>>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct ReturnedMessage {
+    /// A text alone is what a subagent was told, and is not read.
+    #[serde(default, deserialize_with = "each")]
+    pub content: Option<Vec<ToolResult>>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct ToolResult {
+    #[serde(rename = "type", default, deserialize_with = "loose")]
+    pub kind: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub tool_use_id: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub is_error: Option<bool>,
+    /// A text or a list of blocks.
+    #[serde(default, deserialize_with = "loose")]
+    pub content: Option<Box<RawValue>>,
+}
+
+/// One block of a result's text.
+#[derive(Deserialize)]
+pub(super) struct Part {
+    #[serde(rename = "type", default, deserialize_with = "loose")]
+    pub kind: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub text: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Meta {
+    #[serde(default, deserialize_with = "loose")]
+    pub id: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub permission_decision: Option<Decision>,
+    #[serde(default, deserialize_with = "loose")]
+    pub non_execution_kind: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub stop_kind: Option<String>,
+    /// Pieces of the result's text that are said to the model.
+    #[serde(default, deserialize_with = "each")]
+    pub for_claude: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Decision {
+    #[serde(default, deserialize_with = "loose")]
+    pub decision: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub source: Option<String>,
+}
+
+/// `tool_use_result` when it is an object, as far as it is read. Fields with a whole file
+/// (`originalFile`, `updated_file`) are left out on purpose.
+#[derive(Default, Deserialize)]
+pub(super) struct Done {
+    #[serde(default, deserialize_with = "loose")]
+    pub stdout: Option<String>,
+    #[serde(
+        default,
+        rename = "returnCodeInterpretation",
+        deserialize_with = "loose"
+    )]
+    pub return_code_interpretation: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub status: Option<String>,
+    /// Of `Write`: the new content. Of `Agent`: blocks of text.
+    #[serde(default, deserialize_with = "loose")]
+    pub content: Option<Box<RawValue>>,
+    #[serde(rename = "type", default, deserialize_with = "loose")]
+    pub kind: Option<String>,
+    #[serde(default, rename = "filePath", deserialize_with = "loose")]
+    pub file_path: Option<String>,
+    #[serde(default, rename = "structuredPatch", deserialize_with = "each")]
+    pub structured_patch: Option<Vec<Hunk>>,
+    #[serde(default, deserialize_with = "loose")]
+    pub notebook_path: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub old_source: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub new_source: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Hunk {
+    #[serde(default, deserialize_with = "loose")]
+    pub old_start: Option<u64>,
+    #[serde(default, deserialize_with = "loose")]
+    pub old_lines: Option<u64>,
+    #[serde(default, deserialize_with = "loose")]
+    pub new_start: Option<u64>,
+    #[serde(default, deserialize_with = "loose")]
+    pub new_lines: Option<u64>,
+    #[serde(default, deserialize_with = "each")]
+    pub lines: Option<Vec<String>>,
 }
 
 /// The `system` lines that become notices.

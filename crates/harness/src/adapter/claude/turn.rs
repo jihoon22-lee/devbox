@@ -56,6 +56,16 @@ pub(super) struct Turn {
     said: bool,
 }
 
+impl Turn {
+    pub(super) fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub(super) fn said(&mut self, something: bool) {
+        self.said |= something;
+    }
+}
+
 /// The tool went to another conversation and was asked to end.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -200,6 +210,7 @@ impl Session {
         self.0.last_turn += 1;
         let id = format!("g{}-t{}", self.0.open.generation, self.0.last_turn);
         self.0.held.clear();
+        self.0.message = Default::default();
         self.0.turn = Some(Turn {
             id: id.clone(),
             said: false,
@@ -218,6 +229,7 @@ impl Session {
         };
         self.0.blocked = None;
         self.0.api_error = None;
+        self.close_items(step, |item| item.turn.as_ref() == Some(&turn.id));
         step.events.push(Event::TurnEnded { turn: turn.id, end });
     }
 
@@ -232,6 +244,8 @@ impl Session {
             };
             self.begin(step, by);
         }
+        // Also what belongs to no turn.
+        self.close_items(step, |_| true);
         let reason = FailReason::Other;
         let message = LEFT.into();
         self.end_turn(step, TurnEnd::Failed { reason, message });
@@ -302,48 +316,6 @@ impl Session {
             }
             Some("completed" | "cancelled") if !held => self.forget(&id),
             _ => {}
-        }
-    }
-
-    /// `stream_event` and `assistant` of the main conversation: the model works.
-    pub(super) fn streamed(&mut self, step: &mut Step, line: &wire::Line<'_>) {
-        if line.parent_tool_use_id.is_some() {
-            return;
-        }
-        self.working(step, line.uuids());
-        let event = line.read::<wire::StreamEvent>().and_then(|said| said.event);
-        let delta = event.and_then(|event| event.delta);
-        let said = delta.and_then(|delta| delta.text);
-        self.said(said.is_some_and(|text| !text.is_empty()));
-    }
-
-    pub(super) fn assistant(&mut self, step: &mut Step, line: &wire::Line<'_>) {
-        let Some(said) = line.read::<wire::Assistant>() else {
-            return;
-        };
-        let error = said.is_api_error_message == Some(true);
-        let message = said.message.unwrap_or_default();
-        // What a command wrote is not the model's work, and it comes again with the result.
-        let command = said.local_command_source.is_some()
-            || (message.model.as_deref() == Some("<synthetic>") && !error);
-        if line.parent_tool_use_id.is_some() || command {
-            return;
-        }
-        self.working(step, line.uuids());
-        if error {
-            self.0.api_error = said.error;
-            return;
-        }
-        let blocks = message.content.unwrap_or_default();
-        self.said(blocks.iter().any(|block| {
-            block.kind.as_deref() == Some("tool_use")
-                || block.text.as_deref().is_some_and(|text| !text.is_empty())
-        }));
-    }
-
-    fn said(&mut self, something: bool) {
-        if let Some(turn) = &mut self.0.turn {
-            turn.said |= something;
         }
     }
 

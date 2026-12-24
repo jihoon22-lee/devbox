@@ -10,6 +10,7 @@
 mod checkout;
 pub mod claude;
 pub mod codex;
+mod diff;
 mod probe;
 pub mod synthetic;
 #[cfg(test)]

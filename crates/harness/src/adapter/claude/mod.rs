@@ -1,12 +1,16 @@
 //! Claude Code: JSON lines over pipes, one conversation per process.
 
+mod items;
 mod open;
 pub mod past;
+mod results;
 mod settings;
 pub mod trust;
 mod turn;
 mod wire;
 
+#[cfg(test)]
+mod items_tests;
 #[cfg(test)]
 mod open_tests;
 #[cfg(test)]
@@ -222,6 +226,10 @@ struct State {
     turn: Option<turn::Turn>,
     /// The number of the last turn.
     last_turn: u64,
+    /// The message of the model the turn is at.
+    message: items::Message,
+    /// The open items, in the order they were told.
+    items: Vec<items::OpenItem>,
     /// Accepted commands that have no turn yet.
     held: Vec<String>,
     /// Why a hook blocked the instruction of this turn.
@@ -330,6 +338,7 @@ impl Session {
             (Some("command_lifecycle"), _) if self.is_open() => self.lifecycle(step, &line),
             (Some("stream_event"), _) if self.is_open() => self.streamed(step, &line),
             (Some("assistant"), _) if self.is_open() => self.assistant(step, &line),
+            (Some("user"), _) if self.is_open() => self.results(step, &line),
             (Some("result"), _) if self.is_open() => self.result(step, &line),
             (
                 Some("system"),

@@ -98,6 +98,15 @@ fn what_is_over_is_forgotten() {
         drive.line(&life(&id, "queued"));
         drive.line(&life(&id, "started"));
         drive.line(&said(json!({"user_message_uuids": [id]})));
+        drive.line(
+            &json!({"type": "assistant", "session_id": ID, "message": {"id": "msg_2",
+            "content": [{"type": "tool_use", "id": "toolu_1", "name": "Bash",
+                "input": {"command": "echo forgotten"}}]}}),
+        );
+        drive.line(
+            &json!({"type": "user", "session_id": ID, "message": {"content":
+            [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "forgotten"}]}}),
+        );
         drive.line(&result(json!({"user_message_uuids": [id],
             "model_usage_since_last_result": {"m": {"inputTokens": 1}}})));
         drive.line(&life(&id, "completed"));
@@ -114,4 +123,5 @@ fn what_is_over_is_forgotten() {
     let saved = drive.adapter.save().state;
     assert!(saved.len() <= first + 64, "{first} {saved}");
     assert!(!saved.contains("instruction-"), "{saved}");
+    assert!(!saved.contains("echo forgotten"), "{saved}");
 }
