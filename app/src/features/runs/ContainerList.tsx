@@ -4,23 +4,33 @@ import { DataTable } from "../../ui/DataTable";
 import { openItems, rowOpener } from "../../workbench/menus";
 import s from "./RunsPage.module.css";
 
+/** What the active pane shows, so that its row can be marked. */
+export interface ActiveRow {
+  runId?: string;
+  /** The project and definition of that run. */
+  projectId?: string;
+  defId?: string;
+  containerId?: string;
+}
 type RowProps = {
   /** The container of the active pane. */
   activeId?: string;
   busy: boolean;
   onAction: (action: "start" | "stop" | "restart", container: ContainerInfo) => void;
 };
-/** Only the current project's containers are listed open; the rest stay reachable in a folded group. */
+/**
+ * With a project, only its containers are listed open and the rest stay reachable in a folded group.
+ * Without one, every row given is in one list.
+ */
 export function ContainerList({
   result,
   projectId,
   ...row
-}: { result?: ContainersResult; projectId: string } & RowProps) {
+}: { result?: ContainersResult; projectId?: string } & RowProps) {
   if (!result?.available) return null;
-  const primary = result.projectsUnavailable
-    ? result.items
-    : result.items.filter((item) => item.projectId === projectId);
-  const others = result.projectsUnavailable ? [] : result.items.filter((item) => item.projectId !== projectId);
+  const together = result.projectsUnavailable || projectId === undefined;
+  const primary = together ? result.items : result.items.filter((item) => item.projectId === projectId);
+  const others = together ? [] : result.items.filter((item) => item.projectId !== projectId);
   return (
     <section aria-label="컨테이너">
       <h3>

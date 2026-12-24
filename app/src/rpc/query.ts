@@ -214,6 +214,9 @@ function holdPacedKey(qc: QueryClient, key: QueryKey): PacedKey {
       // refetchQueries joins a read that is already running (a first read, an interval), and
       // that one began before this change: ask for one more after it.
       const joined = qc.isFetching(filters) > 0;
+      // A read that ends clears the mark of a change it did not see, and a key that stops reading
+      // before then is left out of the refetch below: mark it again, so that it reads when enabled.
+      void qc.invalidateQueries({ queryKey: key, refetchType: "none" });
       await qc.refetchQueries(filters, { cancelRefetch: false });
       if (joined) immediately ? inner.now() : inner.changed();
     });
@@ -347,11 +350,12 @@ export function useTopicInvalidation<T extends keyof Topics>(
       );
     } else if (covered && !session.restoring) {
       void invalidateIfNewer(qc, member.keys, null, covered);
-      readPaced(
-        qc,
-        member.paced.filter((entry) => !coveredPaced?.has(entry)),
-        null,
+      // A fetch under way for a key that joins began under this registration (a key that is left
+      // cancels its own), so later changes arrive as events and one more read would be the same.
+      const unread = member.paced.filter(
+        (entry) => !coveredPaced?.has(entry) && !qc.isFetching({ queryKey: entry.key, type: "active" }),
       );
+      readPaced(qc, unread, null);
     }
     return () => {
       shared.members.delete(member);

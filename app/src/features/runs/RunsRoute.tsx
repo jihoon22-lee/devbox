@@ -1,52 +1,49 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import type { Definition, Run, Suggestion } from "../../rpc/gen/rpc";
-import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import type { AgentTask, Overview, Run, Suggestion } from "../../rpc/gen/rpc";
+import { useRpcQuery } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
-import { Banner, Button, Menu } from "../../ui";
+import { isListCollapsed, useLayout } from "../../shell/layout";
+import { Banner, Button, EmptyState, Menu } from "../../ui";
 import { startedHere } from "../../workbench/input";
 import { nameQuery } from "../../workbench/labels";
 import { activePane, findPane, retarget } from "../../workbench/layout";
 import { changeOrWarn, interrupted, openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
 import { targetKey } from "../../workbench/target";
-import { NoProjectState } from "../projects/AddProjectAction";
-import { useCurrentProject } from "../projects/store";
+import { useAgentSummary } from "../agents/AgentData";
+import { AddProjectAction, useNoRegisteredProjects } from "../projects/AddProjectAction";
+import { useOptionalProjectData, useProjectList } from "../projects/ProjectData";
+import { type Scope, scopeOf, useCurrentProject } from "../projects/store";
+import { ChooseOwner } from "./ChooseOwner";
+import { type ActiveRow, ContainerList } from "./ContainerList";
 import { DefineDialog } from "./DefineDialog";
-import { type ActiveRow, RunList } from "./RunList";
+import type { RowHandlers } from "./DefinitionRow";
+import { OverviewSections } from "./OverviewSections";
+import { rowKey } from "./overview";
+import { RunFilters } from "./RunFilters";
 import { RunSuggestions } from "./RunSuggestions";
 import s from "./RunsPage.module.css";
-import { unavailableText } from "./runPresentation";
+import { useRunFilters } from "./runFilters";
+import { clockText, unavailableText } from "./runPresentation";
 import { useRunReveal } from "./runReveal";
+import { useSystemMetrics } from "./systemMetrics";
 import { openSystem } from "./systemView";
+import { UnreadOwners } from "./UnreadOwners";
+import { useOverview } from "./useOverview";
 import { useRunActions } from "./useRunActions";
 
-/** What `/runs` draws: the list beside the one body. */
-export function RunsRoute() {
-  const projectId = useCurrentProject((state) => state.id);
-  return projectId ? (
-    <ProjectRunList key={projectId} projectId={projectId} />
-  ) : (
-    <div className={s.list}>
-      <ListHead />
-      <NoProjectState body="실행은 현재 프로젝트의 작업·서비스·예약을 보여 줍니다." />
-    </div>
-  );
-}
+const NO_TASKS: AgentTask[] = [];
 
-function ListHead({ onAdd, onDetect }: { onAdd?: () => void; onDetect?: () => void }): ReactNode {
+function ListHead({ onAdd, onDetect }: { onAdd: () => void; onDetect?: () => void }): ReactNode {
   return (
     <header className={s.toolbar}>
       <h2>실행</h2>
       <Menu
-        trigger={
-          <Button size="sm" disabled={!onAdd}>
-            작업 추가 ▾
-          </Button>
-        }
+        trigger={<Button size="sm">작업 추가 ▾</Button>}
         items={[
-          { label: "직접 추가", onSelect: () => onAdd?.(), afterClose: true },
-          { label: "자동 감지 제안", onSelect: () => onDetect?.(), afterClose: true },
+          { label: "직접 추가", onSelect: onAdd, afterClose: true },
+          ...(onDetect ? [{ label: "자동 감지 제안", onSelect: onDetect, afterClose: true }] : []),
         ]}
       />
       <Button size="sm" onClick={() => openSystem()}>
@@ -56,8 +53,8 @@ function ListHead({ onAdd, onDetect }: { onAdd?: () => void; onDetect?: () => vo
   );
 }
 
-/** The row that stands for the active pane. A past run marks the row of its definition. */
-function useActiveRow(projectId: string): ActiveRow {
+/** What stands for the active pane. A past run marks the row of its definition. */
+function useActiveRow(): ActiveRow {
   const { client, state } = useRpcSession();
   const target = useWorkbench((workbench) => activePane(workbench.layout));
   const run = target?.kind === "run" ? target : undefined;
@@ -67,7 +64,7 @@ function useActiveRow(projectId: string): ActiveRow {
   });
   if (target?.kind === "container") return { containerId: target.id };
   if (!run) return {};
-  return { runId: run.id, defId: read.data?.projectId === projectId ? read.data.title : undefined };
+  return { runId: run.id, projectId: read.data?.projectId, defId: read.data?.title };
 }
 
 /** Where a new run is shown: in the pane of the one it follows, or else in a tab of its own. */
@@ -82,60 +79,153 @@ function showRun(run: Run, previousId: string | undefined, stayed: boolean): voi
 }
 
 /**
- * The definition an address named: its row is marked until the next press, and its latest run opens if
- * the user stayed.
+ * The definition an address named: a filter that hides its row is cleared, the row is marked until the
+ * next press, and its latest run opens if the user stayed.
  */
-function useRevealed(projectId: string, runs: Run[] | undefined): [string | undefined, () => void] {
+function useRevealed(scope: Scope, data: Overview | undefined, fetching: boolean): [string | undefined, () => void] {
   const reveal = useRunReveal((state) => state.target);
+  const { text, state, kind, clear } = useRunFilters();
+  const filtered = !!(text || state || kind);
   const [revealed, setRevealed] = useState<string>();
   useEffect(() => {
-    if (!reveal || reveal.projectId !== projectId || !runs) return;
+    if (!reveal || (scope.kind === "project" && scope.id !== reveal.projectId)) return;
+    // These kinds have no rows of the overview, so there is nothing to wait for.
+    if (kind === "container" || kind === "unit") return clear();
+    if (!data || fetching) return;
+    const row = data.rows.find((row) => row.owner.id === reveal.projectId && row.id === reveal.task);
+    if (!row && filtered) return clear();
     useRunReveal.setState({ target: undefined });
-    setRevealed(reveal.task);
-    const latest = runs.find((run) => run.defId === reveal.task);
-    if (latest && reveal.started())
-      openTarget({ kind: "run", id: latest.id }, { show: interrupted() ? "behind" : "visible" });
-  }, [reveal, projectId, runs]);
+    setRevealed(row && rowKey(row));
+    if (row?.run && reveal.started())
+      openTarget({ kind: "run", id: row.run.run.id }, { show: interrupted() ? "behind" : "visible" });
+  }, [reveal, scope, data, fetching, filtered, kind, clear]);
   return [revealed, () => setRevealed(undefined)];
 }
 
-function ProjectRunList({ projectId }: { projectId: string }) {
-  const list = useRpcQuery("runtime.list", { projectId, cursor: null });
-  const containers = useRpcQuery("runtime.containers", {}, { refetchInterval: 5000 });
-  const schedules = useRpcQuery("runtime.schedules", { projectId }, { refetchInterval: 10000 });
-  const [editor, setEditor] = useState<{ definition?: Definition; suggestion?: Suggestion }>();
-  const [detect, setDetect] = useState(false);
-  const suggestions = useRpcQuery("runtime.detect", { projectId }, { enabled: detect });
-  useTopicInvalidation("runtime.changed", [
-    ["runtime.list", { projectId, cursor: null }],
-    ["runtime.schedules", { projectId }],
-  ]);
-  const active = useActiveRow(projectId);
-  // A list read anew for this visit: a cached one may not have the run the address was about.
-  const [revealed, unmark] = useRevealed(projectId, list.isFetching ? undefined : list.data?.runs);
+/** What `/runs` draws: the list beside the one body. A scope changes the list alone. */
+export function RunsRoute() {
+  const id = useCurrentProject((state) => state.id);
+  const unlinked = useCurrentProject((state) => state.unlinked);
+  const scope = useMemo(() => scopeOf({ id, unlinked }), [id, unlinked]);
+  const projectId = scope.kind === "project" ? scope.id : undefined;
+  const filter = useRunFilters();
+  const filtered = !!(filter.text || filter.state || filter.kind);
+  const overview = useOverview(scope, filter);
+  const collapsed = useLayout(isListCollapsed);
+  const containers = useRpcQuery("runtime.containers", {}, { enabled: !collapsed, refetchInterval: 5000 });
+
+  const shared = useOptionalProjectData();
+  // Outside the shell's provider the same list is read directly.
+  const own = useProjectList(!shared);
+  const projects = (shared ?? own).data?.items ?? [];
+  const noProjects = useNoRegisteredProjects() && scope.kind === "all";
+  const tasks = useAgentSummary()?.list.data?.items ?? NO_TASKS;
+  const home = useRpcQuery("system.info", {}).data?.homeDir;
+  const ports = useSystemMetrics("ports").ports.data ?? [];
+
+  const [adding, setAdding] = useState<{ projectId: string; suggestion?: Suggestion }>();
+  const [choosing, setChoosing] = useState(false);
+  // The project whose suggestions are open; they leave with its scope.
+  const [detect, setDetect] = useState<string>();
+  if (detect && detect !== projectId) setDetect(undefined);
+  const suggestions = useRpcQuery("runtime.detect", { projectId: detect ?? "" }, { enabled: !!detect });
+
+  const active = useActiveRow();
+  const [revealed, unmark] = useRevealed(scope, overview.data, overview.fetching);
   // Whether the user is still where the last start or restart was pressed.
   const stayed = useRef<() => boolean>(() => false);
-  const actions = useRunActions(projectId, (run, previousId) => showRun(run, previousId, stayed.current()), {
-    definitions: list.data?.defs,
-    shadowed: list.data?.shadowed,
-    runs: list.data?.runs,
-  });
+  const actions = useRunActions((run, previousId) => showRun(run, previousId, stayed.current()));
+
+  // One object for the life of the list, so that a row is drawn again only when it changes.
+  const latest = useRef({ actions, rows: overview.data?.rows });
+  latest.current = { actions, rows: overview.data?.rows };
+  const handlers = useMemo<RowHandlers>(
+    () => ({
+      start: (row) => {
+        stayed.current = startedHere();
+        // A schedule starts its task, whose row has the runs.
+        const task = row.schedule?.task;
+        const previous = task
+          ? (latest.current.rows?.find((other) => other.owner.id === row.owner.id && other.id === task)?.run?.run.id ??
+            row.schedule?.last?.runId)
+          : row.run?.run.id;
+        latest.current.actions.start(row.owner, task ?? row.id, previous);
+      },
+      stop: (run, undoable) => latest.current.actions.stop(run, undoable),
+      restart: (run) => {
+        stayed.current = startedHere();
+        latest.current.actions.restart(run);
+      },
+      edit: (row) => latest.current.actions.edit(row.owner, row.id),
+      remove: (row) => latest.current.actions.remove(row.owner, row.id, row.run?.run),
+    }),
+    [],
+  );
+
+  const list = useRef<HTMLDivElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A new scope's list starts at its top.
+  useEffect(() => {
+    if (list.current) list.current.scrollTop = 0;
+  }, [scope]);
+
+  // Containers until 12.8: all of them, the project's first, or those confirmed to have no project.
+  const read = containers.data;
+  const unlinkedItems = read?.items.filter((item) => !item.projectId) ?? [];
+  const shownContainers =
+    filter.kind && filter.kind !== "container"
+      ? undefined
+      : scope.kind !== "unlinked"
+        ? read
+        : read && !read.projectsUnavailable && unlinkedItems.length
+          ? { ...read, items: unlinkedItems }
+          : undefined;
+  const rows = overview.data?.rows.length ?? 0;
+  const noMatch =
+    filtered &&
+    (filter.kind === "unit" ||
+      (filter.kind === "container"
+        ? !!read && !shownContainers?.items.length
+        : !!overview.data && !overview.error && rows === 0));
+  const nothingUnlinked =
+    scope.kind === "unlinked" &&
+    !filtered &&
+    !!read?.available &&
+    !read.projectsUnavailable &&
+    unlinkedItems.length === 0;
+
   return (
-    <div className={s.list} onClickCapture={unmark}>
-      <ListHead onAdd={() => setEditor({})} onDetect={() => setDetect(true)} />
+    <div className={s.list} ref={list} onClickCapture={unmark}>
+      <ListHead
+        onAdd={() => (projectId ? setAdding({ projectId }) : setChoosing(true))}
+        onDetect={projectId ? () => setDetect(projectId) : undefined}
+      />
+      <RunFilters clearable={!noMatch} />
       {actions.feedback}
-      {list.isError && (
-        <Banner
-          tone="danger"
-          actions={
-            <Button size="sm" onClick={() => void list.refetch()}>
-              다시 불러오기
-            </Button>
-          }
-        >
-          실행 목록을 불러오지 못했습니다. 저장된 정의는 유지됩니다.
-        </Banner>
-      )}
+      {overview.error &&
+        (overview.data ? (
+          <Banner
+            tone="warn"
+            actions={
+              <Button size="sm" onClick={overview.retry}>
+                다시 시도
+              </Button>
+            }
+          >
+            실행 목록을 다시 읽지 못했습니다. {clockText(overview.data.readMs)}에 읽은 내용입니다.
+          </Banner>
+        ) : (
+          <Banner
+            tone="danger"
+            actions={
+              <Button size="sm" onClick={overview.retry}>
+                다시 불러오기
+              </Button>
+            }
+          >
+            실행 목록을 불러오지 못했습니다. 저장된 정의는 유지됩니다.
+          </Banner>
+        ))}
+      <UnreadOwners unread={overview.unread} projects={projects} onRetry={overview.retry} />
       {containers.isError && (
         <Banner
           tone="warn"
@@ -148,61 +238,80 @@ function ProjectRunList({ projectId }: { projectId: string }) {
           컨테이너 목록을 불러오지 못했습니다.
         </Banner>
       )}
-      {containers.data && !containers.data.available && (
-        <Banner tone="info">{unavailableText(containers.data.reason)}</Banner>
-      )}
-      {schedules.isError && (
-        <Banner
-          tone="warn"
-          actions={
-            <Button size="sm" onClick={() => void schedules.refetch()}>
-              예약 다시 불러오기
-            </Button>
-          }
-        >
-          예약 상태를 불러오지 못했습니다.
-        </Banner>
-      )}
+      {read && !read.available && <Banner tone="info">{unavailableText(read.reason)}</Banner>}
       {detect && (
         <RunSuggestions
           items={suggestions.data}
           isPending={suggestions.isPending}
           error={suggestions.isError ? suggestions.error : null}
           onRetry={() => void suggestions.refetch()}
-          onPick={(suggestion) => setEditor({ suggestion })}
-          onClose={() => setDetect(false)}
+          onPick={(suggestion) => setAdding({ projectId: detect, suggestion })}
+          onClose={() => setDetect(undefined)}
         />
       )}
-      {!list.data && !list.isError ? (
-        <p role="status">실행 불러오는 중…</p>
-      ) : (
-        <RunList
+      {overview.pending && <p role="status">실행 목록을 불러오는 중…</p>}
+      {noProjects && (
+        <EmptyState
+          title="등록된 프로젝트가 없습니다"
+          body="프로젝트를 추가하면 서비스와 작업이 여기에 보입니다."
+          action={<AddProjectAction />}
+        />
+      )}
+      {noMatch && (
+        <div className={s.muted}>
+          <p>
+            {overview.data?.unavailable.length
+              ? "읽은 곳에는 조건에 맞는 항목이 없습니다."
+              : "조건에 맞는 항목이 없습니다."}
+          </p>
+          <Button size="sm" onClick={filter.clear}>
+            필터 지우기
+          </Button>
+        </div>
+      )}
+      {nothingUnlinked && <p className={s.muted}>미연결 항목이 없습니다.</p>}
+      <div className={s.listGroups}>
+        {overview.data && scope.kind !== "unlinked" && (
+          <OverviewSections
+            data={overview.data}
+            scope={scope}
+            // Rows of the filter before can still be up while this one is read.
+            filtered={filtered || overview.narrowed}
+            projects={projects}
+            tasks={tasks}
+            home={home}
+            ports={ports}
+            active={active}
+            revealed={revealed}
+            busy={actions.busy}
+            handlers={handlers}
+          />
+        )}
+        <ContainerList
+          result={shownContainers}
           projectId={projectId}
-          definitions={list.data?.defs ?? []}
-          runs={list.data?.runs ?? []}
-          containers={containers.data}
-          schedules={schedules.data?.items ?? []}
-          trust={list.data?.trust ?? "not_required"}
-          active={active}
-          revealed={revealed}
+          activeId={active.containerId}
           busy={actions.busy}
-          onAction={(kind, definition, run) => {
-            if (kind !== "stop") stayed.current = startedHere();
-            actions.action(kind, definition, run);
+          onAction={actions.containerAction}
+        />
+      </div>
+      {choosing && (
+        <ChooseOwner
+          onPick={(owner) => {
+            setChoosing(false);
+            setAdding({ projectId: owner.id });
           }}
-          onStopOrphan={actions.stopOrphan}
-          onEdit={(definition) => setEditor({ definition })}
-          onDelete={actions.requestDelete}
-          onContainerAction={actions.containerAction}
+          onClose={() => setChoosing(false)}
         />
       )}
-      {editor && (
+      {adding && (
         <DefineDialog
-          key={editor.definition?.def.id ?? editor.suggestion?.id ?? "new"}
-          projectId={projectId}
-          {...editor}
-          onClose={() => setEditor(undefined)}
+          key={adding.suggestion?.id ?? "new"}
+          projectId={adding.projectId}
+          suggestion={adding.suggestion}
+          onClose={() => setAdding(undefined)}
           onSaved={() => {
+            overview.retry();
             if (detect) void suggestions.refetch();
           }}
         />

@@ -13,6 +13,7 @@ import { useNotifications } from "../notifications/store";
 import { useCurrentProject } from "../projects/store";
 import { projects } from "../projects/test-wire";
 import { RunsRoute } from "./RunsRoute";
+import { useExpandedRows, useRunFilters } from "./runFilters";
 import { revealRun, useRunReveal } from "./runReveal";
 import { useSystemView } from "./systemView";
 import { RunWire, runFixture, serviceDefinition } from "./test-wire";
@@ -28,6 +29,8 @@ beforeEach(() => {
   useCurrentProject.setState({ id: "p", unlinked: false });
   useSystemView.setState({ view: "ports" });
   useRunReveal.setState({ target: undefined });
+  useRunFilters.getState().clear();
+  useExpandedRows.setState({ keys: new Set() });
 });
 afterEach(() => {
   cleanup();
@@ -67,7 +70,9 @@ test("a project switch changes the list alone: the pane keeps its head, its log 
   expect(await pane().findByText("PID 111")).toBeVisible();
   await waitFor(() => expect(wire.requests("logs.open")).toHaveLength(1));
   act(() => useCurrentProject.getState().set("q"));
-  await waitFor(() => expect(wire.request("runtime.list", -1).params).toMatchObject({ projectId: "q" }));
+  await waitFor(() =>
+    expect(wire.request("runtime.overview", -1).params).toMatchObject({ scope: { kind: "project", id: "q" } }),
+  );
   expect(pane().getByRole("heading", { name: "web" })).toBeVisible();
   expect(pane().getByText("PID 111")).toBeVisible();
   expect(pane().getByRole("region", { name: "실행 로그" })).toBeVisible();
@@ -183,7 +188,9 @@ test.each(["no definition", "no project", "disconnected"])("the list and [시스
   if (kind === "no project") {
     await waitFor(() => expect(wire.requests("projects.list")).toHaveLength(1));
     await act(async () => wire.reply("projects.list", { rev: "1", items: projects }));
-    expect(await list().findByText("프로젝트를 선택하세요")).toBeVisible();
+    // Everything is listed when no project is chosen.
+    expect(await list().findByRole("button", { name: "owned-container 로그" })).toBeVisible();
+    expect(list().queryByText("프로젝트를 선택하세요")).toBeNull();
     expect(list().queryByRole("button", { name: "프로젝트 추가" })).toBeNull();
   }
 });
@@ -326,22 +333,19 @@ const schedule: Definition = {
 };
 
 test.each([
-  ["never fired", null, "예약 0 3 * * * · Asia/Seoul · 작업 build"],
-  [
-    "fired",
-    { at: "2026-01-01T03:00:00Z", result: "succeeded" },
-    "예약 0 3 * * * · Asia/Seoul · 작업 build · 최근 성공",
-  ],
+  ["never fired", null, "이 PC · 작업 build · 다음 1월 2일 12:00 · 최근 없음"],
+  ["fired", { at: "2026-01-01T03:00:00Z", result: "succeeded" }, "이 PC · 작업 build · 다음 1월 2일 12:00 · 최근 성공"],
 ] as const)("the row of a schedule that %s says when and what it runs", async (_, last, line) => {
   const wire = new RunWire();
   wire.defs = [schedule];
   wire.runs = [];
-  wire.schedules = [{ id: "nightly", cron: "0 3 * * *", next: "2026-01-02T03:00:00Z", last }];
+  const next = new Date(2026, 0, 2, 12, 0);
+  wire.schedules = [{ id: "nightly", cron: "0 3 * * *", next: next.toISOString(), last }];
   await show(wire);
   const rows = within(await list().findByRole("region", { name: "예약" }));
-  expect(await rows.findByTitle(line)).toHaveTextContent(line);
-  expect(rows.getByText("이 PC · 다음 2026-01-02T03:00:00Z")).toBeVisible();
-  expect(rows.queryByTitle("아직 실행하지 않았습니다")).toBeNull();
+  expect(await rows.findByText(line)).toHaveAttribute("title", `다음 1월 2일 12:00 = ${next.toISOString()} (UTC)`);
+  // Without the run of its last start there is nothing to open.
+  expect(rows.getByTitle("아직 실행하지 않았습니다")).toHaveTextContent("nightly");
 });
 
 test.each(["a dialog is open", "text is being composed"])(

@@ -229,3 +229,62 @@ test("a change during a read the pacer did not start is read once more after its
   expect(screen.getByText("rev 2")).toBeVisible();
   expect(wire.cancels()).toBe(0);
 });
+
+const off = (
+  <>
+    <Screen enabled={false} />
+    <Watch />
+  </>
+);
+
+test.each(["the pacer's own read", "a read the pacer did not start"])(
+  "a change during %s is not lost when the screen stops reading before it ends",
+  async (reader) => {
+    const { wire, show } = await settled(page);
+    if (reader !== "the pacer's own read") {
+      await step(() => void qc.refetchQueries({ queryKey: ["runtime.overview"] }));
+    } else await wire.event("2");
+    await wire.event("3");
+    expect(wire.reads()).toBe(3);
+    show(off);
+    await wire.answer("1");
+    await wait(2_000);
+    expect(wire.reads()).toBe(3);
+    show(page);
+    await step();
+    expect(wire.reads()).toBe(4);
+  },
+);
+
+function Scoped({ id }: { id: string }) {
+  const scoped: OverviewQuery = { ...query, scope: { kind: "project", id } };
+  useRpcQuery("runtime.overview", scoped);
+  useTopicInvalidation("runtime.changed", [["runtime.overview", scoped]], { paced: true });
+  return null;
+}
+
+test("a key that joins an already registered topic is read once", async () => {
+  // Another screen holds the topic, so the switch does not register it anew.
+  const holder = <Watch />;
+  const { wire, show } = await mount(
+    <>
+      {holder}
+      <Scoped id="a" />
+    </>,
+  );
+  await wire.ack();
+  await wire.answer("1");
+  await wire.answer("1");
+  await wait(2_000);
+  const before = wire.reads();
+  show(
+    <>
+      {holder}
+      <Scoped id="b" />
+    </>,
+  );
+  await step();
+  await wire.answer("1");
+  await wait(5_000);
+  expect(wire.reads()).toBe(before + 1);
+});

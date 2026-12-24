@@ -4,11 +4,13 @@ export function DataTable<T>({
   rows,
   columns,
   rowKey,
+  rowProps,
   label,
 }: {
   rows: T[];
   columns: { key: string; title: string; render: (row: T) => ReactNode }[];
   rowKey: (row: T) => string;
+  rowProps?: (row: T) => { [name: `data-${string}`]: string };
   label: string;
 }) {
   return (
@@ -24,7 +26,7 @@ export function DataTable<T>({
       </thead>
       <tbody>
         {rows.map((row) => (
-          <tr key={rowKey(row)}>
+          <tr key={rowKey(row)} {...rowProps?.(row)}>
             {columns.map((column) => (
               <td key={column.key}>{column.render(row)}</td>
             ))}

@@ -128,3 +128,16 @@ test("an overview at the same revision with other unavailable owners replaces th
   };
   expect(shareRuntimeList(before, after)).toEqual(after);
 });
+
+test("an overview cursor that repeats ends in the cursor error", async () => {
+  const call = vi.fn().mockResolvedValue({
+    rev: "1",
+    readMs: 1,
+    rows: [],
+    unavailable: [],
+    nextCursor: { snapshot: "s", offset: 1 },
+  });
+  await expect(read(call)).rejects.toMatchObject({ code: "runtime.invalid_cursor" });
+  // Two pages show the repeat; three attempts.
+  expect(call).toHaveBeenCalledTimes(6);
+});
