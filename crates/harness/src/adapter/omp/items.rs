@@ -1,6 +1,6 @@
 //! What omp says about a tool call, where it differs from what Pi says.
 
-use crate::adapter::rpc::items::{ToolLine, ToolResult, addressed, path};
+use crate::adapter::rpc::items::{ToolLine, ToolResult, path};
 use crate::adapter::rpc::wire::odd;
 use crate::model::text::{clean, patch, visible};
 use crate::model::{ChatFile, ChatFileChange, ChatItemBody, ChatOutput, ItemStatus};
@@ -19,6 +19,13 @@ struct Args {
     input: String,
     #[serde(deserialize_with = "odd")]
     path: String,
+}
+
+/// Whether this is surely the path of a file. omp reads the others its own way: a row of a
+/// database (`app.db:users:1`), a service (`[proc://dev/kill]`), a file outside the folder
+/// (`@/…`, `C:\…`).
+pub(super) fn plain(path: &str) -> bool {
+    !path.starts_with(['@', '[']) && !path.contains(':')
 }
 
 /// omp's `Draw`.
@@ -47,8 +54,8 @@ pub(super) fn draw(line: &ToolLine, folder: &Path) -> Option<ChatItemBody> {
                 status,
             })
         }
-        // No file: writing to `proc://<name>/kill` stops a service.
-        "write" if addressed(&said.path) => Some(ChatItemBody::Tool {
+        // No file of the folder: writing to `proc://<name>/kill` stops a service.
+        "write" if !plain(&said.path) => Some(ChatItemBody::Tool {
             name: visible(&line.tool_name),
             server: None,
             input: visible(args),

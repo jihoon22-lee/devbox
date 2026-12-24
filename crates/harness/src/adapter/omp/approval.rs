@@ -1,21 +1,22 @@
 //! Approvals of omp and the dialogs of its extensions: the card of an approval, what an answer
 //! to it allows, and the notice about what ran unasked.
 
+use super::items::plain;
 use super::work::Jobs;
 use super::{Session, State, form};
 use crate::adapter::Step;
 use crate::adapter::diff::whole;
 use crate::adapter::rpc::dialogs::{self, Asked, Card, Reply};
-use crate::adapter::rpc::items::{Call, ELIDED, ToolResult, addressed, path};
+use crate::adapter::rpc::items::{Call, ELIDED, ToolResult, path};
 use crate::adapter::rpc::talk::Talk;
 use crate::model::text::{patch, short_id, visible};
 use crate::model::{
-    ChatAnswer, ChatAsk, ChatChoice, ChatFile, ChatFileChange, ChatItemBody, NoticeCode,
-    NoticeLevel, PermissionAction,
+    ChatAnswer, ChatAsk, ChatChoice, ChatFile, ChatFileChange, ChatItemBody, ChatRequest,
+    NoticeCode, NoticeLevel, PermissionAction, RequestState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// How the title of an approval starts.
@@ -38,6 +39,8 @@ const KEEP_TOOL: &str = "계속 허용하면 이 대화에서 이 도구를 어�
 pub(super) struct Rights {
     /// The tools the user allowed for the conversation.
     allowed: BTreeSet<String>,
+    /// Allowances whose answer is on its way, by request.
+    unwritten: BTreeMap<String, String>,
     /// The notice about unasked work has been said.
     told: bool,
 }
@@ -78,7 +81,7 @@ fn drawn<'a>(tool: &str, args: &'a Map<String, Value>, folder: &Path) -> Shown<'
         }
         "write"
             if let (Some(to), Some(content)) = (text("path"), text("content"))
-                && !addressed(to) =>
+                && plain(to) =>
         {
             let mut shown = Shown::new(PermissionAction::Files, "");
             shown.files = vec![ChatFile {
@@ -127,6 +130,11 @@ fn of_omp(line: &str) -> bool {
 /// Whether the title of a call made inside another says all of its input. It has no other source.
 fn told_whole(tool: &str, title: &str) -> bool {
     let mut lines = title.lines().skip(1).skip_while(|line| of_omp(line));
+    // Without arguments omp sends the one line. Its own tools always have theirs in the title.
+    let own = matches!(tool, "bash" | "write" | "edit" | "eval");
+    if !own && title.lines().count() == 1 {
+        return !elided(title);
+    }
     let says_input = match lines.next() {
         Some("Arguments:") => true,
         Some(line) => {
@@ -179,14 +187,38 @@ fn hidden(args: &Map<String, Value>, shown: &[&str]) -> Vec<String> {
 fn scope(tool: &str, to: Option<&str>) -> &'static str {
     match tool {
         "bash" => KEEP_COMMAND,
-        "write" if to.is_some_and(addressed) => KEEP_SERVICE,
+        "write" if to.is_some_and(|to| !plain(to)) => KEEP_SERVICE,
         "write" | "edit" => KEEP_FILES,
         _ => KEEP_TOOL,
     }
 }
 
+/// Whether a card with this would be cut on its way to the screen.
+fn cut(ask: &ChatAsk) -> bool {
+    let mut body = ChatItemBody::Request(ChatRequest {
+        id: String::new(),
+        about: None,
+        ask: ask.clone(),
+        answers: Vec::new(),
+        complete: true,
+        state: RequestState::Open,
+    });
+    body.bound();
+    matches!(body, ChatItemBody::Request(request) if !request.complete)
+}
+
 /// The card of an approval. What it does not show cannot be allowed.
 pub(super) fn card(asked: &Asked, talk: &Talk, jobs: &Jobs) -> Card {
+    let card = written_card(asked, talk, jobs, true);
+    // A card that is cut hides a part, so it is written again as one that cannot allow.
+    if card.complete && cut(&card.ask) {
+        return written_card(asked, talk, jobs, false);
+    }
+    card
+}
+
+/// `fits` is false for a card that is known to be cut.
+fn written_card(asked: &Asked, talk: &Talk, jobs: &Jobs, fits: bool) -> Card {
     let head = asked.title.lines().next().unwrap_or_default();
     let titled = head.strip_prefix(ASKS).unwrap_or(head);
     let inner = !asked.parent_tool_call_id.is_empty();
@@ -214,7 +246,7 @@ pub(super) fn card(asked: &Asked, talk: &Talk, jobs: &Jobs) -> Card {
     } else {
         args.is_some()
     };
-    let complete = whole && !asked.unread;
+    let complete = fits && whole && !asked.unread;
 
     let offered = |option: &str| {
         let listed = asked.options.iter().any(|o| o.as_str() == Some(option));
@@ -318,17 +350,26 @@ impl Rights {
         }
     }
 
-    /// Notes an answer before it is written.
-    pub fn answered(&mut self, talk: &mut Talk, reply: &Reply, answer: &ChatAnswer) {
+    /// Notes an answer before it is written. An allowance counts only once it is.
+    pub fn answered(&mut self, talk: &mut Talk, request: &str, reply: &Reply, answer: &ChatAnswer) {
         let Reply::Approval { call, tool, .. } = reply else {
             return;
         };
         let picked = reply.picks(answer);
         if picked == ChatChoice::AllowChat {
-            self.allowed.insert(tool.clone());
+            self.unwritten.insert(request.to_owned(), tool.clone());
         }
         if let Some(call) = talk.calls.get_mut(call) {
             call.denied = picked == ChatChoice::Refuse;
+        }
+    }
+
+    /// The write of the answer to this request is confirmed, or it never left.
+    pub fn settled(&mut self, request: &str, written: bool) {
+        if let Some(tool) = self.unwritten.remove(request)
+            && written
+        {
+            self.allowed.insert(tool);
         }
     }
 
@@ -349,7 +390,8 @@ impl Rights {
         let asks = match call.name.as_str() {
             "bash" => !called_tools(result),
             "eval" | "task" => true,
-            "write" | "edit" => files && mode.starts_with("always-ask"),
+            // `always-ask-cached` does not ask again for what the user remembered in omp.
+            "write" | "edit" => files && mode == "always-ask",
             _ => false,
         };
         if self.told || call.asked || !asks || self.allowed.contains(&call.name) {
@@ -408,7 +450,7 @@ impl Session {
         if !step.writes.is_empty()
             && let Some(reply) = reply
         {
-            rights.answered(talk, &reply, answer);
+            rights.answered(talk, request, &reply, answer);
         }
     }
 }

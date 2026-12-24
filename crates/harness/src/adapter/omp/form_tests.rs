@@ -1,5 +1,7 @@
 //! The forms of `ask` and of extensions, as recorded and made up.
 
+mod answers;
+
 use super::open_tests::{Drive, written};
 use super::turn_tests::read::{chat, command, fed, recorded};
 use crate::adapter::rpc::replay::{Play, Replay, replay};

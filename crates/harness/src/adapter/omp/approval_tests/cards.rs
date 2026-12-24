@@ -1,5 +1,8 @@
 //! What a card shows of a call, what may be answered and what is kept, fed by hand.
 
+mod kept;
+mod paths;
+
 use super::{KEEP_COMMAND, KEEP_FILES, KEEP_SERVICE, KEEP_TOOL};
 use crate::adapter::omp::open_tests::{Drive, FRESH, open, state, written};
 use crate::adapter::omp::turn_tests::read::{chat, command, fed};
@@ -196,7 +199,17 @@ fn a_card_shows_everything_it_allows() {
 #[test]
 fn a_nested_call_can_be_allowed_only_when_it_is_shown_whole() {
     let titles = [
-        ("mcp__x", "Allow tool: mcp__x\nArguments:\n{}", true),
+        // Without arguments omp sends the one line.
+        ("mcp__x", "Allow tool: mcp__x", true),
+        (
+            "mcp__x",
+            "Allow tool: mcp__x\nArguments:\n{\n  \"text\": \"hi\"\n}",
+            true,
+        ),
+        ("bash", "Allow tool: bash", false),
+        ("write", "Allow tool: write", false),
+        ("edit", "Allow tool: edit", false),
+        ("eval", "Allow tool: eval", false),
         ("write", "Allow tool: write\nPath: a\nContent:\nx", true),
         ("bash", "Allow tool: bash\nCommand: ls", false),
         ("edit", "Allow tool: edit\nFile: a", false),
@@ -345,6 +358,7 @@ fn unasked(tool: &str) -> String {
 fn call(drive: &mut Drive, tool: &str, failed: bool, details: Value) -> Vec<Step> {
     let args = match tool {
         "write" => json!({"path": "a", "content": "b"}),
+        "edit" => json!({"path": "a"}),
         _ => json!({"command": "ls"}),
     };
     vec![
@@ -402,6 +416,7 @@ fn what_ran_unasked_is_said_once() {
         select("u", "first", "Allow tool: bash", &options("bash")),
     );
     let answered = answer(&mut drive, "u", AllowChat);
+    drive.step(Input::Wrote(answered.writes[0].id));
     let ended = end(&mut drive, "first", false, json!({}));
     let mut steps = vec![asked, answered, ended];
     steps.extend(call(&mut drive, "bash", false, json!({})));

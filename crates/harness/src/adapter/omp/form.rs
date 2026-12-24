@@ -1,61 +1,21 @@
 //! A form of the tool `ask` or of an extension, read into the fields of a question. The HTML is
 //! never shown: only its words, its names, its values and its shapes are taken.
 
+mod asks;
+
 use super::html::{Choice, Chunk, Control, Deck, Kind, Piece, pieces};
 use crate::adapter::rpc::dialogs::{Asked, Card, Given, Reply, UNREAD};
 use crate::adapter::rpc::items::ELIDED;
-use crate::adapter::rpc::wire::Line;
-use crate::model::text::{short_id, visible};
+use crate::model::text::visible;
 use crate::model::{ChatAsk, ChatChoice, ChatField, FieldKind, FieldOption, is_date};
-use serde::Deserialize;
-use serde_json::value::RawValue;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 /// A text that is longer is not the name of a field.
 const MAX_LABEL: usize = 1024;
 const YES: &str = "예";
 const NO: &str = "아니요";
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Messaged {
-    message: Answered,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Answered {
-    role: String,
-    content: Option<Box<RawValue>>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Block {
-    #[serde(rename = "type")]
-    kind: String,
-    id: String,
-    name: String,
-}
-
-/// The calls of `ask` that an answer of the model names, which its forms come before. `None` for
-/// the end of another message.
-pub(super) fn asks(line: &Line<'_>) -> Option<BTreeSet<String>> {
-    let message = line.read::<Messaged>().message;
-    if message.role != "assistant" {
-        return None;
-    }
-    let content = message.content.as_deref().map_or("[]", RawValue::get);
-    let blocks: Vec<Block> = serde_json::from_str(content).unwrap_or_default();
-    let ask = |block: &Block| block.kind == "toolCall" && block.name == "ask";
-    Some(
-        blocks
-            .iter()
-            .filter(|block| ask(block))
-            .map(|block| short_id(&block.id))
-            .collect(),
-    )
-}
+pub(super) use asks::asks;
 
 /// A text as the name of a field: one line, and not too long.
 fn labels(text: &str) -> bool {
@@ -248,35 +208,40 @@ impl Form {
         groups
     }
 
-    /// The name of each option of a group and the text after a control that has none.
+    /// The name of the option of a control, and the text after it that names it when the
+    /// control has no name of its own.
+    fn option_label(&self, at: usize) -> Option<(String, Option<usize>)> {
+        let control = self.control(at)?;
+        if let Some(own) = &control.label {
+            return Some((own.clone(), None));
+        }
+        let next = at + 1;
+        Some(match self.pieces.get(next) {
+            Some(Piece::Text(chunk)) if labels(&chunk.text) => (chunk.text.clone(), Some(next)),
+            _ => (control.value.clone().unwrap_or_else(|| "on".into()), None),
+        })
+    }
+
+    /// The names of the options of the controls that are shown.
     fn option_labels(&mut self, members: &[usize]) -> Vec<String> {
         let mut said = Vec::new();
         for &at in members {
-            let Some(control) = self.control(at) else {
-                continue;
-            };
-            let own = control.label.clone();
-            let value = control.value.clone().unwrap_or_else(|| "on".into());
-            let label = own.unwrap_or_else(|| {
-                let next = at + 1;
-                match self.pieces.get(next) {
-                    Some(Piece::Text(chunk)) if labels(&chunk.text) => {
-                        let text = chunk.text.clone();
-                        self.used.insert(next);
-                        text
-                    }
-                    _ => value,
-                }
-            });
-            said.push(label);
+            if let Some((label, text)) = self.option_label(at) {
+                self.used.extend(text);
+                said.push(label);
+            }
         }
         said
     }
 
     /// A group of radios or checkboxes.
     fn group(&mut self, group: &Group) {
-        let all = std::iter::once(group.at).chain(group.others.iter().copied());
+        let all: Vec<usize> = std::iter::once(group.at)
+            .chain(group.others.iter().copied())
+            .collect();
         let members: Vec<usize> = all
+            .iter()
+            .copied()
             .filter(|&at| self.control(at).is_some_and(|c| !c.disabled))
             .collect();
         let Some(control) = members.first().and_then(|&at| self.control(at)) else {
@@ -327,7 +292,13 @@ impl Form {
             // As a browser keeps the last of the radios that are checked.
             preset.drain(..preset.len() - 1);
         }
-        let other = members.len() > 1 && takes_other(said.iter().map(String::as_str));
+        // omp counts and reads every control of the name, a disabled one too.
+        let every: Vec<String> = all
+            .iter()
+            .filter_map(|&at| self.option_label(at))
+            .map(|(label, _)| label)
+            .collect();
+        let other = all.len() > 1 && takes_other(every.iter().map(String::as_str));
         let field = ChatField {
             name,
             label: visible(&label),
@@ -341,7 +312,7 @@ impl Form {
             other,
             ..ChatField::default()
         };
-        let given = if many && members.len() > 1 {
+        let given = if many && all.len() > 1 {
             Given::List
         } else {
             Given::One
@@ -360,6 +331,8 @@ impl Form {
         let placeholder = control.placeholder.clone();
         let value = control.value.clone().filter(|value| !value.is_empty());
         let (options, preset) = listed(&control.options);
+        // omp counts every option, the dropped ones too.
+        let several = control.options.len() > 1;
         let own = control.label.clone();
         // Its own label that cannot name it stays in the text.
         let own = own.filter(|own| {
@@ -399,7 +372,7 @@ impl Form {
                 } else {
                     FieldKind::One
                 };
-                let list = multiple && options.len() > 1;
+                let list = multiple && several;
                 field.preset = preset;
                 if !multiple && field.preset.len() > 1 {
                     field.preset.drain(..field.preset.len() - 1);

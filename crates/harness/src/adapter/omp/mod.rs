@@ -279,6 +279,7 @@ impl Adapter for Session {
                 match self.0.pipe.wrote(id) {
                     // One that omp took back in the meantime is closed already.
                     Some(WriteKind::Answer(request)) if self.0.dialogs.is_open(&request) => {
+                        self.0.rights.settled(&request, true);
                         self.0.dialogs.wrote(&mut step, &request);
                     }
                     Some(WriteKind::Interrupt(turn)) => self.abort_written(&turn),
@@ -377,6 +378,7 @@ impl Session {
         self.of_open_requests(&mut step.events);
         for event in &step.events {
             match event {
+                Event::AnswerFailed { request, .. } => self.0.rights.settled(request, false),
                 Event::SettingRefused { .. } => self.0.settings.forget(),
                 // Else a later steer of the same text would be taken for this one.
                 Event::Returned { instruction } => {
