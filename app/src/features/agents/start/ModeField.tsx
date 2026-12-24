@@ -23,13 +23,15 @@ export function useStartMode(profile: string | undefined, draft: StartDraft) {
   const failed = query.isError;
   const support = failed ? undefined : query.data;
   const mode = sent ?? picked ?? firstMode(support, failed);
+  // A terminal that was filled needs no answer of the tool's.
+  const chosen = !!picked && !(draft.modeFilled && picked === "chat");
   return {
     support,
     error: query.error,
     mode,
     blocked: !sent && !!mode && blocksStart(mode, support),
     /** A start without a choice of the user's waits for the answer. */
-    asking: !mode || (!sent && (!picked || !!draft.modeFilled) && query.isFetching),
+    asking: !mode || (!sent && !chosen && query.isFetching),
     checking: query.isFetching,
     failed,
     /** Asks the tool again; the answer takes the place of the remembered one. */

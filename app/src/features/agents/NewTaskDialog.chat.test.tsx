@@ -137,6 +137,14 @@ async function reconnect({ wire }: Opened, support: ChatSupport) {
   await waitFor(() => expect(wire.requests("agents.capabilities").length).toBeGreaterThan(asked));
   await waitFor(() => expect(startButton()).toBeEnabled());
 }
+/** The list the daemon now has lacks project b. */
+async function removeProjectB({ wire }: Pick<Opened, "wire">) {
+  const sub = wire.sent.filter((m) => m.topic === "projects.changed").at(-1)!;
+  const lists = wire.requests("projects.list").length;
+  await act(async () => wire.deliver({ type: "event", subId: sub.id, rev: "3", payload: { rev: "3" } }));
+  await waitFor(() => expect(wire.requests("projects.list").length).toBeGreaterThan(lists));
+  await act(async () => wire.reply("projects.list", { rev: "3", items: [projects[0]] }));
+}
 /** The same page opened again: only what was stored is left. */
 async function reload({ view }: Opened, support: ChatSupport) {
   view.unmount();
@@ -234,13 +242,61 @@ test("a retry keeps the link of a project that was removed since", async () => {
   await waitFor(() => expect(radio("대화")).toBeChecked());
   await startAndLose({ wire } as Opened);
   await reconnect({ wire } as Opened, chatReady());
-  const sub = wire.sent.filter((m) => m.topic === "projects.changed").at(-1)!;
-  const lists = wire.requests("projects.list").length;
-  await act(async () => wire.deliver({ type: "event", subId: sub.id, rev: "3", payload: { rev: "3" } }));
-  await waitFor(() => expect(wire.requests("projects.list").length).toBeGreaterThan(lists));
-  await act(async () => wire.reply("projects.list", { rev: "3", items: [projects[0]] }));
+  await removeProjectB({ wire });
   await userEvent.click(startButton());
   await waitFor(() => expect(wire.starts()).toHaveLength(2));
   expect(wire.starts()[1]).toEqual(wire.starts()[0]);
   expect(wire.starts()[1]).toMatchObject({ target: { kind: "managed", projectId: "b" } });
+});
+
+test("a terminal that was filled does not wait for the tool's answer", async () => {
+  const { wire } = await openStart(null, repeatDraft({ ...task("a", "closed"), prompt: "p" }));
+  await userEvent.click(startButton());
+  await waitFor(() => expect(wire.starts()).toHaveLength(1));
+  expect(wire.starts()[0]).toMatchObject({ mode: "cli", prompt: "p" });
+});
+
+test.each(["project", "worktree"] as const)(
+  "a retry of a start in a project that was removed since is the same request: %s",
+  async (kind) => {
+    const opened = await openStart(chatReady(), { prompt: "", kind, projectId: "b" });
+    const { wire } = opened;
+    await waitFor(() => expect(radio("대화")).toBeChecked());
+    await startAndLose(opened);
+    await reconnect(opened, chatReady());
+    await removeProjectB(opened);
+    await screen.findByText("초안의 프로젝트가 목록에 없습니다.");
+    expect(startButton()).toBeEnabled();
+    await userEvent.click(startButton());
+    await waitFor(() => expect(wire.starts()).toHaveLength(2));
+    expect(wire.starts()[1]).toEqual(wire.starts()[0]);
+    // The request never arrived, and the daemon says so: nothing is left to start in.
+    await act(async () => wire.fail("agents.start"));
+    await waitFor(() => expect(startButton()).toBeDisabled());
+  },
+);
+
+test("only the number that was refused is left at the next change", async () => {
+  const reused = { code: "agents.request_reused", detail: { title: "이미 있는 작업" } };
+  const { wire } = await openStart(chatReady());
+  const refuse = () =>
+    act(async () => wire.deliver({ type: "response", id: wire.request("agents.start", -1).id, error: reused }));
+  const press = async (count: number) => {
+    await userEvent.click(startButton());
+    await waitFor(() => expect(wire.starts()).toHaveLength(count));
+    return wire.starts()[count - 1]!.requestId;
+  };
+  await waitFor(() => expect(radio("대화")).toBeChecked());
+  await userEvent.type(instruction(), "하나");
+  const first = await press(1);
+  await refuse();
+  // Pressed again, and changed before the second refusal is here.
+  expect(await press(2)).toBe(first);
+  await userEvent.type(instruction(), " 둘");
+  await refuse();
+  const second = await press(3);
+  expect(second).not.toBe(first);
+  await act(async () => wire.fail("agents.start"));
+  await userEvent.type(instruction(), " 셋");
+  expect(await press(4)).toBe(second);
 });

@@ -79,7 +79,8 @@ function NewTaskForm({
   const branch = useBranchName(title, kind === "worktree", draft.branch, (next) => update({ branch: next }));
   // devbox keeps Antigravity's connection beside the work folder, so it starts nowhere else yet.
   const needsFolder = profile?.hooks === "antigravity" && kind !== "worktree";
-  const placed = rules ? !!project && !projects.isError : kind !== "directory" || draft.path !== "";
+  // A request that may have arrived is sent again also when its project was removed since.
+  const placed = rules ? (!!project || !!draft.sent) && !projects.isError : kind !== "directory" || draft.path !== "";
   const ready =
     session.state === "ready" &&
     placed &&
@@ -103,7 +104,8 @@ function NewTaskForm({
     };
     record({ profile: sent.profile, projectId: sent.projectId });
     try {
-      if (rules) {
+      // A project removed since cannot be asked about: the daemon finds the task of the request first.
+      if (rules && project) {
         const id = sent.projectId!;
         const worktree = sent.kind === "worktree";
         if (!(await trust.ensure({ id, operation: "create", agentId: null, worktrees: [], worktree }))) return;
@@ -134,7 +136,7 @@ function NewTaskForm({
     } catch (error) {
       // The number already made a task with other content. It is kept, so a press without a change
       // cannot start a second one.
-      if (error instanceof RpcError && error.code === "agents.request_reused") record({ reused: true });
+      if (error instanceof RpcError && error.code === "agents.request_reused") record({ reused: true }, sent.requestId);
     } finally {
       inFlight.current = false;
     }

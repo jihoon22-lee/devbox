@@ -52,8 +52,13 @@ export function useStartForm(opening: Opening, replacing: boolean) {
     stored.current = store;
     if (store) useStartDraft.getState().save(next);
   };
-  /** What the start itself notes about the draft: no change of the user's. */
-  const record = (patch: Partial<StartDraft>) => set({ ...latest.current, ...patch }, true);
+  /**
+   * What the start itself notes about the draft: no change of the user's. What is said of a request
+   * number (`of`) is dropped once the draft has another.
+   */
+  const record = (patch: Partial<StartDraft>, of?: string) => {
+    if (of === undefined || of === latest.current.requestId) set({ ...latest.current, ...patch }, true);
+  };
   /** A change of the form: what was sent is no longer what it holds, and a used number is left. */
   const update = (patch: Partial<StartDraft>) => {
     if (patch.kind !== undefined || patch.path !== undefined) {
