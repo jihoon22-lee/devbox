@@ -42,7 +42,9 @@ export async function waitSessionShutdown(owned: ProcessIdentity[], timeout = 50
   if (!owned.length) return;
   const deadline = Date.now() + timeout;
   const terminated = new Set<string>();
-  let emptyObserved = false;
+  // Scans in a row without a live member, and the clean ones among them.
+  let empty = 0;
+  let clean = 0;
   while (true) {
     const sessions = new Set(
       owned
@@ -54,6 +56,7 @@ export async function waitSessionShutdown(owned: ProcessIdentity[], timeout = 50
         .map((pane) => pane.session),
     );
     let raced = false;
+    let ending = false;
     const live: ProcessIdentity[] = [];
     for (const name of readdirSync("/proc").filter((name) => /^\d+$/.test(name))) {
       const process = processIdentity(Number(name));
@@ -64,16 +67,18 @@ export async function waitSessionShutdown(owned: ProcessIdentity[], timeout = 50
       if (!sessions.has(process.session)) continue;
       if (["Z", "X"].includes(process.state)) {
         const identity = `${process.pid}:${process.started}`;
-        if (!terminated.has(identity)) raced = true;
+        if (!terminated.has(identity)) ending = true;
         terminated.add(identity);
       } else live.push(process);
     }
-    // A listed process may fork a finalizer and exit before stat is read. Its
-    // child was absent from that directory snapshot; require a fresh scan.
-    if (!live.length && !raced) {
-      if (emptyObserved) return;
-      emptyObserved = true;
-    } else emptyObserved = false;
+    // A listed process may fork a finalizer and exit before stat is read. Its child was absent
+    // from that directory snapshot, and the next scan sees it. A busy PC loses some process of
+    // its own in every scan, so raced scans count too, but it then takes five of them.
+    if (!live.length && !ending) {
+      empty++;
+      clean = raced ? 0 : clean + 1;
+      if (clean >= 2 || empty >= 5) return;
+    } else empty = clean = 0;
     if (Date.now() >= deadline)
       throw new ShutdownTimeout(
         `Owned processes did not stop; preserving fixture HOME: ${live.map((process) => process.pid).join(", ") || "process snapshot changed during enumeration"}`,

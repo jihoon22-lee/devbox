@@ -37,7 +37,23 @@ test.each(["ENOENT", "ESRCH"])("%s cannot establish ownership but permits a fres
     processes.delete(100);
   };
   await expect(waitSessionShutdown(owned, 100)).resolves.toBeUndefined();
-  expect(scans).toBe(3); // The raced snapshot cannot count as either stable empty scan.
+  expect(scans).toBe(3); // Two clean scans after the raced one.
+});
+
+test("a PC on which every scan is raced is empty after five scans without a member", async () => {
+  processes.set(100, stat(100));
+  const owned = ownedSessions([100]);
+  processes.delete(100);
+  processes.set(500, stat(500));
+  let next = 500;
+  // Another program's process is listed and gone before it is read, in every scan.
+  hooks.afterList = () => {
+    processes.delete(next);
+    next++;
+    processes.set(next, stat(next));
+  };
+  await expect(waitSessionShutdown(owned, 5000)).resolves.toBeUndefined();
+  expect(next - 500).toBe(5);
 });
 
 test.each(["EACCES", "EIO"])("unexpected %s stat failures preserve the fixture", async (code) => {
