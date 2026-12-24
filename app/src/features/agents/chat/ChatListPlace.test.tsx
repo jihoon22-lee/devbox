@@ -1,4 +1,4 @@
-import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { ProjectWire } from "../../projects/test-wire";
 import { useDrafts, useSending } from "../detail/drafts";
@@ -402,7 +402,7 @@ describe("sending", () => {
       const row = { id: requestId, content, state, reason: null, version: 1, atMs: 1 };
       await act(async () => wire.reply("agents.submit", row));
     };
-    return { log, answered };
+    return { log, answered, wire };
   }
 
   test("sending_goes_to_the_end", async () => {
@@ -412,6 +412,33 @@ describe("sending", () => {
     await answered("sending");
     expect(log.scrollTop).toBe(log.scrollHeight - VIEW);
     expect(log).toHaveAttribute("data-following", "true");
+  });
+
+  const answering = {
+    turn: { id: "t", by: "user" as const, startedMs: 1 },
+    features: { steer: true, compact: false, slashText: false, work: false },
+  };
+
+  test("so does an instruction that joins the answer", async () => {
+    const { log, answered } = await tab(answering);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "지금 개입" })));
+    expect(log.scrollTop).toBe(300);
+    await answered("sending");
+    expect(log.scrollTop).toBe(log.scrollHeight - VIEW);
+  });
+
+  test("and one that takes the place of the answer, once it is taken", async () => {
+    const { log, answered, wire } = await tab(answering);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "중단하고 보내기" })));
+    const confirm = within(screen.getByRole("dialog")).getByRole("button", { name: "중단하고 보내기" });
+    await act(async () => fireEvent.click(confirm));
+    // The composer has the focus: the button that had it is gone.
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "에이전트에게 보낼 지시" })).toHaveFocus());
+    await act(async () => wire.reply("agents.interrupt", {}));
+    await act(async () => feedOf(wire.client, "a").accept(conversation({ id: "a", head: 2 })));
+    expect(log.scrollTop).toBe(300);
+    await answered("sending");
+    expect(log.scrollTop).toBe(log.scrollHeight - VIEW);
   });
 
   test("an instruction that waits, or was taken back before, moves nothing", async () => {

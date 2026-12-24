@@ -1,0 +1,17 @@
+/** What the screen says differently for each tool. */
+export interface ToolText {
+  /** Of the commands that need the tool's own screen. */
+  terminal: string;
+  /** Of what [지금 개입] does. */
+  steer: string;
+}
+
+const COMMON: ToolText = {
+  terminal: "로그인처럼 터미널 화면이 필요한 명령은 여기에 없습니다.",
+  steer: "지금 답변에 이 지시를 보탭니다.",
+};
+/** Only what differs. */
+const OWN: Record<string, Partial<ToolText>> = {};
+
+/** `tool` is the conversation's (`ChatConversation.tool`). */
+export const toolText = (tool: string): ToolText => ({ ...COMMON, ...OWN[tool] });

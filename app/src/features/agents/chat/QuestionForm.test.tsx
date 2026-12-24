@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import type { ReactNode } from "react";
 import type { ChatField, TimelineItem } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
+import buttonStyles from "../../../ui/Button.module.css";
 import { PaneContext } from "../../../workbench/pane";
 import { ProjectWire } from "../../projects/test-wire";
 import { useDrafts } from "../detail/drafts";
@@ -90,6 +91,8 @@ const everything = () =>
 
 test("an_enter_in_a_field_sends_nothing", async () => {
   const chat = await mount([question([field("이름")])]);
+  // Nothing in a card looks like the way forward: that would urge the user to allow it.
+  expect(send()).not.toHaveClass(buttonStyles.primary as string);
   type("이름", "한글");
   const input = screen.getByLabelText("이름");
   expect(input.closest("form")).toBeNull();

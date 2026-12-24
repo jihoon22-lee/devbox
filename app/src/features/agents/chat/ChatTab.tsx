@@ -8,12 +8,13 @@ import { Composer } from "./Composer";
 import type { Feed } from "./feed";
 import { ListProvider } from "./listHandle";
 import { OpenedContext, openedOf } from "./opened";
-import { ProcessLine } from "./ProcessLine";
 import { QueueList } from "./QueueList";
 import { AnsweringContext } from "./RequestCard";
 import { RequestedLine } from "./RequestedLine";
-import { RequestLine, ToComposerContext } from "./RequestLine";
+import { RequestLine } from "./RequestLine";
+import { StatusLine } from "./StatusLine";
 import { StillRunning } from "./StillRunning";
+import { ToComposerContext } from "./toComposer";
 import { useConversation, useFeed } from "./useFeed";
 
 /** The permission the tool says it works with. */
@@ -73,21 +74,21 @@ export function ChatTab({
           </AnsweringContext.Provider>
           {!closed && <StillRunning feed={feed} tool={toolLabel(profiles, task.profile)} />}
         </OpenedContext.Provider>
-        <ProcessLine task={task} feed={feed} popout={popout} />
-        {/* A closed task answers anything with `bad_state`. */}
-        {!closed && (
-          <>
-            <QueueList task={task} feed={feed} />
-            <ToComposerContext.Provider value={toComposer}>
-              <RequestLine feed={feed} />
-            </ToComposerContext.Provider>
-            <Composer
-              task={task}
-              feed={feed}
-              focusRequest={focusRequest === undefined && !composed ? undefined : (focusRequest ?? 0) + composed}
-            />
-          </>
-        )}
+        <ToComposerContext.Provider value={toComposer}>
+          <StatusLine task={task} feed={feed} popout={popout} />
+          {/* A closed task answers anything with `bad_state`. */}
+          {!closed && (
+            <>
+              <QueueList task={task} feed={feed} />
+              <RequestLine task={task} feed={feed} />
+              <Composer
+                task={task}
+                feed={feed}
+                focusRequest={focusRequest === undefined && !composed ? undefined : (focusRequest ?? 0) + composed}
+              />
+            </>
+          )}
+        </ToComposerContext.Provider>
       </ListProvider>
     </div>
   );

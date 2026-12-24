@@ -1,0 +1,209 @@
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import type { ChatConversation, SubmitInstruction } from "../../../rpc/gen/rpc";
+import { ProjectWire } from "../../projects/test-wire";
+import { draftOf, useDrafts, useSending } from "../detail/drafts";
+import { conversation } from "../test-fixtures";
+import { feedOf } from "./feed";
+import { forgetMessage, lastRun, stopAndSend } from "./stopAndSend";
+import { forgetWindow, submission } from "./submission";
+import { row, turn } from "./test-composer";
+import { rpcWrapper } from "./testing";
+import { useFeed } from "./useFeed";
+
+const UNCONFIRMED = "중단을 확인하지 못해 보내지 않았습니다. 지금 상태를 보고 다시 보내세요.";
+
+beforeEach(() => {
+  localStorage.clear();
+  useDrafts.setState({ text: { c: "대신 할 일" }, marks: {}, revisions: {} });
+  useSending.setState({ keys: {} });
+  forgetWindow();
+  forgetMessage("c");
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+/** A conversation that answers `t1`, on screen. */
+async function answering(over: Partial<ChatConversation> = {}) {
+  const wire = new ProjectWire();
+  const view = renderHook(({ id }) => useFeed(id), { initialProps: { id: "c" }, wrapper: rpcWrapper(wire) });
+  await waitFor(() => expect(wire.requests("agents.timeline")).toHaveLength(1));
+  await waitFor(() => expect(wire.requests("agents.conversation")).toHaveLength(1));
+  await act(async () => {
+    wire.reply("agents.timeline", { items: [], change: 1, more: false });
+    wire.reply("agents.conversation", conversation("c", { turn, ...over }));
+  });
+  const feed = feedOf(wire.client, "c");
+  let head = 1;
+  const become = (state: Partial<ChatConversation>) =>
+    act(async () => feed.accept(conversation("c", { head: ++head, ...state })));
+  const refuse = (method: string, code: string) =>
+    act(async () => wire.deliver({ type: "response", id: wire.request(method, -1).id, error: { code } }));
+  const ended = vi.fn();
+  const done = stopAndSend(wire.client, feed, "t1").then(ended);
+  const stopped = () => act(async () => wire.reply("agents.interrupt", {}));
+  const submits = () => wire.requests("agents.submit").map(({ params }) => params as SubmitInstruction);
+  /** The requests that change something, in their order. */
+  const sent = () =>
+    wire.sent.flatMap(({ method }) =>
+      ["agents.interrupt", "agents.submit", "agents.queue"].includes(method as string) ? [method] : [],
+    );
+  const accepted = () =>
+    act(async () => {
+      wire.reply("agents.submit", row(submits().at(-1)!.requestId));
+      await done;
+    });
+  return { wire, view, feed, become, refuse, done, ended, stopped, submits, sent, accepted };
+}
+
+test("the answer is stopped, and once it is over the instruction goes, each once", async () => {
+  const chat = await answering();
+  expect(lastRun("c").running).toBe(true);
+  expect(chat.wire.request("agents.interrupt").params).toEqual({
+    id: "c",
+    generation: 1,
+    what: { type: "turn", turn: "t1" },
+  });
+  await chat.stopped();
+  await chat.become({ turn, stopping: Date.now(), interrupting: true });
+  expect(chat.submits()).toEqual([]);
+  await chat.become({ queue: { paused: "interrupted", direct: null, items: [] } });
+  expect(chat.sent()).toEqual(["agents.interrupt", "agents.submit"]);
+  expect(chat.submits()[0]).toEqual({
+    id: "c",
+    requestId: expect.any(String),
+    generation: 1,
+    content: { type: "text", text: "대신 할 일" },
+    how: { type: "send" },
+  });
+  expect(lastRun("c").running).toBe(true);
+  await chat.accepted();
+  expect(lastRun("c")).toMatchObject({ running: false, sent: true });
+  expect(lastRun("c").message).toBeUndefined();
+  expect(draftOf("c").text).toBe("");
+  expect(useSending.getState().keys.c).toBe(false);
+  expect(chat.sent()).toHaveLength(2);
+});
+
+test("an instruction that was added before is waited for as well", async () => {
+  const chat = await answering({ sending: 1 });
+  await chat.stopped();
+  await chat.become({ sending: 1 });
+  expect(chat.submits()).toEqual([]);
+  await chat.become({});
+  expect(chat.submits()).toHaveLength(1);
+  await chat.accepted();
+});
+
+test("what is written meanwhile stays, and the text of the press goes", async () => {
+  const chat = await answering();
+  act(() => useDrafts.getState().set("c", "다시 고친 글"));
+  await chat.stopped();
+  await chat.become({});
+  expect(chat.submits()[0]!.content).toEqual({ type: "text", text: "대신 할 일" });
+  await chat.accepted();
+  expect(draftOf("c").text).toBe("다시 고친 글");
+});
+
+test("it goes on when no screen shows the conversation any more", async () => {
+  const chat = await answering();
+  const follows = chat.wire.sent.find(({ topic }) => topic === "agents.timeline_changed")!;
+  chat.view.rerender({ id: "d" });
+  await chat.stopped();
+  // It still hears of the conversation, and reads it.
+  const payload = { id: "c", change: 1, head: 2, live: [] };
+  await act(async () => chat.wire.deliver({ type: "event", subId: follows.id, rev: "2", payload }));
+  const reads = () =>
+    chat.wire.requests("agents.conversation").filter(({ params }) => (params as { id: string }).id === "c");
+  await waitFor(() => expect(reads()).toHaveLength(2));
+  const result = conversation("c", { head: 2 });
+  await act(async () => chat.wire.deliver({ type: "response", id: reads()[1]!.id, result }));
+  expect(chat.submits()).toHaveLength(1);
+  await chat.accepted();
+  expect(draftOf("c").text).toBe("");
+  // Then nobody holds the conversation: nothing is read of it again.
+  await act(async () => chat.feed.retry());
+  expect(reads()).toHaveLength(2);
+});
+
+test("stopping_a_finished_answer_sends_nothing", async () => {
+  const chat = await answering();
+  await chat.become({});
+  await chat.refuse("agents.interrupt", "agents.turn_over");
+  await chat.done;
+  expect(chat.submits()).toEqual([]);
+  expect(draftOf("c").text).toBe("대신 할 일");
+  expect(lastRun("c")).toMatchObject({ running: false, message: UNCONFIRMED });
+  expect(useSending.getState().keys.c).toBe(false);
+});
+
+test("a stop whose answer was lost sends nothing, also when the turn ends", async () => {
+  const chat = await answering();
+  await act(async () => chat.wire.close());
+  await chat.done;
+  await act(async () => chat.wire.connect());
+  await chat.become({});
+  expect(chat.submits()).toEqual([]);
+  expect(lastRun("c").message).toBe(UNCONFIRMED);
+  expect(draftOf("c").text).toBe("대신 할 일");
+});
+
+test("a_tool_that_does_not_stop_gets_nothing", async () => {
+  const chat = await answering();
+  vi.useFakeTimers();
+  await chat.stopped();
+  await chat.become({ turn, stopping: Date.now(), interrupting: true });
+  await act(async () => void vi.advanceTimersByTime(9_000));
+  expect(chat.ended).not.toHaveBeenCalled();
+  await act(async () => void vi.advanceTimersByTime(1_500));
+  await chat.done;
+  // Nor when it stops after all.
+  await chat.become({});
+  expect(chat.submits()).toEqual([]);
+  expect(lastRun("c").message).toBe(UNCONFIRMED);
+  expect(draftOf("c").text).toBe("대신 할 일");
+});
+
+test.each<[string, Partial<ChatConversation>]>([
+  ["was opened again", { generation: 2 }],
+  ["has failed", { process: "off", failure: { type: "lost" } }],
+])("a conversation that %s meanwhile gets nothing", async (_name, state) => {
+  const chat = await answering();
+  await chat.stopped();
+  await chat.become(state);
+  await chat.done;
+  expect(chat.submits()).toEqual([]);
+  expect(lastRun("c").message).toBe(UNCONFIRMED);
+});
+
+test("a refused instruction is not sent again, and the daemon says why", async () => {
+  const chat = await answering();
+  await chat.stopped();
+  await chat.become({ turn: { ...turn, id: "own", by: "tool" } });
+  await chat.refuse("agents.submit", "agents.turn_running");
+  await chat.done;
+  expect(chat.submits()).toHaveLength(1);
+  expect(lastRun("c").message).toContain("답변 중이라 보내지 않았습니다");
+  expect(draftOf("c").text).toBe("대신 할 일");
+});
+
+test("an instruction whose answer was lost keeps its number for the next press", async () => {
+  const chat = await answering();
+  await chat.stopped();
+  await chat.become({});
+  await act(async () => chat.wire.close());
+  await chat.done;
+  const { requestId } = chat.submits()[0]!;
+  expect(draftOf("c").text).toBe("대신 할 일");
+  expect(lastRun("c")).toMatchObject({ running: false, requestId });
+  expect(submission("c", "대신 할 일", "queue")).toEqual({ requestId, how: "send" });
+});
+
+test("while one runs another press does nothing", async () => {
+  const chat = await answering();
+  await stopAndSend(chat.wire.client, chat.feed, "t1");
+  expect(chat.sent()).toEqual(["agents.interrupt"]);
+  await chat.refuse("agents.interrupt", "agents.turn_over");
+  await chat.done;
+});

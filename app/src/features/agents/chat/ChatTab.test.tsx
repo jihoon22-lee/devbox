@@ -9,15 +9,16 @@ import { ProjectDataProvider } from "../../projects/ProjectData";
 import { ProjectWire } from "../../projects/test-wire";
 import { AgentDataProvider } from "../AgentData";
 import { AgentDetail } from "../detail/AgentDetail";
-import { useDrafts } from "../detail/drafts";
+import { useDrafts, useSending } from "../detail/drafts";
 import { useAgentsData } from "../hooks";
 import type { AgentTask } from "../model";
-import { chatTask, conversation, profiles } from "../test-fixtures";
+import { chatTask, conversation } from "../test-fixtures";
 import { renderAgents, settle } from "../test-panes";
 import { useAgentsUi } from "../ui";
-import { ChatTab } from "./ChatTab";
 import { openedOf } from "./opened";
 import { askForRequest } from "./requested";
+import { forgetWindow } from "./submission";
+import { history, line, long, mountTab as mount, said } from "./test-tab";
 import { boxText, requestRow, sizedList, typeText } from "./testing";
 
 // A conversation shows no terminal; xterm would only complain about jsdom.
@@ -26,39 +27,15 @@ vi.mock("../../terminal/TerminalView", () => ({ TerminalView: () => null }));
 beforeEach(() => {
   sizedList({ width: 800, height: 600, row: 100 });
   useAgentsUi.setState({ detailTabs: {} });
+  localStorage.clear();
+  useDrafts.setState({ text: {}, marks: {}, revisions: {} });
+  useSending.setState({ keys: {} });
+  forgetWindow();
 });
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
 });
-
-const history: ChatTimeline = {
-  items: [
-    { position: 1, atMs: 1, turn: null, open: false, body: { kind: "user", text: "처음" }, part: 0, shown: null },
-  ],
-  change: 1,
-  more: false,
-};
-
-async function mount(state: Partial<ChatConversation> = {}, task: AgentTask = chatTask("c"), rows = history) {
-  const wire = new ProjectWire();
-  render(
-    <RpcProvider client={wire.client}>
-      <ChatTab task={task} />
-    </RpcProvider>,
-  );
-  await waitFor(() => expect(wire.requests("agents.timeline")).toHaveLength(1));
-  await act(async () => wire.reply("agents.timeline", rows));
-  await waitFor(() => expect(wire.requests("agents.conversation")).toHaveLength(1));
-  await act(async () => wire.reply("agents.profiles", { items: profiles }));
-  await act(async () => wire.reply("agents.conversation", conversation("c", state)));
-  await screen.findByText("처음");
-  return wire;
-}
-/** What is announced. Some of its boxes are there before they say anything. */
-const said = () => screen.queryAllByRole("status").filter((each) => each.textContent);
-const line = () => said()[0]?.textContent ?? "";
-const long = () => Date.now() - 31_000;
 
 test.each<[string, Partial<ChatConversation>, string]>([
   ["starting", { process: "starting" }, "대화를 여는 중…"],
@@ -76,6 +53,11 @@ test.each<[string, Partial<ChatConversation>, string]>([
     "a setting not answered",
     { pending: [{ key: "model", value: "m", state: "asked", message: null, atMs: long() }] },
     "도구가 바꾼 설정에 답하지 않습니다.",
+  ],
+  [
+    "a setting on its way",
+    { pending: [{ key: "model", value: "m", state: "asked", message: null, atMs: Date.now() }] },
+    "바꾼 설정을 확인하는 중…",
   ],
   ["stopping", { stopping: Date.now(), turn: { id: "t", by: "user", startedMs: long() } }, "중단하는 중…"],
   ["off", { process: "off" }, "도구를 꺼 두었습니다. 지시를 보내면 이 대화를 이어서 엽니다."],
@@ -109,7 +91,7 @@ test("a preparation that runs is named while starting", async () => {
 });
 
 test("at rest there is no line", async () => {
-  await mount({ pending: [{ key: "model", value: "m", state: "asked", message: null, atMs: Date.now() }] });
+  await mount();
   expect(said()).toEqual([]);
 });
 
@@ -363,9 +345,9 @@ test("the running time is shown outside what is announced", async () => {
   expect(said()[0]!.parentElement).toHaveTextContent("답변 중 · 1분");
 });
 
-test("a failure is told for a failed task only", async () => {
-  await mount({ process: "starting", failure: { type: "lost" } }, chatTask("c", "preparing"));
-  expect(line()).toBe("대화를 여는 중…");
+test("a failure is told at once, also before the list of tasks says so", async () => {
+  await mount({ process: "off", failure: { type: "lost" } }, chatTask("c", "running"));
+  expect(line()).toContain("답변 중에 도구가 종료되었습니다");
 });
 
 test("the first waiting request is announced, and once", async () => {

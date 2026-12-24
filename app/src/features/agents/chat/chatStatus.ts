@@ -1,0 +1,103 @@
+import type { ChatConversation, PendingState } from "../../../rpc/gen/rpc";
+import { startAgain } from "./chatText";
+
+/** How long a tool may give no sign before the screen says so, and how long it may take to stop. */
+const QUIET_MS = 30_000;
+const STOP_MS = 10_000;
+
+export interface StatusInput {
+  closed: boolean;
+  /** The task failed, or the conversation tells of a failure. */
+  failed: boolean;
+  /** `error`: only while there is nothing at all to show. */
+  read: "loading" | "error" | "ready";
+  chat?: ChatConversation;
+  now: number;
+  /** Something is written, and it is marked as a command. */
+  text: boolean;
+  command: boolean;
+}
+export type StatusAction = "retry" | "newTask" | "inTerminal" | "reopen" | "stop" | "cancelSetting" | "confirmSetting";
+export interface ChatStatus {
+  /** Which state it is: the first of `chatStatus`, from the top, that fits. `statusText` has its words. */
+  row: number;
+  /** The buttons of the status line. The first is the primary one if `primary` is `status`. */
+  actions: StatusAction[];
+  compose: {
+    /** `locked`: a text can be written and not sent. */
+    state: "none" | "locked" | "open";
+    how: "send" | "queue";
+    /** The turn an instruction can be added to, and the one that can be stopped to send it instead. */
+    steer?: string;
+    instead?: string;
+  };
+  primary: "status" | "request" | "queue" | "compose" | null;
+}
+
+/** Whether the queue has [계속]: nothing else has to be settled first. */
+export function resumable({ queue }: ChatConversation, failed: boolean): boolean {
+  return queue.paused !== null && queue.paused !== "unknown" && queue.paused !== "setting" && !failed;
+}
+
+/**
+ * What an open conversation is doing and what can be done with it now. The status line, the queue, the
+ * requests and the composer all draw this answer: none of them decides for itself.
+ */
+export function chatStatus({ closed, failed, read, chat, now, text, command }: StatusInput): ChatStatus {
+  if (closed) return { row: 1, actions: [], compose: { state: "none", how: "send" }, primary: null };
+  const locked = (row: number, ...actions: StatusAction[]): ChatStatus => ({
+    row,
+    actions,
+    compose: { state: "locked", how: "send" },
+    primary: actions.length ? "status" : "compose",
+  });
+  if (!chat) return read === "error" ? locked(3, "retry") : locked(2);
+  const { process, turn, sending, compacting, requests, queue } = chat;
+  if (failed) {
+    if (chat.generation === 0) return locked(4, "newTask");
+    if (!chat.failure || !startAgain(chat.failure)) return locked(5, "reopen");
+    // Without a record there is nothing to open again.
+    const gone = chat.failure.type === "open" && chat.failure.why.type === "gone";
+    return gone ? locked(5, "inTerminal", "reopen") : locked(5, "reopen", "inTerminal");
+  }
+  if (process === "unknown") return locked(6, "reopen");
+
+  /** With nothing written, going on with a queue that was stopped comes before writing. */
+  const next = resumable(chat, failed) && !text ? "queue" : "compose";
+  const open = (
+    row: number,
+    actions: StatusAction[] = [],
+    primary: ChatStatus["primary"] = next,
+    compose: Partial<ChatStatus["compose"]> = {},
+  ): ChatStatus => ({ row, actions, compose: { state: "open", how: "queue", ...compose }, primary });
+  /** The tool gives no sign: opening it again is what helps. */
+  const quiet = (since: number) => now - since > QUIET_MS;
+  const waits = (row: number, since: number) => (quiet(since) ? open(row, ["reopen"], "status") : open(row));
+
+  if (process === "starting") return open(7);
+  if (turn) {
+    if (chat.stopping !== null) {
+      // Only an answer asked for the stop: the tool may go on, so the turn can still be interrupted.
+      const stop: StatusAction[] = chat.interrupting ? [] : ["stop"];
+      return now - chat.stopping > STOP_MS ? open(8, ["reopen", ...stop], "status") : open(9, stop);
+    }
+    if (compacting !== null) return open(10, ["stop"]);
+    const joins = {
+      steer: text && !command && chat.features.steer ? turn.id : undefined,
+      instead: text ? turn.id : undefined,
+    };
+    return requests.length ? open(11, ["stop"], "request", joins) : open(12, ["stop"], next, joins);
+  }
+  if (compacting !== null) return waits(13, compacting);
+  if (sending !== null) return waits(14, sending);
+  if (requests.length) return open(15, [], "request");
+
+  const setting = (state: PendingState) => chat.pending.filter((pending) => pending.state === state);
+  if (setting("refused").length) return open(16, ["cancelSetting"], "status");
+  if (setting("confirm").length) return open(17, ["confirmSetting", "cancelSetting"], "status");
+  if (setting("waiting").length && queue.paused === "trust") return open(18, [], "queue");
+  if (setting("asked").some((pending) => quiet(pending.atMs))) return open(19, ["reopen"], "status");
+  // The daemon takes no second one while an instruction waits to go first.
+  const how = queue.direct === null ? "send" : "queue";
+  return open(chat.pending.length ? 20 : process === "off" ? 21 : 22, [], next, { how });
+}

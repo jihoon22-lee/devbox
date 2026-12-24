@@ -67,6 +67,8 @@ export async function mount(first: Props = {}, wire = new ProjectWire()) {
     answer,
     refuse,
     lose,
+    /** The state is another one, whatever is on screen. */
+    become: (state: Partial<ChatConversation>) => put({ state }),
     show: (props: Props) => {
       put(props);
       view.rerender(node(props));

@@ -149,7 +149,6 @@ export function QuestionForm({
       <div className={s.answers}>
         <CardButton
           key={buttonKey}
-          variant="primary"
           off={disabled || !!lacking}
           waits={waits}
           data-allow="send"

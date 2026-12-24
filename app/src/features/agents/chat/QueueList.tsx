@@ -9,10 +9,12 @@ import { useKept } from "../../../workbench/kept";
 import { appendLast, useDrafts } from "../detail/drafts";
 import { type AgentTask, ownWorktree } from "../model";
 import s from "./Chat.module.css";
+import { resumable } from "./chatStatus";
 import { pausedText } from "./chatText";
 import type { Feed } from "./feed";
 import { askedHere, asRpcError, returned, returning, returns, unanswered } from "./submission";
 import { useAskFirst } from "./useAskFirst";
+import { hasFailed, useChatStatus } from "./useChatStatus";
 import { useConversation, useFates } from "./useFeed";
 
 /** Instructions whose taking back this window still waits for: their answer settles them. */
@@ -38,6 +40,7 @@ export function QueueList({ task, feed }: { task: AgentTask; feed: Feed }): Reac
 function Queue({ task, feed, conversation }: { task: AgentTask; feed: Feed; conversation: ChatConversation }) {
   const { id } = task;
   const { paused, items } = conversation.queue;
+  const { primary } = useChatStatus(feed, task);
   const change = useRpcMutation("agents.queue");
   const ask = useAskFirst();
   const { state } = useRpcSession();
@@ -118,10 +121,8 @@ function Queue({ task, feed, conversation }: { task: AgentTask; feed: Feed; conv
 
   const shown = !!paused || !!items.length || !!lost.length || !!failure;
   const busy = change.isPending || ask.asking || state !== "ready";
-  // Something else has to be settled first.
-  const resumable = paused !== "unknown" && paused !== "setting" && task.state !== "failed";
-  const button = (name: string, press: () => void) => (
-    <Button size="sm" disabled={busy} onClick={press}>
+  const button = (name: string, press: () => void, variant?: "primary") => (
+    <Button size="sm" variant={variant} disabled={busy} onClick={press}>
       {name}
     </Button>
   );
@@ -135,7 +136,8 @@ function Queue({ task, feed, conversation }: { task: AgentTask; feed: Feed; conv
           {paused && (
             <p className={s.status}>
               <span>{pausedText(paused)}</span>
-              {resumable && button("계속", () => void resume())}
+              {resumable(conversation, hasFailed(task, conversation)) &&
+                button("계속", () => void resume(), primary === "queue" ? "primary" : undefined)}
             </p>
           )}
           <ul>

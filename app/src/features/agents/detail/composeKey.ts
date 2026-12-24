@@ -66,8 +66,9 @@ export interface ComposeKeys {
   reset(): void;
 }
 
-/** Keys that are pressed on the way to another press, so they keep a waiting send. */
 const MODIFIER = /^(Control|Shift|Alt)/;
+/** Whether a key is pressed on the way to another press, so that it keeps a waiting send. */
+export const isModifier = ({ key, code }: PressedKey) => MODIFIER.test(key) || MODIFIER.test(code ?? "");
 
 export function composeKeys(does: {
   enterSends(): boolean;
@@ -98,7 +99,7 @@ export function composeKeys(does: {
   return {
     down(event) {
       const key = keyOf(event);
-      if (key !== "Enter" && !MODIFIER.test(event.key) && !MODIFIER.test(event.code ?? "")) drop();
+      if (key !== "Enter" && !isModifier(event)) drop();
       const now = composing ? { ...event, isComposing: true } : event;
       const busy = composingKey(now);
       const act = composeKey(now, {

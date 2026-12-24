@@ -1,13 +1,20 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { type ComponentProps, StrictMode } from "react";
+import { RpcProvider } from "../../rpc/RpcProvider";
 import { CommandPalette } from "../../shell/CommandPalette";
 import { useCommands } from "../../shell/commands";
+import { useToasts } from "../../ui";
 import { activePane } from "../../workbench/layout";
+import { PaneContext } from "../../workbench/pane";
 import { resetWorkbench, useWorkbench } from "../../workbench/store";
+import { ProjectWire } from "../projects/test-wire";
 import { AgentCommands } from "./AgentCommands";
+import { feedOf } from "./chat/feed";
+import { StatusLine } from "./chat/StatusLine";
+import { offerStop } from "./chat/stop";
 import type { AgentTask, ToolProfile } from "./model";
 import * as model from "./model";
-import { profiles, task } from "./test-fixtures";
+import { chatTask, conversation, profiles, task } from "./test-fixtures";
 import { useAgentsUi } from "./ui";
 
 const data = vi.hoisted(() => ({
@@ -51,7 +58,7 @@ test("a popout forwards only global commands and shortcuts to the latest handler
   };
   for (const forward of [first, second]) {
     view.rerender(commands(forward));
-    expect(ids()).toEqual(globals);
+    expect(ids()).toEqual([...globals, "chat.stop"]);
     for (const id of globals) act(() => items().get(id)!.run());
     shortcuts();
     const sent = [{ newAgent: null }, "agents.nextWaiting"];
@@ -74,7 +81,7 @@ test("switching to a popout removes task commands atomically and returning resto
   const off = useCommands.subscribe(() => published.push(ids()));
   try {
     view.rerender(commands(forward));
-    const globals = ["agents.new", "agents.nextWaiting"];
+    const globals = ["agents.new", "agents.nextWaiting", "chat.stop"];
     expect(published).toEqual([globals]);
     data.tasks = [{ ...task("a", "waiting"), title: "변경", profile: "codex" }, task("b", "closed")];
     data.profiles.data = { items: profiles };
@@ -107,7 +114,7 @@ test.each([500, 1000])("one task change publishes one complete list of %i and re
     data.tasks = [task("0", "running", 2), ...data.tasks.slice(1)];
     view.rerender(commands());
     expect(published).toHaveLength(1);
-    expect(published[0]).toBe(count + 32);
+    expect(published[0]).toBe(count + 33);
     expect(before.get("agents.open.0")?.label).toContain("다음 지시 대기");
     expect(items().get("agents.open.0")?.label).toContain("실행 중");
     for (const [id, command] of before) {
@@ -118,7 +125,7 @@ test.each([500, 1000])("one task change publishes one complete list of %i and re
     items().get("agents.open.1")?.run();
     expect(opened()).toBe("1");
     view.unmount();
-    expect(published).toEqual([count + 32, 30]);
+    expect(published).toEqual([count + 33, 30]);
   } finally {
     off();
   }
@@ -169,6 +176,7 @@ test("task order drives keyboard selection, keeping unrelated commands on either
     "before",
     "agents.new",
     "agents.nextWaiting",
+    "chat.stop",
     "agents.open.c",
     "agents.open.a",
     "agents.open.d",
@@ -186,7 +194,7 @@ test("task order drives keyboard selection, keeping unrelated commands on either
 test("StrictMode keeps the last duplicate and never replaces or removes a newer owner", () => {
   data.tasks = [task("a"), task("b"), task("a", "idle")];
   const view = render(<StrictMode>{commands()}</StrictMode>);
-  expect(ids()).toEqual(["agents.new", "agents.nextWaiting", "agents.open.a", "agents.open.b"]);
+  expect(ids()).toEqual(["agents.new", "agents.nextWaiting", "chat.stop", "agents.open.a", "agents.open.b"]);
   expect(items().get("agents.open.a")?.label).toContain("다음 지시 대기");
   const release = useCommands.getState().register({ id: "agents.open.a", label: "다른 등록자", run: vi.fn() });
   const replacement = items().get("agents.open.a");
@@ -259,7 +267,7 @@ test("a new task before the selected terminal action does not change what Enter 
   useCommands.getState().register({ id: "term.new", label: "새 터미널", run: create });
   useCommands.getState().register({ id: "term.popout", label: "터미널을 새 창으로", run: popout });
   const { select, selected } = palette();
-  for (let i = 0; i < 3; i++) select("ArrowDown");
+  for (let i = 0; i < 4; i++) select("ArrowDown");
   expect(selected()).toHaveTextContent("터미널을 새 창으로");
   data.tasks = [task("a")];
   view.rerender(commands());
@@ -337,4 +345,125 @@ test("losing all task matches does not preselect a late command until the pointe
   expect(launch).not.toHaveBeenCalled();
   fireEvent.click(option);
   expect(launch).toHaveBeenCalledOnce();
+});
+
+describe("[중단] by its key and from the palette", () => {
+  const key = (at: Element | Window = window) =>
+    fireEvent.keyDown(at, { code: "KeyX", key: "X", ctrlKey: true, shiftKey: true });
+  const none = "현재 칸에 중단할 답변이 없습니다";
+  let take: (() => void) | undefined;
+  beforeEach(() => {
+    data.tasks = [];
+    useToasts.setState({ items: [] });
+  });
+  afterEach(() => take?.());
+  const offer = () => {
+    const stop = vi.fn();
+    take = offerStop(stop);
+    return stop;
+  };
+
+  test.each([
+    ["the main window", undefined],
+    ["a popout, which forwards nothing", vi.fn()],
+  ])("in %s", (_name, forward) => {
+    render(commands(forward));
+    const stop = offer();
+    // Taken: neither the browser nor a shell gets it.
+    expect(key()).toBe(false);
+    expect(stop).toHaveBeenCalledTimes(1);
+    act(() => items().get("chat.stop")!.run());
+    expect(stop).toHaveBeenCalledTimes(2);
+    expect(forward ?? vi.fn()).not.toHaveBeenCalled();
+    expect(useToasts.getState().items).toEqual([]);
+    expect(items().get("chat.stop")).toMatchObject({
+      label: "답변 중단",
+      keys: ["Ctrl", "Shift", "X"],
+      pane: true,
+    });
+  });
+
+  test("without an answer the key goes on, and the palette says so", () => {
+    render(commands());
+    expect(key()).toBe(true);
+    expect(useToasts.getState().items).toEqual([]);
+    act(() => items().get("chat.stop")!.run());
+    expect(useToasts.getState().items.map(({ title }) => title)).toEqual([none]);
+  });
+
+  /** Two conversations side by side, each answering. `active`: the pane the user is in. */
+  async function panes() {
+    const wire = new ProjectWire();
+    const running = (id: string) => conversation(id, { turn: { id: `turn-${id}`, by: "user", startedMs: 1 } });
+    for (const id of ["a", "b"]) act(() => feedOf(wire.client, id).accept(running(id)));
+    const info = (active: boolean) => ({ active, holdsFocus: () => false });
+    const node = (active: string) => (
+      <RpcProvider client={wire.client}>
+        {commands()}
+        {["a", "b"].map((id) => (
+          <PaneContext key={id} value={info(active === id)}>
+            <StatusLine task={chatTask(id)} feed={feedOf(wire.client, id)} />
+          </PaneContext>
+        ))}
+        <textarea data-keyscope="terminal" aria-label="셸" />
+      </RpcProvider>
+    );
+    const view = render(node("a"));
+    await act(async () => {});
+    return {
+      wire,
+      stops: () => wire.requests("agents.interrupt").map(({ params }) => (params as { what: unknown }).what),
+      enter: (active: string) => view.rerender(node(active)),
+    };
+  }
+
+  test("only the answer in the active pane is stopped, and a shell that is active gets the key", async () => {
+    const { stops, enter } = await panes();
+    enter("b");
+    await act(async () => void key());
+    expect(stops()).toEqual([{ type: "turn", turn: "turn-b" }]);
+    enter("a");
+    await act(async () => void key());
+    expect(stops().at(-1)).toEqual({ type: "turn", turn: "turn-a" });
+    enter("shell");
+    const shell = screen.getByRole("textbox", { name: "셸" });
+    shell.focus();
+    const typed = vi.fn();
+    shell.addEventListener("keydown", typed);
+    let passed: boolean | undefined;
+    await act(async () => void (passed = key(shell)));
+    expect(passed).toBe(true);
+    expect(typed).toHaveBeenCalledTimes(1);
+    expect(stops()).toHaveLength(2);
+  });
+
+  test("a_second_press_sends_no_second_stop", async () => {
+    const { stops, wire } = await panes();
+    await act(async () => void key());
+    await act(async () => void key());
+    // It is ours while the stop is on its way.
+    expect(key()).toBe(false);
+    const stopping = { turn: { id: "turn-a", by: "user" as const, startedMs: 1 }, stopping: 1, interrupting: true };
+    act(() => feedOf(wire.client, "a").accept(conversation("a", { head: 2, ...stopping })));
+    expect(key()).toBe(true);
+    await act(async () => {});
+    expect(stops()).toHaveLength(1);
+    expect(useToasts.getState().items).toEqual([]);
+  });
+
+  test("a shell in the panel at the bottom keeps the key", () => {
+    render(
+      <>
+        {commands()}
+        <div data-region="bottom">
+          <textarea data-keyscope="terminal" aria-label="셸" />
+        </div>
+      </>,
+    );
+    const stop = offer();
+    const shell = screen.getByRole("textbox", { name: "셸" });
+    shell.focus();
+    expect(key(shell)).toBe(true);
+    expect(stop).not.toHaveBeenCalled();
+  });
 });

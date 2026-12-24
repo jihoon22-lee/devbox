@@ -1,13 +1,18 @@
 import type {
   ChatChoice,
+  ChatConversation,
   ChatFailure,
   ChatFileChange,
   ChatItemBody,
   NoticeCode,
   OpenFailure,
   PauseReason,
+  PendingState,
   RequestState,
+  SettingKey,
 } from "../../../rpc/gen/rpc";
+import { failureLabel } from "../model";
+import type { ChatStatus } from "./chatStatus";
 
 /** Code units of an open text that are drawn. */
 export const TAIL = 64 * 1024;
@@ -35,7 +40,8 @@ export const folderText = (folder: string) => `폴더: ${folder}`;
 /** An open request of which the card cannot show all. */
 export const INCOMPLETE = "내용을 모두 보일 수 없어 거절만 할 수 있습니다.";
 
-type Words = { title: string; next: string; text?: string };
+/** `next`: what to do about it. `text`: the tool's own words. */
+type Words = { title: string; next?: string; text?: string };
 
 /** `popout`: a popout window has [주 창에서 열기] where the main window has the buttons of a new task. */
 function openText(why: OpenFailure, tool: string, popout?: boolean): Words {
@@ -107,6 +113,70 @@ export function failureText(failure: ChatFailure, tool: string, popout?: boolean
 /** Failures that opening again may not get past: [터미널에서 새로 시작] is offered beside it. */
 export function startAgain(failure: ChatFailure): boolean {
   return failure.type === "open" && ["gone", "otherConversation", "otherSettings", "tooOld"].includes(failure.why.type);
+}
+
+const SETTING: Record<SettingKey, string> = { model: "모델", effort: "추론 수준", permission: "권한" };
+
+/** What the status line says of a conversation, by the row that `chatStatus` found. `undefined`: nothing. */
+export function statusText(
+  { row, actions }: ChatStatus,
+  {
+    chat,
+    ...at
+  }: { chat?: ChatConversation; reason: string | null; tool: string; preparing: boolean; popout?: boolean },
+): Words | undefined {
+  /** It took too long, or cannot go on: opening the tool again helps. */
+  const stuck = actions.includes("reopen");
+  const setting = (state: PendingState) => chat?.pending.find((pending) => pending.state === state);
+  const line = (): string | undefined => {
+    switch (row) {
+      case 3:
+        return "대화의 상태를 읽지 못했습니다";
+      case 6:
+        return "Devbox가 이 대화의 도구와 통신하지 못합니다. 내용은 볼 수 있습니다. [재연결]하면 그 도구를 끝내고 이 대화를 이어서 엽니다.";
+      case 7:
+        return at.preparing ? "준비 명령을 실행하는 중…" : "대화를 여는 중…";
+      case 8:
+        return "도구가 중단에 답하지 않습니다.";
+      case 9:
+        return "중단하는 중…";
+      case 10:
+        return "문맥을 압축하는 중…";
+      case 11:
+        return "답을 기다리는 중";
+      case 12:
+        return "답변 중";
+      case 13:
+        return stuck ? "도구가 압축을 시작했다는 표시가 없습니다." : "문맥을 압축하는 중…";
+      case 14:
+        return stuck ? "도구가 지시를 받았다는 표시가 없습니다." : "지시를 보내는 중…";
+      case 16: {
+        const { key, message } = setting("refused")!;
+        return `${SETTING[key]}을 바꾸지 못했습니다${message ? `: ${message}` : ""}`;
+      }
+      case 17:
+        return `${SETTING[setting("confirm")!.key]}을 바꾸려면 도구를 다시 열어야 합니다. 실행 중인 작업이 있어 기다립니다.`;
+      case 18:
+        return "폴더의 도구 설정을 확인해야 바꾼 설정을 적용합니다.";
+      case 19:
+        return "도구가 바꾼 설정에 답하지 않습니다.";
+      case 20:
+        return "바꾼 설정을 확인하는 중…";
+      case 21:
+        return "도구를 꺼 두었습니다. 지시를 보내면 이 대화를 이어서 엽니다.";
+    }
+  };
+  if (row === 5 && chat?.failure) return failureText(chat.failure, at.tool, at.popout);
+  if (row === 5) return { title: failureLabel(at.reason, true) };
+  if (row === 4)
+    return {
+      title: failureLabel(at.reason, true),
+      next: at.popout
+        ? "[주 창에서 열기]를 누르고 그 창에서 [같은 지시로 새 작업]을 누르세요."
+        : "[같은 지시로 새 작업]으로 다시 시작하세요.",
+    };
+  const title = line();
+  return title === undefined ? undefined : { title };
 }
 
 const NOTICE: Record<Exclude<NoticeCode, "tool">, string> = {

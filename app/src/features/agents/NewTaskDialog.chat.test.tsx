@@ -104,7 +104,7 @@ test.each([["설정 없이 시작"], ["취소"]])("a folder with tool settings i
 test.each([
   ["[같은 지시로 새 작업] on a closed conversation", repeatDraft({ ...chatTask("c", "closed"), prompt: "p" }), "대화"],
   ["[같은 지시로 새 작업] on a terminal task", repeatDraft(task("a", "closed")), "터미널"],
-  // What [터미널에서 새로 시작] fills (`ProcessLine`).
+  // What [터미널에서 새로 시작] fills (`StatusLine`).
   [
     "[터미널에서 새로 시작]",
     { prompt: "p", profile: "claude", mode: "cli", kind: "project", projectId: "a" },

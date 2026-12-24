@@ -19,7 +19,13 @@ test("the button says what a press does", async () => {
   const chat = await mount();
   chat.type("글");
   expect(button(/^보내기/)).toBeEnabled();
-  for (const state of [{ turn }, { requests: [1] }, { sending: 1 }, { compacting: 1 }]) {
+  for (const state of [
+    { turn },
+    { requests: [1] },
+    { sending: 1 },
+    { compacting: 1 },
+    { process: "starting" as const },
+  ]) {
     chat.show({ state });
     expect(button(/^전송 예약/)).toBeEnabled();
   }
@@ -38,7 +44,6 @@ test("the button says what a press does", async () => {
 test.each<[string, Props]>([
   ["a failed task", { task: chatTask("c", "failed") }],
   ["a conversation this version cannot steer", { state: { process: "unknown" } }],
-  ["an opening conversation", { state: { process: "starting" } }],
 ])("%s sends nothing and keeps the box writable", async (_name, props) => {
   const chat = await mount(props);
   chat.type("글");
@@ -179,48 +184,6 @@ test("ctrl_enter_during_a_composition_sends_once_after_it", async () => {
   await act(async () => {});
   expect(chat.wire.requests("agents.submit")).toHaveLength(1);
   expect(chat.params().content).toEqual({ type: "text", text: "지시 가" });
-});
-
-test("esc_does_not_interrupt", async () => {
-  const chat = await mount({ state: { turn } });
-  fireEvent.keyDown(chat.box(), { key: "Escape" });
-  fireEvent.keyDown(button(/^중단$/), { key: "Escape" });
-  await act(async () => {});
-  expect(chat.wire.requests("agents.interrupt")).toHaveLength(0);
-});
-
-test("a_stop_names_the_turn_on_screen", async () => {
-  const chat = await mount({ state: { turn } });
-  chat.type("남길 글");
-  fireEvent.click(button(/^중단$/));
-  await waitFor(() => expect(chat.wire.requests("agents.interrupt")).toHaveLength(1));
-  expect(chat.wire.request("agents.interrupt").params).toEqual({
-    id: "c",
-    generation: 1,
-    what: { type: "turn", turn: "t1" },
-  });
-  expect(button(/^중단하는 중…$/)).toBeDisabled();
-  expect(chat.wire.requests("agents.submit")).toHaveLength(0);
-  await act(async () => chat.wire.reply("agents.interrupt", {}));
-  chat.show({ state: { turn, stopping: 1, interrupting: true } });
-  expect(button(/^중단하는 중…$/)).toBeDisabled();
-  // Only an answer asked for the stop: the tool may go on, so it can be pressed.
-  chat.show({ state: { turn, stopping: 1 } });
-  expect(button(/^중단$/)).toBeEnabled();
-  chat.show({});
-  expect(screen.queryByRole("button", { name: /중단/ })).not.toBeInTheDocument();
-});
-
-test("a stop that comes too late only says that the answer had ended", async () => {
-  const chat = await mount({ state: { turn } });
-  fireEvent.click(button(/^중단$/));
-  await waitFor(() => expect(chat.wire.requests("agents.interrupt")).toHaveLength(1));
-  chat.show({});
-  await chat.refuse("agents.turn_over", "agents.interrupt");
-  expect(screen.getByRole("alert").textContent).toBe("답변이 이미 끝났습니다");
-  // Not said over a later answer.
-  chat.show({ state: { turn: { ...turn, id: "t2" } } });
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 test("a_number_the_daemon_knows_is_not_used_again", async () => {

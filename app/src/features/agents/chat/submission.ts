@@ -1,4 +1,9 @@
 import { RpcError } from "../../../rpc/client";
+import type { ChatContent, QueuedInstruction, SubmitInstruction } from "../../../rpc/gen/rpc";
+import { messageText } from "../../../rpc/messages";
+import { type Draft, draftOf, useDrafts } from "../detail/drafts";
+import { contentKey, contentOf } from "./content";
+import type { SendHow } from "./useSend";
 
 /**
  * The requests of a conversation that have no answer yet. Pressing again with the same text must
@@ -8,7 +13,7 @@ import { RpcError } from "../../../rpc/client";
  */
 export interface Submission {
   requestId: string;
-  how: "send" | "queue";
+  how: SendHow;
 }
 type Sent = Submission & { task: string; hash: string };
 /** An instruction on its way back to the draft. */
@@ -141,4 +146,72 @@ export function returns(task: string): { instruction: string; text: string }[] {
   return read()
     .back.filter((entry) => entry.task === task)
     .map(({ instruction, text }) => ({ instruction, text }));
+}
+
+/** Why the last press did not send. `requestId`: of a request that may still have arrived. */
+export type Notice = { error: RpcError; requestId: string } | "withdrawn";
+export const unsentText = (notice: Notice) =>
+  notice === "withdrawn"
+    ? "앞서 되돌린 지시라 보내지 않았습니다. 다시 누르면 새로 보냅니다."
+    : messageText(notice.error.code, notice.error.detail, notice.error.diagnosticId);
+
+const plain = ({ text }: Draft) => contentOf({ text });
+/**
+ * Whether the draft went out as a text that has no answer yet, and only a list that came later marked it. The next
+ * press repeats that text then: it may have arrived, and as a command it would be a second instruction.
+ */
+export const isOutAsText = (task: string, draft = draftOf(task)) =>
+  !!draft.late && isOut(task, contentKey(plain(draft)));
+
+/** What a draft can have gone out as. */
+export const written = (draft: Draft): ChatContent[] =>
+  draft.late ? [contentOf(draft), plain(draft)] : [contentOf(draft)];
+
+export interface Outgoing {
+  content: ChatContent;
+  /** Of the draft it was taken from. */
+  version: number;
+}
+/** The draft as it goes out now. */
+export function outgoing(task: string): Outgoing {
+  const draft = draftOf(task);
+  return { content: isOutAsText(task, draft) ? plain(draft) : contentOf(draft), version: draft.version };
+}
+
+/**
+ * Sends what was taken from the draft of `task`, and empties the draft unless it was changed since. Answers how it
+ * went out, or why it did not. `undefined`: the user cancelled, or it was seen to have arrived although the answer
+ * was lost.
+ */
+export async function post(
+  task: string,
+  { content, version }: Outgoing,
+  how: SendHow,
+  call: (request: Pick<SubmitInstruction, "requestId" | "content" | "how">) => Promise<QueuedInstruction | undefined>,
+): Promise<{ how: SendHow } | { notice: Notice } | undefined> {
+  const draft = draftOf(task);
+  if (content.type === "command" && draft.late && draft.version === version) {
+    // From here on the mark is the draft's own: a window that is opened anew repeats the command too.
+    useDrafts.getState().write(task, draft.text, { name: content.name, origin: draft.origin });
+    version = draftOf(task).version;
+  }
+  const sent = submission(task, contentKey(content), how);
+  const { requestId } = sent;
+  const way: SubmitInstruction["how"] =
+    typeof sent.how === "string" ? { type: sent.how } : { type: "steer", turn: sent.how.steer };
+  try {
+    const row = await call({ requestId, content, how: way });
+    // Cancelled: the text and its number stay for the next press.
+    if (!row) return undefined;
+    settled(requestId);
+    if (row.state === "withdrawn") return { notice: "withdrawn" };
+    if (draftOf(task).version === version) useDrafts.getState().set(task, "");
+    return { how: sent.how };
+  } catch (failed) {
+    const error = asRpcError(failed);
+    if (!unanswered(error)) settled(requestId);
+    // Seen to have arrived already: nothing is left to confirm.
+    else if (!pending(requestId)) return undefined;
+    return { notice: { error, requestId } };
+  }
 }

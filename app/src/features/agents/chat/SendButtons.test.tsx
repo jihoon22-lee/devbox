@@ -1,0 +1,261 @@
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { RpcProvider } from "../../../rpc/RpcProvider";
+import { useDrafts, useSending } from "../detail/drafts";
+import { chatTask } from "../test-fixtures";
+import { forgetMessage } from "./stopAndSend";
+import { forgetWindow } from "./submission";
+import { button, commandLine, mount, names, row, turn } from "./test-composer";
+import { boxText, composeText, pressKey, typeText } from "./testing";
+
+beforeEach(() => {
+  localStorage.clear();
+  useDrafts.setState({ text: {}, marks: {}, revisions: {} });
+  useSending.setState({ keys: {} });
+  forgetWindow();
+  for (const task of ["c", "d"]) forgetMessage(task);
+});
+afterEach(cleanup);
+
+const features = { steer: true, compact: false, slashText: false, work: false };
+const answering = { turn, features };
+const steer = () => screen.queryByRole("button", { name: "지금 개입" });
+const instead = () => screen.queryByRole("button", { name: "중단하고 보내기" });
+const labels = () => screen.getAllByRole("button").map((each) => each.textContent);
+const steered = (id = "t1") => ({ type: "steer", turn: id });
+
+test("a text can wait, join the answer, or take its place, in this order", async () => {
+  const chat = await mount({ state: answering });
+  expect(labels()).toEqual(["전송 예약 Ctrl+Enter"]);
+  chat.type("이것도");
+  expect(labels()).toEqual(["전송 예약 Ctrl+Enter", "지금 개입", "중단하고 보내기"]);
+  expect(steer()).toHaveAttribute("title", "지금 답변에 이 지시를 보탭니다.");
+  fireEvent.click(steer()!);
+  await chat.sent(1);
+  expect(chat.params()).toMatchObject({ content: { type: "text", text: "이것도" }, how: steered() });
+  await chat.answer();
+  expect(boxText()).toBe("");
+  // The tool takes nothing while it answers.
+  chat.show({ state: { turn } });
+  chat.type("그럼");
+  expect(labels()).toEqual(["전송 예약 Ctrl+Enter", "중단하고 보내기"]);
+  // Nor is there anything to join.
+  for (const state of [{ features }, { features, turn, compacting: 1 }, { features, turn, stopping: Date.now() }]) {
+    chat.show({ state });
+    expect(steer()).toBeNull();
+    expect(instead()).toBeNull();
+  }
+});
+
+test("a_command_cannot_steer", async () => {
+  const chat = await mount({ state: { ...answering, ...names("review", "usage") } });
+  typeText("/review a");
+  expect(commandLine()).toContain("/review");
+  expect(steer()).toBeNull();
+  expect(instead()).toBeInTheDocument();
+  // A name with nothing behind it gets its mark as the button is pressed: then it is a command as well.
+  chat.type("/usage");
+  expect(commandLine()).toBeUndefined();
+  fireEvent.click(steer()!);
+  await act(async () => {});
+  expect(chat.wire.requests("agents.submit")).toHaveLength(0);
+  expect(commandLine()).toContain("/usage");
+  expect(steer()).toBeNull();
+  expect(boxText()).toBe("/usage");
+});
+
+test("a_steer_too_late_keeps_the_text", async () => {
+  const chat = await mount({ state: answering });
+  chat.type("보탤 글");
+  fireEvent.click(steer()!);
+  await chat.sent(1);
+  chat.show({ state: { features } });
+  await chat.refuse("agents.turn_over");
+  expect(boxText()).toBe("보탤 글");
+  expect(screen.getByRole("alert")).toHaveTextContent("개입하려던 답변이 이미 끝났습니다");
+  expect(button(/^보내기/)).toBeEnabled();
+  expect(labels()).toHaveLength(1);
+  // It does not wait in the queue instead.
+  expect(chat.wire.requests("agents.submit")).toHaveLength(1);
+});
+
+test("a steer whose answer was lost goes again with its number and its turn", async () => {
+  const chat = await mount({ state: answering });
+  chat.type("보탤 글");
+  fireEvent.click(steer()!);
+  await chat.sent(1);
+  const first = chat.params();
+  await chat.lose();
+  chat.show({ state: { ...answering, turn: { ...turn, id: "t2" } } });
+  fireEvent.click(steer()!);
+  await chat.sent(2);
+  expect(chat.params()).toEqual(first);
+  await chat.lose();
+  // By the key as well, and in a window that is opened anew.
+  chat.view.unmount();
+  forgetWindow();
+  const again = await mount({ state: answering });
+  again.press();
+  await again.sent(1);
+  expect(again.params()).toMatchObject({ requestId: first.requestId, how: steered() });
+});
+
+test("a press names the turn that was on screen, and has no part in a later key", async () => {
+  const chat = await mount({ state: answering });
+  chat.type("하");
+  fireEvent.compositionStart(chat.box());
+  composeText("ㄴ");
+  // The press ends the composition: its last letter comes after the click.
+  fireEvent.click(steer()!);
+  fireEvent.compositionEnd(chat.box());
+  composeText("나", 1);
+  chat.show({ state: { ...answering, turn: { ...turn, id: "t2" } } });
+  await chat.sent(1);
+  expect(chat.params()).toMatchObject({ content: { type: "text", text: "하나" }, how: steered("t1") });
+  await chat.answer();
+
+  chat.type("둘");
+  fireEvent.compositionStart(chat.box());
+  composeText("ㅅ");
+  fireEvent.click(steer()!);
+  // Who writes on does not send: the press is over.
+  fireEvent.keyDown(chat.box(), { key: "Process", code: "KeyT", keyCode: 229, isComposing: true });
+  composeText("세", 1);
+  fireEvent.compositionEnd(chat.box());
+  await act(async () => new Promise((done) => setTimeout(done, 20)));
+  expect(chat.wire.requests("agents.submit")).toHaveLength(1);
+  pressKey({ key: "Enter", ctrlKey: true });
+  await chat.sent(2);
+  expect(chat.params()).toMatchObject({ content: { type: "text", text: "둘세" }, how: { type: "queue" } });
+});
+
+test("two_windows_send_at_once", async () => {
+  const chat = await mount();
+  chat.type("이 창의 글");
+  chat.press();
+  await chat.sent(1);
+  // The other window's text went first: it empties the draft they share, and the turn is there.
+  const stored = (text: string) => JSON.stringify({ state: { text: { c: text }, marks: {} }, version: 0 });
+  const event = { key: "devbox.agentDrafts", oldValue: stored("다른 창의 글"), newValue: stored("") };
+  act(() => void window.dispatchEvent(new StorageEvent("storage", event)));
+  chat.show({ state: { turn } });
+  await chat.refuse("agents.turn_running");
+  expect(boxText()).toBe("이 창의 글");
+  expect(button(/^전송 예약/)).toBeEnabled();
+  expect(chat.wire.requests("agents.submit")).toHaveLength(1);
+});
+
+test("nothing_is_sent_without_a_connection", async () => {
+  const chat = await mount({ state: answering });
+  chat.type("쓴 글");
+  await act(async () => chat.wire.close());
+  chat.press();
+  fireEvent.submit(chat.box().closest("form")!);
+  fireEvent.click(steer()!);
+  fireEvent.click(instead()!);
+  expect(button(/^전송 예약/)).toBeDisabled();
+  expect(steer()).toHaveAttribute("aria-disabled", "true");
+  expect(instead()).toHaveAttribute("aria-disabled", "true");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await act(async () => chat.wire.connect());
+  await waitFor(() => expect(button(/^전송 예약/)).toBeEnabled());
+  expect(boxText()).toBe("쓴 글");
+  for (const method of ["agents.submit", "agents.interrupt"]) expect(chat.wire.requests(method)).toHaveLength(0);
+});
+
+describe("[중단하고 보내기]", () => {
+  const dialog = () => screen.getByRole("dialog", { name: "중단하고 보낼까요?" });
+  const ask = async () => {
+    fireEvent.click(instead()!);
+    return dialog();
+  };
+  const confirm = async () =>
+    act(async () => fireEvent.click(within(dialog()).getByRole("button", { name: "중단하고 보내기" })));
+
+  test("asks first, and a cancelled one changes nothing", async () => {
+    const chat = await mount({ state: answering });
+    chat.type("대신 할 일");
+    expect(await ask()).toHaveTextContent(
+      "지금 답변을 중단하고, 끝난 것을 확인한 뒤 이 지시 하나를 보냅니다. 예약한 지시는 멈춘 채로 남습니다.",
+    );
+    expect(within(dialog()).getByRole("button", { name: "취소" })).toHaveFocus();
+    await act(async () => fireEvent.click(within(dialog()).getByRole("button", { name: "취소" })));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(chat.wire.requests("agents.interrupt")).toHaveLength(0);
+    expect(boxText()).toBe("대신 할 일");
+  });
+
+  test("locks the buttons until it is sent, and the text can be changed", async () => {
+    const chat = await mount({ state: answering });
+    chat.type("대신 할 일");
+    await ask();
+    await confirm();
+    expect(labels()).toEqual(["중단하고 보내는 중…"]);
+    expect(button(/^중단하고 보내는 중…$/)).toBeDisabled();
+    chat.press();
+    await act(async () => chat.wire.reply("agents.interrupt", {}));
+    chat.show({ state: { turn, stopping: Date.now(), interrupting: true } });
+    expect(labels()).toEqual(["중단하고 보내는 중…"]);
+    chat.type("고친 글");
+    expect(chat.wire.requests("agents.submit")).toHaveLength(0);
+    chat.show({});
+    await chat.sent(1);
+    expect(chat.params()).toMatchObject({ content: { type: "text", text: "대신 할 일" }, how: { type: "send" } });
+    await chat.answer();
+    expect(boxText()).toBe("고친 글");
+    expect(button(/^보내기/)).toBeEnabled();
+    expect(chat.wire.requests("agents.interrupt")).toHaveLength(1);
+  });
+
+  test("it_goes_on_while_the_tab_is_hidden", async () => {
+    const chat = await mount({ state: answering });
+    act(() => useDrafts.getState().set("d", "d의 글"));
+    chat.type("대신 할 일");
+    await ask();
+    await confirm();
+    // Another task, and then no conversation at all.
+    chat.show({ task: chatTask("d") });
+    expect(button(/^보내기/)).toBeEnabled();
+    chat.view.rerender(<RpcProvider client={chat.wire.client}>{null}</RpcProvider>);
+    await act(async () => chat.wire.reply("agents.interrupt", {}));
+    await act(async () => chat.become({}));
+    await chat.sent(1);
+    expect(chat.params()).toMatchObject({ id: "c", content: { type: "text", text: "대신 할 일" } });
+    await chat.answer();
+    expect(useDrafts.getState().text).toEqual({ c: "", d: "d의 글" });
+    expect(chat.wire.requests("agents.submit")).toHaveLength(1);
+  });
+
+  test("a stop that is not confirmed sends nothing and says so until the next press", async () => {
+    const chat = await mount({ state: answering });
+    chat.type("대신 할 일");
+    await ask();
+    await confirm();
+    chat.show({});
+    await chat.refuse("agents.turn_over", "agents.interrupt");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "중단을 확인하지 못해 보내지 않았습니다. 지금 상태를 보고 다시 보내세요.",
+    );
+    expect(boxText()).toBe("대신 할 일");
+    expect(chat.wire.requests("agents.submit")).toHaveLength(0);
+    chat.press();
+    await chat.sent(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("an answer lost after it was sent says nothing once the instruction was seen", async () => {
+    const chat = await mount({ state: answering });
+    chat.type("대신 할 일");
+    await ask();
+    await confirm();
+    await act(async () => chat.wire.reply("agents.interrupt", {}));
+    chat.show({});
+    await chat.sent(1);
+    const { requestId } = chat.params();
+    await chat.lose();
+    expect(screen.getByRole("alert")).toHaveTextContent("확인하지 못했습니다");
+    const items = [row(requestId)];
+    chat.show({ state: { queue: { paused: null, direct: null, items } } });
+    await waitFor(() => expect(boxText()).toBe(""));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
