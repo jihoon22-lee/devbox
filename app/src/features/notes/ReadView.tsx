@@ -4,7 +4,7 @@ import { usePane } from "../../workbench/pane";
 import type { Target } from "../../workbench/target";
 import s from "./notes.module.css";
 import { RenderedPreview } from "./RenderedPreview";
-import type { ReadBlock } from "./readMarks";
+import { pickedBlocks, type ReadBlock } from "./readMarks";
 import { useNoteLinks } from "./useNoteLinks";
 import type { Rendering } from "./useRendering";
 import { type KeptPlace, linesOf, movedPos, placeNow, readPlace, type SeenPlace, showPlace } from "./viewPlace";
@@ -16,6 +16,8 @@ export interface Reader {
   /** Writes down where the reader is. */
   keep(): void;
   focus(): void;
+  /** The source of the blocks in which something is selected; empty when nothing is. */
+  picked(): string;
 }
 
 /**
@@ -72,6 +74,8 @@ export function ReadView({
     },
     keep,
     focus: () => scroller.current?.focus({ preventScroll: true }),
+    picked: () =>
+      scroller.current && drawing ? pickedBlocks(scroller.current, blocks.current, linesOf(drawing.text)) : "",
   }));
 
   // Before the next drawing takes the place of this one, and before the view leaves the page.

@@ -18,6 +18,7 @@ import { DraftChoice } from "./start/DraftChoice";
 import { LocationField } from "./start/LocationField";
 import { ModeField, useHeldStart, useStartMode } from "./start/ModeField";
 import { MoreFields, titleProblem } from "./start/MoreFields";
+import { NoteNotice } from "./start/NoteNotice";
 import { useStartDraft } from "./start/startDraft";
 import { inProject, startTarget } from "./start/startPlace";
 import { sendAs, toolOf } from "./start/startSend";
@@ -79,6 +80,13 @@ function NewTaskForm({
   const inFlight = useRef(false);
   const instruction = useRef<HTMLTextAreaElement>(null);
   const focusInstruction = useCallback(() => instruction.current?.focus(), []);
+  const showEnd = () => {
+    const field = instruction.current;
+    if (!field) return;
+    field.setSelectionRange(field.value.length, field.value.length);
+    field.focus();
+    field.scrollTop = field.scrollHeight;
+  };
   const badTitle = titleProblem(title);
   const branch = useBranchName(title, kind === "worktree", draft.branch, (next) => update({ branch: next }));
   // A request that may have arrived is sent again also when its project was removed since.
@@ -266,10 +274,10 @@ function NewTaskForm({
               baseBranch={kind === "worktree" ? draft.baseBranch : ""}
               branch={branch.send}
               project={project?.name ?? ""}
-              onFill={(next) => update({ prompt: next })}
+              onFill={(next) => update({ prompt: next, truncated: undefined, note: undefined })}
             />
           )}
-          {draft.truncated && <p role="status">노트 내용이 길어 처음 64 KiB만 지시문에 넣었습니다.</p>}
+          <NoteNotice draft={draft} onShowEnd={showEnd} />
           <div className={s.field}>
             <label htmlFor={`${uid}-prompt`}>지시문</label>
             <TextArea

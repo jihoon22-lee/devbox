@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcError } from "../../rpc/client";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { ToastHost, TooltipProvider, useToasts } from "../../ui";
+import { useAgentsUi } from "../agents/ui";
 import { keyId, memoryJournal, type OfflineJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { NoteView } from "./NoteView";
@@ -314,4 +315,24 @@ test("a note too deep to draw says so and is drawn on [다시 시도]", async ()
   await waiting[1]?.answer();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(page()).toHaveTextContent("처음");
+});
+
+test("a new task gets the blocks selected in what is read, not what is selected in the hidden editor", async () => {
+  await openDrawn();
+  const press = () => {
+    fireEvent.click(screen.getByRole("button", { name: "에이전트 작업 만들기" }));
+    const { draft, setCreating } = useAgentsUi.getState();
+    setCreating(false);
+    return draft;
+  };
+  act(() => viewOf().dispatch({ selection: { anchor: 2, head: 4 } }));
+  document.getSelection()?.removeAllRanges();
+  expect(press()).toEqual({ prompt: NOTE, truncated: false, note: { title: "a", whole: true } });
+  document.getSelection()?.selectAllChildren(within(page()).getByRole("heading", { name: "처음" }));
+  expect(press()).toEqual({ prompt: "# 처음", truncated: false, note: { title: "a", whole: false } });
+  fireEvent.click(screen.getByRole("button", { name: "원문" }));
+  await waitFor(() => expect(editor()).toBeVisible());
+  act(() => viewOf().dispatch({ selection: { anchor: 2, head: 4 } }));
+  expect(press()).toEqual({ prompt: "처음", truncated: false, note: { title: "a", whole: false } });
+  expect(wire.requests("agents.start")).toHaveLength(0);
 });

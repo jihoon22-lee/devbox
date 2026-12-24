@@ -61,7 +61,7 @@ export function NoteView({
   /** Closes the pane. A popout has none. */
   onClose?: () => void;
 }) {
-  const host = useRef<HTMLElement>(null);
+  const selected = useRef<() => string>(null);
   const key = useMemo(() => noteKey(path), [path]);
   const tree = useNoteTree();
   const candidates = useMemo(() => (tree.data?.items ?? []).filter((item) => !item.dir), [tree.data]);
@@ -96,12 +96,12 @@ export function NoteView({
       />
     );
   return (
-    <article ref={host} className={s.note} aria-label={`노트 ${title}`}>
+    <article className={s.note} aria-label={`노트 ${title}`}>
       <header className={s.noteHeader}>
         <h2 title={path}>{title}</h2>
         <SaveStatus docKey={key} />
         <InsertSummary onOpen={onOpen} />
-        <NoteTaskButton host={host} path={path} />
+        <NoteTaskButton path={path} title={title} selected={() => selected.current?.() ?? ""} />
         <span className={s.spacer} />
         <ViewSwitch mode={mode} off={(view) => whyNotView(path, view, online)} onChoose={choose} />
         <IconButton
@@ -162,6 +162,7 @@ export function NoteView({
       <RecoveryView docKey={key} />
       {failed && <Banner tone="warn">{EDIT_FAILED}</Banner>}
       <NoteBody
+        selected={selected}
         path={path}
         candidates={candidates}
         mode={mode}

@@ -1,5 +1,6 @@
+import { Text as DocText } from "@codemirror/state";
 import { expect, test } from "vitest";
-import { liftMarks } from "./readMarks";
+import { liftMarks, pickedBlocks } from "./readMarks";
 import { sanitizePreview } from "./safeHtml";
 
 const at = (n: number) => `<span data-at="${n}"></span>\n`;
@@ -74,4 +75,55 @@ test("HTML without marks, a project file, stays as it is to the byte", () => {
   const after = document.createElement("div");
   after.append(root);
   expect(after.innerHTML).toBe(before.innerHTML);
+});
+
+const SOURCE = "# 제목\n\n첫 **문단**\n\n- 하나\n- 둘\n\n그림 앞\n\n![x](a.png)\n\n끝 문단\n";
+const PAGE =
+  `${at(0)}<h1>제목</h1>\n${at(6)}<p>첫 <strong>문단</strong></p>\n${at(16)}<ul>\n<li>하나</li>\n<li>둘</li>\n</ul>\n` +
+  `${at(26)}<p>그림 앞</p>\n${at(32)}<p><img alt="x"></p>\n${at(45)}<p>끝 문단</p>\n`;
+/** The page on the screen, with everything between two texts selected. */
+function pick(html: string, [from, start]: [string, number], [to, end]: [string, number], doc = SOURCE) {
+  document.body.replaceChildren();
+  const root = document.body.appendChild(document.createElement("div"));
+  const drawn = sanitizePreview(html);
+  const blocks = liftMarks(drawn);
+  root.append(drawn);
+  document.body.append("밖");
+  const find = (text: string) => {
+    const nodes = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (nodes.nextNode()) if (nodes.currentNode.textContent?.startsWith(text)) return nodes.currentNode;
+    throw new Error(text);
+  };
+  const selection = document.getSelection()!;
+  selection.setBaseAndExtent(find(from), start, find(to), end);
+  return pickedBlocks(root, blocks, DocText.of(doc.split("\n")));
+}
+
+test("what is selected in the reading view is the source of its blocks, whole", () => {
+  expect(pick(PAGE, ["제목", 1], ["첫 ", 1])).toBe("# 제목\n\n첫 **문단**");
+  // One word of a list is the whole list.
+  expect(pick(PAGE, ["둘", 0], ["둘", 1])).toBe("- 하나\n- 둘");
+  // Upwards as well, and a picture between them comes along.
+  expect(pick(PAGE, ["끝 문단", 1], ["그림 앞", 2])).toBe("그림 앞\n\n![x](a.png)\n\n끝 문단");
+});
+
+test("an end before the first letter of a block does not take it: three clicks select so", () => {
+  expect(pick(PAGE, ["첫 ", 0], ["하나", 0])).toBe("첫 **문단**");
+  expect(pick(PAGE, ["끝 문단", 0], ["밖", 0])).toBe("끝 문단");
+});
+
+test("nothing selected, or a selection elsewhere, is nothing", () => {
+  expect(pick(PAGE, ["제목", 1], ["제목", 1])).toBe("");
+  expect(pick(PAGE, ["밖", 0], ["밖", 1])).toBe("");
+  // Two clicks behind the last letter of a line select its end only.
+  expect(pick(PAGE, ["둘", 1], ["그림 앞", 0])).toBe("");
+});
+
+test("without marks it is the text as it reads", () => {
+  expect(pick("<h1>제목</h1>\n<p>첫 <strong>문단</strong></p>", ["첫 ", 0], ["문단", 1])).toBe("첫 문");
+});
+
+test("an old page is cut out of the text it was drawn from", () => {
+  const old = "옛 글\n\n둘째\n";
+  expect(pick(`${at(0)}<p>옛 글</p>\n${at(5)}<p>둘째</p>\n`, ["둘째", 0], ["둘째", 1], old)).toBe("둘째");
 });

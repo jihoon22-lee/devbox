@@ -281,6 +281,80 @@ test("one line break is a new line in every view and in the split", async ({ pag
   }
 });
 
+test("a paragraph pressed three times in [읽기] is what a new task gets, as it is written", async ({ page, stack }) => {
+  test.slow();
+  write(stack, "고르기.md", "# 제목\n\n첫 **문단**이다.\n\n- 하나\n- 둘\n");
+  await open(page, stack, "고르기.md");
+  await choose(page, "읽기");
+  // The press on the button must not take the selection away.
+  await reading(page).getByText("이다.").click({ clickCount: 3 });
+  const create = page.getByRole("button", { name: "에이전트 작업 만들기" });
+  await create.click();
+  const instruction = page.getByRole("dialog").getByLabel("지시문");
+  await expect(instruction).toHaveValue("첫 **문단**이다.");
+  await page.getByRole("dialog").getByRole("button", { name: "닫기" }).last().click();
+  // A letter in a list is the whole list. The middle of the item is behind the letter.
+  await reading(page)
+    .getByText("둘", { exact: true })
+    .dblclick({ position: { x: 5, y: 8 } });
+  await create.click();
+  await expect(instruction).toHaveValue("- 하나\n- 둘");
+  await expect(page.getByText(/고른 글이/)).toHaveCount(0);
+});
+
+test("a new task from a long note says where its text ends and goes there", async ({ page, stack }) => {
+  test.slow();
+  write(stack, "긴 글.md", `${"가".repeat(33)}\n`.repeat(1000));
+  await open(page, stack, "긴 글.md");
+  await page.getByRole("button", { name: "에이전트 작업 만들기" }).click();
+  const said = "‘긴 글’을 처음부터 넣었습니다. 지시문은 64 KiB까지라 1,001줄 가운데 656번째 줄에서 끝납니다.";
+  await expect(page.getByText(`고른 글이 없어 ${said}`)).toBeVisible();
+  const instruction = page.getByRole("dialog").getByLabel("지시문");
+  const below = () =>
+    instruction.evaluate((area: HTMLTextAreaElement) => area.scrollHeight - area.clientHeight - area.scrollTop);
+  await instruction.evaluate((area) => area.scrollTo(0, 0));
+  expect(await below()).toBeGreaterThan(1000);
+  await page.getByRole("button", { name: "끝난 곳 보기" }).click();
+  await expect(instruction).toBeFocused();
+  await expect(instruction).toBeInViewport();
+  expect(await below()).toBeLessThan(2);
+  await page.keyboard.type("끝");
+  expect(await instruction.inputValue()).toMatch(/가끝$/);
+});
+
+test("a word still being composed stays whole when a link is added and when a new task is made", async ({
+  page,
+  stack,
+}) => {
+  test.slow();
+  await stack.gammaProjectId();
+  const file = write(stack, "낱말.md", "둘째 \n");
+  await open(page, stack, "낱말.md");
+  const ime = new Ime(page, await page.context().newCDPSession(page));
+  const cursor = async () => {
+    await editor(page).focus();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.press("ArrowLeft");
+  };
+  await cursor();
+  await ime.type("하나", { finish: false });
+  await page.getByRole("button", { name: "관련 작업 연결" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^gamma/ })
+    .click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const text = async () => (await held(page)).text.replace(/\[gamma\]\(devbox:project\/[^)]+\)/, "<gamma>");
+  expect(await text()).toBe("둘째 하나<gamma>\n");
+  await cursor();
+  await ime.type("셋", { finish: false });
+  await page.getByRole("button", { name: "에이전트 작업 만들기" }).click();
+  expect(await text()).toBe("둘째 하나<gamma>셋\n");
+  const instruction = page.getByRole("dialog").getByLabel("지시문");
+  await expect(instruction).toHaveValue((await held(page)).text);
+  await expect.poll(() => readFileSync(file, "utf8")).toBe((await held(page)).text);
+});
+
 test("looking at a note in every view leaves its file as it is", async ({ page, stack }) => {
   test.slow();
   const awkward = resolve("../crates/notes/tests/fixtures/awkward");

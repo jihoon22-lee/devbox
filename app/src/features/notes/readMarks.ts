@@ -1,4 +1,5 @@
 /** What `notes.render` says about the blocks of a note, taken out of the page and handed on. */
+import type { Text as Doc } from "@codemirror/state";
 
 /** A top-level block of the note: where its source begins and what shows it. */
 export interface ReadBlock {
@@ -64,4 +65,48 @@ export function liftMarks(root: DocumentFragment): ReadBlock[] {
   if (blocks.length)
     for (const table of root.querySelectorAll("table")) if (!table.parentElement?.closest("table")) wrapTable(table);
   return blocks;
+}
+
+/** Whether a letter of `node` is inside `range`. An end before its first letter takes none. */
+function picked(node: Node, range: Range): boolean {
+  if (!range.intersectsNode(node)) return false;
+  if (!(node instanceof Text)) return true;
+  const from = node === range.startContainer ? range.startOffset : 0;
+  const to = node === range.endContainer ? range.endOffset : node.length;
+  return !!node.data.slice(from, to).trim();
+}
+
+/**
+ * The source of the blocks that hold what is selected in `root`, from the first to the last of them;
+ * `doc` is the text that was drawn. Empty when nothing is. HTML without marks gives no places: then the
+ * selected text as it reads.
+ */
+export function pickedBlocks(root: HTMLElement, blocks: readonly ReadBlock[], doc: Doc): string {
+  const selection = root.ownerDocument.getSelection();
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return "";
+  const range = selection.getRangeAt(0);
+  if (!range.intersectsNode(root)) return "";
+  if (!blocks.length) return root.contains(range.commonAncestorContainer) ? selection.toString() : "";
+  const starts = new Map(blocks.map(({ at, element }) => [element as Node, at]));
+  const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, (node) =>
+    node instanceof Text || node instanceof HTMLImageElement ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP,
+  );
+  let from = Number.POSITIVE_INFINITY;
+  let last = -1;
+  while (nodes.nextNode()) {
+    if (!picked(nodes.currentNode, range)) continue;
+    let node: Node | null = nodes.currentNode;
+    while (node && !starts.has(node)) node = node.parentNode;
+    if (!node) continue;
+    const at = starts.get(node)!;
+    from = Math.min(from, at);
+    last = Math.max(last, at);
+  }
+  if (last < 0) return "";
+  // In a raw table the marks do not come in the order of the text.
+  const end = Math.min(doc.length, ...blocks.map(({ at }) => at).filter((at) => at > last));
+  const source = doc.sliceString(from, end);
+  // Without the blank lines behind the last block. Spaces at the end of its last line are the note's.
+  const below = source.indexOf("\n", source.trimEnd().length);
+  return below < 0 ? source : source.slice(0, below);
 }

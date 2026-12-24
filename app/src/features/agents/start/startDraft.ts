@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { AgentMode } from "../../../rpc/gen/rpc";
+import type { NoteTaskInfo } from "../../notes/noteTask";
 import { safeStorage } from "../detail/storage";
 
 /** Everything the new task form holds. */
@@ -26,6 +27,16 @@ export interface StartDraft {
   /** The number already made another task: the next change takes a new one. */
   reused?: boolean;
   truncated?: boolean;
+  /** The note the instruction came from. */
+  note?: NoteTaskInfo;
+}
+
+function isNote(value: unknown): value is NoteTaskInfo {
+  const { title, whole, cut } = (value ?? {}) as Partial<Record<keyof NoteTaskInfo, unknown>>;
+  if (typeof title !== "string" || typeof whole !== "boolean") return false;
+  if (cut === undefined) return true;
+  const { line, lines } = (cut ?? {}) as Record<string, unknown>;
+  return typeof line === "number" && typeof lines === "number";
 }
 
 const KINDS: string[] = ["managed", "directory", "project", "worktree"];
@@ -39,7 +50,8 @@ function parseStartDraft(value: unknown): StartDraft | undefined {
   if (!["projectId", "profile", "branch"].every(optional)) return;
   if (!KINDS.includes(draft.kind as string)) return;
   if (![draft.mode, draft.sent].every((way) => [undefined, "cli", "chat"].includes(way as string | undefined))) return;
-  return value as StartDraft;
+  // What it says of its note is not worth the text.
+  return { ...(value as StartDraft), note: isNote(draft.note) ? draft.note : undefined };
 }
 
 const STORAGE_KEY = "devbox.startDraft";

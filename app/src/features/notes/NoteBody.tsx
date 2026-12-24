@@ -1,4 +1,4 @@
-import { type CSSProperties, useCallback, useLayoutEffect, useRef } from "react";
+import { type CSSProperties, type Ref, useCallback, useImperativeHandle, useLayoutEffect, useRef } from "react";
 import { SplitPane, useToasts } from "../../ui";
 import { useNarrow } from "../../ui/useNarrow";
 import type { Target } from "../../workbench/target";
@@ -23,6 +23,7 @@ const NO_HEADINGS = "읽기 보기에서는 이 노트의 제목 자리를 알 �
  * them in a narrow pane. The editor stays mounted in the reading view: it holds the text and its undo.
  */
 export function NoteBody({
+  selected,
   path,
   candidates,
   mode: wanted,
@@ -35,6 +36,8 @@ export function NoteBody({
   onOpen,
   onOpenTarget,
 }: {
+  /** Reads the source of what is selected in the view on the screen; empty when nothing is. */
+  selected?: Ref<() => string>;
   path: string;
   candidates: WikiCandidate[];
   /** The view that is chosen. It is on the screen once it can be. */
@@ -56,6 +59,12 @@ export function NoteBody({
   const screen = useNoteScreen(path, docId, wanted, failed);
   const { reading, rendering, reader } = screen;
   const split = preview && !reading;
+  useImperativeHandle(selected, () => () => {
+    if (reading) return reader.current?.picked() ?? "";
+    const state = screen.docId ? activeEditors.get(screen.docId)?.state : undefined;
+    const ranges = state?.selection.ranges.filter((range) => !range.empty) ?? [];
+    return ranges.map(({ from, to }) => state?.sliceDoc(from, to)).join("\n");
+  });
   const { follow, choice } = useNoteLinks(path, onOpen, onOpenTarget);
   const onLayerFailed = useCallback(() => {
     if (docId) useNoteViews.getState().fail(docId);
