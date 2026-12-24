@@ -11,17 +11,23 @@ const CHANGED_SETTINGS: &str = "이 폴더의 Claude Code 설정이 새로 생�
                                 없습니다. 대화를 다시 열면 바꿀 수 있습니다.";
 
 impl Pending {
-    /// The `Set` this message is part of.
+    /// The key of the `Set` this message is part of.
     pub(super) fn sets(&self) -> Option<SettingKey> {
+        self.of_set().map(|(key, _)| key)
+    }
+
+    /// The `Set` this message is part of: what was asked for.
+    fn of_set(&self) -> Option<(SettingKey, Option<&String>)> {
         match self {
-            Self::LookModel | Self::SetModel { .. } | Self::ModelRead { .. } => {
-                Some(SettingKey::Model)
+            Self::LookModel => Some((SettingKey::Model, None)),
+            Self::SetModel { asked, .. } | Self::ModelRead { asked, .. } => {
+                Some((SettingKey::Model, asked.as_ref()))
             }
-            Self::LookEffort { .. } | Self::ApplyEffort { .. } | Self::EffortRead { .. } => {
-                Some(SettingKey::Effort)
-            }
-            Self::LookPermission(_) | Self::AsksThen(_) | Self::SetMode(_) => {
-                Some(SettingKey::Permission)
+            Self::LookEffort { value }
+            | Self::ApplyEffort { value }
+            | Self::EffortRead { value } => Some((SettingKey::Effort, value.as_ref())),
+            Self::LookPermission(mode) | Self::AsksThen(mode) | Self::SetMode(mode) => {
+                Some((SettingKey::Permission, Some(mode)))
             }
             Self::Start
             | Self::Check
@@ -56,6 +62,22 @@ impl Session {
             (SettingKey::Permission, Some(mode)) => self.look(step, Pending::LookPermission(mode)),
             // Only by opening the tool again.
             (SettingKey::Permission, None) => refuse(step, key, ""),
+        }
+    }
+
+    /// Lines are missing, and the answer to a `Set` may be one of them: it starts again, with the
+    /// look at the files of the folder. An answer that still comes belongs to nothing.
+    pub(super) fn set_again(&mut self, step: &mut Step) {
+        let sets = self.0.pending.values().filter_map(Pending::of_set);
+        let sets: Vec<_> = sets.map(|(key, value)| (key, value.cloned())).collect();
+        self.0.pending.retain(|_, pending| pending.sets().is_none());
+        for (key, value) in sets {
+            if self.0.closing {
+                refuse(step, key, "");
+                self.end_of_set(step, key);
+            } else {
+                self.set(step, key, value);
+            }
         }
     }
 
@@ -121,7 +143,12 @@ impl Session {
             SettingKey::Permission => (None, self.0.held_mode.take()),
             SettingKey::Effort => (None, None),
         };
-        let answered = |event: &Event| matches!(event, Event::Reported(_));
+        // The last look at the settings may name no model.
+        let answered = |event: &Event| match (event, key) {
+            (Event::Reported(told), SettingKey::Model) => told.model.is_some(),
+            (Event::Reported(told), SettingKey::Permission) => told.permission.is_some(),
+            _ => false,
+        };
         if !step.events.iter().any(answered) {
             self.tell_changed(step, model, mode);
         }
@@ -173,15 +200,12 @@ impl Session {
             Err(error) => return refuse(step, key, message(&error)),
         };
         let settings = || serde_json::from_str::<Settings>(body).unwrap_or_default();
-        // Every next step of these changes a setting, and after `Close` nothing does.
-        let changes = matches!(
+        // After `Close` nothing new goes out: neither the change nor the look at what came of it.
+        let last = matches!(
             pending,
-            Pending::LookModel
-                | Pending::LookEffort { .. }
-                | Pending::LookPermission(_)
-                | Pending::AsksThen(_)
+            Pending::ModelRead { .. } | Pending::EffortRead { .. } | Pending::SetMode(_)
         );
-        if changes && self.0.closing {
+        if !last && self.0.closing {
             return refuse(step, key, "");
         }
         match pending {

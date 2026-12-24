@@ -148,7 +148,28 @@ fn output_the_tool_cut_is_not_told_as_whole() {
     let ChatItemBody::Command { output, .. } = command_result(more, false, "x") else {
         panic!("not a command");
     };
-    assert_eq!((output.text.as_str(), output.left_out), ("start", 100));
+    // The mark says where something is missing.
+    assert_eq!((output.text.as_str(), output.left_out), ("start\n…\n", 100));
+}
+
+#[test]
+fn two_subagents_with_one_id_keep_their_own_output() {
+    let mut drive = working();
+    let inside = |parent: &str, mut line: Value| {
+        line["parent_tool_use_id"] = json!(parent);
+        line
+    };
+    for parent in ["a", "b"] {
+        drive.line(&uses(parent, "Agent", json!({})));
+        let line = uses("call_0", "Bash", json!({"command": format!("in {parent}")}));
+        drive.line(&inside(parent, line));
+    }
+    for (parent, key) in [("a", "call_0"), ("b", "call_0~2")] {
+        let text = format!("output of {parent}");
+        let step = drive.line(&inside(parent, came("call_0", &text, false, json!({}))));
+        let done = command(&format!("in {parent}"), ItemStatus::Done, None, &text);
+        assert_eq!(step.events, [first(key, false, done)]);
+    }
 }
 
 #[test]
@@ -197,7 +218,8 @@ fn an_id_used_again_is_another_item() {
     inside["parent_tool_use_id"] = json!("call_1");
     let step = drive.line(&inside);
     assert_eq!(step.events, [first("call_1~2", true, running("pwd"))]);
-    let step = drive.line(&came("call_1", "/w", false, json!({})));
+    let inner = json!({"parent_tool_use_id": "call_1"});
+    let step = drive.line(&came("call_1", "/w", false, inner));
     assert!(matches!(&step.events[..], [Event::Item(u)] if u.key == "g1-t1/call_1~2"));
     let step = drive.line(&came("call_1", "report", false, json!({})));
     assert_eq!(

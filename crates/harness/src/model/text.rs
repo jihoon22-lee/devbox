@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 
 /// Stands for what [`middle`] took out.
-pub(super) const MARK: &str = "\n…\n";
+pub(crate) const MARK: &str = "\n…\n";
 const MAX_ID: usize = 256;
 /// A string sequence still open after this many characters is taken to have no end.
 const MAX_SEQUENCE: u32 = 4096;

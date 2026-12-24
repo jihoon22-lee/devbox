@@ -228,7 +228,6 @@ impl Session {
         self.0.last_turn += 1;
         let id = format!("g{}-t{}", self.0.open.generation, self.0.last_turn);
         self.0.held.clear();
-        self.0.blocked = None;
         self.0.api_error = None;
         self.0.compact_error = None;
         self.0.message = Default::default();
@@ -393,7 +392,7 @@ impl Session {
             let end = self.end_of(&result, blocked);
             self.end_turn(step, end);
         } else {
-            self.without_a_turn(step, &result, blocked);
+            self.without_a_turn(step, &result, blocked, line.uuids());
         }
         self.count(step, &result);
         self.0.blocked = None;
@@ -426,7 +425,13 @@ impl Session {
     }
 
     /// A command that did not call the model: what it wrote, or why it was blocked.
-    fn without_a_turn(&mut self, step: &mut Step, result: &TurnResult, blocked: bool) {
+    fn without_a_turn(
+        &mut self,
+        step: &mut Step,
+        result: &TurnResult,
+        blocked: bool,
+        ids: &[String],
+    ) {
         if !blocked && let Some(reason) = self.0.blocked.take() {
             self.notice(step, NoticeLevel::Warning, NoticeCode::Tool, &reason);
         }
@@ -437,9 +442,9 @@ impl Session {
                 // It did not start. The text of a blocked one is its instruction.
                 Some(GivenKind::Compact) => {
                     let said = (result.errors.as_ref()).and_then(|errors| errors.first());
-                    // After a gap `result` may answer another turn: its words are no reason.
-                    let answer = result.result.as_ref().filter(|_| !self.0.gap);
-                    let said = said.or(answer).map(String::as_str);
+                    let said = said.or(result.result.as_ref()).map(String::as_str);
+                    // After a gap it may be of another turn: its words are no reason.
+                    let said = said.filter(|_| ids.contains(&id));
                     let text = if blocked {
                         (self.0.blocked.take()).unwrap_or_else(|| HOOK_BLOCKED.into())
                     } else {

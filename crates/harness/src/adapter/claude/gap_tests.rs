@@ -169,6 +169,9 @@ fn a_set_in_progress_ends_at_a_close() {
         (SettingKey::Permission, Some("acceptEdits"), 0),
         // `apply_flag_settings` had gone out, `set_permission_mode` had not.
         (SettingKey::Permission, Some("acceptEdits"), 1),
+        // What the tool made of it would still have been asked.
+        (SettingKey::Effort, Some("high"), 1),
+        (SettingKey::Model, None, 1),
     ];
     for (key, value, sent) in rows {
         // A process that asked in plan mode already sets a permission with one line.
@@ -183,10 +186,10 @@ fn a_set_in_progress_ends_at_a_close() {
             drive.reply("get_settings", settings());
         }
         drive.input(Input::Close);
-        let step = if sent == 1 {
-            drive.reply("apply_flag_settings", json!({}))
-        } else {
-            drive.reply("get_settings", settings())
+        let step = match (sent, key) {
+            (1, SettingKey::Model) => drive.reply("set_model", json!({})),
+            (1, _) => drive.reply("apply_flag_settings", json!({})),
+            _ => drive.reply("get_settings", settings()),
         };
         let message = String::new();
         assert_eq!(step.events, [Event::SettingRefused { key, message }]);
@@ -235,6 +238,93 @@ fn a_turn_of_the_tool_after_a_lost_compaction_is_the_tools() {
     // All of the other turn is lost but its end.
     let step = held().line(&answered);
     assert_eq!(step.events[..1], [not_compacted()]);
+}
+
+/// The words of a result are the reason only when it names the compaction.
+#[test]
+fn a_compaction_fails_with_the_words_of_its_own_result() {
+    let none = "Error: No messages to compact";
+    for (own, words, message) in [
+        (true, json!({"result": none}), none),
+        (false, json!({"result": "words of the model"}), ""),
+        (
+            false,
+            json!({"errors": ["of another turn"], "is_error": true}),
+            "",
+        ),
+    ] {
+        let mut drive = opened();
+        let id = compaction(&mut drive);
+        drive.line(&life(&id, "started"));
+        gap(&mut drive, "running");
+        let mut line = result();
+        for (name, value) in words.as_object().expect("an object") {
+            line[name] = value.clone();
+        }
+        if own {
+            line["user_message_uuids"] = json!([id]);
+        }
+        let step = drive.line(&line);
+        let message = message.into();
+        assert_eq!(
+            step.events[..1],
+            [Event::CompactFailed { message }],
+            "{line}"
+        );
+    }
+}
+
+/// Only its first line is lost, and the tool says that it still works.
+#[test]
+fn a_compaction_that_lost_its_start_is_still_told() {
+    let key = || "g1-t1/compaction-1".to_owned();
+    let running = || {
+        let item = Event::Item(ItemUpdate {
+            key: key(),
+            turn: Some("g1-t1".into()),
+            open: true,
+            body: ChatItemBody::Compaction {
+                status: ItemStatus::Running,
+            },
+        });
+        vec![quiet("g1-t1"), item]
+    };
+    let end = |status| Event::Closed { key: key(), status };
+    let held = || {
+        let mut drive = opened();
+        let id = compaction(&mut drive);
+        drive.line(&life(&id, "started"));
+        gap(&mut drive, "running");
+        drive
+    };
+    let worked = system(
+        "status",
+        json!({"status": null, "compact_result": "success"}),
+    );
+    let boundary = system("compact_boundary", json!({}));
+
+    let mut drive = held();
+    assert_eq!(drive.line(&worked).events, running());
+    assert_eq!(drive.line(&boundary).events, [end(ItemStatus::Done)]);
+    let step = drive.line(&result());
+    assert_eq!(step.events[..1], [ended("g1-t1", TurnEnd::Completed)]);
+
+    let mut drive = held();
+    let mut wanted = running();
+    wanted.push(end(ItemStatus::Done));
+    assert_eq!(drive.line(&boundary).events, wanted);
+
+    let mut drive = held();
+    let failed = json!({"status": null, "compact_result": "failed", "compact_error": "no room"});
+    let mut wanted = running();
+    wanted.push(end(ItemStatus::Failed));
+    assert_eq!(drive.line(&system("status", failed)).events, wanted);
+    let step = drive.line(&result());
+    let end = TurnEnd::Failed {
+        reason: FailReason::Other,
+        message: "no room".into(),
+    };
+    assert_eq!(step.events[..1], [ended("g1-t1", end)]);
 }
 
 #[test]

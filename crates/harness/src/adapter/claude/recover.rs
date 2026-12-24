@@ -16,6 +16,7 @@ impl Session {
         // The lines that told the mode from before a plan may be the missing ones.
         self.0.before_plan = None;
         self.question(step);
+        self.set_again(step);
     }
 
     /// The tool's list of waiting requests opens a card that was closed while it still waited.

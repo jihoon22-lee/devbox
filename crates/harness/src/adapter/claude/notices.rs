@@ -22,7 +22,7 @@ impl Session {
             // A turn that has spoken goes on: only what was steered into it is blocked.
             if self.0.turn.as_ref().is_some_and(|turn| turn.said) {
                 self.notice(step, NoticeLevel::Warning, NoticeCode::Tool, &reason);
-            } else {
+            } else if self.0.turn.is_some() || !self.0.held.is_empty() {
                 self.0.blocked = Some(reason);
             }
             return;

@@ -7,6 +7,7 @@ use crate::model::*;
 use serde_json::{Value, json};
 
 mod folder;
+mod gap;
 
 fn set(drive: &mut Drive, key: SettingKey, value: Option<&str>) -> Step {
     drive.command(Command::Set {
@@ -294,6 +295,23 @@ fn a_change_told_during_a_setting_that_is_refused_is_told_with_the_refusal() {
     let wanted = [refused(SettingKey::Model, "no"), changed_model];
     assert_eq!(step.events, wanted);
 
+    // Nor is it forgotten when the last answer names no model.
+    let mut drive = Drive::opened(open_of("/w"));
+    set(&mut drive, SettingKey::Model, Some("x"));
+    drive.line(&init("claude-sonnet-5-6", "default"));
+    drive.reply("set_model", json!({}));
+    let step = drive.reply("get_settings", json!({"applied": {"effort": "low"}}));
+    let effort = Event::Reported(ReportedSettings {
+        effort: Some("low".into()),
+        ..ReportedSettings::default()
+    });
+    let model = refused(SettingKey::Model, "");
+    let sonnet = Event::Reported(ReportedSettings {
+        model: Some("sonnet".into()),
+        ..ReportedSettings::default()
+    });
+    assert_eq!(step.events, [effort, model, sonnet]);
+
     // A change the answer itself overtook is not told.
     let mut drive = Drive::opened(open_of("/w"));
     set(&mut drive, SettingKey::Permission, Some("acceptEdits"));
@@ -341,6 +359,33 @@ fn what_the_tool_says_while_its_setting_is_being_changed_waits_for_the_answer() 
     assert_eq!(step, Step::default());
     let step = drive.reply("set_permission_mode", json!({"mode": "acceptEdits"}));
     assert_eq!(step.events, [permission("acceptEdits")]);
+}
+
+#[test]
+fn a_passed_model_is_told_by_the_name_that_was_passed() {
+    let (opus, sonnet) = ("claude-opus-5-6", "claude-sonnet-5-6");
+    for (passed, resolved, now, told) in [
+        // One of two short names for the same model.
+        ("best", sonnet, sonnet, "best"),
+        // The full name, which the list calls by a short one.
+        (sonnet, sonnet, sonnet, sonnet),
+        (sonnet, sonnet, opus, "opus"),
+    ] {
+        let mut open = open_of("/w");
+        open.settings.model = Some(passed.into());
+        let mut first = initialized();
+        let models = first["models"].as_array_mut().expect("a list");
+        models.push(json!({"value": "best", "resolvedModel": sonnet}));
+        let mut drive = Drive::opened_with(open, first, applied(resolved, None));
+        // The tool changes to another one and to this.
+        drive.line(&init("another", "default"));
+        let step = drive.line(&init(now, "default"));
+        let wanted = Event::Reported(ReportedSettings {
+            model: Some(told.into()),
+            ..ReportedSettings::default()
+        });
+        assert_eq!(step.events, [wanted], "{passed} {now}");
+    }
 }
 
 #[test]

@@ -68,8 +68,9 @@ impl Session {
         self.0.held.iter().any(|id| self.is_compaction(id))
     }
 
-    /// The model is called for no instruction while our compaction waits to go on. A compaction
-    /// calls it without saying so: after a gap this is another turn, and the rest of ours is lost.
+    /// The model is called for no instruction while our compaction waits to go on. We take it that
+    /// a compaction calls it without saying so (no recording was made with the pieces of a text,
+    /// `stream_event`): after a gap this is another turn, and the rest of ours is lost.
     pub(super) fn compaction_lost(&mut self, step: &mut Step, ids: &[String]) {
         if !(self.0.gap && ids.is_empty() && self.0.turn.is_none() && self.compaction_held()) {
             return;
@@ -96,11 +97,27 @@ impl Session {
             self.compacting(step);
         }
         let said: Option<wire::CompactStatus> = line.read();
-        if let Some(said) = said
-            && said.compact_result.as_deref() == Some("failed")
+        let Some(said) = said else {
+            return;
+        };
+        if let Some(result) = said.compact_result {
+            self.start_unseen(step);
+            if result == "failed" {
+                let error = said.compact_error.unwrap_or_default();
+                self.compacted(step, Some(&error));
+            }
+        }
+    }
+
+    /// What became of a compaction is said, and its start is among the missing lines: ours is told
+    /// from here on.
+    fn start_unseen(&mut self, step: &mut Step) {
+        let mut given = self.0.given.iter();
+        if self.0.gap
+            && self.0.turn.is_none()
+            && given.any(|given| matches!(given.kind, GivenKind::Compact))
         {
-            let error = said.compact_error.unwrap_or_default();
-            self.compacted(step, Some(&error));
+            self.compacting(step);
         }
     }
 
@@ -165,6 +182,7 @@ impl Session {
         let kept = said.and_then(|said| said.compact_metadata?.preserved_messages?.all_uuids);
         let kept = kept.unwrap_or_default();
         self.0.sent_again.extend(kept.iter().map(|id| short_id(id)));
+        self.start_unseen(step);
         self.compacted(step, None);
     }
 

@@ -222,3 +222,28 @@ fn a_block_that_did_not_end_a_command_without_a_turn_is_told() {
     assert!(matches!(&step.events[1], Event::Item(output) if output.key == "one/output"));
     assert_eq!(step.events[2..], [finished("one")]);
 }
+
+#[test]
+fn a_block_of_a_command_is_told_when_another_turn_begins() {
+    let reason = |turn: &str| {
+        let body = notice(NoticeLevel::Warning, NoticeCode::Tool, "not this one");
+        item("g1-t1/n1", Some(turn), body)
+    };
+    // Another instruction, or the model by itself.
+    for second in [true, false] {
+        let mut drive = given("one", slash("hello", ""));
+        drive.line(&life("one", "started"));
+        drive.line(&blocked_line(Some("not this one")));
+        if second {
+            drive.command(instruct("two", text("hi")));
+            drive.line(&life("two", "started"));
+        }
+        drive.line(&requesting(&[]));
+        let step = drive.line(&result(json!({})));
+        assert_eq!(
+            step.events,
+            [reason("g1-t1"), completed("g1-t1")],
+            "{second}"
+        );
+    }
+}

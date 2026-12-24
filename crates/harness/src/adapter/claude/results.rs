@@ -4,7 +4,7 @@ use super::items::{Held, OpenItem, files};
 use super::{Session, wire};
 use crate::adapter::diff::{sides, whole};
 use crate::adapter::{Event, ItemUpdate, Step};
-use crate::model::text::{clean, patch, short_id};
+use crate::model::text::{MARK, clean, patch, short_id};
 use crate::model::{ChatFileChange, ChatItemBody, ChatOutput, ItemStatus, NoticeCode, NoticeLevel};
 use serde_json::value::RawValue;
 
@@ -144,9 +144,12 @@ impl Session {
             };
             let said_id = id;
             let id = short_id(id);
-            let open = (self.0.items.iter()).rposition(
-                |item| matches!(&item.held, Held::Call { tool_use, .. } if *tool_use == id),
-            );
+            // Two subagents may use one id at the same time.
+            let under = line.parent_tool_use_id.as_deref().map(short_id);
+            let newest = |of: &dyn Fn(&OpenItem) -> bool| {
+                (self.0.items.iter()).rposition(|item| item.is_call(&id) && of(item))
+            };
+            let open = newest(&|item| item.under == under).or_else(|| newest(&|_| true));
             let Some(at) = open else {
                 continue;
             };
@@ -273,15 +276,17 @@ fn close(
                     .filter(|done| done.return_code_interpretation.is_none())
                     .map(|_| 0);
             }
+            let mut text = clean(&text);
+            if left_out > 0 {
+                // It is the end that the tool left out.
+                text.push_str(MARK);
+            }
             full(
                 step,
                 ChatItemBody::Command {
                     command,
                     folder: None,
-                    output: ChatOutput {
-                        text: clean(&text),
-                        left_out,
-                    },
+                    output: ChatOutput { text, left_out },
                     exit_code: code,
                     status,
                 },

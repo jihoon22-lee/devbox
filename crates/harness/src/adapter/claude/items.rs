@@ -216,7 +216,7 @@ impl Session {
         if line.parent_tool_use_id.is_some() {
             return;
         }
-        // A compaction streams nothing: this is a call of the model for something else.
+        // Taken for a call of the model for something else than a compaction; see there.
         self.compaction_lost(step, line.uuids());
         self.spoke(step, line.uuids());
         // No turn while our compaction is held.
