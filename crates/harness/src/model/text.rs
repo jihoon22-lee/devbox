@@ -169,11 +169,13 @@ pub fn patch(text: &str) -> String {
     endings(text, bare)
 }
 
-/// [`patch`] for the texts of one change as they are: how lines end is decided over all of them,
-/// so that an edit that changes only that does not look like none.
-pub fn patches<const N: usize>(texts: [&str; N]) -> [String; N] {
-    let bare = (texts.iter()).any(|text| text.split_inclusive('\n').any(ends_bare));
-    texts.map(|text| endings(text, bare))
+/// The texts before and after a change, as they are drawn. The CR of a CR LF is left out only
+/// when the old text has such line ends and neither text has a bare LF: one that is brought into a
+/// file is not hidden.
+pub fn patches(old: &str, new: &str) -> [String; 2] {
+    let bare = |text: &str| text.split_inclusive('\n').any(ends_bare);
+    let shown = !old.contains("\r\n") || bare(old) || bare(new);
+    [old, new].map(|text| endings(text, shown))
 }
 
 fn ends_bare(line: &str) -> bool {

@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 const SUBAGENT: &str = "Claude Code가 따로 맡긴 일이 묻습니다.";
 const ONLY_THAT: &str = " [거절하고 중단]은 그 일만 멈춥니다.";
 const WRITES_ALL: &str = "이 파일 전체를 아래 내용으로 씁니다. 이미 있던 내용은 남지 않습니다.";
+const PART: &str = "바꾸는 글은 줄의 일부일 수 있습니다.";
 const EMPTIES: &str = "이 파일을 빈 파일로 만듭니다. 이미 있던 내용은 남지 않습니다.";
 const KEEP_COMMAND: &str = "계속 허용하면 이 대화에서 이 명령을 다시 묻지 않습니다. \
     배경에서 돌리거나, 다른 명령에 이어 쓰거나, 샌드박스 밖에서 돌려도 같습니다.";
@@ -297,6 +298,9 @@ pub(super) fn of(
     if kind == Kind::Write {
         let empty = text(fields, "content") == Some("");
         said.push(if empty { EMPTIES } else { WRITES_ALL }.to_owned());
+    }
+    if kind == Kind::Edit {
+        said.push(PART.to_owned());
     }
     said.extend(after);
     if !matches!(kind, Kind::Mcp | Kind::Other) {

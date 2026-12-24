@@ -28,6 +28,14 @@ fn a_change_of_the_last_line_end_is_on_the_card() {
         ("a\r\n", "a", format!("-a\n+a\n{NO_END}")),
         ("a", "b", "-a\n+b\n".to_owned()),
         ("a\n", "", "-a\n".to_owned()),
+        // Against an empty side, one that does not end says so: these two are not one card.
+        ("", "a", format!("+a\n{NO_END}")),
+        ("", "a\n", "+a\n".to_owned()),
+        ("# ", "", format!("-# \n{NO_END}")),
+        ("# \n", "", "-# \n".to_owned()),
+        // A CR LF that is brought into a file is shown; one the old text has is not.
+        ("a", "x\r\ny", "-a\n+x\\u{d}\n+y\n".to_owned()),
+        ("a\r\nb", "x\r\ny", "-a\n-b\n+x\n+y\n".to_owned()),
     ] {
         let card = edit(old, new);
         assert_eq!(diff(&card), wanted, "{old:?} {new:?}");
@@ -42,11 +50,21 @@ fn a_change_of_the_last_line_end_is_on_the_card() {
     assert_eq!(write("x\n"), "@@ -0,0 +1,1 @@\n+x\n");
     assert_eq!(write("x"), format!("@@ -0,0 +1,1 @@\n+x\n{NO_END}"));
     assert_eq!(write(""), "");
+    // Of a file that is written there is no old text, so every CR is shown.
+    assert_eq!(write("x\r\n"), "@@ -0,0 +1,1 @@\n+x\\u{d}\n");
 
-    // Two texts that are drawn the same: the card does not show what would change.
-    let card = edit("\u{202e}", "\\u{202e}");
-    assert!(!card.complete);
-    assert_eq!(card.answers, NO);
+    // The card does not show what would change: a line that is drawn the same on both sides and
+    // is not the same, or nothing but line feeds against an empty text.
+    for (old, new) in [
+        ("\u{202e}", "\\u{202e}"),
+        ("\u{202e}\nb", "\\u{202e}\nc"),
+        ("", "\n"),
+        ("\n\n", ""),
+    ] {
+        let card = edit(old, new);
+        assert!(!card.complete, "{old:?} {new:?}");
+        assert_eq!(card.answers, NO, "{old:?} {new:?}");
+    }
 }
 
 #[test]
@@ -84,12 +102,13 @@ fn a_rule_to_read_is_offered_for_a_file_and_never_for_a_folder() {
 }
 
 /// The result of a command a hook ran in the place of the one asked about.
-fn changed() -> Value {
+fn changed(source: Option<&str>) -> Value {
+    let decision = source.map(|source| json!({"decision": "accept", "source": source}));
     json!({"type": "user", "session_id": ID, "parent_tool_use_id": null,
         "message": {"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": "t", "content": "CHANGED"}]},
         "tool_result_meta": [{"id": "t", "input_changed": true,
-            "permission_decision": {"decision": "accept", "source": "hook"}}]})
+            "permission_decision": decision}]})
 }
 
 #[test]
@@ -104,19 +123,28 @@ fn a_command_swapped_while_its_card_was_open_is_told() {
     };
     let told = |step: &Step| format!("{:?}", step.events).contains("훅이");
 
+    // The request is withdrawn before an answer of ours was written, whatever the result says of
+    // who allowed it.
     let mut drive = asked();
     drive.line(&cancel("a"));
-    assert!(told(&drive.line(&changed())));
+    assert!(told(&drive.line(&changed(None))));
 
     // Our answer was on its way and did not arrive.
     let mut drive = asked();
     drive.unconfirmed(Input::Do(answer("g1-a", ChatChoice::AllowOnce)));
     drive.line(&cancel("a"));
-    assert!(told(&drive.line(&changed())));
+    assert!(told(&drive.line(&changed(None))));
 
-    let mut drive = asked();
-    drive.command(answer("g1-a", ChatChoice::AllowOnce));
-    assert!(!told(&drive.line(&changed())));
+    // Our answer was written, and the result says whose answer counted.
+    for (source, wanted) in [("hook", true), ("user_temporary", false)] {
+        let mut drive = asked();
+        drive.command(answer("g1-a", ChatChoice::AllowOnce));
+        assert_eq!(
+            told(&drive.line(&changed(Some(source)))),
+            wanted,
+            "{source}"
+        );
+    }
 }
 
 #[test]

@@ -167,7 +167,8 @@ fn a_deleted_cell_shows_only_what_was_there() {
     let more = json!({"tool_use_result": {"notebook_path": "/n", "edit_mode": "delete",
         "old_source": "gone", "new_source": "x"}});
     let step = drive.line(&came("a", "done", false, more));
-    let wanted = files("/n", ChatFileChange::Edit, "-gone\n", ItemStatus::Done);
+    let diff = "-gone\n\\ No newline at end of text\n";
+    let wanted = files("/n", ChatFileChange::Edit, diff, ItemStatus::Done);
     assert_eq!(body(&step.events[0]), &wanted);
 }
 

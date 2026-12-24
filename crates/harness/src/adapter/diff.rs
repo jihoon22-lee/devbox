@@ -1,13 +1,15 @@
 //! What changed between two texts, for a tool that gives the texts and not a diff.
 
 use crate::model::text::patches;
+use std::collections::{HashMap, HashSet};
 
 const NO_END: &str = "\\ No newline at end of text\n";
 
 /// A change that is known as the texts before and after, and not where in a file it is.
 pub(super) struct Sides {
     pub diff: String,
-    /// The texts differ and the lines of the two sides do not: the diff does not show the change.
+    /// A line is drawn the same on both sides and is not the same, or one side is nothing but
+    /// line feeds against an empty one: the diff does not show the change.
     pub hidden: bool,
 }
 
@@ -16,26 +18,30 @@ pub(super) fn marked(text: &str, sign: char) -> String {
     text.lines().map(|line| format!("{sign}{line}\n")).collect()
 }
 
-/// When only one side ends in a line feed, the other one says that it does not.
+/// A side that does not end in a line feed says so when the other side does, or is empty.
 pub(super) fn sides(old: &str, new: &str) -> Sides {
-    let one_ends = old.ends_with('\n') != new.ends_with('\n');
-    let [before, after] = patches([old, new]);
-    let side = |text: &str, sign| {
-        let mut side = marked(text, sign);
-        if one_ends && !text.is_empty() && !text.ends_with('\n') {
+    let [before, after] = patches(old, new);
+    let side = |drawn: &str, sign, text: &str, other: &str| {
+        let mut side = marked(drawn, sign);
+        let open = !text.is_empty() && !text.ends_with('\n');
+        if open && (other.is_empty() || other.ends_with('\n')) {
             side.push_str(NO_END);
         }
         side
     };
-    let (before, after) = (side(&before, '-'), side(&after, '+'));
-    let lines = |side: &str| -> Vec<String> {
-        side.lines()
-            .map(|line| line.chars().skip(1).collect())
-            .collect()
-    };
+    let mut removed: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for (drawn, line) in before.lines().zip(old.lines()) {
+        removed.entry(drawn).or_default().insert(line);
+    }
+    let alike = after.lines().zip(new.lines()).any(|(drawn, line)| {
+        let same = removed.get(drawn);
+        same.is_some_and(|lines| lines.iter().any(|removed| *removed != line))
+    });
+    let blank =
+        |text: &str| !text.is_empty() && text.replace("\r\n", "\n").split('\n').all(str::is_empty);
     Sides {
-        hidden: old != new && lines(&before) == lines(&after),
-        diff: before + &after,
+        hidden: alike || (old.is_empty() && blank(new)) || (new.is_empty() && blank(old)),
+        diff: side(&before, '-', old, new) + &side(&after, '+', new, old),
     }
 }
 

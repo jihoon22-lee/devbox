@@ -153,8 +153,11 @@ impl Session {
             let metas = returned.tool_result_meta.iter().flatten();
             let meta = { metas }.find(|meta| meta.id.as_deref().map(short_id) == Some(id.clone()));
             let error = result.is_error == Some(true);
-            if meta.is_some_and(|meta| meta.input_changed == Some(true)) {
-                self.changed_unseen(step, &item);
+            if let Some(meta) = meta.filter(|meta| meta.input_changed == Some(true)) {
+                // A hook's yes is not ours, even when a card was answered.
+                let decided = meta.permission_decision.as_ref();
+                let hook = decided.is_some_and(|d| d.source.as_deref() == Some("hook"));
+                self.changed_unseen(step, &item, hook);
             }
             close(
                 step,
@@ -170,7 +173,7 @@ impl Session {
 
 impl Session {
     /// A hook changed the input and nothing shown had the new one. Once a generation.
-    fn changed_unseen(&mut self, step: &mut Step, item: &OpenItem) {
+    fn changed_unseen(&mut self, step: &mut Step, item: &OpenItem, hook: bool) {
         let Held::Call { body, shown, .. } = &item.held else {
             return;
         };
@@ -178,7 +181,7 @@ impl Session {
             **body,
             ChatItemBody::Command { .. } | ChatItemBody::Tool { .. }
         );
-        if told && !shown && !self.0.hook_told {
+        if told && (hook || !shown) && !self.0.hook_told {
             self.0.hook_told = true;
             self.notice(step, NoticeLevel::Info, NoticeCode::Tool, HOOK_CHANGED);
         }

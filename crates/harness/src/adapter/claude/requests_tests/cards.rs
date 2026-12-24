@@ -46,7 +46,7 @@ fn every_request_gives_this_card() {
             action: Files,
             subject: "",
             files: file("/w/a", ChatFileChange::Edit, "-a\\u{d}\n+a\n"),
-            reason: Some(format!("outside\n경로: /real/a\n{KEEP_EDIT}")),
+            reason: Some(format!("{PART}\noutside\n경로: /real/a\n{KEEP_EDIT}")),
             rule: Some(json!({"toolName": "Edit", "ruleContent": "//w/a"})),
         },
         Row {
@@ -319,7 +319,10 @@ fn every_field_of_the_input_is_shown() {
 
     let all = json!({"file_path": "f", "old_string": "a", "new_string": "b",
         "replace_all": true});
-    assert_eq!(reason("Edit", all), "같은 글을 모두 바꿉니다.");
+    assert_eq!(
+        reason("Edit", all),
+        format!("{PART}\n같은 글을 모두 바꿉니다.")
+    );
     let delete = json!({"notebook_path": "f", "edit_mode": "delete", "cell_id": "c"});
     assert_eq!(
         reason("NotebookEdit", delete),

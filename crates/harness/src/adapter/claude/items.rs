@@ -4,7 +4,7 @@
 use super::{Session, wire};
 use crate::adapter::diff::{marked, new_file, sides};
 use crate::adapter::{Event, ItemUpdate, Step};
-use crate::model::text::{Cleaner, clean, patches, sha256_hex, short_id, visible};
+use crate::model::text::{Cleaner, clean, sha256_hex, short_id, visible};
 use crate::model::{ChatFile, ChatFileChange, ChatItemBody, ChatOutput, ItemStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -133,8 +133,8 @@ pub(super) fn body(tool: &str, input: &Value) -> Option<ChatItemBody> {
             status: running,
         },
         "Write" => {
-            let [content] = patches([&text(&input.content)]);
-            let diff = new_file(&content);
+            // There is no old text to take line ends from, so every CR is shown.
+            let diff = new_file(&visible(&text(&input.content)));
             edited(&text(&input.file_path), ChatFileChange::Write, diff)
         }
         // Where in the file it is, is not known yet.
@@ -146,8 +146,7 @@ pub(super) fn body(tool: &str, input: &Value) -> Option<ChatItemBody> {
             let diff = if input.edit_mode.as_deref() == Some("delete") {
                 String::new()
             } else {
-                let [source] = patches([&text(&input.new_source)]);
-                marked(&source, '+')
+                marked(&visible(&text(&input.new_source)), '+')
             };
             edited(&text(&input.notebook_path), ChatFileChange::Edit, diff)
         }
