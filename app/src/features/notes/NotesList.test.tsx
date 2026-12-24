@@ -1,6 +1,7 @@
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { RpcError } from "../../rpc/client";
 import * as open from "../../workbench/open";
 import { resetWorkbench } from "../../workbench/store";
 import { keyId } from "../documents/offlineJournal";
@@ -90,6 +91,33 @@ test("a new note goes to the folder last pressed, until a note or empty space is
   await press("b");
   await press("Deep");
   expect(newNoteFolder()).toBe("");
+});
+
+test("[새 노트] makes the note in the chosen folder and opens the path the daemon answers", async () => {
+  wire.handlers["notes.create"] = () => ({ path: "a/새 노트 3.md" });
+  const opened = vi.spyOn(open, "openTarget");
+  showNotes(wire);
+  await press("a");
+  await userEvent.click(screen.getAllByRole("button", { name: "새 노트" })[0]!);
+  await waitFor(() => expect(opened).toHaveBeenCalledWith(noteTarget("a/새 노트 3.md"), {}));
+  expect(wire.requests("notes.create")).toEqual([{ folder: "a", title: "새 노트", template: null }]);
+});
+
+test("a failed [만들기] keeps the dialog, what was typed and the reason, and is not sent again", async () => {
+  wire.handlers["notes.templates"] = () => ({ items: [{ name: "daily", path: "templates/daily.md" }] });
+  wire.handlers["notes.create"] = () => {
+    throw new RpcError("notes.busy");
+  };
+  showNotes(wire);
+  await press("새 노트 메뉴");
+  await userEvent.click(await screen.findByRole("menuitem", { name: "템플릿으로 만들기…" }));
+  const dialog = await screen.findByRole("dialog", { name: "템플릿으로 노트 만들기" });
+  await userEvent.type(within(dialog).getByRole("textbox", { name: "제목" }), "회의");
+  await within(dialog).findByRole("radio", { name: "daily" });
+  await userEvent.click(within(dialog).getByRole("button", { name: "만들기" }));
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("노트 링크를 고치는 중입니다.");
+  expect(within(dialog).getByRole("textbox", { name: "제목" })).toHaveValue("회의");
+  expect(wire.requests("notes.create")).toHaveLength(1);
 });
 
 test("closing the list lets the chosen folder go", async () => {

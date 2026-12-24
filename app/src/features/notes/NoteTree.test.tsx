@@ -21,10 +21,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const templateAsked = vi.fn();
+
 function show(wire: NotesWire) {
   return render(
     <RpcProvider client={wire.client}>
-      <NoteTree />
+      <NoteTree onTemplate={templateAsked} />
     </RpcProvider>,
   );
 }
@@ -220,4 +222,22 @@ test.each([
   tree = page("3", ["far.md"], part);
   wire.emit("notes.changed", { rev: "3", paths: [] }, "3");
   await waitFor(() => expect(row).not.toHaveAttribute("aria-disabled"));
+});
+
+test("the menu of a folder makes a note there, plain or from a template", async () => {
+  const wire = new NotesWire();
+  wire.tree = [{ path: "운영/a.md", dir: false, title: "A" }];
+  wire.handlers["notes.create"] = () => ({ path: "운영/새 노트.md" });
+  show(wire);
+  const menu = async (name: string) => {
+    await userEvent.click(await screen.findByRole("button", { name: "운영 메뉴" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name }));
+  };
+  await menu("여기에 새 노트");
+  await waitFor(() =>
+    expect(wire.requests("notes.create")).toEqual([{ folder: "운영", title: "새 노트", template: null }]),
+  );
+  await menu("여기에 템플릿으로 만들기…");
+  await waitFor(() => expect(templateAsked).toHaveBeenCalledWith("운영"));
+  expect(wire.requests("notes.create")).toHaveLength(1);
 });

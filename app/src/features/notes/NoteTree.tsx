@@ -7,6 +7,7 @@ import { activePane } from "../../workbench/layout";
 import { rowOpener } from "../../workbench/menus";
 import { openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
+import { createNote } from "./actions";
 import { type ListRow, listRows } from "./listRows";
 import { NoteRow, noteMenu, RowMenu } from "./NoteRow";
 import { NotesErrorState } from "./NotesErrorState";
@@ -36,7 +37,7 @@ const rowKey = (row: ListRow) =>
  * Favourites, recent notes and the folder tree of the vault, in one list. Dragging a note onto a folder
  * (or the empty area for the root) moves it.
  */
-export function NoteTree() {
+export function NoteTree({ onTemplate }: { onTemplate(folder: string): void }) {
   const { client } = useRpcSession();
   const tree = useNoteTree();
   const { vault, favorites, recent } = useVaultNotes();
@@ -133,6 +134,10 @@ export function NoteTree() {
   const menuOf = (path: string) =>
     noteMenu({ client, path, vault, favorite: favorites.includes(path), rename: setRenaming });
 
+  const folderMenu = (folder: string) => [
+    { label: "여기에 새 노트", onSelect: () => void createNote(client, folder) },
+    { label: "여기에 템플릿으로 만들기…", afterClose: true, onSelect: () => onTemplate(folder) },
+  ];
   const treeRow = (row: TreeRow) => (
     <div
       className={s.treeRow}
@@ -172,7 +177,7 @@ export function NoteTree() {
         {row.dir ? <Folder size={14} aria-hidden="true" /> : <FileText size={14} aria-hidden="true" />}
         <span className={s.treeLabel}>{row.label}</span>
       </button>
-      {!row.dir && <RowMenu label={`${row.label} 메뉴`} items={menuOf(row.path)} />}
+      <RowMenu label={`${row.label} 메뉴`} items={row.dir ? folderMenu(row.path) : menuOf(row.path)} />
     </div>
   );
   const renderRow = (row: ListRow) => {

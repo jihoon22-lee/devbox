@@ -5,6 +5,7 @@ import { resetWorkbench } from "../../workbench/store";
 import { NotesCommands } from "./NotesCommands";
 import { noteSelection } from "./test-selection";
 import { NotesWire } from "./test-wire";
+import { listShown, useNoteList } from "./useNoteList";
 
 let wire: NotesWire;
 beforeEach(() => {
@@ -63,6 +64,18 @@ test("Ctrl+N makes a new note only in the notes section", async () => {
   fireEvent.keyDown(window, { code: "KeyN", ctrlKey: true });
   await waitFor(() => expect(noteSelection().path).toBe("새 노트.md"));
   expect(wire.requests("notes.create")).toEqual([{ folder: "", title: "새 노트", template: null }]);
+});
+
+test("Ctrl+N beside the list makes the note in the chosen folder", async () => {
+  const hide = listShown();
+  useNoteList.setState({ folder: "운영" });
+  show();
+  await ready();
+  fireEvent.keyDown(window, { code: "KeyN", ctrlKey: true });
+  await waitFor(() =>
+    expect(wire.requests("notes.create")).toEqual([{ folder: "운영", title: "새 노트", template: null }]),
+  );
+  hide();
 });
 
 test("favourites follow what the daemon renamed, also a rename heard before the vault was known", async () => {

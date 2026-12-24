@@ -7,9 +7,19 @@ import { noteMemory } from "./noteMemory";
 import { noteTarget } from "./notePaths";
 import { newNoteFolder } from "./useNoteList";
 
-export function showError(error: unknown) {
+function describe(error: unknown) {
   const e = error instanceof RpcError ? error : new RpcError("internal");
-  const message = messageFor(e.code, e.detail);
+  return messageFor(e.code, e.detail);
+}
+
+/** A failure as lines of a form that stays open. */
+export function errorText(error: unknown): string {
+  const { title, action } = describe(error);
+  return action ? `${title} ${action}` : title;
+}
+
+export function showError(error: unknown) {
+  const message = describe(error);
   useToasts
     .getState()
     .push({ tone: "danger", title: message.title, ...(message.action ? { body: message.action } : {}) });
@@ -27,14 +37,22 @@ function show(path: string, stayed: () => boolean): boolean {
   return here;
 }
 
-/** `notes.create` with the default body; the daemon picks a free name (`새 노트 2`, …). */
-export async function createNote(client: RpcClient, folder = newNoteFolder()): Promise<string | undefined> {
+/**
+ * `notes.create`, with the default body unless a template is named; the daemon picks a free name
+ * (`새 노트 2`, …). `failed` takes the error where it is not to be a toast.
+ */
+export async function createNote(
+  client: RpcClient,
+  folder = newNoteFolder(),
+  { title = "새 노트", template = null }: { title?: string; template?: string | null } = {},
+  failed: (error: unknown) => void = showError,
+): Promise<string | undefined> {
   const stayed = startedHere();
   try {
-    const { path } = await client.call("notes.create", { folder, title: "새 노트", template: null });
+    const { path } = await client.call("notes.create", { folder, title, template });
     return show(path, stayed) ? path : undefined;
   } catch (error) {
-    showError(error);
+    failed(error);
     return undefined;
   }
 }

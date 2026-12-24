@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, test } from "./support";
 
@@ -60,4 +60,38 @@ test("favourite and recent notes follow a move and never stand in another note f
   // The lost favourite, the lost recent note and the other recent one.
   await expect(row("점검 기록")).toHaveCount(2, { timeout: 15_000 });
   await expect(row("메모 기록")).toBeVisible();
+});
+
+test("a note made from a template in a folder is in that folder and opens as a normal tab", async ({ page, stack }) => {
+  const vault = join(stack.home, "notes");
+  mkdirSync(join(vault, "templates"), { recursive: true });
+  mkdirSync(join(vault, "운영"), { recursive: true });
+  writeFileSync(join(vault, "templates/회의록.md"), "# {{title}}\n\n## 안건\n");
+  writeFileSync(join(vault, "운영/점검.md"), "점검 본문\n");
+  await stack.stopDaemon();
+  await stack.startDaemon();
+  await page.goto(`/notes?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom`);
+  const list = page.getByRole("log", { name: "노트 목록" });
+  await list.getByRole("button", { name: "운영 메뉴" }).click({ timeout: 15_000 });
+  await page.getByRole("menuitem", { name: "여기에 템플릿으로 만들기…" }).click();
+  const dialog = page.getByRole("dialog", { name: "템플릿으로 노트 만들기" });
+  await dialog.getByRole("textbox", { name: "제목" }).fill("주간 회의");
+  await expect(dialog.getByRole("combobox", { name: "폴더" })).toHaveValue("운영");
+  await dialog.getByRole("radio", { name: "회의록" }).check();
+  await dialog.getByRole("button", { name: "만들기" }).click();
+
+  await expect(dialog).toBeHidden();
+  const note = "운영/주간 회의.md";
+  await expect(
+    page.locator(`[data-pane-target*='${note}']`).getByRole("textbox", { name: "노트 편집기" }),
+  ).toContainText("안건");
+  await expect(
+    page.locator(`[data-pane-target*='${note}']`).getByRole("textbox", { name: "노트 편집기" }),
+  ).toBeFocused();
+  expect(readFileSync(join(vault, note), "utf8")).toBe("# 주간 회의\n\n## 안건\n");
+  await expect(list.locator(`button[title="${note}"]:not([aria-label])`)).toBeVisible();
+  // A normal tab: the next note pressed opens beside it, not over it.
+  await list.locator('button[title="운영/점검.md"]:not([aria-label])').click();
+  await expect(page.getByRole("tab", { name: /주간 회의/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /점검/ })).toBeVisible();
 });
