@@ -8,6 +8,7 @@ use nix::{
     unistd::Pid,
 };
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 use support::chat::*;
 use support::codex::*;
 use support::hosts::gone;
@@ -172,6 +173,12 @@ async fn a_killed_codex_opens_the_same_thread() {
     assert_eq!(resumed[0]["threadId"], thread);
     assert_eq!(codex.sent("thread/start").len(), 1);
     assert_eq!(codex.sent("turn/start").len(), 1);
+    // The reopened conversation sends nothing again: one more instruction, one more turn.
+    let next = json!({"id":id,"requestId":"next","generation":2,"content":text("next"),
+        "how":{"type":"send"}});
+    call(&client, "agents.submit", next).await;
+    until("the second turn ended", || codex.completed() == 1).await;
+    assert_eq!(codex.sent("turn/start").len(), 2);
 }
 
 /// A settings file of the folder that would allow everything, and the layer Codex makes of it.
@@ -243,6 +250,29 @@ async fn the_codex_settings_file_is_never_written() {
         state(&client, &id, "idle").await;
         let settings = std::fs::read(codex.home.join("config.toml")).expect("settings");
         assert_eq!(settings, SETTINGS.as_bytes(), "{answer:?}");
+        // Nothing but reading is ever asked about its settings.
+        let received = codex.received();
+        let asked: Vec<_> = received
+            .iter()
+            .filter_map(|line| line["line"]["method"].as_str())
+            .filter(|method| method.starts_with("config"))
+            .collect();
+        assert_eq!(asked, ["config/read"], "{answer:?}");
+    }
+}
+
+/// The thread of a conversation, once it is stored.
+async fn thread_of(codex: &Codex, id: &str) -> String {
+    let sql = format!("SELECT body FROM agents_chats WHERE id='{id}'");
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let record = codex.chat.query(&sql).await.remove(0);
+        let record: Value = serde_json::from_str(&record).expect("record");
+        if let Some(thread) = record["conversation"]["id"].as_str() {
+            return thread.to_owned();
+        }
+        assert!(Instant::now() < deadline, "no thread in time");
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
@@ -267,8 +297,12 @@ async fn conversations_in_one_folder_stay_apart() {
         said(&client, &quick).await,
         exchange("quick", "echo: quick")
     );
+    // The slow one may still be preparing, and its instruction not stored yet.
+    state(&client, &slow, "running").await;
+    items_when(&client, &slow, |items| !items.is_empty()).await;
+    let thread = thread_of(&codex, &slow).await;
     // What a command-line task would take for its end.
-    let notify = json!({"type":"agent-turn-complete","thread-id":"thread-1","turn-id":"turn-1",
+    let notify = json!({"type":"agent-turn-complete","thread-id":thread,"turn-id":"turn-1",
         "cwd":codex.chat.folder,"last-assistant-message":"done"});
     let event = json!({"agentId":slow,"source":"codex","payload":notify.to_string()});
     call(&client, "agents.event", event).await;
