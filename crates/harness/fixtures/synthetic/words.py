@@ -284,13 +284,18 @@ class Words:
     def serve_words(self):
         # So that what a word runs ends with the tool.
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-        while True:
-            if self.later:
-                self.handle(self.later.pop(0))
-                continue
-            line = self.next_line(0.2)
-            if line is not None:
-                self.receive(line)
-            elif self.eof:
-                return
-            self.reap()
+        try:
+            while True:
+                if self.later:
+                    self.handle(self.later.pop(0))
+                    continue
+                line = self.next_line(0.2)
+                if line is not None:
+                    self.receive(line)
+                elif self.eof:
+                    return
+                self.reap()
+        finally:
+            # Also what stayed after its turn.
+            for stay in self.stays.values():
+                self.kill(stay["child"])

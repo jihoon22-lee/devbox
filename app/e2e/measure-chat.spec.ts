@@ -3,18 +3,22 @@ import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { attachJson, RUNS, SETS, sampleSets, startChat, summarize, useWords, WAIT_MS, WARMUP } from "./measure";
+import { attachJson, isSample, RUNS, sampleSets, startChat, summarize, useWords, WAIT_MS, WARMUP } from "./measure";
 import { expect, type Stack, test } from "./support";
 
 // Compares builds, so it checks no limit and the normal E2E run skips it. Set DEVBOX_MEASURE=1 to run it.
 test.skip(!process.env.DEVBOX_MEASURE, "측정할 때만 실행한다");
 
-/** Pieces of one streamed set. A run that only shows that the spec works sends as few as it takes samples. */
-const PIECES = Number(process.env.DEVBOX_MEASURE_RUNS) || 200;
+// One set here, so that the whole run takes about ten minutes: nothing else may use the PC meanwhile.
+const SETS = Number(process.env.DEVBOX_MEASURE_SETS) || 1;
 /** Empty pieces, 20 ms each, so that neither the head nor the closing of the answer is in a sample. */
 const LEAD = Array.from({ length: 250 }, () => "");
 const TRAIL = Array.from({ length: 100 }, () => "");
 const COMPOSER = '[aria-label="에이전트에게 보낼 지시"]';
+
+/** A name of which nothing was measured fails the run; what was measured is attached all the same. */
+const measured = (name: string, { samples }: ReturnType<typeof summarize>) =>
+  expect.soft(samples.flat().some(isSample), `${name}: no valid sample`).toBe(true);
 
 /** Times of the markers `⟦<number>:<Unix ms of the tool>⟧`, on the Unix clock. */
 interface Marks {
@@ -46,7 +50,8 @@ function watchMarks() {
     },
     true,
   );
-  const now = () => performance.timeOrigin + performance.now();
+  // The clock of the tool's `$now`, also after it was set in the middle of a run.
+  const now = () => Date.now();
   // From the end, and only as far as the first one that is known: a long text is not read again.
   const newOnes = (text: string, known: (mark: string) => boolean) => {
     const found: string[] = [];
@@ -86,7 +91,8 @@ function watchMarks() {
         const text = node.textContent ?? "";
         draw(newOnes(text, (mark) => marks.seen.has(mark)));
         // A table that draws only its first rows says how many it leaves out: that number moving is its end.
-        if (/나머지 [\d,]+줄/.test(text)) draw([...marks.received.keys()].filter((mark) => !marks.seen.has(mark)));
+        const around = record.type === "characterData" ? (node.parentElement?.textContent ?? "") : text;
+        if (/나머지 [\d,]+줄/.test(around)) draw([...marks.received.keys()].filter((mark) => !marks.seen.has(mark)));
       }
     }
   }).observe(document, { childList: true, characterData: true, subtree: true });
@@ -170,7 +176,7 @@ test("streamed text reaches the screen", async ({ page, stack }, info) => {
       for (let set = 0; set < SETS; set++) {
         const title = `${name}-${set}`;
         const id = await startChat(stack, folder, title, "hello");
-        const marked = Array.from({ length: PIECES }, (_, n) => piece(`⟦${n}:$now⟧`));
+        const marked = Array.from({ length: RUNS }, (_, n) => piece(`⟦${n}:$now⟧`));
         const tail = [...LEAD, ...marked, ...TRAIL];
         writeFileSync(join(folder, `${name}.json`), JSON.stringify({ head: head(bytes), tail, every: 20 }));
         await idle(stack, id);
@@ -181,7 +187,7 @@ test("streamed text reaches the screen", async ({ page, stack }, info) => {
         await submit(stack, id, `say: ${name}.json`);
         // What does not come is counted below.
         await page
-          .waitForFunction((count) => window.marks.drawn.size >= count, PIECES, { timeout: WAIT_MS + tail.length * 20 })
+          .waitForFunction((count) => window.marks.drawn.size >= count, RUNS, { timeout: WAIT_MS + tail.length * 20 })
           .catch(() => {});
         const samples = await page.evaluate(() =>
           [...window.marks.drawn].map(([mark, drawn]) => ({
@@ -190,7 +196,7 @@ test("streamed text reaches the screen", async ({ page, stack }, info) => {
           })),
         );
         const whole = (key: "total" | "received") =>
-          Array.from({ length: PIECES }, (_, n) => {
+          Array.from({ length: RUNS }, (_, n) => {
             const value = samples[n]?.[key];
             return value === undefined || Number.isNaN(value) ? null : value;
           });
@@ -200,7 +206,10 @@ test("streamed text reaches the screen", async ({ page, stack }, info) => {
         await idle(stack, id, WAIT_MS + tail.length * 20);
         await stack.rpc("agents.close", { id, stopRunning: true });
       }
-      await attachJson(info, name, { pieces: PIECES, total: summarize(total), received: summarize(received) });
+      const summary = { total: summarize(total), received: summarize(received) };
+      await attachJson(info, name, { pieces: RUNS, ...summary });
+      measured(`${name} total`, summary.total);
+      measured(`${name} received`, summary.received);
     }
   }
   expect(names).toHaveLength(10);
@@ -256,8 +265,10 @@ test("a conversation of 10,000 items opens", async ({ page, stack }, info) => {
     await expect(log(page, big)).toHaveCount(0);
     const [time] = await Promise.all([openedAfterClick(page, big, last), row(page, "big").click()]);
     return time;
-  });
-  await attachJson(info, "open-10000", { runsPerSet: RUNS, warmup: WARMUP, ...summarize(sets) });
+  }, SETS);
+  const summary = summarize(sets);
+  await attachJson(info, "open-10000", { runsPerSet: RUNS, warmup: WARMUP, ...summary });
+  measured("open-10000", summary);
 });
 
 /**
@@ -283,7 +294,7 @@ const requestShown = (page: Page, number: number, title: string) =>
         const record = (name: keyof typeof times) => {
           found.add(name);
           requestAnimationFrame(() => {
-            times[name] = performance.timeOrigin + performance.now();
+            times[name] = Date.now();
             if (Object.values(times).every((time) => time !== null)) done();
           });
         };
@@ -335,15 +346,11 @@ test("an approval request is shown", async ({ page, stack }, info) => {
     await readAll();
     const after = (time: number | null) => (time === null || asked === null ? null : time - asked);
     return { card: after(times.card), row: after(times.row), bell: after(times.bell) };
-  });
+  }, SETS);
   const of = (name: "card" | "row" | "bell") => summarize(sets.map((set) => set.map((sample) => sample[name])));
-  await attachJson(info, "request-shown", {
-    runsPerSet: RUNS,
-    warmup: WARMUP,
-    card: of("card"),
-    row: of("row"),
-    bell: of("bell"),
-  });
+  const summary = { card: of("card"), row: of("row"), bell: of("bell") };
+  await attachJson(info, "request-shown", { runsPerSet: RUNS, warmup: WARMUP, ...summary });
+  for (const [name, part] of Object.entries(summary)) measured(`request-shown ${name}`, part);
 });
 
 /**
@@ -387,13 +394,10 @@ test("typing while four answers stream", async ({ page, stack }, info) => {
   useWords(stack);
   const names = ["four-1", "four-2", "four-3", "four-4"] as const;
   const ids: string[] = [];
-  // Long enough for a set; it is interrupted after one.
-  const tail = Array.from({ length: 6000 }, (_, n) => `다음 글 ${n} `);
-  for (const name of names) {
-    const folder = join(stack.home, name);
-    ids.push(await startChat(stack, folder, name, "hello"));
-    writeFileSync(join(folder, "say.json"), JSON.stringify({ head: SHAPES.mixed?.head(100 * 1024), tail, every: 50 }));
-  }
+  for (const name of names) ids.push(await startChat(stack, join(stack.home, name), name, "hello"));
+  // Has to outlast a set, 20 s for each sample of a busy PC; it is interrupted after one.
+  const tail = Array.from({ length: Math.max(6000, (WARMUP + RUNS) * 400) }, (_, n) => `다음 글 ${n} `);
+  const head = SHAPES.mixed?.head(100 * 1024);
   for (const id of ids) await idle(stack, id);
   await open(page, stack);
   const [first, second, third, fourth] = ids as [string, string, string, string];
@@ -435,8 +439,12 @@ test("typing while four answers stream", async ({ page, stack }, info) => {
   const sets: Awaited<ReturnType<typeof measure>>[][] = [];
   const streamed: boolean[] = [];
   for (let set = 0; set < SETS; set++) {
+    // Only this set says it, and only once its head has all arrived.
+    const begun = `묶음 ${set} 시작 `;
+    const script = JSON.stringify({ head, tail: [begun, ...tail], every: 50 });
+    for (const name of names) writeFileSync(join(stack.home, name, "say.json"), script);
     for (const id of ids) await submit(stack, id, "say: say.json");
-    for (const id of ids) await expect(log(page, id)).toContainText("다음 글", { timeout: WAIT_MS });
+    for (const id of ids) await expect(log(page, id)).toContainText(begun, { timeout: WAIT_MS });
     if (set === 0) for (let run = 0; run < WARMUP; run++) await measure();
     const samples = [];
     for (let run = 0; run < RUNS; run++) samples.push(await measure());
@@ -454,11 +462,12 @@ test("typing while four answers stream", async ({ page, stack }, info) => {
   // A set in which an answer ended early was measured with less going on.
   const of = (name: "latin" | "hangul") =>
     summarize(sets.map((set, at) => set.map((sample) => (streamed[at] ? sample[name] : null))));
+  const summary = { latin: of("latin"), hangul: of("hangul") };
   await attachJson(info, "type-while-4-stream", {
     runsPerSet: RUNS,
     warmup: WARMUP,
     streamedToTheEnd: streamed,
-    latin: of("latin"),
-    hangul: of("hangul"),
+    ...summary,
   });
+  for (const [name, part] of Object.entries(summary)) measured(`type-while-4-stream ${name}`, part);
 });

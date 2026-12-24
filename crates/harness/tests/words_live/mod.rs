@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command as Process, Stdio};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
@@ -23,7 +24,8 @@ pub fn fixtures() -> PathBuf {
 /// Owned folders for one tool: its script or home, and the work folder.
 pub struct Place {
     pub family: Family,
-    pub home: tempfile::TempDir,
+    /// Shared by two tools that are given the same script.
+    pub home: Arc<tempfile::TempDir>,
     pub work: tempfile::TempDir,
 }
 
@@ -31,7 +33,7 @@ impl Place {
     pub fn new(family: Family) -> Self {
         let place = Self {
             family,
-            home: tempfile::tempdir().expect("home"),
+            home: Arc::new(tempfile::tempdir().expect("home")),
             work: tempfile::tempdir().expect("work"),
         };
         std::fs::write(place.script(), r#"[{"on":"words"}]"#).expect("script");

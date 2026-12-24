@@ -18,10 +18,10 @@ export const percentile = (values: number[], share: number) =>
   values.toSorted((a, b) => a - b)[Math.ceil(values.length * share) - 1] ?? Number.NaN;
 
 /** Warms up, then returns the samples of each set. */
-export async function sampleSets<T>(measure: () => Promise<T>) {
+export async function sampleSets<T>(measure: () => Promise<T>, count = SETS) {
   for (let run = 0; run < WARMUP; run++) await measure();
   const sets: T[][] = [];
-  for (let set = 0; set < SETS; set++) {
+  for (let set = 0; set < count; set++) {
     const samples: T[] = [];
     for (let run = 0; run < RUNS; run++) samples.push(await measure());
     sets.push(samples);
@@ -93,10 +93,13 @@ export async function startChat(stack: Stack, folder: string, title: string, pro
   return (await stack.rpc("agents.start", params)).id;
 }
 
+/** Below zero a clock was set back in between. */
+export const isSample = (value: number | null): value is number => value !== null && value >= 0 && value <= WAIT_MS;
+
 /** A set in which something did not appear in time is put off: it must not pass for a fast one. */
 export function summarize(sets: (number | null)[][]) {
   const each = sets.map((set) => {
-    const seen = set.filter((value): value is number => value !== null && value <= WAIT_MS);
+    const seen = set.filter(isSample);
     if (!set.length || seen.length < set.length) return { deferred: true, missing: set.length - seen.length };
     return { deferred: false, p50: percentile(seen, 0.5), p95: percentile(seen, 0.95) };
   });

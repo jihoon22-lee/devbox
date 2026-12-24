@@ -64,7 +64,24 @@ fn common(events: &[Event]) -> Vec<String> {
             ChatItemBody::Request(card) => {
                 let action = match &card.ask {
                     ChatAsk::Permission { action, .. } => format!("{action:?}"),
-                    ChatAsk::Question { .. } => "Question".into(),
+                    ChatAsk::Question { fields, .. } => {
+                        let fields: Vec<_> = fields
+                            .iter()
+                            .map(|field| {
+                                let options: Vec<_> =
+                                    field.options.iter().map(|o| o.label.as_str()).collect();
+                                (
+                                    field.name.as_str(),
+                                    field.label.as_str(),
+                                    field.kind,
+                                    options,
+                                    field.other,
+                                    field.secret,
+                                )
+                            })
+                            .collect();
+                        format!("Question {fields:?}")
+                    }
                 };
                 format!(
                     "request {action} allowOnce={} refuse={}",
@@ -81,6 +98,25 @@ fn common(events: &[Event]) -> Vec<String> {
 
 fn choice(choice: ChatChoice) -> ChatAnswer {
     ChatAnswer::Choice { choice }
+}
+
+/// Which fields of the question among these events have to be filled in.
+fn required(events: &[Event]) -> Vec<bool> {
+    events
+        .iter()
+        .find_map(|event| match event {
+            Event::Item(item) => match &item.body {
+                ChatItemBody::Request(card) => match &card.ask {
+                    ChatAsk::Question { fields, .. } => {
+                        Some(fields.iter().map(|field| field.required).collect())
+                    }
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("the question")
 }
 
 /// Says each word to one tool and keeps what both have to agree on.
@@ -117,6 +153,11 @@ fn transcript(family: Family) -> Vec<(&'static str, Vec<String>)> {
         let mut events = Vec::new();
         if let Some(answer) = answer {
             let (before, request) = live.card();
+            if word == "ask" {
+                // Codex's protocol cannot say that a field is required.
+                let wanted = [family == Family::Synthetic, false];
+                assert_eq!(required(&before), wanted, "{family:?}");
+            }
             events.extend(before);
             live.command(Command::Answer { request, answer });
         }
@@ -244,16 +285,12 @@ fn a_script_without_words_only_echoes() {
 fn two_conversations_share_a_script() {
     let first = Place::new(Family::Synthetic);
     let second = Place::new(Family::Synthetic);
-    // Both tools read the script of the first.
+    // Both tools are given the script of the first under one path: only the work folders differ.
     let shared = Place {
         family: Family::Synthetic,
-        home: tempfile::tempdir().expect("home"),
+        home: first.home.clone(),
         work: second.work,
     };
-    for name in ["script.json", "script.json.received.jsonl"] {
-        std::os::unix::fs::symlink(first.home.path().join(name), shared.home.path().join(name))
-            .expect("link");
-    }
     let mut one = Live::open(&first, "f-1", None);
     let (conversation, _) = one.opened();
     let mut two = Live::open(&shared, "f-2", None);
@@ -262,8 +299,11 @@ fn two_conversations_share_a_script() {
         live.say(text);
         live.turn();
     }
-    one.say("a2");
-    one.turn();
+    // The second writes last: what it keeps must not be what the first comes back to.
+    for (live, text) in [(&mut one, "a2"), (&mut two, "b2")] {
+        live.say(text);
+        live.turn();
+    }
     drop(one);
     let kept = Conversation {
         id: conversation.clone(),
@@ -284,7 +324,7 @@ fn two_conversations_share_a_script() {
             .collect()
     };
     assert_eq!(said(first.folder()), ["a1", "a2", "a3"]);
-    assert_eq!(said(shared.folder()), ["b1"]);
+    assert_eq!(said(shared.folder()), ["b1", "b2"]);
 }
 
 /// The models the tool told of in these events.
@@ -414,6 +454,27 @@ fn a_command_that_stays_is_one_piece_of_work_until_it_is_ended() {
         let started = Instant::now();
         while running(pid) {
             assert!(started.elapsed() < PATIENCE, "{family:?}: the sleep stays");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        // One that still runs ends with the tool.
+        live.say("stay: 60");
+        live.turn();
+        assert_eq!(live.work().len(), 1, "{family:?}");
+        let pid = place
+            .record()
+            .iter()
+            .rev()
+            .find_map(|line| line["spawned"].as_u64());
+        let pid = pid.expect("the second sleep");
+        assert!(running(pid), "{family:?}");
+        drop(live);
+        let started = Instant::now();
+        while running(pid) {
+            assert!(
+                started.elapsed() < PATIENCE,
+                "{family:?}: the sleep outlives the tool"
+            );
             std::thread::sleep(Duration::from_millis(20));
         }
     }
