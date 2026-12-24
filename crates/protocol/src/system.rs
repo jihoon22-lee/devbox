@@ -77,6 +77,7 @@ domain_error! {
     pub enum SystemError {
         Unavailable = "system.unavailable",
         EnvRefreshFailed = "system.env_refresh_failed",
+        DaemonRestarting = "daemon_restarting",
     }
 }
 
@@ -190,7 +191,14 @@ pub enum SignIn {
 pub struct DoctorReport {
     pub checks: Vec<Check>,
 }
-method!(pub Doctor = "system.doctor", query, PingParams => DoctorReport, SystemError);
+/// `only` names the rows to check again, by ID; without it every row is checked.
+#[derive(Debug, Default, Deserialize, Serialize, ts_rs::TS)]
+pub struct DoctorQuery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub only: Option<Vec<String>>,
+}
+method!(pub Doctor = "system.doctor", query, DoctorQuery => DoctorReport, SystemError);
 
 #[derive(Debug, Deserialize, Serialize, ts_rs::TS)]
 pub struct RefreshEnvResult {

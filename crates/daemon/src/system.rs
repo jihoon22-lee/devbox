@@ -1,8 +1,3 @@
-use super::state::Services;
-use devbox_protocol::{
-    Fail,
-    system::{RefreshEnvResult, SystemError},
-};
 use devbox_terminal::tmux::{Tmux, TmuxError};
 use std::sync::{
     Arc,
@@ -12,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 
 /// Shares daemon lifecycle intent with RPC handlers without terminating their tasks.
 #[derive(Clone)]
-pub(super) struct Runtime {
+pub(crate) struct Runtime {
     managed: bool,
     pub shutdown: CancellationToken,
     restart: Arc<AtomicBool>,
@@ -28,7 +23,7 @@ impl Runtime {
     pub fn restart_requested(&self) -> bool {
         self.restart.load(Ordering::SeqCst)
     }
-    fn schedule_restart(&self) -> bool {
+    pub(crate) fn schedule_restart(&self) -> bool {
         if !self.managed {
             return false;
         }
@@ -66,16 +61,17 @@ async fn refresh_with(
     }
     Ok(())
 }
-pub async fn refresh_env(s: Arc<Services>) -> Result<RefreshEnvResult, Fail<SystemError>> {
-    refresh_with(&s.paths, &crate::env_file::OsRunner, s.terminal.tmux())
+/// The environment read behind `system.refresh_env`; `Ok` says whether the daemon now restarts.
+/// Only [`crate::doctor::gate::DoctorGate`] calls it.
+pub(crate) async fn read_env(
+    paths: &devbox_core::Paths,
+    tmux: &Tmux,
+    runtime: &Runtime,
+) -> Result<bool, ()> {
+    refresh_with(paths, &crate::env_file::OsRunner, tmux)
         .await
-        .map_err(|error| {
-            tracing::warn!(%error, "shell environment refresh failed");
-            Fail::Domain(SystemError::EnvRefreshFailed)
-        })?;
-    Ok(RefreshEnvResult {
-        restarting: s.runtime.schedule_restart(),
-    })
+        .map_err(|error| tracing::warn!(%error, "shell environment refresh failed"))?;
+    Ok(runtime.schedule_restart())
 }
 
 #[cfg(test)]

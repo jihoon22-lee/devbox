@@ -32,18 +32,11 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
                 .await
                 .map_err(devbox_protocol::Fail::Domain)
         })
-        .register::<devbox_protocol::system::Doctor, _, _>(|s, _, _| async move {
-            let probe = crate::doctor::OsProbe::new(
-                s.paths.instance_config_dir.join("env"),
-                s.paths.bin_dir.join("devbox"),
-            );
-            let checks = tokio::task::spawn_blocking(move || crate::doctor::checks(&probe))
-                .await
-                .map_err(|e| devbox_protocol::Fail::Internal(e.to_string()))?;
-            Ok(devbox_protocol::system::DoctorReport { checks })
+        .register::<devbox_protocol::system::Doctor, _, _>(|s, _, p| async move {
+            s.doctor.check(p.only).await
         })
         .register::<devbox_protocol::system::RefreshEnv, _, _>(|s, _, _| async move {
-            super::system::refresh_env(s).await
+            s.doctor.refresh().await
         })
         .register::<projects::ProjectsList, _, _>(|s, _, p| async move { s.projects.list(p).await })
         .register::<projects::ProjectsActivityProfiles, _, _>(|s, _, p| async move {

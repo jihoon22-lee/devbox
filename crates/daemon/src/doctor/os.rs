@@ -38,6 +38,9 @@ impl OsProbe {
     }
 }
 impl Probe for OsProbe {
+    fn look_only(&self, programs: &[&str]) {
+        self.only_look_for(programs);
+    }
     fn daemon_path(&self) -> String {
         match self.vars.iter().find(|(key, _)| key == "PATH") {
             Some((_, path)) => path.clone(),

@@ -5,7 +5,7 @@ mod probe;
 mod tool_row;
 pub mod wsl;
 
-pub use checks::{Scope, checks, checks_for, tmux_at_least};
+pub use checks::{Scope, checks, checks_for, checks_only, tmux_at_least};
 pub use probe::{
     AgentAuth, AgentCommand, AgentTool, DockerProbe, Probe, ProbeIssue, Probed, RustVersions,
     ToolLookup,

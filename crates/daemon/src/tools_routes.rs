@@ -1,6 +1,7 @@
 //! S5 도구 섹션 등록 모음(`api.*`; 이후 `webhooks.*`·`tools.*`도 여기 더한다).
 use super::state::Services;
-use devbox_protocol::Router;
+use devbox_protocol::{Fail, Router, system::SystemError};
+use devbox_tools::ToolsError;
 
 pub(super) fn register(router: Router<Services>) -> Router<Services> {
     router
@@ -11,20 +12,16 @@ pub(super) fn register(router: Router<Services>) -> Router<Services> {
         })
         .register::<devbox_tools::ToolsSupportBundle, _, _>(|s, _, _| async move {
             let notes_vault = super::support_bundle::vault_snapshot(&s).await?;
-            let probe = crate::doctor::OsProbe::new(
-                s.paths.instance_config_dir.join("env"),
-                s.paths.bin_dir.join("devbox"),
-            );
-            let checks = tokio::task::spawn_blocking(move || crate::doctor::checks(&probe))
-                .await
-                .map_err(|_| {
-                    devbox_protocol::Fail::from(devbox_tools::ToolsError::SupportFailed)
-                })?;
+            let doctor = s.doctor.check(None).await.map_err(|fail| match fail {
+                Fail::Domain(SystemError::DaemonRestarting) => ToolsError::DaemonRestarting.into(),
+                Fail::Domain(_) => Fail::from(ToolsError::SupportFailed),
+                Fail::Internal(reason) => Fail::Internal(reason),
+            })?;
             devbox_tools::support::create_bundle(
                 devbox_tools::support::BundleInput {
                     paths: s.paths.clone(),
                     notes_vault,
-                    doctor: devbox_protocol::system::DoctorReport { checks },
+                    doctor,
                     version: s.version.into(),
                 },
                 &s.secrets,

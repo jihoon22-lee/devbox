@@ -1,6 +1,9 @@
 use devbox_protocol::system::ToolPlace;
 
 pub trait Probe {
+    /// A check of chosen rows names the programs it will ask about, before asking, so that
+    /// nothing else is looked for.
+    fn look_only(&self, _programs: &[&str]) {}
     fn pid1(&self) -> Probed<String>;
     fn user_manager_available(&self) -> Probed<bool>;
     fn linger(&self) -> Probed<String>;

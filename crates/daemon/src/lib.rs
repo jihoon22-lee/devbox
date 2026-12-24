@@ -229,9 +229,14 @@ fn build_services_with_runtime(
     let folders = devbox_folders::FoldersService::new(paths.private_dirs());
     let git = source_git::service(&hub);
     let deps = source_deps::service(&hub);
+    let doctor = Arc::new(doctor::gate::DoctorGate::for_daemon(
+        &paths,
+        terminal.tmux(),
+        &runtime,
+    ));
     Ok(Arc::new(Services {
         windows,
-        runtime,
+        doctor,
         startup: startup::Startup::new(disabled, problems, activity_rules),
         observe_warnings: observe::WarnDedupe::default(),
         version: crate::VERSION,

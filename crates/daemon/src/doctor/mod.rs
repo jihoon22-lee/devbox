@@ -1,5 +1,6 @@
 mod agent_cli;
 mod environment;
+pub(crate) mod gate;
 mod os;
 mod runner;
 use devbox_agents::command_path::{InteractiveShell, LookupCache, ShellProbe};
@@ -18,6 +19,8 @@ pub struct OsProbe {
     lookups: Arc<LookupCache>,
     /// This check's look at the tools, made once, on first use.
     look: std::sync::OnceLock<devbox_tools::doctor::Probed<agent_cli::Look>>,
+    /// The programs a check of chosen rows looks for; unset for all of them.
+    wanted: std::sync::OnceLock<Vec<&'static str>>,
 }
 impl OsProbe {
     /// A probe for one check: each check looks at the tools afresh.
@@ -30,6 +33,7 @@ impl OsProbe {
             // The shared cache is the one the daemon's task starts read.
             lookups: LookupCache::shared(),
             look: std::sync::OnceLock::new(),
+            wanted: std::sync::OnceLock::new(),
         }
     }
     /// A hand-run check looks in the environment selected for it.
@@ -103,7 +107,8 @@ mod tool_rows_tests;
 #[cfg(test)]
 mod scope_tests {
     /// Startup scopes leave the agent CLI rows out.
-    /// 환경 점검, 에이전트 settings and support bundles read these two routes, which keep them.
+    /// 환경 점검, 에이전트 settings and support bundles read these two routes, which keep them:
+    /// both go through the gate, whose full check makes every row.
     #[test]
     fn the_rpc_doctor_and_the_support_bundle_keep_the_agent_rows() {
         for source in [
@@ -111,10 +116,17 @@ mod scope_tests {
             include_str!("../tools_routes.rs"),
         ] {
             let flat = source.split_whitespace().collect::<String>();
-            assert!(flat.contains("crate::doctor::checks(&probe)"));
+            assert!(flat.contains(".doctor.check("));
+            assert!(!flat.contains("OsProbe"));
             assert!(!flat.contains("checks_for"));
             assert!(!flat.contains("Scope::Startup"));
         }
+        let gate = include_str!("gate.rs")
+            .split_whitespace()
+            .collect::<String>();
+        assert!(gate.contains("None=>crate::doctor::checks(probe)"));
+        assert!(!gate.contains("checks_for"));
+        assert!(!gate.contains("Scope::Startup"));
     }
 }
 
