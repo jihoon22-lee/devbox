@@ -4,7 +4,7 @@ use super::grown::{Change, Grown};
 use super::wire::{odd, said};
 use crate::adapter::diff::whole;
 use crate::adapter::{Event, ItemUpdate, Step};
-use crate::model::text::{Cleaner, clean, visible};
+use crate::model::text::{Cleaner, clean, patch, visible};
 use crate::model::{ChatFile, ChatFileChange, ChatItemBody, ChatOutput, ItemStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -143,8 +143,13 @@ impl Call {
         };
         body.end(status);
         fill(&mut body, result);
-        // Changed files have no place for why they were not changed.
-        if status == ItemStatus::Failed && matches!(body, ChatItemBody::Files { .. }) {
+        // Changed files have no place for why they were not changed, or for an edit that says
+        // nothing of what it changed.
+        let bare = |file: &ChatFile| file.change == ChatFileChange::Edit && file.diff.is_empty();
+        let shows_nothing = matches!(&body, ChatItemBody::Files { files, .. }
+            if status == ItemStatus::Failed
+                || status == ItemStatus::Done && files.iter().any(bare));
+        if shows_nothing {
             body = ChatItemBody::Tool {
                 name: visible(&self.name),
                 server: None,
@@ -226,7 +231,11 @@ fn body(name: &str, args: Option<&str>, folder: &Path) -> ChatItemBody {
                 content: Some(content),
                 ..
             },
-        ) => file(&path, ChatFileChange::Write, clean(&whole(&content, '+'))),
+        ) => {
+            // First, since `whole` takes the line endings apart.
+            let written = patch(&content);
+            file(&path, ChatFileChange::Write, whole(&written, '+'))
+        }
         (
             "edit",
             Args {

@@ -88,6 +88,26 @@ fn what_a_tool_did_is_not_shown_as_something_else() {
 }
 
 #[test]
+fn every_character_written_into_a_file_is_shown() {
+    let files = |step: &Step| match &step.events.last().expect("an item") {
+        Event::Item(ItemUpdate {
+            body: ChatItemBody::Files { files, .. },
+            ..
+        }) => files[0].diff.clone(),
+        other => panic!("{other:?}"),
+    };
+    let mut drive = chat();
+    let args = json!({"path": "a.sh", "content": "rm x\rsafe\n"});
+    let step = fed(&mut drive, start("c1", "write", args));
+    assert_eq!(files(&step), "@@ -0,0 +1,1 @@\n+rm x\\u{d}safe\n");
+
+    fed(&mut drive, start("c2", "edit", json!({"path": "a.sh"})));
+    let result = json!({"content": [], "details": {"patch": "@@ -1 +1 @@\n-a\n+rm x\rsafe\n"}});
+    let step = fed(&mut drive, end("c2", result, false));
+    assert_eq!(files(&step), "@@ -1 +1 @@\n-a\n+rm x\\u{d}safe\n");
+}
+
+#[test]
 fn an_output_that_moved_on_is_replaced() {
     let mut drive = chat();
     let opened = fed(&mut drive, start("c1", "bash", json!({"command": "yes"})));
@@ -129,6 +149,49 @@ fn a_failed_edit_says_why() {
             },
             status: ItemStatus::Failed,
         }
+    );
+}
+
+/// An extension's own tool may be named `edit` and say no patch.
+#[test]
+fn an_edit_without_a_patch_is_shown_as_a_tool() {
+    let mut drive = chat();
+    let args = json!({"path": "a.txt", "old": "x"});
+    let input = args.to_string();
+    fed(&mut drive, start("c1", "edit", args));
+    let step = fed(&mut drive, end("c1", text("done"), false));
+    assert_eq!(
+        item(&step).body,
+        ChatItemBody::Tool {
+            name: "edit".into(),
+            server: None,
+            input,
+            output: ChatOutput {
+                text: "done".into(),
+                left_out: 0
+            },
+            status: ItemStatus::Done,
+        }
+    );
+}
+
+#[test]
+fn a_shortened_answer_is_shown_when_nothing_else_was() {
+    let mut drive = chat();
+    begun(&mut drive, "i1", "go");
+    let content = "abc\n…[12 chars elided for RPC frame]";
+    let line = json!({"type": "message_update",
+        "assistantMessageEvent": {"type": "text_end", "contentIndex": 0, "content": content}});
+    let step = fed(&mut drive, line);
+    let shown = ChatItemBody::Answer {
+        text: content.into(),
+        questions: Vec::new(),
+    };
+    assert!(
+        step.events
+            .iter()
+            .any(|event| matches!(event, Event::Item(update) if update.body == shown)),
+        "{step:?}"
     );
 }
 

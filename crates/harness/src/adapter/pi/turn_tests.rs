@@ -509,3 +509,17 @@ fn a_turn_whose_end_never_came_is_closed() {
     };
     assert_ne!(earlier, next);
 }
+
+/// The tokens of a conversation are counted from these answers, which the opening relies on.
+#[test]
+fn the_totals_are_asked_when_a_run_settles() {
+    let mut drive = chat();
+    begun(&mut drive, "i1", "go");
+    let step = fed(
+        &mut drive,
+        json!({"type": "agent_settled", "aborted": false}),
+    );
+    let lines = sent(&step);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0]["type"], "get_session_stats");
+}

@@ -461,7 +461,8 @@ impl Talk {
             .remove(&index)
             .and_then(|streaming| streaming.key);
         // What was shown is more than a text that was cut to fit the line.
-        let Some(whole) = piece.content.filter(|content| !elided(content)) else {
+        let fits = |content: &String| shown.is_none() || !elided(content);
+        let Some(whole) = piece.content.filter(fits) else {
             if let Some(key) = shown {
                 step.events.push(Event::Closed {
                     key,

@@ -2,7 +2,7 @@
 
 use crate::adapter::rpc::items::ToolResult;
 use crate::adapter::rpc::wire::odd;
-use crate::model::text::clean;
+use crate::model::text::{clean, patch};
 use crate::model::{ChatFileChange, ChatItemBody, ChatOutput};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -79,9 +79,9 @@ pub(super) fn fill(body: &mut ChatItemBody, result: &ToolResult) {
                 .iter_mut()
                 .filter(|f| f.change == ChatFileChange::Edit)
             {
-                let patch = details().patch;
-                if let Some(at) = patch.find("@@") {
-                    file.diff = clean(&patch[at..]);
+                let said = details().patch;
+                if let Some(at) = said.find("@@") {
+                    file.diff = patch(&said[at..]);
                 }
             }
         }

@@ -7,7 +7,7 @@ mod pipe;
 mod settings;
 
 use super::Complaint;
-use super::fail::reason;
+use super::fail::{self, reason};
 use super::grown::Grown;
 use super::handed::Handed;
 use super::pipe::{After, Pipe, Why};
@@ -184,6 +184,12 @@ fn a_failure_is_named_by_its_status_and_then_by_its_words() {
     ] {
         assert_eq!(reason(status, text), why, "{status:?} {text}");
     }
+}
+
+#[test]
+fn the_name_of_a_request_file_of_omp_is_not_shown() {
+    let said = "500 boom\nraw-http-request=/home/u/.omp/logs/request.json\nretry later";
+    assert_eq!(fail::text(said), "500 boom\nretry later");
 }
 
 /// Every object of the saved form loads with any one field left out, except what [`Writes`]
