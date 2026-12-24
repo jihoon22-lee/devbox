@@ -1,6 +1,7 @@
 //! The Agent Client Protocol: JSON-RPC lines over pipes, one process per conversation. What a
 //! tool does differently is its [`Part`].
 
+mod form;
 mod items;
 mod open;
 mod part;
@@ -9,6 +10,8 @@ mod settings;
 mod turn;
 mod wire;
 
+#[cfg(test)]
+mod form_tests;
 #[cfg(test)]
 mod items_tests;
 #[cfg(test)]
@@ -207,8 +210,9 @@ impl Session {
                 let session = wire::session_of(params.as_deref());
                 let ours = self.state.phase == Phase::Opened
                     && session.as_deref() == Some(self.state.conversation.as_str());
-                if method == wire::PERMISSION && ours && !long {
-                    self.permission_request(step, &id, &method, params.as_deref());
+                let asks = method == wire::PERMISSION || method == wire::ELICITATION;
+                if asks && ours && !long {
+                    self.user_request(step, &id, &method, params.as_deref());
                 } else {
                     self.refuse(step, &id, &method);
                 }

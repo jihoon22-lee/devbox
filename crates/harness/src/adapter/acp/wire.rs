@@ -3,15 +3,19 @@
 
 use super::part::StepState;
 use super::turn::Voice;
-use serde::de::DeserializeOwned;
+use serde::de::{Deserialize, DeserializeOwned, Deserializer, MapAccess, Visitor};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
+use std::fmt::{self, Formatter};
+use std::marker::PhantomData;
 
 /// The longest request id that is sent back.
 const MAX_REQUEST_ID: usize = 256;
 /// A request that is told apart from an unknown one even when its id is too long.
 pub(super) const PERMISSION: &str = "session/request_permission";
+/// Likewise, a question.
+pub(super) const ELICITATION: &str = "elicitation/create";
 /// The error every tool gives when nobody is signed in.
 pub(in crate::adapter) const SIGN_IN: i64 = -32000;
 /// Said of a reply that has neither an error nor a result that can be read.
@@ -245,8 +249,9 @@ pub(super) fn parse(line: &[u8]) -> Option<Message> {
             _ => return None,
         };
         let long = length > MAX_REQUEST_ID;
-        // Too long to keep for later, so anything but an approval gets nothing.
-        return (!long || method == PERMISSION).then(|| Message::Request {
+        // Too long to keep for later, so what does not ask the user gets nothing.
+        let asks = method == PERMISSION || method == ELICITATION;
+        return (!long || asks).then(|| Message::Request {
             id,
             method,
             params: fields.remove("params"),
@@ -348,6 +353,67 @@ pub(super) fn permission(params: Option<&RawValue>) -> PermissionRequest {
         unreadable,
         texts,
     }
+}
+
+/// A JSON object in the order it was written.
+pub struct Ordered<T>(pub Vec<(String, T)>);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Ordered<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Entries<T>(PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Entries<T> {
+            type Value = Ordered<T>;
+
+            fn expecting(&self, formatter: &mut Formatter) -> fmt::Result {
+                formatter.write_str("an object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Ordered<T>, A::Error> {
+                let mut entries = Vec::new();
+                while let Some(entry) = map.next_entry()? {
+                    entries.push(entry);
+                }
+                Ok(Ordered(entries))
+            }
+        }
+        deserializer.deserialize_map(Entries(PhantomData))
+    }
+}
+
+/// What an `elicitation/create` with a form asks.
+pub(super) struct FormRequest {
+    pub call: String,
+    pub message: String,
+    pub properties: Vec<(String, Box<RawValue>)>,
+    pub required: Vec<String>,
+    /// Something of it is there and cannot be read.
+    pub unreadable: bool,
+}
+
+/// `None` for another `mode`.
+pub(super) fn form(params: Option<&RawValue>) -> Option<FormRequest> {
+    let params: Fields = params.and_then(read).unwrap_or_default();
+    if field::<String>(&params, "mode").as_deref() != Some("form") {
+        return None;
+    }
+    let mut unreadable = false;
+    let call = optional(&params, "toolCallId", &mut unreadable).unwrap_or_default();
+    let message: Option<String> = optional(&params, "message", &mut unreadable);
+    let schema: Option<Fields> = optional(&params, "requestedSchema", &mut unreadable);
+    unreadable |= message.is_none() || schema.is_none();
+    let schema = schema.unwrap_or_default();
+    let properties: Option<Ordered<Box<RawValue>>> =
+        optional(&schema, "properties", &mut unreadable);
+    let required = optional(&schema, "required", &mut unreadable);
+    Some(FormRequest {
+        call,
+        message: message.unwrap_or_default(),
+        properties: properties
+            .map(|properties| properties.0)
+            .unwrap_or_default(),
+        required: required.unwrap_or_default(),
+        unreadable,
+    })
 }
 
 /// The conversation the params of a request name.

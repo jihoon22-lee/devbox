@@ -321,13 +321,17 @@ impl Part for OpenCode {
         said.starts_with("Created")
     }
 
-    /// It ends the turn on a refused approval.
-    fn refusal_ends(&self, asked: Asked) -> bool {
-        asked == Asked::Permission
+    /// It ends the turn on a refused approval and on a refused question.
+    fn refusal_ends(&self, _asked: Asked) -> bool {
+        true
     }
 
     fn remark(&self, name: &str, field: &str, value: &Value) -> Remark {
         calls::remark(name, field, value)
+    }
+
+    fn typed<'a>(&self, field: &'a str) -> Option<&'a str> {
+        field.strip_suffix("_custom")
     }
 }
 

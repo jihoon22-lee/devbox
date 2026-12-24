@@ -1,7 +1,8 @@
 //! What the tool asks of the user, and the one reply each request gets.
 
+use super::form::{self, Slot};
 use super::part::{Asked, Call, Remark};
-use super::wire::{self, PermissionRequest, ToolCall};
+use super::wire::{self, FormRequest, PermissionRequest, ToolCall};
 use super::{Session, message};
 use crate::adapter::{Event, ItemUpdate, Step, WriteKind};
 use crate::model::text::{short_id, visible};
@@ -16,6 +17,11 @@ use std::mem::discriminant;
 
 /// How many requests are open at once.
 const MAX_REQUESTS: usize = 200;
+
+enum UserRequest {
+    Approval(Box<PermissionRequest>),
+    Question(FormRequest),
+}
 
 /// The reply that was written.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -35,15 +41,49 @@ struct Card {
     turn: String,
     /// The tool's id of the call, shortened.
     call: String,
-    /// The option that allows. Kept only while the card shows everything.
-    allow: Option<String>,
-    refuse: Option<String>,
+    ask: Kind,
     answer: Option<Written>,
+}
+
+/// What it takes to answer. What allows or accepts is kept only while the card shows everything.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+enum Kind {
+    Permission {
+        #[serde(default)]
+        allow: Option<String>,
+        #[serde(default)]
+        refuse: Option<String>,
+    },
+    Question {
+        #[serde(default)]
+        fields: Option<Vec<Slot>>,
+    },
+}
+
+impl Default for Kind {
+    fn default() -> Self {
+        Self::Permission {
+            allow: None,
+            refuse: None,
+        }
+    }
 }
 
 impl Card {
     fn refused(&self) -> bool {
         self.answer.is_some_and(|written| written.refusal)
+    }
+
+    fn asked(&self) -> Asked {
+        match self.ask {
+            Kind::Permission { .. } => Asked::Permission,
+            Kind::Question { .. } => Asked::Question,
+        }
     }
 }
 
@@ -60,21 +100,34 @@ pub(super) struct Requests {
 }
 
 impl Session {
-    /// A `session/request_permission` of this conversation.
-    pub(super) fn permission_request(
+    /// A request of this conversation that asks the user: an approval or a question.
+    pub(super) fn user_request(
         &mut self,
         step: &mut Step,
         id: &RawValue,
         method: &str,
         params: Option<&RawValue>,
     ) {
+        let request = if method == wire::ELICITATION {
+            let Some(form) = wire::form(params) else {
+                self.refuse(step, id, method);
+                return;
+            };
+            UserRequest::Question(form)
+        } else {
+            UserRequest::Approval(Box::new(wire::permission(params)))
+        };
+        let asked = match request {
+            UserRequest::Approval(_) => Asked::Permission,
+            UserRequest::Question(_) => Asked::Question,
+        };
         let number = id.get();
         // A button of the earlier card must not answer this one.
         if let Some(at) = self.card_of(number) {
             self.close_card(step, at);
         }
         if self.turn_refused() {
-            self.cancel(step, number);
+            self.cancel(step, number, asked);
             return;
         }
         if !self.content(step) {
@@ -82,57 +135,64 @@ impl Session {
             return;
         }
         self.close_text(step);
-        let PermissionRequest {
-            call,
-            unreadable,
-            texts,
-            allow,
-            reject,
-        } = wire::permission(params);
-        let held = short_id(&call.id);
-        if !held.is_empty() {
-            self.call(step, call.clone());
+        let call = match &request {
+            UserRequest::Approval(permission) => short_id(&permission.call.id),
+            UserRequest::Question(form) => short_id(&form.call),
+        };
+        // Only an approval says something of its call.
+        if let UserRequest::Approval(permission) = &request
+            && !call.is_empty()
+        {
+            self.call(step, permission.call.clone());
         }
         if self.state.requests.open.len() >= MAX_REQUESTS {
-            self.cancel(step, number);
+            self.cancel(step, number, asked);
             self.notice(step, NoticeCode::UnknownRequest, message(method));
             return;
         }
-        let (ask, shown) = self.approval(&call, &texts);
-        let allow = match allow.as_slice() {
-            [Some(one)] if shown && !unreadable => Some(one.clone()),
-            _ => None,
-        };
-        let refusal = if self.part.refusal_ends(Asked::Permission) {
+        let refusal = if self.part.refusal_ends(asked) {
             ChatChoice::RefuseAndStop
         } else {
             ChatChoice::Refuse
         };
-        let mut answers = vec![refusal];
-        if allow.is_some() {
-            answers.insert(0, ChatChoice::AllowOnce);
-        }
+        let (ask, offered, kind) = match request {
+            UserRequest::Approval(permission) => self.permission_card(*permission),
+            UserRequest::Question(form) => self.question_card(&form),
+        };
+        let complete = !matches!(
+            kind,
+            Kind::Permission { allow: None, .. } | Kind::Question { fields: None }
+        );
+        let answers = offered.into_iter().chain([refusal]).collect();
         self.state.requests.last += 1;
         let generation = self.state.open.generation;
         let request = format!("g{generation}-r{}", self.state.requests.last);
         let mut body = ChatItemBody::Request(ChatRequest {
             id: request.clone(),
-            about: self.key_of(&held),
+            about: self.key_of(&call),
             ask,
             answers,
-            complete: allow.is_some(),
+            complete,
             state: RequestState::Open,
         });
         body.bound();
-        let complete = matches!(&body, ChatItemBody::Request(card) if card.complete);
+        let kept = matches!(&body, ChatItemBody::Request(card) if card.complete);
+        let kind = match kind {
+            Kind::Permission { allow, refuse } => Kind::Permission {
+                allow: allow.filter(|_| kept),
+                refuse,
+            },
+            Kind::Question { fields } => Kind::Question {
+                fields: fields.filter(|_| kept),
+            },
+        };
         let turn = self.state.turns.turn.clone();
         self.state.requests.open.push(Card {
             id: request.clone(),
             number: number.to_owned(),
             turn: turn.clone().unwrap_or_default(),
-            call: held,
-            allow: allow.filter(|_| complete),
-            refuse: reject,
+            call,
+            ask: kind,
             answer: None,
         });
         step.events.push(Event::Item(ItemUpdate {
@@ -141,6 +201,45 @@ impl Session {
             open: true,
             body,
         }));
+    }
+
+    /// The card of an approval: what it asks, what it offers beside refusing and what is kept.
+    fn permission_card(
+        &self,
+        permission: PermissionRequest,
+    ) -> (ChatAsk, Option<ChatChoice>, Kind) {
+        let PermissionRequest {
+            call,
+            unreadable,
+            texts,
+            allow,
+            reject,
+        } = permission;
+        let (ask, shown) = self.approval(&call, &texts);
+        let allow = match allow.as_slice() {
+            [Some(one)] if shown && !unreadable => Some(one.clone()),
+            _ => None,
+        };
+        let offered = allow.is_some().then_some(ChatChoice::AllowOnce);
+        let kind = Kind::Permission {
+            allow,
+            refuse: reject,
+        };
+        (ask, offered, kind)
+    }
+
+    fn question_card(&self, form: &FormRequest) -> (ChatAsk, Option<ChatChoice>, Kind) {
+        let read = form::read(self.part, form);
+        let (fields, slots) =
+            read.map_or((Vec::new(), None), |(fields, slots)| (fields, Some(slots)));
+        // Fields are answered with their values, a form without any with a button.
+        let accept = slots.as_ref().is_some_and(Vec::is_empty);
+        let ask = ChatAsk::Question {
+            text: visible(&form.message),
+            fields,
+        };
+        let offered = accept.then_some(ChatChoice::Accept);
+        (ask, offered, Kind::Question { fields: slots })
     }
 
     /// What the card asks, from this request alone, and whether that is all of it.
@@ -267,26 +366,11 @@ impl Session {
         if card.answer.is_some() {
             return;
         }
-        let (outcome, refusal) = match answer {
-            ChatAnswer::Choice {
-                choice: ChatChoice::AllowOnce,
-            } => (card.allow.as_ref().map(selected), false),
-            ChatAnswer::Choice {
-                choice: ChatChoice::Refuse | ChatChoice::RefuseAndStop,
-            } => {
-                let cancelled = || json!({"outcome": "cancelled"});
-                (
-                    Some(card.refuse.as_ref().map_or_else(cancelled, selected)),
-                    true,
-                )
-            }
-            _ => (None, false),
-        };
-        let Some(outcome) = outcome else {
+        let Some((result, refusal)) = reply(&card.ask, answer) else {
             step.events.push(Event::AnswerFailed { request });
             return;
         };
-        let line = wire::result(&card.number, &json!({"outcome": outcome}));
+        let line = wire::result(&card.number, &result);
         self.state
             .writes
             .push(step, WriteKind::Answer(request), line);
@@ -300,7 +384,7 @@ impl Session {
             return;
         };
         let card = self.close_card(step, at);
-        if !card.refused() || !self.part.refusal_ends(Asked::Permission) {
+        if !card.refused() || !self.part.refusal_ends(card.asked()) {
             return;
         }
         // The tool drops the others of the turn without a word.
@@ -313,8 +397,8 @@ impl Session {
         {
             let other = &self.state.requests.open[at];
             if other.answer.is_none() {
-                let number = other.number.clone();
-                self.cancel(step, &number);
+                let (number, asked) = (other.number.clone(), other.asked());
+                self.cancel(step, &number, asked);
             }
             self.close_card(step, at);
         }
@@ -335,8 +419,10 @@ impl Session {
         let Some(at) = self.card_of(id.get()) else {
             return;
         };
-        if self.state.requests.open[at].answer.is_none() {
-            self.cancel(step, id.get());
+        let card = &self.state.requests.open[at];
+        if card.answer.is_none() {
+            let asked = card.asked();
+            self.cancel(step, id.get(), asked);
         }
         self.close_card(step, at);
     }
@@ -356,7 +442,7 @@ impl Session {
         // A written refusal counts, also before it is known to have arrived.
         if card.refused() {
             self.state.requests.refused_calls.push(card.call.clone());
-            self.state.requests.refused |= self.part.refusal_ends(Asked::Permission);
+            self.state.requests.refused |= self.part.refusal_ends(card.asked());
         }
         step.events.push(Event::RequestClosed {
             request: card.id.clone(),
@@ -364,17 +450,20 @@ impl Session {
         card
     }
 
-    fn cancel(&mut self, step: &mut Step, number: &str) {
-        let outcome = json!({"outcome": {"outcome": "cancelled"}});
-        self.tell(step, wire::result(number, &outcome));
+    fn cancel(&mut self, step: &mut Step, number: &str, asked: Asked) {
+        let result = match asked {
+            Asked::Permission => json!({"outcome": {"outcome": "cancelled"}}),
+            Asked::Question => json!({"action": "cancel"}),
+        };
+        self.tell(step, wire::result(number, &result));
     }
 
     /// The open turn has a refusal that ends it.
     pub(super) fn turn_refused(&self) -> bool {
         let requests = &self.state.requests;
-        let written = requests.open.iter().any(Card::refused);
+        let mut written = requests.open.iter().filter(|card| card.refused());
         self.state.turns.turn.is_some()
-            && (requests.refused || written && self.part.refusal_ends(Asked::Permission))
+            && (requests.refused || written.any(|card| self.part.refusal_ends(card.asked())))
     }
 
     pub(super) fn call_refused(&self, call: &str) -> bool {
@@ -395,6 +484,43 @@ impl Session {
     }
 }
 
-fn selected(option: &String) -> Value {
-    json!({"outcome": "selected", "optionId": option})
+/// The result that answers a card, and whether it refuses. `None`: the card does not offer it.
+fn reply(card: &Kind, answer: &ChatAnswer) -> Option<(Value, bool)> {
+    let outcome = |outcome: Value| json!({"outcome": outcome});
+    let selected = |option: &String| outcome(json!({"outcome": "selected", "optionId": option}));
+    let accept = |content: Map<String, Value>| json!({"action": "accept", "content": content});
+    let refuses = matches!(
+        answer,
+        ChatAnswer::Choice {
+            choice: ChatChoice::Refuse | ChatChoice::RefuseAndStop
+        }
+    );
+    let result = match (card, answer) {
+        (Kind::Permission { refuse, .. }, _) if refuses => refuse
+            .as_ref()
+            .map_or_else(|| outcome(json!({"outcome": "cancelled"})), selected),
+        (Kind::Question { .. }, _) if refuses => json!({"action": "decline"}),
+        (
+            Kind::Permission { allow, .. },
+            ChatAnswer::Choice {
+                choice: ChatChoice::AllowOnce,
+            },
+        ) => selected(allow.as_ref()?),
+        (
+            Kind::Question {
+                fields: Some(slots),
+            },
+            ChatAnswer::Choice {
+                choice: ChatChoice::Accept,
+            },
+        ) if slots.is_empty() => accept(Map::new()),
+        (
+            Kind::Question {
+                fields: Some(slots),
+            },
+            ChatAnswer::Fields { fields },
+        ) if !slots.is_empty() => accept(form::content(slots, fields)?),
+        _ => return None,
+    };
+    Some((result, refuses))
 }

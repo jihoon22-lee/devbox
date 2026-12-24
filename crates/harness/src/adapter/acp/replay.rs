@@ -6,7 +6,7 @@ use crate::adapter::antigravity::Antigravity;
 use crate::adapter::opencode::OpenCode;
 use crate::adapter::tests::Contract;
 use crate::adapter::*;
-use crate::model::{ChatAnswer, ChatChoice, ChatItemBody, ChatRequest};
+use crate::model::{ChatAnswer, ChatAsk, ChatChoice, ChatItemBody, ChatRequest, FieldAnswer};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -176,23 +176,59 @@ impl<'a> Run<'a> {
 }
 
 /// What the trace's reply to a request chose. A card that can only be refused is refused.
-fn chosen(asked: &Value, reply: &Value, card: &ChatRequest) -> ChatChoice {
-    let option = &reply["result"]["outcome"]["optionId"];
-    let allows = asked["params"]["options"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|known| {
-            known["optionId"] == *option
-                && known["kind"]
-                    .as_str()
-                    .is_some_and(|k| k.starts_with("allow"))
-        });
-    if allows && card.complete {
-        ChatChoice::AllowOnce
-    } else {
-        ChatChoice::Refuse
+fn chosen(asked: &Value, reply: &Value, card: &ChatRequest) -> ChatAnswer {
+    let result = &reply["result"];
+    let refuse = ChatAnswer::Choice {
+        choice: ChatChoice::Refuse,
+    };
+    if !card.complete {
+        return refuse;
     }
+    let option = &result["outcome"]["optionId"];
+    let options = asked["params"]["options"].as_array().into_iter().flatten();
+    let allows = options.into_iter().any(|known| {
+        let kind = known["kind"].as_str();
+        known["optionId"] == *option && kind.is_some_and(|kind| kind.starts_with("allow"))
+    });
+    if allows {
+        return ChatAnswer::Choice {
+            choice: ChatChoice::AllowOnce,
+        };
+    }
+    let ChatAsk::Question { fields, .. } = &card.ask else {
+        return refuse;
+    };
+    if result["action"] != "accept" {
+        return refuse;
+    }
+    if fields.is_empty() {
+        return ChatAnswer::Choice {
+            choice: ChatChoice::Accept,
+        };
+    }
+    let mut given: Vec<FieldAnswer> = Vec::new();
+    for (name, value) in result["content"].as_object().into_iter().flatten() {
+        // A field that is not on the card takes what was typed for one that is.
+        let shown = fields.iter().any(|field| field.name == *name);
+        let owner = name.rsplit_once('_').filter(|_| !shown);
+        let name = owner.map_or(name.as_str(), |(owner, _)| owner);
+        let text = |value: &Value| {
+            let text = value.as_str().map(str::to_owned);
+            text.unwrap_or_else(|| value.to_string())
+        };
+        let values: Vec<String> = match value.as_array() {
+            Some(all) => all.iter().map(text).collect(),
+            None => vec![text(value)],
+        };
+        match given.iter_mut().find(|answer| answer.name == name) {
+            Some(answer) => answer.values.extend(values),
+            None => given.push(FieldAnswer {
+                name: name.into(),
+                values,
+            }),
+        }
+    }
+    ChatAnswer::Fields { fields: given }
 }
 
 /// Follows the first `session/new` or `session/resume` that was answered well, else the first.
@@ -290,10 +326,9 @@ fn follow(
             if msg["method"].is_null()
                 && let Some((asked, card)) = cards.get(&msg["id"].to_string())
             {
-                let choice = chosen(&lines[*asked]["msg"], msg, card);
                 let answer = Command::Answer {
                     request: card.id.clone(),
-                    answer: ChatAnswer::Choice { choice },
+                    answer: chosen(&lines[*asked]["msg"], msg, card),
                 };
                 run.feed(Input::Do(answer), at + 1, &methods);
                 continue;
@@ -351,7 +386,7 @@ fn follow(
             bytes: &bytes,
         };
         run.feed(input, at + 1, &methods);
-        if msg["method"] == "session/request_permission" {
+        if msg["method"] == "session/request_permission" || msg["method"] == "elicitation/create" {
             for event in run.replay.events.get(&(at + 1)).into_iter().flatten() {
                 if let Event::Item(item) = event
                     && let ChatItemBody::Request(card) = &item.body

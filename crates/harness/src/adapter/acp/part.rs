@@ -57,6 +57,7 @@ impl StepState {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::adapter) enum Asked {
     Permission,
+    Question,
 }
 
 /// How the card of an approval tells an input field.
@@ -183,5 +184,9 @@ pub(in crate::adapter) trait Part: Tool {
     /// How the card of an approval tells an input field beside its command, files or tool input.
     fn remark(&self, _name: &str, _field: &str, _value: &Value) -> Remark {
         Remark::Listed
+    }
+    /// `field` takes the typed answer of the field with this name.
+    fn typed<'a>(&self, _field: &'a str) -> Option<&'a str> {
+        None
     }
 }

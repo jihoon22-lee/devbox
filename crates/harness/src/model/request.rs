@@ -345,7 +345,7 @@ fn field_fits(field: &ChatField, values: &[String]) -> bool {
 }
 
 /// `YYYY-MM-DD` of a day that exists.
-fn is_date(value: &str) -> bool {
+pub(crate) fn is_date(value: &str) -> bool {
     let shape = value.len() == 10
         && value.bytes().enumerate().all(|(n, b)| {
             if n == 4 || n == 7 {

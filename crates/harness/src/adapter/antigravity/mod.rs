@@ -309,4 +309,8 @@ impl Part for Antigravity {
     fn remark(&self, name: &str, field: &str, value: &Value) -> Remark {
         calls::remark(name, field, value)
     }
+
+    fn typed<'a>(&self, field: &'a str) -> Option<&'a str> {
+        field.strip_suffix("_other")
+    }
 }
