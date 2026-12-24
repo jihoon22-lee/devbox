@@ -3,6 +3,7 @@ import { messageText } from "../../rpc/messages";
 import { useToasts } from "../../ui";
 import { startedHere } from "../../workbench/input";
 import type { Target } from "../../workbench/target";
+import { linkLabel } from "./subPage";
 
 /** A link of a note to something of Devbox: `devbox:task/…`, `devbox:run/…`, `devbox:project/…`. */
 export interface DevboxLink {
@@ -17,6 +18,9 @@ export function readDevboxLink(href: string): DevboxLink | null {
 }
 
 export const devboxHref = ({ kind, id }: DevboxLink): string => `devbox:${kind}/${id}`;
+
+/** The daemon's `devbox_link`. */
+export const devboxLinkText = (link: DevboxLink, label: string) => `[${linkLabel(label)}](${devboxHref(link)})`;
 
 const MISSING: Record<DevboxLink["kind"], string> = {
   task: "에이전트 작업을 찾을 수 없습니다.",

@@ -130,6 +130,7 @@ test("the palette changes the view of the note pane in front, and its width", as
   const labels = [...useCommands.getState().items.values()].filter(({ pane }) => pane).map(({ label }) => label);
   expect(labels).toEqual([
     "하위 페이지 추가",
+    "관련 작업 연결",
     "노트: 편집으로 보기",
     "노트: 원문으로 보기",
     "노트: 읽기로 보기",

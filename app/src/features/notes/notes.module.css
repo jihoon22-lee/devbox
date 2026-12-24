@@ -505,6 +505,9 @@
   flex-shrink: 0;
   margin-left: auto;
 }
+.pathEnd + button {
+  flex-shrink: 0;
+}
 .panelTitle {
   margin: var(--space-2) var(--space-3) 0;
   font-size: var(--text-sm);

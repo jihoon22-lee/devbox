@@ -4,7 +4,7 @@ import { useToasts } from "../../ui";
 import { watchInput } from "../../workbench/input";
 import { openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
-import { type DevboxLink, openDevboxLink, readDevboxLink } from "./devboxLinks";
+import { type DevboxLink, devboxLinkText, openDevboxLink, readDevboxLink } from "./devboxLinks";
 import { NotesWire } from "./test-wire";
 
 let wire: NotesWire;
@@ -45,6 +45,18 @@ test("the links are the daemon's: three kinds, small letters and digits, up to 6
     "https://example.invalid/devbox:run/a",
   ])
     expect(readDevboxLink(href), href).toBeNull();
+});
+
+test("the text of a link is the daemon's: its name on one line, escaped, up to 200 letters", () => {
+  // As `devbox_link` in crates/notes/src/insert_text.rs.
+  expect(devboxLinkText({ kind: "project", id: "p1" }, `${"가".repeat(199)}[tail`)).toBe(
+    `[${"가".repeat(199)}\\[](devbox:project/p1)`,
+  );
+  expect(devboxLinkText({ kind: "task", id: "t1" }, "a\nb")).toBe("[a b](devbox:task/t1)");
+  expect(devboxLinkText({ kind: "run", id: "r1" }, "a\\ `b` [c](d) <e>\r\n\tf")).toBe(
+    "[a\\\\ \\`b\\` \\[c\\](d) \\<e> f](devbox:run/r1)",
+  );
+  expect(devboxLinkText({ kind: "task", id: "t2" }, "a](https://x) [b")).toBe("[a\\](https://x) \\[b](devbox:task/t2)");
 });
 
 test("what is there opens: the task, the run and the Git tool of the project", async () => {

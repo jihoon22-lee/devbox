@@ -9,6 +9,7 @@ import { activePane } from "../../workbench/layout";
 import { openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
 import { createNote, openDaily } from "./actions";
+import { askRelated } from "./linkRelated";
 import { noteMemory, useVaultNotes } from "./noteMemory";
 import { whyNotView } from "./noteMode";
 import { noteTarget } from "./notePaths";
@@ -30,7 +31,7 @@ function aboutNotes(): boolean {
   return !document.activeElement?.closest("[data-pane-target]") && window.location.pathname === "/notes";
 }
 
-/** What the palette has for the note in the pane in front: its views and "하위 페이지 추가". */
+/** What the palette has for the note in the pane in front: its views, "하위 페이지 추가" and "관련 작업 연결". */
 function useNoteCommands(): void {
   const { client } = useRpcSession();
   const register = useCommands((state) => state.register);
@@ -67,6 +68,13 @@ function useNoteCommands(): void {
         "하위 페이지 추가",
         () => whyNoSubPage(note),
         () => askSubPage(note),
+        "tab",
+      ),
+      command(
+        "notes.related",
+        "관련 작업 연결",
+        () => whyNoSubPage(note),
+        () => askRelated(note),
         "tab",
       ),
       ...NOTE_MODES.map((mode) =>

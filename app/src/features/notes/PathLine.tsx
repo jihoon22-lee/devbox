@@ -77,15 +77,17 @@ export function PathLine({
   onOpen,
   locked,
   onSubPage,
+  onRelated,
 }: {
   path: string;
   title: string;
   notes: readonly Note[];
   popout: boolean;
   onOpen(path: string): void;
-  /** Why [하위 페이지 추가] cannot be pressed now. */
+  /** Why no link can be put in now: [관련 작업 연결] and [하위 페이지 추가] are off. */
   locked?: string;
   onSubPage(): void;
+  onRelated(): void;
 }) {
   const parts = folderOf(path).split("/").filter(Boolean);
   const folders = ["", ...parts.map((_, i) => parts.slice(0, i + 1).join("/"))];
@@ -140,6 +142,9 @@ export function PathLine({
       <span className={s.pathTitle}>{title}</span>
       <Button size="sm" variant="ghost" className={s.pathEnd} disabled={!!locked} title={locked} onClick={onSubPage}>
         하위 페이지 추가
+      </Button>
+      <Button size="sm" variant="ghost" disabled={!!locked} title={locked} onClick={onRelated}>
+        관련 작업 연결
       </Button>
     </nav>
   );

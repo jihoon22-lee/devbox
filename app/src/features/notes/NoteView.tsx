@@ -10,6 +10,7 @@ import { useOpenDocument } from "../documents/useOpenDocument";
 import { setFavorite } from "./actions";
 import { CompareView } from "./CompareView";
 import { InsertSummary } from "./InsertSummary";
+import { useLinkRelated } from "./LinkRelatedDialog";
 import { NoteBody } from "./NoteBody";
 import { NoteTaskButton } from "./NoteTaskButton";
 import { useVaultNotes } from "./noteMemory";
@@ -73,6 +74,7 @@ export function NoteView({
   const { vault, favorites } = useVaultNotes();
   const favorite = favorites.includes(path);
   const subPage = useSubPage(path, popout, onOpen);
+  const related = useLinkRelated(path);
   const { mode, failed } = useNoteMode(path);
   const wide = useNoteViews((views) => views.wide);
   const online = useRpcSession().state === "ready";
@@ -147,10 +149,12 @@ export function NoteView({
         popout={popout}
         onOpen={onOpen}
         locked={subPage.locked}
+        onRelated={related.ask}
         onSubPage={subPage.ask}
       />
       {subPage.banner}
       {subPage.dialog}
+      {related.dialog}
       <OpenError docKey={key} onClose={onClose} />
       <ReadOnlyBar docKey={key} />
       <SaveError docKey={key} />
