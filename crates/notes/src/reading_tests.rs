@@ -1,9 +1,7 @@
 use crate::fixture::*;
 use crate::links::parse_wikilinks;
 use crate::reading::{is_devbox_link, render_reading};
-use crate::render::{
-    Budget, ImageResult, MAX_NESTING, RESPONSE_BUDGET, escaped_len, render_bounded,
-};
+use crate::render::{Budget, ImageResult, RESPONSE_BUDGET, escaped_len, render_bounded};
 use crate::*;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -269,7 +267,8 @@ fn a_cell_keeps_its_side() {
 #[test]
 fn a_task_points_at_its_bracket() {
     let text = "😀\n\n- [ ] 가\n\n* [x] 나\n\n+ [X] 다\n\n1) [ ] 라\n\n> - [ ] 마\n\n- 바\n\t- [x] 사\n\n\
-                - [ ]글\n\n```\n- [ ] 코드\n```\n\n`- [ ] 코드`\n";
+                - [ ]글\n\n```\n- [ ] 코드\n```\n\n`- [ ] 코드`\n\n\
+                -\t\t[ ] 아\n\n* \t\t[x] 자\n\n1.\t\t[ ] 차\n\n> -\t\t[ ] 카\n";
     let expected: Vec<String> = [
         ("[ ] 가", 0),
         ("[x] 나", 1),
@@ -277,6 +276,10 @@ fn a_task_points_at_its_bracket() {
         ("[ ] 라", 0),
         ("[ ] 마", 0),
         ("[x] 사", 1),
+        ("[ ] 아", 0),
+        ("[x] 자", 1),
+        ("[ ] 차", 0),
+        ("[ ] 카", 0),
     ]
     .into_iter()
     .map(|(needle, on)| format!("{}:{on}", at(text, needle)))
@@ -375,50 +378,31 @@ fn a_single_line_break_shows() {
     }
 }
 
-#[test]
-fn deep_nesting_is_refused_at_once() {
-    let quotes = |n: usize| format!("{} 글\n", ">".repeat(n));
-    let divs = |n: usize| format!("{}\n", "<div>".repeat(n));
-    let both = |text: &str| {
-        let reading = render_reading(text, &no_images, Budget::default()).is_ok();
-        let preview = render_bounded(text, &no_images, Budget::default()).is_ok();
-        assert_eq!(reading, preview, "both paths");
-        reading
-    };
-    assert!(both(&quotes(MAX_NESTING)) && !both(&quotes(MAX_NESTING + 1)));
-    assert!(both(&divs(MAX_NESTING)) && !both(&divs(MAX_NESTING + 1)));
-    // Quotes and tags add up; a stray closing tag does not take a level back.
-    assert!(!both(&format!("> {}\n", "<div>".repeat(MAX_NESTING))));
-    assert!(!both(&"<div></span>\n".repeat(MAX_NESTING + 1)));
-    // Elements that close themselves or need no closing tag do not count.
-    assert!(both(
-        &"<br><img><hr><p><li><td><tr>\n".repeat(MAX_NESTING + 1)
-    ));
-    assert!(both(&"<div></div>\n".repeat(MAX_NESTING + 1)));
-    assert!(both(
-        &"<!-- <div> --> <a title=\"<div>\"></a>\n\n".repeat(MAX_NESTING + 1)
-    ));
-    for text in [quotes(50_000), divs(50_000)] {
-        let started = Instant::now();
-        assert!(!both(&text));
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "{:?}",
-            started.elapsed()
-        );
-    }
-}
-
 #[tokio::test]
-async fn a_refused_note_leaves_the_daemon_answering() -> T {
+async fn a_long_render_leaves_the_daemon_answering() -> T {
     let n = fixture(&[("note.md", "x\n")]).await;
-    let deep = n.svc.render(RenderNote {
+    let text = "글 [^1] **굵게** `code`\n\n".repeat(20_000);
+    let render = n.svc.render(RenderNote {
         path: None,
-        text: Some("<div>".repeat(50_000)),
+        text: Some(text),
     });
-    let (deep, tags) = tokio::join!(deep, n.svc.tags(NoParams {}));
-    assert!(format!("{deep:?}").contains("TooLarge"), "{deep:?}");
-    assert!(tags.is_ok());
+    tokio::pin!(render);
+    // On this one-thread runtime nothing else runs while a render holds the thread.
+    let mut answered = 0;
+    loop {
+        tokio::select! {
+            biased;
+            out = &mut render => {
+                out.map_err(|e| format!("{e:?}"))?;
+                break;
+            }
+            tags = n.svc.tags(NoParams {}) => {
+                tags.map_err(|e| format!("{e:?}"))?;
+                answered += 1;
+            }
+        };
+    }
+    assert!(answered > 0);
     Ok(())
 }
 
@@ -471,14 +455,14 @@ fn wiki_links_follow_the_index() {
             "#같은 노트",
             "노트",
             "빈 이름",
-            "표",
-            "안쪽"
+            "표"
         ],
         "{html}"
     );
     let index = parse_wikilinks(&text);
-    // Left out: the embed, the web link, the defined reference, the table's alias, `../`.
-    assert_eq!(index.len(), targets.len() + 5);
+    // Left out: the embed, the web link, the defined reference, the table's alias,
+    // the name inside a Markdown link, `../`.
+    assert_eq!(index.len(), targets.len() + 6);
     for name in [
         ">노트</a> 그리고",
         ">이름</a>, ",
@@ -513,26 +497,36 @@ fn a_note_of_two_mebibytes_stays_inside_the_budget() {
         text.push_str(&"a".repeat(2 * 1024 * 1024 - text.len()));
         text
     };
+    let inside = |text: &str| {
+        let (html, mermaid) =
+            render_reading(text, &no_images, Budget::default()).expect("inside the budget");
+        let size = escaped_len(&html) + mermaid.iter().map(|m| escaped_len(m)).sum::<usize>();
+        assert!(size <= RESPONSE_BUDGET, "{size}");
+        positions(&html).len()
+    };
     let all = PREVIEWS.map(|(name, _)| name);
-    // Some files leave something open that swallows the rest, so the second text, without
-    // them, is the one marked all the way.
+    let started = Instant::now();
+    inside(&repeated(&all));
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    // Some files leave something open that swallows the rest, so this text, without them,
+    // is marked all the way. Its time is held against the unmarked rendering of the same
+    // text, because a clock limit would measure the machine's load.
     let closed: Vec<&str> = all
         .into_iter()
         .filter(|name| !["html.md", "fence-open.md"].contains(name))
         .collect();
-    // The marked one has four times the HTML for the sanitizer, whose debug build on a
-    // busy machine takes over ten seconds: its bound only catches a quadratic step.
-    for (names, limit, marks) in [(&all[..], 5, 0), (&closed[..], 60, 10_000)] {
-        let text = repeated(names);
-        let started = Instant::now();
-        let (html, mermaid) =
-            render_reading(&text, &no_images, Budget::default()).expect("inside the budget");
-        let spent = started.elapsed();
-        let size = escaped_len(&html) + mermaid.iter().map(|m| escaped_len(m)).sum::<usize>();
-        assert!(size <= RESPONSE_BUDGET, "{size}");
-        assert!(positions(&html).len() >= marks);
-        assert!(spent < Duration::from_secs(limit), "{spent:?}");
-    }
+    let text = repeated(&closed);
+    let started = Instant::now();
+    preview(&text);
+    let unmarked = started.elapsed();
+    let started = Instant::now();
+    assert!(inside(&text) > 10_000);
+    let marked = started.elapsed();
+    assert!(marked < unmarked * 4, "{marked:?} against {unmarked:?}");
 }
 
 #[test]
@@ -554,4 +548,36 @@ fn awkward_files_keep_their_line_endings() {
     assert!(pairs > 0);
     assert!(mixed.matches('\n').count() > pairs && mixed.matches('\r').count() > pairs);
     assert!(awkward("bom-no-newline.md").starts_with("\u{feff}---\r\n"));
+}
+
+#[test]
+fn a_link_the_user_wrote_stays_a_link() {
+    for text in [
+        "[[a]](x.md)\n",
+        "[[a]](<b c.md>)\n",
+        "[[a]](#part)\n",
+        "[[a]][r]\n\n[r]: x.md\n",
+        "[보통 [[안쪽]] 링크](x.md)\n",
+    ] {
+        let html = reading(text);
+        assert!(!html.contains("data-wiki"), "{text:?}: {html}");
+        assert_eq!(values(&html, "href").len(), 1, "{text:?}: {html}");
+    }
+    assert_eq!(values(&reading("[[a]] (x.md)\n"), "data-wiki"), ["a"]);
+}
+
+#[test]
+fn a_table_alias_of_a_heading_stays_text() {
+    let html = reading("| 가 |\n| - |\n| [[노트#제목\\|이름]] |\n| [[#제목\\|이름]] |\n");
+    assert!(!html.contains("data-wiki"), "{html}");
+}
+
+#[test]
+fn a_wiki_link_takes_no_address_from_an_unfinished_tag() {
+    let html = reading("- <!----><a href=\"https://example.com\"\n  [[노트]]\n");
+    for tag in html.split('<').filter(|tag| tag.contains("data-wiki=")) {
+        let tag = &tag[..tag.find('>').expect("tag end")];
+        assert!(!tag.contains("href="), "{html}");
+    }
+    assert_eq!(values(&html, "data-wiki"), ["노트"], "{html}");
 }

@@ -27,15 +27,30 @@ pub(crate) fn render_reading(
     budget: Budget,
 ) -> Result<(String, Vec<String>), OverBudget> {
     let base = text.len() - crate::frontmatter::parse(text).1.len();
+    let mut events = parse(&text[base..], base, &Wiki::new());
+    if too_deep(events.iter().map(|(event, _)| event)) {
+        return Err(OverBudget);
+    }
+    // A link the Markdown parser reads wins over a wiki link inside or around it.
+    let written: Vec<Range<usize>> = events
+        .iter()
+        .filter(|(event, _)| matches!(event, Event::Start(Tag::Link { .. })))
+        .map(|(_, range)| range.start + base..range.end + base)
+        .collect();
     let links = parse_wikilinks(text);
     let wiki: Wiki = links
         .iter()
         .filter(|link| may_link(text, link))
+        .filter(|link| {
+            let next = written.partition_point(|other| other.end <= link.from_byte);
+            written
+                .get(next)
+                .is_none_or(|other| other.start >= link.to_byte)
+        })
         .filter_map(|link| Some(((link.from_byte + 1).checked_sub(base)?, link)))
         .collect();
-    let events = parse(&text[base..], base, &wiki);
-    if too_deep(events.iter().map(|(event, _)| event)) {
-        return Err(OverBudget);
+    if !wiki.is_empty() {
+        events = parse(&text[base..], base, &wiki);
     }
     let mut nonce = uuid::Uuid::new_v4().simple().to_string();
     while text.contains(&nonce) {
@@ -68,19 +83,15 @@ pub(crate) fn is_devbox_link(href: &str) -> bool {
         })
 }
 
-/// An embed, a web link written around `[[…]]` and a name the index cannot read stay text.
+/// An embed and a name the index cannot read stay text, as does `[[name\|alias]]`,
+/// which only a table writes and whose `\` is not part of the name.
 fn may_link(text: &str, link: &ParsedWikilink) -> bool {
-    let after = &text[link.to_byte..];
-    let heading_only = link.target.is_empty()
-        && link
-            .heading
-            .as_ref()
-            .is_some_and(|heading| !heading.ends_with('\\'));
-    (link.target_key.is_some() || heading_only)
-        && !text[..link.from_byte].ends_with('!')
-        && !["(http://", "(https://", "(devbox:"]
+    let heading = link.heading.as_deref();
+    (link.target_key.is_some() || link.target.is_empty() && heading.is_some())
+        && ![Some(link.target.as_str()), heading]
             .iter()
-            .any(|scheme| after.starts_with(scheme))
+            .any(|part| part.is_some_and(|part| part.ends_with('\\')))
+        && !text[..link.from_byte].ends_with('!')
 }
 
 /// `[[x]]` reads as the text `[`, an undefined reference `[x]` and the text `]`; answering
@@ -288,7 +299,11 @@ fn mark<'a>(
                 match nonce.filter(|_| images == 0) {
                     Some(nonce) => {
                         let target = html_escape(links[&range.start].target);
-                        Event::InlineHtml(format!("<a data-wiki=\"{nonce}:{target}\">").into())
+                        // The empty comment ends a raw tag left unfinished right before,
+                        // whose `href` this link would otherwise get.
+                        Event::InlineHtml(
+                            format!("<!----><a data-wiki=\"{nonce}:{target}\">").into(),
+                        )
                     }
                     None => continue,
                 }
@@ -302,7 +317,9 @@ fn mark<'a>(
             }
             Event::TaskListMarker(done) => match nonce {
                 Some(nonce) => {
-                    let at = cursor.at(base + range.start);
+                    // The range starts before the space after the list marker.
+                    let bracket = body[range.clone()].find('[').unwrap_or(0);
+                    let at = cursor.at(base + range.start + bracket);
                     let done = u8::from(done);
                     Event::InlineHtml(
                         format!("<span data-task=\"{nonce}:{at}:{done}\"></span>\n").into(),

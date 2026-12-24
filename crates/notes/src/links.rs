@@ -141,6 +141,9 @@ fn parse_line(
                 cursor = to;
                 cursor_utf16 += link_utf16;
                 continue;
+            } else {
+                // No later `[[` of this line can close either.
+                break;
             }
         }
 

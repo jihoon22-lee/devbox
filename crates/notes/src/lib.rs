@@ -120,3 +120,6 @@ mod response_append_dirty_tests;
 
 #[cfg(test)]
 mod reading_tests;
+
+#[cfg(test)]
+mod reading_guard_tests;
