@@ -96,8 +96,8 @@ impl ReopenChat {
 impl AgentsService {
     /// Answers once the new generation is stored; what fails later shows as the task's state.
     pub async fn reopen(&self, p: ReopenChat) -> Result<AgentTask> {
-        let (id, generation, stop_running) = (p.id.clone(), p.generation, p.stop_running);
-        let why = p.why();
+        let (id, generation, why) = (p.id.clone(), p.generation, p.why());
+        let (stop_running, confirmed) = (p.stop_running, p.confirmed.clone());
         let opened = self
             .chats
             .ask(&id, |reply| ActorMessage::Reopen { request: p, reply })
@@ -105,8 +105,11 @@ impl AgentsService {
         if let Some(task) = opened {
             return Ok(task);
         }
-        // A tool is still there, with what it runs.
-        let held = self.hold_chat(&self.get(&id).await?, stop_running).await?;
+        // A tool is still there with what it runs, or the user has confirmed what ends.
+        let task = self.get(&id).await?;
+        let held = self
+            .hold_chat(&task, stop_running, confirmed.as_deref())
+            .await?;
         let present = self.get(&id).await?.chat.map_or(0, |chat| chat.generation);
         if present != generation {
             return Err(AgentsError::ChatChanged {

@@ -115,7 +115,8 @@ impl Actor {
         self.host(chat, task).await;
     }
 
-    /// `agents.reopen`. With a tool still there it only checks.
+    /// `agents.reopen`. With something to end first it only checks: a tool that is still there, or
+    /// what the user has confirmed, which also goes when the tool has ended meanwhile.
     pub(super) async fn reopen(
         &mut self,
         request: ReopenChat,
@@ -131,11 +132,11 @@ impl Actor {
             Err(error) => Err(error),
         };
         let raised = match checked {
-            Ok(true) => {
+            Ok(there) if there || request.stop_running => {
                 let _ = reply.send(Ok(None));
                 return;
             }
-            Ok(false) => self.reopen_as(why, false).await,
+            Ok(_) => self.reopen_as(why, false).await,
             Err(error) => Err(error),
         };
         match raised {
@@ -180,9 +181,17 @@ impl Actor {
         why: ReopenFor,
         stop_running: bool,
     ) -> Result<(ChatRow, AgentTask)> {
-        self.clear_way(why).await?;
+        let cleared = self.clear_way(why).await;
+        let stays = matches!(cleared, Err(Fail::Domain(AgentsError::OldProcess {})));
+        if !(stays && stop_running) {
+            cleared?;
+        }
         if stop_running {
             self.svc.end_processes(&self.id).await?;
+        }
+        // A host that took neither the request nor the signal was among them.
+        if stays {
+            self.clear_way(why).await?;
         }
         self.raise(Some(why)).await
     }

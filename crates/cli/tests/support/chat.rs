@@ -513,9 +513,20 @@ pub fn notices<'a>(items: &'a [Value], code: &str) -> Vec<&'a Value> {
         .collect()
 }
 
-/// The parameters of an ending of the task as the user sees it now.
+/// `params` once the user has confirmed what `method` was refused for: with the `state` of that
+/// refusal.
+pub async fn confirmed(client: &Client, method: &str, mut params: Value) -> Value {
+    let (code, detail) = refused(client, method, params.clone()).await;
+    assert_eq!(code, "agents.work_running", "{method}: {detail}");
+    params["stopRunning"] = json!(true);
+    params["confirmed"] = detail["state"].clone();
+    params
+}
+
+/// The parameters of an ending of the task as the user sees it now. With `stop_running` something
+/// still runs, and the user has confirmed that it ends.
 pub async fn ending(client: &Client, method: &str, id: &str, stop_running: bool) -> Value {
-    let mut params = json!({"id":id,"stopRunning":stop_running});
+    let mut params = json!({"id":id,"stopRunning":false});
     if !matches!(method, "agents.close" | "agents.rebase") {
         let check = call(client, "agents.discard_check", json!({"id":id})).await;
         params["expect"] = json!({"headOid":check["headOid"],
@@ -528,6 +539,9 @@ pub async fn ending(client: &Client, method: &str, id: &str, stop_running: bool)
     }
     if method == "agents.merge" {
         params["strategy"] = json!("squash");
+    }
+    if stop_running {
+        params = confirmed(client, method, params).await;
     }
     params
 }

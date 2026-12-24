@@ -272,11 +272,11 @@ async fn a_tool_that_does_not_close_is_ended_with_what_was_named() {
     chat.execute("UPDATE agents_chats SET body=json_set(body,'$.stopping',0)")
         .await;
     chat.write_script(json!([]));
-    let left = refused(&client, "agents.reopen", json!({"id":id,"generation":1})).await;
-    assert_eq!(left.0, "agents.work_running");
+    let params = json!({"id":id,"generation":1});
+    let left = refused(&client, "agents.reopen", params.clone()).await;
     assert_eq!(left.1["items"], json!(["sleep 300"]));
+    let params = confirmed(&client, "agents.reopen", params).await;
     assert!(alive(server), "nothing ends before the user has said so");
-    let params = json!({"id":id,"generation":1,"stopRunning":true});
     call(&client, "agents.reopen", params).await;
     task_when(&client, &id, |task| task["chat"]["process"] == "on").await;
     assert!(!alive(server), "what was named is ended");

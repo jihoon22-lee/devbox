@@ -56,7 +56,9 @@ impl AgentsService {
     pub async fn close(&self, p: CloseAgent) -> Result<AgentTask> {
         let _guard = self.actions.lock().await;
         let task = self.get(&p.id).await?;
-        let _held = self.hold_chat(&task, p.stop_running).await?;
+        let _held = self
+            .hold_chat(&task, p.stop_running, p.confirmed.as_deref())
+            .await?;
         can_end(&task)?;
         if !ends_here(&task).await {
             return Err(AgentsError::CloseUnavailable.into());

@@ -10,6 +10,7 @@ use crate::{
         apply::{Change, apply_then},
         fault::Fault,
         model::{ChatProcess, InstructionState},
+        procs::since_tool,
         queue::{decide, mark_sending},
         store::{self as chats, ChatRow, ReadChat},
         submit::Refusal,
@@ -124,8 +125,10 @@ impl AgentsService {
             }
         };
         // One that nobody read is empty: then all that runs is asked about.
-        let baseline = &mut chat.record.baseline;
-        baseline.get_or_insert_with(|| out.baseline.unwrap_or_default());
+        if chat.record.baseline.is_none() {
+            let runs = out.baseline.unwrap_or_default();
+            chat.record.baseline = Some(since_tool(&chat.record, &runs).to_vec());
+        }
         link.instructed = true;
         let before = link.writes.len();
         self.give(id, link, command);

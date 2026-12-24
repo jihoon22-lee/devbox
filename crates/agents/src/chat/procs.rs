@@ -8,11 +8,14 @@ use nix::errno::Errno;
 use std::{
     collections::{BTreeSet, HashMap},
     io,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
 /// The longest line of a process that is shown.
 const LINE: usize = 200;
+/// The flag in `/proc/<pid>/stat` of a process that is about to end (`PF_EXITING`).
+const EXITING: u32 = 4;
 
 pub(crate) struct Proc {
     pub pid: i32,
@@ -22,6 +25,8 @@ pub(crate) struct Proc {
     /// As the kernel calls it (`comm`).
     pub name: String,
     pub command: String,
+    /// It is about to end, and shows its environment to nobody any more.
+    exiting: bool,
 }
 
 impl Proc {
@@ -62,10 +67,11 @@ fn process(proc_root: &Path, pid: i32) -> io::Result<Option<Proc>> {
         let fields: Vec<&str> = rest.split_whitespace().collect();
         let ended = matches!(*fields.first()?, "Z" | "X");
         let ppid = fields.get(1)?.parse().ok()?;
+        let flags: u32 = fields.get(6)?.parse().ok()?;
         let started = fields.get(19)?.parse().ok()?;
-        Some((name.to_owned(), ended, ppid, started))
+        Some((name.to_owned(), ended, ppid, flags, started))
     });
-    let Some((name, ended, ppid, started)) = read else {
+    let Some((name, ended, ppid, flags, started)) = read else {
         return Err(io::ErrorKind::InvalidData.into());
     };
     if ended {
@@ -83,6 +89,7 @@ fn process(proc_root: &Path, pid: i32) -> io::Result<Option<Proc>> {
             command
         },
         name,
+        exiting: flags & EXITING != 0,
     }))
 }
 
@@ -120,22 +127,39 @@ pub(crate) fn of_scopes(proc_root: &Path, cgroups: &[PathBuf]) -> io::Result<Vec
     processes(proc_root, pids)
 }
 
-/// The processes whose environment names this task of this instance, for a task without scopes.
-pub(crate) fn of_task(proc_root: &Path, instance: &str, id: &str) -> io::Result<Vec<Proc>> {
+/// The processes of a task without scopes.
+pub(crate) struct Named {
+    /// Those whose environment names this task of this instance.
+    pub procs: Vec<Proc>,
+    /// There can be more: a process of this user that does not show its environment started since
+    /// the first of them, in the same cgroup. Older ones, and those of a login or a container, are
+    /// always there.
+    pub hidden: bool,
+}
+
+/// `user`: whose processes are read.
+pub(crate) fn of_task(proc_root: &Path, instance: &str, id: &str, user: u32) -> io::Result<Named> {
     let wanted = [
         format!("DEVBOX_AGENT_ID={id}"),
         format!("DEVBOX_INSTANCE={instance}"),
     ];
-    let mut pids = BTreeSet::new();
+    let (mut pids, mut closed) = (BTreeSet::new(), BTreeSet::new());
     for entry in std::fs::read_dir(proc_root)? {
         let name = entry?.file_name();
         let Some(pid) = name.to_str().and_then(|name| name.parse().ok()) else {
             continue;
         };
-        let environ = match std::fs::read(proc_root.join(name).join("environ")) {
+        let folder = proc_root.join(name);
+        let environ = match std::fs::read(folder.join("environ")) {
             Ok(environ) => environ,
-            // Another user's.
-            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => continue,
+            // Another user's, or one of this user's that hides it.
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                let found = unless_ended(std::fs::metadata(folder))?;
+                if found.is_some_and(|found| found.uid() == user) {
+                    closed.insert(pid);
+                }
+                continue;
+            }
             Err(error) if ended(&error) => continue,
             Err(error) => return Err(error),
         };
@@ -147,7 +171,19 @@ pub(crate) fn of_task(proc_root: &Path, instance: &str, id: &str) -> io::Result<
             pids.insert(pid);
         }
     }
-    processes(proc_root, pids)
+    let procs = processes(proc_root, pids)?;
+    let mut hidden = false;
+    if let Some(first) = procs.first() {
+        let cgroup = |proc: &Proc| {
+            let path = proc_root.join(proc.pid.to_string()).join("cgroup");
+            unless_ended(std::fs::read(path))
+        };
+        let of_task = cgroup(first)?;
+        for proc in processes(proc_root, closed)? {
+            hidden |= proc.started >= first.started && !proc.exiting && cgroup(&proc)? == of_task;
+        }
+    }
+    Ok(Named { procs, hidden })
 }
 
 /// What is not work among the processes of a task.
@@ -156,7 +192,7 @@ pub(crate) struct Own<'a> {
     pub task: &'a str,
     /// The tool of the present generation.
     pub tool: Option<(i32, u64)>,
-    /// What ran before the first instruction.
+    /// What the tool had started before the first instruction.
     pub baseline: &'a [(i32, u64)],
     pub helpers: &'a [Helper],
 }
@@ -182,7 +218,7 @@ enum Below<'a> {
 }
 
 /// The processes that are work: neither the host, its shells and the tool, nor what the tool
-/// keeps for itself, nor what ran before the first instruction.
+/// keeps for itself, nor what it had started before the first instruction.
 pub(crate) fn work<'p>(procs: &'p [Proc], own: &Own<'_>) -> Vec<&'p Proc> {
     let by_pid: HashMap<i32, &Proc> = procs.iter().map(|proc| (proc.pid, proc)).collect();
     let is_own = |proc: &'p Proc| {
@@ -219,14 +255,25 @@ pub(crate) fn work<'p>(procs: &'p [Proc], own: &Own<'_>) -> Vec<&'p Proc> {
         .collect()
 }
 
-/// What ran before the first instruction, among it `now`, the present generation's processes:
-/// all of them as long as the open tool was given none.
+/// What the tool had started before the first instruction. As long as the open tool was given none
+/// that is all it has started among `now`, the present generation's processes.
 pub(crate) fn baseline<'a>(record: &'a ChatRecord, now: &'a [(i32, u64)]) -> &'a [(i32, u64)] {
     match &record.baseline {
         Some(baseline) => baseline,
-        None if record.process == ChatProcess::On => now,
+        None if record.process == ChatProcess::On => since_tool(record, now),
         None => &[],
     }
+}
+
+/// Those of `now`, the oldest first, that started with the tool or after it. What is older is of
+/// the preparation, and work of the user. Without a known tool nothing is taken for its own.
+pub(super) fn since_tool<'a>(record: &ChatRecord, now: &'a [(i32, u64)]) -> &'a [(i32, u64)] {
+    let Some((pid, started)) = record.tool_process else {
+        return &[];
+    };
+    // The numbers tell apart what started in the same moment.
+    let older = now.partition_point(|proc| (proc.1, proc.0) < (started, pid));
+    &now[older..]
 }
 
 /// A command line as it is shown: without a token, and with what hides written out.

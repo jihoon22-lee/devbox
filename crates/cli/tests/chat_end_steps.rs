@@ -51,6 +51,12 @@ async fn nothing_opens_while_a_task_ends() {
 
 #[tokio::test]
 async fn a_confirmed_reopening_ends_what_it_named() {
+    reopens_as_confirmed(false).await;
+    reopens_as_confirmed(true).await;
+}
+
+/// `meanwhile`: the tool ended by itself while the user read the list.
+async fn reopens_as_confirmed(meanwhile: bool) {
     let chat = Chat::launched();
     let sleep = json!({"spawn":["sleep","300"]});
     chat.write_script(json!([
@@ -65,19 +71,25 @@ async fn a_confirmed_reopening_ends_what_it_named() {
     let turn = chat.record().await["turn"]["id"].clone();
     let params = json!({"id":id,"generation":1,"what":{"type":"turn","turn":turn}});
     call(&client, "agents.interrupt", params).await;
-    let reopen = |stop: bool| json!({"id":id,"generation":1,"stopRunning":stop});
-    let early = refused(&client, "agents.reopen", reopen(false)).await;
+    let reopen = json!({"id":id,"generation":1});
+    let early = refused(&client, "agents.reopen", reopen.clone()).await;
     assert_eq!(early.0, "agents.turn_running", "it may still stop");
     // As if ten seconds had passed.
     chat.execute("UPDATE agents_chats SET body=json_set(body,'$.stopping',0)")
         .await;
-    let (code, left) = refused(&client, "agents.reopen", reopen(false)).await;
-    assert_eq!(code, "agents.work_running");
+    let (_, left) = refused(&client, "agents.reopen", reopen.clone()).await;
     assert_eq!(left["items"], json!(["sleep 300"]));
+    let reopen = confirmed(&client, "agents.reopen", reopen).await;
     assert!(alive(server));
     assert_eq!(get(&client, &id).await["chat"]["generation"], 1);
+    if meanwhile {
+        let tool = nix::unistd::Pid::from_raw(chat.tools()[0]);
+        nix::sys::signal::kill(tool, nix::sys::signal::Signal::SIGKILL).expect("signal");
+        task_when(&client, &id, |task| task["chat"]["process"] == "off").await;
+        assert!(alive(server), "it was started apart");
+    }
     chat.write_script(json!([]));
-    let task = call(&client, "agents.reopen", reopen(true)).await;
+    let task = call(&client, "agents.reopen", reopen).await;
     assert_eq!(task["chat"]["generation"], 2);
     gone(server).await;
     task_when(&client, &id, |task| task["chat"]["process"] == "on").await;
@@ -205,4 +217,168 @@ async fn a_refused_ending_lets_go() {
     let items = items_when(&client, &id, |items| of_kind(items, "answer").len() == 2).await;
     assert!(notices(&items, "toolEnded").is_empty());
     state(&client, &id, "idle").await;
+}
+
+/// Whether the refusal of what was confirmed once names a turn.
+async fn asked_again(client: &devbox_cli::client::Client, params: &serde_json::Value) -> bool {
+    let (code, detail) = refused(client, "agents.close", params.clone()).await;
+    assert_eq!(code, "agents.work_running");
+    assert_ne!(detail["state"], params["confirmed"]);
+    detail["turn"] == true
+}
+
+#[tokio::test]
+async fn an_instruction_that_went_out_meanwhile_is_asked_about() {
+    let chat = Chat::launched();
+    let gate = chat.daemon.home.path().join("gate");
+    let mut first = held_turn(&gate);
+    first.push(turn_ended());
+    chat.write_script(json!([
+        {"on":"instruct","do":first},
+        {"on":"instruct","do":[accepted(), turn_started()]},
+    ]));
+    let client = chat.daemon.client().await;
+    let id = chat.start(&client, "go").await;
+    turn_open(&chat).await;
+    submit(&client, &id, "next", "queue").await;
+    let close = json!({"id":id,"stopRunning":false});
+    let early = confirmed(&client, "agents.close", close.clone()).await;
+    std::fs::write(&gate, "").expect("gate");
+    chat.rows_when(|rows| rows.contains(&"next:accepted".to_owned()))
+        .await;
+    assert!(
+        asked_again(&client, &early).await,
+        "a turn nobody was shown"
+    );
+    assert_eq!(get(&client, &id).await["state"], "running");
+    assert!(!nothing_runs(&chat));
+    let params = confirmed(&client, "agents.close", close).await;
+    let closed = call(&client, "agents.close", params).await;
+    assert_eq!(closed["state"], "closed");
+    until("nothing runs", || nothing_runs(&chat)).await;
+}
+
+/// The user confirms the list between `before` and `after`, in which nothing new begins.
+async fn stays_confirmed(mut before: Vec<serde_json::Value>, after: Vec<serde_json::Value>) {
+    let chat = Chat::launched();
+    let gate = chat.daemon.home.path().join("gate");
+    let done = gate.with_extension("done");
+    before.extend([json!({"spawn":["sleep","300"]}), json!({"waitFor":gate})]);
+    before.extend(after);
+    before.push(json!({"spawn":["touch", done]}));
+    chat.write_script(on("instruct", before));
+    let client = chat.daemon.client().await;
+    let id = chat.start(&client, "go").await;
+    until("it left a server", || !chat.spawned().is_empty()).await;
+    let server = chat.spawned()[0];
+    let close = json!({"id":id,"stopRunning":false});
+    let left = refused(&client, "agents.close", close.clone()).await.1;
+    assert_eq!((&left["turn"], &left["total"]), (&json!(true), &json!(1)));
+    let params = confirmed(&client, "agents.close", close).await;
+    std::fs::write(&gate, "").expect("gate");
+    until("the tool went on", || done.exists()).await;
+    let closed = call(&client, "agents.close", params).await;
+    assert_eq!(closed["state"], "closed");
+    gone(server).await;
+}
+
+#[tokio::test]
+async fn what_was_shown_may_go_on_and_end() {
+    // On its way, and then its turn.
+    stays_confirmed(vec![], vec![accepted(), turn_started()]).await;
+    // Its turn, and then only what that left.
+    stays_confirmed(vec![accepted(), turn_started()], vec![turn_ended()]).await;
+}
+
+#[tokio::test]
+async fn a_confirmation_does_not_outlive_its_generation() {
+    let chat = Chat::launched();
+    let gate = chat.daemon.home.path().join("gate");
+    let actions = vec![
+        accepted(),
+        turn_started(),
+        json!({"spawn":["sleep","300"]}),
+        turn_ended(),
+        json!({"waitFor":gate}),
+        json!({"exit":0}),
+    ];
+    chat.write_script(on("instruct", actions));
+    let client = chat.daemon.client().await;
+    let id = chat.start(&client, "go").await;
+    state(&client, &id, "idle").await;
+    let close = json!({"id":id,"stopRunning":false});
+    let early = confirmed(&client, "agents.close", close.clone()).await;
+    std::fs::write(&gate, "").expect("gate");
+    task_when(&client, &id, |task| task["chat"]["process"] == "off").await;
+    chat.write_script(json!([]));
+    call(&client, "agents.reopen", json!({"id":id,"generation":1})).await;
+    task_when(&client, &id, |task| task["chat"]["process"] == "on").await;
+    assert!(!asked_again(&client, &early).await, "no turn is open");
+    let server = chat.spawned()[0];
+    assert!(alive(server) && !nothing_runs(&chat));
+    let params = confirmed(&client, "agents.close", close).await;
+    call(&client, "agents.close", params).await;
+    gone(server).await;
+}
+
+/// The tool begins a turn by itself after nothing was found to run and before anything ends.
+async fn begins_meanwhile(method: &str, in_the_project: bool) {
+    let mut chat = Chat::new();
+    let file = |name: &str| chat.daemon.home.path().join(name);
+    let (armed, gate, seen) = (file("armed"), file("gate"), file("seen"));
+    // Only what an ending checks once it holds the conversation counts commits.
+    let git = format!(
+        "#!/bin/sh\ncase \" $* \" in *\" rev-list \"*) if [ -e '{}' ]; then touch '{}'; \
+         while [ ! -e '{}' ]; do sleep 0.02; done; fi;; esac\nexec /usr/bin/git \"$@\"\n",
+        armed.display(),
+        gate.display(),
+        seen.display()
+    );
+    chat.fake("git", &git);
+    let own = json!({"turn":"own","by":"tool","quiet":false});
+    let mut actions = vec![accepted(), turn_started(), turn_ended()];
+    actions.extend([json!({"waitFor":gate}), event("turnStarted", own)]);
+    chat.write_script(on("instruct", actions));
+    chat.daemon.launch();
+    let client = chat.daemon.client().await;
+    let project = project(&chat, &client, &[]).await;
+    let request = if in_the_project {
+        request(json!({"kind":"project","projectId":project}), "synth", "hi")
+    } else {
+        in_worktree(&project)
+    };
+    let id = start(&client, request).await;
+    let task = state(&client, &id, "idle").await;
+    let folder = Path::new(task["workdir"].as_str().expect("work folder"));
+    chat.daemon
+        .git(folder, &["commit", "--allow-empty", "-qm", "work"]);
+    let params = ending(&client, method, &id, false).await;
+    std::fs::write(&armed, "").expect("armed");
+    let (refusal, ()) = tokio::join!(refused(&client, method, params), async {
+        turn_open(&chat).await;
+        std::fs::write(&seen, "").expect("seen");
+    });
+    let (code, detail) = refusal;
+    assert_eq!(code, "agents.work_running", "{method}: {detail}");
+    assert_eq!(detail["turn"], true, "{method}: {detail}");
+    let after = get(&client, &id).await;
+    assert_eq!(
+        (&after["state"], &after["chat"]["process"]),
+        (&json!("running"), &json!("on")),
+        "{method}"
+    );
+    assert!(folder.exists() && !nothing_runs(&chat), "{method}");
+}
+
+#[tokio::test]
+async fn a_turn_that_begins_before_the_end_is_named() {
+    for method in [
+        "agents.merge",
+        "agents.pr",
+        "agents.discard",
+        "agents.rebase",
+    ] {
+        begins_meanwhile(method, false).await;
+    }
+    begins_meanwhile("agents.discard", true).await;
 }

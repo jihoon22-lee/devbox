@@ -372,6 +372,45 @@ async fn a_preparing_conversation_can_be_ended() {
 }
 
 #[tokio::test]
+async fn what_the_preparation_left_is_work() {
+    let chat = Chat::launched();
+    let client = chat.daemon.client().await;
+    let setup = [(".devbox/devbox.toml", "[agent]\nsetup=['sleep 300 &']\n")];
+    let project = project(&chat, &client, &setup).await;
+    // Before the first instruction and after it.
+    for prompt in ["", "hi"] {
+        let mut request = in_worktree(&project);
+        request["prompt"] = json!(prompt);
+        let id = start(&client, request).await;
+        task_when(&client, &id, |task| task["chat"]["process"] == "on").await;
+        state(&client, &id, "idle").await;
+        let sleep = chat.processes("300")[0];
+        assert_eq!(
+            still_runs(&client, "agents.discard", &id).await,
+            json!({"turn":false,"items":["sleep 300"],"total":1,"known":true}),
+            "{prompt}"
+        );
+        assert!(alive(sleep), "{prompt}");
+        ends(&client, "agents.discard", &id, true).await;
+        ended(&chat, sleep).await;
+    }
+}
+
+#[tokio::test]
+async fn what_ignores_the_first_signal_is_ended() {
+    let chat = Chat::launched();
+    let deaf = json!(["sh", "-c", "trap '' TERM; exec sleep 300"]);
+    chat.write_script(on("instruct", leaves(deaf)));
+    let client = chat.daemon.client().await;
+    let id = chat.start(&client, "go").await;
+    state(&client, &id, "idle").await;
+    until("it sleeps", || chat.processes("300").len() == 1).await;
+    let closed = ends(&client, "agents.close", &id, true).await;
+    assert_eq!(closed["state"], "closed");
+    ended(&chat, chat.spawned()[0]).await;
+}
+
+#[tokio::test]
 async fn an_ended_tool_is_not_asked_about() {
     let mut chat = Chat::new();
     chat.fake(

@@ -387,8 +387,9 @@ pub(super) fn sending(c: &Connection, chat: &str) -> rusqlite::Result<bool> {
     )
 }
 
-/// Takes back what waits, in the write that closes its task. Only the rows' state changes, so
-/// that a conversation that cannot be read closes too. A command-line task has nothing of it.
+/// The conversation's part of the write that closes its task: what waits is taken back, and nothing
+/// runs any more, because the processes were ended before. One that cannot be read closes too: of
+/// what waits only the rows' state changes. A command-line task has nothing of it.
 pub(crate) fn withdraw(tx: &Transaction<'_>, task: &mut AgentTask) -> rusqlite::Result<()> {
     if let Some(chat) = &mut task.chat {
         tx.execute(
@@ -396,6 +397,14 @@ pub(crate) fn withdraw(tx: &Transaction<'_>, task: &mut AgentTask) -> rusqlite::
             [&task.id],
         )?;
         chat.waiting = 0;
+        chat.process = ChatProcess::Off;
+        if let ReadChat::Found(mut row) = read(tx, &task.id)?
+            && row.record.process != ChatProcess::Off
+        {
+            row.record.process = ChatProcess::Off;
+            row.record.head += 1;
+            update(tx, &row)?;
+        }
     }
     Ok(())
 }

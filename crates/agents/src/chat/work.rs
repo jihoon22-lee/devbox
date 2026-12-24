@@ -3,7 +3,7 @@
 use super::{
     actor::{ActorMessage, runs},
     model::{ChatProcess, ChatRecord},
-    procs::{self, Own, Proc, host_generation, line, of_scopes, of_task},
+    procs::{self, Named, Own, Proc, host_generation, line, of_scopes, of_task},
     reopen::ReopenFor,
     store::{self as chats, ReadChat},
 };
@@ -12,7 +12,10 @@ use crate::{
     resources::control_group,
     service::{AgentsService, Result},
 };
-use devbox_harness::adapter::{self, Tool};
+use devbox_harness::{
+    adapter::{self, Tool, TurnBy},
+    client::own_uid,
+};
 use devbox_protocol::{Fail, Internal};
 use nix::{
     sys::signal::{Signal, kill},
@@ -33,9 +36,59 @@ const END: Duration = Duration::from_secs(2);
 const PROC: &str = "/proc";
 const CGROUPS: &str = "/sys/fs/cgroup";
 
+/// What a confirmation is bound to. A list of what runs would be another one with every second of
+/// a build.
+struct Shown {
+    generation: u32,
+    /// The instruction that is open or on its way, as the number of those that went out by then.
+    instruction: Option<u64>,
+}
+
+impl Shown {
+    fn text(&self) -> String {
+        let instruction = self.instruction.map(|number| number.to_string());
+        format!("{}:{}", self.generation, instruction.unwrap_or_default())
+    }
+
+    /// Whether who confirmed `state` knew of all that is open or on its way now. What was open
+    /// then may have ended.
+    fn known_to(&self, state: &str) -> bool {
+        let of = state.split_once(':').map(|(generation, _)| generation);
+        match self.instruction {
+            Some(_) => state == self.text(),
+            None => of == Some(self.generation.to_string().as_str()),
+        }
+    }
+}
+
+/// What is stored of a conversation, as far as it can be read.
+struct Stored {
+    generation: u32,
+    record: Option<ChatRecord>,
+    /// An instruction is being sent.
+    sending: bool,
+}
+
+impl Stored {
+    fn shown(&self) -> Shown {
+        let record = self.record.as_ref();
+        let open = record.is_some_and(|record| {
+            let turn = record.turn.as_ref();
+            record.awaiting_turn.is_some() || turn.is_some_and(|turn| turn.by == TurnBy::User)
+        });
+        Shown {
+            generation: self.generation,
+            // Nothing more goes out of a conversation that cannot be read.
+            instruction: (open || self.sending).then(|| record.map_or(0, |record| record.sends)),
+        }
+    }
+}
+
 /// What an end of the conversation's tool would end too.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct StillRunning {
+    /// Names this answer in the request that confirms it.
+    pub state: String,
     /// A turn is open, or an instruction is on its way.
     pub turn: bool,
     pub items: Vec<String>,
@@ -50,6 +103,8 @@ pub(super) struct Processes {
     all: Vec<Proc>,
     /// Those of the generation that was asked for.
     pub(super) now: Vec<(i32, u64)>,
+    /// There may be more of them.
+    hidden: bool,
 }
 
 async fn blocking<T: Send + 'static>(
@@ -108,7 +163,11 @@ impl AgentsService {
             let now = all.iter().map(Proc::id).collect();
             all.extend(of_scopes(PROC.as_ref(), &before)?);
             all.sort_by_key(|proc| (proc.started, proc.pid));
-            Ok(Processes { all, now })
+            Ok(Processes {
+                all,
+                now,
+                hidden: false,
+            })
         })
         .await
     }
@@ -118,7 +177,10 @@ impl AgentsService {
     async fn by_environment(&self, id: &str, generation: u32) -> Result<Processes> {
         let (instance, task) = (self.paths.instance.as_str().to_owned(), id.to_owned());
         blocking(move || {
-            let mut all = of_task(PROC.as_ref(), &instance, &task)?;
+            let Named {
+                procs: mut all,
+                hidden,
+            } = of_task(PROC.as_ref(), &instance, &task, own_uid())?;
             // A daemon that was started from within the task is no work of it.
             all.retain(|proc| u32::try_from(proc.pid) != Ok(std::process::id()));
             let host = all
@@ -129,30 +191,37 @@ impl AgentsService {
                 .iter()
                 .filter(|proc| host.is_some_and(|host| proc.started >= host));
             let now = present.map(Proc::id).collect();
-            Ok(Processes { all, now })
+            Ok(Processes { all, now, hidden })
         })
         .await
     }
 
-    pub(crate) async fn still_running(&self, task: &AgentTask) -> StillRunning {
+    async fn stored(&self, task: &AgentTask) -> Stored {
         let id = task.id.clone();
         let read = self
             .db
             .read(move |tx| Ok((chats::read(tx, &id)?, chats::sending(tx, &id)?)))
             .await;
-        let (chat, sending) = match read {
-            Ok((ReadChat::Found(chat), sending)) => (Some(chat), sending),
-            Ok((_, sending)) => (None, sending),
-            Err(_) => (None, false),
-        };
-        let readable = chat.is_some();
-        let (generation, record) = match chat {
-            Some(chat) => (chat.generation, chat.record),
-            None => (
-                task.chat.map_or(0, |chat| chat.generation),
-                ChatRecord::default(),
-            ),
-        };
+        match read {
+            Ok((ReadChat::Found(chat), sending)) => Stored {
+                generation: chat.generation,
+                record: Some(chat.record),
+                sending,
+            },
+            read => Stored {
+                generation: task.chat.map_or(0, |chat| chat.generation),
+                record: None,
+                sending: read.is_ok_and(|(_, sending)| sending),
+            },
+        }
+    }
+
+    pub(crate) async fn still_running(&self, task: &AgentTask) -> StillRunning {
+        let stored = self.stored(task).await;
+        let state = stored.shown().text();
+        let (generation, sending) = (stored.generation, stored.sending);
+        let readable = stored.record.is_some();
+        let record = stored.record.unwrap_or_default();
         let tool = crate::profile::resolve(&self.profiles, &task.profile)
             .and_then(|profile| crate::profile::chat_family(&profile))
             .map(adapter::tool);
@@ -161,12 +230,13 @@ impl AgentsService {
         // Without its profile nobody knows whether the tool tells of its work.
         let told = tool.is_some_and(|tool| !tool.features().work) || record.work.is_some();
         let known = readable
-            && processes.is_ok()
+            && processes.as_ref().is_ok_and(|found| !found.hidden)
             && record.process != ChatProcess::Unknown
             && (!on || told);
         let processes = processes.unwrap_or(Processes {
             all: Vec::new(),
             now: Vec::new(),
+            hidden: false,
         });
         let own = Own {
             instance: self.paths.instance.as_str(),
@@ -187,6 +257,7 @@ impl AgentsService {
                 .map(|work| work.command.as_str()),
         );
         StillRunning {
+            state,
             turn: record.turn.is_some() || record.awaiting_turn.is_some() || sending,
             items: lines.iter().take(NAMED).copied().map(line).collect(),
             total: u32::try_from(lines.len()).unwrap_or(u32::MAX),
@@ -196,11 +267,18 @@ impl AgentsService {
 
     /// The first step of every ending: from now on nothing of this conversation opens, sends or
     /// changes until the value is dropped. What still runs, or is not known, refuses it unless
-    /// the user has confirmed that it ends. A command-line task is not held.
-    pub(crate) async fn hold_chat(&self, task: &AgentTask, stop_running: bool) -> Result<HeldChat> {
+    /// the user has confirmed that it ends: `confirmed` is the `state` of that refusal. A
+    /// command-line task is not held.
+    pub(crate) async fn hold_chat(
+        &self,
+        task: &AgentTask,
+        stop_running: bool,
+        confirmed: Option<&str>,
+    ) -> Result<HeldChat> {
         if task.mode != AgentMode::Chat {
             return Ok(HeldChat {
                 stop_running,
+                asked: true,
                 held: None,
             });
         }
@@ -209,40 +287,50 @@ impl AgentsService {
         self.chats
             .ask(&task.id, |reply| ActorMessage::Hold { until, reply })
             .await?;
+        let asked = match confirmed {
+            Some(state) if stop_running => self.stored(task).await.shown().known_to(state),
+            _ => false,
+        };
         let held = HeldChat {
             stop_running,
+            asked,
             held: Some(Held {
                 service,
                 id: task.id.clone(),
                 _lets_go: lets_go,
             }),
         };
-        if !stop_running {
-            let left = self.still_running(task).await;
-            let StillRunning {
-                turn,
-                items,
-                total,
-                known,
-            } = left;
-            if turn || total > 0 || !known {
-                // How many alone: a command line can hold a secret.
-                tracing::info!(agent = %task.id, turn, total, known, "what still runs is named first");
-                return Err(AgentsError::WorkRunning {
-                    state: task
-                        .chat
-                        .as_ref()
-                        .map_or(0, |chat| chat.generation)
-                        .to_string(),
-                    turn,
-                    items,
-                    total,
-                    known,
-                }
-                .into());
-            }
-        }
+        self.look_again(&held, task).await?;
         Ok(held)
+    }
+
+    /// Refuses with what still runs, unless the user was asked about it. Where an ending reads for
+    /// a while after it has taken hold, it looks once more right before it ends anything: the tool
+    /// can begin a turn by itself.
+    pub(crate) async fn look_again(&self, held: &HeldChat, task: &AgentTask) -> Result<()> {
+        if held.asked {
+            return Ok(());
+        }
+        let StillRunning {
+            state,
+            turn,
+            items,
+            total,
+            known,
+        } = self.still_running(task).await;
+        if !turn && total == 0 && known {
+            return Ok(());
+        }
+        // How many alone: a command line can hold a secret.
+        tracing::info!(agent = %task.id, turn, total, known, "what still runs is named first");
+        Err(AgentsError::WorkRunning {
+            state,
+            turn,
+            items,
+            total,
+            known,
+        }
+        .into())
     }
 
     /// Ends every process of a conversation, of all its generations: what its tools started
@@ -251,29 +339,43 @@ impl AgentsService {
         if self.use_scope {
             return self.stop_scopes(id).await;
         }
-        let mut left = self.processes(id, 0).await?.all;
-        for signal in [Signal::SIGTERM, Signal::SIGKILL] {
-            for proc in left.iter().filter(|proc| runs(proc.id())) {
-                let _ = kill(Pid::from_raw(proc.pid), signal);
-            }
-            let deadline = Instant::now() + END;
-            while !left.is_empty() && Instant::now() < deadline {
-                sleep(Duration::from_millis(20)).await;
-                left = self.processes(id, 0).await?.all;
-            }
-        }
-        if left.is_empty() {
-            return Ok(());
-        }
-        Err(Fail::Internal(
-            "a process of a conversation is still alive after stop".into(),
-        ))
+        let left = self.processes(id, 0).await?.all;
+        end_all(left, || async { Ok(self.processes(id, 0).await?.all) }).await
     }
+}
+
+/// Ends the processes of `left` and those that `list` finds meanwhile. When it cannot be read,
+/// what was found last is still ended.
+pub(super) async fn end_all<L: Future<Output = Result<Vec<Proc>>>>(
+    mut left: Vec<Proc>,
+    list: impl Fn() -> L,
+) -> Result<()> {
+    for signal in [Signal::SIGTERM, Signal::SIGKILL] {
+        for proc in left.iter().filter(|proc| runs(proc.id())) {
+            let _ = kill(Pid::from_raw(proc.pid), signal);
+        }
+        let deadline = Instant::now() + END;
+        while !left.is_empty() && Instant::now() < deadline {
+            sleep(Duration::from_millis(20)).await;
+            match list().await {
+                Ok(found) => left = found,
+                Err(_) => left.retain(|proc| runs(proc.id())),
+            }
+        }
+    }
+    if left.is_empty() {
+        return Ok(());
+    }
+    Err(Fail::Internal(
+        "a process of a conversation is still alive after stop".into(),
+    ))
 }
 
 /// A conversation that waits for whoever ends or reopens it. Dropping it lets go.
 pub(crate) struct HeldChat {
     stop_running: bool,
+    /// The user has confirmed the end of what runs, or it is a command-line task.
+    asked: bool,
     /// `None` for a command-line task.
     held: Option<Held>,
 }

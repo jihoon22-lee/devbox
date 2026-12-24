@@ -13,8 +13,8 @@ async fn reopen(client: &devbox_cli::client::Client, id: &str, generation: u32) 
 
 /// The same for one whose tool has to be ended first, once the user has said yes to that.
 async fn reopen_confirmed(client: &devbox_cli::client::Client, id: &str, generation: u32) -> Value {
-    assert_eq!(refusal(client, id, generation).await, "agents.work_running");
-    let params = json!({"id":id,"generation":generation,"stopRunning":true});
+    let params = json!({"id":id,"generation":generation});
+    let params = confirmed(client, "agents.reopen", params).await;
     call(client, "agents.reopen", params).await
 }
 
@@ -452,7 +452,9 @@ async fn what_cannot_be_opened_says_so() {
 /// Binds the socket of generation 1 in a process of its own that only refuses the protocol, with
 /// the command line of a host of this task and generation.
 const FOREIGN_HOST: &str = r#"
-import json, socket, struct, sys
+import json, os, signal, socket, struct, sys
+if "DEAF" in os.environ:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
 server = socket.socket(socket.AF_UNIX)
 server.bind(sys.argv[1])
 server.listen()
@@ -485,11 +487,16 @@ async fn unknown(client: &devbox_cli::client::Client, id: &str) {
     task_when(client, id, |task| task["chat"]["process"] == "unknown").await;
 }
 
-/// A host of another protocol is told to end by the signal alone.
-async fn a_host_of_another_protocol() {
+/// A host of another protocol is told to end by the signal alone. One that is `deaf` to it is
+/// ended with the processes of the task, which the user has confirmed.
+async fn a_host_of_another_protocol(deaf: bool) {
     let mut chat = Chat::launched();
     let (id, socket) = without_its_host(&mut chat).await;
-    let mut host = std::process::Command::new("python3")
+    let mut host = std::process::Command::new("python3");
+    if deaf {
+        host.env("DEAF", "1").env("DEVBOX_AGENT_ID", &id);
+    }
+    let mut host = host
         .args(["-I", "-c", FOREIGN_HOST])
         .arg(&socket)
         .args(["--instance", &chat.daemon.instance, "agent-host"])
@@ -512,7 +519,8 @@ async fn a_host_of_another_protocol() {
         assert!(std::time::Instant::now() < patience, "the host has ended");
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     };
-    assert_eq!(ended.signal(), Some(15), "it was told to end");
+    let signal = if deaf { 9 } else { 15 };
+    assert_eq!(ended.signal(), Some(signal), "deaf: {deaf}");
 }
 
 /// A host of this version that cannot be taken up, because what is stored of the adapter is of
@@ -563,7 +571,8 @@ async fn a_host_that_never_leaves() {
     chat.relaunch();
     let client = chat.daemon.client().await;
     unknown(&client, &id).await;
-    let confirmed = json!({"id":id,"generation":1,"stopRunning":true});
+    let asked = json!({"id":id,"generation":1});
+    let confirmed = confirmed(&client, "agents.reopen", asked).await;
     let (code, _) = refused(&client, "agents.reopen", confirmed.clone()).await;
     assert_eq!(code, "agents.old_process");
     fake.abort();
@@ -575,7 +584,8 @@ async fn a_host_that_never_leaves() {
 
 #[tokio::test]
 async fn a_conversation_with_a_process_of_before_can_be_opened_again() {
-    a_host_of_another_protocol().await;
+    a_host_of_another_protocol(false).await;
+    a_host_of_another_protocol(true).await;
     a_host_that_cannot_be_taken_up().await;
     a_host_that_never_leaves().await;
 }

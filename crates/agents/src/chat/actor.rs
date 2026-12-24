@@ -60,7 +60,7 @@ pub(crate) enum ActorMessage {
     Launch {
         reply: oneshot::Sender<Result<()>>,
     },
-    /// Without a task in its answer there is a tool to end first, which only `ReopenHeld` does.
+    /// Without a task in its answer there is something to end first, which only `ReopenHeld` does.
     Reopen {
         request: ReopenChat,
         reply: oneshot::Sender<Result<Option<AgentTask>>>,

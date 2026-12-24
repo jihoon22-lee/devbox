@@ -4,7 +4,7 @@ use super::{
     model::{ChatProcess, ChatRecord},
     procs::*,
 };
-use devbox_harness::adapter::Helper;
+use devbox_harness::{adapter::Helper, client::own_uid};
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
@@ -46,6 +46,7 @@ impl Tree {
         fs::write(folder.join("stat"), stat).expect("stat");
         let words = command.replace(' ', "\0") + "\0";
         fs::write(folder.join("cmdline"), words).expect("cmdline");
+        fs::write(folder.join("cgroup"), "0::/one\n").expect("cgroup");
     }
     fn environ(&self, pid: i32, variables: &[&str]) {
         let path = self.proc().join(pid.to_string()).join("environ");
@@ -146,18 +147,48 @@ fn without_a_scope_both_variables_name_the_task() {
     let longer = format!("{id}0");
     tree.process(18, 1, "sleep", "sleep 300");
     tree.environ(18, &[&longer, "DEVBOX_INSTANCE=test-a"]);
-    // Another user's process does not say what it was started with.
-    tree.process(19, 1, "sleep", "sleep 300");
-    tree.environ(19, &["A=1"]);
-    let closed = tree.proc().join("19/environ");
-    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).expect("mode");
     // One that ended meanwhile.
     fs::create_dir(tree.proc().join("20")).expect("process");
-    let read = || of_task(&tree.proc(), "test-a", TASK);
-    assert_eq!(pids(&read().expect("read")), [10, 17]);
+    let read = || of_task(&tree.proc(), "test-a", TASK, own_uid());
+    assert_eq!(pids(&read().expect("read").procs), [10, 17]);
     fs::create_dir(tree.proc().join("20/environ")).expect("environ");
     assert!(read().is_err(), "neither gone nor another user's");
-    assert!(of_task(Path::new("/nowhere"), "test-a", TASK).is_err());
+    assert!(of_task(Path::new("/nowhere"), "test-a", TASK, own_uid()).is_err());
+}
+
+#[test]
+fn a_process_that_hides_its_environment_is_not_known() {
+    let tree = Tree::new();
+    let closed = |pid| {
+        tree.process(pid, 1, "ssh-agent", "ssh-agent");
+        tree.environ(pid, &["A=1"]);
+        let environ = tree.proc().join(pid.to_string()).join("environ");
+        fs::set_permissions(environ, fs::Permissions::from_mode(0o000)).expect("mode");
+    };
+    let read = |user| {
+        let read = of_task(&tree.proc(), "test-a", TASK, user).expect("read");
+        (pids(&read.procs), read.hidden)
+    };
+    // Nothing of the task was found, and the session of the user is older than all of it.
+    closed(9);
+    assert_eq!(read(own_uid()), (vec![], false));
+    let id = format!("DEVBOX_AGENT_ID={TASK}");
+    tree.process(10, 1, "sleep", "sleep 300");
+    tree.environ(10, &[&id, "DEVBOX_INSTANCE=test-a"]);
+    assert_eq!(read(own_uid()), (vec![10], false));
+    // One in a container, and one that is about to end.
+    closed(11);
+    let file = |pid: i32, name| tree.proc().join(pid.to_string()).join(name);
+    fs::write(file(11, "cgroup"), "0::/other\n").expect("cgroup");
+    closed(12);
+    let stat = fs::read_to_string(file(12, "stat")).expect("stat");
+    let ending = stat.replacen("S 1 0 0 0 0 0 ", "R 1 0 0 0 0 4194308 ", 1);
+    assert_ne!(stat, ending);
+    fs::write(file(12, "stat"), ending).expect("stat");
+    assert_eq!(read(own_uid()), (vec![10], false));
+    closed(13);
+    assert_eq!(read(own_uid()), (vec![10], true));
+    assert_eq!(read(own_uid() + 1), (vec![10], false), "another user's");
 }
 
 #[test]
@@ -193,6 +224,7 @@ fn only_what_came_after_the_first_instruction_is_work() {
     let left_of = |process, stored: Option<Vec<(i32, u64)>>| {
         let record = ChatRecord {
             process,
+            tool_process: Some((20, 2000)),
             baseline: stored,
             ..Default::default()
         };
@@ -211,6 +243,29 @@ fn only_what_came_after_the_first_instruction_is_work() {
     assert_eq!(left_of(ChatProcess::Off, Some(vec![(30, 3000)])), [31]);
     // Its number was given to another process.
     assert_eq!(left_of(ChatProcess::On, Some(vec![(30, 2999)])), [30, 31]);
+}
+
+#[test]
+fn what_the_preparation_left_is_work() {
+    let tree = hosted();
+    tree.process(15, 1, "node", "node server.js");
+    tree.process(30, 20, "node", "node mcp-server.js");
+    tree.holds("", &[10, 15, 20, 30]);
+    let procs = tree.read();
+    let now: Vec<_> = procs.iter().map(Proc::id).collect();
+    let mut record = ChatRecord {
+        process: ChatProcess::On,
+        tool_process: Some((20, 2000)),
+        ..Default::default()
+    };
+    let mut own = own(&[]);
+    own.baseline = baseline(&record, &now);
+    assert_eq!(left(&procs, &own), [15]);
+    // The clock is too coarse to tell the last of the preparation from the tool.
+    let now = [(15, 1500), (19, 2000), (20, 2000), (21, 2000)];
+    assert_eq!(baseline(&record, &now), [(20, 2000), (21, 2000)]);
+    record.tool_process = None;
+    assert!(baseline(&record, &now).is_empty(), "nobody knows its tool");
 }
 
 #[test]

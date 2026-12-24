@@ -158,7 +158,9 @@ impl AgentsService {
         let id = p.id.as_str();
         let _guard = self.actions.lock().await;
         let task = self.get(id).await?;
-        let _held = self.hold_chat(&task, p.stop_running).await?;
+        let held = self
+            .hold_chat(&task, p.stop_running, p.confirmed.as_deref())
+            .await?;
         let base_branch = task.base()?;
         open(&task)?;
         let (project, wt, branch) = self.owned_worktree(&task).await?;
@@ -203,6 +205,7 @@ impl AgentsService {
             }
             .into());
         }
+        self.look_again(&held, &task).await?;
         self.quiesce(&task).await?;
         self.record_quiesced(id).await?;
         self.owned_worktree(&task).await?;
@@ -294,7 +297,9 @@ impl AgentsService {
     pub async fn merge(&self, p: MergeAgent) -> Result<AgentTask> {
         let _guard = self.actions.lock().await;
         let task = self.get(&p.id).await?;
-        let _held = self.hold_chat(&task, p.stop_running).await?;
+        let held = self
+            .hold_chat(&task, p.stop_running, p.confirmed.as_deref())
+            .await?;
         let base_branch = task.base()?;
         open(&task)?;
         let message = p
@@ -341,6 +346,7 @@ impl AgentsService {
                 .mutation_failure(&task, repo, devbox_git::GitError::StateChanged)
                 .await);
         }
+        self.look_again(&held, &task).await?;
         self.quiesce_confirmed_review(&task, repo, &wt, &branch, &p.expect)
             .await?;
         let merged = devbox_git::mutate::merge_into_at(
@@ -382,7 +388,9 @@ impl AgentsService {
     pub async fn pr(&self, p: PrAgent) -> Result<AgentTask> {
         let _guard = self.actions.lock().await;
         let task = self.get(&p.id).await?;
-        let _held = self.hold_chat(&task, p.stop_running).await?;
+        let held = self
+            .hold_chat(&task, p.stop_running, p.confirmed.as_deref())
+            .await?;
         let base_branch = task.base()?;
         open(&task)?;
         crate::limits::pr_title(p.title.as_deref().unwrap_or(&task.title))?;
@@ -421,6 +429,7 @@ impl AgentsService {
                     .join("\n")
             )
         });
+        self.look_again(&held, &task).await?;
         self.quiesce_confirmed_review(&task, repo, &wt, &branch, &p.expect)
             .await?;
         let result = devbox_git::mutate::push_and_pr_at(

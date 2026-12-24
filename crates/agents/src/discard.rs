@@ -24,7 +24,9 @@ impl AgentsService {
         let hashed = self.hash_for_discard(&p).await;
         let _guard = self.actions.lock().await;
         let task = self.get(&p.id).await?;
-        let _held = self.hold_chat(&task, p.stop_running).await?;
+        let held = self
+            .hold_chat(&task, p.stop_running, p.confirmed.as_deref())
+            .await?;
         let base_branch = task.base()?;
         can_end(&task)?;
         if task.worktree_path.is_none() && task.branch.is_none() {
@@ -64,6 +66,7 @@ impl AgentsService {
                 }
                 .into());
             }
+            self.look_again(&held, &task).await?;
             self.quiesce(&task).await?;
             self.record_quiesced(&task.id).await?;
             let current_head = devbox_git::run::resolve(&repo, "HEAD")
@@ -112,6 +115,7 @@ impl AgentsService {
         let snapshot = self.authorize_teardown(&task, &project).await?;
         // Asked before anything stops, so a refused discard leaves the task running.
         self.require_unused_folder(&task, &wt).await?;
+        self.look_again(&held, &task).await?;
         self.quiesce(&task).await?;
         self.record_quiesced(&task.id).await?;
         // The agent and its processes are stopped: the head, branch and folder must still be what

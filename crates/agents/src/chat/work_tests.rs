@@ -2,9 +2,10 @@
 
 use super::{
     model::*,
+    procs::of_task,
     store::{self as chats, InstructionRow},
     test_fixture::Fixture,
-    work::HeldChat,
+    work::{HeldChat, end_all},
 };
 use crate::{
     model::{AgentMode, AgentUsage, AgentsError, Tokens},
@@ -12,7 +13,10 @@ use crate::{
     state::{AgentState, CloseHow},
     store,
 };
-use devbox_harness::adapter::{ChatContent, TurnBy};
+use devbox_harness::{
+    adapter::{ChatContent, TurnBy},
+    client::own_uid,
+};
 use devbox_protocol::Fail;
 use std::{future::Future, pin::pin, time::Duration};
 use tokio::time::timeout;
@@ -32,9 +36,32 @@ async fn conversations() -> Fixture {
     f
 }
 
-async fn hold(f: &Fixture, id: &str, stop_running: bool) -> Result<HeldChat> {
+async fn hold(f: &Fixture, id: &str, confirmed: Option<&str>) -> Result<HeldChat> {
     let task = f.svc.get(id).await.expect("task");
-    f.svc.hold_chat(&task, stop_running).await
+    f.svc.hold_chat(&task, confirmed.is_some(), confirmed).await
+}
+
+/// The `state` of the refusal that names an open turn.
+async fn shown(f: &Fixture, id: &str) -> String {
+    match hold(f, id, None).await.err().expect("a turn is open") {
+        Fail::Domain(AgentsError::WorkRunning {
+            state,
+            turn: true,
+            total: 0,
+            known: true,
+            ..
+        }) => state,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn turn(by: TurnBy) -> Option<OpenTurn> {
+    Some(OpenTurn {
+        id: "t".into(),
+        by,
+        quiet: false,
+        started_ms: 1,
+    })
 }
 
 async fn paused(f: &Fixture, id: &str) -> Result<ChatQueue> {
@@ -56,9 +83,9 @@ const SOON: Duration = Duration::from_secs(10);
 #[tokio::test]
 async fn a_held_conversation_answers_once_it_is_let_go() {
     let f = conversations().await;
-    let held = hold(&f, "a", true).await.expect("held");
+    let held = hold(&f, "a", None).await.expect("held");
     let mut asked = pin!(paused(&f, "a"));
-    let mut second = pin!(hold(&f, "a", true));
+    let mut second = pin!(hold(&f, "a", None));
     assert!(waits(&mut asked).await);
     assert!(waits(&mut second).await, "one holds it at a time");
     paused(&f, "b").await.expect("another is not held");
@@ -79,40 +106,65 @@ async fn a_held_conversation_answers_once_it_is_let_go() {
 async fn a_refused_or_cut_off_hold_lets_go() {
     let f = conversations().await;
     f.write("a", |_, chat, _| {
-        chat.record.turn = Some(OpenTurn {
-            id: "t".into(),
-            by: TurnBy::User,
-            quiet: false,
-            started_ms: 1,
-        });
+        chat.record.turn = turn(TurnBy::User);
         Ok(())
     })
     .await;
-    let refused = hold(&f, "a", false).await.err().expect("a turn is open");
-    assert!(
-        matches!(
-            refused,
-            Fail::Domain(AgentsError::WorkRunning {
-                turn: true,
-                total: 0,
-                known: true,
-                ..
-            })
-        ),
-        "{refused:?}"
-    );
-    let first = hold(&f, "a", true).await.expect("held");
+    let state = shown(&f, "a").await;
+    let first = hold(&f, "a", Some(&state)).await.expect("held");
     // Nobody waits for this one any more when its turn comes.
-    assert!(waits(hold(&f, "a", true)).await);
+    assert!(waits(hold(&f, "a", Some(&state))).await);
     drop(first);
     let answered = timeout(SOON, paused(&f, "a")).await.expect("answered");
     answered.expect("done");
 }
 
 #[tokio::test]
+async fn a_confirmation_covers_the_instruction_it_was_shown() {
+    let f = conversations().await;
+    let set = async |sends: u64, open: Option<OpenTurn>, awaiting: Option<&'static str>| {
+        f.write("a", move |_, chat, _| {
+            chat.record.sends = sends;
+            chat.record.turn = open;
+            chat.record.awaiting_turn = awaiting.map(str::to_owned);
+            Ok(())
+        })
+        .await;
+    };
+    set(1, None, Some("one")).await;
+    let on_its_way = shown(&f, "a").await;
+    set(1, turn(TurnBy::User), None).await;
+    let open = shown(&f, "a").await;
+    set(1, turn(TurnBy::Tool), None).await;
+    let without = shown(&f, "a").await;
+    let covers = async |state: &str| hold(&f, "a", Some(state)).await.is_ok();
+    // Instruction 1 has had its turn, and only the tool's own is open.
+    for state in [&on_its_way, &open, &without] {
+        assert!(covers(state).await, "{state}");
+    }
+    set(1, turn(TurnBy::User), None).await;
+    assert!(covers(&on_its_way).await, "its turn has begun");
+    assert!(!covers(&without).await, "it was not shown");
+    for (next, awaiting) in [(turn(TurnBy::User), None), (None, Some("two"))] {
+        set(2, next, awaiting).await;
+        for state in [&on_its_way, &open, &without] {
+            assert!(!covers(state).await, "{state}");
+        }
+    }
+    for nothing in ["", "1", "2:1"] {
+        assert!(!covers(nothing).await, "{nothing}");
+    }
+    let task = f.svc.get("a").await.expect("task");
+    let bare = f.svc.hold_chat(&task, true, None).await;
+    assert!(bare.is_err(), "a yes to nothing in particular");
+    set(2, None, None).await;
+    assert!(covers("").await, "nothing runs");
+}
+
+#[tokio::test]
 async fn a_task_closed_under_its_hold_takes_nothing_more() {
     let f = conversations().await;
-    let held = hold(&f, "a", true).await.expect("held");
+    let held = hold(&f, "a", None).await.expect("held");
     let mut asked = pin!(paused(&f, "a"));
     assert!(waits(&mut asked).await);
     close(&f, "a").await;
@@ -202,7 +254,68 @@ async fn a_command_line_task_is_not_held() {
     let stored = f.svc.db.write(move |tx| store::put(tx, &row));
     stored.await.expect("owned write");
     // It has no actor to ask, and nothing of it is looked at.
-    f.svc.hold_chat(&task, false).await.expect("nothing to do");
+    for confirmed in [None, Some("x")] {
+        let held = f.svc.hold_chat(&task, confirmed.is_some(), confirmed).await;
+        let held = held.expect("nothing to do");
+        let again = f.svc.look_again(&held, &task).await;
+        again.expect("nor again");
+    }
+}
+
+#[tokio::test]
+async fn nothing_runs_in_a_closed_conversation() {
+    let f = conversations().await;
+    for id in ["a", "b"] {
+        // Its host stayed when it was told to end.
+        f.write(id, |_, chat, _| {
+            chat.record.process = ChatProcess::Unknown;
+            Ok(())
+        })
+        .await;
+    }
+    let broken = "UPDATE agents_chats SET body='{' WHERE id='b'";
+    let broken = f.svc.db.write(move |tx| tx.execute_batch(broken));
+    broken.await.expect("owned write");
+    let before = f.row("a").await.record;
+    for id in ["a", "b"] {
+        close(&f, id).await;
+        let task = f.svc.get(id).await.expect("task");
+        assert_eq!(task.chat.expect("summary").process, ChatProcess::Off);
+    }
+    let after = f.row("a").await.record;
+    assert_eq!(after.process, ChatProcess::Off);
+    assert_eq!(after.head, before.head + 1);
+}
+
+/// The process ignores SIGTERM too.
+#[tokio::test]
+async fn what_was_found_is_ended_when_the_next_list_fails() {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let mut child = std::process::Command::new("sh")
+        .args(["-c", "trap '' TERM; echo; exec sleep 300"])
+        .env("DEVBOX_AGENT_ID", &id)
+        .env("DEVBOX_INSTANCE", "test-a")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("child");
+    let mut ready = [0];
+    let mut told = child.stdout.take().expect("output");
+    std::io::Read::read_exact(&mut told, &mut ready).expect("the trap is set");
+    let found = of_task("/proc".as_ref(), "test-a", &id, own_uid());
+    let ended = match found {
+        Ok(found) if found.procs.len() == 1 => {
+            let list = || async { Err(Fail::Internal("no list".into())) };
+            end_all(found.procs, list).await
+        }
+        _ => Err(Fail::Internal("the child was not found".into())),
+    };
+    let _ = child.kill();
+    let status = child.wait().expect("child");
+    ended.expect("ended");
+    assert_eq!(
+        std::os::unix::process::ExitStatusExt::signal(&status),
+        Some(9)
+    );
 }
 
 #[tokio::test]
