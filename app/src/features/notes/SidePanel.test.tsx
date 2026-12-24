@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { activeEditors } from "../documents/editorStates";
+import * as outlineOf from "./outline";
 import { headings } from "./outline";
 import { SidePanel } from "./SidePanel";
 import { holdNote, NotesWire } from "./test-wire";
@@ -98,4 +99,22 @@ test("a heading that moved since the list was made is read again, by its order",
   expect(headingNow(now, list, 2)?.at).toBe(now.doc.toString().lastIndexOf("## 준비"));
   expect(headingNow(now, list, 1)?.at).toBe(now.doc.toString().indexOf("## 준비"));
   expect(headingNow(state("글"), list, 1)).toBeUndefined();
+});
+
+test("the kept place of a heading is looked at first, and only a lost one is read again", () => {
+  const state = (doc: string) => EditorState.create({ doc, extensions: markdown({ base: markdownLanguage }) });
+  const list = headings(state(TEXT), markdownLanguage.parser.parse(TEXT));
+  const read = vi.spyOn(outlineOf, "headingsWithin");
+  expect(headingNow(state(TEXT), list, 2)?.at).toBe(TEXT.lastIndexOf("## 준비"));
+  expect(read).not.toHaveBeenCalled();
+  headingNow(state(`새 문단\n\n${TEXT}`), list, 2);
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+test("a reading that does not finish in time still goes to the best known place", () => {
+  const list = headings(EditorState.create({ doc: TEXT }), markdownLanguage.parser.parse(TEXT));
+  vi.spyOn(outlineOf, "headingsWithin").mockReturnValue(undefined);
+  const moved = EditorState.create({ doc: `새 문단\n\n${TEXT}` });
+  expect(headingNow(moved, list, 2)).toEqual(list[2]);
+  expect(headingNow(EditorState.create({ doc: "글" }), list, 2)?.at).toBe(1);
 });

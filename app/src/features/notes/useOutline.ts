@@ -1,11 +1,10 @@
-import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { useEffect, useState } from "react";
 import { activeEditors } from "../documents/editorStates";
 import type { Doc } from "../documents/machine";
 import { useDocuments } from "../documents/store";
 import { noteKey } from "./notePaths";
-import { bodyOf, type Heading, headings, headingsWithin } from "./outline";
+import { bodyOf, type Heading, headingAt, headingsWithin } from "./outline";
 
 const QUIET_MS = 300;
 /** How long one piece of parsing may hold the window. */
@@ -27,13 +26,18 @@ function stateOf(path: string, text: string): EditorState {
   return shown?.doc.toString() === text ? shown : EditorState.create({ doc: text });
 }
 
-/** Where the entry `index` of `list` is now: the list can be older than the text. */
+/**
+ * Where the entry `index` of `list` is now: the list can be older than the text. The kept place is
+ * looked at first; the note is read again only when that heading is not there.
+ */
 export function headingNow(state: EditorState, list: readonly Heading[], index: number): Heading | undefined {
   const wanted = list[index];
   if (!wanted) return undefined;
-  const { parsed, from } = bodyOf(state);
-  const tree = ensureSyntaxTree(parsed, parsed.doc.length, 1000) ?? syntaxTree(parsed);
-  const now = headings(state, tree, from);
+  const body = bodyOf(state);
+  if (headingAt(body, wanted.at, SLICE_MS)?.text === wanted.text) return wanted;
+  const now = headingsWithin(body, 1000);
+  // Not read in time: the best known place.
+  if (!now) return { ...wanted, at: Math.min(wanted.at, state.doc.length) };
   const same = (heading: Heading) => heading.text === wanted.text;
   return (
     now.find((heading) => heading.at === wanted.at && same(heading)) ??

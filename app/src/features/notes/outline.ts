@@ -106,6 +106,19 @@ export function headingsWithin({ note, parsed, from }: Body, limit: number): Hea
   return tree ? headings(note, tree, from) : undefined;
 }
 
+/**
+ * The heading that starts at `at`, parsing no further than a little past it. Nothing when none starts
+ * there, or `limit` milliseconds do not reach it.
+ */
+export function headingAt({ note, parsed, from }: Body, at: number, limit: number): Heading | undefined {
+  if (at < from || at >= note.doc.length) return undefined;
+  // Past the line, so that an underline of a setext heading is read with it.
+  const upto = Math.min(parsed.doc.length, parsed.doc.lineAt(at - from).to + 1000);
+  const node = ensureSyntaxTree(parsed, upto, limit)?.topNode.childAfter(at - from);
+  const level = node && node.from === at - from && HEADING.exec(node.name)?.[1];
+  return level ? { level: Number(level) as Heading["level"], text: plain(note, node, from), at } : undefined;
+}
+
 const same = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
 const slug = (text: string) =>
   same(text)

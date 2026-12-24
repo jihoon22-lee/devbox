@@ -68,6 +68,13 @@ test("a popout has no way to the list", async () => {
   expect((await menu("운영")).map((item) => item.textContent)).toEqual(["점검"]);
 });
 
+test("a folder with only folders says that it holds no note", async () => {
+  render(line(true, [{ path: "운영/장애/지난/옛.md", title: "옛" }]));
+  const items = await menu("운영");
+  expect(items.map((item) => item.textContent)).toEqual(["이 폴더에는 노트가 없습니다."]);
+  expect(items[0]).toHaveAttribute("aria-disabled", "true");
+});
+
 test("a line that does not fit folds the folders in the middle until they are asked for", async () => {
   vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(500);
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(200);
@@ -75,6 +82,10 @@ test("a line that does not fit folds the folders in the middle until they are as
   expect(screen.getByRole("navigation", { name: "노트 경로" })).toHaveTextContent("보관함/…/장애/장애 기록");
   await userEvent.click(nav().getByRole("button", { name: "줄인 폴더 보기" }));
   expect(screen.getByRole("navigation", { name: "노트 경로" })).toHaveTextContent("보관함/운영/장애/장애 기록");
+  // The whole line takes more lines rather than being cut, and the keyboard goes on from what appeared.
+  expect(screen.getByRole("navigation", { name: "노트 경로" })).toHaveAttribute("data-wrap");
+  expect(screen.getByRole("navigation", { name: "노트 경로" })).not.toHaveAttribute("data-whole");
+  expect(nav().getByRole("button", { name: "운영" })).toHaveFocus();
 });
 
 test("[폴더 목록에서 보기] from another section shows the folder chosen in the folder tree", async () => {

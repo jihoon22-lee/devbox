@@ -350,6 +350,10 @@
   flex: 1 1 0;
   min-height: 0;
 }
+/* The list's own floor would hang over what is under it. */
+.outline > [role="log"] {
+  min-height: 0;
+}
 /* In a narrow pane the side panel goes under the editor, as head lines; one opens at a time. */
 .workspace[data-narrow] {
   flex-direction: column;
@@ -392,6 +396,10 @@
 /* Whole, nothing gives way: what does not fit shows in its scroll width. */
 .pathLine[data-whole] > * {
   flex-shrink: 0;
+}
+/* The whole line was asked for: it takes more lines. */
+.pathLine[data-wrap] {
+  flex-wrap: wrap;
 }
 .pathTitle {
   min-width: 0;

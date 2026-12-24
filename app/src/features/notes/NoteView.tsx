@@ -62,7 +62,8 @@ function NoteBody({
     <div ref={box} className={s.workspace} data-preview={preview ? "on" : "off"} data-narrow={narrow || undefined}>
       <SplitPane dir="row" ratio={preview ? ratio : 1} min={preview ? 0.15 : 0} onRatio={onRatio} label="미리보기 너비">
         <NoteEditor path={path} candidates={candidates} />
-        {preview ? <Preview path={path} onOpenNote={onOpen} /> : null}
+        {/* Its own for each note: a popout must not keep showing the former one. */}
+        {preview ? <Preview key={path} path={path} onOpenNote={onOpen} /> : null}
       </SplitPane>
       {(outline || backlinks) && (
         <SidePanel path={path} outline={outline} backlinks={backlinks} narrow={narrow} onOpen={onOpen} />

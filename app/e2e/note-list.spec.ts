@@ -127,7 +127,10 @@ test("the second heading of one name in the outline comes to the top of the edit
   const vault = join(stack.home, "notes");
   mkdirSync(vault, { recursive: true });
   const lines = (word: string) => Array.from({ length: 80 }, (_, i) => `${word} ${i}`).join("\n\n");
-  writeFileSync(join(vault, "장애.md"), `## 준비\n\n${lines("앞")}\n\n## 준비\n\n${lines("뒤")}\n`);
+  // Enough headings for the outline to want more than its box in a narrow pane.
+  const more = Array.from({ length: 40 }, (_, i) => `## 항목 ${i}`).join("\n\n");
+  writeFileSync(join(vault, "장애.md"), `## 준비\n\n${lines("앞")}\n\n## 준비\n\n${lines("뒤")}\n\n${more}\n`);
+  writeFileSync(join(vault, "기록.md"), "[[장애]]\n");
   await stack.stopDaemon();
   await stack.startDaemon();
   await page.goto(`/notes?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom`);
@@ -148,4 +151,11 @@ test("the second heading of one name in the outline comes to the top of the edit
   };
   await expect(editor.locator(".cm-line", { hasText: /^뒤 0$/ })).toBeInViewport();
   await expect.poll(top, { timeout: 15_000 }).toBeLessThan(30);
+
+  // In a narrow pane the open outline leaves the head line of the backlinks to be pressed.
+  await page.setViewportSize({ width: 600, height: 500 });
+  await page.getByRole("button", { name: "목차 42" }).click();
+  await expect(outline.getByRole("button", { name: "항목 0" })).toBeVisible();
+  await page.getByRole("button", { name: "백링크 1" }).click({ timeout: 5_000 });
+  await expect(page.getByRole("complementary", { name: "백링크" }).getByRole("button", { name: /기록/ })).toBeVisible();
 });

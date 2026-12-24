@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button, Menu, type MenuItem } from "../../ui";
 import { goSection } from "../../workbench/history";
 import { fileName, folderOf, stem } from "./notePaths";
@@ -46,6 +46,7 @@ function Folder({
       afterClose: true,
       onSelect: () => onOpen(note.path),
     }));
+    if (!here.length) list.push({ label: "이 폴더에는 노트가 없습니다.", disabled: true, onSelect: () => {} });
     if (!popout) list.push({ label: "폴더 목록에서 보기", afterClose: true, onSelect: () => showInList(folder) });
     return list;
   };
@@ -103,8 +104,18 @@ export function PathLine({
     return () => observer.disconnect();
   }, [short, asked, middle]);
   const folded = short && !asked;
+  // The pressed "…" is gone: the first folder it stood for takes the focus.
+  useEffect(() => {
+    if (asked) line.current?.querySelectorAll("button")[1]?.focus();
+  }, [asked]);
   return (
-    <nav ref={line} className={s.pathLine} aria-label="노트 경로" data-whole={!folded || undefined}>
+    <nav
+      ref={line}
+      className={s.pathLine}
+      aria-label="노트 경로"
+      data-whole={(!folded && !asked) || undefined}
+      data-wrap={asked || undefined}
+    >
       {folders.map((folder, index) => {
         const hidden = folded && index > 0 && index <= middle;
         if (hidden && index > 1) return null;
