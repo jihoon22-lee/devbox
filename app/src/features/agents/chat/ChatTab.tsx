@@ -60,14 +60,16 @@ export function ChatTab({
       {!closed && (
         <>
           {view.conversation && <QueueList task={task} conversation={view.conversation} gone={view.gone} />}
-          {waiting.length > 0 && (
-            <div className={s.waiting}>
-              <span>답을 기다리는 요청 {waiting.length}개</span>
+          {/* Announced apart from what the tool is doing. The region is there before the first request, or
+              its coming would not be read out. */}
+          <div className={waiting.length > 0 ? s.waiting : undefined}>
+            <span role="status">{waiting.length > 0 && `답을 기다리는 요청 ${waiting.length}개`}</span>
+            {waiting.length > 0 && (
               <Button size="sm" onClick={() => void chat.show(waiting[0]!)}>
                 요청 보기
               </Button>
-            </div>
-          )}
+            )}
+          </div>
           <Composer
             task={task}
             conversation={view.conversation}

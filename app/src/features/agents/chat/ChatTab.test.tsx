@@ -44,7 +44,10 @@ async function mount(state: Partial<ChatConversation> = {}, task: AgentTask = ch
   await screen.findByText("처음");
   return wire;
 }
-const line = () => screen.queryByRole("status")?.textContent ?? "";
+/** The process alone: the other status counts the waiting requests and is empty without one. */
+const processStatus = () =>
+  screen.queryAllByRole("status").find((status) => !/^(답을 기다리는 요청 \d+개)?$/.test(status.textContent ?? ""));
+const line = () => processStatus()?.textContent ?? "";
 const long = () => Date.now() - 31_000;
 
 test.each<[string, Partial<ChatConversation>, string]>([
@@ -97,7 +100,8 @@ test("a preparation that runs is named while starting", async () => {
 
 test("at rest there is no line", async () => {
   await mount({ pending: [{ key: "model", value: "m", state: "asked", message: null, atMs: Date.now() }] });
-  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(screen.getAllByRole("status")).toHaveLength(1);
+  expect(line()).toBe("");
 });
 
 test.each<[ChatFailure, string, string, string?]>([
@@ -156,7 +160,7 @@ test.each<[ChatFailure, string, string, string?]>([
 ])("a failure %o says what to do", async (failure, title, next, words) => {
   await mount({ process: "off", failure }, chatTask("c", "failed"));
   await screen.findByText(title);
-  const status = screen.getByRole("status");
+  const status = processStatus()!;
   expect(within(status).getByText(next)).toBeInTheDocument();
   if (words) expect(within(status).getByText(words)).toBeInTheDocument();
   expect(status.textContent).toBe(title + next + (words ?? ""));
@@ -164,7 +168,7 @@ test.each<[ChatFailure, string, string, string?]>([
 
 test("a failure before the first tool is the task's own", async () => {
   await mount({ process: "off", generation: 0 }, { ...chatTask("c", "failed"), reason: "branch_exists" });
-  const status = screen.getByRole("status");
+  const status = processStatus()!;
   expect(within(status).getByText("에이전트 작업이 실패했습니다")).toBeInTheDocument();
   expect(within(status).getByText("[같은 지시로 새 작업]으로 다시 시작하세요.")).toBeInTheDocument();
 });
@@ -273,13 +277,32 @@ test("a_closed_conversation_only_reads", async () => {
 
 test("the running time is shown outside what is announced", async () => {
   await mount({ turn: { id: "t", by: "user", startedMs: Date.now() - 65_000 } });
-  expect(screen.getByRole("status")).toHaveTextContent(/^답변 중$/);
-  expect(screen.getByRole("status").parentElement).toHaveTextContent("답변 중 · 1분");
+  expect(processStatus()).toHaveTextContent(/^답변 중$/);
+  expect(processStatus()!.parentElement).toHaveTextContent("답변 중 · 1분");
 });
 
 test("a failure is told for a failed task only", async () => {
   await mount({ process: "starting", failure: { type: "lost" } }, chatTask("c", "preparing"));
   expect(line()).toBe("대화를 여는 중…");
+});
+
+test("the first waiting request is announced, and once", async () => {
+  const turn = { id: "t", by: "user" as const, startedMs: Date.now() };
+  const wire = await mount({ turn });
+  // A region that comes together with its text is not read out.
+  const count = screen.getAllByRole("status").find((status) => status !== processStatus())!;
+  expect(count).toBeEmptyDOMElement();
+  const sub = wire.sent.filter((m) => m.topic === "agents.changed").at(-1)!;
+  for (const requests of [[1], [1, 2], []]) {
+    const reads = wire.requests("agents.conversation").length;
+    await act(async () => wire.deliver({ type: "event", subId: sub.id, rev: "2", payload: {} }));
+    await waitFor(() => expect(wire.requests("agents.conversation")).toHaveLength(reads + 1));
+    await act(async () => wire.reply("agents.conversation", conversation("c", { turn, requests })));
+    const text = requests.length ? `답을 기다리는 요청 ${requests.length}개` : "";
+    await waitFor(() => expect(count.textContent).toBe(text));
+    expect(screen.getAllByRole("status").map((status) => status.textContent)).toEqual(["답변 중", text]);
+  }
+  expect(count).toBeInTheDocument();
 });
 
 test("a_request_far_above_is_shown", async () => {

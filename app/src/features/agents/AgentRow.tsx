@@ -173,8 +173,9 @@ export function AgentRow({
             {task.chat?.process === "off" && task.state !== "closed" && task.state !== "failed" && (
               <span>도구 꺼짐</span>
             )}
-            {!!task.chat?.waiting && <span>전송 예약 {task.chat.waiting}</span>}
-            {task.chat?.unknown && <span>전달 확인 안 됨</span>}
+            {/* A closed conversation has no list in which to settle them. */}
+            {task.state !== "closed" && !!task.chat?.waiting && <span>전송 예약 {task.chat.waiting}</span>}
+            {task.state !== "closed" && task.chat?.unknown && <span>전달 확인 안 됨</span>}
             {stats && (
               <>
                 {stats.changedFiles > 0 && <span>변경 {stats.changedFiles}</span>}

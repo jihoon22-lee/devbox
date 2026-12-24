@@ -326,6 +326,15 @@ test("a conversation has no [재개] and tells what waits and what is not confir
   expect(row("f")).not.toHaveTextContent("전송 예약");
 });
 
+test("a closed conversation tells of nothing that waits", async () => {
+  const row = await rows({
+    ...chatTask("c", "closed"),
+    chat: { generation: 1, process: "off", waiting: 2, unknown: true },
+  });
+  expect(row("c")).not.toHaveTextContent("전송 예약");
+  expect(row("c")).not.toHaveTextContent("전달 확인 안 됨");
+});
+
 test("the header of a failed conversation says why once", async () => {
   const wire = new ProjectWire();
   render(
