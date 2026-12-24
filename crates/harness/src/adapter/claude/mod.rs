@@ -3,6 +3,7 @@
 mod items;
 mod open;
 pub mod past;
+mod requests;
 mod results;
 mod settings;
 pub mod trust;
@@ -17,6 +18,8 @@ mod open_tests;
 mod past_tests;
 #[cfg(test)]
 mod replay;
+#[cfg(test)]
+mod requests_tests;
 #[cfg(test)]
 mod settings_tests;
 #[cfg(test)]
@@ -186,6 +189,13 @@ enum Pending {
     LookPermission(String),
     AsksThen(String),
     SetMode(String),
+    /// `wire` is the request this stops; cleared when the tool withdraws it.
+    Interrupt {
+        #[serde(default)]
+        turn: String,
+        #[serde(default)]
+        wire: Option<String>,
+    },
     /// How full the context is, asked after a turn.
     Context,
 }
@@ -230,6 +240,10 @@ struct State {
     message: items::Message,
     /// The open items, in the order they were told.
     items: Vec<items::OpenItem>,
+    /// The requests whose cards are open.
+    asked: Vec<requests::Asked>,
+    /// Said that a hook changed an input nobody saw.
+    hook_told: bool,
     /// Accepted commands that have no turn yet.
     held: Vec<String>,
     /// Why a hook blocked the instruction of this turn.
@@ -326,6 +340,8 @@ impl Session {
         }
         match (line.kind.as_deref(), line.subtype.as_deref()) {
             (Some("control_response"), _) => self.response(step, &line),
+            (Some("control_request"), _) => self.control_request(step, &line),
+            (Some("control_cancel_request"), _) => self.withdrawn(step, &line),
             (Some("system"), Some("commands_changed")) => self.commands_changed(step, &line),
             (Some("system"), Some("init")) if self.is_open() => self.changed(step, &line),
             (Some("system"), Some("status")) if self.is_open() => {
@@ -366,6 +382,7 @@ impl Session {
         let pending = number.and_then(|number: u64| self.0.pending.remove(&number));
         match pending {
             Some(Pending::Context) => self.context(step, reply),
+            Some(Pending::Interrupt { turn, wire }) => self.interrupted(step, turn, wire, reply),
             Some(pending) if pending.sets().is_some() => self.setting(step, pending, reply),
             Some(pending) => self.opening(step, pending, reply),
             None => {}
@@ -396,11 +413,9 @@ impl Session {
             // A turn that has just ended gets it as the next one, so `turn` is not looked at.
             Command::Steer { id, content, .. } => self.instruct(step, id, content, "next"),
             Command::Set { key, value } => self.set(step, key, value),
-            // Tasks 7.4 to 7.6.
-            Command::Answer { .. }
-            | Command::Interrupt { .. }
-            | Command::Compact
-            | Command::EndWork { .. } => {}
+            Command::Answer { request, answer } => self.answer(step, &request, &answer),
+            // Tasks 7.5 and 7.6.
+            Command::Interrupt { .. } | Command::Compact | Command::EndWork { .. } => {}
         }
     }
 
@@ -412,6 +427,7 @@ impl Session {
     fn not_written(&mut self, step: &mut Step, id: u64) {
         let before = step.events.len();
         self.0.writes.not_written(id, step);
+        self.answer_lost(step);
         for event in &step.events[before..] {
             match event {
                 Event::SettingRefused { key, .. } => {
@@ -451,9 +467,7 @@ impl Adapter for Session {
                     self.complaint(bytes);
                 }
             }
-            Input::Wrote(id) => {
-                self.0.writes.wrote(id);
-            }
+            Input::Wrote(id) => self.wrote(&mut step, id),
             Input::NotWritten(id) => self.not_written(&mut step, id),
             Input::Do(command) => self.command(&mut step, command),
             Input::Close => {

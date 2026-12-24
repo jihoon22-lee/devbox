@@ -5,10 +5,12 @@ use super::{Session, wire};
 use crate::adapter::diff::whole;
 use crate::adapter::{Event, ItemUpdate, Step};
 use crate::model::text::{clean, patch, short_id};
-use crate::model::{ChatFileChange, ChatItemBody, ChatOutput, ItemStatus};
+use crate::model::{ChatFileChange, ChatItemBody, ChatOutput, ItemStatus, NoticeCode, NoticeLevel};
 use serde_json::value::RawValue;
 
 const NO_OUTPUT: &str = "(Bash completed with no output)";
+const HOOK_CHANGED: &str = "Claude Code의 훅이 도구의 입력을 바꿔서 실행했습니다. \
+    대화에는 바뀌기 전의 입력이 보입니다.";
 
 /// How the call ended, and whether its text is for the user.
 fn ending(meta: Option<&wire::Meta>, error: bool) -> (ItemStatus, bool) {
@@ -148,6 +150,9 @@ impl Session {
             let metas = returned.tool_result_meta.iter().flatten();
             let meta = { metas }.find(|meta| meta.id.as_deref().map(short_id) == Some(id.clone()));
             let error = result.is_error == Some(true);
+            if meta.is_some_and(|meta| meta.input_changed == Some(true)) {
+                self.changed_unseen(step, &item);
+            }
             close(
                 step,
                 item,
@@ -156,6 +161,23 @@ impl Session {
                 error,
                 result.content.as_deref(),
             );
+        }
+    }
+}
+
+impl Session {
+    /// A hook changed the input and nothing shown had the new one. Once a generation.
+    fn changed_unseen(&mut self, step: &mut Step, item: &OpenItem) {
+        let Held::Call { body, shown, .. } = &item.held else {
+            return;
+        };
+        let told = matches!(
+            **body,
+            ChatItemBody::Command { .. } | ChatItemBody::Tool { .. }
+        );
+        if told && !shown && !self.0.hook_told {
+            self.0.hook_told = true;
+            self.notice(step, NoticeLevel::Info, NoticeCode::Tool, HOOK_CHANGED);
         }
     }
 }

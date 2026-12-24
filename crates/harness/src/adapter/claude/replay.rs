@@ -3,6 +3,8 @@
 //! made up answer to a question the trace does not have; a made up empty answer stays on the line
 //! that asked.
 
+mod answers;
+
 use super::Claude;
 use crate::adapter::tests::Contract;
 use crate::adapter::*;
@@ -83,6 +85,7 @@ fn check_shape(line: &Value) {
                 Some("initialize") => &["hooks", "subtype"],
                 Some("get_settings") => &["subtype"],
                 Some("get_context_usage") => &["detail", "subtype"],
+                Some("interrupt") => &["cancel_queued", "subtype"],
                 Some("apply_flag_settings") => &["settings", "subtype"],
                 Some("set_model") => &["model", "subtype"],
                 Some("set_permission_mode") => &["mode", "subtype"],
@@ -90,6 +93,7 @@ fn check_shape(line: &Value) {
             };
             assert_eq!(keys(request), fields, "{line}");
         }
+        Some("control_response") => answers::check_shape(line),
         other => panic!("no shape for {other:?}"),
     }
 }
@@ -147,6 +151,8 @@ struct Run {
     turn: bool,
     /// Instructions not done yet, and whether each was accepted.
     unfinished: Vec<(String, bool)>,
+    /// The requests that belong to no turn.
+    turnless: Vec<String>,
 }
 
 impl Run {
@@ -215,6 +221,9 @@ impl Run {
                 }
             }
             Event::TurnEnded { .. } => self.turn = false,
+            Event::Item(update) if update.turn.is_none() => {
+                self.turnless.push(update.key.clone());
+            }
             Event::Accepted { instruction } => {
                 for (id, accepted) in &mut self.unfinished {
                     *accepted |= id == instruction;
@@ -348,6 +357,12 @@ impl Run {
     /// An `out` line of the trace: what the user did.
     fn done(&mut self, at: usize, msg: &Value) {
         if self.failed {
+            return;
+        }
+        if msg["type"] == "control_response" {
+            if let Some(command) = answers::command(&msg["response"], &self.turnless) {
+                self.step(Input::Do(command), at);
+            }
             return;
         }
         if msg["type"] == "user" {
@@ -505,6 +520,7 @@ pub(super) fn replay(name: &str, run: Option<&str>, play: &Play<'_>) -> Replay {
         set: None,
         turn: false,
         unfinished: Vec::new(),
+        turnless: Vec::new(),
     };
     run.step(Input::Started, 0);
     for index in 0..run.lines.len() {

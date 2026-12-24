@@ -229,6 +229,7 @@ impl Session {
         };
         self.0.blocked = None;
         self.0.api_error = None;
+        self.close_requests(step, Some(&turn.id));
         self.close_items(step, |item| item.turn.as_ref() == Some(&turn.id));
         step.events.push(Event::TurnEnded { turn: turn.id, end });
     }
@@ -245,6 +246,7 @@ impl Session {
             self.begin(step, by);
         }
         // Also what belongs to no turn.
+        self.close_requests(step, None);
         self.close_items(step, |_| true);
         let reason = FailReason::Other;
         let message = LEFT.into();

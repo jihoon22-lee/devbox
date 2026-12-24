@@ -1,0 +1,316 @@
+//! What the tool asks the user: the cards that are open, and how each one ends.
+
+mod card;
+
+use super::{Pending, Session, wire};
+use crate::adapter::{Event, ItemUpdate, Step, WriteKind};
+use crate::model::text::short_id;
+use crate::model::{
+    ChatAnswer, ChatChoice, ChatItemBody, ChatRequest, NoticeCode, NoticeLevel, RequestState,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+const REFUSED: &str = "The user refused this.";
+const UNSUPPORTED: &str = "Not supported by Devbox.";
+const SAME_NUMBER: &str = "Claude Code가 이미 열린 요청의 번호로 다른 것을 물어 거절했습니다.";
+
+/// Something the tool asks and has no answer to yet. Never a value of an answer.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct Asked {
+    key: String,
+    /// The `request_id` as it came.
+    wire: String,
+    turn: Option<String>,
+    what: What,
+    answered: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+enum What {
+    Permission {
+        /// What "always" would add.
+        #[serde(default)]
+        rule: Option<Rule>,
+        /// All of it is on the card, so it may be allowed.
+        #[serde(default)]
+        allow: bool,
+    },
+}
+
+impl Default for What {
+    fn default() -> Self {
+        Self::Permission {
+            rule: None,
+            allow: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Rule {
+    tool: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    content: Option<String>,
+}
+
+fn response(wire: &str, response: Value) -> String {
+    json!({"type": "control_response",
+        "response": {"subtype": "success", "request_id": wire, "response": response}})
+    .to_string()
+}
+
+fn deny() -> Value {
+    json!({"behavior": "deny", "message": REFUSED})
+}
+
+/// Ends what asked, not the turn.
+fn deny_and_stop() -> Value {
+    json!({"behavior": "deny", "message": REFUSED, "interrupt": true})
+}
+
+impl Session {
+    /// A line of ours that is written once more if it does not arrive.
+    fn write_protocol(&mut self, step: &mut Step, line: String) {
+        let again = line.clone();
+        self.0
+            .writes
+            .push(step, WriteKind::Protocol { again }, line);
+    }
+
+    /// Answered in every phase: a tool that hears nothing waits.
+    pub(super) fn control_request(&mut self, step: &mut Step, line: &wire::Line<'_>) {
+        let Some(said) = line.read::<wire::ControlRequest>() else {
+            return;
+        };
+        let Some(id) = said.request_id else {
+            return;
+        };
+        let request: wire::CanUseTool = said
+            .request
+            .and_then(|raw| serde_json::from_str(raw.get()).ok())
+            .unwrap_or_default();
+        let subtype = request.subtype.as_deref();
+        if subtype == Some("can_use_tool") && self.is_open() {
+            // One number for two questions: the tool can only be told no.
+            if self.0.asked.iter().any(|asked| asked.wire == id) {
+                self.write_protocol(step, response(&id, deny()));
+                self.notice(step, NoticeLevel::Warning, NoticeCode::Tool, SAME_NUMBER);
+                return;
+            }
+            let request = wire::ToolRequest {
+                request_id: &id,
+                request: &request,
+            };
+            return self.asked(step, &request);
+        }
+        let error = json!({"type": "control_response",
+            "response": {"subtype": "error", "request_id": id, "error": UNSUPPORTED}});
+        self.write_protocol(step, error.to_string());
+        if self.is_open() {
+            let subtype = subtype.unwrap_or_default();
+            self.notice(step, NoticeLevel::Info, NoticeCode::UnknownRequest, subtype);
+        }
+    }
+
+    /// Opens the card. Task 7.5 gives it the requests a gap swallowed.
+    fn asked(&mut self, step: &mut Step, request: &wire::ToolRequest<'_>) {
+        let ask = request.request;
+        let input: Option<Value> =
+            (ask.input.as_deref()).and_then(|raw| serde_json::from_str(raw.get()).ok());
+        let call = ask.tool_use_id.as_deref().and_then(|id| {
+            let tool = ask.tool_name.as_deref().unwrap_or_default();
+            let ran = input.as_ref().filter(|input| input.is_object());
+            self.asked_about(step, &short_id(id), tool, ran)
+        });
+        let (about, turn) = match call {
+            Some((key, turn)) => (Some(key), turn),
+            // A subagent's request is not part of our turn.
+            None if ask.agent_id.is_some() => (None, None),
+            None => (None, self.turn_id()),
+        };
+        let (mut card, rule) = card::of(ask, input.as_ref(), turn.is_none());
+        let key = format!(
+            "g{}-{}",
+            self.0.open.generation,
+            short_id(request.request_id)
+        );
+        card.id = key.clone();
+        card.about = about;
+        card.state = RequestState::Open;
+        let allow = fits(&card);
+        self.0.asked.push(Asked {
+            key: key.clone(),
+            wire: request.request_id.to_owned(),
+            turn: turn.clone(),
+            what: What::Permission {
+                rule: rule.filter(|_| allow),
+                allow,
+            },
+            answered: false,
+        });
+        step.events.push(Event::Item(ItemUpdate {
+            key,
+            turn,
+            open: true,
+            body: ChatItemBody::Request(card),
+        }));
+    }
+
+    /// Once: `RequestClosed`, then nothing more is known about it.
+    fn close_request(&mut self, step: &mut Step, key: &str) {
+        let Some(at) = self.0.asked.iter().position(|asked| asked.key == key) else {
+            return;
+        };
+        let request = self.0.asked.remove(at).key;
+        step.events.push(Event::RequestClosed { request });
+    }
+
+    /// Closes the requests of a turn that ends, or with `None` every one.
+    pub(super) fn close_requests(&mut self, step: &mut Step, turn: Option<&str>) {
+        self.0.asked.retain(|asked| {
+            let close = turn.is_none() || asked.turn.as_deref() == turn;
+            if close {
+                let request = asked.key.clone();
+                step.events.push(Event::RequestClosed { request });
+            }
+            !close
+        });
+    }
+
+    /// `control_cancel_request`: the tool no longer waits.
+    pub(super) fn withdrawn(&mut self, step: &mut Step, line: &wire::Line<'_>) {
+        let said: Option<wire::ControlRequest> = line.read();
+        let Some(id) = said.and_then(|said| said.request_id) else {
+            return;
+        };
+        // A stop that fails afterwards has nothing left to refuse.
+        for pending in self.0.pending.values_mut() {
+            if let Pending::Interrupt { wire, .. } = pending
+                && wire.as_ref() == Some(&id)
+            {
+                *wire = None;
+            }
+        }
+        let asked = self.0.asked.iter().find(|asked| asked.wire == id);
+        if let Some(key) = asked.map(|asked| asked.key.clone()) {
+            self.close_request(step, &key);
+        }
+    }
+
+    /// An answer to what is no longer asked, or was answered, is dropped.
+    pub(super) fn answer(&mut self, step: &mut Step, key: &str, answer: &ChatAnswer) {
+        let Some(asked) = (self.0.asked.iter_mut()).find(|a| a.key == key && !a.answered) else {
+            return;
+        };
+        let What::Permission { rule, allow } = &asked.what;
+        let choice = match answer {
+            ChatAnswer::Choice { choice } => Some(*choice),
+            ChatAnswer::Fields { .. } => None,
+        };
+        let said = match choice {
+            Some(ChatChoice::AllowOnce) if *allow => Some(json!({"behavior": "allow"})),
+            Some(ChatChoice::AllowChat) => rule.as_ref().map(|rule| {
+                let mut added = json!({"toolName": rule.tool});
+                if let Some(content) = &rule.content {
+                    added["ruleContent"] = json!(content);
+                }
+                json!({"behavior": "allow", "updatedPermissions": [{"type": "addRules",
+                    "rules": [added], "behavior": "allow", "destination": "session"}]})
+            }),
+            Some(ChatChoice::Refuse) => Some(deny()),
+            Some(ChatChoice::RefuseAndStop) => {
+                asked.answered = true;
+                let kind = WriteKind::Answer(key.to_owned());
+                let wire = asked.wire.clone();
+                let Some(turn) = asked.turn.clone() else {
+                    let line = response(&wire, deny_and_stop());
+                    return self.0.writes.push(step, kind, line);
+                };
+                self.interrupt(step, &turn, kind);
+                if let Some(Pending::Interrupt { wire: stops, .. }) =
+                    self.0.pending.get_mut(&self.0.last_request)
+                {
+                    *stops = Some(wire);
+                }
+                return;
+            }
+            _ => None,
+        };
+        let Some(said) = said else {
+            let request = key.to_owned();
+            step.events.push(Event::AnswerFailed { request });
+            return;
+        };
+        asked.answered = true;
+        let line = response(&asked.wire, said);
+        let kind = WriteKind::Answer(key.to_owned());
+        self.0.writes.push(step, kind, line);
+    }
+
+    /// `interrupt {cancel_queued: true}`. An error answer is `InterruptFailed{turn}`.
+    fn interrupt(&mut self, step: &mut Step, turn: &str, kind: WriteKind) {
+        let pending = Pending::Interrupt {
+            turn: turn.to_owned(),
+            wire: None,
+        };
+        let request = json!({"subtype": "interrupt", "cancel_queued": true});
+        self.ask(step, pending, kind, request);
+    }
+
+    pub(super) fn interrupted(
+        &mut self,
+        step: &mut Step,
+        turn: String,
+        wire: Option<String>,
+        reply: Result<Option<&str>, String>,
+    ) {
+        if reply.is_ok() {
+            return;
+        }
+        step.events.push(Event::InterruptFailed { turn });
+        // The card is closed and the tool still waits for it.
+        if let Some(wire) = wire {
+            self.write_protocol(step, response(&wire, deny_and_stop()));
+        }
+    }
+
+    /// A line reached the tool. Of an answer that is all the sign there is.
+    pub(super) fn wrote(&mut self, step: &mut Step, id: u64) {
+        if let Some(WriteKind::Answer(key)) = self.0.writes.wrote(id) {
+            self.close_request(step, &key);
+        }
+    }
+
+    /// An answer that did not arrive can be given again, unless its request is closed by now.
+    pub(super) fn answer_lost(&mut self, step: &mut Step) {
+        step.events.retain(|event| {
+            let Event::AnswerFailed { request } = event else {
+                return true;
+            };
+            let Some(asked) = self.0.asked.iter_mut().find(|a| a.key == *request) else {
+                return false;
+            };
+            asked.answered = false;
+            let lost = Some(&asked.wire);
+            self.0.pending.retain(
+                |_, pending| !matches!(pending, Pending::Interrupt { wire, .. } if wire.as_ref() == lost),
+            );
+            true
+        });
+    }
+}
+
+/// Whether the card is still all of it once it is within the limits of an item.
+fn fits(card: &ChatRequest) -> bool {
+    let mut body = ChatItemBody::Request(card.clone());
+    body.bound();
+    matches!(body, ChatItemBody::Request(card) if card.complete)
+}

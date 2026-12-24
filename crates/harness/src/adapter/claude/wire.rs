@@ -8,6 +8,9 @@ use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+mod asks;
+pub(super) use asks::{CanUseTool, ControlRequest, ToolRequest};
+
 /// An instruction; `uuid` is how the tool names it from then on.
 pub(super) fn user_message(uuid: &str, text: &str, priority: &str) -> String {
     json!({
@@ -321,6 +324,9 @@ pub(super) struct Meta {
     pub non_execution_kind: Option<String>,
     #[serde(default, deserialize_with = "loose")]
     pub stop_kind: Option<String>,
+    /// A hook ran the call with another input.
+    #[serde(default, deserialize_with = "loose")]
+    pub input_changed: Option<bool>,
     /// Pieces of the result's text that are said to the model.
     #[serde(default, deserialize_with = "each")]
     pub for_claude: Option<Vec<String>>,

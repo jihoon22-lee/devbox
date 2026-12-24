@@ -4,9 +4,10 @@
 use super::{Session, wire};
 use crate::adapter::diff::whole;
 use crate::adapter::{Event, ItemUpdate, Step};
-use crate::model::text::{Cleaner, clean, short_id, visible};
+use crate::model::text::{Cleaner, clean, sha256_hex, short_id, visible};
 use crate::model::{ChatFile, ChatFileChange, ChatItemBody, ChatOutput, ItemStatus};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 /// Where the turn is in the messages of the model; a message holds blocks.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -58,6 +59,12 @@ pub(super) enum Held {
         /// item again.
         #[serde(default = "unknown")]
         body: Box<ChatItemBody>,
+        /// The hash of the input the item shows.
+        #[serde(default)]
+        input: String,
+        /// A card showed the input the call runs with.
+        #[serde(default)]
+        shown: bool,
     },
 }
 
@@ -66,6 +73,8 @@ impl Default for Held {
         Self::Call {
             tool_use: String::new(),
             body: unknown(),
+            input: String::new(),
+            shown: false,
         }
     }
 }
@@ -108,13 +117,30 @@ pub(super) fn files(
     }
 }
 
-/// The item of a call that has no result yet. `None` for a call that is told elsewhere.
-fn called(name: &str, raw: &str) -> Option<ChatItemBody> {
-    let input: wire::Input = serde_json::from_str(raw).unwrap_or_default();
+/// The texts of a change to a file as `text::patch` shows one, but decided over all of them: an
+/// edit that changes only how lines end must not look like none.
+fn written<const N: usize>(texts: [&str; N]) -> [String; N] {
+    let bare = texts.iter().any(|text| {
+        let mut lines = text.split_inclusive('\n');
+        lines.any(|line| line.ends_with('\n') && !line.ends_with("\r\n"))
+    });
+    texts.map(|text| {
+        if bare {
+            visible(text)
+        } else {
+            visible(&text.replace("\r\n", "\n"))
+        }
+    })
+}
+
+/// The body of a call that has not run yet. `None` for the calls that are no items.
+pub(super) fn body(tool: &str, input: &Value) -> Option<ChatItemBody> {
+    let name = tool;
+    let raw = input.to_string();
+    let input: wire::Input = serde_json::from_str(&raw).unwrap_or_default();
     let text = |text: &Option<String>| text.clone().unwrap_or_default();
     let running = ItemStatus::Running;
-    // Not done yet, so the diff is written out like a command.
-    let edited = |path: &str, change, diff: String| files(path, change, visible(&diff), running);
+    let edited = |path: &str, change, diff: String| files(path, change, diff, running);
     Some(match name {
         "AskUserQuestion" | "EnterPlanMode" | "ExitPlanMode" => return None,
         "Bash" => ChatItemBody::Command {
@@ -124,22 +150,23 @@ fn called(name: &str, raw: &str) -> Option<ChatItemBody> {
             exit_code: None,
             status: running,
         },
-        "Write" => edited(
-            &text(&input.file_path),
-            ChatFileChange::Write,
-            whole(&text(&input.content), '+'),
-        ),
+        "Write" => {
+            let [content] = written([&text(&input.content)]);
+            let diff = whole(&content, '+');
+            edited(&text(&input.file_path), ChatFileChange::Write, diff)
+        }
         // Where in the file it is, is not known yet.
         "Edit" => {
-            let old = marked(&text(&input.old_string), '-');
-            let new = marked(&text(&input.new_string), '+');
-            edited(&text(&input.file_path), ChatFileChange::Edit, old + &new)
+            let [old, new] = written([&text(&input.old_string), &text(&input.new_string)]);
+            let diff = marked(&old, '-') + &marked(&new, '+');
+            edited(&text(&input.file_path), ChatFileChange::Edit, diff)
         }
         "NotebookEdit" => {
             let diff = if input.edit_mode.as_deref() == Some("delete") {
                 String::new()
             } else {
-                marked(&text(&input.new_source), '+')
+                let [source] = written([&text(&input.new_source)]);
+                marked(&source, '+')
             };
             edited(&text(&input.notebook_path), ChatFileChange::Edit, diff)
         }
@@ -152,12 +179,17 @@ fn called(name: &str, raw: &str) -> Option<ChatItemBody> {
             ChatItemBody::Tool {
                 name: visible(name),
                 server,
-                input: visible(raw),
+                input: visible(&raw),
                 output: ChatOutput::default(),
                 status: running,
             }
         }
     })
+}
+
+/// Of the input as one text, whatever the order of its fields and the spaces were.
+fn hash(input: &Value) -> String {
+    sha256_hex(input.to_string().as_bytes())
 }
 
 /// The stored copy of a call's item: no diff, and no longer than an item may be.
@@ -229,7 +261,7 @@ impl Session {
         };
     }
 
-    fn turn_id(&self) -> Option<String> {
+    pub(super) fn turn_id(&self) -> Option<String> {
         self.0.turn.as_ref().map(|turn| turn.id().to_owned())
     }
 
@@ -420,8 +452,11 @@ impl Session {
             return;
         };
         let name = block.name.unwrap_or_default();
-        let raw = block.input.as_deref().map_or("{}", |input| input.get());
-        let Some(body) = called(&name, raw) else {
+        let raw = block.input.as_deref();
+        let input: Value = raw
+            .and_then(|raw| serde_json::from_str(raw.get()).ok())
+            .unwrap_or_else(|| json!({}));
+        let Some(body) = body(&name, &input) else {
             return;
         };
         let before = turn.clone();
@@ -433,6 +468,8 @@ impl Session {
             held: Held::Call {
                 tool_use: short_id(&id),
                 body: Box::new(kept(&body)),
+                input: hash(&input),
+                shown: false,
             },
         });
         step.events.push(Event::Item(ItemUpdate {
@@ -441,6 +478,49 @@ impl Session {
             open: true,
             body,
         }));
+    }
+
+    /// The open call a request is about: its key and turn. A hook may have changed the input,
+    /// and then the item is told again from the request's.
+    pub(super) fn asked_about(
+        &mut self,
+        step: &mut Step,
+        id: &str,
+        tool: &str,
+        asked: Option<&Value>,
+    ) -> Option<(String, Option<String>)> {
+        let item = self
+            .0
+            .items
+            .iter_mut()
+            .rev()
+            .find(|item| item.is_call(id))?;
+        let (key, turn) = (item.key.clone(), item.turn.clone());
+        let Held::Call {
+            body: stored,
+            input,
+            shown,
+            ..
+        } = &mut item.held
+        else {
+            return None;
+        };
+        if let Some(asked) = asked {
+            *shown = true;
+            if *input != hash(asked)
+                && let Some(body) = body(tool, asked)
+            {
+                **stored = kept(&body);
+                *input = hash(asked);
+                step.events.push(Event::Item(ItemUpdate {
+                    key: key.clone(),
+                    turn: turn.clone(),
+                    open: true,
+                    body,
+                }));
+            }
+        }
+        Some((key, turn))
     }
 
     /// The turn has spoken or called a tool.
