@@ -197,17 +197,18 @@ fn a_turn_whose_end_was_lost_is_found_out() {
         assert_said(&said[&69], &["end Completed"]);
     }
 
-    // The answer of the state comes after lines of the run, which speak first.
+    // The answer of the state comes after lines of the run, which speak first. The response of
+    // the instruction could still turn it down then, so it waits until the turn ends.
     let mut run = Recorded::new("turn");
     run.play(3..=6);
     let lost = run.lose();
     let said = run.play(14..=19);
     let thinking = "a open thinking \"plan it\"";
-    assert_said(&said[&14], &["turn User", "accepted i3", thinking]);
+    assert_said(&said[&14], &["turn User", "waiting i3", thinking]);
     let (step, _) = run.answer(&lost, now(true, false));
     assert_eq!(step, Step::default());
     let said = run.play(20..=69);
-    assert_said(&said[&69], &["end Completed"]);
+    assert_said(&said[&69], &["accepted i3", "end Completed"]);
 
     // Steers in a turn, and a command that went on in the background.
     let mut run = Recorded::new("queue");
@@ -291,6 +292,28 @@ fn a_turn_whose_end_was_lost_is_found_out() {
             "end Interrupted",
         ],
     );
+}
+
+/// The start of omp's own run was lost, and omp turns down the instruction that ran into it.
+#[test]
+fn an_instruction_omp_turns_down_after_a_loss_is_returned() {
+    let mut run = Recorded::new("ext_run");
+    run.play(67..=67);
+    let lost = run.lose();
+    let said = run.play(66..=66);
+    assert_said(
+        &said[&66],
+        &["turn User", "waiting i67", "a open answer \"chunk0 \""],
+    );
+    let said = run.play(68..=70);
+    assert_said(&said[&68], &["returned i67"]);
+    assert_said(&said[&69], &[]);
+    assert_said(&said[&70], &[]);
+    // The turn is omp's own and ends with its run.
+    let (step, _) = run.answer(&lost, now(true, false));
+    assert_eq!(step, Step::default());
+    let said = run.play(71..=81);
+    assert_eq!(said[&81].last().map(String::as_str), Some("end Completed"));
 }
 
 #[test]

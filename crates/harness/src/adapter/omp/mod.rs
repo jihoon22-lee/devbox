@@ -39,6 +39,8 @@ mod trust_tests;
 #[cfg(test)]
 mod turn_tests;
 #[cfg(test)]
+mod unsettled_tests;
+#[cfg(test)]
 mod work_tests;
 
 use super::rpc::Complaint;
@@ -383,6 +385,10 @@ impl Session {
                 // Else a later steer of the same text would be taken for this one.
                 Event::Returned { instruction } => {
                     self.0.talk.handed.forget(instruction);
+                    self.0
+                        .runs
+                        .held
+                        .take_if(|held| held.instruction == *instruction);
                 }
                 // Else what is asked from now on would be cancelled unseen.
                 Event::InterruptFailed { turn } => self.go_on(turn),

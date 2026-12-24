@@ -216,11 +216,19 @@ impl Session {
             }
         }
         // What stood in the queue and was not given back cannot be told apart from what ran.
+        // After a lost answer it may also have been given back by that one.
+        let unheard = std::mem::take(&mut self.0.emptying_unheard);
         if self.0.talk.turn.is_none() {
-            for instruction in self.0.talk.handed.rest() {
-                step.events.push(Event::Accepted {
-                    instruction: instruction.clone(),
-                });
+            let rest = self.0.talk.handed.rest();
+            if unheard {
+                self.0.talk.unsure(step, rest.clone());
+            }
+            for instruction in rest {
+                if !unheard {
+                    step.events.push(Event::Accepted {
+                        instruction: instruction.clone(),
+                    });
+                }
                 step.events.push(Event::Finished { instruction });
             }
         }

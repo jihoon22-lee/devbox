@@ -112,7 +112,7 @@ fn a_skill_named_inside_a_text_is_not_sent_again() {
     let had = fed(&mut drive, prompt_of(TEXT)).events;
     assert_eq!(heard(&had), ["accepted x"]);
     let got = heard(&ended(&mut drive, &sent, "aborted"));
-    assert_eq!(got, ["end Completed", "finished x"]);
+    assert_eq!(got, ["end Interrupted", "finished x"]);
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn a_skill_whose_text_was_changed_is_known_by_its_name() {
     let had = fed(&mut drive, prompt_of("/skill:review <masked>")).events;
     assert_eq!(heard(&had), ["accepted x"]);
     let got = heard(&ended(&mut drive, &sent, "aborted"));
-    assert_eq!(got, ["end Completed", "finished x"]);
+    assert_eq!(got, ["end Interrupted", "finished x"]);
 }
 
 #[test]

@@ -163,7 +163,7 @@ fn each_run_stops_as_recorded() {
 const STOP: &str = "abort_and_restore_queue";
 
 /// An adapter with a turn of `i1` open: the id of it and the step that sent the instruction.
-fn running() -> (Drive, String, Step) {
+pub(super) fn running() -> (Drive, String, Step) {
     let mut drive = chat();
     let sent = instruct(&mut drive, "i1", "go");
     fed(&mut drive, response(&sent));
@@ -174,11 +174,11 @@ fn running() -> (Drive, String, Step) {
     (drive, turn.clone(), sent)
 }
 
-fn stop(drive: &mut Drive, turn: &str) -> Step {
+pub(super) fn stop(drive: &mut Drive, turn: &str) -> Step {
     command(drive, Command::Interrupt { turn: turn.into() })
 }
 
-fn types(step: &Step) -> Vec<Value> {
+pub(super) fn types(step: &Step) -> Vec<Value> {
     written(step).iter().map(|l| l["type"].clone()).collect()
 }
 
@@ -186,12 +186,12 @@ fn failed_to_stop(turn: &str) -> Event {
     Event::InterruptFailed { turn: turn.into() }
 }
 
-fn result(step: &Step, status: &str) -> Value {
+pub(super) fn result(step: &Step, status: &str) -> Value {
     json!({"type": "prompt_result", "id": written(step)[0]["id"], "status": status,
         "error": {"message": "boom"}})
 }
 
-fn confirm(id: &str) -> Value {
+pub(super) fn confirm(id: &str) -> Value {
     json!({"type": "extension_ui_request", "id": id, "method": "confirm", "title": "Sure?"})
 }
 
@@ -296,7 +296,16 @@ fn what_comes_back_after_the_end_waits_again() {
     let returned = |id: &str| Event::Returned {
         instruction: id.into(),
     };
-    assert_eq!(step.events, [returned("s1"), returned("s2")]);
+    // What omp does not name has left its queue, which is empty now: said as not known.
+    let (given, rest) = step.events.split_at(2);
+    assert_eq!(given, [returned("s1"), returned("s2")]);
+    let id = String::from("s3");
+    assert!(
+        matches!(rest, [Event::Item(_), accepted, finished]
+        if *accepted == Event::Accepted { instruction: id.clone() }
+            && *finished == Event::Finished { instruction: id }),
+        "{rest:?}"
+    );
 }
 
 #[test]

@@ -439,7 +439,14 @@ impl Dialogs {
         self.open.insert(request, dialog);
     }
 
-    pub fn answer(&mut self, step: &mut Step, pipe: &mut Pipe, request: &str, answer: &ChatAnswer) {
+    pub fn answer(
+        &mut self,
+        step: &mut Step,
+        pipe: &mut Pipe,
+        talk: &Talk,
+        request: &str,
+        answer: &ChatAnswer,
+    ) {
         let Some(dialog) = self.open.get_mut(request) else {
             return closed(step, request.to_owned());
         };
@@ -482,6 +489,12 @@ impl Dialogs {
             }
             (Reply::Form { .. }, _) => json!({"cancelled": true}),
         };
+        let of = dialog.turn.as_ref().or(dialog.found.as_ref());
+        if talk.turns_down(of, answer, &fields) {
+            let request = request.to_owned();
+            step.events.push(Event::AnswerFailed { request });
+            return;
+        }
         pipe.reply(step, Some(request), &dialog.to, fields);
         dialog.answer = step.writes.last().map(|write| write.id);
     }

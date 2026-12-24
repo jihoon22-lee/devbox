@@ -13,6 +13,8 @@ struct Steer {
     sent: String,
     /// The text of the tool's queue that is taken to be this one.
     queued: Option<String>,
+    /// Written while a stop was on its way: the queue was not emptied of it.
+    late: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -35,7 +37,15 @@ impl Handed {
             instruction: instruction.to_owned(),
             sent: hash(text),
             queued: None,
+            late: false,
         });
+    }
+
+    /// This one was written after a stop, which therefore does not give it back.
+    pub fn late(&mut self, instruction: &str) {
+        for steer in &mut self.steers {
+            steer.late |= steer.instruction == instruction;
+        }
     }
 
     /// The `steering` of a `queue_update`.
@@ -133,14 +143,27 @@ impl Handed {
     /// Takes everything that stood in the tool's queue: nothing stands there any more.
     pub fn rest(&mut self) -> Vec<String> {
         self.queue.clear();
+        self.stood(true)
+    }
+
+    /// [`Handed::rest`] after a stop, which leaves the steers written after it.
+    pub fn rest_before_stop(&mut self) -> Vec<String> {
+        self.stood(false)
+    }
+
+    fn stood(&mut self, late: bool) -> Vec<String> {
         let mut rest = Vec::new();
         self.steers.retain(|steer| {
-            let stood = steer.queued.is_some();
+            let stood = steer.queued.is_some() && (late || !steer.late);
             if stood {
                 rest.push(steer.instruction.clone());
             }
             !stood
         });
+        // Whatever is left was there before any stop that is still to come.
+        for steer in &mut self.steers {
+            steer.late = false;
+        }
         rest
     }
 

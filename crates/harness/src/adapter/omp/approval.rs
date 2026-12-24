@@ -538,7 +538,7 @@ impl Session {
             ..
         } = &mut self.0;
         let reply = dialogs.reply(request).cloned();
-        dialogs.answer(step, pipe, request, answer);
+        dialogs.answer(step, pipe, talk, request, answer);
         // Nothing is noted of an answer that is not written: another one is on its way.
         if !step.writes.is_empty()
             && let Some(reply) = reply

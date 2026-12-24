@@ -213,8 +213,12 @@ fn the_fake_answers_like_the_recorded_tool() {
     omp.prompt("slow: 30");
     omp.approve();
     omp.hear(|line| line["type"] == "tool_execution_update");
-    omp.send(json!({"type": "prompt", "message": "also", "streamingBehavior": "steer"}));
+    let also = json!({"type": "prompt", "message": "also", "streamingBehavior": "steer"});
+    let steered = omp.send(also);
     let job = omp.backgrounded();
+    // The steering instruction has a result of its own, before that of the run.
+    let result = omp.hear(|line| line["type"] == "prompt_result");
+    assert_eq!(result["id"], steered.as_str(), "{result}");
     omp.hear(|line| line["type"] == "prompt_result");
     omp.end_job(&job);
 

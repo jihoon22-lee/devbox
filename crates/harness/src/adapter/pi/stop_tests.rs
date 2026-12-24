@@ -308,3 +308,36 @@ fn a_turn_that_ends_forgets_its_dialogs() {
     fed(&mut drive, settled(false));
     assert_eq!(drive.adapter.wake(), None);
 }
+
+#[test]
+fn a_lost_answer_of_the_emptied_queue_tells_nothing_as_surely_arrived() {
+    let (mut drive, turn) = running();
+    let content = ChatContent::Text { text: "one".into() };
+    let steer = Command::Steer {
+        id: "s1".into(),
+        turn: turn.clone(),
+        content,
+    };
+    let steered = command(&mut drive, steer);
+    let queue = json!({"type": "queue_update", "steering": ["one"], "followUp": []});
+    fed(&mut drive, queue);
+    let mut queued = response_of(&steered, 0);
+    queued["data"] = json!({"disposition": "queued"});
+    fed(&mut drive, queued);
+    stop(&mut drive, &turn);
+    // The answer of `clear_queue`, which may give the steer back, is among the lost lines.
+    let lost = drive.step(Input::Lost);
+    fed(&mut drive, settled(true));
+    let mut state = response_of(&lost, 0);
+    state["data"] = super::open_tests::state(super::open_tests::FRESH, "/w/s.jsonl", 1);
+    let asked = fed(&mut drive, state);
+    // Asked again, the queue gives nothing: the steer may have gone in the lost answer.
+    let step = fed(&mut drive, response_of(&asked, 0));
+    let id = String::from("s1");
+    assert!(
+        matches!(&step.events[..], [.., Event::Item(_), accepted, finished]
+            if *accepted == Event::Accepted { instruction: id.clone() }
+                && *finished == Event::Finished { instruction: id }),
+        "{step:?}"
+    );
+}

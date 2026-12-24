@@ -2,7 +2,7 @@
 //! command says it all: a dialog we cancelled first could be read by its extension as an answer.
 
 use super::{Session, State};
-use crate::adapter::rpc::pipe::Why;
+use crate::adapter::rpc::pipe::{After, Why};
 use crate::adapter::rpc::talk::Talk;
 use crate::adapter::rpc::wire::{Line, odd};
 use crate::adapter::{Event, Step, TurnEnd};
@@ -41,7 +41,8 @@ fn stopping(talk: &Talk) -> bool {
 
 /// How a turn without an instruction of its own ends at `agent_end`.
 pub(super) fn yielded(talk: &Talk) -> TurnEnd {
-    if stopping(talk) {
+    // A stop can cross the start of a run of omp's own and kill that one.
+    if stopping(talk) || talk.cut {
         TurnEnd::Interrupted
     } else {
         talk.outcome()
@@ -97,7 +98,7 @@ impl Session {
         line: &Line<'_>,
         error: Option<&str>,
     ) {
-        let State { talk, .. } = &mut self.0;
+        let State { talk, runs, .. } = &mut self.0;
         if error.is_some() {
             if talk.turn.as_ref().is_some_and(|open| open.id == turn) {
                 self.go_on(&turn);
@@ -110,6 +111,18 @@ impl Session {
             for instruction in talk.handed.given_back(&texts(queued)) {
                 step.events.push(Event::Returned { instruction });
             }
+        }
+        // omp's queue is empty now. What it did not name went in unheard, or was cut off.
+        let rest = talk.handed.rest_before_stop();
+        talk.unsure(step, rest.clone());
+        if talk.turn.is_none() {
+            for instruction in rest {
+                step.events.push(Event::Finished { instruction });
+            }
+        }
+        // With lines lost, the end of the turn may be among them.
+        if runs.lossy && talk.turn.as_ref().is_some_and(|open| open.id == turn) {
+            self.ask_state(step, After::Lost);
         }
     }
 }

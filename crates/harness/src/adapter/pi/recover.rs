@@ -65,6 +65,7 @@ impl Session {
 
     pub(super) fn lost(&mut self, step: &mut Step) {
         self.0.talk.handed.lost();
+        self.0.emptying_unheard |= self.0.pipe.waits(|why| *why == Why::Queue);
         if self.0.phase == Phase::Opened {
             self.ask_state(step, After::Lost);
         }

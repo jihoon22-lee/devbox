@@ -177,6 +177,9 @@ struct State {
     /// Instructions without a turn that the next state finishes.
     #[serde(default)]
     unfinished: Vec<String>,
+    /// The queue was being emptied when lines were lost: its answer may be one of them.
+    #[serde(default)]
+    emptying_unheard: bool,
     #[serde(default)]
     left: Option<Left>,
     /// The input of the tool is being closed.
@@ -200,6 +203,7 @@ impl State {
             dialogs: Dialogs::default(),
             session: String::new(),
             unfinished: Vec::new(),
+            emptying_unheard: false,
             left: None,
             closed: false,
         }
@@ -255,8 +259,13 @@ impl Adapter for Session {
             }
             Input::Do(Command::Answer { request, answer }) => {
                 if self.0.phase == Phase::Opened {
-                    let (dialogs, pipe) = (&mut self.0.dialogs, &mut self.0.pipe);
-                    dialogs.answer(&mut step, pipe, &request, &answer);
+                    let State {
+                        dialogs,
+                        pipe,
+                        talk,
+                        ..
+                    } = &mut self.0;
+                    dialogs.answer(&mut step, pipe, talk, &request, &answer);
                 }
             }
             Input::Do(Command::Interrupt { turn }) => {

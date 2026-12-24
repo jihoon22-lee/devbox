@@ -6,9 +6,9 @@ use super::wire::{Line, odd, said};
 use super::{fail, message};
 use crate::adapter::{Event, ItemUpdate, Open, Step, TurnBy, TurnEnd};
 use crate::model::text::{clean, short_id};
-use crate::model::{ChatItemBody, ItemStatus, NoticeCode, NoticeLevel};
+use crate::model::{ChatAnswer, ChatChoice, ChatItemBody, ItemStatus, NoticeCode, NoticeLevel};
 use serde::{Deserialize, Serialize};
-use serde_json::value::RawValue;
+use serde_json::{Value, value::RawValue};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -63,6 +63,8 @@ pub struct Talk {
     /// By `contentIndex`.
     texts: BTreeMap<u64, Streaming>,
     failed: Option<Failure>,
+    /// The last answer was cut short by a stop.
+    pub cut: bool,
     /// The key of the open notice of the retries.
     retry: Option<String>,
     /// The key and the turn of the open compaction.
@@ -149,6 +151,7 @@ impl Talk {
     pub fn start(&mut self, step: &mut Step, by: TurnBy, quiet: bool, first: Option<String>) {
         self.end(step, TurnEnd::Interrupted);
         self.failed = None;
+        self.cut = false;
         self.turns += 1;
         let id = format!("g{}-t{}", self.generation, self.turns);
         step.events.push(Event::TurnStarted {
@@ -329,6 +332,21 @@ impl Talk {
         tell(step, key, None, false, body);
     }
 
+    /// Nothing is allowed while a stop is on its way, for the tool may read the answer before the
+    /// stop: whether this answer to a dialog of turn `of` is one to turn down.
+    pub fn turns_down(&self, of: Option<&String>, answer: &ChatAnswer, fields: &Value) -> bool {
+        let stopping =
+            (self.turn.as_ref()).is_some_and(|turn| turn.stopping && of == Some(&turn.id));
+        let refuses = matches!(
+            answer,
+            ChatAnswer::Choice {
+                choice: ChatChoice::Refuse | ChatChoice::RefuseAndStop
+            }
+        ) || fields["cancelled"] == true
+            || fields["confirmed"] == false;
+        stopping && !refuses
+    }
+
     /// Our id of a request the tool asked with `id`.
     pub fn request_id(&self, id: &str) -> String {
         format!("g{}-{}", self.generation, short_id(id))
@@ -407,6 +425,7 @@ impl Talk {
                     _ => ItemStatus::Done,
                 };
                 self.close_texts(step, status);
+                self.cut = how == "aborted";
                 self.failed = (how == "error").then(|| Failure {
                     status: message.error_status,
                     text: fail::text(&message.error_message),

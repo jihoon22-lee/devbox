@@ -3,12 +3,12 @@
 use super::skill::Skills;
 use super::{Session, State, form, items, stop};
 use crate::adapter::rpc::items::ToolLine;
-use crate::adapter::rpc::pipe::{Pipe, Why, number};
+use crate::adapter::rpc::pipe::{After, Pipe, Why, number};
 use crate::adapter::rpc::talk::Talk;
 use crate::adapter::rpc::wire::{Line, odd, said};
 use crate::adapter::rpc::{fail, message, text};
 use crate::adapter::{ChatContent, Event, Step, TurnBy, TurnEnd};
-use crate::model::text::{clean, short_id, visible};
+use crate::model::text::{clean, sha256_hex, short_id, visible};
 use crate::model::{ChatItemBody, ChatOutput, ItemStatus, NoticeCode, NoticeLevel};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -27,7 +27,7 @@ fn command(content: &ChatContent) -> Option<String> {
 }
 
 /// How an instruction ends that omp answered with an error.
-fn turned_down(instruction: String, error: &str) -> Event {
+pub(super) fn turned_down(instruction: String, error: &str) -> Event {
     if error.contains(BUSY) {
         Event::Returned { instruction }
     } else {
@@ -49,6 +49,12 @@ pub(super) struct Runs {
     pub prompt: Option<u64>,
     /// Between `agent_start` and `agent_end`.
     pub running: bool,
+    /// Lines were lost since the last turn ended.
+    pub lossy: bool,
+    /// The instruction that is taken to have started the open turn, its answer still to come.
+    pub held: Option<Taken>,
+    /// The latest instruction and the hash of its text: its message shows that it is in.
+    pub latest: Option<(String, String)>,
     /// Instructions said `Accepted` before the response of their command, and whether no turn
     /// was open then.
     pub told: BTreeMap<String, bool>,
@@ -121,6 +127,8 @@ struct Resulted {
     status: String,
     #[serde(deserialize_with = "odd")]
     error: Problem,
+    #[serde(rename = "agentInvoked", deserialize_with = "odd")]
+    agent_invoked: Option<bool>,
 }
 
 #[derive(Default, Deserialize)]
@@ -163,6 +171,8 @@ impl Session {
             return;
         }
         self.0.runs.skills.sent(&instruction, &text(content));
+        let hash = sha256_hex(text(content).as_bytes());
+        self.0.runs.latest = Some((instruction.clone(), hash));
         let why = Why::Prompt {
             instruction,
             command: command(content),
@@ -184,6 +194,10 @@ impl Session {
         let invoked = line.read::<Accepting>().data.agent_invoked;
         let runs = error.is_none() && invoked != Some(false);
         self.0.runs.skills.answered(&instruction, number, runs);
+        let held = self.held_is(step, number, error, invoked);
+        if held {
+            return;
+        }
         let told = self.0.runs.told.contains_key(&instruction);
         if let Some(error) = error {
             if told {
@@ -213,6 +227,9 @@ impl Session {
         let text = text(content);
         self.0.talk.handed.sent(&instruction, &text);
         self.0.runs.skills.sent(&instruction, &text);
+        if self.0.pipe.waits(|why| matches!(why, Why::Stop { .. })) {
+            self.0.talk.handed.late(&instruction);
+        }
         let why = Why::Steer {
             instruction,
             command: command(content),
@@ -333,6 +350,10 @@ impl Session {
             return;
         };
         let text = || fail::text(&said.error.message);
+        let turned = said.status == "error" && said.agent_invoked == Some(false);
+        if turned && self.held_refused(step, number, &said.error.message) {
+            return;
+        }
         let runs = &mut self.0.runs;
         runs.skills.over(number);
         if runs.prompt == Some(number) && self.0.talk.turn.is_some() {
@@ -411,6 +432,10 @@ impl Session {
         };
         let between = self.0.talk.turn.is_none();
         // Said `Accepted` here, so its message must not say it again.
+        self.0
+            .runs
+            .held
+            .take_if(|held| held.instruction == instruction);
         self.0.talk.handed.forget(&instruction);
         if !self.0.runs.told.contains_key(&instruction) {
             self.0.runs.told.insert(instruction.clone(), between);
@@ -450,9 +475,14 @@ impl Session {
                 runs.running = false;
                 // A turn of an instruction ends with its `prompt_result`.
                 let own = talk.turn.as_ref().is_some_and(|turn| !turn.quiet);
-                if own && runs.prompt.is_none() && line.read::<Ended>().yielded {
-                    let how = stop::yielded(talk);
-                    runs.over(step, &mut self.0.pipe, talk, how);
+                if own && line.read::<Ended>().yielded {
+                    if runs.prompt.is_none() {
+                        let how = stop::yielded(talk);
+                        runs.over(step, &mut self.0.pipe, talk, how);
+                    } else if runs.lossy {
+                        // It may be the end of a later run, the turn's own having been lost.
+                        self.ask_state(step, After::Lost);
+                    }
                 }
             }
             "prompt_result" => self.resulted(step, line.read()),
@@ -500,6 +530,7 @@ impl Session {
             "message_start" | "message_end" if self.ended_by_message(step, line) => {}
             _ => {
                 if line.kind == "message_start" {
+                    self.held_said(step, line);
                     self.skilled(step, line);
                 }
                 self.0.talk.read(step, line, items::fill);

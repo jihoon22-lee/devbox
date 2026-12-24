@@ -94,7 +94,8 @@ class Fake(Tools):
         self.messages = []
         self.load(args)
         self.running = self.closed = self.aborted = False
-        self.steers, self.stops, self.answers, self.jobs = [], [], {}, {}
+        # A steer is kept as the command that carried it; `put_in` still owe their result.
+        self.steers, self.put_in, self.stops, self.answers, self.jobs = [], [], [], {}, {}
         self.approved, self.current, self.numbered = set(), None, 0
 
     # The conversation and its file.
@@ -146,8 +147,11 @@ class Fake(Tools):
             line["data"] = data
         self.send(line)
 
+    def waiting(self):
+        return [steer.get("message", "") for steer in self.steers]
+
     def queued(self, live=0):
-        self.event("queue_update", steering=list(self.steers), followUp=[], liveSteered=live)
+        self.event("queue_update", steering=self.waiting(), followUp=[], liveSteered=live)
 
     def dialog(self, method, **fields):
         """Shows a dialog; its answer comes through the queue."""
@@ -244,12 +248,19 @@ class Fake(Tools):
             self.message("user", block(text), attribution="user")
             error = self.act(text)
             status = "error" if error else status
-            for steered in iter(self.take_steers, []):
-                self.event("queue_update", steering=steered, followUp=[], liveSteered=len(steered))
-                for text in steered:
+            while True:
+                # Under one lock, so that no steer comes between the last look and the end.
+                with self.changed:
+                    taken = self.take_steers()
+                    if not taken:
+                        return self.finish(asked, status, error)
+                    self.put_in += taken
+                texts = [steer.get("message", "") for steer in taken]
+                self.event("queue_update", steering=texts, followUp=[], liveSteered=len(texts))
+                for text in texts:
                     self.message("user", block(text), steering=True, attribution="user")
                 self.queued()
-                self.say(f"echo: {steered[-1]}")
+                self.say(f"echo: {texts[-1]}")
         except Aborted:
             status = "aborted"
             self.assistant([], "aborted", errorMessage="Interrupted by user")
@@ -267,8 +278,11 @@ class Fake(Tools):
             self.stops = []
             if asked:
                 said = {"error": error} if error else {}
-                self.event("prompt_result", id=asked.get("id"), agentInvoked=True, status=status,
-                           sessionSettled=not pending, **said)
+                # Each steer that went in has a result of its own, before the run's.
+                for one in [*self.put_in, asked]:
+                    self.event("prompt_result", id=one.get("id"), agentInvoked=True,
+                               status=status, sessionSettled=not pending, **said)
+                self.put_in = []
             if not pending:
                 self.event("session_settled")
             self.changed.notify_all()
@@ -286,7 +300,7 @@ class Fake(Tools):
             return self.end_job(asked, text.removeprefix("/jobs kill ").strip())
         with self.changed:
             if self.running and asked.get("streamingBehavior") == "steer":
-                self.steers.append(text)
+                self.steers.append(asked)
                 self.queued()
                 self.response(asked)
                 return self.changed.notify_all()
@@ -308,7 +322,8 @@ class Fake(Tools):
             if not self.running:
                 return self.response(asked, {"steering": [], "followUp": []})
             self.aborted = True
-            given = [{"text": text, "richText": [text]} for text in self.take_steers()]
+            given = [{"text": text, "richText": [text]} for text in self.waiting()]
+            self.take_steers()
             self.stops.append((asked, given))
             self.queued()
             dialogs, self.answers = self.answers, {}
@@ -336,7 +351,7 @@ class Fake(Tools):
                 "autoCompactionEnabled": True, "queuedMessageCount": len(self.steers),
                 "hasPendingAsyncWork": bool(self.jobs),
                 "isSettled": not (self.running or self.jobs),
-                "queuedMessages": {"steering": list(self.steers), "followUp": [],
+                "queuedMessages": {"steering": self.waiting(), "followUp": [],
                                    "liveSteered": 0},
                 "messageCount": len(self.messages), "contextUsage": CONTEXT}
         if self.model:

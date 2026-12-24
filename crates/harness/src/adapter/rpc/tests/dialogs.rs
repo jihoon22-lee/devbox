@@ -38,7 +38,7 @@ impl Chat {
         let mut step = Step::default();
         let request = format!("g1-{id}");
         self.dialogs
-            .answer(&mut step, &mut self.pipe, &request, &answer);
+            .answer(&mut step, &mut self.pipe, &self.talk, &request, &answer);
         step
     }
 
