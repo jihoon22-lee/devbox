@@ -525,6 +525,14 @@ async fn a_very_long_list_of_changes_keeps_the_connection() {
     let d = fixture();
     let c = d.client().await;
     let repo = PathBuf::from(d.git_repo("projects/long"));
+    // With a configured filter, as Git LFS leaves on many PCs, Git is asked about every name.
+    let configured = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["config", "filter.lfs.clean", "cat"])
+        .status()
+        .expect("fixture Git");
+    assert!(configured.success());
     // 5,000 names of some 3,500 bytes each: more than one frame can carry.
     let deep = vec!["d".repeat(250); 14].join("/");
     std::fs::create_dir_all(repo.join(&deep)).expect("owned folders");

@@ -99,6 +99,10 @@ fn entry(record: &[u8]) -> Result<Option<(UntrustedStatus, &[u8])>, GitError> {
     Ok(Some((status, path)))
 }
 
+/// Names per `check-attr`: its answer repeats each name beside the attribute's value, at most an
+/// attribute line of 2,048 bytes, so one answer for all names could pass the output limit.
+const ASKED_AT_ONCE: usize = 500;
+
 /// The paths whose `filter` attribute names a configured filter. Asking runs no filter.
 async fn filtered(
     view: &View,
@@ -108,21 +112,25 @@ async fn filtered(
     if view.filters.is_empty() {
         return Ok(marked);
     }
-    let mut input = Vec::new();
-    for path in paths {
-        input.extend_from_slice(path.as_bytes());
-        input.push(0);
-    }
+    let paths: Vec<_> = paths.collect();
     let args = ["check-attr", "-z", "--stdin", "filter"];
-    let (code, out, err) = view.run(&args, Some(&input)).await?;
-    if code != 0 {
-        return Err(command::failed("check-attr", &err));
-    }
-    // Triples of path, attribute and value; the value is empty for a filter without a name.
-    let mut fields = out.split(|byte| *byte == 0);
-    while let (Some(path), Some(_), Some(value)) = (fields.next(), fields.next(), fields.next()) {
-        if view.filters.iter().any(|name| name.as_bytes() == value) {
-            marked.insert(path.to_vec());
+    for asked in paths.chunks(ASKED_AT_ONCE) {
+        let mut input = Vec::new();
+        for path in asked {
+            input.extend_from_slice(path.as_bytes());
+            input.push(0);
+        }
+        let (code, out, err) = view.run(&args, Some(&input)).await?;
+        if code != 0 {
+            return Err(command::failed("check-attr", &err));
+        }
+        // Triples of path, attribute and value; the value is empty for a filter without a name.
+        let mut fields = out.split(|byte| *byte == 0);
+        while let (Some(path), Some(_), Some(value)) = (fields.next(), fields.next(), fields.next())
+        {
+            if view.filters.iter().any(|name| name.as_bytes() == value) {
+                marked.insert(path.to_vec());
+            }
         }
     }
     Ok(marked)

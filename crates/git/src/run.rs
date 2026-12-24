@@ -343,7 +343,10 @@ where
     nul_records(command(dir, args), args, remaining, on_entry).await
 }
 pub(crate) fn failure(args: &[&str], stderr: &str) -> GitError {
-    if stderr.contains("not a git repository") {
+    // Git 2.56 words a `.git` file that names no repository differently.
+    if stderr.contains("not a git repository")
+        || stderr.contains("gitfile does not point to a valid repository")
+    {
         return GitError::NotRepo;
     }
     GitError::Failed {

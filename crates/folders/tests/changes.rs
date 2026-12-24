@@ -271,6 +271,9 @@ async fn what_may_not_be_read_says_so() {
 async fn the_paths_of_one_list_of_changes_are_limited() {
     let at = fixture();
     repository(&at.root, &[]);
+    // A configured filter, as Git LFS leaves on many PCs: Git is then asked about every name.
+    git(&at.root, &["config", "filter.lfs.clean", "cat"]);
+    write(&at.root, ".gitattributes", b"* filter=lfs\n");
     let deep = vec!["d".repeat(250); 14].join("/");
     std::fs::create_dir_all(at.root.join(&deep)).expect("folders");
     for i in 0..5_000 {
@@ -282,6 +285,7 @@ async fn the_paths_of_one_list_of_changes_are_limited() {
     let listed = changes(&s, &view).await.expect("changes");
     let bytes: usize = listed.items.iter().map(|c| c.path.len()).sum();
     assert!(listed.truncated && !listed.items.is_empty());
+    assert!(listed.items.iter().all(|c| c.filtered));
     assert!(bytes <= 1024 * 1024, "{bytes}");
 }
 
