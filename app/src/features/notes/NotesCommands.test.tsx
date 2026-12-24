@@ -4,7 +4,7 @@ import { RpcProvider } from "../../rpc/RpcProvider";
 import { useCommands } from "../../shell/commands";
 import { useToasts } from "../../ui";
 import { openTarget } from "../../workbench/open";
-import { resetWorkbench } from "../../workbench/store";
+import { resetWorkbench, useWorkbench } from "../../workbench/store";
 import { NotesCommands } from "./NotesCommands";
 import { noteTarget } from "./notePaths";
 import { useNoteViews } from "./noteViews";
@@ -149,6 +149,20 @@ test("the palette changes the view of the note pane in front, and its width", as
   expect(useToasts.getState().items.at(-1)?.title).toBe("데몬에 연결되면 볼 수 있습니다.");
   run("notes.wide");
   expect(useNoteViews.getState().wide).toBe(true);
+});
+
+test("the view commands leave a temporary tab temporary", async () => {
+  useNoteViews.setState({ modes: {}, last: "edit", wide: false });
+  show();
+  await act(ready);
+  holdNote("a.md", "x");
+  act(() => void openTarget(noteTarget("a.md"), { place: "preview" }));
+  const temporary = () => useWorkbench.getState().layout.tabs.map(({ preview }) => preview);
+  expect(temporary()).toEqual([true]);
+  for (const id of ["notes.view.source", "notes.view.read", "notes.wide"]) {
+    act(() => useCommands.getState().items.get(id)?.run());
+    expect(temporary(), id).toEqual([true]);
+  }
 });
 
 test("a new note opens to be written also when notes are read", async () => {

@@ -39,8 +39,14 @@ function useNoteCommands(): void {
   });
   useEffect(() => {
     if (!note || !mainWindow()) return;
-    /** `run` unless there is a reason not to. */
-    const command = (id: string, label: string, why: () => string | undefined, run: () => void) =>
+    /** `run` unless there is a reason not to. Looking at a note another way keeps a temporary tab temporary. */
+    const command = (
+      id: string,
+      label: string,
+      why: () => string | undefined,
+      run: () => void,
+      place: "tab" | "preview" = "preview",
+    ) =>
       register({
         id,
         label,
@@ -50,7 +56,7 @@ function useNoteCommands(): void {
           if (reason) return void useToasts.getState().push({ tone: "warn", title: reason });
           run();
           // Another page can be in front of the panes.
-          openTarget(noteTarget(note));
+          openTarget(noteTarget(note), { place });
         },
       });
     const { getState } = useNoteViews;
@@ -60,6 +66,7 @@ function useNoteCommands(): void {
         "하위 페이지 추가",
         () => whyNoSubPage(note),
         () => askSubPage(note),
+        "tab",
       ),
       ...NOTE_MODES.map((mode) =>
         command(

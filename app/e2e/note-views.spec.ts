@@ -190,7 +190,7 @@ test("the line at the cursor stays where it is through every view, and so do the
   page,
   stack,
 }) => {
-  test.setTimeout(120_000);
+  test.slow();
   write(stack, "큰 노트.md", NOTE);
   await open(page, stack, "큰 노트.md");
   const line = `절 ${SECTIONS[Math.floor(SECTIONS.length / 2)]}의 문단이다`;
@@ -230,7 +230,7 @@ test("eighteen places scrolled to in the editor and in the reading view are ther
   page,
   stack,
 }) => {
-  test.setTimeout(120_000);
+  test.slow();
   write(stack, "큰 노트.md", NOTE);
   await open(page, stack, "큰 노트.md");
   const places = SECTIONS.slice(1, 10).flatMap((n) => [`절 ${n}`, `절 ${n}의 문단이다`]);
@@ -282,7 +282,7 @@ test("one line break is a new line in every view and in the split", async ({ pag
 });
 
 test("looking at a note in every view leaves its file as it is", async ({ page, stack }) => {
-  test.setTimeout(180_000);
+  test.slow();
   const awkward = resolve("../crates/notes/tests/fixtures/awkward");
   const notes = new Map<string, string | Buffer>(
     readdirSync(awkward)
@@ -324,7 +324,7 @@ test("a pressed box changes one letter of the file, with its byte order mark and
 });
 
 test("a note is where it was after another tab, in the editor and in the reading view", async ({ page, stack }) => {
-  test.setTimeout(90_000);
+  test.slow();
   write(stack, "큰 노트.md", NOTE);
   write(stack, "다른 노트.md", "다른 글\n");
   await open(page, stack, "큰 노트.md");

@@ -9,6 +9,8 @@ export function inTurn(rest: number, send: () => Promise<unknown> | undefined) {
   let due = false;
   let over = false;
   const go = () => {
+    // What still rests goes out with this one.
+    clearTimeout(timer);
     due = busy;
     if (busy || over) return;
     const answer = send();

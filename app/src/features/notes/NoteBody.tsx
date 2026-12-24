@@ -67,7 +67,7 @@ export function NoteBody({
   }, [docId, wide]);
   /** The line at `at` of the text as it is now, in what is read. */
   const goTo = (at: number) => {
-    if (!rendering.drawing) return;
+    if (!rendering.drawing && rendering.error === undefined) return;
     const text = useDocuments.getState().find(noteKey(path))?.text ?? "";
     if (!reader.current?.show(at, text)) useToasts.getState().push({ tone: "warn", title: NO_HEADINGS });
   };

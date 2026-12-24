@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcError } from "../../rpc/client";
 import { RpcProvider } from "../../rpc/RpcProvider";
-import { ToastHost, TooltipProvider } from "../../ui";
+import { ToastHost, TooltipProvider, useToasts } from "../../ui";
 import { keyId, memoryJournal, type OfflineJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { NoteView } from "./NoteView";
@@ -40,6 +40,7 @@ let waiting: {
 beforeEach(() => {
   localStorage.clear();
   useNoteViews.setState({ modes: {}, failed: {}, last: "read", wide: false });
+  useToasts.setState({ items: [] });
   waiting = [];
   pushed = 0;
   wire = new NotesWire();
@@ -203,6 +204,35 @@ test("a box pressed at the moment the note is taken goes back, and then says why
   expect(box("하나").title).toBe("다른 창에서 편집 중입니다. [여기로 가져오기]를 먼저 누르세요.");
 });
 
+test("a box pressed at the moment another program changed the note goes back, also when it still is a box there", async () => {
+  await openDrawn();
+  const pressed = vi.fn(() => box("하나").click());
+  // The store has the new text, the page is not drawn again yet.
+  const off = useDocuments.subscribe(({ find }) => {
+    if (find(noteKey("a.md"))?.text === NOTE || pressed.mock.calls.length) return;
+    expect(box("하나").disabled).toBe(false);
+    pressed();
+  });
+  await outside(`${NOTE} 더`);
+  off();
+  expect(pressed).toHaveBeenCalled();
+  expect(box("하나")).not.toBeChecked();
+  expect(textOf()).toBe(`${NOTE} 더`);
+  expect(viewOf().state.doc.toString()).toBe(`${NOTE} 더`);
+});
+
+test("a box pressed while a syllable is composed in the note goes back", async () => {
+  await openDrawn();
+  fireEvent.compositionStart(editor());
+  fireEvent.click(box("하나"));
+  expect(box("하나")).not.toBeChecked();
+  expect(textOf()).toBe(NOTE);
+  fireEvent.compositionEnd(editor());
+  await act(() => new Promise((done) => setTimeout(done, 10)));
+  fireEvent.click(box("하나"));
+  expect(textOf()).toBe(NOTE.replace("[ ] 하나", "[x] 하나"));
+});
+
 test("three boxes in a row change one letter each and draw nothing again", async () => {
   await openDrawn();
   const before = page().querySelector("h1");
@@ -274,6 +304,11 @@ test("a note too deep to draw says so and is drawn on [다시 시도]", async ()
   await waiting[0]?.fail(new RpcError("notes.too_large", { limit: 1 }));
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent(/^노트가 너무 크거나 복잡해 처리하지 못했습니다\./);
+  // Its headings are listed all the same, and there is nothing to bring one of them to the top of.
+  if (!screen.queryByRole("navigation", { name: "목차" }))
+    fireEvent.click(screen.getByRole("button", { name: "목차" }));
+  fireEvent.click(await screen.findByRole("button", { name: "처음" }));
+  expect(await screen.findByText(/^읽기 보기에서는 이 노트의 제목 자리를 알 수 없습니다\./)).toBeInTheDocument();
   fireEvent.click(within(alert).getByRole("button", { name: "다시 시도" }));
   await asked(2);
   await waiting[1]?.answer();
