@@ -62,7 +62,8 @@ fn every_request_gives_this_card() {
         Row {
             name: "Read",
             input: json!({"file_path": "/w/a", "limit": 10}),
-            more: json!({}),
+            more: json!({"permission_suggestions":
+                [adds(json!([{"toolName": "Read", "ruleContent": "//w/**"}]))]}),
             action: Access,
             subject: "/w/a",
             files: Vec::new(),
@@ -409,7 +410,8 @@ fn a_card_hides_nothing() {
         panic!("{write:?}");
     };
     assert_eq!(files[0].path, "/f\\u{202e}");
-    assert_eq!(files[0].diff, "@@ -0,0 +1,1 @@\n+a\\u{d}b\\u{202e}\n");
+    let lines = "@@ -0,0 +1,1 @@\n+a\\u{d}b\\u{202e}\n\\ No newline at end of text\n";
+    assert_eq!(files[0].diff, lines);
     let wanted = format!("{WRITES_ALL}\nx\\u{{a}}y: \"\\u{{200b}}\"\n\\u{{1b}}[8m\n{KEEP_EDIT}");
     assert_eq!(reason.as_deref(), Some(wanted.as_str()));
 }

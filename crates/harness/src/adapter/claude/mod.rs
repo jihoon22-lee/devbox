@@ -111,12 +111,15 @@ enum Pending {
     LookPermission(String),
     AsksThen(String),
     SetMode(String),
-    /// `wire` is the request this stops; cleared when the tool withdraws it.
+    /// `wire` is the request this stops; cleared when the tool withdraws it. `card` is the key of
+    /// the card whose answer this is.
     Interrupt {
         #[serde(default)]
         turn: String,
         #[serde(default)]
         wire: Option<String>,
+        #[serde(default)]
+        card: Option<String>,
     },
     /// How full the context is, asked after a turn.
     /// With the number of its write, to ask again when that did not arrive.
@@ -321,7 +324,9 @@ impl Session {
         let pending = number.and_then(|number: u64| self.0.pending.remove(&number));
         match pending {
             Some(Pending::Context(_)) => self.context(step, reply),
-            Some(Pending::Interrupt { turn, wire }) => self.interrupted(step, turn, wire, reply),
+            Some(Pending::Interrupt { turn, wire, .. }) => {
+                self.interrupted(step, turn, wire, reply)
+            }
             Some(pending) if pending.sets().is_some() => self.setting(step, pending, reply),
             Some(pending) => self.opening(step, pending, reply),
             None => {}

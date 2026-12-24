@@ -336,7 +336,9 @@ fn the_card_says_what_comes_after_the_plan() {
         open
     };
     // Chosen "plan": whatever the profile's command makes the tool say first.
-    for first in ["bypassPermissions", "plan", "plan"] {
+    // A command with `--allow-dangerously-skip-permissions` opens like a plain one: the tool says
+    // "plan" first either way (R:r_planbypass:175,359), and the command is not seen here.
+    for first in ["bypassPermissions", "plan"] {
         let mut drive = Drive::new(open(Some("plan")));
         drive.questions(first_says(first), settings());
         entered(&mut drive);
@@ -534,4 +536,20 @@ fn a_card_is_about_the_newest_call_of_a_reused_id() {
     }
     let step = drive.line(&asks("p", "ExitPlanMode", plan()));
     assert_eq!(card(&step).about.as_deref(), Some("g1-t1/t~2"));
+}
+
+#[test]
+fn an_option_that_says_something_unreadable_cannot_be_picked() {
+    for name in ["description", "preview"] {
+        let mut asked = question("Which?", false);
+        asked["options"][0][name] = json!(["no text"]);
+        let mut drive = working();
+        let step = drive.line(&asks("q", "AskUserQuestion", json!({"questions": [asked]})));
+        let card = card(&step);
+        assert!(!card.complete, "{name}");
+        assert_eq!(
+            card.answers,
+            [ChatChoice::Refuse, ChatChoice::RefuseAndStop]
+        );
+    }
 }

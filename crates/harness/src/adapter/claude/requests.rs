@@ -26,6 +26,8 @@ pub(super) struct Asked {
     turn: Option<String>,
     what: What,
     answered: bool,
+    /// The key of the call whose input the card showed.
+    call: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -173,6 +175,8 @@ impl Session {
             let ran = input.as_ref().filter(|input| input.is_object());
             self.asked_about(step, &short_id(id), tool, ran)
         });
+        let shown = input.as_ref().is_some_and(Value::is_object);
+        let shown = (call.as_ref().filter(|_| shown)).map(|(key, _)| key.clone());
         let (about, turn) = match call {
             Some((key, turn)) => (Some(key), turn),
             // A subagent's request is not part of our turn.
@@ -218,6 +222,7 @@ impl Session {
             turn: turn.clone(),
             what,
             answered: false,
+            call: shown,
         });
         step.events.push(Event::Item(ItemUpdate {
             key,
@@ -262,8 +267,12 @@ impl Session {
                 *wire = None;
             }
         }
+        // Still open, so no answer of ours was written: what was allowed was not this card's.
         let asked = self.0.asked.iter().find(|asked| asked.wire == id);
-        if let Some(key) = asked.map(|asked| asked.key.clone()) {
+        if let Some((key, call)) = asked.map(|a| (a.key.clone(), a.call.clone())) {
+            if let Some(call) = call {
+                self.not_shown(&call);
+            }
             self.close_request(step, &key);
         }
     }
@@ -320,10 +329,12 @@ impl Session {
                     return self.0.writes.push(step, kind, line);
                 };
                 self.interrupt(step, &turn, kind);
-                if let Some(Pending::Interrupt { wire: stops, .. }) =
-                    self.0.pending.get_mut(&self.0.last_request)
+                if let Some(Pending::Interrupt {
+                    wire: stops, card, ..
+                }) = self.0.pending.get_mut(&self.0.last_request)
                 {
                     *stops = Some(wire);
+                    *card = Some(key.to_owned());
                 }
                 return;
             }
@@ -345,6 +356,7 @@ impl Session {
         let pending = Pending::Interrupt {
             turn: turn.to_owned(),
             wire: None,
+            card: None,
         };
         let request = json!({"subtype": "interrupt", "cancel_queued": true});
         self.ask(step, pending, kind, request);
@@ -374,25 +386,37 @@ impl Session {
         }
     }
 
-    /// An answer that did not arrive can be given again, unless its request is closed by now.
+    /// An answer that did not arrive can be given again, unless its request is closed by now. A
+    /// stop that did not arrive is told even then: the turn goes on.
     pub(super) fn answer_lost(&mut self, step: &mut Step) {
-        step.events.retain(|event| {
+        step.events.retain_mut(|event| {
             let Event::AnswerFailed { request } = event else {
                 return true;
             };
             let asked = self.0.asked.iter_mut().find(|a| a.key == *request);
             // A plan whose yes did not arrive was not approved. A closed request may have been one.
-            if asked.as_ref().is_none_or(|a| matches!(a.what, What::Plan { .. })) {
+            if asked
+                .as_ref()
+                .is_none_or(|a| matches!(a.what, What::Plan { .. }))
+            {
                 self.0.plan_approved = false;
             }
-            let Some(asked) = asked else {
+            let mut stopped = None;
+            self.0.pending.retain(|_, pending| match pending {
+                Pending::Interrupt { turn, card, .. } if card.as_ref() == Some(request) => {
+                    stopped = Some(turn.clone());
+                    false
+                }
+                _ => true,
+            });
+            if let Some(asked) = asked {
+                asked.answered = false;
+                return true;
+            }
+            let Some(turn) = stopped else {
                 return false;
             };
-            asked.answered = false;
-            let lost = Some(&asked.wire);
-            self.0.pending.retain(
-                |_, pending| !matches!(pending, Pending::Interrupt { wire, .. } if wire.as_ref() == lost),
-            );
+            *event = Event::InterruptFailed { turn };
             true
         });
     }

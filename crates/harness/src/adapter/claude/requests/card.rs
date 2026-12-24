@@ -3,6 +3,7 @@
 
 use super::Rule;
 use crate::adapter::claude::{items, wire};
+use crate::adapter::diff::sides;
 use crate::model::text::visible;
 use crate::model::{ChatAsk, ChatChoice, ChatItemBody, ChatRequest, PermissionAction};
 use serde_json::{Map, Value};
@@ -104,6 +105,28 @@ fn only_command_rules(request: &wire::CanUseTool) -> bool {
         })
 }
 
+/// The tool suggests to read the folder a file is in, and for a folder that folder itself. A rule
+/// for a folder would open all that is in it.
+fn names_a_file(request: &wire::CanUseTool, path: &str) -> bool {
+    let Some((parent, name)) = path.rsplit_once('/') else {
+        return false;
+    };
+    let read = || {
+        request
+            .permission_suggestions
+            .iter()
+            .flatten()
+            .filter(|s| {
+                s.kind.as_deref() == Some("addRules") && s.behavior.as_deref() == Some("allow")
+            })
+            .flat_map(|s| s.rules.iter().flatten())
+            .filter(|rule| rule.tool_name.as_deref() == Some("Read"))
+            .filter_map(|rule| rule.rule_content.as_deref())
+    };
+    let (above, itself) = (format!("/{parent}/**"), format!("/{path}/**"));
+    !name.is_empty() && read().any(|rule| rule == above) && read().all(|rule| rule != itself)
+}
+
 /// The rule that allows exactly what is shown, and the sentence that says so.
 fn always(
     kind: Kind,
@@ -137,6 +160,7 @@ fn always(
             };
             let path = text(fields, name)?;
             let plain = path.starts_with('/') && !path.contains(PATTERN);
+            let plain = plain && (kind != Kind::Read || names_a_file(request, path));
             (plain && matches!(reason, None | Some("workingDir"))).then(|| {
                 let (tool, said) = if kind == Kind::Read {
                     ("Read", KEEP_READ)
@@ -217,6 +241,14 @@ pub(super) fn of(
                 .all(|name| (deletes && *name == "new_source") || text(fields, name).is_some())
         });
     let fields = fields.unwrap_or(&none);
+    // Two texts that differ and are drawn the same are not all on the card.
+    let complete = complete
+        && !(kind == Kind::Edit
+            && sides(
+                text(fields, "old_string").unwrap_or_default(),
+                text(fields, "new_string").unwrap_or_default(),
+            )
+            .hidden);
     let of_field = |name: &str| visible(text(fields, name).unwrap_or_default());
     let pretty = || {
         input

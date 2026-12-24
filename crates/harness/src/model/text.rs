@@ -164,8 +164,23 @@ pub fn patch(text: &str) -> String {
     let own = ["@@", "--- ", "+++ ", "\\ No newline"];
     let mut lines = text
         .split_inclusive('\n')
-        .filter(|line| line.ends_with('\n') && !own.iter().any(|start| line.starts_with(start)));
-    let bare = lines.any(|line| !line.ends_with("\r\n"));
+        .filter(|line| !own.iter().any(|start| line.starts_with(start)));
+    let bare = lines.any(ends_bare);
+    endings(text, bare)
+}
+
+/// [`patch`] for the texts of one change as they are: how lines end is decided over all of them,
+/// so that an edit that changes only that does not look like none.
+pub fn patches<const N: usize>(texts: [&str; N]) -> [String; N] {
+    let bare = (texts.iter()).any(|text| text.split_inclusive('\n').any(ends_bare));
+    texts.map(|text| endings(text, bare))
+}
+
+fn ends_bare(line: &str) -> bool {
+    line.ends_with('\n') && !line.ends_with("\r\n")
+}
+
+fn endings(text: &str, bare: bool) -> String {
     if bare {
         visible(text)
     } else {

@@ -122,7 +122,7 @@ fn every_character_written_into_a_file_is_shown() {
         json!({"type": "create", "filePath": "/f", "content": odd}),
     );
     let lines: String = written.lines().map(|line| format!("+{line}\n")).collect();
-    let diff = format!("@@ -0,0 +1,3 @@\n{lines}");
+    let diff = format!("@@ -0,0 +1,3 @@\n{lines}\\ No newline at end of text\n");
     assert_eq!(
         wrote,
         files("/f", ChatFileChange::Add, &diff, ItemStatus::Done)

@@ -1,8 +1,8 @@
 //! What came of a tool call: the `tool_result` of a `user` line closes its item.
 
-use super::items::{Held, OpenItem, files, marked};
+use super::items::{Held, OpenItem, files};
 use super::{Session, wire};
-use crate::adapter::diff::whole;
+use crate::adapter::diff::{new_file, sides};
 use crate::adapter::{Event, ItemUpdate, Step};
 use crate::model::text::{clean, patch, short_id};
 use crate::model::{ChatFileChange, ChatItemBody, ChatOutput, ItemStatus, NoticeCode, NoticeLevel};
@@ -98,19 +98,18 @@ fn hunked(hunks: &[wire::Hunk]) -> String {
 /// result's replaces: a hook may have changed the input.
 fn changed(done: &wire::Done, path: &str) -> ChatItemBody {
     let (change, diff, actual) = if let Some(notebook) = &done.notebook_path {
-        // First, since `marked` and `whole` take the line endings apart.
-        let old = marked(&patch(done.old_source.as_deref().unwrap_or_default()), '-');
+        let old = done.old_source.as_deref().unwrap_or_default();
         // A deleted cell's `new_source` is not written anywhere.
         let new = match done.edit_mode.as_deref() {
-            Some("delete") => String::new(),
-            _ => marked(&patch(done.new_source.as_deref().unwrap_or_default()), '+'),
+            Some("delete") => "",
+            _ => done.new_source.as_deref().unwrap_or_default(),
         };
-        (ChatFileChange::Edit, old + &new, Some(notebook))
+        (ChatFileChange::Edit, sides(old, new).diff, Some(notebook))
     } else if done.kind.as_deref() == Some("create") {
         let content = patch(&texts(done.content.as_deref()));
         (
             ChatFileChange::Add,
-            whole(&content, '+'),
+            new_file(&content),
             done.file_path.as_ref(),
         )
     } else {

@@ -1,6 +1,7 @@
 //! The cards of what Claude Code asks, and the answers to them.
 
 mod cards;
+mod shown;
 mod traces;
 
 use super::open_tests::{Drive, ID, open_of};

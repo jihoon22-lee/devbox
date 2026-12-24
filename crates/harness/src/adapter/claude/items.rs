@@ -2,9 +2,9 @@
 //! are still open.
 
 use super::{Session, wire};
-use crate::adapter::diff::whole;
+use crate::adapter::diff::{marked, new_file, sides};
 use crate::adapter::{Event, ItemUpdate, Step};
-use crate::model::text::{Cleaner, clean, sha256_hex, short_id, visible};
+use crate::model::text::{Cleaner, clean, patches, sha256_hex, short_id, visible};
 use crate::model::{ChatFile, ChatFileChange, ChatItemBody, ChatOutput, ItemStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -65,7 +65,7 @@ pub(super) enum Held {
         /// The hash of the input the item shows.
         #[serde(default)]
         input: String,
-        /// A card showed the input the call runs with.
+        /// A card showed the input the call runs with, and was not withdrawn without our answer.
         #[serde(default)]
         shown: bool,
     },
@@ -95,11 +95,6 @@ impl OpenItem {
     }
 }
 
-/// The lines of one side of an edit.
-pub(super) fn marked(text: &str, sign: char) -> String {
-    text.lines().map(|line| format!("{sign}{line}\n")).collect()
-}
-
 /// One file of a `Files` item.
 pub(super) fn files(
     path: &str,
@@ -120,22 +115,6 @@ pub(super) fn files(
     }
 }
 
-/// The texts of a change to a file as `text::patch` shows one, but decided over all of them: an
-/// edit that changes only how lines end must not look like none.
-fn written<const N: usize>(texts: [&str; N]) -> [String; N] {
-    let bare = texts.iter().any(|text| {
-        let mut lines = text.split_inclusive('\n');
-        lines.any(|line| line.ends_with('\n') && !line.ends_with("\r\n"))
-    });
-    texts.map(|text| {
-        if bare {
-            visible(text)
-        } else {
-            visible(&text.replace("\r\n", "\n"))
-        }
-    })
-}
-
 /// The body of a call that has not run yet. `None` for the calls that are no items.
 pub(super) fn body(tool: &str, input: &Value) -> Option<ChatItemBody> {
     let name = tool;
@@ -154,21 +133,20 @@ pub(super) fn body(tool: &str, input: &Value) -> Option<ChatItemBody> {
             status: running,
         },
         "Write" => {
-            let [content] = written([&text(&input.content)]);
-            let diff = whole(&content, '+');
+            let [content] = patches([&text(&input.content)]);
+            let diff = new_file(&content);
             edited(&text(&input.file_path), ChatFileChange::Write, diff)
         }
         // Where in the file it is, is not known yet.
         "Edit" => {
-            let [old, new] = written([&text(&input.old_string), &text(&input.new_string)]);
-            let diff = marked(&old, '-') + &marked(&new, '+');
+            let diff = sides(&text(&input.old_string), &text(&input.new_string)).diff;
             edited(&text(&input.file_path), ChatFileChange::Edit, diff)
         }
         "NotebookEdit" => {
             let diff = if input.edit_mode.as_deref() == Some("delete") {
                 String::new()
             } else {
-                let [source] = written([&text(&input.new_source)]);
+                let [source] = patches([&text(&input.new_source)]);
                 marked(&source, '+')
             };
             edited(&text(&input.notebook_path), ChatFileChange::Edit, diff)
@@ -528,6 +506,15 @@ impl Session {
             }
         }
         Some((key, turn))
+    }
+
+    /// Forgets that a card showed what the call runs with.
+    pub(super) fn not_shown(&mut self, key: &str) {
+        for item in self.0.items.iter_mut().filter(|item| item.key == key) {
+            if let Held::Call { shown, .. } = &mut item.held {
+                *shown = false;
+            }
+        }
     }
 
     /// `key`, with a suffix when a call of this turn already had it: a tool may use an id again,

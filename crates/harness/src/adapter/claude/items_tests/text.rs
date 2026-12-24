@@ -15,7 +15,7 @@ fn what_a_tool_did_is_not_shown_as_something_else() {
         "Write",
         json!({"file_path": odd, "content": odd}),
     ));
-    let diff = format!("@@ -0,0 +1,1 @@\n+{written}\n");
+    let diff = format!("@@ -0,0 +1,1 @@\n+{written}\n\\ No newline at end of text\n");
     let wanted = files(written, ChatFileChange::Write, &diff, ItemStatus::Running);
     assert_eq!(body(&step.events[0]), &wanted);
 

@@ -36,10 +36,11 @@ struct Question {
 struct Pick {
     #[serde(default, deserialize_with = "wire::loose")]
     label: Option<String>,
-    #[serde(default, deserialize_with = "wire::loose")]
-    description: Option<String>,
-    #[serde(default, deserialize_with = "wire::loose")]
-    preview: Option<String>,
+    /// Read as they are: one that is not text must not be dropped without a sign.
+    #[serde(default)]
+    description: Option<Value>,
+    #[serde(default)]
+    preview: Option<Value>,
 }
 
 /// An entry that is no question stands as an empty one, which cannot be answered.
@@ -66,7 +67,10 @@ fn answerable(questions: &[Question]) -> bool {
             !asked.is_empty()
                 && distinct(at, asked)
                 && !options.is_empty()
-                && options.iter().all(|option| option.label.is_some())
+                && options.iter().all(|option| {
+                    let said = [&option.description, &option.preview];
+                    option.label.is_some() && said.into_iter().flatten().all(Value::is_string)
+                })
         })
 }
 
@@ -82,13 +86,17 @@ pub(super) fn card(input: Option<&RawValue>) -> (ChatRequest, String) {
         let options = q.options.iter().flatten().map(|option| {
             let value = option.label.clone().unwrap_or_default();
             let label = visible(&value);
-            if let Some(preview) = &option.preview {
+            if let Some(preview) = option.preview.as_ref().and_then(Value::as_str) {
                 previews.push(format!("{label}\n{}", visible(preview)));
             }
             FieldOption {
                 label,
                 value,
-                description: option.description.as_deref().map(visible),
+                description: option
+                    .description
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .map(visible),
             }
         });
         ChatField {
