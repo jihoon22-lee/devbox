@@ -125,6 +125,13 @@ fn the_sixth_schema_keeps_every_row() {
         7
     );
     assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM pragma_table_info('agents_deleted') WHERE name IN ('id','request_id','project_id','branch','worktree_path','directory','deleted_ms')"
+        ),
+        7
+    );
+    assert_eq!(
         count(&db, "SELECT count(*) FROM pragma_foreign_key_check"),
         0
     );

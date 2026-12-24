@@ -176,3 +176,53 @@ async fn recovery_can_still_discover_the_only_thread_in_a_dedicated_worktree() {
         "mine"
     );
 }
+
+/// Someone started a tool in the work folder of another task, and deleted its record later. The
+/// conversation of that tool is still on the disk.
+#[tokio::test]
+async fn a_deleted_neighbour_does_not_give_away_its_conversation() {
+    let f = Fixture::new().await;
+    let mut binding = Binding::new(at("2026-10-13T00:00:00Z"));
+    binding.launch_id = Some("live".into());
+    f.seed(binding.clone()).await;
+    f.svc
+        .update("a", |task| {
+            task.worktree_path = Some(task.workdir.clone());
+            task.location = TaskLocation::Worktree;
+            true
+        })
+        .await
+        .expect("owned fixture");
+    let task = f.svc.get("a").await.expect("owned fixture");
+    let mut neighbour = task.clone();
+    neighbour.id = crate::create::new_id();
+    neighbour.location = TaskLocation::Directory;
+    neighbour.worktree_path = None;
+    neighbour.state = AgentState::Closed;
+    neighbour.closed_ms = Some(at("2026-10-13T00:00:03Z"));
+    let id = neighbour.id.clone();
+    f.svc
+        .db
+        .write(move |tx| store::put(tx, &neighbour))
+        .await
+        .expect("owned fixture");
+    f.rollout(
+        "neighbour",
+        "user",
+        "2026-10-13T00:00:01Z",
+        "foreign",
+        "2026-10-13T00:00:02Z",
+    );
+    assert!(f.svc.refresh_binding(&task, false).await.is_err());
+
+    let ids = vec![id.clone()];
+    let answer = f.svc.delete_history(crate::DeleteHistory { ids }).await;
+    assert_eq!(answer.expect("deleted").deleted, [id]);
+    let found = f.svc.refresh_binding(&task, false).await;
+    assert!(found.is_err(), "{found:?}");
+    assert_eq!(
+        f.svc.launch_binding("a").await.expect("owned fixture"),
+        binding
+    );
+    assert_eq!(f.svc.get("a").await.expect("owned fixture"), task);
+}

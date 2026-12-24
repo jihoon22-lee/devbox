@@ -1,3 +1,4 @@
+use super::doc::BATCH_ROWS;
 use super::test_fixture::*;
 use super::*;
 use crate::chat::test_fixture::answer;
@@ -188,6 +189,31 @@ async fn a_removed_task_is_taken_out_when_asked() {
     assert_eq!(past.rows("gone").await.0, 0);
     assert_eq!(past.count("SELECT count(*) FROM history_tasks").await, 1);
     past.only("남을").await;
+}
+
+/// It is indexed anew: its old texts go, and before the new ones come it is deleted.
+#[tokio::test]
+async fn a_task_removed_between_two_versions_is_tidied_too() {
+    let mut past = Past::new();
+    // With its title these are the rows of one whole batch.
+    let texts = (1..BATCH_ROWS).map(|n| user(&format!("text {n}")));
+    put(&past.db, closed("a", "이름", 1), Some(texts.collect())).await;
+    let hold = past.start();
+    past.filled().await;
+    assert_eq!(past.rows("a").await.0, BATCH_ROWS as i64);
+    let renamed = closed("a", "새이름", 1);
+    let written = past.db.write(move |tx| crate::store::put(tx, &renamed));
+    written.await.expect("rename");
+    hold.after(0);
+    past.told("a");
+    hold.held().await;
+    // The write that is held takes one whole batch out. The next look finds no task.
+    past.remove("a").await;
+    hold.open();
+    assert!(past.index().caught_up(Duration::from_secs(30)).await);
+    assert_eq!(past.count("SELECT count(*) FROM history_tasks").await, 0);
+    let due = "SELECT ifnull(sum(due),0) FROM history_upkeep";
+    assert_eq!(past.count(due).await, 1);
 }
 
 #[tokio::test]

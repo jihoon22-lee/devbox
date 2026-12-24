@@ -1,8 +1,19 @@
-use super::delete_tests::{delete, folder, seed};
+use super::delete_tests::{delete, folder, seed, stored};
 use super::test_fixture::*;
 use super::*;
-use crate::{chat::test_fixture::Fixture, create::new_id, service::now_ms};
-use std::{fs, os::unix::fs::symlink, path::Path, sync::Arc, time::Duration};
+use crate::{
+    antigravity::{hooks_dir, write_hooks_dir},
+    chat::test_fixture::Fixture,
+    create::new_id,
+    service::now_ms,
+};
+use std::{
+    fs,
+    os::unix::fs::symlink,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 const HOUR: i64 = 3_600_000;
 
@@ -122,7 +133,7 @@ async fn only_folders_of_deleted_tasks_go_at_a_start() {
         .await
         .expect("row");
 
-    f.svc.finish_deletions().await;
+    f.svc.finish_deletions(None).await;
     for id in &gone {
         assert!(folder(&f, id).symlink_metadata().is_err(), "it is gone");
     }
@@ -135,8 +146,54 @@ async fn only_folders_of_deleted_tasks_go_at_a_start() {
     fs::rename(&agents, &moved).expect("move");
     symlink(&moved, &agents).expect("link");
     fs::create_dir(moved.join(&gone[0])).expect("folder");
-    f.svc.finish_deletions().await;
+    f.svc.finish_deletions(None).await;
     assert!(moved.join(&gone[0]).is_dir());
+}
+
+/// Antigravity's hooks folder stands beside the task's work folder and names the task.
+#[tokio::test]
+async fn the_hooks_folder_goes_when_the_work_folder_is_gone() {
+    let f = service().await;
+    let trees = f.svc.paths.home.join("trees");
+    let real = f.svc.paths.home.join("real");
+    fs::create_dir_all(trees.join("there")).expect("work folder");
+    fs::write(trees.join("there").join("file"), "사용자의 것").expect("file");
+    fs::create_dir(&real).expect("folder");
+    symlink(&real, trees.join("link")).expect("link");
+    let hooks = |work: &Path| hooks_dir(work.to_str().expect("UTF-8"));
+    let write = |work: &Path, id: &str| {
+        write_hooks_dir(&hooks(work), "/owned/devbox", id, true).expect("hooks folder");
+    };
+    let mut ids = vec![];
+    for work in ["gone", "there", "link/linked"] {
+        let mut task = terminal(&new_id(), "owned", now_ms());
+        let work = trees.join(work).to_string_lossy().into_owned();
+        task.worktree_path = Some(work.clone());
+        task.workdir = work;
+        ids.push(stored(&f, task).await);
+    }
+    let (gone, there, linked): (PathBuf, PathBuf, PathBuf) =
+        (trees.join("gone"), trees.join("there"), real.join("linked"));
+    write(&gone, &ids[0]);
+    write(&there, &ids[1]);
+    write(&linked, &ids[2]);
+    let mine = trees.join("gone.agy-hooks-mine");
+    fs::create_dir(&mine).expect("folder");
+
+    let answer = delete(&f, &[&ids[0], &ids[1], &ids[2]]).await;
+    assert_eq!(answer.deleted, ids);
+    assert!(!hooks(&gone).exists());
+    assert!(mine.is_dir());
+    assert!(there.join("file").is_file());
+    assert!(hooks(&there).join(".agents/hooks.json").is_file());
+    assert!(hooks(&linked).is_dir(), "no link is followed");
+
+    // The daemon ended right after the write, and the user removed the other work folder.
+    write(&gone, &ids[0]);
+    fs::remove_dir_all(&there).expect("owned folder");
+    f.svc.finish_deletions(None).await;
+    assert!(!hooks(&gone).exists() && !hooks(&there).exists());
+    assert!(mine.is_dir() && hooks(&linked).is_dir());
 }
 
 /// Lets `time` pass on the clock of the service, and a little on the real one.

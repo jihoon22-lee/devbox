@@ -1,12 +1,13 @@
 //! Deleting past tasks for good. What goes is what Devbox itself keeps of a task: its rows, its
-//! folder in the data folder and its words in the index. Its work folder, its branch, its runs and
-//! the tool's own conversation stay.
+//! folder in the data folder, its words in the index and, once its work folder is gone, the hooks
+//! folder beside that. Its work folder, its branch, its runs and the tool's own conversation stay.
 //!
-//! The write to `devbox.db` is the deletion. The folder and the index come after it, and what the
+//! The write to `devbox.db` is the deletion. The folders and the index come after it, and what the
 //! end of the daemon leaves of them goes at the next start, because `agents_deleted` names it.
 
 use crate::{
     AgentsHistoryDeletedTopic,
+    antigravity::{self, Removal},
     chat::model::ChatProcess,
     model::{AgentTask, AgentsError},
     prepare::no_symlink_ancestors,
@@ -19,6 +20,7 @@ use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
+    fs::Metadata,
     io::ErrorKind,
     path::{Path, PathBuf},
 };
@@ -120,13 +122,37 @@ fn own_folder(data: &Path, id: &str) -> Option<PathBuf> {
     made.then(|| data.join("agents").join(id))
 }
 
-/// Removes the task's own folder if it is there. A link in its place goes, what it leads to stays.
-fn remove_own_folder(data: &Path, id: &str) {
-    let Some(folder) = own_folder(data, id) else {
+/// Whether nothing is where it was `looked` for. What cannot be looked at may be there.
+fn is_gone(looked: std::io::Result<Metadata>) -> bool {
+    looked.is_err_and(|error| error.kind() == ErrorKind::NotFound)
+}
+
+/// Removes the hooks folder of the deleted task `id` beside its work folder `work`, once that is
+/// gone. As long as it is there, all beside it stays too.
+fn remove_hooks_folder(work: &str, id: &str) {
+    let hooks = antigravity::hooks_dir(work);
+    // Devbox writes none below a link.
+    let reached = hooks.parent().map(no_symlink_ancestors);
+    if !is_gone(std::fs::symlink_metadata(work)) || !matches!(reached, Some(Ok(()))) {
         return;
-    };
+    }
+    match antigravity::remove_hooks_dir(work, id) {
+        // Said again at each start.
+        Ok(Removal::Kept) => tracing::debug!(
+            agent = %id,
+            "hooks folder of a deleted task kept: it holds files devbox did not write"
+        ),
+        Ok(Removal::Removed | Removal::NotOwned) => {}
+        Err(error) => {
+            tracing::warn!(agent = %id, kind = ?error.kind(), "hooks folder of a deleted task was not removed")
+        }
+    }
+}
+
+/// Removes the task's own folder if it is there. A link in its place goes, what it leads to stays.
+fn remove_own_folder(data: &Path, folder: &Path, id: &str) {
     let removed =
-        no_symlink_ancestors(&data.join("agents")).and_then(|()| std::fs::remove_dir_all(&folder));
+        no_symlink_ancestors(&data.join("agents")).and_then(|()| std::fs::remove_dir_all(folder));
     if let Err(error) = removed
         && error.kind() != ErrorKind::NotFound
     {
@@ -137,7 +163,8 @@ fn remove_own_folder(data: &Path, id: &str) {
 
 impl AgentsService {
     /// Deletes one task after the other, each in a write of its own: the answers of open
-    /// conversations wait for the same writer.
+    /// conversations wait for the same writer. The first failure is the answer, after the others
+    /// were deleted.
     pub async fn delete_history(&self, p: DeleteHistory) -> Result<DeletedHistory> {
         let mut answer = DeletedHistory {
             deleted: vec![],
@@ -148,10 +175,8 @@ impl AgentsService {
             match self.delete_one(&id).await {
                 Ok(Ok(())) => answer.deleted.push(id),
                 Ok(Err(reason)) => answer.kept.push(KeptHistory { id, reason }),
-                Err(error) => {
-                    failure = Some(error);
-                    break;
-                }
+                // One that cannot be read must not keep the others.
+                Err(error) => failure = failure.or(Some(error)),
             }
         }
         // Before a failure too: these are gone.
@@ -196,11 +221,7 @@ impl AgentsService {
             .await
             .internal("read past task")?;
         let folder_left = match task.and_then(|task| task.worktree_path) {
-            // What cannot be looked at may be there.
-            Some(path) => !matches!(
-                tokio::fs::symlink_metadata(path).await,
-                Err(error) if error.kind() == ErrorKind::NotFound
-            ),
+            Some(path) => !is_gone(tokio::fs::symlink_metadata(path).await),
             None => false,
         };
         let (asked, now, stops) = (id.to_owned(), now_ms(), self.stops_at_deletion());
@@ -229,22 +250,37 @@ impl AgentsService {
             return Ok(Err(reason));
         }
         // It is deleted. What fails from here on is done at the next start.
-        let own = vec![id.to_owned()];
-        self.remove_own_folders(own.clone()).await;
+        self.finish_deletions(Some(id)).await;
         if let Some(index) = self.history.get()
-            && index.look_again(&own).await.is_err()
+            && index.look_again(&[id.to_owned()]).await.is_err()
         {
             tracing::warn!(agent = %id, "a deleted task is still in the index");
         }
         Ok(Ok(()))
     }
 
-    /// `ids` are in `agents_deleted`: no other folder may go.
-    pub(super) async fn remove_own_folders(&self, ids: Vec<String>) {
+    /// Removes the folders that the deleted tasks, or the one of them, still have. Those that
+    /// `agents_deleted` does not name stay. The index finds its own leftovers when it compares.
+    pub(super) async fn finish_deletions(&self, one: Option<&str>) {
+        let one = one.map(str::to_owned);
+        let deleted = self
+            .db
+            .read(move |tx| store::deleted_folders(tx, one.as_deref()));
+        let Ok(deleted) = deleted.await else {
+            tracing::warn!("deleted tasks were not read");
+            return;
+        };
         let data = self.paths.data_dir.clone();
         let removed = tokio::task::spawn_blocking(move || {
-            for id in ids {
-                remove_own_folder(&data, &id);
+            for (id, work) in deleted {
+                // A row that no version of Devbox wrote leads nowhere.
+                let Some(own) = own_folder(&data, &id) else {
+                    continue;
+                };
+                remove_own_folder(&data, &own, &id);
+                if let Some(work) = work {
+                    remove_hooks_folder(&work, &id);
+                }
             }
         });
         if removed.await.is_err() {

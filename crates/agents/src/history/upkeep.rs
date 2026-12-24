@@ -1,10 +1,7 @@
 //! What the daemon does about past tasks by itself: at its start, and once an hour.
 
 use super::HistoryIndex;
-use crate::{
-    service::{AgentsService, Result, now_ms},
-    store,
-};
+use crate::service::{AgentsService, Result, now_ms};
 use devbox_protocol::Internal;
 use rusqlite::params;
 use std::{sync::Arc, time::Duration};
@@ -30,7 +27,7 @@ impl AgentsService {
     }
 
     async fn upkeep(&self) {
-        self.finish_deletions().await;
+        self.finish_deletions(None).await;
         let mut wait = FIRST;
         loop {
             tokio::time::sleep(wait).await;
@@ -38,15 +35,6 @@ impl AgentsService {
             if let Err(error) = self.hourly(now_ms()).await {
                 tracing::warn!(?error, "upkeep of past tasks failed");
             }
-        }
-    }
-
-    /// Removes the folders that deleted tasks still have. The index finds its own leftovers when
-    /// it compares.
-    pub(super) async fn finish_deletions(&self) {
-        match self.db.read(store::deleted_ids).await {
-            Ok(ids) => self.remove_own_folders(ids).await,
-            Err(_) => tracing::warn!("deleted tasks were not read"),
         }
     }
 

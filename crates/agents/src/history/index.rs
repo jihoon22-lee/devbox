@@ -439,18 +439,17 @@ fn clear(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<usize> {
 }
 
 /// Whether nothing of the task is left. Its words are not found anymore but still stand in the
-/// search table until [`HistoryIndex::tidy`], so the same write says that this is due.
+/// search table until [`HistoryIndex::tidy`], so the same write says that this is due. That is
+/// so without rows too: [`put`] may have just cleared them for the next version of the texts.
 fn take_out(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<bool> {
     let rows = clear(tx, id)?;
-    if rows > 0 {
+    let cleared = rows < BATCH_ROWS;
+    let known = cleared && tx.execute("DELETE FROM history_tasks WHERE task=?1", [id])? > 0;
+    if rows > 0 || known {
         tx.execute(
             "INSERT INTO history_upkeep(one,due,ran_ms) VALUES(1,1,0) ON CONFLICT(one) DO UPDATE SET due=1",
             [],
         )?;
-    }
-    let cleared = rows < BATCH_ROWS;
-    if cleared {
-        tx.execute("DELETE FROM history_tasks WHERE task=?1", [id])?;
     }
     Ok(cleared)
 }

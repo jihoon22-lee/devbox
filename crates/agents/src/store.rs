@@ -1,5 +1,5 @@
-use crate::model::AgentTask;
-use rusqlite::{OptionalExtension, Transaction, params, types::Type};
+use crate::model::{AgentTask, TaskLocation};
+use rusqlite::{OptionalExtension, Transaction, params, params_from_iter, types::Type};
 
 pub const MIGRATION_1: &str = "
 CREATE TABLE agents_tasks (
@@ -60,6 +60,9 @@ CREATE TABLE agents_tool_worked (tool TEXT PRIMARY KEY, version TEXT NOT NULL, a
 /// The `CASE` keeps a broken item body from stopping the index, and an answer, which is written
 /// again and again while it grows, from being parsed at each write. A query uses the index only
 /// with `kind IN ('files','command')` written out like this: bound values cannot.
+///
+/// In `agents_deleted`, `worktree_path` is the work folder that devbox made for the task, and
+/// `directory` the folder that a `directory` task was started in ([`directory_task_in`]).
 pub const MIGRATION_6: &str = "
 ALTER TABLE agents_items ADD COLUMN turn TEXT GENERATED ALWAYS AS
   (CASE WHEN kind IN ('files','command') AND json_valid(body) THEN json_extract(body,'$.turn') END) VIRTUAL;
@@ -68,7 +71,7 @@ CREATE TABLE agents_presets (
   id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, version INTEGER NOT NULL, body TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE agents_deleted (
   id TEXT PRIMARY KEY, request_id TEXT UNIQUE, project_id TEXT, branch TEXT, worktree_path TEXT,
-  deleted_ms INTEGER NOT NULL) WITHOUT ROWID;
+  directory TEXT, deleted_ms INTEGER NOT NULL) WITHOUT ROWID;
 CREATE INDEX agents_deleted_project ON agents_deleted(project_id) WHERE project_id IS NOT NULL;
 CREATE TABLE agents_images (
   id TEXT PRIMARY KEY, chat TEXT NOT NULL REFERENCES agents_tasks(id), name TEXT NOT NULL, mime TEXT,
@@ -125,17 +128,19 @@ pub(crate) fn requested(tx: &Transaction<'_>, request_id: &str) -> rusqlite::Res
 }
 
 /// Takes every row of `task`, which is stored as `id`, out, those that refer to others first, and
-/// leaves the one that says so. It has no title and no text.
+/// leaves the one that says so. It has no title and no text, but the names of the branch and the
+/// folder can hold English words of the title.
 pub(crate) fn delete(
     tx: &Transaction<'_>,
     id: &str,
     task: &AgentTask,
     now: i64,
 ) -> rusqlite::Result<()> {
+    let directory = (task.location == TaskLocation::Directory).then_some(&task.workdir);
     tx.execute(
-        "INSERT INTO agents_deleted(id,request_id,project_id,branch,worktree_path,deleted_ms)
-  SELECT id,request_id,project_id,?2,?3,?4 FROM agents_tasks WHERE id=?1",
-        params![id, task.branch, task.worktree_path, now],
+        "INSERT INTO agents_deleted(id,request_id,project_id,branch,worktree_path,directory,deleted_ms)
+  SELECT id,request_id,project_id,?2,?3,?4,?5 FROM agents_tasks WHERE id=?1",
+        params![id, task.branch, task.worktree_path, directory, now],
     )?;
     for rows in [
         "agents_items WHERE chat=?1",
@@ -157,11 +162,18 @@ pub(crate) fn is_deleted(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<boo
         .query_row([id], |row| row.get(0))
 }
 
-/// Every task whose record was deleted.
-pub(crate) fn deleted_ids(tx: &Transaction<'_>) -> rusqlite::Result<Vec<String>> {
-    tx.prepare("SELECT id FROM agents_deleted")?
-        .query_map([], |row| row.get(0))?
-        .collect()
+/// The tasks whose records were deleted, or the one of them, each with the work folder that devbox
+/// made for it.
+pub(crate) fn deleted_folders(
+    tx: &Transaction<'_>,
+    one: Option<&str>,
+) -> rusqlite::Result<Vec<(String, Option<String>)>> {
+    let only = one.map_or("", |_| " WHERE id=?1");
+    tx.prepare(&format!(
+        "SELECT id,worktree_path FROM agents_deleted{only}"
+    ))?
+    .query_map(params_from_iter(one), |row| Ok((row.get(0)?, row.get(1)?)))?
+    .collect()
 }
 
 /// The branches of the project's tasks whose records were deleted.
@@ -174,8 +186,9 @@ pub(crate) fn deleted_branches(
         .collect()
 }
 
-/// Whether another task, closed ones too, was started in `folder` as a `directory` task. The
-/// `CASE` keeps one broken body from failing the question.
+/// Whether another task was started in `folder` as a `directory` task. Closed and deleted ones
+/// count too: the conversation of their tool is still on the disk. The `CASE` keeps one broken
+/// body from failing the question.
 pub(crate) fn directory_task_in(
     tx: &Transaction<'_>,
     id: &str,
@@ -183,7 +196,8 @@ pub(crate) fn directory_task_in(
 ) -> rusqlite::Result<bool> {
     tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM agents_tasks WHERE id!=?1 AND CASE WHEN json_valid(body)
-  THEN json_extract(body,'$.location')='directory' AND json_extract(body,'$.workdir')=?2 ELSE 0 END)",
+  THEN json_extract(body,'$.location')='directory' AND json_extract(body,'$.workdir')=?2 ELSE 0 END)
+  OR EXISTS(SELECT 1 FROM agents_deleted WHERE id!=?1 AND directory=?2)",
         [id, folder],
         |row| row.get(0),
     )

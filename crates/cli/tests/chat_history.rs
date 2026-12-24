@@ -11,7 +11,10 @@ use devbox_protocol::{
 };
 use devbox_secrets::crypto::Key;
 use serde_json::{Value, json};
-use std::{path::PathBuf, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 use support::chat::*;
 
 /// In every answer of the scripted tool here.
@@ -238,6 +241,22 @@ fn contains(bytes: &[u8], text: &str) -> bool {
         .any(|part| part == text.as_bytes())
 }
 
+/// The files below `folder` with `text` in them. No link is followed.
+fn files_with(folder: &Path, text: &str) -> Vec<PathBuf> {
+    let mut found = vec![];
+    for entry in std::fs::read_dir(folder).expect("folder") {
+        let entry = entry.expect("entry");
+        let (path, kind) = (entry.path(), entry.file_type().expect("kind"));
+        if kind.is_dir() {
+            found.extend(files_with(&path, text));
+        } else if kind.is_file() && std::fs::read(&path).is_ok_and(|bytes| contains(&bytes, text)) {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// The bundle is made from the data folder, which had the word.
 #[tokio::test]
 async fn a_support_bundle_does_not_hold_it() {
     let chat = Chat::launched();
@@ -245,6 +264,8 @@ async fn a_support_bundle_does_not_hold_it() {
     let client = chat.daemon.client().await;
     let ids = [past(&chat, &client, &format!("{WORD}를 찾아 줘")).await];
     assert_eq!(found(&client).await, ids);
+    let data = &chat.daemon.paths.data_dir;
+    assert_ne!(files_with(data, WORD), Vec::<PathBuf>::new());
     call(&client, "agents.history_delete", delete(&ids)).await;
     // The bundle has the logs only while the secrets are open, to mask them.
     let app = Client::connect(&chat.daemon.socket, ClientKind::App, &chat.daemon.instance);
