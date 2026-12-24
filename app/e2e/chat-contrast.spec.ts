@@ -116,6 +116,9 @@ test("high contrast shows what is chosen in the lists of a conversation", async 
   const shown = await colours(candidate);
   expect(shown.own, "chosen candidate").toEqual(shown.chosen);
 
+  // The list takes no key right after it opened.
+  const seen = await page.evaluate(() => performance.now());
+  await page.waitForFunction((seen) => performance.now() - seen > 100, seen);
   // The mark of a command is no colour alone.
   await page.keyboard.press("Enter");
   const mark = composer.locator(".cm-command");
