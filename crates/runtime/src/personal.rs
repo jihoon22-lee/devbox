@@ -1,7 +1,7 @@
 //! Personal tasks, services and schedules: kept on this PC only, run in a folder the user chose.
 use crate::*;
-use devbox_core::{Paths, current_rev};
-use devbox_protocol::{Done, Internal};
+use devbox_core::Paths;
+use devbox_protocol::Done;
 use std::{path::Path, time::Duration};
 
 /// Tasks, services and schedules together.
@@ -118,7 +118,7 @@ impl RuntimeService {
     ) -> R<Done> {
         let owner = RunOwner::Personal;
         let _guard = self.owner_lock(&owner).await;
-        let (mut local, _) = self.local(&owner).await?;
+        let (mut local, rev) = self.local(&owner).await?;
         let current = local.iter().find(|d| d.id() == id);
         if expected
             .as_ref()
@@ -127,11 +127,6 @@ impl RuntimeService {
             return Err(RuntimeError::DefinitionChanged.into());
         }
         if current.is_none() {
-            let rev = self
-                .db
-                .read(current_rev)
-                .await
-                .internal("read definition revision")?;
             return Ok(Done {
                 rev: rev.to_string(),
             });

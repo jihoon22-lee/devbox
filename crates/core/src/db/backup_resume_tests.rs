@@ -104,6 +104,28 @@ fn a_stop_between_the_link_and_its_receipt_does_not_block_the_next_start() {
 }
 
 #[test]
+fn a_retake_that_fails_once_is_tried_again_by_the_next_start() {
+    let root = interrupted();
+    let db = root.path().join("devbox.db");
+    let backups = root.path().join("backups");
+    Connection::open(&db)
+        .expect("database")
+        .execute("INSERT INTO t_items(name) VALUES('since')", [])
+        .expect("later work");
+
+    FAIL_COPY.set(true);
+    let failed = Db::open(&db, &backups, "3", &[V1, V2, V3]);
+    FAIL_COPY.set(false);
+    assert!(failed.is_err());
+    // The backup before stays until a new one is published.
+    assert!(backups.join("devbox-pre-2.db").is_file());
+
+    drop(Db::open(&db, &backups, "3", &[V1, V2, V3]).expect("the next start"));
+    assert_eq!(names(&backups), [".devbox-backup", "devbox-pre-3.db"]);
+    assert_eq!(items(&backups.join("devbox-pre-3.db")), ["since"]);
+}
+
+#[test]
 fn a_file_of_the_same_name_that_devbox_did_not_make_is_still_refused() {
     let root = interrupted();
     let db = root.path().join("devbox.db");

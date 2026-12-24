@@ -77,9 +77,11 @@ fn validate_schema_versions(
 pub fn current_rev(tx: &Transaction<'_>) -> rusqlite::Result<u64> {
     revision(tx)
 }
-// Lets a test fail a publication after the link, as a disk error would.
+// Lets a test fail a publication after the link, or the copy itself, as a disk error would.
 #[cfg(test)]
 thread_local!(static FAIL_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+#[cfg(test)]
+thread_local!(static FAIL_COPY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
 
 // Directory fsync makes publication and retention ordering durable on the WSL host.
 #[cfg(unix)]
@@ -103,9 +105,10 @@ struct Receipt {
 }
 /// A stop right after the link leaves `name` without its receipt. The staged receipt
 /// and the staged copy that is the very same file prove Devbox made it; a file of that
-/// name alone proves nothing. Publishes that receipt, as the interrupted run would have.
+/// name alone proves nothing. Removes all three: the copy may predate work done since,
+/// so it is taken again, and the backup before stays until that one is published.
 #[cfg(unix)]
-fn resume_publication(dir: &Path, name: &str) -> Result<bool, CoreError> {
+fn discard_publication(dir: &Path, name: &str) -> Result<(), CoreError> {
     use std::os::unix::fs::MetadataExt;
     let identity = |path: &Path| {
         std::fs::symlink_metadata(path)
@@ -114,7 +117,7 @@ fn resume_publication(dir: &Path, name: &str) -> Result<bool, CoreError> {
             .map(|m| (m.dev(), m.ino()))
     };
     let Some(target) = identity(&dir.join(name)) else {
-        return Ok(false);
+        return Ok(());
     };
     for entry in std::fs::read_dir(dir).map_err(crate::io_err("read backups dir"))? {
         let staged = entry.map_err(crate::io_err("read backups dir"))?.path();
@@ -131,18 +134,19 @@ fn resume_publication(dir: &Path, name: &str) -> Result<bool, CoreError> {
             .and_then(|bytes| serde_json::from_slice::<Receipt>(&bytes).ok())
             .is_some_and(|receipt| receipt.name == name);
         if names_target {
-            std::fs::rename(&staged, dir.join(".devbox-backup"))
-                .map_err(crate::io_err("publish backup receipt"))?;
-            sync_directory(dir)?;
+            // The copy goes first: the pair without it is only two leftover files.
+            std::fs::remove_file(dir.join(name))
+                .map_err(crate::io_err("remove unreceipted backup"))?;
+            let _ = std::fs::remove_file(staged);
             let _ = std::fs::remove_file(temporary);
-            return Ok(true);
+            return sync_directory(dir);
         }
     }
-    Ok(false)
+    Ok(())
 }
 #[cfg(not(unix))]
-fn resume_publication(_: &Path, _: &str) -> Result<bool, CoreError> {
-    Ok(false)
+fn discard_publication(_: &Path, _: &str) -> Result<(), CoreError> {
+    Ok(())
 }
 fn remove_previous(dir: &Path, old: &str, name: &str) -> Result<(), CoreError> {
     if let Some(v) = old
@@ -197,7 +201,7 @@ fn backup_at(
         .map(|m| (m.domain.to_owned(), m.version))
         .collect();
     batch.sort();
-    let mut previous = match std::fs::read_to_string(&receipt) {
+    let previous = match std::fs::read_to_string(&receipt) {
         Ok(s) => Some(
             serde_json::from_str::<Receipt>(&s)
                 .map_err(|_| invalid("invalid backup ownership receipt"))?,
@@ -218,20 +222,11 @@ fn backup_at(
             return Err(invalid("owned backup must be a regular file"));
         }
     }
-    // A resumed copy may predate work done since, so it is taken again.
-    let mut resumed = false;
-    if previous.as_ref().is_none_or(|r| r.name != name) && resume_publication(dir, &name)? {
-        resumed = true;
-        if let Some(prior) = &previous {
-            remove_previous(dir, &prior.name, &name)?;
-            sync_directory(dir)?;
-        }
-        previous = std::fs::read(&receipt)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    if previous.as_ref().is_none_or(|r| r.name != name) {
+        discard_publication(dir, &name)?;
     }
     let owned_target = previous.as_ref().is_some_and(|r| r.name == name) && target.is_file();
-    if owned_target && !resumed && previous.as_ref().is_some_and(|r| r.batch == batch) {
+    if owned_target && previous.as_ref().is_some_and(|r| r.batch == batch) {
         return Ok(());
     }
     if !owned_target && std::fs::symlink_metadata(&target).is_ok() {
@@ -248,6 +243,10 @@ fn backup_at(
     // The new name is linked but has no receipt: the staged files are its only proof.
     let mut unproven = false;
     let result = (|| {
+        #[cfg(test)]
+        if FAIL_COPY.get() {
+            return Err(invalid("injected copy failure"));
+        }
         conn.execute(
             "VACUUM INTO ?1",
             [temporary
