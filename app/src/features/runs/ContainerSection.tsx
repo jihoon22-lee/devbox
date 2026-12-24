@@ -16,7 +16,7 @@ import {
 import { useLastRead, useReadError } from "./lastRead";
 import type { OwnerProject } from "./overview";
 import s from "./RunsPage.module.css";
-import { type RunFilter, useFoldedGroups, useOpenedGroups } from "./runFilters";
+import { type RunFilter, useFoldedGroups, useOpenedGroups } from "./runFilterStore";
 import { clockText } from "./runPresentation";
 
 export interface ContainersRead {

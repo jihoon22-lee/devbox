@@ -4,7 +4,7 @@ import { RpcProvider } from "../../rpc/RpcProvider";
 import { useLayout } from "../../shell/layout";
 import type { Scope } from "../projects/store";
 import { unreadText } from "./overview";
-import type { RunFilter } from "./runFilters";
+import type { RunFilter } from "./runFilterStore";
 import { RunWire } from "./test-wire";
 import { useOverview } from "./useOverview";
 

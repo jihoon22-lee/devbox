@@ -7,7 +7,7 @@ import { isListCollapsed, useLayout } from "../../shell/layout";
 import { usePageVisible } from "../../shell/visibility";
 import type { Scope } from "../projects/store";
 import { ownerKey } from "./overview";
-import type { RunFilter } from "./runFilters";
+import type { RunFilter } from "./runFilterStore";
 
 const DEBOUNCE_MS = 150;
 const UNREAD_MS = 30_000;

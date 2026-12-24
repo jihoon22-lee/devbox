@@ -6,7 +6,7 @@ import { renderSection } from "../../workbench/test-area";
 import { useCurrentProject } from "../projects/store";
 import { ContainerSection, containerView } from "./ContainerSection";
 import { RunsRoute } from "./RunsRoute";
-import { useFoldedGroups, useOpenedGroups, useRunFilters } from "./runFilters";
+import { useFoldedGroups, useOpenedGroups, useRunFilters } from "./runFilterStore";
 import { RunWire } from "./test-wire";
 
 const container = (name: string, id: string, projectId?: string): ContainerInfo => ({

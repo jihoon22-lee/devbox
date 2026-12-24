@@ -1,6 +1,6 @@
 import { Button } from "../../ui";
 import s from "./RunsPage.module.css";
-import { type RunFilter, useRunFilters } from "./runFilters";
+import { type RunFilter, useRunFilters } from "./runFilterStore";
 
 /** `clearable` is false while the "nothing matches" line offers the same button. */
 export function RunFilters({ clearable }: { clearable: boolean }) {

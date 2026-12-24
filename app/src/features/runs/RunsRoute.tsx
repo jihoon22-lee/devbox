@@ -24,7 +24,7 @@ import { type ActiveRow, rowKey } from "./overview";
 import { RunFilters } from "./RunFilters";
 import { RunSuggestions } from "./RunSuggestions";
 import s from "./RunsPage.module.css";
-import { useRunFilters } from "./runFilters";
+import { useRunFilters } from "./runFilterStore";
 import { clockText } from "./runPresentation";
 import { useRunReveal } from "./runReveal";
 import { usePortList } from "./systemMetrics";

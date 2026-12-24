@@ -10,7 +10,7 @@ import { useCurrentProject } from "../projects/store";
 import { projects } from "../projects/test-wire";
 import { trustPreview } from "../projects/trust-fixtures";
 import { RunsRoute } from "./RunsRoute";
-import { useExpandedRows, useRunFilters } from "./runFilters";
+import { useExpandedRows, useRunFilters } from "./runFilterStore";
 import { revealRun, useRunReveal } from "./runReveal";
 import { useSystemView } from "./systemView";
 import { RunWire, runFixture, serviceDefinition } from "./test-wire";

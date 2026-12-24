@@ -7,7 +7,7 @@ import type { Scope } from "../projects/store";
 import { useLastRead, useReadError } from "./lastRead";
 import type { OwnerProject } from "./overview";
 import s from "./RunsPage.module.css";
-import type { RunFilter } from "./runFilters";
+import type { RunFilter } from "./runFilterStore";
 import { clockText, dayText } from "./runPresentation";
 import { openSystem } from "./systemView";
 import { UnitsUnavailable, unitStateLabel, unitStateWord, unitsReadError } from "./UserUnits";

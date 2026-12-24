@@ -14,7 +14,7 @@ import {
   shownNext,
 } from "./overview";
 import s from "./RunsPage.module.css";
-import { useExpandedRows } from "./runFilters";
+import { useExpandedRows } from "./runFilterStore";
 import { runPlace } from "./runPresentation";
 
 const NO_TASKS: AgentTask[] = [];

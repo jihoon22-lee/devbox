@@ -7,7 +7,7 @@ import { resetWorkbench, useWorkbench } from "../../workbench/store";
 import { renderSection } from "../../workbench/test-area";
 import { useCurrentProject } from "../projects/store";
 import { RunsRoute } from "./RunsRoute";
-import { useRunFilters } from "./runFilters";
+import { useRunFilters } from "./runFilterStore";
 import { useSystemView } from "./systemView";
 import { RunWire } from "./test-wire";
 

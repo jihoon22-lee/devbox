@@ -13,7 +13,7 @@ import { useCurrentProject } from "../projects/store";
 import { trustPreview } from "../projects/trust-fixtures";
 import { RunStopUndo } from "./RunStopUndo";
 import { RunsRoute } from "./RunsRoute";
-import { useExpandedRows } from "./runFilters";
+import { useExpandedRows } from "./runFilterStore";
 import { runPlace } from "./runPresentation";
 import { RunWire, runFixture, serviceDefinition } from "./test-wire";
 
