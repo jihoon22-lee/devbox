@@ -19,7 +19,7 @@ use crate::{
         store::{self as chats, ChatRow, ReadChat},
         write::ChatWrite,
     },
-    model::{AgentTask, AgentsError},
+    model::{AgentTask, AgentsError, Attention},
     service::{Result, now_ms},
     state::AgentState,
 };
@@ -61,13 +61,19 @@ impl Actor {
                 raise_generation(chat, folder, fresh);
                 // Nothing is opened before that question is answered.
                 chat.record.paused.take_if(|why| *why == PauseReason::Trust);
-                // What the user opens again sends nothing by itself.
+                // What the user opens again sends nothing by itself, and tells of nothing before.
                 if why.is_some_and(ReopenFor::by_user) {
                     pause(tx, chat, PauseReason::Ended).internal("pause instructions")?;
+                    chat.record.untold = None;
                 }
+                // The answer before a changed setting is news still.
+                let news = |told: &Attention| told.kind != "input";
+                let kept = why == Some(ReopenFor::Setting);
+                let told = task.attention.clone().filter(|told| kept && news(told));
                 // The task is preparing again.
                 if why.is_some() {
                     apply(tx, chat, task, Vec::new())?;
+                    task.attention = task.attention.take().or(told);
                 }
                 Ok(chat.clone())
             })
@@ -151,7 +157,8 @@ impl Actor {
         }
     }
 
-    /// The same for whoever holds the conversation: what is there is ended.
+    /// The same for whoever holds the conversation: what is there is ended. A setting is stored
+    /// before this, so one that cannot be opened for now waits for the user like the daemon's own.
     pub(super) async fn reopen_held(
         &mut self,
         why: ReopenFor,
@@ -167,6 +174,11 @@ impl Actor {
                 let _ = reply.send(Ok(()));
                 self.svc.reached(Fault::ReopenStored);
                 self.host(chat, task).await;
+            }
+            Err(error) if why == ReopenFor::Setting => {
+                self.log_failure(&error);
+                self.put_off().await;
+                let _ = reply.send(Ok(()));
             }
             Err(error) => {
                 let _ = reply.send(Err(error));
@@ -247,12 +259,14 @@ impl Actor {
             requests: !requests.is_empty(),
             // One whose time is not known has waited long.
             awaiting_since: awaited.map(|found| {
-                found.map_or(0, |(_, row)| row.stored.map_or(0, |stored| stored.at_ms))
+                found.map_or(0, |(_, row)| {
+                    row.stored.map_or(0, |stored| stored.sent_at())
+                })
             }),
             sending_since: rows
                 .iter()
                 .filter(|row| row.state == InstructionState::Sending)
-                .map(|row| row.stored.as_ref().map_or(0, |stored| stored.at_ms))
+                .map(|row| row.stored.as_ref().map_or(0, StoredInstruction::sent_at))
                 .min(),
             unknown: rows
                 .iter()

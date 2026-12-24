@@ -3,10 +3,9 @@
 //! its connection (`actor/attach.rs`).
 
 use super::{
-    apply::{Change, apply},
+    apply::{Change, apply, restarted},
     launch::take_back,
     model::*,
-    queue::pause,
     store::{self as chats, ReadChat},
     write::ChatWrite,
 };
@@ -254,9 +253,7 @@ impl AgentsService {
             process = ChatProcess::Off;
         } else {
             let paused = self
-                .chat_write(&task.id, chat.generation, |tx, chat, _| {
-                    pause(tx, chat, PauseReason::Restarted).internal("pause instructions")
-                })
+                .chat_write(&task.id, chat.generation, restarted)
                 .await?;
             if !matches!(paused, ChatWrite::Done(())) {
                 return Ok(());

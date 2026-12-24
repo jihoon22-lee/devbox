@@ -49,7 +49,7 @@ fn sending_since(c: &Connection, chat: &ChatRow) -> rusqlite::Result<Option<i64>
     if chat.record.turn.is_some() {
         return Ok(None);
     }
-    let since = |row: &InstructionRow| row.stored.as_ref().map_or(0, |stored| stored.at_ms);
+    let since = |row: &InstructionRow| row.stored.as_ref().map_or(0, StoredInstruction::sent_at);
     let awaiting = match &chat.record.awaiting_turn {
         Some(id) => chats::instruction(c, id)?.map(|(_, row)| since(&row)),
         None => None,

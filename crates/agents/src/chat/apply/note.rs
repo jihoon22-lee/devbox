@@ -1,8 +1,9 @@
 //! The task's state and its notice, settled once at the end of an `apply`.
 
-use super::{Applying, chats, item};
+use super::{Applying, chats, item, queue, settings};
 use crate::chat::{
     model::*,
+    next::PendingSetting,
     state::{ChatFacts, task_state},
 };
 use crate::{
@@ -58,8 +59,10 @@ impl Applying<'_, '_> {
             .iter()
             .filter(|row| item::is_asking(&row.stored.item))
             .collect();
+        let goes_on = self.goes_on()?;
         let record = &self.chat.record;
-        let sending = record.awaiting_turn.is_some()
+        let sending = goes_on
+            || record.awaiting_turn.is_some()
             || chats::unfinished(self.tx, &self.chat.id)?
                 .iter()
                 .any(|row| row.state == InstructionState::Sending);
@@ -106,9 +109,14 @@ impl Applying<'_, '_> {
                 }
             }
         };
-        let changed = state != self.task.state;
-        self.task.state = state;
+        let before = std::mem::replace(&mut self.task.state, state);
         self.task.reason = reason;
+        let ended = self.ended.take().filter(|_| goes_on && note.is_none());
+        let untold = ended.filter(|over| matches!(over.end, TurnEnd::Completed | TurnEnd::Quiet));
+        self.chat.record.untold = untold.map(|over| (over.turn, over.at_ms));
+        // A tool that was opened again and does nothing leaves the notice it was opened with.
+        let opened = (before, state) == (AgentState::Preparing, AgentState::Idle);
+        let changed = state != before && !opened;
         if let Some(note) = note {
             tell(self.task, note);
         } else if changed && !self.kept_over_a_quiet_turn() {
@@ -125,6 +133,23 @@ impl Applying<'_, '_> {
             alert.request = Some(row.position);
         }
         Ok(())
+    }
+
+    /// An instruction goes out once a changed setting has reached the tool. Until then the end of
+    /// a turn is not told, and the task is not idle.
+    fn goes_on(&self) -> rusqlite::Result<bool> {
+        let record = &self.chat.record;
+        let untold = self.ended.as_ref().is_some_and(|over| over.held_back);
+        if record.process == ChatProcess::Starting {
+            return Ok(untold);
+        }
+        let on_its_way = match settings::setting(record) {
+            Some(PendingSetting::Held) => false,
+            Some(_) => true,
+            // The tool has it, and the instruction goes with one of the next writes.
+            None => untold,
+        };
+        Ok(on_its_way && queue::follows(self.tx, self.chat, self.task)?)
     }
 
     /// An instruction did not run and nothing goes on by itself. Not when the user stopped.

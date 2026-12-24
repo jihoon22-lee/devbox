@@ -91,6 +91,7 @@ fn queued(id: &str, place: i64) -> InstructionRow {
             at_ms: 1,
             in_tool: false,
             sent_with: None,
+            sent_ms: None,
         }),
     }
 }

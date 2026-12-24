@@ -131,7 +131,7 @@ impl AgentsService {
                     let Some(stored) = &mut row.stored else {
                         return Ok(went);
                     };
-                    stored.sent_with = Some((chat.generation, chat.record.chosen.clone()));
+                    stored.sent_with = Some((chat.generation, settings::sent(&mut chat.record)));
                     let content = stored.content.clone();
                     mark_sending(tx, chat, &mut row)?;
                     Command::Instruct {

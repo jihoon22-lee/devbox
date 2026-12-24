@@ -184,8 +184,16 @@ async fn a_change_while_the_tool_opens_waits() {
     assert_eq!(chat.told(), ["go"]);
 }
 
-/// A turn over which the permission is changed, with A reserved. `serves`: it leaves a server.
-async fn changed_in_a_turn(serves: bool) -> (Chat, String) {
+/// The number of the notice that says the tool waits for the user.
+async fn notice(client: &Client, id: &str) -> Value {
+    let task = state(client, id, "idle").await;
+    assert_eq!(task["attention"]["kind"], "idle", "{task}");
+    task["attention"]["seq"].clone()
+}
+
+/// A turn over which the permission is changed. `reserved`: A waits behind it. `serves`: it leaves
+/// a server.
+async fn changed_in_a_turn(reserved: bool, serves: bool) -> (Chat, String) {
     let chat = Chat::launched();
     let gate = chat.daemon.home.path().join("gate");
     let mut turn = held_turn(&gate);
@@ -196,7 +204,9 @@ async fn changed_in_a_turn(serves: bool) -> (Chat, String) {
     let id = opened_with(&chat, &client, json!({"permission":"narrow"})).await;
     submit(&client, &id, "go", "send").await;
     turn_open(&chat).await;
-    submit(&client, &id, "A", "queue").await;
+    if reserved {
+        submit(&client, &id, "A", "queue").await;
+    }
     let changed = configure(&client, &id, wide(), yes()).await;
     assert_eq!(pending(&changed), ("waiting".into(), json!("wide")));
     assert_eq!(changed["reported"]["permission"]["value"], "narrow");
@@ -207,17 +217,19 @@ async fn changed_in_a_turn(serves: bool) -> (Chat, String) {
 
 #[tokio::test]
 async fn a_change_during_a_turn_waits_for_its_end() {
-    let (chat, id) = changed_in_a_turn(false).await;
+    let (chat, id) = changed_in_a_turn(true, false).await;
     let client = chat.daemon.client().await;
     accepted_as(&chat, "A").await;
     let read = conversation(&client, &id).await;
     assert_eq!(read["generation"], 2);
     assert_eq!(opens(&chat)[1]["settings"]["permission"], "wide");
     assert_eq!(chat.told(), ["go", "A"]);
+    // Nothing was told before A.
+    assert_eq!(notice(&client, &id).await, 1);
 
     // What came up meanwhile was named to nobody.
     for takes_back in [false, true] {
-        let (chat, id) = changed_in_a_turn(true).await;
+        let (chat, id) = changed_in_a_turn(true, true).await;
         let client = chat.daemon.client().await;
         let confirms = |read: &Value| read["pending"][0]["state"] == "confirm";
         let read = conversation_when(&client, &id, confirms).await;
@@ -226,6 +238,8 @@ async fn a_change_during_a_turn_waits_for_its_end() {
             (&json!(1), &json!("on"))
         );
         assert_eq!(read["queue"]["paused"], "setting");
+        // A does not follow for now, so what was answered is told.
+        assert_eq!(notice(&client, &id).await, 1);
         let (code, _) = not_configured(&client, &id, wide(), yes()).await;
         assert_eq!(code, "agents.work_running");
         assert_eq!(chat.told(), ["go"]);
@@ -239,6 +253,8 @@ async fn a_change_during_a_turn_waits_for_its_end() {
         let generation = if takes_back { 1 } else { 2 };
         assert_eq!(conversation(&client, &id).await["generation"], generation);
         assert_eq!(chat.told(), ["go", "A"]);
+        let twice = |task: &Value| task["attention"]["seq"] == 2;
+        task_when(&client, &id, twice).await;
         if takes_back {
             assert!(runs(server));
             let pid = nix::unistd::Pid::from_raw(server);
@@ -247,6 +263,39 @@ async fn a_change_during_a_turn_waits_for_its_end() {
             ended(server).await;
         }
     }
+}
+
+#[tokio::test]
+async fn a_notice_outlives_the_opening_after_it() {
+    let (chat, id) = changed_in_a_turn(false, false).await;
+    let client = chat.daemon.client().await;
+    let read = on_in(&client, &id, 2).await;
+    assert!(settled(&read), "{read}");
+    assert_eq!(notice(&client, &id).await, 1);
+    submit_now(&client, &id, "B", "send").await;
+    accepted_as(&chat, "B").await;
+    task_when(&client, &id, |task| task["attention"]["seq"] == 2).await;
+}
+
+#[tokio::test]
+async fn a_change_that_cannot_open_is_still_answered() {
+    let chat = Chat::launched();
+    let client = chat.daemon.client().await;
+    let id = opened_with(&chat, &client, json!({"permission":"narrow"})).await;
+    let aside = chat.folder.with_extension("aside");
+    std::fs::rename(&chat.folder, &aside).expect("own folder");
+    let read = configure(&client, &id, wide(), yes()).await;
+    assert_eq!(pending(&read), ("confirm".into(), json!("wide")));
+    assert_eq!(read["queue"]["paused"], "setting");
+    assert_eq!(read["settingsVersion"], 1);
+    assert_eq!(
+        (&read["generation"], &read["process"]),
+        (&json!(1), &json!("on"))
+    );
+    std::fs::rename(&aside, &chat.folder).expect("own folder");
+    configure(&client, &id, wide(), yes()).await;
+    on_in(&client, &id, 2).await;
+    assert_eq!(opens(&chat)[1]["settings"]["permission"], "wide");
 }
 
 #[tokio::test]
@@ -287,7 +336,6 @@ async fn a_change_while_the_tool_is_off_waits_for_nothing() {
     let id = opened_with(&chat, &client, json!({"permission":"narrow"})).await;
     submit(&client, &id, "go", "send").await;
     conversation_when(&client, &id, |read| read["process"] == "off").await;
-    chat.write_script(json!([]));
     let read = configure(&client, &id, wide(), yes()).await;
     assert!(settled(&read), "{read}");
     assert_eq!(
@@ -298,6 +346,13 @@ async fn a_change_while_the_tool_is_off_waits_for_nothing() {
     submit_now(&client, &id, "B", "send").await;
     accepted_as(&chat, "B").await;
     assert_eq!(opens(&chat)[1]["settings"]["permission"], "wide");
+
+    // What the ended tool used allows nothing.
+    let read = conversation_when(&client, &id, |read| read["process"] == "off").await;
+    assert_eq!(read["reported"]["permission"]["value"], "wide");
+    configure(&client, &id, set("permission", json!("narrow")), json!({})).await;
+    let (code, _) = not_configured(&client, &id, wide(), json!({})).await;
+    assert_eq!(code, "agents.setting_widens");
 }
 
 #[tokio::test]

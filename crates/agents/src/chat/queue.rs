@@ -5,7 +5,7 @@ use super::{
     actor::{ActorMessage, Ask, Sends},
     apply::user,
     model::*,
-    next::{Next, Snapshot, next_step},
+    next::{Next, PendingSetting, Snapshot, next_step},
     settings,
     store::{self as chats, ChatRow, InstructionRow},
     submit::{Refusal, check_content, check_room},
@@ -141,8 +141,27 @@ pub(super) fn decide(
     task: &AgentTask,
     held: bool,
 ) -> rusqlite::Result<Decided> {
+    decide_over(tx, chat, task, held, settings::setting(&chat.record))
+}
+
+/// Whether an instruction goes out as soon as no changed setting is in its way.
+pub(super) fn follows(
+    tx: &Transaction<'_>,
+    chat: &ChatRow,
+    task: &AgentTask,
+) -> rusqlite::Result<bool> {
+    let next = decide_over(tx, chat, task, false, None)?;
+    Ok(matches!(next, Decided::Send(_) | Decided::Open))
+}
+
+fn decide_over(
+    tx: &Transaction<'_>,
+    chat: &ChatRow,
+    task: &AgentTask,
+    held: bool,
+    setting: Option<PendingSetting>,
+) -> rusqlite::Result<Decided> {
     let record = &chat.record;
-    let setting = settings::setting(record);
     // What needs no body first: most writes end here while an answer streams. A changed setting
     // does not wait for reservations that are stopped.
     let stopped = record.paused.is_some() && record.direct.is_none() && setting.is_none();
@@ -199,6 +218,7 @@ pub(super) fn mark_sending(
     row.place = i64::try_from(chat.record.sends).unwrap_or(SENT) - SENT;
     if let Some(stored) = &mut row.stored {
         stored.at_ms = now_ms();
+        stored.sent_ms = Some(stored.at_ms);
         stored.reason = None;
         stored.in_tool = false;
     }
@@ -249,6 +269,7 @@ pub(super) fn change(
                 at_ms: now_ms(),
                 in_tool: false,
                 sent_with: None,
+                sent_ms: None,
             });
             chats::put_instruction(tx, chat, &row)?;
         }

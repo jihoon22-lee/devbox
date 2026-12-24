@@ -9,7 +9,7 @@ use devbox_harness::{
         ChatCommand, ChatContent, ChatFeatures, ChatWork, Conversation, FolderSettings, Open,
         OpenFailure, TokenCount, TurnBy,
     },
-    model::{ChatAnswer, ChatItemBody, ChatModel, ChosenSettings, ReportedSettings},
+    model::{ChatAnswer, ChatItemBody, ChatModel, ChosenSettings, ReportedSettings, SettingKey},
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -324,11 +324,16 @@ pub struct ChatRecord {
     pub pending: Vec<PendingRow>,
     /// The only `Set` that is out.
     pub asked: Option<AskedSetting>,
+    /// What the user chose since the last instruction went out or the tool was opened.
+    pub picked: Vec<SettingKey>,
     /// `chosen` as the last accepted instruction carried it, or `opening` in a newly opened tool.
     pub carried: Option<ChosenSettings>,
     pub context: Option<ContextUse>,
     /// When the compaction that is not over was sent. Its turn is quiet and counts as the user's.
     pub compacting: Option<i64>,
+    /// The turn whose end is told only if the instruction that waits for a changed setting does
+    /// not follow, and when it ended.
+    pub untold: Option<(String, i64)>,
     /// What the tool told in this generation.
     pub features: Option<ChatFeatures>,
     pub models: Option<Vec<ChatModel>>,
@@ -424,4 +429,13 @@ pub struct StoredInstruction {
     /// The generation an instruction of its own was sent in, and the chosen values it carried.
     #[serde(default)]
     pub sent_with: Option<(u32, ChosenSettings)>,
+    /// When it last went out. `at_ms` moves on when the tool takes it.
+    #[serde(default)]
+    pub sent_ms: Option<i64>,
+}
+
+impl StoredInstruction {
+    pub(super) fn sent_at(&self) -> i64 {
+        self.sent_ms.unwrap_or(self.at_ms)
+    }
 }

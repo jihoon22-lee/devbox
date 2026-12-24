@@ -158,6 +158,7 @@ pub fn new_chat(
             at_ms: now_ms(),
             in_tool: false,
             sent_with: None,
+            sent_ms: None,
         }),
     };
     put_instruction(tx, &mut chat, &row)?;

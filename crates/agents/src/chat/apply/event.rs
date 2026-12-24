@@ -77,7 +77,9 @@ impl Applying<'_, '_> {
                 let message = item::bounded(&message);
                 settings::refused(&mut self.chat.record, key, message, at_ms);
             }
-            Event::Chose { key, value } => settings::chose(&mut self.chat.record, key, value),
+            Event::Chose { key, value } => {
+                settings::chose(&mut self.chat.record, key, value, at_ms)
+            }
             Event::Context { used, size } => {
                 let context = self.chat.record.context.get_or_insert_default();
                 context.used = used;
@@ -255,6 +257,7 @@ impl Applying<'_, '_> {
                 turn: id,
                 end,
                 at_ms,
+                held_back: false,
             });
         }
         Ok(())

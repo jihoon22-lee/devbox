@@ -187,6 +187,7 @@ pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String
     record.folder = folder;
     record.fresh = fresh;
     record.opening = record.chosen.clone();
+    record.picked.clear();
     record.sent_write = 0;
     record.written = 0;
     record.process = ChatProcess::Starting;

@@ -359,6 +359,7 @@ async fn a_delivery_the_user_confirms_becomes_an_item() {
             at_ms: 1,
             in_tool: false,
             sent_with: None,
+            sent_ms: None,
         }),
     };
     f.write("a", move |tx, chat, _| {

@@ -3,6 +3,7 @@
 use super::{Actor, Ask};
 use crate::{
     chat::{
+        apply::apply,
         conversation::permissions,
         fault::Fault,
         model::{ChatProcess, PauseReason},
@@ -48,7 +49,7 @@ impl Actor {
 
     /// The change waits for the user, or it would be tried again with every write. With the tool
     /// gone meanwhile the reservations stop as after any end of it.
-    async fn put_off(&mut self) {
+    pub(super) async fn put_off(&mut self) {
         // The next daemon goes on with it.
         if self.svc.stop.is_cancelled() {
             return;
@@ -58,12 +59,13 @@ impl Actor {
         };
         let stored = self
             .svc
-            .chat_write(&self.id, chat.generation, |tx, chat, _| {
+            .chat_write(&self.id, chat.generation, |tx, chat, task| {
                 settings::put_off(&mut chat.record, now_ms());
                 if chat.record.process == ChatProcess::Off {
                     pause(tx, chat, PauseReason::Ended).internal("pause instructions")?;
                 }
-                Ok(())
+                // What waited behind the change does not go on.
+                apply(tx, chat, task, Vec::new())
             })
             .await;
         if let Err(error) = stored {

@@ -226,7 +226,7 @@ async fn an_instruction_without_a_word() {
     submit(&client, &id, "A", "queue").await;
     assert_eq!(refusal(&client, &id, 1).await, "agents.turn_running");
     // As if thirty seconds had passed.
-    chat.execute("UPDATE agents_instructions SET body=json_set(body,'$.atMs',0) WHERE id='X'")
+    chat.execute("UPDATE agents_instructions SET body=json_set(body,'$.sentMs',0) WHERE id='X'")
         .await;
     tool_has(&chat, "X");
     chat.write_script(json!([]));

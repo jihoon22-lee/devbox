@@ -39,6 +39,9 @@ pub struct PendingRow {
     /// The chosen value the tool has now. `None` is its own setting.
     #[serde(default)]
     pub before: Option<String>,
+    /// Its `Set` could not be written once and goes out for the last time.
+    #[serde(default)]
+    pub unwritten: bool,
 }
 
 /// The `Set` whose answer is waited for.
@@ -113,7 +116,7 @@ pub(super) fn held(record: &ChatRecord) -> bool {
 fn tidy(record: &mut ChatRecord) {
     let out = record.asked.as_ref().map(|asked| asked.key);
     let mut rows = std::mem::take(&mut record.pending);
-    rows.retain(|PendingRow { shown, before }| {
+    rows.retain(|PendingRow { shown, before, .. }| {
         let how = applies(record, shown.key, shown.value.as_deref());
         shown.state == PendingState::Refused
             || out == Some(shown.key)
@@ -122,9 +125,32 @@ fn tidy(record: &mut ChatRecord) {
     record.pending = rows;
 }
 
+fn unpick(record: &mut ChatRecord, key: SettingKey) {
+    record.picked.retain(|picked| *picked != key);
+}
+
 fn wait(row: &mut PendingRow, at_ms: i64) {
     row.shown.state = PendingState::Waiting;
     row.shown.at_ms = at_ms;
+}
+
+fn waiting(
+    key: SettingKey,
+    value: Option<String>,
+    before: Option<String>,
+    at_ms: i64,
+) -> PendingRow {
+    PendingRow {
+        shown: ChatPending {
+            key,
+            value,
+            state: PendingState::Waiting,
+            message: None,
+            at_ms,
+        },
+        before,
+        unwritten: false,
+    }
 }
 
 /// Chooses `value`. A tool that is off gets it when it is opened, so nothing waits then.
@@ -134,24 +160,17 @@ pub(super) fn change(record: &mut ChatRecord, key: SettingKey, value: Option<Str
     let before = earlier.unwrap_or_else(|| chosen(&record.chosen, key).clone());
     choose(&mut record.chosen, key, value.clone());
     record.settings_version += 1;
+    unpick(record, key);
+    record.picked.push(key);
     if matches!(record.process, ChatProcess::Off | ChatProcess::Unknown) {
         return;
     }
+    let mut row = waiting(key, value, before, at_ms);
     let out = record.asked.as_ref();
-    let out = out.filter(|asked| asked.key == key && asked.value == value);
-    let (state, at_ms) = out.map_or((PendingState::Waiting, at_ms), |asked| {
-        (PendingState::Asked, asked.at_ms)
-    });
-    record.pending.push(PendingRow {
-        shown: ChatPending {
-            key,
-            value,
-            state,
-            message: None,
-            at_ms,
-        },
-        before,
-    });
+    if let Some(asked) = out.filter(|asked| asked.key == key && asked.value == row.shown.value) {
+        (row.shown.state, row.shown.at_ms) = (PendingState::Asked, asked.at_ms);
+    }
+    record.pending.push(row);
     tidy(record);
 }
 
@@ -176,9 +195,13 @@ pub(super) fn reported(record: &mut ChatRecord, said: &ReportedSettings, at_ms: 
     let Some(asked) = record.asked.take_if(settled) else {
         return;
     };
+    if chosen(&record.chosen, asked.key) == &asked.value {
+        unpick(record, asked.key);
+    }
     if let Some(row) = row_of(record, asked.key) {
         wait(row, at_ms);
         row.before = asked.value;
+        row.unwritten = false;
     }
     tidy(record);
 }
@@ -187,13 +210,20 @@ fn row_of(record: &mut ChatRecord, key: SettingKey) -> Option<&mut PendingRow> {
     record.pending.iter_mut().find(|row| row.shown.key == key)
 }
 
-/// The `Set` of `key` certainly did not reach the tool, so it goes out again.
+/// The `Set` of `key` certainly did not reach the tool, so it goes out again. Once: a tool that
+/// closed its input takes nothing, and the next write would follow this one without an end.
 pub(super) fn not_set(record: &mut ChatRecord, key: SettingKey, at_ms: i64) {
-    if record.asked.take_if(|asked| asked.key == key).is_none() {
+    let Some(asked) = record.asked.clone().filter(|asked| asked.key == key) else {
         return;
+    };
+    let again = |row: &&mut PendingRow| row.unwritten && row.shown.value == asked.value;
+    if row_of(record, key).filter(again).is_some() {
+        return refused(record, key, String::new(), at_ms);
     }
+    record.asked = None;
     if let Some(row) = row_of(record, key) {
         wait(row, at_ms);
+        row.unwritten = row.shown.value == asked.value;
     }
     tidy(record);
 }
@@ -212,20 +242,24 @@ pub(super) fn refused(record: &mut ChatRecord, key: SettingKey, message: String,
         let before = row.before.clone();
         choose(&mut record.chosen, key, before);
         record.settings_version += 1;
+        unpick(record, key);
     }
     tidy(record);
 }
 
-/// The user's answer to a request changed the setting in the tool. A value that still waits was
-/// chosen later and stays.
-pub(super) fn chose(record: &mut ChatRecord, key: SettingKey, value: Option<String>) {
-    let mut waits = false;
-    if let Some(row) = row_of(record, key) {
-        waits = row.shown.state != PendingState::Refused;
-        row.before = value.clone();
+/// The user's answer to a request changed the setting in the tool. What the user picked since the
+/// instruction went out stays, also where nothing had to wait: the answer can allow more.
+pub(super) fn chose(record: &mut ChatRecord, key: SettingKey, value: Option<String>, at_ms: i64) {
+    let waits = |row: &mut PendingRow| row.shown.state != PendingState::Refused;
+    let later = record.picked.contains(&key) || row_of(record, key).is_some_and(waits);
+    if !later {
+        choose(&mut record.chosen, key, value.clone());
     }
-    if !waits {
-        choose(&mut record.chosen, key, value);
+    if let Some(row) = row_of(record, key) {
+        row.before = value;
+    } else if later {
+        let kept = chosen(&record.chosen, key).clone();
+        record.pending.push(waiting(key, kept, value, at_ms));
     }
     record.settings_version += 1;
     tidy(record);
@@ -238,6 +272,10 @@ pub(super) fn opened(record: &mut ChatRecord, at_ms: i64) {
         let value = chosen(&record.chosen, key).clone();
         let before = chosen(&record.opening, key).clone();
         if value == before {
+            // The opening took along what was changed before it.
+            let refused = |row: &PendingRow| row.shown.state == PendingState::Refused;
+            let rows = &mut record.pending;
+            rows.retain(|row| row.shown.key != key || refused(row));
             continue;
         }
         if let Some(row) = row_of(record, key).filter(|row| row.shown.value == value) {
@@ -245,14 +283,7 @@ pub(super) fn opened(record: &mut ChatRecord, at_ms: i64) {
             continue;
         }
         record.pending.retain(|row| row.shown.key != key);
-        let shown = ChatPending {
-            key,
-            value,
-            state: PendingState::Waiting,
-            message: None,
-            at_ms,
-        };
-        record.pending.push(PendingRow { shown, before });
+        record.pending.push(waiting(key, value, before, at_ms));
     }
     tidy(record);
 }
@@ -273,6 +304,12 @@ pub(super) fn put_off(record: &mut ChatRecord, at_ms: i64) {
         }
     }
     record.pending = rows;
+}
+
+/// An instruction goes out with all of `chosen`: what is picked from here on is later than it.
+pub(super) fn sent(record: &mut ChatRecord) -> ChosenSettings {
+    record.picked.clear();
+    record.chosen.clone()
 }
 
 /// What goes along with an instruction: all that has to hold for it, without what the tool was
@@ -372,7 +409,9 @@ pub(super) fn configure(
         if !value.as_deref().is_none_or(known) {
             return Err(AgentsError::SettingUnknown { key }.into());
         }
-        let present = match &record.reported.permission {
+        // What an ended tool used allows nothing.
+        let on = record.process == ChatProcess::On;
+        let present = match record.reported.permission.as_ref().filter(|_| on) {
             Some(told) => told.value.as_deref(),
             None => record.chosen.permission.as_deref(),
         };
@@ -384,6 +423,9 @@ pub(super) fn configure(
     }
     let before = chat.record.clone();
     change(&mut chat.record, key, value, now_ms());
+    if matches!(p.change, SettingChange::Cancel { .. }) {
+        unpick(&mut chat.record, key);
+    }
     if !held && reopens(tx, chat, key)? {
         chat.record = before;
     }

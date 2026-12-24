@@ -8,9 +8,9 @@ use super::{
 };
 use crate::{
     chat::{
+        apply::restarted,
         launch::LaunchError,
         model::*,
-        queue::pause,
         restore::{Answers, Found, Scopes, Then, start_wait, then},
         store::{self as chats, ChatRow, ReadChat},
         write::ChatWrite,
@@ -96,9 +96,7 @@ impl Actor {
         }
         let stored = self
             .svc
-            .chat_write(&self.id, chat.generation, |tx, chat, _| {
-                pause(tx, chat, PauseReason::Restarted).internal("pause instructions")
-            })
+            .chat_write(&self.id, chat.generation, restarted)
             .await?;
         match stored {
             ChatWrite::Panicked => Err(Fail::Internal("a conversation panicked".into())),

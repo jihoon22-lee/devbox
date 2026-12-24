@@ -337,6 +337,26 @@ impl AgentsService {
 mod tests {
     use super::*;
 
+    /// The family after `family`. One that is added does not compile before it has its place here.
+    fn next(family: Option<Family>) -> Option<Family> {
+        match family {
+            None => Some(Family::Codex),
+            Some(Family::Codex) => Some(Family::Synthetic),
+            Some(Family::Synthetic) => None,
+        }
+    }
+
+    #[test]
+    fn every_tool_is_found_by_its_name() {
+        let mut names = HashSet::new();
+        for family in std::iter::successors(next(None), |family| next(Some(*family))) {
+            let name = tool_name(family);
+            assert!(named_tool(&name).is_some(), "{name} is not in the list");
+            assert!(names.insert(name), "{family:?} has the name of another");
+        }
+        assert!(named_tool("other").is_none());
+    }
+
     #[test]
     fn allocate_port_skips_blocks_with_a_listening_port() {
         // Keep the fourth listener from the probe so another test cannot claim it in between.

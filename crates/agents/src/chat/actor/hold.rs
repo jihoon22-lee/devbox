@@ -3,7 +3,7 @@
 
 use super::{Actor, ActorMessage, After, Watch};
 use crate::{
-    chat::{model::PauseReason, queue::pause, restore::Scopes, store::ReadChat},
+    chat::{apply::apply, model::PauseReason, queue::pause, restore::Scopes, store::ReadChat},
     model::AgentsError,
     service::Result,
 };
@@ -124,8 +124,11 @@ impl Actor {
             _ => {}
         }
         self.svc
-            .chat_write(&self.id, generation, |tx, chat, _| {
-                pause(tx, chat, PauseReason::User).internal("pause instructions")
+            .chat_write(&self.id, generation, |tx, chat, task| {
+                // Whoever ends the task is told nothing of it any more.
+                chat.record.untold = None;
+                pause(tx, chat, PauseReason::User).internal("pause instructions")?;
+                apply(tx, chat, task, Vec::new())
             })
             .await?;
         Ok(())

@@ -28,7 +28,7 @@ fn offered() -> Vec<PermissionChoice> {
 }
 
 /// A running tool that was opened with an effort `low` and the permission `narrow`.
-fn running() -> ChatRecord {
+pub(super) fn running() -> ChatRecord {
     let chosen = ChosenSettings {
         model: None,
         effort: Some("low".into()),
@@ -43,34 +43,36 @@ fn running() -> ChatRecord {
     }
 }
 
-fn changed(record: &mut ChatRecord, key: SettingKey, value: Option<&str>) {
+pub(super) fn changed(record: &mut ChatRecord, key: SettingKey, value: Option<&str>) {
     settings::change(record, key, value.map(Into::into), 5);
 }
 
-fn told(effort: &str) -> ReportedSettings {
+pub(super) fn effort(value: &str) -> ReportedSettings {
     ReportedSettings {
-        effort: Some(effort.into()),
+        effort: Some(value.into()),
         ..Default::default()
     }
 }
 
 /// `key`, value, state and `before` of each row.
-fn rows(record: &ChatRecord) -> Vec<(SettingKey, Option<&str>, PendingState, Option<&str>)> {
+pub(super) fn rows(
+    record: &ChatRecord,
+) -> Vec<(SettingKey, Option<&str>, PendingState, Option<&str>)> {
     let mut rows = vec![];
-    for PendingRow { shown, before } in &record.pending {
+    for PendingRow { shown, before, .. } in &record.pending {
         let value = shown.value.as_deref();
         rows.push((shown.key, value, shown.state, before.as_deref()));
     }
     rows
 }
 
-fn asked(record: &ChatRecord) -> Option<(SettingKey, Option<&str>)> {
+pub(super) fn asked(record: &ChatRecord) -> Option<(SettingKey, Option<&str>)> {
     let asked = record.asked.as_ref();
     asked.map(|asked| (asked.key, asked.value.as_deref()))
 }
 
 /// The effort `value` is out.
-fn asking(value: &str) -> ChatRecord {
+pub(super) fn asking(value: &str) -> ChatRecord {
     let mut record = running();
     changed(&mut record, Effort, Some(value));
     let command = settings::ask(&mut record, 6);
@@ -143,12 +145,12 @@ fn what_waits_says_what_comes_next() {
 fn the_answer_to_a_set_ends_it() {
     // Another value, or another setting, is told: nothing is answered yet.
     let mut record = asking("high");
-    for other in [told("high-2026"), ReportedSettings::default()] {
+    for other in [effort("high-2026"), ReportedSettings::default()] {
         settings::reported(&mut record, &other, 7);
         assert_eq!(asked(&record), Some((Effort, Some("high"))));
         assert_eq!(rows(&record), [(Effort, Some("high"), Asked, Some("low"))]);
     }
-    settings::reported(&mut record, &told("high"), 7);
+    settings::reported(&mut record, &effort("high"), 7);
     assert_eq!((asked(&record), rows(&record)), (None, vec![]));
 
     // It was changed again meanwhile.
@@ -158,7 +160,7 @@ fn the_answer_to_a_set_ends_it() {
         rows(&record),
         [(Effort, Some("high"), Waiting, Some("low"))]
     );
-    settings::reported(&mut record, &told("medium"), 7);
+    settings::reported(&mut record, &effort("medium"), 7);
     assert_eq!(asked(&record), None);
     assert_eq!(
         rows(&record),
@@ -223,7 +225,7 @@ fn a_value_that_is_back_needs_nothing() {
     let mut refused = record.clone();
     settings::refused(&mut refused, Effort, String::new(), 7);
     assert_eq!(rows(&refused), []);
-    settings::reported(&mut record, &told("high"), 7);
+    settings::reported(&mut record, &effort("high"), 7);
     assert_eq!(
         rows(&record),
         [(Effort, Some("low"), Waiting, Some("high"))]
@@ -240,13 +242,13 @@ fn what_an_answer_chose_leaves_a_later_choice_alone() {
     let wide = Some("wide".to_owned());
     // Nothing waits: the tool has it already.
     let mut record = running();
-    settings::chose(&mut record, Permission, wide.clone());
+    settings::chose(&mut record, Permission, wide.clone(), 8);
     assert_eq!((rows(&record), record.settings_version), (vec![], 1));
     assert_eq!(record.chosen.permission, wide);
     // Something else waits.
     let mut record = running();
     changed(&mut record, Permission, Some("plan"));
-    settings::chose(&mut record, Permission, wide.clone());
+    settings::chose(&mut record, Permission, wide.clone(), 8);
     assert_eq!(
         rows(&record),
         [(Permission, Some("plan"), Waiting, Some("wide"))]
@@ -256,11 +258,11 @@ fn what_an_answer_chose_leaves_a_later_choice_alone() {
     // The same waits.
     let mut record = running();
     changed(&mut record, Permission, Some("wide"));
-    settings::chose(&mut record, Permission, wide);
+    settings::chose(&mut record, Permission, wide, 8);
     assert_eq!((rows(&record), record.settings_version), (vec![], 2));
     // A `Set` is ended by what the tool reports alone.
     let mut record = asking("high");
-    settings::chose(&mut record, Effort, Some("high".into()));
+    settings::chose(&mut record, Effort, Some("high".into()), 8);
     assert_eq!(asked(&record), Some((Effort, Some("high"))));
     assert_eq!(rows(&record), [(Effort, Some("high"), Asked, Some("high"))]);
 }
@@ -269,7 +271,7 @@ fn what_an_answer_chose_leaves_a_later_choice_alone() {
 fn a_refused_value_can_be_left_for_the_one_before() {
     let mut record = asking("max");
     settings::refused(&mut record, Effort, "no".into(), 7);
-    settings::chose(&mut record, Effort, Some("high".into()));
+    settings::chose(&mut record, Effort, Some("high".into()), 8);
     assert_eq!(record.chosen.effort.as_deref(), Some("high"));
     assert_eq!(
         rows(&record),
@@ -319,7 +321,7 @@ fn an_open_tool_has_a_row_for_all_it_does_not_have() {
     assert_eq!(record.chosen.permission.as_deref(), Some("wide"));
 }
 
-fn request(id: &str, version: u32, change: SettingChange) -> ConfigureChat {
+pub(super) fn request(id: &str, version: u32, change: SettingChange) -> ConfigureChat {
     ConfigureChat {
         id: id.into(),
         generation: 1,
@@ -332,12 +334,17 @@ fn request(id: &str, version: u32, change: SettingChange) -> ConfigureChat {
     }
 }
 
-fn set(key: SettingKey, value: &str) -> SettingChange {
+pub(super) fn set(key: SettingKey, value: &str) -> SettingChange {
     let value = Some(value.to_owned());
     SettingChange::Set { key, value }
 }
 
-async fn configure(f: &Fixture, id: &str, p: ConfigureChat, held: bool) -> Result<(), AgentsError> {
+pub(super) async fn configure(
+    f: &Fixture,
+    id: &str,
+    p: ConfigureChat,
+    held: bool,
+) -> Result<(), AgentsError> {
     f.write(id, move |tx, chat, _| {
         Ok(match settings::configure(tx, chat, &p, &offered(), held) {
             Ok(()) => Ok(()),
@@ -349,7 +356,7 @@ async fn configure(f: &Fixture, id: &str, p: ConfigureChat, held: bool) -> Resul
 }
 
 /// An idle conversation with the values of [`running`], which the tool reports.
-async fn idle(f: &Fixture, id: &str) {
+pub(super) async fn idle(f: &Fixture, id: &str) {
     f.running(id).await;
     f.write(id, |_, chat, _| {
         let head = chat.record.head;

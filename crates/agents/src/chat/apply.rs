@@ -156,6 +156,19 @@ pub(crate) fn apply_then(
         .internal("apply conversation")
 }
 
+/// Stops the reservations because the daemon starts. What was not told for one of them is told.
+pub(super) fn restarted(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    task: &mut AgentTask,
+) -> Result<()> {
+    queue::pause(tx, chat, PauseReason::Restarted).internal("pause instructions")?;
+    if chat.record.untold.is_some() {
+        apply(tx, chat, task, Vec::new())?;
+    }
+    Ok(())
+}
+
 /// Every end passes here: nothing stays open that would wait for the process for ever.
 pub fn process_over(
     tx: &Transaction<'_>,
@@ -195,6 +208,8 @@ struct TurnOver {
     turn: String,
     end: TurnEnd,
     at_ms: i64,
+    /// An earlier write did not tell it.
+    held_back: bool,
 }
 
 struct Applying<'a, 't> {
@@ -222,6 +237,12 @@ struct Applying<'a, 't> {
 impl<'a, 't> Applying<'a, 't> {
     fn new(tx: &'a Transaction<'t>, chat: &'a mut ChatRow, task: &'a mut AgentTask) -> Self {
         let failed_before = chat.record.failure.is_some();
+        let untold = chat.record.untold.take().map(|(turn, at_ms)| TurnOver {
+            turn,
+            end: TurnEnd::Completed,
+            at_ms,
+            held_back: true,
+        });
         Self {
             tx,
             chat,
@@ -232,7 +253,7 @@ impl<'a, 't> Applying<'a, 't> {
             not_sent: None,
             failed_ms: 0,
             asked: vec![],
-            ended: None,
+            ended: untold,
             quiet_over: false,
             texts: vec![],
         }

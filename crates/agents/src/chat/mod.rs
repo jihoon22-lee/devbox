@@ -223,6 +223,8 @@ mod restore_tests;
 #[cfg(test)]
 mod settings_tests;
 #[cfg(test)]
+mod settings_turn_tests;
+#[cfg(test)]
 mod state_tests;
 #[cfg(test)]
 mod store_tests;

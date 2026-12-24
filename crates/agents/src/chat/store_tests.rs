@@ -29,6 +29,7 @@ fn instruction(id: &str, state: InstructionState) -> InstructionRow {
             at_ms: 1,
             in_tool: false,
             sent_with: None,
+            sent_ms: None,
         }),
     }
 }
