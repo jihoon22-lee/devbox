@@ -45,7 +45,7 @@ async fn project_roots(s: &Services) -> R<Vec<ProjectRoot>> {
 }
 /// Roots for a listing that projects only group: a failed read costs the grouping, not the
 /// listing, and is logged on state transitions by its cause.
-async fn roots_or_none(s: &Services, message: &'static str) -> Option<Vec<ProjectRoot>> {
+pub(super) async fn roots_or_none(s: &Services, message: &'static str) -> Option<Vec<ProjectRoot>> {
     match read_roots(s).await {
         Ok(roots) => {
             s.observe_warnings.clear(message);

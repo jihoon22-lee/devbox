@@ -150,7 +150,7 @@ async fn agent_test_does_not_shadow_or_restart_a_same_named_task() {
         "agent"
     );
     assert!(!wt.join("ordinary-result").exists());
-    let location = call(&c, "observe.resolve_location", json!({"projectId":p,"source":{"kind":"run","runId":second["runId"]},"path":"result","line":1,"column":null})).await;
+    let location = call(&c, "observe.resolve_location", json!({"source":{"kind":"run","runId":second["runId"]},"path":"result","line":1,"column":null})).await;
     assert_eq!(
         location["path"],
         wt.join("result").to_str().expect("fixture value"),

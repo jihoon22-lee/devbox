@@ -2,6 +2,7 @@
 use super::state::Services;
 use devbox_observe::{FileLocation, LogSource, ObserveError, ResolveFileLocation};
 use devbox_protocol::Fail;
+use devbox_runtime::{ContainerInfo, ReadAge};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -16,32 +17,21 @@ pub(super) async fn resolve(s: Arc<Services>, p: ResolveFileLocation) -> R<FileL
     {
         return Err(ObserveError::InvalidInput.into());
     }
-    let run_context = if let LogSource::Run { run_id } = &p.source {
-        Some(
-            s.runs
-                .location_context(run_id)
+    // The recorded source of the line decides the project, never the one on screen.
+    let (base, windows, allowed) = match p.source {
+        LogSource::Run { run_id } => {
+            let context = s
+                .runs
+                .location_context(&run_id)
                 .await
-                .map_err(|_| ObserveError::RunNotFound)?,
-        )
-    } else {
-        None
-    };
-    // Merged run logs can belong to another project. Their recorded source wins
-    // over the currently selected UI project, never its edited definition.
-    let project_id = run_context
-        .as_ref()
-        .map(|c| c.project_id.as_str())
-        .unwrap_or(&p.project_id);
-    let project = s
-        .projects
-        .get(project_id)
-        .await
-        .map_err(|error| Fail::Internal(format!("resolve location project: {error:?}")))?
-        .ok_or(ObserveError::ProjectNotFound)?;
-    let root = PathBuf::from(project.path);
-    let mut allowed = vec![root.clone()];
-    let (base, windows) = match (p.source, run_context) {
-        (LogSource::Run { .. }, Some(context)) => {
+                .map_err(|_| ObserveError::RunNotFound)?;
+            let project = s
+                .projects
+                .get(&context.project_id)
+                .await
+                .map_err(|error| Fail::Internal(format!("resolve location project: {error:?}")))?
+                .ok_or(ObserveError::ProjectNotFound)?;
+            let root = PathBuf::from(project.path);
             let cwd = match context.cwd {
                 Some(cwd) => PathBuf::from(cwd),
                 // Old records predate cwd capture. Absolute Linux paths remain
@@ -49,27 +39,28 @@ pub(super) async fn resolve(s: Arc<Services>, p: ResolveFileLocation) -> R<FileL
                 None if Path::new(&p.path).is_absolute() => root.clone(),
                 None => return Err(ObserveError::SourceUnavailable.into()),
             };
-            (cwd, context.windows.map(|w| w.directory))
+            (cwd, context.windows.map(|w| w.directory), vec![root])
         }
-        (LogSource::File { path }, _) => {
+        LogSource::File { path } => {
             let source = tokio::fs::canonicalize(path)
                 .await
                 .map_err(|_| ObserveError::SourceUnavailable)?;
-            let mut source_allowed = false;
+            let mut allowed = vec![];
             for log_root in super::logs::roots(&s).await? {
-                if let Ok(log_root) = tokio::fs::canonicalize(log_root).await
-                    && source.starts_with(&log_root)
-                {
-                    source_allowed = true;
+                if let Ok(log_root) = tokio::fs::canonicalize(log_root).await {
                     allowed.push(log_root);
                 }
             }
-            if !source_allowed || !source.is_file() {
+            if !allowed.iter().any(|root| source.starts_with(root)) || !source.is_file() {
                 return Err(ObserveError::FileOutsideRoots.into());
             }
-            (source.parent().unwrap_or(&root).to_path_buf(), None)
+            let folder = source.parent().ok_or(ObserveError::SourceUnavailable)?;
+            (folder.to_path_buf(), None, allowed)
         }
-        _ => (root.clone(), None),
+        LogSource::Container { id } => {
+            let root = container_folder(&s, &id).await?;
+            (root.clone(), None, vec![root])
+        }
     };
     let target = location_path(&base, windows.as_deref(), &p.path)?;
     let canonical = tokio::fs::canonicalize(target)
@@ -87,6 +78,46 @@ pub(super) async fn resolve(s: Arc<Services>, p: ResolveFileLocation) -> R<FileL
         line: p.line,
         column: p.column.unwrap_or(1),
     })
+}
+
+/// The folder of the project the container belongs to. A read that failed is never taken for
+/// "belongs to none".
+async fn container_folder(s: &Services, source: &str) -> R<PathBuf> {
+    let roots = super::observe::roots_or_none(s, "log location without projects")
+        .await
+        .ok_or(ObserveError::SourceUnavailable)?;
+    // The kept list first, then once more for a container it does not have.
+    for age in [ReadAge::Recent, ReadAge::Now] {
+        let Ok(rows) = s.containers.read(age).await.containers(&roots) else {
+            continue;
+        };
+        if let Some(container) = find_container(&rows, source) {
+            let id = container
+                .project_id
+                .as_deref()
+                .ok_or(ObserveError::SourceWithoutProject)?;
+            let root = roots.iter().find(|root| root.id == id);
+            return Ok(root.ok_or(ObserveError::SourceUnavailable)?.path.clone());
+        }
+    }
+    Err(ObserveError::SourceUnavailable.into())
+}
+
+/// A source is an ID picked from the list, or a name or an ID written by hand.
+fn find_container<'a>(rows: &'a [ContainerInfo], source: &str) -> Option<&'a ContainerInfo> {
+    let exact = rows
+        .iter()
+        .find(|row| row.name == source)
+        .or_else(|| rows.iter().find(|row| row.id == source));
+    // Only a long hex text is taken for a part of an ID: `db` may as well be a name. The list
+    // has 12 characters of an ID, so a full one begins with what is listed.
+    if exact.is_some() || source.len() < 12 || !source.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return exact;
+    }
+    let mut found = rows.iter().filter(|row| {
+        row.id.len() >= 12 && (source.starts_with(&row.id) || row.id.starts_with(source))
+    });
+    found.next().filter(|_| found.next().is_none())
 }
 
 fn location_path(base: &Path, windows: Option<&str>, text: &str) -> R<PathBuf> {
@@ -172,7 +203,7 @@ mod integration_tests {
             .await
             .expect("fixture result");
         let request = |path: &str| ResolveFileLocation {
-            project_id: project.id.clone(),
+            project_id: Some(project.id.clone()),
             source: LogSource::File {
                 path: repo.join("logs/output.log").display().to_string(),
             },
@@ -260,7 +291,7 @@ mod integration_tests {
             let location = resolve(
                 services.clone(),
                 ResolveFileLocation {
-                    project_id: selected.id.clone(),
+                    project_id: Some(selected.id.clone()),
                     source: LogSource::Run {
                         run_id: "old-run".into(),
                     },
@@ -284,7 +315,7 @@ mod integration_tests {
             resolve(
                 services,
                 ResolveFileLocation {
-                    project_id: selected.id,
+                    project_id: Some(selected.id),
                     source: LogSource::Run {
                         run_id: "old-run".into()
                     },
@@ -296,5 +327,179 @@ mod integration_tests {
             .await,
             Err(Fail::Domain(ObserveError::SourceUnavailable))
         ));
+    }
+    /// A registered project with `source.rs` in it, which says whose it is.
+    async fn project_with_source(
+        services: &Arc<Services>,
+        home: &Path,
+        name: &str,
+    ) -> devbox_projects::Project {
+        let repo = home.join(name);
+        std::fs::create_dir_all(&repo).expect("fixture result");
+        std::fs::write(repo.join("source.rs"), name).expect("fixture result");
+        services
+            .projects
+            .add(devbox_projects::AddProject {
+                path: repo.display().to_string(),
+            })
+            .await
+            .expect("fixture result")
+    }
+    /// A new fake `docker` that lists `home/rows`, with nothing kept from earlier reads.
+    fn fake_docker(services: &mut Arc<Services>, home: &Path, body: &str) {
+        let program = home.join("fake-docker");
+        devbox_test_support::write_executable(
+            &program,
+            &format!("#!/bin/sh\ncd -- \"${{0%/*}}\" || exit 91\n{body}\n"),
+        );
+        Arc::get_mut(services).expect("owned fixture").containers =
+            devbox_runtime::DockerContainers::new(program);
+    }
+    fn rows(home: &Path, containers: &[(&str, &str, Option<&devbox_projects::Project>)]) {
+        let rows: String = containers
+            .iter()
+            .map(|(id, name, project)| {
+                let labels = project.map_or(String::new(), |p| {
+                    format!("com.docker.compose.project.working_dir={}", p.path)
+                });
+                let row = serde_json::json!({"ID": id, "Names": name, "Image": "fake",
+                    "State": "running", "Status": "Up", "Ports": "", "Labels": labels});
+                format!("{row}\n")
+            })
+            .collect();
+        std::fs::write(home.join("rows"), rows).expect("fixture rows");
+    }
+    async fn open_from_container(
+        services: &Arc<Services>,
+        container: &str,
+        project: Option<&devbox_projects::Project>,
+    ) -> R<String> {
+        let request = ResolveFileLocation {
+            project_id: project.map(|p| p.id.clone()),
+            source: LogSource::Container {
+                id: container.into(),
+            },
+            path: "source.rs".into(),
+            line: 1,
+            column: None,
+        };
+        Ok(resolve(services.clone(), request).await?.path)
+    }
+    fn source_of(project: &devbox_projects::Project) -> String {
+        format!("{}/source.rs", project.path)
+    }
+    #[tokio::test]
+    async fn a_container_line_opens_a_file_of_its_own_project() {
+        let home = tempfile::tempdir().expect("fixture result");
+        let mut services = crate::build_services_for_test(home.path());
+        let a = project_with_source(&services, home.path(), "a").await;
+        let b = project_with_source(&services, home.path(), "b").await;
+        fake_docker(&mut services, home.path(), "exec /bin/cat rows");
+        rows(home.path(), &[("0123456789ab", "web", Some(&b))]);
+        for selected in [Some(&a), None] {
+            let opened = open_from_container(&services, "0123456789ab", selected)
+                .await
+                .expect("the container's file");
+            assert_eq!(opened, source_of(&b));
+        }
+        // One that started after the kept read is found by reading again.
+        rows(home.path(), &[("ba9876543210", "later", Some(&a))]);
+        tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+        let opened = open_from_container(&services, "later", None)
+            .await
+            .expect("a new container");
+        assert_eq!(opened, source_of(&a));
+    }
+    #[tokio::test]
+    async fn a_container_name_is_not_the_start_of_an_id() {
+        let home = tempfile::tempdir().expect("fixture result");
+        let mut services = crate::build_services_for_test(home.path());
+        let a = project_with_source(&services, home.path(), "a").await;
+        let b = project_with_source(&services, home.path(), "b").await;
+        // The other one comes first: the order of the list decides nothing.
+        let other = ("db0123456789", "other", Some(&a));
+        rows(home.path(), &[other, ("fedcba987654", "db", Some(&b))]);
+        fake_docker(&mut services, home.path(), "exec /bin/cat rows");
+        let opened = open_from_container(&services, "db", None)
+            .await
+            .expect("the container of that name");
+        assert_eq!(opened, source_of(&b));
+        let full = format!("fedcba987654{}", "0".repeat(52));
+        for id in ["fedcba987654", full.as_str()] {
+            let opened = open_from_container(&services, id, None)
+                .await
+                .expect("the container of that ID");
+            assert_eq!(opened, source_of(&b), "{id}");
+        }
+        rows(home.path(), &[other]);
+        fake_docker(&mut services, home.path(), "exec /bin/cat rows");
+        for text in ["db", "db012345678", "fedcba987654"] {
+            assert!(
+                matches!(
+                    open_from_container(&services, text, None).await,
+                    Err(Fail::Domain(ObserveError::SourceUnavailable))
+                ),
+                "{text}"
+            );
+        }
+    }
+    #[tokio::test]
+    async fn a_container_without_a_project_is_refused() {
+        let home = tempfile::tempdir().expect("fixture result");
+        let mut services = crate::build_services_for_test(home.path());
+        let a = project_with_source(&services, home.path(), "a").await;
+        rows(home.path(), &[("0123456789ab", "loose", None)]);
+        fake_docker(&mut services, home.path(), "exec /bin/cat rows");
+        assert!(matches!(
+            open_from_container(&services, "loose", Some(&a)).await,
+            Err(Fail::Domain(ObserveError::SourceWithoutProject))
+        ));
+        // Not found out is not "belongs to none".
+        for body in ["exit 1", "echo nonsense"] {
+            fake_docker(&mut services, home.path(), body);
+            assert!(
+                matches!(
+                    open_from_container(&services, "loose", Some(&a)).await,
+                    Err(Fail::Domain(ObserveError::SourceUnavailable))
+                ),
+                "{body}"
+            );
+        }
+        fake_docker(&mut services, home.path(), "exec /bin/cat rows");
+        services
+            .db
+            .write(|tx| tx.execute("ALTER TABLE projects_projects RENAME TO gone", []))
+            .await
+            .expect("owned fixture");
+        assert!(matches!(
+            open_from_container(&services, "loose", Some(&a)).await,
+            Err(Fail::Domain(ObserveError::SourceUnavailable))
+        ));
+    }
+    #[tokio::test]
+    async fn a_file_line_needs_no_project() {
+        let home = tempfile::tempdir().expect("fixture result");
+        let services = crate::build_services_for_test(home.path());
+        let vault = services.notes_vault().expect("notes vault").to_path_buf();
+        assert!(vault.starts_with(home.path()), "an owned vault");
+        std::fs::create_dir_all(vault.join("logs")).expect("fixture result");
+        std::fs::write(vault.join("logs/output.log"), b"owned").expect("fixture result");
+        std::fs::write(vault.join("logs/beside.rs"), b"owned").expect("fixture result");
+        std::fs::write(vault.join("above.rs"), b"owned").expect("fixture result");
+        for (path, file) in [("beside.rs", "logs/beside.rs"), ("../above.rs", "above.rs")] {
+            let request = ResolveFileLocation {
+                project_id: None,
+                source: LogSource::File {
+                    path: vault.join("logs/output.log").display().to_string(),
+                },
+                path: path.into(),
+                line: 1,
+                column: None,
+            };
+            let location = resolve(services.clone(), request)
+                .await
+                .expect("fixture result");
+            assert_eq!(location.path, vault.join(file).display().to_string());
+        }
     }
 }

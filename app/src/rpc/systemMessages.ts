@@ -137,6 +137,10 @@ export const SYSTEM_MESSAGES: Messages<Domain> = {
   "observe.state_changed": { title: "프로세스가 바뀌었습니다.", action: "목록을 새로 고친 뒤 다시 확인해 주세요." },
   "observe.permission_denied": { title: "이 프로세스를 종료할 권한이 없습니다." },
   "observe.project_not_found": { title: "관찰할 프로젝트를 찾을 수 없습니다." },
+  "observe.source_without_project": {
+    title: "이 컨테이너가 어느 프로젝트의 것인지 알 수 없습니다.",
+    action: "파일 위치는 등록된 프로젝트의 컨테이너 로그에서만 열 수 있습니다.",
+  },
   "observe.invalid_regex": { title: "로그 검색 정규식이 올바르지 않습니다." },
   "observe.file_outside_roots": { title: "등록한 프로젝트·노트 폴더·/var/log 안의 파일만 읽을 수 있습니다." },
   "observe.source_unavailable": {

@@ -524,7 +524,7 @@ async fn problems_open_original_subdirectory_worktree_and_windows_locations() {
         let opened = f
             .client
             .call::<ResolveLocation>(&ResolveFileLocation {
-                project_id: f.project.clone(),
+                project_id: None,
                 source: LogSource::Run { run_id: id.into() },
                 path: problem.file,
                 line: problem.line,

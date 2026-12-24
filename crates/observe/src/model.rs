@@ -135,6 +135,7 @@ domain_error! {
         StateChanged = "observe.state_changed",
         PermissionDenied = "observe.permission_denied",
         ProjectNotFound = "observe.project_not_found",
+        SourceWithoutProject = "observe.source_without_project",
         InvalidRegex = "observe.invalid_regex",
         FileOutsideRoots = "observe.file_outside_roots",
         SourceUnavailable = "observe.source_unavailable",
@@ -150,7 +151,8 @@ domain_error! {
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResolveFileLocation {
-    pub project_id: String,
+    /// Sent by the app until it stops doing so; never read: the source of the line decides.
+    pub project_id: Option<String>,
     pub source: LogSource,
     pub path: String,
     pub line: u32,
