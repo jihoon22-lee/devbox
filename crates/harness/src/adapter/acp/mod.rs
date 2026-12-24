@@ -4,6 +4,7 @@
 mod open;
 mod part;
 mod settings;
+mod turn;
 mod wire;
 
 #[cfg(test)]
@@ -14,10 +15,14 @@ mod plain;
 mod replay;
 #[cfg(test)]
 mod settings_tests;
+#[cfg(test)]
+mod turn_tests;
 
 pub(in crate::adapter) use open::recall;
-pub(in crate::adapter) use part::Part;
-pub(in crate::adapter) use wire::{ErrorReply, Initialized, SessionReply};
+pub(in crate::adapter) use part::{NotTaken, Part, Retry};
+pub(in crate::adapter) use wire::{
+    AvailableCommand, ErrorReply, Initialized, SIGN_IN, SessionReply,
+};
 
 use super::{
     Adapter, ChatFeatures, Command, Event, Input, ItemUpdate, Open, OpenFailure, ProcessStep,
@@ -106,6 +111,11 @@ struct State {
     /// Numbers the items that belong to no turn.
     #[serde(default)]
     last_item: u64,
+    #[serde(default)]
+    turns: turn::Turns,
+    /// Whether the last list of commands had `compact`. `None`: no list came.
+    #[serde(default)]
+    compact: Option<bool>,
 }
 
 /// For a saved `Set` without its key.
@@ -143,6 +153,8 @@ impl Session {
             kept: settings::Kept::default(),
             features: None,
             last_item: 0,
+            turns: turn::Turns::default(),
+            compact: None,
         };
         Self { part, state }
     }
@@ -178,12 +190,22 @@ impl Session {
         match wire::parse(bytes) {
             // No request of the tool is answered yet. Its ids are its own and may equal ours.
             Some(Message::Request { id, method }) => self.refuse(step, &id, &method),
-            Some(Message::Reply { id, result }) => {
-                if let Some(pending) = self.state.pending.remove(&id) {
-                    self.opening(step, pending, result);
-                }
+            Some(Message::Reply { id, result }) => self.reply(step, id, result),
+            Some(Message::Update { session, update })
+                if session.as_deref() == Some(self.state.conversation.as_str()) =>
+            {
+                self.update(step, update);
             }
-            None => {}
+            // Of another conversation, or a line nothing is done about.
+            Some(Message::Update { .. }) | None => {}
+        }
+    }
+
+    fn reply(&mut self, step: &mut Step, id: u64, result: Result<Box<RawValue>, ErrorReply>) {
+        if !self.answered(step, id, &result)
+            && let Some(pending) = self.state.pending.remove(&id)
+        {
+            self.opening(step, pending, result);
         }
     }
 
@@ -233,7 +255,7 @@ impl Session {
         let known = self.part.features();
         let now = ChatFeatures {
             steer: self.state.steers,
-            compact: known.compact,
+            compact: self.state.compact.unwrap_or(known.compact),
             slash_text: true,
             work: self.state.works,
         };
@@ -261,21 +283,24 @@ impl Adapter for Session {
                     self.complaint(bytes);
                 }
             }
-            Input::Wrote(id) => {
-                self.state.writes.wrote(id);
+            Input::Wrote(id) => self.wrote(&mut step, id),
+            Input::NotWritten(id) => self.not_written(&mut step, id),
+            Input::Do(Command::Instruct { id, content, .. }) => {
+                self.instruct(&mut step, id, &content);
             }
-            Input::NotWritten(id) => self.state.writes.not_written(id, &mut step),
-            // Instructions and what goes with them are not taken yet.
+            // What goes with an instruction is not taken yet.
             Input::Do(
-                Command::Instruct { .. }
-                | Command::Steer { .. }
+                Command::Steer { .. }
                 | Command::Answer { .. }
                 | Command::Interrupt { .. }
                 | Command::Set { .. }
                 | Command::Compact
                 | Command::EndWork { .. },
             ) => {}
-            Input::Close => step.process = Some(ProcessStep::CloseInput),
+            Input::Close => {
+                self.state.turns.closing = true;
+                step.process = Some(ProcessStep::CloseInput);
+            }
             Input::Ended { .. } => {
                 let message = message(&self.state.stderr);
                 self.fail(&mut step, OpenFailure::Tool { message });

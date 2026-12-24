@@ -61,17 +61,23 @@ impl Talk {
         talk
     }
 
+    /// One step, and the `Wrote` of all it wrote. The step's events have those of the `Wrote`s.
     pub(super) fn feed(&mut self, input: Input<'_>) -> Step {
+        let mut step = self.give(input);
+        for write in &step.writes {
+            let after = self.give(Input::Wrote(write.id));
+            assert!(after.writes.is_empty() && after.process.is_none());
+            step.events.extend(after.events);
+        }
+        step
+    }
+
+    /// One step, with nothing said of what it wrote.
+    pub(super) fn give(&mut self, input: Input<'_>) -> Step {
         let step = self.session.step(input.clone());
         self.contract.see(&input, &step).expect("the contract");
         self.written.extend(written(&step));
         self.events.extend(step.events.clone());
-        for write in &step.writes {
-            let wrote = Input::Wrote(write.id);
-            let after = self.session.step(wrote.clone());
-            self.contract.see(&wrote, &after).expect("the contract");
-            assert_eq!(after, Step::default());
-        }
         let saved = self.session.save();
         self.session = Session::load(self.part, &saved).expect("loads");
         step
@@ -408,13 +414,7 @@ fn a_third_tool_opens_without_a_change() {
             step.events,
             [opened(conversation, "0.0.1"), reported, less.clone()]
         );
-        // Nothing more is told, and no instruction is taken yet.
-        let instruct = Command::Instruct {
-            id: "i".into(),
-            content: ChatContent::Text { text: "hi".into() },
-            settings: Default::default(),
-        };
-        assert_eq!(talk.feed(Input::Do(instruct)), Step::default());
+        // Nothing more is told.
         let close = talk.feed(Input::Close);
         assert_eq!(close.process, Some(ProcessStep::CloseInput));
         assert_eq!(close.events, [] as [Event; 0]);

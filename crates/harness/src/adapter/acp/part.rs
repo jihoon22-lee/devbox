@@ -1,9 +1,26 @@
 //! What one tool does differently. The defaults are the protocol as it is written.
 
-use super::wire::{ErrorReply, Initialized, SessionReply};
-use crate::adapter::{Open, Tool};
+use super::wire::{AvailableCommand, ErrorReply, Initialized, SIGN_IN, SessionReply};
+use crate::adapter::{FailReason, Open, Tool};
 use crate::model::ReportedPermission;
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
+
+/// What became of an instruction that is not part of the conversation.
+pub(in crate::adapter) enum NotTaken {
+    /// The tool turned it down.
+    Refused,
+    /// It never reached the conversation.
+    Returned,
+}
+
+/// What a line says of another try.
+pub(in crate::adapter) enum Retry {
+    Same,
+    Over,
+    /// Waiting for one, with what the tool says.
+    Again(String),
+}
 
 pub(in crate::adapter) trait Part: Tool {
     /// The lowest version that is opened.
@@ -52,5 +69,32 @@ pub(in crate::adapter) trait Part: Tool {
             value: None,
             detail: mode.map_or_else(String::new, |(_, name)| name.into()),
         }
+    }
+    /// The instruction did not become part of the conversation. `None`: it did, and its answer
+    /// failed.
+    fn not_taken(&self, _error: &ErrorReply) -> Option<NotTaken> {
+        None
+    }
+    fn reason(&self, error: &ErrorReply) -> FailReason {
+        if error.code == SIGN_IN {
+            FailReason::SignIn
+        } else {
+            FailReason::Other
+        }
+    }
+    /// The text of an answer that is an error in truth.
+    fn trouble(&self, _text: &str) -> Option<FailReason> {
+        None
+    }
+    /// Which of the commands are shown, in the order they came.
+    fn offered<'a>(&self, commands: &'a [AvailableCommand]) -> Vec<&'a AvailableCommand> {
+        commands
+            .iter()
+            .filter(|command| command.name != "compact")
+            .collect()
+    }
+    /// What the `_meta` of a `session_info_update` says about another try.
+    fn retry(&self, _meta: Option<&RawValue>) -> Retry {
+        Retry::Same
     }
 }

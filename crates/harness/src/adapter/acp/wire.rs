@@ -1,6 +1,7 @@
 //! The lines of the Agent Client Protocol, as far as they are read, and those written. Every field
 //! is read on its own: one that is missing or of another type is not there, and the rest counts.
 
+use super::turn::Voice;
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
@@ -8,6 +9,8 @@ use std::collections::BTreeMap;
 
 /// The longest request id that is sent back.
 const MAX_REQUEST_ID: usize = 256;
+/// The error every tool gives when nobody is signed in.
+pub(in crate::adapter) const SIGN_IN: i64 = -32000;
 /// Said of a reply that has neither an error nor a result that can be read.
 pub(in crate::adapter) const UNREADABLE: &str = "도구의 답을 읽지 못했습니다.";
 
@@ -16,6 +19,7 @@ type Fields = BTreeMap<String, Box<RawValue>>;
 pub(in crate::adapter) struct ErrorReply {
     pub code: i64,
     pub message: String,
+    pub data: Option<Box<RawValue>>,
 }
 
 impl ErrorReply {
@@ -23,6 +27,7 @@ impl ErrorReply {
         Self {
             code: 0,
             message: UNREADABLE.into(),
+            data: None,
         }
     }
 }
@@ -36,6 +41,94 @@ pub(super) enum Message {
         id: u64,
         result: Result<Box<RawValue>, ErrorReply>,
     },
+    /// A `session/update` of the conversation `session`.
+    Update {
+        session: Option<String>,
+        update: Update,
+    },
+}
+
+/// What one `session/update` says, as far as it is acted on.
+pub(super) enum Update {
+    Chunk {
+        voice: Voice,
+        message: Option<String>,
+        content: Content,
+    },
+    /// A new tool call.
+    Call,
+    Plan,
+    Compaction {
+        status: Option<String>,
+        error: Option<String>,
+    },
+    Info {
+        meta: Option<Box<RawValue>>,
+    },
+    Usage {
+        used: u64,
+        size: Option<u64>,
+    },
+    Commands(Vec<AvailableCommand>),
+}
+
+/// The content of a chunk.
+pub(super) enum Content {
+    Text(String),
+    /// The name of its type.
+    Other(String),
+}
+
+pub(in crate::adapter) struct AvailableCommand {
+    pub name: String,
+    pub description: String,
+}
+
+fn update(mut fields: Fields) -> Option<Update> {
+    let kind: String = field(&fields, "sessionUpdate")?;
+    let chunk = |voice| {
+        let content: Fields = field(&fields, "content")?;
+        let name: String = field(&content, "type").unwrap_or_default();
+        let content = match name.as_str() {
+            "text" => Content::Text(field(&content, "text")?),
+            _ => Content::Other(name),
+        };
+        Some(Update::Chunk {
+            voice,
+            message: field(&fields, "messageId"),
+            content,
+        })
+    };
+    match kind.as_str() {
+        "agent_message_chunk" => chunk(Voice::Answer),
+        "agent_thought_chunk" => chunk(Voice::Thinking),
+        "tool_call" => Some(Update::Call),
+        "plan" => Some(Update::Plan),
+        "compaction_update" => Some(Update::Compaction {
+            status: field(&fields, "status"),
+            // A text, or an object that has one.
+            error: field(&fields, "error").or_else(|| field(&object(&fields, "error"), "message")),
+        }),
+        "session_info_update" => Some(Update::Info {
+            meta: fields.remove("_meta"),
+        }),
+        "usage_update" => Some(Update::Usage {
+            used: field(&fields, "used")?,
+            size: field(&fields, "size"),
+        }),
+        "available_commands_update" => {
+            let commands: Vec<Box<RawValue>> = field(&fields, "availableCommands")?;
+            let commands = commands.iter().filter_map(|command| {
+                let command: Fields = read(command)?;
+                Some(AvailableCommand {
+                    name: field(&command, "name")?,
+                    description: field(&command, "description").unwrap_or_default(),
+                })
+            });
+            Some(Update::Commands(commands.collect()))
+        }
+        _ => None,
+    }
 }
 
 fn read<T: DeserializeOwned>(raw: &RawValue) -> Option<T> {
@@ -54,8 +147,16 @@ fn object(fields: &Fields, name: &str) -> Fields {
 pub(super) fn parse(line: &[u8]) -> Option<Message> {
     let mut fields: Fields = serde_json::from_slice(line).ok()?;
     if fields.contains_key("method") {
-        let method = field(&fields, "method")?;
-        let id = fields.remove("id")?;
+        let method: String = field(&fields, "method")?;
+        let Some(id) = fields.remove("id") else {
+            if method != "session/update" {
+                return None;
+            }
+            let params = object(&fields, "params");
+            let session = field(&params, "sessionId");
+            let update = update(field(&params, "update")?)?;
+            return Some(Message::Update { session, update });
+        };
         // Text or a number. The limit is on the id itself, without quotes and escapes.
         let length = match id.get().as_bytes().first() {
             Some(b'"') => read::<String>(&id)?.len(),
@@ -71,6 +172,7 @@ pub(super) fn parse(line: &[u8]) -> Option<Message> {
             read::<Fields>(&error).map_or_else(ErrorReply::unreadable, |error| ErrorReply {
                 code: field(&error, "code").unwrap_or_default(),
                 message: field(&error, "message").unwrap_or_default(),
+                data: error.get("data").cloned(),
             }),
         ),
         None => fields
@@ -116,6 +218,43 @@ impl SessionReply {
             session_id: field(&fields, "sessionId"),
             config_options: field(&fields, "configOptions"),
             models: fields.remove("models"),
+        }
+    }
+}
+
+/// The reply to `session/prompt`.
+pub(super) struct PromptReply {
+    pub stop_reason: Option<String>,
+    pub usage: Option<Usage>,
+}
+
+/// What one reply counted. `input` is what was not in the cache.
+pub(super) struct Usage {
+    pub input: u64,
+    pub output: u64,
+    pub thought: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub total: Option<u64>,
+}
+
+impl PromptReply {
+    pub(super) fn read(result: &RawValue) -> Self {
+        let fields: Fields = read(result).unwrap_or_default();
+        let usage = field::<Fields>(&fields, "usage").map(|usage| {
+            let count = |name| field(&usage, name).unwrap_or_default();
+            Usage {
+                input: count("inputTokens"),
+                output: count("outputTokens"),
+                thought: count("thoughtTokens"),
+                cache_read: count("cachedReadTokens"),
+                cache_write: count("cachedWriteTokens"),
+                total: field(&usage, "totalTokens"),
+            }
+        });
+        Self {
+            stop_reason: field(&fields, "stopReason"),
+            usage,
         }
     }
 }

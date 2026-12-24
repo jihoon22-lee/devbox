@@ -1,0 +1,502 @@
+//! A turn: the instruction that goes out, what comes in while it runs and how it ends.
+
+use super::part::{NotTaken, Retry};
+use super::wire::{self, Content, ErrorReply, Update};
+use super::{MAX_MESSAGE, Phase, Session, message};
+use crate::adapter::{
+    ChatCommand, ChatContent, Event, FailReason, ItemUpdate, Step, TokenCount, TurnBy, TurnEnd,
+    WriteKind,
+};
+use crate::model::text::{Cleaner, clean, cut_end, short_id};
+use crate::model::{ChatItemBody, ItemStatus, NoticeCode, NoticeLevel};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use serde_json::value::RawValue;
+
+/// The longest command name that is offered.
+const MAX_COMMAND: usize = 256;
+
+/// An instruction whose reply has not come. Its text is not kept.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Sent {
+    request: u64,
+    write: u64,
+    instruction: String,
+    accepted: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Voice {
+    #[default]
+    Answer,
+    Thinking,
+}
+
+/// The one text that is arriving.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Text {
+    voice: Voice,
+    message: Option<String>,
+    cleaner: Cleaner,
+    /// `None` while nothing is left of it, so there is no item.
+    key: Option<String>,
+    /// An error told as an answer: it is kept here instead of shown.
+    trouble: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct Turns {
+    /// `Close` was given.
+    pub closing: bool,
+    sent: Vec<Sent>,
+    /// The key of the open turn.
+    turn: Option<String>,
+    last_turn: u64,
+    /// Numbers the items of the open turn.
+    last_item: u64,
+    text: Option<Text>,
+    /// The key of the open compaction.
+    compaction: Option<String>,
+    /// The notice of another try is open.
+    retrying: bool,
+}
+
+impl Session {
+    pub(super) fn instruct(&mut self, step: &mut Step, id: String, content: &ChatContent) {
+        if self.state.phase != Phase::Opened {
+            return;
+        }
+        if self.state.turns.closing {
+            step.events.push(Event::Returned { instruction: id });
+            return;
+        }
+        let text = match content {
+            ChatContent::Text { text } => text.clone(),
+            ChatContent::Command { name, args } if args.is_empty() => format!("/{name}"),
+            ChatContent::Command { name, args } => format!("/{name} {args}"),
+        };
+        let params = json!({
+            "sessionId": self.state.conversation,
+            "prompt": [{"type": "text", "text": text}],
+        });
+        self.state.last_request += 1;
+        let request = self.state.last_request;
+        let line = wire::request(request, "session/prompt", &params);
+        let kind = WriteKind::Instruction(id.clone());
+        self.state.writes.push(step, kind, line);
+        let write = step.writes.last().map_or(0, |write| write.id);
+        self.state.turns.sent.push(Sent {
+            request,
+            write,
+            instruction: id,
+            accepted: false,
+        });
+    }
+
+    pub(super) fn wrote(&mut self, step: &mut Step, id: u64) {
+        let kind = self.state.writes.wrote(id);
+        let waits = self.state.turns.sent.iter().any(|sent| sent.write == id);
+        if matches!(kind, Some(WriteKind::Instruction(_))) && waits {
+            self.begin(step);
+        }
+    }
+
+    /// What did not arrive is given back, unless the tool has shown that it did.
+    pub(super) fn not_written(&mut self, step: &mut Step, id: u64) {
+        let sent = &self.state.turns.sent;
+        let lost = sent
+            .iter()
+            .position(|sent| sent.write == id && !sent.accepted);
+        self.state.writes.not_written(id, step);
+        match lost {
+            // Its reply, if one comes all the same, is to a request nobody knows.
+            Some(at) => {
+                self.state.turns.sent.remove(at);
+            }
+            None => step
+                .events
+                .retain(|event| !matches!(event, Event::Returned { .. })),
+        }
+    }
+
+    /// Opens a turn unless one is open.
+    fn begin(&mut self, step: &mut Step) {
+        if self.state.turns.turn.is_some() {
+            return;
+        }
+        self.state.turns.last_turn += 1;
+        let generation = self.state.open.generation;
+        let turn = format!("g{generation}-t{}", self.state.turns.last_turn);
+        self.state.turns.turn = Some(turn.clone());
+        self.state.turns.last_item = 0;
+        step.events.push(Event::TurnStarted {
+            turn,
+            by: TurnBy::User,
+            quiet: false,
+        });
+    }
+
+    /// Content of a turn has come. `false` without an instruction: it is left out.
+    fn content(&mut self, step: &mut Step) -> bool {
+        if self.state.turns.sent.is_empty() {
+            return false;
+        }
+        self.begin(step);
+        // Only the oldest: what comes says nothing of one given into the running turn.
+        if let Some(first) = self.state.turns.sent.first_mut()
+            && !first.accepted
+        {
+            first.accepted = true;
+            step.events.push(Event::Accepted {
+                instruction: first.instruction.clone(),
+            });
+        }
+        true
+    }
+
+    fn next_key(&mut self) -> (String, Option<String>) {
+        self.state.turns.last_item += 1;
+        let turn = self.state.turns.turn.clone();
+        let number = self.state.turns.last_item;
+        let key = format!("{}/{number}", turn.as_deref().unwrap_or_default());
+        (key, turn)
+    }
+
+    fn item(&mut self, step: &mut Step, open: bool, body: ChatItemBody) -> String {
+        let (key, turn) = self.next_key();
+        step.events.push(Event::Item(ItemUpdate {
+            key: key.clone(),
+            turn,
+            open,
+            body,
+        }));
+        key
+    }
+
+    fn warn(&mut self, step: &mut Step, text: &str) {
+        let body = ChatItemBody::Notice {
+            level: NoticeLevel::Warning,
+            code: NoticeCode::Tool,
+            text: message(text),
+        };
+        self.item(step, false, body);
+    }
+
+    fn close_text(&mut self, step: &mut Step) {
+        let Some(text) = self.state.turns.text.take() else {
+            return;
+        };
+        if let Some(trouble) = text.trouble {
+            // More came after it, so it was not the end.
+            self.warn(step, &trouble);
+        } else if let Some(key) = text.key {
+            step.events.push(Event::Closed {
+                key,
+                status: ItemStatus::Done,
+            });
+        }
+    }
+
+    /// Content beside texts leaves an open text open, but not a kept error.
+    fn past_trouble(&mut self, step: &mut Step) {
+        let text = self.state.turns.text.as_ref();
+        if text.is_some_and(|text| text.trouble.is_some()) {
+            self.close_text(step);
+        }
+    }
+
+    pub(super) fn update(&mut self, step: &mut Step, update: Update) {
+        match update {
+            Update::Chunk {
+                voice,
+                message,
+                content,
+            } => self.chunk(step, voice, message.as_deref(), content),
+            Update::Call | Update::Plan => {
+                if self.content(step) {
+                    self.close_text(step);
+                }
+            }
+            Update::Compaction { status, error } => {
+                if self.content(step) {
+                    self.past_trouble(step);
+                    self.compaction(step, status.as_deref(), error.as_deref());
+                }
+            }
+            Update::Info { meta } => self.info(step, meta.as_deref()),
+            Update::Usage { used, size } => step.events.push(Event::Context {
+                used: Some(used),
+                size,
+            }),
+            Update::Commands(commands) => {
+                self.state.compact = Some(commands.iter().any(|c| c.name == "compact"));
+                let shown = self.part.offered(&commands).into_iter();
+                let shown = shown
+                    .filter(|command| {
+                        command.name.len() <= MAX_COMMAND && clean(&command.name) == command.name
+                    })
+                    .map(|command| ChatCommand {
+                        name: command.name.clone(),
+                        description: message(&command.description),
+                    });
+                step.events.push(Event::Commands(shown.collect()));
+            }
+        }
+    }
+
+    fn chunk(&mut self, step: &mut Step, voice: Voice, id: Option<&str>, content: Content) {
+        if !self.content(step) {
+            return;
+        }
+        let id = id.map(short_id);
+        let same = |text: &Text| text.voice == voice && text.message == id;
+        if !self.state.turns.text.as_ref().is_some_and(same) {
+            self.close_text(step);
+        }
+        let piece = match content {
+            Content::Text(piece) => piece,
+            Content::Other(name) => {
+                self.close_text(step);
+                self.item(step, false, hidden(name));
+                return;
+            }
+        };
+        let mut text = self.state.turns.text.take().unwrap_or_else(|| Text {
+            voice,
+            message: id,
+            ..Text::default()
+        });
+        let mut piece = text.cleaner.push(&piece);
+        if let Some(trouble) = &mut text.trouble {
+            trouble.push_str(&piece);
+            // Read for its reason and shown as a message, so no longer than one.
+            cut_end(trouble, MAX_MESSAGE);
+        } else if let Some(key) = &text.key {
+            if !piece.is_empty() {
+                let key = key.clone();
+                step.events.push(Event::Append { key, text: piece });
+            }
+        } else {
+            piece = piece.trim_start_matches('\n').to_owned();
+            if !piece.is_empty() {
+                if voice == Voice::Answer && self.part.trouble(&piece).is_some() {
+                    cut_end(&mut piece, MAX_MESSAGE);
+                    text.trouble = Some(piece);
+                } else {
+                    let body = match voice {
+                        Voice::Answer => ChatItemBody::Answer {
+                            text: piece,
+                            questions: Vec::new(),
+                        },
+                        Voice::Thinking => ChatItemBody::Thinking { text: piece },
+                    };
+                    text.key = Some(self.item(step, true, body));
+                }
+            }
+        }
+        self.state.turns.text = Some(text);
+    }
+
+    fn compaction(&mut self, step: &mut Step, status: Option<&str>, error: Option<&str>) {
+        let status = match status {
+            Some("in_progress") => ItemStatus::Running,
+            Some("completed") => ItemStatus::Done,
+            Some("failed") => ItemStatus::Failed,
+            _ => ItemStatus::Stopped,
+        };
+        let body = ChatItemBody::Compaction { status };
+        let open = self.state.turns.compaction.take();
+        if status == ItemStatus::Running {
+            let key = open.unwrap_or_else(|| self.item(step, true, body));
+            self.state.turns.compaction = Some(key);
+        } else if let Some(key) = open {
+            let turn = self.state.turns.turn.clone();
+            step.events.push(Event::Item(ItemUpdate {
+                key,
+                turn,
+                open: false,
+                body,
+            }));
+        } else {
+            self.item(step, false, body);
+        }
+        if status == ItemStatus::Done {
+            step.events.push(Event::Context {
+                used: None,
+                size: None,
+            });
+        }
+        if let Some(error) = error {
+            self.warn(step, error);
+        }
+    }
+
+    fn info(&mut self, step: &mut Step, meta: Option<&RawValue>) {
+        match self.part.retry(meta) {
+            Retry::Same => {}
+            Retry::Over => {
+                if self.state.turns.retrying {
+                    self.end_retry(step);
+                }
+            }
+            Retry::Again(said) => {
+                if !self.content(step) {
+                    return;
+                }
+                self.past_trouble(step);
+                self.state.turns.retrying = true;
+                let turn = self.state.turns.turn.clone();
+                step.events.push(Event::Item(ItemUpdate {
+                    key: format!("{}/retry", turn.as_deref().unwrap_or_default()),
+                    turn,
+                    open: true,
+                    body: ChatItemBody::Notice {
+                        level: NoticeLevel::Info,
+                        code: NoticeCode::Retrying,
+                        text: message(&said),
+                    },
+                }));
+            }
+        }
+    }
+
+    fn end_retry(&mut self, step: &mut Step) {
+        self.state.turns.retrying = false;
+        let turn = self.state.turns.turn.as_deref().unwrap_or_default();
+        step.events.push(Event::Closed {
+            key: format!("{turn}/retry"),
+            status: ItemStatus::Done,
+        });
+    }
+
+    /// The reply to an instruction. `false` when `request` is not one.
+    pub(super) fn answered(
+        &mut self,
+        step: &mut Step,
+        request: u64,
+        reply: &Result<Box<RawValue>, ErrorReply>,
+    ) -> bool {
+        let sent = &self.state.turns.sent;
+        let Some(at) = sent.iter().position(|sent| sent.request == request) else {
+            return false;
+        };
+        self.begin(step);
+        let Sent {
+            instruction,
+            accepted,
+            ..
+        } = self.state.turns.sent.remove(at);
+        let end = match reply {
+            Ok(result) => {
+                let reply = wire::PromptReply::read(result);
+                if let Some(usage) = reply.usage {
+                    self.count(step, &usage);
+                }
+                if !accepted {
+                    step.events.push(Event::Accepted { instruction });
+                }
+                stopped(reply.stop_reason.as_deref())
+            }
+            Err(error) => {
+                let said = message(&error.message);
+                if !accepted {
+                    step.events.push(match self.part.not_taken(error) {
+                        None => Event::Accepted { instruction },
+                        Some(NotTaken::Refused) => Event::Refused {
+                            instruction,
+                            message: said.clone(),
+                        },
+                        Some(NotTaken::Returned) => Event::Returned { instruction },
+                    });
+                }
+                TurnEnd::Failed {
+                    reason: self.part.reason(error),
+                    message: said,
+                }
+            }
+        };
+        // The turn goes on while another of its instructions waits.
+        if self.state.turns.sent.is_empty() {
+            let closing = self.state.turns.closing;
+            let end = if closing { TurnEnd::Interrupted } else { end };
+            self.end_turn(step, end);
+        }
+        true
+    }
+
+    /// The total of the conversation, with what this reply counted.
+    fn count(&mut self, step: &mut Step, usage: &wire::Usage) {
+        let input = usage
+            .input
+            .saturating_add(usage.cache_read)
+            .saturating_add(usage.cache_write);
+        let output = match usage.total {
+            Some(total) => total.saturating_sub(input),
+            None => usage.output.saturating_add(usage.thought),
+        };
+        let before = self.state.open.tokens.unwrap_or_default();
+        let now = TokenCount {
+            input: before.input.saturating_add(input),
+            output: before.output.saturating_add(output),
+            cache_read: before.cache_read.saturating_add(usage.cache_read),
+            cache_write: before.cache_write.saturating_add(usage.cache_write),
+        };
+        self.state.open.tokens = Some(now);
+        step.events.push(Event::Tokens(now));
+    }
+
+    /// Closes what the turn left open, then ends it.
+    fn end_turn(&mut self, step: &mut Step, mut end: TurnEnd) {
+        // An error told as the last answer is how this turn ended.
+        if end == TurnEnd::Completed
+            && let Some(text) = self.state.turns.text.take_if(|text| text.trouble.is_some())
+        {
+            let said = text.trouble.unwrap_or_default();
+            end = TurnEnd::Failed {
+                reason: self.part.trouble(&said).unwrap_or(FailReason::Other),
+                message: message(&said),
+            };
+        }
+        self.close_text(step);
+        if let Some(key) = self.state.turns.compaction.take() {
+            let status = match end {
+                TurnEnd::Completed => ItemStatus::Done,
+                TurnEnd::Interrupted => ItemStatus::Stopped,
+                _ => ItemStatus::Failed,
+            };
+            step.events.push(Event::Closed { key, status });
+        }
+        if self.state.turns.retrying {
+            self.end_retry(step);
+        }
+        if let Some(turn) = self.state.turns.turn.take() {
+            step.events.push(Event::TurnEnded { turn, end });
+        }
+    }
+}
+
+fn hidden(name: String) -> ChatItemBody {
+    let mut body = ChatItemBody::Hidden { name };
+    body.bound();
+    body
+}
+
+fn stopped(reason: Option<&str>) -> TurnEnd {
+    let text = match reason {
+        Some("end_turn") => return TurnEnd::Completed,
+        Some("cancelled") => return TurnEnd::Interrupted,
+        Some("max_tokens") => "답변이 길이 한도에서 끊겼습니다.".into(),
+        Some("refusal") => "모델이 답변을 거절했습니다.".into(),
+        Some("max_turn_requests") => "모델을 부를 수 있는 횟수를 다 썼습니다.".into(),
+        Some(other) => format!("도구가 턴을 {}(으)로 끝냈습니다.", message(other)),
+        None => wire::UNREADABLE.into(),
+    };
+    TurnEnd::Failed {
+        reason: FailReason::Other,
+        message: text,
+    }
+}

@@ -14,12 +14,15 @@ mod trust_tests;
 pub use environment::environment;
 pub use trust::files as trust_files;
 
-use crate::adapter::acp::{self, ErrorReply, Initialized, Part, Session};
+use crate::adapter::acp::{
+    self, AvailableCommand, ErrorReply, Initialized, NotTaken, Part, Retry, SIGN_IN, Session,
+};
 use crate::adapter::{
-    Adapter, ChatFeatures, FolderSettings, Helper, Open, Place, Saved, Support, SupportItem, Tool,
-    TrustFiles,
+    Adapter, ChatFeatures, FailReason, FolderSettings, Helper, Open, Place, Saved, Support,
+    SupportItem, Tool, TrustFiles,
 };
 use crate::model::{Applies, PermissionChoice, ReportedPermission, SettingKey};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 use std::io;
 use std::path::PathBuf;
@@ -170,7 +173,7 @@ impl Tool for OpenCode {
 }
 
 /// Whether the JSON at `pointer` inside a `_meta` is true.
-fn said(meta: Option<&serde_json::value::RawValue>, pointer: &str) -> bool {
+fn said(meta: Option<&RawValue>, pointer: &str) -> bool {
     let meta: Option<Value> = meta.and_then(|meta| serde_json::from_str(meta.get()).ok());
     meta.is_some_and(|meta| meta.pointer(pointer) == Some(&Value::Bool(true)))
 }
@@ -223,6 +226,54 @@ impl Part for OpenCode {
         ReportedPermission {
             value: holds.then(|| ASK.into()),
             detail: mode.map_or_else(String::new, |(_, name)| name.into()),
+        }
+    }
+
+    fn not_taken(&self, error: &ErrorReply) -> Option<NotTaken> {
+        let busy = error.message.contains("already has an active ACP prompt");
+        (error.code == -32602 || busy).then_some(NotTaken::Refused)
+    }
+
+    fn reason(&self, error: &ErrorReply) -> FailReason {
+        if error.code == SIGN_IN {
+            return FailReason::SignIn;
+        }
+        let data: Option<Value> = error
+            .data
+            .as_deref()
+            .and_then(|data| serde_json::from_str(data.get()).ok());
+        let name = data
+            .as_ref()
+            .and_then(|data| data["errorName"].as_str())
+            .unwrap_or_default();
+        match name.strip_prefix("provider.").unwrap_or(name) {
+            "auth" => FailReason::SignIn,
+            "quota" => FailReason::UsageLimit,
+            name if name.ends_with("-limit") => FailReason::UsageLimit,
+            "transport" | "timeout" | "connect" | "no-route" => FailReason::Network,
+            "internal" | "invalid-output" | "error" | "unknown" => FailReason::Server,
+            "compaction.failed" => FailReason::ContextFull,
+            _ => FailReason::Other,
+        }
+    }
+
+    /// What stands before `compact` answers at once and works where the conversation does not
+    /// show it.
+    fn offered<'a>(&self, commands: &'a [AvailableCommand]) -> Vec<&'a AvailableCommand> {
+        let compact = commands
+            .iter()
+            .position(|command| command.name == "compact");
+        compact.map_or_else(Vec::new, |at| commands[at + 1..].iter().collect())
+    }
+
+    fn retry(&self, meta: Option<&RawValue>) -> Retry {
+        let meta: Option<Value> = meta.and_then(|meta| serde_json::from_str(meta.get()).ok());
+        match meta.as_ref().and_then(|meta| meta.get("opencode/retry")) {
+            Some(Value::Null) => Retry::Over,
+            Some(wait @ Value::Object(_)) => {
+                Retry::Again(wait["error"]["message"].as_str().unwrap_or_default().into())
+            }
+            _ => Retry::Same,
         }
     }
 }

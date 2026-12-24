@@ -7,10 +7,10 @@ mod trust_tests;
 
 pub use trust::{NOTE as TRUST_NOTE, files as trust_files};
 
-use crate::adapter::acp::{self, Initialized, Part, Session, SessionReply};
+use crate::adapter::acp::{self, ErrorReply, Initialized, NotTaken, Part, Session, SessionReply};
 use crate::adapter::{
-    Adapter, ChatFeatures, FolderSettings, Open, Place, Saved, Support, SupportItem, Tool,
-    TrustFiles,
+    Adapter, ChatFeatures, FailReason, FolderSettings, Open, Place, Saved, Support, SupportItem,
+    Tool, TrustFiles,
 };
 use crate::model::{Applies, PermissionChoice, ReportedPermission, SettingKey};
 use serde_json::Value;
@@ -251,5 +251,27 @@ impl Part for Antigravity {
             value: value.map(|choice| choice.value.clone()),
             detail: mode.map_or_else(String::new, |(_, name)| name.into()),
         }
+    }
+
+    fn not_taken(&self, error: &ErrorReply) -> Option<NotTaken> {
+        let waits = error.message.contains("Can't add this prompt");
+        (waits || error.code == -32002).then_some(NotTaken::Returned)
+    }
+
+    /// Its failures end the turn like any answer, with the error as the text.
+    fn trouble(&self, text: &str) -> Option<FailReason> {
+        if !text.starts_with("⚠ agent executor error:") {
+            return None;
+        }
+        let status = text.split("Error ").skip(1).find_map(|rest| {
+            let end = rest.find(|c: char| !c.is_ascii_digit());
+            rest[..end.unwrap_or(rest.len())].parse::<u16>().ok()
+        });
+        Some(match status {
+            Some(401 | 403) => FailReason::SignIn,
+            Some(429) => FailReason::UsageLimit,
+            Some(500..=599) => FailReason::Server,
+            _ => FailReason::Other,
+        })
     }
 }

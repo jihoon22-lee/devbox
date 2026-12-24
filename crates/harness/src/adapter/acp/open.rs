@@ -1,13 +1,11 @@
 //! Opening: the handshake, then the conversation that is resumed or made anew.
 
-use super::wire::{ErrorReply, Initialized, Listed, SessionReply, UNREADABLE};
+use super::wire::{ErrorReply, Initialized, Listed, SIGN_IN, SessionReply, UNREADABLE};
 use super::{Pending, Phase, Session, message};
 use crate::adapter::{Event, Open, OpenFailure, Step, older};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
-/// The error every tool gives when nobody is signed in.
-const SIGN_IN: i64 = -32000;
 /// The largest conversation id an actor keeps.
 const MAX_CONVERSATION: usize = 1024;
 

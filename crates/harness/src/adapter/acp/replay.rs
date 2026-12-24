@@ -9,6 +9,7 @@ use crate::adapter::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub(super) struct Traced {
     pub part: &'static dyn Part,
@@ -88,6 +89,11 @@ struct Run<'a> {
     options: Value,
     /// Requests of the adapter the trace has yet to reply to.
     unmatched: BTreeMap<&'a str, VecDeque<u64>>,
+    /// The id of the latest `session/prompt` it wrote.
+    prompted: Option<u64>,
+    /// The adapter's id of a prompt by the trace's own: their replies come in any order.
+    prompts: BTreeMap<String, u64>,
+    in_turn: bool,
 }
 
 impl<'a> Run<'a> {
@@ -129,11 +135,20 @@ impl<'a> Run<'a> {
                 } else if method == "session/set_config_option" {
                     let reply = json!({"id": id, "result": self.set(&sent["params"])});
                     next.push_back((Err(reply.to_string().into_bytes()), 0));
+                } else if method == "session/prompt" {
+                    self.prompted = Some(id);
                 } else if let Some(method) = methods.iter().find(|known| **known == method) {
                     self.unmatched.entry(method).or_default().push_back(id);
                 }
             }
             self.replay.writes.push(sent);
+        }
+        for event in &step.events {
+            match event {
+                Event::TurnStarted { .. } => self.in_turn = true,
+                Event::TurnEnded { .. } => self.in_turn = false,
+                _ => {}
+            }
         }
         if !step.events.is_empty() {
             self.replay
@@ -210,10 +225,44 @@ pub(super) fn replay_with(traced: &Traced, name: &str, change: impl FnOnce(&mut 
             .any(|(at, method)| *method == "session/list" && Some(*at) < followed),
         options: Value::Null,
         unmatched: BTreeMap::new(),
+        prompted: None,
+        prompts: BTreeMap::new(),
+        in_turn: false,
     };
     run.feed(Input::Started, 0, &methods);
+    let followed_id = &followed.map(|at| lines[at]["msg"]["id"].clone());
+    let conversation = params["sessionId"].as_str().or_else(|| {
+        let replies = lines.iter().filter(|line| line["dir"] == "in");
+        let mut replies = replies.filter(|line| Some(&line["msg"]["id"]) == followed_id.as_ref());
+        replies.find_map(|line| line["msg"]["result"]["sessionId"].as_str())
+    });
+    let mut before = 0;
     for (at, line) in lines.iter().enumerate() {
+        // Time passes between two lines.
+        let now = line["ms"].as_u64().unwrap_or(before);
+        let waited = Duration::from_millis(now.saturating_sub(before));
+        before = now;
+        if run.session.wake().is_some_and(|wake| waited > wake) {
+            run.feed(Input::Wake, at + 1, &methods);
+        }
         if line["dir"] != "in" {
+            let msg = &line["msg"];
+            let ours = msg["params"]["sessionId"].as_str() == conversation;
+            // An instruction into a running turn is not sent yet.
+            if msg["method"] == "session/prompt" && ours && !run.in_turn {
+                let text = msg["params"]["prompt"][0]["text"].as_str();
+                let instruct = Command::Instruct {
+                    id: format!("line-{}", at + 1),
+                    content: ChatContent::Text {
+                        text: text.unwrap_or_default().into(),
+                    },
+                    settings: Default::default(),
+                };
+                run.feed(Input::Do(instruct), at + 1, &methods);
+                if let Some(id) = run.prompted.take() {
+                    run.prompts.insert(msg["id"].to_string(), id);
+                }
+            }
             continue;
         }
         let mut msg = line["msg"].clone();
@@ -232,8 +281,12 @@ pub(super) fn replay_with(traced: &Traced, name: &str, change: impl FnOnce(&mut 
             if opens(&lines[asked]["msg"]["method"]) && Some(asked) != followed {
                 continue;
             }
-            let queue = run.unmatched.get_mut(method);
-            let Some(id) = queue.and_then(VecDeque::pop_front) else {
+            let id = if method == "session/prompt" {
+                run.prompts.remove(&msg["id"].to_string())
+            } else {
+                run.unmatched.get_mut(method).and_then(VecDeque::pop_front)
+            };
+            let Some(id) = id else {
                 continue;
             };
             msg["id"] = json!(id);
