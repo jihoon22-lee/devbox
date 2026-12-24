@@ -1,6 +1,6 @@
 //! What the daemon does about past tasks by itself: at its start, and once an hour.
 
-use super::HistoryIndex;
+use super::{HistoryIndex, keep::DAILY_DELETE};
 use crate::service::{AgentsService, Result, now_ms};
 use devbox_protocol::Internal;
 use rusqlite::params;
@@ -40,10 +40,12 @@ impl AgentsService {
 
     /// The daemon may end at any `await` in here.
     pub(crate) async fn hourly(&self, now_ms: i64) -> Result<()> {
+        // Before the index is tidied, so that the words of these go too.
+        let deleted = self.delete_old(now_ms, DAILY_DELETE).await;
         if let Some(index) = self.history.get() {
             index.tidy(now_ms).await?;
         }
-        Ok(())
+        deleted
     }
 }
 

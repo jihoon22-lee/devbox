@@ -97,6 +97,7 @@ async fn only_the_app_searches_and_deletes_past_tasks() {
     let d = fixture();
     let words = json!({"text":"past"});
     let ids = json!({"ids":["past"]});
+    let days = json!({"days":30});
     for kind in [ClientKind::Cli, ClientKind::Mcp] {
         let other = bounded(Client::connect(&d.socket, kind, &d.instance))
             .await
@@ -105,6 +106,8 @@ async fn only_the_app_searches_and_deletes_past_tasks() {
             ("agents.history", &words),
             ("agents.history_delete", &ids),
             ("agents.deleted", &ids),
+            ("agents.history_keep", &days),
+            ("agents.history_keep_set", &days),
         ] {
             let result = bounded(other.raw_call(method, params, None)).await;
             assert!(
@@ -134,6 +137,22 @@ async fn only_the_app_searches_and_deletes_past_tasks() {
     let answer: Value = serde_json::from_str(answer.get()).expect("answer");
     let kept = json!([{"id":"past","reason":"missing"}]);
     assert_eq!(answer, json!({"deleted":[],"kept":kept}));
+    // Nobody else chose a time above.
+    for (method, params, chosen) in [
+        ("agents.history_keep", json!({}), Value::Null),
+        ("agents.history_keep_set", days, json!(30)),
+        ("agents.history_keep", json!({}), json!(30)),
+    ] {
+        let reply = renderer(&d, method, params).await;
+        let ServerMessage::Response {
+            result: Some(keep), ..
+        } = &reply
+        else {
+            panic!("{reply:?}");
+        };
+        let keep: Value = serde_json::from_str(keep.get()).expect("keep");
+        assert_eq!(keep, json!({"days":chosen,"count":0,"skipped":0}));
+    }
 }
 
 /// One Hello and one subscription on `channel`.

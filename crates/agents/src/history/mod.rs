@@ -5,11 +5,13 @@
 mod delete;
 mod doc;
 mod index;
+mod keep;
 mod query;
 mod upkeep;
 
 pub use delete::{DeleteHistory, DeletedHistory, DeletedIds, GetDeleted, KeptHistory, KeptReason};
 pub(crate) use index::HistoryIndex;
+pub use keep::{GetKeep, HistoryKeep, SetKeep};
 
 use crate::{
     chat::fault::Fault,
@@ -138,6 +140,8 @@ impl AgentsService {
 mod delete_tests;
 #[cfg(test)]
 mod index_tests;
+#[cfg(test)]
+mod keep_tests;
 #[cfg(test)]
 mod query_tests;
 #[cfg(test)]

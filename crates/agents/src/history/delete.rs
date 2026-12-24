@@ -123,7 +123,7 @@ fn own_folder(data: &Path, id: &str) -> Option<PathBuf> {
 }
 
 /// Whether nothing is where it was `looked` for. What cannot be looked at may be there.
-fn is_gone(looked: std::io::Result<Metadata>) -> bool {
+pub(super) fn is_gone(looked: std::io::Result<Metadata>) -> bool {
     looked.is_err_and(|error| error.kind() == ErrorKind::NotFound)
 }
 
@@ -212,6 +212,16 @@ impl AgentsService {
     /// Deletes the record of one closed task, or says why it stays. One that was deleted before
     /// is deleted. The caller tells the windows.
     pub(crate) async fn delete_one(&self, id: &str) -> Result<std::result::Result<(), KeptReason>> {
+        self.delete_unless(id, |_, _| Ok(None)).await
+    }
+
+    /// The same, but the caller may have a reason of its own to keep the task. It is asked for in
+    /// the write that deletes.
+    pub(super) async fn delete_unless<R: From<KeptReason> + Send + 'static>(
+        &self,
+        id: &str,
+        kept: impl FnOnce(&Transaction<'_>, &AgentTask) -> rusqlite::Result<Option<R>> + Send + 'static,
+    ) -> Result<std::result::Result<(), R>> {
         // Not while its folder is cleaned up, it is reviewed or closed.
         let _guard = self.actions.lock().await;
         let asked = id.to_owned();
@@ -231,10 +241,14 @@ impl AgentsService {
                 move |tx| {
                     let Some(task) = store::get(tx, &asked)? else {
                         let before = store::is_deleted(tx, &asked)?;
-                        return Ok(Err((!before).then_some(KeptReason::Missing)));
+                        return Ok(Err((!before).then_some(KeptReason::Missing.into())));
                     };
-                    if let Some(reason) = blocked(tx, &task, folder_left)? {
-                        return Ok(Err(Some(reason)));
+                    let reason = match blocked(tx, &task, folder_left)? {
+                        Some(reason) => Some(reason.into()),
+                        None => kept(tx, &task)?,
+                    };
+                    if reason.is_some() {
+                        return Ok(Err(reason));
                     }
                     store::delete(tx, &asked, &task, now).map(Ok)
                 },

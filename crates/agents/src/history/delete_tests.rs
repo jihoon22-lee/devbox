@@ -246,7 +246,7 @@ async fn a_late_start_does_not_bring_it_back() {
     assert_eq!(task_count(&f).await, 0);
 }
 
-fn git(repo: &Path, args: &[&str]) {
+pub(super) fn git(repo: &Path, args: &[&str]) {
     let output = Command::new("git")
         .env("HOME", repo.parent().expect("home"))
         .arg("-C")
@@ -267,10 +267,9 @@ fn git(repo: &Path, args: &[&str]) {
     );
 }
 
-#[tokio::test]
-async fn a_deleted_branch_name_is_not_used_again() {
-    let f = service().await;
-    let repo = f.svc.paths.home.join("project");
+/// A registered project with one commit. Its ID and its folder.
+pub(super) async fn project(f: &Fixture, name: &str) -> (String, PathBuf) {
+    let repo = f.svc.paths.home.join(name);
     fs::create_dir(&repo).expect("repository");
     git(&repo, &["init", "-b", "main"]);
     git(&repo, &["commit", "--allow-empty", "-m", "fixture"]);
@@ -280,7 +279,13 @@ async fn a_deleted_branch_name_is_not_used_again() {
         .projects
         .add(devbox_projects::AddProject { path })
         .await;
-    let project = added.expect("register").id;
+    (added.expect("register").id, repo)
+}
+
+#[tokio::test]
+async fn a_deleted_branch_name_is_not_used_again() {
+    let f = service().await;
+    let (project, _) = project(&f, "project").await;
     // The work folder and the branch are cleaned up already: only the record knows the name.
     let mut ids = vec![];
     for (owner, branch) in [

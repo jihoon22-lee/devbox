@@ -25,8 +25,9 @@ pub use close::CloseAgent;
 use devbox_core::Migration;
 use devbox_protocol::{Exporter, method, topic};
 pub use history::{
-    DeleteHistory, DeletedHistory, DeletedIds, GetDeleted, GetHistory, HistoryEntry, HistoryFound,
-    HistoryPage, HistoryPart, HistoryPlace, KeptHistory, KeptReason,
+    DeleteHistory, DeletedHistory, DeletedIds, GetDeleted, GetHistory, GetKeep, HistoryEntry,
+    HistoryFound, HistoryKeep, HistoryPage, HistoryPart, HistoryPlace, KeptHistory, KeptReason,
+    SetKeep,
 };
 pub use in_use::{FolderUser, FolderUserKind, UsedFolder};
 pub use lifecycle::KnownTasks;
@@ -74,6 +75,8 @@ method!(pub AgentsPresetDelete = "agents.preset_delete", mutation(reversible), D
 method!(pub AgentsHistory = "agents.history", query, GetHistory => HistoryPage, AgentsError);
 method!(pub AgentsHistoryDelete = "agents.history_delete", mutation(always), DeleteHistory => DeletedHistory, AgentsError);
 method!(pub AgentsDeleted = "agents.deleted", query, GetDeleted => DeletedIds, AgentsError);
+method!(pub AgentsHistoryKeep = "agents.history_keep", query, GetKeep => HistoryKeep, AgentsError);
+method!(pub AgentsHistoryKeepSet = "agents.history_keep_set", mutation(always), SetKeep => HistoryKeep, AgentsError);
 method!(pub AgentsCreate = "agents.create", mutation, CreateAgentTask => AgentTask, AgentsError);
 method!(pub AgentsStart = "agents.start", mutation, StartAgentTask => AgentTask, AgentsError);
 method!(pub AgentsListMethod = "agents.list", query, ListAgents => AgentsList, AgentsError);
@@ -123,6 +126,8 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsHistory>();
     e.method::<AgentsHistoryDelete>();
     e.method::<AgentsDeleted>();
+    e.method::<AgentsHistoryKeep>();
+    e.method::<AgentsHistoryKeepSet>();
     e.method::<AgentsCreate>();
     e.method::<AgentsStart>();
     e.method::<AgentsListMethod>();

@@ -11,6 +11,8 @@ pub(crate) const APP_ONLY: &[&str] = &[
     "agents.deleted",
     "agents.history",
     "agents.history_delete",
+    "agents.history_keep",
+    "agents.history_keep_set",
     "agents.interrupt",
     "agents.preset_delete",
     "agents.preset_save",
