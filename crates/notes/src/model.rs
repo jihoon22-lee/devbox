@@ -174,12 +174,16 @@ pub struct Templates {
     pub items: Vec<TemplateItem>,
 }
 
-/// Published when the index changed or the tree's completeness flipped, then with empty `paths`
-/// if nothing else did. `rev` is a memory counter.
+/// Published when the index changed, the tree's completeness flipped or `databases` is true,
+/// with empty `paths` if no note changed. `rev` is a memory counter.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct NotesChanged {
     pub rev: String,
     pub paths: Vec<String>,
+    /// What the database views show changed: a definition, a row, or what could not be
+    /// read. Only then does the app read them again.
+    #[serde(default)]
+    pub databases: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]

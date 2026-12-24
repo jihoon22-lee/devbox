@@ -134,7 +134,7 @@ async fn bom_notes_indexed_by_schema_2_are_reindexed_and_other_domains_kept() ->
     index
         .write(move |tx| {
             tx.execute(
-                "INSERT INTO notes_files(path, title, hash) VALUES ('a.md', 'a', ?1)",
+                "INSERT INTO notes_files(path, title, hash, unread) VALUES ('a.md', 'a', ?1, 0)",
                 [hash],
             )?;
             tx.execute("INSERT INTO api_y VALUES ('kept')", [])?;

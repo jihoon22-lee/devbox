@@ -134,7 +134,7 @@ test("an incomplete reading says so, and the empty change that ends it reads the
   show(wire);
   await screen.findByText("노트를 읽는 중이거나 읽지 못한 폴더가 있습니다.");
   incomplete = false;
-  wire.emit("notes.changed", { rev: "2", paths: [] });
+  wire.emit("notes.changed", { rev: "2", paths: [], databases: false });
   await screen.findByText("노트가 없습니다");
   expect(screen.queryByText("노트를 읽는 중이거나 읽지 못한 폴더가 있습니다.")).toBeNull();
 });
@@ -187,7 +187,7 @@ test("a lost favourite stays lost while the tree is read again, until a whole tr
     new Promise((done) => {
       finish = done;
     });
-  wire.emit("notes.changed", { rev: "2", paths: ["a.md"] });
+  wire.emit("notes.changed", { rev: "2", paths: ["a.md"], databases: false });
   await waitFor(() => expect(wire.requests("notes.tree")).toHaveLength(2));
   await settle();
   expect(row).toHaveAttribute("aria-disabled", "true");
@@ -216,11 +216,11 @@ test.each([
   const row = await screen.findByRole("button", { name: "far 보관함" });
   await waitFor(() => expect(row).toHaveAttribute("aria-disabled", "true"));
   tree = page("2", ["b.md"], part);
-  wire.emit("notes.changed", { rev: "2", paths: [] });
+  wire.emit("notes.changed", { rev: "2", paths: [], databases: false });
   await screen.findByRole("button", { name: "b" });
   expect(row).toHaveAttribute("aria-disabled", "true");
   tree = page("3", ["far.md"], part);
-  wire.emit("notes.changed", { rev: "3", paths: [] }, "3");
+  wire.emit("notes.changed", { rev: "3", paths: [], databases: false }, "3");
   await waitFor(() => expect(row).not.toHaveAttribute("aria-disabled"));
 });
 

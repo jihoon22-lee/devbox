@@ -1,5 +1,6 @@
 //! The `index.db` `notes` domain: titles, link keys, links and tags per note.
 //! Rebuildable from the vault; holds no user data of its own.
+use crate::database_index::{self, DatabaseRecord, RowRecord};
 use crate::frontmatter::{self, DocMeta};
 use crate::links::{note_link_keys, parse_markdown_links, parse_wikilinks};
 use crate::vault::file_stem;
@@ -9,18 +10,25 @@ use rusqlite::{OptionalExtension, params};
 use std::collections::HashMap;
 
 pub const NOTES_SCHEMA: &str = "
-CREATE TABLE notes_files(path TEXT PRIMARY KEY, title TEXT NOT NULL, hash TEXT NOT NULL);
+CREATE TABLE notes_files(path TEXT PRIMARY KEY, title TEXT NOT NULL, hash TEXT NOT NULL,
+  unread INTEGER NOT NULL);
 CREATE TABLE notes_keys(key TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(key, path));
 CREATE INDEX notes_keys_path ON notes_keys(path);
 CREATE TABLE notes_links(src TEXT NOT NULL, raw TEXT NOT NULL, key TEXT, heading TEXT,
   kind TEXT NOT NULL, line INTEGER NOT NULL, from_utf16 INTEGER NOT NULL, to_utf16 INTEGER NOT NULL);
 CREATE INDEX notes_links_key ON notes_links(key);
 CREATE INDEX notes_links_src ON notes_links(src);
-CREATE TABLE notes_tags(path TEXT NOT NULL, tag TEXT NOT NULL, PRIMARY KEY(path, tag));";
+CREATE TABLE notes_tags(path TEXT NOT NULL, tag TEXT NOT NULL, PRIMARY KEY(path, tag));
+CREATE TABLE notes_databases(path TEXT PRIMARY KEY, id TEXT, title TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX notes_databases_id ON notes_databases(id);
+CREATE TABLE notes_rows(path TEXT PRIMARY KEY, database TEXT NOT NULL, row TEXT, title TEXT NOT NULL,
+  data TEXT NOT NULL);
+CREATE INDEX notes_rows_database ON notes_rows(database);";
 /// 2: links in code blocks and HTML comments are no longer indexed (rebuilds older indexes).
 /// 3: a leading BOM is not part of the analyzed text (titles, UTF-16 link offsets).
 /// 4: Markdown paths have exact, case-sensitive keys separate from wiki names.
-const SCHEMA_VERSION: u32 = 4;
+/// 5: databases, their rows and the notes not read as text.
+const SCHEMA_VERSION: u32 = 5;
 
 /// A note as the index read it, for search (Task 7). `body` has no BOM.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +80,10 @@ pub struct Analyzed {
     pub keys: Vec<String>,
     pub links: Vec<LinkRow>,
     pub tags: Vec<String>,
+    /// Not read as text: too large or not UTF-8.
+    pub unread: bool,
+    pub database: Option<DatabaseRecord>,
+    pub row: Option<RowRecord>,
 }
 
 /// AR-F10: a blank or missing frontmatter title falls back to the file name; the
@@ -86,6 +98,7 @@ pub fn title_of(meta: &DocMeta, path: &str) -> String {
 }
 
 pub fn analyze(path: &str, hash: String, text: Option<&str>) -> Analyzed {
+    let unread = text.is_none();
     let text = text.unwrap_or("");
     let (meta, _) = frontmatter::parse(text);
     let title = title_of(&meta, path);
@@ -124,6 +137,9 @@ pub fn analyze(path: &str, hash: String, text: Option<&str>) -> Analyzed {
         title,
         links,
         tags,
+        unread,
+        database: database_index::read_database(text),
+        row: database_index::read_row(text),
     }
 }
 
@@ -132,7 +148,7 @@ pub type LinkHit = (String, String, String, u32, u32, u32);
 
 #[derive(Clone)]
 pub struct NoteIndex {
-    db: IndexDb,
+    pub(crate) db: IndexDb,
 }
 impl NoteIndex {
     /// Synchronous; call once at service creation (a version change empties the domain).
@@ -148,15 +164,21 @@ impl NoteIndex {
             })
             .await
     }
-    pub async fn upsert(&self, notes: Vec<Analyzed>) -> Result<(), CoreError> {
+    /// `true` when what the database views see changed.
+    pub async fn upsert(&self, notes: Vec<Analyzed>) -> Result<bool, CoreError> {
         self.db
             .write(move |tx| {
+                let mut databases = false;
                 for n in &notes {
+                    let before = database_index::seen(tx, &n.path)?;
                     delete(tx, &n.path)?;
                     tx.execute(
-                        "INSERT INTO notes_files(path,title,hash) VALUES (?1,?2,?3)",
-                        params![n.path, n.title, n.hash],
+                        "INSERT INTO notes_files(path,title,hash,unread) VALUES (?1,?2,?3,?4)",
+                        params![n.path, n.title, n.hash, n.unread],
                     )?;
+                    let (database, row) = (n.database.as_ref(), n.row.as_ref());
+                    database_index::insert(tx, &n.path, &n.title, database, row)?;
+                    databases |= before != database_index::seen(tx, &n.path)?;
                     for key in &n.keys {
                         tx.execute(
                             "INSERT OR IGNORE INTO notes_keys(key,path) VALUES (?1,?2)",
@@ -176,15 +198,17 @@ impl NoteIndex {
                         )?;
                     }
                 }
-                Ok(())
+                Ok(databases)
             })
             .await
     }
     /// Removes the notes at `paths` and every note below them (a removed folder).
-    pub async fn remove(&self, paths: Vec<String>) -> Result<Vec<String>, CoreError> {
+    /// Also tells whether what the database views see changed.
+    pub async fn remove(&self, paths: Vec<String>) -> Result<(Vec<String>, bool), CoreError> {
         self.db
             .write(move |tx| {
                 let mut gone = Vec::new();
+                let mut databases = false;
                 for path in &paths {
                     let mut st = tx.prepare(
                         "SELECT path FROM notes_files WHERE path = ?1 OR substr(path, 1, length(?1) + 1) = ?1 || '/'",
@@ -193,11 +217,13 @@ impl NoteIndex {
                         .query_map([path], |r| r.get(0))?
                         .collect::<rusqlite::Result<_>>()?;
                     for p in found {
+                        let before = database_index::seen(tx, &p)?;
                         delete(tx, &p)?;
+                        databases |= before != database_index::seen(tx, &p)?;
                         gone.push(p);
                     }
                 }
-                Ok(gone)
+                Ok((gone, databases))
             })
             .await
     }
@@ -343,7 +369,13 @@ impl NoteIndex {
 }
 
 fn delete(tx: &rusqlite::Transaction<'_>, path: &str) -> rusqlite::Result<()> {
-    for table in ["notes_files", "notes_keys", "notes_tags"] {
+    for table in [
+        "notes_files",
+        "notes_keys",
+        "notes_tags",
+        "notes_databases",
+        "notes_rows",
+    ] {
         tx.execute(&format!("DELETE FROM {table} WHERE path = ?1"), [path])?;
     }
     tx.execute("DELETE FROM notes_links WHERE src = ?1", [path])?;

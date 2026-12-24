@@ -15,7 +15,7 @@ use devbox_protocol::router::BoxFuture;
 use devbox_protocol::{Fail, Internal, Topic};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Milliseconds from an arbitrary start (tests inject one).
@@ -87,6 +87,13 @@ pub(crate) struct Inner {
     pub sink: Arc<dyn NoteSink>,
     pub replay_sink: bool,
     pub rev: AtomicU64,
+    /// Version of the database views: one up with each notice that says `databases`,
+    /// so never above `rev`.
+    pub databases_rev: AtomicU64,
+    /// The first scan ran to its end, well or not.
+    pub first_scan_ended: AtomicBool,
+    /// The last scan failed, was cut short, or could not read a folder or a note.
+    pub scan_failed: AtomicBool,
     pub tree: Mutex<crate::tree::Snapshots>,
     /// Serializes updates. While a complete scan is outstanding, the guarded
     /// revision tracks saves already processed for the readable paths only.
@@ -140,6 +147,9 @@ impl NotesService {
                 sink: c.sink,
                 replay_sink: c.replay_sink,
                 rev: AtomicU64::new(0),
+                databases_rev: AtomicU64::new(0),
+                first_scan_ended: AtomicBool::new(false),
+                scan_failed: AtomicBool::new(false),
                 tree: Mutex::default(),
                 update: tokio::sync::Mutex::new(Some(0)),
                 committed: AtomicU64::new(0),

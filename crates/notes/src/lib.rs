@@ -7,6 +7,9 @@ pub mod attachments;
 mod code_spans;
 mod daily;
 mod daily_ops;
+// The database views, which read these, are not built yet.
+#[allow(dead_code)]
+mod database_index;
 // Nothing calls the reader of a definition yet: the index and the database views do.
 #[allow(dead_code)]
 mod definition;
@@ -49,6 +52,7 @@ mod updates;
 mod vault;
 
 pub use daily::{SUMMARY_END, replace_summary, summary_start};
+pub use database_index::RowProblem;
 pub use definition::{
     Choice, Definition, DefinitionProblem, Dir, Field, FieldType, Filter, Op, ProblemKind, Sort,
     View, ViewType,
@@ -125,6 +129,8 @@ pub(crate) type R<T> = Result<T, devbox_protocol::Fail<NotesError>>;
 mod daily_guard_tests;
 #[cfg(test)]
 mod daily_tests;
+#[cfg(test)]
+mod database_index_tests;
 #[cfg(test)]
 mod definition_tests;
 #[cfg(test)]

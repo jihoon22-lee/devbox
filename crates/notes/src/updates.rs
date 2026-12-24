@@ -10,6 +10,18 @@ use std::sync::atomic::Ordering;
 const CHANGED_PATHS: usize = 256;
 pub(crate) const BATCH: usize = 500;
 
+/// What one scan or refresh has to tell, kept as it goes so that a failure loses nothing.
+#[derive(Default)]
+struct Told {
+    paths: Vec<String>,
+    /// The tree's completeness flipped.
+    flipped: bool,
+    /// What the database views show changed.
+    databases: bool,
+    /// The scan was cut short or could not read a folder or a note.
+    incomplete: bool,
+}
+
 impl NotesService {
     /// Catch up to a snapshot taken before IO. An incomplete scan still
     /// consumes saves for readable files. Only rewrites need to retry the
@@ -50,6 +62,16 @@ impl NotesService {
         self.rescan_locked(&mut partial).await
     }
     async fn rescan_locked(&self, partial: &mut Option<u64>) -> R<()> {
+        let mut told = Told::default();
+        let result = self.scan_vault(partial, &mut told).await;
+        // The flags first: whoever hears the notice reads them.
+        let failed = result.is_err() || told.incomplete;
+        told.databases |= self.s.scan_failed.swap(failed, Ordering::SeqCst) != failed;
+        told.databases |= !self.s.first_scan_ended.swap(true, Ordering::SeqCst);
+        self.changed(told);
+        result
+    }
+    async fn scan_vault(&self, partial: &mut Option<u64>, told: &mut Told) -> R<()> {
         // A failed scan must not make later link planning trust an old index.
         partial.get_or_insert_with(|| self.s.committed.load(Ordering::SeqCst));
         let revision = self.s.docs.commit_revision();
@@ -78,9 +100,9 @@ impl NotesService {
         })
         .await
         .internal("scan note vault")?;
-        let mut changed: Vec<String> = fresh.iter().map(|n| n.path.clone()).collect();
+        told.incomplete = incomplete;
         // Before any note leaves the index: the tree must not call itself whole without it.
-        let mut flipped = incomplete && self.mark_tree(|tree| tree.scanned = false);
+        told.flipped = incomplete && self.mark_tree(|tree| tree.scanned = false);
         let mut fresh = fresh;
         let mut bodies = bodies;
         while !fresh.is_empty() {
@@ -93,30 +115,33 @@ impl NotesService {
             });
             self.s.sink.indexed(sink.collect()).await;
             bodies = rest_bodies;
-            self.s
+            let paths: Vec<String> = fresh.iter().map(|n| n.path.clone()).collect();
+            told.databases |= self
+                .s
                 .index
                 .upsert(fresh)
                 .await
                 .internal("write note index")?;
+            told.paths.extend(paths);
             fresh = rest;
         }
         if !removed.is_empty() {
             self.s.sink.removed(removed.clone()).await;
         }
-        let gone = self
+        let (gone, databases) = self
             .s
             .index
             .remove(removed)
             .await
             .internal("write note index")?;
-        changed.extend(gone);
+        told.paths.extend(gone);
+        told.databases |= databases;
         if !incomplete {
-            flipped = self.mark_tree(|tree| {
+            told.flipped = self.mark_tree(|tree| {
                 tree.scanned = true;
                 tree.unread.clear();
             });
         }
-        self.changed(changed, flipped);
         if incomplete {
             *partial = Some(revision);
         } else {
@@ -190,8 +215,18 @@ impl NotesService {
         self.refresh_locked(paths, &mut partial).await
     }
     async fn refresh_locked(&self, paths: Vec<String>, partial: &mut Option<u64>) -> R<()> {
-        let mut changed = Vec::new();
-        let mut flipped = false;
+        let mut told = Told::default();
+        let result = self.read_again(paths, partial, &mut told).await;
+        // Also after a failure: the next scan skips what was written here as unchanged.
+        self.changed(told);
+        result
+    }
+    async fn read_again(
+        &self,
+        paths: Vec<String>,
+        partial: &mut Option<u64>,
+        told: &mut Told,
+    ) -> R<()> {
         // Read, or found to be gone: no longer missing for want of reading.
         let mut settled = Vec::new();
         for path in paths {
@@ -218,12 +253,13 @@ impl NotesService {
                         body: text.unwrap_or_default(),
                     };
                     self.s.sink.indexed(vec![sink]).await;
-                    self.s
+                    told.databases |= self
+                        .s
                         .index
                         .upsert(vec![note])
                         .await
                         .internal("write note index")?;
-                    changed.push(path);
+                    told.paths.push(path);
                 }
                 Ok(_) => {}
                 Err(error) => {
@@ -231,22 +267,23 @@ impl NotesService {
                     // that its references disappeared with the index entry.
                     if error.kind() != std::io::ErrorKind::NotFound {
                         partial.get_or_insert_with(|| self.s.committed.load(Ordering::SeqCst));
-                        flipped |= self.mark_tree(|tree| {
+                        told.flipped |= self.mark_tree(|tree| {
                             tree.unread.insert(path.clone());
                         });
                     }
                     self.s.sink.removed(vec![path.clone()]).await;
                     let gone = self.s.index.remove(vec![path]).await;
-                    changed.extend(gone.internal("write note index")?);
+                    let (gone, databases) = gone.internal("write note index")?;
+                    told.paths.extend(gone);
+                    told.databases |= databases;
                 }
             }
         }
-        flipped |= self.mark_tree(|tree| {
+        told.flipped |= self.mark_tree(|tree| {
             for path in &settled {
                 tree.unread.remove(path);
             }
         });
-        self.changed(changed, flipped);
         Ok(())
     }
     fn mark_tree(&self, change: impl FnOnce(&mut Snapshots)) -> bool {
@@ -254,17 +291,28 @@ impl NotesService {
     }
     /// Screens read again on a new `rev`, so a flip of the tree's completeness is told
     /// even when no note changed.
-    fn changed(&self, mut paths: Vec<String>, flipped: bool) {
-        if paths.is_empty() && !flipped {
+    fn changed(&self, told: Told) {
+        let Told {
+            mut paths,
+            flipped,
+            databases,
+            ..
+        } = told;
+        if paths.is_empty() && !flipped && !databases {
             return;
         }
         paths.truncate(CHANGED_PATHS);
         let rev = self.s.rev.fetch_add(1, Ordering::SeqCst) + 1;
+        // After `rev`, so that it is never above it.
+        if databases {
+            self.s.databases_rev.fetch_add(1, Ordering::SeqCst);
+        }
         self.s.hub.publish::<NotesChangedTopic>(
             rev,
             &NotesChanged {
                 rev: rev.to_string(),
                 paths,
+                databases,
             },
         );
     }
