@@ -11,6 +11,7 @@ use crate::adapter::antigravity::Antigravity;
 use crate::adapter::opencode::OpenCode;
 use crate::adapter::tests::Contract;
 use crate::adapter::*;
+use crate::model::{ChatModel, ReportedPermission, ReportedSettings};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,16 +40,16 @@ fn resuming(used: bool) -> Open {
 
 /// A conversation with a made-up tool: every write arrives, and the state goes through `save` and
 /// `load` after every step.
-struct Talk {
+pub(super) struct Talk {
     part: &'static dyn Part,
     session: Session,
     contract: Contract,
-    written: Vec<Value>,
-    events: Vec<Event>,
+    pub(super) written: Vec<Value>,
+    pub(super) events: Vec<Event>,
 }
 
 impl Talk {
-    fn start(part: &'static dyn Part, open: Open) -> Self {
+    pub(super) fn start(part: &'static dyn Part, open: Open) -> Self {
         let mut talk = Self {
             part,
             session: Session::new(part, open),
@@ -60,7 +61,7 @@ impl Talk {
         talk
     }
 
-    fn feed(&mut self, input: Input<'_>) -> Step {
+    pub(super) fn feed(&mut self, input: Input<'_>) -> Step {
         let step = self.session.step(input.clone());
         self.contract.see(&input, &step).expect("the contract");
         self.written.extend(written(&step));
@@ -76,45 +77,45 @@ impl Talk {
         step
     }
 
-    fn raw(&mut self, line: &[u8]) -> Step {
+    pub(super) fn raw(&mut self, line: &[u8]) -> Step {
         self.feed(Input::Line {
             stream: Stream::Out,
             bytes: line,
         })
     }
 
-    fn line(&mut self, line: &Value) -> Step {
+    pub(super) fn line(&mut self, line: &Value) -> Step {
         self.raw(line.to_string().as_bytes())
     }
 
     /// The method of the latest request.
-    fn asked(&self) -> &str {
+    pub(super) fn asked(&self) -> &str {
         let request = self.request();
         request["method"].as_str().unwrap_or_default()
     }
 
-    fn request(&self) -> &Value {
+    pub(super) fn request(&self) -> &Value {
         let request = self.written.iter().rev().find(|line| !line["id"].is_null());
         request.expect("a request")
     }
 
     /// The reply to the latest request.
-    fn reply(&mut self, result: Value) -> Step {
+    pub(super) fn reply(&mut self, result: Value) -> Step {
         let id = self.request()["id"].clone();
         self.line(&json!({"id": id, "result": result}))
     }
 
-    fn error(&mut self, code: i64, message: &str) -> Step {
+    pub(super) fn error(&mut self, code: i64, message: &str) -> Step {
         let id = self.request()["id"].clone();
         self.line(&json!({"id": id, "error": {"code": code, "message": message}}))
     }
 
-    fn methods(&self) -> Vec<&str> {
+    pub(super) fn methods(&self) -> Vec<&str> {
         let lines = self.written.iter();
         lines.filter_map(|line| line["method"].as_str()).collect()
     }
 
-    fn failure(&self) -> &OpenFailure {
+    pub(super) fn failure(&self) -> &OpenFailure {
         match self.events.as_slice() {
             [Event::OpenFailed(failure)] => failure,
             events => panic!("one OpenFailed: {events:?}"),
@@ -123,7 +124,7 @@ impl Talk {
 }
 
 /// What a current tool of either kind says, so that no `Features` follows.
-fn initialized(version: Value) -> Value {
+pub(super) fn initialized(version: Value) -> Value {
     json!({
         "protocolVersion": 1,
         "agentInfo": {"version": version},
@@ -133,7 +134,7 @@ fn initialized(version: Value) -> Value {
 }
 
 /// A tool that answered `initialize`.
-fn answered(part: &'static dyn Part, open: Open) -> Talk {
+pub(super) fn answered(part: &'static dyn Part, open: Open) -> Talk {
     let mut talk = Talk::start(part, open);
     talk.reply(initialized(json!("9.0.0")));
     talk
@@ -215,6 +216,81 @@ fn every_recorded_opening_gives_its_events() {
 }
 
 #[test]
+fn every_recorded_opening_reports_its_settings() {
+    let reported =
+        |model: &str, effort: &str, value: Option<&str>, detail: &str| ReportedSettings {
+            model: Some(model.into()),
+            effort: Some(effort.into()),
+            permission: Some(ReportedPermission {
+                value: value.map(str::to_owned),
+                detail: detail.into(),
+            }),
+        };
+    let mock = |effort: &str, detail: &str| reported("mock/m1", effort, None, detail);
+    let neon = || reported("gemini-4-neon", "high", Some("default"), "Default");
+    let rows: [(&Traced, &str, usize, ReportedSettings); 6] = [
+        (&OPENCODE, "01-start", 4, mock("default", "Build")),
+        (&OPENCODE, "07-resume", 4, mock("default", "Build")),
+        (&OPENCODE, "08-restore-resume", 4, mock("low", "Plan")),
+        (&ANTIGRAVITY, "03-first-turn", 4, neon()),
+        (&ANTIGRAVITY, "07-resume", 5, neon()),
+        (&ANTIGRAVITY, "08-restore-resume", 4, neon()),
+    ];
+    for (traced, name, line, expected) in rows {
+        let replay = replay(traced, name);
+        let events = &replay.events[&line];
+        let at = |wanted: fn(&Event) -> bool| events.iter().position(wanted);
+        let models = at(|event| matches!(event, Event::Models(_)));
+        let opened = at(|event| matches!(event, Event::Opened { .. }));
+        assert!(models.is_some() && models < opened, "{name}");
+        assert_eq!(
+            events[opened.unwrap_or(0) + 1],
+            Event::Reported(expected),
+            "{name}"
+        );
+    }
+
+    let models = |traced, name| {
+        let replay = replay(traced, name);
+        let mut told = replay
+            .events
+            .values()
+            .flatten()
+            .filter_map(|event| match event {
+                Event::Models(models) => Some(models.clone()),
+                _ => None,
+            });
+        let models = told.next().expect("models");
+        assert_eq!(told.next(), None, "{name}");
+        models
+    };
+    let model = |value: &str, label: &str, efforts: &[&str], is_default| ChatModel {
+        value: value.into(),
+        label: label.into(),
+        efforts: efforts.iter().map(|effort| (*effort).into()).collect(),
+        default_effort: None,
+        is_default,
+    };
+    let start = models(&OPENCODE, "01-start");
+    assert_eq!(start.len(), 13);
+    let first = model("mock/m1", "Mock / Mock One", &["low", "high"], true);
+    assert_eq!(start[0], first);
+    assert_eq!(start[1], model("mock/m2", "Mock / Mock Two", &[], false));
+    let resumed = models(&OPENCODE, "07-resume");
+    assert_eq!(resumed.len(), 13);
+    assert!(resumed.iter().all(|model| !model.is_default));
+    let turn = models(&ANTIGRAVITY, "03-first-turn");
+    assert_eq!(turn.len(), 8);
+    let efforts = ["low", "medium", "high", "xhigh"];
+    assert_eq!(
+        turn[0],
+        model("gemini-4-neon", "Gemini 4 Neon", &efforts, true)
+    );
+    let carbon = model("gemini-4-carbon", "Gemini 4 Carbon", &efforts[..3], false);
+    assert_eq!(turn[1], carbon);
+}
+
+#[test]
 fn every_trace_keeps_the_contract() {
     for traced in [&OPENCODE, &ANTIGRAVITY] {
         for name in traced.names() {
@@ -277,7 +353,19 @@ fn only_known_fields_are_written() {
         if resumed.asked() == "session/list" {
             resumed.reply(json!({"sessions": []}));
         }
-        let lines = fresh.written.iter().chain(&resumed.written);
+        let mut chosen = opening();
+        chosen.settings.model = Some("b".into());
+        let mut set = answered(part, chosen);
+        let option = json!({
+            "id": "model",
+            "category": "model",
+            "currentValue": "a",
+            "options": [{"value": "a"}, {"value": "b"}],
+        });
+        set.reply(json!({"sessionId": "n1", "configOptions": [option]}));
+        assert_eq!(set.asked(), "session/set_config_option");
+        let lines = [&fresh, &resumed, &set].into_iter();
+        let lines = lines.flat_map(|talk| &talk.written);
         let mut seen = BTreeSet::new();
         for (method, names) in lines.filter_map(fields) {
             let known = known.get(&method);
@@ -288,7 +376,7 @@ fn only_known_fields_are_written() {
             seen.insert(method);
         }
         let listed = usize::from(part.lists_first());
-        assert_eq!(seen.len(), 3 + listed, "{seen:?}");
+        assert_eq!(seen.len(), 4 + listed, "{seen:?}");
     }
 }
 
@@ -312,7 +400,14 @@ fn a_third_tool_opens_without_a_change() {
         );
         assert_eq!(talk.asked(), method);
         let step = talk.reply(json!({"sessionId": "n1"}));
-        assert_eq!(step.events, [opened(conversation, "0.0.1"), less.clone()]);
+        let reported = Event::Reported(ReportedSettings {
+            permission: Some(ReportedPermission::default()),
+            ..ReportedSettings::default()
+        });
+        assert_eq!(
+            step.events,
+            [opened(conversation, "0.0.1"), reported, less.clone()]
+        );
         // Nothing more is told, and no instruction is taken yet.
         let instruct = Command::Instruct {
             id: "i".into(),

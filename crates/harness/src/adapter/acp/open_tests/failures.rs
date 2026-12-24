@@ -91,7 +91,7 @@ fn an_answer_that_cannot_be_read_ends_the_opening() {
     let longest = "a".repeat(1024);
     let mut talk = answered(&OpenCode, opening());
     talk.reply(json!({ "sessionId": longest }));
-    assert_eq!(talk.events, [opened(&longest, "9.0.0")]);
+    assert_eq!(talk.events[0], opened(&longest, "9.0.0"));
 }
 
 #[test]
@@ -166,7 +166,7 @@ fn an_unused_conversation_is_made_anew() {
             version: Some("9.0.0".into()),
             replaced: true,
         };
-        assert_eq!(talk.events, [replaced]);
+        assert_eq!(talk.events[0], replaced);
     }
 }
 

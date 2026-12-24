@@ -84,6 +84,8 @@ struct Run<'a> {
     replay: Replay,
     /// Whether the trace lists the conversations before it opens one.
     lists: bool,
+    /// The last `configOptions` a reply had.
+    options: Value,
     /// Requests of the adapter the trace has yet to reply to.
     unmatched: BTreeMap<&'a str, VecDeque<u64>>,
 }
@@ -124,6 +126,9 @@ impl<'a> Run<'a> {
                 if method == "session/list" && !self.lists {
                     let reply = json!({"id": id, "result": {"sessions": []}});
                     next.push_back((Err(reply.to_string().into_bytes()), 0));
+                } else if method == "session/set_config_option" {
+                    let reply = json!({"id": id, "result": self.set(&sent["params"])});
+                    next.push_back((Err(reply.to_string().into_bytes()), 0));
                 } else if let Some(method) = methods.iter().find(|known| **known == method) {
                     self.unmatched.entry(method).or_default().push_back(id);
                 }
@@ -140,10 +145,24 @@ impl<'a> Run<'a> {
         let saved = self.session.save();
         self.session = Session::load(self.part, &saved).expect("loads");
     }
+
+    /// The made-up reply to a set: the last seen options with that value.
+    fn set(&mut self, params: &Value) -> Value {
+        let options = self.options.as_array_mut().into_iter().flatten();
+        for option in options.filter(|option| option["id"] == params["configId"]) {
+            option["currentValue"] = params["value"].clone();
+        }
+        json!({"configOptions": self.options})
+    }
 }
 
 /// Follows the first `session/new` or `session/resume` that was answered well, else the first.
 pub(super) fn replay(traced: &Traced, name: &str) -> Replay {
+    replay_with(traced, name, |_| {})
+}
+
+/// [`replay`] with an `Open` that `change` has had a look at.
+pub(super) fn replay_with(traced: &Traced, name: &str, change: impl FnOnce(&mut Open)) -> Replay {
     let lines = traced.lines(name);
     // The trace's own requests: the line and method of each, by id.
     let requests: BTreeMap<String, (usize, &str)> = lines
@@ -168,7 +187,7 @@ pub(super) fn replay(traced: &Traced, name: &str) -> Replay {
         .find(|&at| answered(at))
         .or_else(|| openings().next());
     let params = followed.map_or(Value::Null, |at| lines[at]["msg"]["params"].clone());
-    let open = Open {
+    let mut open = Open {
         generation: 1,
         folder: PathBuf::from(params["cwd"].as_str().unwrap_or("/fixture/1/work")),
         conversation: params["sessionId"].as_str().map(|id| Conversation {
@@ -179,6 +198,7 @@ pub(super) fn replay(traced: &Traced, name: &str) -> Replay {
         trust: FolderSettings::NotAsked,
         ..Open::default()
     };
+    change(&mut open);
     let methods: Vec<&str> = requests.values().map(|(_, method)| *method).collect();
     let mut run = Run {
         part: traced.part,
@@ -188,6 +208,7 @@ pub(super) fn replay(traced: &Traced, name: &str) -> Replay {
         lists: requests
             .values()
             .any(|(at, method)| *method == "session/list" && Some(*at) < followed),
+        options: Value::Null,
         unmatched: BTreeMap::new(),
     };
     run.feed(Input::Started, 0, &methods);
@@ -216,6 +237,9 @@ pub(super) fn replay(traced: &Traced, name: &str) -> Replay {
                 continue;
             };
             msg["id"] = json!(id);
+            if let Some(options) = msg["result"].get("configOptions") {
+                run.options = options.clone();
+            }
         }
         let bytes = msg.to_string().into_bytes();
         let input = Input::Line {
@@ -223,6 +247,9 @@ pub(super) fn replay(traced: &Traced, name: &str) -> Replay {
             bytes: &bytes,
         };
         run.feed(input, at + 1, &methods);
+    }
+    if let Err(broken) = run.contract.finish() {
+        panic!("{name}: {broken:?}");
     }
     run.replay
 }

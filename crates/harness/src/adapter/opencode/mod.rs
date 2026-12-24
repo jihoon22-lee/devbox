@@ -19,7 +19,7 @@ use crate::adapter::{
     Adapter, ChatFeatures, FolderSettings, Helper, Open, Place, Saved, Support, SupportItem, Tool,
     TrustFiles,
 };
-use crate::model::{Applies, PermissionChoice, SettingKey};
+use crate::model::{Applies, PermissionChoice, ReportedPermission, SettingKey};
 use serde_json::{Map, Value, json};
 use std::io;
 use std::path::PathBuf;
@@ -205,4 +205,29 @@ impl Part for OpenCode {
     fn gone(&self, error: &ErrorReply) -> bool {
         error.code == -32602 && error.message.contains("session not found")
     }
+
+    fn no_effort(&self) -> Option<&'static str> {
+        Some("default")
+    }
+
+    /// The mode picks the main agent, and an `allow` of an agent the user made wins over our
+    /// rules.
+    fn mode_wish<'a>(&self, open: &'a Open, now: Option<&str>) -> Option<&'a str> {
+        let asks = open.settings.permission.as_deref() == Some(ASK);
+        (asks && !now.is_some_and(built_in)).then_some("build")
+    }
+
+    fn permission(&self, open: &Open, mode: Option<(&str, &str)>) -> ReportedPermission {
+        let asks = open.settings.permission.as_deref() == Some(ASK);
+        let holds = asks && mode.is_some_and(|(value, _)| built_in(value));
+        ReportedPermission {
+            value: holds.then(|| ASK.into()),
+            detail: mode.map_or_else(String::new, |(_, name)| name.into()),
+        }
+    }
+}
+
+/// The two agents OpenCode comes with.
+fn built_in(mode: &str) -> bool {
+    matches!(mode, "build" | "plan")
 }

@@ -59,13 +59,14 @@ impl Session {
             (Pending::Initialize, Err(error)) => self.refused_opening(step, &error),
             (Pending::List, reply) => self.listed(step, reply.ok().as_deref()),
             (Pending::New | Pending::Resume, Ok(result)) => {
-                self.opened(step, SessionReply::read(&result));
+                self.opened(step, &SessionReply::read(&result));
             }
             (Pending::New | Pending::Resume, Err(error)) if error.code == SIGN_IN => {
                 self.fail(step, OpenFailure::SignIn);
             }
             (Pending::New, Err(error)) => self.refused_opening(step, &error),
             (Pending::Resume, Err(error)) => self.not_resumed(step, &error),
+            (Pending::Set { key, value }, reply) => self.set_answered(step, key, &value, reply),
         }
     }
 
@@ -153,12 +154,12 @@ impl Session {
         }
     }
 
-    fn opened(&mut self, step: &mut Step, reply: SessionReply) {
+    fn opened(&mut self, step: &mut Step, reply: &SessionReply) {
         let resumed = !self.state.replaced && self.state.open.conversation.is_some();
         let conversation = if resumed {
             self.saved_id().to_owned()
         } else {
-            let id = reply.session_id;
+            let id = reply.session_id.clone();
             let Some(id) = id.filter(|id| (1..=MAX_CONVERSATION).contains(&id.len())) else {
                 let message = UNREADABLE.into();
                 self.fail(step, OpenFailure::Tool { message });
@@ -166,12 +167,19 @@ impl Session {
             };
             id
         };
+        self.state.conversation = conversation;
+        self.configure(step, reply, resumed);
+    }
+
+    /// The conversation has what was chosen.
+    pub(super) fn finish_opening(&mut self, step: &mut Step) {
         self.state.phase = Phase::Opened;
         self.state.stderr = String::new();
         step.events.push(Event::Opened {
-            conversation,
+            conversation: self.state.conversation.clone(),
             version: self.state.version.clone(),
             replaced: self.state.replaced,
         });
+        self.report(step);
     }
 }

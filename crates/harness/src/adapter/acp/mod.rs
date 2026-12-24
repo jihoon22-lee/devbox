@@ -3,6 +3,7 @@
 
 mod open;
 mod part;
+mod settings;
 mod wire;
 
 #[cfg(test)]
@@ -11,17 +12,19 @@ mod open_tests;
 mod plain;
 #[cfg(test)]
 mod replay;
+#[cfg(test)]
+mod settings_tests;
 
 pub(in crate::adapter) use open::recall;
 pub(in crate::adapter) use part::Part;
-pub(in crate::adapter) use wire::{ErrorReply, Initialized};
+pub(in crate::adapter) use wire::{ErrorReply, Initialized, SessionReply};
 
 use super::{
     Adapter, ChatFeatures, Command, Event, Input, ItemUpdate, Open, OpenFailure, ProcessStep,
     Saved, Step, Stream, WriteKind, Writes,
 };
 use crate::model::text::{clean, cut_end};
-use crate::model::{ChatItemBody, NoticeCode, NoticeLevel};
+use crate::model::{ChatItemBody, NoticeCode, NoticeLevel, SettingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
@@ -45,13 +48,23 @@ enum Phase {
 }
 
 /// A request of ours that has no reply yet.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 enum Pending {
     Initialize,
     List,
     Resume,
     New,
+    Set {
+        #[serde(default = "model_key")]
+        key: SettingKey,
+        #[serde(default)]
+        value: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,12 +95,22 @@ struct State {
     /// The conversation to resume was not there and, never used, is made anew.
     #[serde(default)]
     replaced: bool,
+    /// The id of the conversation that is being opened.
+    #[serde(default)]
+    conversation: String,
+    #[serde(default)]
+    kept: settings::Kept,
     /// The last `Features` told. `None`: what was known before the tool ran.
     #[serde(default)]
     features: Option<ChatFeatures>,
     /// Numbers the items that belong to no turn.
     #[serde(default)]
     last_item: u64,
+}
+
+/// For a saved `Set` without its key.
+fn model_key() -> SettingKey {
+    SettingKey::Model
 }
 
 /// A tool's text for a message.
@@ -116,6 +139,8 @@ impl Session {
             works: false,
             unlisted: false,
             replaced: false,
+            conversation: String::new(),
+            kept: settings::Kept::default(),
             features: None,
             last_item: 0,
         };
@@ -164,6 +189,11 @@ impl Session {
 
     fn refuse(&mut self, step: &mut Step, id: &RawValue, method: &str) {
         self.tell(step, wire::not_supported(id));
+        self.notice(step, NoticeCode::UnknownRequest, message(method));
+    }
+
+    /// An item of its own that belongs to no turn.
+    fn notice(&mut self, step: &mut Step, code: NoticeCode, text: String) {
         self.state.last_item += 1;
         let key = format!("g{}-x{}", self.state.open.generation, self.state.last_item);
         step.events.push(Event::Item(ItemUpdate {
@@ -172,8 +202,8 @@ impl Session {
             open: false,
             body: ChatItemBody::Notice {
                 level: NoticeLevel::Info,
-                code: NoticeCode::UnknownRequest,
-                text: message(method),
+                code,
+                text,
             },
         }));
     }

@@ -56,11 +56,13 @@ pub(super) fn parse(line: &[u8]) -> Option<Message> {
     if fields.contains_key("method") {
         let method = field(&fields, "method")?;
         let id = fields.remove("id")?;
-        let echoed = id
-            .get()
-            .starts_with(|c: char| c == '"' || c == '-' || c.is_ascii_digit());
-        return (echoed && id.get().len() <= MAX_REQUEST_ID)
-            .then_some(Message::Request { id, method });
+        // Text or a number. The limit is on the id itself, without quotes and escapes.
+        let length = match id.get().as_bytes().first() {
+            Some(b'"') => read::<String>(&id)?.len(),
+            Some(b'-' | b'0'..=b'9') => id.get().len(),
+            _ => return None,
+        };
+        return (length <= MAX_REQUEST_ID).then_some(Message::Request { id, method });
     }
     let id = field(&fields, "id")?;
     let error = fields.remove("error").filter(|raw| raw.get() != "null");
@@ -103,13 +105,17 @@ impl Initialized {
 /// The reply to `session/new` or `session/resume`.
 pub(in crate::adapter) struct SessionReply {
     pub session_id: Option<String>,
+    pub config_options: Option<Vec<Box<RawValue>>>,
+    pub models: Option<Box<RawValue>>,
 }
 
 impl SessionReply {
     pub(super) fn read(result: &RawValue) -> Self {
-        let fields: Fields = read(result).unwrap_or_default();
+        let mut fields: Fields = read(result).unwrap_or_default();
         Self {
             session_id: field(&fields, "sessionId"),
+            config_options: field(&fields, "configOptions"),
+            models: fields.remove("models"),
         }
     }
 }

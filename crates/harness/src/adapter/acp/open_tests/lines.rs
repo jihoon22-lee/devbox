@@ -36,12 +36,12 @@ fn a_request_nobody_knows_is_refused_and_told() {
     let sent = String::from_utf8_lossy(&step.writes[0].bytes).into_owned();
     assert!(sent.contains(r#""id":1.50"#), "{sent}");
     // What is too long to send back gets nothing.
-    let long = "a".repeat(255);
+    let long = "a".repeat(257);
     assert_eq!(
         talk.line(&json!({"id": long, "method": "x"})),
         Step::default()
     );
-    let fits = "a".repeat(254);
+    let fits = "a".repeat(256);
     assert_ne!(
         talk.line(&json!({"id": fits, "method": "x"})),
         Step::default()

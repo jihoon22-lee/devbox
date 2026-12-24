@@ -7,12 +7,13 @@ mod trust_tests;
 
 pub use trust::{NOTE as TRUST_NOTE, files as trust_files};
 
-use crate::adapter::acp::{self, Initialized, Part, Session};
+use crate::adapter::acp::{self, Initialized, Part, Session, SessionReply};
 use crate::adapter::{
     Adapter, ChatFeatures, FolderSettings, Open, Place, Saved, Support, SupportItem, Tool,
     TrustFiles,
 };
-use crate::model::{Applies, PermissionChoice, SettingKey};
+use crate::model::{Applies, PermissionChoice, ReportedPermission, SettingKey};
+use serde_json::Value;
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -98,6 +99,9 @@ const SUPPORT: [(SupportItem, Support); 11] = {
         (Delegation, Unknown),
     ]
 };
+
+/// Weakest first. One that is not here goes after them.
+const EFFORTS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 /// What lists the models, for the probe.
 pub const MODELS_ARGUMENTS: [&str; 1] = ["models"];
@@ -204,5 +208,48 @@ impl Part for Antigravity {
 
     fn lists_first(&self) -> bool {
         true
+    }
+
+    /// It never brings the earlier values back, so every reply has the user's settings.
+    fn knows_defaults(&self, _resumed: bool) -> bool {
+        true
+    }
+
+    /// `models.availableModels` names every pair as `<model>-<effort>`.
+    fn efforts(&self, told: &SessionReply, model: &str) -> Option<Vec<String>> {
+        let models: Value = serde_json::from_str(told.models.as_deref()?.get()).ok()?;
+        let prefix = format!("{model}-");
+        let listed = models["availableModels"].as_array()?.iter();
+        let mut efforts: Vec<String> = listed
+            .filter_map(|listed| listed["modelId"].as_str()?.strip_prefix(&prefix))
+            .filter(|effort| !effort.contains('-'))
+            .map(str::to_owned)
+            .collect();
+        efforts.sort_by_key(|effort| {
+            let at = EFFORTS.iter().position(|known| known == effort);
+            at.unwrap_or(EFFORTS.len())
+        });
+        Some(efforts)
+    }
+
+    fn mode_wish<'a>(&self, open: &'a Open, _now: Option<&str>) -> Option<&'a str> {
+        let chosen = open.settings.permission.as_deref();
+        chosen.filter(|chosen| *chosen != SKIP)
+    }
+
+    fn permission(&self, open: &Open, mode: Option<(&str, &str)>) -> ReportedPermission {
+        // The tool says `default` when its command skips every question.
+        if open.settings.permission.as_deref() == Some(SKIP) {
+            return ReportedPermission {
+                value: None,
+                detail: "묻지 않고 실행".into(),
+            };
+        }
+        let ours = permissions(open.trust, &open.shown, "");
+        let value = mode.and_then(|(value, _)| ours.iter().find(|choice| choice.value == value));
+        ReportedPermission {
+            value: value.map(|choice| choice.value.clone()),
+            detail: mode.map_or_else(String::new, |(_, name)| name.into()),
+        }
     }
 }
