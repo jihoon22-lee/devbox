@@ -1,5 +1,5 @@
 use super::*;
-use std::{path::Path, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 const ID: &str = "0123456789ab0123456789ab0123456789ab0123456789ab0123456789ab0123";
@@ -208,4 +208,31 @@ async fn docker_ports_fake_cli_checks_argv_and_unavailable() {
         .await;
     assert_eq!(state_of(&missing), Err(DockerUnread::NotInstalled));
     assert_eq!(missing.read_ms, None);
+}
+
+#[tokio::test]
+async fn a_read_whose_process_does_not_end_is_let_go() {
+    let dir = tempfile::tempdir().expect("fixture result");
+    let mut docker = fake(dir.path(), "exec /bin/cat rows");
+    docker.list_timeout = Duration::from_millis(300);
+    // A process that cannot be killed cannot be made: a read that never answers stands for it.
+    let (_never, done) = tokio::sync::watch::channel(None);
+    docker.cache.lock().expect("cache").flight =
+        Some(Arc::new(Flight::new(done, docker.list_timeout)));
+    let stuck = tokio::time::timeout(
+        Duration::from_secs(2),
+        docker.list(&[], CancellationToken::new()),
+    )
+    .await
+    .expect("a caller does not wait for ever");
+    assert!(matches!(
+        stuck,
+        Err(devbox_protocol::Fail::Domain(ContainerError::Timeout))
+    ));
+    let recent = docker.read(ReadAge::Recent).await;
+    assert_eq!(state_of(&recent), Err(DockerUnread::TooSlow));
+    assert!(calls(dir.path()).is_empty(), "recent reuses the failure");
+    let next = docker.read(ReadAge::Now).await;
+    assert_eq!(state_of(&next), Ok("running".into()));
+    assert_eq!(calls(dir.path()).len(), 1);
 }

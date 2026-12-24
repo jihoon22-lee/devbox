@@ -511,3 +511,22 @@ async fn undo_starts_only_the_container_it_stopped() {
         [format!("stop {ID}"), format!("start {ID}")]
     );
 }
+#[tokio::test]
+async fn a_refused_action_drops_the_kept_answer() {
+    let dir = tempfile::tempdir().expect("fixture result");
+    let adapter = actor(dir.path(), "paused");
+    let list = || adapter.list(&[], CancellationToken::new());
+    let listings = || {
+        std::fs::read_to_string(dir.path().join("calls"))
+            .expect("calls")
+            .lines()
+            .filter(|line| *line == "ps -a --format json")
+            .count()
+    };
+    list().await.expect("listed");
+    list().await.expect("kept");
+    assert_eq!(listings(), 1);
+    refusal(&adapter, request(ContainerAction::Stop)).await;
+    list().await.expect("listed again");
+    assert_eq!(listings(), 2);
+}

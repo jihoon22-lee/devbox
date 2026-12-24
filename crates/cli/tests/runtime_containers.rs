@@ -77,7 +77,6 @@ fi
         std::fs::read_to_string(bin.join("calls")).expect("fixture result"),
         "ps -a --format json\n"
     );
-    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
     let result = client
         .call::<RuntimeContainers>(&ContainersQuery {})
         .await

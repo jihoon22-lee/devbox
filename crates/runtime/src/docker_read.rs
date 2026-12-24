@@ -1,5 +1,5 @@
 //! One `docker ps -a` for everybody who asks at the same time, and its last answer.
-use crate::containers::{CliOutput, DockerRow, attribute, parse_rows};
+use crate::containers::{CliOutput, DockerRow, attribute, available, parse_rows};
 use crate::*;
 use devbox_core::project_root::ProjectRoot;
 use devbox_protocol::Fail;
@@ -15,6 +15,8 @@ use tokio_util::sync::CancellationToken;
 
 const NOW_AGE: Duration = Duration::from_secs(2);
 const RECENT_AGE: Duration = Duration::from_secs(30);
+/// What ending a timed out process may take before its callers stop waiting.
+const END_GRACE: Duration = Duration::from_millis(500);
 
 /// How old a kept answer may be for the caller.
 #[derive(Debug, Clone, Copy)]
@@ -80,8 +82,18 @@ pub(crate) struct Flight {
     cancel: CancellationToken,
     done: watch::Receiver<Done>,
     waiters: AtomicUsize,
+    /// A process that cannot be killed never answers: nobody waits past this.
+    deadline: Instant,
 }
 impl Flight {
+    fn new(done: watch::Receiver<Done>, limit: Duration) -> Self {
+        Self {
+            cancel: CancellationToken::new(),
+            done,
+            waiters: AtomicUsize::new(0),
+            deadline: Instant::now() + limit + END_GRACE,
+        }
+    }
     #[cfg(test)]
     pub(crate) fn waiters(&self) -> usize {
         self.waiters.load(Ordering::Relaxed)
@@ -134,12 +146,7 @@ impl DockerContainers {
             .await
             .map_err(|error| error.fail())?;
         match &*outcome {
-            Ok(Answer::Rows(rows)) => Ok(ContainersResult {
-                available: true,
-                projects_unavailable: false,
-                reason: None,
-                items: attribute(rows, roots),
-            }),
+            Ok(Answer::Rows(rows)) => Ok(available(rows, roots)),
             Ok(Answer::Missing) => Ok(unavailable(ContainerUnavailableReason::CliMissing)),
             Ok(Answer::Down) => Ok(unavailable(ContainerUnavailableReason::DaemonUnavailable)),
             Err(error) => Err(error.fail()),
@@ -190,15 +197,27 @@ impl DockerContainers {
                 .ok()
                 .and_then(|answer| answer.clone())
                 .ok_or_else(|| ReadError::Internal("join container CLI".into())),
+            _ = tokio::time::sleep_until(waiter.flight.deadline) => Ok(self.let_go(&waiter.flight)),
         }
+    }
+    /// Answers for a read that does not end, so that the next one starts its own process.
+    fn let_go(&self, flight: &Arc<Flight>) -> (Arc<Outcome>, Option<u64>) {
+        let mut cache = lock(&self.cache);
+        let outcome = Arc::new(Err(ReadError::Domain(ContainerError::Timeout)));
+        let read_ms = cache.read_ms;
+        if is_current(&cache, flight) {
+            cache.flight = None;
+            cache.last = Some(Stored {
+                outcome: outcome.clone(),
+                at: Instant::now(),
+                read_ms,
+            });
+        }
+        (outcome, read_ms)
     }
     fn start(&self, cache: &mut Cache) -> Arc<Flight> {
         let (send, done) = watch::channel(None);
-        let flight = Arc::new(Flight {
-            cancel: CancellationToken::new(),
-            done,
-            waiters: AtomicUsize::new(0),
-        });
+        let flight = Arc::new(Flight::new(done, self.list_timeout));
         cache.flight = Some(flight.clone());
         let (docker, own) = (self.clone(), flight.clone());
         tokio::spawn(async move {

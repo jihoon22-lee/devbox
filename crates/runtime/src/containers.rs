@@ -200,12 +200,16 @@ pub(crate) struct DockerRow {
 }
 #[cfg(test)]
 pub(crate) fn parse_ps(bytes: &[u8], roots: &[ProjectRoot]) -> R<ContainersResult> {
-    Ok(ContainersResult {
+    Ok(available(&parse_rows(bytes)?, roots))
+}
+/// The answer of a listing that Docker gave.
+pub(crate) fn available(rows: &[DockerRow], roots: &[ProjectRoot]) -> ContainersResult {
+    ContainersResult {
         available: true,
         projects_unavailable: false,
         reason: None,
-        items: attribute(&parse_rows(bytes)?, roots),
-    })
+        items: attribute(rows, roots),
+    }
 }
 pub(crate) fn parse_rows(bytes: &[u8]) -> R<Vec<DockerRow>> {
     if bytes.len() > OUTPUT_LIMIT {

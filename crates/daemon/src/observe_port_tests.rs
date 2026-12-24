@@ -150,3 +150,47 @@ async fn the_port_list_answers_without_the_projects() {
     assert!(listed.projects_unavailable);
     assert_eq!(listed.containers.state, ContainerReadState::Read);
 }
+
+#[tokio::test]
+async fn a_cancelled_port_list_ends_the_docker_read_nobody_else_waits_for() {
+    for method in ["observe.ports", "observe.port_list"] {
+        let home = tempfile::tempdir().expect("owned fixture");
+        let services = services(home.path(), Some("echo $$ > pid; exec /bin/sleep 60"));
+        let router = crate::routes::router(services);
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let call = tokio::spawn(router.dispatch(
+            method,
+            devbox_protocol::Ctx {
+                channel: 1,
+                cancel: cancel.clone(),
+                streams: None,
+            },
+            serde_json::value::RawValue::from_string("{}".into()).expect("params"),
+        ));
+        let pid = until_some(Duration::from_secs(2), || {
+            std::fs::read_to_string(home.path().join("pid"))
+                .ok()
+                .filter(|pid| pid.ends_with('\n'))
+        })
+        .await;
+        cancel.cancel();
+        call.await.expect("task").expect_err("cancelled");
+        // Well under the 3 seconds of the read's own limit.
+        until_some(Duration::from_secs(1), || {
+            (!Path::new("/proc").join(pid.trim()).exists()).then_some(())
+        })
+        .await;
+    }
+}
+async fn until_some<T>(limit: Duration, ready: impl Fn() -> Option<T>) -> T {
+    tokio::time::timeout(limit, async {
+        loop {
+            if let Some(value) = ready() {
+                return value;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("within the limit")
+}
