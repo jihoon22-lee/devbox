@@ -1,0 +1,4 @@
+/* `data-copying`: from a copy to the next frame, so it is never painted. */
+[data-copying] .mark {
+  display: block;
+}

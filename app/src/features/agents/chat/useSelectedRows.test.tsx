@@ -51,6 +51,10 @@ async function fromTheTop(count: number) {
   await chat.push(...answerRows(301, count));
   return chat;
 }
+const ends = () => {
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection()!;
+  return [anchorNode, anchorOffset, focusNode, focusOffset];
+};
 const refused = () => useToasts.getState().items.map(({ title }) => title);
 const command = (position: number) =>
   row(position, {
@@ -131,6 +135,30 @@ test("a selection across rows is copied whole and in order, also where nothing i
   expect(refused()).toEqual([]);
 });
 
+test("an end row that is cut on the screen says so at the place of the cut", async () => {
+  const lines = (name: string) => Array.from({ length: 100 }, (_, at) => `${name}${at + 1}`).join("\n");
+  const chat = await mountList(
+    page(
+      [
+        row(1, { kind: "answer", text: `앞\n\n\`\`\`\n${lines("a")}\n\`\`\`\n\n뒤`, questions: [] }),
+        row(2, { kind: "command", command: "c", output: { text: lines("o"), leftOut: 0 }, status: "done" }),
+      ],
+      1,
+    ),
+  );
+  fireEvent.click(rowOf(chat, 2)!.querySelector("button[aria-expanded]")!);
+  const output = screen.getByText(/^o61 o62 /).firstChild!;
+  await select(textOf(chat, 1), 0, output, 3);
+  const text = copy()!;
+  // jsdom also copies the buttons.
+  expect(text).toMatch(/a30\s*처음 30줄만 보입니다 · 나머지 70줄(모두 보기 \(100줄\))?\s*뒤/);
+  expect(text).toMatch(/마지막 40줄만 보입니다 · 나머지 60줄(모두 보기 \(100줄\))?\s*o61$/);
+  expect(text).not.toMatch(/a31|o60/);
+  // From behind the place of the cut on, nothing is missing.
+  await select(screen.getByText("뒤").firstChild!, 0, output, 3);
+  expect(copy()).toMatch(/^뒤\n\n(?!.*처음 30줄만)/s);
+});
+
 test("what is selected in one row or beside the list is left to the browser", async () => {
   const chat = await mountList(page(answerRows(1, 20), 1));
   await select(textOf(chat, 18), 0, textOf(chat, 18), 2);
@@ -148,9 +176,17 @@ test("with one end beside the list it is the browser's only while every row betw
   const chat = await mountList(page(answerRows(1, 300), 1));
   // `beside` stands before the list: the rows from the first one on are selected.
   await select(beside.firstChild!, 0, textOf(chat, 298), 1);
+  const before = ends();
   expect(copy()).toBe("");
-  expect(getSelection()!.isCollapsed).toBe(true);
+  // Somebody made it with care, and it may be made whole.
+  expect(ends()).toEqual(before);
   expect(refused()).toEqual(["클립보드에 복사하지 못했습니다"]);
+  // Another list beside this one has already refused it, and said so.
+  const other = (event: Event) => event.preventDefault();
+  document.body.addEventListener("copy", other);
+  copy();
+  document.body.removeEventListener("copy", other);
+  expect(refused()).toHaveLength(1);
   await chat.scrollTo(0);
   await select(beside.firstChild!, 0, textOf(chat, 3), 1);
   expect(copy()).toBeUndefined();
@@ -168,7 +204,7 @@ test("a selection of the whole window over the list is the browser's only while 
   document.body.append(below);
   await select(above.firstChild!, 0, below.firstChild!, 1);
   expect(copy()).toBe("");
-  expect(getSelection()!.isCollapsed).toBe(true);
+  expect(ends()).toEqual([above.firstChild, 0, below.firstChild, 1]);
   expect(refused()).toEqual(["클립보드에 복사하지 못했습니다"]);
   // A press three times on a text ends at the start of the next one: no text of the list is selected.
   await select(above.firstChild!, 0, chat.log().querySelector("[data-row]")!, 0);
@@ -201,7 +237,9 @@ test("a selection whose first row is no longer held is dropped", async () => {
 });
 
 test("a drag that ends beside the list ends at its edge", async () => {
-  const chat = await mountList(page(answerRows(1, 20), 1));
+  // The first rows that are drawn take no room.
+  const blank = Array.from({ length: 16 }, (_, at) => row(at + 1, { kind: "thinking", text: " " }));
+  const chat = await mountList(page([...blank, ...answerRows(17, 20)], 1));
   const beside = document.body.appendChild(document.createElement("p"));
   beside.textContent = "아래";
   const looked: number[][] = [];
@@ -212,7 +250,9 @@ test("a drag that ends beside the list ends at its edge", async () => {
       return { offsetNode: textOf(chat, 20), offset: 2 };
     },
   });
-  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 50, 400, 600));
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    return this.hasAttribute("hidden") ? new DOMRect() : new DOMRect(10, 50, 400, 600);
+  });
   fireEvent.pointerDown(rowOf(chat, 18)!, { button: 0 });
   await select(textOf(chat, 18), 0, beside.firstChild!, 1);
   fireEvent(beside, new MouseEvent("pointerup", { bubbles: true, clientX: 100, clientY: 900 }));

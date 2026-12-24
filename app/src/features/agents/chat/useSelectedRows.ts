@@ -23,8 +23,8 @@ function endInside(list: HTMLElement, { clientX, clientY }: PointerEvent) {
   if (!selection || rowOf(list, selection.anchorNode) === undefined) return;
   if (rowOf(list, selection.focusNode) !== undefined) return;
   const { top, bottom } = list.getBoundingClientRect();
-  // Without the scroll bar.
-  const row = list.querySelector("[data-row]")!.getBoundingClientRect();
+  // Without the scroll bar. A row without text has no box.
+  const row = list.querySelector("[data-row]:not([hidden])")!.getBoundingClientRect();
   const y = between(clientY, top + 1, bottom - 1);
   // A button may lie over the list at its right.
   for (const x of [between(clientX, row.left + 1, row.right - 1), row.left + 1]) {
@@ -117,6 +117,8 @@ export function useCopiedRows(
     const copy = (event: ClipboardEvent) => {
       const box = list.current;
       const selection = getSelection();
+      // Answered: by an editor, or by another list that the selection also reaches.
+      if (event.defaultPrevented) return;
       if (!box || !selection || selection.isCollapsed || !event.clipboardData) return;
       const range = selection.getRangeAt(0);
       if (!textInside(box, range)) return;
@@ -137,8 +139,7 @@ export function useCopiedRows(
         if (text === undefined) throw new Error("Rows between the ends are not drawn");
         event.clipboardData.setData("text/plain", text);
       } catch {
-        // A part of it must not pass for all of it.
-        selection.removeAllRanges();
+        // A part of it must not pass for all of it. The clipboard and the selection stay as they were.
         useToasts.getState().push({ tone: "warn", title: "클립보드에 복사하지 못했습니다" });
       }
     };

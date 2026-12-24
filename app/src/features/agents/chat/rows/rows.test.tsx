@@ -184,7 +184,10 @@ describe("what is under the line", () => {
     expect(shown()).toBe(lines(41).slice(2));
     const more = screen.getByRole("button", { name: "모두 보기 (41줄)" });
     expect(more).toHaveAttribute("data-more");
+    // For a copy: the button says it on the screen.
+    expect(screen.getByText("마지막 40줄만 보입니다 · 나머지 1줄")).not.toBeVisible();
     fireEvent.click(more);
+    expect(screen.queryByText(/줄만 보입니다/)).not.toBeInTheDocument();
     expect(shown()).toBe(lines(41));
     expect(screen.queryByRole("button", { name: /모두 보기/ })).not.toBeInTheDocument();
     // Taken off the screen and drawn again it is as the reader left it.
@@ -368,7 +371,9 @@ describe("ChatDiff", () => {
       expect(drawn(view)).toHaveLength(40);
       const more = screen.getByRole("button", { name: "모두 보기 (6000줄)" });
       expect(more).toHaveAttribute("data-more");
+      expect(screen.getByText("처음 40줄만 보입니다 · 나머지 5,960줄")).not.toBeVisible();
       fireEvent.click(more);
+      expect(screen.queryByText(/줄만 보입니다/)).not.toBeInTheDocument();
       expect(drawn(view)).toHaveLength(6000);
       expect(view.container.querySelectorAll("[data-group]")).toHaveLength(120);
       expect(view.container).not.toHaveTextContent("줄까지만");

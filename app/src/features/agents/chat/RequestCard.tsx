@@ -16,9 +16,10 @@ import { useKept } from "../../../workbench/kept";
 import { toAnswer } from "./answer";
 import { CardButton } from "./CardButton";
 import s from "./Chat.module.css";
-import { changeText, choiceLabel } from "./chatText";
+import { changeText, choiceLabel, INCOMPLETE } from "./chatText";
 import type { Feed } from "./feed";
 import { QuestionForm } from "./QuestionForm";
+import { LeftOut } from "./rows/Output";
 import { asRpcError } from "./submission";
 import { useConversation } from "./useFeed";
 import { useStillness } from "./useStillness";
@@ -95,7 +96,7 @@ function Asked({ ask, form }: { ask: ChatAsk; form: boolean }) {
               <span>
                 {changeText(file.change)} {file.path}
               </span>
-              {file.leftOut > 0 && <p className={s.note}>가운데 {Math.ceil(file.leftOut / 1024)}KB를 줄였습니다</p>}
+              <LeftOut bytes={file.leftOut} />
               <div className={s.code}>{file.diff}</div>
             </li>
           ))}
@@ -211,7 +212,7 @@ function Answers({
     failure?.code === "agents.answer_invalid" ? (failure.detail as { field?: string } | undefined)?.field : undefined;
   return (
     <div ref={box}>
-      {!complete && <p className={s.note}>내용을 모두 보일 수 없어 거절만 할 수 있습니다.</p>}
+      {!complete && <p className={s.note}>{INCOMPLETE}</p>}
       {complete && ask.type === "question" && ask.fields.length > 0 ? (
         <QuestionForm
           keep={`chat.form:${chat.task}:${body.id}`}

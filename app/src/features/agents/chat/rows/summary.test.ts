@@ -1,5 +1,5 @@
 import type { ChatFile, ChatItemBody } from "../../../../rpc/gen/rpc";
-import { changed, commandLine, firstLine, indented, runOf, startsOpen, tail, toolSubject } from "./summary";
+import { changed, commandLine, endText, firstLine, indented, runOf, startsOpen, tail, toolSubject } from "./summary";
 
 const file = (diff: string, over: Partial<ChatFile> = {}): ChatFile => ({
   path: "a.ts",
@@ -127,4 +127,17 @@ test("tail is the end of a text: 40 lines, and no more than 8,000 characters", (
   const halves = tail(`x${"😀".repeat(4000)}y`);
   expect(halves.shown).toBe(`${"😀".repeat(3999)}y`);
   expect(tail("")).toEqual({ shown: "", lines: 0, cut: false });
+});
+
+test("what is said of the end of an output counts the lines that are not all there", () => {
+  const said = (text: string) => endText(text, tail(text));
+  const lines = (count: number) => Array.from({ length: count }, (_, at) => String(at + 1)).join("\n");
+  expect(said(lines(100))).toBe("마지막 40줄만 보입니다 · 나머지 60줄");
+  expect(said(`${lines(1100)}\n`)).toBe("마지막 40줄만 보입니다 · 나머지 1,060줄");
+  // Of the first line that is shown only its end is there.
+  expect(said(`1\n${"x".repeat(9000)}\n3\n4`)).toBe("마지막 2줄만 보입니다 · 나머지 2줄");
+  // Exactly from the start of a line on.
+  expect(said(`1\n${"x".repeat(7998)}\n3`)).toBe("마지막 2줄만 보입니다 · 나머지 1줄");
+  expect(said("x".repeat(9000))).toBe("마지막 줄의 끝만 보입니다");
+  expect(said(`1\n2\n${"x".repeat(9000)}`)).toBe("마지막 줄의 끝만 보입니다 · 나머지 2줄");
 });

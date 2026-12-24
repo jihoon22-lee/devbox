@@ -33,7 +33,10 @@ describe("CodeBlock", () => {
     expect(shown(first.container)).toBe(30);
     const more = screen.getByRole("button", { name: "모두 보기 (41줄)" });
     expect(more).toHaveAttribute("data-more");
+    // For a copy: the button says it on the screen.
+    expect(screen.getByText("처음 30줄만 보입니다 · 나머지 11줄")).not.toBeVisible();
     fireEvent.click(more);
+    expect(screen.queryByText(/줄만 보입니다/)).not.toBeInTheDocument();
     expect(shown(first.container)).toBe(41);
     first.unmount();
     expect(shown(render(block({ code: lines(41) }, opened)).container)).toBe(41);

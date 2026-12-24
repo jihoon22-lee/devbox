@@ -3,6 +3,7 @@ import type { ChatFile } from "../../../../rpc/gen/rpc";
 import { DiffView } from "../../../../ui";
 import { type DiffFile, groupsOf, parseUnifiedDiff } from "../../../../ui/diff";
 import s from "../Chat.module.css";
+import { cutText } from "../chatText";
 import { useOpened } from "../opened";
 import { LeftOut, More } from "./Output";
 
@@ -97,7 +98,7 @@ export function ChatDiff({
       )}
       {total > limit &&
         (lines === undefined ? (
-          <More lines={total} onClick={() => setAll(true)} />
+          <More lines={total} cut={cutText("처음", limit, total - limit)} onClick={() => setAll(true)} />
         ) : (
           <p className={s.note}>변경 내용이 길어 {lines.toLocaleString("ko")}줄까지만 표시합니다.</p>
         ))}

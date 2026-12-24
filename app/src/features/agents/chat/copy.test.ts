@@ -109,6 +109,52 @@ test.each(table)("the text of a row: %s", (_name, body, folded, whole) => {
   expect(rowText(body, true)).toBe(whole);
 });
 
+const cutOutput = { text: "앞\n…\n뒤", leftOut: 2048 };
+const emptied = { ...edit, diff: "", leftOut: 120_000 };
+const cutRequest = (ask: Extract<ChatItemBody, { kind: "request" }>["ask"]): ChatItemBody => ({
+  kind: "request",
+  id: "q",
+  ask,
+  answers: [],
+  complete: false,
+  state: { type: "open" },
+});
+const incomplete: [string, ChatItemBody, whole: string][] = [
+  [
+    "command",
+    { kind: "command", command: "ls", output: cutOutput, status: "done" },
+    "$ ls\n가운데 2KB를 줄였습니다\n앞\n…\n뒤",
+  ],
+  [
+    "tool",
+    { kind: "tool", name: "x", input: "", output: cutOutput, status: "done" },
+    "x\n가운데 2KB를 줄였습니다\n앞\n…\n뒤",
+  ],
+  [
+    "preparation",
+    { kind: "preparation", output: cutOutput, status: "done" },
+    "준비 명령\n가운데 2KB를 줄였습니다\n앞\n…\n뒤",
+  ],
+  [
+    "a change of which nothing is left",
+    { kind: "files", files: [emptied, move], more: 0, status: "done" },
+    "수정 src/a.ts\n가운데 118KB를 줄였습니다\n이동 → c.ts b.ts",
+  ],
+  [
+    "request of a permission",
+    cutRequest({ type: "permission", action: "files", subject: "src/a.ts", files: [emptied] }),
+    "파일을 바꾸려고 합니다\nsrc/a.ts\n수정 src/a.ts\n가운데 118KB를 줄였습니다\n답을 기다립니다\n내용을 모두 보일 수 없어 거절만 할 수 있습니다.",
+  ],
+  [
+    "request of an answer",
+    cutRequest({ type: "question", text: "어디?", fields: [] }),
+    "어디?\n답을 기다립니다\n내용을 모두 보일 수 없어 거절만 할 수 있습니다.",
+  ],
+];
+test.each(incomplete)("a text that is not all there says so, as the screen does: %s", (_name, body, whole) => {
+  expect(rowText(body, true)).toBe(whole);
+});
+
 const command: ChatItemBody = { kind: "command", command: "ls", output: output("출력"), status: "done" };
 const none = new Map<string, unknown>();
 

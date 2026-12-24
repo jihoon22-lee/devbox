@@ -1,6 +1,7 @@
 import type { SyntaxNode } from "@lezer/common";
 import { memo, useMemo } from "react";
 import { Button } from "../../../../ui";
+import { cutText } from "../chatText";
 import { useOpened } from "../opened";
 import { type Draw, inline } from "./inline";
 import s from "./Markdown.module.css";
@@ -92,8 +93,6 @@ const More = memo(function More({
   );
 });
 
-const count = (value: number) => value.toLocaleString("ko-KR");
-
 export function TableBlock({
   block,
   open,
@@ -157,9 +156,7 @@ export function TableBlock({
       {asText && <div className={s.text}>{asText}</div>}
       {remaining > 0 && (
         <div className={s.head}>
-          <span data-selectable>
-            처음 {count(rows.length + shown)}줄만 보입니다 · 나머지 {count(remaining)}줄
-          </span>
+          <span data-selectable>{cutText("처음", rows.length + shown, remaining)}</span>
           {open ? (
             <span>전체는 답변이 끝난 뒤에 볼 수 있습니다</span>
           ) : (

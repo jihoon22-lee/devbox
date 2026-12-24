@@ -22,6 +22,16 @@ export function openTail(text: string): { text: string; cut: boolean } {
   return { text: text.slice(from), cut: true };
 }
 
+const counted = (value: number) => value.toLocaleString("ko-KR");
+/** Only the first or the last lines of a text are there. */
+export const cutText = (which: "처음" | "마지막", shown: number, rest: number) =>
+  `${which} ${counted(shown)}줄만 보입니다 · 나머지 ${counted(rest)}줄`;
+/** What the daemon took out of the middle of a text. `undefined`: nothing. */
+export const leftOutText = (bytes: number) =>
+  bytes > 0 ? `가운데 ${Math.ceil(bytes / 1024)}KB를 줄였습니다` : undefined;
+/** A request of which not everything is here. */
+export const INCOMPLETE = "내용을 모두 보일 수 없어 거절만 할 수 있습니다.";
+
 type Words = { title: string; next: string; text?: string };
 
 /** `popout`: a popout window has [주 창에서 열기] where the main window has the buttons of a new task. */

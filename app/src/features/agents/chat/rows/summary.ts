@@ -1,6 +1,7 @@
 // What the folded line of a row says. Characters are shown as the tool or the daemon wrote them: an escaped one
 // is never turned into the real one, which could reorder or hide what stands beside it.
 import type { ChatFile, ChatItemBody } from "../../../../rpc/gen/rpc";
+import { cutText } from "../chatText";
 
 const LINE = 200;
 const TAIL_LINES = 40;
@@ -158,4 +159,12 @@ export function tail(text: string): { shown: string; lines: number; cut: boolean
     if (isSecondHalf(text.charCodeAt(from))) from++;
   }
   return { shown: text.slice(from), lines, cut: from > 0 };
+}
+
+/** Which lines of an output are in its `tail`. Of the first one it may have only the end. */
+export function endText(text: string, { shown, lines }: ReturnType<typeof tail>): string {
+  const partly = text[text.length - shown.length - 1] !== "\n";
+  const whole = tail(shown).lines - (partly ? 1 : 0);
+  if (whole > 0) return cutText("마지막", whole, lines - whole);
+  return lines > 1 ? `마지막 줄의 끝만 보입니다 · 나머지 ${lines - 1}줄` : "마지막 줄의 끝만 보입니다";
 }

@@ -1,6 +1,6 @@
 // The text of rows for the clipboard. A row that is not drawn has no text on the screen, so it is made from what is stored.
-import type { ChatAsk, ChatFile, ChatItemBody, TimelineItem } from "../../../rpc/gen/rpc";
-import { changeText, noticeText } from "./chatText";
+import type { ChatAsk, ChatFile, ChatItemBody, ChatOutput, TimelineItem } from "../../../rpc/gen/rpc";
+import { changeText, INCOMPLETE, leftOutText, noticeText } from "./chatText";
 import { COMPACTION, isBlank } from "./ItemView";
 import { stateLine, TITLE } from "./RequestCard";
 import { positionOf } from "./rowPlace";
@@ -8,9 +8,11 @@ import { commandLine, firstLine, indented, startsOpen, toolName } from "./rows/s
 
 const lines = (...parts: (string | undefined)[]) => parts.filter(Boolean).join("\n");
 
+const outputLines = ({ text, leftOut }: ChatOutput) => lines(leftOutText(leftOut), text);
+
 const fileLines = (files: ChatFile[], whole: boolean) =>
-  files.map(({ change, path, diff }) =>
-    lines(`${changeText(change)} ${path}`, whole ? diff.replace(/\n$/, "") : undefined),
+  files.map(({ change, path, diff, leftOut }) =>
+    lines(`${changeText(change)} ${path}`, ...(whole ? [leftOutText(leftOut), diff.replace(/\n$/, "")] : [])),
   );
 
 /** What is asked, and what else its card says about it. */
@@ -35,20 +37,20 @@ export function rowText(body: ChatItemBody, whole: boolean): string {
       return whole ? body.text : "생각";
     case "command": {
       const command = commandLine(body.command);
-      return whole ? lines(`$ ${command}`, body.output.text) : `$ ${firstLine(command)}`;
+      return whole ? lines(`$ ${command}`, outputLines(body.output)) : `$ ${firstLine(command)}`;
     }
     case "tool":
-      return whole ? lines(toolName(body), indented(body.input), body.output.text) : toolName(body);
+      return whole ? lines(toolName(body), indented(body.input), outputLines(body.output)) : toolName(body);
     case "files":
       return lines(...fileLines(body.files, whole), body.more > 0 ? `외 ${body.more}개` : undefined);
     case "request": {
       const { asked, more } = askLines(body.ask);
-      return lines(asked, whole ? more : undefined, stateLine(body.state));
+      return lines(asked, whole ? more : undefined, stateLine(body.state), body.complete ? undefined : INCOMPLETE);
     }
     case "compaction":
       return COMPACTION[body.status];
     case "preparation":
-      return whole ? lines("준비 명령", body.output.text) : "준비 명령";
+      return whole ? lines("준비 명령", outputLines(body.output)) : "준비 명령";
     case "notice":
       return noticeText(body);
     case "hidden":
