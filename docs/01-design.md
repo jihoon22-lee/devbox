@@ -473,6 +473,7 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
   - R6: 재연결 순서는 `Welcome` → 구독 재등록 응답 대기 → 활성 쿼리 전부 다시 조회다.
   - R7: 데몬은 커밋 뒤에만 이벤트를 낸다.
   - R8: 관찰 시각(`observedMs`·`lastSyncedMs` 등)만 바뀐 상태는 rev를 올리지 않고 `*.changed`도 내지 않는다. 관찰 시각은 상태 표시용 별도 필드로만 보낸다(CV-F07).
+- **예외: 대화.** 대화의 항목과 상태는 공용 훅이 아니라 작업마다 하나인 `Feed`가 읽는다(`app/src/features/agents/chat/feed.ts`). 화면이 행마다 알림을 받아, 글 한 조각에 그 행 하나만 다시 그리려는 것이다. `agents.timeline`·`agents.conversation`을 따로 조회하지 않는다.
 - 폴링은 기본적으로 쓰지 않는다. 이벤트 원천이 없는 관찰 대상(포트·프로세스·WSL 자원)만, 화면이 보일 때 2–5초 간격으로 조회한다. 창을 트레이로 닫거나 최소화한 동안은 보이지 않는 것으로 보고, 다시 보이면 곧바로 한 번 조회한다.
 
 ### 5.6 dev-gateway
@@ -531,7 +532,8 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
 ### 6.4 WebView
 
 - CSP: `default-src 'self'`.
-- Markdown은 데몬에서 `pulldown-cmark` + `ammonia`로 살균한 HTML만 받는다.
+- 노트와 문서의 Markdown은 데몬에서 `pulldown-cmark` + `ammonia`로 살균한 HTML만 받는다.
+- 대화 답변의 Markdown은 화면이 글에서 React 요소로만 그린다. 글 속의 HTML은 글자 그대로 보인다. 주소는 http·https만 앱 밖에서 열고, 원격 이미지는 불러오지 않는다.
 - Mermaid는 `securityLevel: "strict"`로 렌더한다. 원격 이미지는 막는다.
 
 ### 6.5 첫 실행과 장애 상태 화면
@@ -643,7 +645,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 
 | 섹션 | 목록과 칸 | 핵심 동작 |
 |---|---|---|
-| 에이전트 | [목록 \| 격자] 전환. 칸: 작업 상세, 격자. 목록: 긴급순 그룹(입력 대기·실패·검토 대기·실행 중·준비 중·닫힘 24시간), 행에 hook 메시지 한 줄. 상세: 머리줄(작업·프로젝트·폴더·브랜치·도구·상태·경과·CPU·메모리·토큰·뒤처짐) + 동작 버튼 + 탭(터미널·파일·변경·커밋·실행·지시. 기준 브랜치가 없는 작업은 커밋·실행이 없고 변경이 폴더 보기다) + 지시 작성란(Enter 줄바꿈, Ctrl+Enter 보내기). 새 작업 창: 도구·위치(독립 폴더·폴더 선택·프로젝트·작업 폴더)·지시문, 접힌 [자세히]. 처음 위치는 활성 칸의 폴더이고, 없으면 조회 범위가 프로젝트일 때 그 작업 폴더, 아니면 독립 폴더. 초안은 성공할 때까지 남긴다 | 새 작업(Ctrl+Shift+N), 다음 입력 대기로(Ctrl+Shift+J), 이어서 지시, 테스트 실행, 기준 반영, 병합▾·PR·폐기, 세션 끝내기, 프로젝트로 등록, 현재 범위만, 재개, 새 창 |
+| 에이전트 | [목록 \| 격자] 전환. 칸: 작업 상세, 격자. 목록: 긴급순 그룹(입력 대기·실패·검토 대기·실행 중·준비 중·닫힘 24시간), 행에 hook 메시지 한 줄. 상세: 머리줄(작업·프로젝트·폴더·브랜치·도구·상태·경과·CPU·메모리·토큰·뒤처짐) + 동작 버튼 + 탭(터미널·파일·변경·커밋·실행·지시. 기준 브랜치가 없는 작업은 커밋·실행이 없고 변경이 폴더 보기다) + 지시 작성란(Enter 줄바꿈, Ctrl+Enter 보내기). 대화로 하는 작업의 [대화] 탭: 머리(설정·문맥·폴더), 대화 목록, 승인·질문 카드, 도구가 띄운 작업, 상태 줄, 예약, 요청 줄, 작성칸. 새 작업 창: 도구·위치(독립 폴더·폴더 선택·프로젝트·작업 폴더)·지시문, 접힌 [자세히]. 처음 위치는 활성 칸의 폴더이고, 없으면 조회 범위가 프로젝트일 때 그 작업 폴더, 아니면 독립 폴더. 초안은 성공할 때까지 남긴다 | 새 작업(Ctrl+Shift+N), 다음 입력 대기로(Ctrl+Shift+J), 이어서 지시, 테스트 실행, 기준 반영, 병합▾·PR·폐기, 세션 끝내기, 프로젝트로 등록, 현재 범위만, 재개, 새 창 |
 | 터미널 | 목록: 조회 범위의 터미널(이름·폴더로 찾기). 칸: 셸(tmux 세션), 폴더 보기 | 새 터미널, 분할, 프로젝트 연결 바꾸기, 이 폴더 보기(읽기 전용 파일·변경), 분리 창, 검색, 선택을 변환 도구로 |
 | 실행 | 목록: 서비스·작업·예약·컨테이너 그룹(상태 점. 컨테이너 그룹은 현재 프로젝트의 컨테이너 + 접힌 '다른 컨테이너'). 목록 위 [포트 목록]·[프로세스 목록]·[사용자 서비스]·[WSL 리소스]. 칸: 실행의 로그(가상 스크롤, 시각·스트림 열) + 위쪽 포트·자원 칩, 컨테이너, 시스템 상태 | 시작·중지·재시작, 로그 검색·필터·소스 병합, 포트 열기·점유 종료, 문제 이동 |
 | 소스 | 목록 위 [파일 \| 변경 \| 브랜치] 전환. 칸: 파일마다 편집기, 프로젝트마다 Git 도구(비교·커밋 기록·브랜치·충돌 해결) | 파일 편집, stage/commit/push, 충돌 해결, 정리, 미리보기 |
@@ -680,7 +682,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 - 기본: Button·IconButton·Toolbar(넘침 메뉴)·Tabs·SplitPane·Tree·VirtualList·DataTable(가상 스크롤·고정 헤더)
 - 대화·알림: Dialog·ConfirmDialog·Popover·Menu·ContextMenu·Tooltip·Toast(되돌리기)·Banner·NotificationCenter
 - 표시: Badge·StatusDot·Kbd·EmptyState·ErrorState·Skeleton·Progress·PathLabel·Timeline
-- 입력: Field·TextArea(자동 높이)·Select·Combobox·Checkbox·Radio·Switch·SegmentedControl·KeyValueEditor
+- 입력: Field·TextArea(자동 높이)·Select·ChoiceMenu(설명이 붙는 선택 목록)·Combobox·Checkbox·Radio·Switch·SegmentedControl·KeyValueEditor
 - 복합: CommandPalette·DiffView(공용)·TerminalView(연결 상태 덮개 포함)
 
 **상태 표시:** loading(300ms 넘을 때만 스켈레톤)·empty(주 동작 하나)·error(제목 + 다음 행동)·stale(마지막 갱신 시각)·disconnected·forced-colors 대응·reduced-motion 존중.
@@ -694,6 +696,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 - **배치:** 탭·칸의 배치는 store 하나(`workbench/store.ts`)가 갖고 주 창이 `localStorage`의 `devbox.workbench`(버전 1)에 저장한다. 임시 탭과 빈 칸은 저장하지 않는다. 읽지 못하는 값은 옮겨 두고 알린다. 옛 배치(1.0.5의 터미널 배치와 현재 프로젝트의 파일 탭·실행)는 새 키가 없을 때 한 번 가져오고 옛 키는 읽기만 한다. [프로젝트별 작업 환경 기억]을 끄면 셸 칸만 저장한다.
 - **대상을 여는 길:** `openTarget`(사용자), `openFromOutside`(알림·딥 링크·다른 창. 대화상자·메뉴가 열려 있거나 한글을 조합하는 중이면 뒤 탭), `closeTargets`(문서는 저장 선택을 거친다). 사용자가 방금 한 동작만 초점을 옮긴다.
 - **문서 한 칸:** 한 문서는 창 안에서 칸 하나만 가진다. 같은 문서를 다시 열면 그 칸으로 가고, 칸을 닫을 때 아래의 저장 선택을 거친다.
+- **대화:** 작업마다 `Feed` 하나가 항목과 상태를 갖는다(§5.5). 읽던 자리는 작업마다 `localStorage`에 남긴다(주 창과 분리 창을 따로, 최근 100개). 초안은 창끼리 `localStorage`로 나눈다. 창은 자기가 바꾼 작업의 것만 쓰고, 다른 창의 변경은 자기 글이 앞서 저장된 것과 같고 한글을 조합하는 중이 아닐 때만 받는다. 여기서 쓴 글이 이긴다.
 - **라우팅:** TanStack Router(타입 있는 경로). 분리 창은 자기 경로(`/popout/…`)를 별도 창에서 연다.
 - **문서(노트·코드 파일):** 공통 `DocumentStore`가 소유한다.
   - **편집 lease:** 같은 문서는 데몬의 편집 lease를 가진 한 창에서만 편집한다(`documents.claim{path} → {leaseId, rev, text, journal?}`). 다른 창은 읽기 전용으로 보여 주고 [여기로 가져오기]를 제공한다. 저장과 저널 쓰기는 `leaseId`와 `baseRev`로 CAS한다.
@@ -750,8 +753,8 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 - 레지스트리 하나에 범위(전역·앱·섹션·터미널·편집기)와 함께 정의한다. 설정 화면에서 충돌을 검사한다.
 
 **IME**
-- 조합 중 Enter는 무시한다.
-- 제출 단축키(Ctrl+Enter)는 `compositionend` 뒤 한 번 실행한다.
+- 지시를 쓰는 입력란의 Enter·Tab·Esc는 `composeKey` 하나가 정한다. 한 번 누름에 한 가지 일만 한다. 누른 채 되풀이되는 키는 보내지도 고르지도 않는다.
+- 조합을 끝내는 Enter는 글자만 확정한다. 조합 중에 누른 Ctrl+Enter는 `compositionend` 뒤 한 번 보낸다.
 - 에이전트 지시는 xterm이 아니라 작성란에서 받고 bracketed paste로 보낸다.
 
 | 기능 | 기본값 |
@@ -773,7 +776,8 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 | 일일 기록 | Ctrl+Alt+D |
 | 검색 | 터미널 포커스면 터미널 검색, 그 밖에서는 통합 검색 (Ctrl+Shift+F) |
 | 확대·축소 | 터미널 포커스면 글꼴, 그 밖에서는 UI 배율 (Ctrl+= / Ctrl+-) |
-| 보내기 | Ctrl+Enter (CodeMirror에는 `Prec.highest`로 등록) |
+| 보내기 | Ctrl+Enter (CodeMirror에는 `Prec.highest`로 등록). [Enter로 보내기](기본 꺼짐)를 켜면 지시를 쓰는 곳에서 Enter도 보내고 Shift+Enter가 줄바꿈 |
+| 답변 중단 | Ctrl+Shift+X (현재 칸의 대화. 중단할 답변이 없으면 셸·편집기가 키를 받는다) |
 | 되돌리기 알림 실행 | 입력란 밖에서 Ctrl+Z (10초) |
 | 전역: 팔레트 | Ctrl+Alt+Space (개발 빌드는 Ctrl+Alt+Shift+Space) |
 | 전역: 빠른 캡처 | Ctrl+Alt+N (개발 빌드는 Ctrl+Alt+Shift+N) |
@@ -793,6 +797,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 - 영역 전체가 실패하면 ErrorState를 보인다.
 - 칸마다, 그리고 왼쪽 목록에 React 오류 경계(`SectionBoundary`)를 둔다. 한 곳의 그리기 오류가 다른 칸이나 열린 문서의 초안을 지우지 않고, ErrorState에 [다시 시도]와 함께 칸은 [닫기], 목록은 [다른 섹션으로]를 준다. 비동기·이벤트 오류는 경계가 잡지 않으므로 위 규칙(토스트·결과 확인 필요)을 따른다(AR U07).
 - 결과를 모르는 mutation은 "결과 확인 필요"로 표시한다.
+- 대화에서 지금 보낼 수 있는지와 으뜸 단추가 무엇인지는 상태 표 하나(`chatStatus`)가 정한다. 상태 줄, 예약, 요청 줄, 작성칸은 그 답을 그리기만 한다.
 
 **정합성 규칙(CV·AR 결함의 근본 원인, 08 §8.2)**
 
@@ -1034,7 +1039,7 @@ CV·AR이 확정한 v0.9.0 결함을 새 구조에서 어떻게 막는지 적는
 |---|---|---|---|
 | L1 | Rust 단위: 도메인 순수 로직, `mux` 라우팅, 이식한 기존 테스트 | Linux | 매 PR |
 | L2 | 데몬 통합: `DEVBOX_INSTANCE=test-<난수>`로 실제 git·tmux·systemd user에서 데몬을 띄워 RPC 시나리오 실행 | Linux(WSL·CI) | 매 PR |
-| L3 | 화면 E2E: Playwright(Chromium) + dev-gateway + 실제 데몬. 섹션당 대표 여정 3–5개, 병렬. 전체 40개 이하가 목표였으나 넘어서 지금 67개다. 새 기능은 여정 하나만 더하고 나머지는 L1·L2에서 본다 | Linux | 매 PR 전부 |
+| L3 | 화면 E2E: Playwright(Chromium) + dev-gateway + 실제 데몬. 섹션당 대표 여정 3–5개, 병렬. 전체 40개 이하가 목표였으나 넘어서 지금 67개<!-- 6.17 -->다. 새 기능은 여정 하나만 더하고 나머지는 L1·L2에서 본다 | Linux | 매 PR 전부 |
 | L4 | Windows: `crates/win` 단위 테스트, 앱 빌드, self-check | Windows CI | 태그, 수동 실행, `app/src-tauri/**`·`crates/win/**`를 바꾼 PR |
 | L5 | 에이전트 Windows CI 설치본 스모크 | Windows(WSL에서 절대 경로 PowerShell 호출) | S1부터 하위 프로젝트마다 PR 전 1회. 사용자 실사용은 기능 완성 뒤 기본, S2 뒤 선택적 조기 사용 |
 
