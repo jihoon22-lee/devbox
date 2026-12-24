@@ -2,7 +2,7 @@ use super::apply::{Change, apply};
 use super::apply_fixture::event;
 use super::launch::{
     CallError, LaunchError, call_tool, ends_elsewhere, open_of, opened_with, raise_generation,
-    recalled,
+    recalled, unusable,
 };
 use super::model::*;
 use super::test_fixture::Fixture;
@@ -337,6 +337,17 @@ fn arguments_that_would_not_reach_the_tool_are_seen() {
     }
     assert!(ends_elsewhere(Family::Synthetic, "python3 tool.py && true"));
     assert!(!ends_elsewhere(Family::Synthetic, "python3 tool.py"));
+}
+
+#[test]
+fn a_command_no_conversation_can_be_opened_with_says_why() {
+    let why = |command: &str| unusable(Family::Omp, command);
+    assert_eq!(why("omp --verbose"), None);
+    let chained = why("./omp && true").expect("two reasons, and the first of them");
+    assert!(chained.contains("이어져"), "{chained}");
+    let misplaced = why("./omp").expect("a reason");
+    assert!(misplaced.contains("시작한 폴더"), "{misplaced}");
+    assert_eq!(unusable(Family::Pi, "./pi"), None);
 }
 
 /// How the generation before was opened says nothing about the files that are there now.

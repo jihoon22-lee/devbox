@@ -29,12 +29,7 @@ impl Codex {
             .canonicalize()
             .expect("scripted Codex");
         let fake = devbox_core::sh_quote(fake.to_str().expect("UTF-8 path"));
-        // Not the `PATH` of this test: an installed Codex may be on it.
-        let bin = user.join("bin");
-        let path = format!("{}:/usr/bin:/bin", bin.display());
-        // The login shell that looks a tool up sets `PATH` anew.
-        std::fs::write(user.join(".profile"), format!("PATH=\"{path}\"\n")).expect("profile");
-        chat.daemon.extra_env.push(("PATH".into(), path));
+        chat.without_installed_tools();
         chat.daemon
             .extra_env
             .push(("CODEX_HOME".into(), home.display().to_string()));

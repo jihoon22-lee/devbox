@@ -29,7 +29,9 @@ pub(crate) fn chat_family(profile: &ToolProfile) -> Option<Family> {
         Hooks::Synthetic => Some(Family::Synthetic),
         Hooks::Opencode => Some(Family::OpenCode),
         Hooks::Antigravity => Some(Family::Antigravity),
-        Hooks::Pi | Hooks::Omp | Hooks::None => None,
+        Hooks::Pi => Some(Family::Pi),
+        Hooks::Omp => Some(Family::Omp),
+        Hooks::None => None,
     }
 }
 
@@ -190,7 +192,7 @@ fn entry(value: &toml::Value) -> Result<ToolProfile, String> {
 mod tests {
     use super::*;
     #[test]
-    fn five_tools_can_hold_a_conversation() {
+    fn every_known_tool_can_hold_a_conversation() {
         let family = |hooks| {
             let mut profile = builtin().remove(0);
             profile.hooks = hooks;
@@ -201,9 +203,9 @@ mod tests {
         assert_eq!(family(Hooks::Synthetic), Some(Family::Synthetic));
         assert_eq!(family(Hooks::Opencode), Some(Family::OpenCode));
         assert_eq!(family(Hooks::Antigravity), Some(Family::Antigravity));
-        for hooks in [Hooks::Pi, Hooks::Omp, Hooks::None] {
-            assert_eq!(family(hooks), None, "{hooks:?}");
-        }
+        assert_eq!(family(Hooks::Pi), Some(Family::Pi));
+        assert_eq!(family(Hooks::Omp), Some(Family::Omp));
+        assert_eq!(family(Hooks::None), None);
     }
 
     #[test]

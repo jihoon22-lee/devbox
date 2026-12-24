@@ -42,14 +42,9 @@ impl AcpChat {
     /// A daemon that is not launched yet.
     pub fn new(tool: Acp) -> Self {
         let mut chat = Chat::new();
-        let user = chat.daemon.home.path().to_path_buf();
-        let dir = user.join("scripted");
+        let dir = chat.daemon.home.path().join("scripted");
         std::fs::create_dir(&dir).expect("folder of the scripted tool");
-        // Not the `PATH` of this test: an installed tool may be on it.
-        let path = format!("{}:/usr/bin:/bin", user.join("bin").display());
-        // The login shell that looks a tool up sets `PATH` anew.
-        std::fs::write(user.join(".profile"), format!("PATH=\"{path}\"\n")).expect("profile");
-        chat.daemon.extra_env.push(("PATH".into(), path));
+        chat.without_installed_tools();
         let fake = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../harness/fixtures/acp/fake-acp.py")
             .canonicalize()

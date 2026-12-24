@@ -3,19 +3,22 @@
 
 `$PI_CODING_AGENT_DIR/fake.json` is its script, every field optional:
   signedIn (bool), models ([{provider, id}]), openDialogs ([request fields]),
-  delays ({command: seconds}), errors ({command: message}).
+  delays ({command: seconds}), errors ({command: message}), version (text),
+  dies (text: it says this and ends).
 What it gets goes to `fake-received.jsonl` in the same folder.
 
 The text of an instruction picks what a run does: "run: <command>", "patch: <file>", "ask",
-"back: <command>", "/jobs kill <id>", "slow: <seconds>", "fail: <400|500>", "compact",
-"/hello"; anything else is echoed.
+"back: <command>", "/jobs kill <id>", "serve: <command>", "slow: <seconds>",
+"fail: <400|500>", "retry: <text that waits behind it>", "compact", "/hello"; anything else
+is echoed.
 
 What a run does with tools is in `fake_omp_tools.py`.
 
-No command runs longer than 30 seconds. When its input closes it ends the commands it runs
-and exits with 0; on SIGTERM it leaves them and exits with 143.
+No command runs longer than 30 seconds. When its input closes it ends the commands it runs,
+but not a service, and exits with 0; on SIGTERM it leaves them all and exits with 143.
 """
 
+import fcntl
 import json
 import os
 import queue
@@ -93,6 +96,7 @@ class Fake(Tools):
         self.mode = args.get("--approval-mode", "yolo")
         self.messages = []
         self.load(args)
+        self.held = self.hold()
         self.running = self.closed = self.aborted = False
         # A steer is kept as the command that carried it; `put_in` still owe their result.
         self.steers, self.put_in, self.stops, self.answers, self.jobs = [], [], [], {}, {}
@@ -116,6 +120,20 @@ class Fake(Tools):
         if any(name.endswith(f"_{self.id}.jsonl") for name in had):
             fail_start(f'Error: Session "{self.id}" already exists.\n')
         self.file = os.path.join(folder, f"{stamp()}_{self.id}.jsonl")
+
+    def hold(self):
+        """One process writes a conversation. A second one goes on in a new one, and says this."""
+        os.makedirs(os.path.dirname(self.file), exist_ok=True)
+        self.writing = open(f"{self.file}.lock", "w", encoding="utf-8")
+        try:
+            fcntl.flock(self.writing, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return None
+        except BlockingIOError:
+            other, self.id = self.file, str(uuid.uuid4())
+            self.file = os.path.join(os.path.dirname(other), f"{stamp()}_{self.id}.jsonl")
+            return (f"Session {other} is open for writing in another omp process, so this "
+                    f"session now saves to {self.file} instead of mixing its entries into "
+                    "that file.")
 
     def remember(self, message):
         self.messages.append(message)
@@ -223,6 +241,12 @@ class Fake(Tools):
             said = "done"
         elif text == "ask":
             said = f"answers: {json.dumps(self.ask())}"
+        elif kind == "serve":
+            self.serve(rest)
+            said = "The service runs."
+        elif kind == "retry":
+            self.retry(rest)
+            said = f"echo: {rest}"
         elif kind == "fail":
             return self.fail(rest)
         else:
@@ -427,9 +451,6 @@ class Fake(Tools):
 
 def serve():
     args = sys.argv[1:]
-    if args == ["--version"]:
-        print(VERSION)
-        return
     signal.signal(signal.SIGTERM, lambda *_: os._exit(143))
     home = os.path.abspath(os.environ["PI_CODING_AGENT_DIR"])
     script = {}
@@ -438,7 +459,10 @@ def serve():
             script = json.load(file)
     except FileNotFoundError:
         pass
-    given = parse(args)
+    if "--version" in args:
+        print(script.get("version", VERSION))
+        return
+    given, came = parse(args), os.getcwd()
     if given.get("--cwd"):
         os.chdir(given["--cwd"])
     received = open(os.path.join(home, "fake-received.jsonl"), "a", encoding="utf-8")
@@ -447,7 +471,9 @@ def serve():
         received.write(json.dumps(entry) + "\n")
         received.flush()
 
-    keep({"args": args, "cwd": os.getcwd(), "env": sorted(os.environ)})
+    keep({"args": args, "from": came, "cwd": os.getcwd(), "env": sorted(os.environ)})
+    if "dies" in script:
+        fail_start(script["dies"] + "\n")
     if not script.get("signedIn", True):
         fail_start(NO_MODEL)
     fake = Fake(home, script, given)
@@ -464,6 +490,8 @@ def serve():
             answer = fake.dialog(**request)
             if "timeout" not in request:
                 answer.get()
+        if fake.held:
+            fake.event("notice", level="warning", message=fake.held, source="session-persistence")
         fake.event("available_commands_update", commands=[
             {"name": "jobs", "description": "Show background jobs", "source": "builtin"},
             {"name": "hello", "description": "Says hello", "source": "extension"}])

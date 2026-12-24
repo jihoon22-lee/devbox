@@ -32,12 +32,7 @@ impl Claude {
             .canonicalize()
             .expect("scripted Claude Code");
         let fake = devbox_core::sh_quote(fake.to_str().expect("UTF-8 path"));
-        // Not the `PATH` of this test: an installed Claude Code may be on it.
-        let bin = user.join("bin");
-        let path = format!("{}:/usr/bin:/bin", bin.display());
-        // The login shell that looks a tool up sets `PATH` anew.
-        std::fs::write(user.join(".profile"), format!("PATH=\"{path}\"\n")).expect("profile");
-        chat.daemon.extra_env.push(("PATH".into(), path));
+        chat.without_installed_tools();
         let folder = ("CLAUDE_CONFIG_DIR".into(), config.display().to_string());
         chat.daemon.extra_env.push(folder);
         let body = format!("#!/bin/sh\nexec python3 -B {fake} \"$@\"\n");

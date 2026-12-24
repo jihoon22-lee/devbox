@@ -1,10 +1,14 @@
-"""What a run of `fake-omp.py` does: its tool calls, approvals and background jobs."""
+"""What a run of `fake-omp.py` does: its tool calls, approvals, background jobs and services.
+
+Started as a program it is the `omp daemon` with one service: the command it is given.
+"""
 
 import json
 import os
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 
@@ -164,6 +168,23 @@ class Tools:
         work = {"state": "running", "jobId": name, "type": "bash"}
         return text, {"async": work, "timeoutSeconds": 300}, False
 
+    def serve(self, command):
+        """A command with a name runs in the daemon of omp and outlives the tool."""
+        args = {"name": "dev", "command": command, "ready": {}}
+
+        def work(call):
+            self.started(call, "bash", args)
+            allowed = self.allowed("bash", call, f"Allow tool: bash\nCommand: {shortened(command)}")
+            if not allowed:
+                return self.refused("bash", allowed)
+            subprocess.run([sys.executable, "-B", __file__, command], check=True,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, start_new_session=True)
+            service = {"name": "dev", "state": "running", "ready": True, "timedOut": False}
+            return "dev: running", {"service": service}, False
+
+        self.tool("bash", args, work)
+
     def over(self, name, call, args, state, output):
         work = {"state": state, "jobId": name, "type": "bash"}
         self.event("tool_execution_update", toolCallId=call, toolName="bash", args=args,
@@ -247,6 +268,23 @@ class Tools:
         self.tool("ask", args, work)
         return given
 
+    def retry(self, waiting):
+        """The first call fails and its retry is answered. What waited is answered by the caller."""
+        message = "500 scripted 500 (type=mock_error)"
+        self.assistant([], "error", errorMessage=message)
+        self.turn_end("error")
+        self.event("auto_retry_start", attempt=1, maxAttempts=2, delayMs=10,
+                   errorMessage=message, errorId=135168)
+        self.event("agent_end", messages=[], isTerminal=False, yielded=False)
+        self.event("agent_start")
+        self.event("turn_start")
+        self.event("queue_update", steering=[], followUp=[waiting], liveSteered=0)
+        self.say("answered")
+        self.event("auto_retry_end", success=True, attempt=1)
+        self.event("turn_start")
+        self.event("queue_update", steering=[], followUp=[], liveSteered=0)
+        self.message("user", block(waiting), attribution="user")
+
     def fail(self, code):
         message = f"{code} scripted {code} (type=mock_error)"
         self.assistant([], "error", errorMessage=message)
@@ -261,3 +299,24 @@ class Tools:
             self.event("auto_retry_end", success=False, attempt=1, finalError=message)
         return {"message": message, "provider": "mock", "model": "mock-a",
                 "retryable": code == "500", "httpStatus": int(code)}
+
+
+def daemon(command):
+    """The processes of omp around a service: `omp daemon`, whose parent is not the tool, and
+    below it one `omp` with the command. What the kernel calls them is what Devbox looks at."""
+    def called(name):
+        with open("/proc/self/comm", "w", encoding="utf-8") as file:
+            file.write(name)
+
+    if os.fork():
+        return
+    called("omp daemon")
+    if os.fork():
+        os.wait()
+        return
+    called("omp")
+    subprocess.run(["bash", "-c", command], timeout=LIMIT, check=False)
+
+
+if __name__ == "__main__":
+    daemon(sys.argv[1])

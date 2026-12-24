@@ -186,10 +186,13 @@ fn the_fake_answers_like_the_recorded_tool() {
         omp.approve();
         omp.settled();
     }
-    for text in ["fail: 500", "fail: 400", "compact"] {
+    for text in ["fail: 500", "fail: 400", "retry: later", "compact"] {
         omp.prompt(text);
         omp.settled();
     }
+    omp.prompt("serve: true");
+    omp.approve();
+    omp.settled();
     omp.ask(json!({"type": "get_last_assistant_text"}));
     omp.ask(json!({"type": "get_session_stats"}));
 

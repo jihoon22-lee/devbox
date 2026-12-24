@@ -200,6 +200,16 @@ impl Chat {
         }
     }
 
+    /// Has the daemon look for programs in the folder of the fakes and the system's alone: an
+    /// installed tool may be on the `PATH` of this test.
+    pub fn without_installed_tools(&mut self) {
+        let user = self.daemon.home.path();
+        let path = format!("{}:/usr/bin:/bin", user.join("bin").display());
+        // The login shell that looks a tool up sets `PATH` anew.
+        std::fs::write(user.join(".profile"), format!("PATH=\"{path}\"\n")).expect("profile");
+        self.daemon.extra_env.push(("PATH".into(), path));
+    }
+
     /// Puts a fake program ahead of the real ones for the daemon.
     pub fn fake(&mut self, name: &str, body: &str) {
         let bin = self.daemon.home.path().join("bin");

@@ -95,7 +95,13 @@ fn the_fake_answers_like_the_recorded_tool() {
     ] {
         tell(&mut fake, command, &answered);
     }
-    for text in ["run: echo hi", "patch: made.txt", "fail: 500", "compact"] {
+    for text in [
+        "run: echo hi",
+        "patch: made.txt",
+        "fail: 500",
+        "retry: later",
+        "compact",
+    ] {
         tell(&mut fake, prompt(text), &settled);
     }
     tell(

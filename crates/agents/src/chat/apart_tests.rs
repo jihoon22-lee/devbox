@@ -1,4 +1,5 @@
-use super::apart::{line, ready};
+use super::apart::{line, misplaced, ready};
+use devbox_harness::adapter::Family;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 
 fn mode(path: &Path) -> u32 {
@@ -83,4 +84,50 @@ fn the_line_runs_in_the_folder_or_not_at_all() {
     let said = run(line(&folder, "true; echo ran"));
     assert!(said.stdout.is_empty(), "ran outside the folder");
     assert!(!said.status.success());
+}
+
+#[test]
+fn a_command_that_names_the_folder_it_starts_in_is_seen() {
+    let leaning = [
+        "./omp",
+        "../bin/omp",
+        "bin/omp --verbose",
+        "'my tools/omp'",
+        "A=1 bin/omp",
+        "env A=1 exec bin/omp",
+        "omp --extension ./mine.ts",
+        "omp --extension '../mine.ts'",
+        "omp --config ..",
+        "direnv exec . omp",
+        "direnv exec \".\" omp",
+        "cd ./x && omp",
+        "bin/omp --x \"$HOME/y\"",
+        "omp --append-system-prompt \"$(cat x)\" ./notes.md",
+        ". ./env.sh; exec omp",
+    ];
+    for command in leaning {
+        assert!(misplaced(Family::Omp, command), "{command:?}");
+        // The others start in the work folder, where the words mean what they do in a terminal.
+        for family in [Family::Pi, Family::Claude, Family::Antigravity] {
+            assert!(!misplaced(family, command), "{family:?} {command:?}");
+        }
+    }
+    let whole = [
+        "omp",
+        "/opt/omp/bin/omp --verbose",
+        "~/.local/bin/omp",
+        "$HOME/bin/omp",
+        "\"${HOME:-/a;b}/bin/omp\"",
+        "npx @oh-my-pi/cli --verbose",
+        "nice omp --extension /srv/mine.ts",
+        "omp --model openai/gpt-5 --theme .dark",
+        "omp --append-system-prompt 'say it . or not'",
+        "omp ...",
+        // The dot is a command of the shell there.
+        ". ~/.nvm/nvm.sh; exec omp",
+        "true && . ~/.nvm/nvm.sh && omp",
+    ];
+    for command in whole {
+        assert!(!misplaced(Family::Omp, command), "{command:?}");
+    }
 }

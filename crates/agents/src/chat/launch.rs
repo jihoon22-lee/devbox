@@ -100,6 +100,14 @@ pub(super) struct ToolLine {
     pub path: Option<String>,
 }
 
+/// Why no conversation can be opened with `command`, as the sentence for the screen.
+pub(crate) fn unusable(family: Family, command: &str) -> Option<&'static str> {
+    if ends_elsewhere(family, command) {
+        return Some(CHAINED);
+    }
+    apart::misplaced(family, command).then_some(apart::MISPLACED)
+}
+
 /// Said of a command that [`ends_elsewhere`].
 pub(super) const CHAINED: &str =
     "대화로 열려면 프로필의 명령에 설치한 도구의 실행 파일을 직접 지정하세요.";
@@ -375,8 +383,8 @@ impl AgentsService {
             .chat_profile(task, &chat.record.tool)
             .map_err(|_| LaunchError::refused())?;
         // The profile may have changed since the start was admitted.
-        if ends_elsewhere(family, &profile.command) {
-            let text = CHAINED.to_owned();
+        if let Some(text) = unusable(family, &profile.command) {
+            let text = text.to_owned();
             return Err(LaunchError::Refused { text });
         }
         let tool = adapter::tool(family);

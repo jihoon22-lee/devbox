@@ -1,5 +1,5 @@
 use crate::{
-    chat::launch::ends_elsewhere,
+    chat::launch::unusable,
     command_path::ResolvedCommand,
     model::*,
     profile::ToolProfile,
@@ -154,7 +154,7 @@ impl AgentsService {
 }
 
 fn chat_admit(profile: &ToolProfile, settings: &ChosenSettings, prompt: &str) -> Result<()> {
-    let runs = |family: &Family| !ends_elsewhere(*family, &profile.command);
+    let runs = |family: &Family| unusable(*family, &profile.command).is_none();
     let family = crate::profile::chat_family(profile)
         .filter(runs)
         .ok_or_else(|| AgentsError::ChatUnsupported {

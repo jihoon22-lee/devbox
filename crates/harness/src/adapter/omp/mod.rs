@@ -129,6 +129,11 @@ impl Tool for Omp {
         trust != FolderSettings::Use
     }
 
+    /// What appears there counts for it at once, also a file that ends approvals.
+    fn reads_folder_again(&self, open: &Open) -> bool {
+        open.trust == FolderSettings::Use
+    }
+
     fn helpers(&self) -> &'static [Helper] {
         &[Helper {
             name: "omp daemon",

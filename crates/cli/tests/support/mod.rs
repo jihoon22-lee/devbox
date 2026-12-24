@@ -12,6 +12,7 @@ pub mod claude;
 pub mod codex;
 pub mod hosts;
 pub mod private;
+pub mod rpc;
 pub mod runtime;
 pub mod settings;
 pub mod shown;

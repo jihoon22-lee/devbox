@@ -3,11 +3,13 @@
 
 `$PI_CODING_AGENT_DIR/fake.json` is its script, every field optional:
   signedIn (bool), models ([{provider, id}]), openDialogs ([request fields]),
-  delays ({command: seconds}), errors ({command: message}).
+  delays ({command: seconds}), errors ({command: message}), version (text),
+  dies (text: it says this and ends).
 What it gets goes to `fake-received.jsonl` in the same folder.
 
 The text of an instruction picks what a run does: "run: <command>", "patch: <file>", "ask",
-"slow: <seconds>", "fail: <400|500>", "compact", "/hello"; anything else is echoed.
+"slow: <seconds>", "fail: <400|500>", "retry: <text that waits behind it>", "compact",
+"/hello"; anything else is echoed.
 """
 
 import json
@@ -46,6 +48,10 @@ def model_of(provider, name):
             "contextWindow": 32000, "maxTokens": 4000, "compat": {}}
 
 
+# What Pi says without a sign-in.
+UNKNOWN = {**model_of("unknown", "unknown"), "api": "unknown", "reasoning": False, "input": []}
+
+
 class Arguments:
     def __init__(self, args):
         self.session_id = self.session = self.model = self.thinking = None
@@ -77,19 +83,15 @@ class Aborted(Exception):
 
 
 class Fake:
-    def __init__(self, home, args):
-        self.home = home
-        self.script = {}
-        try:
-            with open(os.path.join(home, "fake.json"), encoding="utf-8") as file:
-                self.script = json.load(file)
-        except FileNotFoundError:
-            pass
+    def __init__(self, home, script, args):
+        self.home, self.script = home, script
         self.lock = threading.Lock()
         self.models = [model_of(m["provider"], m["id"]) for m in self.script.get(
             "models", [{"provider": "mock", "id": "mock-a"}, {"provider": "mock", "id": "mock-b"}])]
         self.model = None
-        if self.script.get("signedIn", True) and self.models:
+        if not self.script.get("signedIn", True):
+            self.models = []
+        if self.models:
             chosen = [m for m in self.models if f'{m["provider"]}/{m["id"]}' == args.model]
             self.model = (chosen or self.models)[0]
         self.level = args.thinking if args.thinking in LEVELS else "medium"
@@ -174,13 +176,14 @@ class Fake:
     def turn_end(self, stop):
         self.event("turn_end", message={"role": "assistant", "stopReason": stop}, toolResults=[])
 
-    def say(self, text):
+    def say(self, text, then=lambda: None):
         def stream():
             self.piece(type="text_start", contentIndex=0)
             self.piece(type="text_delta", contentIndex=0, delta=text)
             self.piece(type="text_end", contentIndex=0, content=text)
 
         self.assistant(block(text), "stop", stream)
+        then()
         self.turn_end("stop")
 
     def tool(self, name, args, work):
@@ -264,6 +267,22 @@ class Fake:
         self.turn_end("error")
         self.event("auto_retry_end", success=False, attempt=1, finalError=error)
 
+    def retry(self, waiting):
+        """The first call fails and its retry is answered, then what waited, all in one run."""
+        error = '500: {"message":"scripted 500"}'
+        self.assistant([], "error", errorMessage=error)
+        self.turn_end("error")
+        self.event("agent_end", messages=[], willRetry=True)
+        self.event("auto_retry_start", attempt=1, maxAttempts=3, delayMs=10, errorMessage=error)
+        self.event("queue_update", steering=[], followUp=[waiting])
+        self.event("agent_start")
+        self.event("turn_start")
+        self.say("answered", lambda: self.event("auto_retry_end", success=True, attempt=1))
+        self.event("turn_start")
+        self.event("queue_update", steering=[], followUp=[])
+        self.message("user", block(waiting))
+        self.say(f"echo: {waiting}")
+
     def act(self, text):
         kind, _, rest = text.partition(":")
         rest = rest.strip()
@@ -280,6 +299,8 @@ class Fake:
             self.ask()
         elif kind == "fail":
             self.fail(rest)
+        elif kind == "retry":
+            self.retry(rest)
         else:
             if text == "compact":
                 self.event("compaction_start", reason="threshold")
@@ -339,8 +360,7 @@ class Fake:
                 "followUpMode": "one-at-a-time", "sessionId": self.id,
                 "autoCompactionEnabled": True, "messageCount": len(self.messages),
                 "pendingMessageCount": len(self.steers)}
-        if self.model:
-            data["model"] = self.model
+        data["model"] = self.model or UNKNOWN
         if self.file:
             data["sessionFile"] = self.file
         return data
@@ -375,7 +395,7 @@ class Fake:
         if kind == "get_state":
             self.response(asked, self.state())
         elif kind == "get_available_models":
-            self.response(asked, {"models": self.models if self.model else []})
+            self.response(asked, {"models": self.models})
         elif kind == "get_commands":
             source = {"path": "fake", "source": "local", "scope": "user", "origin": "top-level"}
             self.response(asked, {"commands": [{"name": "hello", "description": "Says hello",
@@ -423,11 +443,20 @@ class Fake:
 
 def serve():
     args = sys.argv[1:]
-    if args == ["--version"]:
-        print(VERSION)
-        return
     home = os.environ["PI_CODING_AGENT_DIR"]
-    fake = Fake(home, Arguments(args))
+    script = {}
+    try:
+        with open(os.path.join(home, "fake.json"), encoding="utf-8") as file:
+            script = json.load(file)
+    except FileNotFoundError:
+        pass
+    if "--version" in args:
+        print(script.get("version", VERSION))
+        return
+    if "dies" in script:
+        sys.stderr.write(script["dies"] + "\n")
+        sys.exit(1)
+    fake = Fake(home, script, Arguments(args))
     received = open(os.path.join(home, "fake-received.jsonl"), "a", encoding="utf-8")
 
     def keep(entry):

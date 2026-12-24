@@ -189,3 +189,12 @@ pub(crate) fn end_reaches(command: &str, program: &str) -> bool {
     }
     !super::SHELL_WORDS.contains(&name) && !line.words.iter().any(|word| nested(word))
 }
+
+/// An argument naming the work folder would mean something else in the empty start folder.
+pub(crate) fn leans_on_folder(command: &str) -> bool {
+    invocation(command, None).is_none_or(|line| {
+        line.words[1..].iter().any(|word| {
+            matches!(word.as_str(), "." | "..") || word.starts_with("./") || word.starts_with("../")
+        })
+    })
+}
