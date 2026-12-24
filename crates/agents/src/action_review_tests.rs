@@ -106,6 +106,26 @@ async fn reservation(fixture: &Fixture, task: &AgentTask) -> Resources {
 }
 
 #[tokio::test]
+async fn a_review_is_frozen_without_the_folder_of_the_task() {
+    let (fixture, task, wt) = action_fixture().await;
+    let confirmed = expect(&fixture, &task).await;
+    // By hand, so that Git still has it on record.
+    fs::remove_dir_all(&wt).expect("owned folder");
+    let review = fixture
+        .svc
+        .capture_review(
+            &task,
+            &fixture.repo,
+            &confirmed.head_oid,
+            confirmed.base_oid.as_deref().expect("base"),
+        )
+        .await
+        .expect("a review needs the project's folder only");
+    assert_eq!(review.changes.prefix, "");
+    assert_eq!(review.changes.files[0].path, "tracked");
+}
+
+#[tokio::test]
 async fn review_final_squash_cleanup_deletes_confirmed_branch_and_releases_project() {
     let (fixture, task, wt) = action_fixture().await;
     let review = expect(&fixture, &task).await;
