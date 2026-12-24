@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 use std::slice;
 use std::time::Duration;
 
-const CANNOT: &str =
-    "이 답만 따로 멈출 수 없어 도구를 끝냈습니다. 도구의 배경 작업도 함께 끝났습니다.";
+const CANNOT: &str = "이 답만 따로 멈출 수 없어 도구를 끝냈습니다. 도구의 배경 작업도 함께 끝났습니다. \
+     따로 띄운 프로그램은 남을 수 있습니다.";
 
 fn secs(seconds: u64) -> Option<Duration> {
     Some(Duration::from_secs(seconds))

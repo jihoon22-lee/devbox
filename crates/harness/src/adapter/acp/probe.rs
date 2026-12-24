@@ -16,6 +16,8 @@ pub(in crate::adapter) struct Probing {
     client: String,
     /// The reply to `initialize`.
     told: Option<Initialized>,
+    /// The list failed once and is asked for again.
+    again: bool,
 }
 
 impl Probing {
@@ -24,6 +26,7 @@ impl Probing {
             part,
             client: client.to_owned(),
             told: None,
+            again: false,
         }
     }
 
@@ -56,24 +59,30 @@ impl Probing {
             Err(_) => return failed(""),
         }
         self.told = Some(told);
+        self.list()
+    }
+
+    fn list(&self) -> ProbeStep {
+        let arguments = self.part.listing().iter();
         ProbeStep::Run {
-            arguments: self
-                .part
-                .listing()
-                .iter()
-                .map(ToString::to_string)
-                .collect(),
+            arguments: arguments.map(ToString::to_string).collect(),
         }
     }
 
     /// The list of models came, or did not: the tool works either way.
-    fn listed(&self, code: Option<i32>, out: &[u8], err: &[u8]) -> ProbeStep {
+    fn listed(&mut self, code: Option<i32>, out: &[u8], err: &[u8]) -> ProbeStep {
         let Some(told) = &self.told else {
             return ProbeStep::Write(Vec::new());
         };
-        if code.is_some_and(|code| code != 0) && self.part.signed_out(&String::from_utf8_lossy(err))
-        {
-            return ProbeStep::Done(Probed::SignIn);
+        if code.is_some_and(|code| code != 0) {
+            if self.part.signed_out(&String::from_utf8_lossy(err)) {
+                return ProbeStep::Done(Probed::SignIn);
+            }
+            // Two processes of a tool that start at once may fail over its data.
+            if !self.again {
+                self.again = true;
+                return self.list();
+            }
         }
         let models = (code == Some(0)).then(|| {
             let mut models = self.part.models(&String::from_utf8_lossy(out));

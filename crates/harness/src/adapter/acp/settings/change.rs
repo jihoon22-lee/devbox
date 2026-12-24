@@ -37,6 +37,9 @@ pub(super) struct Change {
     model: String,
     #[serde(default)]
     before: Option<String>,
+    /// Sent a second time, because the first reply may be lost.
+    #[serde(default)]
+    again: bool,
 }
 
 impl Session {
@@ -88,13 +91,35 @@ impl Session {
             follows: false,
             model: String::new(),
             before: None,
+            again: false,
         };
-        if setting.now == change.value {
+        if self.state.kept.is(key, &change.value) {
             let model = self.state.kept.model.as_ref();
             let known = model.and_then(|model| self.state.kept.efforts.get(&model.now));
             let offered = known.cloned().unwrap_or_default();
             self.confirmed(step, change, &offered);
         } else {
+            self.send_change(step, change, &setting.id);
+        }
+    }
+
+    /// A line that was not read may have changed a setting.
+    pub(in crate::adapter::acp) fn distrust(&mut self) {
+        self.state.kept.doubted = true;
+    }
+
+    /// The reply to the `Set` that waits may be lost. It is sent once more, as a value is the
+    /// same when it is set twice, and only the second reply counts.
+    pub(in crate::adapter::acp) fn change_again(&mut self, step: &mut Step) {
+        let change = self.state.kept.change.clone();
+        let Some(mut change) = change.filter(|change| !change.again) else {
+            return;
+        };
+        let setting = self.state.kept.setting(change.key).cloned();
+        if let Some(setting) = setting.filter(|_| !self.state.turns.closing) {
+            self.state.pending.remove(&change.request);
+            self.state.writes.wrote(change.write);
+            change.again = true;
             self.send_change(step, change, &setting.id);
         }
     }
@@ -163,6 +188,7 @@ impl Session {
                         follows: true,
                         model: change.value,
                         before,
+                        again: false,
                         ..change
                     };
                     self.send_change(step, follow, &setting.id);
@@ -201,8 +227,7 @@ impl Session {
             }
             Err(error) => (Vec::new(), Some(message(&error.message))),
         };
-        let setting = self.state.kept.setting(change.key);
-        let taken = setting.is_some_and(|setting| setting.now == change.value);
+        let taken = self.state.kept.is(change.key, &change.value);
         if change.follows {
             let model = self.state.kept.model.as_ref();
             let left = model.is_none_or(|model| model.now != change.model);

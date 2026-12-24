@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 const STOPPED_TOO: &str = "이 답을 멈추면서 하위 작업도 끝냈습니다.";
 const NOT_ENDED: &str = "하위 작업을 따로 끝내지 못했습니다. 작업을 끝내면 함께 끝납니다.";
 const NOT_ALONE: &str = "이 예약만 따로 끝낼 수 없습니다. 답을 중단하거나 작업을 끝내면 예약과 배경 \
-                         명령이 모두 끝납니다.";
+                         명령이 모두 끝납니다. 따로 띄운 프로그램은 남을 수 있습니다.";
 
 fn news(of: &str, id: &str, rest: Value) -> Value {
     let mut params = json!({"rootSessionId": of, "childSessionId": id, "title": "kid"});

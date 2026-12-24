@@ -61,7 +61,12 @@ impl Talk {
 fn odd_lines_change_nothing() {
     let mut talk = Talk::start(&OpenCode, opening());
     talk.reply_to_opening();
-    let before = talk.session.save();
+    let before = talk.session.save().state;
+    // A line that cannot be read may have changed the settings, which are not vouched for then.
+    let kept = |talk: &Talk| {
+        let state = talk.session.save().state;
+        state.replace(r#""doubted":true"#, r#""doubted":false"#)
+    };
     for line in [
         "null",
         "[]",
@@ -81,14 +86,14 @@ fn odd_lines_change_nothing() {
         r#"{"method":"session/update","params":{"sessionId":"other"}}"#,
     ] {
         assert_eq!(talk.raw(line.as_bytes()), Step::default(), "{line}");
-        assert_eq!(talk.session.save(), before, "{line}");
+        assert_eq!(kept(&talk), before, "{line}");
     }
     let late = Input::Line {
         stream: Stream::Err,
         bytes: b"noise",
     };
     assert_eq!(talk.feed(late), Step::default());
-    assert_eq!(talk.session.save(), before);
+    assert_eq!(kept(&talk), before);
 }
 
 #[test]

@@ -235,22 +235,49 @@ fn a_lost_reply_while_stopping_a_run_ends_the_process() {
 }
 
 #[test]
-fn a_line_that_cannot_be_read_is_a_missing_one() {
-    for line in ["plain text", r#"{"id":3,"result":{"stop"#, "[1]", "5"] {
+fn a_broken_message_may_have_been_a_reply() {
+    let asks = r#"{"id":"\ud83d","method":"session/request_permission","params":{"sessionId":"n1","toolCall":{"rawInput":{"command":"ls"}},"options":[{"optionId":"once","kind":"allow_once"}]}}"#;
+    for line in [
+        r#"{"id":3,"result":{"stop"#,
+        r#"warning {"id":3,"result":{}}"#,
+        asks,
+    ] {
         let mut talk = running(&Plain);
         assert_eq!(talk.wake(), None);
         assert_eq!(talk.raw(line.as_bytes()), Step::default(), "{line}");
         assert_eq!(talk.wake(), secs(60), "{line}");
-        assert_eq!(
-            turns(&wake(&mut talk).events),
-            [ended("g1-t1", TurnEnd::Quiet)],
-            "{line}"
-        );
+        let events = wake(&mut talk).events;
+        assert_eq!(turns(&events), [ended("g1-t1", TurnEnd::Quiet)], "{line}");
     }
-    // What can be read is no gap, also when nothing is done about it.
-    for line in ["", " \t", "{}", r#"{"id":99}"#, r#"{"method":5}"#] {
+}
+
+/// A log line of a plugin, or one that nothing is done about: a long silence after it is no end.
+#[test]
+fn a_line_that_is_no_message_ends_nothing() {
+    for line in [
+        "plain text",
+        "[1]",
+        "5",
+        "",
+        " \t",
+        "{}",
+        r#"{"id":99}"#,
+        r#"{"method":5}"#,
+    ] {
         let mut talk = running(&Plain);
         assert_eq!(talk.raw(line.as_bytes()), Step::default(), "{line}");
         assert_eq!(talk.wake(), None, "{line}");
+        // Nor does it end a process whose turn is being stopped.
+        let mut talk = selfrun(&OpenCode);
+        stop(&mut talk);
+        talk.raw(line.as_bytes());
+        assert_eq!(talk.wake(), None, "{line}");
     }
+    // The reply to a steering request is still waited for.
+    let mut talk = running(&OpenCode);
+    steer(&mut talk, "s1");
+    let id = prompts(&talk)[0].clone();
+    reply(&mut talk, &id);
+    talk.raw(b"plain text");
+    assert_eq!(compact(&mut talk).writes, []);
 }

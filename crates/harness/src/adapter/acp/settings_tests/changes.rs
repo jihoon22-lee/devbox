@@ -311,6 +311,74 @@ fn the_same_value_is_not_written() {
     }
 }
 
+/// The mode may have been changed in a line that nobody saw.
+#[test]
+fn after_a_line_that_was_not_read_the_same_value_is_written() {
+    let listed = [model("m1"), effort("low"), mode("default")];
+    let gaps: [fn(&mut Talk); 2] = [
+        |talk| drop(talk.feed(Input::Lost)),
+        |talk| drop(talk.raw(b"plain text")),
+    ];
+    for gap in gaps {
+        let mut talk = start(&Antigravity, choosing(None, None, None));
+        talk.options(&listed);
+        gap(&mut talk);
+        let again = |talk: &mut Talk| change(talk, Permission, Some("default")).writes.len();
+        // Neither an error nor a reply without a list says what the tool is set to.
+        assert_eq!(again(&mut talk), 1);
+        talk.refuse();
+        assert_eq!(outcome(&talk.events), ["Refused Permission no"]);
+        assert_eq!(again(&mut talk), 1);
+        talk.reply(json!({}));
+        let refused = format!("Refused Permission {NOT_USED}");
+        assert_eq!(outcome(&talk.events), [refused]);
+        assert_eq!(again(&mut talk), 1);
+        talk.options(&listed);
+        assert_eq!(outcome(&talk.events), ["Reported m1 low default"]);
+        // The list of the reply is known again.
+        assert_eq!(again(&mut talk), 0);
+    }
+}
+
+#[test]
+fn a_set_whose_reply_may_be_lost_is_sent_once_more() {
+    let sent = |step: &Step| -> Vec<Value> {
+        let lines = step.writes.iter();
+        lines
+            .map(|write| serde_json::from_slice(&write.bytes).expect("JSON"))
+            .collect()
+    };
+    let mut talk = open();
+    let first = sent(&change(&mut talk, Model, Some("m2"))).remove(0);
+    // Only a line that may have been the reply.
+    assert_eq!(talk.raw(b"plain text").writes, []);
+    let step = talk.feed(Input::Lost);
+    let [again] = sent(&step).try_into().expect("one line");
+    assert_eq!(again["params"], first["params"]);
+    assert_eq!(again["method"], first["method"]);
+    assert_ne!(again["id"], first["id"]);
+    assert_eq!(outcome(&step.events), [""; 0]);
+    assert_eq!(talk.feed(Input::Lost).writes, []);
+    // One of the two replies counts.
+    let late = json!({"id": first["id"], "result": {"configOptions": all("m2", "low")}});
+    assert_eq!(talk.line(&late), Step::default());
+    talk.options(&all("m2", "low"));
+    assert_eq!(outcome(&talk.events), ["Reported m2 low -"]);
+    assert_eq!(talk.feed(Input::Lost).writes, []);
+
+    // The effort that follows a model, too; and nothing after `Close`.
+    let mut talk = open();
+    take(&mut talk, Effort, "high", &all("m1", "high"));
+    take(&mut talk, Model, "m2", &all("m2", "low"));
+    let step = talk.feed(Input::Lost);
+    assert_eq!(sent(&step)[0]["params"]["value"], "high");
+    talk.options(&all("m2", "high"));
+    assert_eq!(outcome(&talk.events), ["Reported m2 high -"]);
+    change(&mut talk, Model, Some("m1"));
+    talk.give(Input::Close);
+    assert_eq!(talk.feed(Input::Lost).writes, []);
+}
+
 #[test]
 fn what_the_tool_changes_is_told_once() {
     let changed = |talk: &mut Talk, options: &[Value]| {

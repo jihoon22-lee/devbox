@@ -20,16 +20,25 @@ fn told(family: Family, reply: &Value) -> (Box<dyn Probe>, ProbeStep) {
     (probe, step)
 }
 
-/// What comes of the run that lists the models.
-fn ran(family: Family, code: Option<i32>, out: &str, err: &str) -> Probed {
-    let (mut probe, step) = told(family, &initialized(json!("9.0.0")));
+/// A probe that waits for the run that lists the models, and that run.
+fn listing(family: Family) -> (Box<dyn Probe>, ProbeStep) {
+    let (probe, step) = told(family, &initialized(json!("9.0.0")));
     assert!(matches!(step, ProbeStep::Run { .. }), "{step:?}");
-    let ran = ProbeInput::Ran {
+    (probe, step)
+}
+
+/// The end of the run that lists the models.
+fn end(probe: &mut dyn Probe, code: Option<i32>, out: &str, err: &str) -> ProbeStep {
+    probe.step(ProbeInput::Ran {
         code,
         out: out.into(),
         err: err.into(),
-    };
-    done(probe.step(ran))
+    })
+}
+
+/// What comes of that run.
+fn ran(family: Family, code: Option<i32>, out: &str, err: &str) -> Probed {
+    done(end(listing(family).0.as_mut(), code, out, err))
 }
 
 fn done(step: ProbeStep) -> Probed {
@@ -223,7 +232,8 @@ fn the_models_come_from_a_run_of_their_own() {
 fn a_tool_without_a_list_is_ready_all_the_same() {
     let sign_in = "Error: Please sign in to view available models.";
     for family in BOTH {
-        for (code, err) in [(None, sign_in), (Some(1), "no network"), (Some(0), sign_in)] {
+        // One that did not end in time leaves no time for another.
+        for (code, err) in [(None, sign_in), (Some(0), sign_in)] {
             let probed = ran(family, code, "", err);
             let ready = matches!(probed, Probed::Ready { models: None, .. });
             assert!(ready, "{family:?} {code:?} {probed:?}");
@@ -231,7 +241,31 @@ fn a_tool_without_a_list_is_ready_all_the_same() {
     }
     let probed = ran(Family::Antigravity, Some(1), "", sign_in);
     assert_eq!(probed, Probed::SignIn);
-    // It lists models that work without signing in.
-    let probed = ran(Family::OpenCode, Some(1), "", sign_in);
-    assert!(matches!(probed, Probed::Ready { .. }), "{probed:?}");
+}
+
+#[test]
+fn a_list_that_failed_is_asked_for_once_more() {
+    // OpenCode lists models that work without signing in.
+    let sign_in = "Error: Please sign in to view available models.";
+    let rows = [
+        (Family::OpenCode, sign_in, "mock/m1"),
+        (Family::OpenCode, "database is locked", "mock/m1"),
+        (Family::Antigravity, "no network", "gemini-lone\tGemini"),
+    ];
+    for (family, err, list) in rows {
+        for (code, out) in [(0, list), (1, "")] {
+            let (mut probe, first) = listing(family);
+            let again = end(probe.as_mut(), Some(1), "", err);
+            assert_eq!(again, first, "{family:?}");
+            let probed = done(end(probe.as_mut(), Some(code), out, err));
+            let Probed::Ready { models, .. } = probed else {
+                panic!("not ready: {probed:?}");
+            };
+            assert_eq!(models.is_some(), code == 0, "{family:?} {err}");
+        }
+    }
+    let (mut probe, _) = listing(Family::Antigravity);
+    end(probe.as_mut(), Some(1), "", "no network");
+    let probed = done(end(probe.as_mut(), Some(1), "", sign_in));
+    assert_eq!(probed, Probed::SignIn);
 }

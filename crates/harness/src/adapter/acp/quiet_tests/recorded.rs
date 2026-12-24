@@ -95,8 +95,8 @@ fn quiet_after(replayed: &Replay, line: usize, but: &[usize]) {
     assert!(!replayed.sent.keys().any(after), "{:?}", replayed.sent);
 }
 
-const NOTICE: &str =
-    "Tool g1-t2/2 이 답만 따로 멈출 수 없어 도구를 끝냈습니다. 도구의 배경 작업도 함께 끝났습니다.";
+const NOTICE: &str = "Tool g1-t2/2 이 답만 따로 멈출 수 없어 도구를 끝냈습니다. 도구의 배경 작업도 함께 끝났습니다. \
+     따로 띄운 프로그램은 남을 수 있습니다.";
 /// What both stops of OpenCode that end the process tell.
 const ENDED: &[&str] = &[
     "Closed g1-t2/1 Done",

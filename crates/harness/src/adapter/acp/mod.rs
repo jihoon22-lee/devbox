@@ -236,14 +236,20 @@ impl Session {
             return;
         }
         let line = mend_surrogates(bytes);
+        let mended = matches!(line, Cow::Owned(_));
         let Some(message) = wire::parse(&line) else {
-            // It may have been a reply, or a change that nobody saw.
-            if bytes.iter().any(|byte| !byte.is_ascii_whitespace()) {
+            if bytes.contains(&b'{') {
+                self.missed(step);
+            } else if bytes.iter().any(|byte| !byte.is_ascii_whitespace()) {
                 self.distrust();
             }
             return;
         };
         match message {
+            // Its own id is lost, so no answer would reach it.
+            Message::Request { id, .. } if mended && id.get().contains("\\ufffd") => {
+                self.missed(step);
+            }
             // The tool's ids are its own and may equal ours.
             Message::Request {
                 id,
@@ -257,7 +263,6 @@ impl Session {
                     && session.as_deref() == Some(self.state.conversation.as_str());
                 let asks = method == wire::PERMISSION || method == wire::ELICITATION;
                 if asks && ours && !long {
-                    let mended = matches!(line, Cow::Owned(_));
                     self.user_request(step, &id, &method, params.as_deref(), mended);
                 } else {
                     self.refuse(step, &id, &method);
@@ -403,7 +408,7 @@ impl Adapter for Session {
             Input::Lost
             | Input::TooLong {
                 stream: Stream::Out,
-            } => self.distrust(),
+            } => self.missed(&mut step),
             Input::TooLong { .. } => {}
             Input::Wake => self.woke(&mut step),
         }

@@ -138,6 +138,8 @@ pub(super) struct Kept {
     own: Option<Own>,
     /// A reply listed the options: an effort that is not among them is not offered.
     listed: bool,
+    /// A line that was not read may have changed them since they were last listed.
+    doubted: bool,
     /// The SHA-256 of the last `Models`.
     models: Option<String>,
     /// The values of a list that came during a `Set` and is still to be told.
@@ -156,6 +158,11 @@ impl Kept {
             SettingKey::Effort => self.effort.as_ref(),
             SettingKey::Permission => self.mode.as_ref(),
         }
+    }
+
+    /// The tool is known to be set to `value`.
+    fn is(&self, key: SettingKey, value: &str) -> bool {
+        !self.doubted && self.setting(key).is_some_and(|now| now.now == value)
     }
 
     fn learn(&mut self, model: &str, efforts: impl IntoIterator<Item = String>) {
@@ -187,6 +194,7 @@ impl Session {
         let config = Config::read(options);
         let kept = &mut self.state.kept;
         kept.listed = true;
+        kept.doubted = false;
         kept.model = config.model.as_ref().map(Setting::from);
         kept.effort = config.effort.as_ref().map(Setting::from);
         kept.mode = config.mode.as_ref().map(Setting::from);
