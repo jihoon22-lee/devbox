@@ -6,7 +6,9 @@ use crate::adapter::antigravity::Antigravity;
 use crate::adapter::opencode::OpenCode;
 use crate::adapter::tests::Contract;
 use crate::adapter::*;
-use crate::model::{ChatAnswer, ChatAsk, ChatChoice, ChatItemBody, ChatRequest, FieldAnswer};
+use crate::model::{
+    ChatAnswer, ChatAsk, ChatChoice, ChatItemBody, ChatRequest, FieldAnswer, SettingKey,
+};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -82,6 +84,7 @@ fn opens(method: &Value) -> bool {
 }
 
 struct Run<'a> {
+    lines: &'a [Value],
     part: &'static dyn Part,
     session: Session,
     contract: Contract,
@@ -136,7 +139,7 @@ impl<'a> Run<'a> {
                 if method == "session/list" && !self.lists {
                     let reply = json!({"id": id, "result": {"sessions": []}});
                     next.push_back((Err(reply.to_string().into_bytes()), 0));
-                } else if method == "session/set_config_option" {
+                } else if method == "session/set_config_option" && !self.traced(line, &sent) {
                     let reply = json!({"id": id, "result": self.set(&sent["params"])});
                     next.push_back((Err(reply.to_string().into_bytes()), 0));
                 } else if method == "session/prompt" {
@@ -164,6 +167,17 @@ impl<'a> Run<'a> {
         }
         let saved = self.session.save();
         self.session = Session::load(self.part, &saved).expect("loads");
+    }
+
+    /// Whether the set it wrote is the one of that line, whose reply the trace then has.
+    fn traced(&self, line: usize, sent: &Value) -> bool {
+        let at = line.checked_sub(1).and_then(|at| self.lines.get(at));
+        at.is_some_and(|theirs| {
+            let theirs = &theirs["msg"];
+            theirs["method"] == sent["method"]
+                && theirs["params"]["configId"] == sent["params"]["configId"]
+                && theirs["params"]["value"] == sent["params"]["value"]
+        })
     }
 
     /// The made-up reply to a set: the last seen options with that value.
@@ -306,6 +320,7 @@ fn follow(
     change(&mut open);
     let methods: Vec<&str> = requests.values().map(|(_, method)| *method).collect();
     let mut run = Run {
+        lines: &lines,
         part: traced.part,
         session: Session::new(traced.part, open),
         contract: Contract::default(),
@@ -357,7 +372,22 @@ fn follow(
                     .into(),
             };
             let id = format!("line-{}", at + 1);
+            let key = match msg["params"]["configId"].as_str() {
+                Some("model") => Some(SettingKey::Model),
+                Some("effort" | "thought_level") => Some(SettingKey::Effort),
+                Some("mode") => Some(SettingKey::Permission),
+                _ => None,
+            };
             let command = match msg["method"].as_str() {
+                Some("session/set_config_option") if ours => key.map(|key| Command::Set {
+                    key,
+                    value: msg["params"]["value"].as_str().map(str::to_owned),
+                }),
+                Some("session/prompt")
+                    if ours && msg["params"]["prompt"][0]["text"] == "/compact" =>
+                {
+                    Some(Command::Compact)
+                }
                 Some("session/prompt") if ours && run.turn.is_none() => Some(Command::Instruct {
                     id,
                     content: content(),

@@ -63,7 +63,7 @@ pub(super) struct Turns {
     pub last_item: u64,
     text: Option<Text>,
     /// The key of the open compaction.
-    compaction: Option<String>,
+    pub compaction: Option<String>,
     /// The notice of another try is open.
     retrying: bool,
     /// The tool calls that are not over. A command may be of an earlier turn.
@@ -77,6 +77,7 @@ impl Session {
         match kind {
             Some(WriteKind::Instruction(_)) if waits => self.begin(step),
             Some(WriteKind::Answer(_)) => self.answer_wrote(step, id),
+            Some(WriteKind::Compact) if self.compacting() => self.begin_compaction(step),
             _ => {}
         }
     }
@@ -84,7 +85,7 @@ impl Session {
     /// What did not arrive is given back. What the tool has shown to have taken cannot be: its
     /// turn fails.
     pub(super) fn not_written(&mut self, step: &mut Step, id: u64) {
-        if self.steer_lost(step, id) {
+        if self.steer_lost(step, id) || self.change_lost(step, id) || self.compact_lost(step, id) {
             return;
         }
         self.stop_lost(id);
@@ -98,10 +99,6 @@ impl Session {
         }
         // Its reply, if one comes all the same, is to a request nobody knows.
         let lost = at.map(|at| self.state.turns.sent.remove(at));
-        let not_sent = || TurnEnd::Failed {
-            reason: FailReason::Other,
-            message: NOT_SENT.into(),
-        };
         if lost.as_ref().is_some_and(|sent| !sent.accepted) {
             // The turn waited for this one only.
             if self.state.turns.sent.is_empty() && self.state.turns.turn.is_some() {
@@ -119,6 +116,10 @@ impl Session {
 
     /// Opens a turn unless one is open.
     fn begin(&mut self, step: &mut Step) {
+        self.begin_as(step, false);
+    }
+
+    pub(super) fn begin_as(&mut self, step: &mut Step, quiet: bool) {
         if self.state.turns.turn.is_some() {
             return;
         }
@@ -130,12 +131,16 @@ impl Session {
         step.events.push(Event::TurnStarted {
             turn,
             by: TurnBy::User,
-            quiet: false,
+            quiet,
         });
     }
 
     /// Content of a turn has come. `false` without an instruction: it is left out.
     pub(super) fn content(&mut self, step: &mut Step) -> bool {
+        if self.compacting() {
+            self.begin_compaction(step);
+            return true;
+        }
         if self.state.turns.sent.is_empty() {
             return false;
         }
@@ -232,10 +237,14 @@ impl Session {
                 }
             }
             Update::Info { meta } => self.info(step, meta.as_deref()),
+            // A compaction turn's says the size from before once more.
+            Update::Usage { .. } if self.compacting() => {}
             Update::Usage { used, size } => step.events.push(Event::Context {
                 used: Some(used),
                 size,
             }),
+            Update::Options(options) => self.options_changed(step, options),
+            Update::Mode(mode) => self.mode_changed(step, mode),
             Update::Commands(commands) => {
                 self.state.compact = Some(commands.iter().any(|c| c.name == "compact"));
                 let shown = self.part.offered(&commands).into_iter();
@@ -451,7 +460,7 @@ impl Session {
     }
 
     /// The total of the conversation, with what this reply counted.
-    fn count(&mut self, step: &mut Step, usage: &wire::Usage) {
+    pub(super) fn count(&mut self, step: &mut Step, usage: &wire::Usage) {
         let input = usage
             .input
             .saturating_add(usage.cache_read)
@@ -472,7 +481,7 @@ impl Session {
     }
 
     /// Closes what the turn left open, then ends it.
-    fn end_turn(&mut self, step: &mut Step, mut end: TurnEnd) {
+    pub(super) fn end_turn(&mut self, step: &mut Step, mut end: TurnEnd) {
         // Whatever the tool calls the end of a turn the user refused.
         // A stopped turn too.
         if self.turn_refused() || self.stopping() {
@@ -498,6 +507,12 @@ impl Session {
                 _ => ItemStatus::Failed,
             };
             step.events.push(Event::Closed { key, status });
+            if status == ItemStatus::Done {
+                step.events.push(Event::Context {
+                    used: None,
+                    size: None,
+                });
+            }
         }
         if self.state.turns.retrying {
             self.end_retry(step);
@@ -508,9 +523,18 @@ impl Session {
             self.tell_unread(step);
         }
         self.end_control();
+        self.end_compaction();
         if let Some(turn) = self.state.turns.turn.take() {
             step.events.push(Event::TurnEnded { turn, end });
         }
+    }
+}
+
+/// The end of a turn whose instruction did not arrive after all.
+pub(super) fn not_sent() -> TurnEnd {
+    TurnEnd::Failed {
+        reason: FailReason::Other,
+        message: NOT_SENT.into(),
     }
 }
 
@@ -525,7 +549,7 @@ fn hidden(name: String) -> ChatItemBody {
     body
 }
 
-fn stopped(reason: Option<&str>) -> TurnEnd {
+pub(super) fn stopped(reason: Option<&str>) -> TurnEnd {
     let text = match reason {
         Some("end_turn") => return TurnEnd::Completed,
         Some("cancelled") => return TurnEnd::Interrupted,

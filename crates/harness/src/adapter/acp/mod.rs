@@ -2,6 +2,7 @@
 //! tool does differently is its [`Part`].
 
 mod card;
+mod compact;
 mod control;
 mod form;
 mod items;
@@ -12,6 +13,8 @@ mod settings;
 mod turn;
 mod wire;
 
+#[cfg(test)]
+mod compact_tests;
 #[cfg(test)]
 mod control_tests;
 #[cfg(test)]
@@ -85,6 +88,8 @@ enum Pending {
         #[serde(default)]
         value: String,
     },
+    /// A value set in the open conversation. What it was for is in `settings::Kept`.
+    Change,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -132,6 +137,8 @@ struct State {
     requests: requests::Requests,
     #[serde(default)]
     control: control::Control,
+    #[serde(default)]
+    compaction: compact::Compaction,
     /// Whether the last list of commands had `compact`. `None`: no list came.
     #[serde(default)]
     compact: Option<bool>,
@@ -175,6 +182,7 @@ impl Session {
             turns: turn::Turns::default(),
             requests: requests::Requests::default(),
             control: control::Control::default(),
+            compaction: compact::Compaction::default(),
             compact: None,
         };
         Self { part, state }
@@ -242,9 +250,13 @@ impl Session {
     fn reply(&mut self, step: &mut Step, id: u64, result: Result<Box<RawValue>, ErrorReply>) {
         if !self.answered(step, id, &result)
             && !self.steered(step, id, &result)
+            && !self.compacted(step, id, &result)
             && let Some(pending) = self.state.pending.remove(&id)
         {
-            self.opening(step, pending, result);
+            match pending {
+                Pending::Change => self.changed(step, result),
+                pending => self.opening(step, pending, result),
+            }
         }
     }
 
@@ -294,8 +306,10 @@ impl Session {
         let known = self.part.features();
         let now = ChatFeatures {
             // A second prompt is turned down while the tool waits for an answer.
+            // Nor does anything go into a compaction.
             steer: self.state.steers
-                && !(self.part.steering() == Steering::Prompt && self.asking()),
+                && !(self.part.steering() == Steering::Prompt && self.asking())
+                && !(self.compacting() && self.state.turns.turn.is_some()),
             compact: self.state.compact.unwrap_or(known.compact),
             slash_text: true,
             work: self.state.works,
@@ -336,8 +350,10 @@ impl Adapter for Session {
                 self.steer(&mut step, id, &turn, &content);
             }
             Input::Do(Command::Interrupt { turn }) => self.interrupt(&mut step, turn),
+            Input::Do(Command::Set { key, value }) => self.set(&mut step, key, value),
+            Input::Do(Command::Compact) => self.compact(&mut step),
             // Not taken yet.
-            Input::Do(Command::Set { .. } | Command::Compact | Command::EndWork { .. }) => {}
+            Input::Do(Command::EndWork { .. }) => {}
             Input::Close => {
                 self.state.turns.closing = true;
                 step.process = Some(ProcessStep::CloseInput);
@@ -348,6 +364,8 @@ impl Adapter for Session {
             }
             Input::TooLong { .. } | Input::Lost | Input::Wake => {}
         }
+        let accepted = |event: &Event| matches!(event, Event::Accepted { .. });
+        self.state.compaction.accepted |= step.events.iter().any(accepted);
         self.tell_features(&mut step);
         step
     }

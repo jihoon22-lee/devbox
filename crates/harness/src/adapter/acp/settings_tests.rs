@@ -1,4 +1,6 @@
-//! Opening with the chosen model, effort and permission.
+//! Opening with the chosen model, effort and permission, and changing them.
+
+mod changes;
 
 use super::Part;
 use super::open_tests::{Talk, answered};

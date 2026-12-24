@@ -85,6 +85,10 @@ pub(super) enum Update {
         size: Option<u64>,
     },
     Commands(Vec<AvailableCommand>),
+    /// `config_option_update`: all the options.
+    Options(Vec<Box<RawValue>>),
+    /// `current_mode_update`.
+    Mode(String),
 }
 
 /// One line about a tool call. What it does not say is as it was.
@@ -208,6 +212,8 @@ fn update(mut fields: Fields) -> Option<Update> {
             });
             Some(Update::Commands(commands.collect()))
         }
+        "config_option_update" => Some(Update::Options(field(&fields, "configOptions")?)),
+        "current_mode_update" => Some(Update::Mode(field(&fields, "currentModeId")?)),
         _ => None,
     }
 }

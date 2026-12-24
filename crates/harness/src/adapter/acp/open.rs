@@ -65,6 +65,8 @@ impl Session {
             (Pending::New, Err(error)) => self.refused_opening(step, &error),
             (Pending::Resume, Err(error)) => self.not_resumed(step, &error),
             (Pending::Set { key, value }, reply) => self.set_answered(step, key, &value, reply),
+            // Not of the opening.
+            (Pending::Change, _) => {}
         }
     }
 

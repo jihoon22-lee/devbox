@@ -11,6 +11,10 @@ use serde_json::json;
 use serde_json::value::RawValue;
 use std::collections::BTreeMap;
 
+mod change;
+
+use change::Change;
+
 /// Of one option, and the models whose efforts are kept.
 const MAX_VALUES: usize = 500;
 /// Of one model.
@@ -138,6 +142,9 @@ pub(super) struct Kept {
     models: Option<String>,
     /// To be said after `Reported`: the effort that was given up.
     given_up: Option<String>,
+    change: Option<Change>,
+    /// The last `Reported`.
+    told: Option<ReportedSettings>,
 }
 
 impl Kept {
@@ -171,7 +178,7 @@ fn after(key: SettingKey) -> Option<SettingKey> {
 impl Session {
     /// Takes over what a reply says of the options and tells the models when they changed.
     /// Returns the efforts that can be chosen now. A reply without options changes nothing.
-    fn read_options(&mut self, step: &mut Step, reply: &SessionReply) -> Vec<String> {
+    fn read_options(&mut self, step: &mut Step, reply: &SessionReply, tell: bool) -> Vec<String> {
         let Some(options) = reply.config_options.as_deref() else {
             return Vec::new();
         };
@@ -199,7 +206,9 @@ impl Session {
                     kept.learn(value, efforts);
                 }
             }
-            self.tell_models(step, model.values);
+            if tell {
+                self.tell_models(step, model.values);
+            }
         }
         offered
     }
@@ -235,7 +244,7 @@ impl Session {
                 mode: config.mode.map(|item| item.now),
             });
         }
-        let offered = self.read_options(step, reply);
+        let offered = self.read_options(step, reply, true);
         self.settle(step, Some(SettingKey::Model), &offered);
     }
 
@@ -332,7 +341,7 @@ impl Session {
         reply: Result<Box<RawValue>, ErrorReply>,
     ) {
         let offered = match reply {
-            Ok(result) => self.read_options(step, &SessionReply::read(&result)),
+            Ok(result) => self.read_options(step, &SessionReply::read(&result), true),
             Err(_) => Vec::new(),
         };
         // After an error or a reply without options the state is as it was, so the value is not
@@ -365,12 +374,22 @@ impl Session {
 
     /// Said on every opening: the daemon drops the earlier permission with a new generation.
     pub(super) fn report(&mut self, step: &mut Step) {
+        let reported = self.current();
+        self.state.kept.told = Some(reported.clone());
+        step.events.push(Event::Reported(reported));
+        if let Some(text) = self.state.kept.given_up.take() {
+            self.notice(step, NoticeCode::Tool, text);
+        }
+    }
+
+    /// What the tool is set to, as it is reported.
+    fn current(&self) -> ReportedSettings {
         let kept = &self.state.kept;
         let mode = kept.mode.as_ref().map(|mode| {
             let name = kept.mode_names.get(&mode.now).unwrap_or(&mode.now);
             (mode.now.as_str(), name.as_str())
         });
-        let reported = ReportedSettings {
+        ReportedSettings {
             model: kept.model.as_ref().map(|model| model.now.clone()),
             // Empty: the model has none. `None` would leave the earlier one on record.
             effort: kept
@@ -379,10 +398,6 @@ impl Session {
                 .map(|effort| effort.now.clone())
                 .or_else(|| kept.listed.then(String::new)),
             permission: Some(self.part.permission(&self.state.open, mode)),
-        };
-        step.events.push(Event::Reported(reported));
-        if let Some(text) = self.state.kept.given_up.take() {
-            self.notice(step, NoticeCode::Tool, text);
         }
     }
 }
