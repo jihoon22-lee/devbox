@@ -96,6 +96,7 @@
 | 프로젝트 | 시작 구성 `[launch]`: 서비스·터미널·worktree 없는 에이전트 작업·열 편집기를 한 번에 시작 | 단순화 | profiles/templates/Development Sessions를 하나로 |
 | 프로젝트 | 프로젝트 설정 파일 `.devbox/devbox.toml`(선택, Git 공유). 다른 `.devbox/` 파일(v0.9.0의 `project.json` 등)은 무시 | 신규 | 두 PC 간 공유 수단 |
 | 에이전트 | 작업 생성: 도구 프로필·위치·지시문 → tmux 세션 → 도구 실행 + 초기 지시문. 위치는 독립 폴더(작업마다 새 폴더)·고른 폴더·프로젝트 폴더·작업 폴더(worktree, 기준 브랜치 선택)이고, 프로젝트 없이도 시작한다. 준비(`[agent] copy`·`setup`)는 작업 폴더와 프로젝트 폴더에서만 한다. 제목은 비우면 지시문의 첫 줄(알려진 토큰은 가림)로 짓고 나중에 고칠 수 있다 | 유지·강화 | `agent_hub` |
+| 에이전트 | 대화로 하는 작업: 도구의 터미널 화면 대신 Devbox 화면에서 지시하고 답을 본다. 새 작업 창의 실행 방식이 [대화]·[터미널]을 가른다. 대화를 할 수 있는 도구는 [대화]가 처음 값이고, 프로필 명령에 적은 권한을 대화가 쓰지 못하면 [터미널]이다. 승인과 질문에 화면에서 답하고, 답변 중에는 다음 지시를 예약하고, 끝난 도구는 같은 대화로 다시 연다. 데몬이 다시 시작해도 도구와 답변은 이어진다. 지금 할 수 있는 도구는 Codex다 | 신규 | 1.1.0 |
 | 에이전트 | 폴더 보기: 작업이나 셸의 실제 폴더에서 파일과 Git 변경을 읽기 전용으로 본다. 등록하지 않은 폴더의 저장소 명령은 실행하지 않는다(§9.2). 고치려면 프로젝트로 등록 | 신규 | 1.1.0 |
 | 에이전트 | 목록: 긴급순(입력 대기 → 실패 → 검토 대기 → 실행 중 → 준비 중 → 닫힘). 행마다 hook 메시지 한 줄, 경과 시간, CPU·메모리, 토큰 합계, 변경 파일 수, 기준 대비 뒤처짐 | 강화 | `agent_resources`, `agent_usage` |
 | 에이전트 | 격자 보기: 여러 에이전트 터미널을 읽기 전용으로 동시에(분리 창 가능) | 신규 | |
@@ -210,6 +211,7 @@ Windows 11                                        WSL2 (배포판 하나, system
 └─────────────────────────────┘                   │  └ $XDG_RUNTIME_DIR/devbox-<인스턴스>.sock │
                                                   │                                          │
  개발 중: 브라우저 ◄─ WebSocket ─ devbox dev-gateway│ devbox exec (실행 래퍼, systemd-run 안)     │
+                                                  │ devbox agent-host (대화의 도구, 데몬과 따로)│
           (127.0.0.1:1451, 토큰, 개발 전용)        │ tmux -L devbox-<인스턴스> (devbox-tmux@)    │
                                                   │ devbox mcp ◄─ Claude Code·Codex           │
                                                   │ devbox <CLI 명령>                         │
@@ -221,6 +223,7 @@ Windows 11                                        WSL2 (배포판 하나, system
 | `devbox daemon` | 모든 도메인 상태·데이터·프로세스, RPC·이벤트·스트림 | 화면 |
 | `devbox bridge` | stdio ↔ unix socket 바이트 중계 | 메시지 해석 |
 | `devbox exec` | 실행 래퍼: 자식 출력에 줄별 시각·스트림 표시, 로그 회전, 종료 코드를 파일과 데몬에 보고 | 상태 저장 |
+| `devbox agent-host` | 대화 하나의 도구를 띄우고 그 입출력을 데몬이 저장할 때까지 들고 있음(§4.3) | 도구가 한 말의 해석, 저장, 로그 |
 | `devbox mcp` | MCP stdio 서버, 데몬 RPC 호출 | 자체 상태 |
 | `devbox <명령>` | CLI(`run`, `agent new`, `agent event`, `note add`, `project list`, `project add`, `doctor`, `setup`, `secrets export-key` 등) | |
 | `devbox dev-gateway` | 개발·E2E 전용 WebSocket ↔ unix socket | 배포 환경에서 실행 |
@@ -232,9 +235,9 @@ Windows 11                                        WSL2 (배포판 하나, system
 - 화면은 데몬이 준 데이터를 보여 주고 의도를 RPC로 보낸다. 같은 판단을 화면과 데몬에서 두 번 하지 않는다.
 
 **인스턴스.** 환경 변수 `DEVBOX_INSTANCE`(기본 `prod`. 개발은 `dev`, 테스트는 `test-<난수>`)가 다음을 함께 정한다.
-- 소켓 `devbox-<i>.sock`
+- 소켓 `devbox-<i>.sock`, 대화 호스트의 소켓 폴더 `devbox-<i>-agents/`
 - tmux 서버 `-L devbox-<i>`
-- systemd unit 인스턴스 `devbox@<i>`, `devbox-tmux@<i>`, 실행 unit 접두사 `devbox-<i>-run-`
+- systemd unit 인스턴스 `devbox@<i>`, `devbox-tmux@<i>`, 실행 unit 접두사 `devbox-<i>-run-`, 에이전트 도구의 scope 접두사 `devbox-<i>-agent-`
 - 데이터 경로 `~/.local/share/devbox/<i>/`
 
 인스턴스가 다르면 서로의 세션·실행을 보지 않는다. 이름은 `^[a-z][a-z0-9-]{0,31}$`를 따르되 공유 바이너리 디렉터리와 충돌하는 `bin`은 예약 이름으로 거부한다.
@@ -323,6 +326,13 @@ set -sq extended-keys-format csi-u
 - tmux 하한은 3.2(OSC 8 링크는 3.3)이다. doctor가 확인한다.
 - 테스트(L2)는 인스턴스 접두사와 테스트별 slice(`devbox-test-<난수>.slice`)를 써서 끝나면 한 번에 정지한다. unit은 user manager의 HOME으로 실행되므로 임시 HOME에 기대지 않고 `HOME`·`XDG_*`를 명시해 넘긴다(PL-위험3).
 
+**대화의 호스트**
+- 대화로 하는 작업에는 tmux 세션이 없다. 데몬이 `systemd-run --user --scope --collect --unit devbox-<i>-agent-<id>-<세대>.scope -- devbox agent-host --task <id> --generation <세대>`로 호스트를 띄우고, 호스트가 도구를 자식으로 띄워 표준 입출력을 맡는다. 폴더와 도구의 명령은 시작 파일(`agents/<id>/host-<세대>.json`, 0600)로 넘기고 호스트가 읽자마자 지운다.
+- **수명:** 호스트는 자기 세션(`setsid`)과 scope에서 돌아 데몬이 다시 시작해도 남는다. 도구가 낸 줄에 번호를 매겨 데몬이 저장했다고 답할 때까지 32MiB까지 들고 있고, 다시 이은 데몬에 그다음 번호부터 준다. 도구가 끝난 것까지 데몬이 저장하면 호스트도 끝난다. SIGTERM을 받으면 도구부터 끝낸다.
+- **세대:** 도구를 다시 띄울 때마다 하나 는다. 소켓(`devbox-<i>-agents/<id 앞 12자>-<세대>.sock`)과 scope가 세대마다 따로라 앞 세대의 도구가 남긴 개발 서버는 새 세대가 떠도 그대로 돈다.
+- **데몬이 시작할 때:** 예약을 멈추고, 지금 세대의 소켓이 답하면 다시 잇고, 앞 세대의 호스트는 끝낸다. 호스트가 없으면 도구가 끝난 것으로 적는다(답변 중이었으면 실패). 통신 번호가 다른 옛 호스트는 [재연결]이 끝낸다.
+- **끝낼 때 찾는 것:** 그 작업의 살아 있는 scope 모두(앞 세대 포함)의 프로세스에서 호스트, 도구와 그 도우미, 첫 지시 전부터 떠 있던 것을 뺀 나머지와 도구가 알린 배경 작업이다. 하나라도 있거나 다 읽지 못했거나 답변 중이면 끝내지 않고 명령줄을 보인다(`agents.work_running`). 사용자가 확인한 목록이 그대로일 때만 모두 끝낸다.
+
 **Windows에서 실행**
 - `target = "windows"` 작업은 실행 전에 프로젝트를 `windows_dir`(예: `C:\dev\devbox`)로 동기화한다. 대상은 `git ls-files -co --exclude-standard` 결과다.
 - 동기화한 뒤 `powershell.exe -NoProfile -Command`로 실행한다. 출력은 래퍼가 받는다.
@@ -333,7 +343,7 @@ set -sq extended-keys-format csi-u
 
 | 파일 | 내용 | 백업·마이그레이션 |
 |---|---|---|
-| `devbox.db` | 프로젝트·에이전트 작업·실행 기록·예약·웹훅 규칙·활동·설정 중 DB 항목·암호화한 비밀 | 마이그레이션 전 `VACUUM INTO backups/devbox-pre-<버전>.db` 1개 보관 |
+| `devbox.db` | 프로젝트·에이전트 작업과 대화·실행 기록·예약·웹훅 규칙·활동·설정 중 DB 항목·암호화한 비밀 | 마이그레이션 전 `VACUUM INTO backups/devbox-pre-<버전>.db` 1개 보관 |
 | `index.db` | 노트 FTS5·파일 이름 색인·API 기록 색인 같은 파생 데이터 | 백업·마이그레이션 없음. 도메인(`notes`·`search`·`api`)마다 버전을 두고, 버전이 바뀐 도메인의 테이블만 지우고 다시 만든다(`IndexDb::ensure_domain`, S2 Task 15b) |
 | `runs/`, `api-history/`, `webhooks/` | 실행 로그, API·웹훅 본문 파일 | 보관 기한(기본 30일)으로 정리 |
 
@@ -343,12 +353,17 @@ set -sq extended-keys-format csi-u
 - 이벤트는 커밋 뒤에 발행하고, 그 커밋의 `rev`를 담는다.
 - enum 컬럼은 공통 `ToSql/FromSql` 파생 매크로로 처리한다(문자열 수작업 parse 금지).
 - 테이블 이름은 `<domain>_<name>`이다. 다른 도메인의 테이블은 그 도메인 서비스를 통해서만 접근한다.
-- `agents`의 표: 작업(`agents_tasks`), 실행(`agents_runtime`), 닫힌 검토(`agents_closed_reviews`), 대화(`agents_chats`)와 그 항목(`agents_items`)·지시(`agents_instructions`), 폴더의 도구 설정을 쓸지 답한 것(`agents_folder_trust`), 이 PC에서 턴이 끝까지 간 도구의 버전(`agents_tool_worked`).
+- `agents`의 표: 작업(`agents_tasks`), 실행(`agents_runtime`), 닫힌 검토(`agents_closed_reviews`), 이 PC에서 턴이 끝까지 간 도구의 버전(`agents_tool_worked`)과 대화의 표 넷이다.
+  - `agents_chats`: 대화 하나에 한 줄. 세대, 도구의 대화 ID, 열린 턴, 고른 설정과 도구가 알린 설정, 예약이 멈춘 이유, 어디까지 받고 보냈는지.
+  - `agents_items`: 화면에 보이는 항목(지시·답·명령·파일·요청 등). 순서(`position`)와 마지막으로 바뀐 번호(`change`)로 읽는다. 비밀 칸의 값은 넣지 않는다.
+  - `agents_instructions`: 보냈거나 기다리는 지시와 그 상태. ID가 화면이 만든 요청 번호다.
+  - `agents_folder_trust`: 폴더의 도구 설정을 쓸지 답한 것. 도구와 폴더마다 한 줄이고 그때 보인 파일 이름을 함께 둔다.
 
 ### 4.5 로그와 진단
 
 - `tracing` + `tracing-appender`(일 단위 회전, 7일): `~/.local/state/devbox/<i>/logs/daemon.log`.
 - 기록하는 것: 메서드·소요 시간·오류 코드·진행 작업 ID. 인자·본문·비밀·파일 내용은 기록하지 않는다.
+- 대화에서는 작업 ID·세대·번호·코드·개수·걸린 시간만 남긴다. 지시·답·제목·경로·명령·도구의 표준 오류와 오류 글은 남기지 않고, 대화를 다루다 난 panic은 소스의 위치만 적는다. 호스트와 `systemd-run`의 인자에도 인스턴스·작업 ID·세대만 둔다. 인자는 이 PC의 다른 프로그램이 읽을 수 있고 systemd가 저널에 적는다.
 - panic hook: 버전·스레드·위치·최근 이벤트 50개를 `crash-<시각>.log`로 남긴다.
 - 릴리스 빌드는 `debug = "line-tables-only"`로 한다.
 - `devbox doctor`와 앱 진단 화면은 같은 점검 목록을 쓴다(손으로 실행한 doctor는 데몬 환경 파일의 PATH로 찾는다).
@@ -543,6 +558,8 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
 |---|---|---|
 | `~/.local/share/devbox/<i>/devbox.db`, `index.db` | §4.4 | PC별 |
 | `~/.local/share/devbox/<i>/runs/`, `api-history/`, `webhooks/`, `backups/`, `keys/` | 실행 로그, 본문, 백업, 봉인 키 | PC별 |
+| `~/.local/share/devbox/<i>/agent-probe/`, `agent-apart/` | 도구에 대화를 할 수 있는지 물을 때 쓰는 폴더, 작업 폴더의 설정 없이 열 때 도구를 띄우는 빈 폴더 | PC별 |
+| `$XDG_RUNTIME_DIR/devbox-<i>-agents/` | 대화 호스트의 소켓(폴더 0700, 소켓 0600). WSL이 멈추면 없어진다 | PC별 |
 | `~/.local/state/devbox/<i>/logs/` | 데몬 로그 | PC별 |
 | `~/.config/devbox/api/` | 개인 API 컬렉션·환경(비밀은 참조만) | dotfiles로 공유 |
 | `<프로젝트>/.devbox/api/`, `.devbox/prompts/` | 프로젝트 API 컬렉션, 지시문 템플릿 | Git |
@@ -809,7 +826,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 - `sys.rs`: OS·외부 명령
 - `tests/`
 
-`agents.start`·`agents.set_title`·`agents.close`와 `folders.*`는 앱 채널에서만 받는다. 셸의 `devbox` 명령과 MCP는 부를 수 없다.
+`agents.start`·`agents.set_title`·`agents.close`, 대화의 메서드(아래 표)와 토픽 `agents.timeline_changed`, `folders.*`는 앱 채널에서만 받는다(`crates/daemon/src/app_only.rs`). 셸의 `devbox` 명령과 MCP는 부를 수 없다.
 
 | crate | 책임 | 주요 메서드(예) | 이벤트 |
 |---|---|---|---|
@@ -820,7 +837,8 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 | `projects` | 프로젝트·worktree 목록, 탐색, clone, `.devbox/devbox.toml` 읽기·감시, 시작 구성 | `projects.list/add/clone/remove/launch` | `projects.changed` |
 | `git` | git CLI(porcelain v2): 상태·diff·hunk·commit·branch·stash·log·blame·remote·충돌·worktree·rebase·정리·gh PR | `git.status/diff/stage/commit/...` | `git.changed`(조회한 checkout의 Git 폴더를 500ms마다 확인. 5분 동안 쓰지 않은 감시는 마지막 `git.changed`를 내고 멈춘다. 128개를 넘으면 가장 오래 쓰지 않은 감시를 바꾼다) |
 | `terminal` | tmux 서버·세션 관리, PTY attach 스트림, 스크롤백 선채움, 격자용 읽기 전용 attach, 프로필, 셸의 실제 폴더 조회, 프로젝트 연결과 연 방법(직접·시작 구성) 기록 | `terminal.list/create/attach/resize/close/set_project/current_directory` | `terminal.changed`, 스트림 |
-| `agents` | 에이전트 작업 상태 기계(§9.2), 준비·hook·재개·기록 고정·기준 반영·정리, 자원·토큰, 도구 프로필·템플릿·포트 | `agents.start/create/set_title/list/send/resume/close/rebase/merge/pr/discard/cleanup` | `agents.changed`, `agents.attention` |
+| `harness` | 대화의 도구와 말하는 층: 호스트(`devbox agent-host`)와 그 소켓 통신, 도구에 상관없는 항목·요청·설정의 모델, 도구마다의 어댑터(Codex, 시험용 합성 도구). 작업·프로젝트·DB를 모르고 다른 `devbox-*` crate에 기대지 않는다 | — | — |
+| `agents` | 에이전트 작업 상태 기계(§9.2), 준비·hook·재개·기록 고정·기준 반영·정리, 자원·토큰, 도구 프로필·템플릿·포트. 대화의 저장·예약·승인·다시 열기 | `agents.start/create/set_title/list/send/resume/close/rebase/merge/pr/discard/cleanup`, 대화 `agents.capabilities/conversation/timeline/submit/queue/respond/interrupt/configure/compact/reopen` | `agents.changed`, `agents.attention`, `agents.timeline_changed` |
 | `folders` | 작업·셸의 실제 폴더를 읽기 전용으로 여는 보기(최대 64개, 데몬이 다시 시작하면 없어짐): 목록·내용·찾기·Git 변경. 화면이 보낸 경로는 받지 않고 색인·감시·LSP에 넣지 않는다 | `folders.open/tree/read/find/changes/patch` | — |
 | `runtime` | 작업·서비스·예약 정의(DB + toml 병합), `systemd-run` 실행, 실행 래퍼 보고, cron(DST), 놓친 예약, Windows 대상 동기화·실행, Docker 컨테이너 | `runtime.list/start/stop/restart/logs/containers` | `runtime.changed`, 로그 스트림 |
 | `observe` | 포트(`/proc/net/tcp*`)·프로세스(`/proc`)·사용자 systemd unit 목록(읽기 전용)·문제 추출·WSL 자원(PSI·meminfo·df)·로그 소스(파일 tail·컨테이너 로그) | `observe.ports/processes/units/problems/system` | `observe.problems.changed` |
@@ -878,6 +896,17 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 15. **텍스트 범위의 단위 (AR-F09):** 텍스트 안의 위치를 데몬과 화면 사이로 보낼 때는 UTF-16 code unit으로 보내고 필드 이름에 단위를 적는다(`*_utf16`). 변환 도구 정규식은 화면(TS)에서 실행한다. LSP는 UTF-16만 광고한다(§9 `lsp`).
 16. **노트 제목 대체 (AR-F10):** frontmatter `title`이 없거나 공백뿐이면 색인·위키링크 해석의 제목은 파일 이름(확장자 제외)이다. 원본 노트는 고치지 않는다.
 17. **서비스 준비와 재시작 원인 (AR-F02):** 재시작 원인은 프로세스 종료뿐이고 `restart` 정책을 systemd가 그대로 따른다(`no`면 다시 띄우지 않음). 준비 상태는 `ports_hint` 포트 수신 관찰로만 정한다(`127.0.0.1`·`::1`·`0.0.0.0`·`::`). 서비스 의존 순서는 앞 서비스의 준비됨을 기다리고(기본 60초), 넘으면 뒤 서비스를 시작하지 않고 실패로 표시한다.
+18. **대화에 보내기:**
+   - 지시와 응답은 저장한 뒤에 보내고, 도구가 낸 것은 저장한 뒤에 호스트에 받았다고 답한다. 데몬이 어디서 죽어도 빠지거나 겹치지 않는다.
+   - 도구에 닿지 않은 것이 확실할 때만 다시 보낸다. 알 수 없으면 "전달 확인 안 됨"으로 두고 사용자가 정한다. 같은 요청 번호로 다시 온 지시는 새로 만들지 않는다.
+   - 예약은 턴·열린 요청·보내는 지시가 없을 때 하나씩만 나간다. 데몬이 다시 시작하거나, 턴이 실패하거나 중단되거나, 답변 중에 도구가 끝나면 멈추고 [계속]을 기다린다.
+19. **대화의 승인과 질문에 답하기:**
+   - 화면이 보인 내용의 번호(`shown`)와 세대가 지금과 같을 때만 받는다. 그 사이 요청이 바뀌었으면 다시 묻는다. 한 요청에는 한 번만 답한다.
+   - 내용을 모두 보일 수 없는 요청은 거절만 받는다. 단추가 나타나거나 움직인 뒤 0.5초 안의 허용은 화면이 무시한다.
+20. **대화 다시 열기:**
+   - 저장한 대화 ID로 연다. 도구가 다른 대화를 열거나 그 대화를 찾지 못하면 아무것도 보내지 않고 실패한다. 아직 쓰지 않은 대화만 새 대화로 바꿀 수 있다.
+   - 앞의 도구가 살아 있으면 먼저 끝낸다. 끝났는지 알 수 없으면 새로 띄우지 않는다.
+   - 폴더에 전에 보이지 않은 도구 설정 파일이 있으면 열기 전에 묻는다. 데몬이 스스로 여는 때도 같다.
 
 ### 9.2 에이전트 작업 상태 기계
 
@@ -892,12 +921,19 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 | `closed` | 병합·PR 생성 후 닫기·폐기·세션 끝내기·목록에서 정리 | 사용자 동작. 닫힘 사유는 `merged`·`pullRequest`·`discarded`·`ended`(끝냄)·`archived`(Claude 대화를 잃은 작업의 정리) |
 
 - 목록의 "입력 대기" 그룹은 `waiting`과 `idle`이다. 행에 어느 쪽인지 표시한다. 세션이 없고 `closed`가 아니면 [재개]를 보인다.
+- **대화의 상태:** 대화로 하는 작업은 hook이나 화면이 아니라 저장한 대화에서 상태를 정한다. 위에서부터 처음 맞는 것이다.
+  1. 실패 기록이 있음 → `failed`(`start_failed`·`setup:<종료 코드>`·`open_failed`·`session_lost`). [재연결]이 풀 때까지 그대로다.
+  2. 도구를 띄우고 여는 중 → `preparing`. 준비하던 작업의 도구와 통신할 수 없을 때도 그대로 둔다.
+  3. 답을 기다리는 요청이 있음 → `waiting`
+  4. 턴이 열려 있거나 지시를 보내는 중 → `running`
+  5. 사용자가 "검토 시작"을 누른 작업 → `review`
+  6. 그 밖 → `idle`. 도구가 꺼져 있어도 같고, 다음 지시가 같은 대화를 다시 연다.
 - **위치와 연결:** 작업이 도는 곳(`location`: `managed`·`directory`·`project`·`worktree`)과 목록에서 묶는 프로젝트(`projectId`, 없을 수 있음)는 따로다. 신뢰·복사·준비·정리 명령·테스트·병합·PR·정리는 `project`·`worktree`에만 적용한다. 앞의 둘은 연결한 프로젝트가 있어도 그 규칙이 없고, 시작할 때 Git을 보지 않는다.
 - **끝내기:** 작업 폴더가 없고 기준 브랜치도 없는 작업(`managed`·`directory`, Git 없는 `project`)과 기준 브랜치가 없어진 `project` 작업은 `agents.close`로 도구를 멈추고 `ended`로 닫는다. 폴더는 보지도 지우지도 않는다. 나머지는 병합·PR·폐기로 닫는다.
 - **재개의 폴더:** `managed`·`directory`는 저장한 `workdir`가 지금도 링크 없이 같은 폴더를 가리킬 때만 재개한다(`agents.folder_invalid`).
 - **전이 규칙:**
   - 도구 프로세스 종료는 scope unit 종료로 안다. 종료 코드가 128+신호이면 `failed(reason=killed:<신호>)`로 둔다. 다른 도구(이 PC의 wsl-resource-guard는 사용자 scope 프로세스를 화면에서 끝낼 수 있다)나 커널 OOM이 끝낸 경우다. 화면은 "외부에서 종료됨"과 [재개]를 보인다.
-  - 재부팅 뒤 데몬이 시작하면, `running`·`waiting`·`idle`인 작업 중 tmux 세션이 없는 것을 `failed(reason=session_lost)`로 바꾸고 [재개]를 제공한다.
+  - 재부팅 뒤 데몬이 시작하면, `running`·`waiting`·`idle`인 터미널 작업 중 tmux 세션이 없는 것을 `failed(reason=session_lost)`로 바꾸고 [재개]를 제공한다. 대화는 답변 중이었을 때만 그렇게 바꾸고 [재연결]을 제공한다.
 - **worktree 위치:** `<프로젝트 상위 폴더>/<프로젝트 이름>-agents/<slug>`.
   - 프로젝트 자동 탐색에서 `*-agents` 폴더는 제외한다.
   - 이 폴더는 등록한 프로젝트의 쓰기 허용 범위(§12)에 포함된다.
@@ -998,7 +1034,7 @@ CV·AR이 확정한 v0.9.0 결함을 새 구조에서 어떻게 막는지 적는
 |---|---|---|---|
 | L1 | Rust 단위: 도메인 순수 로직, `mux` 라우팅, 이식한 기존 테스트 | Linux | 매 PR |
 | L2 | 데몬 통합: `DEVBOX_INSTANCE=test-<난수>`로 실제 git·tmux·systemd user에서 데몬을 띄워 RPC 시나리오 실행 | Linux(WSL·CI) | 매 PR |
-| L3 | 화면 E2E: Playwright(Chromium) + dev-gateway + 실제 데몬. 섹션당 대표 여정 3–5개, 전체 40개 이하, 병렬 | Linux | 매 PR 전부 |
+| L3 | 화면 E2E: Playwright(Chromium) + dev-gateway + 실제 데몬. 섹션당 대표 여정 3–5개, 병렬. 전체 40개 이하가 목표였으나 넘어서 지금 67개다. 새 기능은 여정 하나만 더하고 나머지는 L1·L2에서 본다 | Linux | 매 PR 전부 |
 | L4 | Windows: `crates/win` 단위 테스트, 앱 빌드, self-check | Windows CI | 태그, 수동 실행, `app/src-tauri/**`·`crates/win/**`를 바꾼 PR |
 | L5 | 에이전트 Windows CI 설치본 스모크 | Windows(WSL에서 절대 경로 PowerShell 호출) | S1부터 하위 프로젝트마다 PR 전 1회. 사용자 실사용은 기능 완성 뒤 기본, S2 뒤 선택적 조기 사용 |
 
@@ -1036,13 +1072,15 @@ CV·AR이 확정한 v0.9.0 결함을 새 구조에서 어떻게 막는지 적는
 
 **유지하는 것**
 - 데몬은 unix socket(0600)만 연다. TCP 예외는 §5.1의 셋뿐이다.
+- 대화의 호스트는 사용자만 들어가는 폴더(0700)에 소켓(0600)을 열고, 다른 사용자의 연결은 읽지 않고 닫는다.
 - dev-gateway는 개발 전용이고 토큰 + Origin 검사를 한다.
 - 웹훅 LAN 허용은 사용자가 켤 때만 한다.
 - 비밀은 DPAPI 봉인 키로 암호화한다. 로그·파일·인자·MCP 응답에 평문을 남기지 않는다.
 - 개인정보 규칙은 fail-closed로 동작한다.
 - Markdown을 살균하고, CSP를 적용한다.
 - 파일 쓰기·삭제는 등록한 프로젝트(에이전트 worktree 폴더 포함)·vault·devbox 데이터 폴더 안에서만 한다(`realpath` 확인 + `O_NOFOLLOW`). 독립 폴더는 만들기만 한다.
-- 프로젝트 밖의 폴더에서는 사용자가 앱에서 시작한 에이전트 도구만 돈다. 폴더에서 시작하는 메서드와 폴더 보기는 앱 채널에서만 받는다.
+- 프로젝트 밖의 폴더에서는 사용자가 앱에서 시작한 에이전트 도구만 돈다. 폴더에서 시작하는 메서드, 대화를 읽고 지시하고 승인하는 메서드, 폴더 보기는 앱 채널에서만 받는다(§9).
+- 작업 폴더에 도구의 설정 파일이 있으면 대화를 열기 전에 그 파일을 쓸지 묻는다. 그 파일이 명령을 실행하거나 묻지 않고 실행할 명령을 늘릴 수 있어서다. 답은 도구와 폴더마다 저장하고(독립 폴더는 `~/devbox-work`, 작업 폴더는 프로젝트 폴더의 답을 쓴다), 새 파일이 생기거나 그 자리의 폴더가 바뀌면 다시 묻는다. 프로젝트의 저장소 명령 승인(§7)과는 다른 답이다.
 - 폴더 보기는 읽기 전용이다. 연 폴더에서 링크를 따라가지 않고 열며, Devbox의 데이터·설정·unit 폴더는 목록·내용·찾기·변경에 넣지 않는다. 등록하지 않은 저장소의 명령(hook·fsmonitor·필터·외부 diff·textconv·지연 fetch)은 실행하지 않는다(§9.2).
 - MCP 쓰기 도구는 기본으로 끈다.
 - 외부 프로젝트를 처음 등록할 때 Git 실행 설정(`core.fsmonitor`·`core.hooksPath`·`filter.*`·`diff.external`)을 한 번 검사하고 경고한다.
