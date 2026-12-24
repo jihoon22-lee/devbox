@@ -6,7 +6,8 @@
 //! workspace folder. devbox adds one more workspace folder to the run with `--add-dir`: the
 //! sibling `<work folder>.agy-hooks`, which holds only that file. The user's agy settings are not
 //! written. The folder sits beside a work folder devbox made, never beside the user's own
-//! checkout, so a task needs a work folder (`AgentsError::WorkFolderRequired`).
+//! checkout, so only a task with a work folder gets hooks: elsewhere agy runs as the user's own, and
+//! devbox neither sends its first instruction nor learns of its turns.
 use crate::{plan::sh_quote, state::AgentEvent};
 use serde::Deserialize;
 use std::path::{Component, Path, PathBuf};

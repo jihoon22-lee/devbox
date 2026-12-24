@@ -330,21 +330,13 @@ test("a filled opener asks before replacing a written draft", async () => {
   expect(stored().requestId).not.toBe(mine.requestId);
 });
 
-test("Antigravity is blocked outside a work folder and the place is not changed for it", async () => {
+test("Antigravity starts in a folder of its own like the other tools", async () => {
   localStorage.setItem("devbox.lastProfile", "antigravity");
-  const { wire } = await open();
+  await open();
   await waitFor(() => expect(screen.getByRole("combobox", { name: "도구" })).toHaveTextContent("Antigravity"));
-  expect(screen.getByText("Antigravity는 아직 작업 폴더에서만 시작할 수 있습니다.")).toBeVisible();
-  expect(startButton()).toBeDisabled();
-  expect(place("독립 폴더")).toBeChecked();
-  await userEvent.click(place("작업 폴더"));
-  act(() => screen.getByRole("combobox", { name: "프로젝트" }).focus());
-  await userEvent.keyboard("{Enter}");
-  await screen.findByRole("listbox");
-  await userEvent.keyboard("{Home}{Enter}");
   expect(screen.queryByText(/아직 작업 폴더에서만/)).not.toBeInTheDocument();
-  // The project has no memory of its own, so it starts from the last tool anywhere.
-  expect(await start(wire)).toMatchObject({ profile: "antigravity", target: { kind: "worktree", projectId: "a" } });
+  expect(startButton()).toBeEnabled();
+  expect(place("독립 폴더")).toBeChecked();
 });
 
 test("a tool started in a folder of its own is remembered for everywhere only", async () => {

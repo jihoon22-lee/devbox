@@ -214,7 +214,8 @@ impl AgentsService {
         let resumed_session = match profile.hooks {
             crate::profile::Hooks::Claude => session_id.is_some() || recovery.is_some(),
             crate::profile::Hooks::Codex => session_id.is_some(),
-            crate::profile::Hooks::Antigravity => true,
+            // Without a work folder no hook would ever end that wait.
+            crate::profile::Hooks::Antigravity => task.worktree_path.is_some(),
             _ => false,
         };
         // agy opens a new conversation without a word when it does not know the id it is given,

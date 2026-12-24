@@ -2,7 +2,8 @@
 //! the task's prompt as queued (`AgentTask::first_instruction`) and sends it once, through the
 //! guarded path of every send (`send::send_guarded`), when the output watcher sees the tool's
 //! empty prompt box sit still on a launch that still waits for its first instruction
-//! (`Binding::awaits_first_instruction`).
+//! (`Binding::awaits_first_instruction`). Only a task with a work folder is sent to: without one
+//! devbox has no hooks, and records the prompt as not sent (`reserve`).
 //!
 //! It is pasted without the blank lines before it and the blanks after it ([`to_paste`]) and
 //! without Enter, and Enter goes in only once agy's box starts with the pasted text, or with the

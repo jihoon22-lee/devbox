@@ -253,6 +253,25 @@ async fn a_link_reads_no_project_configuration() {
 }
 
 #[tokio::test]
+async fn an_antigravity_task_starts_in_a_folder_of_its_own_with_nothing_of_devboxs() {
+    let d = fixture();
+    let c = d.client().await;
+    let mut params = request(managed(), "antigravity-fixture", "No hooks");
+    params["prompt"] = json!("fix it");
+    let task = call(&c, "agents.start", params).await;
+    let task = running(&d, &c, &task).await;
+    // The user types the instruction into agy: devbox neither sends it nor waits to.
+    assert_eq!(task["firstInstruction"]["delivery"], "notSent");
+    let workdir = PathBuf::from(task["workdir"].as_str().expect("workdir"));
+    assert_eq!(entries(&workdir), Vec::<String>::new());
+    assert_eq!(
+        entries(&d.paths.work_dir).len(),
+        1,
+        "no hooks folder beside it"
+    );
+}
+
+#[tokio::test]
 async fn refused_starts_leave_no_folder() {
     let d = fixture();
     let c = d.client().await;
@@ -263,10 +282,6 @@ async fn refused_starts_leave_no_folder() {
     for (params, code) in [
         (request(managed(), "nope", "t"), "agents.profile_not_found"),
         (request(managed(), "missing", "t"), "agents.tool_missing"),
-        (
-            request(managed(), "antigravity-fixture", "t"),
-            "agents.work_folder_required",
-        ),
         (
             request(gone, "claude-fixture", "t"),
             "agents.project_not_found",

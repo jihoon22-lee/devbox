@@ -10,20 +10,6 @@ use crate::{
 use devbox_protocol::{Done, Fail};
 use std::sync::Arc;
 
-/// A task of a tool family that keeps its connection beside the work folder needs one. Checked
-/// before anything is reserved or started.
-pub(crate) fn work_folder_check(
-    profile: &ToolProfile,
-    worktree: bool,
-) -> std::result::Result<(), AgentsError> {
-    if profile.hooks == Hooks::Antigravity && !worktree {
-        return Err(AgentsError::WorkFolderRequired {
-            tool: profile.label.clone(),
-        });
-    }
-    Ok(())
-}
-
 /// A new task of a family that keeps its connection beside the work folder `worktree` cannot
 /// start while something of the hooks folder's name is already there: it is another task's, or
 /// not devbox's at all. Checked where the work folder is chosen, before anything is created.
@@ -44,29 +30,17 @@ pub(crate) fn hooks_folder_free(
 }
 
 impl AgentsService {
-    /// [`work_folder_check`] for the profile `id`, as a start checks it. A composite launch asks
-    /// for each of its agents before it starts anything. An unknown profile passes: the start
-    /// reports that.
-    pub fn work_folder_required(
-        &self,
-        id: &str,
-        worktree: bool,
-    ) -> std::result::Result<(), AgentsError> {
-        match crate::profile::resolve(&self.profiles, id) {
-            Some(profile) => work_folder_check(&profile, worktree),
-            None => Ok(()),
-        }
-    }
-
     /// Whether a start of profile `id` would take `prompt`, as a start checks it: a prompt devbox
-    /// pastes itself may hold no control character and may not start with `!` or `/`, and one a
-    /// `promptArg` profile gets as an argument of its own may not start with `-`. A composite
-    /// launch asks for each of its agents before it starts anything. An unknown profile passes:
-    /// the start reports that.
-    pub fn admits_prompt(&self, id: &str, prompt: &str) -> Result<()> {
+    /// pastes itself (only into a task with a `worktree`, its work folder) may hold no control
+    /// character and may not start with `!` or `/`, and one a `promptArg` profile gets as an
+    /// argument of its own may not start with `-`. A composite launch asks for each of its agents
+    /// before it starts anything. An unknown profile passes: the start reports that.
+    pub fn admits_prompt(&self, id: &str, prompt: &str, worktree: bool) -> Result<()> {
         match crate::profile::resolve(&self.profiles, id) {
             Some(profile) => {
-                crate::first_instruction::admit(&profile, prompt)?;
+                if worktree {
+                    crate::first_instruction::admit(&profile, prompt)?;
+                }
                 Ok(crate::prompt_arg::admit(&profile, prompt)?)
             }
             None => Ok(()),
@@ -75,7 +49,8 @@ impl AgentsService {
 
     /// What a launch of `task` loads devbox's connection from: the family's file (`hook_file`),
     /// or for Antigravity the hooks folder beside the task's work folder, written now. `fresh` is
-    /// the task's first launch, which makes that folder.
+    /// the task's first launch, which makes that folder. An Antigravity task without a work folder
+    /// loads nothing.
     pub(crate) async fn connection(
         &self,
         task: &AgentTask,
@@ -86,11 +61,10 @@ impl AgentsService {
             return self.hook_file(profile.hooks).await;
         }
         // Never beside the user's own checkout: only a work folder devbox made has the sibling.
-        let Some(workdir) = task
-            .worktree_path
-            .as_deref()
-            .filter(|path| *path == task.workdir)
-        else {
+        let Some(workdir) = task.worktree_path.as_deref() else {
+            return Ok(None);
+        };
+        if workdir != task.workdir {
             return Err(AgentsError::WorkFolderRequired {
                 tool: profile.label.clone(),
             }

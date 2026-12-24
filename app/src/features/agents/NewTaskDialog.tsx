@@ -81,8 +81,6 @@ function NewTaskForm({
   const focusInstruction = useCallback(() => instruction.current?.focus(), []);
   const badTitle = titleProblem(title);
   const branch = useBranchName(title, kind === "worktree", draft.branch, (next) => update({ branch: next }));
-  // devbox keeps Antigravity's connection beside the work folder, so it starts nowhere else yet.
-  const needsFolder = profile?.hooks === "antigravity" && kind !== "worktree";
   // A request that may have arrived is sent again also when its project was removed since.
   const again = removed && !!draft.sent;
   const placed = rules ? (!!project && !projects.isError) || again : kind !== "directory" || draft.path !== "";
@@ -90,7 +88,6 @@ function NewTaskForm({
     session.state === "ready" &&
     placed &&
     !!profile &&
-    !needsFolder &&
     !badTitle &&
     !branch.problem &&
     !way.blocked &&
@@ -251,7 +248,6 @@ function NewTaskForm({
               onPick={(mode) => update({ mode, modeFilled: false, profile: profile.id })}
             />
           )}
-          {needsFolder && <p role="status">Antigravity는 아직 작업 폴더에서만 시작할 수 있습니다.</p>}
           {profiles.data?.items.length === 0 && <p>사용할 도구가 없습니다. 설정에서 에이전트 도구를 확인해 주세요.</p>}
           <LocationField
             draft={draft}

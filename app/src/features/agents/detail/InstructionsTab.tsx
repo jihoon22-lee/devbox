@@ -9,8 +9,8 @@ const DELIVERY: Record<Delivery, string> = {
   delivered: "전달됨",
   pending: "보내는 중",
   unknown: "전달 확인 안 됨",
-  // Only a first instruction devbox sends itself (Antigravity): held until the tool shows its input box, or never
-  // sent because the tool got another instruction first or ended.
+  // Only a first instruction of a tool that takes none as an argument (Antigravity): held until the tool shows its
+  // input box, or never sent because the tool got another instruction first, ended, or has no work folder.
   queued: "도구가 입력창을 보이면 보냅니다",
   notSent: "보내지 않음",
 };

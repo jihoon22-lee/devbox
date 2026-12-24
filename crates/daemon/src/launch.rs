@@ -76,16 +76,12 @@ pub async fn launch(s: Arc<Services>, params: LaunchProject) -> Result<LaunchRes
         devbox_agents::validate_input(agent.prompt.as_deref().unwrap_or_default())
             .map_err(|error| launch_failure(error, &result, &format!("agent {}", index + 1)))?;
         s.agents
-            .admits_prompt(&agent.tool, agent.prompt.as_deref().unwrap_or_default())
+            .admits_prompt(
+                &agent.tool,
+                agent.prompt.as_deref().unwrap_or_default(),
+                agent.worktree,
+            )
             .map_err(|error| launch_failure(error, &result, &format!("agent {}", index + 1)))?;
-    }
-    // An agent whose tool family keeps its connection beside the work folder needs one.
-    for agent in &config.agents {
-        if let Err(devbox_agents::AgentsError::WorkFolderRequired { tool }) =
-            s.agents.work_folder_required(&agent.tool, agent.worktree)
-        {
-            return Err(ProjectsError::LaunchWorkFolderRequired { tool }.into());
-        }
     }
     // Each agent's CLI, looked up the way its start looks. The start reuses the shell's answer;
     // without one it asks the shell again.

@@ -132,8 +132,10 @@ impl AgentsService {
             // The command-line checks of a first instruction do not apply: it goes over a pipe.
             Some(settings) => chat_admit(&profile, settings, prompt)?,
             None => {
-                crate::antigravity_service::work_folder_check(&profile, worktree)?;
-                crate::first_instruction::admit(&profile, prompt)?;
+                // Only into a work folder's task does devbox paste the prompt itself.
+                if worktree {
+                    crate::first_instruction::admit(&profile, prompt)?;
+                }
                 crate::prompt_arg::admit(&profile, prompt)?;
             }
         }

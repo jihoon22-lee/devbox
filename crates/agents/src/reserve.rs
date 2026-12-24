@@ -231,9 +231,14 @@ impl AgentsService {
                     };
                     // The mark that a command-line screen got its first instruction; a
                     // conversation keeps it as a queued instruction instead.
-                    let first_instruction = cli
+                    let mut first_instruction = cli
                         .then(|| crate::first_instruction::queued(&profile, &prompt, now))
                         .flatten();
+                    // Without a work folder devbox has no hooks and pastes nothing: the user
+                    // types the instruction the task shows.
+                    if let (None, Some(first)) = (&worktree, &mut first_instruction) {
+                        first.delivery = InstructionDelivery::NotSent;
+                    }
                     let waiting = u32::from(!prompt.is_empty());
                     let task = AgentTask {
                         id,
@@ -294,8 +299,9 @@ impl AgentsService {
                     binding.generation = 1;
                     // agy gets no prompt argument: its first launch waits at its prompt for an
                     // instruction, like a resumed session's (`Binding::resumed_session`).
-                    binding.resumed_session =
-                        cli && profile.hooks == crate::profile::Hooks::Antigravity;
+                    binding.resumed_session = cli
+                        && profile.hooks == crate::profile::Hooks::Antigravity
+                        && task.worktree_path.is_some();
                     store::put_binding(tx, &task.id, &binding)?;
                     if let Some(record) = &record {
                         let first = request
@@ -317,7 +323,7 @@ impl AgentsService {
                         return;
                     };
                     let (task, profile) = new.as_ref();
-                    if task.first_instruction.is_some() {
+                    if crate::first_instruction::is_queued(task) {
                         tracing::info!(agent = %task.id, outcome = "queued", "first instruction");
                     }
                     changed(&hub, task, rev, false);
