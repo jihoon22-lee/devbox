@@ -437,3 +437,52 @@ async fn a_shell_client_cannot_change_a_row() {
     let saved = std::fs::read_to_string(vault.join("r.md")).expect("note");
     assert_eq!(saved, row.replace("old", "new"));
 }
+
+#[tokio::test]
+async fn a_shell_client_cannot_change_a_definition() {
+    let d = fixture();
+    let vault = d.home.path().join("notes");
+    std::fs::create_dir_all(&vault).expect("owned vault");
+    let definition = |name: &str| {
+        format!(
+            "{{\n  \"version\": 1,\n  \"id\": \"ops\",\n  \"fields\": [\n    {{ \"key\": \"memo\", \"type\": \"text\", \"name\": \"{name}\" }}\n  ],\n  \"views\": []\n}}"
+        )
+    };
+    let page = |name: &str| format!("# Ops\n\n```devbox-db\n{}\n```\nbelow\n", definition(name));
+    std::fs::write(vault.join("db.md"), page("Memo")).expect("owned page");
+    let test = d.client().await;
+    let asked = json!({"at":{"by":"path","path":"db.md"},"view":null,"cursor":null});
+    let shown = bounded(test.raw_call("notes.database_view", asked, None)).await;
+    let shown: Value = serde_json::from_str(&shown.expect("notes.database_view")).expect("view");
+    let params = json!({
+        "path":"db.md",
+        "id":"ops",
+        "rev":shown["definition"]["rev"],
+        "change":{"kind":"rename_field","key":"memo","name":"Notes"},
+    });
+    for kind in [ClientKind::Cli, ClientKind::Mcp] {
+        let other = bounded(Client::connect(&d.socket, kind, &d.instance))
+            .await
+            .expect("fixture client");
+        let result = bounded(other.raw_call("notes.database_update", params.clone(), None)).await;
+        assert!(
+            matches!(&result, Err(ClientError::Rpc { code, .. }) if code == "method_not_found"),
+            "{kind:?}: {result:?}"
+        );
+        let saved = std::fs::read_to_string(vault.join("db.md")).expect("page");
+        assert_eq!(saved, page("Memo"), "{kind:?}");
+    }
+    let reply = renderer(&d, "notes.database_update", params).await;
+    let ServerMessage::Response {
+        error: None,
+        result: Some(result),
+        ..
+    } = &reply
+    else {
+        panic!("{reply:?}");
+    };
+    let updated: Value = serde_json::from_str(result.get()).expect("definition");
+    assert_eq!(updated["definition"]["fields"][0]["name"], "Notes");
+    let saved = std::fs::read_to_string(vault.join("db.md")).expect("page");
+    assert_eq!(saved, page("Notes"));
+}

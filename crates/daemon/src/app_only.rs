@@ -24,6 +24,7 @@ pub(crate) const APP_ONLY: &[&str] = &[
     "folders.tree",
     // A client that may ask for one can try values until its own text comes back masked.
     "logs.quote",
+    "notes.database_update",
     "notes.insert",
     "notes.insert_preview",
     "notes.row_update",

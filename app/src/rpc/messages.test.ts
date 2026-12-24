@@ -1,4 +1,4 @@
-import { RPC_ERROR_CODES } from "./gen/rpc";
+import { type DefinitionProblem, RPC_ERROR_CODES } from "./gen/rpc";
 import { localizedError, messageFor, messageText } from "./messages";
 
 test("all generated codes have Korean messages and uncertain results stay explicit", () => {
@@ -251,6 +251,52 @@ test("a row that is not changed says why, in the note's own lines", () => {
     [{ kind: "shape" }, "이 속성에 쓸 수 없는 값입니다."],
   ] as const;
   for (const [problem, text] of values) expect(title("notes.invalid_value", problem)).toBe(text);
+});
+
+test("a definition that is not changed says what is wrong and in which line", () => {
+  const title = (problem: Partial<DefinitionProblem>) =>
+    messageFor("notes.definition_problem", { problem: { paths: [], ...problem } }).title;
+  const texts: [Partial<DefinitionProblem>, string][] = [
+    [{ kind: "open_fence", line: 3 }, "`devbox-db` 블록이 닫히지 않았습니다. (3번째 줄)"],
+    [
+      { kind: "two_blocks", line: 9, found: "3" },
+      "이 페이지에 데이터베이스 블록이 둘 이상 있습니다. 하나만 남겨 주세요. (9번째 줄)",
+    ],
+    [{ kind: "bad_json", line: 6 }, "JSON으로 읽을 수 없습니다. (6번째 줄)"],
+    [
+      { kind: "repeated", at: "fields[3].key", found: "status" },
+      '같은 이름이나 ID가 두 번 있습니다: `fields[3].key` "status"',
+    ],
+    [
+      { kind: "unknown_version", at: "version", line: 5, found: "2" },
+      "이 앱이 모르는 판입니다: 2. 앱을 업데이트해 주세요. (5번째 줄)",
+    ],
+    [
+      { kind: "unknown_type", at: "fields[2].type", found: "relation" },
+      '모르는 종류입니다: `fields[2].type` "relation"',
+    ],
+    [{ kind: "wrong_shape", at: "views[1].groupBy" }, "값의 모양이 맞지 않습니다: `views[1].groupBy`"],
+    [{ kind: "wrong_shape", line: 4 }, "값의 모양이 맞지 않습니다. (4번째 줄)"],
+    [{ kind: "bad_name", at: "fields[0].key", found: "yes" }, '쓸 수 없는 이름입니다: `fields[0].key` "yes"'],
+    [
+      { kind: "unknown_name", at: "views[0].columns[2]", found: "담당" },
+      '없는 속성이나 선택지를 가리킵니다: `views[0].columns[2]` "담당"',
+    ],
+    [{ kind: "limit", at: "fields", found: "65개(64개까지)" }, "한도를 넘었습니다: `fields` 65개(64개까지)"],
+    [{ kind: "limit", line: 4, found: "33겹(32겹까지)" }, "한도를 넘었습니다: 33겹(32겹까지) (4번째 줄)"],
+    [{ kind: "same_id", paths: ["a.md", "b.md"] }, "같은 ID의 데이터베이스가 또 있습니다."],
+  ];
+  for (const [problem, text] of texts) expect(title(problem)).toBe(`정의에 문제가 있어 바꾸지 않았습니다. ${text}`);
+  expect(messageFor("notes.definition_problem", { problem: { kind: "bad_json", paths: [] } }).action).toBe(
+    "원문에서 고쳐 주세요.",
+  );
+  expect(messageFor("notes.definition_problem").title).toBe("정의에 문제가 있어 바꾸지 않았습니다.");
+  expect(messageFor("notes.field_in_use", { views: ["상태별"] })).toEqual({
+    title: "이 속성으로 묶은 보드가 있어 지우지 않았습니다: 상태별.",
+    action: "보드의 묶음을 바꾸거나 보드를 지운 뒤 다시 시도해 주세요.",
+  });
+  expect(messageFor("notes.field_in_use", { views: ["상태별", "단계"] }).title).toContain(": 상태별, 단계.");
+  expect(messageFor("notes.field_in_use").title).toBe("이 속성으로 묶은 보드가 있어 지우지 않았습니다.");
 });
 
 test("no message attaches the wrong particle to 파일", () => {

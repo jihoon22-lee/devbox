@@ -1,5 +1,5 @@
 //! What the database views answer: one view's rows in pages, and the row of one note.
-//! What a change of one row says and gets.
+//! What a change of one row or of the definition says and gets.
 
 use std::collections::BTreeMap;
 
@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::database_index::RowProblem;
-use crate::definition::{Definition, DefinitionProblem, Filter};
+use crate::definition::{Choice, Definition, DefinitionProblem, Field, Filter, View};
 use crate::properties::CellValue;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -211,4 +211,54 @@ pub enum FrontProblem {
     NotProperties {
         line: u32,
     },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateDatabase {
+    pub path: String,
+    pub id: String,
+    /// `rev` of the definition that was shown.
+    pub rev: String,
+    pub change: DatabaseChange,
+}
+
+/// The type and the key of a field, the value of a choice, and the ID and the type of a
+/// view never change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DatabaseChange {
+    AddView {
+        view: View,
+    },
+    SetView {
+        view: View,
+    },
+    RemoveView {
+        id: String,
+    },
+    AddField {
+        field: Field,
+        /// The view that shows it, as its last column.
+        view: Option<String>,
+    },
+    RenameField {
+        key: String,
+        name: String,
+    },
+    /// The filters lose the choices that are left out, the rows keep them.
+    SetOptions {
+        key: String,
+        options: Vec<Choice>,
+    },
+    /// Every view loses it, the rows keep its values.
+    RemoveField {
+        key: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseUpdated {
+    pub definition: Definition,
 }

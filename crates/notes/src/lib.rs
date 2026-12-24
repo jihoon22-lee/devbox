@@ -1,8 +1,8 @@
 //! Note vault rules: frontmatter, wiki/Markdown links and backlinks, templates,
 //! image attachments, sanitized rendering and the `index.db` `notes` domain.
 //! Every write goes through `devbox-documents`. Note text, titles and paths are
-//! never written to logs. They are in an error's detail only when a row is not changed:
-//! the value or the property in the way, or the notes that share its ID.
+//! never written to logs. They are in an error's detail only when a row or a
+//! definition is not changed: what is in the way, or the notes that share a row's ID.
 mod append_once;
 pub mod attachments;
 mod cell_types;
@@ -14,10 +14,8 @@ mod database_model;
 mod database_pages;
 mod database_query;
 mod database_view;
-// Its whole reading is for the changes of a definition.
-#[allow(dead_code)]
 mod definition;
-#[allow(dead_code)]
+mod definition_edit;
 mod definition_json;
 mod response_append;
 mod response_journal;
@@ -75,6 +73,7 @@ method!(pub NotesRead = "notes.read", query, NotePath => NoteContent, NotesError
 method!(pub NotesDatabaseView = "notes.database_view", query, ViewParams => DatabaseView, NotesError);
 method!(pub NotesRow = "notes.row", query, RowParams => RowOfNote, NotesError);
 method!(pub NotesRowUpdate = "notes.row_update", mutation, UpdateRow => RowUpdated, NotesError);
+method!(pub NotesDatabaseUpdate = "notes.database_update", mutation, UpdateDatabase => DatabaseUpdated, NotesError);
 method!(pub NotesTree = "notes.tree", query, TreeParams => NoteTree, NotesError);
 method!(pub NotesCreate = "notes.create", mutation, CreateNote => CreatedNote, NotesError);
 method!(pub NotesDelete = "notes.delete", mutation(reversible), NotePath => Trashed, NotesError);
@@ -105,6 +104,7 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<NotesDatabaseView>();
     x.method::<NotesRow>();
     x.method::<NotesRowUpdate>();
+    x.method::<NotesDatabaseUpdate>();
     x.method::<NotesSelectResponseTarget>();
     x.method::<NotesAppendResponse>();
     x.method::<NotesTree>();
@@ -145,6 +145,8 @@ mod database_missing_tests;
 mod database_query_tests;
 #[cfg(test)]
 mod database_view_tests;
+#[cfg(test)]
+mod definition_edit_tests;
 #[cfg(test)]
 mod definition_tests;
 #[cfg(test)]

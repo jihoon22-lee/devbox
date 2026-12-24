@@ -12,7 +12,7 @@ use crate::*;
 
 mod ids;
 mod shown;
-mod window;
+pub(crate) mod window;
 
 const WAIT: Duration = Duration::from_secs(10);
 const FIELDS: &str = r#"[
@@ -132,10 +132,10 @@ fn front(problem: FrontProblem) -> NotesError {
     NotesError::FrontProblem { problem }
 }
 /// Runs `act` between each read and the write after it.
-fn after_read(n: &Nx, act: impl Fn() + Send + Sync + 'static) {
+pub(crate) fn after_read(n: &Nx, act: impl Fn() + Send + Sync + 'static) {
     *n.svc.s.after_read.lock().expect("hook") = Some(Arc::new(act));
 }
-async fn trouble(n: &Nx, sql: &'static str) -> T {
+pub(crate) async fn trouble(n: &Nx, sql: &'static str) -> T {
     let db = IndexDb::open(&n.data.join("index.db"))?;
     db.write(move |tx| tx.execute_batch(sql)).await?;
     Ok(())
@@ -260,7 +260,7 @@ async fn a_value_that_does_not_fit_is_not_written() -> T {
     Ok(())
 }
 
-async fn saved(n: &Nx, open: &Claimed, seq: u64, base: &Claimed, text: &str) -> Claimed {
+pub(crate) async fn saved(n: &Nx, open: &Claimed, seq: u64, base: &Claimed, text: &str) -> Claimed {
     let save = SaveDocument {
         lease_id: open.lease_id.clone().expect("lease"),
         seq,

@@ -85,20 +85,36 @@ impl NotesService {
             id: kept.or_else(new_id),
             value,
         };
-        // The text the note ends up with, and whether it already was that.
+        let edit = |text: Option<&str>| wanted.edit(text);
+        let done = |saved: &str| wanted.is_saved(saved);
+        let text = self.edit_shown(&p.path, edit, done).await?;
+        let view = p.view.as_deref();
+        let view = view.and_then(|id| definition.views.iter().find(|view| view.id == id));
+        wanted.answer(&definition, view, p.path, &text)
+    }
+
+    /// [`Self::edit_note`] that answers with the text the note ends up with, and has the
+    /// index know it. `done` is asked about the text a window saved.
+    pub(crate) async fn edit_shown(
+        &self,
+        path: &str,
+        edit: impl Fn(Option<&str>) -> R<String>,
+        done: impl Fn(&str) -> bool,
+    ) -> R<String> {
+        // The text, and whether it already was that.
         let last = Mutex::new((String::new(), false));
         let keep = |text: &str, unchanged| {
-            *last.lock().expect("row text") = (text.to_owned(), unchanged);
+            *last.lock().expect("note text") = (text.to_owned(), unchanged);
         };
         self.edit_note(
-            &p.path,
+            path,
             |text| {
-                let new = wanted.edit(text)?;
+                let new = edit(text)?;
                 keep(&new, text == Some(new.as_str()));
                 Ok(new)
             },
             |_, saved| {
-                let done = wanted.is_saved(saved);
+                let done = done(saved);
                 if done {
                     keep(saved, false);
                 }
@@ -106,15 +122,13 @@ impl NotesService {
             },
         )
         .await?;
-        let (text, unchanged) = last.into_inner().expect("row text");
+        let (text, unchanged) = last.into_inner().expect("note text");
         if unchanged {
             // `edit_note` leaves the index alone when it writes nothing, but an earlier
             // request may have written the file and failed on the index.
-            self.refresh(vec![p.path.clone()]).await?;
+            self.refresh(vec![path.to_owned()]).await?;
         }
-        let view = p.view.as_deref();
-        let view = view.and_then(|id| definition.views.iter().find(|view| view.id == id));
-        wanted.answer(&definition, view, p.path, &text)
+        Ok(text)
     }
 }
 
@@ -317,7 +331,7 @@ fn unused(rows: &[IndexedRow], path: &str, shown: Option<&str>) -> String {
     free(&id, |id| used.contains(id))
 }
 
-fn changed(what: ChangedPart) -> Fail<NotesError> {
+pub(crate) fn changed(what: ChangedPart) -> Fail<NotesError> {
     let current = None;
     NotesError::StateChanged { what, current }.into()
 }

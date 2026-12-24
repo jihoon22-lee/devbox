@@ -332,7 +332,13 @@ fn between_fences(text: &str, block: Range<usize>) -> Option<Range<usize>> {
     closes.then(|| block.start + inside..block.start + last)
 }
 
-fn rev(json: &Json) -> String {
+/// The fields and views of the `json` of a [`Page::Ready`].
+pub(crate) fn parts(json: &Json) -> Option<(Vec<Field>, Vec<View>)> {
+    let (_, fields, views) = check::check(json).ok()?;
+    Some((fields, views))
+}
+
+pub(crate) fn rev(json: &Json) -> String {
     let mut hex = HEXLOWER.encode(&Sha256::digest(write_definition(json)));
     hex.truncate(16);
     hex

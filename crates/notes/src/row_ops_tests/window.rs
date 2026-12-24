@@ -4,7 +4,7 @@ use devbox_core::{HubMessage, HubReceiver};
 
 const DRAFT: &str = "---\ndevbox-row: ops/r1\ns: todo\n---\n본문\n쓰던 글 🚀";
 
-async fn next(rx: &mut HubReceiver) -> RewriteRequest {
+pub(crate) async fn next(rx: &mut HubReceiver) -> RewriteRequest {
     match tokio::time::timeout(WAIT, rx.recv()).await {
         Ok(Some(HubMessage::Event { payload, .. })) => {
             serde_json::from_str(&payload).expect("rewrite request payload")
@@ -13,7 +13,7 @@ async fn next(rx: &mut HubReceiver) -> RewriteRequest {
     }
 }
 /// The window's text with the edits it was sent.
-fn edited(text: &str, asked: &RewriteRequest) -> String {
+pub(crate) fn edited(text: &str, asked: &RewriteRequest) -> String {
     let mut units: Vec<u16> = text.encode_utf16().collect();
     for edit in asked.edits.iter().rev() {
         let at = edit.from_utf16 as usize..edit.to_utf16 as usize;
@@ -21,7 +21,7 @@ fn edited(text: &str, asked: &RewriteRequest) -> String {
     }
     String::from_utf16(&units).expect("whole characters")
 }
-async fn reply(n: &Nx, asked: &RewriteRequest, applied: bool) {
+pub(crate) async fn reply(n: &Nx, asked: &RewriteRequest, applied: bool) {
     let reply = RewriteReply {
         op_id: asked.op_id.clone(),
         key: asked.key.clone(),

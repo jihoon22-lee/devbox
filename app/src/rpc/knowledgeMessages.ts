@@ -1,5 +1,5 @@
-import type { ChangedPart, FrontProblem, RowProblem, ValueProblem } from "./gen/rpc";
-import { field, type Message, type Messages, restart } from "./messageDetail";
+import type { ChangedPart, DefinitionProblem, FrontProblem, RowProblem, ValueProblem } from "./gen/rpc";
+import { field, type Message, type Messages, names, restart } from "./messageDetail";
 import { responseExportMessage } from "./responseExportMessage";
 
 type Domain = "documents" | "search" | "notes";
@@ -73,6 +73,38 @@ const invalidValue = (problem: ValueProblem | undefined): string => {
       return "이 속성에 쓸 수 없는 값입니다.";
   }
 };
+const definitionSentence = ({ kind, at, found }: DefinitionProblem): string => {
+  const place = at ? ` \`${at}\`` : "";
+  switch (kind) {
+    case "open_fence":
+      return "`devbox-db` 블록이 닫히지 않았습니다.";
+    case "two_blocks":
+      return "이 페이지에 데이터베이스 블록이 둘 이상 있습니다. 하나만 남겨 주세요.";
+    case "bad_json":
+      return "JSON으로 읽을 수 없습니다.";
+    case "repeated":
+      return `같은 이름이나 ID가 두 번 있습니다:${place} "${found}"`;
+    case "unknown_version":
+      return `이 앱이 모르는 판입니다: ${found}. 앱을 업데이트해 주세요.`;
+    case "unknown_type":
+      return `모르는 종류입니다:${place} "${found}"`;
+    case "wrong_shape":
+      return place ? `값의 모양이 맞지 않습니다:${place}` : "값의 모양이 맞지 않습니다.";
+    case "bad_name":
+      return `쓸 수 없는 이름입니다:${place} "${found}"`;
+    case "unknown_name":
+      return `없는 속성이나 선택지를 가리킵니다:${place} "${found}"`;
+    case "limit":
+      return `한도를 넘었습니다:${place} ${found}`;
+    // The screen that lists `paths` says which ones.
+    case "same_id":
+      return "같은 ID의 데이터베이스가 또 있습니다.";
+  }
+};
+/** What is wrong with the definition of a database, and in which line of its page. */
+export const definitionText = (problem: DefinitionProblem): string =>
+  definitionSentence(problem) + (problem.line ? ` (${problem.line}번째 줄)` : "");
+const notDefined = "정의에 문제가 있어 바꾸지 않았습니다.";
 /** Messages for documents, search and notes. */
 export const KNOWLEDGE_MESSAGES: Messages<Domain> = {
   "documents.not_empty": { title: "빈 폴더만 삭제할 수 있습니다." },
@@ -124,6 +156,17 @@ export const KNOWLEDGE_MESSAGES: Messages<Domain> = {
   "notes.row_problem": rowProblem,
   "notes.front_problem": (d) => ({ title: frontTitle(field(d, "problem") as FrontProblem), action: fixInSource }),
   "notes.invalid_value": (d) => ({ title: invalidValue(field(d, "problem") as ValueProblem) }),
+  "notes.definition_problem": (d) => {
+    const problem = field(d, "problem") as DefinitionProblem | undefined;
+    return { title: problem ? `${notDefined} ${definitionText(problem)}` : notDefined, action: fixInSource };
+  },
+  "notes.field_in_use": (d) => {
+    const views = names({ names: field(d, "views") });
+    return {
+      title: `이 속성으로 묶은 보드가 있어 지우지 않았습니다${views && `: ${views}`}.`,
+      action: "보드의 묶음을 바꾸거나 보드를 지운 뒤 다시 시도해 주세요.",
+    };
+  },
   "notes.too_large": {
     title: "노트가 너무 크거나 복잡해 처리하지 못했습니다.",
     action: "내용을 줄이거나 나눈 뒤 다시 시도해 주세요.",

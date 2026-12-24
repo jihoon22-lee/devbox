@@ -6,6 +6,7 @@ use ts_rs::TS;
 use crate::cell_types::ValueProblem;
 use crate::database_index::RowProblem;
 use crate::database_model::{ChangedPart, FrontProblem};
+use crate::definition::DefinitionProblem;
 use crate::properties::CellValue;
 
 /// Parameters for methods that take none.
@@ -237,6 +238,10 @@ domain_error! {
         RowProblem { problem: RowProblem } = "notes.row_problem",
         FrontProblem { problem: FrontProblem } = "notes.front_problem",
         InvalidValue { problem: ValueProblem } = "notes.invalid_value",
+        // Of the page, or of what the change would make of it. The second has no line.
+        DefinitionProblem { problem: DefinitionProblem } = "notes.definition_problem",
+        // The names of the boards that group by the property.
+        FieldInUse { views: Vec<String> } = "notes.field_in_use",
         TooLarge { limit: u64 } = "notes.too_large",
         OpenUnsaved = "notes.open_unsaved",
         SummaryBroken = "notes.summary_broken",

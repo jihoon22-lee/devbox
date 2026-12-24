@@ -54,5 +54,83 @@
   {"name": "a filter for a missing option", "json": ["{", "  \"version\": 1,", "  \"id\": \"ops\",", "  \"fields\": [{\"key\":\"s\",\"type\":\"status\",\"name\":\"n\",\"options\":[{\"value\":\"a\",\"name\":\"A\"}]},{\"key\":\"t\",\"type\":\"text\",\"name\":\"T\"},{\"key\":\"m\",\"type\":\"multi\",\"name\":\"M\",\"options\":[{\"value\":\"x\",\"name\":\"X\"}]},{\"key\":\"num\",\"type\":\"number\",\"name\":\"N\"},{\"key\":\"d\",\"type\":\"date\",\"name\":\"D\"},{\"key\":\"c\",\"type\":\"checkbox\",\"name\":\"C\"}],", "  \"views\": [{\"id\":\"all\",\"name\":\"전체\",\"type\":\"table\",\"filters\":[{\"key\":\"s\",\"op\":\"is\",\"value\":\"z\"}]}]", "}"], "kind": "unknown_name", "at": "views[0].filters[0].value", "line": 8, "found": "z"},
   {"name": "an any with a missing option", "json": ["{", "  \"version\": 1,", "  \"id\": \"ops\",", "  \"fields\": [{\"key\":\"s\",\"type\":\"status\",\"name\":\"n\",\"options\":[{\"value\":\"a\",\"name\":\"A\"}]},{\"key\":\"t\",\"type\":\"text\",\"name\":\"T\"},{\"key\":\"m\",\"type\":\"multi\",\"name\":\"M\",\"options\":[{\"value\":\"x\",\"name\":\"X\"}]},{\"key\":\"num\",\"type\":\"number\",\"name\":\"N\"},{\"key\":\"d\",\"type\":\"date\",\"name\":\"D\"},{\"key\":\"c\",\"type\":\"checkbox\",\"name\":\"C\"}],", "  \"views\": [{\"id\":\"all\",\"name\":\"전체\",\"type\":\"table\",\"filters\":[{\"key\":\"m\",\"op\":\"any\",\"value\":[\"x\",\"z\"]}]}]", "}"], "kind": "unknown_name", "at": "views[0].filters[0].value[1]", "line": 8, "found": "z"},
   {"name": "a fifth sort", "json": ["{", "  \"version\": 1,", "  \"id\": \"ops\",", "  \"fields\": [],", "  \"views\": [{\"id\":\"all\",\"name\":\"전체\",\"type\":\"table\",\"sort\":[{\"key\":\"title\",\"dir\":\"asc\"},{\"key\":\"title\",\"dir\":\"asc\"},{\"key\":\"title\",\"dir\":\"asc\"},{\"key\":\"title\",\"dir\":\"asc\"},{\"key\":\"title\",\"dir\":\"asc\"}]}]", "}"], "kind": "limit", "at": "views[0].sort", "line": 8, "found": "5개(4개까지)"}
- ]
+ ],
+ "changes": {
+  "before": [
+   "{",
+   "  \"version\": 1,",
+   "  \"id\": \"ops\",",
+   "  \"fields\": [",
+   "    { \"key\": \"status\", \"type\": \"status\", \"name\": \"상태\", \"options\": [",
+   "      { \"value\": \"todo\", \"name\": \"할 일\" },",
+   "      { \"value\": \"done\", \"name\": \"완료\" }",
+   "    ] },",
+   "    { \"key\": \"due\", \"type\": \"date\", \"name\": \"기한\" },",
+   "    { \"key\": \"kind\", \"type\": \"multi\", \"name\": \"분류\", \"options\": [",
+   "      { \"value\": \"a\", \"name\": \"A\" },",
+   "      { \"value\": \"b\", \"name\": \"B\" }",
+   "    ] }",
+   "  ],",
+   "  \"views\": [",
+   "    { \"id\": \"all\", \"name\": \"전체\", \"type\": \"table\", \"columns\": [\"status\", \"due\"], \"filters\": [{ \"key\": \"status\", \"op\": \"is\", \"value\": \"todo\" }, { \"key\": \"kind\", \"op\": \"any\", \"value\": [\"a\", \"b\"] }, { \"key\": \"due\", \"op\": \"filled\" }], \"sort\": [{ \"key\": \"due\", \"dir\": \"asc\" }, { \"key\": \"title\", \"dir\": \"desc\" }] },",
+   "    { \"id\": \"kanban\", \"name\": \"상태별\", \"type\": \"board\", \"groupBy\": \"status\", \"filters\": [], \"sort\": [] }",
+   "  ]",
+   "}"
+  ],
+  "each": [
+   {"name": "add a table", "change": {"kind": "add_view", "view": {"id": "week", "name": "이번 주", "type": "table", "columns": ["due"], "filters": [{"key": "due", "op": "between", "value": ["2026-12-28", "2027-01-03"]}], "sort": [{"key": "due", "dir": "asc"}]}}, "lines": [
+    ["    { \"id\": \"kanban\", \"name\": \"상태별\", \"type\": \"board\", \"groupBy\": \"status\", \"filters\": [], \"sort\": [] }", ["    { \"id\": \"kanban\", \"name\": \"상태별\", \"type\": \"board\", \"groupBy\": \"status\", \"filters\": [], \"sort\": [] },", "    { \"id\": \"week\", \"name\": \"이번 주\", \"type\": \"table\", \"columns\": [\"due\"], \"filters\": [{ \"key\": \"due\", \"op\": \"between\", \"value\": [\"2026-12-28\", \"2027-01-03\"] }], \"sort\": [{ \"key\": \"due\", \"dir\": \"asc\" }] }"]]
+   ]},
+   {"name": "add a board", "change": {"kind": "add_view", "view": {"id": "b2", "name": "판 \"둘\"", "type": "board", "columns": [], "groupBy": "status", "filters": [], "sort": []}}, "lines": [
+    ["    { \"id\": \"kanban\", \"name\": \"상태별\", \"type\": \"board\", \"groupBy\": \"status\", \"filters\": [], \"sort\": [] }", ["    { \"id\": \"kanban\", \"name\": \"상태별\", \"type\": \"board\", \"groupBy\": \"status\", \"filters\": [], \"sort\": [] },", "    { \"id\": \"b2\", \"name\": \"판 \\\"둘\\\"\", \"type\": \"board\", \"groupBy\": \"status\", \"filters\": [], \"sort\": [] }"]]
+   ]},
+   {"name": "set a table", "change": {"kind": "set_view", "view": {"id": "all", "name": "모두", "type": "table", "columns": ["kind", "status"], "filters": [{"key": "due", "op": "filled"}, {"key": "title", "op": "contains", "value": "점검"}], "sort": [{"key": "title", "dir": "asc"}]}}, "lines": [
+    ["    { \"id\": \"all\", \"name\": \"전체\", \"type\": \"table\", \"columns\": [\"status\", \"due\"], \"filters\": [{ \"key\": \"status\", \"op\": \"is\", \"value\": \"todo\" }, { \"key\": \"kind\", \"op\": \"any\", \"value\": [\"a\", \"b\"] }, { \"key\": \"due\", \"op\": \"filled\" }], \"sort\": [{ \"key\": \"due\", \"dir\": \"asc\" }, { \"key\": \"title\", \"dir\": \"desc\" }] },", ["    { \"id\": \"all\", \"name\": \"모두\", \"type\": \"table\", \"columns\": [\"kind\", \"status\"], \"filters\": [{ \"key\": \"due\", \"op\": \"filled\" }, { \"key\": \"title\", \"op\": \"contains\", \"value\": \"점검\" }], \"sort\": [{ \"key\": \"title\", \"dir\": \"asc\" }] },"]]
+   ]},
+   {"name": "set a board", "change": {"kind": "set_view", "view": {"id": "kanban", "name": "상태별", "type": "board", "columns": ["due"], "groupBy": "status", "filters": [], "sort": [{"key": "due", "dir": "desc"}]}}, "lines": [
+    ["    { \"id\": \"kanban\", \"name\": \"상태별\", \"type\": \"board\", \"groupBy\": \"status\", \"filters\": [], \"sort\": [] }", ["    { \"id\": \"kanban\", \"name\": \"상태별\", \"type\": \"board\", \"groupBy\": \"status\", \"columns\": [\"due\"], \"filters\": [], \"sort\": [{ \"key\": \"due\", \"dir\": \"desc\" }] }"]]
+   ]},
+   {"name": "remove a view", "change": {"kind": "remove_view", "id": "all"}, "lines": [
+    ["    { \"id\": \"all\", \"name\": \"전체\", \"type\": \"table\", \"columns\": [\"status\", \"due\"], \"filters\": [{ \"key\": \"status\", \"op\": \"is\", \"value\": \"todo\" }, { \"key\": \"kind\", \"op\": \"any\", \"value\": [\"a\", \"b\"] }, { \"key\": \"due\", \"op\": \"filled\" }], \"sort\": [{ \"key\": \"due\", \"dir\": \"asc\" }, { \"key\": \"title\", \"dir\": \"desc\" }] },", []]
+   ]},
+   {"name": "add a field", "change": {"kind": "add_field", "field": {"key": "owner", "type": "text", "name": "담당"}, "view": null}, "lines": [
+    ["    ] }", ["    ] },", "    { \"key\": \"owner\", \"type\": \"text\", \"name\": \"담당\" }"]]
+   ]},
+   {"name": "add a field to a table", "change": {"kind": "add_field", "field": {"key": "owner", "type": "text", "name": "담당"}, "view": "all"}, "lines": [
+    ["    ] }", ["    ] },", "    { \"key\": \"owner\", \"type\": \"text\", \"name\": \"담당\" }"]],
+    ["    { \"id\": \"all\", \"name\": \"전체\", \"type\": \"table\", \"columns\": [\"status\", \"due\"], \"filters\": [{ \"key\": \"status\", \"op\": \"is\", \"value\": \"todo\" }, { \"key\": \"kind\", \"op\": \"any\", \"value\": [\"a\", \"b\"] }, { \"key\": \"due\", \"op\": \"filled\" }], \"sort\": [{ \"key\": \"due\", \"dir\": \"asc\" }, { \"key\": \"title\", \"dir\": \"desc\" }] },", ["    { \"id\": \"all\", \"name\": \"전체\", \"type\": \"table\", \"columns\": [\"status\", \"due\", \"owner\"], \"filters\": [{ \"key\": \"status\", \"op\": \"is\", \"value\": \"todo\" }, { \"key\": \"kind\", \"op\": \"any\", \"value\": [\"a\", \"b\"] }, { \"key\": \"due\", \"op\": \"filled\" }], \"sort\": [{ \"key\": \"due\", \"dir\": \"asc\" }, { \"key\": \"title\", \"dir\": \"desc\" }] },"]]
+   ]},
+   {"name": "add a field to a board without columns", "change": {"kind": "add_field", "field": {"key": "level", "type": "select", "name": "등급", "options": [{"value": "high", "name": "높음"}]}, "view": "kanban"}, "lines": [
+    ["    ] }", ["    ] },", "    { \"key\": \"level\", \"type\": \"select\", \"name\": \"등급\", \"options\": [", "      { \"value\": \"high\", \"name\": \"높음\" }", "    ] }"]],
+    ["    { \"id\": \"kanban\", \"name\": \"상태별\", \"type\": \"board\", \"groupBy\": \"status\", \"filters\": [], \"sort\": [] }", ["    { \"id\": \"kanban\", \"name\": \"상태별\", \"type\": \"board\", \"groupBy\": \"status\", \"columns\": [\"level\"], \"filters\": [], \"sort\": [] }"]]
+   ]},
+   {"name": "rename a field", "change": {"kind": "rename_field", "key": "due", "name": "마감"}, "lines": [
+    ["    { \"key\": \"due\", \"type\": \"date\", \"name\": \"기한\" },", ["    { \"key\": \"due\", \"type\": \"date\", \"name\": \"마감\" },"]]
+   ]},
+   {"name": "order, rename and add choices", "change": {"kind": "set_options", "key": "status", "options": [{"value": "done", "name": "끝"}, {"value": "doing", "name": "진행 중"}, {"value": "todo", "name": "할 일"}]}, "lines": [
+    ["      { \"value\": \"todo\", \"name\": \"할 일\" },", ["      { \"value\": \"done\", \"name\": \"끝\" },", "      { \"value\": \"doing\", \"name\": \"진행 중\" },"]],
+    ["      { \"value\": \"done\", \"name\": \"완료\" }", ["      { \"value\": \"todo\", \"name\": \"할 일\" }"]]
+   ]},
+   {"name": "leave out the choice of a filter", "change": {"kind": "set_options", "key": "status", "options": [{"value": "done", "name": "완료"}]}, "lines": [
+    ["      { \"value\": \"todo\", \"name\": \"할 일\" },", []],
+    ["    { \"id\": \"all\", \"name\": \"전체\", \"type\": \"table\", \"columns\": [\"status\", \"due\"], \"filters\": [{ \"key\": \"status\", \"op\": \"is\", \"value\": \"todo\" }, { \"key\": \"kind\", \"op\": \"any\", \"value\": [\"a\", \"b\"] }, { \"key\": \"due\", \"op\": \"filled\" }], \"sort\": [{ \"key\": \"due\", \"dir\": \"asc\" }, { \"key\": \"title\", \"dir\": \"desc\" }] },", ["    { \"id\": \"all\", \"name\": \"전체\", \"type\": \"table\", \"columns\": [\"status\", \"due\"], \"filters\": [{ \"key\": \"kind\", \"op\": \"any\", \"value\": [\"a\", \"b\"] }, { \"key\": \"due\", \"op\": \"filled\" }], \"sort\": [{ \"key\": \"due\", \"dir\": \"asc\" }, { \"key\": \"title\", \"dir\": \"desc\" }] },"]]
+   ]},
+   {"name": "leave out one choice of a filter", "change": {"kind": "set_options", "key": "kind", "options": [{"value": "a", "name": "A"}]}, "lines": [
+    ["      { \"value\": \"a\", \"name\": \"A\" },", ["      { \"value\": \"a\", \"name\": \"A\" }"]],
+    ["      { \"value\": \"b\", \"name\": \"B\" }", []],
+    ["    { \"id\": \"all\", \"name\": \"전체\", \"type\": \"table\", \"columns\": [\"status\", \"due\"], \"filters\": [{ \"key\": \"status\", \"op\": \"is\", \"value\": \"todo\" }, { \"key\": \"kind\", \"op\": \"any\", \"value\": [\"a\", \"b\"] }, { \"key\": \"due\", \"op\": \"filled\" }], \"sort\": [{ \"key\": \"due\", \"dir\": \"asc\" }, { \"key\": \"title\", \"dir\": \"desc\" }] },", ["    { \"id\": \"all\", \"name\": \"전체\", \"type\": \"table\", \"columns\": [\"status\", \"due\"], \"filters\": [{ \"key\": \"status\", \"op\": \"is\", \"value\": \"todo\" }, { \"key\": \"kind\", \"op\": \"any\", \"value\": [\"a\"] }, { \"key\": \"due\", \"op\": \"filled\" }], \"sort\": [{ \"key\": \"due\", \"dir\": \"asc\" }, { \"key\": \"title\", \"dir\": \"desc\" }] },"]]
+   ]},
+   {"name": "leave out every choice", "change": {"kind": "set_options", "key": "kind", "options": []}, "lines": [
+    ["    { \"key\": \"kind\", \"type\": \"multi\", \"name\": \"분류\", \"options\": [", ["    { \"key\": \"kind\", \"type\": \"multi\", \"name\": \"분류\", \"options\": [] }"]],
+    ["      { \"value\": \"a\", \"name\": \"A\" },", []],
+    ["      { \"value\": \"b\", \"name\": \"B\" }", []],
+    ["    ] }", []],
+    ["    { \"id\": \"all\", \"name\": \"전체\", \"type\": \"table\", \"columns\": [\"status\", \"due\"], \"filters\": [{ \"key\": \"status\", \"op\": \"is\", \"value\": \"todo\" }, { \"key\": \"kind\", \"op\": \"any\", \"value\": [\"a\", \"b\"] }, { \"key\": \"due\", \"op\": \"filled\" }], \"sort\": [{ \"key\": \"due\", \"dir\": \"asc\" }, { \"key\": \"title\", \"dir\": \"desc\" }] },", ["    { \"id\": \"all\", \"name\": \"전체\", \"type\": \"table\", \"columns\": [\"status\", \"due\"], \"filters\": [{ \"key\": \"status\", \"op\": \"is\", \"value\": \"todo\" }, { \"key\": \"due\", \"op\": \"filled\" }], \"sort\": [{ \"key\": \"due\", \"dir\": \"asc\" }, { \"key\": \"title\", \"dir\": \"desc\" }] },"]]
+   ]},
+   {"name": "remove a field", "change": {"kind": "remove_field", "key": "due"}, "lines": [
+    ["    { \"key\": \"due\", \"type\": \"date\", \"name\": \"기한\" },", []],
+    ["    { \"id\": \"all\", \"name\": \"전체\", \"type\": \"table\", \"columns\": [\"status\", \"due\"], \"filters\": [{ \"key\": \"status\", \"op\": \"is\", \"value\": \"todo\" }, { \"key\": \"kind\", \"op\": \"any\", \"value\": [\"a\", \"b\"] }, { \"key\": \"due\", \"op\": \"filled\" }], \"sort\": [{ \"key\": \"due\", \"dir\": \"asc\" }, { \"key\": \"title\", \"dir\": \"desc\" }] },", ["    { \"id\": \"all\", \"name\": \"전체\", \"type\": \"table\", \"columns\": [\"status\"], \"filters\": [{ \"key\": \"status\", \"op\": \"is\", \"value\": \"todo\" }, { \"key\": \"kind\", \"op\": \"any\", \"value\": [\"a\", \"b\"] }], \"sort\": [{ \"key\": \"title\", \"dir\": \"desc\" }] },"]]
+   ]}
+  ]
+ }
 }
