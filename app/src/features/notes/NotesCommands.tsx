@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
+import type { DocumentMoved } from "../../rpc/gen/rpc";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { useCommands } from "../../shell/commands";
 import { type Binding, useKeymap } from "../../shell/keymap";
@@ -6,6 +7,7 @@ import { mainWindow } from "../../shell/mainWindow";
 import { activePane } from "../../workbench/layout";
 import { useWorkbench } from "../../workbench/store";
 import { createNote, openDaily } from "./actions";
+import { noteMemory, useVaultNotes } from "./noteMemory";
 import { NotesSession } from "./session";
 
 /** The user is in a note, or in no pane at all with the notes listed. */
@@ -13,6 +15,31 @@ function aboutNotes(): boolean {
   const active = activePane(useWorkbench.getState().layout);
   if (active?.kind === "document" && active.root === "vault") return true;
   return !document.activeElement?.closest("[data-pane-target]") && window.location.pathname === "/notes";
+}
+
+/** Favourites and recent notes follow what the daemon renamed. Only the main window writes them. */
+function useMovedNotes(): void {
+  const { client } = useRpcSession();
+  const { vault } = useVaultNotes();
+  const known = useRef<string>(undefined);
+  // Moves that came before the vault was known.
+  const waiting = useRef<DocumentMoved[]>([]);
+  useEffect(() => {
+    if (!mainWindow()) return;
+    return client.subscribe(
+      "documents.moved",
+      (_rev, moved) => {
+        if (known.current) noteMemory.moved(known.current, moved.from, moved.to);
+        else waiting.current.push(moved);
+      },
+      () => {},
+    );
+  }, [client]);
+  useEffect(() => {
+    known.current = vault;
+    if (!vault) return;
+    for (const moved of waiting.current.splice(0)) noteMemory.moved(vault, moved.from, moved.to);
+  }, [vault]);
 }
 
 /**
@@ -69,6 +96,7 @@ export function NotesCommands({ navigate }: { navigate: () => void }) {
     [actions],
   );
   useKeymap(bindings);
+  useMovedNotes();
   useEffect(() => {
     if (!mainWindow()) return;
     const cleanups = [

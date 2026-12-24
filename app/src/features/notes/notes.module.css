@@ -68,6 +68,26 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.groupHead {
+  padding-left: var(--space-2);
+  color: var(--fg-muted);
+  font-weight: 600;
+}
+.where {
+  margin-left: auto;
+  padding-left: var(--space-2);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.lost {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+}
+.treeRow[data-gone] .treeButton {
+  color: var(--fg-muted);
+  cursor: default;
+}
 .rowMenu {
   opacity: 0;
 }

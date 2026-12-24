@@ -1,15 +1,17 @@
-import { ExternalLink, Link2, SquareSplitHorizontal } from "lucide-react";
+import { ExternalLink, Link2, SquareSplitHorizontal, Star } from "lucide-react";
 import { useMemo, useRef } from "react";
 import { Button, EmptyState, IconButton, SplitPane } from "../../ui";
 import { useKept } from "../../workbench/kept";
 import { keyId } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { useOpenDocument } from "../documents/useOpenDocument";
+import { setFavorite } from "./actions";
 import { Backlinks } from "./Backlinks";
 import { CompareView } from "./CompareView";
 import { InsertSummary } from "./InsertSummary";
 import { NoteEditor } from "./NoteEditor";
 import { NoteTaskButton } from "./NoteTaskButton";
+import { useVaultNotes } from "./noteMemory";
 import { noteKey, stem } from "./notePaths";
 import s from "./notes.module.css";
 import { openNotePopout } from "./openNoteWindow";
@@ -60,6 +62,8 @@ export function NoteView({
   const [ratio, setRatio] = useChoice("ratio", popout, 0.5);
   const [backlinks, setBacklinks] = useChoice("backlinks", popout, false);
   const { missing, check } = useOpenDocument(key, NOTE);
+  const { vault, favorites } = useVaultNotes();
+  const favorite = favorites.includes(path);
   if (missing)
     return (
       <EmptyState
@@ -80,6 +84,15 @@ export function NoteView({
         <InsertSummary onOpen={onOpen} />
         <NoteTaskButton host={host} text={text} />
         <span className={s.spacer} />
+        {!popout && (
+          <IconButton
+            label="즐겨찾기"
+            pressed={favorite}
+            disabled={!vault}
+            icon={<Star size={16} fill={favorite ? "currentColor" : "none"} />}
+            onClick={() => vault && setFavorite(vault, path, !favorite)}
+          />
+        )}
         <IconButton
           label="미리보기 분할"
           pressed={preview}

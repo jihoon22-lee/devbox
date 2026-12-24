@@ -12,6 +12,7 @@ export function VirtualList<T>({
   startAt,
   onTopChange,
   visible,
+  itemKey,
 }: {
   items: T[];
   renderItem: (item: T, index: number) => ReactNode;
@@ -25,6 +26,8 @@ export function VirtualList<T>({
   onTopChange?: (index: number) => void;
   /** Kept at the first and last row on screen now, without the ones drawn ahead. */
   visible?: RefObject<{ start: number; end: number } | null>;
+  /** For a list whose rows move: a row then keeps its element, with the focus and the open menu on it. */
+  itemKey?: (item: T) => string;
 }) {
   const parent = useRef<HTMLDivElement>(null);
   const virtual = useVirtualizer({
@@ -33,6 +36,7 @@ export function VirtualList<T>({
     estimateSize: () => rowHeight,
     overscan: 8,
     initialRect: { width: 800, height: 320 },
+    ...(itemKey ? { getItemKey: (index: number) => itemKey(items[index]!) } : {}),
   });
   useLayoutEffect(() => {
     if (follow && items.length) virtual.scrollToIndex(items.length - 1, { align: "end" });

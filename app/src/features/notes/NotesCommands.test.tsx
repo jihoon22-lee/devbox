@@ -64,3 +64,26 @@ test("Ctrl+N makes a new note only in the notes section", async () => {
   await waitFor(() => expect(noteSelection().path).toBe("새 노트.md"));
   expect(wire.requests("notes.create")).toEqual([{ folder: "", title: "새 노트", template: null }]);
 });
+
+test("favourites follow what the daemon renamed, also a rename heard before the vault was known", async () => {
+  localStorage.setItem(
+    "devbox.notes",
+    JSON.stringify({ version: 1, vaults: { "/v": { favorites: ["a.md", "c.md"], recent: [] } } }),
+  );
+  let answer = (_info: unknown) => {};
+  wire.handlers["system.info"] = () =>
+    new Promise((done) => {
+      answer = done;
+    });
+  const favorites = () => JSON.parse(localStorage.getItem("devbox.notes")!).vaults["/v"].favorites;
+  show();
+  await ready();
+  await waitFor(() => expect(wire.requests("system.info")).toHaveLength(1));
+  wire.emit("documents.moved", { from: { root: "vault", path: "a.md" }, to: { root: "vault", path: "b.md" } });
+  expect(favorites()).toEqual(["a.md", "c.md"]);
+  answer({ notesVaultReal: "/v" });
+  await waitFor(() => expect(favorites()).toEqual(["b.md", "c.md"]));
+  wire.emit("documents.moved", { from: { root: "vault", path: "c.md" }, to: { root: "vault", path: "d.md" } });
+  expect(favorites()).toEqual(["b.md", "d.md"]);
+  localStorage.clear();
+});

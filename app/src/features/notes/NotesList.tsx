@@ -1,5 +1,5 @@
 import { CalendarDays, FilePlus } from "lucide-react";
-import { useState } from "react";
+import { useEffect } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { IconButton, Tabs } from "../../ui";
 import { ActivityView } from "../activity/ActivityView";
@@ -7,9 +7,10 @@ import { createNote, openDaily } from "./actions";
 import { NoteTree } from "./NoteTree";
 import s from "./notes.module.css";
 import { TagList } from "./TagList";
+import { listShown, useNoteList } from "./useNoteList";
 
 const TABS = [
-  { id: "tree", label: "폴더" },
+  { id: "folders", label: "폴더" },
   { id: "tags", label: "태그" },
   { id: "activity", label: "활동" },
 ];
@@ -17,13 +18,14 @@ const TABS = [
 /** The notes section list: folder tree, tags and the activity tab (filled by the activity views). */
 export function NotesList() {
   const { client } = useRpcSession();
-  const [tab, setTab] = useState("tree");
+  const tab = useNoteList((state) => state.tab);
+  useEffect(listShown, []);
   return (
     <div className={s.list}>
       <Tabs
         items={TABS}
         active={tab}
-        onSelect={setTab}
+        onSelect={(id) => useNoteList.setState({ tab: id as typeof tab })}
         label="노트 목록 보기"
         actions={
           <>
@@ -43,7 +45,7 @@ export function NotesList() {
         }
       />
       <div className={s.listBody} role="tabpanel" aria-label={TABS.find((t) => t.id === tab)?.label}>
-        {tab === "tree" && <NoteTree />}
+        {tab === "folders" && <NoteTree />}
         {tab === "tags" && <TagList />}
         {tab === "activity" && <ActivityView />}
       </div>

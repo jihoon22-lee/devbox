@@ -3,7 +3,9 @@ import { messageFor } from "../../rpc/messages";
 import { useToasts } from "../../ui";
 import { startedHere } from "../../workbench/input";
 import { openTarget } from "../../workbench/open";
+import { noteMemory } from "./noteMemory";
 import { noteTarget } from "./notePaths";
+import { newNoteFolder } from "./useNoteList";
 
 export function showError(error: unknown) {
   const e = error instanceof RpcError ? error : new RpcError("internal");
@@ -11,6 +13,11 @@ export function showError(error: unknown) {
   useToasts
     .getState()
     .push({ tone: "danger", title: message.title, ...(message.action ? { body: message.action } : {}) });
+}
+
+export function setFavorite(vault: string, path: string, on: boolean): void {
+  if (!noteMemory.favorite(vault, path, on))
+    useToasts.getState().push({ tone: "warn", title: "즐겨찾기는 200개까지입니다." });
 }
 
 /** Opens a note the user asked to be made or found: behind when they went elsewhere while waiting. */
@@ -21,7 +28,7 @@ function show(path: string, stayed: () => boolean): boolean {
 }
 
 /** `notes.create` with the default body; the daemon picks a free name (`새 노트 2`, …). */
-export async function createNote(client: RpcClient, folder = ""): Promise<string | undefined> {
+export async function createNote(client: RpcClient, folder = newNoteFolder()): Promise<string | undefined> {
   const stayed = startedHere();
   try {
     const { path } = await client.call("notes.create", { folder, title: "새 노트", template: null });
