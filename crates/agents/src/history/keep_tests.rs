@@ -13,6 +13,8 @@ use crate::{
 use devbox_core::{HubMessage, HubReceiver};
 use devbox_protocol::{Fail, Topic};
 use futures::FutureExt;
+use nix::{sys::stat::Mode, unistd::mkfifo};
+use rusqlite::OptionalExtension;
 use std::{fs, path::Path, time::Duration};
 
 const HOUR: i64 = 3_600_000;
@@ -277,8 +279,9 @@ async fn a_date_a_year_ahead_loses_nothing() {
     assert_eq!(left(&f).await, [young]);
 }
 
+/// Three hours, and not a day: a PC that runs for an evening now and then would never get to it.
 #[tokio::test]
-async fn after_a_holiday_it_goes_on_a_day_later() {
+async fn after_a_holiday_it_goes_on_three_hours_later() {
     let f = Fixture::new();
     let now = now_ms();
     choose(&f, Some(30)).await;
@@ -287,11 +290,13 @@ async fn after_a_holiday_it_goes_on_a_day_later() {
     stored(&f, old(now - 100 * DAY)).await;
     hourly(&f, now + 7 * DAY).await;
     assert_eq!(left(&f).await.len(), 0);
-    stored(&f, old(now - 100 * DAY)).await;
-    let back = now + 21 * DAY;
-    for (time, there) in [(0, 1), (HOUR, 1), (DAY, 0)] {
-        hourly(&f, back + time).await;
-        assert_eq!(left(&f).await.len(), there, "{time}");
+    for evening in [21, 42, 63] {
+        stored(&f, old(now - 100 * DAY)).await;
+        let on = now + evening * DAY;
+        for (time, there) in [(0, 1), (HOUR, 1), (3 * HOUR - 1, 1), (3 * HOUR, 0)] {
+            hourly(&f, on + time).await;
+            assert_eq!(left(&f).await.len(), there, "{evening} {time}");
+        }
     }
 }
 
@@ -311,15 +316,20 @@ async fn a_task_closed_while_the_clock_was_behind_stays() {
 #[test]
 fn the_log_says_which_time_is_in_doubt() {
     let now = 100 * DAY;
+    let ahead = Some(("the last time lies ahead", DAY));
+    let closing = Some(("a closing time lies ahead", DAY));
+    let long = Some(("the last time is long ago", 3 * HOUR));
     for (ran, closed_ahead, why) in [
-        (now + 1, false, Some("the last time lies ahead")),
-        (now + 1, true, Some("the last time lies ahead")),
-        (0, true, Some("a closing time lies ahead")),
-        (now - 8 * DAY, true, Some("the last time is long ago")),
-        (now - 8 * DAY, false, Some("the last time is long ago")),
+        (now + 1, false, ahead),
+        (now + 1, true, ahead),
+        (0, true, closing),
+        (-2, true, closing),
+        (now - 8 * DAY, true, long),
+        (now - 8 * DAY, false, long),
         (now - DAY, true, None),
         (now - DAY, false, None),
         (0, false, None),
+        (-2, false, None),
     ] {
         assert_eq!(doubt(ran, now, closed_ahead), why, "{ran} {closed_ahead}");
     }
@@ -367,6 +377,74 @@ async fn a_longer_time_is_stored_before_it_is_counted() {
         assert!(answer.is_err(), "it cannot be counted: {answer:?}");
         write("ALTER TABLE away RENAME TO agents_tasks").await;
         assert_eq!(keep(&f, None).await.days, Some(stored), "{days:?}");
+    }
+}
+
+/// The days as they are stored, and when it was done for them.
+async fn row(f: &Fixture) -> Option<(Option<i64>, i64)> {
+    let read = f.svc.db.read(|tx| {
+        tx.query_row("SELECT days,ran_ms FROM agents_keep", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()
+    });
+    read.await.expect("choice")
+}
+
+/// The user chooses 30 days, Git is slow to say which branches there are, and the user, or another
+/// window, chooses something else meanwhile.
+#[tokio::test]
+async fn the_choice_that_came_last_stays() {
+    // What was chosen before the 30 days, one after the other, and what is chosen after them.
+    let chosen: [(&[Option<u32>], Option<u32>); 6] = [
+        (&[Some(90)], Some(180)),
+        (&[Some(90)], None),
+        // These are what is stored already.
+        (&[Some(90)], Some(90)),
+        (&[], None),
+        (&[None], None),
+        (&[Some(90), None], None),
+    ];
+    for (before, last) in chosen {
+        let f = Fixture::new();
+        let now = now_ms();
+        let (here, repo) = project(&f, "project").await;
+        let gone = f.svc.paths.home.join("gone");
+        let task = worktree(now - 40 * DAY, &here, "agent/cleaned", &gone);
+        stored(&f, task).await;
+        for days in before {
+            choose(&f, *days).await;
+        }
+        let was = row(&f).await;
+
+        // Git waits until somebody writes to it.
+        let refs = repo.join(".git/packed-refs");
+        mkfifo(&refs, Mode::S_IRUSR | Mode::S_IWUSR).expect("owned FIFO");
+        let set = |days| {
+            let svc = f.svc.clone();
+            tokio::spawn(async move { svc.set_history_keep(SetKeep { days }).await })
+        };
+        let first = set(Some(30));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(row(&f).await, was, "it is still counting");
+        let second = set(last);
+        soon(async {
+            while row(&f).await == was {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        let open = fs::OpenOptions::new().read(true).write(true).open(&refs);
+        let _open = open.expect("owned FIFO");
+
+        let said = format!("{before:?} {last:?}");
+        for answer in [second, first] {
+            let answer = soon(answer).await.expect("run").expect("choose");
+            assert_eq!(answer, kept(last, 0, 0), "{said}");
+        }
+        assert_eq!(keep(&f, None).await.days, last, "{said}");
+        hourly(&f, now).await;
+        assert_eq!(left(&f).await.len(), 1, "{said}");
     }
 }
 

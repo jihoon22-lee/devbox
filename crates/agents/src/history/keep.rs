@@ -25,9 +25,12 @@ use ts_rs::TS;
 pub(super) const DAILY_DELETE: bool = true;
 /// What can be chosen.
 const DAYS: [u32; 3] = [30, 90, 180];
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+const HOUR_MS: i64 = 60 * 60 * 1000;
+const DAY_MS: i64 = 24 * HOUR_MS;
 /// A longer time since the last deletion can be a clock that is ahead.
 const LONG_MS: i64 = 7 * DAY_MS;
+/// How long the old tasks stay then. A PC that is seldom on is not on for a day.
+const SHORT_MS: i64 = 3 * HOUR_MS;
 /// Tasks deleted before the others who write get a rest.
 const ROUND: usize = 200;
 const REST: Duration = Duration::from_secs(60);
@@ -60,6 +63,30 @@ pub struct SetKeep {
     pub days: Option<u32>,
 }
 
+/// The row of `agents_keep` as it is: the days, and when the daily deletion was last done for
+/// them, or 0 and less when it was not. `None` before the first choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stored(Option<(Option<i64>, i64)>);
+
+impl Stored {
+    fn read(tx: &Transaction<'_>) -> rusqlite::Result<Self> {
+        tx.query_row("SELECT days,ran_ms FROM agents_keep", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()
+        .map(Self)
+    }
+
+    /// Days that this version does not offer are no choice: nothing is deleted for them.
+    fn chosen(self) -> Option<Chosen> {
+        let (stored, ran_ms) = self.0?;
+        let days = DAYS
+            .into_iter()
+            .find(|days| stored == Some((*days).into()))?;
+        Some(Chosen { days, ran_ms })
+    }
+}
+
 /// The user's choice and when the daily deletion was last done for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Chosen {
@@ -68,19 +95,18 @@ struct Chosen {
 }
 
 impl Chosen {
-    /// Days that this version does not offer are no choice: nothing is deleted for them.
     fn read(tx: &Transaction<'_>) -> rusqlite::Result<Option<Self>> {
-        let row: Option<(Option<i64>, i64)> = tx
-            .query_row("SELECT days,ran_ms FROM agents_keep", [], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
-            .optional()?;
-        Ok(row.and_then(|(stored, ran_ms)| {
-            let days = DAYS
-                .into_iter()
-                .find(|days| stored == Some((*days).into()))?;
-            Some(Self { days, ran_ms })
-        }))
+        Stored::read(tx).map(Stored::chosen)
+    }
+
+    /// Each choice gets a `ran_ms` below the one before it, so that the same days chosen again
+    /// are told from the choice of before.
+    fn store(tx: &Transaction<'_>, days: Option<u32>) -> rusqlite::Result<()> {
+        tx.execute(
+            "INSERT INTO agents_keep(one,days,ran_ms) VALUES(1,?1,0) ON CONFLICT(one) DO UPDATE SET days=excluded.days,ran_ms=min(ran_ms,0)-1",
+            [days],
+        )?;
+        Ok(())
     }
 }
 
@@ -125,18 +151,18 @@ impl From<KeptReason> for Spared {
     }
 }
 
-/// Why the clock may be wrong, so that old tasks stay for another day although it is time. If it is
-/// ahead and is corrected within that day, `ran_ms` lies ahead at the next look and nothing went.
+/// Why the clock may be wrong, and how long old tasks stay for that although it is time. If it is
+/// ahead and is corrected within that time, `ran_ms` lies ahead at the next look and nothing went.
 ///
 /// A task whose closing time lies ahead stops only the first deletion: it would do so every day
 /// until then, and it never counts as old itself.
-pub(super) fn doubt(ran_ms: i64, now_ms: i64, closed_ahead: bool) -> Option<&'static str> {
+pub(super) fn doubt(ran_ms: i64, now_ms: i64, closed_ahead: bool) -> Option<(&'static str, i64)> {
     if ran_ms > now_ms {
-        Some("the last time lies ahead")
-    } else if ran_ms == 0 {
-        closed_ahead.then_some("a closing time lies ahead")
+        Some(("the last time lies ahead", DAY_MS))
+    } else if ran_ms <= 0 {
+        closed_ahead.then_some(("a closing time lies ahead", DAY_MS))
     } else {
-        (now_ms - ran_ms > LONG_MS).then_some("the last time is long ago")
+        (now_ms - ran_ms > LONG_MS).then_some(("the last time is long ago", SHORT_MS))
     }
 }
 
@@ -150,42 +176,44 @@ fn offered(days: Option<u32>) -> Result<()> {
 impl AgentsService {
     pub async fn history_keep(&self, p: GetKeep) -> Result<HistoryKeep> {
         offered(p.days)?;
-        let days = self.chosen_days().await?;
+        let days = self.stored_choice().await?.chosen().map(|now| now.days);
         self.count_old(days, p.days.or(days)).await
     }
 
-    async fn chosen_days(&self) -> Result<Option<u32>> {
-        let chosen = self.db.read(Chosen::read).await;
-        let chosen = chosen.internal("read how long past tasks are kept")?;
-        Ok(chosen.map(|chosen| chosen.days))
+    async fn stored_choice(&self) -> Result<Stored> {
+        let stored = self.db.read(Stored::read).await;
+        stored.internal("read how long past tasks are kept")
     }
 
-    /// Deletes nothing yet: the next hour does, for the new choice.
+    /// Deletes nothing yet: the next hour does, for the new choice. The answer tells the choice
+    /// that is stored then.
     pub async fn set_history_keep(&self, p: SetKeep) -> Result<HistoryKeep> {
         offered(p.days)?;
+        let days = p.days;
+        let before = self.stored_choice().await?;
         let kept_for = |days: Option<u32>| days.unwrap_or(u32::MAX);
-        if kept_for(p.days) > kept_for(self.chosen_days().await?) {
+        if kept_for(days) >= kept_for(before.chosen().map(|before| before.days)) {
             // Counting can take long, and a run goes on for the old choice until then.
-            self.store_choice(p.days).await?;
-            return self.count_old(p.days, p.days).await;
+            let write = self.db.write(move |tx| Chosen::store(tx, days)).await;
+            write.internal("choose how long past tasks are kept")?;
+            return self.count_old(days, days).await;
         }
         // Nothing is chosen that deletes more than could be said.
-        let keep = self.count_old(p.days, p.days).await?;
-        self.store_choice(p.days).await?;
-        Ok(keep)
-    }
-
-    async fn store_choice(&self, days: Option<u32>) -> Result<()> {
-        let write = self.db.write(move |tx| {
-            tx.execute(
-                "INSERT INTO agents_keep(one,days,ran_ms) VALUES(1,?1,0) ON CONFLICT(one) DO UPDATE SET days=excluded.days,ran_ms=0",
-                [days],
-            )
+        let keep = self.count_old(days, days).await?;
+        let write = self.db.write_checked(move |tx| {
+            // What the user, or another window, chose since then counts.
+            if Stored::read(tx)? != before {
+                return Ok(Err(()));
+            }
+            Chosen::store(tx, days).map(Ok)
         });
-        write
+        match write
             .await
-            .internal("choose how long past tasks are kept")?;
-        Ok(())
+            .internal("choose how long past tasks are kept")?
+        {
+            Ok(_) => Ok(keep),
+            Err(()) => self.history_keep(GetKeep::default()).await,
+        }
     }
 
     async fn count_old(&self, chosen: Option<u32>, asked: Option<u32>) -> Result<HistoryKeep> {
@@ -305,9 +333,14 @@ impl AgentsService {
         let Some((chosen, doubt)) = read else {
             return Ok(None);
         };
-        if let Some(why) = doubt {
-            tracing::warn!(why, "old past tasks stay for another day");
-            self.done_for(chosen, now_ms).await?;
+        if let Some((why, wait_ms)) = doubt {
+            tracing::warn!(
+                why,
+                hours = wait_ms / HOUR_MS,
+                "old past tasks stay for now"
+            );
+            // A time after which it is due again when the wait is over.
+            self.done_for(chosen, now_ms - DAY_MS + wait_ms).await?;
             return Ok(None);
         }
         Ok(Some(chosen))
@@ -351,12 +384,13 @@ impl AgentsService {
         Ok(deleted.len())
     }
 
-    /// Not again for a day, unless the user chose anew meanwhile.
-    async fn done_for(&self, chosen: Chosen, now_ms: i64) -> Result<()> {
+    /// Notes that it was done at `ran_ms`: it is due again a day after that. Not if the user chose
+    /// anew meanwhile.
+    async fn done_for(&self, chosen: Chosen, ran_ms: i64) -> Result<()> {
         let write = self.db.write(move |tx| {
             tx.execute(
                 "UPDATE agents_keep SET ran_ms=?1 WHERE days=?2 AND ran_ms=?3",
-                params![now_ms, chosen.days, chosen.ran_ms],
+                params![ran_ms, chosen.days, chosen.ran_ms],
             )
         });
         write
