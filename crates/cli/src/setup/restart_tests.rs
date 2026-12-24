@@ -4,6 +4,7 @@
 use super::*;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::PathBuf;
+use std::time::Duration;
 
 const ENV: &[u8] = b"PATH=/usr/bin\0";
 const SHOW: &str =
@@ -11,6 +12,7 @@ const SHOW: &str =
 const SHOW_ALL: &str = "systemctl --user show --property=ActiveState,MainPID,UnitFileState,NeedDaemonReload -- devbox@test-restart.socket devbox@test-restart.service devbox-tmux@test-restart.service";
 const RELOAD: &str = "systemctl --user daemon-reload";
 const RESTART: &str = "systemctl --user restart devbox@test-restart.service";
+const START: &str = "systemctl --user start devbox@test-restart.service";
 
 struct FakeEnv(PathBuf);
 impl devbox_core::paths::Env for FakeEnv {
@@ -29,6 +31,8 @@ struct Manager {
     show_all: Option<String>,
     proc: PathBuf,
     calls: std::sync::Mutex<Vec<String>>,
+    /// The calls made with their own limit; they are in `calls` too.
+    long: std::sync::Mutex<Vec<(String, Duration)>>,
     fail: Option<&'static str>,
 }
 impl Manager {
@@ -39,6 +43,7 @@ impl Manager {
             show_all: None,
             proc: "/proc".into(),
             calls: Default::default(),
+            long: Default::default(),
             fail: None,
         }
     }
@@ -70,6 +75,16 @@ impl Runner for Manager {
                 .ok_or_else(|| "fixture failure".into()),
             _ => Ok(vec![]),
         }
+    }
+    async fn run_within(
+        &self,
+        cmd: &str,
+        args: &[&str],
+        limit: Duration,
+    ) -> Result<Vec<u8>, String> {
+        let call = format!("{cmd} {}", args.join(" "));
+        self.long.lock().expect("long calls").push((call, limit));
+        self.run(cmd, args).await
     }
     fn proc(&self) -> &Path {
         &self.proc
@@ -262,7 +277,6 @@ async fn inactive_daemon_restarts() {
         "MainPID=0\nActiveState=inactive\n".to_owned(),
         "MainPID=0\nActiveState=failed\n".to_owned(),
         // Only `active` is current, even with a main process that runs this executable.
-        format!("MainPID={pid}\nActiveState=activating\n"),
         format!("MainPID={pid}\nActiveState=deactivating\n"),
     ] {
         let (step, calls) = reinstall(&paths, Manager::new(Some(show.clone())), false).await;
@@ -284,10 +298,10 @@ async fn changed_unit_restarts() {
     let (step, calls) = reinstall(&paths, current(), false).await;
     assert_eq!(std::fs::read_to_string(&unit).expect("owned unit"), body);
     assert!(restarted(&step, &calls), "{step:?} {calls:?}");
-    // daemon-reload loads the new unit first; a known change needs no state query.
+    // daemon-reload loads the new unit first; the state is asked even for a known change.
     let index = |wanted: &str| calls.iter().position(|call| call == wanted).expect(wanted);
     assert!(index(RELOAD) < index(RESTART), "{calls:?}");
-    assert!(!asked(&calls), "{calls:?}");
+    assert!(asked(&calls), "{calls:?}");
 }
 
 #[tokio::test]
@@ -307,7 +321,7 @@ async fn changed_env_restarts() {
         "PATH=\"/opt/tool/bin:/usr/bin\"\n"
     );
     assert!(restarted(&step, &calls), "{step:?} {calls:?}");
-    assert!(!asked(&calls), "{calls:?}");
+    assert!(asked(&calls), "{calls:?}");
 }
 
 #[tokio::test]
@@ -320,7 +334,7 @@ async fn forced_restart_restarts_even_when_nothing_changed() {
     let (step, calls) = reinstall(&paths, current(), true).await;
     assert!(restarted(&step, &calls), "{step:?} {calls:?}");
     assert_eq!(calls[1], RELOAD);
-    assert!(!asked(&calls), "{calls:?}");
+    assert!(asked(&calls), "{calls:?}");
 }
 
 #[test]
@@ -408,4 +422,91 @@ async fn first_install_starts_the_daemon_once_and_preserves_tmux() {
             .iter()
             .any(|call| call.contains("restart devbox-tmux"))
     );
+}
+
+/// This test process stands in for a daemon of this install that is still starting.
+fn activating() -> Manager {
+    let pid = std::process::id();
+    Manager::new(Some(format!("MainPID={pid}\nActiveState=activating\n")))
+}
+fn new_env(manager: Manager) -> Manager {
+    Manager {
+        env: b"PATH=/opt/tool/bin:/usr/bin\0",
+        ..manager
+    }
+}
+
+#[tokio::test]
+async fn calls_that_start_the_daemon_wait_longer() {
+    let home = tempfile::tempdir().expect("owned home");
+    let paths = installed(home.path()).await;
+    let limit = Duration::from_secs(100);
+    let inactive = || Manager::new(Some("MainPID=0\nActiveState=inactive\n".into()));
+    let enable_now = "systemctl --user enable --now devbox@test-restart.socket \
+                      devbox@test-restart.service devbox-tmux@test-restart.service";
+    for (manager, expected) in [
+        (inactive(), vec![enable_now, RESTART]),
+        (activating(), vec![enable_now, START]),
+    ] {
+        let report = install(&paths, &manager, false).await;
+        assert!(report.steps.iter().all(|step| step.ok), "{report:?}");
+        let long = manager.long.into_inner().expect("long calls");
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|call| (call.to_owned(), limit))
+            .collect();
+        assert_eq!(long, expected);
+    }
+}
+
+#[tokio::test]
+async fn an_activating_daemon_of_this_install_is_not_restarted() {
+    let home = tempfile::tempdir().expect("owned home");
+    let paths = installed(home.path()).await;
+    let of = |calls: &[String], wanted: &str| calls.iter().filter(|c| *c == wanted).count();
+
+    // Forced, nothing changed: setup only waits for the start that is under way.
+    let (step, calls) = reinstall(&paths, activating(), true).await;
+    assert!(step.ok, "{step:?}");
+    assert_eq!(
+        (of(&calls, START), of(&calls, RESTART)),
+        (1, 0),
+        "{calls:?}"
+    );
+
+    // The environment changed: wait first, then restart once so the daemon reads it.
+    let (step, calls) = reinstall(&paths, new_env(activating()), false).await;
+    assert!(restarted(&step, &calls), "{step:?} {calls:?}");
+    assert_eq!(
+        (of(&calls, START), of(&calls, RESTART)),
+        (1, 1),
+        "{calls:?}"
+    );
+    assert_eq!(calls[calls.len() - 2], START, "{calls:?}");
+
+    // The wait fails (the login environment is the first one again, so it changed): nothing
+    // is restarted and the change stays for the next setup.
+    let failing = Manager {
+        fail: Some(START),
+        ..activating()
+    };
+    let (step, calls) = reinstall(&paths, failing, false).await;
+    assert!(!step.ok, "{step:?}");
+    assert_eq!(of(&calls, RESTART), 0, "{calls:?}");
+    let (step, calls) = reinstall(&paths, current(), false).await;
+    assert!(restarted(&step, &calls), "{step:?} {calls:?}");
+
+    // Starting from another file, or without a main process, is not this install's start.
+    let older = home.path().join("devbox-older");
+    std::fs::write(&older, "older build").expect("owned binary");
+    let other = Manager {
+        show: Some("MainPID=4242\nActiveState=activating\n".into()),
+        ..running(home.path(), &older)
+    };
+    let none = Manager::new(Some("MainPID=0\nActiveState=activating\n".into()));
+    for manager in [other, none] {
+        let (step, calls) = reinstall(&paths, manager, false).await;
+        assert!(restarted(&step, &calls), "{step:?} {calls:?}");
+        assert_eq!(of(&calls, START), 0, "{calls:?}");
+    }
 }

@@ -40,6 +40,7 @@ impl Systemd {
                 "--",
                 unit,
             ],
+            COMMAND_LIMIT,
         )
         .await?;
         let state = parse_state(&output.stdout)?;
@@ -116,10 +117,12 @@ pub fn login_runtime_dir() -> String {
     use crate::Env;
     format!("/run/user/{}", crate::OsEnv.uid())
 }
-async fn output(program: &str, args: &[&str]) -> Result<Output, CoreError> {
+const COMMAND_LIMIT: Duration = Duration::from_secs(15);
+
+async fn output(program: &str, args: &[&str], limit: Duration) -> Result<Output, CoreError> {
     let mut command = invocation(program);
     command.args(args).kill_on_drop(true);
-    tokio::time::timeout(Duration::from_secs(15), command.output())
+    tokio::time::timeout(limit, command.output())
         .await
         .map_err(|_| CoreError::CommandTimedOut {
             program: program.into(),
@@ -130,7 +133,16 @@ async fn output(program: &str, args: &[&str]) -> Result<Output, CoreError> {
 }
 /// Deliberately omit arguments/output from errors: callers can pass environment values.
 pub async fn command(program: &str, args: &[&str]) -> Result<Output, CoreError> {
-    let output = output(program, args).await?;
+    command_within(program, args, COMMAND_LIMIT).await
+}
+/// [`command`] for a call that is expected to take longer, such as a start that waits for a
+/// daemon moving its database.
+pub async fn command_within(
+    program: &str,
+    args: &[&str],
+    limit: Duration,
+) -> Result<Output, CoreError> {
+    let output = output(program, args, limit).await?;
     if output.status.success() {
         Ok(output)
     } else {

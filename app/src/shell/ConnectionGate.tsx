@@ -72,7 +72,10 @@ export function GateView({
       return <View title="WSL의 devbox에 연결하고 있습니다" />;
     case "deploying":
       return (
-        <View title="WSL 쪽 devbox를 준비하고 있습니다" body="내장 실행 파일을 확인하고 필요한 서비스를 시작합니다." />
+        <View
+          title="WSL 쪽 devbox를 준비하고 있습니다"
+          body="내장 실행 파일을 확인하고 필요한 서비스를 시작합니다. 업데이트한 뒤 처음에는 실행 기록을 옮기느라 1–2분 걸릴 수 있습니다."
+        />
       );
     case "noWsl":
       return (

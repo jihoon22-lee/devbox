@@ -194,7 +194,11 @@ test("no pre-connection copy says 데몬, including details and an unreadable lo
     />,
   );
   expect(screen.getByText("WSL 쪽 devbox를 준비하고 있습니다")).toBeInTheDocument();
-  expect(screen.getByText("내장 실행 파일을 확인하고 필요한 서비스를 시작합니다.")).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      "내장 실행 파일을 확인하고 필요한 서비스를 시작합니다. 업데이트한 뒤 처음에는 실행 기록을 옮기느라 1–2분 걸릴 수 있습니다.",
+    ),
+  ).toBeInTheDocument();
   expect(document.body.textContent).not.toMatch(/터미널 세션은 그대로/);
   cleanup();
   const writeText = vi.fn(async (_text: string) => {});

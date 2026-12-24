@@ -256,6 +256,8 @@ async fn setup_orders_commands_and_stops_after_each_failure() {
         assert_eq!(
             calls.len(),
             expected - usize::from(matches!(fail, Some("daemon-reload" | "enable")))
+                // The restart step asks the unit's state first.
+                + usize::from(expected == 5)
         );
         if expected >= 4 {
             assert!(calls[2].contains("devbox-tmux@test-setup.service"));
