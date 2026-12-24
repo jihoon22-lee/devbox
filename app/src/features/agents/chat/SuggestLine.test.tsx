@@ -109,3 +109,31 @@ test("Esc, Tab and Enter lead to it from the box", async () => {
   act(() => button()!.blur());
   expect(button()).not.toBeInTheDocument();
 });
+
+test("a search of files says that it takes long, and then only what came of it", () => {
+  vi.useFakeTimers();
+  const wire = new ProjectWire();
+  const node = (now: SuggestNow) => (
+    <RpcProvider client={wire.client}>
+      <SuggestLine now={now} task={task} tool="합성 도구" />
+    </RpcProvider>
+  );
+  const view = render(node({ source: "path", query: "" }));
+  const status = () => screen.getByRole("status").textContent;
+  const pass = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+  pass(299);
+  expect(status()).toBe("");
+  // The next letter is part of the same wait.
+  view.rerender(node({ source: "path", query: "m" }));
+  pass(1);
+  expect(status()).toBe("파일을 찾는 중…");
+  view.rerender(node({ source: "path", query: "me" }));
+  expect(status()).toBe("파일을 찾는 중…");
+  view.rerender(node({ source: "path", query: "me", found: { items: [], note: "맞는 파일이 없습니다." } }));
+  expect(view.container.textContent).toBe("맞는 파일이 없습니다.");
+  view.rerender(node({ source: "path", query: "mem" }));
+  expect(status()).toBe("");
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(wire.requests("agents.profiles")).toHaveLength(0);
+  vi.useRealTimers();
+});

@@ -1,4 +1,6 @@
 import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
+import type { RpcClient } from "../../../rpc/client";
+import { useRpc } from "../../../rpc/RpcProvider";
 import { ConfirmDialog } from "../../../ui";
 import { usePane } from "../../../workbench/pane";
 import { usePreferences } from "../../settings/preferences";
@@ -9,6 +11,8 @@ import type { AgentTask } from "../model";
 import { ChatEditor, type ChatEditorHandle } from "./ChatEditor";
 import { commandSource } from "./commandSource";
 import type { Feed } from "./feed";
+import { searchOf } from "./folderSearch";
+import { pathSource } from "./pathSource";
 import { useRequested } from "./requested";
 import { SendButtons } from "./SendButtons";
 import { SuggestLine } from "./SuggestLine";
@@ -21,13 +25,17 @@ import { type SendHow, useSend } from "./useSend";
 
 const NONE: readonly string[] = [];
 
-/** The tool's commands: the names that can be marked, and what is offered while one is written. */
-function useCommands(feed: Feed) {
+/**
+ * The tool's commands, as the names that can be marked, and what is offered while a word is written: one of
+ * them, or a file of the task's folder.
+ */
+function useCommands(feed: Feed, client: RpcClient, task: string) {
   // The same array while the conversation is read again and again.
   const commands = useConversation(feed, (now) => now.commands) ?? null;
+  const paths = useMemo(() => pathSource(searchOf(client, task)), [client, task]);
   return useMemo(
-    () => ({ names: commands?.map(({ name }) => name) ?? NONE, suggest: [commandSource(commands)] }),
-    [commands],
+    () => ({ names: commands?.map(({ name }) => name) ?? NONE, suggest: [commandSource(commands), paths] }),
+    [commands, paths],
   );
 }
 
@@ -44,10 +52,11 @@ export function Composer({
   popout?: boolean;
 }): ReactNode {
   const { id } = task;
+  const client = useRpc();
   const { compose } = useChatStatus(feed, task);
   const { send, stopFirst, busy, sending, refusal, dialogs } = useSend(feed, task);
   const enterSends = usePreferences((preferences) => preferences.enterSends);
-  const { names, suggest } = useCommands(feed);
+  const { names, suggest } = useCommands(feed, client, id);
   const tool = useConversation(feed, (now) => now.tool) ?? "";
   const [suggesting, setSuggesting] = useState<SuggestNow>();
   const outAsText = useDrafts(() => isOutAsText(id));
@@ -95,7 +104,7 @@ export function Composer({
           key={id}
           ref={editor}
           task={id}
-          placeholder={`다음 지시를 쓰세요. ${keysText(enterSends, "보내기")}`}
+          placeholder={`다음 지시를 쓰세요. ${keysText(enterSends, "보내기")}, / 명령, @ 파일`}
           commands={names}
           outAsText={outAsText}
           suggest={suggest}

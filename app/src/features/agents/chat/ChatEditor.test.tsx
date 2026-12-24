@@ -149,9 +149,9 @@ test("a list that comes late marks the name that was typed before", () => {
 
 test("paths are marked wherever they are, addresses are not", () => {
   mount();
-  pasteText('@src/main.rs a@b.com\n읽어 줘 (@docs/a.md @"내 메모.md" 뒤');
+  pasteText('@src/main.rs a@b.com\n읽어 줘 (@docs/a.md @"내 메모.md" 뒤 [@b {@c');
   const marked = [...document.querySelectorAll(".cm-path")].map((path) => path.textContent);
-  expect(marked).toEqual(["@src/main.rs", "@docs/a.md", '@"내 메모.md"']);
+  expect(marked).toEqual(["@src/main.rs", "@docs/a.md", '@"내 메모.md"', "@b", "@c"]);
 });
 
 describe("a_text_that_comes_in_during_a_composition_is_kept", () => {

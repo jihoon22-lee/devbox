@@ -30,7 +30,7 @@ export const newSettings = (
 
 // `@src/main.rs` and `@"docs/my notes.md"`, but not the address `a@b.com`. They go out letter by letter.
 const paths = new MatchDecorator({
-  regexp: /(?<=^|[\s(])@(?:"[^"\n]+"|[^\s"]+)/g,
+  regexp: /(?<=^|[\s([{])@(?:"[^"\n]+"|[^\s"]+)/g,
   decoration: Decoration.mark({ class: "cm-path" }),
 });
 const pathMarks = ViewPlugin.fromClass(
