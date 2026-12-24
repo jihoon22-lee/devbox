@@ -25,6 +25,8 @@ mod compact_tests;
 #[cfg(test)]
 mod fake_tests;
 #[cfg(test)]
+mod gap_tests;
+#[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
 mod items_tests;
@@ -334,6 +336,7 @@ impl Session {
             (Some("system"), Some("status")) if self.is_open() => {
                 if line.status.as_deref() == Some("requesting") && line.parent_tool_use_id.is_none()
                 {
+                    self.compaction_lost(step, line.uuids());
                     self.working(step, line.uuids());
                 }
                 self.compact_status(step, &line);
@@ -390,10 +393,15 @@ impl Session {
                 self.interrupted(step, turn, wire, reply);
                 self.ask_if_unsure(step);
             }
-            Some(Pending::Stop) => self.ask_if_unsure(step),
+            Some(Pending::Stop) => {
+                if reply.is_ok() {
+                    self.stop_taken(None);
+                }
+                self.ask_if_unsure(step);
+            }
             Some(Pending::Gap { closed }) => {
-                let listed = answer.pending_permission_requests.unwrap_or_default();
-                self.gap_answered(step, &closed, &listed, reply);
+                let listed = answer.pending_permission_requests.as_deref();
+                self.gap_answered(step, &closed, listed, reply);
             }
             Some(pending) if pending.sets().is_some() => self.setting(step, pending, reply),
             Some(pending) => self.opening(step, pending, reply),
@@ -416,7 +424,7 @@ impl Session {
         if !self.is_open() {
             return;
         }
-        // After `Close` nothing new goes to the tool; what is open is still answered.
+        // After `Close` nothing new goes to the tool; of what is open only refusals go out.
         let new = matches!(
             command,
             Command::Instruct { .. }

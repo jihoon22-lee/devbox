@@ -114,10 +114,10 @@ pub(super) struct Play<'a> {
 
 pub(super) struct Replay {
     pub events: BTreeMap<usize, Vec<Event>>,
+    /// What was asked of the process, by line.
+    pub process: BTreeMap<usize, ProcessStep>,
     /// By the line that made the adapter write.
     pub writes: Vec<(usize, Value)>,
-    /// What was asked of the process, by the line that made the adapter ask.
-    pub process: Vec<(usize, ProcessStep)>,
     pub saved: Saved,
 }
 
@@ -202,7 +202,9 @@ impl Run {
             self.note(event);
         }
         self.closed |= matches!(input, Input::Close);
-        self.replay.process.extend(step.process.map(|p| (line, p)));
+        if let Some(process) = step.process {
+            self.replay.process.insert(line, process);
+        }
         // Only a tool that left and was asked to end is waited for.
         self.leaving |= !self.closed && step.process == Some(ProcessStep::Terminate);
         self.leaving &= !matches!(input, Input::Wake | Input::Ended { .. });
@@ -471,7 +473,7 @@ pub(super) fn replay(name: &str, run: Option<&str>, play: &Play<'_>) -> Replay {
         replay: Replay {
             events: BTreeMap::new(),
             writes: Vec::new(),
-            process: Vec::new(),
+            process: BTreeMap::new(),
             saved,
         },
         lines,

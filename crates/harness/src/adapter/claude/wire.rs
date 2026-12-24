@@ -183,6 +183,9 @@ pub(super) struct Lifecycle {
     pub command_uuid: Option<String>,
     #[serde(default, deserialize_with = "loose")]
     pub state: Option<String>,
+    /// Said of a `cancelled` that follows a stopped or failed turn: it had gone in.
+    #[serde(default, deserialize_with = "loose")]
+    pub idle: Option<bool>,
 }
 
 #[derive(Deserialize)]

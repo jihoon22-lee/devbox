@@ -492,7 +492,7 @@ fn every_line_gives_these_events() {
     assert!(matches!(&played.at(30)[0], Event::Item(update) if update.body == body));
 
     let played = check("bg_interrupt", 13, &[]);
-    assert_eq!(played.process, [(13, ProcessStep::Terminate)]);
+    assert_eq!(played.process, [(13, ProcessStep::Terminate)].into());
     assert!(wrote(&played, 13).is_empty());
 
     let asks = "RequestClosed g1-cee0d20e-f315-44b8-9ab2-0ec008dcb210";
@@ -505,5 +505,5 @@ fn every_line_gives_these_events() {
             .iter()
             .all(|e| e.starts_with("Closed ") && e.ends_with(" Stopped"))
     );
-    assert_eq!(played.process, [(54, ProcessStep::CloseInput)]);
+    assert_eq!(played.process, [(54, ProcessStep::CloseInput)].into());
 }

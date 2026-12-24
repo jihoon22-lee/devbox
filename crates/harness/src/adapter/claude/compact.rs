@@ -2,7 +2,7 @@
 //! is, but it is never told as one.
 
 use super::turn::{Given, GivenKind, GivenState};
-use super::{Session, message, wire};
+use super::{Pending, Session, message, wire};
 use crate::adapter::{Event, FailReason, ItemUpdate, Step, TurnBy, TurnEnd, WriteKind};
 use crate::model::text::short_id;
 use crate::model::{ChatItemBody, ItemStatus};
@@ -18,9 +18,24 @@ impl Session {
         self.interrupt(step, &turn, kind);
     }
 
+    /// The mark is of the turn: it stays while another stop of it was taken or is on its way.
     pub(super) fn stop_failed(&mut self, turn: &str) {
+        let another = self.0.pending.values().any(|pending| match pending {
+            Pending::Interrupt { turn: other, .. } => other == turn,
+            Pending::Stop => true,
+            _ => false,
+        });
         if let Some(open) = self.0.turn.as_mut().filter(|open| open.id == turn) {
-            open.stopping = false;
+            open.stopping = another || open.stopped;
+        }
+    }
+
+    /// The tool took a stop.
+    pub(super) fn stop_taken(&mut self, turn: Option<&str>) {
+        let open = self.0.turn.as_mut();
+        let open = open.filter(|open| turn.map_or(open.stopping, |turn| open.id == turn));
+        if let Some(open) = open {
+            open.stopped = true;
         }
     }
 
@@ -53,6 +68,24 @@ impl Session {
         self.0.held.iter().any(|id| self.is_compaction(id))
     }
 
+    /// The model is called for no instruction while our compaction waits to go on. A compaction
+    /// calls it without saying so: after a gap this is another turn, and the rest of ours is lost.
+    pub(super) fn compaction_lost(&mut self, step: &mut Step, ids: &[String]) {
+        if !(self.0.gap && ids.is_empty() && self.0.turn.is_none() && self.compaction_held()) {
+            return;
+        }
+        for id in std::mem::take(&mut self.0.held) {
+            if self.is_compaction(&id) {
+                self.forget(&id);
+                step.events.push(Event::CompactFailed {
+                    message: String::new(),
+                });
+            } else {
+                self.0.held.push(id);
+            }
+        }
+    }
+
     /// `status` of the main conversation: a compaction starts or failed. One that worked is told
     /// by `compact_boundary`.
     pub(super) fn compact_status(&mut self, step: &mut Step, line: &wire::Line<'_>) {
@@ -77,6 +110,14 @@ impl Session {
             return;
         }
         if self.0.turn.is_none() {
+            if self.0.gap {
+                // Its `started` may be among the missing lines.
+                let mut given = self.0.given.iter();
+                let ours = given.find(|given| matches!(given.kind, GivenKind::Compact));
+                if let Some(id) = ours.map(|given| given.id.clone()) {
+                    self.entered(step, &id);
+                }
+            }
             if self.compaction_held() {
                 self.begin(step, TurnBy::User, true);
             } else {

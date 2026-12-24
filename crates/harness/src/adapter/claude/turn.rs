@@ -62,6 +62,8 @@ pub(super) struct Turn {
     quiet: bool,
     /// A stop was sent for it.
     pub(super) stopping: bool,
+    /// The tool took a stop of it: nothing lifts `stopping` again.
+    pub(super) stopped: bool,
 }
 
 impl Turn {
@@ -234,6 +236,7 @@ impl Session {
             said: false,
             quiet,
             stopping: false,
+            stopped: false,
         });
         step.events.push(Event::TurnStarted {
             turn: id,
@@ -296,6 +299,8 @@ impl Session {
         for given in std::mem::take(&mut self.0.given) {
             // A compaction is no instruction: one that did not go in just did not happen.
             if matches!(given.kind, GivenKind::Compact) {
+                // Told here: a late `NotWritten` would tell it again.
+                self.0.writes.wrote(given.write);
                 if given.state != GivenState::Accepted {
                     step.events.push(Event::CompactFailed {
                         message: String::new(),
@@ -349,7 +354,7 @@ impl Session {
                 }
             }
             Some("started") => self.entered(step, &id),
-            Some("cancelled") if !accepted => {
+            Some("cancelled") if !accepted && said.idle != Some(true) => {
                 self.forget(&id);
                 step.events.push(if compaction {
                     Event::CompactFailed {
@@ -360,7 +365,7 @@ impl Session {
                 });
             }
             // Only when lines are missing: it went in and is done.
-            Some("completed") if !accepted => {
+            Some("completed" | "cancelled") if !accepted => {
                 let open = self.0.turn.is_some();
                 self.entered(step, &id);
                 if compaction {
@@ -444,7 +449,9 @@ impl Session {
                 // It did not start. The text of a blocked one is its instruction.
                 Some(GivenKind::Compact) => {
                     let said = (result.errors.as_ref()).and_then(|errors| errors.first());
-                    let said = said.or(result.result.as_ref()).map(String::as_str);
+                    // After a gap `result` may answer another turn: its words are no reason.
+                    let answer = result.result.as_ref().filter(|_| !self.0.gap);
+                    let said = said.or(answer).map(String::as_str);
                     let text = if blocked {
                         (self.0.blocked.take()).unwrap_or_else(|| HOOK_BLOCKED.into())
                     } else {

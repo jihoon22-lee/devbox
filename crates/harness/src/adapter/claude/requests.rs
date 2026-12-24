@@ -440,7 +440,7 @@ impl Session {
         reply: Result<Option<&str>, String>,
     ) {
         if reply.is_ok() {
-            return;
+            return self.stop_taken(Some(&turn));
         }
         self.stop_failed(&turn);
         step.events.push(Event::InterruptFailed { turn });
@@ -480,7 +480,7 @@ impl Session {
             let Event::AnswerFailed { request } = event else {
                 return true;
             };
-            let asked = self.0.asked.iter_mut().find(|a| a.key == *request);
+            let asked = self.0.asked.iter().find(|a| a.key == *request);
             // A plan whose yes did not arrive was not approved. A closed request may have been one.
             if asked
                 .as_ref()
@@ -496,12 +496,10 @@ impl Session {
                 }
                 _ => true,
             });
-            if let Some(open) = self.0.turn.as_mut()
-                && stopped.as_deref() == Some(open.id.as_str())
-            {
-                open.stopping = false;
+            if let Some(turn) = &stopped {
+                self.stop_failed(turn);
             }
-            if let Some(asked) = asked {
+            if let Some(asked) = self.0.asked.iter_mut().find(|a| a.key == *request) {
                 asked.answered = false;
                 return true;
             }

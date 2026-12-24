@@ -173,6 +173,17 @@ impl Session {
             Err(error) => return refuse(step, key, message(&error)),
         };
         let settings = || serde_json::from_str::<Settings>(body).unwrap_or_default();
+        // Every next step of these changes a setting, and after `Close` nothing does.
+        let changes = matches!(
+            pending,
+            Pending::LookModel
+                | Pending::LookEffort { .. }
+                | Pending::LookPermission(_)
+                | Pending::AsksThen(_)
+        );
+        if changes && self.0.closing {
+            return refuse(step, key, "");
+        }
         match pending {
             Pending::LookModel => {
                 let effective = settings().effective.and_then(|effective| effective.model);

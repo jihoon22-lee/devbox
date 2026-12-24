@@ -13,6 +13,12 @@ impl Session {
             return;
         }
         self.0.gap = true;
+        // What stood in line may have gone in since: it is given back no more.
+        for given in &mut self.0.given {
+            if given.state == GivenState::Waiting {
+                given.state = GivenState::Written;
+            }
+        }
         // The lines that told the mode from before a plan may be the missing ones.
         self.0.before_plan = None;
         self.question(step);
@@ -54,13 +60,26 @@ impl Session {
         &mut self,
         step: &mut Step,
         closed: &[String],
-        listed: &[wire::ControlRequest],
+        listed: Option<&[wire::ControlRequest]>,
         reply: Result<Option<&str>, String>,
     ) {
         let Ok(Some(body)) = reply else {
             return;
         };
         let answer: wire::Initialized = serde_json::from_str(body).unwrap_or_default();
+        // Without a list nothing is said of the requests, and no card is touched.
+        if let Some(listed) = listed {
+            self.reconcile_listed(step, closed, listed);
+        }
+        self.settle(step, &answer);
+    }
+
+    fn reconcile_listed(
+        &mut self,
+        step: &mut Step,
+        closed: &[String],
+        listed: &[wire::ControlRequest],
+    ) {
         let listed: Vec<(&str, wire::CanUseTool)> = listed
             .iter()
             .filter_map(|line| {
@@ -78,16 +97,10 @@ impl Session {
                 request,
             })
             .collect();
-        self.settle(step, &answer, &waiting);
+        self.reconcile(step, &waiting);
     }
 
-    fn settle(
-        &mut self,
-        step: &mut Step,
-        answer: &wire::Initialized,
-        waiting: &[wire::ToolRequest<'_>],
-    ) {
-        self.reconcile(step, waiting);
+    fn settle(&mut self, step: &mut Step, answer: &wire::Initialized) {
         self.0.crons = work::crons(answer.work_in_flight.as_ref());
         if answer.session_state.as_deref() == Some("idle") {
             return self.settle_idle(step);

@@ -5,9 +5,10 @@ use super::replay::{Play, Replay, replay};
 use crate::adapter::*;
 use crate::model::*;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
-/// What a line says of turns, instructions, requests and the process.
-fn told(replay: &Replay, line: usize) -> Vec<Event> {
+/// What a line says of turns, instructions and requests.
+pub(super) fn told(replay: &Replay, line: usize) -> Vec<Event> {
     let kept = |event: &&Event| match event {
         Event::Item(update) => matches!(update.body, ChatItemBody::Request(_)),
         Event::Tokens(_) | Event::Context { .. } | Event::Append { .. } => false,
@@ -16,7 +17,7 @@ fn told(replay: &Replay, line: usize) -> Vec<Event> {
     replay.at(line).iter().filter(kept).cloned().collect()
 }
 
-fn check(name: &str, play: &Play<'_>, rows: &[(usize, Vec<Event>)]) -> Replay {
+pub(super) fn check(name: &str, play: &Play<'_>, rows: &[(usize, Vec<Event>)]) -> Replay {
     let played = replay(name, None, play);
     for (line, wanted) in rows {
         assert_eq!(&told(&played, *line), wanted, "{name}:{line}");
@@ -34,7 +35,7 @@ fn wrote(replay: &Replay, line: usize) -> Vec<String> {
         .collect()
 }
 
-fn started(turn: &str, by: TurnBy) -> Event {
+pub(super) fn started(turn: &str, by: TurnBy) -> Event {
     Event::TurnStarted {
         turn: turn.into(),
         by,
@@ -42,20 +43,20 @@ fn started(turn: &str, by: TurnBy) -> Event {
     }
 }
 
-fn ended(turn: &str, end: TurnEnd) -> Event {
+pub(super) fn ended(turn: &str, end: TurnEnd) -> Event {
     Event::TurnEnded {
         turn: turn.into(),
         end,
     }
 }
 
-fn accepted(id: &str) -> Event {
+pub(super) fn accepted(id: &str) -> Event {
     Event::Accepted {
         instruction: id.into(),
     }
 }
 
-fn returned(id: &str) -> Event {
+pub(super) fn returned(id: &str) -> Event {
     Event::Returned {
         instruction: id.into(),
     }
@@ -68,7 +69,7 @@ fn closed(key: &str, status: ItemStatus) -> Event {
     }
 }
 
-fn losing(lose: &[usize]) -> Play<'_> {
+pub(super) fn losing(lose: &[usize]) -> Play<'_> {
     Play {
         lose,
         ..Play::default()
@@ -80,6 +81,10 @@ fn closing(close: usize) -> Play<'static> {
         close,
         ..Play::default()
     }
+}
+
+fn closes_at(line: usize) -> BTreeMap<usize, ProcessStep> {
+    BTreeMap::from([(line, ProcessStep::CloseInput)])
 }
 
 #[test]
@@ -158,6 +163,7 @@ fn every_gap_gives_these_events() {
         ],
     );
     assert_eq!(wrote(&played, 6), ["interrupt"]);
+    assert_eq!(played.process, closes_at(8));
 
     let played = check(
         "int_ctl_command",
@@ -168,40 +174,42 @@ fn every_gap_gives_these_events() {
         ],
     );
     assert_eq!(wrote(&played, 19), ["interrupt"]);
+    assert_eq!(played.process, closes_at(23));
 
     let played = check("end_eof_idle", &closing(8), &[(8, vec![])]);
     assert_eq!(wrote(&played, 8), Vec::<String>::new());
+    assert_eq!(played.process, closes_at(8));
 }
 
-fn system(subtype: &str, mut more: Value) -> Value {
+pub(super) fn system(subtype: &str, mut more: Value) -> Value {
     more["type"] = json!("system");
     more["subtype"] = json!(subtype);
     more["session_id"] = json!(ID);
     more
 }
 
-fn requesting(ids: &[&str]) -> Value {
+pub(super) fn requesting(ids: &[&str]) -> Value {
     let status = json!({"status": "requesting", "user_message_uuids": ids});
     system("status", status)
 }
 
-fn streamed(event: Value) -> Value {
+pub(super) fn streamed(event: Value) -> Value {
     json!({"type": "stream_event", "session_id": ID, "parent_tool_use_id": null, "event": event})
 }
 
-fn message_start() -> Value {
+pub(super) fn message_start() -> Value {
     streamed(json!({"type": "message_start", "message": {"id": "msg_1"}}))
 }
 
-fn life(id: &str, state: &str) -> Value {
+pub(super) fn life(id: &str, state: &str) -> Value {
     json!({"type": "command_lifecycle", "command_uuid": id, "state": state, "session_id": ID})
 }
 
-fn result() -> Value {
+pub(super) fn result() -> Value {
     json!({"type": "result", "subtype": "success", "is_error": false, "session_id": ID})
 }
 
-fn asks(id: &str, tool: &str, input: Value) -> Value {
+pub(super) fn asks(id: &str, tool: &str, input: Value) -> Value {
     json!({"type": "control_request", "request_id": id, "request":
         {"subtype": "can_use_tool", "tool_name": tool, "input": input}})
 }
@@ -214,7 +222,7 @@ fn instruct(id: &str, content: ChatContent) -> Command {
     }
 }
 
-fn text(id: &str) -> Command {
+pub(super) fn text(id: &str) -> Command {
     instruct(id, ChatContent::Text { text: "hi".into() })
 }
 
@@ -226,19 +234,19 @@ fn slash(id: &str) -> Command {
     instruct(id, content)
 }
 
-fn answer(id: &str, choice: ChatChoice) -> Command {
+pub(super) fn answer(id: &str, choice: ChatChoice) -> Command {
     Command::Answer {
         request: format!("g1-{id}"),
         answer: ChatAnswer::Choice { choice },
     }
 }
 
-fn opened() -> Drive {
+pub(super) fn opened() -> Drive {
     Drive::opened(open_of("/w"))
 }
 
 /// The id of the last request of `subtype` written.
-fn last(drive: &Drive, subtype: &str) -> String {
+pub(super) fn last(drive: &Drive, subtype: &str) -> String {
     let mut sent = drive.sent.iter().rev();
     let line = sent.find(|line| line["request"]["subtype"] == subtype);
     let id = line.expect("a request")["request_id"].as_str();
@@ -246,7 +254,7 @@ fn last(drive: &Drive, subtype: &str) -> String {
 }
 
 /// The answer to the question after a gap, `id` naming which.
-fn what_is_so(id: &str, state: &str, background: u64, waiting: &[Value]) -> Value {
+pub(super) fn what_is_so(id: &str, state: &str, background: u64, waiting: &[Value]) -> Value {
     let mut body = initialized();
     body["session_state"] = json!(state);
     body["work_in_flight"] = json!({"background_tasks": background, "session_cron_list": []});
@@ -254,12 +262,12 @@ fn what_is_so(id: &str, state: &str, background: u64, waiting: &[Value]) -> Valu
         "response": body, "pending_permission_requests": waiting}})
 }
 
-fn settle(drive: &mut Drive, state: &str, waiting: &[Value]) -> Step {
+pub(super) fn settle(drive: &mut Drive, state: &str, waiting: &[Value]) -> Step {
     let id = last(drive, "initialize");
     drive.line(&what_is_so(&id, state, 0, waiting))
 }
 
-fn subtypes(step: &Step) -> Vec<String> {
+pub(super) fn subtypes(step: &Step) -> Vec<String> {
     let lines = step.writes.iter().map(|write| {
         let line: Value = serde_json::from_slice(&write.bytes).expect("JSON");
         line["request"]["subtype"]
@@ -455,7 +463,7 @@ fn the_questions_after_a_turn_are_asked_again() {
 }
 
 #[test]
-fn what_is_run_is_stopped_before_the_tool_is_closed() {
+fn what_runs_is_stopped_before_the_tool_is_closed() {
     let mut drive = opened();
     let step = drive.input(Input::Close);
     assert_eq!(step.process, Some(ProcessStep::CloseInput));

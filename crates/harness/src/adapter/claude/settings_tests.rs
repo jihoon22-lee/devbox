@@ -180,7 +180,7 @@ fn a_chosen_permission_is_one_message() {
 }
 
 /// A conversation that did not say how plan mode is to ask, as the user had set it.
-fn opened_without_asking() -> Drive {
+pub(super) fn opened_without_asking() -> Drive {
     let mut answer = settings();
     answer["sources"] =
         json!([{"source": "userSettings", "settings": {"useAutoModeDuringPlan": true}}]);
