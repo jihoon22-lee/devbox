@@ -4,29 +4,31 @@
 //! its side (`align`). Every position is a UTF-16 offset into the whole note text,
 //! front matter included, with CRLF counted as one, which is the editor's position.
 use crate::links::{ParsedWikilink, parse_wikilinks};
-use crate::nesting;
+use crate::pace::Until;
 use crate::render::{
-    Budget, ImageResult, OPTIONS, OverBudget, filter_attribute, html_escape, rewrite_events,
+    Budget, ImageResult, OPTIONS, OverBudget, Pictures, drawn, html_escape, rewrite_events,
     sanitizer, within_budget,
 };
 use pulldown_cmark::{Alignment, BrokenLink, CodeBlockKind, Event, LinkType, Parser, Tag, TagEnd};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 type Spanned<'a> = Vec<(Event<'a>, Range<usize>)>;
 /// Wiki links that may become links, by the byte of the body where their inner `[` is.
 type Wiki<'a> = HashMap<usize, &'a ParsedWikilink>;
 
-/// Renders a note for reading. [`OverBudget`] when it is too big or nests too deep.
+/// Renders a note for reading. [`OverBudget`] when it is too big or too costly to draw.
 pub(crate) fn render_reading(
     text: &str,
     load_image: &dyn Fn(&str) -> ImageResult,
     budget: Budget,
 ) -> Result<(String, Vec<String>), OverBudget> {
+    let until = Until::within(budget.time);
     let base = text.len() - crate::frontmatter::parse(text).1.len();
-    let mut events = parse(&text[base..], base, &Wiki::new());
-    let count = nesting::needs_count(events.iter().map(|(event, _)| event));
+    let events = parse(&text[base..], base, &Wiki::new(), until);
+    until.check()?;
     // A link the Markdown parser reads wins over a wiki link inside or around it.
     let mut written: Vec<Range<usize>> = Vec::new();
     for (event, range) in &events {
@@ -48,29 +50,29 @@ pub(crate) fn render_reading(
         })
         .filter_map(|link| Some(((link.from_byte + 1).checked_sub(base)?, link)))
         .collect();
-    if !wiki.is_empty() {
-        events = parse(&text[base..], base, &wiki);
-    }
+    let events = if wiki.is_empty() {
+        events
+    } else {
+        // The first reading goes before the second comes: each is large.
+        drop(events);
+        parse(&text[base..], base, &wiki, until)
+    };
     let mut nonce = uuid::Uuid::new_v4().simple().to_string();
     while text.contains(&nonce) {
         nonce = uuid::Uuid::new_v4().simple().to_string();
     }
-    let marked = within_budget(load_image, budget, |load| {
-        let events = mark(text, base, events, &wiki, Some(&nonce));
-        draw(events, load, Some(&nonce), count)
+    let marked = within_budget(load_image, budget, |load, pictures| {
+        let events = mark(text, base, events, &wiki, Some(&nonce), until);
+        draw(events, load, pictures, Some(&nonce), budget.total, until)
     })?;
     if !marked.0.contains(&nonce) {
         return Ok(marked);
     }
     // An unclosed `<title>` and the like turned the marks into text: draw without them.
-    within_budget(load_image, budget, |load| {
-        let events = parse(&text[base..], base, &Wiki::new());
-        draw(
-            mark(text, base, events, &Wiki::new(), None),
-            load,
-            None,
-            count,
-        )
+    within_budget(load_image, budget, |load, pictures| {
+        let events = parse(&text[base..], base, &Wiki::new(), until);
+        let events = mark(text, base, events, &Wiki::new(), None, until);
+        draw(events, load, pictures, None, budget.total, until)
     })
 }
 
@@ -100,15 +102,14 @@ fn may_link(text: &str, link: &ParsedWikilink) -> bool {
 
 /// `[[x]]` reads as the text `[`, an undefined reference `[x]` and the text `]`; answering
 /// for that reference makes it a link. A defined reference never asks.
-fn parse<'a>(body: &'a str, base: usize, wiki: &Wiki) -> Spanned<'a> {
+fn parse<'a>(body: &'a str, base: usize, wiki: &Wiki, until: Until) -> Spanned<'a> {
     let mut answer = |broken: BrokenLink<'a>| {
         wiki.get(&broken.span.start)
             .filter(|link| broken.span.end + base + 1 == link.to_byte)
             .map(|_| ("".into(), "".into()))
     };
-    Parser::new_with_broken_link_callback(body, OPTIONS, Some(&mut answer))
-        .into_offset_iter()
-        .collect()
+    let parser = Parser::new_with_broken_link_callback(body, OPTIONS, Some(&mut answer));
+    until.paced(parser.into_offset_iter()).collect()
 }
 
 /// Counts UTF-16 units forward, so the whole text is read once.
@@ -195,6 +196,7 @@ fn mark<'a>(
     events: Spanned<'a>,
     wiki: &Wiki,
     nonce: Option<&str>,
+    until: Until,
 ) -> Vec<Event<'a>> {
     let body = &text[base..];
     // The links the parser made of the answered references.
@@ -227,7 +229,7 @@ fn mark<'a>(
     // The last block ended without a newline; a mermaid block is one that does.
     let (mut open_line, mut mermaid) = (false, false);
     let mut wiki_link: Option<Range<usize>> = None;
-    for (event, range) in events {
+    for (event, range) in until.paced(events.into_iter()) {
         let block = depth == 0 && matches!(event, Event::Start(_) | Event::Rule);
         if let (true, Some(nonce)) = (block, nonce) {
             let start = base + range.start;
@@ -348,12 +350,13 @@ fn is_mermaid(event: &Event) -> bool {
 fn draw(
     events: Vec<Event>,
     load_image: &dyn Fn(&str) -> ImageResult,
+    pictures: Arc<Pictures>,
     nonce: Option<&str>,
-    count: bool,
+    max: usize,
+    until: Until,
 ) -> Result<(String, Vec<String>), OverBudget> {
     let mut mermaid = Vec::new();
-    let events = rewrite_events(events.into_iter(), &mut mermaid, load_image);
-    let raw = nesting::written(events, count)?;
+    let events = rewrite_events(until.paced(events.into_iter()), &mut mermaid, load_image);
     let prefix = nonce.map(|nonce| format!("{nonce}:"));
     let mut builder = sanitizer();
     builder
@@ -373,8 +376,8 @@ fn draw(
                 {
                     None
                 }
-                _ => filter_attribute(element, attribute, value),
+                _ => pictures.filter(element, attribute, value),
             },
         );
-    Ok((builder.clean(&raw).to_string(), mermaid))
+    Ok((drawn(events, &builder, max, until)?, mermaid))
 }

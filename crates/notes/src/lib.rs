@@ -20,6 +20,7 @@ pub mod links;
 mod model;
 mod nesting;
 mod ops;
+mod pace;
 mod reading;
 mod rename;
 mod rename_edits;

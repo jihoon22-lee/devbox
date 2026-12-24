@@ -85,6 +85,7 @@ fn mermaid_sources_beyond_the_response_budget_are_emptied_from_the_end() {
     let small = Budget {
         images: 0,
         total: 200,
+        ..Budget::default()
     };
     let (html, mermaid) =
         render_bounded(body, &|_| ImageResult::NotFound, small).expect("html fits");
@@ -96,6 +97,7 @@ fn mermaid_sources_beyond_the_response_budget_are_emptied_from_the_end() {
     let tiny = Budget {
         images: 0,
         total: 10,
+        ..Budget::default()
     };
     assert!(render_bounded(body, &|_| ImageResult::NotFound, tiny).is_err());
 }

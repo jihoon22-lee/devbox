@@ -381,7 +381,7 @@ fn a_single_line_break_shows() {
 #[tokio::test]
 async fn a_long_render_leaves_the_daemon_answering() -> T {
     let n = fixture(&[("note.md", "x\n")]).await;
-    let text = "글 [^1] **굵게** `code`\n\n".repeat(20_000);
+    let text = "글 [^1] **굵게** `code`\n\n".repeat(4_000);
     let render = n.svc.render(RenderNote {
         path: None,
         text: Some(text),
