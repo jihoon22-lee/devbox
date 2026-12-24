@@ -1,0 +1,83 @@
+//! Opening a conversation again. There is one way to do it, and the callers only differ in why
+//! (`actor/reopen.rs` walks it).
+
+use super::{actor::ActorMessage, model::*};
+use crate::{
+    model::{AgentTask, AgentsError},
+    service::{AgentsService, Result},
+};
+
+/// How long a stop may stay unanswered before the tool counts as one that does not stop.
+const STOP_MS: i64 = 10_000;
+/// The same for an instruction that is neither confirmed nor answered with a turn.
+const SENDING_MS: i64 = 30_000;
+
+/// Why a conversation is opened again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReopenFor {
+    /// `agents.reopen`: nothing that waits goes out.
+    User,
+    /// An instruction was to go out and the tool is off.
+    Instruction,
+    /// A chosen setting needs the tool to be opened again.
+    Setting,
+}
+
+/// What the answer to `agents.reopen` rests on.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Standing {
+    pub generation: u32,
+    pub process: ChatProcess,
+    /// The task failed.
+    pub failed: bool,
+    pub turn: bool,
+    pub requests: bool,
+    /// An accepted instruction waits for its turn.
+    pub awaiting_turn: bool,
+    /// When the oldest instruction that is being sent went out.
+    pub sending_since: Option<i64>,
+    /// The delivery of an instruction is not confirmed.
+    pub unknown: bool,
+    /// When the stop of the open turn was sent.
+    pub stopping: Option<i64>,
+}
+
+/// Whether the tool may be opened again. The daemon's own reasons come from `next_step`, so only
+/// the user's is weighed here.
+pub(crate) fn may_open(
+    why: ReopenFor,
+    s: &Standing,
+    now_ms: i64,
+) -> std::result::Result<(), AgentsError> {
+    // Its preparation never ended, and no tool was ever started.
+    if s.generation == 0 {
+        return Err(AgentsError::ResumeUnavailable);
+    }
+    let longer = |since: Option<i64>, limit| since.is_some_and(|at| now_ms - at > limit);
+    let gone = matches!(s.process, ChatProcess::Off | ChatProcess::Unknown) || s.failed;
+    let stuck = longer(s.stopping, STOP_MS) || (!s.turn && longer(s.sending_since, SENDING_MS));
+    // Only the tool's own record can tell whether an unconfirmed instruction arrived.
+    let idle = s.process == ChatProcess::On
+        && !s.turn
+        && !s.requests
+        && !s.awaiting_turn
+        && s.sending_since.is_none();
+    if why != ReopenFor::User || gone || stuck || (idle && s.unknown) {
+        Ok(())
+    } else if s.process == ChatProcess::On && !idle {
+        // What `agents.submit` would call busy too.
+        Err(AgentsError::TurnRunning {})
+    } else {
+        Err(AgentsError::ChatOpen {})
+    }
+}
+
+impl AgentsService {
+    /// Answers once the new generation is stored; what fails later shows as the task's state.
+    pub async fn reopen(&self, p: ReopenChat) -> Result<AgentTask> {
+        let id = p.id.clone();
+        self.chats
+            .ask(&id, |reply| ActorMessage::Reopen { request: p, reply })
+            .await
+    }
+}

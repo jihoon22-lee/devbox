@@ -164,26 +164,6 @@ async fn a_steer_needs_its_turn() {
     assert_eq!(chat.told(), ["go"]);
 }
 
-#[tokio::test]
-async fn a_tool_that_is_off_takes_nothing() {
-    let chat = Chat::launched();
-    chat.write_script(on(
-        "instruct",
-        vec![accepted(), turn_started(), turn_ended(), json!({"exit":0})],
-    ));
-    let client = chat.daemon.client().await;
-    let id = chat.start(&client, "go").await;
-    task_when(&client, &id, |task| task["chat"]["process"] == "off").await;
-    let rows = chat.rows().await;
-    for how in ["send", "queue"] {
-        let params = submission(&id, how, text(how), how);
-        let (code, _) = refused(&client, "agents.submit", params).await;
-        assert_eq!(code, "agents.chat_off", "{how}");
-    }
-    assert_eq!(chat.rows().await, rows);
-    assert_eq!(chat.record().await["direct"], Value::Null);
-}
-
 /// A turn that ends without any sign of the instruction, once `gate` is there.
 fn silent_turn(gate: &std::path::Path) -> Vec<Value> {
     ends(vec![turn_started(), json!({"waitFor":gate})])

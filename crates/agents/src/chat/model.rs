@@ -88,6 +88,14 @@ pub struct RespondRequest {
     pub answer: ChatAnswer,
 }
 
+/// Opens a conversation again whose tool is gone or does not answer.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReopenChat {
+    pub id: String,
+    pub generation: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InterruptChat {

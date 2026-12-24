@@ -6,17 +6,16 @@ mod attach;
 mod end_host;
 mod link;
 mod records;
+mod reopen;
 
 pub(super) use records::Ask;
 
 use super::{
     apply::{Change, apply},
-    fault::Fault,
-    launch::{LaunchError, TAKE_OVER, end_process, raise_generation},
+    launch::{LaunchError, TAKE_OVER, end_process},
     model::*,
     restore::Found,
     store::{self as chats, ChatRow, ReadChat},
-    write::ChatWrite,
 };
 use crate::{
     model::{AgentTask, AgentsError},
@@ -51,6 +50,10 @@ const END: Duration = Duration::from_secs(10);
 pub(crate) enum ActorMessage {
     Launch {
         reply: oneshot::Sender<Result<()>>,
+    },
+    Reopen {
+        request: ReopenChat,
+        reply: oneshot::Sender<Result<AgentTask>>,
     },
     Submit {
         request: SubmitInstruction,
@@ -93,6 +96,8 @@ pub(super) struct Actor {
     id: String,
     link: Option<Box<Link>>,
     watch: Option<Watch>,
+    /// An ask of this actor stored an instruction that a tool which is off has to get.
+    open_wanted: bool,
 }
 
 impl Actor {
@@ -102,6 +107,7 @@ impl Actor {
             id,
             link: None,
             watch: None,
+            open_wanted: false,
         }
     }
 
@@ -176,16 +182,6 @@ impl Actor {
         ))
     }
 
-    async fn submit(&mut self, request: SubmitInstruction) -> Result<QueuedInstruction> {
-        let features = self.features().await?;
-        self.asked(Ask::submit(request, features)).await
-    }
-
-    async fn change_queue(&mut self, request: ChangeQueue) -> Result<ChatQueue> {
-        let features = self.features().await?;
-        self.asked(Ask::change(request, features)).await
-    }
-
     /// While a process of before is out of reach nothing is opened, sent or set.
     async fn refuse_old(&mut self, message: ActorMessage) -> Option<ActorMessage> {
         let task = self.svc.get(&self.id).await;
@@ -201,6 +197,8 @@ impl Actor {
             None
         }
         match message {
+            // It is what ends a process of before.
+            message @ ActorMessage::Reopen { .. } => Some(message),
             ActorMessage::Launch { reply } => old(reply),
             ActorMessage::Submit { reply, .. } => old(reply),
             ActorMessage::Respond { reply, .. } | ActorMessage::Interrupt { reply, .. } => {
@@ -220,12 +218,25 @@ impl Actor {
         };
         match message {
             ActorMessage::Launch { reply } => self.start(reply).await,
-            ActorMessage::Submit { request, reply } => {
-                let _ = reply.send(self.submit(request).await);
-            }
-            ActorMessage::Queue { request, reply } => {
-                let _ = reply.send(self.change_queue(request).await);
-            }
+            ActorMessage::Reopen { request, reply } => self.reopen(request, reply).await,
+            ActorMessage::Submit { request, reply } => match self.features().await {
+                Ok(features) => {
+                    self.ask_to_send(Ask::submit(request, features), reply)
+                        .await
+                }
+                Err(error) => {
+                    let _ = reply.send(Err(error));
+                }
+            },
+            ActorMessage::Queue { request, reply } => match self.features().await {
+                Ok(features) => {
+                    self.ask_to_send(Ask::change(request, features), reply)
+                        .await
+                }
+                Err(error) => {
+                    let _ = reply.send(Err(error));
+                }
+            },
             ActorMessage::Respond { request, reply } => {
                 let _ = reply.send(self.asked(Ask::respond(request)).await);
             }
@@ -260,57 +271,6 @@ impl Actor {
             ReadChat::Found(chat) => Ok((*chat, task)),
             ReadChat::Unreadable { .. } => Err(AgentsError::ChatUnreadable {}.into()),
             ReadChat::Absent => Err(AgentsError::NotChat {}.into()),
-        }
-    }
-
-    /// (1): a new generation with its folder and its new id, stored before anything starts.
-    async fn raise(&mut self) -> Result<(ChatRow, AgentTask)> {
-        let (chat, task) = self.row().await?;
-        let folder = tokio::fs::canonicalize(&task.workdir)
-            .await
-            .ok()
-            .and_then(|folder| folder.into_os_string().into_string().ok())
-            .ok_or_else(|| AgentsError::FolderInvalid {
-                path: task.workdir.clone(),
-            })?;
-        let fresh = uuid::Uuid::new_v4().hyphenated().to_string();
-        let raised = self
-            .svc
-            .chat_write(&self.id, chat.generation, move |_, chat, _| {
-                raise_generation(chat, folder, fresh);
-                Ok(chat.clone())
-            })
-            .await?;
-        match raised {
-            ChatWrite::Done(chat) => Ok((chat, task)),
-            _ => Err(AgentsError::BadState {
-                state: "closed".into(),
-            }
-            .into()),
-        }
-    }
-
-    /// Answers once the generation is stored; what fails later shows as the task's state.
-    async fn start(&mut self, reply: oneshot::Sender<Result<()>>) {
-        // A host that is still looked for would be a second one.
-        if self.link.is_some() || self.watch.is_some() {
-            let _ = reply.send(Ok(()));
-            return;
-        }
-        let (chat, task) = match self.raise().await {
-            Ok(raised) => raised,
-            Err(error) => {
-                let _ = reply.send(Err(error));
-                return;
-            }
-        };
-        let _ = reply.send(Ok(()));
-        self.svc.reached(Fault::StartStored);
-        match self.svc.launch(&chat, &task).await {
-            // A stopping daemon leaves the host for the next one.
-            Ok(_) if self.svc.stop.is_cancelled() => {}
-            Ok(target) => self.connect(target).await,
-            Err(error) => self.start_failed(chat.generation, error).await,
         }
     }
 

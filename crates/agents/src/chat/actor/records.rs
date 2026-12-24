@@ -255,7 +255,8 @@ impl Actor {
                     match (ask.act)(tx, chat, task, linked) {
                         Ok(steer) => command = steer,
                         Err(Refusal::Domain(error)) => {
-                            return Ok((link, Err(Fail::Domain(error)), false, false));
+                            let refused = Err(Fail::Domain(error));
+                            return Ok((link, refused, false, false, false));
                         }
                         Err(Refusal::Sql(error)) => return Err(error).internal("store an ask"),
                     }
@@ -267,6 +268,7 @@ impl Actor {
                     .map(|link| std::mem::take(&mut link.changes))
                     .unwrap_or_default();
                 let mut sent = false;
+                let mut open = false;
                 apply_then(tx, chat, task, changes, |tx, chat, task| {
                     let Some(link) = &mut link else {
                         return Ok(Vec::new());
@@ -294,20 +296,22 @@ impl Actor {
                         chat.adapter = Some(adapter.save());
                     }
                 } else if sends {
-                    // Nothing could write it: what would have to go out now is not taken.
-                    let (open, next) = decide(tx, chat, task).internal("read instructions")?;
-                    if open || next.is_some() {
+                    // Nothing could write it: what would have to go out now is not taken,
+                    // unless the tool is off and opened again for it.
+                    let (off, next) = decide(tx, chat, task).internal("read instructions")?;
+                    if next.is_some() {
                         return Err(AgentsError::ChatOff {}.into());
                     }
+                    open = off;
                 }
                 let answer = answer
                     .map(|answer| answer(tx, chat))
                     .transpose()
                     .internal("read the answer")?;
-                Ok((link, Ok(answer), sent, answered))
+                Ok((link, Ok(answer), sent, answered, open))
             })
             .await;
-        let (link, answer, sent, answered) = match stored {
+        let (link, answer, sent, answered, open) = match stored {
             Ok(ChatWrite::Done(done)) => done,
             Ok(ChatWrite::Panicked) => {
                 self.link = None;
@@ -341,6 +345,7 @@ impl Actor {
             self.link = link;
         }
         let answer = answer?;
+        self.open_wanted |= open;
         self.stored().await;
         if sent {
             self.svc.reached(Fault::SendStored);

@@ -86,6 +86,7 @@ method!(pub AgentsSubmit = "agents.submit", mutation, SubmitInstruction => Queue
 method!(pub AgentsQueue = "agents.queue", mutation, ChangeQueue => ChatQueue, AgentsError);
 method!(pub AgentsRespond = "agents.respond", mutation, RespondRequest => devbox_protocol::Done, AgentsError);
 method!(pub AgentsInterrupt = "agents.interrupt", mutation, InterruptChat => devbox_protocol::Done, AgentsError);
+method!(pub AgentsReopen = "agents.reopen", mutation, ReopenChat => AgentTask, AgentsError);
 topic!(pub AgentsTimelineChangedTopic = "agents.timeline_changed", TimelineChanged);
 topic!(pub AgentsChangedTopic = "agents.changed", AgentsChanged);
 topic!(pub AgentsAttentionTopic = "agents.attention", AgentsAttention);
@@ -123,6 +124,7 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsQueue>();
     e.method::<AgentsRespond>();
     e.method::<AgentsInterrupt>();
+    e.method::<AgentsReopen>();
     e.topic::<AgentsChangedTopic>();
     e.topic::<AgentsAttentionTopic>();
     e.topic::<AgentsTimelineChangedTopic>();

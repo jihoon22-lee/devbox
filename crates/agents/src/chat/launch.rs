@@ -298,6 +298,18 @@ impl AgentsService {
         }
     }
 
+    /// The instructions whose delivery only the tool's own record can tell.
+    async fn unconfirmed(&self, id: &str) -> Result<Vec<String>> {
+        let id = id.to_owned();
+        let rows = self.db.read(move |tx| chats::unfinished(tx, &id)).await;
+        let rows = rows.internal("read instructions")?;
+        Ok(rows
+            .into_iter()
+            .filter(|row| row.state == InstructionState::Unknown)
+            .map(|row| row.id)
+            .collect())
+    }
+
     /// The one way to the values of an opening. What is stored counts from then on: the running
     /// tool writes its own record, and working them out again would disagree with its arguments.
     async fn opening(
@@ -318,10 +330,14 @@ impl AgentsService {
             tracing::warn!(agent = %id, generation, "the opening values took too long");
             LaunchError::refused()
         };
+        let unsettled = self
+            .unconfirmed(id)
+            .await
+            .map_err(|_| LaunchError::refused())?;
         let (open, problem) = recalled(
             until,
             tool,
-            open_of(chat, Vec::new()),
+            open_of(chat, unsettled),
             folder.clone(),
             home.clone(),
             command.clone(),

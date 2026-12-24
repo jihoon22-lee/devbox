@@ -192,6 +192,7 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     action: "지금 내용을 확인하고 다시 보내세요.",
   },
   "agents.chat_off": { title: "도구가 종료된 상태입니다", action: "[재연결]한 뒤 다시 보내세요." },
+  "agents.chat_open": { title: "이미 연결된 대화입니다", action: "그대로 이어서 보내세요." },
   "agents.old_process": {
     title: "이전에 실행한 도구가 남아 있어 바꿀 수 없습니다",
     action: "[재연결]하거나 작업을 끝내세요.",

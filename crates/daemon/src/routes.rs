@@ -243,6 +243,9 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_agents::AgentsInterrupt, _, _>(|s, _, p| async move {
             s.agents.interrupt(p).await
         })
+        .register::<devbox_agents::AgentsReopen, _, _>(
+            |s, _, p| async move { s.agents.reopen(p).await },
+        )
         .register::<devbox_agents::AgentsSend, _, _>(
             |s, _, p| async move { s.agents.send(p).await },
         )

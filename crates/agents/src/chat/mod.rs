@@ -14,6 +14,7 @@ pub mod live;
 pub mod model;
 pub mod next;
 mod queue;
+pub mod reopen;
 mod requests;
 pub(crate) mod restore;
 pub mod state;
@@ -199,6 +200,8 @@ mod launch_tests;
 mod next_tests;
 #[cfg(test)]
 mod queue_tests;
+#[cfg(test)]
+mod reopen_tests;
 #[cfg(test)]
 mod requests_tests;
 #[cfg(test)]

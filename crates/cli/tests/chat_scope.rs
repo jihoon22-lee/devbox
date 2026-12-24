@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 use support::chat::*;
+use support::hosts::alive;
 use support::{ChildGuard, TestDaemon};
 
 fn bus() -> String {
@@ -180,4 +181,67 @@ async fn a_command_line_tool_is_stopped_in_its_numbered_scope() {
         .await
         .expect("discard");
     assert_eq!(units(&daemon.instance), Vec::<String>::new());
+}
+
+/// The process a tool of `chat` started apart.
+fn spawned(chat: &Chat) -> i32 {
+    let received = chat.received();
+    let pid = received.iter().find_map(|line| line["spawned"].as_i64());
+    pid.expect("spawned") as i32
+}
+
+/// A sleep in the scope of the generation that runs, started apart like a server.
+fn leaves_a_sleep() -> [serde_json::Value; 3] {
+    let sleep = json!({"spawn":["sleep","300"]});
+    [accepted(), turn_started(), sleep]
+}
+
+#[tokio::test]
+#[ignore = "needs systemd user"]
+async fn a_server_outlives_its_tool() {
+    let mut chat = Chat::new();
+    let _units = with_scopes(&mut chat.daemon);
+    chat.daemon.launch();
+    let mut actions = leaves_a_sleep().to_vec();
+    actions.push(json!({"exit":1}));
+    chat.write_script(on("instruct", actions));
+    let client = chat.daemon.client().await;
+    let id = chat.start(&client, "go").await;
+    state(&client, &id, "failed").await;
+    let server = spawned(&chat);
+    chat.write_script(json!([]));
+    call(&client, "agents.reopen", json!({"id":id,"generation":1})).await;
+    task_when(&client, &id, |task| task["chat"]["process"] == "on").await;
+    let second = AgentScope::unit(&chat.daemon.instance, &id, 2);
+    assert!(units(&chat.daemon.instance).contains(&second));
+    assert!(alive(server), "what the tool left stays");
+}
+
+#[tokio::test]
+#[ignore = "needs systemd user"]
+async fn a_failed_opening_ends_only_its_own_scope() {
+    let mut chat = Chat::new();
+    let _units = with_scopes(&mut chat.daemon);
+    chat.daemon.launch();
+    let mut actions = leaves_a_sleep().to_vec();
+    actions.extend([turn_ended(), json!({"exit":0})]);
+    chat.write_script(on("instruct", actions));
+    let client = chat.daemon.client().await;
+    let id = chat.start(&client, "go").await;
+    task_when(&client, &id, |task| task["chat"]["process"] == "off").await;
+    let server = spawned(&chat);
+    let failed = event("openFailed", json!({"type":"gone"}));
+    chat.write_script(on("open", vec![failed, json!({"hang":true})]));
+    call(&client, "agents.reopen", json!({"id":id,"generation":1})).await;
+    let started = std::time::Instant::now();
+    state(&client, &id, "failed").await;
+    let second = AgentScope::unit(&chat.daemon.instance, &id, 2);
+    while units(&chat.daemon.instance).contains(&second) {
+        assert!(
+            started.elapsed() < Duration::from_secs(15),
+            "the scope ends"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(alive(server), "what the tool left stays");
 }

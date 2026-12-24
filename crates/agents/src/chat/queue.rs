@@ -161,7 +161,7 @@ pub(super) fn decide(
     });
     Ok(match next {
         Next::Send(id) => (false, rows.into_iter().find(|row| row.id == id)),
-        // Opening and changing settings come with later tasks.
+        // Changing settings comes with a later task.
         Next::Open => (true, None),
         Next::Wait | Next::Set | Next::Reopen => (false, None),
     })

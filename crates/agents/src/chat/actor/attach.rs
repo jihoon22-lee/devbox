@@ -42,7 +42,7 @@ const AGAIN: Duration = Duration::from_secs(1);
 const LEFT_WAIT: Duration = Duration::from_secs(2);
 
 /// The pid and start time name a process that still runs.
-fn runs(process: (i32, u64)) -> bool {
+pub(super) fn runs(process: (i32, u64)) -> bool {
     let zombie = std::fs::read_to_string(format!("/proc/{}/stat", process.0))
         .ok()
         .and_then(|stat| Some(stat.rsplit_once(')')?.1.trim_start().starts_with('Z')));
@@ -84,7 +84,7 @@ impl Actor {
         }
     }
 
-    async fn stored_chat(&mut self) -> Result<(ReadChat, AgentTask)> {
+    pub(super) async fn stored_chat(&mut self) -> Result<(ReadChat, AgentTask)> {
         let id = self.id.clone();
         let task = self.svc.get(&self.id).await?;
         let chat = self
@@ -171,7 +171,7 @@ impl Actor {
     }
 
     /// Looks at the host of the stored generation and does what the table says.
-    async fn attach(&mut self, scopes: Option<&[u32]>) {
+    pub(super) async fn attach(&mut self, scopes: Option<&[u32]>) {
         self.watch = None;
         let Ok((ReadChat::Found(chat), task)) = self.stored_chat().await else {
             // Neither read nor gone: looked at again.
@@ -388,7 +388,7 @@ impl Actor {
 
     /// A tool whose host is gone is read by nobody, and must not go on writing the
     /// conversation. What it started apart has a group of its own and stays.
-    async fn end_left_tool(&mut self, process: Option<(i32, u64)>) {
+    pub(super) async fn end_left_tool(&mut self, process: Option<(i32, u64)>) {
         let Some(process) = process.filter(|process| runs(*process)) else {
             return;
         };
@@ -425,7 +425,7 @@ impl Actor {
     /// The database is older than a host: instructions or answers it does not know have gone
     /// out. The conversation does not go on, and says that something is missing. The numbers of
     /// `generation` and the later ones up to `used` are not used again.
-    async fn stale(&mut self, generation: u32, used: u32) {
+    pub(super) async fn stale(&mut self, generation: u32, used: u32) {
         tracing::warn!(agent = %self.id, generation, used, "a host knows more than the database");
         let at_ms = now_ms();
         let lost = Received {
@@ -454,7 +454,7 @@ impl Actor {
         }
     }
 
-    async fn unspeakable(&mut self, generation: u32) {
+    pub(super) async fn unspeakable(&mut self, generation: u32) {
         let stored = self
             .svc
             .chat_write(&self.id, generation, |_, chat, _| {
@@ -502,7 +502,7 @@ impl Actor {
     }
 
     /// Whether the scope of `generation` runs, or nobody can tell.
-    async fn scope(&mut self, generation: u32) -> bool {
+    pub(super) async fn scope(&mut self, generation: u32) -> bool {
         self.svc.use_scope
             && self
                 .svc

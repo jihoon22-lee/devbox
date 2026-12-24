@@ -213,6 +213,15 @@ async fn a_restored_database_does_not_continue_the_host() {
     .await;
     assert_eq!(notices(&items, "outputLost").len(), 1);
     assert_eq!(instructs(&chat.received()), 2);
+    // The next instruction opens the same conversation again.
+    let mut params = submission(&id, "C", text("C"), "send");
+    params["generation"] = get(&client, &id).await["chat"]["generation"].clone();
+    call(&client, "agents.submit", params).await;
+    until("the tool has C", || instructs(&chat.received()) == 3).await;
+    let mut starts = chat.received();
+    starts.retain(|line| line.get("argv").is_some());
+    assert_eq!(starts[1]["argv"][1], "--resume");
+    assert_eq!(starts[1]["argv"][2], starts[0]["argv"][2]);
 }
 
 #[tokio::test]

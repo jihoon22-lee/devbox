@@ -6,6 +6,7 @@ pub(crate) const APP_ONLY: &[&str] = &[
     "agents.close",
     "agents.interrupt",
     "agents.queue",
+    "agents.reopen",
     "agents.respond",
     "agents.set_title",
     "agents.start",
