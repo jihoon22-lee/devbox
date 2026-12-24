@@ -76,6 +76,10 @@ impl Talk {
         step
     }
 
+    pub(super) fn saved(&self) -> String {
+        self.session.save().state
+    }
+
     /// One step, with nothing said of what it wrote.
     pub(super) fn give(&mut self, input: Input<'_>) -> Step {
         let step = self.session.step(input.clone());

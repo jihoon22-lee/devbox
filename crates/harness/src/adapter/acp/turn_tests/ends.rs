@@ -303,3 +303,36 @@ fn an_error_told_as_an_answer_is_a_failure() {
         [accepted("i1"), said("g1-t1/1", told.trim_start())]
     );
 }
+
+/// Content came first, so the tool took it, and then the write is told to have failed.
+#[test]
+fn a_taken_instruction_that_was_not_written_fails_its_turn() {
+    let mut talk = opened(&Plain);
+    let step = talk.give(instruct("i1", say("hi")));
+    update(&mut talk, answer("a", "x"));
+    let lost = talk.give(Input::NotWritten(step.writes[0].id));
+    let end = failed(FailReason::Other, "지시를 도구에 보내지 못했습니다.");
+    assert_eq!(lost.events, [closed("g1-t1/1"), ended("g1-t1", end)]);
+    // The entry is gone: the next instruction has a turn of its own.
+    talk.feed(instruct("i2", say("again")));
+    let step = talk.reply(json!({"stopReason": "end_turn"}));
+    assert_eq!(
+        step.events,
+        [accepted("i2"), ended("g1-t2", TurnEnd::Completed)]
+    );
+}
+
+/// A blank piece says nothing, so it does not show that the error was not the end.
+#[test]
+fn a_blank_piece_leaves_a_kept_error() {
+    let told = "⚠ agent executor error: Error 500";
+    let think = chunk("agent_thought_chunk", "a", "");
+    for blank in [answer("b", "\n"), answer("b", ""), think] {
+        let mut talk = asked(&Antigravity);
+        update(&mut talk, answer("a", told));
+        assert_eq!(update(&mut talk, blank.clone()), [], "{blank}");
+        let step = talk.reply(json!({"stopReason": "end_turn"}));
+        let end = failed(FailReason::Server, told);
+        assert_eq!(step.events, [ended("g1-t1", end)], "{blank}");
+    }
+}

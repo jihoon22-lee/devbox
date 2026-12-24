@@ -5,13 +5,15 @@ use super::part::{Call, Change, StepState};
 use super::wire::{ToolCall, ToolDiff};
 use crate::adapter::diff::{fragment, hunk};
 use crate::adapter::{Event, ItemUpdate, Step, TurnEnd};
-use crate::model::text::{clean, patch, short_id, visible};
+use crate::model::text::{clean, cut_end, patch, short_id, visible};
 use crate::model::{ChatFile, ChatFileChange, ChatItemBody, ChatOutput, ItemStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// How many calls are followed at once.
 const MAX_CALLS: usize = 200;
+/// The limit of a name in an item, kept for the saved name and title too.
+const MAX_NAME: usize = 4 * 1024;
 
 /// A call that is not over.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -64,8 +66,13 @@ impl Session {
 
     /// Tells what a line changes. Returns the call unless it is over.
     fn tell_call(&mut self, step: &mut Step, mut held: Held, call: ToolCall) -> Option<Held> {
-        held.name = call.name.clone().or(held.name);
-        held.title = call.title.clone().or(held.title);
+        let cut = |text: &String| {
+            let mut text = text.clone();
+            cut_end(&mut text, MAX_NAME);
+            text
+        };
+        held.name = call.name.as_ref().map(cut).or(held.name);
+        held.title = call.title.as_ref().map(cut).or(held.title);
         let status = call.status.as_deref().unwrap_or("in_progress");
         let completed = status == "completed";
         let over = completed || status == "failed";
@@ -92,6 +99,14 @@ impl Session {
         } else {
             ItemStatus::Running
         };
+        // A plan the tool did not take is a call like any other.
+        if status == ItemStatus::Failed && matches!(body, ChatItemBody::Plan { .. }) {
+            body = self.item_body(whole(
+                held.name.as_deref(),
+                held.title.as_deref(),
+                call.input.as_ref(),
+            ));
+        }
         if over {
             status = self.finish(&mut body, &call, status);
         }
@@ -182,11 +197,7 @@ impl Session {
         if !diffs.is_empty() {
             return files(diffs, fragment);
         }
-        Call::Tool {
-            name: name.or(title).unwrap_or_default().into(),
-            server: None,
-            input: Value::Object(input.clone()),
-        }
+        whole(name, title, call.input.as_ref())
     }
 
     /// The call as an item that is under way.
@@ -314,12 +325,13 @@ impl Session {
         }));
     }
 
-    /// Closes the calls a turn leaves. A command may outlive an answer, and ends later.
+    /// Closes the calls a turn leaves. A command may outlive its turn, and ends later.
     pub(super) fn end_calls(&mut self, step: &mut Step, end: &TurnEnd) {
-        let completed = *end == TurnEnd::Completed;
+        // Only a cancel stops a command: it runs on after an answer and after a failure.
+        let stops = *end == TurnEnd::Interrupted;
         self.state.turns.calls.retain(|held| {
             let command = matches!(held.body, Some(ChatItemBody::Command { .. }));
-            if completed && command {
+            if command && !stops {
                 return true;
             }
             // A plan is never open, and what was not shown has nothing to close.
@@ -338,6 +350,15 @@ enum Chosen {
     /// The body of an earlier line, as it was shown.
     Before(ChatItemBody),
     New(Call),
+}
+
+/// The call with its whole input, under the name or else the title.
+fn whole(name: Option<&str>, title: Option<&str>, input: Option<&Map<String, Value>>) -> Call {
+    Call::Tool {
+        name: name.or(title).unwrap_or_default().into(),
+        server: None,
+        input: Value::Object(input.cloned().unwrap_or_default()),
+    }
 }
 
 fn files(diffs: &[ToolDiff], diff: fn(&str, &str) -> String) -> Call {

@@ -363,6 +363,38 @@ fn a_command_outlives_its_answer() {
     let expected = finished("sleep 9", "", None, Done);
     assert_eq!(update(&mut talk, done), [item("g1-t1/1", false, expected)]);
 
+    // A failed turn does not stop the command either.
+    let mut talk = asked(&Plain);
+    open(&mut talk);
+    let events = talk.reply(json!({"stopReason": "refusal"})).events;
+    let failed = TurnEnd::Failed {
+        reason: FailReason::Other,
+        message: "모델이 답변을 거절했습니다.".into(),
+    };
+    assert_eq!(events, [stopped("g1-t1/2"), ended("g1-t1", failed)]);
+    let done = then(
+        "c",
+        "completed",
+        json!({"content": [said_by_it("late")], "rawOutput": {"exit_code": 3}}),
+    );
+    // `Plain` reads no exit code.
+    let expected = finished("sleep 9", "late", None, Done);
+    assert_eq!(update(&mut talk, done), [item("g1-t1/1", false, expected)]);
+
+    let mut talk = asked(&Antigravity);
+    update(
+        &mut talk,
+        call("c", "run_command", json!({"CommandLine": "sleep 9"})),
+    );
+    talk.reply(json!({"stopReason": "refusal"}));
+    let done = then(
+        "c",
+        "completed",
+        json!({"content": [said_by_it("late")], "rawOutput": {"exit_code": 3}}),
+    );
+    let expected = finished("sleep 9", "late", Some(3), Failed);
+    assert_eq!(update(&mut talk, done), [item("g1-t1/1", false, expected)]);
+
     let mut talk = asked(&Plain);
     open(&mut talk);
     let events = talk.reply(json!({"stopReason": "cancelled"})).events;
@@ -475,4 +507,28 @@ fn an_update_of_a_call_leaves_a_kept_error() {
         message: told.into(),
     };
     assert_eq!(events, [ended("g1-t1", end)]);
+}
+
+/// Not a plan: the tool did not take it.
+#[test]
+fn a_plan_call_that_failed_shows_what_was_said() {
+    let input = json!({"todos": [{"content": "x"}]});
+    let mut talk = asked(&OpenCode);
+    let events = update(&mut talk, call("1", "todowrite", input.clone()));
+    assert_eq!(body(&events), plan("[ ] x"));
+    let failed = json!({"rawInput": input, "content": [said_by_it("no such tool")]});
+    let events = update(&mut talk, then("1", "failed", failed));
+    let body = tool_body("todowrite", &written(&input), "no such tool", Failed);
+    assert_eq!(events, [item("g1-t1/1", false, body)]);
+}
+
+#[test]
+fn a_saved_name_is_cut() {
+    let long = "n".repeat(10_000);
+    let mut talk = asked(&Plain);
+    let mut line = call("1", &long, json!({"a": 1}));
+    line["title"] = json!(long);
+    update(&mut talk, line);
+    let saved = talk.saved();
+    assert!(!saved.contains(&"n".repeat(4097)), "{}", saved.len());
 }

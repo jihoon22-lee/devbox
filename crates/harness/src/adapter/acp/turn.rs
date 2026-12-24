@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use serde_json::value::RawValue;
 
+/// Said of a turn whose instruction is told not to have arrived, after the tool took it.
+const NOT_SENT: &str = "지시를 도구에 보내지 못했습니다.";
 /// The longest command name that is offered.
 const MAX_COMMAND: usize = 256;
 
@@ -110,26 +112,30 @@ impl Session {
         }
     }
 
-    /// What did not arrive is given back, unless the tool has shown that it did.
+    /// What did not arrive is given back. What the tool has shown to have taken cannot be: its
+    /// turn fails.
     pub(super) fn not_written(&mut self, step: &mut Step, id: u64) {
         let sent = &self.state.turns.sent;
-        let lost = sent
-            .iter()
-            .position(|sent| sent.write == id && !sent.accepted);
+        let at = sent.iter().position(|sent| sent.write == id);
         let answered = self.answer_lost(id);
         self.state.writes.not_written(id, step);
         if !answered {
             step.events
                 .retain(|event| !matches!(event, Event::AnswerFailed { .. }));
         }
-        match lost {
-            // Its reply, if one comes all the same, is to a request nobody knows.
-            Some(at) => {
-                self.state.turns.sent.remove(at);
-            }
-            None => step
-                .events
-                .retain(|event| !matches!(event, Event::Returned { .. })),
+        // Its reply, if one comes all the same, is to a request nobody knows.
+        let lost = at.map(|at| self.state.turns.sent.remove(at));
+        if lost.as_ref().is_some_and(|sent| !sent.accepted) {
+            return;
+        }
+        step.events
+            .retain(|event| !matches!(event, Event::Returned { .. }));
+        if lost.is_some() && self.state.turns.sent.is_empty() {
+            let end = TurnEnd::Failed {
+                reason: FailReason::Other,
+                message: NOT_SENT.into(),
+            };
+            self.end_turn(step, end);
         }
     }
 
@@ -270,7 +276,13 @@ impl Session {
         }
         let id = id.map(short_id);
         let same = |text: &Text| text.voice == voice && text.message == id;
-        if !self.state.turns.text.as_ref().is_some_and(same) {
+        let other = !self.state.turns.text.as_ref().is_some_and(same);
+        // A blank piece says nothing: it does not show that a kept error was not the end.
+        let kept = self.state.turns.text.as_ref();
+        if other && kept.is_some_and(|text| text.trouble.is_some()) && blank(&content) {
+            return;
+        }
+        if other {
             self.close_text(step);
         }
         let piece = match content {
@@ -499,6 +511,11 @@ impl Session {
             step.events.push(Event::TurnEnded { turn, end });
         }
     }
+}
+
+/// Nothing is left of it after cleaning.
+fn blank(content: &Content) -> bool {
+    matches!(content, Content::Text(piece) if clean(piece).trim_start_matches('\n').is_empty())
 }
 
 fn hidden(name: String) -> ChatItemBody {

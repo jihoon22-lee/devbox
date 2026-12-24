@@ -55,7 +55,20 @@ fn every_recorded_call_gives_its_events() {
         ],
     );
     let replayed = replay(&OPENCODE, "10-mcp-proc2");
-    assert!(replayed.events[&18].contains(&tokens(3012, 60, 0, 0)));
+    let after = format!("after tool: {answered}");
+    assert_eq!(replayed.events[&16], [said("g1-t2/2", &after)]);
+    check(
+        &OPENCODE,
+        "10-mcp-proc2",
+        vec![(
+            18,
+            vec![
+                tokens(3012, 60, 0, 0),
+                closed("g1-t2/2"),
+                ended("g1-t2", TurnEnd::Completed),
+            ],
+        )],
+    );
 
     let line = "sleep 303; touch fg";
     let folder = Some("/fixture/1/work");
@@ -111,11 +124,24 @@ fn every_recorded_call_gives_its_events() {
         }
     }
     assert_eq!(edits(58), plan("[ ] x"));
-    assert_eq!(edits(59), plan("[ ] x"));
-    let ChatItemBody::Tool { status, .. } = edits(66) else {
-        panic!("webfetch");
+    // The tool did not take the plan.
+    let ChatItemBody::Tool {
+        name,
+        output: told,
+        status,
+        ..
+    } = edits(59)
+    else {
+        panic!("a tool");
     };
-    assert_eq!(status, Failed);
+    assert_eq!((name.as_str(), status), ("todowrite", Failed));
+    assert!(told.text.starts_with("No tool named"), "{}", told.text);
+    for (line, expected) in [(65, Running), (66, Failed)] {
+        let ChatItemBody::Tool { name, status, .. } = edits(line) else {
+            panic!("webfetch at {line}");
+        };
+        assert_eq!((name.as_str(), status), ("webfetch", expected));
+    }
     let replayed = replay(&OPENCODE, "13-edits");
     assert!(replayed.events[&69].contains(&tokens(18342, 360, 0, 0)));
 
@@ -144,6 +170,26 @@ fn every_recorded_call_gives_its_events() {
     assert_eq!(subagent(16), (name(), String::new(), Running));
     assert_eq!(subagent(17), (name(), String::new(), Done));
     let replayed = replay(&ANTIGRAVITY, "03-plan-subagent");
+    let answer_at = |line: usize| {
+        let mut items = replayed.events[&line].iter();
+        let text = items.find_map(|event| match event {
+            Event::Item(item) => match &item.body {
+                ChatItemBody::Answer { text, .. } => Some(text.clone()),
+                _ => None,
+            },
+            _ => None,
+        });
+        text.expect("an answer")
+    };
+    assert_eq!(answer_at(10), "after tool: {\"output\": \"OK\"}");
+    for line in [18, 20] {
+        let text = answer_at(line);
+        assert!(text.starts_with("after tool: "), "{text}");
+    }
+    assert_eq!(
+        replayed.events[&12].last(),
+        Some(&ended("g1-t1", TurnEnd::Completed))
+    );
     assert!(replayed.events[&22].contains(&tokens(5025, 100, 0, 0)));
 
     let skip = |line| shown(&ANTIGRAVITY, "08-approval-skip-flag", line);
@@ -156,20 +202,35 @@ fn every_recorded_call_gives_its_events() {
     assert_eq!(skip(17), one(ChatFileChange::Add, Done));
 
     let timer = replay(&ANTIGRAVITY, "11-timer");
-    let kinds = |line: usize| -> Vec<&str> {
-        let events = timer.events[&line].iter().filter_map(|event| match event {
-            Event::Item(item) => Some(item.body.kind()),
-            Event::Closed { .. } => Some("closed"),
-            Event::TurnEnded { .. } => Some("ended"),
-            _ => None,
-        });
-        events.collect()
+    let scheduled = |line: usize| {
+        let body = body(&timer.events[&line]);
+        let ChatItemBody::Tool { name, status, .. } = body else {
+            panic!("a tool at {line}");
+        };
+        (name, status)
     };
-    assert_eq!(kinds(13), ["tool"]);
-    assert_eq!(kinds(14), ["answer"]);
-    assert_eq!(kinds(17), ["closed", "tool"]);
-    assert_eq!(kinds(18), ["answer"]);
-    assert_eq!(kinds(20), ["closed", "ended"]);
+    let name = || "schedule".to_owned();
+    assert_eq!(scheduled(13), (name(), Running));
+    assert!(matches!(
+        body(&timer.events[&14]),
+        ChatItemBody::Answer { .. }
+    ));
+    assert!(matches!(
+        timer.events[&17][0],
+        Event::Closed { status: Done, .. }
+    ));
+    assert_eq!(scheduled(17), (name(), Done));
+    let ChatItemBody::Answer { text, .. } = body(&timer.events[&18]) else {
+        panic!("an answer");
+    };
+    assert_eq!(text, "woke");
+    assert!(matches!(
+        timer.events[&20].last(),
+        Some(Event::TurnEnded {
+            end: TurnEnd::Completed,
+            ..
+        })
+    ));
 
     let invalid = "invalid arguments:\n- missing property 'toolSummary'";
     let after = replay(&ANTIGRAVITY, "13-error-after-tool");

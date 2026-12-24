@@ -6,7 +6,7 @@ mod recorded;
 use super::Part;
 use super::plain::Plain;
 use super::replay::{ANTIGRAVITY, OPENCODE, Traced, replay};
-use super::turn_tests::{accepted, answer, asked, closed, ended, item, tokens, update};
+use super::turn_tests::{accepted, answer, asked, closed, ended, item, said, tokens, update};
 use crate::adapter::antigravity::Antigravity;
 use crate::adapter::opencode::OpenCode;
 use crate::adapter::*;
