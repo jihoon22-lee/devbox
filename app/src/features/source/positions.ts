@@ -131,12 +131,19 @@ export function forgetPosition(key: DocKey): void {
     );
 }
 
-// Each rename is reported by more than one listener, and only the first report may clear the new name.
-const renames = new Map<string, { from: DocKey; to: DocKey }>();
+// One rename is reported by more than one listener, and a folder also by each open document in it. No report
+// may clear from the new name what an earlier one of the same rename moved there.
+type Rename = { from: DocKey; to: DocKey };
+const renames = new Map<string, Rename>();
+/** Whether `part` is what `whole` does to one of its files or folders, or the same rename. */
+function covers(whole: Rename, part: Rename): boolean {
+  const to = movedKey(part.from, whole.from, whole.to);
+  return !!to && keyId(to) === keyId(part.to);
+}
 /** Whether `key` is `top` or lies in the folder `top`. */
 const under = (key: DocKey, top: DocKey) => !!movedKey(key, top, top);
 const overlaps = (a: DocKey, b: DocKey) => under(a, b) || under(b, a);
-function forgetRename(matches: (rename: { from: DocKey; to: DocKey }) => boolean) {
+function forgetRename(matches: (rename: Rename) => boolean) {
   for (const [id, rename] of renames) if (matches(rename)) renames.delete(id);
 }
 /** For tests: a run of the app in which nothing was renamed yet. */
@@ -145,16 +152,21 @@ export function resetRenames(): void {
 }
 
 /**
- * `values` under the new names, or nothing when they stay. With `clear`, what was already known under the new name
+ * `values` under the new names, or nothing when they stay. What is `stale` was known under the new name before,
  * belonged to another file and goes, moved or not.
  */
-function renamed<T>(values: [string, T][], from: DocKey, to: DocKey, clear: boolean): [string, T][] | undefined {
+function renamed<T>(
+  values: [string, T][],
+  from: DocKey,
+  to: DocKey,
+  stale: (key: DocKey) => boolean,
+): [string, T][] | undefined {
   const moved = new Map<string, T>();
   const rest = values.filter(([id, value]) => {
     const [root, path] = JSON.parse(id) as [string, string];
     const next = movedKey({ root, path }, from, to);
     if (next) moved.set(keyId(next), value);
-    return !next && !(clear && under({ root, path }, to));
+    return !next && !stale({ root, path });
   });
   return rest.length < values.length ? [...rest.filter(([id]) => !moved.has(id)), ...moved] : undefined;
 }
@@ -162,15 +174,18 @@ function renamed<T>(values: [string, T][], from: DocKey, to: DocKey, clear: bool
 /** A renamed file or folder takes its positions, recent files and waiting lines to the new path. */
 export function movePaths(from: DocKey, to: DocKey): void {
   if (!projectOf(from.root) || to.root !== from.root) return;
-  const rename = JSON.stringify([from.root, from.path, to.path]);
-  const clear = !renames.has(rename);
-  if (clear) {
+  const rename = { from, to };
+  const known = [...renames.values()];
+  const first = !known.some((other) => covers(other, rename));
+  const moved = known.filter((other) => covers(rename, other));
+  if (first) {
     // Another rename of one of these names makes the earlier one new again when it comes back.
-    forgetRename((r) => [r.from, r.to].some((key) => overlaps(key, from) || overlaps(key, to)));
-    renames.set(rename, { from, to });
+    forgetRename((r) => !covers(rename, r) && [r.from, r.to].some((key) => overlaps(key, from) || overlaps(key, to)));
+    renames.set(JSON.stringify([from.root, from.path, to.path]), rename);
   }
+  const stale = (key: DocKey) => first && under(key, to) && !moved.some((part) => under(key, part.to));
   for (const map of [live, presented] as Map<string, unknown>[]) {
-    const next = renamed([...map], from, to, clear);
+    const next = renamed([...map], from, to, stale);
     if (!next) continue;
     map.clear();
     for (const [id, value] of next) map.set(id, value);
@@ -179,28 +194,26 @@ export function movePaths(from: DocKey, to: DocKey): void {
     [...pending].map((id): [string, true] => [id, true]),
     from,
     to,
-    clear,
+    stale,
   );
   if (waiting) {
     pending.clear();
     for (const [id] of waiting) pending.add(id);
   }
   const { locations, recent } = useSource.getState();
-  const lines = renamed(Object.entries(locations), from, to, clear);
+  const lines = renamed(Object.entries(locations), from, to, stale);
   if (lines) useSource.setState({ locations: Object.fromEntries(lines) });
-  const moved = recent.map((key) => movedKey(key, from, to));
-  const taken = new Set(moved.flatMap((key) => (key ? [keyId(key)] : [])));
-  const kept = recent.flatMap(
-    (key, index) => moved[index] ?? (taken.has(keyId(key)) || (clear && under(key, to)) ? [] : [key]),
-  );
-  if (moved.some(Boolean) || kept.length < recent.length) saveRecent(kept);
+  const names = recent.map((key) => movedKey(key, from, to));
+  const taken = new Set(names.flatMap((key) => (key ? [keyId(key)] : [])));
+  const kept = recent.flatMap((key, index) => names[index] ?? (taken.has(keyId(key)) || stale(key) ? [] : [key]));
+  if (names.some(Boolean) || kept.length < recent.length) saveRecent(kept);
   if (!bound || closing()) return;
   const files = rows(from.root);
   const next = renamed(
     files.map((row): [string, Row] => [keyId({ root: from.root, path: row.path }), row]),
     from,
     to,
-    clear,
+    stale,
   );
   if (!next) return;
   write(

@@ -1,7 +1,7 @@
 import { undo } from "@codemirror/commands";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { editorScrolls } from "../features/documents/editorStates";
 import { keyId } from "../features/documents/offlineJournal";
 import { useDocuments } from "../features/documents/store";
@@ -237,7 +237,7 @@ test("a document that never had a pane keeps its session and edit while panes co
   expect(useDocuments.getState().find(code)?.text).toBe("edited");
 });
 
-test("a note deleted outside closes without a question or a warning", async () => {
+test("a note nobody typed into, deleted outside, closes without a question or a warning", async () => {
   await start();
   await open("a");
   await act(async () => {
@@ -250,6 +250,75 @@ test("a note deleted outside closes without a question or a warning", async () =
   expect(shown()).toEqual([]);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(titles()).toEqual([]);
+});
+
+/** a.md typed into and autosaved, then deleted outside: nothing is unsaved, and no file holds the text. */
+async function typedSavedDeleted() {
+  await start();
+  await open("a");
+  type("a", "typed ");
+  await waitFor(() => expect(wire.docs.files.get(keyId(noteKey("a.md")))?.text).toBe("typed a body"), {
+    timeout: 3000,
+  });
+  await waitFor(() => expect(doc("a")?.state).toBe("Clean"));
+  await act(async () => {
+    wire.docs.files.delete(keyId(noteKey("a.md")));
+    wire.emit("documents.changed", { key: noteKey("a.md"), rev: null });
+    await useDocuments.getState().settled();
+  });
+  await waitFor(() => expect(doc("a")?.state).toBe("Orphaned"));
+}
+
+test("a note typed into, saved and deleted outside asks when its pane closes, and the kept draft is offered", async () => {
+  await typedSavedDeleted();
+  let closing!: Promise<unknown>;
+  act(() => {
+    closing = closeTargets([key("a")]);
+  });
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "초안 유지" }));
+  await act(async () => expect(await closing).toBe(true));
+  await settled();
+  expect(shown()).toEqual([]);
+  expect(wire.docs.journals.get(keyId(noteKey("a.md")))?.text).toBe("typed a body");
+  expect(wire.docs.files.has(keyId(noteKey("a.md")))).toBe(false);
+  act(() => void openTarget(noteTarget("a.md")));
+  await waitFor(() => expect(doc("a")?.recovery?.text).toBe("typed a body"));
+});
+
+test("closing the window asks about a note typed into, saved and deleted outside, and keeps its draft", async () => {
+  await typedSavedDeleted();
+  const choose = vi.fn(async (docs: { id: string }[]) =>
+    Object.fromEntries(docs.map(({ id }) => [id, "keep" as const])),
+  );
+  await act(async () => expect(await useDocuments.getState().prepareWindowClose(choose)).toBe(true));
+  expect(choose).toHaveBeenCalledOnce();
+  expect(wire.docs.journals.get(keyId(noteKey("a.md")))?.text).toBe("typed a body");
+});
+
+test.each(["다시 만들기", "버림"])("[%s] on a typed note deleted after its autosave closes it", async (choice) => {
+  await typedSavedDeleted();
+  let closing!: Promise<unknown>;
+  act(() => {
+    closing = closeTargets([key("a")]);
+  });
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: choice }));
+  await act(async () => expect(await closing).toBe(true));
+  await settled();
+  expect(shown()).toEqual([]);
+  expect(wire.docs.files.get(keyId(noteKey("a.md")))?.text).toBe(choice === "다시 만들기" ? "typed a body" : undefined);
+  expect(wire.docs.journals.get(keyId(noteKey("a.md")))).toBeUndefined();
+});
+
+test("a note typed into and moved to the trash in Devbox closes without a question", async () => {
+  await start();
+  await open("a");
+  type("a", "typed ");
+  await waitFor(() => expect(doc("a")?.state).toBe("Clean"), { timeout: 3000 });
+  wire.handlers["notes.delete"] = () => ({ trashPath: ".trash/a.md" });
+  await act(async () => expect(await moveToTrash(wire.client, "a.md")).toBe(true));
+  expect(shown()).toEqual([]);
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test("a second close while the first one saves is silent, and the pane closes after the save", async () => {

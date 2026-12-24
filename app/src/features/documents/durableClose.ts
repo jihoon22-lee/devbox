@@ -16,7 +16,11 @@ export function durableClose(
       // Once another window owns the lease, neither shared journal is ours to replace.
       if (doc.state === "Recovering" || doc.state === "ReadOnly") return false;
       // Deleted outside since the last save: the editor holds the only copy, and no draft is taken at a saved sequence.
-      const seq = doc.state === "Orphaned" && doc.editSeq <= doc.savedSeq ? doc.savedSeq + 1 : doc.editSeq;
+      const saved = doc.state === "Orphaned" && doc.editSeq <= doc.savedSeq;
+      // Nothing is left of a deleted file whose draft was discarded.
+      if (saved && !doc.text) return true;
+      // A drop may have raised what counts as saved to the number of an earlier kept draft.
+      const seq = saved ? Math.max(doc.savedSeq, doc.submitted?.seq ?? 0) + 1 : doc.editSeq;
       const draft = { kind: "draft", seq, baseRev: journalBase(doc), text: doc.text } as const;
       if (client.state === "ready") {
         if (!doc.leaseId) return false;
@@ -44,6 +48,8 @@ export function durableClose(
         }
       }
       try {
+        // A later discard has to cover this number.
+        submitted?.(doc, seq);
         if (!(await writer.put(doc.key, draft, (current) => !current || entrySeq(current) <= draft.seq))) return false;
         const saved = await journal.get(doc.key);
         return (

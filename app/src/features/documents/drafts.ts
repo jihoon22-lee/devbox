@@ -31,6 +31,12 @@ export const journalBase = (d: Doc, base = d.diskRev) => base ?? d.deletedRev ??
 /** The journal timer advances only for a scheduled write. A close attempt can fail before sending. */
 export const submitted = (d: Doc, seq = d.editSeq): Doc => ({ ...d, submitted: { seq, origin: d.journalOrigin } });
 
+/** Above every edit, save and kept draft: `savedSeq` can stand above `editSeq` after a kept draft. */
+export const nextSeq = (d: Doc) => Math.max(d.editSeq, d.savedSeq, d.submitted?.seq ?? 0) + 1;
+/** A note the user typed into, whose file is gone: no disk holds that text, saved before or not. */
+export const deletedEdit = (d: Doc) =>
+  d.policy.kind === "note" && d.state === "Orphaned" && (d.editSeq > d.savedSeq || !!d.typed);
+
 export function offline(d: Doc, baseRev: DiskRev | null = d.diskRev): Step {
   return {
     doc: { ...d, journalSeq: Math.max(d.journalSeq, d.editSeq) },

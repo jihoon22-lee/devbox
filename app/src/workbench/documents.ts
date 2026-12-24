@@ -1,4 +1,5 @@
 import { chooseDocumentClose } from "../features/documents/closePrompt";
+import { deletedEdit } from "../features/documents/drafts";
 import { movedKey } from "../features/documents/effects";
 import type { CloseChoice, Doc } from "../features/documents/machine";
 import { keyId } from "../features/documents/offlineJournal";
@@ -38,7 +39,6 @@ const mustAsk = (doc: Doc) =>
   doc.state === "Recovering" ||
   (doc.state === "ReadOnly" && unsaved(doc)) ||
   (doc.policy.kind === "code" && (unsaved(doc) || doc.state === "Orphaned"));
-const deletedEdit = (doc: Doc) => doc.policy.kind === "note" && doc.state === "Orphaned" && unsaved(doc);
 
 /**
  * `closeSafely` stops the journal and autosave timers first. A document that stays open gets both back, so
@@ -65,7 +65,7 @@ async function closeOne(key: DocKey, choice: CloseChoice | undefined, shown: Doc
   if (!doc) return true;
   if (choice) return closeSafely(key, choice, shown);
   // Nothing to lose, but `closeSafely` never closes a deleted document without a choice.
-  if (doc.policy.kind === "note" && doc.state === "Orphaned" && !unsaved(doc)) {
+  if (doc.policy.kind === "note" && doc.state === "Orphaned" && !deletedEdit(doc)) {
     if (useDocuments.getState().closingDocs[doc.id]) return false;
     useDocuments.getState().close(key);
     return !find(key);

@@ -24,6 +24,8 @@ export interface Doc {
   leaseId?: string;
   diskRev: DiskRev | null;
   editSeq: number;
+  /** The user put text into this session. A rewrite by the daemon is not that. */
+  typed?: boolean;
   savedSeq: number;
   journalSeq: number;
   /** Public write origin of the last lease, distinct from its private leaseId. */
@@ -58,7 +60,7 @@ export type DocEvent =
   /** null means the device journal was empty. An omitted snapshot is unknown. */
   | { type: "claimed"; claimed: Claimed; offline?: OfflineEntry | null }
   | { type: "claimFailed"; code: ErrorCode }
-  | { type: "edit"; text: string }
+  | { type: "edit"; text: string; rewrite?: boolean }
   | { type: "journalTick" }
   | { type: "journalSubmitted"; seq?: number }
   | { type: "journalOk"; seq: number; leaseId?: string }
@@ -178,12 +180,11 @@ function loseLease(d: Doc, reason: LeaseLoss): Step {
   );
 }
 
-function edit(d: Doc, text: string): Step {
+function edit(d: Doc, text: string, rewrite?: boolean): Step {
   if (!EDITING.has(d.state) && d.state !== "Clean") return out(d);
   const state = d.state === "Clean" ? "Dirty" : d.state;
-  // A draft kept for a deleted file sits above the saved number: this edit goes above it.
-  const editSeq = Math.max(d.editSeq, d.savedSeq, d.submitted?.seq ?? 0) + 1;
-  const next = { ...d, text, state, editSeq, closeRequested: false };
+  const typed = d.typed || !rewrite;
+  const next = { ...d, text, state, typed, editSeq: drafts.nextSeq(d), closeRequested: false };
   const effects: Effect[] = [{ type: "scheduleJournal", ms: 300 }];
   return out(next, state === "Dirty" ? [...effects, ...autosave(d)] : effects);
 }
@@ -426,7 +427,8 @@ function resolve(d: Doc, e: DocEvent & { type: "resolve" }): Step {
       state: "Dirty",
       text,
       diskRev: rev,
-      editSeq: d.editSeq + 1,
+      editSeq: drafts.nextSeq(d),
+      typed: true,
       disk: undefined,
       diskReadOnly: undefined,
     };
@@ -498,7 +500,7 @@ export function reduce(d: Doc, e: DocEvent): Step {
     case "claimFailed":
       return d.state === "Closed" ? out(d) : out({ ...d, error: e.code });
     case "edit":
-      return edit(d, e.text);
+      return edit(d, e.text, e.rewrite);
     case "journalTick":
       return EDITING.has(d.state) && drafts.needsJournal(d) ? drafts.journalTick(d) : out(d);
     case "journalSubmitted":
@@ -560,7 +562,8 @@ export function reduce(d: Doc, e: DocEvent): Step {
     case "restore": {
       const text = e.which === "other" ? d.recovery?.other?.text : d.recovery?.text;
       if (d.state !== "Recovering" || text === undefined) return out(d);
-      const next: Doc = { ...d, state: draftState(d), text, recovery: undefined, editSeq: d.editSeq + 1 };
+      const kept = { text, recovery: undefined, typed: true, editSeq: drafts.nextSeq(d) };
+      const next: Doc = { ...d, state: draftState(d), ...kept };
       return out(next, [apply(text), { type: "scheduleJournal", ms: 300 }, ...afterRecovery(next)]);
     }
     case "discard":
@@ -569,7 +572,7 @@ export function reduce(d: Doc, e: DocEvent): Step {
         // Kept our unsaved buffer over another window's draft: drop only theirs, journal ours above it.
         // Our offline copy (seq editSeq) stays until a save covers it.
         const theirs = d.recovery?.seq ?? d.journalSeq;
-        const next: Doc = { ...d, state: draftState(d), recovery: undefined, retry: false, editSeq: d.editSeq + 1 };
+        const next: Doc = { ...d, state: draftState(d), recovery: undefined, retry: false, editSeq: drafts.nextSeq(d) };
         return out(next, [drafts.drop(d, theirs), { type: "scheduleJournal", ms: 300 }, ...afterRecovery(next)]);
       }
       return out({ ...d, state: unedited(d), readOnly: d.diskReadOnly, recovery: undefined }, [

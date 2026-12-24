@@ -248,3 +248,26 @@ test("a rename made again after the way back is applied again", () => {
   expect(savedPosition(key("a.ts"), "1")!.value).toBeUndefined();
   expect(useSource.getState().locations).toEqual({});
 });
+
+test.each(["file first", "folder first"])(
+  "a folder renamed with an open file in it keeps what each of its files had, reported %s",
+  (order) => {
+    off = bindPositions();
+    move("src/open.ts", 4);
+    move("src/closed.ts", 9);
+    const line = { line: 2, column: 1, request: 8 };
+    useSource.setState({
+      recent: [key("src/open.ts"), key("src/closed.ts")],
+      locations: { [keyId(key("src/open.ts"))]: line },
+    });
+    // The open document reports its own path, the folder is reported by the two event listeners.
+    const file = () => movePaths(key("src/open.ts"), key("dest/open.ts"));
+    const folder = () => movePaths(key("src"), key("dest"));
+    for (const report of order === "file first" ? [file, folder, folder] : [folder, file, folder]) report();
+    flush();
+    expect(savedPosition(key("dest/open.ts"), "1")!.value?.head).toBe(4);
+    expect(savedPosition(key("dest/closed.ts"), "1")!.value?.head).toBe(9);
+    expect(useSource.getState().recent).toEqual([key("dest/open.ts"), key("dest/closed.ts")]);
+    expect(useSource.getState().locations).toEqual({ [keyId(key("dest/open.ts"))]: line });
+  },
+);

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { durableClose } from "./durableClose";
+import { journalWriter } from "./journalWriter";
 import { keyId, memoryJournal, type OfflineJournal } from "./offlineJournal";
 import { useDocuments } from "./store";
 import { FakeDocumentsDaemon } from "./test-daemon";
@@ -487,4 +489,76 @@ test.each(["reopen", "take"])("an intentionally empty note survives deletion and
   await docs().settled();
   expect(docs().find(key)).toMatchObject({ state: "Orphaned", text: "" });
   expect(daemon.count("documents.save")).toBe(0);
+});
+
+/** a.ts typed into and saved, then deleted outside. */
+async function codeSavedThenDeleted() {
+  daemon.write(code, "disk");
+  docs().open(code, { kind: "code" });
+  await docs().settled();
+  docs().edit(code, "typed");
+  docs().save(code);
+  await docs().settled();
+  removeCode();
+}
+function removeCode() {
+  daemon.files.delete(keyId(code));
+  daemon.emit("documents.changed", { key: code, rev: null });
+  expect(docs().find(code)?.state).toBe("Orphaned");
+}
+/** [초안 유지] stored the draft, but the lease could not be given back. */
+async function keepThatCannotClose() {
+  daemon.failing.set("documents.release", "internal");
+  expect(await docs().closeSafely(code, "keep")).toBe(false);
+  daemon.failing.clear();
+}
+
+test("a text merged by hand after a kept draft was saved is still asked about", async () => {
+  await codeSavedThenDeleted();
+  await keepThatCannotClose();
+  docs().save(code);
+  await docs().settled();
+  removeCode();
+  daemon.write(code, "theirs");
+  docs().save(code);
+  await docs().settled();
+  docs().resolve(code, "merged", "merged by hand");
+  await docs().settled();
+  const choose = vi.fn(async () => undefined);
+  expect(await docs().prepareWindowClose(choose)).toBe(false);
+  expect(choose).toHaveBeenCalled();
+  expect(docs().find(code)?.text).toBe("merged by hand");
+});
+
+test("[초안 유지] works again after a discard that could not close", async () => {
+  await codeSavedThenDeleted();
+  await keepThatCannotClose();
+  daemon.failing.set("documents.release", "internal");
+  expect(await docs().closeSafely(code, "discard")).toBe(false);
+  daemon.failing.clear();
+  expect(await docs().closeSafely(code, "keep")).toBe(true);
+  expect(daemon.journals.get(keyId(code))?.text).toBe("typed");
+});
+
+test("a draft kept while the daemon is away records its number, so a later discard covers it", async () => {
+  await codeSavedThenDeleted();
+  const doc = docs().find(code)!;
+  let sent: number | undefined;
+  const own = durableClose(daemon, journal, journalWriter(journal), (_doc, seq) => {
+    sent = seq;
+  });
+  daemon.state = "reconnecting";
+  expect(await own.keep(doc)).toBe(true);
+  daemon.state = "ready";
+  expect(await own.discard({ ...doc, submitted: sent === undefined ? undefined : { seq: sent } })).toBe(true);
+  expect((await journal.get(code))?.kind).not.toBe("draft");
+});
+
+test("[초안 유지] stores no empty draft for a deleted file", async () => {
+  daemon.write(code, "");
+  docs().open(code, { kind: "code" });
+  await docs().settled();
+  removeCode();
+  expect(await docs().closeSafely(code, "keep")).toBe(true);
+  expect(daemon.journals.get(keyId(code))).toBeUndefined();
 });
