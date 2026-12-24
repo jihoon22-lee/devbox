@@ -1,5 +1,6 @@
 //! What runs beside the turn, on recorded traces and on lines made by hand.
 
+mod lost;
 mod traces;
 
 use super::open_tests::{Drive, ID, open_of};
@@ -460,6 +461,14 @@ fn work_is_closed_when_the_conversation_is_left() {
     drive.line(&bash(Some("a"), "c"));
     drive.line(&asks("r1", "c"));
     drive.line(&bash(None, "ours"));
+    // Before the switch all three have left the turn.
+    for key in ["g1-t1/a", "g1-t1/c", "g1-r1"] {
+        let told = drive.events.iter().rev().find_map(|event| match event {
+            Event::Item(update) if update.key == key => Some(update.turn.clone()),
+            _ => None,
+        });
+        assert_eq!(told, Some(None), "{key}");
+    }
     let step = drive.line(&json!({"type": "system", "subtype": "status", "session_id": "other"}));
     let failed = TurnEnd::Failed {
         reason: FailReason::Other,
@@ -481,6 +490,8 @@ fn work_is_closed_when_the_conversation_is_left() {
         ]
     );
     assert_eq!(step.process, Some(ProcessStep::Terminate));
+    let saved = state(&drive);
+    assert_eq!((&saved["items"], &saved["asked"]), (&json!([]), &json!([])));
 }
 
 #[test]

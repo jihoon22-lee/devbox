@@ -24,6 +24,13 @@ impl Session {
         self.question(step);
     }
 
+    /// The tool's list of waiting requests opens a card that was closed while it still waited.
+    pub(super) fn ask_about_requests(&mut self, step: &mut Step) {
+        if self.is_open() && self.0.left.is_none() && !self.0.asked_to_end {
+            self.question(step);
+        }
+    }
+
     fn question(&mut self, step: &mut Step) {
         // Their answers may have been in the gap, and then they would never be asked again.
         (self.0.pending).retain(|_, p| {

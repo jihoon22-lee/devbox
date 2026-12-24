@@ -142,6 +142,7 @@ impl Session {
             else {
                 continue;
             };
+            let said_id = id;
             let id = short_id(id);
             let open = (self.0.items.iter()).rposition(
                 |item| matches!(&item.held, Held::Call { tool_use, .. } if *tool_use == id),
@@ -154,6 +155,10 @@ impl Session {
                 done.background_task_id.is_some()
                     || done.status.as_deref() == Some("async_launched")
             });
+            // Before it leaves: the item still has its turn.
+            if let Some(task) = done.as_ref().and_then(|d| d.background_task_id.as_deref()) {
+                self.named_by_result(task, said_id);
+            }
             if started {
                 self.leave(step, &id);
             }

@@ -240,8 +240,11 @@ fn every_line_gives_these_events() {
         _ => None,
     });
     // A subagent's result has no details, so no exit code is claimed.
-    let (status, _, output) = done.expect("the command");
-    assert_eq!((status, output.as_str()), (ItemStatus::Done, "1"));
+    let (status, exit_code, output) = done.expect("the command");
+    assert_eq!(
+        (status, exit_code, output.as_str()),
+        (ItemStatus::Done, None, "1")
+    );
 
     check(
         "e73_sub_timeout",

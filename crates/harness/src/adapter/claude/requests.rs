@@ -476,6 +476,8 @@ impl Session {
     /// An answer that did not arrive can be given again, unless its request is closed by now. A
     /// stop that did not arrive is told even then: the turn goes on.
     pub(super) fn answer_lost(&mut self, step: &mut Step) {
+        let mut open_again = Vec::new();
+        let mut closed = false;
         step.events.retain_mut(|event| {
             let Event::AnswerFailed { request } = event else {
                 return true;
@@ -501,14 +503,26 @@ impl Session {
             }
             if let Some(asked) = self.0.asked.iter_mut().find(|a| a.key == *request) {
                 asked.answered = false;
+                open_again.extend(asked.card.as_ref().and_then(|card| card.about.clone()));
                 return true;
             }
+            closed = true;
             let Some(turn) = stopped else {
                 return false;
             };
             *event = Event::InterruptFailed { turn };
             true
         });
+        // A call that left while its answer was on the way was told with a turn: without one the
+        // card outlives that turn.
+        open_again.retain(|key| {
+            (self.0.items.iter()).any(|item| item.key == *key && item.turn.is_none())
+        });
+        self.tell_requests_again(step, &open_again);
+        // The turn has closed the card, and a subagent may still wait: the tool's list opens it.
+        if closed && self.runs_on() {
+            self.ask_about_requests(step);
+        }
     }
 }
 

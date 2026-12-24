@@ -141,36 +141,56 @@ impl Session {
             self.0.tasks.push(Task::new(id, said.description.clone()));
             self.0.tasks.len() - 1
         });
-        let item = said
-            .tool_use_id
-            .as_deref()
-            .and_then(|call| self.open_call(&short_id(call)));
-        let task = &mut self.0.tasks[at];
-        task.ambient |= said.ambient == Some(true);
+        self.0.tasks[at].ambient |= said.ambient == Some(true);
         // Told again, the item may have left its turn by now.
-        if task.call != said.tool_use_id {
-            task.call = said.tool_use_id;
-            task.said = bounded(said.description.unwrap_or_default());
-            task.command = bounded(visible(&task.said));
-            task.turn = None;
-            task.process = false;
-            if let Some(OpenItem {
-                turn,
-                held: Held::Call { body, .. },
-                ..
-            }) = item.map(|at| &self.0.items[at])
-            {
-                task.turn.clone_from(turn);
-                if let ChatItemBody::Command { command, .. } = &**body {
-                    task.command = bounded(command.clone());
-                    task.process = true;
-                }
-            }
+        if let Some(call) = said.tool_use_id
+            && self.0.tasks[at].call.as_ref() != Some(&call)
+        {
+            self.0.tasks[at].said = bounded(said.description.unwrap_or_default());
+            self.link(at, call);
         }
+        let task = &self.0.tasks[at];
         let call = task.call_id().filter(|_| task.listed);
         if let Some(call) = call {
             self.leave(step, &call);
         }
+    }
+
+    /// Takes what the open item of `call` says of the task.
+    fn link(&mut self, at: usize, call: String) {
+        let item = self.open_call(&short_id(&call));
+        let task = &mut self.0.tasks[at];
+        task.call = Some(call);
+        task.command = bounded(visible(&task.said));
+        task.turn = None;
+        task.process = false;
+        if let Some(OpenItem {
+            turn,
+            held: Held::Call { body, .. },
+            ..
+        }) = item.map(|at| &self.0.items[at])
+        {
+            task.turn.clone_from(turn);
+            if let ChatItemBody::Command { command, .. } = &**body {
+                task.command = bounded(command.clone());
+                task.process = true;
+            }
+        }
+    }
+
+    /// The result of a call names its task, which links them when `task_started` was lost.
+    pub(super) fn named_by_result(&mut self, task: &str, call: &str) {
+        let mut tasks = self.0.tasks.iter();
+        // Linked before, the item may have left its turn since.
+        let unlinked = |known: &Task| known.id == task && known.call.as_deref() != Some(call);
+        if let Some(at) = tasks.position(unlinked) {
+            self.link(at, call.to_owned());
+        }
+    }
+
+    /// Whether a call that left its turn may still be at work.
+    pub(super) fn runs_on(&self) -> bool {
+        self.background() || self.0.items.iter().any(|item| item.background)
     }
 
     /// `task_notification`.
@@ -211,8 +231,9 @@ impl Session {
         };
         // A subagent's report, or why it failed.
         let tells = status == ItemStatus::Failed || (status == ItemStatus::Done && !command);
-        let summary = bounded(over.summary.unwrap_or_default());
-        if tells && Some(&summary) != said.as_ref() {
+        // `said` was cut, so it is compared with a cut copy; the whole report is told.
+        let summary = over.summary.unwrap_or_default();
+        if tells && Some(&bounded(summary.clone())) != said.as_ref() {
             let text = clean(&summary);
             if !text.is_empty() {
                 step.events.push(Event::Append { key, text });
