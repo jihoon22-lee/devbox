@@ -104,6 +104,53 @@ describe("one button is the way forward", () => {
 const changes = (wire: ProjectWire) =>
   wire.sent.flatMap(({ method }) => (/^agents\.(interrupt|queue|submit)$/.test(`${method}`) ? [method] : []));
 
+test.each<[string, string, string, Partial<ChatConversation>]>([
+  [
+    "지금 개입",
+    "개입하는 중…",
+    "agents.submit",
+    { turn, features: { steer: true, compact: false, slashText: false, work: false } },
+  ],
+  ["변경 취소", "취소하는 중…", "agents.configure", setting("confirm")],
+  ["확인하고 바꾸기", "바꾸는 중…", "agents.configure", setting("confirm")],
+  ["재연결", "재연결하는 중…", "agents.reopen", { process: "unknown" }],
+])("[%s] says '%s' until its answer is there", async (name, waiting, method, state) => {
+  const wire = await mount(state);
+  act(() => typeText("글"));
+  const button = screen.getByRole("button", { name });
+  const others = () => screen.getAllByRole("button").flatMap((each) => (each === button ? [] : [each.textContent]));
+  const before = others();
+  await act(async () => fireEvent.click(button));
+  await waitFor(() => expect(button).toHaveTextContent(waiting));
+  expect(button).toHaveAttribute("aria-disabled", "true");
+  // Only the one that was pressed.
+  expect(others()).toEqual(before);
+  fireEvent.click(button);
+  expect(wire.requests(method)).toHaveLength(1);
+  await act(async () => wire.fail(method));
+  await waitFor(() => expect(button).toHaveTextContent(name));
+  expect(button).not.toHaveAttribute("aria-disabled");
+});
+
+test("a text that may have arrived in place of the answer is on the list, not in the draft", async () => {
+  const wire = await mount({ turn });
+  act(() => typeText("대신 할 일"));
+  fireEvent.click(screen.getByRole("button", { name: "중단하고 보내기" }));
+  const dialog = screen.getByRole("dialog", { name: "중단하고 보낼까요?" });
+  await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "중단하고 보내기" })));
+  act(() => useDrafts.getState().set("c", "그 다음 일"));
+  await act(async () => wire.reply("agents.interrupt", {}));
+  await wire.become({});
+  await waitFor(() => expect(wire.requests("agents.submit")).toHaveLength(1));
+  await act(async () => wire.fail("agents.submit"));
+  expect(boxText()).toBe("그 다음 일");
+  const list = within(screen.getByRole("region", { name: "예약 목록" }));
+  expect(list.getByText("대신 할 일")).toBeInTheDocument();
+  expect(list.getByText(/이미 보냈을 수 있으니 대화에서 확인하세요/)).toBeInTheDocument();
+  fireEvent.click(list.getByRole("button", { name: "초안으로 옮기기" }));
+  expect(boxText()).toBe("그 다음 일\n\n대신 할 일");
+});
+
 test("closing_the_tab_sends_nothing", async () => {
   const items = [instruction("i1", { state: "queued" }), instruction("i2", { state: "queued" })];
   const wire = await mount({ turn, queue: { paused: null, direct: null, items } });

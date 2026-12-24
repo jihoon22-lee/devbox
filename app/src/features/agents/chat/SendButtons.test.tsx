@@ -176,6 +176,31 @@ test("a press names the turn that was on screen, and has no part in a later key"
   expect(chat.params()).toMatchObject({ content: { type: "text", text: "둘세" }, how: { type: "queue" } });
 });
 
+test("the key sends as the button said when it was pressed, also after the last letter", async () => {
+  const chat = await mount();
+  chat.type("하");
+  fireEvent.compositionStart(chat.box());
+  composeText("ㄴ");
+  expect(button(/^보내기/)).toBeEnabled();
+  const key = { code: "Enter", keyCode: 229, ctrlKey: true, isComposing: true };
+  fireEvent.keyDown(chat.box(), { key: "Process", ...key });
+  // The tool starts to answer by itself before the letter is in.
+  chat.show({ state: { turn } });
+  expect(button(/^전송 예약/)).toBeEnabled();
+  // The key is still down.
+  fireEvent.keyDown(chat.box(), { key: "Process", ...key, repeat: true });
+  composeText("나", 1);
+  fireEvent.compositionEnd(chat.box());
+  fireEvent.keyUp(chat.box(), { key: "Enter", code: "Enter" });
+  await chat.sent(1);
+  expect(chat.params()).toMatchObject({ content: { type: "text", text: "하나" }, how: { type: "send" } });
+  // It is not turned into a reservation: the daemon refuses it, and the next press reserves.
+  await chat.refuse("agents.turn_running");
+  chat.press();
+  await chat.sent(2);
+  expect(chat.params().how).toEqual({ type: "queue" });
+});
+
 test("two_windows_send_at_once", async () => {
   const chat = await mount();
   chat.type("이 창의 글");
@@ -287,6 +312,35 @@ describe("[중단하고 보내기]", () => {
     expect(chat.wire.requests("agents.submit")).toHaveLength(0);
     chat.press();
     await chat.sent(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("what was said of a press before it is gone, and only its own end is told", async () => {
+    const chat = await mount({ state: answering });
+    chat.type("대신 할 일");
+    const refusedSteer = async (count: number) => {
+      fireEvent.click(steer()!);
+      await chat.sent(count);
+      await chat.refuse("agents.steer_unavailable");
+      expect(screen.getByRole("alert")).toHaveTextContent("지금은 개입할 수 없습니다");
+    };
+    await refusedSteer(1);
+    await ask();
+    await confirm();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await chat.refuse("agents.turn_over", "agents.interrupt");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "중단을 확인하지 못해 보내지 않았습니다. 지금 상태를 보고 다시 보내세요.",
+    );
+    // The other way round as well.
+    await refusedSteer(2);
+    await ask();
+    await confirm();
+    await act(async () => chat.wire.reply("agents.interrupt", {}));
+    chat.show({});
+    await chat.sent(3);
+    await chat.answer();
+    expect(boxText()).toBe("");
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

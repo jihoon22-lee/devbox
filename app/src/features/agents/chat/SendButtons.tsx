@@ -19,6 +19,7 @@ export function SendButtons({
   task,
   feed,
   busy,
+  steering,
   onSteer,
   onInstead,
 }: {
@@ -26,6 +27,8 @@ export function SendButtons({
   feed: Feed;
   /** An instruction is on its way. */
   busy: boolean;
+  /** Into the answer. */
+  steering: boolean;
   /** Both are called with the turn that was on screen. */
   onSteer(turn: string): void;
   onInstead(turn: string): void;
@@ -52,7 +55,7 @@ export function SendButtons({
       </Button>
       {steer !== undefined && (
         <PassingButton off={off} title={toolText(tool).steer} onClick={() => onSteer(steer)}>
-          지금 개입
+          {steering ? "개입하는 중…" : "지금 개입"}
         </PassingButton>
       )}
       {instead !== undefined && (

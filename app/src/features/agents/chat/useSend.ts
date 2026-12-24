@@ -1,14 +1,14 @@
 import { type ReactNode, useEffect, useRef } from "react";
 import type { ChatQueue } from "../../../rpc/gen/rpc";
 import { useRpcMutation } from "../../../rpc/query";
-import { useRpcSession } from "../../../rpc/RpcProvider";
+import { useRpc, useRpcSession } from "../../../rpc/RpcProvider";
 import { useKept } from "../../../workbench/kept";
 import { draftOf, markSending, useDrafts, useSending } from "../detail/drafts";
 import { type AgentTask, ownWorktree } from "../model";
 import { contentKey } from "./content";
 import type { Feed } from "./feed";
 import { useList } from "./listHandle";
-import { forgetMessage, useStopAndSend } from "./stopAndSend";
+import { forgetMessage, lastRun, stopAndSend, useStopAndSend } from "./stopAndSend";
 import { known, type Notice, outgoing, post, textHash, unsentText, written } from "./submission";
 import { useAskFirst } from "./useAskFirst";
 import { useConversation, useDelivered } from "./useFeed";
@@ -35,12 +35,25 @@ function useArrived(
   }, [task, queue, delivered, setNotice]);
 }
 
-/** The one way a draft goes out, besides [중단하고 보내기]. Whether it may is what `chatStatus` says. */
+/**
+ * The ways a draft goes out. Whether it may is what `chatStatus` says. `refusal` is of the last press, whichever way
+ * it was: each one starts without what was said before.
+ */
 export function useSend(
   feed: Feed,
   task: AgentTask,
-): { send(how: SendHow): void; busy: boolean; refusal?: string; dialogs: ReactNode } {
+): {
+  send(how: SendHow): void;
+  /** [중단하고 보내기], once the user has agreed. */
+  stopFirst(turn: string): void;
+  busy: boolean;
+  /** Of `busy`: into the answer. */
+  steering: boolean;
+  refusal?: string;
+  dialogs: ReactNode;
+} {
   const { id } = task;
+  const client = useRpc();
   const submit = useRpcMutation("agents.submit");
   const ask = useAskFirst();
   const list = useList();
@@ -51,12 +64,22 @@ export function useSend(
   const [notice, setNotice] = useKept<Notice | undefined>(`chat.notice:${id}`, undefined);
   // Outside this screen: after a look at another tab the same text is not offered again.
   const busy = useSending(({ keys }) => !!keys[id]);
+  const [steering, setSteering] = useKept(`chat.steering:${id}`, false);
   const { message } = useStopAndSend(id);
   useArrived(id, queue, delivered, setNotice);
   /** The task on screen, which may be another one by the time of an answer. */
   const shown = useRef(id);
   shown.current = id;
 
+  const begin = () => {
+    setNotice(undefined);
+    forgetMessage(id);
+  };
+  const stopFirst = async (turn: string) => {
+    begin();
+    await stopAndSend(client, feed, turn);
+    if (lastRun(id).sent && shown.current === id) list.toEnd();
+  };
   const send = (how: SendHow) => {
     const generation = feed.conversation()?.generation;
     if (generation === undefined || state !== "ready" || useSending.getState().keys[id]) return;
@@ -65,8 +88,8 @@ export function useSend(
     // A name with nothing behind it got its mark only as this was pressed.
     if (typeof how === "object" && draft.content.type === "command") return;
     markSending(id, true);
-    setNotice(undefined);
-    forgetMessage(id);
+    setSteering(typeof how === "object");
+    begin();
     // Awaited: callbacks given to `mutate` are not called once the tab is hidden.
     void (async () => {
       const done = await post(id, draft, how, (request) =>
@@ -77,11 +100,19 @@ export function useSend(
         ),
       );
       markSending(id, false);
+      setSteering(false);
       if (!done) return;
       if ("notice" in done) return setNotice(done.notice);
       // Its row is at the end. One that waits in the queue has none yet.
       if (done.how !== "queue" && shown.current === id) list.toEnd();
     })();
   };
-  return { send, busy, refusal: notice ? unsentText(notice) : message, dialogs: ask.dialogs };
+  return {
+    send,
+    stopFirst: (turn) => void stopFirst(turn),
+    busy,
+    steering,
+    refusal: notice ? unsentText(notice) : message,
+    dialogs: ask.dialogs,
+  };
 }

@@ -190,6 +190,12 @@ window.addEventListener("storage", (event) => {
   if (changed) useDrafts.setState(next);
 });
 
+/** Puts a text that did not go, or was taken back, at the end of the draft. */
+export function putLast(task: string, text: string): void {
+  const drafts = useDrafts.getState();
+  drafts.set(task, appendLast(drafts.text[task] ?? "", text));
+}
+
 /**
  * Instructions and failure logs on their way, by task or run. Outside the screen that sent them: a look at
  * another tab must not offer the same text again.

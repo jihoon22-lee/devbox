@@ -6,12 +6,13 @@ import { useRpcMutation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
-import { appendLast, useDrafts } from "../detail/drafts";
+import { putLast } from "../detail/drafts";
 import { type AgentTask, ownWorktree } from "../model";
 import s from "./Chat.module.css";
 import { resumable } from "./chatStatus";
 import { pausedText } from "./chatText";
 import type { Feed } from "./feed";
+import { useStopAndSend } from "./stopAndSend";
 import { askedHere, asRpcError, returned, returning, returns, unanswered } from "./submission";
 import { useAskFirst } from "./useAskFirst";
 import { hasFailed, useChatStatus } from "./useChatStatus";
@@ -26,9 +27,7 @@ const contentText = (content: ChatContent) =>
 /** Puts a text that was taken back at the end of the draft, once. */
 function restore(task: string, instruction: string) {
   const text = returned(task, instruction);
-  if (text === undefined) return;
-  const drafts = useDrafts.getState();
-  drafts.set(task, appendLast(drafts.text[task] ?? "", text));
+  if (text !== undefined) putLast(task, text);
 }
 
 /** The instructions that are not finished, in their order, and why they do not go on. */
@@ -48,6 +47,8 @@ function Queue({ task, feed, conversation }: { task: AgentTask; feed: Feed; conv
   // The texts on their way back are in the storage, which tells nobody.
   const [, setDrawn] = useState(0);
   const redraw = () => setDrawn((drawn) => drawn + 1);
+  // One that ends may have put its text there.
+  useStopAndSend(id);
 
   const listed = new Set(items.map((item) => item.id));
   const left = returns(id).filter(({ instruction }) => !listed.has(instruction) && !waiting.has(instruction));

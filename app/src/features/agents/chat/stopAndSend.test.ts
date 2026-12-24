@@ -5,12 +5,13 @@ import { draftOf, useDrafts, useSending } from "../detail/drafts";
 import { conversation } from "../test-fixtures";
 import { feedOf } from "./feed";
 import { forgetMessage, lastRun, stopAndSend } from "./stopAndSend";
-import { forgetWindow, submission } from "./submission";
+import { forgetWindow, returned, returns, submission } from "./submission";
 import { row, turn } from "./test-composer";
 import { rpcWrapper } from "./testing";
 import { useFeed } from "./useFeed";
 
 const UNCONFIRMED = "중단을 확인하지 못해 보내지 않았습니다. 지금 상태를 보고 다시 보내세요.";
+const MAYBE = "앞의 지시를 보냈는지 확인하지 못했습니다. 이미 보냈을 수 있으니 대화에서 확인하세요.";
 
 beforeEach(() => {
   localStorage.clear();
@@ -198,6 +199,86 @@ test("an instruction whose answer was lost keeps its number for the next press",
   expect(draftOf("c").text).toBe("대신 할 일");
   expect(lastRun("c")).toMatchObject({ running: false, requestId });
   expect(submission("c", "대신 할 일", "queue")).toEqual({ requestId, how: "send" });
+});
+
+type Chat = Awaited<ReturnType<typeof answering>>;
+const ways: [string, (chat: Chat) => Promise<void>, string][] = [
+  ["the stop is refused", (chat) => chat.refuse("agents.interrupt", "agents.turn_over"), UNCONFIRMED],
+  [
+    "the stop is not confirmed",
+    async (chat) => {
+      await chat.stopped();
+      await chat.become({ process: "off", failure: { type: "lost" } });
+    },
+    UNCONFIRMED,
+  ],
+  [
+    "the instruction is refused",
+    async (chat) => {
+      await chat.stopped();
+      await chat.become({});
+      await chat.refuse("agents.submit", "agents.turn_running");
+    },
+    "답변 중이라 보내지 않았습니다",
+  ],
+];
+describe.each(ways)("when %s", (_name, fail, message) => {
+  test.each([
+    ["is unchanged", "대신 할 일", "대신 할 일"],
+    ["goes on", "대신 할 일과 그 다음", "대신 할 일과 그 다음"],
+    ["has it at its end", "먼저\n대신 할 일", "먼저\n대신 할 일"],
+    ["is another one", "다시 고친 글", "다시 고친 글\n\n대신 할 일"],
+    ["was emptied", "", "대신 할 일"],
+  ])("the text of the press is in the draft, once, that %s", async (_draft, draft, kept) => {
+    const chat = await answering();
+    act(() => useDrafts.getState().set("c", draft));
+    await act(async () => {
+      await fail(chat);
+      await chat.done;
+    });
+    expect(draftOf("c").text).toBe(kept);
+    expect(returns("c")).toEqual([]);
+    expect(lastRun("c").message).toContain(message);
+  });
+});
+
+/** The instruction went out, and the connection broke before the answer. */
+const lose = async (chat: Chat) => {
+  await chat.stopped();
+  await chat.become({});
+  await act(async () => chat.wire.close());
+  await chat.done;
+};
+test.each(["대신 할 일", "대신 할 일과 그 다음"])("after a lost answer the draft '%s' stays", async (draft) => {
+  const chat = await answering();
+  act(() => useDrafts.getState().set("c", draft));
+  await lose(chat);
+  expect(draftOf("c").text).toBe(draft);
+  expect(returns("c")).toEqual([]);
+  expect(lastRun("c").message).toContain("확인하지 못했습니다");
+});
+
+test.each(["다시 고친 글", ""])("a text that may have arrived is not added to the draft '%s'", async (draft) => {
+  const chat = await answering();
+  act(() => useDrafts.getState().set("c", draft));
+  await lose(chat);
+  expect(draftOf("c").text).toBe(draft);
+  const { requestId } = chat.submits()[0]!;
+  // The queue's list has it, with the question whether it arrived.
+  expect(returns("c")).toEqual([{ instruction: requestId, text: "대신 할 일" }]);
+  expect(lastRun("c")).toMatchObject({ message: MAYBE, requestId });
+  returned("c", requestId);
+});
+
+test("nor one that went out before with no answer, when the stop is not confirmed", async () => {
+  const { requestId } = submission("c", "대신 할 일", "queue");
+  const chat = await answering();
+  act(() => useDrafts.getState().set("c", "다시 고친 글"));
+  await chat.refuse("agents.interrupt", "agents.turn_over");
+  await chat.done;
+  expect(draftOf("c").text).toBe("다시 고친 글");
+  expect(returns("c")).toEqual([{ instruction: requestId, text: "대신 할 일" }]);
+  expect(lastRun("c").message).toBe(UNCONFIRMED);
 });
 
 test("while one runs another press does nothing", async () => {

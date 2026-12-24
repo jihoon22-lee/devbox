@@ -76,8 +76,8 @@ const heldFor = (book: Book, task: string, hash: string) => {
   const same = (sent: Sent) => sent.task === task && sent.hash === hash;
   return book.sent.find(same) ?? [...mine.values()].find(same);
 };
-/** Whether a content went out and has no answer yet, from this window or another one. */
-export const isOut = (task: string, key: string) => !!heldFor(read(), task, textHash(key));
+/** The number with which a content went out and has no answer yet, from this window or another one. */
+export const outAs = (task: string, key: string) => heldFor(read(), task, textHash(key))?.requestId;
 
 /**
  * The number and way to send a content with: those of the unanswered request for it, if there is one.
@@ -161,7 +161,7 @@ const plain = ({ text }: Draft) => contentOf({ text });
  * press repeats that text then: it may have arrived, and as a command it would be a second instruction.
  */
 export const isOutAsText = (task: string, draft = draftOf(task)) =>
-  !!draft.late && isOut(task, contentKey(plain(draft)));
+  !!draft.late && !!outAs(task, contentKey(plain(draft)));
 
 /** What a draft can have gone out as. */
 export const written = (draft: Draft): ChatContent[] =>
@@ -169,13 +169,15 @@ export const written = (draft: Draft): ChatContent[] =>
 
 export interface Outgoing {
   content: ChatContent;
-  /** Of the draft it was taken from. */
+  /** The draft it was taken from. */
+  text: string;
   version: number;
 }
 /** The draft as it goes out now. */
 export function outgoing(task: string): Outgoing {
   const draft = draftOf(task);
-  return { content: isOutAsText(task, draft) ? plain(draft) : contentOf(draft), version: draft.version };
+  const content = isOutAsText(task, draft) ? plain(draft) : contentOf(draft);
+  return { content, text: draft.text.trim(), version: draft.version };
 }
 
 /**
@@ -185,7 +187,7 @@ export function outgoing(task: string): Outgoing {
  */
 export async function post(
   task: string,
-  { content, version }: Outgoing,
+  { content, version }: Omit<Outgoing, "text">,
   how: SendHow,
   call: (request: Pick<SubmitInstruction, "requestId" | "content" | "how">) => Promise<QueuedInstruction | undefined>,
 ): Promise<{ how: SendHow } | { notice: Notice } | undefined> {
