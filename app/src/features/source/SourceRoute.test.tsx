@@ -129,7 +129,7 @@ test("a commit half written stays through another list and scope, and empties on
   tab("변경");
   fireEvent.change(message(), { target: { value: "half" } });
   fireEvent.click(amend());
-  await act(() => router.navigate({ to: "/settings" }));
+  await act(() => router.navigate({ to: "/agents" }));
   act(() => useCurrentProject.getState().set("q"));
   await act(() => router.navigate({ to: "/source" }));
   await screen.findByRole("button", { name: "q.ts" });
@@ -174,7 +174,7 @@ test("a new branch name and a stash message stay through another list, and empty
   fireEvent.change(branch(), { target: { value: "topic" } });
   fireEvent.change(stash(), { target: { value: "later" } });
   tab("파일");
-  await act(() => router.navigate({ to: "/settings" }));
+  await act(() => router.navigate({ to: "/agents" }));
   await act(() => router.navigate({ to: "/source" }));
   await screen.findByRole("button", { name: "a.ts" });
   tab("브랜치");

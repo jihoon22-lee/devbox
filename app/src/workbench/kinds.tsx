@@ -9,6 +9,8 @@ import { openNotePopout } from "../features/notes/openNoteWindow";
 import { ContainerPane } from "../features/runs/ContainerPane";
 import { RunPane } from "../features/runs/RunPane";
 import { SystemPane } from "../features/runs/SystemPane";
+import { SearchPage } from "../features/search/SearchPage";
+import { SettingsPage } from "../features/settings/SettingsPage";
 import { toDocKey } from "../features/source/editor/location";
 import { FilePane } from "../features/source/FilePane";
 import { GitPane } from "../features/source/GitPane";
@@ -18,7 +20,6 @@ import { TerminalPane } from "../features/terminal/TerminalPane";
 import { ToolsPane } from "../features/tools/ToolsPane";
 import { Button, EmptyState } from "../ui";
 import { FirstScreen } from "./FirstScreen";
-import { closeTargets } from "./open";
 import { type Target, type TargetOf, targetKey } from "./target";
 
 export interface PaneKind<K extends Target["kind"]> {
@@ -27,7 +28,7 @@ export interface PaneKind<K extends Target["kind"]> {
   /** The menu's [새 창으로]. Only returns the promise: the menu says when it fails. */
   popout?(target: TargetOf<K>): Promise<unknown>;
   /** A screen that takes the focus itself once it is ready: a shell, an editor. */
-  ownsFocus?: boolean;
+  ownsFocus?: boolean | ((target: TargetOf<K>) => boolean);
   /** Splits the pane itself. Without it an empty pane opens beside. */
   split?(target: TargetOf<K>, place: "right" | "down"): void;
 }
@@ -73,7 +74,7 @@ export const KINDS: PaneKinds = {
   source: { icon: <FolderGit2 size={14} />, render: (target) => <GitPane projectId={target.projectId} /> },
   page: {
     icon: <Activity size={14} />,
-    // The other pages move here with their sections.
+    ownsFocus: (target) => target.name === "search",
     render: (target) =>
       target.name === "system" ? (
         <SystemPane />
@@ -81,8 +82,10 @@ export const KINDS: PaneKinds = {
         <ToolsPane />
       ) : target.name === "agents-grid" ? (
         <GridPane />
+      ) : target.name === "search" ? (
+        <SearchPage />
       ) : (
-        <CannotOpen onClose={() => void closeTargets([`page:${target.name}`])} />
+        <SettingsPage />
       ),
   },
   empty: {

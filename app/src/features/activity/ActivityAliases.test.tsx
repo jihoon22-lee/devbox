@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, expect, test } from "vitest";
 import { RpcError } from "../../rpc/client";
 import type { ActivityProject } from "../../rpc/gen/rpc";
 import { RpcProvider } from "../../rpc/RpcProvider";
+import { PaneContext } from "../../workbench/pane";
 import { NotesWire } from "../notes/test-wire";
 import { ActivityAliases } from "./ActivityAliases";
 
@@ -142,4 +144,51 @@ test("an unsuccessful project read offers a retry without losing the alias edito
   fireEvent.click(retry);
   await waitFor(() => expect(submit()).toBeEnabled());
   expect(field()).toHaveValue("보관할 입력");
+});
+
+/** The screen in a pane that can leave the body and come back, as a tab that is hidden does. */
+function pane(client: NotesWire["client"], id: number, screen: ReactNode) {
+  const info = { id, key: `page:${id}`, active: true, holdsFocus: () => true };
+  return (shown: boolean) => (
+    <RpcProvider client={client}>
+      {shown && <PaneContext.Provider value={info}>{screen}</PaneContext.Provider>}
+    </RpcProvider>
+  );
+}
+
+test("an alias saved while its tab was hidden shows as saved, without the changed warning", async () => {
+  const wire = new NotesWire();
+  const row = { id: "a", path: "/north/api", aliases: ["North"] };
+  let revision = 1;
+  wire.handlers[list] = () => ({ rev: String(revision), items: [row] });
+  let answer!: () => void;
+  wire.handlers[save] = (params) =>
+    new Promise((resolve) => {
+      answer = () => {
+        row.aliases = params.aliases as string[];
+        resolve({ rev: String(++revision) });
+      };
+    });
+  const page = pane(wire.client, 9002, <ActivityAliases />);
+  const view = render(page(true));
+  await screen.findByDisplayValue("North");
+  fireEvent.change(field(), { target: { value: "남쪽" } });
+  view.rerender(page(false));
+  view.rerender(page(true));
+  expect(await screen.findByDisplayValue("남쪽")).toBeVisible();
+  fireEvent.click(submit());
+  await waitFor(() => expect(wire.requests(save)).toHaveLength(1));
+  view.rerender(page(false));
+  view.rerender(page(true));
+  await act(async () => answer());
+  await waitFor(() => expect(submit()).toBeDisabled());
+  await waitFor(() => expect(field()).toHaveValue("남쪽"));
+  expect(screen.queryByText(/저장된 별칭이 바뀌었습니다/)).toBeNull();
+  // Nothing is left of the draft: another window's change is shown as it is.
+  row.aliases = ["다른 창"];
+  revision += 1;
+  view.rerender(page(false));
+  view.rerender(page(true));
+  expect(await screen.findByDisplayValue("다른 창")).toBeVisible();
+  expect(screen.queryByText(/저장된 별칭이 바뀌었습니다/)).toBeNull();
 });

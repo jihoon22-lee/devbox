@@ -24,7 +24,7 @@ afterEach(() => {
 });
 function setup() {
   const router = buildRouter(
-    { frame: () => <NotificationCenter />, pages: {}, settings: () => null, popouts: [] },
+    { frame: () => <NotificationCenter />, pages: {}, popouts: [] },
     createMemoryHistory({ initialEntries: ["/notes?gateway=ws%3A%2F%2Ffixture&renderer=dom"] }),
   );
   render(<RouterProvider router={router} />);
@@ -84,7 +84,7 @@ test("안 읽은 알림에만 '읽지 않음' 표시가 있다", async () => {
 test("an existing generic exit notice shows the current diagnosis for the same task", async () => {
   const wire = new ProjectWire();
   const router = buildRouter(
-    { frame: () => <NotificationCenter />, pages: {}, settings: () => null, popouts: [] },
+    { frame: () => <NotificationCenter />, pages: {}, popouts: [] },
     createMemoryHistory({ initialEntries: ["/notes"] }),
   );
   useNotifications
@@ -146,7 +146,6 @@ test("a notice of a moved section opens its pane, which keeps the focus after th
         </Wired>
       ),
       pages: {},
-      settings: () => null,
       popouts: [],
     },
     createMemoryHistory({ initialEntries: ["/runs"] }),
@@ -186,7 +185,6 @@ test("a notice a limit refuses hands the focus back to the bell", async () => {
         </Wired>
       ),
       pages: {},
-      settings: () => null,
       popouts: [],
     },
     createMemoryHistory({ initialEntries: ["/runs"] }),

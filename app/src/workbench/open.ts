@@ -7,10 +7,9 @@ import { mainWindow } from "../shell/mainWindow";
 import { pageVisible } from "../shell/visibility";
 import { useToasts } from "../ui";
 import { closeDocuments, keptForReplace, noteAsked } from "./documents";
-import { currentSection, quietly, recordPane, showSection } from "./history";
+import { quietly, recordPane } from "./history";
 import { composing } from "./input";
 import { activePane, closePane, findPane, openPane, type Refusal } from "./layout";
-import { homeOf, MOVED } from "./moved";
 import { changeLayout, useWorkbench } from "./store";
 import { type Target, targetKey } from "./target";
 
@@ -68,9 +67,6 @@ function open(target: Target, options: Options): boolean {
   const seen = show !== "behind";
   // With no tab to spare, the document of the preview tab closes first and the target opens after it.
   if (keptForReplace(target, place, seen, () => void open(target, options))) return true;
-  // A section without the body would hide what was opened.
-  const section = currentSection();
-  if (seen && section && !MOVED.has(section)) showSection(homeOf(target));
   if (
     !quietly(() =>
       changeOrWarn((layout) =>

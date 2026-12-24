@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import type { Scope, SearchHit, SearchQuery } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { useRpcQuery } from "../../rpc/query";
 import { Button } from "../../ui";
+import { useKept, useKeptRef } from "../../workbench/kept";
 import { openTarget } from "../../workbench/open";
+import { usePane } from "../../workbench/pane";
 import { noteTarget } from "../notes/notePaths";
 import { useCurrentProject } from "../projects/store";
 import { openFile } from "../source/openFile";
@@ -23,17 +25,27 @@ const initial: SearchQuery = {
   caseSensitive: false,
   limit: 100,
 };
-export function SearchPage({ onOpenCode }: { onOpenCode?: (hit: SearchHit) => void }) {
+const openCode = (hit: SearchHit) => openFile(hit, { place: "preview", location: { line: hit.line ?? 1, column: 1 } });
+
+export function SearchPage({ onOpenCode = openCode }: { onOpenCode?: (hit: SearchHit) => void }) {
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => input.current?.focus(), []);
+  const { key: paneKey, focusRequest, holdsFocus } = usePane();
+  // In a pane only what the user just asked for brings the focus here: a tab seen again does not.
+  useEffect(() => {
+    if (paneKey === undefined || (focusRequest !== undefined && holdsFocus())) input.current?.focus();
+  }, [paneKey, focusRequest, holdsFocus]);
   const currentId = useCurrentProject((state) => state.id);
   const projects = useRpcQuery("projects.list", {});
   const names = new Map(projects.data?.items.map((project) => [project.id, project.name]));
   const nameOf = (id: string) => names.get(id) ?? id;
-  const [draft, setDraft] = useState<SearchQuery>({ ...initial, projectIds: currentId ? [currentId] : null });
+  const [draft, setDraft] = useKept<SearchQuery>("search.draft", () => ({
+    ...initial,
+    projectIds: currentId ? [currentId] : null,
+  }));
   // Switching project moves a scope that still follows the current project: [previous], or every project
   // when there was none. An unchecked box or another project's saved scope stays as it is.
-  const scopedTo = useRef(currentId);
+  // Kept, so that a switch made while the tab was hidden is applied when the user returns.
+  const scopedTo = useKeptRef("search.scope", currentId);
   useEffect(() => {
     const previous = scopedTo.current;
     if (previous === currentId) return;
@@ -43,9 +55,9 @@ export function SearchPage({ onOpenCode }: { onOpenCode?: (hit: SearchHit) => vo
       const following = previous ? ids?.length === 1 && ids[0] === previous : ids === null;
       return following ? { ...now, projectIds: currentId ? [currentId] : null } : now;
     });
-  }, [currentId]);
-  const [query, setQuery] = useState<SearchQuery>();
-  const result = useSearchStream(query);
+  }, [currentId, scopedTo, setDraft]);
+  const [query, setQuery] = useKept<SearchQuery | undefined>("search.query", undefined);
+  const result = useSearchStream(query, useKept<string | undefined>("search.selected", undefined));
   const selected = Object.values(result.groups)
     .flat()
     .find((hit) => hitKey(hit) === result.selection);
@@ -162,12 +174,5 @@ export function SearchPage({ onOpenCode }: { onOpenCode?: (hit: SearchHit) => vo
         </div>
       </div>
     </section>
-  );
-}
-export function SearchRoute() {
-  return (
-    <SearchPage
-      onOpenCode={(hit) => openFile(hit, { place: "preview", location: { line: hit.line ?? 1, column: 1 } })}
-    />
   );
 }

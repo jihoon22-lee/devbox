@@ -1,9 +1,9 @@
-import { useState } from "react";
 import type { ExportFormat } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { useRpcMutation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Button } from "../../ui";
+import { useKept } from "../../workbench/kept";
 import { ActivityAliases } from "../activity/ActivityAliases";
 import { ActivityControls } from "../activity/Consent";
 import { localDate } from "../activity/dates";
@@ -13,9 +13,12 @@ export function ActivitySettings() {
   const { state } = useRpcSession();
   const control = useActivityStatus();
   const status = useActivityHealth();
-  const [from, setFrom] = useState(localDate);
-  const [to, setTo] = useState(localDate);
-  const [format, setFormat] = useState<ExportFormat>("csv");
+  // Today until the user picks another day.
+  const [pickedFrom, setFrom] = useKept<string | undefined>("export.from", undefined);
+  const [pickedTo, setTo] = useKept<string | undefined>("export.to", undefined);
+  const [format, setFormat] = useKept<ExportFormat>("export.format", "csv");
+  const from = pickedFrom ?? localDate();
+  const to = pickedTo ?? localDate();
   const output = useRpcMutation("activity.export");
   return (
     <section aria-label="활동 설정">

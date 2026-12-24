@@ -6,22 +6,18 @@ import { useToasts } from "../ui/Toast";
 import { watchInput } from "./input";
 import { activePane, LIMITS, targetsIn } from "./layout";
 import { applyLink, readLink } from "./links";
-import { MOVED } from "./moved";
 import { openFromOutside, openTarget } from "./open";
 import { resetWorkbench, useWorkbench } from "./store";
 import { run } from "./test-kinds";
 
-const moved = MOVED as Set<string>;
 const shown = () => activePane(useWorkbench.getState().layout);
 const all = () => useWorkbench.getState().layout.tabs.flatMap((tab) => targetsIn(tab.root));
 
 beforeEach(() => {
   resetWorkbench();
   localStorage.clear();
-  moved.add("/runs").add("/agents");
 });
 afterEach(() => {
-  moved.clear();
   document.body.innerHTML = "";
   useToasts.setState({ items: [] });
   useCurrentProject.setState({ id: undefined, unlinked: false });
@@ -54,7 +50,6 @@ test("the grid address of the agents section is the grid's own tab, whatever tas
 });
 
 test("a source address names a file of a project, or only the project for the list", () => {
-  moved.add("/source");
   expect(readLink("/source", { root: "project:p" })).toEqual({
     section: "/source",
     scope: { kind: "project", id: "p" },
@@ -72,7 +67,7 @@ test("a source address names a file of a project, or only the project for the li
     expect(readLink("/source", search), JSON.stringify(search)).toBeUndefined();
 });
 
-test("anything else gives nothing: an unmoved section, no target, or a value today's parsers refuse", () => {
+test("anything else gives nothing: an unknown address, no target, or a value today's parsers refuse", () => {
   for (const [path, search] of [
     ["/notes", { runId: "r1" }],
     ["/runs", {}],
@@ -87,8 +82,6 @@ test("anything else gives nothing: an unmoved section, no target, or a value tod
     ["/agents", { view: "list" }],
   ] as const)
     expect(readLink(path, search), JSON.stringify([path, search])).toBeUndefined();
-  moved.clear();
-  expect(readLink("/runs", { runId: "r1" })).toBeUndefined();
 });
 
 test("applying a link prepares the screen first, then shows scope and target", () => {

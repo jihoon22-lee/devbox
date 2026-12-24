@@ -1,13 +1,13 @@
 import { useRenameReport } from "../features/notes/renameReportStore";
 import { type Scope, useCurrentProject } from "../features/projects/store";
 import { revealRun } from "../features/runs/runReveal";
+import { SETTINGS_TABS, type SettingsTab, useSettingsUi } from "../features/settings/open";
 import { sourceLink } from "../features/source/sourceLink";
 import { toolsSearch } from "../features/tools/search";
 import { useToolsView } from "../features/tools/toolsView";
 import { useLayout } from "../shell/layout";
 import { currentSection, goSection, showSection } from "./history";
 import { findPane } from "./layout";
-import { MOVED } from "./moved";
 import { admits, interrupted, openFromOutside, openTarget } from "./open";
 import { useWorkbench } from "./store";
 import { parseTarget, type Target, targetKey } from "./target";
@@ -27,11 +27,12 @@ export interface Link {
 export const AGENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 /**
- * Reads the address of a moved section, which is also what a notice points at. The values come from
+ * Reads the address of a section or of a pane, which is also what a notice points at. The values come from
  * outside (a notification, a deep link, another window), so each is checked before use.
  */
 export function readLink(pathname: string, search: Record<string, unknown>): Link | undefined {
-  if (!MOVED.has(pathname)) return;
+  if (pathname === "/search") return { target: { kind: "page", name: "search" } };
+  if (pathname === "/settings") return settingsLink(search);
   if (pathname === "/notes") return noteLink(search);
   if (pathname === "/tools") return toolsLink(search);
   let target: Target | undefined;
@@ -42,6 +43,15 @@ export function readLink(pathname: string, search: Record<string, unknown>): Lin
   } else if (pathname === "/source") return sourceLink(search);
   else if (pathname === "/agents") return agentLink(search);
   return target && { section: pathname, target };
+}
+
+function settingsLink({ tab }: Record<string, unknown>): Link {
+  return {
+    target: { kind: "page", name: "settings" },
+    ...(SETTINGS_TABS.includes(tab as SettingsTab) && {
+      prepare: () => useSettingsUi.getState().setTab(tab as SettingsTab),
+    }),
+  };
 }
 
 function agentLink({ id, view }: Record<string, unknown>): Link | undefined {

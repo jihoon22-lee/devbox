@@ -168,7 +168,6 @@ export function show({
           validateSearch: sourceSearch,
         },
       },
-      settings: () => <p>설정</p>,
       popouts: [],
     },
     createMemoryHistory({ initialEntries: [initial] }),

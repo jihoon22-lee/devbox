@@ -389,8 +389,10 @@ test("hook connection banner opens agent settings while shared data and attentio
     wire.reply("agents.list", { rev: "2", items: [{ ...task("unlinked", "running"), sessionId: null }] }),
   );
   await userEvent.click(await screen.findByRole("button", { name: "연결 확인" }));
-  await waitFor(() => expect(window.location.pathname).toBe("/settings"));
-  expect(screen.getByRole("tab", { name: "에이전트" })).toHaveAttribute("aria-selected", "true");
+  expect(await screen.findByRole("tab", { name: "에이전트", selected: true })).toBeInTheDocument();
+  // A pane beside the list: the address stays.
+  expect(window.location.pathname).toBe("/agents");
+  expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "page", name: "settings" });
   expect(screen.getByRole("tabpanel", { name: "에이전트" })).toBeInTheDocument();
   expect(window.location.search).toContain("gateway=");
   expect(window.location.search).toContain("renderer=dom");

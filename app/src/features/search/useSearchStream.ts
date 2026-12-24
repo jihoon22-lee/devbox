@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from "react";
 import { RpcError } from "../../rpc/client";
 import type { ClientStream } from "../../rpc/client-streams";
 import type { Scope, SearchHit, SearchQuery } from "../../rpc/gen/rpc";
@@ -15,11 +15,17 @@ interface Snapshot {
   truncated: Scope[];
 }
 const empty = (): Snapshot => ({ groups: groups(), truncated: [] });
-export function useSearchStream(query: SearchQuery | undefined) {
+/** `chosen` lets the caller keep the selected hit: a search run again for the same query keeps it. */
+export function useSearchStream(
+  query: SearchQuery | undefined,
+  chosen?: [string | undefined, Dispatch<SetStateAction<string | undefined>>],
+) {
   const { client, state, generation } = useRpcSession();
   const identity = JSON.stringify(query ?? null);
   const [result, setResult] = useState<Snapshot>(empty);
-  const [selection, select] = useState<string>();
+  const own = useState<string>();
+  const [selection, select] = chosen ?? own;
+  const asked = useRef(identity);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<RpcError>();
   const restart = useRef<() => void>(() => {});
@@ -30,7 +36,10 @@ export function useSearchStream(query: SearchQuery | undefined) {
     let wanted: string | undefined;
     let run: { stream?: ClientStream; busy: boolean; done: boolean } | undefined;
     setResult(empty());
-    select(undefined);
+    if (asked.current !== identity) {
+      asked.current = identity;
+      select(undefined);
+    }
     setError(undefined);
     setRefreshing(false);
     restart.current = () => {};

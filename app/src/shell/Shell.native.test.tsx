@@ -202,7 +202,6 @@ test("a popout's text asks first also when the typed converter input is in a hid
   // Away from the tools section and its pane: nothing typed is on the screen now.
   await act(async () => void openTarget({ kind: "run", id: "away" }));
   await act(async () => listeners.emit("devbox://open-main", "go./notes"));
-  fireEvent.click(await screen.findByRole("button", { name: "화면 열기" }));
   await waitFor(() => expect(location.pathname).toBe("/notes"));
   const send = () =>
     act(async () => listeners.emit("devbox://open-main", { text: '{"from":"editor"}', source: "editor" }));
@@ -217,15 +216,13 @@ test("a popout's text asks first also when the typed converter input is in a hid
   // Once the pane is closed there is nothing to lose.
   await act(async () => void (await closeTargets(["page:tools"])));
   await act(async () => listeners.emit("devbox://open-main", "go./notes"));
-  const confirm = screen.queryByRole("button", { name: "화면 열기" });
-  if (confirm) fireEvent.click(confirm);
   await waitFor(() => expect(location.pathname).toBe("/notes"));
   await send();
   await waitFor(() => expect(screen.getByRole("textbox", { name: "입력" })).toHaveValue('{"from":"editor"}'));
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-test("a popout section shortcut keeps the current WebSocket URL until the main window approves", async () => {
+test("a popout section shortcut opens at once and the typed WebSocket URL stays with its tab", async () => {
   window.history.replaceState({}, "", "/tools?view=api&tool=websocket");
   const listeners = trackListeners();
   const { wire } = await setup();
@@ -233,23 +230,13 @@ test("a popout section shortcut keeps the current WebSocket URL until the main w
   fireEvent.change(input, { target: { value: "wss://example.invalid" } });
   const receive = (value: unknown) => act(async () => listeners.emit("devbox://open-main", value));
   await receive("go./notes");
-  expect(location.pathname).toBe("/tools");
-  expect(await screen.findByRole("dialog", { name: "분리 창에서 요청한 화면을 열까요?" })).toHaveTextContent(
-    "노트 열기",
-  );
-  await receive({ newAgent: { kind: "terminal", id: "t1" } });
-  fireEvent.click(screen.getByRole("button", { name: "취소" }));
-  expect(input).toHaveValue("wss://example.invalid");
-  expect(screen.queryByRole("dialog")).toBeNull();
-  await receive("go./notes");
-  await receive("go./runs");
-  expect(screen.getByRole("dialog")).toHaveTextContent("노트 열기");
-  fireEvent.click(screen.getByRole("button", { name: "화면 열기" }));
   await waitFor(() => expect(location.pathname).toBe("/notes"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(input).toHaveValue("wss://example.invalid");
   expect(wire.requests("agents.start")).toHaveLength(0);
 });
 
-test("a popout task link waits for confirmation without saving the current webhook rule", async () => {
+test("a popout task link opens at once and the typed webhook rule stays with its tab", async () => {
   window.history.replaceState({}, "", "/tools?view=webhooks");
   const listeners = trackListeners();
   const { wire } = await setup();
@@ -260,15 +247,10 @@ test("a popout task link waits for confirmation without saving the current webho
   const input = await screen.findByRole("textbox", { name: "응답 본문" });
   fireEvent.change(input, { target: { value: "fixture-draft" } });
   await act(async () => listeners.emit("devbox://open-main", { agent: "created" }));
-  const dialog = await screen.findByRole("dialog");
-  expect(dialog).toHaveTextContent("에이전트 작업 열기");
-  expect(dialog).not.toHaveTextContent("fixture-draft");
-  fireEvent.keyDown(dialog, { key: "Escape" });
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(input).toHaveValue("fixture-draft");
-  expect(wire.requests("webhooks.rule_upsert")).toHaveLength(0);
-  expect(wire.requests("webhooks.start")).toHaveLength(0);
-  expect(location.pathname).toBe("/tools");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "agent", id: "created" });
+  await act(async () => void openTarget({ kind: "page", name: "tools" }));
+  expect(await screen.findByRole("textbox", { name: "응답 본문" })).toHaveValue("fixture-draft");
 });
 
 test("a persistent gRPC method list permits the popout palette without changing the current view", async () => {
@@ -299,7 +281,7 @@ test("section shortcuts and mouse back work beside the permanent gRPC method lis
   await waitFor(() => expect(location.pathname).toBe("/agents"));
 });
 
-test("a settings draft stays in place on cancelling a popout request and no shortcut is applied", async () => {
+test("a settings draft stays in place when a popout opens another settings tab, and no shortcut is applied", async () => {
   window.history.replaceState({}, "", "/settings?tab=shortcuts");
   const listeners = trackListeners();
   mocks.invoke.mockImplementation(async (name) =>
@@ -311,8 +293,11 @@ test("a settings draft stays in place on cancelling a popout request and no shor
   const input = await screen.findByRole("textbox", { name: "명령 팔레트 전역 단축키" });
   fireEvent.change(input, { target: { value: "Ctrl+Alt+J" } });
   await act(async () => listeners.emit("devbox://open-main", "settings.tab.general"));
-  fireEvent.click(await screen.findByRole("button", { name: "취소" }));
-  expect(input).toHaveValue("Ctrl+Alt+J");
+  // What was typed stays with its tab, so nothing is asked.
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("tab", { name: "일반" })).toHaveAttribute("aria-selected", "true");
+  fireEvent.click(screen.getByRole("tab", { name: "단축키" }));
+  expect(await screen.findByRole("textbox", { name: "명령 팔레트 전역 단축키" })).toHaveValue("Ctrl+Alt+J");
   expect(mocks.invoke.mock.calls.some(([name]) => name === "configure_shortcuts")).toBe(false);
 });
 test("a native popout cannot load a main section, subscribe to navigation or invoke native counts", async () => {

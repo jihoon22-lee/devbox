@@ -1,8 +1,8 @@
 import { type AnyRouter, deepEqual, type RouterHistory } from "@tanstack/react-router";
 import { useLayout } from "../shell/layout";
+import { currentSection as listSection } from "../shell/router";
 import { activePane, findPane, focusPane, type Layout } from "./layout";
 import { applyLink, readLink } from "./links";
-import { MOVED } from "./moved";
 import { requestFocus } from "./open";
 import { changeLayout, useWorkbench } from "./store";
 import { targetKey } from "./target";
@@ -72,8 +72,8 @@ export function showSection(path: string, own?: AnyRouter): void {
 
 /** Shows the list of a section. The body stays. `own` serves a frame whose router `buildRouter` did not make. */
 export function goSection(path: string, own?: AnyRouter): void {
-  // Only where the body stays does a folded list hide the whole answer to the press.
-  if (MOVED.has(path)) useLayout.getState().showList();
+  // The body stays, so a folded list would hide the whole answer to the press.
+  useLayout.getState().showList();
   showSection(path, own);
 }
 
@@ -110,8 +110,7 @@ function restore(router: AnyRouter): void {
   const pane = entryPane(router);
   if (!pane || !findPane(useWorkbench.getState().layout, pane)) return;
   quietly(() => changeLayout((layout) => focusPane(layout, pane)));
-  // Without a body nothing takes the request, and it would pull the focus later.
-  if (MOVED.has(sectionOf(router.history.location.pathname))) requestFocus(pane);
+  requestFocus(pane);
 }
 
 /** Opens what the address names, then takes it out of the history: a reload or Back must not open it again. */
@@ -120,8 +119,10 @@ function openAddress(router: AnyRouter, pathname: string, search: Record<string,
   if (!link) return;
   quietly(() => applyLink(link));
   const { gateway, renderer } = search;
+  // The address of a pane would read as a link again: the section that is shown takes its place.
+  const section = sectionOf(pathname);
   const { publicHref } = router.buildLocation({
-    to: pathname,
+    to: section === "/search" || section === "/settings" ? listSection() : pathname,
     search: { ...(gateway !== undefined && { gateway }), ...(renderer !== undefined && { renderer }) },
   });
   const pane = activeKey();

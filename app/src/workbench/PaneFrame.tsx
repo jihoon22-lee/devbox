@@ -148,7 +148,8 @@ export function PaneFrame({
         if (event.target === event.currentTarget && head && menu.onKeyDown(paneKey, event, head)) return;
         if (event.key !== "Enter" || event.target !== event.currentTarget) return;
         event.preventDefault();
-        if (kind?.ownsFocus) requestFocus(paneKey);
+        const { ownsFocus } = kind ?? {};
+        if (typeof ownsFocus === "function" ? ownsFocus(target) : ownsFocus) requestFocus(paneKey);
         else event.currentTarget.querySelector<HTMLElement>(`.${s.content} :is(${FOCUSABLE})`)?.focus();
       }}
     >

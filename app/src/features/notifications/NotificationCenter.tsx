@@ -1,10 +1,10 @@
 import * as D from "@radix-ui/react-dialog";
-import { useNavigate } from "@tanstack/react-router";
 import { Bell, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { relativeTime } from "../../shell/relativeTime";
 import { useVisibleClock } from "../../shell/visibility";
 import { Button } from "../../ui/Button";
+import { goSection } from "../../workbench/history";
 import { applyLink, readLink } from "../../workbench/links";
 import { useAgentSummary } from "../agents/AgentData";
 import { failureLabel } from "../agents/model";
@@ -14,7 +14,6 @@ export function NotificationCenter() {
   const [open, setOpen] = useState(false);
   const { items, unread, idleSnoozeUntilMs, markRead, markAllRead, clear, snoozeIdle, clearIdleSnooze } =
     useNotifications();
-  const navigate = useNavigate();
   // The pane an item opened keeps the focus: the closing center must not hand it back to the bell.
   const opened = useRef(false);
   const now = useVisibleClock(open ? 60_000 : false);
@@ -79,18 +78,9 @@ export function NotificationCenter() {
                   const target = safeTarget(item.target);
                   if (!target) return;
                   const link = readLink(target.to, target.search ?? {});
-                  if (link) {
-                    // Refused by a limit, or no pane at all: the bell takes the focus back as usual.
-                    opened.current = applyLink(link) && !!link.target;
-                  } else
-                    void navigate({
-                      to: target.to,
-                      search: (previous: Record<string, unknown>) => ({
-                        ...(typeof previous.gateway === "string" ? { gateway: previous.gateway } : {}),
-                        ...(previous.renderer === "dom" ? { renderer: "dom" } : {}),
-                        ...target.search,
-                      }),
-                    });
+                  // Refused by a limit, or no pane at all: the bell takes the focus back as usual.
+                  if (link) opened.current = applyLink(link) && !!link.target;
+                  else goSection(target.to);
                 }}
               >
                 <strong>

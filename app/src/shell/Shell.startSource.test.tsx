@@ -66,7 +66,7 @@ test("the bottom shell is the active pane while it was focused last; other panel
   await waitFor(() => expect(window.location.pathname).toBe("/agents"));
   expect(activeSource()).toEqual({ kind: "terminal", id: "main" });
   fireEvent.click(screen.getByRole("button", { name: "설정" }));
-  await waitFor(() => expect(window.location.pathname.startsWith("/settings")).toBe(true));
+  await screen.findByRole("tablist", { name: "설정 탭" });
   await waitFor(() => expect(activeSource()).toBeUndefined());
   act(() => screen.getByRole("tab", { name: "문제" }).click());
   expect(activeSource()).toBeUndefined();

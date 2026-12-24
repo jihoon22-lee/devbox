@@ -15,7 +15,7 @@ import { resetWorkbench } from "./store";
 
 type Router = ReturnType<typeof buildRouter>;
 
-/** A list beside the `Area` in the app's router and an `RpcProvider`. Shared by the sections that move here. */
+/** A list beside the `Area` in the app's router and an `RpcProvider`. Shared by the tests of the sections. */
 export function renderSection(
   list: ReactNode,
   {
@@ -43,7 +43,6 @@ export function renderSection(
     {
       frame: Frame,
       pages: { [section]: { component: () => <>{list}</>, validateSearch: runsSearch } },
-      settings: () => null,
       popouts: [],
     },
     createMemoryHistory({ initialEntries: [path] }),

@@ -30,6 +30,7 @@ import { followDocuments } from "../workbench/documents";
 import { goSection } from "../workbench/history";
 import { watchInput } from "../workbench/input";
 import { applyLink, readLink } from "../workbench/links";
+import { openTarget } from "../workbench/open";
 import { startWorkbench } from "../workbench/store";
 import { useBottomTabs } from "./bottomTabs";
 import { CommandPalette, type PaletteTrace } from "./CommandPalette";
@@ -37,7 +38,7 @@ import { Frame } from "./Frame";
 import { bindProjectPanels, useLayout } from "./layout";
 import { consumeNativeIntents, useNativeRuntime } from "./nativeRuntime";
 import { forwardSelections, type MainNavigationPrompt, openMain, receiveMainNavigation } from "./openMain";
-import { PAGES, POPOUTS, SettingsRoute } from "./pages";
+import { PAGES, POPOUTS } from "./pages";
 import { buildRouter, protectPopoutHistory } from "./router";
 import { useShellKeys } from "./useShellKeys";
 
@@ -80,7 +81,6 @@ export function Shell() {
         <Frame project={<ProjectTitle onOpen={() => setProjects(true)} />} onOpenPalette={() => setPalette(true)} />
       ),
       pages: PAGES,
-      settings: SettingsRoute,
       popouts: POPOUTS,
     });
   }, [ownsAttention, label]);
@@ -98,9 +98,9 @@ export function Shell() {
     if (!ownsAttention) return;
     return subscribeNativeNavigation((target) => {
       const link = readLink(target.to, { ...target.search });
-      return link ? applyLink(link, { outside: true }) : router.navigate(target);
+      return link ? applyLink(link, { outside: true }) : goSection(target.to);
     });
-  }, [ownsAttention, router]);
+  }, [ownsAttention]);
   useEffect(() => {
     if (!ownsAttention || !("__TAURI_INTERNALS__" in window)) return;
     return consumeNativeIntents((intent) => {
@@ -121,9 +121,11 @@ export function Shell() {
   useEffect(
     () =>
       registerSettingsNavigation(() =>
-        forward ? forward(`settings.tab.${useSettingsUi.getState().tab}`) : void router.navigate({ to: "/settings" }),
+        forward
+          ? forward(`settings.tab.${useSettingsUi.getState().tab}`)
+          : void openTarget({ kind: "page", name: "settings" }),
       ),
-    [router, forward],
+    [forward],
   );
   // Shells opened tabs of their own; without one the list of what did start is shown.
   const showLaunched = (result: { terminals: number; agents: number; services: number }) => {
@@ -165,7 +167,7 @@ export function Shell() {
             <ShellPanes />
             <TerminalCommands />
             <ToolsCommands />
-            <SearchCommands navigate={() => void router.navigate({ to: "/search" })} />
+            <SearchCommands />
             <SettingsCommands paletteOpen={palette} onLaunched={showLaunched} />
             <CommandPalette
               open={palette}

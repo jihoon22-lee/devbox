@@ -1,5 +1,5 @@
 import { act, fireEvent } from "@testing-library/react";
-import { agentCursor } from "../features/agents/ui";
+import { agentCursor, useAgentsUi } from "../features/agents/ui";
 import { useDocuments } from "../features/documents/store";
 import { handleNewTerminals } from "../features/terminal/newTerminal";
 import { registerTransformsNavigation, useTransformHandoff } from "../features/tools/transforms/handoff";
@@ -10,6 +10,15 @@ import { openTarget } from "../workbench/open";
 import { resetWorkbench, useWorkbench } from "../workbench/store";
 import { useCommands } from "./commands";
 import { type MainNavigationPrompt, openMain, receiveMainNavigation } from "./openMain";
+
+/** A secret being typed: what a move would really lose. */
+function unkept(value = "typed") {
+  const input = document.body.appendChild(document.createElement("input"));
+  input.type = "password";
+  input.setAttribute("data-unkept", "");
+  input.value = value;
+  return input;
+}
 
 afterEach(() => {
   useToasts.setState({ items: [] });
@@ -103,8 +112,7 @@ test("a popout request passes a permanent list but not a completion list", () =>
 });
 
 test("an edited inline form is protected and stale, closing or disposed confirmations cannot run", () => {
-  const main = document.body.appendChild(document.createElement("main"));
-  const input = main.appendChild(document.createElement("textarea"));
+  const secret = unkept();
   const agent = vi.fn();
   let prompt: MainNavigationPrompt | undefined;
   const stop = receiveMainNavigation(agent, (request) => {
@@ -116,7 +124,6 @@ test("an edited inline form is protected and stale, closing or disposed confirma
   };
   const old = history.state;
   try {
-    input.dispatchEvent(new Event("input", { bubbles: true }));
     const first = request()!;
     expect(first).toBeDefined();
     first.answer(false);
@@ -137,7 +144,7 @@ test("an edited inline form is protected and stale, closing or disposed confirma
   } finally {
     stop();
     history.replaceState(old, "");
-    main.remove();
+    secret.remove();
   }
 });
 
@@ -199,15 +206,14 @@ test("a popout's new terminal request opens with its source, and anything else d
   }
 });
 
-test("on the settings screen nothing is made before the confirmation", () => {
+test("while a secret is being typed nothing is made before the confirmation, and an empty field asks nothing", () => {
   const open = vi.fn(async () => true);
   const stopHandler = handleNewTerminals({ open, choose: vi.fn() });
   let prompt: MainNavigationPrompt | undefined;
   const stop = receiveMainNavigation(vi.fn(), (request) => {
     prompt = request;
   });
-  const before = location.pathname;
-  history.replaceState(history.state, "", "/settings");
+  const secret = unkept();
   try {
     openMainEvent({ newTerminal: null });
     expect(prompt).toMatchObject({
@@ -218,45 +224,87 @@ test("on the settings screen nothing is made before the confirmation", () => {
     expect(open).not.toHaveBeenCalled();
     prompt!.answer(false);
     expect(open).not.toHaveBeenCalled();
+    expect(secret.value).toBe("typed");
     openMainEvent({ newTerminal: null });
     prompt!.answer(true);
     expect(open).toHaveBeenCalledExactlyOnceWith({ source: null });
+    prompt = undefined;
+    secret.value = "";
+    openMainEvent({ newTerminal: null });
+    expect(prompt).toBeUndefined();
+    expect(open).toHaveBeenCalledTimes(2);
   } finally {
     stop();
     stopHandler();
-    history.replaceState(history.state, "", before);
+    secret.remove();
   }
 });
-test("typing in a terminal is not unsaved input, typing in another field is", () => {
+test("typing that stays with its pane is not unsaved input", () => {
   const open = vi.fn(async () => true);
   const stopHandler = handleNewTerminals({ open, choose: vi.fn() });
   const prompt = vi.fn();
   const main = document.body.appendChild(document.createElement("main"));
-  const xterm = main.appendChild(document.createElement("textarea"));
-  xterm.className = "xterm-helper-textarea";
   const field = main.appendChild(document.createElement("textarea"));
-  const search = main.appendChild(document.createElement("input"));
-  search.type = "search";
   const stop = receiveMainNavigation(vi.fn(), prompt);
-  const type = (target: HTMLElement) => target.dispatchEvent(new Event("input", { bubbles: true }));
   try {
-    type(xterm);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
     openMainEvent({ newTerminal: null });
     expect(prompt).not.toHaveBeenCalled();
     expect(open).toHaveBeenCalledOnce();
-    // Searching a list leaves nothing to lose.
-    type(search);
-    openMainEvent({ newTerminal: null });
-    expect(prompt).not.toHaveBeenCalled();
-    expect(open).toHaveBeenCalledTimes(2);
-    type(field);
-    openMainEvent({ newTerminal: null });
-    expect(prompt).toHaveBeenCalledOnce();
-    expect(open).toHaveBeenCalledTimes(2);
   } finally {
     stop();
     stopHandler();
     main.remove();
+  }
+});
+
+test("another list asks only for typing in the list, and a task or an overlay never does", () => {
+  resetWorkbench();
+  const go = vi.fn();
+  const palette = vi.fn();
+  const removes = [
+    useCommands.getState().register({ id: "go./notes", label: "노트 열기", run: go }),
+    useCommands.getState().register({ id: "palette", label: "명령 팔레트", run: palette }),
+  ];
+  const prompt = vi.fn();
+  const show = vi.fn();
+  const stop = receiveMainNavigation(show, prompt);
+  const list = document.body.appendChild(document.createElement("aside"));
+  list.dataset.region = "list";
+  const stash = list.appendChild(document.createElement("input"));
+  const search = list.appendChild(document.createElement("input"));
+  search.type = "search";
+  const secret = unkept();
+  try {
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    openMainEvent("go./notes");
+    expect(go).toHaveBeenCalledOnce();
+    stash.value = "later";
+    stash.dispatchEvent(new Event("input", { bubbles: true }));
+    // A secret being typed does not matter to an overlay.
+    openMainEvent("palette");
+    expect(palette).toHaveBeenCalledOnce();
+    openMainEvent({ newAgent: null });
+    expect(prompt).not.toHaveBeenCalled();
+    // The form opens over the screen: the list the user typed in stays.
+    expect(show).not.toHaveBeenCalled();
+    useAgentsUi.getState().setCreating(false);
+    openMainEvent("go./notes");
+    expect(prompt).toHaveBeenCalledOnce();
+    expect(go).toHaveBeenCalledOnce();
+    prompt.mock.calls[0]![0].answer(false);
+    secret.value = "";
+    openMainEvent({ agent: "created" });
+    // The question and its end, and no second question.
+    expect(prompt).toHaveBeenCalledTimes(2);
+    expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "agent", id: "created" });
+    expect(stash.value).toBe("later");
+  } finally {
+    stop();
+    for (const remove of removes) remove();
+    list.remove();
+    secret.remove();
+    resetWorkbench();
   }
 });
 function openMainEvent(detail: unknown) {
@@ -271,10 +319,7 @@ test("an agent a popout asks for goes through the link of a moved section and st
   const stop = receiveMainNavigation(showAgent, prompt);
   const request = () =>
     window.dispatchEvent(new CustomEvent("devbox://open-main", { detail: { agent: "a1" }, cancelable: true }));
-  // A field of the page: what is composed there has fired `input`, which the question before a move reads.
-  const field = document.body
-    .appendChild(document.createElement("main"))
-    .appendChild(document.createElement("textarea"));
+  const field = unkept("");
   try {
     openTarget({ kind: "run", id: "seen" });
     field.focus();
@@ -293,14 +338,14 @@ test("an agent a popout asks for goes through the link of a moved section and st
     expect(useWorkbench.getState().layout.tabs).toHaveLength(2);
     expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "run", id: "seen" });
     dialog.remove();
-    // An edited field and nothing in front: the question comes first, as before.
+    // Something that would be lost and nothing in front: the question comes first, as before.
     request();
     expect(prompt).toHaveBeenCalledOnce();
     act(() => prompt.mock.calls[0]![0].answer(true));
     expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "agent", id: "a1" });
     expect(showAgent).not.toHaveBeenCalled();
   } finally {
-    field.parentElement!.remove();
+    field.remove();
     stop();
     stopInput();
     resetWorkbench();

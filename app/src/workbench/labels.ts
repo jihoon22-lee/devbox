@@ -47,7 +47,7 @@ export const nameQuery = (client: RpcClient, target: TargetOf<"run" | "container
     retry: false,
   });
 
-/** The name of a kind, until the task that moves it here names each target. */
+/** The name of a target without one of its own to read. */
 function labelOf(target: Target): Label {
   switch (target.kind) {
     case "page":

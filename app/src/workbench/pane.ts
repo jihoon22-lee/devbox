@@ -9,6 +9,6 @@ export interface PaneInfo {
   holdsFocus(): boolean;
 }
 
-/** Outside a pane (popouts, screens not moved yet) the screen is on its own. */
+/** Outside a pane (the popouts) the screen is on its own. */
 export const PaneContext = createContext<PaneInfo>({ active: true, holdsFocus: () => true });
 export const usePane = () => useContext(PaneContext);

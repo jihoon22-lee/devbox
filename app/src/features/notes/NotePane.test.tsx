@@ -75,7 +75,6 @@ test("a nested note path survives the popout URL and route param back to the sam
     {
       frame: () => null,
       pages: {},
-      settings: () => null,
       popouts: [{ path: "/popout/note/$key", component: PopoutNote }],
     },
     createMemoryHistory({ initialEntries: [url] }),

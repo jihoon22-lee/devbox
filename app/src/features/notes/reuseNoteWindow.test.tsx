@@ -112,7 +112,6 @@ async function firstWindow(platform: "browser" | "native") {
       popoutLabel: label,
       frame: () => null,
       pages: {},
-      settings: () => null,
       popouts: [{ path: "/popout/note/$key", component: PopoutNote }],
     },
     createMemoryHistory({ initialEntries: [url] }),

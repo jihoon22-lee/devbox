@@ -98,3 +98,16 @@ test("external preferences changes replace displayed numeric drafts", async () =
   await userEvent.tab();
   expect(document.documentElement.style.zoom).toBe("1.4");
 });
+
+test("a number left by another tab is applied, and an emptied one keeps the old value", () => {
+  const first = render(<GeneralSettings />);
+  fireEvent.change(screen.getByLabelText("터미널 글꼴 크기"), { target: { value: "16" } });
+  expect(localStorage.getItem("devbox.terminalFont")).toBe("13");
+  // React calls no onBlur for a field that is taken off the screen.
+  first.unmount();
+  expect(localStorage.getItem("devbox.terminalFont")).toBe("16");
+  const second = render(<GeneralSettings />);
+  fireEvent.change(screen.getByLabelText("터미널 글꼴 크기"), { target: { value: "" } });
+  second.unmount();
+  expect(localStorage.getItem("devbox.terminalFont")).toBe("16");
+});

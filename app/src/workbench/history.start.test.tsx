@@ -8,11 +8,9 @@ import { buildRouter } from "../shell/router";
 import { TooltipProvider } from "../ui";
 import { Area } from "./Area";
 import { activateTab, activePane, emptyLayout, type Layout, openPane } from "./layout";
-import { MOVED } from "./moved";
 import { changeLayout, resetWorkbench, useWorkbench } from "./store";
 import { fakeKinds, run, Wired } from "./test-kinds";
 
-const moved = MOVED as Set<string>;
 const layout = () => useWorkbench.getState().layout;
 
 /** A main window on the runs section, with the layout as it is. */
@@ -27,7 +25,6 @@ function start() {
         </Wired>
       ),
       pages: {},
-      settings: () => null,
       popouts: [],
     },
     createBrowserHistory(),
@@ -35,13 +32,11 @@ function start() {
   return render(<RouterProvider router={router} />);
 }
 afterEach(() => {
-  moved.clear();
   window.history.replaceState({}, "", "/");
 });
 
 test("the pane of the entry the window starts on is kept in that entry, so Back finds it after a reload", async () => {
   localStorage.clear();
-  moved.add("/runs");
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   const opened = openPane(emptyLayout(), run("a"), { place: "tab", show: true }) as Layout;
   resetWorkbench(openPane(opened, run("b"), { place: "tab", show: false }) as Layout);

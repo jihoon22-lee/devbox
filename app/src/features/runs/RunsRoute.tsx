@@ -4,11 +4,9 @@ import type { Definition, Run, Suggestion } from "../../rpc/gen/rpc";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Banner, Button, Menu } from "../../ui";
-import { currentSection } from "../../workbench/history";
 import { startedHere } from "../../workbench/input";
 import { nameQuery } from "../../workbench/labels";
 import { activePane, findPane, retarget } from "../../workbench/layout";
-import { MOVED } from "../../workbench/moved";
 import { changeOrWarn, interrupted, openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
 import { targetKey } from "../../workbench/target";
@@ -79,7 +77,7 @@ function showRun(run: Run, previousId: string | undefined, stayed: boolean): voi
   if (earlier && findPane(useWorkbench.getState().layout, earlier))
     changeOrWarn((layout) => retarget(layout, earlier, target));
   // Behind in another section too: an answer that comes late does not take the user there.
-  else if (stayed && MOVED.has(currentSection() ?? "/runs")) openTarget(target, { place: "preview", show: "visible" });
+  else if (stayed) openTarget(target, { place: "preview", show: "visible" });
   else openTarget(target, { show: "behind" });
 }
 

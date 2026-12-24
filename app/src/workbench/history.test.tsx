@@ -10,12 +10,10 @@ import { goSection } from "./history";
 import { activateTab, activePane, focusPane, openPane, targetsIn } from "./layout";
 import { applyLink } from "./links";
 import { moveTo, splitPane } from "./menus";
-import { MOVED } from "./moved";
 import { closeTargets, openTarget } from "./open";
 import { changeLayout, resetWorkbench, useWorkbench } from "./store";
 import { fakeKinds, run, section, Wired } from "./test-kinds";
 
-const moved = MOVED as Set<string>;
 const layout = () => useWorkbench.getState().layout;
 const shown = () => activePane(layout());
 const count = () => layout().tabs.flatMap((tab) => targetsIn(tab.root)).length;
@@ -43,7 +41,6 @@ async function start() {
     {
       frame: () => <Body />,
       pages: {},
-      settings: () => null,
       popouts: [],
     },
     createBrowserHistory(),
@@ -56,13 +53,11 @@ async function start() {
 beforeEach(async () => {
   resetWorkbench();
   localStorage.clear();
-  moved.add("/runs").add("/agents");
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   await start();
 });
 afterEach(() => {
   view.unmount();
-  moved.clear();
   window.history.replaceState({}, "", "/");
 });
 
@@ -129,14 +124,14 @@ test("focus within a tab changes what the entry remembers; open behind, close an
   await go(-1, () => expect(shown()).toEqual(run("a")));
 });
 
-test("opening from a section without the body goes to the target's section; a tab behind stays put", async () => {
+test("opening a target keeps the list and adds an entry; a tab behind adds none", async () => {
   await user(() => goSection("/notes"));
   await waitFor(() => expect(path()).toBe("/notes"));
   await user(() => openTarget(run("quiet"), { show: "behind" }));
   expect(path()).toBe("/notes");
   const before = length();
   await user(() => openTarget(run("a")));
-  expect(path()).toBe("/runs");
+  expect(path()).toBe("/notes");
   expect(length()).toBe(before + 1);
   expect(shown()).toEqual(run("a"));
 });
@@ -205,13 +200,9 @@ test("a link with only a scope to the section already shown adds no entry and sh
 
 test("starting on an address that only names a source root adds no entry, cleans it, and back keeps the scope", async () => {
   view.unmount();
-  moved.add("/source");
   window.history.replaceState({}, "", "/source?root=project%3Ap");
   const entries = length();
-  const router = buildRouter(
-    { frame: () => <Body />, pages: {}, settings: () => null, popouts: [] },
-    createBrowserHistory(),
-  );
+  const router = buildRouter({ frame: () => <Body />, pages: {}, popouts: [] }, createBrowserHistory());
   view = render(<RouterProvider router={router} />);
   await waitFor(() => expect(useCurrentProject.getState().id).toBe("p"));
   expect(length()).toBe(entries);
@@ -224,7 +215,6 @@ test("starting on an address that only names a source root adds no entry, cleans
 });
 
 test("an address with only a rename is cleaned without an entry, and Back does not apply it again", async () => {
-  moved.add("/notes");
   view.unmount();
   const router = await start();
   await user(() => router.navigate({ to: "/notes", search: { rename: "0a1f" } }));

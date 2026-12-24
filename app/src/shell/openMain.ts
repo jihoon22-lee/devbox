@@ -90,8 +90,9 @@ export interface MainNavigationPrompt {
 }
 
 interface Action {
-  kind: string;
   label: string;
+  /** Whether running it now would throw away something typed. */
+  loses(): boolean;
   run(): void;
   /** Of the question before a move that loses typed input. */
   title?: string;
@@ -99,16 +100,19 @@ interface Action {
   /** Runs instead of `run` when the user answered that question. */
   approved?(): void;
   addsBehind?: boolean;
-  replacesToolInput?: boolean;
 }
+
+/** A field of a pane that does not stay when its tab is hidden (a secret), with something in it. */
+const unkeptInput = () =>
+  Array.from(document.querySelectorAll<HTMLInputElement>("[data-unkept]")).some((field) => field.value !== "");
 
 /** `look`: the next one may take its tab, as when it is asked for in the main window itself. */
 function agentRequest(id: string, label: string, look = false): Action | undefined {
   const link = readLink("/agents", { id });
   if (!link) return;
   return {
-    kind: "page",
     label,
+    loses: unkeptInput,
     run: () => void applyLink(link, { outside: !look || interrupted() }),
     // The user's own answer: the dialog that asked is still closing and must not count as in front.
     approved: () => void applyLink(link),
@@ -117,7 +121,8 @@ function agentRequest(id: string, label: string, look = false): Action | undefin
   };
 }
 
-function navigation(value: unknown, showAgents: () => void): Action | undefined {
+/** `listEdited`: whether the list on the left holds typing, which another list would throw away. */
+function navigation(value: unknown, showAgents: () => void, listEdited: () => boolean): Action | undefined {
   if (typeof value === "string" && allowed.has(value)) {
     const command = useCommands.getState().items.get(value);
     if (!command) return;
@@ -126,11 +131,9 @@ function navigation(value: unknown, showAgents: () => void): Action | undefined 
       const id = agentCursor.next?.();
       return id ? agentRequest(id, command.label, true) : undefined;
     }
-    return {
-      kind: value === "palette" || value === "projects.open" ? "overlay" : "page",
-      label: command.label,
-      run: command.run,
-    };
+    // The other views only put a window over the screen.
+    const loses = value.startsWith("go.") ? listEdited : value.startsWith("settings.tab.") ? unkeptInput : () => false;
+    return { label: command.label, loses, run: command.run };
   }
   if (!value || typeof value !== "object") return;
   if ("agent" in value && typeof value.agent === "string" && AGENT_ID.test(value.agent))
@@ -139,8 +142,8 @@ function navigation(value: unknown, showAgents: () => void): Action | undefined 
     const source = parseStartSource(value.newTerminal);
     if (source === undefined) return;
     return {
-      kind: "page",
       label: "새 터미널",
+      loses: unkeptInput,
       title: "분리 창에서 요청한 새 터미널을 열까요?",
       confirmLabel: "새 터미널 열기",
       run: () => void openNewTerminal({ source }),
@@ -150,11 +153,12 @@ function navigation(value: unknown, showAgents: () => void): Action | undefined 
     const source = parseStartSource(value.newAgent);
     if (source === undefined) return;
     return {
-      kind: "page",
       label: "새 에이전트 작업",
+      loses: () => false,
       run: () => {
         useAgentsUi.getState().setCreating(true, undefined, source);
-        showAgents();
+        // The form opens over the screen: a list being typed in stays.
+        if (!listEdited()) showAgents();
       },
     };
   }
@@ -167,12 +171,11 @@ function navigation(value: unknown, showAgents: () => void): Action | undefined 
       (source === "editor" || source === "terminal" || source === "log")
     )
       return {
-        kind: "page",
         label: "선택을 변환 도구로 보내기",
         title: "분리 창에서 선택한 내용을 열까요?",
         confirmLabel: "변환 도구에서 열기",
         // The text replaces what a converter holds, also one in a hidden tab.
-        replacesToolInput: true,
+        loses: () => hasToolInput() || unkeptInput(),
         run: () => void sendToTransforms(text, source),
       };
   }
@@ -181,27 +184,24 @@ function navigation(value: unknown, showAgents: () => void): Action | undefined 
 export function receiveMainNavigation(showAgents: () => void, prompt: (request?: MainNavigationPrompt) => void) {
   let disposed = false;
   let pending: MainNavigationPrompt | undefined;
-  // Tools and settings hold drafts even in controls that are not currently visible. Elsewhere
-  // track only which mounted fields changed, never their values (e.g. a commit message).
+  // Panes keep what was typed in them. A list does not: track only which of its fields changed, never
+  // their values (e.g. a stash message).
   const edited = new WeakSet<EventTarget>();
   const mark = (event: Event) => {
     if (event.target) edited.add(event.target);
   };
-  // Not xterm's own text field: every typed character edits it, and what was typed is already in the shell.
-  // A search field is not input either: there is nothing in it to lose.
-  const fields = 'main input:not([type="search"]), main textarea:not(.xterm-helper-textarea), main select';
-  const mayReplaceInput = () =>
-    /^\/(tools|settings)\/?$/.test(location.pathname) ||
-    Array.from(document.querySelectorAll(fields)).some((field) => edited.has(field));
+  // A search field is not input: there is nothing in it to lose.
+  const list = '[data-region="list"]';
+  const fields = `${list} input:not([type="search"]), ${list} textarea, ${list} select`;
+  const listEdited = () => Array.from(document.querySelectorAll(fields)).some((field) => edited.has(field));
   const receive = (value: unknown) => {
     if (disposed || pending || useDocuments.getState().windowClosing) return;
-    const action = navigation(value, showAgents);
+    const action = navigation(value, showAgents, listEdited);
     if (!action) return;
     // A composition counts too for a link: the question below would take the focus from it.
     const covered = action.addsBehind ? interrupted() : !!document.querySelector(OPEN_POPUP);
     if (covered && !action.addsBehind) return;
-    const loses = mayReplaceInput() || (action.replacesToolInput && hasToolInput());
-    if (covered || action.kind === "overlay" || !loses) {
+    if (covered || !action.loses()) {
       action.run();
       return;
     }
