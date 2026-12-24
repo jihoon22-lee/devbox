@@ -124,6 +124,7 @@ async fn reached(gate: &tokio::sync::Barrier) {
         .expect("the write was reached");
 }
 
+mod log;
 mod new_note;
 mod place;
 mod window;
@@ -276,6 +277,8 @@ async fn a_text_that_no_preview_shows_is_refused() {
     let limit = 256 * 1024;
     for (text, expected) in [
         ("\n", NotesError::InvalidInput),
+        ("a\n", NotesError::InvalidInput),
+        ("a\n \t\n", NotesError::InvalidInput),
         ("a\0b", NotesError::InvalidInput),
         ("a\r\nb", NotesError::InvalidInput),
         ("hid\u{1b}[0mden", NotesError::InvalidInput),

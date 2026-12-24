@@ -120,15 +120,17 @@ pub fn read_at(dir: &OwnedFd, name: &str, limit: u64) -> Result<Option<DiskFile>
     }))
 }
 
-/// Creates `name` exclusively, writes, fsyncs and returns its revision.
+/// Creates `name` exclusively with `create` (the umask applies), writes, fsyncs and returns its
+/// revision.
 fn write_new(
     dir: &OwnedFd,
     name: &str,
     bytes: &[u8],
+    create: u32,
     mode: Option<u32>,
 ) -> Result<DiskRev, SysError> {
     let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let fd = openat(dir, name, flags, Mode::from_raw_mode(0o666))?;
+    let fd = openat(dir, name, flags, Mode::from_raw_mode(create))?;
     if let Some(mode) = mode {
         // O_CREAT applies umask; the replaced file's exact mode wins.
         fchmod(&fd, Mode::from_raw_mode(mode))?;
@@ -146,16 +148,21 @@ fn write_new(
 
 /// Whether `dir` takes a file of these bytes: one is written the way a save stages it, and removed.
 /// `access(2)` is wrong about ACLs and read-only mounts, and knows nothing of a full disk.
+/// The note may be private, so the file is for its owner only.
 pub fn can_write(
     dir: &OwnedFd,
     dir_path: &Path,
     bytes: &[u8],
     ledger: &TmpLedger,
+    probe: &Probe,
 ) -> Result<bool, SysError> {
     let id = uuid::Uuid::new_v4().simple();
     let tmp = format!("{}{id}", crate::ledger::WRITE_TMP_PREFIX);
     let entry = ledger.record(&dir_path.join(&tmp))?;
-    let written = write_new(dir, &tmp, bytes, None);
+    let written = write_new(dir, &tmp, bytes, 0o600, None);
+    if probe.stop_after_tmp {
+        return Err(SysError::Interrupted);
+    }
     // A file that stays keeps its record, so that the sweep finds it.
     if matches!(
         unlinkat(dir, tmp.as_str(), AtFlags::empty()),
@@ -174,7 +181,7 @@ pub fn can_write(
 
 /// `(folder, temp name)` callback run after the first exchange (tests only).
 pub type AfterExchange<'a> = &'a dyn Fn(&Path, &str);
-/// Test pause points inside [`atomic_replace`]; production passes the default.
+/// Test pause points inside [`atomic_replace`] and [`can_write`]; production passes the default.
 #[derive(Default)]
 pub struct Probe<'a> {
     /// Leave the temp file and its ledger entry as a crash would.
@@ -241,7 +248,7 @@ pub fn atomic_replace(
     // Publication intent is durable in both the ledger and filename before an
     // exchange can ever put external bytes here. Both sweeps preserve that state.
     let entry = ledger.record(&dir_path.join(&tmp))?;
-    let rev = match write_new(dir, &tmp, bytes, mode) {
+    let rev = match write_new(dir, &tmp, bytes, 0o666, mode) {
         Ok(rev) => rev,
         Err(e) => {
             let _ = unlinkat(dir, tmp.as_str(), AtFlags::empty());

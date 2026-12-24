@@ -59,6 +59,15 @@ pub enum InsertTarget {
         template: Option<String>,
     },
 }
+impl InsertTarget {
+    /// For the log, which has no place in it.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Existing { .. } => "existing",
+            Self::New { .. } => "new",
+        }
+    }
+}
 
 // No Debug: the text may hold a value that is stored by now.
 #[derive(Clone, Serialize, Deserialize, TS)]

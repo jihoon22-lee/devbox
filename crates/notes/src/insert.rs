@@ -31,6 +31,12 @@ impl Intent for InsertIntent {
     fn valid(&self) -> bool {
         true // The target is looked at in the vault, when no earlier attempt is the answer.
     }
+    fn agreed(&self, now: Option<&DiskRev>) -> bool {
+        match &self.target {
+            InsertTarget::Existing { rev, .. } => now.is_some_and(|now| now.same_content(rev)),
+            InsertTarget::New { .. } => true,
+        }
+    }
 }
 impl From<ResponseNoteAppended> for InsertedNote {
     fn from(done: ResponseNoteAppended) -> Self {
@@ -73,6 +79,12 @@ fn moved(error: Fail<NotesError>) -> Fail<NotesError> {
     }
 }
 
+/// The cause itself is free text that may name a place, so only what failed is logged: the `write`
+/// (or finding it again), the `refresh` of the index after it, or reading the `receipt`.
+fn internal_error(kind: &str, error: &str) {
+    tracing::warn!(kind, error, "a note insert met an internal error");
+}
+
 impl NotesService {
     pub(crate) fn insert_dir(&self) -> PathBuf {
         self.s.rename_dir.join(InsertIntent::FOLDER)
@@ -86,6 +98,7 @@ impl NotesService {
         allowed: impl Future<Output = R<()>> + Send + 'static,
     ) -> R<InsertedNote> {
         let target = serde_json::to_string(&p.target).internal("write insert target")?;
+        let kind = p.target.kind();
         let intent = InsertIntent {
             digest: digest(&[&target, &p.text]),
             target: p.target,
@@ -97,18 +110,23 @@ impl NotesService {
         };
         // A window puts the text into its draft before it saves, so a refusal is not the last
         // word: no answer says "not written" while the receipt says that it was tried.
-        match self.receipt_of(&intent).await {
+        let (answer, step) = match self.receipt_of(&intent).await {
             Ok(Some(receipt)) => match receipt.phase {
-                Phase::Committed { result } => Ok(result.into()),
-                Phase::Attempted => Err(NotesError::AppendUncertain.into()),
-                Phase::Pending => Err(error),
+                Phase::Committed { result } => (Ok(result.into()), "refresh"),
+                Phase::Attempted => (Err(NotesError::AppendUncertain.into()), "write"),
+                Phase::Pending => return Err(error),
             },
             Err(Fail::Internal(_)) => {
-                tracing::warn!("a note insert receipt could not be read");
-                Err(NotesError::AppendUncertain.into())
+                internal_error(kind, "receipt");
+                return Err(NotesError::AppendUncertain.into());
             }
-            Ok(None) | Err(Fail::Domain(_)) => Err(error),
+            Ok(None) | Err(Fail::Domain(_)) => return Err(error),
+        };
+        // The answer no longer tells this cause, so nobody else logs it.
+        if matches!(error, Fail::Internal(_)) {
+            internal_error(kind, step);
         }
+        answer
     }
     async fn insert_in_slot(
         &self,
@@ -143,8 +161,8 @@ impl NotesService {
         crate::insert_text::check(&text)?;
         allowed.await?;
         let (path, rev) = match &intent.target {
-            InsertTarget::Existing { path, rev } => {
-                let done = self.insert_existing(&intent, path, rev, &text).await;
+            InsertTarget::Existing { path, .. } => {
+                let done = self.insert_existing(&intent, path, &text).await;
                 (path.clone(), done.map_err(moved)?)
             }
             InsertTarget::New {
@@ -163,13 +181,7 @@ impl NotesService {
         })
     }
 
-    async fn insert_existing(
-        &self,
-        intent: &InsertIntent,
-        path: &str,
-        shown: &DiskRev,
-        text: &str,
-    ) -> R<DiskRev> {
+    async fn insert_existing(&self, intent: &InsertIntent, path: &str, text: &str) -> R<DiskRev> {
         if !valid_note_path(path) {
             return changed();
         }
@@ -177,7 +189,7 @@ impl NotesService {
         let _path_lock = path_lock.lock_owned().await;
         let disk = self.s.docs.read_disk(&self.key(path), DocKind::Note).await;
         let disk = disk.map_err(docs_fail)?;
-        let Some(now) = disk.rev.filter(|now| now.same_content(shown)) else {
+        let Some(now) = disk.rev.filter(|now| intent.agreed(Some(now))) else {
             return changed();
         };
         let receipt = self

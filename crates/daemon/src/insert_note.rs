@@ -2,9 +2,7 @@
 //! masked with the values stored now, and goes in only while that still changes nothing. Only the
 //! kind of the note, counts and result codes are logged.
 use super::state::Services;
-use devbox_notes::{
-    InsertNote, InsertPreview, InsertTarget, InsertedNote, NotesError, PreviewInsert,
-};
+use devbox_notes::{InsertNote, InsertPreview, InsertedNote, NotesError, PreviewInsert};
 use devbox_protocol::{Fail, Internal};
 use devbox_secrets::{SecretsError, mask::Known};
 use std::sync::Arc;
@@ -61,10 +59,7 @@ pub(super) async fn insert(
     s: Arc<Services>,
     p: InsertNote,
 ) -> Result<InsertedNote, Fail<NotesError>> {
-    let kind = match p.target {
-        InsertTarget::Existing { .. } => "existing",
-        InsertTarget::New { .. } => "new",
-    };
+    let kind = p.target.kind();
     let bytes = p.text.len();
     let allowed = nothing_to_mask(s.clone(), p.text.clone());
     let result = s.notes.insert(p, allowed).await;

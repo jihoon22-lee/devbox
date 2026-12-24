@@ -78,6 +78,10 @@ export const KNOWLEDGE_MESSAGES: Messages<Domain> = {
     title: "넣을 글에 비밀 값이 있어 쓰지 않았습니다.",
     action: "가린 글을 확인하고 다시 넣어 주세요.",
   },
+  "notes.through_link": {
+    title: "심볼릭 링크를 거치는 곳에는 글을 넣을 수 없습니다.",
+    action: "링크가 가리키는 실제 위치에서 노트나 폴더를 골라 주세요.",
+  },
   "notes.not_writable": {
     title: "노트 폴더에 쓸 수 없습니다.",
     action: "폴더의 권한과 남은 공간을 확인해 주세요.",

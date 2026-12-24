@@ -38,24 +38,87 @@ async fn a_changed_note_is_refused_before_anything_is_written() {
     }
 }
 
+/// Runs `act` once on the vault, right after the note was read for the write.
+fn after_first_read(n: &Nx, act: fn(&Path)) {
+    let (vault, done) = (n.vault(), AtomicBool::new(false));
+    *n.svc.s.after_read.lock().expect("read hook") = Some(Arc::new(move || {
+        if !done.swap(true, Ordering::SeqCst) {
+            act(&vault);
+        }
+    }));
+}
+
 #[tokio::test]
 async fn a_note_replaced_after_the_check_is_left_alone() {
     let n = fixture(&[(NOTE, "keep\n")]).await;
     let p = request(shown(&n, NOTE).await, TEXT);
-    let (vault, done) = (n.vault(), AtomicBool::new(false));
-    // As an automatic save does it, right after the note was read for the write.
-    *n.svc.s.after_read.lock().expect("read hook") = Some(Arc::new(move || {
-        if !done.swap(true, Ordering::SeqCst) {
-            std::fs::write(vault.join("saved"), "saved\n").expect("saved");
-            std::fs::rename(vault.join("saved"), vault.join(NOTE)).expect("replaced");
-        }
-    }));
+    // As an automatic save does it.
+    after_first_read(&n, |vault| {
+        std::fs::write(vault.join("saved"), "saved\n").expect("saved");
+        std::fs::rename(vault.join("saved"), vault.join(NOTE)).expect("replaced");
+    });
     assert_eq!(
         domain(insert(&n, &p).await),
         NotesError::InsertTargetChanged
     );
     assert_eq!(n.read(NOTE), "saved\n");
     assert!(is_pending(&n, &p));
+}
+
+#[tokio::test]
+async fn a_note_edited_after_the_check_is_left_alone() {
+    let n = fixture(&[(NOTE, "keep\n")]).await;
+    let p = request(shown(&n, NOTE).await, TEXT);
+    after_first_read(&n, |vault| {
+        std::fs::write(vault.join(NOTE), "keep\nmore\n").expect("edited in place");
+    });
+    // The same request asked again is still about the version that is gone.
+    for _ in 0..2 {
+        assert_eq!(
+            domain(insert(&n, &p).await),
+            NotesError::InsertTargetChanged
+        );
+        assert_eq!(n.read(NOTE), "keep\nmore\n");
+        assert!(is_pending(&n, &p));
+    }
+    let looked_again = request(shown(&n, NOTE).await, TEXT);
+    insert(&n, &looked_again).await.expect("inserted");
+    assert!(
+        n.read(NOTE)
+            .starts_with("keep\nmore\n\n<!-- devbox:insert:")
+    );
+}
+
+#[tokio::test]
+async fn a_place_behind_a_link_is_refused_when_it_is_shown() {
+    use std::os::unix::fs::symlink;
+    let n = fixture(&[(NOTE, "keep\n"), ("ops/deep/a.md", "a\n")]).await;
+    symlink("ops", n.vault().join("linked")).expect("linked folder");
+    symlink("web.md", n.vault().join("ops/link.md")).expect("linked note");
+    let before = files(&n.vault());
+    let existing = |path: &str| InsertPlace::Existing { path: path.into() };
+    let new = |folder: &str| InsertPlace::New {
+        folder: folder.into(),
+        title: "new".into(),
+        template: None,
+    };
+    for path in ["linked/web.md", "linked/deep/a.md", "ops/link.md"] {
+        let refused = n.svc.insert_target(&existing(path)).await;
+        assert_eq!(domain(refused), NotesError::ThroughLink, "{path}");
+    }
+    for folder in ["linked", "linked/deep", "linked/none/yet"] {
+        let refused = n.svc.insert_target(&new(folder)).await;
+        assert_eq!(domain(refused), NotesError::ThroughLink, "{folder}");
+        // The folder may have become a link since it was shown.
+        let p = request(new_note(folder, "new"), TEXT);
+        let refused = insert(&n, &p).await;
+        assert_eq!(domain(refused), NotesError::ThroughLink, "{folder}");
+    }
+    assert_eq!(files(&n.vault()), before);
+    assert!(!receipts(&n).exists());
+    for place in [existing(NOTE), new("ops/deep"), new("none/yet"), new("")] {
+        n.svc.insert_target(&place).await.expect("a real place");
+    }
 }
 
 #[tokio::test]

@@ -14,6 +14,7 @@ use data_encoding::BASE64;
 use devbox_documents::{DiskRev, DocKind, DocumentsError, Expect, NOTE_LIMIT};
 use devbox_protocol::{Done, Fail, Internal};
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 const MAX_TRIES: usize = 100;
 /// Distinct images one render response loads; later ones become `budget` notices.
@@ -135,6 +136,7 @@ impl NotesService {
         match place {
             InsertPlace::Existing { path } => {
                 let note = self.read(NotePath { path: path.clone() }).await?;
+                self.at_its_real_place(path).await?;
                 Ok((note.path, Some(note.rev)))
             }
             InsertPlace::New {
@@ -148,6 +150,21 @@ impl NotesService {
             }
         }
     }
+    /// A note is confirmed at the very path that was written, so no part of it may be a link.
+    async fn at_its_real_place(&self, path: &str) -> R<()> {
+        let (vault, path) = (self.vault().to_path_buf(), PathBuf::from(path));
+        let is_link = |at: PathBuf| at.symlink_metadata().is_ok_and(|m| m.is_symlink());
+        let linked = tokio::task::spawn_blocking(move || {
+            let mut parts = path.ancestors().filter(|part| *part != Path::new(""));
+            parts.any(|part| is_link(vault.join(part)))
+        })
+        .await
+        .internal("look for links on a note's path")?;
+        match linked {
+            true => Err(NotesError::ThroughLink.into()),
+            false => Ok(()),
+        }
+    }
     /// The first candidate from the `from`th on whose name nothing has, with its number. A folder
     /// or a link has a name too.
     pub(crate) async fn free_candidate(
@@ -159,7 +176,10 @@ impl NotesService {
             let (path, text) = new.candidate(n)?;
             match self.s.docs.stat_entry(&self.key(&path)).await {
                 Ok(_) => continue,
-                Err(Fail::Domain(DocumentsError::NotFound)) => return Ok((n, path, text)),
+                Err(Fail::Domain(DocumentsError::NotFound)) => {
+                    self.at_its_real_place(&path).await?;
+                    return Ok((n, path, text));
+                }
                 Err(e) => return Err(docs_fail(e)),
             }
         }

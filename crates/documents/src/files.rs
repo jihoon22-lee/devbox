@@ -174,8 +174,8 @@ impl DocumentsService {
         };
         let (s, text) = (self.s.clone(), text.to_owned());
         blocking(move || {
-            sys::can_write(&folder.dir, &folder.dir_path, text.as_bytes(), &s.ledger)
-                .map_err(sys_fail)
+            let (dir, path, bytes) = (&folder.dir, &folder.dir_path, text.as_bytes());
+            sys::can_write(dir, path, bytes, &s.ledger, &sys::Probe::default()).map_err(sys_fail)
         })
         .await
     }

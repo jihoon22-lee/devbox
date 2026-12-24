@@ -30,6 +30,10 @@ pub(crate) trait Intent:
     fn operation_id(&self) -> &str;
     /// Whether the rest of the request is well formed. The operation ID is checked for every intent.
     fn valid(&self) -> bool;
+    /// Whether the note as it is now is the one that was agreed to. Asked right before every write.
+    fn agreed(&self, _now: Option<&DiskRev>) -> bool {
+        true
+    }
     /// Saves a write that surely did not happen. `notes` is `<data>/notes-rename`
     /// and `withdrawn` is what `start_write` took back. Only a response mints a
     /// retry proof of its own; anything else just puts the withdrawn one back.
@@ -202,7 +206,13 @@ impl<I: Intent> AppendGuard<I> {
         }
     }
     pub(crate) async fn validate(&self, rev: Option<&DiskRev>) -> R<()> {
-        let target = self.receipt.lock().expect("receipt").target.clone();
+        let target = {
+            let receipt = self.receipt.lock().expect("receipt");
+            if !receipt.request.agreed(rev) {
+                return changed();
+            }
+            receipt.target.clone()
+        };
         target.validate(&self.svc, rev.cloned(), true).await
     }
     fn set_phase(&self, phase: Phase) -> Receipt<I> {
