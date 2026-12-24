@@ -136,9 +136,15 @@ fn anything_named_git_is_the_top() {
         }
         write(&root, &format!("repo/{LOCAL}"), "{}");
         fs::create_dir_all(root.join("repo/sub")).expect("folder");
+        // Where a `gitdir:` leads nowhere, the user is asked about the file that says it.
+        let names: &[&str] = if marker == Some(gone) {
+            &[LOCAL, ".git"]
+        } else {
+            &[LOCAL]
+        };
         assert_eq!(
             found(&root, "repo/sub"),
-            below(&[("repo", &[LOCAL])]),
+            below(&[("repo", names)]),
             "{marker:?}"
         );
     }
@@ -446,26 +452,75 @@ fn a_link_that_leads_nowhere_is_asked_about() {
 }
 
 #[test]
-fn a_git_folder_through_proc_is_an_error() {
-    let fails = |root: &Path| {
-        let var = |_: &str| None;
-        let place = Place {
-            folder: &root.join("w"),
-            home: &root.join("home"),
-            var: &var,
-            command: "claude",
-        };
-        files(&place).is_err()
-    };
+fn a_git_link_through_proc_is_an_error() {
     let (_keep, root) = root();
     link(&root, "w/.git", "/proc/self/cwd");
-    assert!(fails(&root), ".git");
-    fs::remove_file(root.join("w/.git")).expect("removed");
-    write(&root, "w/.git", "gitdir: /proc/self/cwd/g\n");
-    assert!(fails(&root), "gitdir");
+    let var = |_: &str| None;
+    let place = Place {
+        folder: &root.join("w"),
+        home: &root.join("home"),
+        var: &var,
+        command: "claude",
+    };
+    assert!(files(&place).is_err());
+}
+
+#[test]
+fn a_git_file_that_leads_through_proc_is_asked_about() {
+    let (_keep, root) = root();
+    for gitdir in ["/proc/self/cwd/g", "/proc/1/cwd"] {
+        write(&root, "w/.git", &format!("gitdir: {gitdir}\n"));
+        assert_eq!(found(&root, "w"), ["w/.git"], "{gitdir}");
+    }
     write(&root, "w/.git", "gitdir: g\n");
     write(&root, "w/g/commondir", "/proc/self/cwd\n");
-    assert!(fails(&root), "commondir");
+    assert_eq!(found(&root, "w"), ["w/.git"]);
+}
+
+#[test]
+fn a_git_folder_found_only_by_cleaning_the_path_is_looked_at() {
+    let (_keep, root) = root();
+    write(&root, "w/.git", "gitdir: missing/../g/worktrees/w\n");
+    write(&root, "w/g/worktrees/w/commondir", "../..\n");
+    eight(&root, "w/g");
+    let mut expected = below(&[("w/g", &[SKILL, COMMAND, AGENT])]);
+    expected.insert(0, "w/.git".into());
+    assert_eq!(found(&root, "w"), expected);
+}
+
+#[test]
+fn a_checkout_beside_the_common_folder_through_proc_is_asked_about() {
+    let (_keep, root) = root();
+    write(&root, "store/repo.git/worktrees/w/commondir", "../..\n");
+    write(&root, &format!("store/repo.git/{SKILL}"), "");
+    link(&root, "store/.git", "/proc/self/cwd");
+    let gitdir = root.join("store/repo.git/worktrees/w");
+    write(&root, "wt/.git", &format!("gitdir: {}\n", gitdir.display()));
+    assert_eq!(
+        found(&root, "wt"),
+        below(&[("store/repo.git", &[SKILL]), ("wt", &[".git"])])
+    );
+}
+
+#[test]
+fn a_worktree_without_its_main_checkout_is_asked_about() {
+    let (_keep, root) = root();
+    write(&root, "wt/.git", "gitdir: ../gone/.git/worktrees/w\n");
+    assert_eq!(found(&root, "wt"), ["wt/.git"]);
+}
+
+#[test]
+fn a_submodule_adds_nothing() {
+    let (_keep, root) = root();
+    write(&root, "repo/.git/HEAD", "ref: refs/heads/main\n");
+    write(
+        &root,
+        "repo/.git/modules/sub/HEAD",
+        "ref: refs/heads/main\n",
+    );
+    write(&root, "repo/sub/.git", "gitdir: ../.git/modules/sub\n");
+    write(&root, &format!("repo/sub/{LOCAL}"), "{}");
+    assert_eq!(found(&root, "repo/sub"), below(&[("repo/sub", &[LOCAL])]));
 }
 
 #[test]

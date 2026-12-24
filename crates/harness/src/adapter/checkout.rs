@@ -53,7 +53,13 @@ fn follow(path: &Path) -> io::Result<(Seen, bool)> {
                 return Ok((Seen::Unsure, proc));
             }
         }
-        let Some(meta) = present(fs::symlink_metadata(&at))? else {
+        let meta = match present(fs::symlink_metadata(&at)) {
+            Ok(meta) => meta,
+            // Another user's process: what is below it is not ours to read.
+            Err(_) if proc => return Ok((Seen::Unsure, proc)),
+            Err(error) => return Err(error),
+        };
+        let Some(meta) = meta else {
             let nowhere = if linked { Seen::Unsure } else { Seen::Absent };
             return Ok((nowhere, proc));
         };
@@ -62,7 +68,11 @@ fn follow(path: &Path) -> io::Result<(Seen, bool)> {
             if links > MAX_LINKS {
                 return Err(io::Error::other("too many links"));
             }
-            let target = fs::read_link(&at)?;
+            let target = match fs::read_link(&at) {
+                Ok(target) => target,
+                Err(_) if proc => return Ok((Seen::Unsure, proc)),
+                Err(error) => return Err(error),
+            };
             at.pop();
             if target.is_absolute() {
                 at = PathBuf::from("/");

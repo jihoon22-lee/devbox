@@ -60,8 +60,13 @@ pub(super) fn files_within(place: &Place<'_>, max_entries: usize) -> io::Result<
         search.dot_claude(folder, folder == opened, local(folder))?;
     }
     if let Some(root) = root {
+        let git = GitWays::of(root)?;
+        let file = root.join(".git");
+        if (git.unsure || git.proc) && is_file(&file)? {
+            search.found.insert(file);
+        }
         let (mut mains, mut others) = (BTreeSet::new(), BTreeSet::new());
-        for common in common_git_folders(root)? {
+        for common in git.commons {
             if common.file_name() == Some(OsStr::new(".git")) {
                 mains.extend(common.parent().map(Path::to_owned));
             } else {
@@ -69,7 +74,10 @@ pub(super) fn files_within(place: &Place<'_>, max_entries: usize) -> io::Result<
             }
         }
         // Also the checkout that only points at its common folder, whatever that one is called.
-        mains.extend(main_checkout(root)?);
+        // Through `/proc` it would be looked for in the daemon's place.
+        if !git.proc {
+            mains.extend(main_checkout(root)?);
+        }
         for &folder in &folders {
             let Ok(below) = folder.strip_prefix(root) else {
                 continue;
@@ -96,7 +104,10 @@ pub(super) fn files_within(place: &Place<'_>, max_entries: usize) -> io::Result<
 fn root_of(folder: &Path) -> io::Result<Option<&Path>> {
     for folder in folder.ancestors() {
         let git = folder.join(".git");
-        followable(&git)?;
+        // What it leads to cannot be looked at, and it is not "no repository" either.
+        if through_proc(&git)? {
+            return Err(io::Error::other(".git is reached through /proc"));
+        }
         if present(fs::metadata(git))?.is_some() {
             return Ok(Some(folder));
         }
@@ -104,34 +115,71 @@ fn root_of(folder: &Path) -> io::Result<Option<&Path>> {
     Ok(None)
 }
 
-/// An error for a way that only the tool can follow: what it leads to cannot be looked at, and
-/// it is not "no repository" either.
-fn followable(path: &Path) -> io::Result<()> {
-    if through_proc(path)? {
-        return Err(io::Error::other("a git folder is reached through /proc"));
-    }
-    Ok(())
+/// Where the `.git` file of a top leads, and whether the tool could be led elsewhere.
+#[derive(Default)]
+struct GitWays {
+    /// The common git folder under every name the tool may go by.
+    commons: BTreeSet<PathBuf>,
+    /// A way does not end in one real folder, whether it is taken as written or cleaned first.
+    unsure: bool,
+    /// A way passes through `/proc`.
+    proc: bool,
 }
 
-/// The common git folder of a linked worktree, its real path and the path as written: the tool
-/// may go by either.
-fn common_git_folders(root: &Path) -> io::Result<Vec<PathBuf>> {
-    let Some(gitdir) = pointed(root)? else {
-        return Ok(Vec::new());
-    };
-    followable(&gitdir)?;
-    let file = gitdir.join("commondir");
-    followable(&file)?;
-    let Some(common) = present(fs::read_to_string(file))? else {
-        return Ok(Vec::new());
-    };
-    let common = gitdir.join(common.trim());
-    let written = plain(&common);
-    followable(&common)?;
-    followable(&written)?;
-    let mut folders = vec![written];
-    folders.extend(present(fs::canonicalize(common))?);
-    Ok(folders)
+impl GitWays {
+    fn of(root: &Path) -> io::Result<Self> {
+        let mut git = Self::default();
+        let Some(gitdir) = pointed(root)? else {
+            return Ok(git);
+        };
+        for gitdir in git.ways(&gitdir)? {
+            let file = gitdir.join("commondir");
+            if git.passes_proc(&file)? {
+                continue;
+            }
+            let Some(common) = present(fs::read_to_string(file))? else {
+                continue;
+            };
+            for common in git.ways(&gitdir.join(common.trim()))? {
+                git.commons.insert(plain(&common));
+                git.commons.extend(present(fs::canonicalize(common))?);
+            }
+        }
+        // The `.git` beside a common folder says whether that is the main checkout.
+        let markers: Vec<PathBuf> = git
+            .commons
+            .iter()
+            .filter_map(|common| Some(common.parent()?.join(".git")))
+            .collect();
+        for marker in markers {
+            if !git.passes_proc(&marker)?
+                && let Some(folder) = marker.parent()
+                && let Some(target) = pointed(folder)?
+            {
+                git.passes_proc(&target)?;
+            }
+        }
+        Ok(git)
+    }
+
+    fn passes_proc(&mut self, path: &Path) -> io::Result<bool> {
+        let passes = through_proc(path)?;
+        self.proc |= passes;
+        Ok(passes)
+    }
+
+    /// `path` as written and cleaned of `.` and `..`, those of the two that can be followed here.
+    fn ways(&mut self, path: &Path) -> io::Result<Vec<PathBuf>> {
+        let (mut open, mut ends) = (Vec::new(), Vec::new());
+        for way in [path.to_owned(), plain(path)] {
+            if !self.passes_proc(&way)? {
+                ends.push(present(fs::canonicalize(&way))?);
+                open.push(way);
+            }
+        }
+        self.unsure |= !matches!(&ends[..], [Some(a), Some(b)] if a == b && a.is_dir());
+        Ok(open)
+    }
 }
 
 /// The path as written, without `.` and `..`.
