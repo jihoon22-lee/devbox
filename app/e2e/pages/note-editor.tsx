@@ -11,8 +11,18 @@ import { layerSlot } from "../../src/features/documents/editorLayer";
 import { activeEditors } from "../../src/features/documents/editorStates";
 import { keyId, memoryJournal } from "../../src/features/documents/offlineJournal";
 import { useDocuments } from "../../src/features/documents/store";
-import { field, filter, guard, keys, listener, plugin, SafeWidget } from "../../src/features/notes/editor/guard";
+import {
+  field,
+  filter,
+  guard,
+  keys,
+  listener,
+  noteHost,
+  plugin,
+  SafeWidget,
+} from "../../src/features/notes/editor/guard";
 import { editLayer } from "../../src/features/notes/editor/index";
+import type { TextLink } from "../../src/features/notes/editor/links";
 import { placed, start } from "../../src/features/notes/editor/touch";
 import { noteLanguage } from "../../src/features/notes/markdown/language";
 import { NoteBody } from "../../src/features/notes/NoteBody";
@@ -176,6 +186,16 @@ interface Options {
   /** The app has just made this note. Only with `views`. */
   made?: boolean;
 }
+const followed: TextLink[] = [];
+/** One object for all notes, as in the app. */
+const extensions = [
+  placed,
+  noteHost.of({
+    docId: () => useDocuments.getState().find(key)?.id,
+    leave() {},
+    follow: (link) => followed.push(link),
+  }),
+];
 const root = createRoot(document.getElementById("root") as HTMLElement);
 let shownWith: Options = {};
 const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
@@ -196,7 +216,7 @@ async function show(note: typeof key | undefined) {
           docKey={note}
           languageSupport={noteLanguage}
           start={start}
-          extensions={placed}
+          extensions={extensions}
           layer={layer}
           readOnly={readOnly}
           onLayerFailed={() => counts.failed++}
@@ -261,6 +281,8 @@ const noteEditor = {
     area.setSelectionRange(marked.indexOf("¦"), marked.indexOf("¦"));
     Object.assign(counts, { starts: 0, ends: 0 });
   },
+  /** The links that were opened since this was asked last. */
+  followed: () => followed.splice(0),
   /** Where the letter at `at` is on the screen. */
   letter(at: number) {
     const { left = 0, top = 0, bottom = 0 } = editor().coordsAtPos(at, 1) ?? {};

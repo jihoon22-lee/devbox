@@ -6,6 +6,7 @@ import { RpcProvider } from "../../rpc/RpcProvider";
 import { ToastHost, TooltipProvider } from "../../ui";
 import { keyId, memoryJournal, type OfflineJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
+import { noteHost } from "./editor/guard";
 import { NoteView } from "./NoteView";
 import { noteKey } from "./notePaths";
 import { useNoteViews } from "./noteViews";
@@ -16,6 +17,9 @@ Object.defineProperties(Range.prototype, {
   getClientRects: { configurable: true, value: () => [] },
   getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
 });
+
+const external = vi.hoisted(() => ({ openExternal: vi.fn(async () => {}) }));
+vi.mock("../../shell/external", () => external);
 
 // The edit view of a note breaks on this word.
 const BREAKS = "깨짐";
@@ -33,6 +37,7 @@ let wire: NotesWire;
 let journal: OfflineJournal;
 beforeEach(() => {
   localStorage.clear();
+  for (const mock of [opened, openedTarget, external.openExternal]) mock.mockClear();
   useNoteViews.setState({ modes: {}, failed: {}, last: "edit", wide: false });
   wire = new NotesWire();
   journal = memoryJournal();
@@ -42,11 +47,13 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+const opened = vi.fn();
+const openedTarget = vi.fn();
 const screenOf = (path?: string) => (
   <TooltipProvider>
     <RpcProvider client={wire.client}>
       <NotesSession journal={journal} windowId="main" />
-      {path && <NoteView path={path} onOpen={() => {}} />}
+      {path && <NoteView path={path} onOpen={opened} onOpenTarget={openedTarget} />}
       <ToastHost />
     </RpcProvider>
   </TooltipProvider>
@@ -174,4 +181,20 @@ test("an edit view that throws gives the source until the note is closed and ope
   expect(screen.queryByText(banner)).toBeNull();
   fireEvent.click(view("편집"));
   expect(chosen()).toEqual(["편집"]);
+});
+
+test("a link of the editor goes to the browser, to a note or to what Devbox has", async () => {
+  wire.handlers["notes.resolve"] = () => ({ paths: ["b.md"], ambiguous: false });
+  wire.handlers["runtime.get"] = () => ({});
+  render(screenOf("a.md"));
+  await editable();
+  const { follow } = EditorView.findFromDOM(editor())?.state.facet(noteHost) ?? {};
+  act(() => follow?.({ kind: "web", href: "https://e.com/a" }));
+  expect(external.openExternal.mock.calls).toEqual([["https://e.com/a"]]);
+  act(() => follow?.({ kind: "wiki", target: "다른" }));
+  await waitFor(() => expect(opened).toHaveBeenCalledWith("b.md"));
+  expect(wire.requests("notes.resolve")).toEqual([{ target: "다른", kind: "wiki", from: "a.md" }]);
+  act(() => follow?.({ kind: "devbox", link: { kind: "run", id: "0a" } }));
+  await waitFor(() => expect(openedTarget).toHaveBeenCalledWith({ kind: "run", id: "0a" }));
+  expect(external.openExternal).toHaveBeenCalledTimes(1);
 });

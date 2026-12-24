@@ -12,6 +12,7 @@ import { type NoteMode, useNoteViews } from "./noteViews";
 import { Preview } from "./Preview";
 import { ReadView } from "./ReadView";
 import { SidePanel } from "./SidePanel";
+import { useNoteLinks } from "./useNoteLinks";
 import { useNoteScreen } from "./useNoteScreen";
 import type { WikiCandidate } from "./wikiComplete";
 
@@ -55,6 +56,7 @@ export function NoteBody({
   const screen = useNoteScreen(path, docId, wanted, failed);
   const { reading, rendering, reader } = screen;
   const split = preview && !reading;
+  const { follow, choice } = useNoteLinks(path, onOpen, onOpenTarget);
   const onLayerFailed = useCallback(() => {
     if (docId) useNoteViews.getState().fail(docId);
   }, [docId]);
@@ -87,6 +89,7 @@ export function NoteBody({
               layer={screen.mode === "edit" ? editLayer : undefined}
               place={screen.place}
               onLayerFailed={onLayerFailed}
+              onFollow={follow}
               goTo={reading ? goTo : undefined}
               arrived={!reading || !!rendering.drawing}
             />
@@ -124,6 +127,7 @@ export function NoteBody({
           }
         />
       )}
+      {choice}
     </div>
   );
 }

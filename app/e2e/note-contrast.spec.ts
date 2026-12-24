@@ -1,0 +1,142 @@
+/** The text of a note is readable in each theme, and has the same size where it is written and where it is read. */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Locator, Page } from "@playwright/test";
+import { each, pixelsOf, type Rgba } from "./pixels";
+import { expect, test } from "./support";
+import {
+  at,
+  backdrop,
+  contrast,
+  expectReadable,
+  expectVisibleMark,
+  look,
+  over,
+  parse,
+  showTheme,
+  THEMES,
+} from "./themes";
+
+const NOTE = `글
+
+# 첫째
+## 둘째
+### 셋째
+#### 넷째
+##### 다섯째
+###### 여섯째
+
+앞 **굵은** \`한 줄\` [이름](https://example.com/a) 뒤
+
+> 인용한 글
+
+- 점
+1. 번호
+- [ ] 할 일
+- [x] 끝난 일
+
+\`\`\`js
+const text = "글"; // 설명
+\`\`\`
+
+---
+
+끝
+`;
+const SIZES = ["24px", "20px", "16px", "14px", "14px", "14px"];
+
+/** The box is the browser's own: only its pixels tell its colours. */
+async function expectVisibleBox(page: Page, box: Locator, label: string) {
+  const fill = backdrop((await look(box.locator(".."))).layers);
+  const seen = each(await pixelsOf(page, box));
+  const apart = seen.filter((color) => contrast(color as Rgba, fill) >= 3).length / seen.length;
+  expect(apart, `${label}: pixels at 3:1 against what is around it`).toBeGreaterThan(0.12);
+}
+/** What a pseudo-element paints, over what is behind its element. */
+async function painted(element: Locator, pseudo: "::before" | "::after") {
+  const fill = backdrop((await look(element)).layers);
+  const color = await element.evaluate((node, name) => getComputedStyle(node, name).backgroundColor, pseudo);
+  return { fill, color: over(parse(color), fill) };
+}
+const sizeOf = (element: Locator) => element.evaluate((node) => getComputedStyle(node).fontSize);
+
+for (const theme of THEMES)
+  test(`a note is readable in the edit view and the reading view, ${theme.name}`, async ({ page, stack }) => {
+    test.slow();
+    mkdirSync(join(stack.home, "notes"), { recursive: true });
+    writeFileSync(join(stack.home, "notes/contrast.md"), NOTE);
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await showTheme(page, `${at("/notes", stack.gatewayUrl)}&path=contrast.md`, theme);
+    const views = page.getByRole("group", { name: "노트 보기" });
+    const editor = page.getByRole("textbox", { name: "노트 편집기" });
+    await expect(editor).toHaveAttribute("aria-readonly", "false", { timeout: 15_000 });
+    const find = (name: string) => editor.locator(name);
+    await expect(find(".cm-note-h1")).toHaveText("첫째");
+
+    for (const [index, size] of SIZES.entries()) {
+      const heading = find(`.cm-note-h${index + 1}`);
+      expectReadable(await look(heading), `heading ${index + 1}`);
+      expect(await sizeOf(heading)).toBe(size);
+    }
+    for (const name of ["strong", "code", "link", "bullet"])
+      expectReadable(await look(find(`.cm-note-${name}`).first()), name);
+    await expect(find(".cm-note-mark").filter({ hasText: "1." })).toHaveCount(1);
+    expectReadable(await look(find(".cm-note-mark").filter({ hasText: "1." })), "a number");
+    const quote = editor.locator(".cm-line", { hasText: "인용한 글" });
+    expectReadable(await look(quote), "a quote");
+    const bar = await quote.evaluate((node) => /rgba?\([^)]*\)/.exec(getComputedStyle(node).backgroundImage)?.[0]);
+    const page0 = backdrop((await look(quote)).layers);
+    expectVisibleMark(bar ?? "", page0, page0, "the line of a quote");
+    const rule = await painted(find(".cm-note-rule"), "::after");
+    expect(contrast(rule.color, rule.fill), "a rule").toBeGreaterThanOrEqual(3);
+    const boxes = find("input[type=checkbox]");
+    await expect(boxes).toHaveCount(2);
+    await expectVisibleBox(page, boxes.nth(0), "an open box");
+    await expectVisibleBox(page, boxes.nth(1), "a ticked box");
+    const code = editor.locator(".cm-line", { hasText: "const text" });
+    const block = (await painted(code, "::before")).color;
+    const colours = await code
+      .locator("span")
+      .evaluateAll((spans) => spans.map((span) => [span.textContent, getComputedStyle(span).color] as const));
+    expect(colours.length).toBeGreaterThan(2);
+    for (const [text, color] of [["", (await look(code)).color] as const, ...colours])
+      expect(contrast(parse(color), block), `code ${text}`).toBeGreaterThanOrEqual(4.5);
+    const sizes = [await sizeOf(code), await sizeOf(find(".cm-note-code"))];
+    expect(sizes).toEqual(["13px", "13px"]);
+
+    // The marks beside the cursor, and the bubble of the link it is in.
+    await editor.getByText("이름").click();
+    const bubble = page.locator(".cm-tooltip.cm-note-bubble");
+    await expect(bubble).toContainText("https://example.com/a");
+    const marks = find(".cm-note-mark").filter({ hasText: "](https" });
+    expectReadable(await look(marks), "a mark");
+    const frame = await look(bubble);
+    expectReadable(await look(bubble.locator("span")), "the target in the bubble");
+    expectVisibleMark(frame.border, backdrop(frame.layers), page0, "the frame of the bubble");
+    const open = bubble.getByRole("button", { name: "열기" });
+    for (const state of ["resting", "hovered"]) {
+      if (state === "hovered") await open.hover();
+      expectReadable(await look(open), `[열기] ${state}`);
+    }
+
+    await views.getByRole("button", { name: "읽기", exact: true }).click();
+    const read = page.getByRole("region", { name: "읽기" });
+    await expect(read).toBeVisible({ timeout: 15_000 });
+    for (const [index, size] of SIZES.entries()) {
+      const heading = read.locator(`h${index + 1}`);
+      expectReadable(await look(heading), `heading ${index + 1}, read`);
+      expect(await sizeOf(heading)).toBe(size);
+    }
+    for (const name of ["strong", "p > code", "pre code", "a", "blockquote p", "ol > li"])
+      expectReadable(await look(read.locator(name).first()), `${name}, read`);
+    expect([await sizeOf(read.locator("pre code")), await sizeOf(read.locator("p > code"))]).toEqual(sizes);
+    const line = await read.locator("blockquote").evaluate((node) => getComputedStyle(node).borderLeftColor);
+    expectVisibleMark(line, page0, page0, "the line of a quote, read");
+    const { fill, color } = await read.locator("hr").evaluate((node) => ({
+      color: getComputedStyle(node).backgroundColor,
+      fill: getComputedStyle(document.body).backgroundColor,
+    }));
+    expect(contrast(parse(color), parse(fill)), "a rule, read").toBeGreaterThanOrEqual(3);
+    await expectVisibleBox(page, read.locator("input[type=checkbox]").nth(0), "an open box, read");
+    await expectVisibleBox(page, read.locator("input[type=checkbox]").nth(1), "a ticked box, read");
+  });

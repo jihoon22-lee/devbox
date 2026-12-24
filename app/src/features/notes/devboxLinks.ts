@@ -16,6 +16,8 @@ export function readDevboxLink(href: string): DevboxLink | null {
   return kind && id ? { kind: kind as DevboxLink["kind"], id } : null;
 }
 
+export const devboxHref = ({ kind, id }: DevboxLink): string => `devbox:${kind}/${id}`;
+
 const MISSING: Record<DevboxLink["kind"], string> = {
   task: "에이전트 작업을 찾을 수 없습니다.",
   run: "실행 기록을 찾을 수 없습니다.",

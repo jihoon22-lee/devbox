@@ -1,6 +1,13 @@
 /** Hides the Markdown marks the cursor does not touch. Only drawing: the text stays as it is. */
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { type EditorState, type Extension, type Line, type Range, StateEffect } from "@codemirror/state";
+import {
+  type EditorState,
+  type Extension,
+  type Line,
+  type Range,
+  StateEffect,
+  type Transaction,
+} from "@codemirror/state";
 import { Decoration, type DecorationSet, type EditorView, type PluginValue, type ViewUpdate } from "@codemirror/view";
 import { quiet, whenQuiet } from "../../documents/composition";
 import { frontEnd } from "../markdown/front";
@@ -17,9 +24,9 @@ interface Span {
 }
 
 /** Asks for the marks to be made anew: nothing else says that a composition or a press is over. */
-const refresh = StateEffect.define<null>();
-export const asked = ({ transactions }: ViewUpdate): boolean =>
-  transactions.some((tr) => tr.effects.some((effect) => effect.is(refresh)));
+export const refresh = StateEffect.define<null>();
+export const asks = (tr: Transaction): boolean => tr.effects.some((effect) => effect.is(refresh));
+export const asked = ({ transactions }: ViewUpdate): boolean => transactions.some(asks);
 
 class Bullet extends SafeWidget {
   draw() {

@@ -1,4 +1,4 @@
-/** The two themes, and whether what is drawn in them can be read. */
+/** Colours as they are seen on the screen, for the tests that hold them to WCAG 2.x in each theme. */
 import type { Locator, Page } from "@playwright/test";
 import type { Rgba } from "./pixels";
 import { expect } from "./support";
@@ -68,6 +68,17 @@ export function look(locator: Locator) {
   });
 }
 export type Look = Awaited<ReturnType<typeof look>>;
+/** A token or system colour as the browser computes it, for exact comparison with computed styles. */
+export function resolve(page: Page, color: string) {
+  return page.evaluate((value) => {
+    const probe = document.createElement("span");
+    probe.style.color = value.startsWith("--") ? `var(${value})` : value;
+    document.body.append(probe);
+    const computed = getComputedStyle(probe).color;
+    probe.remove();
+    return computed;
+  }, color);
+}
 export function textContrast(seen: Look) {
   const fill = backdrop(seen.layers);
   return contrast(over(parse(seen.color), fill), fill);
@@ -75,6 +86,14 @@ export function textContrast(seen: Look) {
 export function expectReadable(seen: Look, label: string) {
   expect(textContrast(seen), `${label}: ${seen.color} on ${seen.layers.join(" < ")}`).toBeGreaterThanOrEqual(4.5);
 }
+/** A mark (border, underline, inset outline) drawn on its element's fill, against the colours on both sides. */
+export function expectVisibleMark(mark: string, inside: Rgba, outside: Rgba, label: string) {
+  // A translucent mark is seen over the fill it is painted on.
+  const seen = over(parse(mark), inside);
+  expect(contrast(seen, inside), `${label} against its own fill`).toBeGreaterThanOrEqual(3);
+  expect(contrast(seen, outside), `${label} against the surrounding background`).toBeGreaterThanOrEqual(3);
+}
+
 export async function showTheme(page: Page, url: string, theme: Theme) {
   await page.emulateMedia({ colorScheme: theme.scheme });
   if (page.url() === "about:blank") await page.goto(url);

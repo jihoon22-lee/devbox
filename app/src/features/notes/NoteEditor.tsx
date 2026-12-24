@@ -2,13 +2,16 @@ import type { Extension, StateEffect, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
+import { openExternal } from "../../shell/external";
 import { useToasts } from "../../ui";
 import { usePane } from "../../workbench/pane";
 import { EDITABLE, EditorHost } from "../documents/EditorHost";
 import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
+import { devboxHref } from "./devboxLinks";
 import { noteHost } from "./editor/guard";
 import { start } from "./editor/touch";
+import type { NoteLink } from "./linkTarget";
 import { noteLanguage } from "./markdown/language";
 import { noteKey } from "./notePaths";
 import { type Place, usePlace, usePlaces } from "./notePlace";
@@ -30,6 +33,7 @@ export function NoteEditor({
   layer,
   place: placed,
   onLayerFailed,
+  onFollow,
   goTo,
   arrived: seen = true,
 }: {
@@ -41,6 +45,8 @@ export function NoteEditor({
   /** Where the editor goes together with `layer`. */
   place?: StateEffect<unknown>;
   onLayerFailed?(error: unknown): void;
+  /** A link of the text is opened that does not lead to the web. */
+  onFollow?(link: NoteLink): void;
   /** Goes to a place of the text in the view that stands before the editor. */
   goTo?(at: number): void;
   /** Whether what is on the screen can go to a place yet. */
@@ -50,9 +56,11 @@ export function NoteEditor({
   const key = useMemo(() => noteKey(path), [path]);
   const current = useRef(path);
   const items = useRef(candidates);
+  const followed = useRef(onFollow);
   useEffect(() => {
     current.current = path;
     items.current = candidates;
+    followed.current = onFollow;
   });
   const { focusRequest, holdsFocus } = usePane();
   const [view, setView] = useState<EditorView | null>(null);
@@ -83,6 +91,10 @@ export function NoteEditor({
         docId: () => useDocuments.getState().find(noteKey(current.current))?.id,
         // `EditorHost` tells of the failure.
         leave() {},
+        follow(link) {
+          if (link.kind === "web") void openExternal(link.href);
+          else followed.current?.(link.kind === "devbox" ? { kind: "md", href: devboxHref(link.link) } : link);
+        },
       }),
       wikiCompletion(
         () => items.current,

@@ -3,11 +3,12 @@ import { resolve } from "node:path";
 import { forceParsing } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { ToastHost, TooltipProvider } from "../../ui";
 import { memoryJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
+import { linkAt } from "./editor/links";
 import { NoteView } from "./NoteView";
 import { noteKey } from "./notePaths";
 import { NotesSession } from "./session";
@@ -27,6 +28,8 @@ const textOf = (name: string) =>
 
 beforeEach(() => localStorage.clear());
 afterEach(cleanup);
+const linked = new Set<string>();
+afterAll(() => expect([...linked]).toContain("links.md"));
 
 const editor = () => screen.getByRole("textbox", { name: "노트 편집기", hidden: true });
 const views = () => within(screen.getByRole("group", { name: "노트 보기" }));
@@ -37,6 +40,20 @@ const toggle = (name: string) => fireEvent.click(screen.getByRole("button", { na
 function visitLines(view: EditorView) {
   for (let line = 1; line <= view.state.doc.lines; line++)
     act(() => view.dispatch({ selection: { anchor: view.state.doc.line(line).to }, scrollIntoView: true }));
+}
+
+/** Goes into the first link and out of it again. Answers whether there is one. */
+function visitLink(view: EditorView): boolean {
+  const places = Array.from({ length: view.state.doc.length + 1 }, (_, at) => at);
+  const inside = places.find((at) => linkAt(view.state, at));
+  const beside = places.find((at) => !linkAt(view.state, at));
+  if (inside === undefined || beside === undefined) return false;
+  const bubble = () => view.dom.querySelector(".cm-note-bubble");
+  act(() => view.dispatch({ selection: { anchor: inside } }));
+  expect(bubble()).not.toBeNull();
+  act(() => view.dispatch({ selection: { anchor: beside } }));
+  expect(bubble()).toBeNull();
+  return true;
 }
 
 test.each(readdirSync(AWKWARD).filter((name) => name.endsWith(".md")))("looking at %s writes nothing", async (name) => {
@@ -63,6 +80,7 @@ test.each(readdirSync(AWKWARD).filter((name) => name.endsWith(".md")))("looking 
   for (let round = 0; round < 3; round++) {
     choose("편집");
     visitLines(view);
+    if (visitLink(view)) linked.add(name);
     choose("원문");
     visitLines(view);
     toggle("미리보기 분할");

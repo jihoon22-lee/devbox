@@ -28,10 +28,12 @@ import {
 } from "@codemirror/view";
 import { codeColors } from "../../../ui/code/theme";
 import { documentId, layerFailed, layerSlot } from "../../documents/editorLayer";
+import type { TextLink } from "./links";
 
 export interface NoteHost {
   docId(): string | undefined;
   leave(error: unknown): void;
+  follow(link: TextLink): void;
 }
 
 export const noteHost = Facet.define<NoteHost, NoteHost | undefined>({ combine: (values) => values[0] });

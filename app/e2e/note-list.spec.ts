@@ -111,7 +111,8 @@ test("a link in the preview opens the note it names at its heading", async ({ pa
   await page.getByRole("region", { name: "미리보기" }).getByRole("link", { name: "둘째로" }).click();
 
   const editor = page.locator("[data-pane-target*='성능 30% 개선.md']").getByRole("textbox", { name: "노트 편집기" });
-  const heading = editor.locator(".cm-line", { hasText: "## 둘째" });
+  // Its `##` is hidden while the cursor is elsewhere.
+  const heading = editor.locator(".cm-line", { hasText: /^둘째$/ });
   // How far the heading is from the top of what the editor shows.
   const below = async () => {
     const [line, scroller] = await Promise.all([
