@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 const MAX_ENTRIES: usize = 10_000;
 /// Said with the question: the tool starts these by itself, before anything is sent.
 const SCHEDULED: &str = "저장된 예약은 대화를 열면 지시 없이 스스로 시작합니다.";
+const NO_GUIDE: &str = "Claude Code는 설정 없이 열면 CLAUDE.md도 읽지 않습니다.";
 
 pub fn files(place: &Place<'_>) -> io::Result<TrustFiles> {
     files_within(place, MAX_ENTRIES)
@@ -88,13 +89,16 @@ pub(super) fn files_within(place: &Place<'_>, max_entries: usize) -> io::Result<
     }
 
     let schedule = opened.join(".claude/scheduled_tasks.json");
-    let note = (search.found.contains(&schedule)).then(|| SCHEDULED.to_owned());
+    let scheduled = search.found.contains(&schedule).then_some(SCHEDULED);
     let named = named(place)?;
     search.found.extend(named.there);
+    let without = !named.any;
+    let guide = (without && !search.found.is_empty()).then_some(NO_GUIDE);
+    let note: Vec<&str> = scheduled.into_iter().chain(guide).collect();
     Ok(TrustFiles {
         files: search.found.into_iter().collect(),
-        without: !named.any,
-        note,
+        without,
+        note: (!note.is_empty()).then(|| note.join(" ")),
     })
 }
 

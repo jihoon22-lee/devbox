@@ -210,7 +210,8 @@ async fn a_folder_is_asked_about_before_claude_starts() {
         let files = [".claude/scheduled_tasks.json", ".claude/settings.json"];
         assert_eq!(question["files"], json!(files));
         assert_eq!(question["without"], true);
-        let note = "저장된 예약은 대화를 열면 지시 없이 스스로 시작합니다.";
+        let note = "저장된 예약은 대화를 열면 지시 없이 스스로 시작합니다. \
+             Claude Code는 설정 없이 열면 CLAUDE.md도 읽지 않습니다.";
         assert_eq!(question["note"], note);
         assert_eq!(claude.received(), Vec::<Value>::new());
         let id = start(&client, with(&request, &question, answer)).await;

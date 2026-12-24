@@ -23,6 +23,8 @@ test("new task → approval in terminal → idle → instruct → diff → squas
   await page.getByLabel("제목", { exact: true }).fill("Fix login");
   await page.getByRole("combobox", { name: "도구", exact: true }).click();
   await page.getByRole("option", { name: "Fake", exact: true }).click();
+  // The stub is no Claude Code that can hold a conversation.
+  await page.getByRole("radio", { name: "터미널", exact: true }).check();
   await page.getByLabel("지시문", { exact: true }).fill("fix it");
   // Outside [작업 폴더] the title is the form's only text field: Enter there must not start the task.
   await page.getByRole("radio", { name: "프로젝트", exact: true }).check();

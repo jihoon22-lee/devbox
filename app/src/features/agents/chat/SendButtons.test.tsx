@@ -23,6 +23,15 @@ const instead = () => screen.queryByRole("button", { name: "중단하고 보내�
 const labels = () => screen.getAllByRole("button").map((each) => each.textContent);
 const steered = (id = "t1") => ({ type: "steer", turn: id });
 
+test.each([
+  ["codex", "지금 답변에 이 지시를 보탭니다."],
+  ["claude", "도는 명령이 끝나면 이 지시를 보탭니다. 글만 쓰는 중이면 그 답이 끝난 뒤에 이어집니다."],
+])("what is sent into an answer of %s is said as the tool takes it", async (tool, words) => {
+  const chat = await mount({ state: { ...answering, tool } });
+  chat.type("이것도");
+  expect(steer()).toHaveAttribute("title", words);
+});
+
 test("a text can wait, join the answer, or take its place, in this order", async () => {
   const chat = await mount({ state: answering });
   // All are there before the first letter: none comes then and makes the box narrower.
@@ -37,7 +46,6 @@ test("a text can wait, join the answer, or take its place, in this order", async
   chat.type("이것도");
   expect(labels()).toEqual(["전송 예약 Ctrl+Enter", "지금 개입", "중단하고 보내기"]);
   for (const each of [steer()!, instead()!]) expect(each).not.toHaveAttribute("aria-disabled");
-  expect(steer()).toHaveAttribute("title", "지금 답변에 이 지시를 보탭니다.");
   fireEvent.click(steer()!);
   await chat.sent(1);
   expect(chat.params()).toMatchObject({ content: { type: "text", text: "이것도" }, how: steered() });

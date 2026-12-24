@@ -24,7 +24,11 @@ const COMMON: ToolText = {
   asConfigured: () => undefined,
 };
 /** Only what differs. */
-const OWN: Record<string, Partial<ToolText>> = {};
+const OWN: Record<string, Partial<ToolText>> = {
+  claude: {
+    steer: "도는 명령이 끝나면 이 지시를 보탭니다. 글만 쓰는 중이면 그 답이 끝난 뒤에 이어집니다.",
+  },
+};
 
 /** `tool` is the conversation's (`ChatConversation.tool`). */
 export const toolText = (tool: string): ToolText => ({ ...COMMON, ...OWN[tool] });

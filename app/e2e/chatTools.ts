@@ -18,7 +18,7 @@ export type Received =
   | { what: "instruct" | "steer"; text: string; command: boolean };
 
 export interface ChatTool {
-  name: "synthetic" | "codex";
+  name: "synthetic" | "codex" | "claude";
   /** As the start form names it. */
   profile: string;
   /** Whether it may take a text that begins with `/` for a command, so that the daemon does not send one. */
@@ -151,6 +151,30 @@ function codex({ line }: CodexLine): Received[] {
   return [];
 }
 
+interface ClaudeLine {
+  folder?: string;
+  line?: {
+    type: string;
+    priority?: "later" | "next";
+    message?: { content: { text: string }[] };
+    request?: { subtype: string; hooks?: object | null };
+    response?: { response?: { behavior?: string } };
+  };
+}
+
+function claude({ line }: ClaudeLine): Received[] {
+  if (line?.type === "control_response") return line.response?.response?.behavior ? [{ what: "answer" }] : [];
+  // Only the first `initialize` of a process names hooks.
+  if (line?.request?.hooks) return [{ what: "open" }];
+  if (line?.request?.subtype === "interrupt") return [{ what: "interrupt" }];
+  if (line?.type !== "user") return [];
+  const text = line.message!.content[0]!.text;
+  // Not an instruction: Devbox compacts the context with it.
+  if (text === "/compact") return [];
+  // A text that begins with `/` is never sent as one.
+  return [{ what: line.priority === "next" ? "steer" : "instruct", text, command: text.startsWith("/") }];
+}
+
 export const CHAT_TOOLS: ChatTool[] = [
   {
     name: "synthetic",
@@ -185,6 +209,15 @@ export const CHAT_TOOLS: ChatTool[] = [
       writeFileSync(join(stack.codexHome, "fake.json"), JSON.stringify({ skills: COMMANDS, models: CODEX_MODELS })),
     received: (stack, folder) =>
       linesOf<CodexLine>(join(stack.codexHome, "fake-received.jsonl"), folder).flatMap(codex),
+  },
+  {
+    name: "claude",
+    profile: "Claude Fake",
+    slashText: true,
+    prepare: (stack) =>
+      writeFileSync(join(stack.claudeHome, "fake.json"), JSON.stringify({ words: true, commands: COMMANDS })),
+    received: (stack, folder) =>
+      linesOf<ClaudeLine>(join(stack.claudeHome, "fake-received.jsonl"), folder).flatMap(claude),
   },
 ];
 

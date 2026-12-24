@@ -36,21 +36,25 @@ const selected = async (page: Page) => {
   return (await pane.getAttribute("data-pane-target"))?.slice("agent:".length) as string;
 };
 
-/** These tools hold no conversation: once the daemon has answered, [터미널] is chosen. */
-const terminalChosen = (page: Page) =>
-  expect(startDialog(page).getByRole("radio", { name: "터미널", exact: true })).toBeChecked();
+/**
+ * These tools hold no conversation. One without hooks gets [터미널] by itself; one that looks like Claude Code has
+ * [대화] chosen, cannot start so, and is told by hand.
+ */
+const terminalWay = (page: Page) => startDialog(page).getByRole("radio", { name: "터미널", exact: true });
 
 async function openStart(page: Page) {
   await page.keyboard.press("Control+Shift+N");
-  await expect(startDialog(page).getByLabel("지시문", { exact: true })).toBeFocused();
-  await terminalChosen(page);
+  const instruction = startDialog(page).getByLabel("지시문", { exact: true });
+  await expect(instruction).toBeFocused();
+  await terminalWay(page).check();
+  // Typing goes on where the dialog opened.
+  await instruction.focus();
   return startDialog(page);
 }
 
 async function chooseTool(page: Page, label: string) {
   await startDialog(page).getByRole("combobox", { name: "도구", exact: true }).click();
   await page.getByRole("option", { name: label, exact: true }).click();
-  await terminalChosen(page);
 }
 
 async function chooseFolder(page: Page, path: string) {
@@ -254,10 +258,12 @@ test("failures keep the draft and the files", async ({ page, stack }) => {
   // A missing tool, then a folder that is gone: the draft stays both times, also over a reload.
   let dialog = await openStart(page);
   await chooseTool(page, "missing");
+  await expect(terminalWay(page)).toBeChecked();
   await dialog.getByLabel("지시문", { exact: true }).fill("Keep this draft");
   await dialog.getByRole("button", { name: "시작", exact: true }).click();
   await expect(dialog.getByRole("alert")).toContainText("devbox-e2e-no-such-tool");
   await chooseTool(page, "plain");
+  await expect(terminalWay(page)).toBeChecked();
   await chooseFolder(page, vanished);
   rmSync(vanished, { recursive: true });
   await dialog.getByRole("button", { name: "시작", exact: true }).click();
@@ -323,6 +329,7 @@ test("failures keep the draft and the files", async ({ page, stack }) => {
   // A conversation that cannot be resumed leaves its task and files too.
   dialog = await openStart(page);
   await chooseTool(page, "broken");
+  await terminalWay(page).check();
   await chooseFolder(page, moved);
   await dialog.getByLabel("지시문", { exact: true }).fill("Talk again");
   await dialog.getByRole("button", { name: "시작", exact: true }).click();

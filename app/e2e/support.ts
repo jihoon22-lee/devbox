@@ -60,6 +60,8 @@ export class Stack {
   readonly chatScript = join(this.home, "chat.json");
   /** `CODEX_HOME`, for the tool of the profile "Codex Fake": the user's own is never read. */
   readonly codexHome = join(this.home, "codex");
+  /** `CLAUDE_CONFIG_DIR`, for the tool of the profile "Claude Fake", for the same reason. */
+  readonly claudeHome = join(this.home, "claude");
   private readonly web: ReturnType<typeof endpoints>;
   private readonly workerCache?: ViteCache;
   private ownCache?: ViteCache;
@@ -111,6 +113,8 @@ export class Stack {
       this.env.PATH = `${fakeBin}:${this.env.PATH ?? "/usr/bin:/bin"}`;
       this.env.CODEX_HOME = this.codexHome;
       mkdirSync(this.codexHome);
+      this.env.CLAUDE_CONFIG_DIR = this.claudeHome;
+      mkdirSync(this.claudeHome);
       mkdirSync(join(this.home, "projects/alpha/.git"), { recursive: true });
       mkdirSync(join(this.home, "projects/beta"), { recursive: true });
       writeFileSync(
@@ -139,11 +143,13 @@ export class Stack {
       writeFileSync(this.chatScript, "[]");
       const chat = `python3 ${quoted(resolve("../crates/harness/fixtures/synthetic/tool.py"))} ${quoted(this.chatScript)}`;
       const codex = `python3 -I ${quoted(resolve("../crates/harness/fixtures/codex/fake-codex.py"))}`;
+      const claude = `python3 -I ${quoted(resolve("../crates/harness/fixtures/claude/fake-claude.py"))}`;
       writeFileSync(
         join(config, "config.toml"),
         `[[agents.profiles]]\nid="fake"\nlabel="Fake"\ncommand=${JSON.stringify(command)}\nhooks="claude"\n` +
           `[[agents.profiles]]\nid="chat"\nlabel="Chat Fake"\ncommand=${JSON.stringify(chat)}\nhooks="synthetic"\n` +
-          `[[agents.profiles]]\nid="codex-fake"\nlabel="Codex Fake"\ncommand=${JSON.stringify(codex)}\nhooks="codex"\n`,
+          `[[agents.profiles]]\nid="codex-fake"\nlabel="Codex Fake"\ncommand=${JSON.stringify(codex)}\nhooks="codex"\n` +
+          `[[agents.profiles]]\nid="claude-fake"\nlabel="Claude Fake"\ncommand=${JSON.stringify(claude)}\nhooks="claude"\n`,
       );
       if (options.runtime) this.runtime = new RuntimeResources(this.instance, this.env);
     } catch (error) {
