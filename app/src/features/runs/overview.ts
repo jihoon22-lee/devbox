@@ -15,6 +15,15 @@ export const shortId = (id: string) => id.slice(0, 8);
 
 export const processLabel = (run: Run) => (run.pid == null ? `실행 ID ${run.id}` : `PID ${run.pid}`);
 
+/** What the active pane shows, so that its row can be marked. */
+export interface ActiveRow {
+  runId?: string;
+  /** The project and definition of that run. */
+  projectId?: string;
+  defId?: string;
+  containerId?: string;
+}
+
 export interface OwnerProject {
   id: string;
   name: string;

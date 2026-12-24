@@ -144,8 +144,8 @@ test("a container without a project keeps its one log while the scope changes", 
 });
 
 test.each([
-  ["cliMissing", "Docker CLI가 설치되어 있지 않습니다."],
-  ["daemonUnavailable", "Docker 데몬을 사용할 수 없습니다."],
+  ["cliMissing", "Docker가 설치되어 있지 않습니다."],
+  ["daemonUnavailable", "Docker가 답하지 않습니다."],
 ] as const)("a container pane without Docker (%s) says Docker's reason", async (reason, text) => {
   const wire = new RunWire();
   wire.dockerMissing = reason;

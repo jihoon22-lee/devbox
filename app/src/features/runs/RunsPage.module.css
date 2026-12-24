@@ -51,11 +51,15 @@
   margin: var(--space-3) var(--space-2) var(--space-1);
   font-size: var(--text-sm);
 }
-.otherContainers > summary {
+.otherContainers > summary,
+.containerGroup > summary {
   margin: var(--space-3) var(--space-2) var(--space-1);
   font-size: var(--text-sm);
   color: var(--fg-muted);
   cursor: pointer;
+}
+.containerGroup > summary small {
+  font-weight: normal;
 }
 .listGroups small,
 .muted {

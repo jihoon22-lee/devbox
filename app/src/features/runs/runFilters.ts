@@ -15,13 +15,18 @@ export const useRunFilters = create<RunFilter & { set(patch: Partial<RunFilter>)
   clear: () => set(none),
 }));
 
+const keySet = () =>
+  create<{ keys: ReadonlySet<string>; toggle(key: string): void }>()((set) => ({
+    keys: new Set(),
+    toggle: (key) =>
+      set(({ keys }) => {
+        const next = new Set(keys);
+        if (!next.delete(key)) next.add(key);
+        return { keys: next };
+      }),
+  }));
+
 /** The rows whose other runs are shown, by `rowKey`: they stay open across scopes. */
-export const useExpandedRows = create<{ keys: ReadonlySet<string>; toggle(key: string): void }>()((set) => ({
-  keys: new Set(),
-  toggle: (key) =>
-    set(({ keys }) => {
-      const next = new Set(keys);
-      if (!next.delete(key)) next.add(key);
-      return { keys: next };
-    }),
-}));
+export const useExpandedRows = keySet();
+/** The container groups the user folded: they stay folded across scopes. */
+export const useFoldedGroups = keySet();

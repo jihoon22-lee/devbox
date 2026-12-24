@@ -10,7 +10,7 @@ export function DataTable<T>({
   rows: T[];
   columns: { key: string; title: string; render: (row: T) => ReactNode }[];
   rowKey: (row: T) => string;
-  rowProps?: (row: T) => { [name: `data-${string}`]: string };
+  rowProps?: (row: T) => { title?: string; [name: `data-${string}`]: string };
   label: string;
 }) {
   return (

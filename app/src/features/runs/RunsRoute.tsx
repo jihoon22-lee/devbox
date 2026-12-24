@@ -16,19 +16,20 @@ import { AddProjectAction, useNoRegisteredProjects } from "../projects/AddProjec
 import { useOptionalProjectData, useProjectList } from "../projects/ProjectData";
 import { type Scope, scopeOf, useCurrentProject } from "../projects/store";
 import { ChooseOwner } from "./ChooseOwner";
-import { type ActiveRow, ContainerList } from "./ContainerList";
+import { ContainerSection, containerView, useContainers } from "./ContainerSection";
 import { DefineDialog } from "./DefineDialog";
 import type { RowHandlers } from "./DefinitionRow";
 import { OverviewSections } from "./OverviewSections";
-import { rowKey } from "./overview";
+import { type ActiveRow, rowKey } from "./overview";
 import { RunFilters } from "./RunFilters";
 import { RunSuggestions } from "./RunSuggestions";
 import s from "./RunsPage.module.css";
 import { useRunFilters } from "./runFilters";
-import { clockText, unavailableText } from "./runPresentation";
+import { clockText } from "./runPresentation";
 import { useRunReveal } from "./runReveal";
 import { useSystemMetrics } from "./systemMetrics";
 import { openSystem } from "./systemView";
+import { UnitSection, unitView, useUnits } from "./UnitSection";
 import { UnreadOwners } from "./UnreadOwners";
 import { useOverview } from "./useOverview";
 import { useRunActions } from "./useRunActions";
@@ -112,7 +113,11 @@ export function RunsRoute() {
   const filtered = !!(filter.text || filter.state || filter.kind);
   const overview = useOverview(scope, filter);
   const collapsed = useLayout(isListCollapsed);
-  const containers = useRpcQuery("runtime.containers", {}, { enabled: !collapsed, refetchInterval: 5000 });
+  // Another type's filter reads neither of them.
+  const showContainers = !filter.kind || filter.kind === "container";
+  const showUnits = !filter.kind || filter.kind === "unit";
+  const containers = useContainers(!collapsed && showContainers);
+  const units = useUnits(!collapsed && showUnits);
 
   const shared = useOptionalProjectData();
   // Outside the shell's provider the same list is read directly.
@@ -168,30 +173,33 @@ export function RunsRoute() {
     if (list.current) list.current.scrollTop = 0;
   }, [scope]);
 
-  // Containers until 12.8: all of them, the project's first, or those confirmed to have no project.
-  const read = containers.data;
-  const unlinkedItems = read?.items.filter((item) => !item.projectId) ?? [];
-  const shownContainers =
-    filter.kind && filter.kind !== "container"
-      ? undefined
-      : scope.kind !== "unlinked"
-        ? read
-        : read && !read.projectsUnavailable && unlinkedItems.length
-          ? { ...read, items: unlinkedItems }
-          : undefined;
-  const rows = overview.data?.rows.length ?? 0;
-  const noMatch =
-    filtered &&
-    (filter.kind === "unit" ||
-      (filter.kind === "container"
-        ? !!read && !shownContainers?.items.length
-        : !!overview.data && !overview.error && rows === 0));
+  const containerRows = containerView(containers.data, scope, filter.text, filter.state);
+  const unitRows = unitView(units.data, scope, filter.text, filter.state);
+  // Of each kind on show: whether its read ended, whether it missed something, and how many rows it has.
+  const kinds = [
+    filter.kind !== "container" &&
+      filter.kind !== "unit" && {
+        ended: !!overview.data && !overview.error,
+        missed: !!overview.data?.unavailable.length,
+        count: overview.data?.rows.length ?? 0,
+      },
+    showContainers && {
+      ended: !!containers.state,
+      // Without Docker there is no container to miss.
+      missed: (containers.state !== "read" && containers.state !== "notInstalled") || containerRows.unknown,
+      count: containerRows.primary.length + containerRows.others.length,
+    },
+    showUnits && {
+      ended: !!(units.data || units.error || units.unavailable),
+      missed: !!(units.error || units.unavailable || units.data?.truncated) || unitRows.unknown,
+      count: unitRows.rows.length,
+    },
+  ].filter((kind) => !!kind);
+  const none = kinds.every((kind) => kind.ended && !kind.count);
+  const noMatch = filtered && none;
+  // Said only of what was read: Docker that is missing has its own line.
   const nothingUnlinked =
-    scope.kind === "unlinked" &&
-    !filtered &&
-    !!read?.available &&
-    !read.projectsUnavailable &&
-    unlinkedItems.length === 0;
+    scope.kind === "unlinked" && !filtered && none && containers.state === "read" && !kinds.some((kind) => kind.missed);
 
   return (
     <div className={s.list} ref={list} onClickCapture={unmark}>
@@ -226,19 +234,6 @@ export function RunsRoute() {
           </Banner>
         ))}
       <UnreadOwners unread={overview.unread} projects={projects} onRetry={overview.retry} />
-      {containers.isError && (
-        <Banner
-          tone="warn"
-          actions={
-            <Button size="sm" onClick={() => void containers.refetch()}>
-              다시 불러오기
-            </Button>
-          }
-        >
-          컨테이너 목록을 불러오지 못했습니다.
-        </Banner>
-      )}
-      {read && !read.available && <Banner tone="info">{unavailableText(read.reason)}</Banner>}
       {detect && (
         <RunSuggestions
           items={suggestions.data}
@@ -260,7 +255,7 @@ export function RunsRoute() {
       {noMatch && (
         <div className={s.muted}>
           <p>
-            {overview.data?.unavailable.length
+            {kinds.some((kind) => kind.missed)
               ? "읽은 곳에는 조건에 맞는 항목이 없습니다."
               : "조건에 맞는 항목이 없습니다."}
           </p>
@@ -287,13 +282,19 @@ export function RunsRoute() {
             handlers={handlers}
           />
         )}
-        <ContainerList
-          result={shownContainers}
-          projectId={projectId}
-          activeId={active.containerId}
-          busy={actions.busy}
-          onAction={actions.containerAction}
-        />
+        {showContainers && (
+          <ContainerSection
+            read={containers}
+            view={containerRows}
+            scope={scope}
+            filtered={!!(filter.text || filter.state)}
+            projects={projects}
+            activeId={active.containerId}
+            busy={actions.busy}
+            onAction={actions.containerAction}
+          />
+        )}
+        {showUnits && <UnitSection read={units} view={unitRows} projects={projects} />}
       </div>
       {choosing && (
         <ChooseOwner

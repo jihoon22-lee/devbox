@@ -11,6 +11,7 @@ import type {
   ScheduleStatus,
   Suggestion,
   UnavailableOwner,
+  UnitsResult,
 } from "../../rpc/gen/rpc";
 import { ProjectWire } from "../projects/test-wire";
 export const serviceDefinition: Definition = {
@@ -67,6 +68,11 @@ export class RunWire extends ProjectWire {
   /** Set to say that Docker cannot be asked. */
   dockerMissing?: ContainerUnavailableReason;
   historyFails = false;
+  /** `runtime.containers` fails with this code. */
+  containersError?: string;
+  units: UnitsResult = { available: true, items: [], projectsUnavailable: false, truncated: false };
+  /** `observe.units` fails with this code. */
+  unitsError?: string;
   trust: DefinitionList["trust"] = "not_required";
   suggestions: Suggestion[] = [];
   projectsUnavailable = false;
@@ -130,7 +136,20 @@ export class RunWire extends ProjectWire {
         }
         result = { rev: this.rev, items: this.history };
         break;
+      case "observe.units":
+        if (this.unitsError) {
+          const error = { code: this.unitsError };
+          queueMicrotask(() => this.deliver({ type: "response", id: request.id, error }));
+          return;
+        }
+        result = this.units;
+        break;
       case "runtime.containers":
+        if (this.containersError) {
+          const error = { code: this.containersError };
+          queueMicrotask(() => this.deliver({ type: "response", id: request.id, error }));
+          return;
+        }
         result = this.dockerMissing
           ? { available: false, reason: this.dockerMissing, items: [], projectsUnavailable: false }
           : { available: true, items: this.containers, projectsUnavailable: this.projectsUnavailable };

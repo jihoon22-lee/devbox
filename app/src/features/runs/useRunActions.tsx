@@ -1,7 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useRef, useState } from "react";
 import { RpcError } from "../../rpc/client";
-import type { ContainerInfo, Definition, DefinitionList, Run, RunOwner } from "../../rpc/gen/rpc";
+import type {
+  ContainerActionParams,
+  ContainerInfo,
+  Definition,
+  DefinitionList,
+  Run,
+  RunOwner,
+} from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { pacersOf, useRpcMutation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
@@ -9,6 +16,7 @@ import { readRuntimeList } from "../../rpc/runtimePages";
 import { Banner, ConfirmDialog, useToasts } from "../../ui";
 import { isProjectTrustError, useProjectTrust } from "../projects/useProjectTrust";
 import { DefineDialog } from "./DefineDialog";
+import { containerStateLabel } from "./dockerText";
 import { requestRunStopUndo } from "./RunStopUndo";
 import { liveRun } from "./runPresentation";
 
@@ -167,11 +175,28 @@ export function useRunActions(
     parts.push("기존 실행 로그와 이미 실행 중인 프로세스는 유지됩니다.");
     return parts.join(" ");
   };
+  const readContainers = () => qc.invalidateQueries({ queryKey: ["runtime.containers"] });
+  // A refusal means that the list is old: it is read at once, whatever the reason.
+  const act = async (params: ContainerActionParams) => {
+    try {
+      const result = await container.mutateAsync(params);
+      await readContainers();
+      return result;
+    } catch (error) {
+      void readContainers();
+      throw error;
+    }
+  };
+  /** What a refusal for a changed container adds: the state it is in now. */
+  const stateNow = (failure: RpcError) => {
+    const state = (failure.detail as { state?: unknown } | undefined)?.state;
+    return failure.code === "runtime.container_changed" && typeof state === "string"
+      ? ` 지금은 ${containerStateLabel(state)}입니다.`
+      : "";
+  };
   const containerAction = (kind: "start" | "stop" | "restart", row: ContainerInfo) =>
     void perform(async () => {
-      if (kind === "stop" && row.state !== "running") return;
-      const result = await container.mutateAsync({ id: row.id, action: kind, expect: { state: row.state } });
-      await qc.invalidateQueries({ queryKey: ["runtime.containers"] });
+      const result = await act({ id: row.id, action: kind, expect: { state: row.state } });
       useToasts.getState().push({
         tone: "info",
         title: `${row.name} ${kind === "stop" ? "중지됨" : kind === "start" ? "시작됨" : "재시작됨"}`,
@@ -179,8 +204,7 @@ export function useRunActions(
           ? {
               undo: () =>
                 void perform(async () => {
-                  await container.mutateAsync(result.undo!);
-                  await qc.invalidateQueries({ queryKey: ["runtime.containers"] });
+                  await act(result.undo!);
                 }),
             }
           : {}),
@@ -212,7 +236,12 @@ export function useRunActions(
     busy: busy || trust.pending,
     feedback: (
       <>
-        {error && <Banner tone="danger">{messageText(error.code, error.detail, error.diagnosticId)}</Banner>}
+        {error && (
+          <Banner tone="danger">
+            {messageText(error.code, error.detail, error.diagnosticId)}
+            {stateNow(error)}
+          </Banner>
+        )}
         {notice && <Banner tone="warn">{notice}</Banner>}
         {trust.notice && <Banner tone="warn">{trust.notice}</Banner>}
         {trust.dialog}

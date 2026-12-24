@@ -1,10 +1,18 @@
 import type { AgentTask, Overview, OverviewGroup, OverviewRow, PortInfo } from "../../rpc/gen/rpc";
 import { DataTable } from "../../ui/DataTable";
 import type { Scope } from "../projects/store";
-import type { ActiveRow } from "./ContainerList";
 import { DefinitionActions, DefinitionName, type RowHandlers } from "./DefinitionRow";
 import { LiveRunActions, LiveRunName } from "./LiveRuns";
-import { type OwnerProject, ownerKey, rowKey, rowNames, runLine, scheduleLine, shownNext } from "./overview";
+import {
+  type ActiveRow,
+  type OwnerProject,
+  ownerKey,
+  rowKey,
+  rowNames,
+  runLine,
+  scheduleLine,
+  shownNext,
+} from "./overview";
 import s from "./RunsPage.module.css";
 import { useExpandedRows } from "./runFilters";
 import { runPlace } from "./runPresentation";

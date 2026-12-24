@@ -1,11 +1,4 @@
-import type {
-  AgentTask,
-  ContainerUnavailableReason,
-  Run,
-  RunFolder,
-  RunState,
-  ScheduleOutcome,
-} from "../../rpc/gen/rpc";
+import type { AgentTask, Run, RunFolder, RunState, ScheduleOutcome } from "../../rpc/gen/rpc";
 import { shortFolder } from "../../shell/homePath";
 export const liveRun = (run?: Run) => !!run && ["starting", "running", "restarting"].includes(run.state);
 export const runStateLabel: Record<RunState, string> = {
@@ -43,10 +36,6 @@ export const scheduleResultLabel: Record<ScheduleOutcome, string> = {
   skippedMissed: "지난 예약 건너뜀",
   skippedTrust: "승인 필요로 건너뜀",
 };
-/** Why Docker cannot be asked about containers. */
-export const unavailableText = (reason?: ContainerUnavailableReason) =>
-  reason === "cliMissing" ? "Docker CLI가 설치되어 있지 않습니다." : "Docker 데몬을 사용할 수 없습니다.";
-
 /** The folder a run started in, in words. Undefined when it is not known. */
 export function runPlace(
   folder: RunFolder | undefined,
