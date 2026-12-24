@@ -38,8 +38,17 @@ fn layout() -> (TempDir, PathBuf) {
     (keep, root)
 }
 
+fn text(root: &Path, file: &str, text: &str) {
+    write(root, file);
+    fs::write(root.join(file), text).expect("file");
+}
+
 fn whole_git(root: &Path, level: &str) {
-    write(root, &format!("{level}/.git/HEAD"));
+    text(
+        root,
+        &format!("{level}/.git/HEAD"),
+        "ref: refs/heads/main\n",
+    );
     dir(root, &format!("{level}/.git/objects"));
     dir(root, &format!("{level}/.git/refs"));
 }
@@ -111,22 +120,82 @@ fn the_search_ends_where_the_tool_ends() {
 
 #[test]
 fn a_git_folder_that_is_not_one_is_passed() {
-    let past = |arrange: fn(&Path)| {
+    let below_a_whole_one = |arrange: fn(&Path)| {
         after(|root| {
             whole_git(root, "o");
             arrange(root);
         })
     };
-    assert_eq!(past(|root| dir(root, "o/m/.git")), HOOKS);
-    assert_eq!(past(|root| write(root, "o/m/.git/HEAD")), HOOKS);
-    assert_eq!(
-        past(|root| {
-            write(root, "o/m/.git/HEAD");
-            dir(root, "o/m/.git/objects");
-        }),
-        HOOKS
-    );
-    assert_eq!(past(|root| write(root, "o/m/.jj")), HOOKS);
+    let empty: fn(&Path) = |root| dir(root, "o/m/.git");
+    let no_head: fn(&Path) = |root| {
+        dir(root, "o/m/.git/objects");
+        dir(root, "o/m/.git/refs");
+    };
+    let file_jj: fn(&Path) = |root| write(root, "o/m/.jj");
+    for arrange in [empty, no_head, file_jj] {
+        assert_eq!(below_a_whole_one(arrange), HOOKS);
+        assert_eq!(after(arrange), &HOOKS[2..]);
+    }
+}
+
+/// `agy` 1.6.3 ends at some of these and git at none, so the level is searched and the search
+/// goes on upwards.
+#[test]
+fn a_git_folder_with_a_head_that_is_not_surely_whole_only_widens_the_search() {
+    let head: fn(&Path) = |root| text(root, "o/m/.git/HEAD", "ref: refs/heads/main\n");
+    let no_refs: fn(&Path) = |root| {
+        whole_git(root, "o/m");
+        fs::remove_dir(root.join("o/m/.git/refs")).expect("refs");
+    };
+    let no_objects: fn(&Path) = |root| {
+        whole_git(root, "o/m");
+        fs::remove_dir(root.join("o/m/.git/objects")).expect("objects");
+    };
+    let refs_is_a_file: fn(&Path) = |root| {
+        whole_git(root, "o/m");
+        fs::remove_dir(root.join("o/m/.git/refs")).expect("refs");
+        write(root, "o/m/.git/refs");
+    };
+    let common: fn(&Path) = |root| {
+        whole_git(root, "o/m");
+        text(root, "o/m/.git/commondir", "../elsewhere\n");
+    };
+    let empty_head: fn(&Path) = |root| {
+        whole_git(root, "o/m");
+        text(root, "o/m/.git/HEAD", "");
+    };
+    let odd_head: fn(&Path) = |root| {
+        whole_git(root, "o/m");
+        text(root, "o/m/.git/HEAD", "hello\n");
+    };
+    let folder_head: fn(&Path) = |root| {
+        whole_git(root, "o/m");
+        fs::remove_file(root.join("o/m/.git/HEAD")).expect("HEAD");
+        dir(root, "o/m/.git/HEAD");
+    };
+    for (name, arrange) in [
+        ("only HEAD", head),
+        ("no refs", no_refs),
+        ("no objects", no_objects),
+        ("refs is a file", refs_is_a_file),
+        ("commondir", common),
+        ("empty HEAD", empty_head),
+        ("odd HEAD", odd_head),
+        ("HEAD is a folder", folder_head),
+    ] {
+        assert_eq!(after(arrange), &HOOKS[1..], "nothing above, {name}");
+        let above = after(|root| {
+            whole_git(root, "o");
+            arrange(root);
+        });
+        assert_eq!(above, HOOKS, "a repository above, {name}");
+    }
+    let detached = after(|root| {
+        whole_git(root, "o");
+        whole_git(root, "o/m");
+        text(root, "o/m/.git/HEAD", &format!("{}\n", "a1".repeat(20)));
+    });
+    assert_eq!(detached, &HOOKS[1..]);
 }
 
 #[test]

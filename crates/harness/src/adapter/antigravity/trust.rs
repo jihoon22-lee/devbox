@@ -1,7 +1,7 @@
 //! Which files of a folder `agy` would run. It runs them over ACP without asking and cannot be
 //! opened without them, so a file missed here is a program that runs unasked.
 
-use crate::adapter::checkout::{Seen, present, seen};
+use crate::adapter::checkout::{Seen, present, seen, small_file};
 use crate::adapter::found::Found;
 use crate::adapter::{Place, TrustFiles};
 use std::fs;
@@ -106,23 +106,40 @@ fn repository(level: &Path) -> io::Result<Seen> {
     })
 }
 
-/// A `.git` file, or a folder with `HEAD`, `objects` and `refs`. An empty one is passed by git and
-/// by the tool.
+/// A `.git` file, or a whole `.git` folder. An empty one and one without `HEAD` are passed by git
+/// and by the tool. One with a `HEAD` that is not surely whole may end the tool's search, so it
+/// ends ours no more than a link that cannot be followed.
 fn git(git: &Path) -> io::Result<Seen> {
     let there = seen(git)?;
     if there != Seen::There || !is_dir(git)? {
         return Ok(there);
     }
-    let mut all = Seen::There;
-    for (name, folder) in [("HEAD", false), ("objects", true), ("refs", true)] {
-        let path = git.join(name);
-        match seen(&path)? {
-            Seen::There if is_dir(&path)? == folder => {}
-            Seen::Unsure => all = Seen::Unsure,
-            _ => return Ok(Seen::Absent),
-        }
+    let head = git.join("HEAD");
+    if seen(&head)? == Seen::Absent {
+        return Ok(Seen::Absent);
     }
-    Ok(all)
+    let folder = |name: &str| -> io::Result<bool> {
+        let path = git.join(name);
+        Ok(seen(&path)? == Seen::There && is_dir(&path)?)
+    };
+    let whole = folder("objects")?
+        && folder("refs")?
+        && seen(&git.join("commondir"))? == Seen::Absent
+        && plain_head(&head)?;
+    Ok(if whole { Seen::There } else { Seen::Unsure })
+}
+
+/// A branch or a commit. What cannot be read is not one.
+fn plain_head(head: &Path) -> io::Result<bool> {
+    if seen(head)? != Seen::There {
+        return Ok(false);
+    }
+    let Ok(Some(bytes)) = small_file(head) else {
+        return Ok(false);
+    };
+    let text = bytes.trim_ascii();
+    Ok(text.starts_with(b"ref: refs/")
+        || matches!(text.len(), 40 | 64) && text.iter().all(u8::is_ascii_hexdigit))
 }
 
 fn is_dir(path: &Path) -> io::Result<bool> {
