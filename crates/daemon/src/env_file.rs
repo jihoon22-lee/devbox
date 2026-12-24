@@ -329,6 +329,14 @@ mod tests {
     }
 
     #[test]
+    fn the_wrappers_folder_is_never_captured() {
+        // The file wins over a unit's `Environment=`, so it must not carry this name.
+        let name = devbox_runtime::launch::SAVED_FOLDER_ENV;
+        let raw = format!("PATH=/usr/bin\0{name}=/elsewhere\0");
+        assert_eq!(capture_env(raw.as_bytes()), "PATH=\"/usr/bin\"\n");
+    }
+
+    #[test]
     fn decodes_unquoted_and_single_quoted_environment_file_values() {
         assert_eq!(
             env_path("# comment\nPATH=/usr/local/bin:/usr/bin\n").as_deref(),

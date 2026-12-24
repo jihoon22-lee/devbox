@@ -170,6 +170,55 @@ async fn graph_rejects_windows_command_templates_reserved_env_and_locked_secrets
 }
 
 #[tokio::test]
+async fn a_definition_cannot_name_the_wrappers_folder() {
+    let f = Fixture::new().await;
+    let name = crate::launch::SAVED_FOLDER_ENV;
+    let as_variable = TaskDef {
+        id: "bad".into(),
+        command: "true".into(),
+        env: [(name.into(), "/elsewhere".into())].into(),
+        ..Default::default()
+    };
+    let as_secret = TaskDef {
+        id: "bad".into(),
+        command: "true".into(),
+        secrets: vec![name.into()],
+        ..Default::default()
+    };
+    for (def, expected) in [
+        (as_variable, "invalid or reserved execution environment"),
+        (as_secret, "invalid secret name"),
+    ] {
+        f.runs
+            .define(DefineRun {
+                expected: None,
+                owner: None,
+                project_id: Some(f.project.clone()),
+                save_to: SaveTo::ThisPc,
+                def: RunDef::Task(def),
+            })
+            .await
+            .expect("define");
+        let result = f
+            .runs
+            .authorize_run_graph(&StartRun {
+                owner: None,
+                project_id: Some(f.project.clone()),
+                id: "bad".into(),
+                worktree: None,
+            })
+            .await
+            .map(|graph| graph.nodes);
+        match result {
+            Err(devbox_protocol::Fail::Domain(RuntimeError::DefInvalid { reason, .. })) => {
+                assert_eq!(reason, expected);
+            }
+            other => panic!("{expected}: {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
 async fn graph_preflights_the_complete_child_argv_before_any_dependency() {
     let f = Fixture::new().await;
     f.define("first", "true", SaveTo::ThisPc).await;
