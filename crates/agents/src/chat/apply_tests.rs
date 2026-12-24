@@ -237,6 +237,7 @@ async fn a_request_names_what_it_asks_for() {
     let question = ChatAsk::Question {
         text: "어느 쪽인가요?".into(),
         fields: vec![],
+        asker: None,
     };
     f.apply("a", vec![ask("q", question)]).await;
     let note = f.task("a").await.attention.expect("note");
