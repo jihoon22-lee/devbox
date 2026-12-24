@@ -1,5 +1,6 @@
 //! What Devbox reads before it starts Antigravity.
 
+mod calls;
 mod trust;
 
 #[cfg(test)]
@@ -7,13 +8,15 @@ mod trust_tests;
 
 pub use trust::{NOTE as TRUST_NOTE, files as trust_files};
 
-use crate::adapter::acp::{self, ErrorReply, Initialized, NotTaken, Part, Session, SessionReply};
+use crate::adapter::acp::{
+    self, Call, ErrorReply, Initialized, NotTaken, Part, Session, SessionReply,
+};
 use crate::adapter::{
     Adapter, ChatFeatures, FailReason, FolderSettings, Open, Place, Saved, Support, SupportItem,
     Tool, TrustFiles,
 };
 use crate::model::{Applies, PermissionChoice, ReportedPermission, SettingKey};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -273,5 +276,29 @@ impl Part for Antigravity {
             Some(500..=599) => FailReason::Server,
             _ => FailReason::Other,
         })
+    }
+
+    fn shape(&self, name: &str, input: &Map<String, Value>) -> Option<Call> {
+        calls::shape(name, input)
+    }
+
+    fn idle(&self, field: &str) -> bool {
+        matches!(
+            field,
+            "toolSummary" | "WaitMsBeforeAsync" | "NotificationTimeoutSeconds"
+        )
+    }
+
+    fn whole_diffs(&self) -> bool {
+        false
+    }
+
+    fn exit(&self, output: &Map<String, Value>) -> Option<i32> {
+        let code = output.get("exit_code")?.as_i64()?;
+        i32::try_from(code).ok()
+    }
+
+    fn output(&self, text: String) -> String {
+        calls::output(text)
     }
 }

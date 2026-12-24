@@ -1,0 +1,334 @@
+//! Tool calls and plans, shown as items of the common model.
+
+use super::Session;
+use super::part::{Call, Change, StepState};
+use super::wire::{ToolCall, ToolDiff};
+use crate::adapter::diff::{fragment, hunk};
+use crate::adapter::{Event, ItemUpdate, Step, TurnEnd};
+use crate::model::text::{clean, patch, short_id, visible};
+use crate::model::{ChatFile, ChatFileChange, ChatItemBody, ChatOutput, ItemStatus};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+/// How many calls are followed at once.
+const MAX_CALLS: usize = 200;
+
+/// A call that is not over.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct Held {
+    /// The tool's, shortened.
+    id: String,
+    key: String,
+    turn: String,
+    name: Option<String>,
+    title: Option<String>,
+    /// What was last shown, within the limits of an item and without output.
+    body: Option<ChatItemBody>,
+}
+
+impl Session {
+    pub(super) fn call(&mut self, step: &mut Step, call: ToolCall) {
+        let id = short_id(&call.id);
+        let at = self.state.turns.calls.iter().position(|held| held.id == id);
+        let held = match at {
+            Some(at) => {
+                self.close_shown_text(step);
+                self.state.turns.calls.remove(at)
+            }
+            // What is not known is only new when the tool says so.
+            None => {
+                if !call.new || !self.content(step) {
+                    return;
+                }
+                self.close_text(step);
+                if self.state.turns.calls.len() >= MAX_CALLS {
+                    return;
+                }
+                let (key, turn) = self.next_key();
+                Held {
+                    id,
+                    key,
+                    turn: turn.unwrap_or_default(),
+                    name: None,
+                    title: None,
+                    body: None,
+                }
+            }
+        };
+        let place = at.unwrap_or(self.state.turns.calls.len());
+        if let Some(held) = self.tell_call(step, held, call) {
+            self.state.turns.calls.insert(place, held);
+        }
+    }
+
+    /// Tells what a line changes. Returns the call unless it is over.
+    fn tell_call(&mut self, step: &mut Step, mut held: Held, call: ToolCall) -> Option<Held> {
+        held.name = call.name.clone().or(held.name);
+        held.title = call.title.clone().or(held.title);
+        let status = call.status.as_deref().unwrap_or("in_progress");
+        let completed = status == "completed";
+        let over = completed || status == "failed";
+        let input = call.input.as_ref();
+        let given = input.is_some_and(|input| input.keys().any(|field| !self.part.idle(field)));
+        // Still on its way: nothing to show yet.
+        if status == "pending" && !given && held.body.is_none() && call.diffs.is_empty() {
+            return Some(held);
+        }
+        let mut body = match self.chosen(&held, &call, given, completed) {
+            Chosen::Before(body) => body,
+            Chosen::New(new) => {
+                let mut body = self.item_body(new);
+                body.bound();
+                body
+            }
+        };
+        let changed = held.body.as_ref() != Some(&body);
+        held.body = Some(body.clone());
+        let mut status = if completed {
+            ItemStatus::Done
+        } else if over {
+            ItemStatus::Failed
+        } else {
+            ItemStatus::Running
+        };
+        if over {
+            status = self.finish(&mut body, &call, status);
+        }
+        let plan = matches!(body, ChatItemBody::Plan { .. });
+        body.end(status);
+        if over || changed {
+            body.bound();
+            step.events.push(Event::Item(ItemUpdate {
+                key: held.key.clone(),
+                turn: Some(held.turn.clone()),
+                open: !over && !plan,
+                body,
+            }));
+        }
+        (!over).then(|| {
+            // Kept as it is while under way, to compare the next line with.
+            if let Some(body) = &mut held.body {
+                body.end(ItemStatus::Running);
+            }
+            held
+        })
+    }
+
+    /// The first of these that fits.
+    fn chosen(&self, held: &Held, call: &ToolCall, given: bool, completed: bool) -> Chosen {
+        let diffs = &call.diffs;
+        if !diffs.is_empty() && (completed || self.part.whole_diffs()) {
+            return Chosen::New(files(diffs, hunk));
+        }
+        if !given
+            && diffs.is_empty()
+            && let Some(before) = &held.body
+        {
+            return Chosen::Before(before.clone());
+        }
+        let name = held.name.as_deref();
+        let empty = Map::new();
+        let input = call.input.as_ref().unwrap_or(&empty);
+        if let Some(shaped) = name.and_then(|name| self.part.shape(name, input)) {
+            // An earlier line may have shown the diff of the whole file.
+            return match &held.body {
+                Some(before @ ChatItemBody::Files { .. }) if completed => {
+                    Chosen::Before(before.clone())
+                }
+                _ => Chosen::New(shaped),
+            };
+        }
+        if name.is_none()
+            && let Some(line) = input.get("command").and_then(Value::as_str)
+        {
+            return Chosen::New(Call::Command {
+                line: line.into(),
+                folder: input.get("cwd").and_then(Value::as_str).map(str::to_owned),
+            });
+        }
+        if !diffs.is_empty() {
+            return Chosen::New(files(diffs, fragment));
+        }
+        Chosen::New(Call::Tool {
+            name: held
+                .name
+                .clone()
+                .or_else(|| held.title.clone())
+                .unwrap_or_default(),
+            server: None,
+            input: Value::Object(input.clone()),
+        })
+    }
+
+    /// The call as an item that is under way.
+    fn item_body(&self, call: Call) -> ChatItemBody {
+        let status = ItemStatus::Running;
+        match call {
+            Call::Command { line, folder } => ChatItemBody::Command {
+                command: visible(&line),
+                folder: folder
+                    .filter(|folder| !folder.is_empty())
+                    .map(|folder| visible(&self.absolute(folder))),
+                output: ChatOutput::default(),
+                exit_code: None,
+                status,
+            },
+            Call::Files(changes) => {
+                let mut joined: Vec<Change> = Vec::new();
+                for change in changes {
+                    let path = self.absolute(change.path);
+                    match joined.iter_mut().find(|file| file.path == path) {
+                        Some(file) => file.diff.push_str(&change.diff),
+                        None => joined.push(Change { path, ..change }),
+                    }
+                }
+                let files = joined.into_iter().map(|change| ChatFile {
+                    path: visible(&change.path),
+                    change: change.kind,
+                    diff: patch(&change.diff),
+                    left_out: 0,
+                });
+                ChatItemBody::Files {
+                    files: files.collect(),
+                    more: 0,
+                    status,
+                }
+            }
+            Call::Tool {
+                name,
+                server,
+                input,
+            } => {
+                let empty = input.is_null() || input.as_object().is_some_and(Map::is_empty);
+                // Strings and numbers of a parsed input always serialize.
+                let input = if empty {
+                    String::new()
+                } else {
+                    serde_json::to_string_pretty(&input).unwrap_or_default()
+                };
+                ChatItemBody::Tool {
+                    name: visible(&name),
+                    server: server.map(|server| visible(&server)),
+                    input: visible(&input),
+                    output: ChatOutput::default(),
+                    status,
+                }
+            }
+            Call::Plan(steps) => ChatItemBody::Plan {
+                text: plan_text(&steps),
+            },
+        }
+    }
+
+    /// Relative to the conversation's folder. The tool reads `~` as the home folder.
+    fn absolute(&self, path: String) -> String {
+        if path.starts_with('~') {
+            return path;
+        }
+        let joined = self.state.open.folder.join(&path);
+        joined.to_str().map(str::to_owned).unwrap_or(path)
+    }
+
+    /// Adds what only the last line says, and returns the status it ends with.
+    fn finish(&self, body: &mut ChatItemBody, call: &ToolCall, status: ItemStatus) -> ItemStatus {
+        let raw = call.output.as_ref();
+        let said = if call.said.is_empty() {
+            raw.and_then(Value::as_str).unwrap_or_default().to_owned()
+        } else {
+            call.said.join("\n")
+        };
+        match body {
+            ChatItemBody::Command {
+                output, exit_code, ..
+            } => {
+                output.text = clean(&self.part.output(said));
+                *exit_code = raw
+                    .and_then(Value::as_object)
+                    .and_then(|raw| self.part.exit(raw));
+                if exit_code.is_some_and(|code| code != 0) {
+                    return ItemStatus::Failed;
+                }
+            }
+            ChatItemBody::Tool { output, .. } => output.text = clean(&said),
+            ChatItemBody::Files { files, .. } => {
+                if status == ItemStatus::Done
+                    && self.part.created(&said)
+                    && let Some(file) = files.first_mut()
+                {
+                    file.change = ChatFileChange::Add;
+                }
+            }
+            _ => {}
+        }
+        status
+    }
+
+    /// The plan of the protocol, one for each turn.
+    pub(super) fn plan(&mut self, step: &mut Step, steps: &[(String, StepState)]) {
+        if !self.content(step) {
+            return;
+        }
+        self.past_trouble(step);
+        let turn = self.state.turns.turn.clone();
+        let mut body = ChatItemBody::Plan {
+            text: plan_text(steps),
+        };
+        body.bound();
+        step.events.push(Event::Item(ItemUpdate {
+            key: format!("{}/plan", turn.as_deref().unwrap_or_default()),
+            turn,
+            open: false,
+            body,
+        }));
+    }
+
+    /// Closes the calls a turn leaves. A command may outlive an answer, and ends later.
+    pub(super) fn end_calls(&mut self, step: &mut Step, end: &TurnEnd) {
+        let completed = *end == TurnEnd::Completed;
+        self.state.turns.calls.retain(|held| {
+            let command = matches!(held.body, Some(ChatItemBody::Command { .. }));
+            if completed && command {
+                return true;
+            }
+            // A plan is never open, and what was not shown has nothing to close.
+            if !matches!(held.body, None | Some(ChatItemBody::Plan { .. })) {
+                step.events.push(Event::Closed {
+                    key: held.key.clone(),
+                    status: ItemStatus::Stopped,
+                });
+            }
+            false
+        });
+    }
+}
+
+enum Chosen {
+    /// The body of an earlier line, as it was shown.
+    Before(ChatItemBody),
+    New(Call),
+}
+
+fn files(diffs: &[ToolDiff], diff: fn(&str, &str) -> String) -> Call {
+    let changes = diffs.iter().map(|changed| Change {
+        path: changed.path.clone(),
+        kind: match changed.old {
+            Some(_) => ChatFileChange::Edit,
+            None => ChatFileChange::Add,
+        },
+        diff: diff(changed.old.as_deref().unwrap_or_default(), &changed.new),
+    });
+    Call::Files(changes.collect())
+}
+
+fn plan_text(steps: &[(String, StepState)]) -> String {
+    let lines = steps.iter().map(|(text, state)| {
+        let mark = match state {
+            StepState::Open => "[ ]",
+            StepState::Running => "[~]",
+            StepState::Done => "[x]",
+        };
+        format!("{mark} {text}")
+    });
+    clean(&lines.collect::<Vec<_>>().join("\n"))
+}

@@ -1,10 +1,11 @@
 //! The lines of the Agent Client Protocol, as far as they are read, and those written. Every field
 //! is read on its own: one that is missing or of another type is not there, and the rest counts.
 
+use super::part::StepState;
 use super::turn::Voice;
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 /// The longest request id that is sent back.
@@ -55,9 +56,9 @@ pub(super) enum Update {
         message: Option<String>,
         content: Content,
     },
-    /// A new tool call.
-    Call,
-    Plan,
+    /// `tool_call` and `tool_call_update`.
+    Call(Box<ToolCall>),
+    Plan(Vec<(String, StepState)>),
     Compaction {
         status: Option<String>,
         error: Option<String>,
@@ -70,6 +71,60 @@ pub(super) enum Update {
         size: Option<u64>,
     },
     Commands(Vec<AvailableCommand>),
+}
+
+/// One line about a tool call. What it does not say is as it was.
+pub(super) struct ToolCall {
+    /// A `tool_call`, not an update.
+    pub new: bool,
+    pub id: String,
+    pub name: Option<String>,
+    pub title: Option<String>,
+    pub status: Option<String>,
+    /// `rawInput` only: some tools write the same elsewhere too.
+    pub input: Option<Map<String, Value>>,
+    pub output: Option<Value>,
+    /// The texts of its `content`.
+    pub said: Vec<String>,
+    pub diffs: Vec<ToolDiff>,
+}
+
+pub(super) struct ToolDiff {
+    pub path: String,
+    /// `None` for a new file.
+    pub old: Option<String>,
+    pub new: String,
+}
+
+fn call(fields: &Fields, new: bool) -> Option<ToolCall> {
+    let mut said = Vec::new();
+    let mut diffs = Vec::new();
+    let content: Vec<Box<RawValue>> = field(fields, "content").unwrap_or_default();
+    for part in content.iter().filter_map(|part| read::<Fields>(part)) {
+        match field::<String>(&part, "type").as_deref() {
+            Some("content") => said.extend(field::<String>(&object(&part, "content"), "text")),
+            Some("diff") => {
+                let path = field(&part, "path");
+                let new = field(&part, "newText");
+                if let (Some(path), Some(new)) = (path, new) {
+                    let old = field(&part, "oldText");
+                    diffs.push(ToolDiff { path, old, new });
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(ToolCall {
+        new,
+        id: field(fields, "toolCallId")?,
+        name: field(fields, "name"),
+        title: field(fields, "title"),
+        status: field(fields, "status"),
+        input: field(fields, "rawInput"),
+        output: field(fields, "rawOutput"),
+        said,
+        diffs,
+    })
 }
 
 /// The content of a chunk.
@@ -102,8 +157,18 @@ fn update(mut fields: Fields) -> Option<Update> {
     match kind.as_str() {
         "agent_message_chunk" => chunk(Voice::Answer),
         "agent_thought_chunk" => chunk(Voice::Thinking),
-        "tool_call" => Some(Update::Call),
-        "plan" => Some(Update::Plan),
+        "tool_call" => Some(Update::Call(Box::new(call(&fields, true)?))),
+        "tool_call_update" => Some(Update::Call(Box::new(call(&fields, false)?))),
+        "plan" => {
+            let entries: Vec<Box<RawValue>> = field(&fields, "entries")?;
+            let entries = entries.iter().filter_map(|entry| {
+                let entry: Fields = read(entry)?;
+                let status: Option<String> = field(&entry, "status");
+                let state = StepState::of(status.as_deref());
+                Some((field(&entry, "content")?, state))
+            });
+            Some(Update::Plan(entries.collect()))
+        }
         "compaction_update" => Some(Update::Compaction {
             status: field(&fields, "status"),
             // A text, or an object that has one.

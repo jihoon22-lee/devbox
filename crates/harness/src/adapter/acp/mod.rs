@@ -1,12 +1,15 @@
 //! The Agent Client Protocol: JSON-RPC lines over pipes, one process per conversation. What a
 //! tool does differently is its [`Part`].
 
+mod items;
 mod open;
 mod part;
 mod settings;
 mod turn;
 mod wire;
 
+#[cfg(test)]
+mod items_tests;
 #[cfg(test)]
 mod open_tests;
 #[cfg(test)]
@@ -19,7 +22,7 @@ mod settings_tests;
 mod turn_tests;
 
 pub(in crate::adapter) use open::recall;
-pub(in crate::adapter) use part::{NotTaken, Part, Retry};
+pub(in crate::adapter) use part::{Call, Change, NotTaken, Part, Retry, StepState};
 pub(in crate::adapter) use wire::{
     AvailableCommand, ErrorReply, Initialized, SIGN_IN, SessionReply,
 };

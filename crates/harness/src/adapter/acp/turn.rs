@@ -1,5 +1,6 @@
 //! A turn: the instruction that goes out, what comes in while it runs and how it ends.
 
+use super::items::Held;
 use super::part::{NotTaken, Retry};
 use super::wire::{self, Content, ErrorReply, Update};
 use super::{MAX_MESSAGE, Phase, Session, message};
@@ -54,7 +55,7 @@ pub(super) struct Turns {
     pub closing: bool,
     sent: Vec<Sent>,
     /// The key of the open turn.
-    turn: Option<String>,
+    pub turn: Option<String>,
     last_turn: u64,
     /// Numbers the items of the open turn.
     last_item: u64,
@@ -63,6 +64,8 @@ pub(super) struct Turns {
     compaction: Option<String>,
     /// The notice of another try is open.
     retrying: bool,
+    /// The tool calls that are not over. A command may be of an earlier turn.
+    pub calls: Vec<Held>,
 }
 
 impl Session {
@@ -141,7 +144,7 @@ impl Session {
     }
 
     /// Content of a turn has come. `false` without an instruction: it is left out.
-    fn content(&mut self, step: &mut Step) -> bool {
+    pub(super) fn content(&mut self, step: &mut Step) -> bool {
         if self.state.turns.sent.is_empty() {
             return false;
         }
@@ -158,7 +161,7 @@ impl Session {
         true
     }
 
-    fn next_key(&mut self) -> (String, Option<String>) {
+    pub(super) fn next_key(&mut self) -> (String, Option<String>) {
         self.state.turns.last_item += 1;
         let turn = self.state.turns.turn.clone();
         let number = self.state.turns.last_item;
@@ -186,7 +189,7 @@ impl Session {
         self.item(step, false, body);
     }
 
-    fn close_text(&mut self, step: &mut Step) {
+    pub(super) fn close_text(&mut self, step: &mut Step) {
         let Some(text) = self.state.turns.text.take() else {
             return;
         };
@@ -201,8 +204,17 @@ impl Session {
         }
     }
 
+    /// What is not content closes a shown text, but does not show that a kept error was not the
+    /// end.
+    pub(super) fn close_shown_text(&mut self, step: &mut Step) {
+        let text = self.state.turns.text.as_ref();
+        if text.is_some_and(|text| text.trouble.is_none()) {
+            self.close_text(step);
+        }
+    }
+
     /// Content beside texts leaves an open text open, but not a kept error.
-    fn past_trouble(&mut self, step: &mut Step) {
+    pub(super) fn past_trouble(&mut self, step: &mut Step) {
         let text = self.state.turns.text.as_ref();
         if text.is_some_and(|text| text.trouble.is_some()) {
             self.close_text(step);
@@ -216,11 +228,8 @@ impl Session {
                 message,
                 content,
             } => self.chunk(step, voice, message.as_deref(), content),
-            Update::Call | Update::Plan => {
-                if self.content(step) {
-                    self.close_text(step);
-                }
-            }
+            Update::Call(call) => self.call(step, *call),
+            Update::Plan(steps) => self.plan(step, &steps),
             Update::Compaction { status, error } => {
                 if self.content(step) {
                     self.past_trouble(step);
@@ -473,6 +482,7 @@ impl Session {
         if self.state.turns.retrying {
             self.end_retry(step);
         }
+        self.end_calls(step, &end);
         if let Some(turn) = self.state.turns.turn.take() {
             step.events.push(Event::TurnEnded { turn, end });
         }

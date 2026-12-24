@@ -2,7 +2,7 @@
 
 use super::wire::{AvailableCommand, ErrorReply, Initialized, SIGN_IN, SessionReply};
 use crate::adapter::{FailReason, Open, Tool};
-use crate::model::ReportedPermission;
+use crate::model::{ChatFileChange, ReportedPermission};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
@@ -12,6 +12,45 @@ pub(in crate::adapter) enum NotTaken {
     Refused,
     /// It never reached the conversation.
     Returned,
+}
+
+/// A tool call in the tool's own words: nothing is escaped here, and paths may be relative.
+pub(in crate::adapter) enum Call {
+    Command {
+        line: String,
+        folder: Option<String>,
+    },
+    Files(Vec<Change>),
+    Tool {
+        name: String,
+        server: Option<String>,
+        input: Value,
+    },
+    Plan(Vec<(String, StepState)>),
+}
+
+pub(in crate::adapter) struct Change {
+    pub path: String,
+    pub kind: ChatFileChange,
+    pub diff: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::adapter) enum StepState {
+    Open,
+    Running,
+    Done,
+}
+
+impl StepState {
+    /// From the word the protocol and both tools use.
+    pub(in crate::adapter) fn of(status: Option<&str>) -> Self {
+        match status {
+            Some("completed") => Self::Done,
+            Some("in_progress") => Self::Running,
+            _ => Self::Open,
+        }
+    }
 }
 
 /// What a line says of another try.
@@ -96,5 +135,29 @@ pub(in crate::adapter) trait Part: Tool {
     /// What the `_meta` of a `session_info_update` says about another try.
     fn retry(&self, _meta: Option<&RawValue>) -> Retry {
         Retry::Same
+    }
+    /// A call of a tool that has a form of its own here. `None`: the general rules.
+    fn shape(&self, _name: &str, _input: &Map<String, Value>) -> Option<Call> {
+        None
+    }
+    /// An input field that says nothing about what will happen.
+    fn idle(&self, _field: &str) -> bool {
+        false
+    }
+    /// The diffs of a call that is not over hold the whole file, not only the replaced pieces.
+    fn whole_diffs(&self) -> bool {
+        true
+    }
+    /// The exit code in the raw output of a finished call.
+    fn exit(&self, _output: &Map<String, Value>) -> Option<i32> {
+        None
+    }
+    /// The output of a finished command.
+    fn output(&self, text: String) -> String {
+        text
+    }
+    /// The text of a finished write says that the file is new.
+    fn created(&self, _said: &str) -> bool {
+        false
     }
 }

@@ -1,5 +1,6 @@
 //! What Devbox reads and sets before it starts OpenCode.
 
+mod calls;
 mod environment;
 mod own;
 mod trust;
@@ -15,7 +16,7 @@ pub use environment::environment;
 pub use trust::files as trust_files;
 
 use crate::adapter::acp::{
-    self, AvailableCommand, ErrorReply, Initialized, NotTaken, Part, Retry, SIGN_IN, Session,
+    self, AvailableCommand, Call, ErrorReply, Initialized, NotTaken, Part, Retry, SIGN_IN, Session,
 };
 use crate::adapter::{
     Adapter, ChatFeatures, FailReason, FolderSettings, Helper, Open, Place, Saved, Support,
@@ -275,6 +276,23 @@ impl Part for OpenCode {
             }
             _ => Retry::Same,
         }
+    }
+
+    fn shape(&self, name: &str, input: &Map<String, Value>) -> Option<Call> {
+        calls::shape(name, input)
+    }
+
+    fn idle(&self, field: &str) -> bool {
+        matches!(field, "cwd" | "timeout")
+    }
+
+    fn exit(&self, output: &Map<String, Value>) -> Option<i32> {
+        let code = output.get("metadata")?.get("exit")?.as_i64()?;
+        i32::try_from(code).ok()
+    }
+
+    fn created(&self, said: &str) -> bool {
+        said.starts_with("Created")
     }
 }
 
