@@ -39,6 +39,29 @@ send '{"hook_event_name":"Stop","last_assistant_message":"done"}'
 while read -r answer; do send '{"hook_event_name":"Stop","last_assistant_message":"done"}'; done
 `;
 
+const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+
+// The paths are written in: a run's command may see the fake `bin` without the fixture HOME.
+const fakeDocker = (calls: string) => `#!/bin/sh
+printf '%s\\n' "$*" >> ${quote(calls)}
+if [ "$1" = "ps" ]; then exit 0; fi
+echo "owned fixture: Docker unavailable" >&2
+exit 1
+`;
+
+// Only the listing of the user's services is answered here, so that no name of this PC's units reaches a
+// screen or a trace. Everything else is about units a test made, and goes to the real systemctl.
+const fakeSystemctl = (calls: string) => `#!/bin/sh
+for arg do
+  if [ "$arg" = "--type=service,timer" ]; then
+    printf '%s\\n' "$*" >> ${quote(calls)}
+    echo '[]'
+    exit 0
+  fi
+done
+exec /usr/bin/systemctl "$@"
+`;
+
 type FixtureChild = ChildProcess & { sessionOwner?: ProcessIdentity };
 
 const quoted = (path: string) => `'${path.replaceAll("'", "'\\''")}'`;
@@ -104,12 +127,9 @@ export class Stack {
       mkdirSync(fakeBin);
       this.tmux = new TmuxDiagnostics(this.home, this.instance, this.env);
       this.tmux.install(fakeBin);
-      // Every browser fixture may navigate to Runs; never query the host Docker.
-      writeFileSync(
-        join(fakeBin, "docker"),
-        '#!/bin/sh\nif [ "$1" = "ps" ]; then exit 0; fi\necho "owned fixture: Docker unavailable" >&2\nexit 1\n',
-        { mode: 0o700 },
-      );
+      // Every browser fixture may navigate to Runs; never query the host's Docker or list its user services.
+      writeFileSync(join(fakeBin, "docker"), fakeDocker(join(this.home, "docker-calls")), { mode: 0o700 });
+      writeFileSync(join(fakeBin, "systemctl"), fakeSystemctl(join(this.home, "systemctl-calls")), { mode: 0o700 });
       this.env.PATH = `${fakeBin}:${this.env.PATH ?? "/usr/bin:/bin"}`;
       this.env.CODEX_HOME = this.codexHome;
       mkdirSync(this.codexHome);
@@ -160,6 +180,17 @@ export class Stack {
       if (options.runtime) this.runtime = new RuntimeResources(this.instance, this.env);
     } catch (error) {
       rmSync(this.home, { recursive: true, force: true });
+      throw error;
+    }
+  }
+  /** The arguments of each call to a fake so far, one line per call. Of `systemctl`, only the listings. */
+  calls(program: "docker" | "systemctl"): string[] {
+    try {
+      return readFileSync(join(this.home, `${program}-calls`), "utf8")
+        .split("\n")
+        .filter(Boolean);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw error;
     }
   }
