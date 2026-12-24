@@ -49,6 +49,10 @@ const BLOCKS = new Set([
   "ProcessingInstructionBlock",
   "LinkReference",
 ]);
+const HTML_BLOCKS = new Set(["HTMLBlock", "CommentBlock", "ProcessingInstructionBlock"]);
+const MARKED = /^(ATXHeading|SetextHeading)\d$|^(BulletList|OrderedList|Blockquote)$/;
+/** The marks a line of a heading, a list or a quote begins with, a task box among them. */
+const MARKS = /^[ \t]*(?:(?:(?:#{1,6}|[-+*]|\d{1,9}[.)])(?:[ \t]+|$)(?:\[[ xX]\](?:[ \t]+|$))?|>[ \t]*)[ \t]*)*/;
 const INLINE = new Set(["InlineCode", "Link", "Image", "Autolink", "URL"]);
 /** The HTML blocks that a blank line does not end: what starts one and what ends it. */
 const OPEN_HTML: [RegExp, RegExp][] = [
@@ -60,13 +64,18 @@ const OPEN_HTML: [RegExp, RegExp][] = [
 ];
 
 /**
- * Where a link or a picture goes. In code, front matter, a table or HTML, or before its first
- * character: below that block, after a blank line. In inline code or a link: after it. In a fence
- * that is never closed: before its opening line. Else at the cursor. Selected text stays.
+ * Where a link or a picture goes. With no cursor placed: a paragraph of its own at the end.
+ * In code, front matter, a table or HTML, or before its first character: below that block, after a
+ * blank line. So too before a heading, a list or a quote, or inside its marks. In inline code or a
+ * link: after it. In a fence that is never closed: before its opening line. Else at the cursor.
+ * Selected text stays.
  */
 export function linkChange(state: EditorState, link: string): ChangeSpec {
   const { doc } = state;
-  const at = state.selection.main.to;
+  const { main } = state.selection;
+  // From 14.10 the field `placed` says this exactly.
+  const unplaced = main.empty && main.head === 0;
+  const at = unplaced ? doc.length : main.to;
   const text = doc.toString();
   const lineBlank = (number: number) => number < 1 || number > doc.lines || !doc.line(number).text.trim();
   const below = (end: number) => {
@@ -97,9 +106,8 @@ export function linkChange(state: EditorState, link: string): ChangeSpec {
       const source = text.slice(from, to).trimStart();
       const open =
         top.from === node.from &&
-        (node.name === "FencedCode"
-          ? node.node.getChildren("CodeMark").length < 2
-          : OPEN_HTML.some(([start, end]) => start.test(source) && !end.test(source)));
+        ((node.name === "FencedCode" && node.node.getChildren("CodeMark").length < 2) ||
+          (HTML_BLOCKS.has(node.name) && OPEN_HTML.some(([start, end]) => start.test(source) && !end.test(source))));
       if (open) blocks.push(before(from));
       else if (at <= to) {
         let end = top.to + front;
@@ -109,6 +117,25 @@ export function linkChange(state: EditorState, link: string): ChangeSpec {
     },
   });
   if (blocks[0]) return blocks[0];
+  if (unplaced) {
+    let last = doc.lines;
+    while (last && lineBlank(last)) last -= 1;
+    return last ? { from: doc.line(last).to, insert: `\n\n${link}` } : { from: 0, insert: link };
+  }
+
+  // A heading, a list or a quote is never broken: its marks stay at the start of their lines.
+  const here = doc.lineAt(at);
+  const marks = MARKS.exec(here.text)?.[0] ?? "";
+  // A mark that needs a space after it is not yet done at its own end (`-¦`).
+  const inMarks = at - here.from < marks.length || (at - here.from === marks.length && /[#\-+*.)\]]$/.test(marks));
+  for (let block = tree.topNode.firstChild; block; block = block.nextSibling) {
+    const from = block.from + front;
+    let end = block.to + front;
+    while (end > from && text[end - 1] === "\n") end -= 1;
+    if (!MARKED.test(block.name) || at < doc.lineAt(from).from || at > end) continue;
+    const underline = block.name.startsWith("Setext") && here.number === doc.lineAt(end).number;
+    if (at <= from || inMarks || underline) return below(end);
+  }
 
   let to = inline ?? at;
   const line = doc.lineAt(to);

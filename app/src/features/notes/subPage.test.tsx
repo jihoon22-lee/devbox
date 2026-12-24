@@ -33,7 +33,11 @@ test.each([
   ["at the cursor", "앞¦ 뒤", "앞[새](a/b.md) 뒤"],
   ["after the selected text, which stays", "앞 ¦고른 글¦ 뒤", "앞 고른 글[새](a/b.md) 뒤"],
   ["below a fence", "```\nco¦de\n```\n뒤", "```\ncode\n```\n\n[새](a/b.md)\n\n뒤"],
-  ["below a fence from before its first character", "¦```\ncode\n```", "```\ncode\n```\n\n[새](a/b.md)"],
+  [
+    "below a fence from before its first character",
+    "글\n\n¦```\ncode\n```\n뒤",
+    "글\n\n```\ncode\n```\n\n[새](a/b.md)\n\n뒤",
+  ],
   ["below a fence from the end of its closing line", "```\ncode\n```¦\n", "```\ncode\n```\n\n[새](a/b.md)\n"],
   ["below a table", "| a |\n| - |\n| ¦1 |\n\n뒤", "| a |\n| - |\n| 1 |\n\n[새](a/b.md)\n\n뒤"],
   ["below front matter", "---\nta¦g: 1\n---\n본문", "---\ntag: 1\n---\n\n[새](a/b.md)\n\n본문"],
@@ -51,6 +55,35 @@ test.each([
   ["after a link", "a [이¦름](x.md) b", "a [이름](x.md)[새](a/b.md) b"],
   ["after a wiki link", "a [[노¦트]] b", "a [[노트]][새](a/b.md) b"],
   ["apart from a `!` that would make it a picture", "좋아!¦", "좋아! [새](a/b.md)"],
+  [
+    "at the cursor below indented code that reads as an open comment",
+    "글\n\n    <!-- x\n\n뒤 문단\n\n끝¦",
+    "글\n\n    <!-- x\n\n뒤 문단\n\n끝[새](a/b.md)",
+  ],
+  [
+    "at the cursor below indented code that reads as a script",
+    "    <script src=a>\n\n# 제목\n\n끝¦",
+    "    <script src=a>\n\n# 제목\n\n끝[새](a/b.md)",
+  ],
+  ["to the end when no cursor was placed", "¦# 제목\n\n끝\n", "# 제목\n\n끝\n\n[새](a/b.md)\n"],
+  ["into an empty note", "¦", "[새](a/b.md)"],
+  [
+    "before a fence left open at the end when no cursor was placed",
+    "¦글\n\n```\ncode",
+    "글\n\n[새](a/b.md)\n\n```\ncode",
+  ],
+  ["below a heading from before it", "글\n\n¦# 제목\n뒤", "글\n\n# 제목\n\n[새](a/b.md)\n\n뒤"],
+  ["below a heading from inside its marks", "#¦# 제목", "## 제목\n\n[새](a/b.md)"],
+  ["at the cursor at the start of a heading's text", "## ¦제목", "## [새](a/b.md)제목"],
+  ["at the cursor in a heading's text", "# 제¦목", "# 제[새](a/b.md)목"],
+  ["below an underlined heading from its underline", "제목\n=¦=\n뒤", "제목\n==\n\n[새](a/b.md)\n\n뒤"],
+  ["below the list from before a mark", "- a\n¦- b\n- c", "- a\n- b\n- c\n\n[새](a/b.md)"],
+  ["below the list from right after a dash", "-¦ a", "- a\n\n[새](a/b.md)"],
+  ["below the list from before a task box", "- ¦[ ] 일", "- [ ] 일\n\n[새](a/b.md)"],
+  ["below the list from inside a number", "1¦. a", "1. a\n\n[새](a/b.md)"],
+  ["at the cursor in a list item's text", "- ¦a", "- [새](a/b.md)a"],
+  ["below the quote from inside its marks", "> a\n¦> b\n\n뒤", "> a\n> b\n\n[새](a/b.md)\n\n뒤"],
+  ["below the quote from before its first mark", "글\n\n¦> a", "글\n\n> a\n\n[새](a/b.md)"],
 ])("the link goes %s", (_, before, after) => {
   expect(put(before)).toBe(after);
 });
@@ -95,7 +128,9 @@ test("the folder of a sub-page is the parent's name", () => {
 
 const parent = "장애.md";
 const child = "장애/새 점검 2.md";
-const linked = "[새 점검](장애/새%20점검%202.md)부모 글";
+const link = "[새 점검](장애/새%20점검%202.md)";
+// No cursor was placed: the link goes to the end.
+const linked = `부모 글\n\n${link}`;
 let wire: NotesWire;
 let answer: () => void;
 
@@ -134,7 +169,7 @@ const answered = () => act(async () => answer());
 /** Something typed right before the link goes in: one undo must not take it along. */
 const typeBeforeCursor = () =>
   act(() => view().dispatch({ changes: { from: 0, insert: "앞" }, selection: { anchor: 1 }, userEvent: "input.type" }));
-const typed = `앞${linked}`;
+const typed = `앞${link}부모 글`;
 
 async function ask() {
   showNotes(wire);
@@ -164,13 +199,9 @@ test("the link names the note the daemon made, which opens as a normal tab; one 
 
 test("a parent another window took keeps its text; [링크 다시 넣기] puts the link in once", async () => {
   await ask();
-  const key = noteKey(parent);
-  const leaseId = parentDoc()!.leaseId!;
-  await wire.docs.call("documents.take", { key, policy: { kind: "note" }, windowId: "popout-note-1" });
-  act(() => wire.emit("documents.lease_lost", { key, leaseId }));
-  await waitFor(() => expect(parentDoc()?.state).toBe("ReadOnly"));
+  await takeAway();
   await answered();
-  expect(await screen.findByText("‘장애/새 점검 2’을 만들었지만 링크를 넣지 못했습니다.")).toBeVisible();
+  expect(await screen.findByText("‘장애/새 점검 2’ 노트를 만들었지만 링크를 넣지 못했습니다.")).toBeVisible();
   expect(parentDoc()?.text).toBe("부모 글");
   expect(childTab()).toBeUndefined();
   const again = note().getByRole("button", { name: "링크 다시 넣기" });
@@ -200,6 +231,70 @@ test("a parent behind another tab still gets the link, once", async () => {
   await waitFor(() => expect(view().state.doc.toString()).toBe(typed));
   act(() => void undo(view()));
   expect(view().state.doc.toString()).toBe("앞부모 글");
+});
+
+test("a parent renamed while the note is made gets the link from its new place", async () => {
+  await ask();
+  const from = noteKey(parent);
+  const to = noteKey("운영/장애.md");
+  wire.docs.move(from, to);
+  act(() => wire.emit("documents.moved", { from, to }));
+  const moved = () => Object.values(useDocuments.getState().docs).find((d) => keyId(d.key) === keyId(to));
+  await waitFor(() => expect(moved()).toBeDefined());
+  await answered();
+  await waitFor(() => expect(moved()?.text).toBe("부모 글\n\n[새 점검](../장애/새%20점검%202.md)"));
+});
+
+test("a parent closed and opened again as another document is left alone until asked", async () => {
+  await ask();
+  const first = parentDoc()!;
+  act(() => {
+    useDocuments.getState().close(first.key);
+    useDocuments.getState().open(first.key, first.policy);
+  });
+  await waitFor(() => expect(parentDoc()?.state).toBe("Clean"));
+  expect(parentDoc()?.id).not.toBe(first.id);
+  await answered();
+  const again = await screen.findByRole("button", { name: "링크 다시 넣기" });
+  expect(parentDoc()?.text).toBe("부모 글");
+  await waitFor(() => expect(again).toBeEnabled());
+  await userEvent.click(again);
+  await waitFor(() => expect(parentDoc()?.text).toBe(linked));
+});
+
+/** Another window takes the parent over. */
+async function takeAway() {
+  const key = noteKey(parent);
+  const leaseId = parentDoc()!.leaseId!;
+  await wire.docs.call("documents.take", { key, policy: { kind: "note" }, windowId: "popout-note-1" });
+  act(() => wire.emit("documents.lease_lost", { key, leaseId }));
+  await waitFor(() => expect(parentDoc()?.state).toBe("ReadOnly"));
+}
+
+test("a hidden parent another window took keeps its text", async () => {
+  wire.docs.write(noteKey("다른.md"), "다른 글");
+  await ask();
+  const { id } = parentDoc()!;
+  act(() => void openTarget(noteTarget("다른.md")));
+  await waitFor(() => expect(activeEditors.get(id)).toBeUndefined());
+  await takeAway();
+  await answered();
+  act(() => void openTarget(noteTarget(parent)));
+  expect(await screen.findByRole("button", { name: "링크 다시 넣기" })).toBeDisabled();
+  expect(parentDoc()?.text).toBe("부모 글");
+});
+
+test("a parent locked while the dialog is open sends nothing and says why", async () => {
+  showNotes(wire);
+  await userEvent.click(await screen.findByRole("button", { name: "장애" }, { timeout: 15_000 }));
+  const add = await screen.findByRole("button", { name: "하위 페이지 추가" });
+  await waitFor(() => expect(add).toBeEnabled());
+  await userEvent.click(add);
+  const dialog = within(screen.getByRole("dialog", { name: "하위 페이지 추가" }));
+  await takeAway();
+  await userEvent.type(dialog.getByRole("textbox", { name: "제목" }), "새 점검{Enter}");
+  expect(await dialog.findByRole("alert")).toHaveTextContent("다른 창에서 편집 중입니다.");
+  expect(wire.requests("notes.create")).toEqual([]);
 });
 
 test("a refused creation keeps the dialog and the title", async () => {

@@ -205,7 +205,7 @@ export function useSubPage(path: string, popout: boolean, onOpen: (path: string)
           </>
         }
       >
-        ‘{childFolder(entry.child)}’을 만들었지만 링크를 넣지 못했습니다.
+        ‘{childFolder(entry.child)}’ 노트를 만들었지만 링크를 넣지 못했습니다.
       </Banner>
     ));
 

@@ -180,7 +180,7 @@ test("a sub-page is made below a note and the parent's link opens it", async ({ 
   await expect.poll(() => existsSync(join(vault, child))).toBe(true);
   await expect
     .poll(() => readFileSync(join(vault, "장애.md"), "utf8"), { timeout: 10_000 })
-    .toBe("[성능 30% 개선](장애/성능%2030%25%20개선.md)부모 글\n");
+    .toBe("부모 글\n\n[성능 30% 개선](장애/성능%2030%25%20개선.md)\n");
 
   await page.getByRole("tab", { name: /장애/ }).first().click();
   await pane("장애.md").getByRole("button", { name: "미리보기 분할" }).click();
