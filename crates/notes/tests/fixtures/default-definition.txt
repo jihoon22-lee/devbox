@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "ops",
+  "fields": [
+    { "key": "status", "type": "status", "name": "상태", "options": [
+      { "value": "todo", "name": "할 일" },
+      { "value": "doing", "name": "진행 중" },
+      { "value": "done", "name": "완료" }
+    ] }
+  ],
+  "views": [
+    { "id": "all", "name": "전체", "type": "table", "columns": ["status"], "filters": [], "sort": [] },
+    { "id": "kanban", "name": "상태별", "type": "board", "groupBy": "status", "filters": [], "sort": [] }
+  ]
+}

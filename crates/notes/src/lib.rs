@@ -7,11 +7,18 @@ pub mod attachments;
 mod code_spans;
 mod daily;
 mod daily_ops;
+// Nothing calls the reader of a definition yet: the index and the database views do.
+#[allow(dead_code)]
+mod definition;
+#[allow(dead_code)]
+mod definition_json;
 mod response_append;
 mod response_journal;
 mod response_model;
 pub use response_model::*;
 pub mod frontmatter;
+#[allow(dead_code)]
+mod ids;
 mod index;
 mod insert;
 mod insert_model;
@@ -39,6 +46,10 @@ mod updates;
 mod vault;
 
 pub use daily::{SUMMARY_END, replace_summary, summary_start};
+pub use definition::{
+    Choice, Definition, DefinitionProblem, Dir, Field, FieldType, Filter, Op, ProblemKind, Sort,
+    View, ViewType,
+};
 use devbox_protocol::{Done, Exporter, method, topic};
 pub use index::{NOTES_SCHEMA, NoSink, NoteSink, SinkNote};
 pub use insert_model::*;
@@ -111,6 +122,8 @@ pub(crate) type R<T> = Result<T, devbox_protocol::Fail<NotesError>>;
 mod daily_guard_tests;
 #[cfg(test)]
 mod daily_tests;
+#[cfg(test)]
+mod definition_tests;
 #[cfg(test)]
 mod fixture;
 #[cfg(test)]
