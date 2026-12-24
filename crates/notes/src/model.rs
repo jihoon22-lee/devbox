@@ -174,7 +174,8 @@ pub struct Templates {
     pub items: Vec<TemplateItem>,
 }
 
-/// Published only when the index actually changed (memory counter rev).
+/// Published when the index changed or the tree's completeness flipped, then with empty `paths`
+/// if nothing else did. `rev` is a memory counter.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct NotesChanged {
     pub rev: String,

@@ -37,6 +37,7 @@ mod support_bundle;
 mod system;
 mod tools_routes;
 mod trust;
+mod vault_real;
 mod windows_broker;
 pub mod windows_observation;
 mod windows_observe;

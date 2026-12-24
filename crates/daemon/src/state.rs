@@ -1,7 +1,8 @@
+use super::vault_real::VaultReal;
 use devbox_core::{Db, Hub, Paths};
 use devbox_projects::ProjectsService;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How long `system.info` waits for the disk of the vault: new terminals and the startup
@@ -32,8 +33,7 @@ pub struct Services {
     pub secrets: Arc<devbox_secrets::SecretsService>,
     pub documents: Arc<devbox_documents::DocumentsService>,
     pub notes: Arc<devbox_notes::NotesService>,
-    /// The vault's real folder as last seen, for a disk that does not answer in time.
-    pub(super) vault_real: Arc<Mutex<Option<String>>>,
+    pub(super) vault_real: VaultReal,
     pub search: Arc<devbox_search::SearchService>,
     pub activity: Arc<devbox_activity::ActivityService>,
     pub runs: Arc<devbox_runtime::RuntimeService>,
@@ -53,22 +53,15 @@ impl Services {
     /// [`Self::notes_vault`] with symbolic links followed; `None` when it is not found.
     pub(super) async fn notes_vault_real(&self) -> Option<String> {
         let vault = self.notes_vault()?.to_path_buf();
-        let seen = self.vault_real.clone();
         let stall = test_stall(&self.paths);
-        let look = tokio::task::spawn_blocking(move || {
+        let look = move || {
             while stall.as_deref().is_some_and(Path::exists) {
                 std::thread::sleep(Duration::from_millis(10));
             }
             let real = std::fs::canonicalize(vault).ok();
-            let real = real.map(|path| path.display().to_string());
-            // Kept here, so a look that outlasts the wait is still remembered.
-            seen.lock().expect("vault").clone_from(&real);
-            real
-        });
-        match tokio::time::timeout(VAULT_REAL_WAIT, look).await {
-            Ok(real) => real.ok().flatten(),
-            Err(_) => self.vault_real.lock().expect("vault").clone(),
-        }
+            real.map(|path| path.display().to_string())
+        };
+        self.vault_real.ask(VAULT_REAL_WAIT, look).await
     }
 }
 

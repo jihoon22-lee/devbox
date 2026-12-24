@@ -151,7 +151,7 @@ async fn a_cursor_or_tag_out_of_bounds_is_refused() -> T {
     Ok(())
 }
 
-/// Holds each indexing call until the test lets it go, so a scan can be looked at midway.
+/// Holds each indexing or removing call until the test lets it go, so a scan can be looked at midway.
 struct Held {
     entered: Arc<Notify>,
     go: Arc<Semaphore>,
@@ -165,7 +165,7 @@ impl NoteSink for Held {
         })
     }
     fn removed(&self, _: Vec<String>) -> BoxFuture<()> {
-        Box::pin(async {})
+        self.indexed(Vec::new())
     }
 }
 async fn incomplete(svc: &NotesService) -> bool {
@@ -176,14 +176,14 @@ fn mode(n: &Nx, rel: &str, mode: u32) {
     std::fs::set_permissions(n.vault().join(rel), std::fs::Permissions::from_mode(mode))
         .expect("fixture permissions");
 }
-/// Scans with the first indexing call held, and returns what the tree said meanwhile.
+/// Scans with its one sink call held, before the index is written, and returns what the tree said meanwhile.
 async fn midway(n: &Nx, entered: &Notify, go: &Semaphore) -> bool {
     let svc = n.svc.clone();
     let scan = tokio::spawn(async move { svc.rescan().await });
     let limit = std::time::Duration::from_secs(10);
     tokio::time::timeout(limit, entered.notified())
         .await
-        .expect("the scan indexes a note");
+        .expect("the scan writes the index");
     let said = incomplete(&n.svc).await;
     go.add_permits(1);
     scan.await.expect("scan task").expect("scan");
@@ -206,11 +206,12 @@ async fn an_unreadable_folder_makes_the_tree_incomplete() -> T {
     assert!(!incomplete(&n.svc).await);
 
     mode(&n, "닫힘", 0o000);
-    let scanned = n.svc.rescan().await;
-    let said = incomplete(&n.svc).await;
+    // Said before the notes of that folder leave the index, not after.
+    let said = midway(&n, &entered, &go).await;
+    let after = incomplete(&n.svc).await;
     mode(&n, "닫힘", 0o755);
-    scanned.expect("scan");
-    assert!(said, "a folder was not read");
+    assert!(said, "while the unread notes are being removed");
+    assert!(after, "a folder was not read");
     assert!(
         midway(&n, &entered, &go).await,
         "until the next scan is done"
@@ -219,11 +220,17 @@ async fn an_unreadable_folder_makes_the_tree_incomplete() -> T {
 
     // A saved note that cannot be read again leaves the index too.
     mode(&n, "a.md", 0o000);
+    go.add_permits(1);
     let refreshed = n.svc.refresh(vec!["a.md".into()]).await;
     let said = incomplete(&n.svc).await;
     mode(&n, "a.md", 0o644);
     refreshed.expect("refresh");
     assert!(said, "a note was not read");
+
+    // Reading that note again makes up for it, without a full scan.
+    go.add_permits(1);
+    n.svc.refresh(vec!["a.md".into()]).await.expect("refresh");
+    assert!(!incomplete(&n.svc).await);
     Ok(())
 }
 
@@ -234,5 +241,66 @@ async fn twenty_thousand_notes_answer_from_one_read() -> T {
     let first = page(&n, "일", None).await;
     assert_eq!(first.items.len(), 256);
     assert_eq!(first.next_cursor.as_deref(), Some("n00255.md"));
+    Ok(())
+}
+
+/// The next `notes.changed`, if one is already there.
+async fn published(rx: &mut devbox_core::HubReceiver) -> Option<NotesChanged> {
+    let wait = std::time::Duration::from_millis(50);
+    match tokio::time::timeout(wait, rx.recv()).await {
+        Ok(Some(devbox_core::HubMessage::Event { payload, .. })) => {
+            Some(serde_json::from_str(&payload).expect("notes.changed"))
+        }
+        Err(_) => None,
+        Ok(_) => panic!("the subscription lagged or closed"),
+    }
+}
+
+/// A screen that read the tree during a scan reads it again only when told to.
+#[tokio::test]
+async fn a_scan_that_only_changes_completeness_is_published() -> T {
+    let mut n = fixture(&[("a.md", "x\n")]).await;
+    std::fs::create_dir(n.vault().join("빈"))?;
+    // The index is kept over a restart: the first scan finds nothing changed.
+    n.restart();
+    let mut rx = n.hub.subscribe("notes.changed");
+    let before = n.svc.tree(TreeParams { cursor: None }).await;
+    let before = before.expect("notes.tree");
+    assert!(before.incomplete);
+
+    n.svc.rescan().await.expect("scan");
+    let told = published(&mut rx).await.expect("the tree became whole");
+    assert!(told.paths.is_empty());
+    assert!(told.rev.parse::<u64>()? > before.rev.parse::<u64>()?);
+    assert_eq!(published(&mut rx).await, None, "once");
+    assert!(!incomplete(&n.svc).await);
+
+    n.svc.rescan().await.expect("scan");
+    assert_eq!(published(&mut rx).await, None, "nothing changed");
+
+    mode(&n, "빈", 0o000);
+    let scanned = n.svc.rescan().await;
+    mode(&n, "빈", 0o755);
+    scanned.expect("scan");
+    let told = published(&mut rx).await.expect("a folder was not read");
+    assert!(told.paths.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cursor_page_listed_before_the_vault_was_read_stays_incomplete() -> T {
+    let n = Nx::empty();
+    std::fs::create_dir_all(n.vault())?;
+    index(&n, "일", numbered(300)).await?;
+    let first = n.svc.tree(TreeParams { cursor: None }).await;
+    let first = first.expect("notes.tree");
+    assert!(first.incomplete && first.next_cursor.is_some());
+
+    n.svc.rescan().await.expect("scan");
+    assert!(!incomplete(&n.svc).await, "a new listing");
+    let second = n.svc.tree(TreeParams {
+        cursor: first.next_cursor,
+    });
+    assert!(second.await.expect("second page").incomplete);
     Ok(())
 }

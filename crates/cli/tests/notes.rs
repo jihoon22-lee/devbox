@@ -263,8 +263,16 @@ async fn system_info_names_the_real_folder_of_the_vault() {
     );
 
     std::fs::remove_dir_all(&real).expect("remove the fixture vault");
-    let gone = info().await;
-    assert_eq!(gone.get("notesVaultReal"), None, "{gone}");
+    // The released look may still be on its way, with the folder it saw.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let gone = loop {
+        let answer = info().await;
+        if answer.get("notesVaultReal").is_none() {
+            break answer;
+        }
+        assert!(Instant::now() < deadline, "{answer}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
     assert_eq!(gone["notesVault"], link.display().to_string().as_str());
     d.stop();
 }
