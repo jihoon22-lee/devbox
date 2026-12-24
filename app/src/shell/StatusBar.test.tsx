@@ -15,14 +15,16 @@ const native = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: native.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: native.listen }));
-const methods = ["runtime.summary", "observe.ports", "observe.system"];
+const methods = ["runtime.summary", "observe.port_list", "observe.system"];
 const gib = 1024 ** 3;
+const portList = (items: unknown[], state = "read") => ({
+  items,
+  projectsUnavailable: false,
+  containers: { state },
+});
 function replyStats(wire: ProjectWire, rev = "1") {
   wire.reply("runtime.summary", { rev, active: 205 });
-  wire.reply(
-    "observe.ports",
-    [5173, 8080, 5173].map((port) => ({ port })),
-  );
+  wire.reply("observe.port_list", portList([5173, 8080, 5173].map((port) => ({ port }))));
   wire.reply("observe.system", { memoryTotalBytes: 20 * gib, memoryAvailableBytes: 13.9 * gib });
 }
 afterEach(() => {
@@ -211,13 +213,11 @@ test("many ports show owned ones first, three at most, with the full list in the
       <StatusBar />
     </RpcProvider>,
   );
-  await waitFor(() => expect(wire.requests("observe.ports")).toHaveLength(1));
+  await waitFor(() => expect(wire.requests("observe.port_list")).toHaveLength(1));
   await act(async () => {
     wire.reply("runtime.summary", { rev: "1", active: 1 });
-    wire.reply(
-      "observe.ports",
-      [9000, 8080, 53, 5173, 22].map((port) => ({ port, runId: port === 5173 ? "r1" : null })),
-    );
+    const rows = [9000, 8080, 53, 5173, 22].map((port) => ({ port, runId: port === 5173 ? "r1" : null }));
+    wire.reply("observe.port_list", portList(rows));
     wire.reply("observe.system", { memoryTotalBytes: 20 * gib, memoryAvailableBytes: 13.9 * gib });
   });
   const button = await screen.findByRole("button", { name: "포트 5173, 22, 53 외 2개" });
@@ -261,11 +261,27 @@ test("an empty port list shows 포트 없음", async () => {
       <StatusBar />
     </RpcProvider>,
   );
-  await waitFor(() => expect(wire.requests("observe.ports")).toHaveLength(1));
+  await waitFor(() => expect(wire.requests("observe.port_list")).toHaveLength(1));
   await act(async () => {
     wire.reply("runtime.summary", { rev: "1", active: 1 });
-    wire.reply("observe.ports", []);
+    wire.reply("observe.port_list", portList([]));
     wire.reply("observe.system", { memoryTotalBytes: 20 * gib, memoryAvailableBytes: 13.9 * gib });
   });
   expect(await screen.findByRole("button", { name: "포트 없음" })).toBeInTheDocument();
+});
+
+test("containers that could not be read are said at the end of the port title", async () => {
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <StatusBar />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("observe.port_list")).toHaveLength(1));
+  expect(wire.request("observe.port_list").params).toEqual({ containers: "recent" });
+  await act(async () => wire.reply("observe.port_list", portList([{ port: 80 }], "tooSlow")));
+  expect(await screen.findByRole("button", { name: "포트 80" })).toHaveAttribute(
+    "title",
+    "포트 80 · Docker가 3초 안에 답하지 않아 컨테이너 포트가 빠져 있습니다.",
+  );
 });

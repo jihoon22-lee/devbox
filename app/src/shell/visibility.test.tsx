@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, renderHook, waitFor } from "@testing-library/react";
 import { ProjectWire } from "../features/projects/test-wire";
-import { useSystemMetrics } from "../features/runs/systemMetrics";
+import { usePortList, useSystemMetrics } from "../features/runs/systemMetrics";
 import { useRpcQuery } from "../rpc/query";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { pageVisible, usePageVisible } from "./visibility";
@@ -128,6 +128,7 @@ test("out-of-order window-shown events with a stale sequence cannot overwrite a 
 
 function Metrics() {
   useSystemMetrics();
+  usePortList();
   return null;
 }
 test("status metrics stop while the host reports the window hidden and refetch at once when shown", async () => {
@@ -139,13 +140,13 @@ test("status metrics stop while the host reports the window hidden and refetch a
       <Metrics />
     </RpcProvider>,
   );
-  const methods = ["observe.system", "observe.ports"];
+  const methods = ["observe.system", "observe.port_list"];
   await waitFor(() => {
     for (const method of methods) expect(wire.requests(method)).toHaveLength(1);
   });
   await act(async () => {
     wire.reply("observe.system", { memoryTotalBytes: 2, memoryAvailableBytes: 1 });
-    wire.reply("observe.ports", []);
+    wire.reply("observe.port_list", { items: [], projectsUnavailable: false, containers: { state: "read" } });
   });
   await waitFor(() => expect(handlers).toHaveLength(1));
   await act(async () => report("main", false));
@@ -160,7 +161,7 @@ test("status metrics stop while the host reports the window hidden and refetch a
   });
   await act(async () => {
     wire.reply("observe.system", { memoryTotalBytes: 2, memoryAvailableBytes: 1 });
-    wire.reply("observe.ports", []);
+    wire.reply("observe.port_list", { items: [], projectsUnavailable: false, containers: { state: "read" } });
     await vi.advanceTimersByTimeAsync(3100);
   });
   for (const method of methods) expect(wire.requests(method)).toHaveLength(3);

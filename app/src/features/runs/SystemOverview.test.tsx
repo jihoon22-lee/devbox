@@ -8,6 +8,12 @@ import { ProjectWire } from "../projects/test-wire";
 import { SystemOverview } from "./SystemOverview";
 import { openSystem, useSystemView } from "./systemView";
 
+const list = (items: unknown[], containers: object = { state: "read", readMs: 1 }, projectsUnavailable = false) => ({
+  items,
+  projectsUnavailable,
+  containers,
+});
+
 const gib = 1024 ** 3;
 
 test("system overview shows actual resource values without requesting ports", async () => {
@@ -32,7 +38,7 @@ test("system overview shows actual resource values without requesting ports", as
   );
   expect(await screen.findByText("6.1/20GB")).toBeInTheDocument();
   expect(screen.getByText("1.25%")).toBeInTheDocument();
-  expect(wire.requests("observe.ports")).toHaveLength(0);
+  expect(wire.requests("observe.port_list")).toHaveLength(0);
 });
 
 test("ports overview lists owners and retries failures without querying system metrics", async () => {
@@ -42,25 +48,28 @@ test("ports overview lists owners and retries failures without querying system m
       <SystemOverview view="ports" />
     </RpcProvider>,
   );
-  await waitFor(() => expect(wire.requests("observe.ports")).toHaveLength(1));
-  await act(async () => wire.fail("observe.ports"));
+  await waitFor(() => expect(wire.requests("observe.port_list")).toHaveLength(1));
+  await act(async () => wire.fail("observe.port_list"));
   expect(await screen.findByRole("alert")).toHaveTextContent("포트를 불러오지 못했습니다");
   fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
-  await waitFor(() => expect(wire.requests("observe.ports")).toHaveLength(2));
+  await waitFor(() => expect(wire.requests("observe.port_list")).toHaveLength(2));
   await act(async () =>
-    wire.reply("observe.ports", [
-      {
-        port: 8080,
-        proto: "tcp",
-        addr: "127.0.0.1",
-        pid: 123,
-        process: "owned",
-        startTimeMs: 1,
-        projectId: "p",
-        runId: "run-1",
-        containerId: null,
-      },
-    ]),
+    wire.reply(
+      "observe.port_list",
+      list([
+        {
+          port: 8080,
+          proto: "tcp",
+          addr: "127.0.0.1",
+          pid: 123,
+          process: "owned",
+          startTimeMs: 1,
+          projectId: "p",
+          runId: "run-1",
+          containerId: null,
+        },
+      ]),
+    ),
   );
   expect(await screen.findByText("8080")).toBeInTheDocument();
   expect(screen.getByText("owned")).toBeInTheDocument();
@@ -76,7 +85,7 @@ test("ports overview of a project says its ports come first and marks them", asy
     </RpcProvider>,
   );
   expect(screen.getByText("현재 프로젝트 관련 포트를 먼저 표시합니다.")).toBeVisible();
-  await waitFor(() => expect(wire.requests("observe.ports")).toHaveLength(1));
+  await waitFor(() => expect(wire.requests("observe.port_list")).toHaveLength(1));
   const row = (port: number, projectId: string | null) => ({
     port,
     proto: "tcp",
@@ -88,12 +97,37 @@ test("ports overview of a project says its ports come first and marks them", asy
     containerId: projectId ? "abc" : null,
     projectId,
   });
-  await act(async () => wire.reply("observe.ports", [row(3000, null), row(8080, "p")]));
+  await act(async () => wire.reply("observe.port_list", list([row(3000, null), row(8080, "p")])));
   const rows = await screen.findAllByRole("row");
   expect(rows[1]).toHaveTextContent("8080");
   expect(rows[1]).toHaveTextContent("현재 프로젝트");
   expect(rows[2]).toHaveTextContent("3000");
   expect(rows[2]).not.toHaveTextContent("현재 프로젝트");
+});
+
+test.each([
+  ["read", undefined],
+  ["notInstalled", undefined],
+  ["notAnswering", "Docker가 답하지 않아 컨테이너 포트가 빠져 있습니다."],
+  ["tooSlow", "Docker가 3초 안에 답하지 않아 컨테이너 포트가 빠져 있습니다."],
+  ["unreadable", "컨테이너를 읽지 못해 컨테이너 포트가 빠져 있습니다."],
+] as const)("ports whose containers were %s say so above the host rows", async (state, text) => {
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <SystemOverview view="ports" />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("observe.port_list")).toHaveLength(1));
+  expect(wire.request("observe.port_list").params).toEqual({ containers: "now" });
+  const host = { port: 8123, proto: "tcp", addr: "127.0.0.1", pid: null, process: "owned", startTimeMs: null };
+  // Unreadable port text is the one answer without a time; the others carry the last good read's.
+  const readMs = state === "unreadable" ? undefined : new Date(2026, 0, 1, 9, 5).getTime();
+  await act(async () => wire.reply("observe.port_list", list([host], { state, readMs }, state === "read")));
+  expect(await screen.findByText("8123")).toBeVisible();
+  expect(screen.queryByText(/컨테이너 포트가 빠져/)?.textContent).toBe(text);
+  expect(screen.queryByText("컨테이너를 마지막으로 읽은 시각은 09:05입니다.") !== null).toBe(!!text && !!readMs);
+  expect(screen.queryByText("프로젝트 목록을 읽지 못해 소속을 표시할 수 없습니다.") !== null).toBe(state === "read");
 });
 
 test("user units overview polls only its own read-only query and retries a failure", async () => {
@@ -138,7 +172,7 @@ test("user units overview polls only its own read-only query and retries a failu
   const rows = await screen.findAllByRole("row");
   expect(rows[1]).toHaveTextContent("app-web.service 현재 프로젝트");
   expect(rows[2]).toHaveTextContent("app-backup.timer");
-  for (const method of ["observe.system", "observe.ports", "observe.processes"])
+  for (const method of ["observe.system", "observe.port_list", "observe.processes"])
     expect(wire.requests(method)).toHaveLength(0);
   expect(screen.queryByRole("button")).toBeNull(); // No action starts or stops a user unit.
 });
@@ -178,7 +212,7 @@ test("ports overview links port rows with runId to their run panes without readi
   const wire = new ProjectWire();
   renderSection(<></>, { client: wire.client });
   act(() => openSystem());
-  await waitFor(() => expect(wire.requests("observe.ports")).toHaveLength(1));
+  await waitFor(() => expect(wire.requests("observe.port_list")).toHaveLength(1));
   const port = (number: number, runId: string | null, projectId: string | null) => ({
     port: number,
     proto: "tcp",
@@ -191,10 +225,13 @@ test("ports overview links port rows with runId to their run panes without readi
     containerId: null,
   });
   await act(async () =>
-    wire.reply("observe.ports", [port(3000, "run-1", "p1"), port(4000, "run-2", null), port(5000, null, null)]),
+    wire.reply(
+      "observe.port_list",
+      list([port(3000, "run-1", "p1"), port(4000, "run-2", null), port(5000, null, null)]),
+    ),
   );
-  expect(screen.queryByRole("button", { name: "포트 5000 실행 로그" })).toBeNull();
-  fireEvent.click(await screen.findByRole("button", { name: "포트 4000 실행 로그" }));
+  expect(screen.queryByRole("button", { name: /^포트 5000 · .* 실행 열기$/ })).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "포트 4000 · run-2 실행 열기" }));
   expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "run", id: "run-2" });
   // The pane reads the run itself; the port needed no project.
   await waitFor(() => expect(wire.requests("runtime.get").length).toBeGreaterThan(0));

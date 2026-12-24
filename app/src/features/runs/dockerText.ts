@@ -1,5 +1,5 @@
 import type { RpcError } from "../../rpc/client";
-import type { ContainerInfo, ContainersResult, OverviewState } from "../../rpc/gen/rpc";
+import type { ContainerInfo, ContainerReadState, ContainersResult, OverviewState } from "../../rpc/gen/rpc";
 
 export type DockerState = "read" | "notInstalled" | "notAnswering" | "tooSlow" | "unreadable";
 
@@ -17,6 +17,13 @@ export const dockerText: Record<Exclude<DockerState, "read">, { title: string; a
   },
   tooSlow: { title: "Docker가 3초 안에 답하지 않았습니다." },
   unreadable: { title: "컨테이너를 읽지 못했습니다." },
+};
+
+/** Said where ports are shown when the containers' own ports are not among them. */
+export const portsUnread: Partial<Record<ContainerReadState, string>> = {
+  notAnswering: "Docker가 답하지 않아 컨테이너 포트가 빠져 있습니다.",
+  tooSlow: "Docker가 3초 안에 답하지 않아 컨테이너 포트가 빠져 있습니다.",
+  unreadable: "컨테이너를 읽지 못해 컨테이너 포트가 빠져 있습니다.",
 };
 
 const LABELS: Record<string, string> = {

@@ -13,7 +13,7 @@ export function useProcessTermination() {
   const [busy, setBusy] = useState(false);
   const refresh = () =>
     Promise.all([
-      qc.invalidateQueries({ queryKey: ["observe.ports"] }),
+      qc.invalidateQueries({ queryKey: ["observe.port_list"] }),
       qc.invalidateQueries({ queryKey: ["observe.processes"] }),
     ]);
   const terminate = async () => {

@@ -27,7 +27,7 @@ import s from "./RunsPage.module.css";
 import { useRunFilters } from "./runFilters";
 import { clockText } from "./runPresentation";
 import { useRunReveal } from "./runReveal";
-import { useSystemMetrics } from "./systemMetrics";
+import { usePortList } from "./systemMetrics";
 import { openSystem } from "./systemView";
 import { UnitSection, unitView, useUnits } from "./UnitSection";
 import { UnreadOwners } from "./UnreadOwners";
@@ -126,7 +126,7 @@ export function RunsRoute() {
   const noProjects = useNoRegisteredProjects() && scope.kind === "all";
   const tasks = useAgentSummary()?.list.data?.items ?? NO_TASKS;
   const home = useRpcQuery("system.info", {}).data?.homeDir;
-  const ports = useSystemMetrics("ports").ports.data ?? [];
+  const ports = usePortList(!collapsed).data?.items ?? [];
 
   const [adding, setAdding] = useState<{ projectId: string; suggestion?: Suggestion }>();
   const [choosing, setChoosing] = useState(false);

@@ -157,8 +157,8 @@ export class RunWire extends ProjectWire {
       case "runtime.schedules":
         result = { items: this.schedules };
         break;
-      case "observe.ports":
-        result = this.ports?.map((port) => ({ ...port, proto: "tcp", addr: "127.0.0.1" })) ?? [
+      case "observe.port_list": {
+        const items = this.ports?.map((port) => ({ ...port, proto: "tcp", addr: "127.0.0.1" })) ?? [
           {
             port: 8123,
             proto: "tcp",
@@ -171,7 +171,9 @@ export class RunWire extends ProjectWire {
             projectId: "p",
           },
         ];
+        result = { items, projectsUnavailable: false, containers: { state: "read", readMs: 1 } };
         break;
+      }
       case "observe.processes":
         result = [
           {

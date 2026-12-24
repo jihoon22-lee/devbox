@@ -41,7 +41,6 @@ method!(pub ResolveLocation = "observe.resolve_location", query, ResolveFileLoca
 method!(pub LogsOpen = "logs.open", stream, OpenLogs => devbox_protocol::StreamOpened, ObserveError);
 method!(pub LogsSearch = "logs.search", query, SearchLogs => SearchResult, ObserveError);
 method!(pub LogsQuote = "logs.quote", query, QuoteLogs => LogQuote, ObserveError);
-method!(pub ObservePorts = "observe.ports", query, ObserveQuery => Vec<PortInfo>, ObserveError);
 method!(pub ObservePortList = "observe.port_list", query, PortListQuery => PortList, ObserveError);
 method!(pub ObserveProcesses = "observe.processes", query, ProcessesQuery => Vec<ProcessInfo>, ObserveError);
 method!(pub ObserveKill = "observe.kill", mutation(always), KillProcess => KillResult, ObserveError);
@@ -53,7 +52,6 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<ObserveProblems>();
     x.method::<ResolveLocation>();
     x.topic::<ObserveProblemsChanged>();
-    x.method::<ObservePorts>();
     x.method::<ObservePortList>();
     x.method::<ObserveProcesses>();
     x.method::<ObserveKill>();

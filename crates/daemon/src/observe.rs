@@ -113,12 +113,6 @@ pub(super) async fn units(s: Arc<Services>) -> R<devbox_observe::UnitsResult> {
     result.projects_unavailable = unavailable;
     Ok(result)
 }
-pub(super) async fn ports(s: Arc<Services>) -> R<Vec<PortInfo>> {
-    let (projects, runs) = context(&s).await?;
-    Ok(port_rows(&s, projects, runs, devbox_runtime::ReadAge::Now)
-        .await?
-        .0)
-}
 /// Every listener, and why the container rows may be missing.
 pub(super) async fn port_list(s: Arc<Services>, p: PortListQuery) -> R<PortList> {
     let projects = roots_or_none(&s, "ports listed without projects").await;
@@ -364,10 +358,15 @@ esac
                 .await
                 .is_err()
         );
-        assert!(matches!(
-            super::ports(services.clone()).await,
-            Err(devbox_protocol::Fail::Internal(_))
-        ));
+        let ports = super::port_list(
+            services.clone(),
+            devbox_observe::PortListQuery {
+                containers: devbox_observe::ContainerFreshness::Now,
+            },
+        )
+        .await
+        .expect("ports are listed without the projects");
+        assert!(ports.projects_unavailable);
         assert!(matches!(
             super::processes(services.clone(), Default::default()).await,
             Err(devbox_protocol::Fail::Internal(_))

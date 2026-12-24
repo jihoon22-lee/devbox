@@ -1,22 +1,31 @@
+import type { ContainerPorts } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
 import { usePageVisible } from "../../shell/visibility";
 import { Button, ErrorState } from "../../ui";
+import { portsUnread } from "./dockerText";
 import { type ObservationView, observationLabels } from "./ObservationNavigation";
 import { PortsTable, ProcessesTable } from "./ObservationTables";
 import { useProcessTermination } from "./ProcessTermination";
-import { gigabytes, memoryLabel, useSystemMetrics } from "./systemMetrics";
+import { clockText } from "./runPresentation";
+import { gigabytes, memoryLabel, useFreshPorts, usePortList, useSystemMetrics } from "./systemMetrics";
 import { UserUnits, unitsReadError } from "./UserUnits";
 
-export function SystemOverview({
-  view,
-  projectId,
-  onOpenRun,
-}: {
-  view: ObservationView;
-  projectId?: string;
-  onOpenRun?: (runId: string) => void;
-}) {
-  const { system, ports } = useSystemMetrics(view);
+/** Why container ports are missing, and when the containers were last read if Docker ever answered. */
+function PortsUnread({ containers: { state, readMs } }: { containers: ContainerPorts }) {
+  const why = portsUnread[state];
+  if (!why) return null;
+  return (
+    <>
+      <p>{why}</p>
+      {readMs !== undefined && <p>컨테이너를 마지막으로 읽은 시각은 {clockText(readMs)}입니다.</p>}
+    </>
+  );
+}
+
+export function SystemOverview({ view, projectId }: { view: ObservationView; projectId?: string }) {
+  const { system } = useSystemMetrics(view);
+  useFreshPorts(view === "ports");
+  const ports = usePortList(view === "ports");
   const visible = usePageVisible();
   const processes = useRpcQuery(
     "observe.processes",
@@ -101,15 +110,18 @@ export function SystemOverview({
         ) : (
           <p>프로세스가 없습니다.</p>
         )
-      ) : ports.data?.length ? (
-        <PortsTable
-          ports={ports.data}
-          actions={actions}
-          projectId={projectId}
-          onOpenRun={onOpenRun && ((port) => port.runId && onOpenRun(port.runId))}
-        />
       ) : (
-        <p>열린 포트가 없습니다.</p>
+        ports.data && (
+          <>
+            <PortsUnread containers={ports.data.containers} />
+            {ports.data.projectsUnavailable && <p>프로젝트 목록을 읽지 못해 소속을 표시할 수 없습니다.</p>}
+            {ports.data.items.length ? (
+              <PortsTable ports={ports.data.items} actions={actions} projectId={projectId} />
+            ) : (
+              <p>열린 포트가 없습니다.</p>
+            )}
+          </>
+        )
       )}
     </section>
   );

@@ -153,19 +153,20 @@ async fn the_port_list_answers_without_the_projects() {
 
 #[tokio::test]
 async fn a_cancelled_port_list_ends_the_docker_read_nobody_else_waits_for() {
-    for method in ["observe.ports", "observe.port_list"] {
+    // The status bar's kind and the port list's.
+    for params in [r#"{"containers":"recent"}"#, r#"{"containers":"now"}"#] {
         let home = tempfile::tempdir().expect("owned fixture");
         let services = services(home.path(), Some("echo $$ > pid; exec /bin/sleep 60"));
         let router = crate::routes::router(services);
         let cancel = tokio_util::sync::CancellationToken::new();
         let call = tokio::spawn(router.dispatch(
-            method,
+            "observe.port_list",
             devbox_protocol::Ctx {
                 channel: 1,
                 cancel: cancel.clone(),
                 streams: None,
             },
-            serde_json::value::RawValue::from_string("{}".into()).expect("params"),
+            serde_json::value::RawValue::from_string(params.into()).expect("params"),
         ));
         let pid = until_some(Duration::from_secs(2), || {
             std::fs::read_to_string(home.path().join("pid"))

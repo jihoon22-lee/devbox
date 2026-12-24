@@ -17,12 +17,22 @@ const port = {
   runId: null,
   containerId: null,
 };
+const list = (items: unknown[]) => ({
+  items,
+  projectsUnavailable: false,
+  containers: { state: "read", readMs: 1 },
+});
 function setup(view: "ports" | "processes" = "ports") {
   const wire = new ProjectWire();
   function CacheProbe() {
     const { qc } = useRpcSession();
     return (
-      <button type="button" onClick={() => qc.setQueryData(["observe.ports", {}], [{ ...port, startTimeMs: 150 }])}>
+      <button
+        type="button"
+        onClick={() =>
+          qc.setQueryData(["observe.port_list", { containers: "now" }], list([{ ...port, startTimeMs: 150 }]))
+        }
+      >
         테스트 갱신
       </button>
     );
@@ -37,8 +47,8 @@ function setup(view: "ports" | "processes" = "ports") {
 }
 test("ports open IPv6 loopback and require frozen identity confirmation even after refresh", async () => {
   const wire = setup();
-  await waitFor(() => expect(wire.requests("observe.ports")).toHaveLength(1));
-  await act(async () => wire.reply("observe.ports", [port]));
+  await waitFor(() => expect(wire.requests("observe.port_list")).toHaveLength(1));
+  await act(async () => wire.reply("observe.port_list", list([port])));
   fireEvent.click(await screen.findByRole("button", { name: "포트 8080 브라우저로 열기" }));
   expect(mocks.open).toHaveBeenCalledWith("http://[::1]:8080");
   fireEvent.click(screen.getByRole("button", { name: "PID 123 종료" }));
@@ -55,9 +65,9 @@ test("ports open IPv6 loopback and require frozen identity confirmation even aft
     wire.deliver({ type: "response", id: wire.request("observe.kill").id, error: { code: "observe.state_changed" } }),
   );
   expect(await screen.findByRole("alert")).toHaveTextContent("다시 확인");
-  await waitFor(() => expect(wire.requests("observe.ports")).toHaveLength(2));
+  await waitFor(() => expect(wire.requests("observe.port_list")).toHaveLength(2));
   expect(screen.getByRole("button", { name: "PID 123 종료" })).toBeDisabled();
-  await act(async () => wire.reply("observe.ports", [{ ...port, startTimeMs: 200 }]));
+  await act(async () => wire.reply("observe.port_list", list([{ ...port, startTimeMs: 200 }])));
   await waitFor(() => expect(screen.getByRole("button", { name: "PID 123 종료" })).toBeEnabled());
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(wire.requests("observe.kill")).toHaveLength(1);
@@ -69,13 +79,16 @@ test("ports open IPv6 loopback and require frozen identity confirmation even aft
 });
 test("unknown identities and container owners cannot be terminated and UDP cannot open browser", async () => {
   const wire = setup();
-  await waitFor(() => expect(wire.requests("observe.ports")).toHaveLength(1));
+  await waitFor(() => expect(wire.requests("observe.port_list")).toHaveLength(1));
   await act(async () =>
-    wire.reply("observe.ports", [
-      { ...port, startTimeMs: null },
-      { ...port, port: 8081, containerId: "container", proto: "udp" },
-      { ...port, port: 8082, pid: null, startTimeMs: null },
-    ]),
+    wire.reply(
+      "observe.port_list",
+      list([
+        { ...port, startTimeMs: null },
+        { ...port, port: 8081, containerId: "container", proto: "udp" },
+        { ...port, port: 8082, pid: null, startTimeMs: null },
+      ]),
+    ),
   );
   await screen.findByText("8082");
   for (const button of screen.getAllByRole("button", { name: /종료/ })) expect(button).toBeDisabled();
@@ -105,7 +118,7 @@ test("process view requests current project, preserves priority order, cancels a
     ]),
   );
   expect((await screen.findAllByRole("row"))[1]).toHaveTextContent("project-worker");
-  expect(wire.requests("observe.ports")).toHaveLength(0);
+  expect(wire.requests("observe.port_list")).toHaveLength(0);
   expect(wire.requests("observe.system")).toHaveLength(0);
   fireEvent.click(screen.getByRole("button", { name: "PID 789 종료" }));
   fireEvent.click(screen.getByRole("button", { name: "취소" }));

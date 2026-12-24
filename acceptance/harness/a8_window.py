@@ -1,11 +1,12 @@
 """A8 (1.0.1, issue #678): the installed app's display polls follow its main window.
 
-While its window shows, the app asks observe.system and observe.ports every 3 s (the status bar), and each observe.ports
-makes the accept daemon start one `docker` child, `ps --format json` (crates/observe/src/docker_ports.rs). The host now
+While its window shows, the app asks observe.system and observe.port_list every 3 s (the status bar). The port list's
+containers come from one shared read at most 30 s old (crates/runtime/src/docker_read.rs), so the accept daemon starts a
+`docker` child, `ps`, only every 30 s: a phase may well have none. The host
 says when the main window is hidden or minimized (app/src-tauri/src/platform/presence.rs, app/src/shell/visibility.ts).
 These two polls opt out of the interval gate in app/src/rpc/query.ts (refetchIntervalInBackground: true) and pause on
-their own `enabled: visible` (app/src/features/runs/systemMetrics.ts:5-24, useSystemMetrics); they ask at once when the
-window shows again (unit-tested in app/src/shell/visibility.test.tsx). A8 observes those host paths and these two polls;
+their own `enabled: visible` (app/src/features/runs/systemMetrics.ts, useSystemMetrics and usePortList); they ask at once
+when the window shows again (unit-tested in app/src/shell/visibility.test.tsx). A8 observes those host paths and these two polls;
 the query.ts gate itself is covered by unit tests only (the same file).
 
 Five phases, right after A2, on the window as A2 left it:
@@ -17,9 +18,9 @@ Five phases, right after A2, on the window as A2 left it:
 - R1 restored: WM_SYSCOMMAND SC_RESTORE, 8 s from the command. The window is left visible and restored.
 
 A visible phase is observed from the moment its command was sent, a hidden one from its answer plus the settle; samples
-in between belong to no phase. Two signals, read inside WSL from /proc only (no RPC during the case): the `docker`
-children of the accept daemon, read every 20 ms, and the bytes the accept bridge processes moved (/proc/<pid>/io rchar
-+ wchar), every 100 ms. The Windows side is one long-lived window agent, native-window.ps1: one command per stdin line,
+in between belong to no phase. Two signals, read inside WSL from /proc only (no RPC during the case): the bytes the accept
+bridge processes moved (/proc/<pid>/io rchar + wchar), every 100 ms, which say whether a shown or hidden window polled,
+and the `docker` children of the accept daemon, read every 20 ms, of which a hidden window may have none. The Windows side is one long-lived window agent, native-window.ps1: one command per stdin line,
 one JSON line back. The phases' thresholds and the decision are in a8_decision.py.
 """
 import json
@@ -110,7 +111,7 @@ def child_row(proc, pid, parent):
 
 
 def child_args(proc, pid):
-    """At most four arguments of a `docker` child, each cut to 40 characters (observe.ports runs `ps --format json`)."""
+    """At most four arguments of a `docker` child, each cut to 40 characters (the daemon runs `ps` with `--format json`)."""
     try:
         argv = (Path(proc) / str(pid) / 'cmdline').read_bytes().split(b'\0')
     except OSError:
@@ -499,7 +500,7 @@ def run(session, win, unit_state, clock=time, proc=PROC, sampler=Sampler):
            'childIntervalSeconds': CHILD_INTERVAL, 'thresholds': THRESHOLDS, 'caseSeconds': CASE_SECONDS,
            'idle': {'seconds': IDLE_SECONDS, 'waitSeconds': IDLE_WAIT_SECONDS, 'checkSeconds': IDLE_CHECK_SECONDS}}
     a2 = session.matrix['cases']['A2']['status']
-    ctx = {'a2': a2, 'ready': None, 'steps': [], 'phases': {}, 'dockerSeen': False, 'dockerPath': None, 'daemonChanged': None, 'left': None}
+    ctx = {'a2': a2, 'ready': None, 'steps': [], 'phases': {}, 'daemonChanged': None, 'left': None}
     if a2 != 'PASS':
         return conclude(session, row, ctx)
     try:
@@ -507,7 +508,6 @@ def run(session, win, unit_state, clock=time, proc=PROC, sampler=Sampler):
         row['launch'] = {key: launch.get(key) for key in ('pid', 'executable', 'startedUtc')}
         proof = json.loads((session.evidence / 'instance-proof-candidate.json').read_text())
         row['daemon'] = daemon = daemon_identity(proof, unit_state(UNIT), proc)
-        ctx['dockerPath'] = daemon['dockerPath']
     except (OSError, ValueError, KeyError, RuntimeError) as error:
         ctx['ready'] = 'the A2 launch or its daemon could not be read: ' + redact_text(str(error), 300)
         return conclude(session, row, ctx)
@@ -545,7 +545,6 @@ def run(session, win, unit_state, clock=time, proc=PROC, sampler=Sampler):
     for step in ctx['steps']:
         if step.get('observe') and not step.get('problem'):
             ctx['phases'][step['phase']] = summarize(step, samples.rows, children, bridges, samples.scans)
-    ctx['dockerSeen'] = any(c['docker'] for c in children)
     ctx['daemonChanged'] = None if samples.changed is None else round(samples.changed - t0, 3)
     rel = lambda t: None if t is None else round(t - t0, 3)
     row['steps'] = [dict(s, sent=rel(s.get('sent')), answered=rel(s.get('answered')), acted=rel(s.get('acted')),
@@ -577,7 +576,7 @@ def conclude(session, row, ctx):
     status, reason, details = decide(ctx)
     row.update(status=status, reason=reason, **details)
     dump(session.evidence / 'cases' / 'A8.json', row)
-    compact = {name: {key: phase.get(key) for key in ('children', 'firstChildSeconds', 'bridgeRate')} for name, phase in ctx['phases'].items()}
+    compact = {name: {key: phase.get(key) for key in ('children', 'bridgeRate')} for name, phase in ctx['phases'].items()}
     for name, share in details['bridgeShares'].items():
         compact.setdefault(name, {})['bridgeShare'] = share
     final = row.get('final') or {}

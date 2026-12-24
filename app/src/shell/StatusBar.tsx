@@ -1,5 +1,6 @@
 import { useAgentSummary } from "../features/agents/AgentData";
-import { memoryLabel, useSystemMetrics } from "../features/runs/systemMetrics";
+import { portsUnread } from "../features/runs/dockerText";
+import { memoryLabel, usePortList, useSystemMetrics } from "../features/runs/systemMetrics";
 import { openSystem } from "../features/runs/systemView";
 import { UpdateStatus } from "../features/settings/Update";
 import { GitStatus } from "../features/source/GitStatus";
@@ -40,8 +41,11 @@ export function StatusBar() {
   const visible = usePageVisible();
   const summary = useRpcQuery("runtime.summary", {}, { enabled: visible, staleTime: 0 });
   useTopicInvalidation("runtime.changed", [["runtime.summary", {}]]);
-  const { system, ports } = useSystemMetrics();
-  const portText = portSummary(ports.data ?? []);
+  const { system } = useSystemMetrics();
+  const ports = usePortList();
+  const portText = portSummary(ports.data?.items ?? []);
+  const unread = ports.data && portsUnread[ports.data.containers.state];
+  const portTitle = [portText.all && `포트 ${portText.all}`, unread].filter(Boolean).join(" · ");
   const actionStyle = { background: "transparent", border: 0, cursor: "pointer", color: "inherit" };
   const { state, daemonVersion } = useConnection();
   return (
@@ -77,12 +81,7 @@ export function StatusBar() {
       <button type="button" style={actionStyle} onClick={() => goSection("/runs")}>
         실행 {summary.isError ? "조회 실패" : (summary.data?.active ?? "—")}
       </button>
-      <button
-        type="button"
-        style={actionStyle}
-        title={portText.all ? `포트 ${portText.all}` : undefined}
-        onClick={() => openSystem("ports")}
-      >
+      <button type="button" style={actionStyle} title={portTitle || undefined} onClick={() => openSystem("ports")}>
         포트 {ports.isError ? "조회 실패" : ports.data ? portText.shown || "없음" : "—"}
       </button>
       <button type="button" className={s.memory} style={actionStyle} onClick={() => openSystem("system")}>
