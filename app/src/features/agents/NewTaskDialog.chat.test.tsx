@@ -145,14 +145,18 @@ async function removeProjectB({ wire }: Pick<Opened, "wire">) {
   await waitFor(() => expect(wire.requests("projects.list").length).toBeGreaterThan(lists));
   await act(async () => wire.reply("projects.list", { rev: "3", items: [projects[0]] }));
 }
-/** The same page opened again: only what was stored is left. */
-async function reload({ view }: Opened, support: ChatSupport) {
+/** The page is closed: only what was stored is left. */
+async function leave({ view }: Opened) {
   view.unmount();
   useAgentsUi.getState().setCreating(false);
   const saved = localStorage.getItem("devbox.startDraft")!;
   useStartDraft.setState({ draft: undefined });
   localStorage.setItem("devbox.startDraft", saved);
   await act(async () => useStartDraft.persist.rehydrate());
+}
+/** The same page opened again. */
+async function reload(left: Opened, support: ChatSupport) {
+  await leave(left);
   const opened = await openStart(support);
   await waitFor(() => expect(startButton()).toBeEnabled());
   return opened;
@@ -275,6 +279,22 @@ test.each(["project", "worktree"] as const)(
     await waitFor(() => expect(startButton()).toBeDisabled());
   },
 );
+
+test("a project is not taken for removed before the list is read", async () => {
+  const opened = await openStart(chatReady(), { prompt: "", kind: "project", projectId: "b" });
+  await waitFor(() => expect(radio("대화")).toBeChecked());
+  await startAndLose(opened);
+  await leave(opened);
+  const { wire } = await openStart(chatReady(), undefined, false);
+  // The tools are read and the tool has answered: only the projects are missing.
+  await screen.findByText("Devbox에서 지시하고 답을 봅니다.");
+  expect(startButton()).toBeDisabled();
+  await act(async () => wire.reply("projects.list", { rev: "1", items: projects }));
+  await userEvent.click(startButton());
+  await waitFor(() => expect(wire.starts()).toHaveLength(1));
+  expect(wire.requests("projects.trust_preview")).toHaveLength(1);
+  expect(wire.starts()[0]).toEqual(opened.wire.starts()[0]);
+});
 
 test("only the number that was refused is left at the next change", async () => {
   const reused = { code: "agents.request_reused", detail: { title: "이미 있는 작업" } };

@@ -54,6 +54,8 @@ function NewTaskForm({
   const { kind, prompt, title } = draft;
   const rules = inProject(kind);
   const project = projects.data?.items.find((p) => p.id === draft.projectId);
+  // Only a list that was read can say so.
+  const removed = !!projects.data && !projects.isError && !project;
   const options = profiles.data?.items ?? [];
   const profile = toolOf(options, draft, projects.data?.items ?? []);
   const prompts = useRpcQuery("projects.prompts", { id: project?.id ?? "" }, { enabled: rules && !!project });
@@ -80,7 +82,8 @@ function NewTaskForm({
   // devbox keeps Antigravity's connection beside the work folder, so it starts nowhere else yet.
   const needsFolder = profile?.hooks === "antigravity" && kind !== "worktree";
   // A request that may have arrived is sent again also when its project was removed since.
-  const placed = rules ? (!!project || !!draft.sent) && !projects.isError : kind !== "directory" || draft.path !== "";
+  const again = removed && !!draft.sent;
+  const placed = rules ? (!!project && !projects.isError) || again : kind !== "directory" || draft.path !== "";
   const ready =
     session.state === "ready" &&
     placed &&
@@ -100,7 +103,7 @@ function NewTaskForm({
     const sent = {
       ...draft,
       profile: profile.id,
-      projectId: !rules && !draft.sent && projects.data && !projects.isError && !project ? null : draft.projectId,
+      projectId: !rules && !draft.sent && removed ? null : draft.projectId,
     };
     record({ profile: sent.profile, projectId: sent.projectId });
     try {
