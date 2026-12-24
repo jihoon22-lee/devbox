@@ -270,6 +270,12 @@ describe("Markdown", () => {
     expect(draw("`src/a.ts`").all("button")).toHaveLength(0);
   });
 
+  // The buttons of a row are left out of a selection: without the mark a copy would lack the name of the file.
+  it("lets every path be selected with the text around it", () => {
+    const { all } = draw("src/a.ts, `src/b.ts`, [여기](src/c.ts)", { onPath: vi.fn() });
+    expect(texts(all("button[data-selectable]"))).toEqual(["src/a.ts", "src/b.ts", "여기"]);
+  });
+
   it("cuts a long label in the middle where the host or path has to follow it", () => {
     const label = `start${"a".repeat(3000)}end`;
     const { all } = draw(`[${label}](https://evil.com/) [${label}](docs/b.md)`, { onPath: () => {} });

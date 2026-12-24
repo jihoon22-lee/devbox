@@ -76,7 +76,7 @@ function words(text: string, draw: Draw): ReactNode {
     typeof part === "string" ? (
       part
     ) : (
-      <button key={index} type="button" className={s.path} onClick={() => onPath(part.path, part.line)}>
+      <button key={index} type="button" className={s.path} data-selectable onClick={() => onPath(part.path, part.line)}>
         {part.text}
       </button>
     ),
