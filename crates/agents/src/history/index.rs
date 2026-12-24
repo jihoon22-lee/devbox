@@ -238,7 +238,7 @@ impl Worker {
                     self.current = None;
                     self.waiting = ids.into();
                 }
-                Err(_) => self.failed(None),
+                Err(error) => self.failed(None, &error),
             }
         } else if let Some(fill) = self
             .current
@@ -257,14 +257,13 @@ impl Worker {
         match self.batch(&mut fill).await {
             Ok(true) => self.went(),
             Ok(false) => {
-                self.went();
                 self.current = Some(fill);
                 if self.halts {
                     std::future::pending::<()>().await;
                 }
             }
-            Err(_) => {
-                self.failed(Some(&fill.id));
+            Err(error) => {
+                self.failed(Some(&fill.id), &error);
                 self.waiting.push_back(fill.id);
             }
         }
@@ -279,18 +278,18 @@ impl Worker {
             let mut fill = Fill::new(id);
             let done = loop {
                 match self.batch(&mut fill).await {
-                    Ok(true) => break true,
+                    Ok(true) => break Ok(()),
                     Ok(false) => {}
-                    Err(_) => break false,
+                    Err(error) => break Err(error),
                 }
             };
-            if done {
-                self.went();
-            } else {
-                self.failed(Some(&fill.id));
+            if let Err(error) = done {
+                self.failed(Some(&fill.id), &error);
                 self.waiting.push_back(fill.id);
                 self.owed = true;
                 all = false;
+            } else {
+                self.went();
             }
         }
         self.settle();
@@ -308,19 +307,23 @@ impl Worker {
         }
     }
 
+    /// A whole task is in. A single batch says nothing: the next one may fail every time.
     fn went(&mut self) {
         self.failures = 0;
         self.retry_at = None;
     }
 
     /// 1 s, 2 s, 5 s, 10 s, then every 30 s.
-    fn failed(&mut self, task: Option<&str>) {
+    fn failed(&mut self, task: Option<&str>, error: &CoreError) {
         let seconds = [1, 2, 5, 10].get(self.failures).copied().unwrap_or(30);
         self.failures += 1;
         self.retry_at = Some(Instant::now() + Duration::from_secs(seconds));
+        let (sqlite, extended) = codes(error);
         tracing::warn!(
             task,
             failures = self.failures,
+            sqlite,
+            extended,
             "past tasks were not indexed; trying again"
         );
     }
@@ -375,10 +378,43 @@ impl Worker {
         Ok(stored.into_keys().chain(other).collect())
     }
 
+    /// Deletes a batch of the texts that the last version of the task left, if there are that many.
+    /// Fewer go in the write that brings the next ones, so that a search finds one or the other.
+    async fn make_room(&self, id: &str) -> std::result::Result<bool, CoreError> {
+        let asked = id.to_owned();
+        let many: bool = self
+            .index
+            .read(move |tx| {
+                tx.query_row(
+                    "SELECT count(*)=?2 FROM (SELECT 1 FROM history_rows WHERE task=?1 LIMIT ?2)",
+                    params![asked, BATCH_ROWS as i64],
+                    |row| row.get(0),
+                )
+            })
+            .await?;
+        if !many {
+            return Ok(false);
+        }
+        #[cfg(test)]
+        self.hold.batch().await;
+        let id = id.to_owned();
+        self.index
+            .write(move |tx| {
+                tx.execute("UPDATE history_tasks SET stamp='' WHERE task=?1", [&id])?;
+                clear(tx, &id)
+            })
+            .await?;
+        Ok(true)
+    }
+
     /// One write of one task. Whether the task is done.
     async fn batch(&self, fill: &mut Fill) -> std::result::Result<bool, CoreError> {
         let id = fill.id.clone();
         let after = fill.begun.as_ref().map(|(place, _)| *place);
+        // Before the texts are read, masked and split: that is much work to do for each batch.
+        if after.is_none() && self.make_room(&id).await? {
+            return Ok(false);
+        }
         let page = self
             .db
             .read(move |tx| {
@@ -400,16 +436,12 @@ impl Worker {
             None => page.stamp.clone(),
         };
         let done = last.then(|| stamp.clone());
-        let written = self
-            .index
+        self.index
             .write(move |tx| {
                 let _place = place_only();
                 put(tx, &id, &page, after.is_none(), done.as_deref())
             })
             .await?;
-        if !written {
-            return Ok(false);
-        }
         if last {
             // It may have been deleted since its texts were read. Then the next batch takes it out.
             let id = fill.id.clone();
@@ -421,6 +453,16 @@ impl Worker {
         fill.begun = reached.map(|place| (place, stamp));
         Ok(false)
     }
+}
+
+/// SQLite's numbers for what went wrong, the primary and the extended one. Its text can quote what
+/// was searched for or name a folder.
+pub(super) fn codes(error: &CoreError) -> (Option<i32>, Option<i32>) {
+    let CoreError::Db(error) = error else {
+        return (None, None);
+    };
+    let extended = error.sqlite_error().map(|error| error.extended_code);
+    (extended.map(|code| code & 0xff), extended)
 }
 
 /// Deletes up to a batch of the task's rows. How many there were: less than a batch are the last.
@@ -454,23 +496,21 @@ fn take_out(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<bool> {
     Ok(cleared)
 }
 
-/// Whether the page went in: with `first`, the rows of before go first, a batch at a time. `done`
-/// is the stamp of a task that is all in with this page.
+/// Puts the page in. With `first`, what [`Worker::make_room`] left of the last version goes before
+/// it. `done` is the stamp of a task that is all in with this page.
 fn put(
     tx: &Transaction<'_>,
     id: &str,
     page: &Page,
     first: bool,
     done: Option<&str>,
-) -> rusqlite::Result<bool> {
+) -> rusqlite::Result<()> {
     if first {
         tx.execute(
             "INSERT INTO history_tasks(task,stamp,closed_ms,profile,project) VALUES(?1,'',?2,?3,?4) ON CONFLICT(task) DO UPDATE SET stamp='',closed_ms=excluded.closed_ms,profile=excluded.profile,project=excluded.project",
             params![id, page.closed_ms, page.profile, page.project],
         )?;
-        if clear(tx, id)? == BATCH_ROWS {
-            return Ok(false);
-        }
+        clear(tx, id)?;
     }
     for text in &page.texts {
         let Place { part, position } = text.place;
@@ -491,5 +531,5 @@ fn put(
             [id, stamp],
         )?;
     }
-    Ok(true)
+    Ok(())
 }

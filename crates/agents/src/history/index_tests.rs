@@ -1,4 +1,5 @@
 use super::doc::BATCH_ROWS;
+use super::index::codes;
 use super::test_fixture::*;
 use super::*;
 use crate::chat::test_fixture::answer;
@@ -272,26 +273,100 @@ async fn a_lagging_subscription_misses_nothing() {
     assert!(!page.filling);
 }
 
+async fn sql(past: &Past, sql: &'static str) {
+    let index = &past.index().db;
+    let written = index.write(move |tx| tx.execute_batch(sql));
+    written.await.expect("sql");
+}
+
 #[tokio::test]
 async fn a_failed_write_is_tried_again() {
     let mut past = Past::new();
     past.start();
     past.filled().await;
-    let run = async |sql: &'static str| {
-        let index = &past.index().db;
-        index
-            .write(move |tx| tx.execute_batch(sql))
-            .await
-            .expect("sql");
-    };
-    run("CREATE TRIGGER refuse BEFORE INSERT ON history_rows BEGIN SELECT RAISE(ABORT,'no'); END;")
-        .await;
+    sql(
+        &past,
+        "CREATE TRIGGER refuse BEFORE INSERT ON history_rows BEGIN SELECT RAISE(ABORT,'no'); END;",
+    )
+    .await;
     put(&past.db, closed("a", "다시 할 일", 1), Some(vec![])).await;
     past.told("a");
     let page = past.find("다시").await;
     assert!(page.items.is_empty());
     assert!(page.filling);
-    run("DROP TRIGGER refuse;").await;
+    sql(&past, "DROP TRIGGER refuse;").await;
     past.filled().await;
     past.only("다시").await;
+}
+
+/// Its first batch goes in every time.
+#[tokio::test]
+async fn the_pauses_grow_when_a_later_batch_fails() {
+    let mut past = Past::new();
+    long(&past, "a", "긴 일", 1).await;
+    let hold = past.start();
+    sql(&past, "CREATE TRIGGER refuse BEFORE INSERT ON history_rows WHEN NEW.position=700 BEGIN SELECT RAISE(ABORT,'no'); END;").await;
+    let done = async |past: &Past| assert!(past.index().caught_up(Duration::from_secs(30)).await);
+    for tries in 1..=5 {
+        // The texts of the first batch and the refused ones. From the second try on, what the
+        // last one brought goes before them.
+        let batches = 3 * tries - 1;
+        soon(async {
+            while hold.count() < batches {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        done(&past).await;
+        assert_eq!(hold.count(), batches);
+        // More than the first four pauses: 1, 2, 5 and 10 s.
+        pass(Duration::from_secs(15)).await;
+    }
+    // The fifth is 30 s. Between two answers the index does what is due.
+    done(&past).await;
+    done(&past).await;
+    assert_eq!(hold.count(), 14);
+}
+
+/// Otherwise the next first page would be read again for each batch that goes.
+#[tokio::test]
+async fn old_texts_go_before_the_next_are_read() {
+    let mut past = Past::new();
+    long(&past, "a", "옛이름", 1).await;
+    past.start();
+    past.filled().await;
+    let write = async |sql: &'static str| {
+        let written = past.db.write(move |tx| tx.execute_batch(sql));
+        written.await.expect("sql");
+    };
+    write("UPDATE agents_tasks SET body=replace(body,'옛이름','새이름'); ALTER TABLE agents_items RENAME TO away;").await;
+    let look = past.index().look_again(&["a".to_owned()]).await;
+    assert!(look.is_err(), "the texts cannot be read");
+    // Two whole batches are gone. The rest goes in the write that brings the next texts.
+    assert_eq!(past.rows("a").await, (202, 202));
+    write("ALTER TABLE away RENAME TO agents_items;").await;
+    pass(Duration::from_secs(2)).await;
+    past.filled().await;
+    assert_eq!(past.rows("a").await, LONG);
+    past.only("새이름").await;
+}
+
+/// The log says no more of a failure than these.
+#[tokio::test]
+async fn a_failure_is_told_by_its_numbers() {
+    let mut past = Past::new();
+    past.start();
+    let index = &past.index().db;
+    let refused = index.write(|tx| {
+        tx.execute_batch("CREATE TEMP TRIGGER refuse BEFORE INSERT ON history_rows BEGIN SELECT RAISE(ABORT,'no'); END; INSERT INTO history_rows(task,part,position) VALUES('a',0,0);")
+    });
+    let refused = refused.await.expect_err("refused");
+    assert_eq!(codes(&refused), (Some(19), Some(1811)));
+    let no_words = index.read(|tx| {
+        let sql = "SELECT count(*) FROM history_fts WHERE history_fts MATCH '\"'";
+        tx.query_row(sql, [], |row| row.get::<_, i64>(0))
+    });
+    let no_words = no_words.await.expect_err("not a query");
+    assert_eq!(codes(&no_words), (Some(1), Some(1)));
+    assert_eq!(codes(&devbox_core::CoreError::DbClosed), (None, None));
 }

@@ -1,6 +1,7 @@
 //! `agents.history`: a page of past tasks, the last closed first, searched or not.
 
 use super::doc::{self, Place};
+use super::index::codes;
 use super::{GetHistory, HistoryEntry, HistoryFound, HistoryIndex, HistoryPage, HistoryPlace};
 use crate::{
     model::{AgentTask, AgentsError},
@@ -116,7 +117,11 @@ pub(super) async fn read(
         .db
         .read(move |tx| search(tx, &query.expr, &filter))
         .await
-        .map_err(|_| failed())?;
+        .map_err(|error| {
+            let (sqlite, extended) = codes(&error);
+            tracing::warn!(sqlite, extended, "past tasks were not searched");
+            failed()
+        })?;
     let next = hits.next;
     let items = db
         .read(move |tx| {

@@ -146,10 +146,15 @@ async fn output_and_secrets_are_not_found() {
         bytes.extend(std::fs::read(past.file(name)).expect("owned index"));
     }
     bytes.make_ascii_lowercase();
-    let holds = |text: &str| bytes.windows(text.len()).any(|w| w == text.as_bytes());
+    // The index leaves out how a term begins if the one before it begins the same.
+    let holds = |word: &str| {
+        let end = &word.as_bytes()[2..];
+        bytes.windows(end.len()).any(|bytes| bytes == end)
+    };
     assert!(holds("zebrastripes"), "the words are in these files");
-    assert!(!holds("zyxwvutsrqponmlkjihg9876"));
-    assert!(!holds("/home/me"));
+    let hidden = ["zyxwvutsrqponmlkjihg9876", "folderword", "pathword"];
+    let held: Vec<&str> = hidden.into_iter().filter(|word| holds(word)).collect();
+    assert!(held.is_empty(), "{held:?}");
 }
 
 #[tokio::test]

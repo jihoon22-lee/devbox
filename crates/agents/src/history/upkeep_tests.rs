@@ -196,14 +196,6 @@ async fn the_hooks_folder_goes_when_the_work_folder_is_gone() {
     assert!(mine.is_dir() && hooks(&linked).is_dir());
 }
 
-/// Lets `time` pass on the clock of the service, and a little on the real one.
-async fn pass(time: Duration) {
-    tokio::time::pause();
-    tokio::time::advance(time).await;
-    tokio::time::resume();
-    tokio::time::sleep(Duration::from_millis(20)).await;
-}
-
 #[tokio::test]
 async fn the_daemon_does_it_by_itself_after_five_minutes() {
     let f = service().await;

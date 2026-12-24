@@ -67,6 +67,14 @@ pub(super) async fn soon<T>(what: impl Future<Output = T>) -> T {
         .expect("it takes too long")
 }
 
+/// Lets `time` pass on the clock of the timers, and a little on the real one.
+pub(super) async fn pass(time: Duration) {
+    tokio::time::pause();
+    tokio::time::advance(time).await;
+    tokio::time::resume();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+}
+
 pub(super) struct Past {
     pub root: tempfile::TempDir,
     pub db: Db,
@@ -103,7 +111,23 @@ impl Past {
     /// The daemon is killed, as far as the index goes.
     pub async fn kill(&mut self) {
         self.index = None;
-        tokio::task::yield_now().await;
+        // Its connections close a little later, and the last one removes the log beside the file
+        // by its name. That must not be the log of the next index.
+        let file = self.file("index.db").to_string_lossy().into_owned();
+        let open = || {
+            let mut files = std::fs::read_dir("/proc/self/fd").expect("open files");
+            files.any(|open| {
+                let to = open.and_then(|open| std::fs::read_link(open.path()));
+                to.is_ok_and(|to| to.to_string_lossy().starts_with(&file))
+            })
+        };
+        soon(async {
+            tokio::task::yield_now().await;
+            while open() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
     }
 
     pub fn index(&self) -> &HistoryIndex {
