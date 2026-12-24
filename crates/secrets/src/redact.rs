@@ -3,7 +3,7 @@
 //! Aho-Corasick with one output per trie node: all matches ending at the
 //! same byte are nested, so the longest covers them all. Failure links also
 //! identify the only tail that could still grow into a future match.
-use std::{collections::VecDeque, sync::Arc};
+use std::{collections::VecDeque, ops::Range, sync::Arc};
 use zeroize::{DefaultIsZeroes, Zeroize, Zeroizing};
 
 pub const MASK: &str = "[REDACTED]";
@@ -128,6 +128,18 @@ impl Matcher {
             state = self.0.advance(state, byte);
             self.0.nodes[state as usize].matched != 0
         })
+    }
+
+    /// For each byte a pattern ends at, the longest one that does. In order of their ends; a find
+    /// may overlap the ones before it.
+    pub fn find(&self, bytes: &[u8]) -> Vec<Range<usize>> {
+        let mut state = 0;
+        let ends = bytes.iter().enumerate().filter_map(|(at, &byte)| {
+            state = self.0.advance(state, byte);
+            let len = self.0.nodes[state as usize].matched as usize;
+            (len != 0).then(|| at + 1 - len..at + 1)
+        });
+        ends.collect()
     }
 
     pub fn stream(&self) -> Stream {
@@ -284,6 +296,13 @@ mod tests {
                     .collect();
                 let expected = reference(&patterns, &input);
                 assert_eq!(matcher.contains(&input), expected != input);
+                let longest = |end: usize| {
+                    let ending = patterns.iter().filter(|p| input[..end].ends_with(p));
+                    let len = ending.map(|p| p.len()).max()?;
+                    Some(end - len..end)
+                };
+                let ends: Vec<_> = (1..=input.len()).filter_map(longest).collect();
+                assert_eq!(matcher.find(&input), ends);
                 let mut out = Vec::new();
                 for byte in &input {
                     out.extend(stream.push(std::slice::from_ref(byte), false));

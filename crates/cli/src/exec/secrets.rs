@@ -1,7 +1,7 @@
 //! Secret input never enters argv, diagnostic text, or files. Mask bytes before line splitting.
-use devbox_secrets::redact::Matcher;
 pub use devbox_secrets::redact::Stream as Redactor;
-use std::{collections::BTreeMap, ffi::OsString, fmt::Write as _, os::unix::ffi::OsStringExt};
+use devbox_secrets::{mask::forms, redact::Matcher};
+use std::{collections::BTreeMap, ffi::OsString, os::unix::ffi::OsStringExt};
 use tokio::io::AsyncReadExt;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -78,35 +78,9 @@ impl Secrets {
             .map(|(key, value)| (key.as_str(), OsString::from_vec(value.to_vec())))
     }
     pub fn redactor(&self) -> Result<Redactor, SecretError> {
-        let mut patterns: Vec<Zeroizing<Vec<u8>>> = Vec::new();
-        for value in self
-            .values
-            .values()
-            .chain(self.masks.iter())
-            .filter(|v| !v.is_empty())
-        {
-            patterns.push(Zeroizing::new(value.to_vec()));
-            // Serializers escape quotes, backslashes and control characters; mask those
-            // interiors too (outer quotes stay visible in the log).
-            let Ok(text) = std::str::from_utf8(value) else {
-                continue;
-            };
-            // Pre-size to the worst case (6 bytes per input byte plus quotes) so the
-            // buffers never regrow and no freed chunk keeps a copy of the secret.
-            let capacity = text.len().saturating_mul(6).saturating_add(2);
-            let mut json = Zeroizing::new(Vec::with_capacity(capacity));
-            serde_json::to_writer(&mut *json, text).map_err(|_| SecretError::Matcher)?;
-            let mut debug = Zeroizing::new(String::with_capacity(capacity));
-            write!(&mut *debug, "{text:?}").map_err(|_| SecretError::Matcher)?;
-            for escaped in [json.as_slice(), debug.as_bytes()] {
-                let inner = &escaped[1..escaped.len() - 1];
-                if inner != value.as_slice() {
-                    patterns.push(Zeroizing::new(inner.to_vec()));
-                }
-            }
-        }
-        let views: Vec<&[u8]> = patterns.iter().map(|p| p.as_slice()).collect();
-        Ok(Matcher::compile(&views)
+        let values = self.values.values().chain(&self.masks);
+        let patterns: Vec<_> = values.flat_map(|value| forms(value)).collect();
+        Ok(Matcher::compile(&patterns)
             .ok_or(SecretError::Matcher)?
             .stream())
     }

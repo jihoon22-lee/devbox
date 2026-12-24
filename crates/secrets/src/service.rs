@@ -357,13 +357,43 @@ impl SecretsService {
         }
         let mut values = BTreeMap::new();
         for (name, value) in rows {
-            let (stored, blob) = value.expect("present");
-            if stored != id {
-                return Err(SecretsError::KeyMismatch.into());
-            }
-            values.insert(name.clone(), crypto::open(key, &name, &id, &blob)?);
+            let plain = Self::unseal(key, &id, &name, value.expect("present"))?;
+            values.insert(name, plain);
         }
         Ok(values)
+    }
+    /// Every stored value. Without one there is nothing to open, so a locked store answers too.
+    pub(crate) async fn stored_values(&self) -> R<Vec<Zeroizing<Vec<u8>>>> {
+        let key = self.key.lock().await;
+        let rows = self
+            .db
+            .read(|tx| {
+                store::names(tx)?
+                    .into_iter()
+                    .map(|name| Ok((store::get(tx, &name)?, name)))
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .await
+            .internal("read encrypted secrets")?;
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let key = key.as_ref().ok_or_else(|| self.locked_error())?;
+        let id = key.id();
+        rows.into_iter()
+            .map(|(value, name)| Self::unseal(key, &id, &name, value.expect("read together")))
+            .collect()
+    }
+    fn unseal(
+        key: &Key,
+        id: &str,
+        name: &str,
+        (stored, blob): (String, Vec<u8>),
+    ) -> R<Zeroizing<Vec<u8>>> {
+        if stored != id {
+            return Err(SecretsError::KeyMismatch.into());
+        }
+        Ok(crypto::open(key, name, id, &blob)?)
     }
     /// Blocking. Holds the shared config lock (`activity.set_rules` takes it too).
     fn save_name(config_dir: &std::path::Path, name: &str) -> R<()> {
