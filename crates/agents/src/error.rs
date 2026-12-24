@@ -14,6 +14,55 @@ domain_error! {
         // The folder is one Devbox keeps for itself.
         FolderPrivate { path: String } = "agents.folder_private",
         NotFound { id: String } = "agents.not_found",
+        // A conversation was asked of a command-line task.
+        NotChat {} = "agents.not_chat",
+        // The conversation is stored in a shape this version cannot read.
+        ChatUnreadable {} = "agents.chat_unreadable",
+        // A command-line action was asked of a conversation.
+        ChatTask {} = "agents.chat_task",
+        // The profile cannot be started as a conversation. `tool` is its label.
+        ChatUnsupported { tool: String } = "agents.chat_unsupported",
+        // The conversation was opened again since the window read it.
+        ChatChanged { generation: u32 } = "agents.chat_changed",
+        // The tool ended and is not connected.
+        ChatOff {} = "agents.chat_off",
+        // A reopening of a conversation that is connected or opening.
+        ChatOpen {} = "agents.chat_open",
+        // A process of before is still there and cannot be spoken to.
+        OldProcess {} = "agents.old_process",
+        // A send while the tool is answering or about to.
+        TurnRunning {} = "agents.turn_running",
+        // The answer to steer is over.
+        TurnOver {} = "agents.turn_over",
+        SteerUnavailable {} = "agents.steer_unavailable",
+        // The request number stands for another instruction.
+        InstructionReused {} = "agents.instruction_reused",
+        // Edited, removed or sent meanwhile.
+        InstructionChanged {} = "agents.instruction_changed",
+        // The tool reads text that starts with "/" as a command.
+        TextMayBeCommand {} = "agents.text_may_be_command",
+        CommandUnknown { name: String } = "agents.command_unknown",
+        // The request was answered, or became void.
+        RequestClosed {} = "agents.request_closed",
+        // Other content than the answer was given to.
+        RequestChanged {} = "agents.request_changed",
+        // `field` is what is wrong: `choice`, `fields` or the name of a field.
+        AnswerInvalid { field: String } = "agents.answer_invalid",
+        // Ending the conversation's tool would end this too. `items` names the first of `total`;
+        // `known` is false when not all of it could be read. The request that confirms this list
+        // sends `state` back as `confirmed`.
+        WorkRunning { state: String, turn: bool, items: Vec<String>, total: u32, known: bool } = "agents.work_running",
+        // The folder has settings files of the tool and the user has not decided about them.
+        // `files` names them and `more` counts the rest; `without` is that the tool can be opened
+        // without them; `note` is a sentence of the tool's adapter.
+        FolderTrust { folder: String, files: Vec<String>, more: u32, digest: String, without: bool, note: Option<String> } = "agents.folder_trust",
+        // The value is not one that can be chosen now.
+        SettingUnknown { key: devbox_harness::model::SettingKey } = "agents.setting_unknown",
+        // Another change came between. `version` is the present one.
+        SettingsChanged { version: u32 } = "agents.settings_changed",
+        // A wider permission that was not confirmed.
+        SettingWidens {} = "agents.setting_widens",
+        CompactUnavailable {} = "agents.compact_unavailable",
         ProjectNotFound { id: String } = "agents.project_not_found",
         ProfileNotFound { id: String } = "agents.profile_not_found",
         BadState { state: String } = "agents.bad_state",

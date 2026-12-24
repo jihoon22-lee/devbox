@@ -7,7 +7,7 @@ import { ProjectWire, projects } from "../projects/test-wire";
 import { AgentDataProvider } from "./AgentData";
 import { AgentList } from "./AgentList";
 import { useAgentsData } from "./hooks";
-import { profiles, task } from "./test-fixtures";
+import { chatTask, profiles, task } from "./test-fixtures";
 import { useAgentsUi } from "./ui";
 
 beforeEach(() => {
@@ -36,6 +36,14 @@ async function setup(items: typeof projects, tasks: ReturnType<typeof task>[] = 
   });
   return wire;
 }
+
+test("[끊긴 작업 재개] does not count a conversation", async () => {
+  await setup(projects, [
+    { ...task("l1", "failed"), reason: "session_lost", sessionId: "s1" },
+    { ...chatTask("c", "failed"), reason: "session_lost" },
+  ]);
+  expect(await screen.findByRole("button", { name: "끊긴 작업 재개 (1)" })).toBeInTheDocument();
+});
 // The list's own header holds [새 에이전트 작업] (AgentsRoute.test.tsx).
 test.each([
   ["no project is registered", []],

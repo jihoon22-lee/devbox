@@ -1,0 +1,103 @@
+.chat,
+.items {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.chat {
+  height: 100%;
+}
+.items {
+  flex: 1;
+}
+/* The offset parent of the rows. The list keeps the reader's place itself. */
+.log {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overflow-anchor: none;
+  padding: 0 var(--space-3);
+}
+.row {
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+}
+/* Text of the tool exactly as sent: line breaks kept, long words wrapped. */
+.text,
+.code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+.note,
+.status,
+.permission {
+  margin: var(--space-1) 0;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.permission {
+  padding: 0 var(--space-3);
+}
+.queue {
+  max-height: 30%;
+  overflow: auto;
+  padding: var(--space-1) var(--space-3);
+  border-top: 1px solid var(--border);
+}
+.queue ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.queue li {
+  padding: var(--space-1) 0;
+}
+.process {
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.answers,
+.waiting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.answers {
+  margin: var(--space-2) 0;
+}
+.waiting {
+  padding: var(--space-1) var(--space-3);
+  border-top: 1px solid var(--border);
+}
+.question fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.question label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-1) 0;
+  overflow-wrap: anywhere;
+}

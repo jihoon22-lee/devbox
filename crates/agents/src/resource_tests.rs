@@ -26,6 +26,9 @@ mod title_tests;
 #[path = "start_task_tests.rs"]
 mod start_task_tests;
 
+#[path = "scope_tests.rs"]
+mod scope_tests;
+
 #[path = "close_tests.rs"]
 mod close_tests;
 
@@ -243,6 +246,7 @@ impl Fixture {
                 shell,
                 // Its own lookups: no other test's CLI or clock reaches this fixture.
                 lookups: Arc::new(crate::command_path::LookupCache::stopped()),
+                conversations: Default::default(),
             },
         ));
         let repo = root.path().join("project");

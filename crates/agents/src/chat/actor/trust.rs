@@ -1,0 +1,120 @@
+//! The question about the folder's settings files, where a conversation would open its tool again.
+//! What is asked and which answer counts is in `chat/trust.rs`.
+
+use super::{Actor, Ask, Sends, reopen::work_folder};
+use crate::{
+    chat::{
+        model::PauseReason,
+        queue::pause,
+        reopen::ReopenFor,
+        settings,
+        trust::{end_question, stop_for_trust},
+        wire::TrustAnswer,
+    },
+    model::AgentsError,
+    service::{Result, now_ms},
+};
+use devbox_protocol::Fail;
+use std::path::Path;
+
+/// Whether [`Actor::trusted`] was refused with something that only the user can answer.
+pub(super) fn needs_answer(error: &Fail<AgentsError>) -> bool {
+    matches!(
+        error,
+        Fail::Domain(AgentsError::FolderTrust { .. } | AgentsError::SettingUnknown { .. })
+    )
+}
+
+impl Actor {
+    /// Refuses to open the tool with the settings files of its folder as they are, unless this
+    /// `answer` or the stored one allows it.
+    pub(super) async fn trusted(
+        &mut self,
+        answer: Option<TrustAnswer>,
+        ask_again: bool,
+    ) -> Result<()> {
+        let chosen = self.row().await?.0.record.chosen.permission;
+        self.trusted_with(chosen.as_deref(), answer, ask_again)
+            .await
+    }
+
+    /// The same where the tool would be opened with `permission`.
+    pub(super) async fn trusted_with(
+        &mut self,
+        permission: Option<&str>,
+        answer: Option<TrustAnswer>,
+        ask_again: bool,
+    ) -> Result<()> {
+        let (_, task) = self.row().await?;
+        let work = work_folder(&task).await?;
+        let trust = self
+            .svc
+            .task_trust(&task, Path::new(&work), permission, answer, ask_again)
+            .await?;
+        trust.used()?;
+        Ok(())
+    }
+
+    /// Clears the way for the tool `ask` would open. What stands in it is told before anything is
+    /// stored.
+    pub(super) async fn way_for<T>(&mut self, mut ask: Ask<T>) -> Result<Ask<T>> {
+        let record = {
+            let (chat, _) = self.row().await?;
+            if chat.generation != ask.generation {
+                // Its own check refuses it, or answers what the same request stored before.
+                // Nobody is asked and nothing is opened for a window that saw another tool.
+                ask.sends = Sends::Nothing;
+                return Ok(ask);
+            }
+            chat.record
+        };
+        let opens = self.off().await && self.opens(ask.sends).await;
+        if ask.sends == Sends::Settled {
+            if opens {
+                return Ok(self.by_itself(ask).await);
+            }
+            ask.sends = Sends::Nothing;
+            return Ok(ask);
+        }
+        let stopped = record.paused == Some(PauseReason::Trust) || settings::asks_trust(&record);
+        if opens || stopped {
+            self.trusted(ask.trust.take(), false).await?;
+        }
+        if opens {
+            self.clear_way(ReopenFor::Instruction).await?;
+        }
+        if stopped {
+            // It has its answer now. A stop for another reason is not lifted by that.
+            ask = ask.and(|_, chat, task| {
+                let trust = |why: &mut PauseReason| *why == PauseReason::Trust;
+                chat.record.paused.take_if(trust);
+                settings::trusted(&mut chat.record);
+                end_question(task);
+                Ok(())
+            });
+        }
+        Ok(ask)
+    }
+
+    /// The daemon opens the tool by itself, so there is nobody to ask. The user's decision that
+    /// led here is stored whatever becomes of the tool.
+    async fn by_itself<T>(&mut self, mut ask: Ask<T>) -> Ask<T> {
+        let way = match self.trusted(ask.trust.take(), false).await {
+            Ok(()) => self.clear_way(ReopenFor::Instruction).await,
+            Err(error) => Err(error),
+        };
+        let Err(error) = way else {
+            return ask;
+        };
+        ask.sends = Sends::Nothing;
+        let asks = needs_answer(&error);
+        ask.and(move |tx, chat, task| {
+            if asks {
+                stop_for_trust(chat, task, now_ms());
+                Ok(())
+            } else {
+                pause(tx, chat, PauseReason::Ended)
+            }
+        })
+    }
+}

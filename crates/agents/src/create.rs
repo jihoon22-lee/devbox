@@ -5,6 +5,7 @@ use crate::{
     reserve::{NewBranch, NewTask},
     service::{AgentsService, Result},
 };
+use devbox_harness::{adapter, model::ChosenSettings};
 use devbox_projects::{Project, trust::SetupSnapshot};
 use devbox_protocol::Fail;
 use std::{collections::HashSet, path::Path, sync::Arc};
@@ -50,6 +51,7 @@ impl AgentsService {
                 tool,
                 p.worktree,
                 &p.prompt,
+                None,
                 &snapshot,
             )
             .await?;
@@ -73,6 +75,7 @@ impl AgentsService {
             tool,
             prompt: p.prompt,
             request: None,
+            chat: None,
         })
         .await
     }
@@ -87,6 +90,7 @@ impl AgentsService {
         tool: Result<Option<ResolvedCommand>>,
         worktree: bool,
         prompt: &str,
+        chat: Option<&ChosenSettings>,
         snapshot: &SetupSnapshot,
     ) -> Result<(Project, ToolProfile, Option<ResolvedCommand>)> {
         let project = self
@@ -97,7 +101,7 @@ impl AgentsService {
             .ok_or_else(|| AgentsError::ProjectNotFound {
                 id: project_id.into(),
             })?;
-        let (profile, tool) = self.admit_tool(profile_id, profile, tool, worktree, prompt)?;
+        let (profile, tool) = self.admit_tool(profile_id, profile, tool, worktree, prompt, chat)?;
         if snapshot.project_id() != project_id || snapshot.canonical_path() != project.path {
             return Err(AgentsError::UnsafeWorktree.into());
         }
@@ -112,15 +116,22 @@ impl AgentsService {
         tool: Result<Option<ResolvedCommand>>,
         worktree: bool,
         prompt: &str,
+        chat: Option<&ChosenSettings>,
     ) -> Result<(ToolProfile, Option<ResolvedCommand>)> {
         let profile = profile.ok_or_else(|| AgentsError::ProfileNotFound {
             id: profile_id.into(),
         })?;
         // A missing CLI ends the start here, before any task, branch or worktree exists.
         let tool = tool?;
-        crate::antigravity_service::work_folder_check(&profile, worktree)?;
-        crate::first_instruction::admit(&profile, prompt)?;
-        crate::prompt_arg::admit(&profile, prompt)?;
+        match chat {
+            // The command-line checks of a first instruction do not apply: it goes over a pipe.
+            Some(settings) => chat_admit(&profile, settings, prompt)?,
+            None => {
+                crate::antigravity_service::work_folder_check(&profile, worktree)?;
+                crate::first_instruction::admit(&profile, prompt)?;
+                crate::prompt_arg::admit(&profile, prompt)?;
+            }
+        }
         Ok((profile, tool))
     }
 
@@ -132,6 +143,24 @@ impl AgentsService {
             .map_err(|e| Fail::Internal(format!("agent project: {e:?}")))?
             .ok_or_else(|| AgentsError::ProjectNotFound { id: id.into() })?;
         Ok(())
+    }
+}
+
+fn chat_admit(profile: &ToolProfile, settings: &ChosenSettings, prompt: &str) -> Result<()> {
+    let family =
+        crate::profile::chat_family(profile).ok_or_else(|| AgentsError::ChatUnsupported {
+            tool: profile.label.clone(),
+        })?;
+    // The first instruction is sent like any other, so it is refused before a task exists.
+    let slash = adapter::tool(family).features().slash_text;
+    if slash && crate::chat::reads_as_command(prompt) {
+        return Err(AgentsError::TextMayBeCommand {}.into());
+    }
+    let plain = |value: &Option<String>| crate::chat::settings::plain(value.as_deref());
+    if plain(&settings.model) && plain(&settings.effort) {
+        Ok(())
+    } else {
+        Err(AgentsError::InvalidInput.into())
     }
 }
 

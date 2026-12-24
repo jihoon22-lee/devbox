@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import type { AgentMode } from "../../../rpc/gen/rpc";
 import { safeStorage } from "../detail/storage";
 
 /** Everything the new task form holds. */
@@ -16,6 +17,14 @@ export interface StartDraft {
   baseBranch: string;
   /** The edited branch name; `null` while it follows the title. */
   branch: string | null;
+  /** Only when chosen by hand or filled from a task: else the tool's answer decides. */
+  mode?: AgentMode;
+  /** `mode` came from a task, not from a choice: it holds for the first tool and waits for its answer. */
+  modeFilled?: boolean;
+  /** The way of a request whose answer did not arrive. Until the form changes, a retry sends it again. */
+  sent?: AgentMode;
+  /** The number already made another task: the next change takes a new one. */
+  reused?: boolean;
   truncated?: boolean;
 }
 
@@ -29,6 +38,7 @@ function parseStartDraft(value: unknown): StartDraft | undefined {
   if (!["requestId", "path", "prompt", "title", "baseBranch"].every(text)) return;
   if (!["projectId", "profile", "branch"].every(optional)) return;
   if (!KINDS.includes(draft.kind as string)) return;
+  if (![draft.mode, draft.sent].every((way) => [undefined, "cli", "chat"].includes(way as string | undefined))) return;
   return value as StartDraft;
 }
 

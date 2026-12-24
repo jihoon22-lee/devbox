@@ -67,6 +67,8 @@ pub(super) async fn case(mode: &str) {
                 unmerged_commits: Some(confirmed.unmerged_commits),
                 discard_fingerprint: None,
             },
+            stop_running: false,
+            confirmed: None,
         })
         .await;
     let head = devbox_git::run::resolve(&fixture.repo, "HEAD")

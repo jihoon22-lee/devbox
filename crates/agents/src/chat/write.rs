@@ -1,0 +1,188 @@
+//! `chat_write`, the one way a conversation is written.
+
+use super::fault::Fault;
+use super::model::*;
+use super::store::{self as chats, ChatRow, ReadChat};
+use crate::{
+    AgentsTimelineChangedTopic,
+    events::{announce, changed},
+    model::{AgentTask, AgentsError},
+    service::{AgentsService, Result, now_ms},
+    state::AgentState,
+    store,
+};
+use devbox_core::{Hub, log::place_only};
+use devbox_protocol::{Fail, Internal};
+use rusqlite::Transaction;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+#[derive(Debug)]
+pub enum ChatWrite<T> {
+    Done(T),
+    /// The task is closed or the generation changed. Nothing was written.
+    Over,
+    /// The conversation's row cannot be read. Only the task's summary was set to `Unknown`.
+    Unreadable,
+    /// `f` panicked. Nothing was written.
+    Panicked,
+}
+
+/// Why a write is rolled back.
+enum Stop {
+    Over,
+    Unreadable,
+    Panicked,
+    Failed(Fail<AgentsError>),
+}
+
+/// What is told after the commit.
+struct Written<T> {
+    /// `None` for a conversation that cannot be read.
+    value: Option<T>,
+    task: Option<AgentTask>,
+    attention: bool,
+    timeline: Option<TimelineChanged>,
+}
+
+impl<T> Written<T> {
+    fn announce(&self, hub: &Hub, rev: u64) {
+        if let Some(task) = &self.task {
+            changed(hub, task, rev, false);
+        }
+        if let Some(timeline) = &self.timeline {
+            hub.publish::<AgentsTimelineChangedTopic>(rev, timeline);
+        }
+        if let Some(task) = self.task.as_ref().filter(|_| self.attention) {
+            announce(hub, task, rev);
+        }
+    }
+}
+
+fn write<T>(
+    tx: &Transaction<'_>,
+    id: &str,
+    generation: u32,
+    f: impl FnOnce(&Transaction<'_>, &mut ChatRow, &mut AgentTask) -> Result<T>,
+) -> rusqlite::Result<std::result::Result<Written<T>, Stop>> {
+    let Some(mut task) = store::get(tx, id)? else {
+        let missing = AgentsError::NotFound { id: id.into() };
+        return Ok(Err(Stop::Failed(missing.into())));
+    };
+    if task.state == AgentState::Closed {
+        return Ok(Err(Stop::Over));
+    }
+    let before_task = task.clone();
+    let mut chat = match chats::read(tx, id)? {
+        ReadChat::Absent => return Ok(Err(Stop::Failed(AgentsError::NotChat {}.into()))),
+        ReadChat::Unreadable { generation: stored } if stored != generation => {
+            return Ok(Err(Stop::Over));
+        }
+        ReadChat::Unreadable { .. } => {
+            let (waiting, unknown) = chats::waiting(tx, id)?;
+            task.chat
+                .get_or_insert(ChatSummary {
+                    generation,
+                    process: ChatProcess::Unknown,
+                    waiting,
+                    unknown,
+                })
+                .process = ChatProcess::Unknown;
+            if task == before_task {
+                return Ok(Err(Stop::Unreadable));
+            }
+            store::put(tx, &task)?;
+            return Ok(Ok(Written {
+                value: None,
+                task: Some(task),
+                attention: false,
+                timeline: None,
+            }));
+        }
+        ReadChat::Found(chat) if chat.generation != generation => return Ok(Err(Stop::Over)),
+        ReadChat::Found(chat) => *chat,
+    };
+    let before = chat.clone();
+    let result = {
+        // A panic's text can quote the conversation; this runs on the database thread.
+        let _place = place_only();
+        catch_unwind(AssertUnwindSafe(|| f(tx, &mut chat, &mut task)))
+    };
+    let value = match result {
+        Ok(Ok(value)) => value,
+        Ok(Err(error)) => return Ok(Err(Stop::Failed(error))),
+        Err(_) => return Ok(Err(Stop::Panicked)),
+    };
+    // The head only grows, and grows with every change of the record.
+    let head = chat.record.head.max(before.record.head);
+    chat.record.head = before.record.head;
+    let record_changed = chat.record != before.record;
+    chat.record.head = head + u64::from(record_changed);
+    if chat != before {
+        chats::update(tx, &chat)?;
+    }
+    let (waiting, unknown) = chats::waiting(tx, id)?;
+    task.chat = Some(ChatSummary {
+        generation: chat.generation,
+        process: chat.record.process,
+        waiting,
+        unknown,
+    });
+    let task_changed = task != before_task;
+    if task_changed {
+        task.updated_ms = now_ms();
+        store::put(tx, &task)?;
+    }
+    // The number names an alert: one that only changed its words is not told again.
+    let seq = |task: &AgentTask| task.attention.as_ref().map(|a| a.seq);
+    let attention = task.attention.is_some() && seq(&task) != seq(&before_task);
+    let timeline =
+        (chat.change > before.change || chat.record.head > before.record.head).then(|| {
+            TimelineChanged {
+                id: id.into(),
+                change: chat.change,
+                head: chat.record.head,
+                live: vec![],
+            }
+        });
+    Ok(Ok(Written {
+        value: Some(value),
+        task: task_changed.then_some(task),
+        attention,
+        timeline,
+    }))
+}
+
+impl AgentsService {
+    /// Every write of a conversation. The task and the conversation are read again in one
+    /// transaction and given to `f`; what changed is stored and announced after the commit.
+    pub async fn chat_write<T: Send + 'static>(
+        &self,
+        id: &str,
+        generation: u32,
+        f: impl FnOnce(&Transaction<'_>, &mut ChatRow, &mut AgentTask) -> Result<T> + Send + 'static,
+    ) -> Result<ChatWrite<T>> {
+        let id = id.to_owned();
+        let hub = self.hub.clone();
+        let stops = self.stops_at(Fault::ApplyStored);
+        let result = self
+            .db
+            .write_checked_with_commit(
+                move |tx| write(tx, &id, generation, f),
+                move |written: &Written<T>, rev| {
+                    if stops && written.attention {
+                        std::process::abort();
+                    }
+                    written.announce(&hub, rev)
+                },
+            )
+            .await
+            .internal("write conversation")?;
+        match result {
+            Ok((written, _)) => Ok(written.value.map_or(ChatWrite::Unreadable, ChatWrite::Done)),
+            Err(Stop::Over) => Ok(ChatWrite::Over),
+            Err(Stop::Unreadable) => Ok(ChatWrite::Unreadable),
+            Err(Stop::Panicked) => Ok(ChatWrite::Panicked),
+            Err(Stop::Failed(error)) => Err(error),
+        }
+    }
+}

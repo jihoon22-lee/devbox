@@ -1,6 +1,12 @@
 use super::*;
+#[cfg(unix)]
+use crate::chat::model::{ChatProcess, ChatSummary};
+#[cfg(unix)]
+use devbox_core::agent_scope::AgentScope;
 
-const SCOPE: &str = "devbox-test-agent-owned.scope";
+const SCOPE: &str = "devbox-test-agent-a0123456789abcdef0123456789abcdef-1.scope";
+#[cfg(unix)]
+const TASK: &str = "a0123456789abcdef0123456789abcdef";
 const INVOCATION: &str = "11111111111111111111111111111111";
 
 fn accounting(cpu: Option<u64>) -> Accounting {
@@ -111,7 +117,7 @@ fn provider(script: &str) -> (tempfile::TempDir, ResourceSampler) {
 #[tokio::test]
 async fn fake_provider_queries_only_exact_named_properties_and_invalid_scopes_are_rejected() {
     let (_dir, mut sampler) = provider(
-        "[ \"$*\" = '--user show --no-pager -p CPUUsageNSec -p MemoryCurrent -p LoadState -p ActiveState -p InvocationID -- devbox-test-agent-owned.scope' ] || exit 2\nprintf 'MemoryCurrent=77\\nLoadState=loaded\\nActiveState=active\\nCPUUsageNSec=0\\n'",
+        "[ \"$*\" = '--user show --no-pager -p CPUUsageNSec -p MemoryCurrent -p LoadState -p ActiveState -p InvocationID -- devbox-test-agent-a0123456789abcdef0123456789abcdef-1.scope' ] || exit 2\nprintf 'MemoryCurrent=77\\nLoadState=loaded\\nActiveState=active\\nCPUUsageNSec=0\\n'",
     );
     assert_eq!(
         sampler
@@ -232,9 +238,9 @@ async fn canceled_query_kills_its_owned_subprocess_group() {
     .expect("owned pipe-inheriting descendant terminated");
 }
 
+/// A service with scopes on whose task `TASK` runs in the owned terminal `owned-term`.
 #[cfg(unix)]
-#[tokio::test]
-async fn review_regression_live_review_agents_are_sampled_until_exit() {
+async fn live_task() -> LiveTask {
     use crate::{model::AgentTask, service::AgentsService, store, tracker::Binding};
     use devbox_core::{Db, Hub, Instance, Migration, Paths, paths::Env};
     use std::sync::Arc;
@@ -301,18 +307,15 @@ async fn review_regression_live_review_agents_are_sampled_until_exit() {
             cleanup_after_close: false,
             shell,
             lookups: Arc::new(crate::command_path::LookupCache::stopped()),
+            conversations: Default::default(),
         },
     );
-    let (_provider_dir, sampler) = provider(&format!(
-        "printf 'LoadState=loaded\\nActiveState=active\\nInvocationID={INVOCATION}\\nCPUUsageNSec=1000000000\\nMemoryCurrent=77\\n'"
-    ));
-    *svc.resource_samples.lock().await = sampler;
-    let task: AgentTask = serde_json::from_str(r#"{"id":"a","projectId":"p","title":"inline","profile":"codex","baseBranch":"main","branch":null,"worktreePath":null,"location":"project","workdir":"/owned","sessionId":null,"terminalId":"owned-term","state":"running","reason":null,"attention":null,"port":20000,"prompt":"","followUps":[],"tokens":null,"prUrl":null,"closedHow":null,"createdMs":0,"updatedMs":0,"closedMs":null}"#).expect("owned fixture");
+    let task: AgentTask = serde_json::from_str(r#"{"id":"a0123456789abcdef0123456789abcdef","projectId":"p","title":"inline","profile":"codex","baseBranch":"main","branch":null,"worktreePath":null,"location":"project","workdir":"/owned","sessionId":null,"terminalId":"owned-term","state":"running","reason":null,"attention":null,"port":20000,"prompt":"","followUps":[],"tokens":null,"prUrl":null,"closedHow":null,"createdMs":0,"updatedMs":0,"closedMs":null}"#).expect("owned fixture");
     svc.db
         .write(move |tx| {
             store::put(tx, &task)?;
             // Inline preparation retains Planned; this enum records Git worktree ownership.
-            store::put_binding(tx, "a", &Binding::new(0))
+            store::put_binding(tx, TASK, &Binding::new(0))
         })
         .await
         .expect("owned fixture");
@@ -322,12 +325,36 @@ async fn review_regression_live_review_agents_are_sampled_until_exit() {
         .new_session("owned-term", root.path(), Some("sleep 60"), &[])
         .await
         .expect("owned fixture");
+    LiveTask { _tmux, root, svc }
+}
+
+#[cfg(unix)]
+struct LiveTask {
+    _tmux: devbox_test_support::TmuxCleanup,
+    root: tempfile::TempDir,
+    svc: crate::service::AgentsService,
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn review_regression_live_review_agents_are_sampled_until_exit() {
+    use crate::store;
+    let LiveTask {
+        _tmux,
+        root: _root,
+        svc,
+    } = live_task().await;
+    let unit = AgentScope::unit(svc.paths.instance.as_str(), TASK, 1);
+    let (_provider_dir, sampler) = provider(&format!(
+        "case \"$2\" in list-units) echo '[{{\"unit\":\"{unit}\",\"active\":\"active\"}}]';; *) printf 'LoadState=loaded\\nActiveState=active\\nInvocationID={INVOCATION}\\nCPUUsageNSec=1000000000\\nMemoryCurrent=77\\n';; esac"
+    ));
+    *svc.resource_samples.lock().await = sampler;
     let running = svc.resources().await.expect("live inline resources");
     assert_eq!(running.items.len(), 1);
-    svc.review("a")
+    svc.review(TASK)
         .await
         .expect("user enters review without stopping the tool");
-    let task = svc.get("a").await.expect("review task");
+    let task = svc.get(TASK).await.expect("review task");
     assert_eq!(task.state, crate::state::AgentState::Review);
     assert!(!task.tool_exited);
     let result = svc.resources().await;
@@ -342,7 +369,7 @@ async fn review_regression_live_review_agents_are_sampled_until_exit() {
     ] {
         svc.db
             .write(move |tx| {
-                let mut task = store::get(tx, "a")?.expect("owned task");
+                let mut task = store::get(tx, TASK)?.expect("owned task");
                 task.tool_exited = mode == "exited";
                 task.terminal_id = Some(
                     if mode == "wrong-terminal" {
@@ -359,13 +386,13 @@ async fn review_regression_live_review_agents_are_sampled_until_exit() {
                 } else {
                     crate::model::TaskLocation::Project
                 };
-                let mut binding = store::binding(tx, "a")?.expect("owned binding");
+                let mut binding = store::binding(tx, TASK)?.expect("owned binding");
                 binding.resources = if mode == "owned-worktree" {
                     crate::tracker::Resources::Owned
                 } else {
                     crate::tracker::Resources::Planned
                 };
-                store::put_binding(tx, "a", &binding)?;
+                store::put_binding(tx, TASK, &binding)?;
                 store::put(tx, &task)
             })
             .await
@@ -376,5 +403,115 @@ async fn review_regression_live_review_agents_are_sampled_until_exit() {
             usize::from(mode == "owned-worktree"),
             "{mode}"
         );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn resources_add_up_every_live_scope() {
+    let live = live_task().await;
+    let instance = live.svc.paths.instance.as_str();
+    let unit = |generation| AgentScope::unit(instance, TASK, generation);
+    let row = |generation, active| serde_json::json!({"unit": unit(generation), "active": active});
+    let list = serde_json::json!([row(1, "active"), row(2, "active"), row(3, "failed")]);
+    // Twenty seconds of CPU over the hundred since the baseline: 20 percent. Asking about the
+    // failed third scope would fail and leave both sums unknown.
+    for (second_cpu, expected) in [("[not set]", None), ("10000000000", Some(30.0))] {
+        let (_dir, mut sampler) = provider(&format!(
+            "case \"$*\" in *list-units*) echo '{list}';; \
+             *-1.scope) printf 'LoadState=loaded\\nActiveState=active\\nInvocationID={INVOCATION}\\nCPUUsageNSec=20000000000\\nMemoryCurrent=104857600\\n';; \
+             *-2.scope) printf 'LoadState=loaded\\nActiveState=active\\nInvocationID={INVOCATION}\\nCPUUsageNSec={second_cpu}\\nMemoryCurrent=52428800\\n';; \
+             *) exit 1;; esac"
+        ));
+        sampler.timeout = Duration::from_secs(10);
+        let past = Instant::now()
+            .checked_sub(Duration::from_secs(100))
+            .expect("the machine has run that long");
+        for generation in [1, 2] {
+            sampler.launches.insert(unit(generation), 0);
+            sampler.record(&unit(generation), accounting(Some(0)), past);
+        }
+        *live.svc.resource_samples.lock().await = sampler;
+        let items = live.svc.resources().await.expect("resources").items;
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].memory_bytes, Some(150 * 1024 * 1024));
+        match expected {
+            None => assert_eq!(items[0].cpu_percent, None),
+            Some(expected) => {
+                let sum = items[0].cpu_percent.expect("both were read");
+                assert!((sum - expected).abs() < 3.0, "{sum}");
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn scopes_are_listed_only_for_a_live_task() {
+    use crate::{model::AgentMode, state::AgentState, store};
+    let live = live_task().await;
+    let unit = AgentScope::unit(live.svc.paths.instance.as_str(), TASK, 2);
+    let (dir, mut sampler) = provider(&format!(
+        "case \"$2\" in list-units) echo x >> \"$0.lists\"; echo '[{{\"unit\":\"{unit}\",\"active\":\"active\"}}]';; *) printf 'LoadState=loaded\\nActiveState=active\\nMemoryCurrent=77\\n';; esac"
+    ));
+    sampler.timeout = Duration::from_secs(10);
+    *live.svc.resource_samples.lock().await = sampler;
+    let lists = || std::fs::read_to_string(dir.path().join("systemctl.lists")).unwrap_or_default();
+    let write = async |process: ChatProcess, state: AgentState| {
+        let written = live.svc.db.write(move |tx| {
+            let mut task = store::get(tx, TASK)?.expect("owned task");
+            task.mode = AgentMode::Chat;
+            task.terminal_id = None;
+            task.state = state;
+            task.chat = Some(ChatSummary {
+                generation: 2,
+                process,
+                waiting: 0,
+                unknown: false,
+            });
+            store::put(tx, &task)
+        });
+        written.await.expect("owned write");
+    };
+    for (process, state) in [
+        (ChatProcess::Off, AgentState::Idle),
+        (ChatProcess::Unknown, AgentState::Idle),
+        (ChatProcess::On, AgentState::Closed),
+    ] {
+        write(process, state).await;
+        let items = live.svc.resources().await.expect("resources").items;
+        assert_eq!((items.len(), lists().as_str()), (0, ""), "{process:?}");
+    }
+    write(ChatProcess::On, AgentState::Idle).await;
+    let items = live.svc.resources().await.expect("resources").items;
+    assert_eq!((items.len(), lists().as_str()), (1, "x\n"));
+    assert_eq!(items[0].memory_bytes, Some(77));
+    let launches = &live.svc.resource_samples.lock().await.launches;
+    assert_eq!(
+        launches.get(&unit),
+        Some(&2),
+        "the generation is the launch"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn only_a_scopes_own_cgroup_is_taken() {
+    let own = format!("/user.slice/app.slice/{SCOPE}");
+    for (answer, taken) in [
+        (own.as_str(), true),
+        ("", false),
+        ("/", false),
+        ("/user.slice", false),
+        (&own[1..], false),
+        (&format!("/user.slice/../{SCOPE}"), false),
+        (&format!("{own}/inner"), false),
+    ] {
+        let (_dir, sampler) = provider(&format!(
+            "[ \"$*\" = '--user show -p ControlGroup --value -- {SCOPE}' ] || exit 2\necho '{answer}'"
+        ));
+        let group = control_group(&sampler.program, SCOPE, Duration::from_secs(10)).await;
+        let expected = taken.then(|| PathBuf::from(&own[1..]));
+        assert_eq!(group.ok(), expected, "{answer}");
     }
 }

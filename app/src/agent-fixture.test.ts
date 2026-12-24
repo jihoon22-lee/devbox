@@ -1,6 +1,7 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { agentHosts } from "../e2e/pane-shutdown";
 import { Stack } from "../e2e/support";
 import { stopOwnedTmux } from "../e2e/tmux-cleanup";
 
@@ -43,6 +44,23 @@ test("a repeated daemon stop leaves the gateway tracked for teardown", async () 
   } finally {
     await stack.close();
     if (gateway.exitCode === null && gateway.signalCode === null) gateway.kill();
+  }
+});
+
+test("the teardown ends the tool hosts of its own instance and no others", async () => {
+  const stack = new Stack();
+  const host = (instance: string) =>
+    spawn("/bin/sh", ["-c", "sleep 20; :", "--instance", instance, "agent-host"], { detached: true, stdio: "ignore" });
+  const own = host(stack.instance);
+  const other = host(`${stack.instance}0`);
+  try {
+    await vi.waitFor(() => expect(agentHosts(stack.instance).map(({ pid }) => pid)).toEqual([own.pid]));
+    await stack.close();
+    expect(agentHosts(stack.instance)).toEqual([]);
+    expect(agentHosts(`${stack.instance}0`).map(({ pid }) => pid)).toEqual([other.pid]);
+  } finally {
+    for (const left of [...agentHosts(stack.instance), ...agentHosts(`${stack.instance}0`)])
+      process.kill(-left.pid, "SIGKILL");
   }
 });
 

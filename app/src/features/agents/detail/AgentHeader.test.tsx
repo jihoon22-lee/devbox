@@ -36,7 +36,7 @@ test.each(["running", "idle", "closed"] as const)(
         creating: true,
         draft: { prompt: "원래 지시", kind: "worktree", projectId: "b" },
       });
-      expect(Object.keys(useAgentsUi.getState().draft ?? {}).sort()).toEqual(["kind", "projectId", "prompt"]);
+      expect(Object.keys(useAgentsUi.getState().draft ?? {}).sort()).toEqual(["kind", "mode", "projectId", "prompt"]);
       expect(
         wire.sent.filter(
           (message) =>
@@ -70,7 +70,7 @@ test.each([
     </RpcProvider>,
   );
   await userEvent.click(screen.getByRole("button", { name: "같은 지시로 새 작업" }));
-  expect(useAgentsUi.getState().draft).toEqual({ prompt: "p", projectId: null, ...place });
+  expect(useAgentsUi.getState().draft).toEqual({ prompt: "p", projectId: null, mode: "cli", ...place });
   useAgentsUi.getState().setCreating(false);
 });
 

@@ -7,8 +7,11 @@
 //! shell prints: only the absolute path between the last pair of `\x1e` markers is used, and
 //! nothing else of it is logged, kept or returned.
 //!
-//! A lookup never starts the program it finds. Only the environment check asks the agent CLIs
-//! it knows for their versions, with [`version`].
+//! A lookup never starts the program it finds. [`version`] does: the environment check asks the
+//! agent CLIs it knows for theirs, and conversations ask a tool that does not say its own.
+mod words;
+pub(crate) use words::plain_words;
+
 use futures::future::BoxFuture;
 use std::{
     collections::HashMap,
@@ -430,9 +433,8 @@ pub(crate) fn tool_path(program: &Path, service_path: &OsStr) -> OsString {
 }
 
 /// The version token of `<program> --version`, run now with the `PATH` the start script gives
-/// the program: its folder first, or last for a shared folder such as `/usr/bin`. Only the
-/// environment check calls this, and only for the agent CLIs it knows: a task start never runs
-/// a program to ask.
+/// the program: its folder first, or last for a shared folder such as `/usr/bin`. The caller says
+/// it is the tool's own program: a wrapper would answer with a version of its own.
 pub async fn version(program: &Path, service_path: &OsStr) -> Option<String> {
     let command = version_command(program, service_path);
     let (success, stdout) = crate::bounded::run(command, VERSION_TIMEOUT, OUTPUT_LIMIT).await?;

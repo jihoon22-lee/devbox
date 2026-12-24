@@ -1,14 +1,13 @@
-import { useEffect, useRef } from "react";
 import { RpcError } from "../../../rpc/client";
 import { messageFor } from "../../../rpc/messages";
 import { useRpcMutation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
-import { Button, Kbd, TextArea } from "../../../ui";
+import { Button, Kbd } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
 import type { AgentTask } from "../model";
-import s from "./Detail.module.css";
+import { ComposeBox } from "./ComposeBox";
 import { useAgentResult } from "./data";
-import { composingDrafts, markSending, useDrafts, useSending } from "./drafts";
+import { markSending, useDrafts, useSending } from "./drafts";
 
 export { useDrafts } from "./drafts";
 export function Compose({
@@ -31,35 +30,11 @@ export function Compose({
   // Why the last instruction did not go: kept by the pane until the next one is sent.
   const [failure, setFailure] = useKept<RpcError | undefined>("compose.failure", undefined);
   const { state } = useRpcSession();
-  const box = useRef<HTMLTextAreaElement>(null);
-  const composing = useRef(false),
-    queued = useRef(false),
-    enterDown = useRef(false);
-  const lifetime = useRef(0);
   // Pasted text and Enter could answer the tool's approval prompt. The draft stays editable.
   const waiting = agentState === "waiting";
   // Waiting with a live tool, the action row's [터미널에서 응답] is the one primary action: [보내기] does not look like one.
   const answerInTerminal = waiting && !disabled;
-  // Changing the target cancels its queued composition intent.
-  useEffect(() => {
-    lifetime.current++;
-    composing.current = false;
-    queued.current = false;
-    enterDown.current = false;
-    return () => {
-      lifetime.current++;
-      queued.current = false;
-      composingDrafts.delete(agentId);
-    };
-  }, [agentId]);
-  useEffect(() => {
-    if (focusRequest !== undefined) box.current?.focus();
-  }, [focusRequest]);
-  const submit = (value = box.current?.value ?? "") => {
-    if (composing.current) {
-      queued.current = true;
-      return;
-    }
+  const submit = (value: string) => {
     if (disabled || waiting || state !== "ready" || useSending.getState().keys[agentId] || !value.trim()) return;
     const capturedId = agentId;
     const drafts = useDrafts.getState();
@@ -96,52 +71,13 @@ export function Compose({
     onShowTerminal &&
     (failure?.code === "agents.awaiting_input" || failure?.code === "agents.tool_starting");
   return (
-    <form
-      className={s.compose}
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (queued.current) return;
-        submit();
-      }}
+    <ComposeBox
+      draftId={agentId}
+      placeholder="다음 지시를 쓰세요. Enter 줄바꿈, Ctrl+Enter 보내기"
+      disabled={disabled}
+      focusRequest={focusRequest}
+      onSubmit={submit}
     >
-      <TextArea
-        ref={box}
-        aria-label="에이전트에게 보낼 지시"
-        placeholder="다음 지시를 쓰세요. Enter 줄바꿈, Ctrl+Enter 보내기"
-        value={text}
-        disabled={disabled}
-        maxRows={10}
-        onChange={(event) => useDrafts.getState().set(agentId, event.target.value)}
-        onCompositionStart={() => {
-          composing.current = true;
-          composingDrafts.add(agentId);
-        }}
-        onCompositionEnd={(event) => {
-          composing.current = false;
-          composingDrafts.delete(agentId);
-          const value = event.currentTarget.value;
-          useDrafts.getState().set(agentId, value);
-          if (!queued.current) return;
-          const version = lifetime.current;
-          queueMicrotask(() => {
-            if (version !== lifetime.current || !queued.current) return;
-            queued.current = false;
-            // Some browsers emit input immediately after compositionend.
-            submit(box.current?.value ?? value);
-          });
-        }}
-        onKeyUp={(event) => {
-          if (event.key === "Enter") enterDown.current = false;
-        }}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" || !event.ctrlKey) return;
-          event.preventDefault();
-          if (event.repeat || enterDown.current) return;
-          enterDown.current = true;
-          if (composing.current || event.nativeEvent.isComposing) queued.current = true;
-          else if (!queued.current) submit(event.currentTarget.value);
-        }}
-      />
       <Button
         type="submit"
         variant={answerInTerminal ? "secondary" : "primary"}
@@ -173,6 +109,6 @@ export function Compose({
           )}
         </p>
       )}
-    </form>
+    </ComposeBox>
   );
 }

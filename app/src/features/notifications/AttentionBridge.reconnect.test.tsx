@@ -1,7 +1,9 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { RpcProvider } from "../../rpc/RpcProvider";
+import { bodyDrawn, openTarget } from "../../workbench/open";
+import { resetWorkbench } from "../../workbench/store";
 import { AgentDataProvider, useAgentData } from "../agents/AgentData";
-import { task } from "../agents/test-fixtures";
+import { chatTask, task } from "../agents/test-fixtures";
 import { ProjectWire } from "../projects/test-wire";
 import { AttentionBridge } from "./AttentionBridge";
 import { nativeAttention } from "./native";
@@ -18,8 +20,9 @@ const message = "승인 대기";
 function Revision() {
   return <span>{useAgentData().list.data?.rev}</span>;
 }
-async function mount() {
+async function mount(chat = false) {
   const wire = new ProjectWire();
+  const make = (id: string, state: "waiting" | "idle") => (chat ? chatTask(id, state) : task(id, state));
   const view = render(
     <RpcProvider client={wire.client}>
       <AgentDataProvider>
@@ -34,9 +37,11 @@ async function mount() {
     const rev = String(++revision);
     const item =
       atMs === undefined
-        ? task("a")
+        ? chat
+          ? chatTask("a")
+          : task("a")
         : {
-            ...task("a", state),
+            ...make("a", state),
             title,
             attention: { kind: state === "waiting" ? "input" : "idle", atMs, message, seq },
           };
@@ -423,4 +428,71 @@ test.each([true, false])("a popout retry respects a newer evicted receipt with s
   await event(stamp(3).atMs, stamp(3).seq);
   expect(nativeAttention).toHaveBeenCalledTimes(1);
   expect(useNotifications.getState().unread).toBe(1);
+});
+
+test("a_chat_notice_missed_while_away_is_told_once", async () => {
+  const { snapshot, reconnect, event } = await mount(true);
+  await snapshot();
+  await reconnect(7000, 3, "idle");
+  expect(nativeAttention).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(nativeAttention).mock.lastCall?.[0]).toEqual({
+    id: "a",
+    title: "작업 a · 다음 지시 대기",
+    body: "claude — 승인 대기",
+    visible: false,
+  });
+  await event(7000, 3, "idle");
+  await reconnect(7000, 3, "idle");
+  expect(nativeAttention).toHaveBeenCalledTimes(1);
+  expect(useNotifications.getState().items).toHaveLength(1);
+});
+
+test("a_cli_task_stays_quiet_after_a_reconnection", async () => {
+  const { snapshot, reconnect } = await mount();
+  await snapshot();
+  await reconnect(7000, 3);
+  expect(nativeAttention).not.toHaveBeenCalled();
+  expect(useNotifications.getState().unread).toBe(1);
+});
+
+test("the_first_connection_stays_quiet", async () => {
+  const { snapshot } = await mount(true);
+  await snapshot(7000, "작업 a", 3);
+  expect(nativeAttention).not.toHaveBeenCalled();
+  expect(useNotifications.getState().unread).toBe(1);
+});
+
+test("a_notice_already_told_is_not_told_again", async () => {
+  const { snapshot, reconnect, event } = await mount(true);
+  await snapshot();
+  await event(7000, 3);
+  await reconnect(7000, 3);
+  expect(nativeAttention).toHaveBeenCalledTimes(1);
+});
+
+test("a_chat_on_screen_is_marked_visible", async () => {
+  resetWorkbench();
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const drawn = bodyDrawn();
+  try {
+    void openTarget({ kind: "agent", id: "a" });
+    const { snapshot, reconnect } = await mount(true);
+    await snapshot();
+    await reconnect(7000, 3);
+    expect(vi.mocked(nativeAttention).mock.lastCall?.[0].visible).toBe(true);
+  } finally {
+    drawn();
+    resetWorkbench();
+    vi.restoreAllMocks();
+  }
+});
+
+test("a resting conversation's missed notice waits out the snooze", async () => {
+  const { snapshot, reconnect, event } = await mount(true);
+  await snapshot();
+  useNotifications.setState({ idleSnoozeUntilMs: Date.now() + 60_000 });
+  await reconnect(7000, 3, "idle");
+  useNotifications.setState({ idleSnoozeUntilMs: 0 });
+  await event(7000, 3, "idle");
+  expect(nativeAttention).not.toHaveBeenCalled();
 });

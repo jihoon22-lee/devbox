@@ -8,6 +8,26 @@ const inProject = (location: AgentTask["location"]) => location === "project" ||
 export function ownerProject(task: Pick<AgentTask, "location" | "projectId">): string | undefined {
   return inProject(task.location) ? (task.projectId ?? undefined) : undefined;
 }
+/** The tool is talked to through a conversation, not through a terminal. */
+export function isChat(task: AgentTask): boolean {
+  return task.mode === "chat";
+}
+/** A conversation whose tool may be running. */
+export function chatRuns(task: AgentTask): boolean {
+  return isChat(task) && !!task.chat && task.chat.process !== "off";
+}
+/** The work folder of a task that runs in one; its folder question says more. */
+export function ownWorktree(task: AgentTask): { workdir: string } | undefined {
+  return task.location === "worktree" ? { workdir: task.workdir } : undefined;
+}
+/** A running time, in its two largest parts. */
+export function elapsed(seconds: number) {
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  if (hours >= 24) return `${Math.floor(hours / 24)}일 ${hours % 24}시간`;
+  if (hours > 0) return `${hours}시간 ${minutes % 60}분`;
+  return minutes > 0 ? `${minutes}분` : `${seconds}초`;
+}
 /** The name lists show a task under: its project, or a folder task's folder without one. */
 export function taskPlace(
   task: AgentTask,
@@ -103,7 +123,8 @@ export function hookMissing(tasks: AgentTask[], profiles: ToolProfile[], nowMs: 
     const since = kind === "antigravity" ? instructed(t) : reports(t) ? t.createdMs : undefined;
     return since !== undefined && !t.sessionId && nowMs - since > 90_000;
   };
-  return tasks.some((t) => t.state === "running" && silent(t));
+  // A conversation connects no hooks.
+  return tasks.some((t) => t.state === "running" && !isChat(t) && silent(t));
 }
 export function fillTemplate(body: string, vars: { title: string; branch: string; project: string }) {
   return body.replace(/\{\{(title|branch|project)\}\}/g, (_, key: keyof typeof vars) => vars[key]);
@@ -188,7 +209,9 @@ export function repeatKind(task: Pick<AgentTask, "location" | "baseBranch" | "re
     reason.startsWith("copy_failed:");
   return task.location === "project" && task.baseBranch && unprepared ? "worktree" : task.location;
 }
-export function failureLabel(reason: string | null) {
+export function failureLabel(reason: string | null, chat?: boolean) {
+  if (chat && reason === "session_lost") return "답변 중에 도구가 종료되었습니다";
+  if (chat && (reason === "start_failed" || reason === "open_failed")) return "대화를 시작하지 못했습니다";
   if (reason === "claude_conversation_missing") return "이 작업에서 재개할 Claude Code 대화 기록을 찾지 못했습니다.";
   if (reason === "session_lost") return "WSL이 멈춰 세션이 끊겼습니다";
   if (reason?.startsWith("killed:")) return "외부에서 종료됨(메모리 부족이나 다른 도구가 끝냈을 수 있습니다)";

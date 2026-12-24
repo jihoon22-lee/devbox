@@ -36,15 +36,21 @@ const selected = async (page: Page) => {
   return (await pane.getAttribute("data-pane-target"))?.slice("agent:".length) as string;
 };
 
+/** These tools hold no conversation: once the daemon has answered, [터미널] is chosen. */
+const terminalChosen = (page: Page) =>
+  expect(startDialog(page).getByRole("radio", { name: "터미널", exact: true })).toBeChecked();
+
 async function openStart(page: Page) {
   await page.keyboard.press("Control+Shift+N");
   await expect(startDialog(page).getByLabel("지시문", { exact: true })).toBeFocused();
+  await terminalChosen(page);
   return startDialog(page);
 }
 
 async function chooseTool(page: Page, label: string) {
   await startDialog(page).getByRole("combobox", { name: "도구", exact: true }).click();
   await page.getByRole("option", { name: label, exact: true }).click();
+  await terminalChosen(page);
 }
 
 async function chooseFolder(page: Page, path: string) {
@@ -270,6 +276,8 @@ test("failures keep the draft and the files", async ({ page, stack }) => {
   const pidFile = join(stack.home, `pid-${id}`);
   await expect.poll(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n")).toBe(true);
   const pid = Number(readFileSync(pidFile, "utf8"));
+  // The tool runs a little before the daemon has written down its shell. A daemon ended in between ends it.
+  await expect.poll(async () => (await task(stack, id)).terminalId).toBeTruthy();
   const panePid = async () =>
     execFileSync(
       stack.tmux.binary,
@@ -285,6 +293,7 @@ test("failures keep the draft and the files", async ({ page, stack }) => {
       { env: stack.env, encoding: "utf8", timeout: 5000 },
     ).trim();
   const holder = await panePid();
+  expect(holder).toMatch(/^\d+$/);
   await stack.stopDaemon();
   await expect(page.getByText("다시 연결 중", { exact: true })).toBeVisible();
   await stack.startDaemon();

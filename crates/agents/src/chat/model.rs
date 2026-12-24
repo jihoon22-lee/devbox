@@ -1,0 +1,446 @@
+//! The types of a conversation: what the app is sent and what is stored.
+
+use super::{
+    settings::{AskedSetting, PendingRow},
+    wire::{ContextUse, TrustAnswer},
+};
+use devbox_harness::{
+    adapter::{
+        ChatCommand, ChatContent, ChatFeatures, ChatWork, Conversation, FolderSettings, Open,
+        OpenFailure, TokenCount, TurnBy,
+    },
+    model::{ChatAnswer, ChatItemBody, ChatModel, ChosenSettings, ReportedSettings, SettingKey},
+};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use ts_rs::TS;
+
+/// What a task list shows of a conversation. It carries no text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSummary {
+    pub generation: u32,
+    pub process: ChatProcess,
+    /// Instructions that wait to be sent.
+    pub waiting: u32,
+    /// Whether the delivery of an instruction is not confirmed.
+    pub unknown: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ChatProcess {
+    #[default]
+    Off,
+    Starting,
+    On,
+    /// A host this version cannot talk to.
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GetTimeline {
+    pub id: String,
+    /// The page of rows before this position. Without it and `after_change`, the last page.
+    #[serde(default)]
+    #[ts(optional)]
+    pub before: Option<u64>,
+    /// The rows written after this change.
+    #[serde(default)]
+    #[ts(optional)]
+    pub after_change: Option<u64>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatTimeline {
+    /// In the order on the screen.
+    pub items: Vec<TimelineItem>,
+    /// After `after_change` or without `before`: everything up to this change is in the answer;
+    /// read on from it. With `before`, the conversation's number at that moment, which says
+    /// nothing about rows read earlier and must not be adopted.
+    pub change: u64,
+    /// After `after_change`, that more rows were written; otherwise, that there are older rows.
+    pub more: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineItem {
+    /// The order on the screen. It never changes.
+    pub position: u64,
+    pub at_ms: i64,
+    pub turn: Option<String>,
+    pub open: bool,
+    pub body: ChatItemBody,
+    /// The number of the last piece of text in the body.
+    pub part: u32,
+    /// Of an open request only: names what is shown here. An answer gives it back as it is.
+    pub shown: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RespondRequest {
+    pub id: String,
+    pub generation: u32,
+    pub request: String,
+    /// `TimelineItem.shown` of the card that was answered.
+    pub shown: String,
+    pub answer: ChatAnswer,
+}
+
+/// Opens a conversation again whose tool is gone or does not answer.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReopenChat {
+    pub id: String,
+    pub generation: u32,
+    /// The user confirmed ending what still runs (`agents.work_running`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub stop_running: bool,
+    /// `state` of the `agents.work_running` the user confirmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub confirmed: Option<String>,
+    /// The answer to `agents.folder_trust`, when this request may open the tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub trust: Option<TrustAnswer>,
+    /// Ask about the folder's settings again, past the stored answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub ask_again: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InterruptChat {
+    pub id: String,
+    pub generation: u32,
+    pub what: InterruptWhat,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum InterruptWhat {
+    Turn { turn: String },
+    Work { work: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineChanged {
+    pub id: String,
+    pub change: u64,
+    /// Grows when the state around the items changed.
+    pub head: u64,
+    /// Only the new pieces of text.
+    pub live: Vec<LiveText>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveText {
+    pub position: u64,
+    pub part: u32,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum InstructionState {
+    Queued,
+    Sending,
+    Accepted,
+    Refused,
+    Unknown,
+    Withdrawn,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SubmitInstruction {
+    pub id: String,
+    /// Chosen by the app: one number stands for one instruction for ever.
+    pub request_id: String,
+    pub generation: u32,
+    pub content: ChatContent,
+    pub how: SubmitHow,
+    /// The answer to `agents.folder_trust`, when this request may open the tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub trust: Option<TrustAnswer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum SubmitHow {
+    Send,
+    Queue,
+    Steer { turn: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedInstruction {
+    pub id: String,
+    pub content: ChatContent,
+    pub state: InstructionState,
+    pub reason: Option<String>,
+    pub version: u32,
+    pub at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChangeQueue {
+    pub id: String,
+    pub generation: u32,
+    pub change: QueueChange,
+    /// The answer to `agents.folder_trust`, when this request may open the tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub trust: Option<TrustAnswer>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum QueueChange {
+    Edit {
+        instruction: String,
+        version: u32,
+        content: ChatContent,
+    },
+    Remove {
+        instruction: String,
+        version: u32,
+    },
+    Pause,
+    Resume,
+    /// The user decides about an unconfirmed instruction.
+    Settle {
+        instruction: String,
+        delivered: bool,
+    },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatQueue {
+    pub paused: Option<PauseReason>,
+    /// The instruction that goes out before the reservations, also while they are stopped.
+    pub direct: Option<String>,
+    /// The unfinished ones only.
+    pub items: Vec<QueuedInstruction>,
+}
+
+/// Why the reservations do not go out. `Unknown` and `Setting` are not stored, and neither is the
+/// `Trust` of a changed setting that asks about the folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum PauseReason {
+    User,
+    Interrupted,
+    Failed,
+    Restarted,
+    Ended,
+    Replaced,
+    Returned,
+    Unknown,
+    Trust,
+    Setting,
+}
+
+/// The stored body of a conversation.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ChatRecord {
+    pub tool: String,
+    pub process: ChatProcess,
+    pub conversation: Option<Conversation>,
+    pub turn: Option<OpenTurn>,
+    /// The last write stored as to be sent.
+    pub sent_write: u64,
+    /// The last write whose outcome, arrived or not, is applied too.
+    pub written: u64,
+    pub head: u64,
+    /// The chosen values, passed on at the next opening.
+    pub chosen: ChosenSettings,
+    /// The values this generation was opened with; they do not change during it.
+    pub opening: ChosenSettings,
+    pub reported: ReportedSettings,
+    pub tokens: Option<TokenCount>,
+    pub version: Option<String>,
+    pub failure: Option<ChatFailure>,
+    /// Preparation commands that have not finished successfully yet.
+    pub prepare: Vec<String>,
+    /// The real path this generation opened.
+    pub folder: String,
+    /// How this generation was opened with the settings files of its folder. `None` before the
+    /// last look at them.
+    pub trust: Option<UsedTrust>,
+    /// This generation's new UUID (`Open.fresh`).
+    pub fresh: String,
+    /// The tool's pid and the start time of `/proc/<pid>/stat`.
+    pub tool_process: Option<(i32, u64)>,
+    /// The host has said this generation's tool is running. Kept apart from `tool_process`,
+    /// which is `None` too when the start time could not be read.
+    pub started: bool,
+    /// An accepted instruction whose turn is not open yet. It counts as being sent.
+    pub awaiting_turn: Option<String>,
+    /// What this generation is opened with, corrected by `Tool::recall`. The tool's arguments,
+    /// variables and `Tool::open` all use this one.
+    pub open: Option<Open>,
+    pub paused: Option<PauseReason>,
+    /// An instruction that goes out ahead of the reservations.
+    pub direct: Option<String>,
+    /// The commands the tool told of.
+    pub commands: Option<Vec<ChatCommand>>,
+    /// How many instructions have been sent so far.
+    pub sends: u64,
+    /// The background work the tool told of. `None` when it cannot be known.
+    pub work: Option<Vec<ChatWork>>,
+    /// When the stop of the open turn was sent. Its end is waited for.
+    pub stopping: Option<i64>,
+    /// `sends` when a turn of the user last started: an instruction sent before has had its turn.
+    pub turned: u64,
+    /// `sends` when the user last stopped a turn: what was sent before may come back unannounced.
+    pub stopped: u64,
+    /// An interrupt for that turn went to the tool and has not failed.
+    pub interrupting: bool,
+    /// The requests whose answer asked for that stop too and has not failed.
+    pub stop_answers: Vec<String>,
+    /// What ran in this generation, `(pid, start time)`, right before its first instruction went
+    /// out: the tool's own servers. `None` before that; empty when it could not be read.
+    pub baseline: Option<Vec<(i32, u64)>>,
+    /// Grows with every change of `chosen`.
+    pub settings_version: u32,
+    /// The changes that have not reached the tool, one for each setting.
+    pub pending: Vec<PendingRow>,
+    /// The only `Set` that is out.
+    pub asked: Option<AskedSetting>,
+    /// What the user chose since the last instruction went out or the tool was opened.
+    pub picked: Vec<SettingKey>,
+    /// `chosen` as the last accepted instruction carried it, or `opening` in a newly opened tool.
+    pub carried: Option<ChosenSettings>,
+    pub context: Option<ContextUse>,
+    /// When the compaction that is not over was sent. Its turn is quiet and counts as the user's.
+    pub compacting: Option<i64>,
+    /// The turn whose end is told only if the instruction that waits for a changed setting does
+    /// not follow, and when it ended.
+    pub untold: Option<(String, i64)>,
+    /// What the tool told in this generation.
+    pub features: Option<ChatFeatures>,
+    pub models: Option<Vec<ChatModel>>,
+    /// The tool was ended because nobody used it. The next `Opened` clears it.
+    pub idle_stopped: bool,
+    /// The user was told that it could not be opened again after that. Cleared with it.
+    pub idle_stop_told: bool,
+}
+
+impl ChatRecord {
+    /// No stop is out any more.
+    pub(crate) fn clear_stop(&mut self) {
+        self.stopping = None;
+        self.interrupting = false;
+        self.stop_answers.clear();
+    }
+
+    /// Takes the stop back once nothing that asked for it is left.
+    pub(super) fn settle_stop(&mut self) {
+        if !self.interrupting && self.stop_answers.is_empty() {
+            self.stopping = None;
+        }
+    }
+}
+
+/// What the tool was told about the settings files of its folder.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UsedTrust {
+    pub settings: FolderSettings,
+    /// The absolute paths of those that were found, which the user has answered about.
+    pub shown: Vec<PathBuf>,
+}
+
+/// Why a conversation cannot go on as it is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ChatFailure {
+    Start {
+        text: String,
+    },
+    Prepare {
+        code: i32,
+    },
+    Open {
+        why: OpenFailure,
+    },
+    /// The tool ended while it was working.
+    Lost,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenTurn {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default = "by_user")]
+    pub by: TurnBy,
+    #[serde(default)]
+    pub quiet: bool,
+    #[serde(default)]
+    pub started_ms: i64,
+}
+
+fn by_user() -> TurnBy {
+    TurnBy::User
+}
+
+/// The stored body of an item. Without its `item` it cannot be read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredItem {
+    #[serde(default)]
+    pub at_ms: i64,
+    #[serde(default)]
+    pub generation: u32,
+    #[serde(default)]
+    pub turn: Option<String>,
+    /// The number of the last piece of text in the body.
+    #[serde(default)]
+    pub part: u32,
+    pub item: ChatItemBody,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredInstruction {
+    pub content: ChatContent,
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// When it came to its present state.
+    #[serde(default)]
+    pub at_ms: i64,
+    /// The tool took it and holds it in its own line.
+    #[serde(default)]
+    pub in_tool: bool,
+    /// The generation an instruction of its own was sent in, and the chosen values it carried.
+    #[serde(default)]
+    pub sent_with: Option<(u32, ChosenSettings)>,
+    /// When it last went out. `at_ms` moves on when the tool takes it.
+    #[serde(default)]
+    pub sent_ms: Option<i64>,
+}
+
+impl StoredInstruction {
+    pub(super) fn sent_at(&self) -> i64 {
+        self.sent_ms.unwrap_or(self.at_ms)
+    }
+}

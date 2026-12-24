@@ -10,7 +10,7 @@ import packageJson from "../package.json" with { type: "json" };
 import { decodeFrame, jsonFrame } from "../src/rpc/frame";
 import type { Methods } from "../src/rpc/gen/rpc";
 import { parseServerMessage } from "../src/rpc/server-message";
-import { ownedSessions, type ProcessIdentity, stopFixtureGroup } from "./pane-shutdown";
+import { agentHosts, ownedSessions, type ProcessIdentity, stopFixtureGroup } from "./pane-shutdown";
 import { connectFixtureRpc } from "./rpc";
 import { RuntimeResources } from "./runtime-resources";
 import { stopOwnedTmux } from "./tmux-cleanup";
@@ -41,6 +41,8 @@ while read -r answer; do send '{"hook_event_name":"Stop","last_assistant_message
 
 type FixtureChild = ChildProcess & { sessionOwner?: ProcessIdentity };
 
+const quoted = (path: string) => `'${path.replaceAll("'", "'\\''")}'`;
+
 async function stop(child: FixtureChild) {
   if (!child.pid) return; // spawn failed before a process was created
   if (!child.sessionOwner) {
@@ -54,6 +56,8 @@ export class Stack {
   readonly home = mkdtempSync(join(tmpdir(), "devbox-e2e-"));
   readonly instance = `test-${randomBytes(6).toString("hex")}`;
   readonly token = randomBytes(24).toString("hex");
+  /** What the tool of the profile "Chat Fake" does; each start of it reads this file. */
+  readonly chatScript = join(this.home, "chat.json");
   private readonly web: ReturnType<typeof endpoints>;
   private readonly workerCache?: ViteCache;
   private ownCache?: ViteCache;
@@ -72,6 +76,8 @@ export class Stack {
       this.workerCache = options.viteCache;
       this.gatewayUrl = `ws://${this.web.host}:${this.web.gatewayPort}/ws?token=${this.token}`;
       this.env.DEVBOX_NO_SCOPE = "1";
+      // A tool host ends itself when this process is gone.
+      this.env.DEVBOX_TEST_OWNER = String(process.pid);
       // An inherited absolute index or object directory would be shared across worker homes.
       for (const key of Object.keys(this.env)) {
         if (key.startsWith("GIT_")) delete this.env[key];
@@ -125,10 +131,13 @@ export class Stack {
       );
       const tool = join(this.home, "fake-tool.sh");
       writeFileSync(tool, FAKE_AGENT);
-      const command = `bash '${tool.replaceAll("'", "'\\''")}'`;
+      const command = `bash ${quoted(tool)}`;
+      writeFileSync(this.chatScript, "[]");
+      const chat = `python3 ${quoted(resolve("../crates/harness/fixtures/synthetic/tool.py"))} ${quoted(this.chatScript)}`;
       writeFileSync(
         join(config, "config.toml"),
-        `[[agents.profiles]]\nid="fake"\nlabel="Fake"\ncommand=${JSON.stringify(command)}\nhooks="claude"\n`,
+        `[[agents.profiles]]\nid="fake"\nlabel="Fake"\ncommand=${JSON.stringify(command)}\nhooks="claude"\n` +
+          `[[agents.profiles]]\nid="chat"\nlabel="Chat Fake"\ncommand=${JSON.stringify(chat)}\nhooks="synthetic"\n`,
       );
       if (options.runtime) this.runtime = new RuntimeResources(this.instance, this.env);
     } catch (error) {
@@ -321,6 +330,8 @@ export class Stack {
   private async teardown() {
     try {
       const stopped = await Promise.allSettled(this.children.map(stop));
+      // After the daemon, which starts them, and also when something above did not stop.
+      stopped.push(...(await Promise.allSettled(agentHosts(this.instance).map(stopFixtureGroup))));
       const failed = stopped.find((result) => result.status === "rejected");
       if (failed?.status === "rejected") {
         if (this.workerCache) this.workerCache.preserve = true;

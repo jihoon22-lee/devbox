@@ -34,6 +34,7 @@ pub(crate) fn announce(hub: &Hub, task: &AgentTask, rev: u64) {
             title: Some(task.title.clone()),
             profile: Some(task.profile.clone()),
             project_id: task.project_id.clone(),
+            request: task.attention.as_ref().and_then(|a| a.request),
         },
     );
 }
@@ -137,6 +138,7 @@ pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bo
                 at_ms,
                 seq,
                 previous_idle: None,
+                request: None,
             }),
         });
     } else if state::is_attention(t.state) && (transitioned || message.is_some()) {
@@ -170,6 +172,7 @@ pub(crate) fn apply_event(t: &mut AgentTask, event: &AgentEvent, now: i64) -> bo
                 None => PreviousIdleAttention::Absent,
             });
             t.attention = Some(Attention {
+                request: None,
                 previous_idle,
                 kind: kind.into(),
                 message,

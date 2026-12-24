@@ -1,8 +1,9 @@
 import { ChevronDown } from "lucide-react";
 import type { useRpcMutation } from "../../../rpc/query";
 import { Banner, Button, Menu } from "../../../ui";
-import type { AgentTask } from "../model";
+import { type AgentTask, chatRuns, isChat } from "../model";
 import type { useAgentResult } from "./data";
+import { useDrafts } from "./drafts";
 import type { EditIntent } from "./ReviewDialogs";
 import type { useReviewAction } from "./useReviewAction";
 
@@ -65,6 +66,7 @@ export function ConflictBanner({
   setConflict,
   setMergeOpen,
   askReflect,
+  onInstruct,
 }: {
   task: AgentTask;
   conflict: string[];
@@ -78,7 +80,11 @@ export function ConflictBanner({
   setConflict: (files: string[] | undefined) => void;
   setMergeOpen: (open: boolean) => void;
   askReflect: () => void;
+  onInstruct?: () => void;
 }) {
+  const chat = isChat(task);
+  const stopped = chat ? !chatRuns(task) : !sessionAlive || task.toolExited;
+  const resolve = `기준 브랜치 위로 rebase하다 충돌이 났습니다. 충돌 파일: ${conflict.join(", ")}. 충돌을 해결하고 git rebase --continue까지 마쳐 주세요.`;
   return (
     <Banner
       tone="warn"
@@ -88,23 +94,36 @@ export function ConflictBanner({
             <Button disabled={blocked} onClick={() => setMergeOpen(true)}>
               충돌 해결
             </Button>
-            <Button
-              // Text sent while the agent waits could answer its approval prompt, as in the composer.
-              disabled={blocked || !sessionAlive || task.toolExited || task.state === "waiting"}
-              onClick={() =>
-                void run(async () => {
-                  apply(
-                    await send.mutateAsync({
-                      id: task.id,
-                      text: `기준 브랜치 위로 rebase하다 충돌이 났습니다. 충돌 파일: ${conflict.join(", ")}. 충돌을 해결하고 git rebase --continue까지 마쳐 주세요.`,
-                    }),
-                  );
-                  setConflict(undefined);
-                })
-              }
-            >
-              해결 지시 보내기
-            </Button>
+            {chat ? (
+              // Only written: the user sends it, which opens the tool again if it is off.
+              <Button
+                disabled={blocked}
+                onClick={() => {
+                  useDrafts.getState().appendOnce(task.id, resolve);
+                  onInstruct?.();
+                }}
+              >
+                해결 지시 작성
+              </Button>
+            ) : (
+              <Button
+                // Text sent while the agent waits could answer its approval prompt, as in the composer.
+                disabled={blocked || !sessionAlive || task.toolExited || task.state === "waiting"}
+                onClick={() =>
+                  void run(async () => {
+                    apply(
+                      await send.mutateAsync({
+                        id: task.id,
+                        text: resolve,
+                      }),
+                    );
+                    setConflict(undefined);
+                  })
+                }
+              >
+                해결 지시 보내기
+              </Button>
+            )}
             <Button
               disabled={blocked}
               onClick={() =>
@@ -125,8 +144,10 @@ export function ConflictBanner({
       }
     >
       충돌 파일 {conflict.length}개 · {conflict.join(", ")} ·{" "}
-      {rebaseConflict && (!sessionAlive || task.toolExited)
-        ? "에이전트를 정지했습니다. 작업 폴더에서 충돌을 해결하고 git rebase --continue를 마친 뒤 재개하거나, 되돌리기를 선택하세요."
+      {rebaseConflict && stopped
+        ? chat
+          ? "에이전트를 정지했습니다. [해결 지시 작성]으로 맡기거나, 작업 폴더에서 충돌을 해결하고 git rebase --continue를 마치거나, 되돌리기를 선택하세요."
+          : "에이전트를 정지했습니다. 작업 폴더에서 충돌을 해결하고 git rebase --continue를 마친 뒤 재개하거나, 되돌리기를 선택하세요."
         : "변경 내용을 확인해 충돌을 해결하세요."}
     </Banner>
   );

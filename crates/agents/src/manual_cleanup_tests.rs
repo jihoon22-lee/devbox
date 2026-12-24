@@ -146,6 +146,8 @@ async fn merged_with_note() -> (Fixture, AgentTask, PathBuf, String) {
             strategy: MergeKind::Merge,
             message: None,
             expect: review,
+            stop_running: false,
+            confirmed: None,
         })
         .await
         .expect("merged");

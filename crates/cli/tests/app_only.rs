@@ -91,3 +91,70 @@ async fn a_shell_client_cannot_rename_a_task() {
     );
     assert_eq!(title(&test, &id).await, "Renamed");
 }
+
+/// One Hello and one subscription on `channel`.
+async fn subscribe(d: &TestDaemon, client: ClientKind, channel: u32, topic: &str) -> ServerMessage {
+    let stream = tokio::net::UnixStream::connect(&d.socket)
+        .await
+        .expect("subscriber socket");
+    let mut wire = tokio_util::codec::Framed::new(stream, FrameCodec::default());
+    wire.send(json_frame(
+        channel,
+        &ClientMessage::Hello {
+            version: devbox_cli::VERSION.into(),
+            protocol: devbox_protocol::PROTOCOL_VERSION,
+            client,
+            instance: d.instance.clone(),
+        },
+    ))
+    .await
+    .expect("hello");
+    let _ = bounded(wire.next()).await.expect("welcome").expect("frame");
+    wire.send(json_frame(
+        channel,
+        &ClientMessage::Subscribe {
+            id: 1,
+            topic: topic.into(),
+            params: None,
+        },
+    ))
+    .await
+    .expect("subscribe");
+    let frame = bounded(wire.next()).await.expect("reply").expect("frame");
+    parse_json::<ServerMessage>(&frame).expect("reply")
+}
+
+#[tokio::test]
+async fn the_text_of_answers_goes_only_to_the_app() {
+    let d = fixture();
+    let topic = "agents.timeline_changed";
+    for (client, channel) in [
+        (ClientKind::Cli, 0),
+        (ClientKind::Mcp, 0),
+        (ClientKind::App, 0),
+    ] {
+        let reply = subscribe(&d, client, channel, topic).await;
+        assert!(
+            matches!(&reply, ServerMessage::Response { error: Some(error), .. }
+                if error.code == "method_not_found"),
+            "{client:?} {channel}: {reply:?}"
+        );
+    }
+    let reply = subscribe(&d, ClientKind::App, 1, topic).await;
+    assert!(
+        matches!(&reply, ServerMessage::Subscribed { .. }),
+        "{reply:?}"
+    );
+    for (client, channel) in [
+        (ClientKind::Cli, 0),
+        (ClientKind::Mcp, 0),
+        (ClientKind::App, 0),
+        (ClientKind::App, 1),
+    ] {
+        let reply = subscribe(&d, client, channel, "agents.changed").await;
+        assert!(
+            matches!(&reply, ServerMessage::Subscribed { .. }),
+            "{client:?} {channel}: {reply:?}"
+        );
+    }
+}

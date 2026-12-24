@@ -15,10 +15,11 @@ pub struct Config {
     pub agents: AgentsConfig,
     pub mcp: McpConfig,
     pub secrets: SecretsConfig,
-    // Opaque here; each knowledge domain crate validates its own keys.
+    // Opaque here; each domain crate validates its own keys.
     pub notes: toml::Table,
     pub search: toml::Table,
     pub activity: toml::Table,
+    pub conversations: toml::Table,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -105,8 +106,17 @@ fn read_table(path: &Path) -> Result<toml::Table, CoreError> {
         .map_err(|error| config_error(path, error))?;
     // Serde structs also accept positional sequences; TOML sections must be tables.
     for section in [
-        "projects", "pc", "terminal", "agents", "mcp", "secrets", "windows", "notes", "search",
+        "projects",
+        "pc",
+        "terminal",
+        "agents",
+        "mcp",
+        "secrets",
+        "windows",
+        "notes",
+        "search",
         "activity",
+        "conversations",
     ] {
         if table.get(section).is_some_and(|value| !value.is_table()) {
             return Err(config_error(path, format!("{section} must be a table")));
@@ -517,7 +527,7 @@ mod tests {
         write(
             &paths,
             "config.toml",
-            "[notes]\nvault=\"~/n\"\n[search]\nany=1\n[activity]\nrules={}\n",
+            "[notes]\nvault=\"~/n\"\n[search]\nany=1\n[activity]\nrules={}\n[conversations]\nany=1\n",
         );
         let config = Config::load(&paths).expect("knowledge sections load");
         assert_eq!(
@@ -526,7 +536,8 @@ mod tests {
         );
         assert!(config.search.contains_key("any"));
         assert!(config.activity.contains_key("rules"));
-        for section in ["notes", "search", "activity"] {
+        assert!(config.conversations.contains_key("any"));
+        for section in ["notes", "search", "activity", "conversations"] {
             write(&paths, "config.toml", &format!("{section} = 1\n"));
             match Config::load(&paths).expect_err(section) {
                 CoreError::Config { message, .. } => {

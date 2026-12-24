@@ -69,7 +69,18 @@ async fn git_actions(f: &Fixture, id: &str) -> Vec<(&'static str, String)> {
         discard_fingerprint: None,
     };
     vec![
-        ("rebase", code(f.svc.rebase(id).await)),
+        (
+            "rebase",
+            code(
+                f.svc
+                    .rebase(RebaseAgent {
+                        id: id.into(),
+                        stop_running: false,
+                        confirmed: None,
+                    })
+                    .await,
+            ),
+        ),
         ("rebase_abort", code(f.svc.rebase_abort(id).await)),
         (
             "merge",
@@ -80,6 +91,8 @@ async fn git_actions(f: &Fixture, id: &str) -> Vec<(&'static str, String)> {
                         strategy: MergeKind::Merge,
                         message: None,
                         expect: expect(),
+                        stop_running: false,
+                        confirmed: None,
                     })
                     .await,
             ),
@@ -93,6 +106,8 @@ async fn git_actions(f: &Fixture, id: &str) -> Vec<(&'static str, String)> {
                         title: None,
                         body: None,
                         expect: expect(),
+                        stop_running: false,
+                        confirmed: None,
                     })
                     .await,
             ),
@@ -104,6 +119,8 @@ async fn git_actions(f: &Fixture, id: &str) -> Vec<(&'static str, String)> {
                     .discard(DiscardAgent {
                         id: id.into(),
                         expect: expect(),
+                        stop_running: false,
+                        confirmed: None,
                     })
                     .await,
             ),

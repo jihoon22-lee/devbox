@@ -64,7 +64,14 @@ async fn existing_dirty() {
     let head = devbox_git::run::resolve(&wt, "HEAD")
         .await
         .expect("source head");
-    let result = fixture.svc.rebase(&task.id).await;
+    let result = fixture
+        .svc
+        .rebase(RebaseAgent {
+            id: task.id.clone(),
+            stop_running: false,
+            confirmed: None,
+        })
+        .await;
     assert!(
         matches!(&result, Err(Fail::Domain(AgentsError::WorktreeDirty { files })) if files == &["tracked"]),
         "{result:?}"
@@ -159,7 +166,14 @@ pub(super) async fn case(mode: &str) {
         wt.to_str().expect("path"),
     )
     .expect("owned scope receipt");
-    let result = fixture.svc.rebase(&task.id).await;
+    let result = fixture
+        .svc
+        .rebase(RebaseAgent {
+            id: task.id.clone(),
+            stop_running: false,
+            confirmed: None,
+        })
+        .await;
     let current = fixture.svc.get(&task.id).await.expect("task");
     assert_eq!(
         devbox_git::run::resolve(&fixture.repo, "main")

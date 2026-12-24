@@ -93,7 +93,12 @@ fn daemon_config(file: &str, body: &str) -> Result<(), String> {
         "activity",
         devbox_activity::ActivitySettings::try_from_table,
     );
-    let (profiles, invalid) = devbox_agents::profile::configured_lenient(&load.config.agents);
+    let conversations = load.section(
+        "conversations",
+        devbox_agents::ConversationSettings::from_table,
+    );
+    let (profiles, invalid) =
+        devbox_agents::profile::configured_lenient(&load.config.agents, false);
     let problems: Vec<String> = load
         .problems
         .iter()
@@ -103,7 +108,8 @@ fn daemon_config(file: &str, body: &str) -> Result<(), String> {
     if !problems.is_empty() {
         return Err(problems.join("; "));
     }
-    if load.disabled != Disabled::default() || notes.is_none() || search.is_none() {
+    let read = notes.is_some() && search.is_some() && conversations.is_some();
+    if load.disabled != Disabled::default() || !read {
         return Err(format!("a section was turned off: {:?}", load.disabled));
     }
     let activity = activity.ok_or("[activity] did not load")?;

@@ -187,6 +187,9 @@ fn message_for(error: &ClientError) -> Cow<'static, str> {
             "agents.session_missing" => {
                 "에이전트 실행이 끊겼습니다. 에이전트 작업을 재개해 주세요."
             }
+            "agents.chat_task" => {
+                "대화로 실행하는 작업이라 보내지 않았습니다. Devbox 앱에서 지시를 보내세요."
+            }
             "agents.awaiting_input" => {
                 "에이전트가 선택을 기다리고 있습니다. 터미널에서 승인이나 선택을 마친 뒤 다시 보내세요."
             }

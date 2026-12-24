@@ -1,0 +1,226 @@
+use super::apply::{Change, apply};
+use super::apply_fixture::event;
+use super::launch::{CallError, call_tool, open_of, raise_generation, recalled};
+use super::model::*;
+use super::test_fixture::Fixture;
+use super::write::ChatWrite;
+use crate::state::AgentState;
+use devbox_harness::{
+    adapter::{self, *},
+    model::{
+        Applies, ChosenSettings, PermissionChoice, ReportedPermission, ReportedSettings, SettingKey,
+    },
+};
+use std::{io, path::PathBuf};
+use tokio::time::{Duration, Instant};
+
+fn synthetic() -> &'static dyn Tool {
+    adapter::tool(Family::Synthetic)
+}
+
+/// The scripted tool with a `recall` that panics halfway.
+struct Panicking;
+
+impl Tool for Panicking {
+    fn features(&self) -> ChatFeatures {
+        synthetic().features()
+    }
+    fn recall(&self, open: &mut Open, _place: &Place<'_>) -> io::Result<()> {
+        open.conversation = Some(Conversation {
+            id: "half".into(),
+            used: true,
+        });
+        panic!("half read")
+    }
+    fn arguments(&self, open: &Open) -> Vec<String> {
+        synthetic().arguments(open)
+    }
+    fn trust_files(&self, place: &Place<'_>) -> io::Result<TrustFiles> {
+        synthetic().trust_files(place)
+    }
+    fn permissions(
+        &self,
+        trust: FolderSettings,
+        shown: &[PathBuf],
+        command: &str,
+    ) -> Vec<PermissionChoice> {
+        synthetic().permissions(trust, shown, command)
+    }
+    fn applies(&self, key: SettingKey, value: Option<&str>) -> Applies {
+        synthetic().applies(key, value)
+    }
+    fn resume_proven(&self) -> Option<&'static str> {
+        None
+    }
+    fn open(&self, open: Open) -> Box<dyn Adapter> {
+        synthetic().open(open)
+    }
+    fn load(&self, saved: &Saved) -> Option<Box<dyn Adapter>> {
+        synthetic().load(saved)
+    }
+    fn support(&self) -> &'static [(SupportItem, Support)] {
+        synthetic().support()
+    }
+    fn probe(&self, client: &str) -> (Vec<String>, Box<dyn Probe>) {
+        synthetic().probe(client)
+    }
+    fn ignored(&self, words: &[String]) -> Vec<IgnoredOption> {
+        synthetic().ignored(words)
+    }
+}
+
+fn soon() -> Instant {
+    Instant::now() + Duration::from_secs(10)
+}
+
+#[tokio::test]
+async fn a_panicking_recall_leaves_the_values_as_they_were() {
+    let open = Open {
+        conversation: Some(Conversation {
+            id: "kept".into(),
+            used: true,
+        }),
+        settings: ChosenSettings {
+            permission: Some("narrow".into()),
+            ..Default::default()
+        },
+        unsettled: vec!["i1".into()],
+        ..Default::default()
+    };
+    let (used, kind) = recalled(
+        soon(),
+        &Panicking,
+        open.clone(),
+        "/work".into(),
+        "/home".into(),
+        "tool".into(),
+    )
+    .await
+    .expect("the call ended");
+    assert_eq!(
+        used,
+        Open {
+            unsettled: vec![],
+            ..open
+        }
+    );
+    assert_eq!(kind.as_deref(), Some("panic"));
+}
+
+#[tokio::test]
+async fn a_call_that_never_returns_ends_at_the_limit() {
+    let (_keep, never) = std::sync::mpsc::channel::<()>();
+    let started = Instant::now();
+    let ended = call_tool(started + Duration::from_millis(100), move || never.recv()).await;
+    assert_eq!(ended.map(|_| ()), Err(CallError::Late));
+    assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+/// Raises the generation of a conversation that told both, then applies `changes` to it.
+async fn reported_after(f: &Fixture, id: &str, changes: Vec<Change>) -> ReportedSettings {
+    f.chat(id, AgentState::Idle).await;
+    f.write(id, |_, chat, _| {
+        chat.record.reported = ReportedSettings {
+            model: Some("m1".into()),
+            effort: None,
+            permission: Some(ReportedPermission {
+                value: Some("wide".into()),
+                detail: "wide".into(),
+            }),
+        };
+        raise_generation(chat, "/work".into(), "fresh".into());
+        Ok(())
+    })
+    .await;
+    let written = f
+        .svc
+        .chat_write(id, 2, move |tx, chat, task| apply(tx, chat, task, changes))
+        .await
+        .expect("apply");
+    assert!(matches!(written, ChatWrite::Done(())));
+    let row = f.row(id).await;
+    assert_eq!(row.record.process, ChatProcess::On);
+    row.record.reported
+}
+
+fn opened() -> Change {
+    event(Event::Opened {
+        conversation: "c".into(),
+        version: None,
+        replaced: false,
+    })
+}
+
+#[tokio::test]
+async fn a_new_generation_has_no_work_and_no_stop_of_the_old_one() {
+    let f = Fixture::new();
+    f.chat("a", AgentState::Idle).await;
+    f.write("a", |_, chat, _| {
+        chat.record.work = Some(vec![ChatWork {
+            id: "w".into(),
+            command: "sleep".into(),
+            turn: None,
+            process: true,
+        }]);
+        chat.record.stopping = Some(1);
+        chat.record.interrupting = true;
+        chat.record.stop_answers = vec!["r".into()];
+        raise_generation(chat, "/work".into(), "fresh".into());
+        assert_eq!((&chat.record.work, chat.record.stopping), (&None, None));
+        assert!(!chat.record.interrupting && chat.record.stop_answers.is_empty());
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_new_generation_forgets_the_old_permission() {
+    let f = Fixture::new();
+    let silent = event(Event::Reported(ReportedSettings::default()));
+    let reported = reported_after(&f, "a", vec![opened(), silent]).await;
+    assert_eq!(reported.permission, None);
+    assert_eq!(reported.model.as_deref(), Some("m1"));
+
+    let narrow = ReportedPermission {
+        value: Some("narrow".into()),
+        detail: "narrow".into(),
+    };
+    let told = event(Event::Reported(ReportedSettings {
+        permission: Some(narrow.clone()),
+        ..Default::default()
+    }));
+    let reported = reported_after(&f, "b", vec![told, opened()]).await;
+    assert_eq!(reported.permission, Some(narrow));
+}
+
+/// A conversation's preparation logs this and nothing else of its error.
+#[test]
+fn the_code_of_a_failed_preparation_names_no_folder() {
+    let error = crate::model::AgentsError::FolderInvalid {
+        path: "/home/someone/secret".into(),
+    };
+    let failure = crate::prepare::PreparationFailure::Failed {
+        error: Box::new(error.into()),
+        launch_id: None,
+    };
+    assert_eq!(failure.code(), "agents.folder_invalid");
+}
+
+/// How the generation before was opened says nothing about the files that are there now.
+#[tokio::test]
+async fn a_new_generation_forgets_how_the_last_one_was_opened() {
+    let f = Fixture::new();
+    f.chat("a", AgentState::Idle).await;
+    let opened = f
+        .write("a", |_, chat, _| {
+            chat.record.trust = Some(UsedTrust {
+                settings: FolderSettings::Use,
+                shown: vec!["/owned/work/.codex/config.toml".into()],
+            });
+            let before = open_of(chat, vec![]);
+            raise_generation(chat, "/owned/work".into(), "f-2".into());
+            Ok((before.trust, before.shown.len(), chat.record.trust.clone()))
+        })
+        .await;
+    assert_eq!(opened, (FolderSettings::Use, 1, None));
+}

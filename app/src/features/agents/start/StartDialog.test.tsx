@@ -269,7 +269,7 @@ test("success clears the draft, and the next request is a new one", async () => 
   expect((await start(wire, 2)).requestId).not.toBe(first.requestId);
 });
 
-test("a refused request keeps its number after an edit, a reused one gets a new number", async () => {
+test("a refused request keeps its number after an edit, a reused one keeps it until the next change", async () => {
   const { wire } = await open();
   await userEvent.type(prompt(), "one");
   const first = await start(wire);
@@ -279,7 +279,12 @@ test("a refused request keeps its number after an edit, a reused one gets a new 
   expect(second).toMatchObject({ requestId: first.requestId, prompt: "one two" });
   await answer(wire, { code: "agents.request_reused", detail: { title: "이미 있는 작업" } });
   expect(await screen.findByRole("alert")).toHaveTextContent("이 요청으로 이미 시작한 작업이 있습니다: 이미 있는 작업");
-  expect((await start(wire, 3)).requestId).not.toBe(first.requestId);
+  expect(screen.getByRole("alert")).toHaveTextContent("그 작업은 목록에서 여세요");
+  // Pressing again without a change must not start a second task.
+  expect((await start(wire, 3)).requestId).toBe(first.requestId);
+  await answer(wire, { code: "agents.request_reused", detail: { title: "이미 있는 작업" } });
+  await userEvent.type(prompt(), "!");
+  expect((await start(wire, 4)).requestId).not.toBe(first.requestId);
 });
 
 test("[비우기] drops the stored draft and returns to the first place", async () => {

@@ -29,6 +29,7 @@ pub struct AgentRuntime {
     /// Where those lookups are kept. The daemon passes the shared cache, which its environment
     /// check refreshes.
     pub lookups: Arc<crate::command_path::LookupCache>,
+    pub conversations: crate::ConversationSettings,
 }
 pub struct AgentsService {
     pub(crate) db: Db,
@@ -62,6 +63,11 @@ pub struct AgentsService {
     pub(crate) started_ms: i64,
     /// The token totals read again after a turn's end (see `refresh_tokens`).
     pub(crate) token_refreshes: crate::metrics::TokenRefreshes,
+    /// Text of conversations that is not stored yet.
+    pub(crate) live: crate::chat::live::LiveTexts,
+    /// The actors of the conversations.
+    pub(crate) chats: crate::chat::Chats,
+    pub(crate) conversations: crate::ConversationSettings,
     /// Tasks whose first instruction was queued when this daemon started, until the watcher's
     /// first sight of their pane (see `first_instruction`).
     pub(crate) unobserved: std::sync::Mutex<std::collections::HashSet<String>>,
@@ -125,6 +131,9 @@ impl AgentsService {
             launches: Arc::default(),
             started_ms: now_ms(),
             token_refreshes: Default::default(),
+            live: Default::default(),
+            chats: Default::default(),
+            conversations: runtime.conversations,
             unobserved: Default::default(),
             created: Default::default(),
         }
@@ -260,6 +269,12 @@ impl AgentsService {
             None
         };
         let task = self.get(&p.agent_id).await?;
+        // Only its actor changes the state of a conversation.
+        if task.mode == AgentMode::Chat {
+            return Ok(Done {
+                rev: self.db.rev().to_string(),
+            });
+        }
         let binding = if lifecycle {
             Some(self.launch_binding(&task.id).await?)
         } else {

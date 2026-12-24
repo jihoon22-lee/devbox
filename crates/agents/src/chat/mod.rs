@@ -1,0 +1,260 @@
+//! Conversations: what is stored of them, and the one way it is written.
+//!
+//! The three numbers mean different things: `position` is the order on the screen, `change`
+//! counts written items for reading on, and `head` says that the state around them changed.
+//!
+//! One actor per conversation owns its rows and its connection to the tool's host.
+
+pub(crate) mod actor;
+mod apart;
+pub mod apply;
+mod capabilities;
+mod compact;
+mod conversation;
+pub mod fault;
+pub mod idle;
+pub(crate) mod launch;
+pub mod live;
+pub mod model;
+pub mod next;
+mod probe;
+pub(crate) mod procs;
+mod queue;
+pub mod reopen;
+mod requests;
+pub(crate) mod restore;
+pub(crate) mod settings;
+pub mod state;
+pub mod store;
+mod submit;
+mod timeline;
+pub(crate) mod trust;
+pub mod wire;
+pub(crate) mod work;
+mod write;
+
+pub(crate) use submit::reads_as_command;
+pub use write::ChatWrite;
+
+use crate::{
+    model::{AgentMode, AgentsError},
+    service::{AgentsService, Result},
+    state::AgentState,
+};
+use actor::{Actor, ActorMessage, Inbox};
+use devbox_protocol::Fail;
+use restore::Found;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, Weak},
+};
+use tokio::sync::{mpsc, oneshot};
+
+/// The host processes this daemon started and has not seen end, by task: a generation and a pid.
+#[derive(Clone, Default)]
+pub(crate) struct Hosts(Arc<Mutex<HashMap<String, (u32, i32)>>>);
+
+impl Hosts {
+    pub(crate) fn ended(&self, id: &str, generation: u32) {
+        let mut hosts = locked(&self.0);
+        if hosts.get(id).is_some_and(|(of, _)| *of == generation) {
+            hosts.remove(id);
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Chats {
+    service: OnceLock<Weak<AgentsService>>,
+    actors: Mutex<HashMap<String, mpsc::UnboundedSender<ActorMessage>>>,
+    hosts: Hosts,
+    probes: capabilities::Probes,
+    /// The conversations in which what waits was stopped, or had nothing to stop, since the
+    /// daemon started.
+    stopped: Mutex<HashSet<String>>,
+    /// The tools that could not go on after a rest: none of their conversations is given one.
+    restless: Mutex<HashSet<String>>,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Each change is one call on the map, so a panic elsewhere leaves it whole.
+    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+impl Chats {
+    /// The service the actors work for. The first call stays.
+    pub(crate) fn connect(&self, service: &Arc<AgentsService>) {
+        let _ = self.service.set(Arc::downgrade(service));
+    }
+
+    /// Gives the conversation's actor a message, starting one when there is none. An actor with
+    /// nothing to do and no process leaves by itself. A command-line task is `not_chat`.
+    pub(crate) async fn ask<T>(
+        &self,
+        id: &str,
+        command: impl FnOnce(oneshot::Sender<Result<T>>) -> ActorMessage,
+    ) -> Result<T> {
+        let service = self.service()?;
+        let task = service.get(id).await?;
+        if task.mode != AgentMode::Chat {
+            return Err(AgentsError::NotChat {}.into());
+        }
+        if task.state == AgentState::Closed {
+            return Err(AgentsError::BadState {
+                state: "closed".into(),
+            }
+            .into());
+        }
+        let (reply, answered) = oneshot::channel();
+        let message = command(reply);
+        {
+            // Sent under the lock an actor takes to leave, so no message is lost.
+            let mut actors = locked(&self.actors);
+            let unsent = match actors.get(id) {
+                Some(actor) => actor.send(message).err().map(|error| error.0),
+                None => Some(message),
+            };
+            if let Some(message) = unsent {
+                let sender = self.spawn(&mut actors, &service, id, None);
+                let _ = sender.send(message);
+            }
+        }
+        let gone = |_| Fail::Internal("conversation actor: left without an answer".into());
+        answered.await.map_err(gone)?
+    }
+
+    fn service(&self) -> Result<Arc<AgentsService>> {
+        let service = self.service.get().and_then(Weak::upgrade);
+        service.ok_or_else(|| Fail::Internal("conversation actor: no service".into()))
+    }
+
+    /// Ends the tool of a conversation, held or not, and stores that it is off. What the tool
+    /// started apart stays.
+    pub(crate) async fn stop(&self, id: &str) -> Result<()> {
+        self.ask(id, |reply| ActorMessage::Stop { reply }).await
+    }
+
+    fn spawn<'a>(
+        &self,
+        actors: &'a mut HashMap<String, mpsc::UnboundedSender<ActorMessage>>,
+        service: &Arc<AgentsService>,
+        id: &str,
+        found: Option<Found>,
+    ) -> &'a mpsc::UnboundedSender<ActorMessage> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        // Without the start's own pass, the first actor of a conversation stops what waits.
+        let stop_waiting = !locked(&self.stopped).contains(id);
+        let actor = Actor::new(service.clone(), id.to_owned(), receiver);
+        service.background.spawn(actor.run(found, stop_waiting));
+        actors.entry(id.to_owned()).insert_entry(sender).into_mut()
+    }
+
+    fn stopped(&self, id: &str) {
+        locked(&self.stopped).insert(id.to_owned());
+    }
+
+    fn never_rest(&self, tool: &str) {
+        if locked(&self.restless).insert(tool.to_owned()) {
+            tracing::warn!(
+                tool,
+                "idle conversations of this tool are not ended any more"
+            );
+        }
+    }
+
+    fn rests(&self, tool: &str) -> bool {
+        !locked(&self.restless).contains(tool)
+    }
+
+    /// An actor for a conversation found at the daemon's start.
+    fn restore(&self, service: &Arc<AgentsService>, id: &str, found: Found) {
+        let mut actors = locked(&self.actors);
+        if !actors.contains_key(id) {
+            self.spawn(&mut actors, service, id, Some(found));
+        }
+    }
+
+    fn started(&self, id: &str, generation: u32, pid: i32) {
+        locked(&self.hosts.0).insert(id.to_owned(), (generation, pid));
+    }
+
+    fn ended(&self, id: &str, generation: u32) {
+        self.hosts.ended(id, generation);
+    }
+
+    fn hosts_handle(&self) -> Hosts {
+        self.hosts.clone()
+    }
+
+    /// The pid of a host of this generation that still runs.
+    fn host(&self, id: &str, generation: u32) -> Option<i32> {
+        let hosts = locked(&self.hosts.0);
+        hosts
+            .get(id)
+            .filter(|(of, _)| *of == generation)
+            .map(|(_, pid)| *pid)
+    }
+
+    /// The next message for an actor that wants to leave. Without one it is taken off the map.
+    fn leave(&self, id: &str, inbox: &mut Inbox) -> Option<ActorMessage> {
+        let mut actors = locked(&self.actors);
+        let message = inbox.take();
+        if message.is_none() {
+            actors.remove(id);
+        }
+        message
+    }
+}
+
+#[cfg(test)]
+mod apart_tests;
+#[cfg(test)]
+mod apply_end_tests;
+#[cfg(test)]
+mod apply_fixture;
+#[cfg(test)]
+mod apply_rule_tests;
+#[cfg(test)]
+mod apply_tests;
+#[cfg(test)]
+mod compact_tests;
+#[cfg(test)]
+mod idle_tests;
+#[cfg(test)]
+mod launch_tests;
+#[cfg(test)]
+mod next_tests;
+#[cfg(test)]
+mod probe_tests;
+#[cfg(test)]
+mod procs_tests;
+#[cfg(test)]
+mod queue_stop_tests;
+#[cfg(test)]
+mod queue_tests;
+#[cfg(test)]
+mod reopen_tests;
+#[cfg(test)]
+mod requests_stop_tests;
+#[cfg(test)]
+mod requests_tests;
+#[cfg(test)]
+mod restore_tests;
+#[cfg(test)]
+mod settings_tests;
+#[cfg(test)]
+mod settings_turn_tests;
+#[cfg(test)]
+mod state_tests;
+#[cfg(test)]
+mod store_tests;
+#[cfg(test)]
+mod test_fixture;
+#[cfg(test)]
+mod timeline_tests;
+#[cfg(test)]
+mod trust_tests;
+#[cfg(test)]
+mod wire_tests;
+#[cfg(test)]
+mod work_tests;

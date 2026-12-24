@@ -3,9 +3,19 @@ use devbox_core::Instance;
 use devbox_protocol::message::ClientKind;
 
 pub(crate) const APP_ONLY: &[&str] = &[
+    "agents.capabilities",
     "agents.close",
+    "agents.compact",
+    "agents.configure",
+    "agents.conversation",
+    "agents.interrupt",
+    "agents.queue",
+    "agents.reopen",
+    "agents.respond",
     "agents.set_title",
     "agents.start",
+    "agents.submit",
+    "agents.timeline",
     "folders.changes",
     "folders.find",
     "folders.open",
@@ -13,6 +23,9 @@ pub(crate) const APP_ONLY: &[&str] = &[
     "folders.read",
     "folders.tree",
 ];
+
+/// Topics whose events carry the text of a conversation.
+pub(crate) const APP_ONLY_TOPICS: &[&str] = &["agents.timeline_changed"];
 
 /// Every method outside `APP_ONLY` is true. A listed one needs the app: its renderer (channel 0 is
 /// the native side), the browser development screen, or a test client.
@@ -22,9 +35,20 @@ pub(crate) fn allowed(
     client: Option<ClientKind>,
     instance: &Instance,
 ) -> bool {
-    if !APP_ONLY.contains(&method) {
-        return true;
-    }
+    !APP_ONLY.contains(&method) || is_app(channel, client, instance)
+}
+
+/// The same rule for a topic.
+pub(crate) fn subscribes(
+    topic: &str,
+    channel: u32,
+    client: Option<ClientKind>,
+    instance: &Instance,
+) -> bool {
+    !APP_ONLY_TOPICS.contains(&topic) || is_app(channel, client, instance)
+}
+
+fn is_app(channel: u32, client: Option<ClientKind>, instance: &Instance) -> bool {
     match client {
         Some(ClientKind::App) => channel != 0,
         Some(ClientKind::Dev) => instance.as_str() == "dev" || instance.is_test(),
@@ -79,6 +103,27 @@ mod tests {
         }
         for method in APP_ONLY.iter().chain(SHARED) {
             assert!(declared.contains(method), "{method} is no longer declared");
+        }
+    }
+
+    #[test]
+    fn every_agent_topic_is_listed_once() {
+        /// What every client may subscribe to.
+        const SHARED_TOPICS: &[&str] = &["agents.changed", "agents.attention"];
+        let declared: Vec<&str> = crate::routes::declared()
+            .topics
+            .into_iter()
+            .filter(|topic| topic.starts_with("agents."))
+            .collect();
+        for topic in &declared {
+            let listed = APP_ONLY_TOPICS
+                .iter()
+                .chain(SHARED_TOPICS)
+                .filter(|t| *t == topic);
+            assert_eq!(listed.count(), 1, "decide who may subscribe to {topic}");
+        }
+        for topic in APP_ONLY_TOPICS.iter().chain(SHARED_TOPICS) {
+            assert!(declared.contains(topic), "{topic} is no longer declared");
         }
     }
 

@@ -14,7 +14,7 @@ import { agentTaskKeys } from "./AgentData";
 import { AgentStateMark } from "./AgentStateMark";
 import s from "./Agents.module.css";
 import { ConversationRecovery } from "./ConversationRecovery";
-import { type AgentTask, attentionNote, failureLabel, ownerProject } from "./model";
+import { type AgentTask, attentionNote, failureLabel, isChat, ownerProject } from "./model";
 import { TokenMetrics } from "./TokenMetrics";
 
 /** The row's own menu: where to open the task, and its folder while it is open. */
@@ -116,7 +116,10 @@ export function AgentRow({
     },
   );
   const latestTest = history.data?.items[0];
+  const chat = isChat(task);
+  // A conversation is opened again by its own screen, not by resuming a terminal.
   const canResume =
+    !chat &&
     task.state !== "closed" &&
     task.state !== "preparing" &&
     (!task.terminalId ||
@@ -140,7 +143,7 @@ export function AgentRow({
   // name, never in its place, on one line; the title keeps the whole text for when the line cuts it short.
   const note =
     task.state === "failed" || task.reason === "claude_conversation_missing"
-      ? failureLabel(task.reason)
+      ? failureLabel(task.reason, chat)
       : attentionNote(task);
   return (
     <div ref={row} className={s.row} data-selected={selected || undefined} data-state={task.state}>
@@ -167,6 +170,12 @@ export function AgentRow({
             )}
           </span>
           <span className={s.metrics}>
+            {task.chat?.process === "off" && task.state !== "closed" && task.state !== "failed" && (
+              <span>도구 꺼짐</span>
+            )}
+            {/* A closed conversation has no list in which to settle them. */}
+            {task.state !== "closed" && !!task.chat?.waiting && <span>전송 예약 {task.chat.waiting}</span>}
+            {task.state !== "closed" && task.chat?.unknown && <span>전달 확인 안 됨</span>}
             {stats && (
               <>
                 {stats.changedFiles > 0 && <span>변경 {stats.changedFiles}</span>}

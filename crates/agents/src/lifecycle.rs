@@ -342,6 +342,10 @@ impl AgentsService {
             .await
             .map_err(|e| Fail::Internal(format!("agent reconcile tmux: {e}")))?;
         for task in self.all_tasks(None).await? {
+            // A conversation has no terminal; its own restart handling follows its host.
+            if task.mode == AgentMode::Chat {
+                continue;
+            }
             if known.is_some_and(|known| known.0.get(&task.id) != Some(&task)) {
                 continue;
             }
@@ -383,6 +387,7 @@ impl AgentsService {
         self.initialize_with(Some(known)).await
     }
     async fn initialize_with(self: &Arc<Self>, known: Option<&KnownTasks>) -> Result<()> {
+        self.chats.connect(self);
         self.reconcile_known(known).await?;
         crate::watch::spawn(self).internal("compile output waiting patterns")?;
         let svc = self.clone();
@@ -399,6 +404,9 @@ impl AgentsService {
                 };
                 let mut active = HashSet::new();
                 for task in tasks {
+                    if task.mode == AgentMode::Chat {
+                        continue;
+                    }
                     if !task.tool_exited && svc.recover_tool_exit(&task.id).await.unwrap_or(false) {
                         continue;
                     }

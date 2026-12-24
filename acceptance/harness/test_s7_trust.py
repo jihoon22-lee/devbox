@@ -115,7 +115,7 @@ class FixR2ToolBinary(TrustRowsHelper, unittest.TestCase):
         self.assertEqual(agents_live.start_script_binary(shared), {'pathLines': ["export PATH=\"$PATH\":'/usr/bin'"], 'program': '/usr/bin/codex',
                                                                    'resolved': None})
         bare = START_SCOPED.replace("export PATH='{front}':\"$PATH\"\n", '').replace(
-            "systemd-run --user --scope --quiet --expand-environment=no --unit 'devbox-accept-agent-a1' -- ", '')
+            "systemd-run --user --scope --quiet --expand-environment=no --unit 'devbox-accept-agent-a1-1.scope' -- ", '')
         self.assertEqual(agents_live.start_script_binary(bare), {'pathLines': [], 'program': 'codex', 'resolved': None})
         self.assertEqual(agents_live.start_script_binary('#!/bin/sh\necho x\n')['program'], None)
 

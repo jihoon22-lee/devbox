@@ -182,6 +182,7 @@ fn output_resumed_leaves_every_non_waiting_task_state_byte_identical() {
         t.state = state;
         t.attention = attention.map(|kind| Attention {
             previous_idle: None,
+            request: None,
             seq: None,
             kind: kind.into(),
             message: "kept".into(),
@@ -199,6 +200,7 @@ fn output_resumed_leaves_every_non_waiting_task_state_byte_identical() {
         t.state = AgentState::Waiting;
         t.attention = Some(Attention {
             previous_idle: None,
+            request: None,
             seq: None,
             kind: kind.into(),
             message: "approve".into(),

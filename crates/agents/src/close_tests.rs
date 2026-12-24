@@ -4,6 +4,8 @@ use super::*;
 use crate::{CloseAgent, StartAgentTask, StartTarget, state::CloseHow};
 use devbox_protocol::Fail;
 
+const SEEDED: &str = "a00000000000000000000000000000e4d";
+
 /// An open task in `folder` whose terminal runs `cat` and whose launch recorded `phase`.
 async fn seed(f: &Fixture, location: &str, folder: &Path, phase: &str) -> AgentTask {
     let terminal = f
@@ -21,7 +23,7 @@ async fn seed(f: &Fixture, location: &str, folder: &Path, phase: &str) -> AgentT
         .expect("owned terminal");
     let link = (location == "project").then(|| f.project.clone());
     let task: AgentTask = serde_json::from_value(serde_json::json!({
-        "id":"end-task","projectId":link,"title":"Owned end","profile":"claude","baseBranch":null,
+        "id":SEEDED,"projectId":link,"title":"Owned end","profile":"claude","baseBranch":null,
         "branch":null,"worktreePath":null,"location":location,"workdir":folder,"sessionId":null,
         "terminalId":terminal.id,"state":"running","reason":null,"attention":null,"port":20000,
         "prompt":"","followUps":[],"tokens":{"input":5,"output":7,"cacheRead":0,"cacheWrite":0},
@@ -58,6 +60,7 @@ async fn end(f: &Fixture, id: &str, stop_running: bool) -> crate::service::Resul
         .close(CloseAgent {
             id: id.into(),
             stop_running,
+            confirmed: None,
         })
         .await
 }
@@ -113,7 +116,16 @@ fn with_fake_systemctl<F: std::future::Future<Output = ()>>(
     let root = tempfile::tempdir().expect("owned systemctl");
     devbox_test_support::write_executable(
         &root.path().join("systemctl"),
-        "#!/bin/sh\n[ \"$2\" = stop ] || exit 24\nprintf '%s\\n' \"$3\" >> \"$DEVBOX_END_STOPPED\"\n",
+        // The scope of a task seeded without a number. It is unloaded once it was stopped.
+        r#"#!/bin/sh
+for last in "$@"; do :; done
+case "$2" in
+ list-units) if [ -e "$DEVBOX_END_STOPPED" ]; then echo '[]'
+   else printf '[{"unit":"%s","active":"active"}]\n' "${last%\*.scope}.scope"; fi;;
+ stop) printf '%s\n' "$3" >> "$DEVBOX_END_STOPPED";;
+ *) exit 24;;
+esac
+"#,
     );
     let path = std::env::join_paths(std::iter::once(root.path().to_owned()).chain(
         std::env::split_paths(&std::env::var_os("PATH").expect("PATH")),
@@ -240,7 +252,7 @@ async fn a_project_without_git_closes() {
         .write(move |tx| store::put(tx, &task))
         .await
         .expect("task of the plain project");
-    assert_ended(&end(&f, "end-task", false).await.expect("end"));
+    assert_ended(&end(&f, SEEDED, false).await.expect("end"));
     assert_eq!(
         fs::read_to_string(folder.join("kept")).expect("kept file"),
         "user data"
@@ -375,11 +387,14 @@ async fn ended_launch(f: &Fixture, log: &Path, link: Option<String>) -> AgentTas
     let task = f
         .svc
         .start(StartAgentTask {
+            mode: Default::default(),
+            settings: None,
             request_id: "req-1".into(),
             target: StartTarget::Managed { project_id: link },
             title: Some("owned".into()),
             profile: "claude".into(),
             prompt: String::new(),
+            trust: None,
         })
         .await
         .expect("start");

@@ -1,4 +1,5 @@
 import {
+  chatUnsupported,
   cloneMessage,
   field,
   files,
@@ -181,6 +182,78 @@ export const AGENT_MESSAGES: Messages<Domain> = {
             title: "삭제할 파일의 상태를 확인하지 못했습니다.",
             action: "파일을 읽을 수 있는지와 크기를 확인한 뒤 다시 검토하세요.",
           },
+  "agents.chat_unreadable": {
+    title: "저장된 대화를 읽을 수 없습니다",
+    action: "Devbox를 최신 버전으로 업데이트해 주세요.",
+  },
+  "agents.chat_task": { title: "대화로 실행하는 작업입니다", action: "[대화]에서 이어 가세요." },
+  "agents.chat_changed": {
+    title: "그 사이 대화가 다시 열렸습니다",
+    action: "지금 내용을 확인하고 다시 보내세요.",
+  },
+  "agents.chat_off": { title: "도구가 종료된 상태입니다", action: "[재연결]한 뒤 다시 보내세요." },
+  "agents.chat_open": { title: "이미 연결된 대화입니다", action: "그대로 이어서 보내세요." },
+  "agents.old_process": {
+    title: "이전에 실행한 도구가 남아 있어 바꿀 수 없습니다",
+    action: "[재연결]하거나 작업을 끝내세요.",
+  },
+  "agents.turn_running": {
+    title: "답변 중이라 보내지 않았습니다",
+    action: "[전송 예약]을 누르거나 답변이 끝난 뒤 보내세요.",
+  },
+  "agents.turn_over": { title: "개입하려던 답변이 이미 끝났습니다", action: "[보내기]로 보내세요." },
+  "agents.steer_unavailable": { title: "지금은 개입할 수 없습니다", action: "[전송 예약]을 누르세요." },
+  "agents.instruction_reused": {
+    title: "같은 요청으로 다른 지시를 보냈습니다",
+    action: "지금 내용으로 보내려면 다시 누르세요.",
+  },
+  "agents.request_closed": {
+    title: "이미 끝난 요청입니다",
+    action: "대화에서 지금 상태를 확인하세요.",
+  },
+  "agents.request_changed": {
+    title: "요청의 내용이 바뀌었습니다",
+    action: "바뀐 내용을 확인하고 답하세요.",
+  },
+  "agents.answer_invalid": {
+    title: "답을 보내지 못했습니다",
+    action: "비었거나 맞지 않는 칸을 고치세요.",
+  },
+  "agents.instruction_changed": {
+    title: "이미 바뀌었거나 보낸 지시입니다",
+    action: "예약 목록을 확인하세요.",
+  },
+  "agents.text_may_be_command": {
+    title: "/로 시작하는 글은 도구가 명령으로 실행할 수 있어 보내지 않았습니다",
+    action: "앞에 설명을 붙여 보내세요.",
+  },
+  "agents.command_unknown": (d) => ({
+    title: `이 도구에 없는 명령입니다: ${field(d, "name")}`,
+    action: "명령 목록에서 다시 고르세요.",
+  }),
+  "agents.work_running": {
+    title: "아직 실행 중인 작업이 있습니다",
+    action: "무엇이 끝나는지 확인한 뒤 계속하세요.",
+  },
+  "agents.folder_trust": {
+    title: "이 폴더에 도구 설정 파일이 있습니다",
+    action: "설정을 쓸지 고른 뒤 다시 시작하세요.",
+  },
+  "agents.setting_unknown": {
+    title: "지금은 쓸 수 없는 값입니다",
+    action: "목록에서 다시 고르세요. 고를 수 있는 권한은 폴더의 도구 설정과 프로필의 명령에 따라 달라집니다.",
+  },
+  "agents.settings_changed": {
+    title: "그 사이 설정이 바뀌었습니다",
+    action: "지금 값을 확인하고 다시 바꾸세요.",
+  },
+  "agents.setting_widens": { title: "권한이 넓어집니다", action: "달라지는 범위를 확인한 뒤 바꾸세요." },
+  "agents.compact_unavailable": {
+    title: "지금은 문맥을 압축할 수 없습니다",
+    action: "답변과 요청이 끝난 뒤 다시 시도하세요.",
+  },
+  "agents.chat_unsupported": chatUnsupported,
+  "agents.not_chat": { title: "대화로 시작한 작업이 아닙니다", action: "터미널에서 이어 가세요." },
   "agents.not_in_project": { title: "프로젝트에서 시작한 작업이 아니라 이 동작을 쓸 수 없습니다." },
   "agents.no_base_branch": { title: "기준 브랜치가 없는 작업이라 이 동작을 쓸 수 없습니다." },
   "agents.list_changed": { title: "목록을 읽는 동안 작업이 바뀌었습니다.", action: "목록을 다시 확인해 주세요." },
@@ -247,7 +320,7 @@ export const AGENT_MESSAGES: Messages<Domain> = {
   }),
   "agents.request_reused": (d) => ({
     title: `이 요청으로 이미 시작한 작업이 있습니다: ${field(d, "title")}`,
-    action: "지금 내용으로 따로 시작하려면 [시작]을 다시 누르세요.",
+    action: "그 작업은 목록에서 여세요. 지금 내용으로 따로 시작하려면 내용을 고친 뒤 [시작]을 누르세요.",
   }),
   "agents.folder_invalid": (d) => ({
     title: `폴더를 열 수 없습니다: ${field(d, "path")}`,

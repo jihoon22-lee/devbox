@@ -22,6 +22,12 @@ A4_READY_TIMEOUT_SEC = 180
 START_RPC_DEADLINE_SECONDS = 210
 
 
+def agent_scope_of(agent_id, unit):
+    """Whether unit is a process scope of that agent task: its name without a number (1.0.x) or with a launch number
+    (crates/core/src/agent_scope.rs)."""
+    return re.fullmatch(r'devbox-accept-agent-%s(-[1-9][0-9]*)?\.scope' % re.escape(agent_id), unit) is not None
+
+
 def rpc_deadline(method):
     """Fixed per-method deadline (never caller-chosen): only runtime.start may exceed the 15 s default."""
     return START_RPC_DEADLINE_SECONDS if method == 'runtime.start' else RPC_DEADLINE_SECONDS

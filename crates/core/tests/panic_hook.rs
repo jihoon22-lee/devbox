@@ -157,3 +157,55 @@ fn logging_and_panic_contract() {
     assert!(text.contains("sequence=0"));
     assert_eq!(text.contains("info-only"), info_enabled);
 }
+
+/// Its own child process: the hook belongs to the whole process.
+#[test]
+fn a_panic_while_only_the_place_is_kept_records_no_text() {
+    if std::env::var_os("DEVBOX_PLACE_CHILD").is_none() {
+        let output = Command::new(std::env::current_exe().expect("fixture test executable"))
+            .args([
+                "--exact",
+                "a_panic_while_only_the_place_is_kept_records_no_text",
+                "--nocapture",
+            ])
+            .env("DEVBOX_PLACE_CHILD", "1")
+            .output()
+            .expect("fixture process output");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let temp = tempfile::tempdir().expect("fixture directory");
+    let mut paths = Paths::resolve(
+        Instance::parse("test-place").expect("fixture instance"),
+        &FixtureEnv(temp.path().display().to_string()),
+    )
+    .expect("fixture paths");
+    paths.log_dir = temp.path().join("logs");
+    std::fs::create_dir_all(&paths.log_dir).expect("fixture directory");
+    log::install_panic_hook(&paths, "1.0.0-test");
+    let crashes = || {
+        std::fs::read_dir(&paths.log_dir)
+            .expect("fixture directory")
+            .map(|entry| entry.expect("fixture child").path())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    {
+        let _outer = log::place_only();
+        drop(log::place_only());
+        assert!(std::panic::catch_unwind(|| panic!("PRIVATE-text")).is_err());
+    }
+    let first = crashes();
+    assert_eq!(first.len(), 1);
+    let text = std::fs::read_to_string(first.first().expect("crash file")).expect("crash text");
+    assert!(text.contains("panic_hook.rs"), "{text}");
+    assert!(!text.contains("PRIVATE-text"), "{text}");
+    assert!(std::panic::catch_unwind(|| panic!("boom here")).is_err());
+    let second = crashes();
+    let added = second.difference(&first).next().expect("second crash file");
+    let text = std::fs::read_to_string(added).expect("crash text");
+    assert!(text.contains("boom here"), "{text}");
+}

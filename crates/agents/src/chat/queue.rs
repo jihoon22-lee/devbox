@@ -1,0 +1,363 @@
+//! The waiting instructions: when they stop, what the app sees of them, what the user changes and
+//! which one goes out.
+
+use super::{
+    actor::{ActorMessage, Ask, Sends},
+    apply::user,
+    model::*,
+    next::{Next, PendingSetting, Snapshot, next_step},
+    settings,
+    store::{self as chats, ChatRow, InstructionRow},
+    submit::{Refusal, check_content, check_room},
+};
+use crate::{
+    model::{AgentTask, AgentsError},
+    service::{AgentsService, Result, now_ms},
+    state::AgentState,
+};
+use devbox_harness::adapter::{ChatContent, ChatFeatures};
+use rusqlite::Transaction;
+use std::sync::Arc;
+
+/// What `sends` is taken down by for the place of a sent instruction, so that one which comes back
+/// stands ahead of every reservation that was never sent.
+const SENT: i64 = 1 << 40;
+
+/// Stops for `reason`, unless stopped already. Only `Returned` gives way to a later reason.
+pub(crate) fn stop(record: &mut ChatRecord, reason: PauseReason) {
+    if matches!(record.paused, None | Some(PauseReason::Returned)) {
+        record.paused = Some(reason);
+    }
+}
+
+/// Stops the reservations, when there are any, after something that ended or changed the work.
+/// After the tool ended, also because the user ended it, or the daemon restarted an instruction
+/// that is not out yet becomes a reservation too: connecting again must send nothing.
+pub fn pause(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    reason: PauseReason,
+) -> rusqlite::Result<()> {
+    use PauseReason::{Ended, Restarted, User};
+    if matches!(reason, Ended | Restarted | User) {
+        reserve_direct(tx, chat)?;
+    }
+    let direct = chat.record.direct.as_deref();
+    let waiting = chats::unfinished(tx, &chat.id)?
+        .iter()
+        .any(|row| row.state == InstructionState::Queued && Some(row.id.as_str()) != direct);
+    if waiting {
+        stop(&mut chat.record, reason);
+    }
+    Ok(())
+}
+
+/// Ends a stop once nothing is left in the list, for whatever took the last row away: with an
+/// empty list [`pause`] makes none either, and what is reserved next would wait for a reason that
+/// is gone. The question about the folder and the user's own stop stay.
+pub(super) fn end_empty_stop(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::Result<()> {
+    use PauseReason::{Trust, User};
+    let ends = !matches!(chat.record.paused, None | Some(Trust | User));
+    if ends && chats::unfinished(tx, &chat.id)?.is_empty() {
+        chat.record.paused = None;
+    }
+    Ok(())
+}
+
+/// The direct instruction goes to the front of the reservations that were never sent.
+fn reserve_direct(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::Result<()> {
+    let Some(direct) = chat.record.direct.take() else {
+        return Ok(());
+    };
+    let rows = chats::unfinished(tx, &chat.id)?;
+    let first = rows
+        .iter()
+        .filter(|row| row.state == InstructionState::Queued && row.place > -SENT / 2)
+        .map(|row| row.place)
+        .min();
+    let row = rows.into_iter().find(|row| row.id == direct);
+    if let (Some(first), Some(mut row)) = (first, row)
+        && row.place > first
+    {
+        row.place = first - 1;
+        chats::put_instruction(tx, chat, &row)?;
+    }
+    Ok(())
+}
+
+/// The number `sends` had when `row` was sent.
+pub(super) fn sent_number(row: &InstructionRow) -> u64 {
+    u64::try_from(row.place + SENT).unwrap_or(0)
+}
+
+pub(super) fn view(row: InstructionRow) -> QueuedInstruction {
+    // A body this version cannot read still shows with its state, so it can be removed.
+    let (content, reason, at_ms) = match row.stored {
+        Some(stored) => (stored.content, stored.reason, stored.at_ms),
+        None => (
+            ChatContent::Text {
+                text: String::new(),
+            },
+            None,
+            0,
+        ),
+    };
+    QueuedInstruction {
+        id: row.id,
+        content,
+        state: row.state,
+        reason,
+        version: row.version,
+        at_ms,
+    }
+}
+
+pub(super) fn chat_queue(tx: &Transaction<'_>, chat: &ChatRow) -> rusqlite::Result<ChatQueue> {
+    let items: Vec<_> = chats::unfinished(tx, &chat.id)?
+        .into_iter()
+        .map(view)
+        .collect();
+    let unknown = items
+        .iter()
+        .any(|row| row.state == InstructionState::Unknown);
+    let stored = chat.record.paused;
+    // While a changed setting asks about the folder. An earlier stop is the user's to end as well.
+    let asks = settings::asks_trust(&chat.record);
+    Ok(ChatQueue {
+        paused: if settings::held(&chat.record) {
+            // The folder's question comes before the change that waits for it.
+            stored
+                .filter(|reason| *reason == PauseReason::Trust)
+                .or(Some(PauseReason::Setting))
+        } else if unknown {
+            Some(PauseReason::Unknown)
+        } else if asks && matches!(stored, None | Some(PauseReason::Returned)) {
+            Some(PauseReason::Trust)
+        } else {
+            stored
+        },
+        direct: chat.record.direct.clone(),
+        items,
+    })
+}
+
+/// [`Next`], with the instruction to send.
+#[derive(Debug)]
+pub(super) enum Decided {
+    Nothing,
+    Open,
+    Set,
+    Reopen,
+    Send(Box<InstructionRow>),
+}
+
+/// What [`next_step`] says of the stored conversation. `held`: the task is being ended.
+pub(super) fn decide(
+    tx: &Transaction<'_>,
+    chat: &ChatRow,
+    task: &AgentTask,
+    held: bool,
+) -> rusqlite::Result<Decided> {
+    decide_over(tx, chat, task, held, settings::setting(&chat.record))
+}
+
+/// Whether an instruction goes out as soon as no changed setting is in its way.
+pub(super) fn follows(
+    tx: &Transaction<'_>,
+    chat: &ChatRow,
+    task: &AgentTask,
+) -> rusqlite::Result<bool> {
+    let next = decide_over(tx, chat, task, false, None)?;
+    Ok(matches!(next, Decided::Send(_) | Decided::Open))
+}
+
+fn decide_over(
+    tx: &Transaction<'_>,
+    chat: &ChatRow,
+    task: &AgentTask,
+    held: bool,
+    setting: Option<PendingSetting>,
+) -> rusqlite::Result<Decided> {
+    let record = &chat.record;
+    // What needs no body first: most writes end here while an answer streams. A changed setting
+    // does not wait for reservations that are stopped.
+    let stopped = record.paused.is_some() && record.direct.is_none() && setting.is_none();
+    if record.turn.is_some() || record.awaiting_turn.is_some() || stopped {
+        return Ok(Decided::Nothing);
+    }
+    let sending = record.compacting.is_some() || chats::sending(tx, &chat.id)?;
+    if sending {
+        return Ok(Decided::Nothing);
+    }
+    let rows = chats::unfinished(tx, &chat.id)?;
+    let unknown = rows
+        .iter()
+        .any(|row| row.state == InstructionState::Unknown);
+    // One whose body cannot be read is shown, and never goes out: what is behind it goes on.
+    let readable = rows.iter().filter(|row| row.stored.is_some());
+    let queue: Vec<_> = readable.cloned().map(view).collect();
+    let direct = record
+        .direct
+        .as_deref()
+        .filter(|id| queue.iter().any(|row| row.id == *id));
+    let next = next_step(&Snapshot {
+        process: record.process,
+        held: held || record.failure.is_some() || task.state == AgentState::Failed,
+        turn: record.turn.is_some(),
+        requests: chats::open_requests(tx, &chat.id)?.len(),
+        sending,
+        paused: record.paused,
+        unknown,
+        queue: &queue,
+        direct,
+        setting,
+    });
+    Ok(match next {
+        Next::Send(id) => {
+            let row = rows.into_iter().find(|row| row.id == id);
+            row.map_or(Decided::Nothing, |row| Decided::Send(Box::new(row)))
+        }
+        Next::Open => Decided::Open,
+        Next::Set => Decided::Set,
+        Next::Reopen => Decided::Reopen,
+        Next::Wait => Decided::Nothing,
+    })
+}
+
+/// Stores that `row` is on its way, before anything is written to the tool.
+pub(super) fn mark_sending(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    row: &mut InstructionRow,
+) -> rusqlite::Result<()> {
+    chat.record.sends += 1;
+    row.state = InstructionState::Sending;
+    row.place = i64::try_from(chat.record.sends).unwrap_or(SENT) - SENT;
+    if let Some(stored) = &mut row.stored {
+        stored.at_ms = now_ms();
+        stored.sent_ms = Some(stored.at_ms);
+        stored.reason = None;
+        stored.in_tool = false;
+    }
+    chat.record.direct.take_if(|direct| *direct == row.id);
+    chats::put_instruction(tx, chat, row)
+}
+
+/// What the user changes. Every check comes before the first write.
+pub(super) fn change(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    task: &AgentTask,
+    p: &ChangeQueue,
+    features: ChatFeatures,
+) -> std::result::Result<(), Refusal> {
+    if p.generation != chat.generation {
+        return Err(AgentsError::ChatChanged {
+            generation: chat.generation,
+        }
+        .into());
+    }
+    // The row the user saw, in one of `states`.
+    let seen = |instruction: &str, version: Option<u32>, states: &[InstructionState]| {
+        let row = chats::instruction(tx, instruction)?
+            .filter(|(of, row)| {
+                *of == p.id
+                    && states.contains(&row.state)
+                    && version.is_none_or(|version| version == row.version)
+            })
+            .map(|(_, row)| row);
+        row.ok_or_else(|| Refusal::from(AgentsError::InstructionChanged {}))
+    };
+    const EDITABLE: [InstructionState; 2] = [InstructionState::Queued, InstructionState::Refused];
+    match &p.change {
+        QueueChange::Edit {
+            instruction,
+            version,
+            content,
+        } => {
+            let mut row = seen(instruction, Some(*version), &EDITABLE)?;
+            check_content(content, features, chat.record.commands.as_deref())?;
+            check_room(tx, &chat.id, content, Some(instruction))?;
+            row.state = InstructionState::Queued;
+            row.version += 1;
+            row.stored = Some(StoredInstruction {
+                content: content.clone(),
+                reason: None,
+                at_ms: now_ms(),
+                in_tool: false,
+                sent_with: None,
+                sent_ms: None,
+            });
+            chats::put_instruction(tx, chat, &row)?;
+        }
+        QueueChange::Remove {
+            instruction,
+            version,
+        } => {
+            let mut row = seen(instruction, Some(*version), &EDITABLE)?;
+            row.state = InstructionState::Withdrawn;
+            chat.record.direct.take_if(|direct| direct == instruction);
+            chats::put_instruction(tx, chat, &row)?;
+            end_empty_stop(tx, chat)?;
+        }
+        QueueChange::Pause => stop(&mut chat.record, PauseReason::User),
+        QueueChange::Resume => {
+            if task.state == AgentState::Failed {
+                return Err(AgentsError::ChatOff {}.into());
+            }
+            chat.record.paused = None;
+        }
+        QueueChange::Settle {
+            instruction,
+            delivered,
+        } => {
+            let mut row = seen(instruction, None, &[InstructionState::Unknown])?;
+            row.state = if *delivered {
+                InstructionState::Accepted
+            } else {
+                InstructionState::Withdrawn
+            };
+            let at_ms = now_ms();
+            if let Some(stored) = &mut row.stored {
+                stored.at_ms = at_ms;
+            }
+            chats::put_instruction(tx, chat, &row)?;
+            end_empty_stop(tx, chat)?;
+            // Without an item the text would be nowhere.
+            if let (true, Some(stored)) = (*delivered, row.stored) {
+                if let Some(conversation) = &mut chat.record.conversation {
+                    conversation.used = true;
+                }
+                user(tx, chat, &row.id, stored.content, at_ms, None)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+impl AgentsService {
+    pub async fn change_queue(&self, p: ChangeQueue) -> Result<ChatQueue> {
+        let id = p.id.clone();
+        self.chats
+            .ask(&id, |reply| ActorMessage::Queue { request: p, reply })
+            .await
+    }
+}
+
+impl Ask<ChatQueue> {
+    pub(super) fn change(mut p: ChangeQueue, features: ChatFeatures) -> Self {
+        Ask {
+            sends: match p.change {
+                QueueChange::Resume => Sends::Waiting,
+                QueueChange::Settle { .. } => Sends::Settled,
+                _ => Sends::Nothing,
+            },
+            generation: p.generation,
+            trust: p.trust.take(),
+            act: Box::new(move |tx, chat, task, _| {
+                change(tx, chat, task, &p, features).map(|()| None)
+            }),
+            answer: Arc::new(chat_queue),
+        }
+    }
+}

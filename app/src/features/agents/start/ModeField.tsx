@@ -1,0 +1,179 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useId, useState } from "react";
+import type { RpcError } from "../../../rpc/client";
+import type { AgentMode, ChatSupport } from "../../../rpc/gen/rpc";
+import { messageText } from "../../../rpc/messages";
+import { useRpcQuery } from "../../../rpc/query";
+import { useRpc } from "../../../rpc/RpcProvider";
+import { Button } from "../../../ui";
+import s from "../Agents.module.css";
+import { blocksStart, firstMode, limitsRights } from "./chatMode";
+import type { StartDraft } from "./startDraft";
+import { ToolFacts } from "./ToolFacts";
+
+/** How the chosen tool is run: what it answered about conversations, and the way that follows from it. */
+export function useStartMode(profile: string | undefined, draft: StartDraft) {
+  // A request on its way to the daemon stays as it was, whatever the tool answers now.
+  const sent = draft.profile === profile ? draft.sent : undefined;
+  const picked = draft.mode;
+  const client = useRpc();
+  const qc = useQueryClient();
+  const params = { profile: profile ?? "" };
+  const query = useRpcQuery("agents.capabilities", params, { enabled: !!profile, staleTime: 0 });
+  const failed = query.isError;
+  const support = failed ? undefined : query.data;
+  const mode = sent ?? picked ?? firstMode(support, failed);
+  // A terminal that was filled needs no answer of the tool's.
+  const chosen = !!picked && !(draft.modeFilled && picked === "chat");
+  return {
+    support,
+    error: query.error,
+    mode,
+    blocked: !sent && !!mode && blocksStart(mode, support),
+    /** A start without a choice of the user's waits for the answer. */
+    asking: !mode || (!sent && !chosen && query.isFetching),
+    checking: query.isFetching,
+    failed,
+    /** Asks the tool again; the answer takes the place of the remembered one. */
+    recheck: async () => {
+      const queryKey = ["agents.capabilities", params];
+      await qc.cancelQueries({ queryKey, exact: true });
+      await qc
+        .fetchQuery({
+          queryKey,
+          queryFn: ({ signal }) => client.call("agents.capabilities", { ...params, fresh: true }, { signal }),
+          staleTime: 0,
+          retry: false,
+          networkMode: "always",
+        })
+        // The field says it from the query.
+        .catch(() => {});
+    },
+  };
+}
+
+/**
+ * A [시작] pressed while the tool is still asked. It holds for what was on the screen: a change drops
+ * it, and so does an answer that blocks or a question that fails.
+ */
+export function useHeldStart(
+  { asking, failed }: { asking: boolean; failed: boolean },
+  draft: StartDraft,
+  profile: string | undefined,
+  ready: boolean,
+  start: () => void,
+) {
+  const [held, setHeld] = useState<{ draft: StartDraft; profile: string | undefined }>();
+  useEffect(() => {
+    if (!held) return;
+    const same = held.draft === draft && held.profile === profile;
+    if (same && ready && asking) return;
+    setHeld(undefined);
+    if (same && ready && !failed) start();
+  });
+  return { held: !!held, hold: () => setHeld({ draft, profile }) };
+}
+
+type Ready = Extract<ChatSupport, { state: "ready" }>;
+
+/** The options of the profile's command that a conversation drops, above all those about rights. */
+function Dropped({ support }: { support: Ready }) {
+  const { ignored } = support;
+  return (
+    <>
+      {!ignored && <p>명령에서 쓰이지 않는 선택지를 알아내지 못했습니다.</p>}
+      {!!ignored?.length && <p>명령의 {ignored.map((option) => option.name).join(", ")}은 대화에서 쓰이지 않습니다.</p>}
+      {limitsRights(support) && <p>대화에는 명령에 적은 권한이 아니라 Devbox가 정한 권한을 씁니다.</p>}
+    </>
+  );
+}
+
+function Answer({
+  support,
+  error,
+  mode,
+  tool,
+}: {
+  support?: ChatSupport;
+  error: RpcError | null;
+  mode?: AgentMode;
+  tool: string;
+}) {
+  if (error) return <p>{messageText(error.code, error.detail, error.diagnosticId)}</p>;
+  if (!support) return <p>도구를 확인하는 중…</p>;
+  switch (support.state) {
+    case "ready":
+      return (
+        <>
+          <p>{mode === "chat" ? "Devbox에서 지시하고 답을 봅니다." : "도구의 터미널 화면에서 직접 씁니다."}</p>
+          <Dropped support={support} />
+        </>
+      );
+    case "unsupported":
+      return <p>{tool}는 아직 터미널로만 시작할 수 있습니다.</p>;
+    case "missing":
+      return <p>{messageText("agents.tool_missing", { command: support.command })}</p>;
+    case "old":
+      return (
+        <p>
+          대화에는 {tool} {support.needs} 이상이 필요합니다. 지금은 {support.version}입니다.
+        </p>
+      );
+    case "signIn":
+      return <p>{tool}에 로그인하지 않았습니다. 터미널에서 로그인한 뒤 [다시 확인]을 누르세요.</p>;
+    case "failed":
+      return (
+        <>
+          <p>{tool}를 대화로 열지 못했습니다.</p>
+          <p className={s.said}>{support.message}</p>
+        </>
+      );
+  }
+}
+
+/** [실행 방식]: a conversation in Devbox or the tool's own terminal. */
+export function ModeField({
+  state,
+  tool,
+  disabled,
+  onPick,
+}: {
+  state: ReturnType<typeof useStartMode>;
+  tool: string;
+  disabled: boolean;
+  onPick: (mode: AgentMode) => void;
+}) {
+  const uid = useId();
+  const { support, error, mode } = state;
+  const again = !!error || (!!support && support.state !== "ready" && support.state !== "unsupported");
+  return (
+    <fieldset className={s.places} disabled={disabled}>
+      <legend>실행 방식</legend>
+      <div className={s.choices}>
+        {(["chat", "cli"] as const).map((way) => (
+          <label key={way} className={s.check}>
+            <input
+              type="radio"
+              name={`${uid}-mode`}
+              checked={mode === way}
+              disabled={way === "chat" && support?.state === "unsupported"}
+              onChange={() => onPick(way)}
+            />
+            {way === "chat" ? "대화" : "터미널"}
+          </label>
+        ))}
+      </div>
+      <div className={s.muted} role="status">
+        <Answer support={support} error={error} mode={mode} tool={tool} />
+      </div>
+      {again && (
+        <div>
+          <Button size="sm" disabled={state.checking} onClick={() => void state.recheck()}>
+            다시 확인
+          </Button>
+        </div>
+      )}
+      {mode === "chat" && support?.state === "ready" && <ToolFacts support={support} />}
+    </fieldset>
+  );
+}

@@ -1,0 +1,172 @@
+//! `agents.conversation`: the state around the timeline, read from what is stored alone. Nothing
+//! is started for it and the tool is not asked.
+
+use super::{
+    model::*,
+    queue::chat_queue,
+    store::{self as chats, ChatRow, InstructionRow, ReadChat},
+    wire::{ChatApplies, ChatConversation, ChatTurn},
+};
+use crate::{
+    model::{AgentsError, GetAgent},
+    profile::ToolProfile,
+    reserve::named_tool,
+    service::{AgentsService, Result},
+};
+use devbox_harness::{
+    adapter::{self, ChatFeatures, Family, FolderSettings},
+    model::{Applies, ChatItemBody, PermissionChoice, RequestState, SettingKey},
+};
+use devbox_protocol::Internal;
+use rusqlite::{Connection, Transaction};
+
+/// What the tool can do: as it told itself, or else as known before it is asked.
+pub(super) fn features_of(record: &ChatRecord) -> ChatFeatures {
+    let known = || named_tool(&record.tool).map(|tool| tool.features());
+    // Of an unknown tool nothing is taken for harmless.
+    record.features.or_else(known).unwrap_or(ChatFeatures {
+        slash_text: true,
+        ..Default::default()
+    })
+}
+
+fn applies(record: &ChatRecord, permissions: &[PermissionChoice]) -> ChatApplies {
+    let tool = named_tool(&record.tool);
+    let how = |key, value: Option<&str>| {
+        tool.map_or(Applies::WithInstruction, |tool| tool.applies(key, value))
+    };
+    let permission = |choice: &PermissionChoice| how(SettingKey::Permission, Some(&choice.value));
+    ChatApplies {
+        model: how(SettingKey::Model, record.chosen.model.as_deref()),
+        effort: how(SettingKey::Effort, record.chosen.effort.as_deref()),
+        permission: permissions.iter().map(permission).collect(),
+        permission_default: how(SettingKey::Permission, None),
+    }
+}
+
+/// When the instruction that has no turn yet was sent.
+fn sending_since(c: &Connection, chat: &ChatRow) -> rusqlite::Result<Option<i64>> {
+    if chat.record.turn.is_some() {
+        return Ok(None);
+    }
+    let since = |row: &InstructionRow| row.stored.as_ref().map_or(0, StoredInstruction::sent_at);
+    let awaiting = match &chat.record.awaiting_turn {
+        Some(id) => chats::instruction(c, id)?.map(|(_, row)| since(&row)),
+        None => None,
+    };
+    let rows = chats::unfinished(c, &chat.id)?;
+    let sending = rows
+        .iter()
+        .filter(|row| row.state == InstructionState::Sending)
+        .map(since);
+    Ok(sending.chain(awaiting).min())
+}
+
+/// The places of the requests that wait for an answer, oldest first.
+fn open_requests(c: &Connection, id: &str) -> rusqlite::Result<Vec<u64>> {
+    let open = |body: &ChatItemBody| matches!(body, ChatItemBody::Request(request) if request.state == RequestState::Open);
+    let requests = chats::open_requests(c, id)?.into_iter();
+    Ok(requests
+        .filter(|row| open(&row.stored.item))
+        .map(|row| row.position)
+        .collect())
+}
+
+/// What is read beside the conversation's own row.
+#[derive(Default)]
+struct Around {
+    queue: ChatQueue,
+    sending: Option<i64>,
+    requests: Vec<u64>,
+    permissions: Vec<PermissionChoice>,
+}
+
+fn view(chat: ChatRow, around: Around) -> ChatConversation {
+    let record = chat.record;
+    ChatConversation {
+        id: chat.id,
+        generation: chat.generation,
+        head: record.head,
+        process: record.process,
+        sending: around.sending,
+        stopping: record.stopping,
+        interrupting: record.interrupting,
+        compacting: record.compacting,
+        requests: around.requests,
+        queue: around.queue,
+        settings_version: record.settings_version,
+        applies: applies(&record, &around.permissions),
+        permissions: around.permissions,
+        features: features_of(&record),
+        folder_settings: record.open.as_ref().map(|open| open.trust),
+        turn: record.turn.map(|turn| ChatTurn {
+            id: turn.id,
+            by: turn.by,
+            started_ms: turn.started_ms,
+        }),
+        tool: record.tool,
+        failure: record.failure,
+        chosen: record.chosen,
+        reported: record.reported,
+        pending: record.pending.into_iter().map(|row| row.shown).collect(),
+        carried: record.carried,
+        models: record.models,
+        commands: record.commands,
+        context: record.context,
+        tokens: record.tokens,
+        work: record.work,
+    }
+}
+
+/// The profile of a task and its tool, unless either is gone.
+pub(super) type Offers = Option<(ToolProfile, Family)>;
+
+/// The permissions that can be chosen: those that the present command of the profile and the
+/// folder's settings this generation was opened with leave.
+pub(super) fn permissions(offers: &Offers, record: &ChatRecord) -> Vec<PermissionChoice> {
+    let Some((profile, family)) = offers else {
+        return Vec::new();
+    };
+    let (trust, shown) = match &record.open {
+        Some(open) => (open.trust, open.shown.as_slice()),
+        None => (FolderSettings::NotAsked, &[][..]),
+    };
+    adapter::tool(*family).permissions(trust, shown, &profile.command)
+}
+
+impl AgentsService {
+    pub async fn conversation(&self, p: GetAgent) -> Result<ChatConversation> {
+        let task = self.get(&p.id).await?;
+        let offers = self.chat_profile(&task).ok();
+        let read = move |tx: &Transaction<'_>| {
+            let chat = match chats::read(tx, &p.id)? {
+                ReadChat::Found(chat) => *chat,
+                ReadChat::Absent => return Ok(None),
+                ReadChat::Unreadable { generation } => {
+                    let record = ChatRecord {
+                        process: ChatProcess::Unknown,
+                        ..Default::default()
+                    };
+                    let chat = ChatRow {
+                        id: p.id,
+                        generation,
+                        applied_seq: 0,
+                        change: 0,
+                        record,
+                        adapter: None,
+                    };
+                    return Ok(Some(view(chat, Around::default())));
+                }
+            };
+            let around = Around {
+                queue: chat_queue(tx, &chat)?,
+                sending: sending_since(tx, &chat)?,
+                requests: open_requests(tx, &chat.id)?,
+                permissions: permissions(&offers, &chat.record),
+            };
+            Ok(Some(view(chat, around)))
+        };
+        let read = self.db.read(read).await.internal("read conversation")?;
+        read.ok_or_else(|| AgentsError::NotChat {}.into())
+    }
+}

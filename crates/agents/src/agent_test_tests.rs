@@ -67,7 +67,11 @@ async fn agent_test_runner_receives_only_approved_test_and_holds_action_lock_unt
         f.svc.actions.try_lock().is_err(),
         "runner await must retain action lock"
     );
-    let mut rebase = Box::pin(f.svc.rebase(&task.id));
+    let mut rebase = Box::pin(f.svc.rebase(RebaseAgent {
+        id: task.id.clone(),
+        stop_running: false,
+        confirmed: None,
+    }));
     assert!(
         tokio::time::timeout(Duration::from_millis(50), &mut rebase)
             .await
@@ -80,6 +84,8 @@ async fn agent_test_runner_receives_only_approved_test_and_holds_action_lock_unt
     let mut discard = Box::pin(f.svc.discard(crate::DiscardAgent {
         id: task.id.clone(),
         expect,
+        stop_running: false,
+        confirmed: None,
     }));
     assert!(
         tokio::time::timeout(Duration::from_millis(50), &mut discard)

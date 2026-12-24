@@ -321,7 +321,9 @@ pub(crate) fn tokens_for(
 ) -> AgentUsage {
     let (path, session) = match hooks {
         // Read by their own modules (`metrics::read_usage`).
-        Hooks::None | Hooks::Opencode | Hooks::Pi | Hooks::Antigravity => return empty(false),
+        Hooks::None | Hooks::Synthetic | Hooks::Opencode | Hooks::Pi | Hooks::Antigravity => {
+            return empty(false);
+        }
         Hooks::Claude => {
             let Some(id) = task.session_id.as_deref().filter(|id| {
                 !id.is_empty()
@@ -368,7 +370,9 @@ pub(crate) fn tokens_for(
     match hooks {
         Hooks::Claude => claude_read(BufReader::new(file), session, &task.workdir),
         Hooks::Codex => codex_read(BufReader::new(file), session, &task.workdir),
-        Hooks::None | Hooks::Opencode | Hooks::Pi | Hooks::Antigravity => empty(false),
+        Hooks::None | Hooks::Synthetic | Hooks::Opencode | Hooks::Pi | Hooks::Antigravity => {
+            empty(false)
+        }
     }
 }
 #[cfg(test)]

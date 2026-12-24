@@ -317,6 +317,8 @@ pub(super) async fn case(mode: &str) {
                     unmerged_commits: Some(check.unmerged_commits),
                     discard_fingerprint: check.fingerprint,
                 },
+                stop_running: false,
+                confirmed: None,
             })
             .await
             .map(|_| ())
@@ -327,6 +329,8 @@ pub(super) async fn case(mode: &str) {
                 strategy: MergeKind::Squash,
                 message: None,
                 expect: confirmation,
+                stop_running: false,
+                confirmed: None,
             })
             .await
             .map(|_| ())
@@ -337,6 +341,8 @@ pub(super) async fn case(mode: &str) {
                 title: None,
                 body: None,
                 expect: confirmation,
+                stop_running: false,
+                confirmed: None,
             })
             .await
             .map(|_| ())
@@ -407,6 +413,8 @@ pub(super) async fn case(mode: &str) {
                         unmerged_commits: Some(check.unmerged_commits),
                         discard_fingerprint: check.fingerprint,
                     },
+                    stop_running: false,
+                    confirmed: None,
                 })
                 .await
                 .expect("a second confirmation discards the retained change");

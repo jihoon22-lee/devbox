@@ -1,6 +1,10 @@
 //! The write both starts end with: under the caller's reservation lock, one transaction takes the
 //! task's branch name and port and stores it, then its preparation starts.
 use crate::{
+    chat::{
+        model::{ChatProcess, ChatRecord},
+        store as chats,
+    },
     command_path::ResolvedCommand,
     model::*,
     profile::ToolProfile,
@@ -8,6 +12,10 @@ use crate::{
     state::AgentState,
     store,
     tracker::Binding,
+};
+use devbox_harness::{
+    adapter::{self, Family, Tool},
+    model::ChosenSettings,
 };
 use devbox_projects::{Project, trust::SetupSnapshot};
 use devbox_protocol::{Fail, Internal};
@@ -38,11 +46,29 @@ pub(crate) struct NewTask {
     pub prompt: String,
     /// The request ID and hash of `agents.start`.
     pub request: Option<(String, String)>,
+    /// The chosen values of a conversation. `None` for a command-line task.
+    pub chat: Option<ChosenSettings>,
 }
 
 pub(crate) struct NewBranch {
     pub given: Option<String>,
     pub taken: HashSet<String>,
+}
+
+/// How a tool is named in the store.
+pub(crate) fn tool_name(family: Family) -> String {
+    match family {
+        Family::Codex => "codex".into(),
+        Family::Synthetic => "synthetic".into(),
+    }
+}
+
+/// The tool that a stored [`tool_name`] stands for.
+pub(crate) fn named_tool(name: &str) -> Option<&'static dyn Tool> {
+    // Every family there is.
+    let families = [Family::Codex, Family::Synthetic];
+    let family = families.into_iter().find(|of| tool_name(*of) == name)?;
+    Some(adapter::tool(family))
 }
 
 fn allocate_port(tasks: &[AgentTask]) -> std::result::Result<u16, AgentsError> {
@@ -90,6 +116,7 @@ impl AgentsService {
             tool,
             prompt,
             request,
+            chat,
         } = new;
         // Where the task works, unless it gets a work folder.
         let directory = match (&folder, &project) {
@@ -101,7 +128,20 @@ impl AgentsService {
         // Before the task is written: a start of the watcher tried again meanwhile must know it.
         self.note_created(&id);
         // pi starts the session devbox names, so the task has it before anything is launched.
-        let session_id = (profile.hooks == crate::profile::Hooks::Pi)
+        let cli = chat.is_none();
+        // What a conversation is stored with: its preparation commands are fixed now.
+        let record = chat.map(|chosen| ChatRecord {
+            tool: crate::profile::chat_family(&profile)
+                .map(tool_name)
+                .unwrap_or_default(),
+            process: ChatProcess::Starting,
+            chosen,
+            prepare: project
+                .as_ref()
+                .map_or_else(Vec::new, |(_, config)| config.setup().to_vec()),
+            ..Default::default()
+        });
+        let session_id = (cli && profile.hooks == crate::profile::Hooks::Pi)
             .then(|| uuid::Uuid::new_v4().hyphenated().to_string());
         let svc = self.clone();
         let hub = self.hub.clone();
@@ -169,8 +209,12 @@ impl AgentsService {
                         Ok(v) => v,
                         Err(e) => return Ok(Err(e)),
                     };
-                    let first_instruction =
-                        crate::first_instruction::queued(&profile, &prompt, now);
+                    // The mark that a command-line screen got its first instruction; a
+                    // conversation keeps it as a queued instruction instead.
+                    let first_instruction = cli
+                        .then(|| crate::first_instruction::queued(&profile, &prompt, now))
+                        .flatten();
+                    let waiting = u32::from(!prompt.is_empty());
                     let task = AgentTask {
                         id,
                         project_id: link,
@@ -202,9 +246,16 @@ impl AgentsService {
                         tokens_truncated: false,
                         activity_seq: 0,
                         // The launch below starts now; pi says when it reads its input.
-                        starting_since_ms: (profile.hooks == crate::profile::Hooks::Pi)
+                        starting_since_ms: (cli && profile.hooks == crate::profile::Hooks::Pi)
                             .then_some(now),
                         first_instruction,
+                        mode: if cli { AgentMode::Cli } else { AgentMode::Chat },
+                        chat: record.as_ref().map(|_| ChatSummary {
+                            generation: 0,
+                            process: ChatProcess::Starting,
+                            waiting,
+                            unknown: false,
+                        }),
                         location,
                     };
                     if let Err(error) = crate::limits::serialized(&task, crate::limits::TASK_BYTES)
@@ -220,10 +271,24 @@ impl AgentsService {
                     }
                     let mut binding = Binding::new(now);
                     binding.launch_id = Some(uuid::Uuid::new_v4().simple().to_string());
+                    binding.generation = 1;
                     // agy gets no prompt argument: its first launch waits at its prompt for an
                     // instruction, like a resumed session's (`Binding::resumed_session`).
-                    binding.resumed_session = profile.hooks == crate::profile::Hooks::Antigravity;
+                    binding.resumed_session =
+                        cli && profile.hooks == crate::profile::Hooks::Antigravity;
                     store::put_binding(tx, &task.id, &binding)?;
+                    if let Some(record) = &record {
+                        let first = request
+                            .as_ref()
+                            .map(|(request_id, _)| (request_id.as_str(), task.prompt.as_str()));
+                        match chats::new_chat(tx, &task.id, record, first) {
+                            // Another conversation holds an instruction of this id.
+                            Err(rusqlite::Error::StatementChangedRows(0)) => {
+                                return Ok(Err(AgentsError::InvalidInput));
+                            }
+                            stored => stored?,
+                        }
+                    }
                     Ok(Ok(Reserved::New(Box::new((task, profile)))))
                 },
                 move |reserved, rev| {
@@ -246,7 +311,13 @@ impl AgentsService {
                         if let Err(error) =
                             svc.prepare(&task, &profile, tool.as_ref(), project).await
                         {
-                            tracing::error!(?error,agent=%task.id,"agent preparation failed");
+                            // A conversation's error can name the work folder: the code alone.
+                            if task.mode == AgentMode::Chat {
+                                let code = error.code();
+                                tracing::error!(%code,agent=%task.id,"agent preparation failed");
+                            } else {
+                                tracing::error!(?error,agent=%task.id,"agent preparation failed");
+                            }
                             let _ = svc.preparation_failed(&task.id, &error).await;
                         }
                     });
@@ -265,6 +336,26 @@ impl AgentsService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The family after `family`. One that is added does not compile before it has its place here.
+    fn next(family: Option<Family>) -> Option<Family> {
+        match family {
+            None => Some(Family::Codex),
+            Some(Family::Codex) => Some(Family::Synthetic),
+            Some(Family::Synthetic) => None,
+        }
+    }
+
+    #[test]
+    fn every_tool_is_found_by_its_name() {
+        let mut names = HashSet::new();
+        for family in std::iter::successors(next(None), |family| next(Some(*family))) {
+            let name = tool_name(family);
+            assert!(named_tool(&name).is_some(), "{name} is not in the list");
+            assert!(names.insert(name), "{family:?} has the name of another");
+        }
+        assert!(named_tool("other").is_none());
+    }
 
     #[test]
     fn allocate_port_skips_blocks_with_a_listening_port() {

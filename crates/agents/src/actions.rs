@@ -11,6 +11,13 @@ use std::path::Path;
 mod test;
 pub use test::AgentTestSpec;
 
+/// Refuses what only a command-line task can do.
+pub(crate) fn cli_only(task: &AgentTask) -> Result<()> {
+    if task.mode == AgentMode::Chat {
+        return Err(AgentsError::ChatTask {}.into());
+    }
+    Ok(())
+}
 pub(crate) fn open(task: &AgentTask) -> Result<()> {
     if matches!(task.state, AgentState::Closed | AgentState::Preparing) {
         return Err(AgentsError::BadState {
@@ -19,6 +26,15 @@ pub(crate) fn open(task: &AgentTask) -> Result<()> {
         .into());
     }
     Ok(())
+}
+/// Whether a task can be closed or discarded. Unlike a command-line task a conversation can while
+/// its preparation runs, which has no terminal to stop it in.
+pub(crate) fn can_end(task: &AgentTask) -> Result<()> {
+    let started = task.chat.as_ref().is_some_and(|chat| chat.generation > 0);
+    if task.state == AgentState::Preparing && started {
+        return Ok(());
+    }
+    open(task)
 }
 async fn rebase_markers_absent(worktree: &Path) -> Result<bool> {
     for marker in ["rebase-merge", "rebase-apply"] {
@@ -44,6 +60,9 @@ impl AgentsService {
     pub(crate) async fn record_quiesced(&self, id: &str) -> Result<()> {
         self.update(id, |task| {
             let now = now_ms();
+            if task.mode == AgentMode::Chat {
+                return apply_event(task, &AgentEvent::UserReview, now);
+            }
             let exited = !task.tool_exited;
             task.tool_exited = true;
             let unsent = crate::first_instruction::cancel(task, now);
@@ -135,9 +154,13 @@ impl AgentsService {
             .internal("record owned rebase")?;
         Ok(())
     }
-    pub async fn rebase(&self, id: &str) -> Result<AgentRebase> {
+    pub async fn rebase(&self, p: RebaseAgent) -> Result<AgentRebase> {
+        let id = p.id.as_str();
         let _guard = self.actions.lock().await;
         let task = self.get(id).await?;
+        let held = self
+            .hold_chat(&task, p.stop_running, p.confirmed.as_deref())
+            .await?;
         let base_branch = task.base()?;
         open(&task)?;
         let (project, wt, branch) = self.owned_worktree(&task).await?;
@@ -182,6 +205,7 @@ impl AgentsService {
             }
             .into());
         }
+        self.look_again(&held, &task).await?;
         self.quiesce(&task).await?;
         self.record_quiesced(id).await?;
         self.owned_worktree(&task).await?;
@@ -273,6 +297,9 @@ impl AgentsService {
     pub async fn merge(&self, p: MergeAgent) -> Result<AgentTask> {
         let _guard = self.actions.lock().await;
         let task = self.get(&p.id).await?;
+        let held = self
+            .hold_chat(&task, p.stop_running, p.confirmed.as_deref())
+            .await?;
         let base_branch = task.base()?;
         open(&task)?;
         let message = p
@@ -319,6 +346,7 @@ impl AgentsService {
                 .mutation_failure(&task, repo, devbox_git::GitError::StateChanged)
                 .await);
         }
+        self.look_again(&held, &task).await?;
         self.quiesce_confirmed_review(&task, repo, &wt, &branch, &p.expect)
             .await?;
         let merged = devbox_git::mutate::merge_into_at(
@@ -360,6 +388,9 @@ impl AgentsService {
     pub async fn pr(&self, p: PrAgent) -> Result<AgentTask> {
         let _guard = self.actions.lock().await;
         let task = self.get(&p.id).await?;
+        let held = self
+            .hold_chat(&task, p.stop_running, p.confirmed.as_deref())
+            .await?;
         let base_branch = task.base()?;
         open(&task)?;
         crate::limits::pr_title(p.title.as_deref().unwrap_or(&task.title))?;
@@ -398,6 +429,7 @@ impl AgentsService {
                     .join("\n")
             )
         });
+        self.look_again(&held, &task).await?;
         self.quiesce_confirmed_review(&task, repo, &wt, &branch, &p.expect)
             .await?;
         let result = devbox_git::mutate::push_and_pr_at(

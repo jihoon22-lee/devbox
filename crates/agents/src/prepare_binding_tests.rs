@@ -159,14 +159,17 @@ elif 'kill-session' in a:
         devbox_test_support::write_executable(
             &systemctl,
             r#"#!/usr/bin/env python3
-import sys,os,pathlib,signal
+import sys,os,pathlib,signal,json
 a=sys.argv[1:]
-if 'stop' in a:
+if 'list-units' in a:
+    stopped=pathlib.Path(os.environ['DEVBOX_PREP_STOP']).exists() and os.environ['DEVBOX_PREP_MODE']!='stop-fails'
+    print(json.dumps([] if stopped else [{'unit':a[-1].replace('*','-1'),'active':'active'}]))
+elif 'stop' in a:
     assert a[-1].startswith('devbox-test-resource-') and '-agent-' in a[-1] and a[-1].endswith('.scope')
     pathlib.Path(os.environ['DEVBOX_PREP_STOP']).write_text(a[-1])
     if os.environ['DEVBOX_PREP_MODE']=='stop-fails': sys.exit(1)
     os.kill(int(os.environ['DEVBOX_PREP_PID']),signal.SIGTERM)
-else: print('loaded')
+else: sys.exit(24)
 "#,
         );
         let ready = root.path().join("ready");

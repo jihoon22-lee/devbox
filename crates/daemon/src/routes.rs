@@ -228,6 +228,36 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_agents::AgentsClose, _, _>(
             |s, _, p| async move { s.agents.close(p).await },
         )
+        .register::<devbox_agents::AgentsTimeline, _, _>(|s, _, p| async move {
+            s.agents.timeline(p).await
+        })
+        .register::<devbox_agents::AgentsSubmit, _, _>(
+            |s, _, p| async move { s.agents.submit(p).await },
+        )
+        .register::<devbox_agents::AgentsQueue, _, _>(|s, _, p| async move {
+            s.agents.change_queue(p).await
+        })
+        .register::<devbox_agents::AgentsRespond, _, _>(|s, _, p| async move {
+            s.agents.respond(p).await
+        })
+        .register::<devbox_agents::AgentsInterrupt, _, _>(|s, _, p| async move {
+            s.agents.interrupt(p).await
+        })
+        .register::<devbox_agents::AgentsReopen, _, _>(
+            |s, _, p| async move { s.agents.reopen(p).await },
+        )
+        .register::<devbox_agents::AgentsConversation, _, _>(|s, _, p| async move {
+            s.agents.conversation(p).await
+        })
+        .register::<devbox_agents::AgentsConfigure, _, _>(|s, _, p| async move {
+            s.agents.configure(p).await
+        })
+        .register::<devbox_agents::AgentsCompact, _, _>(|s, _, p| async move {
+            s.agents.compact(p).await
+        })
+        .register::<devbox_agents::AgentsCapabilities, _, _>(|s, _, p| async move {
+            s.agents.capabilities(p).await
+        })
         .register::<devbox_agents::AgentsSend, _, _>(
             |s, _, p| async move { s.agents.send(p).await },
         )
@@ -240,9 +270,9 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_agents::AgentsReview, _, _>(|s, _, p| async move {
             s.agents.review(&p.id).await
         })
-        .register::<devbox_agents::AgentsRebase, _, _>(|s, _, p| async move {
-            s.agents.rebase(&p.id).await
-        })
+        .register::<devbox_agents::AgentsRebase, _, _>(
+            |s, _, p| async move { s.agents.rebase(p).await },
+        )
         .register::<devbox_agents::AgentsRebaseAbort, _, _>(|s, _, p| async move {
             s.agents.rebase_abort(&p.id).await
         })

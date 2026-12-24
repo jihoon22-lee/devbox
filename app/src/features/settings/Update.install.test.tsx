@@ -337,3 +337,14 @@ test("unblocked ticket for a different valid version never authorizes the captur
   expect(within(dialog).getByRole("button", { name: "설치하고 다시 시작" })).toBeDisabled();
   expect(confirms()).toHaveLength(0);
 });
+
+test("a conversation whose tool is off does not count as running", async () => {
+  const chat = (process: string) => ({ state: "idle", toolExited: false, mode: "chat", chat: { process } });
+  rpc.call.mockImplementation(async (command) =>
+    command === "agents.list"
+      ? { rev: "8", items: [chat("off"), chat("off"), chat("on")] }
+      : { rev: "8", active: 7, activeServices: 3 },
+  );
+  const dialog = await open();
+  expect(await within(dialog).findByText("에이전트 작업: 실행 중 1개 · 열린 에이전트 작업 3개")).toBeVisible();
+});

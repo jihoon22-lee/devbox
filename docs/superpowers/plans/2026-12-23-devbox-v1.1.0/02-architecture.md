@@ -44,7 +44,7 @@ flowchart LR
 | 터미널 | 기존 `terminal.list`·`terminal.create`를 유지한다. `terminal.current_directory`와 `terminal.set_project`를 추가한다. | [TM-01](03-workspace-terminal.md) |
 | 작업 생성과 끝내기 | `agents.start`에서 대상·연결 방식·프로필을 지정한다. `agents.create`와 시작 구성은 기존 호출 형식을 보존한다. `agents.close`는 Git 작업 폴더를 만들지 않은 작업을 끝내고 파일은 남긴다. | [WS-01](03-workspace-terminal.md) |
 | 폴더 보기 | `folders.open`이 작업이나 터미널의 실제 폴더에 묶인 보기를 만든다. 나머지 `folders.*`는 그 보기만 조회한다. | [WS-01](03-workspace-terminal.md) |
-| 대화 | `agents.capabilities`로 기능을 조회한다. `agents.timeline`과 `agents.timeline_changed`가 상세 이력을 전달한다. | [AG-01~04](04-agent-runtime.md) |
+| 대화 | `agents.capabilities`로 기능을 조회한다. `agents.timeline`과 `agents.timeline_changed`가 상세 이력을 전달한다. `agents.reopen`이 같은 대화를 다시 연다. | [AG-01~04](04-agent-runtime.md) |
 | 입력 | `agents.submit`, `agents.queue`, `agents.interrupt`, `agents.respond`는 전달·예약·중단·응답을 분리한다. | [UX-01](05-agent-experience.md) |
 | 대화 중 조작 | `agents.conversation`은 도구가 보고한 설정·명령 목록·문맥 크기·프로세스 상태를 조회한다. `agents.configure`와 `agents.compact`가 설정 변경과 압축을 맡는다. | [UX-01](05-agent-experience.md) |
 | 지난 대화 | `agents.history`로 찾고 `agents.history_delete`로 Devbox의 기록만 지운다. | [UX-02](05-agent-experience.md) |
@@ -58,9 +58,9 @@ Rust의 `method!`·`topic!` 선언과 도메인 오류에서 TS 계약을 생성
 
 ### 요청 주체와 처리 범위
 
-- `crates/daemon/src/server.rs`의 요청 분기에서 앱용 사용자 응답과 부모 도구의 위임 호출을 구분한다. 작업을 시작하거나 끝내고(`agents.start`·`agents.import_session`·`agents.close`), 지시를 보내거나 멈추고(`agents.submit`·`agents.queue`·`agents.interrupt`), 응답과 설정을 바꾸고(`agents.respond`·`agents.set_delegation`·`agents.configure`·`agents.compact`), 기록을 지우는(`agents.history_delete`) 메서드와 `folders.*`는 앱 채널에서만 허용한다. 지금의 데몬은 따로 막지 않은 메서드를 모두 받으므로 이 목록을 코드에 적고, 새 메서드를 더할 때마다 어느 쪽인지 정한다. 검사는 첫 앱 전용 메서드가 생기는 PR03에서 만든다. 데몬은 미결 요청, 권한의 현재 버전과 실행 세대를 다시 확인한다.
+- `crates/daemon/src/server.rs`의 요청 분기에서 앱용 사용자 응답과 부모 도구의 위임 호출을 구분한다. 작업을 시작하거나 다시 열거나 끝내고(`agents.start`·`agents.reopen`·`agents.import_session`·`agents.close`), 지시를 보내거나 멈추고(`agents.submit`·`agents.queue`·`agents.interrupt`), 응답과 설정을 바꾸고(`agents.respond`·`agents.set_delegation`·`agents.configure`·`agents.compact`), 대화를 읽고(`agents.timeline`·`agents.conversation`·`agents.capabilities`), 기록을 지우는(`agents.history_delete`) 메서드와 `folders.*`는 앱 채널에서만 허용한다. 대화의 글을 싣는 `agents.timeline_changed`도 앱 채널만 구독한다. 지금의 데몬은 따로 막지 않은 메서드를 모두 받으므로 이 목록을 코드에 적고, 새 메서드를 더할 때마다 어느 쪽인지 정한다. 검사는 첫 앱 전용 메서드가 생기는 PR03에서 만든다. 데몬은 미결 요청, 권한의 현재 버전과 실행 세대를 다시 확인한다.
 - 앱 채널은 Windows 앱의 화면 연결(`ClientKind::App`의 0이 아닌 채널)이다. 브라우저 화면은 `ClientKind::Dev`로, E2E의 보조 연결은 `ClientKind::Test`로 접속한다. `Dev`는 `dev`와 `test-*` 인스턴스에서, `Test`는 `test-*`에서만 앱으로 본다. `prod`와 `accept`에서는 둘 다 앱으로 보지 않는다.
-- 기존 일반 CLI와 MCP는 이 메서드들을 직접 호출할 수 없다. 위임 도구는 [대화에 연결된 별도 경로](06-agent-orchestration.md)에서 허용한 자식 동작만 호출하고, 자식은 데몬 안에서 시작한다. 기존 `agents.send`는 CLI 방식의 대상만 받으며 새 통합 대화와 읽기 전용으로 가져온 이력에 입력을 전달하지 않는다. 기존 `agents.resume`은 그대로 받되 통합 대화를 여는 요청은 앱 채널에서만 허용하고, [폴더 신뢰](04-agent-runtime.md)의 답을 함께 받을 수 있게 한다.
+- 기존 일반 CLI와 MCP는 이 메서드들을 직접 호출할 수 없다. 위임 도구는 [대화에 연결된 별도 경로](06-agent-orchestration.md)에서 허용한 자식 동작만 호출하고, 자식은 데몬 안에서 시작한다. 기존 `agents.send`는 CLI 방식의 대상만 받으며 새 통합 대화와 읽기 전용으로 가져온 이력에 입력을 전달하지 않는다. 기존 `agents.resume`은 그대로 받되 CLI 방식의 대상만 재개한다. 통합 대화를 다시 여는 `agents.reopen`은 앱 채널에서만 허용하고, [폴더 신뢰](04-agent-runtime.md)의 답을 함께 받을 수 있게 한다.
 - 화면 표시와 별개로 잘못된 채널, 권한 철회 직전의 요청, 다른 작업 ID에 대한 응답을 데몬 시험에서 직접 거절하는지 본다. 이 검사는 앱의 동작 구분을 위한 것으로 같은 OS 계정에서 실행하는 임의 프로그램에 대한 격리를 보장하지 않는다.
 
 ## 데이터 이전과 복구 순서

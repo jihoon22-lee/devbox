@@ -530,7 +530,10 @@ async fn handle(
             if state.inflight.lock().expect("requests").contains_key(&id) {
                 return Err(invalid("duplicate inflight request id"));
             }
-            if !d.topics.contains(topic.as_str()) {
+            let instance = &d.services.paths.instance;
+            if !d.topics.contains(topic.as_str())
+                || !crate::app_only::subscribes(&topic, ch, state.client, instance)
+            {
                 return send(
                     tx,
                     ch,

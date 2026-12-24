@@ -2,6 +2,7 @@
 //! so pressing start again after a lost answer, a reload or a daemon restart answers the task the
 //! request already made.
 use crate::{
+    chat::{trust::ToOpen, wire::TrustAnswer},
     create::{base_branch, new_id},
     model::*,
     profile::ToolProfile,
@@ -9,6 +10,7 @@ use crate::{
     service::{AgentsService, Result},
     store,
 };
+use devbox_harness::model::ChosenSettings;
 use devbox_protocol::{Fail, Internal};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -51,12 +53,31 @@ pub struct StartAgentTask {
     pub title: Option<String>,
     pub profile: String,
     pub prompt: String,
+    /// How the tool is run.
+    #[serde(default)]
+    #[ts(as = "Option<AgentMode>", optional)]
+    pub mode: AgentMode,
+    /// What the user chose for a conversation; only for `mode` chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub settings: Option<ChosenSettings>,
+    /// The answer to `agents.folder_trust`, when this request may open the tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub trust: Option<TrustAnswer>,
 }
 
-/// What makes two requests the same one: everything but the ID, as received.
-fn content_hash(p: &StartAgentTask) -> Result<String> {
-    let content = serde_json::to_vec(&(&p.target, &p.title, &p.profile, &p.prompt))
-        .internal("encode start request")?;
+/// What makes two requests the same one: everything but the ID and the answer to a question about
+/// the folder, as received.
+pub(crate) fn content_hash(p: &StartAgentTask) -> Result<String> {
+    let before = (&p.target, &p.title, &p.profile, &p.prompt);
+    // A request without a mode and settings hashes as it did before they existed.
+    let content = if p.mode == AgentMode::Cli && p.settings.is_none() {
+        serde_json::to_vec(&before)
+    } else {
+        serde_json::to_vec(&(before, p.mode, &p.settings))
+    }
+    .internal("encode start request")?;
     Ok(format!("{:x}", Sha256::digest(content)))
 }
 
@@ -73,7 +94,14 @@ impl AgentsService {
             Some(title) => Some(crate::plan::checked_title(title)?.to_owned()),
             None => None,
         };
+        let chat = match p.mode {
+            AgentMode::Chat => Some(p.settings.unwrap_or_default()),
+            AgentMode::Cli if p.settings.is_some() => return Err(AgentsError::InvalidInput.into()),
+            AgentMode::Cli => None,
+        };
         let start = Start {
+            chat,
+            trust: p.trust,
             title: given_title,
             prompt: p.prompt,
             profile_id: p.profile,
@@ -137,6 +165,7 @@ impl AgentsService {
                 tool,
                 is_worktree,
                 &start.prompt,
+                start.chat.as_ref(),
                 &snapshot,
             )
             .await?;
@@ -148,6 +177,7 @@ impl AgentsService {
         } else {
             (checked_out(repo).await?, None)
         };
+        self.start_trust(&start, &profile, repo).await?;
         let title = start.title(&profile);
         self.reserve(NewTask {
             id: new_id(),
@@ -166,6 +196,7 @@ impl AgentsService {
             tool,
             prompt: start.prompt,
             request: Some(start.request),
+            chat: start.chat,
         })
         .await
     }
@@ -191,12 +222,27 @@ impl AgentsService {
         if let Some(id) = &link {
             self.linked_project(id).await?;
         }
-        let (profile, tool) =
-            self.admit_tool(&start.profile_id, profile, tool, false, &start.prompt)?;
+        let (profile, tool) = self.admit_tool(
+            &start.profile_id,
+            profile,
+            tool,
+            false,
+            &start.prompt,
+            start.chat.as_ref(),
+        )?;
         let chosen = match &path {
             Some(path) => Some(self.checked_folder(path).await?),
             None => None,
         };
+        match &chosen {
+            Some(folder) => self.start_trust(&start, &profile, folder).await?,
+            // The one folder that may exist before a refusal, empty: its answer is stored for it.
+            None if start.chat.is_some() => {
+                let root = self.work_root().await?;
+                self.start_trust(&start, &profile, &root).await?;
+            }
+            None => {}
+        }
         let id = new_id();
         let title = start.title(&profile);
         let location = if chosen.is_some() {
@@ -226,6 +272,7 @@ impl AgentsService {
                 tool,
                 prompt: start.prompt,
                 request: Some(start.request),
+                chat: start.chat,
             })
             .await;
         // Not stored, or the request had a task already: nothing uses the folder. `remove_dir`
@@ -237,6 +284,26 @@ impl AgentsService {
             tracing::warn!(agent = %id, "unused task folder was not removed");
         }
         stored
+    }
+
+    /// Refuses a conversation whose tool may not be opened with the settings files in `folder`,
+    /// which stands for the task's own one while that does not exist. A command-line tool asks
+    /// by itself.
+    async fn start_trust(&self, start: &Start, profile: &ToolProfile, folder: &Path) -> Result<()> {
+        let (Some(chosen), Some(family)) = (&start.chat, crate::profile::chat_family(profile))
+        else {
+            return Ok(());
+        };
+        let open = ToOpen {
+            family,
+            work: folder,
+            owner: folder,
+            command: &profile.command,
+            permission: chosen.permission.as_deref(),
+        };
+        let trust = self.folder_trust(open, start.trust.clone(), false).await?;
+        trust.used()?;
+        Ok(())
     }
 
     /// The task `request_id` already made, as it is now.
@@ -259,6 +326,9 @@ pub(crate) struct Start {
     pub title: Option<String>,
     pub prompt: String,
     pub profile_id: String,
+    /// The chosen values of a conversation. `None` for a command-line task.
+    pub chat: Option<ChosenSettings>,
+    pub trust: Option<TrustAnswer>,
     /// The request ID and the hash of what it asked for.
     pub request: (String, String),
 }

@@ -1,3 +1,4 @@
+pub mod chat;
 mod close;
 pub mod command_path;
 mod error;
@@ -14,6 +15,9 @@ pub mod store;
 mod title;
 pub mod tracker;
 pub use actions::AgentTestSpec;
+pub use chat::idle::ConversationSettings;
+pub use chat::model::*;
+pub use chat::wire::*;
 pub use close::CloseAgent;
 use devbox_core::Migration;
 use devbox_protocol::{Exporter, method, topic};
@@ -45,6 +49,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 4,
         sql: store::MIGRATION_4,
     },
+    Migration {
+        domain: "agents",
+        version: 5,
+        sql: store::MIGRATION_5,
+    },
 ];
 method!(pub AgentsCreate = "agents.create", mutation, CreateAgentTask => AgentTask, AgentsError);
 method!(pub AgentsStart = "agents.start", mutation, StartAgentTask => AgentTask, AgentsError);
@@ -56,7 +65,7 @@ method!(pub AgentsSend = "agents.send", mutation, SendToAgent => AgentTask, Agen
 method!(pub AgentsResume = "agents.resume", mutation, GetAgent => AgentTask, AgentsError);
 method!(pub AgentsRecoverConversation = "agents.recover_conversation", mutation, RecoverConversation => AgentTask, AgentsError);
 method!(pub AgentsReview = "agents.review", mutation, GetAgent => AgentTask, AgentsError);
-method!(pub AgentsRebase = "agents.rebase", mutation, GetAgent => AgentRebase, AgentsError);
+method!(pub AgentsRebase = "agents.rebase", mutation, RebaseAgent => AgentRebase, AgentsError);
 method!(pub AgentsRebaseAbort = "agents.rebase_abort", mutation, GetAgent => AgentTask, AgentsError);
 method!(pub AgentsRebaseStatus = "agents.rebase_status", query, GetAgent => AgentRebaseStatus, AgentsError);
 method!(pub AgentsMerge = "agents.merge", mutation(always), MergeAgent => AgentTask, AgentsError);
@@ -74,6 +83,17 @@ method!(pub AgentsGitStats = "agents.git_stats", query, devbox_protocol::system:
 method!(pub AgentsResources = "agents.resources", query, devbox_protocol::system::PingParams => AgentResources, AgentsError);
 method!(pub AgentsSetTitle = "agents.set_title", mutation, SetAgentTitle => AgentTask, AgentsError);
 method!(pub AgentsClose = "agents.close", mutation(always), CloseAgent => AgentTask, AgentsError);
+method!(pub AgentsTimeline = "agents.timeline", query, GetTimeline => ChatTimeline, AgentsError);
+method!(pub AgentsSubmit = "agents.submit", mutation, SubmitInstruction => QueuedInstruction, AgentsError);
+method!(pub AgentsQueue = "agents.queue", mutation, ChangeQueue => ChatQueue, AgentsError);
+method!(pub AgentsRespond = "agents.respond", mutation, RespondRequest => devbox_protocol::Done, AgentsError);
+method!(pub AgentsInterrupt = "agents.interrupt", mutation, InterruptChat => devbox_protocol::Done, AgentsError);
+method!(pub AgentsReopen = "agents.reopen", mutation, ReopenChat => AgentTask, AgentsError);
+method!(pub AgentsConversation = "agents.conversation", query, GetAgent => ChatConversation, AgentsError);
+method!(pub AgentsConfigure = "agents.configure", mutation, ConfigureChat => ChatConversation, AgentsError);
+method!(pub AgentsCompact = "agents.compact", mutation, CompactChat => devbox_protocol::Done, AgentsError);
+method!(pub AgentsCapabilities = "agents.capabilities", query, GetCapabilities => ChatSupport, AgentsError);
+topic!(pub AgentsTimelineChangedTopic = "agents.timeline_changed", TimelineChanged);
 topic!(pub AgentsChangedTopic = "agents.changed", AgentsChanged);
 topic!(pub AgentsAttentionTopic = "agents.attention", AgentsAttention);
 pub fn export<X: Exporter>(e: &mut X) {
@@ -105,8 +125,19 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsResources>();
     e.method::<AgentsSetTitle>();
     e.method::<AgentsClose>();
+    e.method::<AgentsTimeline>();
+    e.method::<AgentsSubmit>();
+    e.method::<AgentsQueue>();
+    e.method::<AgentsRespond>();
+    e.method::<AgentsInterrupt>();
+    e.method::<AgentsReopen>();
+    e.method::<AgentsConversation>();
+    e.method::<AgentsConfigure>();
+    e.method::<AgentsCompact>();
+    e.method::<AgentsCapabilities>();
     e.topic::<AgentsChangedTopic>();
     e.topic::<AgentsAttentionTopic>();
+    e.topic::<AgentsTimelineChangedTopic>();
 }
 
 mod antigravity;

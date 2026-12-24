@@ -19,6 +19,10 @@ pub(crate) use stamp::{FileId, Stamp};
 #[path = "tracker_samples.rs"]
 mod samples;
 pub(crate) use samples::Samples;
+/// A binding written before scopes had numbers is written back as it was.
+fn unnumbered(generation: &u32) -> bool {
+    *generation == 0
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub(crate) enum Resources {
     #[default]
@@ -35,6 +39,10 @@ pub(crate) struct Binding {
     pub launch_ms: i64,
     #[serde(default)]
     pub launch_id: Option<String>,
+    /// The number of the launch's process scope (`devbox_core::agent_scope`). It only grows. 0:
+    /// launched before scopes had numbers.
+    #[serde(default, skip_serializing_if = "unnumbered")]
+    pub generation: u32,
     #[serde(default)]
     pub owned_rebase: bool,
     #[serde(default)]
@@ -80,6 +88,7 @@ impl Binding {
         Self {
             launch_ms,
             launch_id: None,
+            generation: 0,
             owned_rebase: false,
             resources: Resources::Planned,
             resumed_session: false,

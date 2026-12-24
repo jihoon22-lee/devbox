@@ -258,7 +258,7 @@ fn schema_four_keeps_every_task_runtime_and_closed_review() {
     let owned = OwnedDb::schema_three(&records);
     let db = owned.upgrade();
     assert_eq!(dump(&db), upgraded(&records));
-    assert_eq!(count(&db, AGENTS_VERSION), 4);
+    assert_eq!(count(&db, AGENTS_VERSION), 5);
     assert_eq!(
         count(
             &db,
@@ -357,7 +357,13 @@ fn records_written_before_schema_four_read_back_unchanged() {
         store::put_closed_review(&to, &row.id, &review).expect("write");
     }
     to.commit().expect("commit");
-    assert_eq!(unnumbered(dump(&rewritten)), unnumbered(upgraded(&records)));
+    let mut expected = upgraded(&records);
+    for row in &mut expected.agents_tasks {
+        row.body = row
+            .body
+            .replace(r#","location":"#, r#","mode":"cli","location":"#);
+    }
+    assert_eq!(unnumbered(dump(&rewritten)), unnumbered(expected));
 }
 
 #[test]
@@ -400,6 +406,77 @@ fn an_older_daemon_refuses_the_new_schema() {
         Connection::open(owned.backups().join("devbox-pre-test.db")).expect("backup database");
     assert_eq!(count(&backup, AGENTS_VERSION), 3);
     assert_eq!(dump(&backup), records);
+}
+
+/// The way back of the guide. A copy would leave the backup in its place, and the next update would
+/// keep that one instead of what the older daemon has written since.
+#[test]
+fn a_backup_moved_into_place_is_made_anew_at_the_next_upgrade() {
+    let records = fixture();
+    let owned = OwnedDb::schema_three(&records);
+    drop(owned.upgrade());
+    let database = owned.root.path().join("devbox.db");
+    let backup = owned.backups().join("devbox-pre-test.db");
+    // The last connection takes the log away: left here, it would be read into the moved file.
+    let log = owned.root.path().join("devbox.db-wal");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while log.exists() {
+        assert!(std::time::Instant::now() < deadline, "the database closes");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    std::fs::rename(&backup, &database).expect("moved into place");
+    drop(
+        owned
+            .open(schema_three())
+            .expect("the older daemon opens it"),
+    );
+    let later = "UPDATE agents_tasks SET updated_ms=updated_ms+1";
+    owned.connect().execute(later, []).expect("later work");
+    let since = dump(&owned.connect());
+    drop(owned.upgrade());
+    assert_eq!(dump(&Connection::open(backup).expect("backup")), since);
+}
+
+#[test]
+fn schema_five_keeps_the_tasks_and_reads_them_as_command_line_ones() {
+    let records = fixture();
+    let owned = OwnedDb::schema_three(&records);
+    let mut db = owned.upgrade();
+    assert_eq!(dump(&db), upgraded(&records));
+    assert_eq!(count(&db, AGENTS_VERSION), 5);
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM pragma_foreign_key_check"),
+        0
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM sqlite_master WHERE name IN ('agents_chats','agents_items','agents_instructions','agents_folder_trust','agents_tool_worked','agents_items_change','agents_items_open','agents_instructions_place')"
+        ),
+        8
+    );
+    let tx = db.transaction().expect("transaction");
+    for row in &records.agents_tasks {
+        let task = store::get(&tx, &row.id).expect("read").expect("task");
+        assert_eq!(task.mode, crate::model::AgentMode::Cli, "{}", row.id);
+        assert_eq!(task.chat, None, "{}", row.id);
+    }
+}
+
+#[test]
+fn a_daemon_that_knows_schema_four_refuses_schema_five() {
+    let records = fixture();
+    let owned = OwnedDb::schema_three(&records);
+    drop(owned.upgrade());
+    let backup = owned.backups().join("devbox-pre-test.db");
+    std::fs::remove_file(&backup).expect("owned backup");
+    let refused = owned.open(&crate::MIGRATIONS[..4]).err().expect("refused");
+    assert!(
+        refused.to_string().contains("newer than supported"),
+        "{refused}"
+    );
+    assert!(!backup.exists(), "nothing is written before the refusal");
+    assert_eq!(dump(&owned.connect()), upgraded(&records));
 }
 
 #[test]

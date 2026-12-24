@@ -3,6 +3,7 @@ use crate::state::{AgentState, CloseHow};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+pub use crate::chat::model::ChatSummary;
 pub use crate::error::*;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -19,6 +20,10 @@ pub struct Attention {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub previous_idle: Option<PreviousIdleAttention>,
+    /// The position of the conversation's request that this `input` notice asks for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub request: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -103,6 +108,17 @@ pub enum TaskLocation {
     Worktree,
 }
 
+/// How a task's tool is run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentMode {
+    /// A command-line tool in a terminal.
+    #[default]
+    Cli,
+    /// A conversation the daemon holds with the tool.
+    Chat,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentTask {
@@ -157,6 +173,12 @@ pub struct AgentTask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub first_instruction: Option<FirstInstruction>,
+    #[serde(default)]
+    pub mode: AgentMode,
+    /// What the conversation of a `chat` task is doing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub chat: Option<ChatSummary>,
     /// Where the task works.
     // No default: a record the upgrade missed is a read error, not a guess. Kept last, so a
     // record written again keeps the key where the upgrade put it.
@@ -200,6 +222,20 @@ pub struct ListAgents {
 #[serde(deny_unknown_fields)]
 pub struct GetAgent {
     pub id: String,
+}
+/// `agents.rebase`.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RebaseAgent {
+    pub id: String,
+    /// The user confirmed ending what still runs (`agents.work_running`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub stop_running: bool,
+    /// `state` of the `agents.work_running` the user confirmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub confirmed: Option<String>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -268,6 +304,9 @@ pub struct AgentsAttention {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub request: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -322,6 +361,14 @@ pub struct MergeAgent {
     #[serde(deserialize_with = "merge_expect")]
     #[ts(type = "ReviewExpect & { baseOid: string }")]
     pub expect: ReviewExpect,
+    /// The user confirmed ending what still runs (`agents.work_running`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub stop_running: bool,
+    /// `state` of the `agents.work_running` the user confirmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub confirmed: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -332,6 +379,14 @@ pub struct PrAgent {
     #[serde(deserialize_with = "merge_expect")]
     #[ts(type = "ReviewExpect & { baseOid: string }")]
     pub expect: ReviewExpect,
+    /// The user confirmed ending what still runs (`agents.work_running`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub stop_running: bool,
+    /// `state` of the `agents.work_running` the user confirmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub confirmed: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -340,6 +395,14 @@ pub struct DiscardAgent {
     #[serde(deserialize_with = "discard_expect")]
     #[ts(type = "ReviewExpect & { unmergedCommits: number }")]
     pub expect: ReviewExpect,
+    /// The user confirmed ending what still runs (`agents.work_running`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub stop_running: bool,
+    /// `state` of the `agents.work_running` the user confirmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub confirmed: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

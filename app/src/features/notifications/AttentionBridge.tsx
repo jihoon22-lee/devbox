@@ -9,6 +9,7 @@ import { targetKey } from "../../workbench/target";
 import { useActivityHealth } from "../activity/useActivityStatus";
 import { useAgentData } from "../agents/AgentData";
 import { STATE_LABEL, taskFolder, toolLabel } from "../agents/model";
+import { missedChats } from "./missedChats";
 import { nativeAttention, nativeBadge, type RunNavigation } from "./native";
 import { NOTICE_LIMIT, type Notice, type NoticeInput, PENDING_SCHEDULE_LIMIT, useNotifications } from "./store";
 
@@ -292,6 +293,23 @@ export function AttentionBridge() {
       recordAttention(client, task.id, { batch }, attention, title, body);
     }
     useNotifications.getState().pushBatch(batch);
+    // A conversation's daemon may have died before it could tell, or the turn ended while this window was away.
+    for (const notice of missedChats(client.welcomeCount > 1, batch, data.tasks)) {
+      const id = notice.id!;
+      const snoozed =
+        data.tasks.find((task) => task.id === id)?.state === "idle" &&
+        useNotifications.getState().idleSnoozeUntilMs > Date.now();
+      if (!snoozed)
+        void nativeAttention({
+          id,
+          title: notice.title,
+          body: notice.body,
+          visible: isPaneVisible(targetKey({ kind: "agent", id })),
+        });
+      // Told (or put off) here: the same occurrence arriving live makes no second notice.
+      const seen = attentionMap(client).get(id);
+      if (seen && "stamp" in seen) seen.awaitingLive = undefined;
+    }
   }, [client, qc, state, data.list.data, data.tasks, data.profiles.data, system.isPending, home]);
   useEffect(() => {
     nativeBadge(data.attention, data.tasks.filter((item) => item.state !== "closed").length);

@@ -43,6 +43,8 @@ async fn merged(fixture: &Fixture, task: &AgentTask) {
             strategy: MergeKind::Merge,
             message: None,
             expect: expect(fixture, task).await,
+            stop_running: false,
+            confirmed: None,
         })
         .await
         .expect("merged");
@@ -75,6 +77,8 @@ async fn discard_removes_the_tasks_hooks_folder_with_the_work_folder() {
                 unmerged_commits: Some(check.unmerged_commits),
                 discard_fingerprint: check.fingerprint,
             },
+            stop_running: false,
+            confirmed: None,
         })
         .await
         .expect("discard");

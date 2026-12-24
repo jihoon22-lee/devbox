@@ -91,8 +91,18 @@ fn build_services_with_runtime(
         .unwrap_or_else(devbox_activity::ActivitySettings::unreadable);
     let local = paths.config_dir.join("config.local.toml");
     let activity_rules = startup::activity_rules(&load, &activity, &local);
+    // One that was not read must not end anything.
+    let conversations = load
+        .section(
+            "conversations",
+            devbox_agents::ConversationSettings::from_table,
+        )
+        .unwrap_or(devbox_agents::ConversationSettings {
+            idle_stop_minutes: 0,
+        });
+    let test_tools = paths.instance.is_test() || paths.instance.as_str() == "accept";
     let (profiles, invalid_profiles) =
-        devbox_agents::profile::configured_lenient(&load.config.agents);
+        devbox_agents::profile::configured_lenient(&load.config.agents, test_tools);
     load.problems.extend(invalid_profiles);
     let windows_invalid = load
         .disabled
@@ -149,6 +159,7 @@ fn build_services_with_runtime(
             shell: Arc::new(devbox_agents::command_path::InteractiveShell),
             // The environment check refreshes this same cache, so the next start uses its look.
             lookups: devbox_agents::command_path::LookupCache::shared(),
+            conversations,
         },
     ));
     let windows = Arc::new(windows_broker::WindowsBroker::default());

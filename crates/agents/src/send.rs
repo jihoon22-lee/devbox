@@ -52,6 +52,7 @@ impl AgentsService {
         guard: tokio::sync::MutexGuard<'a, ()>,
     ) -> Result<AgentTask> {
         let task = self.get(&p.id).await?;
+        crate::actions::cli_only(&task)?;
         open(&task)?;
         if first.is_none()
             && crate::profile::resolve(&self.profiles, &task.profile)

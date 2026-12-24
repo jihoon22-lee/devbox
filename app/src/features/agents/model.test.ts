@@ -13,7 +13,7 @@ import {
   repeatKind,
   titleSlug,
 } from "./model";
-import { profiles, task } from "./test-fixtures";
+import { chatTask, profiles, task } from "./test-fixtures";
 
 test("urgency sorts waiting ahead of idle (oldest first), others newest and excludes closed after 24 hours", () => {
   const now = 100 * 3600_000;
@@ -229,4 +229,17 @@ test("any other task is repeated where it was", () => {
   expect(repeatKind({ location: "project", baseBranch: null, reason: "preparation_failed" })).toBe("project");
   for (const location of ["worktree", "directory", "managed"] as const)
     expect(repeatKind({ location, baseBranch: "main", reason: "branch_exists" })).toBe(location);
+});
+
+test("a conversation connects no hooks, so none is missing", () => {
+  expect(hookMissing([chatTask("c", "running")], profiles, 100_000)).toBe(false);
+  expect(hookMissing([{ ...chatTask("c", "running"), mode: "cli" }], profiles, 100_000)).toBe(true);
+});
+
+test("why a conversation failed is worded for a conversation", () => {
+  expect(failureLabel("session_lost", true)).toBe("답변 중에 도구가 종료되었습니다");
+  expect(failureLabel("start_failed", true)).toBe("대화를 시작하지 못했습니다");
+  expect(failureLabel("open_failed", true)).toBe("대화를 시작하지 못했습니다");
+  expect(failureLabel("setup:2", true)).toBe("준비 명령이 실패했습니다");
+  expect(failureLabel("session_lost")).toBe("WSL이 멈춰 세션이 끊겼습니다");
 });

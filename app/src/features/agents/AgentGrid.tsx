@@ -15,7 +15,7 @@ import s from "./AgentGrid.module.css";
 import { AgentStateMark } from "./AgentStateMark";
 import { QueryError } from "./detail/QueryError";
 import { useAgentsData } from "./hooks";
-import { type AgentTask, attentionNote, filterTasks, isAgentFilterActive, taskPlace, toolLabel } from "./model";
+import { type AgentTask, attentionNote, filterTasks, isAgentFilterActive, isChat, taskPlace, toolLabel } from "./model";
 import { useAgentsUi } from "./ui";
 
 type GitStat = Methods["agents.git_stats"]["result"]["items"][number];
@@ -54,7 +54,9 @@ function Tile({
   return (
     <div ref={cell} className={s.cell} data-state={task.state}>
       <div className={s.terminal} aria-hidden="true" inert>
-        {task.terminalId ? (
+        {isChat(task) ? (
+          <p>대화로 실행하는 작업입니다</p>
+        ) : task.terminalId ? (
           <TerminalView id={task.terminalId} readOnly scale={Math.max(0.75, width / 1000)} />
         ) : (
           <p>{task.state === "preparing" ? "터미널을 준비하는 중…" : "연결된 터미널이 없습니다"}</p>
@@ -65,7 +67,7 @@ function Tile({
       <button
         type="button"
         className={s.cover}
-        aria-label={`${task.title} 터미널 미리보기`}
+        aria-label={isChat(task) ? `${task.title} 대화 열기` : `${task.title} 터미널 미리보기`}
         aria-describedby={`${id}-state ${id}-source${note ? ` ${id}-note` : ""}`}
         onClick={() => onOpen(task.id)}
       >

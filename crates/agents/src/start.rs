@@ -2,6 +2,7 @@ use crate::command_path::shared_folder;
 use crate::hooks::codex_notify_arg;
 use crate::plan::sh_quote;
 use crate::profile::Hooks;
+use devbox_core::agent_scope::AgentScope;
 
 pub struct StartPlan {
     pub devbox: String,
@@ -25,6 +26,8 @@ pub struct StartPlan {
     /// The session a new launch starts in when devbox chose it: pi creates it with this id.
     pub session_id: Option<String>,
     pub use_scope: bool,
+    /// The number of this launch's scope (`devbox_core::agent_scope`).
+    pub generation: u32,
     pub port: u16,
 }
 
@@ -101,7 +104,7 @@ pub fn render_start_script(p: &StartPlan) -> String {
                 tool.push_str(&format!(" --add-dir {}", sh_quote(dir)));
             }
         }
-        Hooks::Opencode | Hooks::None => {}
+        Hooks::Opencode | Hooks::None | Hooks::Synthetic => {}
     }
     match (&p.resume_session, p.hooks) {
         (Some(id), Hooks::Claude) => tool.push_str(&format!(" --resume {}", sh_quote(id))),
@@ -117,7 +120,7 @@ pub fn render_start_script(p: &StartPlan) -> String {
         // stays for the conversation's later turns. devbox sends the prompt itself once agy shows
         // its prompt box (`first_instruction`).
         (None, Hooks::Antigravity) => {}
-        (None, Hooks::None) => {
+        (None, Hooks::None | Hooks::Synthetic) => {
             if let (Some(flag), Some(f)) = (&p.prompt_arg, &p.prompt_file) {
                 tool.push_str(&crate::prompt_arg::rendered(flag, f));
             }
@@ -143,10 +146,10 @@ pub fn render_start_script(p: &StartPlan) -> String {
                 tool.push_str(&format!(" -- \"$(cat {})\"", sh_quote(f)));
             }
         }
-        (Some(_), Hooks::None) => {}
+        (Some(_), Hooks::None | Hooks::Synthetic) => {}
     }
     if p.use_scope {
-        let unit = format!("devbox-{}-agent-{}", p.instance, p.agent_id);
+        let unit = AgentScope::unit(&p.instance, &p.agent_id, p.generation);
         s.push_str(&format!(
             "systemd-run --user --scope --quiet --expand-environment=no --unit {} -- {tool}\n",
             sh_quote(&unit)
@@ -198,6 +201,7 @@ mod tests {
             setup: vec!["pnpm install".into()],
             tool_command: "claude".into(),
             tool_dir: None,
+            generation: 1,
             hooks: Hooks::Claude,
             hook_file: Some("/d/claude.json".into()),
             prompt_file: Some("/d/prompt.md".into()),

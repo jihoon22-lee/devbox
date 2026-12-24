@@ -10,7 +10,8 @@ import { useRegisterFolder } from "../../folders/useRegisterFolder";
 import { useProjectTrust } from "../../projects/useProjectTrust";
 import { MergePanel } from "../../source/merge/MergePanel";
 import { ConversationRecovery } from "../ConversationRecovery";
-import { type AgentTask, ownerProject } from "../model";
+import { useAskFirst } from "../chat/useAskFirst";
+import { type AgentTask, chatRuns, isChat, ownerProject } from "../model";
 import s from "./Detail.module.css";
 import { useAgentRefresh, useAgentResult } from "./data";
 import { EndSession, endsInPlace } from "./EndSession";
@@ -48,6 +49,8 @@ export function AgentActions({
     send = useRpcMutation("agents.send"),
     test = useRpcMutation("agents.test");
   const trust = useProjectTrust(`${task.id}:${task.projectId}:${task.state}`);
+  const ask = useAskFirst();
+  const chat = isChat(task);
   const owner = ownerProject(task);
   // Git actions, discards and tests here all compare with a base branch.
   const based = task.baseBranch !== null;
@@ -91,7 +94,8 @@ export function AgentActions({
     abort.isPending ||
     send.isPending ||
     test.isPending ||
-    destructive.busy;
+    destructive.busy ||
+    ask.asking;
   const blocked = preparing || busy || trust.pending || state !== "ready";
   const run = async (operation: () => Promise<void>) => {
     if (guard.current || blocked) return;
@@ -111,15 +115,17 @@ export function AgentActions({
       setPreparing(false);
     }
   };
-  const reflect = () =>
+  const reflect = (confirmed = false) =>
     run(async () => {
-      await rebase.mutateAsync({ id: task.id });
+      const moved = await ask.run("기준 반영", (answers) => rebase.mutateAsync({ id: task.id, ...answers }));
+      // Cancelled: the confirmation it came from is still there.
+      if (!moved) return setRebaseAsked(confirmed);
       setConflict(undefined);
       refresh();
     });
   // A rebase stops the agent tool first, so a tool that may still run stops only once the user
   // agrees. Until the session list is known, a running tool cannot be ruled out.
-  const toolMayRun = !task.toolExited && (sessionAlive || !sessionKnown);
+  const toolMayRun = chat ? chatRuns(task) : !task.toolExited && (sessionAlive || !sessionKnown);
   const askReflect = () => (toolMayRun ? setRebaseAsked(true) : void reflect());
   const runTest = () =>
     run(async () => {
@@ -148,13 +154,14 @@ export function AgentActions({
     });
   const hasTest = !!config.data?.config.agent.test && !config.data.error;
   // The live tool waits for a choice or an answer in its terminal; the answer goes there, never through a send.
-  const respond = sessionAlive && !task.toolExited && task.state === "waiting";
+  const respond = !chat && sessionAlive && !task.toolExited && task.state === "waiting";
   if (task.state === "closed") return null;
   return (
     <>
       {respond && <Banner tone="warn">터미널에서 선택하거나 응답해 주세요.</Banner>}
       <div className={s.actions}>
-        {task.reason === "claude_conversation_missing" ? (
+        {/* A conversation is instructed in its tab, and has no terminal to go to. */}
+        {chat ? null : task.reason === "claude_conversation_missing" ? (
           <ConversationRecovery task={task} disabled={blocked} onPress={onResumePress} onStart={onResume} />
         ) : respond ? (
           <Button variant="primary" disabled={blocked} onClick={onShowTerminal}>
@@ -254,18 +261,19 @@ export function AgentActions({
           setConflict={setConflict}
           setMergeOpen={setMergeOpen}
           askReflect={askReflect}
+          onInstruct={onInstruct}
         />
       )}
       <ConfirmDialog
         open={rebaseAsked}
         title={`기준 반영 · ${task.title}`}
-        body="에이전트 도구를 멈추고 브랜치를 기준 위로 옮깁니다. 옮긴 뒤 이어서 지시하려면 [재개]를 누르세요."
+        body={`에이전트 도구를 멈추고 브랜치를 기준 위로 옮깁니다. ${chat ? "옮긴 뒤 지시를 보내면 이 대화를 이어서 엽니다." : "옮긴 뒤 이어서 지시하려면 [재개]를 누르세요."}`}
         confirmLabel="기준 반영"
         tone="primary"
         disabled={blocked}
         onConfirm={() => {
           setRebaseAsked(false);
-          void reflect();
+          void reflect(true);
         }}
         onCancel={() => setRebaseAsked(false)}
       />
@@ -276,6 +284,8 @@ export function AgentActions({
       </Dialog>
       {ending === task.id && <EndSession task={task} running={toolMayRun} onClose={() => setEnding(undefined)} />}
       <ReviewDialogs task={task} edit={edit} setEdit={setEdit} review={destructive} />
+      {destructive.askDialogs}
+      {ask.dialogs}
     </>
   );
 }

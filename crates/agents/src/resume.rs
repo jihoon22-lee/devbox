@@ -45,6 +45,7 @@ impl AgentsService {
         };
         let _guard = self.actions.lock().await;
         let task = self.get(id).await?;
+        crate::actions::cli_only(&task)?;
         crate::actions::open(&task)?;
         // A folder task works outside its project's rules, linked or not, so no project is read.
         // Archiving only clears the list; any other launch needs the project's rights.
@@ -128,6 +129,13 @@ impl AgentsService {
         } else {
             task.session_id.clone()
         };
+        // Stored with the launch below. A number is never used twice: what is left of an earlier
+        // launch may still hold its name.
+        let scope_generation = self
+            .launch_binding(&task.id)
+            .await?
+            .generation
+            .saturating_add(1);
         let data = self.paths.data_dir.join("agents").join(&task.id);
         crate::prepare::private_dir(&data).internal("resume data directory")?;
         let generation = uuid::Uuid::new_v4().simple().to_string();
@@ -182,6 +190,7 @@ impl AgentsService {
             resume_session: session_id.clone(),
             session_id: None,
             use_scope: self.use_scope,
+            generation: scope_generation,
             port: task.port,
         };
         crate::prepare::private_file(&script, &crate::start::render_start_script(&plan), true)
@@ -230,6 +239,7 @@ impl AgentsService {
                     let previous_binding = binding.clone();
                     binding.launch_ms = launch;
                     binding.launch_id = Some(generation);
+                    binding.generation = scope_generation;
                     binding.resumed_session = resumed_session;
                     binding.unconfirmed_session = unconfirmed_session;
                     // A resume never sends the first launch's queued prompt.
@@ -385,6 +395,7 @@ impl AgentsService {
                     }
                     previous.resources = binding.resources;
                     previous.owned_rebase = binding.owned_rebase;
+                    previous.generation = binding.generation;
                     let old_state = current.state;
                     if let Some((state, attention)) = recovery {
                         current.state = state;

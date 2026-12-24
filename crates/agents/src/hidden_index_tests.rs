@@ -10,6 +10,8 @@ fn discard_request(task: &AgentTask, check: DiscardCheck) -> DiscardAgent {
             unmerged_commits: Some(check.unmerged_commits),
             discard_fingerprint: check.fingerprint,
         },
+        stop_running: false,
+        confirmed: None,
     }
 }
 

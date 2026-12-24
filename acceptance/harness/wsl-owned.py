@@ -21,7 +21,7 @@ import shutil
 import signal
 import subprocess
 import time
-from common import dump, redact_text, require_lock, run_checked, update_manifest
+from common import agent_scope_of, dump, redact_text, require_lock, run_checked, update_manifest
 from fixture import (
     HOME, MARKER, TOKEN, UNIT, accept_paths, accept_runtime_units, check_root, fixture_root,
     parent_candidates, systemd_env, verify_staged,
@@ -432,7 +432,8 @@ def cleanup(path, m, call=None, absent_ok=False):
     if any(not u.endswith(('.service', '.scope')) for u in units):
         raise ValueError('Unknown owned runtime unit')
     allowed = set(INSTANCE_UNITS)
-    known = {*('devbox-accept-run-' + i + '.service' for i in m.get('runIds', [])), *('devbox-accept-agent-' + i + '.scope' for i in m.get('agentIds', []))}
+    known = {'devbox-accept-run-' + i + '.service' for i in m.get('runIds', [])}
+    known |= {u for u in units if any(agent_scope_of(i, u) for i in m.get('agentIds', []))}
     if not units <= known:
         raise ValueError('Unrecorded accept jobs; preserve until ownership reviewed')
     sealed = {row['path']: row for row in m.get('sealedPaths', [])}

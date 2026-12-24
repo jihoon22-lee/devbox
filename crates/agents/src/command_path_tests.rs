@@ -521,6 +521,7 @@ fn the_version_check_puts_the_cli_folder_where_the_start_script_does() {
             resume_session: None,
             session_id: None,
             use_scope: true,
+            generation: 1,
         });
         // The script's own PATH lines, run by a shell that starts with the service PATH.
         let lines: Vec<&str> = script
@@ -537,5 +538,54 @@ fn the_version_check_puts_the_cli_folder_where_the_start_script_does() {
         assert!(shell.status.success(), "{dir}: {shell:?}");
         assert_eq!(OsStr::from_bytes(&shell.stdout), checked, "{dir}");
         assert_eq!(checked, OsStr::new(&expected), "{dir}");
+    }
+}
+
+#[test]
+fn a_plain_command_is_read_as_the_words_of_its_program() {
+    for (command, words) in [
+        ("codex", &["codex"][..]),
+        ("FOO=1 codex --search", &["codex", "--search"]),
+        ("env FOO=1 codex", &["codex"]),
+        (r#"env "FOO=1" 'a.b=2' codex"#, &["codex"]),
+        ("FOO='a b' env BAR=\"c;d\" /opt/codex", &["/opt/codex"]),
+        (
+            r#"codex -c 'model="x y"'"#,
+            &["codex", "-c", r#"model="x y""#],
+        ),
+        (
+            "codex\t--a=\"b (c)\"d '' 'x\ny'",
+            &["codex", "--a=b (c)d", "", "x\ny"],
+        ),
+    ] {
+        let words = words.iter().map(|word| word.to_string()).collect();
+        assert_eq!(plain_words(command), Some(words), "{command:?}");
+    }
+}
+
+#[test]
+fn a_command_the_shell_would_change_is_not_read() {
+    for command in [
+        "codex && true",
+        "true; codex",
+        "codex | tee log",
+        "codex > log",
+        "(codex)",
+        "codex [a]",
+        "! codex",
+        "codex # note",
+        "codex\ntrue",
+        "$HOME/bin/codex",
+        "codex '$x'",
+        "codex \"`x`\"",
+        "codex a\\ b",
+        "codex 'open",
+        "env -i codex",
+        "env --split-string=codex",
+        "FOO=1",
+        "env",
+        "",
+    ] {
+        assert_eq!(plain_words(command), None, "{command:?}");
     }
 }

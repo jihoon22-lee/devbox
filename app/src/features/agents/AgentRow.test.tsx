@@ -7,7 +7,7 @@ import { AgentRow } from "./AgentRow";
 import { AgentStateMark } from "./AgentStateMark";
 import { AgentHeader } from "./detail/AgentHeader";
 import { type AgentTask, STATE_LABEL } from "./model";
-import { task } from "./test-fixtures";
+import { chatTask, task } from "./test-fixtures";
 
 test("waiting_and_idle_rows_keep_visible_status_with_messages", async () => {
   const wire = new ProjectWire();
@@ -290,4 +290,67 @@ test("row renders diff counts and fetches its own latest test only when visible"
   expect(await screen.findByText("테스트 통과")).toBeInTheDocument();
   expect(screen.getByText("+18 −4")).toBeInTheDocument();
   expect(screen.getByText("커밋 2")).toBeInTheDocument();
+});
+
+async function rows(...tasks: AgentTask[]) {
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      {tasks.map((each) => (
+        <AgentRow key={each.id} task={each} selected={false} place="devbox" toolName="Codex" now={1000} />
+      ))}
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
+  return (id: string) =>
+    screen.getByRole("button", { name: new RegExp(`작업 ${id}(?! 메뉴)`) }).closest("[data-state]")!;
+}
+
+test("a conversation has no [재개] and tells what waits and what is not confirmed", async () => {
+  const row = await rows(
+    { ...chatTask("c"), chat: { generation: 1, process: "off", waiting: 2, unknown: true } },
+    {
+      ...chatTask("f", "failed"),
+      reason: "session_lost",
+      attention: { kind: "failed", message: "도구가 죽음", atMs: 1 },
+      chat: { generation: 1, process: "off", waiting: 0, unknown: false },
+    },
+  );
+  expect(screen.queryByRole("button", { name: "재개" })).not.toBeInTheDocument();
+  expect(row("c")).toHaveTextContent("도구 꺼짐");
+  expect(row("c")).toHaveTextContent("전송 예약 2");
+  expect(row("c")).toHaveTextContent("전달 확인 안 됨");
+  expect(row("f")).toHaveTextContent("답변 중에 도구가 종료되었습니다");
+  expect(row("f")).not.toHaveTextContent("도구가 죽음");
+  expect(row("f")).not.toHaveTextContent("도구 꺼짐");
+  expect(row("f")).not.toHaveTextContent("전송 예약");
+});
+
+test("a closed conversation tells of nothing that waits", async () => {
+  const row = await rows({
+    ...chatTask("c", "closed"),
+    chat: { generation: 1, process: "off", waiting: 2, unknown: true },
+  });
+  expect(row("c")).not.toHaveTextContent("전송 예약");
+  expect(row("c")).not.toHaveTextContent("전달 확인 안 됨");
+});
+
+test("the header of a failed conversation says why once", async () => {
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <AgentHeader
+        task={{
+          ...chatTask("f", "failed"),
+          reason: "open_failed",
+          attention: { kind: "failed", message: "대화를 열지 못함", atMs: 1 },
+        }}
+        place="devbox"
+        toolName="Codex"
+        now={1000}
+      />
+    </RpcProvider>,
+  );
+  expect(screen.getByRole("alert")).toHaveTextContent("대화를 시작하지 못했습니다");
+  expect(screen.queryByText("대화를 열지 못함")).not.toBeInTheDocument();
 });

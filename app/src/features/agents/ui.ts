@@ -1,12 +1,23 @@
 import { create } from "zustand";
 import { activeSource, type StartSource } from "../../shell/startSource";
-import { type AgentFilter, DEFAULT_AGENT_FILTER } from "./model";
+import { type AgentFilter, type AgentTask, DEFAULT_AGENT_FILTER, repeatKind } from "./model";
 import type { StartDraft } from "./start/startDraft";
 
 const MAX_DETAIL_TABS = 100;
 
 /** What the new task form starts from. Missing fields keep the form's usual defaults; nothing starts until [시작]. */
 export type AgentDraft = { prompt: string } & Partial<Omit<StartDraft, "requestId" | "prompt">>;
+/** [같은 지시로 새 작업]: the task's first instruction, place, project and way of running. */
+export function repeatDraft(task: AgentTask): AgentDraft {
+  return {
+    prompt: task.prompt,
+    kind: repeatKind(task),
+    projectId: task.projectId,
+    mode: task.mode,
+    // A folder of its own is made anew; a chosen folder is the same one.
+    ...(task.location === "directory" ? { path: task.workdir } : {}),
+  };
+}
 /** The waiting task after the one in the active pane, set while the main window's commands are mounted. */
 export const agentCursor: { next?: () => string | undefined } = {};
 

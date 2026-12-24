@@ -1,7 +1,8 @@
 mod resources;
 use crate::{
+    chat::actor::ActorMessage,
     command_path::ResolvedCommand,
-    model::{AgentTask, AgentsError},
+    model::{AgentMode, AgentTask, AgentsError},
     profile::{Hooks, ToolProfile},
     service::{AgentsService, Result, apply_event, changed, now_ms},
     state::AgentEvent,
@@ -81,6 +82,19 @@ impl From<Fail<AgentsError>> for PreparationFailure {
         }
     }
 }
+impl PreparationFailure {
+    /// What may be logged: an error's detail can hold a path or a user's text.
+    pub(crate) fn code(&self) -> String {
+        let error = match self {
+            Self::Failed { error, .. } | Self::CleanupIncomplete { error, .. } => error,
+            Self::Superseded => return "superseded".into(),
+        };
+        match error.as_ref() {
+            Fail::Domain(code) => code.to_string(),
+            Fail::Internal(_) => "internal".into(),
+        }
+    }
+}
 type PreparationResult = std::result::Result<(), PreparationFailure>;
 impl AgentsService {
     /// The profile's CLI, found the way the user's terminal finds it, before anything is created.
@@ -127,7 +141,7 @@ impl AgentsService {
                 "ts",
                 crate::plugin_event::PI_EXTENSION.to_owned(),
             ),
-            Hooks::Codex | Hooks::Antigravity | Hooks::None => return Ok(None),
+            Hooks::Codex | Hooks::Antigravity | Hooks::None | Hooks::Synthetic => return Ok(None),
         };
         let _hook_files = self.hook_files.lock().await;
         let dir = self.paths.data_dir.join("agent-hooks");
@@ -158,12 +172,11 @@ impl AgentsService {
         project: Option<(&Project, &SetupSnapshot)>,
     ) -> PreparationResult {
         // Capture correlation before asynchronous preparation or terminal creation.
-        let launch_id = self
-            .launch_binding(&task.id)
-            .await?
+        let binding = self.launch_binding(&task.id).await?;
+        let launch_id = binding
             .launch_id
             .ok_or_else(|| internal("agent launch", "missing launch identity"))?;
-        self.prepare_owned(task, profile, tool, project, &launch_id)
+        self.prepare_owned(task, profile, tool, project, &launch_id, binding.generation)
             .await
             .map_err(|failure| match failure {
                 PreparationFailure::Failed { error, .. } => PreparationFailure::Failed {
@@ -180,6 +193,7 @@ impl AgentsService {
         tool: Option<&ResolvedCommand>,
         project: Option<(&Project, &SetupSnapshot)>,
         launch_id: &str,
+        scope_generation: u32,
     ) -> PreparationResult {
         if let (Some((project, config)), Some(path), Some(branch)) =
             (project, &task.worktree_path, &task.branch)
@@ -223,6 +237,13 @@ impl AgentsService {
         // create_dir is the task's ownership reservation. Never accept an existing foreign directory.
         std::fs::create_dir(&data).map_err(|e| internal("reserve agent data", e))?;
         private_dir(&data).map_err(|e| internal("agent data permissions", e))?;
+        if task.mode == AgentMode::Chat {
+            // The actor takes over: it starts the host, which runs the preparation commands.
+            self.chats
+                .ask(&task.id, |reply| ActorMessage::Launch { reply })
+                .await?;
+            return Ok(());
+        }
         let prompt = data.join("prompt.md");
         let script = data.join("start.sh");
         private_file(&prompt, &prompt_text(profile.hooks, &task.prompt), false)
@@ -237,6 +258,7 @@ impl AgentsService {
             launch_id: launch_id.to_owned(),
             phase_file: phase.to_string_lossy().into_owned(),
             port: task.port,
+            generation: scope_generation,
             workdir: task.workdir.clone(),
             setup: project.map_or_else(Vec::new, |(_, config)| config.setup().to_vec()),
             tool_command: profile.command.clone(),
@@ -450,6 +472,9 @@ impl AgentsService {
                     }
                     if !updated {
                         return Ok(Err(()));
+                    }
+                    if task.mode == AgentMode::Chat {
+                        crate::chat::launch::never_started(tx, &mut task)?;
                     }
                     crate::store::put(tx, &task)?;
                     Ok(Ok((task, previous, queued)))
