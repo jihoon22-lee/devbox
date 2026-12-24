@@ -479,3 +479,17 @@ test("a row that was let go still tells that its instruction was sent", async ()
   expect(chat.view.result.current.items[0]?.position).toBe(51);
   expect(chat.view.result.current.gone("i1")).toBe("sent");
 });
+
+test("an earlier sync does not settle a later one that fails", async () => {
+  const chat = await mount();
+  await chat.reply(page([row(1)], 7));
+  await act(async () => chat.wire.close());
+  await act(async () => chat.wire.connect());
+  await chat.asked(2);
+  await act(async () => chat.view.result.current.retry());
+  await chat.reply(page([], 7));
+  await chat.asked(3);
+  await act(async () => chat.wire.fail("agents.timeline"));
+  await act(async () => chat.notice(7));
+  await chat.asked(4);
+});

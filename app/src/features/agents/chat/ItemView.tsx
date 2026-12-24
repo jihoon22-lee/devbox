@@ -116,8 +116,8 @@ function Request({ body }: { body: Extract<ChatItemBody, { kind: "request" }> })
         <>
           <div className={s.text}>{ask.text}</div>
           <ul className={s.files}>
-            {ask.fields.map((field) => (
-              <li key={field.name}>{field.label || field.name}</li>
+            {ask.fields.map((field, index) => (
+              <li key={index}>{field.label || field.name}</li>
             ))}
           </ul>
         </>
@@ -141,8 +141,8 @@ function body(item: TimelineItem, workdir: string): ReactNode {
       return (
         <>
           <Text text={body.text} open={open} />
-          {body.questions.map((question) => (
-            <p key={question.name} className={s.text}>
+          {body.questions.map((question, index) => (
+            <p key={index} className={s.text}>
               {question.label || question.name}
               {question.options.length > 0 && `: ${question.options.map((option) => option.label).join(", ")}`}
             </p>

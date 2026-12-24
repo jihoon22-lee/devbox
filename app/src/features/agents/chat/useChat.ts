@@ -76,8 +76,9 @@ function follow(
   /** Running `load`s. Trimming would drop the rows they are reading towards. */
   let loading = 0;
   const rereads = new Set<number>();
-  /** A sync that has not succeeded yet. */
-  let owed = false;
+  /** Syncs asked for, and how many of them a successful one has covered. */
+  let asked = 0;
+  let covered = 0;
 
   const trim = () => {
     if (!loading && atEnd.current) store.timeline = trimmed(store.timeline, KEEP);
@@ -186,29 +187,31 @@ function follow(
   // What was missed while away, then each open row once more, because a restarted daemon numbers
   // the pieces of text again.
   const catchUp = async () => {
+    // One asked for while this one reads is not settled by it.
+    const settles = asked;
     const open = store.timeline.items.filter((item) => item.open);
     await changes();
     // A row the answer replaced, or that was let go, is not the same object any more.
     for (const row of open) if (store.timeline.items.includes(row)) await again(row.position);
-    owed = false;
+    covered = settles;
   };
   // On every acknowledgement.
   const sync = () => {
     live = [];
     noticed = 0;
-    owed = true;
+    asked++;
     void run(catchUp);
   };
   const notice = (changed: TimelineChanged) => {
     if (changed.id !== store.id) return;
     on.head(changed.head);
-    if (owed || changed.change > store.timeline.change) {
+    if (asked > covered || changed.change > store.timeline.change) {
       noticed = Math.max(noticed, changed.change);
       if (!changesQueued) {
         changesQueued = true;
         void run(async () => {
           changesQueued = false;
-          if (owed) await catchUp();
+          if (asked > covered) await catchUp();
           else if (noticed > store.timeline.change) await changes();
         });
       }
@@ -235,7 +238,7 @@ function follow(
   return {
     sync,
     /** Reads the changes without a notice. */
-    check: () => void run(owed ? catchUp : changes),
+    check: () => void run(asked > covered ? catchUp : changes),
     loadOlder() {
       if (olderQueued) return;
       olderQueued = true;

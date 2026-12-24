@@ -49,7 +49,7 @@ const long = () => Date.now() - 31_000;
 
 test.each<[string, Partial<ChatConversation>, string]>([
   ["starting", { process: "starting" }, "대화를 여는 중…"],
-  ["a turn", { turn: { id: "t", by: "user", startedMs: Date.now() - 65_000 } }, "답변 중 · 1분"],
+  ["a turn", { turn: { id: "t", by: "user", startedMs: Date.now() - 65_000 } }, "답변 중"],
   ["sending", { sending: Date.now() }, "지시를 보내는 중…"],
   ["sending with no sign", { sending: long() }, "도구가 지시를 받았다는 표시가 없습니다."],
   ["compacting", { compacting: Date.now() }, "문맥을 압축하는 중…"],
@@ -265,4 +265,15 @@ test("a_closed_conversation_only_reads", async () => {
   expect(screen.queryByLabelText("에이전트에게 보낼 지시")).not.toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "예약 목록" })).not.toBeInTheDocument();
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
+});
+
+test("the running time is shown outside what is announced", async () => {
+  await mount({ turn: { id: "t", by: "user", startedMs: Date.now() - 65_000 } });
+  expect(screen.getByRole("status")).toHaveTextContent(/^답변 중$/);
+  expect(screen.getByRole("status").parentElement).toHaveTextContent("답변 중 · 1분");
+});
+
+test("a failure is told for a failed task only", async () => {
+  await mount({ process: "starting", failure: { type: "lost" } }, chatTask("c", "preparing"));
+  expect(line()).toBe("대화를 여는 중…");
 });

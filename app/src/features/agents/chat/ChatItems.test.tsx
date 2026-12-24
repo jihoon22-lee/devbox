@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ChatItemBody, ChatTimeline, ItemStatus, RequestState, TimelineItem } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { ProjectWire } from "../../projects/test-wire";
@@ -7,28 +7,52 @@ import * as words from "./chatText";
 
 vi.mock("./chatText", async (original) => {
   const actual = await original<typeof words>();
-  return { ...actual, openTail: vi.fn(actual.openTail) };
+  return { ...actual, openTail: vi.fn(actual.openTail), noticeText: vi.fn(actual.noticeText) };
 });
 
 const ROW = 50;
 const VIEW = 200;
+const FOLD = 300;
 const offsets = new WeakMap<Element, number>();
+// Off unless a test is about folds: walking every row for every row is too slow for 400 of them.
+let measureFolds = false;
+const folds = (el: Element) =>
+  measureFolds ? [...el.getElementsByTagName("details")].filter((fold) => fold.open) : [];
+const height = (el: Element) => ROW + folds(el).length * FOLD;
+/** What the rows before `el` take; all of them without one. The positions of the rows of a test follow on. */
+const above = (log: Element, el?: Element) => {
+  const [first, second] = [log.children[0] as HTMLElement | undefined, log.children[1] as HTMLElement | undefined];
+  // The one child that is no row stands first: [앞 내용 더 보기] or a note.
+  const lead = first?.dataset.position === undefined ? 1 : 0;
+  const from = Number((lead ? second : first)?.dataset.position);
+  const place = (el as HTMLElement | undefined)?.dataset.position;
+  const count = !el ? log.childElementCount : place === undefined ? 0 : Number(place) - from + lead;
+  const open = folds(log).filter(
+    (fold) => !el || (!el.contains(fold) && el.compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_PRECEDING),
+  );
+  return count * ROW + open.length * FOLD;
+};
 beforeEach(() => {
-  // jsdom lays nothing out: every child of the log is one row of 50px.
-  const index = (el: Element) => [...(el.parentElement?.children ?? [])].indexOf(el);
+  measureFolds = false;
+  // jsdom lays nothing out: every child of the log is one row of 50px, and more with an open fold.
   const stubs: PropertyDescriptorMap = {
     offsetTop: {
       configurable: true,
       get(this: Element) {
-        return index(this) * ROW;
+        return above(this.parentElement!, this);
       },
     },
-    offsetHeight: { configurable: true, get: () => ROW },
+    offsetHeight: {
+      configurable: true,
+      get(this: Element) {
+        return height(this);
+      },
+    },
   };
   Object.defineProperties(HTMLElement.prototype, stubs);
   vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(VIEW);
   vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
-    return this.children.length * ROW;
+    return above(this);
   });
   vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(function (this: Element) {
     return offsets.get(this) ?? 0;
@@ -433,21 +457,105 @@ test("a card that arrives with many rows after it is stopped at, and one read pa
 });
 
 test("a_flood_draws_only_its_end", async () => {
-  const chat = await mount(page([row(1, { kind: "answer", text: "", questions: [] }, { open: true })], 1));
+  const closed = row(1, { kind: "notice", level: "info", code: "turnStopped", text: "" });
+  const chat = await mount(page([closed, row(2, { kind: "answer", text: "", questions: [] }, { open: true })], 1));
   const piece = `${"x".repeat(1023)}\n`.repeat(16);
   const draws = vi.mocked(words.openTail);
   draws.mockClear();
+  // A closed row words its notice on every draw, so this counts its draws.
+  const still = vi.mocked(words.noticeText);
+  still.mockClear();
   for (let part = 1; part <= 64; part++) {
-    await act(async () => chat.notice(1, [{ position: 1, part, text: piece }]));
+    await act(async () => chat.notice(1, [{ position: 2, part, text: piece }]));
     await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
   }
   expect(draws.mock.calls.length).toBeGreaterThan(0);
   expect(draws.mock.calls.length).toBeLessThanOrEqual(64);
-  const body = () => (chat.rows()[0]!.textContent ?? "").replace("앞부분은 끝난 뒤에 보입니다", "");
+  expect(still).not.toHaveBeenCalled();
+  const body = () => (chat.rows()[1]!.textContent ?? "").replace("앞부분은 끝난 뒤에 보입니다", "");
   expect(body().length).toBeLessThanOrEqual(words.TAIL);
   expect(body().startsWith("x".repeat(1023))).toBe(true);
   expect(screen.getByText("앞부분은 끝난 뒤에 보입니다")).toBeInTheDocument();
-  await chat.push(answer(1, piece.repeat(64)));
+  await chat.push(answer(2, piece.repeat(64)));
   expect(body()).toHaveLength(1024 * 1024);
   expect(screen.queryByText("앞부분은 끝난 뒤에 보입니다")).not.toBeInTheDocument();
+});
+
+const ran = (position: number) =>
+  row(position, { kind: "command", command: "ls", output: output("a\nb"), status: "done" });
+/** A reader's press on the heading of a fold; `toggle` follows in a later task. */
+async function press(name: string) {
+  measureFolds = true;
+  const fold = summary(name);
+  const was = fold.open;
+  await act(async () => {
+    fireEvent.click(within(fold).getByText(name));
+    await new Promise((done) => setTimeout(done, 0));
+  });
+  expect(fold.open).toBe(!was);
+}
+
+test("a fold opened at the end is read where it is, and closed again the end is followed", async () => {
+  const chat = await mount(page([...answers(1, 9), ran(10)], 1));
+  const top = chat.log().scrollTop;
+  await press("출력");
+  await chat.push(answer(11));
+  expect(chat.log().scrollTop).toBe(top);
+  cleanup();
+
+  const again = await mount(page([...answers(1, 9), ran(10)], 1));
+  await press("출력");
+  await press("출력");
+  await again.push(answer(11));
+  expect(again.log().scrollTop).toBe(11 * ROW - VIEW);
+});
+
+test("a fold that is open from the start does not stop the list at a card", async () => {
+  measureFolds = true;
+  const chat = await mount(page(answers(1, 10), 1));
+  await chat.push(request(11), row(12, { kind: "plan", text: "1" }), ...answers(13, 20));
+  await act(() => new Promise((done) => setTimeout(done, 0)));
+  await chat.push(request(11, { type: "gone" }));
+  expect(chat.log().scrollTop).toBe(19 * ROW + (ROW + FOLD) - VIEW);
+});
+
+test("the scroll of the list's own move is not taken for the reader's", async () => {
+  const chat = await mount(page(answers(1, 10), 1));
+  await chat.push(request(11), ...answers(12, 21));
+  fireEvent.scroll(chat.log());
+  await chat.push(request(11, { type: "gone" }));
+  expect(chat.log().scrollTop).toBe(21 * ROW - VIEW);
+});
+
+test("two questions of one name are two lines", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  const field = (label: string) => ({
+    name: "q",
+    label,
+    kind: "text" as const,
+    options: [],
+    preset: [],
+    required: false,
+    other: false,
+    secret: false,
+  });
+  const fields = [field("하나"), field("둘")];
+  await mount(
+    page(
+      [
+        row(1, { kind: "answer", text: "", questions: fields }),
+        row(2, {
+          kind: "request",
+          id: "q",
+          ask: { type: "question", text: "?", fields },
+          answers: [],
+          complete: true,
+          state: { type: "gone" },
+        }),
+      ],
+      1,
+    ),
+  );
+  expect(screen.getAllByText("하나")).toHaveLength(2);
+  expect(errors).not.toHaveBeenCalled();
 });

@@ -56,6 +56,8 @@ export function ChatItems({
   /** Where the list put itself, so that its own scroll is not taken for the reader's. */
   const own = useRef<number>(undefined);
   const movedAt = useRef(0);
+  /** The reader pressed the heading of a fold, whose height has yet to change. */
+  const folding = useRef(false);
   const [place] = useState<ListPlace>(() => ({ movedAt }));
 
   const rows = () => [...(box.current?.querySelectorAll<HTMLElement>("[data-position]") ?? [])];
@@ -105,6 +107,20 @@ export function ChatItems({
           if (el.scrollTop !== own.current) following.current = below(el) <= END;
           own.current = undefined;
           remember(el);
+        }}
+        onClickCapture={(event) => {
+          if (!(event.target as Element).closest("summary")) return;
+          folding.current = true;
+          // Nothing may move between the press and the change of height.
+          following.current = false;
+        }}
+        // A fold changes the height without a scroll: where the reader is by then decides.
+        onToggle={(event) => {
+          // A fold that is open from the start toggles as well, by nobody's act.
+          if (!folding.current) return;
+          folding.current = false;
+          following.current = below(event.currentTarget) <= END;
+          remember(event.currentTarget);
         }}
       >
         {view.hasOlder && (
