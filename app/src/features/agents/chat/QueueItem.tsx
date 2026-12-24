@@ -7,8 +7,8 @@ import type { Feed } from "./feed";
 import { Copy } from "./markdown/CodeBlock";
 import { useEditLocked } from "./queueEdit";
 import { QueueButton, QueueRow, QueueText, useQueueWork } from "./queueParts";
+import { changeInstead } from "./queueReturns";
 import { useRecordCheck } from "./recordCheck";
-import { returned } from "./submission";
 import { PassingButton } from "./toComposer";
 import { toolText } from "./toolText";
 import { useConversation } from "./useFeed";
@@ -40,11 +40,7 @@ export function QueueItem({ feed, task, item }: { feed: Feed; task: AgentTask; i
   const refused = state === "refused";
   const editable = refused || state === "queued";
   const says = stateText(item) ?? (direct && (status >= 17 && status <= 20 ? "설정이 걸리면 보냄" : "먼저 보냄"));
-  /** Keeps the text nowhere: an earlier try to take it back is forgotten. */
-  const finish = (next: QueueChange) => () => {
-    returned(task.id, id);
-    return change(next);
-  };
+  const finish = (next: QueueChange) => () => changeInstead(task.id, id, () => change(next));
   const buttons = (about: string) => {
     const shared = { at: id, off: found === "reading", "aria-describedby": about };
     return (

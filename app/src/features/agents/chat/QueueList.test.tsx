@@ -1,18 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type {
-  ChatConversation,
-  ChatQueue,
-  ChatTimeline,
-  PauseReason,
-  QueuedInstruction,
-  TimelineItem,
-} from "../../../rpc/gen/rpc";
+import type { ChatConversation, ChatQueue, PauseReason, QueuedInstruction, TimelineItem } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { ProjectWire } from "../../projects/test-wire";
 import { draftOf, useDrafts, useSending } from "../detail/drafts";
 import type { AgentTask } from "../model";
-import { chatTask, conversation, profiles } from "../test-fixtures";
-import { ChatTab } from "./ChatTab";
+import { chatTask, conversation } from "../test-fixtures";
 import { contentOf } from "./content";
 import { feedOf } from "./feed";
 import { QueueList } from "./QueueList";
@@ -20,7 +12,7 @@ import { forgetCheck } from "./recordCheck";
 import { forgetWindow } from "./submission";
 import { fakeClock } from "./test-layout";
 import { mountTab } from "./test-tab";
-import { sizedList } from "./testing";
+import { sentRow, sizedList } from "./testing";
 import { ToComposerContext } from "./toComposer";
 import { toolText } from "./toolText";
 
@@ -166,136 +158,6 @@ test("a refused taking back leaves the draft as it was", async () => {
   chat.show(queue([]));
   expect(useDrafts.getState().text.c).toBe("초안");
   expect(screen.queryByRole("button", { name: "초안으로 옮기기" })).not.toBeInTheDocument();
-});
-
-const user = (position: number, instruction: string): TimelineItem => ({
-  position,
-  atMs: position,
-  turn: null,
-  open: false,
-  body: { kind: "user", text: "보낸 지시", instruction },
-  part: 0,
-  shown: null,
-});
-const page = (items: TimelineItem[], change: number): ChatTimeline => ({ items, change, more: false });
-const LOST = "이 지시가 목록에 없습니다. 이미 보냈을 수 있으니 대화에서 확인하세요.";
-
-/** The tab, with an instruction that waits to be delivered or not, taken back with the answer lost. */
-async function lost() {
-  let wire = new ProjectWire();
-  const tab = () => (
-    <RpcProvider client={wire.client}>
-      <ChatTab task={chatTask("c")} />
-    </RpcProvider>
-  );
-  const reads = () => wire.requests("agents.timeline");
-  const open = async (items: QueuedInstruction[]) => {
-    const states = wire.requests("agents.conversation").length;
-    const pages = reads().length;
-    const view = render(tab());
-    await waitFor(() => expect(reads()).toHaveLength(pages + 1));
-    await act(async () => wire.reply("agents.timeline", page([user(1, "earlier")], 1)));
-    await waitFor(() => expect(wire.requests("agents.conversation").length).toBeGreaterThan(states));
-    await act(async () => {
-      wire.reply("agents.profiles", { items: profiles });
-      wire.reply("agents.conversation", conversation("c", { queue: queue(items) }));
-    });
-    return view;
-  };
-  useDrafts.getState().set("c", "초안");
-  const view = await open([row("u", { state: "unknown" })]);
-  fireEvent.click(await screen.findByRole("button", { name: "초안으로 되돌리기" }));
-  await waitFor(() => expect(wire.requests("agents.queue")).toHaveLength(1));
-  await act(async () => wire.close());
-  await act(async () => wire.connect());
-  return {
-    wire,
-    view,
-    open,
-    /** Another window: it shares the storage and holds nothing of the conversation. */
-    anew() {
-      wire = new ProjectWire();
-    },
-    /** The list read again, without the row, then the read of changes that was started for it. */
-    async dropped() {
-      await waitFor(() => expect(reads()).toHaveLength(2));
-      await act(async () => wire.reply("agents.timeline", page([], 1)));
-      const states = wire.requests("agents.conversation");
-      await waitFor(() => expect(states.length).toBeGreaterThan(1));
-      await act(async () => wire.reply("agents.conversation", conversation("c", { queue: queue([]) })));
-      await waitFor(() => expect(reads()).toHaveLength(3));
-    },
-    read: (items: TimelineItem[]) => act(async () => wire.reply("agents.timeline", page(items, 2))),
-  };
-}
-
-test("a_returned_text_survives_a_lost_answer", async () => {
-  const chat = await lost();
-  await chat.dropped();
-  expect(useDrafts.getState().text.c).toBe("초안");
-  expect(screen.queryByText(LOST)).not.toBeInTheDocument();
-  await chat.read([]);
-  await waitFor(() => expect(useDrafts.getState().text.c).toBe("초안\n\nu의 글"));
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-});
-
-test("a returned text that turns out to have been delivered stays out of the draft", async () => {
-  const chat = await lost();
-  await chat.dropped();
-  await chat.read([user(2, "u")]);
-  expect(useDrafts.getState().text.c).toBe("초안");
-  expect(screen.queryByText("u의 글")).not.toBeInTheDocument();
-});
-
-test.each(["초안으로 옮기기", "닫기"])("a window drawn anew only offers the returned text: %s", async (name) => {
-  const chat = await lost();
-  chat.view.unmount();
-  chat.anew();
-  await chat.open([]);
-  await screen.findByText(LOST);
-  expect(screen.getByText("u의 글")).toBeInTheDocument();
-  expect(useDrafts.getState().text.c).toBe("초안");
-  fireEvent.click(screen.getByRole("button", { name }));
-  expect(screen.queryByText(LOST)).not.toBeInTheDocument();
-  expect(useDrafts.getState().text.c).toBe(name === "닫기" ? "초안" : "초안\n\nu의 글");
-});
-
-test("a window that did not ask only offers a returned text", async () => {
-  const chat = await lost();
-  // The same storage, seen by a window that pressed nothing.
-  forgetWindow();
-  await chat.dropped();
-  await chat.read([]);
-  await screen.findByText(LOST);
-  expect(useDrafts.getState().text.c).toBe("초안");
-  fireEvent.click(screen.getByRole("button", { name: "초안으로 옮기기" }));
-  expect(useDrafts.getState().text.c).toBe("초안\n\nu의 글");
-});
-
-test("a second press that is too late does not lose the text of the first", async () => {
-  const chat = await lost();
-  // Another tab and back, and pressed before the list is read again.
-  chat.view.unmount();
-  await chat.open([row("u", { state: "unknown" })]);
-  fireEvent.click(await screen.findByRole("button", { name: "초안으로 되돌리기" }));
-  await waitFor(() => expect(chat.wire.requests("agents.queue")).toHaveLength(2));
-  await act(async () =>
-    chat.wire.deliver({
-      type: "response",
-      id: chat.wire.request("agents.queue", -1).id,
-      error: { code: "agents.instruction_changed" },
-    }),
-  );
-  const sub = chat.wire.sent.filter((m) => m.topic === "agents.timeline_changed").at(-1)!;
-  const states = chat.wire.requests("agents.conversation").length;
-  const pages = chat.wire.requests("agents.timeline").length;
-  const payload = { id: "c", change: 1, head: 2, live: [] };
-  await act(async () => chat.wire.deliver({ type: "event", subId: sub.id, rev: "20", payload }));
-  await waitFor(() => expect(chat.wire.requests("agents.conversation").length).toBeGreaterThan(states));
-  await act(async () => chat.wire.reply("agents.conversation", conversation("c", { queue: queue([]) })));
-  await waitFor(() => expect(chat.wire.requests("agents.timeline").length).toBeGreaterThan(pages));
-  await chat.read([]);
-  await waitFor(() => expect(useDrafts.getState().text.c).toBe("초안\n\nu의 글"));
 });
 
 test("a queue stopped for the folder's files asks before it goes on", async () => {
@@ -509,7 +371,7 @@ describe("checking_ends_with_an_answer", () => {
     const { wire, gone, read } = await checking();
     await gone();
     expect(screen.queryByText(words)).not.toBeInTheDocument();
-    await read(what === "sent" ? [user(2, "u")] : []);
+    await read(what === "sent" ? [sentRow(2, "u")] : []);
     if (what === "notSent") {
       // That read was on its way before the row left: only the next one tells.
       expect(screen.queryByText(words)).not.toBeInTheDocument();

@@ -6,7 +6,7 @@ import type { Feed } from "./feed";
 import { askedHere, asRpcError, intoDraft, returned, returning, returns, unanswered } from "./submission";
 import { useFates } from "./useFeed";
 
-/** Instructions whose taking back this window still waits for: their answer settles them. */
+/** Instructions this window still waits for the answer about, which settles their texts. */
 const waiting = new Set<string>();
 
 /** Puts a text that was taken back into the draft, once. */
@@ -43,8 +43,24 @@ export async function takeBack(
 }
 
 /**
+ * Does something else with an instruction than taking it back. Its text is kept until the daemon took that: a refusal
+ * may mean that an earlier try to take it back, whose answer was lost, did arrive.
+ */
+export async function changeInstead<T>(task: string, instruction: string, change: () => Promise<T>): Promise<T> {
+  waiting.add(instruction);
+  try {
+    const done = await change();
+    returned(task, instruction);
+    return done;
+  } finally {
+    waiting.delete(instruction);
+  }
+}
+
+/**
  * Settles the texts whose taking back or sending had no answer, once their rows are not in the queue, and answers
- * those that are nowhere else, for the user to decide about once their `fate` is read. `settled`: what was said about the lost answer no longer holds.
+ * those that are nowhere else, for the user to decide about once their `fate` is read. `settled`: what was said about
+ * the lost answer no longer holds.
  */
 export function useLostReturns(feed: Feed, items: QueuedInstruction[], settled: () => void) {
   const { id } = feed;
