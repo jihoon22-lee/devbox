@@ -11,16 +11,24 @@ import { asRpcError } from "./submission";
 import { toolText } from "./toolText";
 import { useAskFirst, type Widening } from "./useAskFirst";
 
+/** One kind of change of one setting. */
+interface Doing {
+  type: SettingChange["type"];
+  key: SettingKey;
+}
 interface Change {
-  busy: boolean;
+  /** What is on its way. */
+  doing?: Doing;
   /** Why the last one was not taken. */
   refusal?: string;
 }
-const NONE: Change = { busy: false };
+const NONE: Change = {};
 /** One for each task: its buttons lock together, wherever they stand. */
 const useChanges = create<{ byTask: Record<string, Change> }>(() => ({ byTask: {} }));
 const put = (task: string, change: Change) =>
   useChanges.setState(({ byTask }) => ({ byTask: { ...byTask, [task]: change } }));
+/** For tests. */
+export const forgetChanges = () => useChanges.setState({ byTask: {} });
 
 /** The one way in which a setting of a conversation is changed. */
 export function useConfigure(
@@ -33,11 +41,13 @@ export function useConfigure(
   /** Sends a change that waits for the user again, and lets them answer what it asks. */
   confirm(key: SettingKey): void;
   busy: boolean;
+  /** Which change it is that is on its way: its button says so, and no other. */
+  doing?: Doing;
   refusal?: string;
   dialogs: ReactNode;
 } {
   const { id } = task;
-  const { busy, refusal } = useChanges(({ byTask }) => byTask[id] ?? NONE);
+  const { doing, refusal } = useChanges(({ byTask }) => byTask[id] ?? NONE);
   const { state } = useRpcSession();
   const { mutateAsync } = useRpcMutation("agents.configure");
   const ask = useAskFirst();
@@ -54,11 +64,11 @@ export function useConfigure(
     if (changed) feed.accept(changed);
     return changed;
   };
-  const attempt = async (run: (from: ChatConversation) => Promise<unknown>) => {
+  const attempt = async (doing: Doing, run: (from: ChatConversation) => Promise<unknown>) => {
     const from = feed.conversation();
     // Two with one number: the second would be refused.
-    if (!from || state !== "ready" || useChanges.getState().byTask[id]?.busy) return;
-    put(id, { busy: true });
+    if (!from || state !== "ready" || useChanges.getState().byTask[id]?.doing) return;
+    put(id, { doing });
     let refused: string | undefined;
     try {
       await run(from);
@@ -66,7 +76,7 @@ export function useConfigure(
       const { code, detail, diagnosticId } = asRpcError(failed);
       refused = messageText(code, detail, diagnosticId);
     } finally {
-      put(id, { busy: false, refusal: refused });
+      put(id, { refusal: refused });
     }
   };
   const set = (from: ChatConversation, key: SettingKey, value: string | null) =>
@@ -78,14 +88,14 @@ export function useConfigure(
 
   return {
     choose: (key, value) =>
-      void attempt(async (from) => {
+      void attempt({ type: "set", key }, async (from) => {
         const model = key === "model" ? from.models?.find((each) => each.value === value) : undefined;
         // First the effort: with it the new model would be refused.
         const at = dropsEffort(from, model) ? await set(from, "effort", null) : from;
         if (at) await set(at, key, value);
       }),
     cancel: (key) =>
-      void attempt((from) =>
+      void attempt({ type: "cancel", key }, (from) =>
         send(
           from,
           { type: "cancel", key },
@@ -100,11 +110,12 @@ export function useConfigure(
         ),
       ),
     confirm: (key) =>
-      void attempt(async (from) => {
+      void attempt({ type: "set", key }, async (from) => {
         const row = from.pending.find((pending) => pending.key === key && pending.state === "confirm");
         if (row) await set(from, key, row.value);
       }),
-    busy,
+    busy: !!doing,
+    doing,
     refusal,
     dialogs: ask.dialogs,
   };

@@ -12,6 +12,7 @@ import { row as instruction } from "./test-composer";
 import { fakeLayout } from "./test-layout";
 import { history, line, long, mountTab as mount, said } from "./test-tab";
 import { boxText, pressKey, requestRow, sizedList, typeText } from "./testing";
+import { forgetChanges } from "./useConfigure";
 
 beforeEach(() => {
   sizedList({ width: 800, height: 600, row: 100 });
@@ -19,6 +20,7 @@ beforeEach(() => {
   useDrafts.setState({ text: {}, marks: {}, revisions: {} });
   useSending.setState({ keys: {} });
   forgetWindow();
+  forgetChanges();
 });
 afterEach(cleanup);
 

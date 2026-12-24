@@ -101,6 +101,7 @@ function useActions(feed: Feed, task: AgentTask, popout: boolean | undefined, ac
     if (later) setRefusal(undefined);
   }, [later, setRefusal]);
 
+  const changing = configure.doing?.key === setting?.key ? configure.doing?.type : undefined;
   const buttons: Record<StatusAction, { name: string; press(): unknown }> = {
     retry: { name: "다시 확인", press: feed.retry },
     newTask: popout ? toMain : { name: "같은 지시로 새 작업", press: () => create(repeatDraft(task)) },
@@ -121,8 +122,14 @@ function useActions(feed: Feed, task: AgentTask, popout: boolean | undefined, ac
         },
     reopen: { name: reopen.isPending ? "재연결하는 중…" : "재연결", press: reconnect },
     stop: { name: turn && stopping === turn ? "중단하는 중…" : "중단", press: stop },
-    cancelSetting: { name: "변경 취소", press: () => configure.cancel(setting!.key) },
-    confirmSetting: { name: "확인하고 바꾸기", press: () => configure.confirm(setting!.key) },
+    cancelSetting: {
+      name: changing === "cancel" ? "취소하는 중…" : "변경 취소",
+      press: () => configure.cancel(setting!.key),
+    },
+    confirmSetting: {
+      name: changing === "set" ? "바꾸는 중…" : "확인하고 바꾸기",
+      press: () => configure.confirm(setting!.key),
+    },
   };
   const said =
     refusal &&
