@@ -263,7 +263,7 @@ async fn an_unreadable_row_is_skipped_and_the_older_pages_still_come() {
     f.db.write(move |tx| {
         let insert = |id: &str, column: i64, body: String| {
             tx.execute(
-                "INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,?3,?4)",
+                "INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES(?1,'project:'||?2,?2,?3,?4)",
                 rusqlite::params![id, project, column, body],
             )
         };
@@ -303,35 +303,68 @@ async fn an_unreadable_row_is_skipped_and_the_older_pages_still_come() {
     assert_eq!(seen, ["run-4", "run-2", "run-1"]);
 }
 
-/// As the bottom log asks: the latest run alone, when the newest record cannot be read.
+/// As the bottom log asks: the latest run alone, when the newest record of its owner cannot be read.
 #[tokio::test]
 async fn a_page_of_one_finds_the_latest_run_past_an_unreadable_one() {
     let f = Fixture::new().await;
     let project = f.project.clone();
     f.db.write(move |tx| {
-        let run = json!({"id": "older", "projectId": project, "defId": "task", "kind": "task",
-            "state": "exited", "exit": null, "startedMs": 1, "endedMs": 1, "restarts": 0,
-            "unit": "fixture.service", "ready": false, "pid": null, "port": null});
-        let body = json!({"run": run, "restart": "no", "start_limit": null,
-            "worktree": null, "start_limit_notified": false});
-        for (id, started, body) in [("older", 1, body.to_string()), ("broken", 2, "{".into())] {
-            tx.execute(
-                "INSERT INTO runtime_runs(id,project_id,started_ms,body) VALUES(?1,?2,?3,?4)",
-                rusqlite::params![id, project, started, body],
-            )?;
+        // The personal rows are the newer ones: a page that forgets its owner shows them.
+        let owners = [
+            (format!("project:{project}"), Some(project), "older", 1),
+            ("personal".to_owned(), None, "own", 3),
+        ];
+        for (owner, project, id, started) in owners {
+            let run = json!({"id": id, "projectId": project, "defId": "task", "kind": "task",
+                "state": "exited", "exit": null, "startedMs": started, "endedMs": started,
+                "restarts": 0, "unit": "fixture.service", "ready": false, "pid": null, "port": null});
+            let body = json!({"run": run, "restart": "no", "start_limit": null,
+                "worktree": null, "start_limit_notified": false});
+            let broken = format!("{id}-broken");
+            for (id, started, body) in [
+                (id, started, body.to_string()),
+                (broken.as_str(), started + 1, "{".into()),
+            ] {
+                tx.execute(
+                    "INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES(?1,?2,?3,?4,?5)",
+                    rusqlite::params![id, owner, project, started, body],
+                )?;
+            }
         }
         Ok(())
     })
     .await
     .expect("rows");
-    for params in [
-        json!({"limit": 1}),
-        json!({"limit": 1, "cursor": {"at": "newest"}}),
+    for (whose, latest) in [
+        (json!({"projectId": f.project}), "older"),
+        (
+            json!({"owner": {"kind": "project", "id": f.project}}),
+            "older",
+        ),
+        (json!({"owner": {"kind": "personal"}}), "own"),
     ] {
-        let page = call(&f.runs, params).await.expect("page");
-        assert_eq!(ids(&page), ["older"]);
-        assert!(page["nextCursor"].is_null(), "nothing older");
+        for cursor in [Value::Null, json!({"at": "newest"})] {
+            let mut params = whose.clone();
+            params["limit"] = json!(1);
+            if !cursor.is_null() {
+                params["cursor"] = cursor;
+            }
+            let page = call(&f.runs, params).await.expect("page");
+            assert_eq!(ids(&page), [latest], "{whose}");
+            assert!(page["nextCursor"].is_null(), "nothing older: {whose}");
+        }
     }
+    // Everybody's runs: the page ends at the personal run, and the next one passes the project's
+    // unreadable row.
+    let page = call(&f.runs, json!({"limit": 1, "cursor": {"at": "newest"}}))
+        .await
+        .expect("first page");
+    assert_eq!(ids(&page), ["own"]);
+    let page = call(&f.runs, json!({"limit": 1, "cursor": page["nextCursor"]}))
+        .await
+        .expect("second page");
+    assert_eq!(ids(&page), ["older"]);
+    assert!(page["nextCursor"].is_null(), "nothing older");
 }
 
 #[tokio::test]

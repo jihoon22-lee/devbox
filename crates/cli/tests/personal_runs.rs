@@ -444,11 +444,11 @@ async fn a_personal_port_is_not_the_folders_project() {
     let port = run.port.expect("assigned port");
     let deadline = Instant::now() + Duration::from_secs(5);
     let row = loop {
-        let list = bounded(c.raw_call("observe.ports", json!({}), None))
+        let list = bounded(c.raw_call("observe.port_list", json!({}), None))
             .await
             .expect("ports");
         let list: Value = serde_json::from_str(&list).expect("JSON");
-        let found = list
+        let found = list["items"]
             .as_array()
             .expect("ports")
             .iter()

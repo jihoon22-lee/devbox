@@ -4,6 +4,7 @@ import type { Run, RunOwner, RunsCursor, RunsResult } from "../../rpc/gen/rpc";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
 import { usePageVisible } from "../../shell/visibility";
+import { ownerKey } from "./overview";
 
 const PAGE = 100;
 
@@ -49,12 +50,13 @@ export function usePastRuns(
   retry(): void;
 } {
   const client = useRpc();
-  const params = { projectId: owner.id, defId, limit: PAGE, cursor: { at: "newest" } as const };
+  const whose = owner.kind === "project" ? { projectId: owner.id } : { owner, projectId: null };
+  const params = { ...whose, defId, limit: PAGE, cursor: { at: "newest" } as const };
   const visible = usePageVisible();
   const first = useRpcQuery("runtime.runs", params, { enabled: visible });
   useTopicInvalidation("runtime.changed", [["runtime.runs", params]]);
 
-  const key = JSON.stringify([owner.id, defId]);
+  const key = JSON.stringify([ownerKey(owner), defId]);
   const [state, setState] = useState<Held>({ key, runs: [] });
   let held = state.key === key ? state : { key, runs: [] };
   if (first.data && held.first !== first.data) held = merge(held, first.data);

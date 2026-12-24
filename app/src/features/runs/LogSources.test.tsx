@@ -204,6 +204,14 @@ test("a five-second container poll drops the missing choice before another log s
   expect(submit()).toBeDisabled();
 });
 
+test("a personal run is offered as one's own", async () => {
+  const { wire } = await setup();
+  wire.history = [{ ...newer, projectId: null }, runFixture];
+  act(() => wire.changed("2"));
+  await advance(5000);
+  expect(screen.getByRole("option", { name: /worker/ })).toHaveTextContent(/^개인 · worker · /);
+});
+
 test.each(["run", "container"])("a %s removed just before submit cannot bypass the pending render", async (kind) => {
   const { wire, qc, onAdd } = await setup();
   if (kind === "run") {

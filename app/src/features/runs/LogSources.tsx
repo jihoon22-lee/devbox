@@ -16,6 +16,7 @@ import { useKept } from "../../workbench/kept";
 import { useProjectList } from "../projects/ProjectData";
 import s from "./LogView.module.css";
 import { sourceKey } from "./model";
+import { ownerOf, projectOf } from "./owner";
 import { runStateLabel } from "./runPresentation";
 
 function sourceLabel(item: Run | ContainerInfo) {
@@ -75,8 +76,11 @@ export function LogSources({
   });
   const runItems = runChoices(overview.data, runs.data);
   // Over every project, a definition ID alone does not say whose run it is.
-  const owner = (run: Run) =>
-    projectId ? "" : `${projects.data?.items.find((item) => item.id === run.projectId)?.name ?? run.projectId} · `;
+  const owner = (run: Run) => {
+    if (projectId) return "";
+    const id = projectOf(ownerOf(run));
+    return `${projects.data?.items.find((item) => item.id === id)?.name ?? id ?? "개인"} · `;
+  };
   const containerItems = containers.data?.items ?? [];
   const labelFor = (source: LogSource) => {
     const key = sourceKey(source);

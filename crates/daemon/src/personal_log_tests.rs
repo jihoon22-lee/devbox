@@ -83,7 +83,6 @@ async fn a_personal_log_line_opens_a_file_of_its_folder() {
         locations::resolve(
             services.clone(),
             ResolveFileLocation {
-                project_id: None,
                 source: source(),
                 path,
                 line: 3,
