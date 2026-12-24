@@ -106,7 +106,7 @@ pub(super) struct Failure {
 #[derive(Debug, Clone)]
 pub(super) struct EndedRun {
     /// Two projects may share a name, so runs are counted by this.
-    pub project_id: String,
+    pub project_id: Option<String>,
     pub project: String,
     pub kind: RunKind,
     pub def_id: String,
@@ -208,7 +208,7 @@ fn kind(kind: RunKind) -> &'static str {
     }
 }
 
-/// One line per definition of a project: how often it ran and a link to the run that ended
+/// One line per definition of an owner: how often it ran and a link to the run that ended
 /// last, in the order of those last ends.
 fn ended_lines(mut ended: Vec<EndedRun>) -> Vec<String> {
     ended.sort_by_key(|r| r.ended_ms);

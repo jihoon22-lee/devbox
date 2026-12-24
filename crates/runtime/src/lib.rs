@@ -38,6 +38,8 @@ mod owner_schema;
 mod owner_schema_tests;
 mod personal;
 #[cfg(test)]
+mod personal_run_tests;
+#[cfg(test)]
 mod personal_tests;
 mod reconcile;
 mod run_index;

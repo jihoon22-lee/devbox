@@ -1,7 +1,7 @@
 //! Personal tasks, services and schedules: kept on this PC only, run in a folder the user chose.
-use crate::*;
+use crate::{graph::StartTarget, *};
 use devbox_core::Paths;
-use devbox_protocol::Done;
+use devbox_protocol::{Done, Internal};
 use std::{path::Path, time::Duration};
 
 /// Tasks, services and schedules together.
@@ -44,6 +44,54 @@ pub(crate) async fn checked_folder(paths: &Paths, path: &str) -> Result<String, 
     tokio::time::timeout(FOLDER_WAIT, check)
         .await
         .unwrap_or_else(|_| Err(invalid()))
+}
+
+/// The stored path still names that very folder: it is there and no link leads elsewhere.
+/// Checked before anything starts and again right before each step does.
+pub(crate) async fn unchanged_folder(id: &str, stored: &str) -> Result<(), RuntimeError> {
+    let check = async {
+        #[cfg(test)]
+        if SILENT_FOLDER.try_with(|()| ()).is_ok() {
+            std::future::pending::<()>().await;
+        }
+        crate::graph::canonical_directory(id, Path::new(stored)).await
+    };
+    match tokio::time::timeout(FOLDER_WAIT, check).await {
+        Ok(Ok(found)) if found.to_str() == Some(stored) => Ok(()),
+        _ => Err(RuntimeError::FolderChanged {
+            id: id.into(),
+            path: stored.into(),
+        }),
+    }
+}
+
+/// Every step's folder at once, so nothing starts when one of them changed. The first
+/// changed step in start order is the one named.
+pub(crate) async fn unchanged_folders(merged: &MergedDefinitions, order: &[String]) -> R<()> {
+    let checks: Vec<_> = order
+        .iter()
+        .filter_map(|id| merged.defs.iter().find(|d| d.def.id() == id))
+        // A schedule has no folder; `prepare` refuses it as it does a project's.
+        .filter(|d| !matches!(d.def, RunDef::Schedule(_)))
+        .map(|d| {
+            let (id, stored) = (d.def.id().to_owned(), stored_folder(&d.def).to_owned());
+            tokio::spawn(async move { unchanged_folder(&id, &stored).await })
+        })
+        .collect();
+    for check in checks {
+        check.await.internal("check personal folders")??;
+    }
+    Ok(())
+}
+
+/// The folder a personal task or service was saved with; "" is refused like any other change.
+pub(crate) fn stored_folder(def: &RunDef) -> &str {
+    let cwd = match def {
+        RunDef::Task(d) => &d.cwd,
+        RunDef::Service(d) => &d.cwd,
+        RunDef::Schedule(_) => &None,
+    };
+    cwd.as_deref().unwrap_or_default()
 }
 
 /// What the user saw is what is stored, or nothing was seen and nothing is stored.
@@ -109,6 +157,25 @@ impl RuntimeService {
                 def,
             },
         })
+    }
+
+    /// The definitions are read once; what was read is what gets prepared and started.
+    /// There is no project to approve and no project file to read.
+    pub(crate) async fn authorize_personal(&self, p: &StartTarget) -> R<PreparedGraph> {
+        if p.worktree.is_some() {
+            return Err(RuntimeError::DefInvalid {
+                id: p.id.clone(),
+                reason: "personal definitions have no worktree".into(),
+            }
+            .into());
+        }
+        let local = {
+            let _guard = self.owner_lock(&p.owner).await;
+            self.local(&p.owner).await?.0
+        };
+        let merged = merge(Vec::new(), local)?;
+        // Every stored folder is absolute, so the root leaves it as it is.
+        crate::graph::prepare(self, p, "/", merged, std::slice::from_ref(&p.id)).await
     }
 
     pub(crate) async fn undefine_personal(

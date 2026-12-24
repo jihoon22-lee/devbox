@@ -24,26 +24,28 @@ pub(super) async fn resolve(s: Arc<Services>, p: ResolveFileLocation) -> R<FileL
                 .location_context(&run_id)
                 .await
                 .map_err(|_| ObserveError::RunNotFound)?;
-            let project = s
-                .projects
-                .get(
-                    context
-                        .project_id
-                        .as_deref()
-                        .ok_or(ObserveError::ProjectNotFound)?,
-                )
-                .await
-                .map_err(|error| Fail::Internal(format!("resolve location project: {error:?}")))?
-                .ok_or(ObserveError::ProjectNotFound)?;
-            let root = PathBuf::from(project.path);
-            let cwd = match context.cwd {
-                Some(cwd) => PathBuf::from(cwd),
+            // A personal run opens files of the folder it ran in and nothing else.
+            let root = match context.project_id.as_deref() {
+                Some(id) => {
+                    let project = s
+                        .projects
+                        .get(id)
+                        .await
+                        .map_err(|e| Fail::Internal(format!("resolve location project: {e:?}")))?
+                        .ok_or(ObserveError::ProjectNotFound)?;
+                    Some(PathBuf::from(project.path))
+                }
+                None => None,
+            };
+            let cwd = match (context.cwd, &root) {
+                (Some(cwd), _) => PathBuf::from(cwd),
                 // Old records predate cwd capture. Absolute Linux paths remain
                 // unambiguous; never guess a relative file in the project root.
-                None if Path::new(&p.path).is_absolute() => root.clone(),
-                None => return Err(ObserveError::SourceUnavailable.into()),
+                (None, Some(root)) if Path::new(&p.path).is_absolute() => root.clone(),
+                (None, _) => return Err(ObserveError::SourceUnavailable.into()),
             };
-            (cwd, context.windows.map(|w| w.directory), vec![root])
+            let windows = context.windows.map(|w| w.directory);
+            (cwd, windows, root.into_iter().collect())
         }
         LogSource::File { path } => {
             let source = tokio::fs::canonicalize(path)

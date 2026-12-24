@@ -33,7 +33,7 @@ impl StartTarget {
         })
     }
 
-    /// Only a project's definitions can be prepared so far.
+    /// What only a project has: approval, work folders and Windows copies.
     fn project_id(&self) -> Result<&str, RuntimeError> {
         self.owner.project_id().ok_or(RuntimeError::OwnerRequired)
     }
@@ -62,6 +62,9 @@ impl RuntimeService {
     }
 
     pub(crate) async fn authorize_target(&self, p: &StartTarget) -> R<PreparedGraph> {
+        if p.owner == RunOwner::Personal {
+            return self.authorize_personal(p).await;
+        }
         let project_id = p.project_id()?;
         self.authorize_graph(p, None)
             .await
@@ -236,14 +239,15 @@ fn invalid(id: &str, reason: &str) -> RuntimeError {
         reason: reason.into(),
     }
 }
-async fn canonical_directory(id: &str, path: &Path) -> R<PathBuf> {
+pub(crate) async fn canonical_directory(id: &str, path: &Path) -> R<PathBuf> {
     let path = tokio::fs::canonicalize(path)
         .await
         .map_err(|_| invalid(id, "working directory does not exist"))?;
     let text = path
         .to_str()
         .ok_or_else(|| invalid(id, "working directory is not UTF-8"))?;
-    if text.chars().any(char::is_control) || !path.is_dir() {
+    let is_dir = tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_dir());
+    if text.chars().any(char::is_control) || !is_dir {
         return Err(invalid(id, "invalid working directory").into());
     }
     Ok(path)
@@ -255,7 +259,7 @@ pub(crate) async fn prepare(
     merged: MergedDefinitions,
     roots: &[String],
 ) -> R<PreparedGraph> {
-    let project_id = p.project_id()?;
+    let personal = p.owner == RunOwner::Personal;
     if let Some(execution) = &service.execution {
         if !execution.paths.instance_config_dir.join("env").is_file() {
             return Err(
@@ -275,6 +279,9 @@ pub(crate) async fn prepare(
                 ordered.push(node);
             }
         }
+    }
+    if personal {
+        crate::personal::unchanged_folders(&merged, &ordered).await?;
     }
     let root = canonical_directory(&p.id, Path::new(project)).await?;
     let mut nodes = Vec::new();
@@ -378,13 +385,19 @@ pub(crate) async fn prepare(
                 .worktree
                 .as_ref()
                 .ok_or_else(|| invalid(&id, "agent worktree resolution is unavailable"))?;
-            let resolved = resolver(project_id.to_owned(), worktree.clone()).await?;
+            let resolved = resolver(p.project_id()?.to_owned(), worktree.clone()).await?;
             agent_port = Some(resolved.port);
             canonical_directory(&id, Path::new(&resolved.path)).await?
         } else {
             root.clone()
         };
-        let selected = canonical_directory(&id, &base.join(cwd.as_deref().unwrap_or("."))).await?;
+        // A personal folder was resolved above and is used as stored.
+        let requested = base.join(cwd.as_deref().unwrap_or("."));
+        let selected = if personal {
+            requested
+        } else {
+            canonical_directory(&id, &requested).await?
+        };
         *cwd = Some(selected.to_string_lossy().into_owned());
         if target == RunTarget::Windows {
             if let Some(message) = service
@@ -410,7 +423,7 @@ pub(crate) async fn prepare(
                 .unwrap_or("main");
             let identity = crate::windows_copy::CopyIdentity::new(
                 service.execution()?,
-                project_id,
+                p.project_id()?,
                 effective,
                 &base,
             )

@@ -190,7 +190,8 @@ async fn a_cursor_opened_with_a_project_continues_with_its_owner() {
     assert_eq!(run_ids(rest.as_ref()), ["mine-1"]);
 }
 
-/// Definitions are in `personal_tests.rs`; starting and schedules come with later tasks.
+/// Definitions are in `personal_tests.rs`, starting in `personal_run_tests.rs`; schedules
+/// come with a later task.
 #[tokio::test]
 async fn personal_requests_leave_project_definitions_alone() {
     let f = Fixture::new().await;
@@ -209,6 +210,8 @@ async fn personal_requests_leave_project_definitions_alone() {
                 assert_eq!(list["runs"], json!([]));
             }
             "runs" => assert_eq!(answer.expect("personal runs")["items"], json!([])),
+            // There is no personal `kept`, and the project's is not used in its place.
+            "start" => assert_eq!(answer, Err("runtime.def_invalid".into())),
             _ => assert_eq!(answer, Err("runtime.owner_required".into()), "{method}"),
         }
     }

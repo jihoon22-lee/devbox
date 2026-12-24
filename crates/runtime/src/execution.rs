@@ -169,6 +169,12 @@ impl RuntimeService {
                 .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
             let guard = self.run_lock(&id).await;
             self.check_starting()?;
+            // An earlier step had time to replace the folder, and a unit follows links.
+            // This stands before the old run of a restart is stopped.
+            if prepared.owner == RunOwner::Personal {
+                let stored = crate::personal::stored_folder(def);
+                crate::personal::unchanged_folder(def.id(), stored).await?;
+            }
             let (kind, restart) = match def {
                 RunDef::Task(_) => (
                     if prepared.agent_test {

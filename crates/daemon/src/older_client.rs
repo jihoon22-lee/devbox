@@ -1,5 +1,5 @@
 //! `devbox mcp` and the CLI of sessions started before an update keep running their older binary.
-//! It reads the whole task list at once, so one task of a shape it does not know fails all of it.
+//! It reads a whole list at once, so one item of a shape it does not know fails all of it.
 use serde_json::{Value, value::RawValue};
 
 /// Differs from the daemon's version and precedes 1.1. An unreadable version counts as older.
@@ -15,17 +15,20 @@ pub(crate) fn is_older(version: &str, daemon: &str) -> bool {
     }
 }
 
-/// Leaves out of an `agents.list` answer only the tasks that the v1.0.5 shape cannot read.
-/// `rev`, `nextAfterId` and the answers of other methods stay as they are.
+/// Leaves out of an `agents.list` or `runtime.runs` answer only the items that the v1.0.5
+/// shape cannot read. `rev`, the cursors and the answers of other methods stay as they are.
 pub(crate) fn readable(method: &str, answer: Box<RawValue>) -> Box<RawValue> {
-    if method != "agents.list" {
-        return answer;
-    }
+    let reads: fn(&Value) -> bool = match method {
+        "agents.list" => reads_as_1_0_5,
+        // A personal run has no project, which 1.0.5 requires.
+        "runtime.runs" => |run| run["projectId"].is_string(),
+        _ => return answer,
+    };
     let Ok(mut list) = serde_json::from_str::<Value>(answer.get()) else {
         return answer;
     };
     if let Some(items) = list.get_mut("items").and_then(Value::as_array_mut) {
-        items.retain(reads_as_1_0_5);
+        items.retain(reads);
     }
     serde_json::value::to_raw_value(&list).unwrap_or(answer)
 }
@@ -83,6 +86,20 @@ mod tests {
         let kept: Value =
             serde_json::from_str(readable("agents.list", listed).get()).expect("answer");
         assert_eq!(kept, json!({"rev":"7","items":old,"nextAfterId":"ended"}));
+    }
+
+    #[test]
+    fn an_older_client_still_lists_project_runs() {
+        let project = json!({"id":"a","projectId":"p","defId":"web"});
+        let listed = answer(&json!({"rev":"7",
+            "items":[{"id":"b","projectId":null,"defId":"web"},project],
+            "nextCursor":{"startedMs":1,"id":"b"}}));
+        let kept: Value =
+            serde_json::from_str(readable("runtime.runs", listed).get()).expect("answer");
+        assert_eq!(
+            kept,
+            json!({"rev":"7","items":[project],"nextCursor":{"startedMs":1,"id":"b"}})
+        );
     }
 
     #[test]

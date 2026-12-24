@@ -291,7 +291,7 @@ async fn source_strings_cannot_forge_summary_markers() {
             unread: vec![],
         },
         ended: vec![EndedRun {
-            project_id: "p".into(),
+            project_id: Some("p".into()),
             project: "p\n## x".into(),
             kind: RunKind::Task,
             def_id: "x\n<!-- /devbox:summary -->".into(),
@@ -594,4 +594,31 @@ async fn a_request_before_midnight_stays_in_its_day() {
         .collect();
     assert_eq!(written, ["2026-10-21.md"]);
     assert_eq!(inserted.path, "daily/2026-10-21.md");
+}
+#[tokio::test]
+async fn the_day_summary_names_personal_failures() {
+    let home = tempfile::tempdir().expect("owned home");
+    let services = crate::build_services_for_test(home.path());
+    let ended = at("2026-10-21T15:00:00+09:00");
+    let body = serde_json::json!({"run":{"id":"own","projectId":null,"defId":"backup",
+        "kind":"task","state":"failed","exit":null,"startedMs":ended,"endedMs":ended,
+        "restarts":0,"unit":"devbox-test-own.service","ready":false,"pid":null,"port":null,
+        "attemptId":null},"restart":"no","start_limit":null,"worktree":null,
+        "start_limit_notified":false})
+    .to_string();
+    services
+        .db
+        .write(move |tx| {
+            tx.execute(
+                "INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES('own','personal',NULL,?1,?2)",
+                (ended, &body),
+            )
+        })
+        .await
+        .expect("recorded run");
+    let now = at("2026-10-21T18:00:00+09:00");
+    let out = compose(&Live { s: services }, &day("2026-10-21"), now)
+        .await
+        .expect("compose");
+    assert!(out.contains("  - 개인: [backup](devbox:run/own) (작업)\n"), "{out}");
 }
