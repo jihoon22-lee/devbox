@@ -103,26 +103,6 @@ fn say_again(content: &mut Object, rules: Vec<Value>) -> io::Result<()> {
     Ok(())
 }
 
-/// For a command whose settings are elsewhere. What they forbid or ask is not known, and only a
-/// denial cannot lift any of it, so no other rule is given.
-fn repeat_denials(content: &mut Object, dropped: &Rules) -> io::Result<()> {
-    let denials = |mut rules: Vec<Value>| {
-        rules.retain(is_denial);
-        rules
-    };
-    let top = denials(dropped.top());
-    if !top.is_empty() {
-        say_again(content, top)?;
-    }
-    for (index, name) in AGENTS.iter().enumerate() {
-        let own = denials(dropped.agent(index));
-        if dropped.stricter_agent(index) && !own.is_empty() {
-            append(content, name, &own)?;
-        }
-    }
-    Ok(())
-}
-
 /// The plan agent refuses to edit anything but its plans. Our `*` comes after that and would turn
 /// the refusal into a question, so it is said again, then what the user forbade.
 fn plan(home: &Path, forbidden: &[Value]) -> io::Result<Vec<Value>> {
@@ -177,8 +157,8 @@ pub(super) fn environment_in(
     let moved = moves_settings(place.command);
     // Any other value would look chosen while nothing is asked.
     if permission.is_some() && !ask
-        || disable && overrides(place.command)
-        || ask && (open.trust == FolderSettings::Use || moved || system_decides(system))
+        || disable && (overrides(place.command) || moved)
+        || ask && (open.trust == FolderSettings::Use || system_decides(system))
     {
         return Err(cannot_hold());
     }
@@ -217,9 +197,6 @@ pub(super) fn environment_in(
         content.insert("agents".into(), to_raw_value(&agents)?);
         add_policies(&mut content)?;
     } else if elsewhere {
-        if disable {
-            repeat_denials(&mut content, &rules_below_home(place))?;
-        }
         add_policies(&mut content)?;
     } else {
         let dropped = disable && rules_below_home(place).stricter();

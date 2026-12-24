@@ -315,32 +315,3 @@ fn what_the_user_wants_asked_stays_asked() {
         json!([ask_of("glob", "a"), deny("glob", "b"), ask_of("glob", "c")])
     );
 }
-
-/// Where the command moves the settings, a denial is still the only rule that cannot lift one.
-#[test]
-fn a_moved_command_still_forbids_what_is_dropped_below_home() {
-    let (_keep, root) = root();
-    write(
-        &root,
-        "home/.opencode/opencode.json",
-        r#"{"permission":{"read":"ask","bash":{"*":"deny","git *":"allow"}}}"#,
-    );
-    let folder = root.join("home/p");
-    fs::create_dir_all(&folder).expect("folder");
-    let variables = environment_in(
-        &root.join("etc"),
-        &Place {
-            folder: &folder,
-            home: &root.join("home"),
-            var: &|_| None,
-            command: "OPENCODE_CONFIG_DIR=/other opencode",
-        },
-        &Open {
-            trust: FolderSettings::Without,
-            ..Open::default()
-        },
-    )
-    .expect("holds");
-    let value: Value = serde_json::from_str(&variables[2].1).expect("JSON");
-    assert_eq!(value["permissions"], json!([deny("shell", "*")]));
-}

@@ -57,22 +57,81 @@ fn overrides(command: &str) -> bool {
         .any(|name| command.contains(name))
 }
 
-/// The command sets a variable that sends OpenCode to other settings than those read here: the
-/// whole name, then `=`. Reading it, as in `$HOME/bin/opencode`, moves nothing.
+/// The variables that say where OpenCode's settings are.
+const MOVING: [&str; 4] = [
+    "OPENCODE_CONFIG",
+    "OPENCODE_CONFIG_DIR",
+    "XDG_CONFIG_HOME",
+    "HOME",
+];
+
+/// The command sends OpenCode to other settings than those read here: it sets one of [`MOVING`]
+/// (the whole name, then `=`) or takes it away with `unset` or `env`. Reading it, as in
+/// `$HOME/bin/opencode`, moves nothing. Looked for as text: this is no shell.
 fn moves_settings(command: &str) -> bool {
-    [
-        "OPENCODE_CONFIG",
-        "OPENCODE_CONFIG_DIR",
-        "XDG_CONFIG_HOME",
-        "HOME",
-    ]
-    .iter()
-    .any(|name| {
+    let assigned = MOVING.iter().any(|name| {
         command.match_indices(name).any(|(at, _)| {
             command[at + name.len()..].starts_with('=')
                 && !command[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
         })
-    })
+    });
+    assigned
+        || command
+            .split([';', '&', '|', '(', ')', '`', '\n'])
+            .any(takes_away)
+}
+
+/// One simple command unsets one of [`MOVING`], or starts another with an empty environment.
+fn takes_away(command: &str) -> bool {
+    let moving = |name: &str| MOVING.contains(&name);
+    let mut words = command
+        .split(|c: char| c.is_whitespace() || c == '\'' || c == '"')
+        .filter(|word| !word.is_empty());
+    while let Some(word) = words.next() {
+        if word == "unset" {
+            return words.any(moving);
+        }
+        if word != "env" && !word.ends_with("/env") {
+            continue;
+        }
+        // Its options and assignments, up to the command it starts.
+        while let Some(word) = words.next() {
+            if let Some(long) = word.strip_prefix("--") {
+                let (option, value) = match long.split_once('=') {
+                    Some((option, value)) => (option, Some(value)),
+                    None => (long, None),
+                };
+                if option == "ignore-environment"
+                    || option == "unset" && value.or_else(|| words.next()).is_some_and(moving)
+                {
+                    return true;
+                }
+            } else if let Some(mut short) = word.strip_prefix('-') {
+                if short.is_empty() {
+                    return true;
+                }
+                while let Some(option) = short.chars().next() {
+                    short = &short[option.len_utf8()..];
+                    let mut value = || {
+                        Some(short)
+                            .filter(|v| !v.is_empty())
+                            .or_else(|| words.next())
+                    };
+                    match option {
+                        'i' => return true,
+                        'u' if value().is_some_and(moving) => return true,
+                        'C' => _ = value(),
+                        'u' => {}
+                        _ => continue,
+                    }
+                    break;
+                }
+            } else if !word.contains('=') {
+                break;
+            }
+        }
+    }
+    false
 }
 
 /// A settings or agent file of the system is there, or cannot be looked at.

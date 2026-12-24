@@ -345,6 +345,17 @@ fn a_command_that_moves_the_settings_gets_only_the_policies_and_no_choice() {
         "sh -c 'export XDG_CONFIG_HOME=/other; opencode'",
         "HOME=/other opencode",
         "export HOME=/other; $HOME/bin/opencode",
+        "unset HOME; opencode",
+        "sh -c 'unset -v A OPENCODE_CONFIG; opencode'",
+        "env -u XDG_CONFIG_HOME opencode",
+        "env -uHOME opencode",
+        "env -u \"OPENCODE_CONFIG_DIR\" opencode",
+        "env --unset=OPENCODE_CONFIG_DIR opencode",
+        "env --unset HOME opencode",
+        "env -i opencode",
+        "/usr/bin/env -C /x -i opencode",
+        "env --ignore-environment opencode",
+        "env - opencode",
     ] {
         for trust in [FolderSettings::NotAsked, FolderSettings::Use] {
             assert_eq!(
@@ -353,23 +364,20 @@ fn a_command_that_moves_the_settings_gets_only_the_policies_and_no_choice() {
                 "{command}"
             );
         }
-        assert_eq!(
-            given_for(&root, command, None, FolderSettings::Without),
-            (
-                vec![DISABLE[0], DISABLE[1], CONTENT],
-                json!({"policies": policies()})
-            ),
-            "{command}"
-        );
         let own =
             r#"{"model":"m","permissions":[{"action":"shell","resource":"*","effect":"deny"}]}"#;
         let (_, value) = given_for(&root, command, Some(own), FolderSettings::NotAsked);
         let mut expected: Value = serde_json::from_str(own).expect("JSON");
         expected["policies"] = policies();
         assert_eq!(value, expected, "{command}");
-        let error = run(&root, command, None, FolderSettings::NotAsked, Some(ASK))
-            .expect_err("cannot hold");
-        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{command}");
+        // What leaving the project out drops cannot be known either.
+        for (trust, chosen) in [
+            (FolderSettings::NotAsked, Some(ASK)),
+            (FolderSettings::Without, None),
+        ] {
+            let error = run(&root, command, None, trust, chosen).expect_err("cannot hold");
+            assert_eq!(error.kind(), ErrorKind::InvalidInput, "{command}");
+        }
         let choices = permissions_in(&root.join("etc"), FolderSettings::NotAsked, command);
         assert!(choices.is_empty(), "{command}");
     }
@@ -387,6 +395,11 @@ fn a_command_that_only_reads_a_variable_moves_nothing() {
         "$XDG_CONFIG_HOME/opencode/run",
         "XDG_DATA_HOME=/d CODEX_HOME=/c opencode",
         "opencode --port 0",
+        "unset CODEX_HOME; opencode",
+        "env -u XDG_DATA_HOME FOO=1 opencode",
+        "env FOO=1 opencode -i",
+        "env -C /x/i opencode --unset HOME",
+        "venv -i opencode",
     ] {
         let variables = run(&root, command, None, FolderSettings::NotAsked, None).expect("holds");
         assert!(variables.is_empty(), "{command}");

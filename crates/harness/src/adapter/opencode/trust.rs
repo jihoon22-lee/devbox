@@ -1,7 +1,7 @@
 //! Which files of a folder OpenCode would run or take permissions from. It reads every level up
 //! to `/`, asking nothing, so a file missed here is a program that runs unasked.
 
-use super::overrides;
+use super::{moves_settings, overrides};
 use crate::adapter::found::Found;
 use crate::adapter::{Place, TrustFiles};
 use std::fs;
@@ -34,6 +34,7 @@ pub fn files(place: &Place<'_>) -> io::Result<TrustFiles> {
     }
     Ok(TrustFiles {
         files: found.into_files(),
-        without: !overrides(place.command),
+        // Where the command moves the settings, what leaving them out drops cannot be known.
+        without: !overrides(place.command) && !moves_settings(place.command),
     })
 }

@@ -205,6 +205,8 @@ fn a_command_that_sets_the_same_variable_takes_the_choice_away() {
         "OPENCODE_CONFIG_CONTENT='{}' opencode",
         "env OPENCODE_DISABLE_PROJECT_CONFIG=0 opencode",
         "OPENCODE_CONFIG_PROJECT_DISABLE=0 opencode",
+        "HOME=/other opencode",
+        "env -i opencode",
     ] {
         let place = Place {
             folder: &root,
