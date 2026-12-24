@@ -67,8 +67,20 @@ export const KNOWLEDGE_MESSAGES: Messages<Domain> = {
     action: "노트 창의 저장 상태를 확인한 뒤 같은 작업을 다시 확인하세요. 같은 작업을 다시 붙이지 않습니다.",
   },
   "notes.append_operation_mismatch": {
-    title: "노트 추가 작업의 대상이나 응답이 일치하지 않습니다.",
-    action: "원래 응답에서 대상을 다시 선택해 주세요.",
+    title: "노트 추가 작업의 대상이나 글이 처음과 다릅니다.",
+    action: "대상을 다시 선택해 주세요.",
+  },
+  "notes.insert_target_changed": {
+    title: "넣을 노트가 그사이 바뀌었습니다.",
+    action: "지금 내용을 확인하고 다시 넣어 주세요.",
+  },
+  "notes.insert_has_secret": {
+    title: "넣을 글에 비밀 값이 있어 쓰지 않았습니다.",
+    action: "가린 글을 확인하고 다시 넣어 주세요.",
+  },
+  "notes.not_writable": {
+    title: "노트 폴더에 쓸 수 없습니다.",
+    action: "폴더의 권한과 남은 공간을 확인해 주세요.",
   },
   "notes.conflict": { title: "노트가 계속 바뀌고 있어 쓰지 못했습니다.", action: "잠시 뒤 다시 시도해 주세요." },
   "notes.disabled": {

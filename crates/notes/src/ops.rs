@@ -143,17 +143,27 @@ impl NotesService {
                 template,
             } => {
                 let new = self.new_note(folder, title, template.as_deref()).await?;
-                for n in 1..=MAX_TRIES {
-                    let (path, _) = new.candidate(n)?;
-                    match self.s.docs.stat_entry(&self.key(&path)).await {
-                        Ok(_) => continue,
-                        Err(Fail::Domain(DocumentsError::NotFound)) => return Ok((path, None)),
-                        Err(e) => return Err(docs_fail(e)),
-                    }
-                }
-                Err(NotesError::Exists.into())
+                let (_, path, _) = self.free_candidate(&new, 1).await?;
+                Ok((path, None))
             }
         }
+    }
+    /// The first candidate from the `from`th on whose name nothing has, with its number. A folder
+    /// or a link has a name too.
+    pub(crate) async fn free_candidate(
+        &self,
+        new: &NewNote,
+        from: usize,
+    ) -> R<(usize, String, String)> {
+        for n in from..=MAX_TRIES {
+            let (path, text) = new.candidate(n)?;
+            match self.s.docs.stat_entry(&self.key(&path)).await {
+                Ok(_) => continue,
+                Err(Fail::Domain(DocumentsError::NotFound)) => return Ok((n, path, text)),
+                Err(e) => return Err(docs_fail(e)),
+            }
+        }
+        Err(NotesError::Exists.into())
     }
     /// `YYYY-MM-DD HH:MM` now, local.
     pub fn now_minute(&self) -> String {

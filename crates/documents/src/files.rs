@@ -156,6 +156,30 @@ impl DocumentsService {
         .await
     }
 
+    /// Whether the folder `key` goes into really takes `text` now. While that folder does not
+    /// exist, the nearest one above it is asked, and nothing is created.
+    pub async fn can_write(&self, key: &DocKey, text: &str) -> R<bool> {
+        let _namespace = self.s.namespace.read().await;
+        let mut key = key.clone();
+        let folder = loop {
+            let missing = match self.locate(key, false, false).await? {
+                Located::At(folder) => break folder,
+                Located::Missing(missing) => missing,
+            };
+            let above = missing.path.rsplit_once('/');
+            key = DocKey {
+                path: above.ok_or(DocumentsError::NotFound)?.0.into(),
+                root: missing.root,
+            };
+        };
+        let (s, text) = (self.s.clone(), text.to_owned());
+        blocking(move || {
+            sys::can_write(&folder.dir, &folder.dir_path, text.as_bytes(), &s.ledger)
+                .map_err(sys_fail)
+        })
+        .await
+    }
+
     /// Moves a vault entry to `.trash/…`. Leases and journals stay on the old key:
     /// an open editor sees it like an external delete (conflict → save recreates),
     /// so unsaved edits are never moved under an internal key.

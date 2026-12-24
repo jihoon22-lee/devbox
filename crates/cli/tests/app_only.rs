@@ -223,3 +223,40 @@ async fn a_shell_client_cannot_preview_a_note_insert() {
     assert_eq!(preview["path"], "Trouble.md");
     assert_eq!(preview["rev"], Value::Null);
 }
+
+#[tokio::test]
+async fn a_shell_client_cannot_insert_into_a_note() {
+    let d = fixture();
+    let vault = d.home.path().join("notes");
+    std::fs::create_dir_all(&vault).expect("owned vault");
+    std::fs::write(vault.join("chosen.md"), "original note\n").expect("owned note");
+    let test = d.client().await;
+    let read = json!({"path":"chosen.md"});
+    let read = bounded(test.raw_call("notes.read", read, None)).await;
+    let note: Value = serde_json::from_str(&read.expect("notes.read")).expect("note");
+    let params = json!({
+        "target":{"kind":"existing","path":"chosen.md","rev":note["rev"]},
+        "text":"one line",
+        "operationId":"10000000000000000000000000000001",
+    });
+    for kind in [ClientKind::Cli, ClientKind::Mcp] {
+        let other = bounded(Client::connect(&d.socket, kind, &d.instance))
+            .await
+            .expect("fixture client");
+        let result = bounded(other.raw_call("notes.insert", params.clone(), None)).await;
+        assert!(
+            matches!(&result, Err(ClientError::Rpc { code, .. }) if code == "method_not_found"),
+            "{kind:?}: {result:?}"
+        );
+        let saved = std::fs::read(vault.join("chosen.md")).expect("note");
+        assert_eq!(saved, b"original note\n", "{kind:?}");
+    }
+    let reply = renderer(&d, "notes.insert", params).await;
+    assert!(
+        matches!(&reply, ServerMessage::Response { error: None, .. }),
+        "{reply:?}"
+    );
+    let saved = std::fs::read_to_string(vault.join("chosen.md")).expect("note");
+    assert!(saved.starts_with("original note\n\n<!-- devbox:insert:"));
+    assert!(saved.ends_with(" -->\none line\n"), "{saved}");
+}

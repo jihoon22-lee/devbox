@@ -182,7 +182,8 @@ impl NotesService {
         self.edit_note_inner(path, edit, done, None::<&AppendGuard<AppendResponseNote>>)
             .await
     }
-    pub(crate) async fn edit_response_note<I: Intent>(
+    /// [`Self::edit_note`] whose outcome `guard` keeps in the receipt.
+    pub(crate) async fn edit_note_once<I: Intent>(
         &self,
         path: &str,
         edit: impl Fn(Option<&str>) -> R<String>,

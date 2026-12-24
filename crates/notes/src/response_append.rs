@@ -105,6 +105,25 @@ impl Selection {
     fn same_target(&self, other: &Self) -> bool {
         self.target == other.target && self.date == other.date && self.same_path(other)
     }
+    /// The proof for a write that reserved nothing before. `file_ino` is `None` for a note that
+    /// is still to be made.
+    pub(crate) async fn of_file(
+        svc: &NotesService,
+        path: &str,
+        file_ino: Option<String>,
+    ) -> R<Self> {
+        let (root, dev, ino) = svc.vault_identity().await?;
+        Ok(Self {
+            path: path.into(),
+            target: ResponseNoteTarget::Existing { path: path.into() },
+            root,
+            dev,
+            ino,
+            file_ino,
+            date: None,
+            expires: 0,
+        })
+    }
     #[cfg(test)]
     pub(crate) fn test_dummy(path: &str) -> Self {
         Self {
@@ -123,6 +142,18 @@ impl Selection {
 impl NotesService {
     pub(crate) fn response_dir(&self) -> PathBuf {
         self.s.rename_dir.join(AppendResponseNote::FOLDER)
+    }
+    async fn vault_identity(&self) -> R<(PathBuf, u64, u64)> {
+        let vault = self.vault().to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            let root = std::fs::canonicalize(&vault)
+                .map_err(|_| Fail::from(NotesError::ResponseTargetChanged))?;
+            let meta = std::fs::metadata(&root)
+                .map_err(|_| Fail::from(NotesError::ResponseTargetChanged))?;
+            Ok((root, meta.dev(), meta.ino()))
+        })
+        .await
+        .internal("inspect note vault")?
     }
     /// Only live Daily reservations can inherit a sibling Daily write.
     /// After restart or expiry an inode alone may refer to a different file.
@@ -189,16 +220,7 @@ impl NotesService {
         };
         // A selection must observe and register the file on the same side of a write.
         let _path_lock = self.s.responses.path_lock(&path).lock_owned().await;
-        let vault = self.vault().to_path_buf();
-        let (root, dev, ino) = tokio::task::spawn_blocking(move || -> R<(PathBuf, u64, u64)> {
-            let root = std::fs::canonicalize(&vault)
-                .map_err(|_| Fail::from(NotesError::ResponseTargetChanged))?;
-            let meta = std::fs::metadata(&root)
-                .map_err(|_| Fail::from(NotesError::ResponseTargetChanged))?;
-            Ok((root, meta.dev(), meta.ino()))
-        })
-        .await
-        .internal("inspect response vault")??;
+        let (root, dev, ino) = self.vault_identity().await?;
         let disk = self
             .s
             .docs
@@ -244,7 +266,7 @@ impl NotesService {
     ) -> R<Option<ResponseNoteAppended>> {
         Ok(match self.settled(p).await? {
             Settled::Done(result) => Some(result),
-            Settled::New | Settled::Pending(_) => None,
+            Settled::New | Settled::Pending => None,
         })
     }
     pub async fn append_response(
@@ -362,7 +384,7 @@ impl NotesService {
         let path = receipt.target.path.clone();
         let guard = AppendGuard::new(self.clone(), receipt);
         let rev = self
-            .edit_response_note(
+            .edit_note_once(
                 &path,
                 |text| {
                     let text = text.unwrap_or("");

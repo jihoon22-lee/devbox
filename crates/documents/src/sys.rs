@@ -144,6 +144,34 @@ fn write_new(
     ))
 }
 
+/// Whether `dir` takes a file of these bytes: one is written the way a save stages it, and removed.
+/// `access(2)` is wrong about ACLs and read-only mounts, and knows nothing of a full disk.
+pub fn can_write(
+    dir: &OwnedFd,
+    dir_path: &Path,
+    bytes: &[u8],
+    ledger: &TmpLedger,
+) -> Result<bool, SysError> {
+    let id = uuid::Uuid::new_v4().simple();
+    let tmp = format!("{}{id}", crate::ledger::WRITE_TMP_PREFIX);
+    let entry = ledger.record(&dir_path.join(&tmp))?;
+    let written = write_new(dir, &tmp, bytes, None);
+    // A file that stays keeps its record, so that the sweep finds it.
+    if matches!(
+        unlinkat(dir, tmp.as_str(), AtFlags::empty()),
+        Ok(()) | Err(Errno::NOENT)
+    ) {
+        ledger.remove(entry)?;
+    }
+    match written {
+        Ok(_) => Ok(true),
+        Err(SysError::Io(
+            Errno::ACCESS | Errno::PERM | Errno::ROFS | Errno::NOSPC | Errno::DQUOT,
+        )) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 /// `(folder, temp name)` callback run after the first exchange (tests only).
 pub type AfterExchange<'a> = &'a dyn Fn(&Path, &str);
 /// Test pause points inside [`atomic_replace`]; production passes the default.

@@ -98,10 +98,7 @@ pub fn compose(
 /// hide it from the masking, so none but tab and line feed is taken.
 fn normalized(text: &str) -> Result<String, NotesError> {
     let mut text = text.replace("\r\n", "\n").replace('\r', "\n");
-    if text
-        .chars()
-        .any(|c| c.is_control() && c != '\t' && c != '\n')
-    {
+    if has_controls(&text) {
         return Err(NotesError::InvalidInput);
     }
     while let Some(at) = text.rfind('\n')
@@ -113,6 +110,24 @@ fn normalized(text: &str) -> Result<String, NotesError> {
         true => Err(NotesError::InvalidInput),
         false => Ok(text),
     }
+}
+
+fn has_controls(text: &str) -> bool {
+    text.chars()
+        .any(|c| c.is_control() && c != '\t' && c != '\n')
+}
+
+/// Refuses a text that `compose` cannot have given: it would hide a stored value from the masking
+/// or forge a mark. It is not made right, because then the user never saw what is written.
+pub(crate) fn check(text: &str) -> Result<(), NotesError> {
+    if text.trim().is_empty() || has_controls(text) || defused(text) != text {
+        return Err(NotesError::InvalidInput);
+    }
+    if text.len() > MAX_TEXT {
+        let limit = MAX_TEXT as u64;
+        return Err(NotesError::TooLarge { limit });
+    }
+    Ok(())
 }
 
 /// The code that looks for summaries and marks must not read a line of the text as its own.

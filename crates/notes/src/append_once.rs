@@ -1,6 +1,7 @@
 //! The write-once path shared by everything that puts text into a note: a
 //! receipt per operation ID, a mark in the note that proves a lost answer, and
 //! the guard that moves the receipt through its phases around the write.
+use crate::rename_journal::valid_op_id;
 use crate::response_append::{Responses, Selection};
 use crate::response_journal::{self, Phase, Receipt, RetryProof};
 use crate::service::docs_fail;
@@ -27,6 +28,7 @@ pub(crate) trait Intent:
     /// The receipts' folder under `<data>/notes-rename/`.
     const FOLDER: &'static str;
     fn operation_id(&self) -> &str;
+    /// Whether the rest of the request is well formed. The operation ID is checked for every intent.
     fn valid(&self) -> bool;
     /// Saves a write that surely did not happen. `notes` is `<data>/notes-rename`
     /// and `withdrawn` is what `start_write` took back. Only a response mints a
@@ -47,9 +49,9 @@ impl Intent for AppendResponseNote {
         &self.operation_id
     }
     fn valid(&self) -> bool {
-        crate::rename_journal::valid_op_id(&self.operation_id)
-            && crate::rename_journal::valid_op_id(&self.history_id)
-            && crate::rename_journal::valid_op_id(&self.selection)
+        valid_op_id(&self.operation_id)
+            && valid_op_id(&self.history_id)
+            && valid_op_id(&self.selection)
     }
     fn save_failed(
         notes: &Path,
@@ -61,13 +63,20 @@ impl Intent for AppendResponseNote {
 }
 
 /// How far an earlier attempt got.
-pub(crate) enum Settled<I: Intent> {
+pub(crate) enum Settled {
     /// There is no receipt.
     New,
     /// Surely not written yet, so it may be tried again.
-    #[allow(dead_code)] // The response path reads its receipt again under the lock.
-    Pending(Receipt<I>),
+    Pending,
     Done(ResponseNoteAppended),
+}
+
+/// The operation ID becomes a file name.
+fn check<I: Intent>(intent: &I) -> R<()> {
+    if valid_op_id(intent.operation_id()) && intent.valid() {
+        return Ok(());
+    }
+    Err(NotesError::InvalidInput.into())
 }
 
 /// Held in the order operation, then path. An unused entry is dropped once the
@@ -76,7 +85,7 @@ fn keyed_lock(
     map: &Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     key: &str,
 ) -> Arc<tokio::sync::Mutex<()>> {
-    let mut locks = map.lock().expect("response locks");
+    let mut locks = map.lock().expect("append locks");
     if locks.len() > 64 {
         locks.retain(|_, w| w.strong_count() > 0);
     }
@@ -157,7 +166,7 @@ impl Selection {
         let (selection, vault) = (self.clone(), svc.vault().to_path_buf());
         tokio::task::spawn_blocking(move || selection.validate_at(&vault, rev.as_ref(), exact_file))
             .await
-            .internal("validate response target")?
+            .internal("validate note target")?
     }
 }
 
@@ -214,8 +223,8 @@ impl<I: Intent> AppendGuard<I> {
         let notes = self.svc.s.rename_dir.clone();
         tokio::task::spawn_blocking(move || I::save_failed(&notes, next, previous))
             .await
-            .internal("save pending response")?
-            .internal("save pending response")
+            .internal("save pending append")?
+            .internal("save pending append")
     }
     pub(crate) fn retire_selections(&self, direct: Option<&DiskRev>) {
         let now = (self.svc.s.clock)();
@@ -238,17 +247,15 @@ impl<I: Intent> AppendGuard<I> {
 impl NotesService {
     /// The saved receipt of this very intent; another one under its ID is refused.
     pub(crate) async fn receipt_of<I: Intent>(&self, intent: &I) -> R<Option<Receipt<I>>> {
-        if !intent.valid() {
-            return Err(NotesError::InvalidInput.into());
-        }
+        check(intent)?;
         let (dir, op) = (
             self.s.rename_dir.join(I::FOLDER),
             intent.operation_id().to_owned(),
         );
         let receipt = tokio::task::spawn_blocking(move || response_journal::read_as(&dir, &op))
             .await
-            .internal("read response append receipt")?
-            .internal("read response append receipt")?;
+            .internal("read append receipt")?
+            .internal("read append receipt")?;
         if receipt.as_ref().is_some_and(|r| r.request != *intent) {
             return Err(NotesError::AppendOperationMismatch.into());
         }
@@ -258,27 +265,25 @@ impl NotesService {
         let dir = self.s.rename_dir.join(I::FOLDER);
         tokio::task::spawn_blocking(move || response_journal::write_as(&dir, &receipt))
             .await
-            .internal("save response append receipt")?
-            .internal("save response append receipt")
+            .internal("save append receipt")?
+            .internal("save append receipt")
     }
     /// The earlier outcome of this operation ID. An attempted write is confirmed
     /// by its mark in the note, and is `append_uncertain` without one.
-    pub(crate) async fn settled<I: Intent>(&self, intent: &I) -> R<Settled<I>> {
-        if !intent.valid() {
-            return Err(NotesError::InvalidInput.into());
-        }
-        let _lock = self
-            .s
-            .responses
-            .op_lock(intent.operation_id())
-            .lock_owned()
-            .await;
+    pub(crate) async fn settled<I: Intent>(&self, intent: &I) -> R<Settled> {
+        check(intent)?;
+        let op_lock = self.s.responses.op_lock(intent.operation_id());
+        let _lock = op_lock.lock_owned().await;
+        self.settled_locked(intent).await
+    }
+    /// [`Self::settled`] for a caller that holds the lock of this operation.
+    pub(crate) async fn settled_locked<I: Intent>(&self, intent: &I) -> R<Settled> {
         let Some(mut receipt) = self.receipt_of(intent).await? else {
             return Ok(Settled::New);
         };
         match &receipt.phase {
             Phase::Committed { result } => return Ok(Settled::Done(result.clone())),
-            Phase::Pending => return Ok(Settled::Pending(receipt)),
+            Phase::Pending => return Ok(Settled::Pending),
             Phase::Attempted => {}
         }
         // Order is operation, then path, just as when writing.
@@ -408,11 +413,35 @@ mod tests {
         assert!(!proof.exists());
         guard.failed_write(withdrawn).await.expect("failed");
         assert!(response_journal::can_retry(&proof, token, "1").expect("restored"));
+        // Nothing was withdrawn: what is there by now belongs to a response and stays.
+        guard.failed_write(None).await.expect("failed again");
+        assert!(response_journal::can_retry(&proof, token, "1").expect("kept"));
         let dir = n.svc.response_dir().with_file_name(Other::FOLDER);
         let saved = response_journal::read_as::<Other>(&dir, op)
             .expect("read")
             .expect("saved in its own folder");
         assert!(matches!(saved.phase, Phase::Pending));
         assert_eq!(saved.retry_token, None);
+    }
+
+    #[tokio::test]
+    async fn an_operation_id_that_is_no_file_name_is_refused_for_every_intent() {
+        let n = crate::fixture::fixture(&[]).await;
+        let folder = n.svc.response_dir().with_file_name(Other::FOLDER);
+        std::fs::create_dir_all(&folder).expect("receipts");
+        std::fs::write(folder.with_file_name("up.json"), "{}").expect("a file outside");
+        for op in ["../up", "", "A0000000000000000000000000000001"] {
+            let intent = Other(op.into());
+            for refused in [
+                n.svc.receipt_of(&intent).await.map(|_| ()),
+                n.svc.settled(&intent).await.map(|_| ()),
+            ] {
+                assert_eq!(
+                    crate::fixture::domain(refused),
+                    NotesError::InvalidInput,
+                    "{op:?}"
+                );
+            }
+        }
     }
 }

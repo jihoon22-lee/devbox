@@ -151,6 +151,10 @@ pub(super) fn register(router: Router<Services>) -> Router<Services> {
             notes_on(&s)?;
             super::insert_note::preview(s, p).await
         })
+        .register::<notes::NotesInsert, _, _>(|s, _, p| async move {
+            notes_on(&s)?;
+            super::insert_note::insert(s, p).await
+        })
         .register::<search::SearchQueryStream, _, _>(|s, ctx, p| async move {
             search_on(&s)?;
             s.search.query(ctx, p).await

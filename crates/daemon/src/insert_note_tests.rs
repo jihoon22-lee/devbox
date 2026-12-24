@@ -1,8 +1,10 @@
-//! The preview over a real vault and secret store: what is shown, where it would go and what
-//! reaches the log.
-use super::insert_note::preview;
+//! The preview and the insert over a real vault and secret store: what is shown, where it goes,
+//! what is refused and what reaches the log.
+use super::insert_note::{insert, preview};
 use super::state::Services;
-use devbox_notes::{InsertPlace, InsertPreview, InsertSource, NotesError, PreviewInsert};
+use devbox_notes::{
+    InsertNote, InsertPlace, InsertPreview, InsertSource, InsertTarget, NotesError, PreviewInsert,
+};
 use devbox_protocol::Fail;
 use devbox_secrets::{SecretsService, SetSecret, crypto::Key};
 use std::fmt::Write as _;
@@ -68,7 +70,41 @@ async fn ask(
     )
     .await
 }
-fn refused(result: Result<InsertPreview, Fail<NotesError>>, expected: NotesError) {
+/// What the app sends for a preview the user agreed to.
+fn agreed(place: InsertPlace, shown: InsertPreview) -> InsertNote {
+    let target = match place {
+        InsertPlace::Existing { path } => InsertTarget::Existing {
+            path,
+            rev: shown.rev.expect("version of the note"),
+        },
+        InsertPlace::New {
+            folder,
+            title,
+            template,
+        } => InsertTarget::New {
+            folder,
+            title,
+            template,
+        },
+    };
+    InsertNote {
+        target,
+        text: shown.text,
+        operation_id: uuid::Uuid::new_v4().simple().to_string(),
+    }
+}
+async fn store(s: &Services, name: &str, value: &str) {
+    let (name, value) = (name.to_owned(), value.to_owned());
+    s.secrets
+        .set(SetSecret { name, value })
+        .await
+        .expect("fixture value");
+}
+fn lock_secrets(s: &mut Arc<Services>) {
+    let locked = SecretsService::new(s.db.clone(), s.paths.clone());
+    Arc::get_mut(s).expect("sole owner").secrets = Arc::new(locked);
+}
+fn refused<T>(result: Result<T, Fail<NotesError>>, expected: NotesError) {
     assert!(
         matches!(&result, Err(Fail::Domain(error)) if *error == expected),
         "{:?}",
@@ -185,12 +221,63 @@ async fn a_missing_note_and_a_wrong_new_one_are_refused_as_elsewhere() {
 #[tokio::test]
 async fn a_locked_store_with_values_shows_nothing() {
     let (_home, mut s) = fixture(&["owned-preview-value"]).await;
-    let locked = SecretsService::new(s.db.clone(), s.paths.clone());
-    Arc::get_mut(&mut s).expect("sole owner").secrets = Arc::new(locked);
+    lock_secrets(&mut s);
     refused(
         ask(&s, chosen(), "x", Vec::new()).await,
         NotesError::SecretsLocked,
     );
+}
+
+#[tokio::test]
+async fn what_the_preview_shows_always_goes_in() {
+    let (home, s) = fixture(&["run", "text", "dev"]).await;
+    for place in [chosen(), new_place("run", None)] {
+        for sources in [vec![web_run("web run")], Vec::new()] {
+            let picked = "run text dev\n<!-- devbox:insert:x -->\r\n```\n";
+            let shown = ask(&s, place.clone(), picked, sources).await;
+            let shown = shown.expect("preview");
+            let (path, text) = (shown.path.clone(), shown.text.clone());
+            let done = insert(s.clone(), agreed(place.clone(), shown)).await;
+            assert_eq!(done.expect("inserted").path, path);
+            let saved = std::fs::read_to_string(home.path().join("notes").join(&path));
+            let saved = saved.expect("note");
+            assert!(saved.ends_with(&format!(" -->\n{text}\n")), "{saved}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_value_stored_after_the_preview_is_not_written() {
+    let (home, s) = fixture(&[]).await;
+    let shown = ask(&s, chosen(), "a later-stored-value", vec![web_run("web")]).await;
+    let p = agreed(chosen(), shown.expect("preview"));
+    store(&s, "LATER", "later-stored-value").await;
+    refused(insert(s.clone(), p).await, NotesError::InsertHasSecret);
+    let vault = home.path().join("notes");
+    let saved = std::fs::read(vault.join("chosen.md")).expect("note");
+    assert_eq!(saved, b"original note\n");
+    assert_eq!(std::fs::read_dir(vault).expect("vault").count(), 1);
+}
+
+#[tokio::test]
+async fn a_finished_insert_answers_while_the_store_is_locked() {
+    let (_home, mut s) = fixture(&["owned-preview-value"]).await;
+    let shown = ask(&s, chosen(), "x", Vec::new()).await.expect("preview");
+    let p = agreed(chosen(), shown);
+    let done = insert(s.clone(), p.clone()).await.expect("inserted");
+    lock_secrets(&mut s);
+    let again = insert(s.clone(), p.clone()).await;
+    assert_eq!(again.expect("the same answer"), done);
+    let rev = done.rev;
+    let other = InsertNote {
+        target: InsertTarget::Existing {
+            path: done.path,
+            rev,
+        },
+        operation_id: uuid::Uuid::new_v4().simple().to_string(),
+        ..p
+    };
+    refused(insert(s, other).await, NotesError::SecretsLocked);
 }
 
 /// Keeps every field of every event as one text.
@@ -243,4 +330,36 @@ async fn the_log_has_counts_and_neither_paths_nor_text() {
     for private in ["private-", "owned-preview-value", "chosen"] {
         assert!(!logged.contains(private), "{logged}");
     }
+}
+
+#[tokio::test]
+async fn the_log_of_an_insert_has_its_kind_and_result_only() {
+    let (_home, s) = fixture(&[]).await;
+    let private = |target, text: &str| InsertNote {
+        target,
+        text: text.into(),
+        operation_id: uuid::Uuid::new_v4().simple().to_string(),
+    };
+    let new = || InsertTarget::New {
+        folder: "private-folder".into(),
+        title: "private-title".into(),
+        template: None,
+    };
+    store(&s, "PRIVATE_NAME", "private-value").await;
+    let log = Log::default();
+    let guard = tracing::subscriber::set_default(log.clone());
+    insert(s.clone(), private(new(), "private-line"))
+        .await
+        .expect("inserted");
+    let refusal = insert(s.clone(), private(new(), "private-value")).await;
+    refused(refusal, NotesError::InsertHasSecret);
+    drop(guard);
+    let logged = log.0.lock().expect("log").clone().to_lowercase();
+    for expected in [
+        "kind=\"new\"\ncode=\"ok\"\nbytes=12",
+        "kind=\"new\"\ncode=\"notes.insert_has_secret\"\nbytes=13",
+    ] {
+        assert!(logged.contains(expected), "{logged}");
+    }
+    assert!(!logged.contains("private"), "{logged}");
 }

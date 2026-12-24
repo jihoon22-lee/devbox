@@ -44,3 +44,37 @@ pub struct InsertPreview {
     pub path: String,
     pub rev: Option<DiskRev>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum InsertTarget {
+    Existing {
+        path: String,
+        /// The version the user was shown.
+        rev: DiskRev,
+    },
+    New {
+        folder: String,
+        title: String,
+        template: Option<String>,
+    },
+}
+
+// No Debug: the text may hold a value that is stored by now.
+#[derive(Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InsertNote {
+    pub target: InsertTarget,
+    /// The text as `notes.insert_preview` showed it.
+    pub text: String,
+    /// 32 lowercase hex digits. A repeated request keeps it, a new insert takes a new one.
+    pub operation_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InsertedNote {
+    pub path: String,
+    pub rev: DiskRev,
+    pub operation_id: String,
+}

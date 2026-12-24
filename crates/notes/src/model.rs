@@ -220,6 +220,10 @@ domain_error! {
         OpenUnsaved = "notes.open_unsaved",
         SummaryBroken = "notes.summary_broken",
         Conflict = "notes.conflict",
+        InsertTargetChanged = "notes.insert_target_changed",
+        InsertHasSecret = "notes.insert_has_secret",
+        // The folder refused a trial write, so nothing was tried on the note itself.
+        NotWritable = "notes.not_writable",
         // Stored values cannot be read, so a text cannot be searched for them.
         SecretsLocked = "secrets_locked",
         // `[notes]` did not load, so there is no vault (no default is assumed).

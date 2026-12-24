@@ -13,6 +13,7 @@ mod response_model;
 pub use response_model::*;
 pub mod frontmatter;
 mod index;
+mod insert;
 mod insert_model;
 mod insert_text;
 pub mod links;
@@ -62,6 +63,7 @@ method!(pub NotesInsertSummary = "notes.insert_summary", mutation, InsertSummary
 method!(pub NotesSelectResponseTarget = "notes.select_response_target", mutation, SelectResponseNote => ResponseNoteSelection, NotesError);
 method!(pub NotesAppendResponse = "notes.append_response", mutation, AppendResponseNote => ResponseNoteAppended, NotesError);
 method!(pub NotesInsertPreview = "notes.insert_preview", query, PreviewInsert => InsertPreview, NotesError);
+method!(pub NotesInsert = "notes.insert", mutation, InsertNote => InsertedNote, NotesError);
 topic!(pub NotesChangedTopic = "notes.changed", NotesChanged);
 topic!(pub NotesRewriteRequestTopic = "notes.rewrite_request", RewriteRequest);
 topic!(pub NotesRenameIncompleteTopic = "notes.rename_incomplete", RenameIncomplete);
@@ -87,6 +89,7 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<NotesAppend>();
     x.method::<NotesInsertSummary>();
     x.method::<NotesInsertPreview>();
+    x.method::<NotesInsert>();
     x.topic::<NotesChangedTopic>();
     x.topic::<NotesRewriteRequestTopic>();
     x.topic::<NotesRenameIncompleteTopic>();
@@ -124,6 +127,9 @@ mod response_append_recovery_tests;
 
 #[cfg(test)]
 mod response_append_dirty_tests;
+
+#[cfg(test)]
+mod insert_tests;
 
 #[cfg(test)]
 mod reading_tests;
