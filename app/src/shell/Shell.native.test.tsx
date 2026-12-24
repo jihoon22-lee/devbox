@@ -195,7 +195,7 @@ test("a popout must not replace the current transform input without consent, inc
 
 test("a popout's text asks first also when the typed converter input is in a hidden tab", async () => {
   await import("../features/tools/transforms/TransformsPage");
-  window.history.replaceState({}, "", "/tools?view=transforms&tool=json-format");
+  window.history.replaceState({}, "", "/tools?view=transforms&tool=case");
   const listeners = trackListeners();
   await setup();
   const draft = '{"draft":"hidden"}';

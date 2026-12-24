@@ -21,7 +21,7 @@ export interface Link {
   /** A look at the target: the next one may replace its tab. */
   place?: "preview";
   /** Puts a view, a tab or a line number into the screen's store before it opens. */
-  prepare?: () => void;
+  prepare?: (behind: boolean) => void;
 }
 
 export const AGENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -69,7 +69,7 @@ function toolsLink(search: Record<string, unknown>): Link | undefined {
   return {
     section: "/tools",
     target: { kind: "page", name: "tools" },
-    prepare: () => useToolsView.getState().show(view),
+    prepare: (behind) => useToolsView.getState()[behind ? "later" : "show"](view),
   };
 }
 
@@ -105,7 +105,7 @@ export function applyLink(link: Link, { outside = false }: { outside?: boolean }
     // Before anything changes: a link that is refused changes nothing.
     if (!admits(link.target, { place: link.place, seen: !behind })) return false;
   }
-  link.prepare?.();
+  link.prepare?.(behind);
   if (!behind) {
     // Before the list: a project's saved panels come in with it and may fold the list.
     if (link.scope) showScope(link.scope);

@@ -18,13 +18,15 @@ export function TransformsPage({ toolId, onSelect }: { toolId?: string; onSelect
       useTransformHandoff.setState({ pending: null });
     }
   }, [pending, setReceived]);
-  const tool = TOOLS.find((t) => t.id === toolId) ?? TOOLS[0]!;
-  const previousTool = useKeptRef("transforms.tool", tool.id);
+  // Where no converter is named, the one shown last stays: nobody chose another.
+  const previousTool = useKeptRef<string>("transforms.tool", toolId ?? TOOLS[0]!.id);
+  const tool = TOOLS.find((t) => t.id === (toolId ?? previousTool.current)) ?? TOOLS[0]!;
   useEffect(() => {
     if (previousTool.current === tool.id) return;
     previousTool.current = tool.id;
-    if (received?.toolId !== tool.id) setReceived(null);
-  }, [tool.id, received, previousTool, setReceived]);
+    // From the current value: a sent text and its converter can arrive in one render.
+    setReceived((now) => (now?.toolId === tool.id ? now : null));
+  }, [tool.id, previousTool, setReceived]);
   const Active = tool.component;
   const given = received?.toolId === tool.id ? received : null;
   const scope = `${tool.id}:${given?.id ?? ""}`;

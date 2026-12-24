@@ -1,5 +1,5 @@
 /** The one tools pane: the API workspace and its clients, webhooks, converters and diagnostics. */
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect } from "react";
 import { useCurrentProject } from "../projects/store";
 import { DiagnosticsSettings } from "../settings/DiagnosticsSettings";
 import { ApiWorkspace } from "./api/ApiWorkspace";
@@ -14,7 +14,7 @@ import { WsPanel } from "./api/realtime/WsPanel";
 import { rootKey, useApiTabs } from "./api/store";
 import { useCollectionRevision } from "./api/useCollections";
 import { rootOf } from "./ToolsList";
-import { useToolsView } from "./toolsView";
+import { takeWaiting, useToolsView } from "./toolsView";
 import { WebhooksPanel } from "./webhooks/WebhooksPanel";
 
 const TransformsPage = lazy(() =>
@@ -29,9 +29,8 @@ function useNamedFile() {
   const closing = useApiClosing();
   // A failed read stays named and is tried again after Welcome, but a later
   // refresh never selects an opened path over the user's current tab.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: revision invalidates pending read-only navigation.
   useEffect(() => {
-    if (closing || !named) return;
+    if (closing || !named || named.tried === revision) return;
     let live = true;
     const root = rootOf(named.root);
     backend.read(root, named.path).then(
@@ -39,8 +38,11 @@ function useNamedFile() {
         if (!live) return;
         const key = useApiTabs.getState().openFile(root, named.path, file.text, file.digest, file.reviewed);
         if (key !== undefined) useToolsView.setState({ path: undefined });
+        else named.tried = revision;
       },
-      () => {},
+      () => {
+        named.tried = revision;
+      },
     );
     return () => {
       live = false;
@@ -49,6 +51,7 @@ function useNamedFile() {
 }
 
 export function ToolsPane() {
+  useLayoutEffect(takeWaiting, []);
   useNamedFile();
   const { view = "api", tool, root } = useToolsView((state) => state.view);
   const show = useToolsView((state) => state.show);

@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import type { ResponseRule } from "../../../rpc/gen/rpc";
 import { prepareApiQuit } from "../api/quitGuard";
 import { useApiTabs } from "../api/store";
 
@@ -48,6 +49,7 @@ vi.mock("../../../rpc/query", () => ({
 }));
 vi.mock("../../../ui/code/CodeView", () => ({ CodeView: ({ value }: { value: string }) => <pre>{value}</pre> }));
 
+import { RuleEditor } from "./RuleEditor";
 import { WebhooksPanel } from "./WebhooksPanel";
 
 beforeEach(() => {
@@ -114,4 +116,17 @@ it("a received webhook cannot become a new API draft or navigate during native e
   } finally {
     act(() => owner.abort());
   }
+});
+
+it("adopts the identity also when a new draft is saved without an edit", async () => {
+  const onSave = vi.fn(async (rule: ResponseRule) => ({ ...rule, id: rule.id || "assigned-id" }));
+  const editor = (scope: string) => <RuleEditor scope={scope} items={[]} onSave={onSave} onDelete={() => {}} />;
+  const view = render(editor("listener"));
+  // As after saving a fixture: the draft kept until now belongs to something else.
+  view.rerender(editor("fixture"));
+  const save = () => act(async () => void fireEvent.click(screen.getByRole("button", { name: "규칙 저장" })));
+  await save();
+  fireEvent.change(screen.getByLabelText("응답 본문"), { target: { value: "edited" } });
+  await save();
+  expect(onSave.mock.calls.map(([rule]) => rule.id)).toEqual(["", "assigned-id"]);
 });

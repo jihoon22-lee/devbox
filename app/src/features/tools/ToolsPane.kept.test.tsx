@@ -12,6 +12,7 @@ import { emptyDraft } from "./api/model/draft";
 import { fileFromDraft } from "./api/model/fileDraft";
 import { useApiTabs } from "./api/store";
 import { FakeBackend, textResponse } from "./api/test-backend";
+import { bumpCollections } from "./api/useCollections";
 import type { ToolsSearch } from "./search";
 import { ToolsCommands } from "./ToolsCommands";
 import { renderTools, resetTools, showTools } from "./test-tools";
@@ -341,4 +342,119 @@ it("opens the pane only for an address that names something", async () => {
   expect(readLink("/tools", { gateway: "ws://x" })).toBeUndefined();
   act(() => void applyLink(readLink("/tools", { view: "webhooks" })!));
   expect(await within(body()).findByRole("region", { name: "웹훅" })).toBeVisible();
+});
+
+it.each(["visible", "hidden", "api"] as const)(
+  "shows a sent text that selects another converter (pane %s)",
+  async (state) => {
+    await setup({ view: "transforms", tool: "case" });
+    render(<ToolsCommands />);
+    fireEvent.change(await screen.findByRole("textbox", { name: "입력" }), { target: { value: "typed before" } });
+    if (state === "hidden") hide();
+    if (state === "api") showTools({ view: "api" });
+    await act(async () => sendToTransforms('{"from":"shell"}', "terminal"));
+    expect(await screen.findByRole("textbox", { name: "입력" })).toHaveValue('{"from":"shell"}');
+    expect(screen.getByRole("combobox", { name: "변환 도구" })).toHaveValue("json-format");
+  },
+);
+
+it("keeps the last converter and its input for the button that names none", async () => {
+  const { user } = await setup({ view: "transforms", tool: "case" });
+  fireEvent.change(await screen.findByRole("textbox", { name: "입력" }), { target: { value: "typed before" } });
+  const open = () => user.click(screen.getByRole("button", { name: "변환 도구 열기" }));
+  const kept = async () => {
+    expect(await screen.findByRole("textbox", { name: "입력" })).toHaveValue("typed before");
+    expect(screen.getByRole("combobox", { name: "변환 도구" })).toHaveValue("case");
+  };
+  hide();
+  await open();
+  await kept();
+  showTools({ view: "webhooks" });
+  await open();
+  await kept();
+});
+
+const listener = { id: "one", port: 8081, lan: false, running: true, addresses: [] };
+async function webhooks() {
+  const wire = new ProjectWire();
+  const { user } = await setup({ view: "webhooks" }, new FakeBackend(), wire);
+  await waitFor(() => expect(wire.requests("webhooks.listeners")).toHaveLength(1));
+  await act(async () => wire.reply("webhooks.listeners", { items: [listener] }));
+  await screen.findByRole("button", { name: "규칙 저장" });
+  const press = (name: string) => user.click(screen.getByRole("button", { name }));
+  const again = async (name: string) => {
+    hide();
+    back();
+    await press(name);
+  };
+  return { wire, press, again };
+}
+
+it.each([
+  ["규칙 저장", "webhooks.rule_upsert", { id: "saved" }],
+  ["수신 시작", "webhooks.start", listener],
+  ["수신 중지", "webhooks.stop", {}],
+] as const)("does not send %s again while the first is on its way", async (name, method, answer) => {
+  const { wire, press, again } = await webhooks();
+  await press(name);
+  await again(name);
+  expect(wire.requests(method)).toHaveLength(1);
+  await act(async () => wire.reply(method, answer));
+  await press(name);
+  expect(wire.requests(method)).toHaveLength(2);
+  // The identity that came while the screen was away is the saved rule's.
+  if (method === "webhooks.rule_upsert")
+    expect(wire.request(method, -1).params).toMatchObject({ rule: { id: "saved" } });
+});
+
+it("leaves a pane on screen as it is for an address that comes behind a dialog", async () => {
+  await setup({ view: "api", tool: "websocket" });
+  act(() => void openTarget({ kind: "empty", id: "side" }, { place: "right" }));
+  const dialog = document.body.appendChild(document.createElement("div"));
+  dialog.setAttribute("role", "dialog");
+  try {
+    act(() => void applyLink(readLink("/tools", { view: "webhooks" })!, { outside: true }));
+  } finally {
+    dialog.remove();
+  }
+  const shown = () => within(body()).queryByRole("status", { name: "WebSocket 메시지 개수" });
+  expect(shown()).not.toBeNull();
+  act(() => void openTarget({ kind: "page", name: "tools" }, { fill: false }));
+  expect(shown()).not.toBeNull();
+});
+
+it("takes the view of a behind address when a hidden pane is shown", async () => {
+  await setup({ view: "api" });
+  hide();
+  const dialog = document.body.appendChild(document.createElement("div"));
+  dialog.setAttribute("role", "dialog");
+  try {
+    act(() => void applyLink(readLink("/tools", { view: "webhooks" })!, { outside: true }));
+  } finally {
+    dialog.remove();
+  }
+  back();
+  expect(await within(body()).findByRole("region", { name: "웹훅" })).toBeVisible();
+});
+
+it.each(["failed", "refused"])("does not read a named file again at every return (%s)", async (how) => {
+  const backend = new FakeBackend();
+  const text = JSON.stringify(fileFromDraft(emptyDraft(), "A"));
+  backend.seed(personal, "named.request.json", text);
+  const { openFile } = useApiTabs.getState();
+  if (how === "failed") backend.read.mockRejectedValueOnce(new Error("gone"));
+  else useApiTabs.setState({ openFile: () => undefined });
+  try {
+    await setup({ view: "api", root: "personal", path: "named.request.json" }, backend);
+    await waitFor(() => expect(backend.read).toHaveBeenCalledOnce());
+    await act(async () => {});
+    hide();
+    back();
+    await act(async () => {});
+    expect(backend.read).toHaveBeenCalledOnce();
+  } finally {
+    useApiTabs.setState({ openFile });
+  }
+  await act(async () => bumpCollections());
+  await waitFor(() => expect(useApiTabs.getState().tabs.map((tab) => tab.path)).toEqual(["named.request.json"]));
 });

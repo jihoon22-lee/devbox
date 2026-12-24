@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { ResponseRule } from "../../../rpc/gen/rpc";
 import { useRpcMutation, useRpcQuery, useTopicInvalidation } from "../../../rpc/query";
 import { Button, ConfirmDialog } from "../../../ui";
-import { useKept } from "../../../workbench/kept";
+import { useKept, useKeptRef } from "../../../workbench/kept";
 import { useApiTabs } from "../api/store";
 import { fixtureToRule } from "./fixtureToRule";
 import { ListenerForm } from "./ListenerForm";
@@ -38,9 +38,14 @@ export function WebhooksPanel({ openApi }: { openApi: () => void }) {
     upsert.error ||
     remove.error ||
     fixture.error;
+  // Kept: a press after leaving and returning must not reach the daemon twice.
+  const starting = useKeptRef("hook.starting", false);
+  const stopping = useKeptRef("hook.stopping", new Set<string>());
   // The lists are read again after the answer, not in a callback of `mutate`: that one is not called
   // when the screen left in between.
   async function startListener(params: { port: number; lan: boolean }, select: boolean) {
+    if (starting.current) return;
+    starting.current = true;
     try {
       const listener = await start.mutateAsync(params);
       if (select) {
@@ -52,14 +57,21 @@ export function WebhooksPanel({ openApi }: { openApi: () => void }) {
       void listeners.refetch();
     } catch {
       // Shown from the mutation's own error.
+    } finally {
+      starting.current = false;
     }
   }
   async function stopListener() {
+    const target = id;
+    if (stopping.current.has(target)) return;
+    stopping.current.add(target);
     try {
-      await stop.mutateAsync({ id });
+      await stop.mutateAsync({ id: target });
       void listeners.refetch();
     } catch {
       // Shown from the mutation's own error.
+    } finally {
+      stopping.current.delete(target);
     }
   }
   async function saveFixture(name: string) {

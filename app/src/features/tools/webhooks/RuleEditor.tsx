@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import type { ResponseRule } from "../../../rpc/gen/rpc";
 import { Button } from "../../../ui";
 import { useKept, useKeptRef } from "../../../workbench/kept";
@@ -39,7 +39,8 @@ export function RuleEditor({
   const setSequence = (sequence: string) => change({ sequence });
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const pending = useRef(false);
+  // Kept: the rule that is on its way is not sent again after the screen left and came back.
+  const pending = useKeptRef(`hook.saving:${scope}`, false);
   // Kept: an answer that comes after the screen left must still tell whether another rule was chosen.
   const selection = useKeptRef("hook.selection", 0);
   function edit(next: ResponseRule) {
@@ -75,6 +76,8 @@ export function RuleEditor({
           }
           const selected = selection.current;
           pending.current = true;
+          // The shown draft is now the kept one, so that the answer's identity finds it.
+          setKept(draft);
           setSaving(true);
           setError("");
           try {
