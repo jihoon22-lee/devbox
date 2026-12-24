@@ -2,13 +2,14 @@
 //! image attachments, sanitized rendering and the `index.db` `notes` domain.
 //! Every write goes through `devbox-documents`. Note text, titles and paths are
 //! never written to logs. They are in an error's detail only when a row or a
-//! definition is not changed: what is in the way, or the notes that share a row's ID.
+//! definition is not changed or made: what is in the way, or the notes that have an ID.
 mod append_once;
 pub mod attachments;
 mod cell_types;
 mod code_spans;
 mod daily;
 mod daily_ops;
+mod database_create;
 mod database_index;
 mod database_model;
 mod database_pages;
@@ -74,6 +75,9 @@ method!(pub NotesDatabaseView = "notes.database_view", query, ViewParams => Data
 method!(pub NotesRow = "notes.row", query, RowParams => RowOfNote, NotesError);
 method!(pub NotesRowUpdate = "notes.row_update", mutation, UpdateRow => RowUpdated, NotesError);
 method!(pub NotesDatabaseUpdate = "notes.database_update", mutation, UpdateDatabase => DatabaseUpdated, NotesError);
+method!(pub NotesDatabaseCreate = "notes.database_create", mutation, CreateDatabase => DatabaseCreated, NotesError);
+method!(pub NotesRowCreate = "notes.row_create", mutation, CreateRow => RowMade, NotesError);
+method!(pub NotesRowAttach = "notes.row_attach", mutation, AttachRow => RowMade, NotesError);
 method!(pub NotesTree = "notes.tree", query, TreeParams => NoteTree, NotesError);
 method!(pub NotesCreate = "notes.create", mutation, CreateNote => CreatedNote, NotesError);
 method!(pub NotesDelete = "notes.delete", mutation(reversible), NotePath => Trashed, NotesError);
@@ -105,6 +109,9 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<NotesRow>();
     x.method::<NotesRowUpdate>();
     x.method::<NotesDatabaseUpdate>();
+    x.method::<NotesDatabaseCreate>();
+    x.method::<NotesRowCreate>();
+    x.method::<NotesRowAttach>();
     x.method::<NotesSelectResponseTarget>();
     x.method::<NotesAppendResponse>();
     x.method::<NotesTree>();
@@ -138,6 +145,8 @@ mod daily_guard_tests;
 #[cfg(test)]
 mod daily_tests;
 #[cfg(test)]
+mod database_create_tests;
+#[cfg(test)]
 mod database_index_tests;
 #[cfg(test)]
 mod database_missing_tests;
@@ -165,6 +174,8 @@ mod row_ops_tests;
 mod sink_tests;
 #[cfg(test)]
 mod tagged_tests;
+#[cfg(test)]
+mod vault_copy_tests;
 #[cfg(test)]
 mod vault_tests;
 

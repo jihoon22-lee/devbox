@@ -486,3 +486,96 @@ async fn a_shell_client_cannot_change_a_definition() {
     let saved = std::fs::read_to_string(vault.join("db.md")).expect("page");
     assert_eq!(saved, page("Notes"));
 }
+
+#[tokio::test]
+async fn a_shell_client_cannot_make_a_database_or_a_row() {
+    let d = fixture();
+    let vault = d.home.path().join("notes");
+    std::fs::create_dir_all(&vault).expect("owned vault");
+    std::fs::write(vault.join("old.md"), "old note\n").expect("owned note");
+    let test = d.client().await;
+    let files = || {
+        let files = std::fs::read_dir(&vault).expect("owned vault");
+        let names = files.map(|file| file.expect("a file").file_name().into_string());
+        let mut names: Vec<String> = names.map(|name| name.expect("a name")).collect();
+        names.retain(|name| name.ends_with(".md"));
+        names.sort();
+        names
+    };
+    // Nothing is made before the first scan ended, and a refusal is remembered.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let none = json!({"at":{"by":"id","id":"none"},"view":null,"cursor":null});
+        match bounded(test.raw_call("notes.database_view", none, None)).await {
+            Err(ClientError::Rpc { code, .. }) if code == "notes.not_found" => break,
+            other => assert!(std::time::Instant::now() < deadline, "{other:?}"),
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let mut there = vec!["old.md"];
+    let mut database = Value::Null;
+    for (method, params, made, path) in [
+        (
+            "notes.database_create",
+            json!({"folder":"","name":"Ops","id":"ops"}),
+            json!({"path":"Ops.md","id":"ops"}),
+            "Ops.md",
+        ),
+        (
+            "notes.row_create",
+            json!({"id":"r1","title":"New"}),
+            json!({"path":"New.md","id":"r1"}),
+            "New.md",
+        ),
+        (
+            "notes.row_attach",
+            json!({"id":"r2","path":"old.md","seen":[]}),
+            json!({"path":"old.md","id":"r2"}),
+            "old.md",
+        ),
+    ] {
+        let mut params = params;
+        if method != "notes.database_create" {
+            params["database"] = database.clone();
+        }
+        for kind in [ClientKind::Cli, ClientKind::Mcp] {
+            let other = bounded(Client::connect(&d.socket, kind, &d.instance))
+                .await
+                .expect("fixture client");
+            let result = bounded(other.raw_call(method, params.clone(), None)).await;
+            assert!(
+                matches!(&result, Err(ClientError::Rpc { code, .. }) if code == "method_not_found"),
+                "{kind:?} {method}: {result:?}"
+            );
+            assert_eq!(files(), there, "{kind:?} {method}");
+            let old = std::fs::read_to_string(vault.join("old.md")).expect("note");
+            assert_eq!(old, "old note\n", "{kind:?} {method}");
+        }
+        let reply = renderer(&d, method, params).await;
+        let ServerMessage::Response {
+            error: None,
+            result: Some(result),
+            ..
+        } = &reply
+        else {
+            panic!("{method}: {reply:?}");
+        };
+        let answer: Value = serde_json::from_str(result.get()).expect("answer");
+        assert_eq!(answer, made, "{method}");
+        if !there.contains(&path) {
+            there.push(path);
+            there.sort();
+        }
+        assert_eq!(files(), there, "{method}");
+        if method == "notes.database_create" {
+            let asked = json!({"at":{"by":"path","path":"Ops.md"},"view":null,"cursor":null});
+            let shown = bounded(test.raw_call("notes.database_view", asked, None)).await;
+            let shown = shown.expect("notes.database_view");
+            let shown: Value = serde_json::from_str(&shown).expect("view");
+            let fields = &shown["definition"]["fieldsRev"];
+            database = json!({"path":"Ops.md","id":"ops","fieldsRev":fields});
+        }
+    }
+    let old = std::fs::read_to_string(vault.join("old.md")).expect("note");
+    assert_eq!(old, "---\ndevbox-row: ops/r2\n---\nold note\n");
+}

@@ -167,6 +167,24 @@ export const KNOWLEDGE_MESSAGES: Messages<Domain> = {
       action: "보드의 묶음을 바꾸거나 보드를 지운 뒤 다시 시도해 주세요.",
     };
   },
+  "notes.id_taken": (d) => {
+    const [path, free] = [field(d, "path"), field(d, "free")];
+    // The free ID is the used one with a number after it.
+    const used = path && free ? `: ${String(free).replace(/-\d+$/, "")}(${path})` : "";
+    return { title: `이미 쓰는 ID입니다${used}.`, action: "다른 ID를 적어 주세요." };
+  },
+  // The screen that adds the row shows the values.
+  "notes.row_has_values": {
+    title: "이 노트에 이미 값이 있어 아직 추가하지 않았습니다.",
+    action: "값을 확인한 뒤 [그대로 추가]를 눌러 주세요.",
+  },
+  "notes.already_row": (d) => {
+    const database = field(d, "database");
+    return {
+      title: `이미 다른 데이터베이스의 행입니다${database ? `: ${database}` : ""}.`,
+      action: "그 노트의 devbox-row를 지운 뒤 다시 추가해 주세요.",
+    };
+  },
   "notes.too_large": {
     title: "노트가 너무 크거나 복잡해 처리하지 못했습니다.",
     action: "내용을 줄이거나 나눈 뒤 다시 시도해 주세요.",

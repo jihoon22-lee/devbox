@@ -329,7 +329,8 @@ impl NotesService {
         })
     }
 
-    async fn indexed_pages(&self, id: &str) -> R<Vec<String>> {
+    /// Where the index has a definition with this ID, in path order.
+    pub(crate) async fn indexed_pages(&self, id: &str) -> R<Vec<String>> {
         let templates = &self.s.settings.templates_folder;
         let found = self.s.index.databases_with(templates, id.into()).await;
         let found = found.internal("read note index")?;
@@ -378,7 +379,7 @@ impl NotesService {
         Ok(None)
     }
 
-    async fn row_paths(&self, database: &str, id: &str) -> R<Vec<String>> {
+    pub(crate) async fn row_paths(&self, database: &str, id: &str) -> R<Vec<String>> {
         let templates = &self.s.settings.templates_folder;
         let index = &self.s.index;
         let found = index.rows_with(templates, database.into(), id.into()).await;

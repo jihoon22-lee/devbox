@@ -83,6 +83,21 @@ impl NewNote {
     }
 }
 
+/// Where a note with this title goes, before any suffix, and the title without the spaces
+/// around it.
+pub(crate) fn new_path(folder: &str, title: &str) -> R<(String, String)> {
+    let title = title.trim();
+    if !vault::valid_folder(folder)
+        || title.is_empty()
+        || title.len() > MAX_TITLE_BYTES
+        || title.chars().any(char::is_control)
+    {
+        return Err(NotesError::InvalidName.into());
+    }
+    let name = vault::note_file_name(title).ok_or(NotesError::InvalidName)?;
+    Ok((vault::join(folder, &name), title.to_owned()))
+}
+
 /// Image `src` values in document order (remote ones are blocked by the renderer).
 fn image_sources(body: &str) -> Vec<String> {
     use pulldown_cmark::{Event, Parser, Tag};
@@ -99,12 +114,20 @@ impl NotesService {
         let new = self
             .new_note(&p.folder, &p.title, p.template.as_deref())
             .await?;
+        self.write_new(|n| new.candidate(n)).await
+    }
+    /// Writes a new note at the first candidate (1 to 100) whose name nothing has, and has
+    /// the index know it.
+    pub(crate) async fn write_new(
+        &self,
+        candidate: impl Fn(usize) -> R<(String, String)>,
+    ) -> R<CreatedNote> {
         let (root, dev, ino) = self
             .vault_identity()
             .await
             .map_err(|_| NotesError::OutOfVault)?;
         for n in 1..=MAX_TRIES {
-            let (path, text) = new.candidate(n)?;
+            let (path, text) = candidate(n)?;
             match self
                 .s
                 .docs
@@ -127,23 +150,15 @@ impl NotesService {
         title: &str,
         template: Option<&str>,
     ) -> R<NewNote> {
-        let title = title.trim();
-        if !vault::valid_folder(folder)
-            || title.is_empty()
-            || title.len() > MAX_TITLE_BYTES
-            || title.chars().any(char::is_control)
-        {
-            return Err(NotesError::InvalidName.into());
-        }
-        let name = vault::note_file_name(title).ok_or(NotesError::InvalidName)?;
+        let (path, title) = new_path(folder, title)?;
         let template = match template {
             None => None,
             Some(name) => Some(self.template_text(name).await?),
         };
         let (date, time) = (self.s.today)();
         Ok(NewNote {
-            path: vault::join(folder, &name),
-            title: title.into(),
+            path,
+            title,
             template,
             date,
             time,

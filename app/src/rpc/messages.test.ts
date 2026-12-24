@@ -299,6 +299,30 @@ test("a definition that is not changed says what is wrong and in which line", ()
   expect(messageFor("notes.field_in_use").title).toBe("이 속성으로 묶은 보드가 있어 지우지 않았습니다.");
 });
 
+test("a database or a row that is not made says what is there already", () => {
+  expect(messageFor("notes.id_taken", { path: "운영/점검.md", free: "ops-2" })).toEqual({
+    title: "이미 쓰는 ID입니다: ops(운영/점검.md).",
+    action: "다른 ID를 적어 주세요.",
+  });
+  expect(messageFor("notes.id_taken", { path: "운영/점검 2.md", free: "ops-2-10" }).title).toBe(
+    "이미 쓰는 ID입니다: ops-2(운영/점검 2.md).",
+  );
+  expect(messageFor("notes.id_taken").title).toBe("이미 쓰는 ID입니다.");
+  expect(messageFor("notes.already_row", { database: "자산" })).toEqual({
+    title: "이미 다른 데이터베이스의 행입니다: 자산.",
+    action: "그 노트의 devbox-row를 지운 뒤 다시 추가해 주세요.",
+  });
+  // An empty `devbox-row` names none.
+  for (const detail of [undefined, { database: "" }])
+    expect(messageFor("notes.already_row", detail).title).toBe("이미 다른 데이터베이스의 행입니다.");
+  const values = [{ key: "status", value: "todo", raw: "todo" }];
+  for (const detail of [undefined, { values }])
+    expect(messageFor("notes.row_has_values", detail)).toEqual({
+      title: "이 노트에 이미 값이 있어 아직 추가하지 않았습니다.",
+      action: "값을 확인한 뒤 [그대로 추가]를 눌러 주세요.",
+    });
+});
+
 test("no message attaches the wrong particle to 파일", () => {
   const detail = { file: "/f/config.toml", path: "/p", files: ["a.rs"], names: ["N"], message: "m", index: 0 };
   for (const code of [...RPC_ERROR_CODES, "connection_lost"] as const)

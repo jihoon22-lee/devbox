@@ -1,8 +1,9 @@
 mod support;
 use devbox_notes::{
-    CreateNote, DailyParams, DatabaseAt, InsertSummary, NotePath, NotesBacklinks, NotesCreate,
-    NotesDaily, NotesDatabaseView, NotesInsertSummary, NotesRename, NotesRenameStatus, NotesRow,
-    RenameNote, RenameOp, RenameState, RowAt, RowParams, ViewParams,
+    CellValue, CreateDatabase, CreateNote, CreateRow, DailyParams, DatabaseAt, InsertSummary,
+    NotePath, NotesBacklinks, NotesChanged, NotesCreate, NotesDaily, NotesDatabaseCreate,
+    NotesDatabaseView, NotesInsertSummary, NotesRename, NotesRenameStatus, NotesRow,
+    NotesRowCreate, RenameNote, RenameOp, RenameState, RowAt, RowParams, ShownDatabase, ViewParams,
 };
 use std::time::{Duration, Instant};
 use support::TestDaemon;
@@ -504,5 +505,81 @@ async fn a_database_view_and_a_row_come_from_a_running_daemon() {
             other => panic!("expected a refusal, got {other:?}"),
         }
     }
+    d.stop();
+}
+
+/// The user edits a row in another editor.
+#[tokio::test]
+async fn a_value_changed_outside_is_in_the_view_within_a_second() {
+    let mut d = TestDaemon::fixture();
+    d.launch();
+    let client = d.client().await;
+    let wanted = CreateDatabase {
+        folder: "".into(),
+        name: "운영 점검".into(),
+        id: "ops".into(),
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let made = loop {
+        match support::bounded(client.call::<NotesDatabaseCreate>(&wanted)).await {
+            Ok(made) => break made,
+            Err(devbox_cli::client::ClientError::Rpc { code, .. })
+                if code == "notes.scanning" && Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Err(error) => panic!("{error:?}"),
+        }
+    };
+    let asked = ViewParams {
+        at: DatabaseAt::Path { path: made.path },
+        view: None,
+        cursor: None,
+    };
+    let view = || support::bounded(client.call::<NotesDatabaseView>(&asked));
+    let shown = view().await.expect("notes.database_view");
+    let definition = shown.definition.expect("the definition");
+    let wanted = CreateRow {
+        database: ShownDatabase {
+            path: shown.path,
+            id: definition.id,
+            fields_rev: definition.fields_rev,
+        },
+        id: "check".into(),
+        title: "로그 점검".into(),
+    };
+    let row = support::bounded(client.call::<NotesRowCreate>(&wanted));
+    let row = row.await.expect("notes.row_create");
+    let mut changed = support::bounded(client.subscribe("notes.changed"))
+        .await
+        .expect("subscribe");
+
+    let file = d.home.path().join("notes").join(&row.path);
+    let text = std::fs::read_to_string(&file).expect("the row");
+    let mut fastest = Duration::MAX;
+    // Each change has to arrive. A busy machine may hold one of them up.
+    for status in ["todo", "doing", "done"] {
+        let new = text.replace("ops/check\n", &format!("ops/check\nstatus: {status}\n"));
+        std::fs::write(&file, new).expect("edit the row");
+        let start = Instant::now();
+        loop {
+            let event = support::bounded(changed.next_event()).await;
+            let event = event.expect("a notice");
+            let notice: NotesChanged = serde_json::from_str(&event.payload).expect("notice");
+            if !notice.databases {
+                continue;
+            }
+            let view = view().await.expect("notes.database_view");
+            let cell = view.groups[0].rows[0].cells.get("status");
+            if cell.and_then(|cell| cell.value.clone()) == Some(CellValue::Text(status.into())) {
+                break;
+            }
+        }
+        fastest = fastest.min(start.elapsed());
+        if fastest <= Duration::from_secs(1) {
+            break;
+        }
+    }
+    assert!(fastest <= Duration::from_secs(1), "{fastest:?}");
     d.stop();
 }

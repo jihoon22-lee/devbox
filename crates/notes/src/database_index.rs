@@ -1,6 +1,6 @@
 //! Databases and their rows in the note index: what a note is read as, the two tables
 //! and the reads over them. Values are stored as written, without a type.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use devbox_core::CoreError;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
@@ -11,7 +11,7 @@ use ts_rs::TS;
 use crate::definition::{Definition, DefinitionProblem, Page, ProblemKind, read_page};
 use crate::ids::valid_id;
 use crate::index::NoteIndex;
-use crate::properties::{CellValue, Form, Front, read_front};
+use crate::properties::{CellValue, Entry, Form, Front, read_front};
 
 pub(crate) const ROW_KEY: &str = "devbox-row";
 /// Keys of a row that are not values: the note already has them, or they name the row.
@@ -57,6 +57,17 @@ pub(crate) struct StoredValue {
     /// Only of an unsupported value: a read one says the same.
     pub raw: Option<String>,
     pub line: u32,
+}
+
+impl StoredValue {
+    pub fn of(entry: &Entry) -> Self {
+        StoredValue {
+            form: entry.form,
+            value: entry.value.clone(),
+            raw: (entry.form == Form::Unsupported).then(|| entry.raw.clone()),
+            line: entry.line,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -132,13 +143,7 @@ pub(crate) fn read_row(text: &str) -> Option<RowRecord> {
         if NOT_VALUES.contains(&entry.key.as_str()) || values.iter().any(|(k, _)| *k == entry.key) {
             continue;
         }
-        let stored = StoredValue {
-            form: entry.form,
-            value: entry.value.clone(),
-            raw: (entry.form == Form::Unsupported).then(|| entry.raw.clone()),
-            line: entry.line,
-        };
-        values.push((entry.key.clone(), stored));
+        values.push((entry.key.clone(), StoredValue::of(entry)));
     }
     Some(RowRecord {
         database: database.to_owned(),
@@ -342,6 +347,18 @@ impl NoteIndex {
                 let mut found = databases(tx, &templates, "id", &id)?;
                 mark_same_database(tx, &templates, &mut found)?;
                 Ok(found)
+            })
+            .await
+    }
+    /// Every ID that a definition has, also a broken one.
+    pub async fn database_ids(&self, templates: &str) -> Result<HashSet<String>, CoreError> {
+        let templates = templates.to_owned();
+        self.db
+            .read(move |tx| {
+                let mut st = tx.prepare(&format!(
+                    "SELECT DISTINCT id FROM notes_databases WHERE id IS NOT NULL AND {OUTSIDE}"
+                ))?;
+                st.query_map([templates], |r| r.get(0))?.collect()
             })
             .await
     }

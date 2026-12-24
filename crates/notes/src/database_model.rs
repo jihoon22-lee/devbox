@@ -1,5 +1,5 @@
 //! What the database views answer: one view's rows in pages, and the row of one note.
-//! What a change of one row or of the definition says and gets.
+//! What a change of one row or of the definition, and a new database or row, says and gets.
 
 use std::collections::BTreeMap;
 
@@ -261,4 +261,57 @@ pub enum DatabaseChange {
 #[serde(deny_unknown_fields)]
 pub struct DatabaseUpdated {
     pub definition: Definition,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct CreateDatabase {
+    /// Vault-relative folder, `""` for the vault root.
+    pub folder: String,
+    pub name: String,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseCreated {
+    pub path: String,
+    pub id: String,
+}
+
+/// The note goes into the folder of the definition.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct CreateRow {
+    pub database: ShownDatabase,
+    pub id: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct AttachRow {
+    pub database: ShownDatabase,
+    pub path: String,
+    pub id: String,
+    /// The values of the note that were shown to the user. Empty at first.
+    pub seen: Vec<SeenValue>,
+}
+
+/// What a note already has for a property of the database it becomes a row of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SeenValue {
+    pub key: String,
+    /// `null` when it is not read.
+    pub value: Option<CellValue>,
+    /// As it is written, its first 200 characters.
+    pub raw: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct RowMade {
+    pub path: String,
+    pub id: String,
 }

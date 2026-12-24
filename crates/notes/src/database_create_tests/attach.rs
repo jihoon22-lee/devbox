@@ -1,0 +1,267 @@
+//! A note that is there becomes a row by one line, after its values were shown.
+use super::*;
+use crate::row_ops_tests::saved;
+use crate::row_ops_tests::window::{edited, next, reply};
+
+fn request(database: &ShownDatabase, path: &str, id: &str, seen: &[SeenValue]) -> AttachRow {
+    AttachRow {
+        database: database.clone(),
+        path: path.into(),
+        id: id.into(),
+        seen: seen.to_vec(),
+    }
+}
+pub(super) async fn attach(
+    n: &Nx,
+    database: &ShownDatabase,
+    path: &str,
+    id: &str,
+    seen: &[SeenValue],
+) -> R<RowMade> {
+    let made = n.svc.row_attach(request(database, path, id, seen));
+    let made = tokio::time::timeout(WAIT, made).await;
+    made.expect("an answer in time")
+}
+/// The values that are to be shown before the note becomes a row.
+fn asked(answer: R<RowMade>) -> Vec<SeenValue> {
+    match domain(answer) {
+        NotesError::RowHasValues { values } => values,
+        other => panic!("no values: {other:?}"),
+    }
+}
+fn seen(key: &str, value: Option<CellValue>, raw: &str) -> SeenValue {
+    let (key, raw) = (key.into(), raw.into());
+    SeenValue { key, value, raw }
+}
+fn text(value: &str) -> Option<CellValue> {
+    Some(CellValue::Text(value.into()))
+}
+fn already(database: &str) -> NotesError {
+    let database = database.into();
+    NotesError::AlreadyRow { database }
+}
+
+#[tokio::test]
+async fn attaching_shows_what_is_there_first() -> T {
+    let front_open = include_str!("../../tests/fixtures/awkward/front-open.md");
+    let crlf = include_str!("../../tests/fixtures/awkward/crlf.md");
+    let bom = include_str!("../../tests/fixtures/awkward/bom-no-newline.md");
+    let assets = page("assets", "[]", "[]");
+    let n = fixture(&[
+        ("db.md", &ops()),
+        ("assets.md", &assets),
+        ("used.md", &row("ops/used", "")),
+        ("front-open.md", front_open),
+        ("crlf.md", crlf),
+        ("bom.md", bom),
+        ("templates/t.md", "견본\n"),
+    ])
+    .await;
+    let ops = shown(&n, "db.md").await;
+
+    // Nothing to show: one line more, and no other byte.
+    let line = "devbox-row: ops/r\n";
+    for (before, after) in [
+        ("본문\n".to_owned(), format!("---\n{line}---\n본문\n")),
+        (String::new(), format!("---\n{line}---\n")),
+        (
+            "---\ntitle: '점검'  # 뒤\nodd: {x: 1}\n---\n본문\n\n---\n끝".into(),
+            format!("---\ntitle: '점검'  # 뒤\nodd: {{x: 1}}\n{line}---\n본문\n\n---\n끝"),
+        ),
+        // Empty values are none.
+        (
+            "---\ns: \"\"\nnum:\nw: [null]\n---\n".into(),
+            format!("---\ns: \"\"\nnum:\nw: [null]\n{line}---\n"),
+        ),
+    ] {
+        n.write("r.md", &before);
+        let answer = attach(&n, &ops, "r.md", "r", &[]).await;
+        assert_eq!(answer.expect(&before), made("r.md", "r"));
+        assert_eq!(n.read("r.md"), after);
+        let listed = view(&n, "db.md", None).await;
+        assert!(listed.groups[0].rows.iter().any(|row| row.path == "r.md"));
+        // Asked again after a lost answer, whatever values it has by now.
+        n.write("r.md", after.replace(line, &format!("{line}w: 글\n")));
+        let written = n.identity("r.md");
+        let answer = attach(&n, &ops, "r.md", "r", &[]).await;
+        assert_eq!(answer.expect("there"), made("r.md", "r"));
+        assert_eq!(n.identity("r.md"), written);
+    }
+    let answer = attach(&n, &ops, "crlf.md", "crlf", &[]).await;
+    assert!(answer.is_ok(), "{answer:?}");
+    let front = "---\r\ndevbox-row: ops/crlf\r\n---\r\n";
+    assert_eq!(n.read("crlf.md"), format!("{front}{crlf}"));
+    let answer = attach(&n, &ops, "bom.md", "bom", &[]).await;
+    assert!(answer.is_ok(), "{answer:?}");
+    let new = n.read("bom.md");
+    assert_eq!(new.replace("devbox-row: ops/bom\r\n", ""), bom);
+    assert_ne!(new, bom);
+
+    // What is there is shown first, in the order of the definition.
+    let values = "w: '글' # 뒤\nodd: 3\nnum: 12\ns: {x: 1}\n";
+    let note = |values: &str, body: &str| format!("---\n{values}---\n{body}\n");
+    n.write("v.md", note(values, "본문"));
+    let first = asked(attach(&n, &ops, "v.md", "v", &[]).await);
+    assert_eq!(
+        first,
+        [
+            seen("s", None, "{x: 1}"),
+            seen("num", text("12"), "12"),
+            seen("w", text("글"), "'글' # 뒤"),
+        ]
+    );
+    assert_eq!(n.read("v.md"), note(values, "본문"));
+    for (now, differs) in [
+        // Changed since: shown again.
+        (values.replace("12", "13"), true),
+        (values.replace("{x: 1}", "{x: 2}"), true),
+        (values.replace("num: 12\n", ""), true),
+        // Only written otherwise, or the text below is another: they were seen.
+        (values.replace("'글' # 뒤", "\"글\""), false),
+        (values.replace("odd: 3", "odd: 4"), false),
+        ("odd: 3\n".into(), false),
+        (values.into(), false),
+    ] {
+        n.write("v.md", note(&now, "그사이 저장된 본문"));
+        let answer = attach(&n, &ops, "v.md", "v", &first).await;
+        if !differs {
+            assert_eq!(answer.expect(&now), made("v.md", "v"));
+            let after = note(&format!("{now}devbox-row: ops/v\n"), "그사이 저장된 본문");
+            assert_eq!(n.read("v.md"), after);
+            continue;
+        }
+        let second = asked(answer);
+        assert_ne!(second, first, "{now}");
+        assert_eq!(n.read("v.md"), note(&now, "그사이 저장된 본문"));
+        let answer = attach(&n, &ops, "v.md", "v", &second).await;
+        assert_eq!(answer.expect(&now), made("v.md", "v"));
+    }
+
+    // It is a row already, or at least says so.
+    for (named, database) in [
+        ("ops/other", "ops"),
+        ("ops", "ops"),
+        ("assets/v", "assets"),
+        ("[ops/v]", "[ops/v]"),
+        ("a b/v", "a b/v"),
+        ("", ""),
+    ] {
+        let text = row(named, "num: 12\n");
+        n.write("v.md", &text);
+        let refused = domain(attach(&n, &ops, "v.md", "v", &[]).await);
+        assert_eq!(refused, already(database), "{named}");
+        assert_eq!(n.read("v.md"), text);
+    }
+
+    // What cannot be added is told before anything is shown.
+    let refused = domain(attach(&n, &ops, "front-open.md", "o", &[]).await);
+    let problem = FrontProblem::Open;
+    assert_eq!(refused, NotesError::FrontProblem { problem });
+    assert_eq!(n.read("front-open.md"), front_open);
+    let twice = note("num: 1\nnum: 2\n", "본문");
+    n.write("v.md", &twice);
+    let refused = domain(attach(&n, &ops, "v.md", "v", &[]).await);
+    assert!(
+        matches!(&refused, NotesError::FrontProblem { problem: FrontProblem::Twice { key, .. } } if key == "num"),
+        "{refused:?}"
+    );
+    let refused = domain(attach(&n, &ops, "v.md", "used", &[]).await);
+    assert_eq!(refused, taken("used.md", "used-2"));
+    assert_eq!(n.read("v.md"), twice);
+
+    // Neither a template nor the page itself. The page of another database can be one.
+    for path in ["templates/t.md", "db.md"] {
+        let refused = domain(attach(&n, &ops, path, "x", &[]).await);
+        assert_eq!(refused, NotesError::InvalidInput, "{path}");
+    }
+    let answer = attach(&n, &ops, "assets.md", "assets", &[]).await;
+    assert!(answer.is_ok(), "{answer:?}");
+    let new = format!("---\ndevbox-row: ops/assets\n---\n{assets}");
+    assert_eq!(n.read("assets.md"), new);
+
+    // Gone, or under another name, since it was chosen.
+    std::fs::rename(n.vault().join("crlf.md"), n.vault().join("moved.md"))?;
+    std::fs::remove_file(n.vault().join("bom.md"))?;
+    for path in ["crlf.md", "bom.md", "none/x.md"] {
+        let refused = domain(attach(&n, &ops, path, "x", &[]).await);
+        assert_eq!(refused, NotesError::NotFound, "{path}");
+        assert!(!n.vault().join(path).exists());
+    }
+    assert!(!n.vault().join("none").exists());
+    for (path, id, error) in [
+        (".trash/x.md", "x", NotesError::OutOfVault),
+        ("v.md", "a b", NotesError::InvalidName),
+    ] {
+        assert_eq!(domain(attach(&n, &ops, path, id, &[]).await), error);
+    }
+    let mut other = ops.clone();
+    other.id = "assets".into();
+    assert_eq!(domain(attach(&n, &other, "v.md", "v", &[]).await), stale());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_note_that_was_attached_by_half_is_a_row_when_asked_again() -> T {
+    let mut n = fixture(&[("db.md", &ops()), ("r.md", "본문\n")]).await;
+    let ops = shown(&n, "db.md").await;
+    trouble(&n, FAIL_ROWS).await?;
+    internal(attach(&n, &ops, "r.md", "r", &[]).await);
+    let (file, written) = (n.read("r.md"), n.identity("r.md"));
+    assert_eq!(file, "---\ndevbox-row: ops/r\n---\n본문\n");
+    trouble(&n, "DROP TRIGGER owned_row_failure").await?;
+    let answer = attach(&n, &ops, "r.md", "r", &[]).await;
+    assert_eq!(answer.expect("a row"), made("r.md", "r"));
+    assert_eq!((n.read("r.md"), n.identity("r.md")), (file, written));
+    assert_eq!(view(&n, "db.md", None).await.total, 1);
+
+    n.restart();
+    let refused = domain(attach(&n, &ops, "r.md", "r", &[]).await);
+    assert_eq!(refused, NotesError::Scanning);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_open_note_is_attached_by_its_window() -> T {
+    let disk = "---\nw: 글\n---\n본문\n";
+    let draft = "---\nw: 새 글\n---\n본문\n쓰던 글 🚀";
+    let n = fixture(&[("db.md", &ops()), ("r.md", disk)]).await;
+    let ops = shown(&n, "db.md").await;
+    let open = n.open_note("r.md", "w1", Some((1, draft))).await;
+    let mut rx = n.hub.subscribe("notes.rewrite_request");
+    // The values are those of the text that is being written.
+    let values = asked(attach(&n, &ops, "r.md", "r", &[]).await);
+    assert_eq!(values, [seen("w", text("새 글"), "새 글")]);
+
+    let (svc, p) = (n.svc.clone(), request(&ops, "r.md", "r", &values));
+    let task = tokio::spawn(async move { svc.row_attach(p).await });
+    let request = next(&mut rx).await;
+    let new = draft.replace("---\n본문", "devbox-row: ops/r\n---\n본문");
+    assert_eq!(edited(draft, &request), new);
+    assert_eq!(n.read("r.md"), disk);
+    let typed = format!("{new} 그리고 더");
+    saved(&n, &open, 2, &open, &typed).await;
+    reply(&n, &request, true).await;
+    let answer = tokio::time::timeout(WAIT, task).await??;
+    assert_eq!(answer.expect("a row"), made("r.md", "r"));
+    assert_eq!(n.read("r.md"), typed);
+    assert_eq!(view(&n, "db.md", None).await.total, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_window_that_saves_no_row_has_attached_nothing() -> T {
+    let draft = "본문\n쓰던 글";
+    let n = fixture(&[("db.md", &ops()), ("r.md", "본문\n")]).await;
+    let ops = shown(&n, "db.md").await;
+    let open = n.open_note("r.md", "w1", Some((1, draft))).await;
+    let mut rx = n.hub.subscribe("notes.rewrite_request");
+    let (svc, p) = (n.svc.clone(), request(&ops, "r.md", "r", &[]));
+    let task = tokio::spawn(async move { svc.row_attach(p).await });
+    let request = next(&mut rx).await;
+    saved(&n, &open, 2, &open, "본문\n쓰던 글!").await;
+    reply(&n, &request, true).await;
+    let answer = tokio::time::timeout(WAIT, task).await??;
+    assert_eq!(domain(answer), NotesError::OpenUnsaved);
+    assert_eq!(n.read("r.md"), "본문\n쓰던 글!");
+    Ok(())
+}

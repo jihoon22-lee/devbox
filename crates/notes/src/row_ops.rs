@@ -155,8 +155,7 @@ impl Wanted<'_> {
         let id = self.id.as_deref().ok_or(NotesError::Scanning)?;
         // Also for a value that was there already: the answer names the row.
         if self.row != Some(id) {
-            let named = Put::Bare(format!("{}/{id}", self.database));
-            new = set(&new, ROW_KEY, &named).map_err(refused)?;
+            new = set(&new, ROW_KEY, &row_name(self.database, id)).map_err(refused)?;
         }
         Ok(new)
     }
@@ -316,6 +315,11 @@ fn unused(rows: &[IndexedRow], path: &str, shown: Option<&str>) -> String {
     free(&id, |id| used.contains(id))
 }
 
+/// The value of `devbox-row`.
+pub(crate) fn row_name(database: &str, row: &str) -> Put {
+    Put::Bare(format!("{database}/{row}"))
+}
+
 pub(crate) fn changed(what: ChangedPart) -> Fail<NotesError> {
     let current = None;
     NotesError::StateChanged { what, current }.into()
@@ -325,7 +329,7 @@ fn front(problem: FrontProblem) -> Fail<NotesError> {
     NotesError::FrontProblem { problem }.into()
 }
 
-fn refused(refused: Refused) -> Fail<NotesError> {
+pub(crate) fn refused(refused: Refused) -> Fail<NotesError> {
     front(match refused {
         Refused::Open => FrontProblem::Open,
         Refused::TooLarge => FrontProblem::TooLarge,

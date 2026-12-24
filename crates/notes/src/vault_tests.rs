@@ -212,6 +212,7 @@ async fn create_names_from_the_title_renders_templates_and_never_replaces() -> T
         .await
         .map_err(|e| format!("{e:?}"))?;
     assert_eq!(templates.items[0].name, "daily");
+    assert_eq!(templates.folder, "templates");
     let missing = n.svc.create(create(Some("nope"))).await;
     assert!(matches!(
         domain(missing),

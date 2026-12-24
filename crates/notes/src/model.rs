@@ -5,7 +5,7 @@ use ts_rs::TS;
 
 use crate::cell_types::ValueProblem;
 use crate::database_index::RowProblem;
-use crate::database_model::{ChangedPart, FrontProblem};
+use crate::database_model::{ChangedPart, FrontProblem, SeenValue};
 use crate::definition::DefinitionProblem;
 use crate::properties::CellValue;
 
@@ -178,6 +178,9 @@ pub struct TemplateItem {
 #[serde(deny_unknown_fields)]
 pub struct Templates {
     pub items: Vec<TemplateItem>,
+    /// The folder that holds them. What is below it is neither a database nor a row.
+    #[serde(default)]
+    pub folder: String,
 }
 
 /// Published when the index changed, the tree's completeness flipped or `databases` is true,
@@ -242,6 +245,12 @@ domain_error! {
         DefinitionProblem { problem: DefinitionProblem } = "notes.definition_problem",
         // The names of the boards that group by the property.
         FieldInUse { views: Vec<String> } = "notes.field_in_use",
+        // The page or the note that has the ID, and the next one that nothing has.
+        IdTaken { path: String, free: String } = "notes.id_taken",
+        // They would be the row's, and the user has not seen them like this.
+        RowHasValues { values: Vec<SeenValue> } = "notes.row_has_values",
+        // The ID that the note's `devbox-row` names, else what is written there.
+        AlreadyRow { database: String } = "notes.already_row",
         TooLarge { limit: u64 } = "notes.too_large",
         OpenUnsaved = "notes.open_unsaved",
         SummaryBroken = "notes.summary_broken",

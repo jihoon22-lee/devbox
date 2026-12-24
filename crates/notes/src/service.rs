@@ -413,7 +413,8 @@ impl NotesService {
             })
             .take(MAX_ROWS)
             .collect();
-        Ok(Templates { items })
+        let folder = self.s.settings.templates_folder.clone();
+        Ok(Templates { items, folder })
     }
     /// Index title of a note (tests and later tasks).
     pub async fn title(&self, path: &str) -> R<Option<String>> {
