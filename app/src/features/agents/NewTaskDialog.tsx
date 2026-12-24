@@ -201,7 +201,7 @@ function NewTaskForm({
             <Button
               variant="primary"
               disabled={!ready || starting || trust.pending || ask.asking}
-              onClick={() => void submit()}
+              onClick={keys.submit}
             >
               {starting ? "시작 중…" : "시작"}
             </Button>

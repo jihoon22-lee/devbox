@@ -85,9 +85,15 @@ export function composeKeys(does: {
     waiting = undefined;
   };
   const submit = () => {
-    if (waiting !== undefined) return;
-    if (composing) waiting = "composition";
-    else does.send();
+    if (composing) {
+      waiting ??= "composition";
+      return;
+    }
+    // Its task is on the way.
+    if (waiting !== undefined && waiting !== "composition") return;
+    // No composition is open, so nothing would end this wait.
+    waiting = undefined;
+    does.send();
   };
   return {
     down(event) {
@@ -101,7 +107,8 @@ export function composeKeys(does: {
         press: presses.get(key),
       });
       if (key === "Enter" && busy) {
-        if (!event.repeat) presses.set(key, "composed");
+        // A repeat keeps what the key has done already.
+        if (!event.repeat || !presses.has(key)) presses.set(key, "composed");
       } else if (act === "newline" || act === "send" || act === "pick") presses.set(key, act);
       if (act === "send") {
         if (busy) waiting ??= "composition";

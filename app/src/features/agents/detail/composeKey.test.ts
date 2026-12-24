@@ -169,6 +169,30 @@ test("a send pressed during a composition goes once, in the task after it", asyn
   expect(one.done.send).toBe(1);
 });
 
+test("a wait with no open composition does not hold back the next send", () => {
+  for (const press of ["key", "button"] as const) {
+    const one = box();
+    // An Enter the input method takes while no composition is open.
+    one.down({ ...held, ...ctrl });
+    one.keys.up(enter);
+    if (press === "key") one.down({ ...enter, ...ctrl });
+    else one.keys.submit();
+    expect(one.done.send).toBe(1);
+    one.keys.compositionEnd();
+    settle();
+    expect(one.done.send).toBe(1);
+  }
+});
+
+test("a composing Enter that begins as a repeat is spent on the composition too", () => {
+  const one = box({ enterSends: true });
+  one.keys.compositionStart();
+  one.down({ ...held, repeat: true });
+  one.keys.compositionEnd();
+  expect(one.down(enter)).toEqual({ act: "none", prevent: true });
+  expect(one.done.send).toBe(0);
+});
+
 test("a_held_enter_acts_once", () => {
   for (const [now, did] of [
     [{}, only({ send: 1 })],
