@@ -142,7 +142,7 @@ impl Session {
             dialogs.close(step, &turn.id);
         }
         let last = success.then(|| line.read::<Answered>().data.text).flatten();
-        talk.recover(step, last.as_deref());
+        talk.recover(step, last.as_deref(), false, false);
         pipe.ask(step, Why::Stats, "get_session_stats", json!({}));
         // The line that took a steer out of the queue may be among the lost ones.
         if talk.handed.any() && !pipe.waits(|why| *why == Why::Queue) {

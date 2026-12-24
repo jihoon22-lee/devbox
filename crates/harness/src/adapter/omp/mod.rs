@@ -7,6 +7,7 @@ mod items;
 mod launch;
 mod open;
 mod own;
+mod recover;
 mod stop;
 pub mod trust;
 mod turn;
@@ -19,9 +20,13 @@ mod form_tests;
 #[cfg(test)]
 mod item_tests;
 #[cfg(test)]
+mod left_tests;
+#[cfg(test)]
 mod open_tests;
 #[cfg(test)]
 mod own_tests;
+#[cfg(test)]
+mod recover_tests;
 #[cfg(test)]
 mod steer_tests;
 #[cfg(test)]
@@ -35,7 +40,8 @@ mod work_tests;
 
 use super::rpc::Complaint;
 use super::rpc::dialogs::Dialogs;
-use super::rpc::pipe::Pipe;
+use super::rpc::left::Left;
+use super::rpc::pipe::{Pipe, Why};
 use super::rpc::settings::Settings;
 use super::rpc::talk::Talk;
 use super::{
@@ -202,6 +208,14 @@ struct State {
     asking: BTreeSet<String>,
     #[serde(default)]
     runs: turn::Runs,
+    /// The id of the conversation that was opened.
+    #[serde(default)]
+    session: String,
+    /// Instructions without a turn that the next state finishes.
+    #[serde(default)]
+    unfinished: Vec<String>,
+    #[serde(default)]
+    left: Option<Left>,
     /// The input of the tool is being closed.
     #[serde(default)]
     closed: bool,
@@ -230,6 +244,9 @@ impl State {
             rights: approval::Rights::default(),
             asking: BTreeSet::new(),
             runs: turn::Runs::default(),
+            session: String::new(),
+            unfinished: Vec::new(),
+            left: None,
             closed: false,
         }
     }
@@ -240,6 +257,10 @@ pub(super) struct Session(State);
 impl Adapter for Session {
     fn step(&mut self, input: Input<'_>) -> Step {
         let mut step = Step::default();
+        if self.0.left.is_some() {
+            self.after_leaving(&mut step, input);
+            return step;
+        }
         let turn = self.turn_id();
         match input {
             Input::Started => self.start(&mut step),
@@ -303,17 +324,26 @@ impl Adapter for Session {
                 step.process = Some(ProcessStep::CloseInput);
             }
             Input::Ended { .. } => self.ended(&mut step),
-            Input::Lost | Input::TooLong { .. } | Input::Wake => {}
+            Input::Lost
+            | Input::TooLong {
+                stream: Stream::Out,
+            } => self.lost(&mut step),
+            Input::TooLong {
+                stream: Stream::Err,
+            }
+            | Input::Wake => {}
         }
         if let Some(turn) = turn.filter(|turn| self.turn_id().as_ref() != Some(turn)) {
             self.0.dialogs.over(&mut step, &self.0.pipe, &turn);
             self.0.asking.clear();
+            // Its answer must not end a later turn.
+            self.0.pipe.give_up(|why| *why == Why::LastText);
         }
         step
     }
 
     fn wake(&self) -> Option<Duration> {
-        None
+        self.0.left.and_then(Left::wait)
     }
 
     fn save(&self) -> Saved {
@@ -331,14 +361,17 @@ impl Session {
         self.0.talk.turn.as_ref().map(|turn| turn.id.clone())
     }
 
-    fn not_written(&mut self, step: &mut Step, id: u64) {
-        self.0.pipe.not_written(id, step);
-        // The answer of a request that is closed must not open it again.
-        let dialogs = &self.0.dialogs;
-        step.events.retain(|event| match event {
-            Event::AnswerFailed { request, .. } => dialogs.is_open(request),
+    /// Takes out the failed answers of requests that are closed, which would open them again.
+    fn of_open_requests(&self, events: &mut Vec<Event>) {
+        events.retain(|event| match event {
+            Event::AnswerFailed { request, .. } => self.0.dialogs.is_open(request),
             _ => true,
         });
+    }
+
+    fn not_written(&mut self, step: &mut Step, id: u64) {
+        self.0.pipe.not_written(id, step);
+        self.of_open_requests(&mut step.events);
         for event in &step.events {
             match event {
                 Event::SettingRefused { .. } => self.0.settings.forget(),

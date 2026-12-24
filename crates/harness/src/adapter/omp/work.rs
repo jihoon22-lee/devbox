@@ -157,6 +157,23 @@ impl Jobs {
         }
     }
 
+    /// Whether a command of this turn goes on in the background.
+    pub fn holds(&self, turn: &str) -> bool {
+        let of_turn = |job: &Job| job.command() && job.call.turn.as_deref() == Some(turn);
+        self.0.iter().any(of_turn)
+    }
+
+    /// The conversation is left: what goes on is not followed any more.
+    pub fn close(&mut self, step: &mut Step) {
+        let before = self.list();
+        for job in self.0.drain(..).filter(Job::command) {
+            let status = ItemStatus::Stopped;
+            let key = job.call.key;
+            step.events.push(Event::Closed { key, status });
+        }
+        self.changed(step, before);
+    }
+
     /// The kept call with this `short_id(toolCallId)`.
     pub fn call(&self, id: &str) -> Option<&Call> {
         let job = self.0.iter().rfind(|job| job.id == id)?;

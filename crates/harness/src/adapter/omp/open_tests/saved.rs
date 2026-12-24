@@ -119,7 +119,16 @@ fn a_saved_state_without_a_later_field_still_loads() {
     ] {
         fed(&mut form_open, line);
     }
+    // A turn whose stop is on its way.
+    let mut stopping = Drive::ready(open());
+    stopping.told(state(FRESH));
+    fed(&mut stopping, json!({"type": "agent_start"}));
+    stopping.step(Input::Do(Command::Interrupt {
+        turn: "g1-t1".into(),
+    }));
+    assert!(stopping.adapter.save().state.contains(r#""stopping":true"#));
     for drive in [
+        stopping,
         before,
         after,
         failing,

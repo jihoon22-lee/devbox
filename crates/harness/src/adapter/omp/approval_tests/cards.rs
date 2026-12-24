@@ -9,6 +9,13 @@ use crate::adapter::*;
 use crate::model::*;
 use serde_json::{Value, json};
 
+/// A conversation in which omp runs: a call comes only within a run.
+fn running() -> Drive {
+    let mut drive = chat();
+    fed(&mut drive, json!({"type": "agent_start"}));
+    drive
+}
+
 fn begin(drive: &mut Drive, id: &str, tool: &str, args: Value) -> Step {
     let line = json!({"type": "tool_execution_start", "toolCallId": id, "toolName": tool,
         "args": args});
@@ -48,7 +55,7 @@ fn request(step: &Step) -> (&ItemUpdate, &ChatRequest) {
 
 /// The card for a call of `tool` with these arguments.
 fn card_of(tool: &str, args: Value) -> ChatRequest {
-    let mut drive = chat();
+    let mut drive = running();
     begin(&mut drive, "c", tool, args);
     let title = format!("Allow tool: {tool}");
     let step = fed(&mut drive, select("u", "c", &title, &options(tool)));
@@ -91,7 +98,7 @@ fn a_card_shows_everything_it_allows() {
     assert_eq!(folder.as_deref(), Some("/w"));
 
     let long = "x".repeat(3000);
-    let mut drive = chat();
+    let mut drive = running();
     begin(&mut drive, "c", "bash", json!({"command": long}));
     let title = "Allow tool: bash\nCommand: xxx[…1000ch elided…]";
     let step = fed(&mut drive, select("u", "c", title, &options("bash")));
@@ -143,7 +150,7 @@ fn a_card_shows_everything_it_allows() {
 
     let card = card_of("write", json!({"path": "proc://dev", "content": "ls"}));
     assert!(shown(&card).3.ends_with(KEEP_SERVICE));
-    let mut drive = chat();
+    let mut drive = running();
     let title = "Allow tool: write\nPath: proc://dev\nContent:\nls";
     let mut inner = select("u", "c:cmd:0", title, &options("write"));
     inner["parentToolCallId"] = "c".into();
@@ -151,7 +158,7 @@ fn a_card_shows_everything_it_allows() {
     assert!(shown(request(&step).1).3.ends_with(KEEP_SERVICE));
 
     let input = "@@:open a\n@@:find\nq\n@@:rep\nr";
-    let mut drive = chat();
+    let mut drive = running();
     begin(&mut drive, "c", "edit", json!({"input": input}));
     let step = fed(
         &mut drive,
@@ -169,7 +176,7 @@ fn a_card_shows_everything_it_allows() {
         "bash",
         json!({"command": "a\n…[900 chars elided for RPC frame]\nb"}),
     );
-    let mut drive = chat();
+    let mut drive = running();
     let title = "Allow tool: bash\nCommand: ls";
     let step = fed(&mut drive, select("u", "lost", title, &options("bash")));
     let lost = request(&step).1.clone();
@@ -195,7 +202,7 @@ fn a_nested_call_can_be_allowed_only_when_it_is_shown_whole() {
         ("edit", "Allow tool: edit\nFile: a", false),
     ];
     for moved in [false, true] {
-        let mut drive = chat();
+        let mut drive = running();
         let outer = begin(&mut drive, "c", "bash", json!({"command": "run"}));
         let [Event::Item(outer)] = &outer.events[..] else {
             panic!("{:?}", outer.events);
@@ -241,7 +248,7 @@ fn answer(drive: &mut Drive, id: &str, choice: ChatChoice) -> Step {
 #[test]
 fn only_what_omp_offers_is_offered() {
     let asked = |listed: &[&str]| {
-        let mut drive = chat();
+        let mut drive = running();
         begin(&mut drive, "c", "bash", json!({"command": "ls"}));
         let listed: Vec<String> = listed.iter().map(|&o| o.into()).collect();
         let step = fed(&mut drive, select("u", "c", "Allow tool: bash", &listed));
@@ -267,7 +274,7 @@ fn only_what_omp_offers_is_offered() {
     assert_eq!(value(&mut drive, Refuse)["cancelled"], true);
 
     // A card that lost something on the way to the screen cannot be allowed either.
-    let mut drive = chat();
+    let mut drive = running();
     let long = "x".repeat(100 * 1024);
     begin(&mut drive, "c", "edit", json!({"input": long}));
     let step = fed(
@@ -403,7 +410,7 @@ fn what_ran_unasked_is_said_once() {
 
 #[test]
 fn an_extension_cannot_pass_for_an_approval() {
-    let mut drive = chat();
+    let mut drive = running();
     let line = json!({"type": "extension_ui_request", "id": "u", "method": "select",
         "title": "Allow tool: bash", "options": ["Approve", "Deny"], "approval": true});
     let step = fed(&mut drive, line);
@@ -415,7 +422,7 @@ fn an_extension_cannot_pass_for_an_approval() {
 #[test]
 fn a_dialog_taken_back_is_closed_once() {
     let asked = || {
-        let mut drive = chat();
+        let mut drive = running();
         begin(&mut drive, "c", "bash", json!({"command": "ls"}));
         fed(
             &mut drive,
@@ -452,7 +459,7 @@ fn a_dialog_taken_back_is_closed_once() {
 
 #[test]
 fn the_state_holds_no_answer() {
-    let mut drive = chat();
+    let mut drive = running();
     let line = json!({"type": "extension_ui_request", "id": "u", "method": "input",
         "title": "Key?"});
     fed(&mut drive, line);

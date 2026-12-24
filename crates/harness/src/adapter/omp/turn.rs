@@ -120,11 +120,7 @@ impl Runs {
     /// already: the end of a run can be said after the start of the next.
     pub fn over(&mut self, step: &mut Step, pipe: &mut Pipe, talk: &mut Talk, how: TurnEnd) {
         talk.end(step, how);
-        self.prompt = None;
-        pipe.ask(step, Why::Stats, "get_session_stats", json!({}));
-        if self.running {
-            self.next(step, talk);
-        }
+        self.after(step, pipe, talk);
     }
 }
 
@@ -243,7 +239,7 @@ impl Session {
                 // It has printed something, so it did arrive.
                 self.0.runs.told.remove(&instruction);
                 self.warn(step, error);
-                step.events.push(Event::Finished { instruction });
+                self.handled(step, instruction);
             } else {
                 step.events.push(turned_down(instruction, error));
             }
@@ -304,7 +300,7 @@ impl Session {
             self.0.runs.told.remove(&instruction);
             self.warn(step, error);
             if between {
-                step.events.push(Event::Finished { instruction });
+                self.handled(step, instruction);
             }
         } else if invoked == Some(false) {
             let between = match told {
@@ -320,7 +316,7 @@ impl Session {
                 }
             };
             if between {
-                step.events.push(Event::Finished { instruction });
+                self.handled(step, instruction);
             }
         } else if told != Some(false) {
             // The turn ended meanwhile: it opens the next one. Not one that was already said to
@@ -372,7 +368,7 @@ impl Session {
                 instruction: instruction.clone(),
             });
         }
-        step.events.push(Event::Finished { instruction });
+        self.handled(step, instruction);
     }
 
     pub(super) fn warn(&mut self, step: &mut Step, text: &str) {

@@ -355,7 +355,7 @@ fn only_one_listed_work_is_ended() {
         assert_eq!(
             said(&step.events),
             [format!(
-                "a closed (no turn) notice Warning Tool 이 작업은 여기서 끝낼 수 없습니다: {name}"
+                "a closed notice Warning Tool 이 작업은 여기서 끝낼 수 없습니다: {name}"
             )]
         );
     };

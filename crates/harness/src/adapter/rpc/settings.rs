@@ -35,6 +35,12 @@ pub struct ToolState {
     pub is_streaming: bool,
     #[serde(deserialize_with = "odd")]
     pub is_compacting: bool,
+    /// Nothing is left to run and no background work waits. Only Oh My Pi says it.
+    #[serde(deserialize_with = "odd")]
+    pub is_settled: bool,
+    /// Only Oh My Pi says it.
+    #[serde(deserialize_with = "odd")]
+    pub has_pending_async_work: bool,
     #[serde(deserialize_with = "odd")]
     model: Option<Named>,
     /// What was set, such as `auto`; only Oh My Pi says it.

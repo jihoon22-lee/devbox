@@ -9,6 +9,13 @@ use serde_json::{Value, json};
 
 const WORK: &str = "/fixture/1/a/b/work";
 
+/// A conversation in which omp runs: a call comes only within a run.
+fn running() -> Drive {
+    let mut drive = chat();
+    fed(&mut drive, json!({"type": "agent_start"}));
+    drive
+}
+
 fn started(drive: &mut Drive, name: &str, args: Value) -> Vec<Event> {
     let line = json!({"type": "tool_execution_start", "toolCallId": name, "toolName": name,
         "args": args});
@@ -31,7 +38,7 @@ fn body(events: &[Event]) -> &ChatItemBody {
 
 #[test]
 fn what_a_tool_did_is_not_shown_as_something_else() {
-    let mut drive = chat();
+    let mut drive = running();
     let events = started(&mut drive, "bash", json!({"command": "echo a\rls"}));
     let ChatItemBody::Command {
         command, folder, ..
@@ -91,7 +98,7 @@ fn numbered_lines_become_a_diff() {
     );
     // A change of nothing but the line ending does not look like none.
     assert_eq!(numbered("-1|a\r\n+1|a"), "@@ -1,1 +1,1 @@\n-a\r\n+a\n");
-    let mut drive = chat();
+    let mut drive = running();
     started(&mut drive, "edit", json!({"input": "@@:open a.txt"}));
     let events = ended(
         &mut drive,
@@ -311,7 +318,7 @@ fn each_call_reads_as_recorded() {
 
 #[test]
 fn a_failed_edit_says_why() {
-    let mut drive = chat();
+    let mut drive = running();
     let input = json!({"input": "@@:open a.txt\n@@:find\nx"});
     started(&mut drive, "edit", input);
     let line = json!({"type": "tool_execution_end", "toolCallId": "edit", "toolName": "edit",
@@ -330,7 +337,7 @@ fn a_failed_edit_says_why() {
 
 #[test]
 fn an_open_call_is_closed_by_its_message() {
-    let mut drive = chat();
+    let mut drive = running();
     fed(&mut drive, recorded("edit", 26));
     let events = fed(&mut drive, recorded("edit", 30)).events;
     let mut other = chat();
@@ -342,7 +349,7 @@ fn an_open_call_is_closed_by_its_message() {
 
 #[test]
 fn the_state_holds_nothing_that_was_said() {
-    let mut drive = chat();
+    let mut drive = running();
     super::turn_tests::read::instruct(&mut drive, "i1", "secret instruction");
     fed(&mut drive, json!({"type": "agent_start"}));
     let piece = json!({"type": "message_update", "assistantMessageEvent":

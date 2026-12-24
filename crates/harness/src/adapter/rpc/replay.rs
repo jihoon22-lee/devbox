@@ -39,6 +39,8 @@ pub(in crate::adapter) struct Replay {
     pub saved: Saved,
     /// The lines of the tool that the adapter took to be of a turn whose start never came.
     pub headless: Vec<usize>,
+    /// The lines at which the adapter asked how things went, as after lost lines.
+    pub asked_after: Vec<usize>,
 }
 
 impl Replay {
@@ -357,6 +359,9 @@ impl Run<'_> {
             let events = self.replay.events.entry(line).or_default();
             events.extend(step.events.clone());
         }
+        if !step.writes.is_empty() && self.asked_how() {
+            self.replay.asked_after.push(line);
+        }
         for write in &step.writes {
             let bytes = write.bytes.strip_suffix(b"\n").expect("a line feed");
             assert!(!bytes.contains(&b'\n'), "one line");
@@ -415,6 +420,10 @@ impl Run<'_> {
         }
         let mut msg = msg.clone();
         msg["id"] = sent["id"].clone();
+        // With a made-up opening the totals would name a conversation that was not opened.
+        if self.opening.is_none() && msg["command"] == "get_session_stats" {
+            msg["data"]["sessionId"] = self.asked.as_str().into();
+        }
         Some(msg)
     }
 }
@@ -460,6 +469,7 @@ pub(in crate::adapter) fn replay(family: Family, name: &str, play: &Play<'_>) ->
             args,
             saved,
             headless: Vec::new(),
+            asked_after: Vec::new(),
         },
         opening: opening(&lines).map(|(at, _)| at),
         lines,

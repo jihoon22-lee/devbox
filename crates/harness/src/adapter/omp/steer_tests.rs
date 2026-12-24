@@ -1,6 +1,6 @@
 //! Steers and compaction, against the recorded runs.
 
-use super::open_tests::{Drive, written};
+use super::open_tests::{Drive, FRESH, state, written};
 use super::turn_tests::read::{chat, command, fed, instruct, instruct_with, reads, response, told};
 use crate::adapter::*;
 use serde_json::{Value, json};
@@ -18,6 +18,19 @@ fn steer_with(drive: &mut Drive, id: &str, content: ChatContent) -> Step {
 
 fn steer(drive: &mut Drive, id: &str, text: &str) -> Step {
     steer_with(drive, id, ChatContent::Text { text: text.into() })
+}
+
+/// The events of `step` and, when it asks whether the conversation is still ours, of the answer.
+fn state_answered(drive: &mut Drive, step: &Step) -> Vec<Event> {
+    let mut events = step.events.clone();
+    for line in written(step) {
+        if line["type"] == "get_state" {
+            let answer = json!({"type": "response", "id": line["id"], "command": "get_state",
+                "success": true, "data": state(FRESH)});
+            events.extend(fed(drive, answer).events);
+        }
+    }
+    events
 }
 
 fn queued(texts: &[&str]) -> Value {
@@ -221,7 +234,8 @@ fn a_command_sent_as_a_steer_finishes_without_a_turn() {
     let finished = Event::Finished {
         instruction: "s1".into(),
     };
-    assert_eq!(fed(&mut drive, done).events, [finished]);
+    let step = fed(&mut drive, done);
+    assert_eq!(state_answered(&mut drive, &step), [finished]);
     drive.end();
 }
 
@@ -429,11 +443,13 @@ fn an_error_ends_an_instruction_by_what_was_already_said_of_it() {
             answer["success"] = false.into();
             answer["error"] = error.into();
         }
-        let mut events = fed(&mut drive, answer).events;
+        let step = fed(&mut drive, answer);
+        let mut events = state_answered(&mut drive, &step);
         if let Some(status) = result {
             let ended = json!({"type": "prompt_result", "id": written(&sent)[0]["id"],
                 "status": status, "error": {"message": "boom"}});
-            events = fed(&mut drive, ended).events;
+            let step = fed(&mut drive, ended);
+            events = state_answered(&mut drive, &step);
         }
         let mut keys = Default::default();
         let got: Vec<String> = events.iter().filter_map(|e| told(e, &mut keys)).collect();

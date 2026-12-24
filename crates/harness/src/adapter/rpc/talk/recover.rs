@@ -47,7 +47,10 @@ impl Talk {
     }
 
     /// Ends a turn whose end was lost. `last` is the text of the tool's last answer.
-    pub fn recover(&mut self, step: &mut Step, last: Option<&str>) {
+    /// `emptied`: nothing stands in the tool's queue any more, so what waited there is accepted
+    /// before the end. `kept`: a command of the turn goes on in the background and stays open,
+    /// so the end is not a quiet one.
+    pub fn recover(&mut self, step: &mut Step, last: Option<&str>, emptied: bool, kept: bool) {
         let Some(stopping) = self.turn.as_ref().map(|turn| turn.stopping) else {
             return;
         };
@@ -61,10 +64,14 @@ impl Talk {
         if stopping {
             let rest = self.handed.rest();
             self.unsure(step, rest);
+        } else if emptied {
+            for instruction in self.handed.rest() {
+                step.events.push(Event::Accepted { instruction });
+            }
         }
         let how = if stopping {
             TurnEnd::Interrupted
-        } else if self.failed.is_some() {
+        } else if kept || self.failed.is_some() {
             self.outcome()
         } else {
             // It ended, and how was not heard.

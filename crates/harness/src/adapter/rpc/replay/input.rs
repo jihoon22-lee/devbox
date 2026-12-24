@@ -3,6 +3,7 @@
 
 use super::{Run, text};
 use crate::adapter::rpc::dialogs::{Dialogs, Reply};
+use crate::adapter::rpc::pipe::Pipe;
 use crate::adapter::rpc::talk::Talk;
 use crate::adapter::rpc::wire::Line;
 use crate::adapter::*;
@@ -35,6 +36,13 @@ impl Run<'_> {
         let state: Value = serde_json::from_str(&self.adapter.save().state).expect("a state");
         let talk: Talk = serde_json::from_value(state["talk"].clone()).expect("the talk");
         Line::parse(bytes).is_some_and(|line| talk.headless(&line))
+    }
+
+    /// Whether a state asked because lines were lost waits for its answer.
+    pub(super) fn asked_how(&self) -> bool {
+        let state: Value = serde_json::from_str(&self.adapter.save().state).expect("a state");
+        let pipe: Pipe = serde_json::from_value(state["pipe"].clone()).expect("the pipe");
+        pipe.lost_state().is_some()
     }
 
     /// Gives `Wake` when the gap before this line is as long as the adapter asked for. Gives the

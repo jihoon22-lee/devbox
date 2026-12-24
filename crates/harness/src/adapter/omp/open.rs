@@ -186,6 +186,7 @@ impl Session {
         match line.kind.as_str() {
             "ready" if opening && !self.0.ready => self.ready(step, &line.read()),
             "response" => self.response(step, &line),
+            "session_settled" if !opening => self.settled(step),
             "available_commands_update" => self.commands(step, line.read::<Commands>().commands),
             "extension_ui_request" if opening => self.asked_early(step, &line.read()),
             "notice" if opening => self.noticed_early(step, line.read()),
@@ -212,7 +213,10 @@ impl Session {
                 let told: Told = line.read();
                 self.notice(step, &told.level, &told.message);
             }
-            _ if !opening => self.talked(step, &line),
+            _ if !opening => {
+                self.before(step, &line);
+                self.talked(step, &line);
+            }
             _ => {}
         }
     }
@@ -293,6 +297,11 @@ impl Session {
             return;
         };
         let error = (!head.success).then_some(head.error.as_str());
+        let of_the_conversation = matches!(why, Why::Stats)
+            || matches!(why, Why::State { after } if after != After::Open);
+        if of_the_conversation && head.success && self.moved(step, line) {
+            return;
+        }
         match why {
             Why::State { after } => {
                 let state = head.success.then(|| data::<ToolState>(line));
@@ -301,6 +310,12 @@ impl Session {
                 } else {
                     let (settings, pipe) = (&mut self.0.settings, &mut self.0.pipe);
                     settings.told(step, pipe, after, state.as_ref());
+                    if let Some(state) = state {
+                        self.still_ours(step);
+                        if after == After::Lost {
+                            self.found(step, &state);
+                        }
+                    }
                 }
             }
             Why::Model { .. } | Why::Effort { .. } => {
@@ -320,6 +335,7 @@ impl Session {
                 self.steered(step, number, instruction, line, error);
             }
             Why::Compact => self.compacted(step, error),
+            Why::LastText => self.last_said(step, line, head.success),
             Why::Stop { turn } => self.stopped(step, turn, line, error),
             Why::EndWork { .. } => {
                 if let Some(error) = error {
@@ -341,6 +357,7 @@ impl Session {
         };
         self.0.phase = Phase::Opened;
         self.0.complaint = Default::default();
+        self.0.session = state.session_id.clone();
         step.events.push(Event::Opened {
             conversation,
             version: None,
