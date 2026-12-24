@@ -8,6 +8,8 @@
 //! `SettingRefused` only while a `Set` waits.
 
 mod checkout;
+#[cfg(test)]
+mod checkout_tests;
 pub mod claude;
 pub mod codex;
 mod diff;

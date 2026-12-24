@@ -2,16 +2,16 @@
 //! so a file missed here is a program that runs unasked. Found by the layout of the folders
 //! alone: git is not called.
 
+use super::command::named;
 use super::config_folder;
-use crate::adapter::checkout::{
-    Seen, is_file, main_checkout, pointed, present, seen, through_proc,
-};
+use super::git::GitWays;
+use crate::adapter::checkout::{Seen, is_file, present, seen, through_proc};
 use crate::adapter::{Place, TrustFiles};
 use std::collections::{BTreeSet, VecDeque};
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 /// Of folder entries, in one call.
 const MAX_ENTRIES: usize = 10_000;
@@ -61,9 +61,8 @@ pub(super) fn files_within(place: &Place<'_>, max_entries: usize) -> io::Result<
     }
     if let Some(root) = root {
         let git = GitWays::of(root)?;
-        let file = root.join(".git");
-        if (git.unsure || git.proc) && is_file(&file)? {
-            search.found.insert(file);
+        if git.unsure || git.proc {
+            search.found.insert(root.join(".git"));
         }
         let (mut mains, mut others) = (git.mains, BTreeSet::new());
         for common in git.commons {
@@ -72,11 +71,6 @@ pub(super) fn files_within(place: &Place<'_>, max_entries: usize) -> io::Result<
             } else {
                 others.insert(common);
             }
-        }
-        // Also the checkout that only points at its common folder, whatever that one is called.
-        // Through `/proc` it would be looked for in the daemon's place.
-        if !git.proc {
-            mains.extend(main_checkout(root)?);
         }
         for &folder in &folders {
             let Ok(below) = folder.strip_prefix(root) else {
@@ -108,99 +102,15 @@ fn root_of(folder: &Path) -> io::Result<Option<&Path>> {
         if through_proc(&git)? {
             return Err(io::Error::other(".git is reached through /proc"));
         }
-        if present(fs::metadata(git))?.is_some() {
+        if let Some(meta) = present(fs::metadata(git))? {
+            // Anything else would stand for a top here and hide the repository above.
+            if !meta.is_file() && !meta.is_dir() {
+                return Err(io::Error::other(".git is neither a file nor a folder"));
+            }
             return Ok(Some(folder));
         }
     }
     Ok(None)
-}
-
-/// Where the `.git` file of a top leads, and whether the tool could be led elsewhere.
-#[derive(Default)]
-struct GitWays {
-    /// The common git folder under every name the tool may go by.
-    commons: BTreeSet<PathBuf>,
-    /// A way does not end in one real folder, whether it is taken as written or cleaned first.
-    unsure: bool,
-    /// A way passes through `/proc`.
-    proc: bool,
-    /// Folders whose `.git` points at the common folder beside it.
-    mains: BTreeSet<PathBuf>,
-}
-
-impl GitWays {
-    fn of(root: &Path) -> io::Result<Self> {
-        let mut git = Self::default();
-        let Some(gitdir) = pointed(root)? else {
-            return Ok(git);
-        };
-        for gitdir in git.ways(&gitdir)? {
-            let file = gitdir.join("commondir");
-            if git.passes_proc(&file)? {
-                continue;
-            }
-            let Some(common) = present(fs::read_to_string(file))? else {
-                continue;
-            };
-            for common in git.ways(&gitdir.join(common.trim()))? {
-                git.commons.insert(plain(&common));
-                git.commons.extend(present(fs::canonicalize(common))?);
-            }
-        }
-        // The `.git` beside a common folder says whether that is the main checkout.
-        for common in git.commons.clone() {
-            let Some(folder) = common.parent() else {
-                continue;
-            };
-            if git.passes_proc(&folder.join(".git"))? {
-                continue;
-            }
-            let Some(target) = pointed(folder)? else {
-                continue;
-            };
-            let real = present(fs::canonicalize(&common))?;
-            for way in git.ways(&target)? {
-                if real.is_some() && present(fs::canonicalize(way))? == real {
-                    git.mains.insert(folder.to_owned());
-                }
-            }
-        }
-        Ok(git)
-    }
-
-    fn passes_proc(&mut self, path: &Path) -> io::Result<bool> {
-        let passes = through_proc(path)?;
-        self.proc |= passes;
-        Ok(passes)
-    }
-
-    /// `path` as written and cleaned of `.` and `..`, those of the two that can be followed here.
-    fn ways(&mut self, path: &Path) -> io::Result<Vec<PathBuf>> {
-        let (mut open, mut ends) = (Vec::new(), Vec::new());
-        for way in [path.to_owned(), plain(path)] {
-            if !self.passes_proc(&way)? {
-                ends.push(present(fs::canonicalize(&way))?);
-                open.push(way);
-            }
-        }
-        self.unsure |= !matches!(&ends[..], [Some(a), Some(b)] if a == b && a.is_dir());
-        Ok(open)
-    }
-}
-
-/// The path as written, without `.` and `..`.
-fn plain(path: &Path) -> PathBuf {
-    let mut plain = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                plain.pop();
-            }
-            part => plain.push(part),
-        }
-    }
-    plain
 }
 
 struct Search {
@@ -330,123 +240,4 @@ impl Search {
         paths.sort();
         Ok(paths)
     }
-}
-
-/// What the profile's command takes from the opened folder. `--setting-sources user` does not
-/// leave that out.
-struct Named {
-    any: bool,
-    /// Those of them that are there.
-    there: Vec<PathBuf>,
-}
-
-fn named(place: &Place<'_>) -> io::Result<Named> {
-    let folder = fs::canonicalize(place.folder)?;
-    let mut named = Named {
-        any: false,
-        there: Vec::new(),
-    };
-    // Split twice and both counted: plain words still find an option inside a quoted command,
-    // a shell's words keep a path with a space whole.
-    let plain = place.command.split_whitespace().map(bare).collect();
-    for words in [plain, shell_words(place.command)] {
-        for value in values(&words) {
-            // JSON written out names no file.
-            if value.is_empty() || value.starts_with('{') {
-                continue;
-            }
-            let below = |starts: [&str; 2]| {
-                starts
-                    .into_iter()
-                    .find_map(|start| value.strip_prefix(start))
-                    .map(|below| below.trim_start_matches('/'))
-            };
-            let (start, rest) = if let Some(rest) = below(["$PWD/", "${PWD}/"]) {
-                (place.folder, rest)
-            } else if let Some(rest) = below(["$HOME/", "${HOME}/"]) {
-                (place.home, rest)
-            } else if let Some(rest) = value.strip_prefix("~/") {
-                (place.home, rest.trim_start_matches('/'))
-            } else {
-                (place.folder, value.as_str())
-            };
-            // What a variable or a command stands for cannot be known, so the user is asked.
-            if rest.contains(['$', '`']) {
-                named.any = true;
-                let written = value.trim_start_matches('/');
-                named.there.push(place.folder.join(written));
-                continue;
-            }
-            // A value that is absolute by itself replaces `start`.
-            let path = start.join(rest);
-            // A way with any step inside the folder is one the folder can steer. A relative value
-            // always has one.
-            let inside = path.ancestors().any(|step| {
-                fs::canonicalize(step)
-                    .unwrap_or_else(|_| step.to_owned())
-                    .starts_with(&folder)
-            });
-            if !inside {
-                continue;
-            }
-            named.any = true;
-            if seen(&path)? != Seen::Absent {
-                named.there.push(path);
-            }
-        }
-    }
-    Ok(named)
-}
-
-fn bare(word: &str) -> String {
-    word.trim_matches(['\'', '"']).to_owned()
-}
-
-/// The words as a shell reads quotes and backslashes.
-fn shell_words(command: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut word: Option<String> = None;
-    let mut open = None;
-    let mut chars = command.chars();
-    while let Some(c) = chars.next() {
-        match (open, c) {
-            (Some(quote), _) if c == quote => open = None,
-            (None, '\'' | '"') => {
-                open = Some(c);
-                word.get_or_insert_default();
-            }
-            (None | Some('"'), '\\') => word.get_or_insert_default().extend(chars.next()),
-            (None, _) if c.is_whitespace() => words.extend(word.take()),
-            _ => word.get_or_insert_default().push(c),
-        }
-    }
-    words.extend(word);
-    words
-}
-
-/// The values of the options that name files the tool reads with any `--setting-sources`.
-fn values(words: &[String]) -> Vec<String> {
-    let mut values = Vec::new();
-    for (at, word) in words.iter().enumerate() {
-        let (option, attached) = match word.split_once('=') {
-            Some((option, value)) => (option, Some(bare(value))),
-            None => (word.as_str(), None),
-        };
-        let many = match option {
-            "--mcp-config" => true,
-            "--settings" | "--plugin-dir" => false,
-            _ => continue,
-        };
-        let following = words[at + 1..]
-            .iter()
-            .take_while(|next| !many || !next.starts_with('-'))
-            .take(match (many, &attached) {
-                (true, _) => usize::MAX,
-                (false, None) => 1,
-                (false, Some(_)) => 0,
-            });
-        values.extend(following.cloned());
-        values.extend(attached);
-    }
-    values
 }

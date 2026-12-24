@@ -1,5 +1,7 @@
 //! Claude Code: JSON lines over pipes, one conversation per process.
 
+mod command;
+mod git;
 mod guard;
 mod items;
 mod open;
@@ -30,6 +32,8 @@ mod requests_tests;
 mod settings_tests;
 #[cfg(test)]
 mod trust_tests;
+#[cfg(test)]
+mod trust_text_tests;
 #[cfg(test)]
 mod turn_tests;
 
