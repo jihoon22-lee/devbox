@@ -41,6 +41,10 @@
 .markdown ol {
   padding-left: var(--space-6);
 }
+/* Numbers stand left of the items, and the chunk paints nothing outside its box. */
+.markdown ol {
+  padding-left: max(var(--space-6), calc(var(--digits, 1) * 1ch + 1.5ch));
+}
 .markdown li > p {
   margin: var(--space-1) 0;
 }
@@ -50,6 +54,7 @@
   color: var(--fg-muted);
 }
 .soft p,
+.soft li,
 .soft h3,
 .soft h4,
 .soft h5,

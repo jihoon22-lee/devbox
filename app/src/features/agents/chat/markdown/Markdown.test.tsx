@@ -1,6 +1,10 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatItemBody } from "../../../../rpc/gen/rpc";
+import { useToasts } from "../../../../ui";
 import { RowBoundary } from "../RowBoundary";
 import * as blocks from "./Blocks";
 import { Markdown } from "./Markdown";
@@ -167,6 +171,14 @@ describe("Markdown", () => {
     ["[https://accounts.google.com/?next=evil.com](https://evil.com/)", { web: "https://evil.com/" }, "(evil.com)"],
     ["[a\u202eb &#x2067;`\u202ac`](https://e.x/)", { web: "https://e.x/" }, "ab c (e.x)"],
     ["[![badge](https://i.x/b.png) www.a.com](https://e.x/)", { web: "https://e.x/" }, "이미지: badge www.a.com (e.x)"],
+    [
+      "[https://google.com&sol;search&quest;q=x@evil.com/](https://google.com&amp;sol;search&amp;quest;q=x@evil.com/)",
+      { web: "https://google.com&sol;search&quest;q=x@evil.com/" },
+      "https://google.com&sol;search&quest;q=x@evil.com/",
+    ],
+    // A Cyrillic letter in place of the first one.
+    ["[https://\u0430pple.com/](https://\u0430pple.com/)", { web: "https://\u0430pple.com/" }, "(xn--pple-43d.com)"],
+    ["<https://\u0430pple.com/x>", { web: "https://\u0430pple.com/x" }, "(xn--pple-43d.com)"],
   ])("one_link_opens_one_address: %j", (text, opens, shown) => {
     const onPath = vi.fn();
     const { root, all } = draw(text, { onPath });
@@ -183,6 +195,35 @@ describe("Markdown", () => {
       expect(onPath).toHaveBeenCalledExactlyOnceWith(opens.path, opens.line);
       expect(external.openExternal).not.toHaveBeenCalled();
     }
+  });
+
+  it("says that a link did not open", async () => {
+    external.openExternal.mockRejectedValueOnce(new Error("no browser"));
+    useToasts.setState({ items: [] });
+    draw("[a](https://e.x/)");
+    await act(async () => fireEvent.click(screen.getByRole("link")));
+    expect(useToasts.getState().items).toMatchObject([
+      { tone: "danger", title: "브라우저를 열지 못했습니다", body: "https://e.x/" },
+    ]);
+  });
+
+  it("gives the numbers of a list room by their digits", () => {
+    const digits = (text: string) =>
+      draw(text)
+        .all("ol")
+        .map((list) => list.style.getPropertyValue("--digits"));
+    expect(digits("999. a\n1000. b")).toEqual(["4"]);
+    cleanup();
+    expect(digits("> 8. a\n> 9. b")).toEqual(["1"]);
+    cleanup();
+    // A list drawn in groups lines up up to 999.
+    expect(digits(Array.from({ length: 90 }, (_, i) => `${i + 1}. a`).join("\n"))).toEqual(["3", "3", "3"]);
+  });
+
+  it("keeps the line breaks of a plan in its task items too", () => {
+    // jsdom applies no module style sheet.
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "Markdown.module.css"), "utf8");
+    expect(css).toMatch(/\.soft li[,\s][^{}]*\{\s*white-space: pre-line;/);
   });
 
   it("continues the numbers of a long list and marks its chunks", () => {
@@ -252,7 +293,7 @@ it("a_long_closed_answer_lets_the_window_breathe", async () => {
       ),
   );
   expect(waiting).toBe(true);
-  await vi.waitFor(() => expect(view.container.querySelectorAll("li")).toHaveLength(count), {
+  await waitFor(() => expect(view.container.querySelectorAll("li")).toHaveLength(count), {
     timeout: 60_000,
     interval: 200,
   });

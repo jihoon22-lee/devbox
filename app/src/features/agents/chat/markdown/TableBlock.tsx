@@ -10,6 +10,9 @@ import type { Block } from "./read";
 /** Rows of one `tbody`, and of one parse of the rows that were not drawn at first. */
 const GROUP = 40;
 const STEP = 2000;
+/** More than this is not drawn as a table: every short row is filled up to the width of the head. */
+const COLUMNS = 200;
+const CELLS = 20_000;
 
 type Align = "left" | "center" | "right" | undefined;
 
@@ -69,8 +72,24 @@ const More = memo(function More({
   refs: Draw["refs"];
   onPath: Draw["onPath"];
 }) {
-  const rows = parser.parse(source).topNode.firstChild?.getChildren("TableRow") ?? [];
-  return <Rows rows={rows} aligns={aligns} draw={{ text: source, refs, onPath, table: true }} />;
+  const table = parser.parse(source).topNode.firstChild;
+  const rows = table?.getChildren("TableRow") ?? [];
+  // A line may end the table for the grammar: what follows it is shown as it is, in its place.
+  const after = source.slice(table?.to ?? 0).replace(/^\n/, "");
+  return (
+    <>
+      <Rows rows={rows} aligns={aligns} draw={{ text: source, refs, onPath, table: true }} />
+      {after && (
+        <tbody>
+          <tr>
+            <td colSpan={aligns.length}>
+              <div className={s.text}>{after}</div>
+            </td>
+          </tr>
+        </tbody>
+      )}
+    </>
+  );
 });
 
 const count = (value: number) => value.toLocaleString("ko-KR");
@@ -99,12 +118,18 @@ export function TableBlock({
   const [pressed, setShown] = useOpened(keep, 0);
   const shown = Math.min(pressed, lines.length);
   const remaining = (rest?.count ?? 0) - shown;
+  // How many rows may be drawn as cells, the head counted off.
+  const room = aligns.length > COLUMNS ? 0 : Math.floor(CELLS / Math.max(1, aligns.length)) - 1;
+  if (rows.length > room)
+    return <div className={s.text}>{text.slice(node.from, node.to) + (rest ? `\n${rest.text}` : "")}</div>;
+  const drawn = Math.min(shown, room - rows.length);
+  const asText = lines.slice(drawn, shown).join("\n");
   const headCells = head ? cellsOf(head) : [];
   const groups: SyntaxNode[][] = [];
   for (let at = 0; at < rows.length; at += GROUP) groups.push(rows.slice(at, at + GROUP));
   const more: string[] = [];
-  for (let at = 0; at < shown; at += GROUP)
-    more.push(`${headText}\n${lines.slice(at, Math.min(shown, at + GROUP)).join("\n")}`);
+  for (let at = 0; at < drawn; at += GROUP)
+    more.push(`${headText}\n${lines.slice(at, Math.min(drawn, at + GROUP)).join("\n")}`);
   return (
     <div className={s.block}>
       <div className={s.scroll}>
@@ -129,6 +154,7 @@ export function TableBlock({
           ))}
         </table>
       </div>
+      {asText && <div className={s.text}>{asText}</div>}
       {remaining > 0 && (
         <div className={s.head}>
           <span>

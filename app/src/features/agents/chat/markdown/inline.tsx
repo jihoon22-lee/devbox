@@ -3,6 +3,7 @@ import type { SyntaxNode } from "@lezer/common";
 import { decodeHTMLStrict } from "entities";
 import { Fragment, type ReactNode } from "react";
 import { openExternal } from "../../../../shell/external";
+import { useToasts } from "../../../../ui";
 import { paths, target } from "./links";
 import s from "./Markdown.module.css";
 import { type Refs, name as refName } from "./read";
@@ -44,11 +45,14 @@ function words(text: string, draw: Draw): ReactNode {
   );
 }
 
-/** What leads to `url`, showing `label`. `itself`: the label is the address. */
-function reference(url: string, label: ReactNode, itself: boolean, draw: Draw): ReactNode {
+/** What leads to `url`, showing `label`. `literal`: the label is the address, drawn as these characters. */
+function reference(url: string, label: ReactNode, literal: string | undefined, draw: Draw): ReactNode {
   const to = target(url);
   if (to.kind === "web") {
-    const open = () => void openExternal(to.href);
+    const open = () =>
+      void openExternal(to.href).catch(() =>
+        useToasts.getState().push({ tone: "danger", title: "브라우저를 열지 못했습니다", body: to.href }),
+      );
     return (
       // No href: a window that went to it would leave the app.
       <a
@@ -62,7 +66,8 @@ function reference(url: string, label: ReactNode, itself: boolean, draw: Draw): 
         }}
       >
         <bdi>{label}</bdi>
-        {!itself && (
+        {/* An address says where it leads only if the host that is opened can be read in it. */}
+        {!literal?.includes(to.host) && (
           <span className={s.host}>
             {" "}
             (<bdi>{to.host}</bdi>)
@@ -85,6 +90,12 @@ function reference(url: string, label: ReactNode, itself: boolean, draw: Draw): 
   );
 }
 
+/** An address shown as itself. */
+function itself(url: string, draw: Draw): ReactNode {
+  const drawn = url.replace(BIDI, "");
+  return reference(url, drawn, drawn === url ? drawn : undefined, draw);
+}
+
 /** A link or an image. Without an address and without a definition it stays as it was typed. */
 function link(node: SyntaxNode, draw: Draw, depth: number): ReactNode {
   const [open, close, paren] = node.getChildren("LinkMark");
@@ -102,10 +113,11 @@ function link(node: SyntaxNode, draw: Draw, depth: number): ReactNode {
   }
   if (node.name === "Image") {
     const label = `이미지: ${inner.replace(BIDI, "")}`;
-    return draw.inLink ? label : reference(to, label, false, draw);
+    return draw.inLink ? label : reference(to, label, undefined, draw);
   }
-  const label = inline(node, { ...draw, inLink: true }, depth, open.to, close.from);
-  return reference(to, label, inner === to && inner.search(BIDI) < 0, draw);
+  // A label that is the address is drawn as its characters: read as Markdown it could name another site.
+  if (inner === to) return itself(to, draw);
+  return reference(to, inline(node, { ...draw, inLink: true }, depth, open.to, close.from), undefined, draw);
 }
 
 function element(node: SyntaxNode, draw: Draw, depth: number, typed: boolean): ReactNode {
@@ -140,7 +152,7 @@ function element(node: SyntaxNode, draw: Draw, depth: number, typed: boolean): R
       if (!url) return shown(source(), draw);
       const found = draw.text.slice(url.from, url.to);
       if (draw.inLink) return shown(found, draw);
-      return reference(found, found.replace(BIDI, ""), found.search(BIDI) < 0, draw);
+      return itself(found, draw);
     }
     case "LinkTitle":
     case "TaskMarker":

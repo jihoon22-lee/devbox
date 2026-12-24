@@ -63,4 +63,39 @@ describe("TableBlock", () => {
     expect(rows(view.container)).toBe(5000);
     expect([...view.container.querySelectorAll("tbody tr td:first-child")].at(-1)?.textContent).toBe("4999");
   });
+
+  const cells = (container: HTMLElement) => container.querySelectorAll("td, th").length;
+  const wide = (columns: number, count: number) =>
+    `${"|h".repeat(columns)}|\n${"|-".repeat(columns)}|\n${Array.from({ length: count }, (_, i) => `|r${i}|\n`).join("")}`;
+
+  it.each([
+    ["too many columns", wide(201, 2)],
+    ["too many cells", wide(200, 200)],
+    ["thousands of columns", wide(2000, 200)],
+  ])("shows a table of %s as its source", (_, text) => {
+    const view = render(answer(text));
+    expect(cells(view.container)).toBe(0);
+    expect(view.container.textContent).toContain(text.trimEnd());
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("shows the source of the rows behind [모두 보기] that would be too many cells", () => {
+    const view = render(answer(wide(10, 2100)));
+    expect(cells(view.container)).toBe(2010);
+    fireEvent.click(screen.getByRole("button", { name: "모두 보기" }));
+    expect(cells(view.container)).toBeLessThanOrEqual(20_000);
+    expect(cells(view.container)).toBeGreaterThan(19_000);
+    for (const row of ["r0", "r1998", "r1999", "r2099"]) expect(view.container.textContent).toContain(row);
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("keeps every line of the rows when one of them ends the table for the grammar", () => {
+    const lines = Array.from({ length: 280 }, (_, i) => (i === 209 ? "<div> | n209." : `n${i}. | x`));
+    const view = render(answer(`a | b\n---|---\n${lines.join("\n")}\n`));
+    fireEvent.click(screen.getByRole("button", { name: "모두 보기" }));
+    const shown = view.container.textContent!;
+    const places = lines.map((_, i) => shown.indexOf(`n${i}.`));
+    expect(places.filter((place) => place < 0)).toEqual([]);
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+  });
 });

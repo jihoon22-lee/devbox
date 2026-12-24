@@ -110,14 +110,38 @@ describe("CodeBlock", () => {
     expect(pre(view.container).textContent).toBe(`/*\n${head}*/`);
   });
 
-  it("colours neither a very long line nor what follows line 5000", async () => {
+  it("gives the parser neither a very long line nor what follows it", async () => {
+    const parse = vi.spyOn(highlight, "parseCode");
     const long = `let a = "${"x".repeat(10_000)}";`;
-    const view = render(block({ info: "rs", code: `${long}\n${lines(5_001)}`, open: true }));
+    const view = render(block({ info: "rs", code: `${lines(3)}\n${long}\nlet z = 9;`, open: true }));
     await waitFor(() => expect(view.container.querySelector(".tok-keyword")).not.toBeNull());
-    expect(pre(view.container).textContent).toContain("let x5000 = 5000;");
-    const coloured = [...view.container.querySelectorAll(".tok-number")].map((span) => span.textContent);
-    expect(coloured).toContain("4998");
-    expect(coloured).not.toContain("5000");
-    expect(view.container.querySelector(".tok-string")).toBeNull();
+    view.rerender(block({ info: "rs", code: `${lines(3)}\n${long}\nlet z = 9;\nlet y = 8;`, open: true }));
+    expect(parse.mock.calls.map(([, code]) => code)).toEqual(parse.mock.calls.map(() => lines(3)));
+    expect(pre(view.container).textContent).toContain(long);
+  });
+
+  it("gives the parser nothing of a single very long line", async () => {
+    const parse = vi.spyOn(highlight, "parseCode");
+    const view = render(block({ info: "json", code: `[${"1,".repeat(20_000)}1]` }));
+    await waitFor(() => expect(parse).toHaveBeenCalled());
+    expect(parse.mock.calls.map(([, code]) => code.length)).toEqual([0]);
+    expect(view.container.querySelector('[class*="tok-"]')).toBeNull();
+  });
+
+  it("gives the parser at most 5000 lines and 200,000 characters", () => {
+    expect(highlight.colouredPart(lines(5_001))).toBe(lines(5_000));
+    const wide = Array.from({ length: 100 }, () => "y".repeat(9_999)).join("\n");
+    expect(highlight.colouredPart(wide)).toBe(wide.slice(0, 199_999));
+  });
+
+  it("goes on from the earlier parse when a block closes", async () => {
+    const parse = vi.spyOn(highlight, "parseCode");
+    const opened = new Map<string, unknown>();
+    const view = render(block({ info: "rs", code: lines(10), open: true }, opened));
+    await waitFor(() => expect(view.container.querySelector(".tok-keyword")).not.toBeNull());
+    view.rerender(block({ info: "rs", code: lines(10) }, opened));
+    const [first, closed] = parse.mock.results.slice(-2);
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(closed!.value).toBe(first!.value);
   });
 });

@@ -1,10 +1,10 @@
 // Draws the blocks of one chunk.
 import type { SyntaxNode } from "@lezer/common";
-import { createContext, Fragment, type ReactNode, useContext } from "react";
+import { type CSSProperties, createContext, Fragment, type ReactNode, useContext } from "react";
 import { CodeBlock } from "./CodeBlock";
 import { DEPTH, type Draw, inline } from "./inline";
 import s from "./Markdown.module.css";
-import type { Block } from "./read";
+import { type Block, startOf } from "./read";
 import { TableBlock } from "./TableBlock";
 
 /** The text of this chunk still grows. Read only by code and tables, so that nothing else is drawn when it ends. */
@@ -43,10 +43,16 @@ function content(node: SyntaxNode, place: Place, depth: number): ReactNode {
   return inline(node, place, depth, from, to);
 }
 
-const firstNumber = (list: SyntaxNode, text: string) => {
-  const mark = list.firstChild?.getChild("ListMark");
-  return mark ? Number.parseInt(text.slice(mark.from, mark.to), 10) : 1;
-};
+/** An ordered list with room for its numbers: a chunk clips what stands left of it. */
+function Ordered({ start, digits, children }: { start: number; digits: number; children: ReactNode }) {
+  return (
+    <ol start={start} style={{ "--digits": digits } as CSSProperties}>
+      {children}
+    </ol>
+  );
+}
+
+const digitsOf = (number: number) => String(number).length;
 
 const children = (node: SyntaxNode, place: Place, depth: number) => {
   const out: ReactNode[] = [];
@@ -75,8 +81,15 @@ function element(node: SyntaxNode, place: Place, depth: number): ReactNode {
       return <p>{content(node, place, depth)}</p>;
     case "BulletList":
       return <ul>{children(node, place, depth)}</ul>;
-    case "OrderedList":
-      return <ol start={firstNumber(node, place.text)}>{children(node, place, depth)}</ol>;
+    case "OrderedList": {
+      const start = startOf(node, place.text);
+      const items = node.getChildren("ListItem").length;
+      return (
+        <Ordered start={start} digits={digitsOf(start + items - 1)}>
+          {children(node, place, depth)}
+        </Ordered>
+      );
+    }
     case "ListItem":
       return <li>{children(node, place, depth)}</li>;
     case "Blockquote":
@@ -123,15 +136,15 @@ function element(node: SyntaxNode, place: Place, depth: number): ReactNode {
 
 /** The items of a list that is drawn in groups. */
 function Items({ block, place }: { block: Block & { kind: "items" }; place: Place }) {
-  const { list, items } = block;
+  const { list, items, start } = block;
   const drawn = items.map((item) => <Fragment key={item.from}>{element(item, place, 1)}</Fragment>);
   if (list.name === "BulletList") return <ul>{drawn}</ul>;
-  let before = 0;
-  const from = (items[0] as SyntaxNode).from;
-  if (!block.first)
-    for (let item = list.firstChild; item && item.from < from; item = item.nextSibling)
-      if (item.name === "ListItem") before++;
-  return <ol start={firstNumber(list, place.text) + before}>{drawn}</ol>;
+  return (
+    // At least three digits, so that the groups of one list line up up to 999.
+    <Ordered start={start} digits={Math.max(3, digitsOf(start + items.length - 1))}>
+      {drawn}
+    </Ordered>
+  );
 }
 
 function drawBlock(block: Block, { keep, onPath }: ChunkContext): ReactNode {

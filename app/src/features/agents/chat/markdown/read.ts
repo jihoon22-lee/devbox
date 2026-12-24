@@ -9,7 +9,16 @@ export type Refs = ReadonlyMap<string, string>;
 
 export type Block =
   | { kind: "node"; key: string; text: string; node: SyntaxNode; refs: Refs }
-  | { kind: "items"; key: string; text: string; list: SyntaxNode; items: SyntaxNode[]; refs: Refs; first: boolean }
+  | {
+      kind: "items";
+      key: string;
+      text: string;
+      list: SyntaxNode;
+      items: SyntaxNode[];
+      refs: Refs;
+      first: boolean;
+      start: number;
+    }
   | { kind: "table"; key: string; text: string; node: SyntaxNode; refs: Refs; rest?: { text: string; count: number } }
   | { kind: "code"; key: string; info: string; code: string; closed: boolean }
   | { kind: "text"; key: string; text: string };
@@ -71,6 +80,13 @@ function part(piece: Piece, held: boolean, content: string, entries: Entry[], tr
     defines,
     named: entries.some((found) => found.names.length > 0),
   };
+}
+
+/** The number of the first item of a list, 1 for one of bullets. */
+export function startOf(list: SyntaxNode, text: string): number {
+  const mark = list.firstChild?.getChild("ListMark");
+  const number = mark ? Number.parseInt(text.slice(mark.from, mark.to), 10) : 1;
+  return Number.isNaN(number) ? 1 : number;
 }
 
 const isList = (node: SyntaxNode) => node.name === "BulletList" || node.name === "OrderedList";
@@ -180,6 +196,9 @@ function* markdown(piece: Piece, text: string, held: boolean, prior: Part | unde
     }
     if (long) {
       let first = inside === null;
+      const before = entries.at(-1)?.block;
+      // The number of the next item: what was typed on the first one, counted on from there.
+      let number = inside && before?.kind === "items" ? before.start + before.items.length : startOf(list, content);
       let items: SyntaxNode[] = [];
       for (let item = inside ?? list.firstChild; item; ) {
         if (item.name === "ListItem") items.push(item);
@@ -188,7 +207,9 @@ function* markdown(piece: Piece, text: string, held: boolean, prior: Part | unde
           const group = items;
           const isFirst = first;
           const from = (group[0] as SyntaxNode).from;
-          // A block that is kept holds the `list` of an older tree: only the start number may be read from it.
+          const start = number;
+          number += group.length;
+          // A block that is kept holds the `list` of an older tree: only its kind may be read from it.
           add(from, (group.at(-1) as SyntaxNode).to, () => ({
             kind: "items",
             key: key(from),
@@ -197,6 +218,7 @@ function* markdown(piece: Piece, text: string, held: boolean, prior: Part | unde
             items: group,
             refs: NO_REFS,
             first: isFirst,
+            start,
           }));
           first = false;
           items = [];
@@ -219,7 +241,8 @@ function* markdown(piece: Piece, text: string, held: boolean, prior: Part | unde
 }
 
 function sameKind(a: Block, b: Block): boolean {
-  if (a.kind === "items") return b.kind === "items" && a.first === b.first && a.items.length === b.items.length;
+  if (a.kind === "items")
+    return b.kind === "items" && a.first === b.first && a.start === b.start && a.items.length === b.items.length;
   if (a.kind === "node") return b.kind === "node" && a.node.name === b.node.name;
   return a.kind === b.kind;
 }

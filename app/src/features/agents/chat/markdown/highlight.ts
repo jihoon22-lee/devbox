@@ -5,9 +5,10 @@ import type { CSSProperties } from "react";
 import { loadLanguage } from "../../../../ui/code/languages";
 import { codeColors } from "../../../../ui/code/theme";
 
-/** Lines from here on, and lines longer than this, stay without colour. */
+/** The parser gets no more than this: from the first line past a limit on, the code stays without colour. */
 const LINES = 5000;
 const LINE = 10_000;
+const CHARS = 200_000;
 
 const colors = [
   ...codeColors,
@@ -29,6 +30,7 @@ export async function codeParser(name: string): Promise<Parser | null> {
 
 /** `before` is an earlier parse of the start of this code. */
 export function parseCode(parser: Parser, code: string, before?: { code: string; tree: Tree }): Tree {
+  if (before?.code === code) return before.tree;
   if (!before || !code.startsWith(before.code)) return parser.parse(code);
   // The last line may go on.
   const same = before.code.lastIndexOf("\n") + 1;
@@ -40,22 +42,25 @@ export function parseCode(parser: Parser, code: string, before?: { code: string;
 
 export type Segment = string | { text: string; classes: string };
 
-/** What the parser gets of a long code. */
+/** What the parser gets of the code: its lines up to the limits. */
 export function colouredPart(code: string): string {
-  let end = -1;
+  let start = 0;
   for (let line = 0; line < LINES; line++) {
-    end = code.indexOf("\n", end + 1);
-    if (end < 0) return code;
+    const newline = code.indexOf("\n", start);
+    const end = newline < 0 ? code.length : newline;
+    if (end - start > LINE || end > CHARS) break;
+    if (newline < 0) return code;
+    start = end + 1;
   }
-  return code.slice(0, end);
+  return code.slice(0, Math.max(0, start - 1));
 }
 
-/** The lines of `code` from `from` to `to`, cut into coloured and plain runs. */
+/** The code from `from` to `to`, cut into coloured and plain runs. The tree may end before `to`. */
 export function paint(tree: Tree, code: string, from: number, to: number): Segment[] {
   const out: Segment[] = [];
   let done = from;
-  const colour = (start: number, end: number) => {
-    if (end <= start) return;
+  const end = Math.min(to, tree.length);
+  if (end > from)
     highlightTree(
       tree,
       highlighter,
@@ -64,21 +69,9 @@ export function paint(tree: Tree, code: string, from: number, to: number): Segme
         out.push({ text: code.slice(a, b), classes });
         done = b;
       },
-      start,
+      from,
       end,
     );
-  };
-  let start = from;
-  for (let at = from; at < to; ) {
-    const newline = code.indexOf("\n", at);
-    const end = newline < 0 || newline >= to ? to : newline;
-    if (end - at > LINE) {
-      colour(start, at);
-      start = end;
-    }
-    at = end + 1;
-  }
-  colour(start, Math.min(to, tree.length));
   if (done < to) out.push(code.slice(done, to));
   return out;
 }

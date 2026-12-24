@@ -49,10 +49,10 @@ function usePainted(code: string, parser: Parser | undefined, open: boolean): Se
   const last = useRef<Painted>(undefined);
   return useMemo(() => {
     const before = last.current;
-    const grown = open && before && before.parser === parser && code.startsWith(before.code) ? before : undefined;
+    const earlier = before && before.parser === parser && code.startsWith(before.code) ? before : undefined;
     const parsed = parser ? colouredPart(code) : "";
-    const tree = parser && parseCode(parser, parsed, grown?.tree && { code: grown.parsed, tree: grown.tree });
-    const groups = grown?.groups.slice(0, -2) ?? [];
+    const tree = parser && parseCode(parser, parsed, earlier?.tree && { code: earlier.parsed, tree: earlier.tree });
+    const groups = open ? (earlier?.groups.slice(0, -2) ?? []) : [];
     let from = 0;
     for (let index = 0; from <= code.length; index++) {
       let to = from - 1;

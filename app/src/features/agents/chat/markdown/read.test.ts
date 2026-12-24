@@ -263,3 +263,14 @@ describe("read", () => {
     expect(shapes(step.value)).toEqual(shapes(read(text, false)));
   });
 });
+
+it("keeps the number of the first item of each group of an ordered list", () => {
+  const numbered = (count: number) => Array.from({ length: count }, (_, i) => `${i + 7}. 항목`).join("\n");
+  const starts = (reading: Reading) => reading.blocks.map((block) => block.kind === "items" && block.start);
+  let reading = read(numbered(50), true);
+  for (const count of [90, 91, 200]) {
+    reading = read(numbered(count), true, reading);
+    expect(starts(reading)).toEqual(starts(read(numbered(count), true)));
+  }
+  expect(starts(reading)).toEqual([7, 47, 87, 127, 167]);
+});
