@@ -2,7 +2,9 @@
 //! against it.
 
 mod fields;
+mod pipe;
 mod run;
+mod stops;
 
 use crate::adapter::*;
 use crate::model::*;

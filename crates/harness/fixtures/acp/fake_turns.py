@@ -23,6 +23,7 @@ import time
 
 from fake_talk import Command, Declined, Failed, Run, Stopped, Talk, new_id, words
 
+COMPACTING = 0.5  # seconds: long enough to be stopped
 EXITED = "The Antigravity process serving this session exited unexpectedly"
 
 
@@ -32,6 +33,7 @@ class OpenCodeTalk(Talk):
         ("always", "allow_always", "Always allow"),
         ("reject", "reject_once", "Reject"),
     ]
+    CANCELLED = {"stopReason": "cancelled", "_meta": {}}
     asked = 0  # requests are numbered from 0 by the process
 
     def __init__(self, fake, id, folder):
@@ -39,7 +41,7 @@ class OpenCodeTalk(Talk):
         self.always = set()
 
     def prompt(self, request, text):
-        if self.run and self.run.prompt is not None or any(run.prompt is not None for run in self.queue):
+        if self.run and self.run.prompt is not None or self.waiting():
             said = f"Internal error: Session already has an active ACP prompt: {self.id}"
             self.fake.error(request, -32603, said, {"service": "session"})
             return
@@ -48,22 +50,27 @@ class OpenCodeTalk(Talk):
         self.begin(Run(text, request))
 
     def steer(self, text):
-        if self.run is None or self.run.stopped:
+        # Not recorded: a prompt that waits for a run of the tool, or a run that is being stopped.
+        if self.run is None or self.run.stopped or self.waiting():
             return {"outcome": "promptRequired", "reason": "noRunningTurn"}
         self.run.more.append(text)
         self.keep(text)
         return {"outcome": "injected"}
 
     def cancel(self):
-        """A run of its own does not hear it."""
-        if self.run and self.run.prompt is not None:
+        """A run of its own hears it only while a prompt waits behind it."""
+        if self.turn_away() or self.run and self.run.prompt is not None:
             self.halt("cancel")
 
     def shut(self, sign):
-        """Only a command that SIGTERM meets is spoken of."""
-        if sign == signal.SIGTERM and self.run and self.run.prompt is not None and self.run.calls:
+        """SIGTERM ends a prompt like a cancel. Nothing is said when the input is closed."""
+        if sign != signal.SIGTERM:
+            return
+        self.turn_away()
+        run = self.run
+        if run and run.prompt is not None:
             self.halt("term")
-            self.fake.changed.wait_for(lambda: self.run is None, 1)
+            self.fake.changed.wait_for(lambda: self.run is not run, 1)
 
     def answer(self, run):
         try:
@@ -86,7 +93,7 @@ class OpenCodeTalk(Talk):
         """The end of a run of the tool is not told."""
         if run.prompt is None:
             return
-        reply = {"stopReason": reason, "_meta": {}}
+        reply = {**self.CANCELLED, "stopReason": reason}
         if run.calls and run.stopped != "term":
             size = 100000 if self.fake.folder.conversations()[self.id]["model"] == "mock/m1" else 50000
             self.update("usage_update", used=self.used, size=size, cost={"amount": 0, "currency": "USD"})
@@ -251,7 +258,7 @@ class OpenCodeTalk(Talk):
 
         tell("compaction_update", status="in_progress")
         try:
-            self.pause(0.05)
+            self.pause(COMPACTING)
         except Stopped:
             tell("compaction_update", status="cancelled", summary=None)
             raise
@@ -324,20 +331,21 @@ class AntigravityTalk(Talk):
         if run is None or run.stopped:
             self.begin(Run(text, request))
             return
-        if run.prompt is not None and run.asking:
+        if not run.own and run.asking:
             said = "the running prompt is waiting for a permission or question answer; answer it or send session/cancel"
             said = f"Can't add this prompt to session {self.id}: {said}, then send this prompt again"
             self.fake.error(request, -32603, said)
             return
         self.keep(text)
-        run.more.append((text, request))
-        if run.prompt is not None:
-            # The earlier prompt is over at once, and the work goes on for this one.
-            self.reply(run, "end_turn")
-            run.prompt = request
+        run.more.append(text)
+        # The earlier prompt is over at once, and the work goes on for this one. So never more than one of them is open.
+        # Not recorded: two prompts in a run of the tool.
+        self.reply(run, "end_turn")
+        run.prompt = request
 
     def cancel(self):
         """Ends the run, whoever started it, and all that would outlive it."""
+        self.turn_away()
         if self.run:
             self.halt("cancel")
         else:
@@ -369,42 +377,37 @@ class AntigravityTalk(Talk):
 
     def shut(self, _):
         """Whoever waits for an answer hears that the process is gone."""
-        for run in [self.run, *self.queue] if self.run else self.queue:
-            for prompt in dict.fromkeys([run.prompt, *(prompt for _, prompt in run.more)]):
-                if prompt is not None:
-                    self.fake.error(prompt, -32603, EXITED)
+        for run in [self.run, *self.queue]:
+            if run and run.prompt is not None:
+                self.fake.error(run.prompt, -32603, EXITED)
 
     def answer(self, run):
-        self.lead = "" if run.prompt is not None else "\n\n"
+        self.lead = "\n\n" if run.own else ""
         self.spoken = False
-        first = run.prompt is not None and self.keep(run.text)
+        first = not run.own and self.keep(run.text)
         try:
             self.act(run.text)
             while run.more:
-                text, prompt = run.more.pop(0)
-                if run.prompt is None:  # the run of the tool is over, and the turn of the user begins
-                    run.prompt, run.calls, run.input = prompt, 0, 0
-                self.act(text)
+                if run.own:  # the run of the tool is over, and the turn of the user begins
+                    run.own, run.calls, run.input = False, 0, 0
+                self.act(run.more.pop(0))
             self.reply(run, "end_turn")
         except Stopped:
-            self.end_schedules(short=run.prompt is None)
+            self.end_schedules(short=run.own)
             if self.spoken:
                 self.counted()
-            self.end_commands(short=run.prompt is None)
+            self.end_commands(short=run.own)
             self.reply(run, "cancelled")
-            for _, prompt in run.more:
-                if prompt != run.prompt:
-                    self.fake.result(prompt, {"stopReason": "cancelled"})
         if first and not self.dead:
             self.fake.folder.keep(self.id, title=run.text[:40])
             self.fake.update(self.id, "session_info_update", {"title": run.text[:40]})
 
     def reply(self, run, reason):
-        """To the prompt, with what was counted since the last reply."""
+        """To the prompt that is open, if any, with what was counted since the last reply."""
         if run.prompt is not None:
-            usage = {"usage": self.usage(run)} if run.calls else {}
+            usage = {"usage": self.usage(run)} if run.calls and not run.own else {}
             self.fake.result(run.prompt, {"stopReason": reason, **usage})
-        run.calls = run.input = 0
+        run.prompt, run.calls, run.input = None, 0, 0
 
     def usage(self, run):
         output = 20 * run.calls
@@ -427,7 +430,7 @@ class AntigravityTalk(Talk):
         self.run.calls += 1
         self.run.input += 1000 + self.count
         self.used = self.used if compacting else 1020 + self.count
-        ours = {"_meta": {"antigravity": {"turnUsage": self.usage(self.run)}}} if self.run.prompt is not None else {}
+        ours = {"_meta": {"antigravity": {"turnUsage": self.usage(self.run)}}} if not self.run.own else {}
         self.update("usage_update", used=self.used, size=self.SIZE, **ours)
         self.lead, self.spoken = "\n\n", False
 
@@ -558,10 +561,14 @@ class AntigravityTalk(Talk):
             command.kill()
         self.lasting.clear()
         self.dead = True
-        self.fake.error(self.run.prompt, -32603, EXITED)
+        self.shut(None)
         self.run.prompt = None
+        self.run.more.clear()
+        self.queue.clear()
 
     def on_compact(self):
+        """Nothing is told before its end."""
+        self.pause(COMPACTING)
         self.counted(compacting=True)
 
     def on_stay(self, seconds):

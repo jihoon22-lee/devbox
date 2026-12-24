@@ -57,43 +57,50 @@ impl Talk {
     }
 }
 
+/// Only what is not one JSON object may have been a settings list: they are not vouched for then.
 #[test]
 fn odd_lines_change_nothing() {
+    for (line, doubted) in [
+        ("null", true),
+        ("[]", true),
+        ("{}", false),
+        ("[1,2]", true),
+        ("text", true),
+        (r#"{"id":1,"result":{"session"#, true),
+        (r#"{"id":99}"#, false),
+        (r#"{"id":99,"result":{}}"#, false),
+        (r#"{"id":"1","result":{}}"#, false),
+        (r#"{"id":2,"result":{"sessionId":"n2"}}"#, false),
+        (r#"{"method":5}"#, false),
+        (r#"{"method":5,"id":1}"#, false),
+        (r#"{"method":"x","id":null}"#, false),
+        (r#"{"method":"x","id":true}"#, false),
+        (r#"{"method":"x","id":{}}"#, false),
+        (
+            r#"{"method":"session/update","params":{"sessionId":"other"}}"#,
+            false,
+        ),
+    ] {
+        let mut talk = Talk::start(&OpenCode, opening());
+        talk.reply_to_opening();
+        let state = |talk: &Talk| -> Value {
+            serde_json::from_str(&talk.session.save().state).expect("JSON")
+        };
+        let mut expected = state(&talk);
+        assert_eq!(expected["kept"]["doubted"], false);
+        assert_eq!(talk.raw(line.as_bytes()), Step::default(), "{line}");
+        expected["kept"]["doubted"] = json!(doubted);
+        assert_eq!(state(&talk), expected, "{line}");
+    }
     let mut talk = Talk::start(&OpenCode, opening());
     talk.reply_to_opening();
-    let before = talk.session.save().state;
-    // A line that cannot be read may have changed the settings, which are not vouched for then.
-    let kept = |talk: &Talk| {
-        let state = talk.session.save().state;
-        state.replace(r#""doubted":true"#, r#""doubted":false"#)
-    };
-    for line in [
-        "null",
-        "[]",
-        "{}",
-        "[1,2]",
-        "text",
-        r#"{"id":1,"result":{"session"#,
-        r#"{"id":99}"#,
-        r#"{"id":99,"result":{}}"#,
-        r#"{"id":"1","result":{}}"#,
-        r#"{"id":2,"result":{"sessionId":"n2"}}"#,
-        r#"{"method":5}"#,
-        r#"{"method":5,"id":1}"#,
-        r#"{"method":"x","id":null}"#,
-        r#"{"method":"x","id":true}"#,
-        r#"{"method":"x","id":{}}"#,
-        r#"{"method":"session/update","params":{"sessionId":"other"}}"#,
-    ] {
-        assert_eq!(talk.raw(line.as_bytes()), Step::default(), "{line}");
-        assert_eq!(kept(&talk), before, "{line}");
-    }
+    let before = talk.session.save();
     let late = Input::Line {
         stream: Stream::Err,
         bytes: b"noise",
     };
     assert_eq!(talk.feed(late), Step::default());
-    assert_eq!(kept(&talk), before);
+    assert_eq!(talk.session.save(), before);
 }
 
 #[test]

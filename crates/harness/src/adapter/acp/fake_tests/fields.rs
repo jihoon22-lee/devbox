@@ -31,7 +31,7 @@ struct Fields {
 pub(super) struct Kinds(BTreeMap<String, Fields>);
 
 /// What a line is about, the update in it, its state, and whether it is an error.
-fn kind(about: &str, line: &Value) -> String {
+pub(super) fn kind(about: &str, line: &Value) -> String {
     let params = &line["params"];
     let update = &params["update"];
     let more = [

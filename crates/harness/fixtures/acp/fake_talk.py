@@ -80,8 +80,9 @@ class Run:
     """One answer: to the prompt with this id, or one the tool starts by itself."""
 
     def __init__(self, text, prompt=None):
-        self.text, self.prompt = text, prompt
-        self.more = []  # what was said into it, with the id of its prompt or None
+        self.text, self.prompt = text, prompt  # the prompt that is still to be answered
+        self.own = prompt is None  # what is done now is not for a prompt
+        self.more = []  # what was said into it
         self.stopped = None  # why, once it is
         self.silent = False
         self.asking = False
@@ -90,11 +91,15 @@ class Run:
 
 class Talk:
     """An open conversation. One thread makes its answers, one after another, and holds the lock of the fake unless
-    it waits, so what stops a run always finds it at a wait."""
+    it waits, so what stops a run always finds it at a wait. With no other run before it a run is under way from the
+    moment it is asked for, so what comes right behind it finds it."""
+
+    CANCELLED = {"stopReason": "cancelled"}  # the reply to a prompt that nothing was done for
 
     def __init__(self, fake, id, folder):
         self.fake, self.id, self.folder = fake, id, folder
-        self.queue, self.run, self.closed, self.dead = [], None, False, False
+        self.run, self.queue = None, []  # the run under way, and those that wait for its end
+        self.closed = self.dead = False
         self.after = []  # what the tool does by itself once the turn is over
         self.subagents = {}
         self.count = self.used = 0  # calls of the model
@@ -102,22 +107,25 @@ class Talk:
 
     def work(self):
         with self.fake.changed:
-            while not self.closed:
-                if not self.queue:
-                    self.fake.changed.wait()
-                    continue
-                self.run = self.queue.pop(0)
+            while True:
+                self.fake.changed.wait_for(lambda: self.run or self.closed)
+                if self.run is None:
+                    return
                 self.answer(self.run)
-                self.run = None
+                self.run = self.queue.pop(0) if self.queue else None
                 for seconds, text in self.after:
                     self.wake(seconds, text)
                 self.after = []
                 self.fake.changed.notify_all()
 
     def begin(self, run):
-        if not self.closed and not self.dead:
+        if self.closed or self.dead:
+            return
+        if self.run is None:
+            self.run = run
+        else:
             self.queue.append(run)
-            self.fake.changed.notify_all()
+        self.fake.changed.notify_all()
 
     def wake(self, seconds, text):
         def sleep():
@@ -133,9 +141,23 @@ class Talk:
         return not texts
 
     def close(self):
+        """Not recorded with a prompt that is open: it is over, and never as if it had been done."""
         self.closed = True
+        self.turn_away()
         self.queue.clear()
         self.halt("close")
+
+    def waiting(self):
+        """The prompts that wait for the end of a run."""
+        return [run for run in self.queue if run.prompt is not None]
+
+    def turn_away(self):
+        """Answers those that wait: nothing is done for them. Were there any?"""
+        waiting = self.waiting()
+        self.queue = [run for run in self.queue if run not in waiting]
+        for run in waiting:
+            self.fake.result(run.prompt, self.CANCELLED)
+        return bool(waiting)
 
     def halt(self, why):
         if self.run and not self.run.stopped:
@@ -174,6 +196,8 @@ class Talk:
         return answer.get("result")
 
     def act(self, text):
+        if self.run.stopped:
+            raise Stopped
         known = WORDS.fullmatch(text)
         if known:
             getattr(self, "on_" + known[1])(known[2])

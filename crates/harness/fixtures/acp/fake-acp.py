@@ -82,6 +82,8 @@ class Folder:
 class Fake:
     """The pipe. Everything that is not waiting holds `changed`, so no line falls between two that belong together."""
 
+    TERMINATED = 0  # the exit code after SIGTERM. That of Antigravity is not recorded
+
     def __init__(self, folder, skips):
         self.folder, self.script, self.skips = folder, folder.script, skips
         self.changed = threading.Condition(threading.RLock())
@@ -144,7 +146,7 @@ class Fake:
         if self.changed.acquire(timeout=1):
             for talk in list(self.talks.values()):
                 talk.shut(sign)
-        self.end()
+        self.end(self.TERMINATED if sign else 0)
 
     def end(self, code=0):
         """Leaves no command behind, nor what one of them started."""
@@ -208,6 +210,7 @@ def named(values, names=None):
 
 class OpenCode(Fake):
     Talk = OpenCodeTalk
+    TERMINATED = 143
     START = {"model": "mock/m1", "effort": "default", "mode": "build"}
     MODELS = {
         "mock/m1": ("Mock / Mock One", ["low", "high"]),

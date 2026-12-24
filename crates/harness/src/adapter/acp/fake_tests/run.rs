@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 /// How long a line, or the end of the fake, is waited for. A bound, never a measurement.
-const PATIENCE: Duration = Duration::from_secs(10);
+pub(super) const PATIENCE: Duration = Duration::from_secs(10);
 
 /// The folders of one conversation, kept for the processes that open it after each other: a link
 /// to the fake under the tool's own name, the fake's `--dir`, the work folder, and a home so that
@@ -97,6 +97,15 @@ impl Folders {
         lines
             .map(|line| serde_json::from_str(line).expect("JSON"))
             .collect()
+    }
+
+    /// What the only conversation was told, of `conversations.json`.
+    pub fn texts(&self) -> Vec<String> {
+        let path = self.root.path().join("fake").join("conversations.json");
+        let kept = std::fs::read(path).expect("conversations");
+        let kept: Map<String, Value> = serde_json::from_slice(&kept).expect("JSON");
+        let texts = kept.values().next().expect("a conversation")["texts"].clone();
+        serde_json::from_value(texts).expect("texts")
     }
 
     /// Waits until a program of this name runs in the work folder.
@@ -433,7 +442,11 @@ fn fake() -> PathBuf {
 }
 
 /// Sends each line of `pipe`.
-fn read(stream: Stream, pipe: impl Read + Send + 'static, send: Sender<(Stream, Vec<u8>)>) {
+pub(super) fn read(
+    stream: Stream,
+    pipe: impl Read + Send + 'static,
+    send: Sender<(Stream, Vec<u8>)>,
+) {
     std::thread::spawn(move || {
         for line in BufReader::new(pipe).split(b'\n').map_while(Result::ok) {
             if send.send((stream, line)).is_err() {
