@@ -7,6 +7,8 @@ import { empty, type Timeline } from "./timeline";
 export interface Waiting {
   done: Promise<void>;
   resolve(): void;
+  /** A read for it was sent. */
+  out: boolean;
 }
 
 /** What is held of one conversation. It outlives the subscription that fills it. */

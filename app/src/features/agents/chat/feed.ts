@@ -131,7 +131,14 @@ class Held implements Feed {
   loadNewer = () => this.reader?.loadNewer();
   retry = () => this.reader?.retry();
   toEnd = () => this.reader?.toEnd() ?? Promise.resolve();
-  show = (position: number) => this.reader?.show(position) ?? Promise.resolve(false);
+  show = (position: number) => {
+    // A held row is there at once, unless a read the reader asked for may move the window.
+    if (this.rows.has(position) && (this.reader?.idle() ?? true)) {
+      this.store.at = position;
+      return Promise.resolve(true);
+    }
+    return this.reader?.show(position) ?? Promise.resolve(false);
+  };
   reread = (position: number) => this.reader?.reread(position) ?? Promise.resolve();
   accept = (next: ChatConversation) => {
     if (this.reader) return this.reader.accept(next);

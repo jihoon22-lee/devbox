@@ -278,6 +278,21 @@ describe("what_left_the_queue", () => {
     expect(chat.told).toHaveBeenCalledTimes(1);
   });
 
+  test("later reads that settle nothing tell nobody", async () => {
+    const chat = await listed();
+    await chat.queue();
+    await chat.asked(2);
+    chat.told.mockClear();
+    await chat.reply(timelinePage([], 1));
+    for (let change = 2; change < 6; change++) {
+      await act(async () => chat.notice(change));
+      await chat.asked(change + 1);
+      await chat.reply(timelinePage([], change));
+    }
+    expect(chat.told).toHaveBeenCalledTimes(1);
+    expect(chat.gone("i1")).toBe("notSent");
+  });
+
   test("a read that started before the answer does not count", async () => {
     const chat = await listed();
     await act(async () => chat.notice(2));
@@ -378,4 +393,157 @@ test("a read the reader asked for goes before the changes", async () => {
   await chat.reply(timelinePage([], 8));
   await chat.asked(3);
   expect(chat.params()[2]).toEqual({ id: "a", before: 101, limit: 100 });
+});
+
+test("a first page without the front forgets what was listed before it", async () => {
+  const chat = await mountFeed();
+  await chat.stated(1);
+  await chat.state(listing(1, "i1"));
+  await chat.reply(timelinePage(answerRows(201, 300), 7, true));
+  await act(async () => chat.notice(7, [], 2));
+  await chat.state(listing(2));
+  await act(async () => chat.notice(8));
+  await chat.asked(2);
+  await chat.reply(timelinePage([], 8));
+  // Its row may be in front of the held ones: that it did not run cannot be said.
+  expect(chat.feed().gone("i1")).toBe("unsure");
+});
+
+test("to the end while the rows of a returning task are read anew", async () => {
+  const chat = await mountFeed();
+  await chat.reply(timelinePage(answerRows(1, 300), 7));
+  await act(async () => chat.feed().place(100));
+  await act(async () => chat.view.rerender({ id: "b" }));
+  await act(async () => chat.view.rerender({ id: "a" }));
+  await chat.asked(3);
+  await chat.reply(timelinePage(answerRows(301, 400), 9, true));
+  await chat.asked(4);
+  let done = false;
+  await act(async () => {
+    void chat
+      .feed()
+      .toEnd()
+      .then(() => {
+        done = true;
+      });
+  });
+  expect(done).toBe(false);
+  await chat.reply(timelinePage(answerRows(51, 150), 9, true));
+  await chat.asked(5);
+  expect(chat.params()[4]).toEqual({ id: "a" });
+  await chat.reply(timelinePage(answerRows(901, 1000), 9, true));
+  expect(done).toBe(true);
+  expect(chat.feed().edges().newer).toBe(false);
+});
+
+test("to the end after a far row on its way, and several presses read once", async () => {
+  const chat = await mountFeed();
+  await chat.reply(timelinePage(answerRows(9901, 10000), 7, true));
+  let done = 0;
+  await act(async () => {
+    void chat.feed().show(4000);
+    for (let press = 0; press < 3; press++)
+      void chat
+        .feed()
+        .toEnd()
+        .then(() => done++);
+  });
+  expect(done).toBe(0);
+  await chat.asked(2);
+  await chat.reply(timelinePage(answerRows(3951, 4050), 7, true));
+  await chat.asked(3);
+  await chat.reply(timelinePage(answerRows(9901, 10000), 7, true));
+  expect(done).toBe(3);
+  expect(chat.params()).toHaveLength(3);
+  expect(chat.feed().positions().at(-1)).toBe(10000);
+});
+
+test("a reread that was out while the task was left ends all the same", async () => {
+  const chat = await mountFeed();
+  await chat.reply(timelinePage(answerRows(1, 9), 7));
+  let done = 0;
+  await act(
+    async () =>
+      void chat
+        .feed()
+        .reread(7)
+        .then(() => done++),
+  );
+  await chat.asked(2);
+  const late = chat.wire.request("agents.timeline", 1);
+  await act(async () => chat.view.rerender({ id: "b" }));
+  await act(async () => chat.view.rerender({ id: "a" }));
+  await chat.asked(4);
+  await act(async () =>
+    chat.wire.deliver({ type: "response", id: late.id, result: timelinePage([answerRow(7)], 7, true) }),
+  );
+  await chat.reply(timelinePage([], 7));
+  await chat.asked(5);
+  expect(chat.params()[4]).toEqual({ id: "a", before: 8, limit: 1 });
+  await chat.reply(timelinePage([answerRow(7, { part: 1 })], 7, true));
+  expect(done).toBe(1);
+  expect(chat.feed().row(7)?.part).toBe(1);
+});
+
+test("a reread asked while one is out reads once more", async () => {
+  const chat = await mountFeed();
+  await chat.reply(timelinePage(answerRows(1, 9), 7));
+  let done = 0;
+  await act(
+    async () =>
+      void chat
+        .feed()
+        .reread(7)
+        .then(() => done++),
+  );
+  await act(
+    async () =>
+      void chat
+        .feed()
+        .reread(7)
+        .then(() => done++),
+  );
+  await chat.asked(2);
+  await chat.reply(timelinePage([answerRow(7, { part: 1 })], 7, true));
+  await chat.asked(3);
+  expect(done).toBe(1);
+  await chat.reply(timelinePage([answerRow(7, { part: 2 })], 7, true));
+  expect(done).toBe(2);
+});
+
+test("a held row is shown at once while only the feed's own reads are out", async () => {
+  const chat = await mountFeed();
+  await chat.reply(timelinePage(answerRows(1, 9), 7));
+  await act(async () => chat.notice(8));
+  await chat.asked(2);
+  expect(await chat.feed().show(3)).toBe(true);
+  // Nobody holds it: the rows are there all the same.
+  const feed = chat.feed();
+  await act(async () => chat.view.rerender({ id: "b" }));
+  expect(await feed.show(3)).toBe(true);
+  expect(await feed.show(30)).toBe(false);
+});
+
+test("an accepted answer is not undone by the first answer after the subscription", async () => {
+  const chat = await mountFeed();
+  await chat.stated(1);
+  await act(async () => chat.feed().accept(conversation({ head: 9 })));
+  await chat.state(conversation({ head: 8 }));
+  expect(chat.feed().conversation()?.head).toBe(9);
+});
+
+test("a row read anew with the same content stays the same object", async () => {
+  const chat = await mountFeed();
+  await chat.reply(timelinePage(answerRows(1, 9), 7));
+  const held = chat.feed().row(9);
+  const told = listen(chat.feed(), 9);
+  await act(async () => chat.wire.close());
+  await act(async () => chat.wire.connect());
+  await chat.asked(2);
+  // A lower number: the last page is read in place of an equal one.
+  await chat.reply(timelinePage([], 3));
+  await chat.asked(3);
+  await chat.reply(timelinePage(answerRows(1, 9), 3));
+  expect(chat.feed().row(9)).toBe(held);
+  expect(told).not.toHaveBeenCalled();
 });

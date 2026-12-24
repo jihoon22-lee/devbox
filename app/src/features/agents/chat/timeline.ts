@@ -12,6 +12,18 @@ export interface Timeline {
 }
 export const empty: Timeline = { items: [], change: 0, more: false, newer: false };
 
+const same = (a: TimelineItem, b: TimelineItem) => JSON.stringify(a) === JSON.stringify(b);
+
+/** `next` in place of `held`, a row whose content did not change staying the same object. */
+export function keeping(held: Timeline, next: Timeline): Timeline {
+  const rows = new Map(held.items.map((item) => [item.position, item]));
+  const items = next.items.map((item) => {
+    const before = rows.get(item.position);
+    return before && same(before, item) ? before : item;
+  });
+  return { ...next, items };
+}
+
 // The page's row wins, also with a lower `part`: a restarted daemon numbers the pieces again. A
 // row that did not change stays the same object, so it is not drawn again.
 function merged(held: TimelineItem[], page: TimelineItem[]): TimelineItem[] {
@@ -19,7 +31,7 @@ function merged(held: TimelineItem[], page: TimelineItem[]): TimelineItem[] {
   let changed = false;
   for (const item of page) {
     const before = rows.get(item.position);
-    if (before && JSON.stringify(before) === JSON.stringify(item)) continue;
+    if (before && same(before, item)) continue;
     rows.set(item.position, item);
     changed = true;
   }

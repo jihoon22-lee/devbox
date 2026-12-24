@@ -1,7 +1,7 @@
 import { type RpcClient, RpcError } from "../../../rpc/client";
 import type { ChatConversation, LiveText, Methods, TimelineChanged, TimelineItem } from "../../../rpc/gen/rpc";
 import { deliver, forget, type Store, takeState, type Waiting } from "./feedStore";
-import { around, empty, type Timeline, withChanges, withLive, withNewer, withOlder } from "./timeline";
+import { around, empty, keeping, type Timeline, withChanges, withLive, withNewer, withOlder } from "./timeline";
 
 /** Rows kept while the reader follows the end, and while the reader is elsewhere. */
 const FOLLOWING = 300;
@@ -35,6 +35,8 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
   let changesQueued = false;
   /** The changes are to be read also without a notice. */
   let forced = false;
+  /** Jobs the reader asked for that are queued or running. */
+  let wanted = 0;
   let olderQueued = false;
   let newerQueued = false;
   /** Syncs asked for, and how many of them a successful one has covered. */
@@ -84,7 +86,14 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
   const run = (work: () => Promise<void>, byReader = false) =>
     new Promise<boolean>((resolve) => {
       if (closed) return resolve(false);
-      (byReader ? urgent : waiting).push({ work, resolve });
+      if (byReader) wanted++;
+      (byReader ? urgent : waiting).push({
+        work,
+        resolve: (done) => {
+          if (byReader) wanted--;
+          resolve(done);
+        },
+      });
       void pump();
     });
 
@@ -100,8 +109,9 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
   };
   /** Puts another window in place of the held one. */
   const replace = (next: Timeline) => {
-    const skipped = store.loaded && next.change > store.timeline.change && (next.more || next.newer);
-    store.timeline = next;
+    // A first window that is not the whole conversation may lack the row of what was listed before it.
+    const skipped = (!store.loaded || next.change > store.timeline.change) && (next.more || next.newer);
+    store.timeline = keeping(store.timeline, next);
     store.loaded = true;
     if (skipped) forget(store);
   };
@@ -167,8 +177,9 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
     const number = ++store.started;
     await newest();
     returning = false;
+    // Told only when this read settles one that left the queue.
+    for (const from of store.dropped.values()) if (store.finished <= from && from < number) store.judged++;
     store.finished = number;
-    if (store.dropped.size) store.judged++;
     store.readError = null;
   };
   const again = async (position: number) => {
@@ -183,33 +194,37 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
     void run(async () => {
       const wait = store.rereads.get(position);
       if (!wait) return;
-      store.rereads.delete(position);
+      // It stays listed until it is answered, so that the next subscription reads it.
+      wait.out = true;
+      const settle = () => {
+        if (store.rereads.get(position) === wait) store.rereads.delete(position);
+        answered = wait;
+      };
       try {
         if (holds(position)) await again(position);
-        answered = wait;
+        settle();
       } catch (error) {
-        if (!lost(asError(error))) answered = wait;
-        else {
-          // Kept for the next subscription. One asked for meanwhile answers both.
-          const next = store.rereads.get(position);
-          if (next) void next.done.then(wait.resolve);
-          else store.rereads.set(position, wait);
-        }
+        if (!lost(asError(error))) settle();
         throw error;
       }
       // Resolved after the job has published what it read.
     }).then(() => answered?.resolve());
   };
   const reread = (position: number): Promise<void> => {
-    const held = store.rereads.get(position);
-    if (held) return held.done;
-    let resolve = () => {};
-    const done = new Promise<void>((settle) => {
-      resolve = settle;
-    });
-    store.rereads.set(position, { done, resolve });
+    let wait = store.rereads.get(position);
+    // A read that is out may answer with what was there before this was asked.
+    if (!wait || wait.out) {
+      let resolve = () => {};
+      const done = new Promise<void>((settle) => {
+        resolve = settle;
+      });
+      if (wait) void done.then(wait.resolve);
+      wait = { done, resolve, out: false };
+      store.rereads.set(position, wait);
+    }
+    // Queued also for a listed one: the job that was to read it may be gone.
     queueReread(position);
-    return done;
+    return wait.done;
   };
   const older = async () => {
     const first = store.timeline.items[0];
@@ -283,9 +298,11 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
       try {
         const next = await client.call("agents.conversation", { id: store.id });
         if (closed) return;
+        // An accepted answer may have ended it while this one was out.
+        const anyHead = first && fresh;
         if (first) fresh = false;
         store.stateError = null;
-        if (takeState(store, next, number, first)) check();
+        if (takeState(store, next, number, anyHead)) check();
       } catch (error) {
         if (closed) return;
         const failed = asError(error);
@@ -350,12 +367,9 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
       });
     },
     async toEnd() {
-      if (store.loaded && !store.timeline.newer) {
-        store.at = "end";
-        return;
-      }
+      // Judged in its turn: what is read ahead of it may move the window.
       await run(async () => {
-        await latest();
+        if (!store.loaded || store.timeline.newer) await latest();
         store.at = "end";
       }, true);
     },
@@ -397,8 +411,12 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
       }, true);
       return found && !closed;
     },
+    /** Nothing the reader asked for is on its way. */
+    idle: () => !wanted,
     /** A configure answer: it counts as asked now. */
     accept(next: ChatConversation) {
+      // Once one is taken, an answer asked before it must not put the state back.
+      if (next.id === store.id && next.head >= (store.conversation?.head ?? 0)) fresh = false;
       if (takeState(store, next, ++store.asks)) check();
       publish();
     },
