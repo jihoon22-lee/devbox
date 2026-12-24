@@ -26,6 +26,8 @@ pub(super) const DAILY_DELETE: bool = true;
 /// What can be chosen.
 const DAYS: [u32; 3] = [30, 90, 180];
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+/// A longer time since the last deletion can be a clock that is ahead.
+const LONG_MS: i64 = 7 * DAY_MS;
 /// Tasks deleted before the others who write get a rest.
 const ROUND: usize = 200;
 const REST: Duration = Duration::from_secs(60);
@@ -87,6 +89,13 @@ fn limit(days: u32, now_ms: i64) -> i64 {
     now_ms - i64::from(days) * DAY_MS
 }
 
+/// One that was closed before it was made was closed while the clock was behind: when that was is
+/// not known.
+fn is_old(task: &AgentTask, limit_ms: i64) -> bool {
+    task.closed_ms
+        .is_some_and(|closed_ms| (task.created_ms..limit_ms).contains(&closed_ms))
+}
+
 /// The tasks older than a limit.
 struct Old {
     /// Those that go, the first closed first.
@@ -116,6 +125,21 @@ impl From<KeptReason> for Spared {
     }
 }
 
+/// Why the clock may be wrong, so that old tasks stay for another day although it is time. If it is
+/// ahead and is corrected within that day, `ran_ms` lies ahead at the next look and nothing went.
+///
+/// A task whose closing time lies ahead stops only the first deletion: it would do so every day
+/// until then, and it never counts as old itself.
+pub(super) fn doubt(ran_ms: i64, now_ms: i64, closed_ahead: bool) -> Option<&'static str> {
+    if ran_ms > now_ms {
+        Some("the last time lies ahead")
+    } else if ran_ms == 0 {
+        closed_ahead.then_some("a closing time lies ahead")
+    } else {
+        (now_ms - ran_ms > LONG_MS).then_some("the last time is long ago")
+    }
+}
+
 fn offered(days: Option<u32>) -> Result<()> {
     match days {
         Some(days) if !DAYS.contains(&days) => Err(AgentsError::InvalidInput.into()),
@@ -126,27 +150,42 @@ fn offered(days: Option<u32>) -> Result<()> {
 impl AgentsService {
     pub async fn history_keep(&self, p: GetKeep) -> Result<HistoryKeep> {
         offered(p.days)?;
+        let days = self.chosen_days().await?;
+        self.count_old(days, p.days.or(days)).await
+    }
+
+    async fn chosen_days(&self) -> Result<Option<u32>> {
         let chosen = self.db.read(Chosen::read).await;
         let chosen = chosen.internal("read how long past tasks are kept")?;
-        let days = chosen.map(|chosen| chosen.days);
-        self.count_old(days, p.days.or(days)).await
+        Ok(chosen.map(|chosen| chosen.days))
     }
 
     /// Deletes nothing yet: the next hour does, for the new choice.
     pub async fn set_history_keep(&self, p: SetKeep) -> Result<HistoryKeep> {
         offered(p.days)?;
-        // First: nothing is chosen of which it cannot be said what it does.
+        let kept_for = |days: Option<u32>| days.unwrap_or(u32::MAX);
+        if kept_for(p.days) > kept_for(self.chosen_days().await?) {
+            // Counting can take long, and a run goes on for the old choice until then.
+            self.store_choice(p.days).await?;
+            return self.count_old(p.days, p.days).await;
+        }
+        // Nothing is chosen that deletes more than could be said.
         let keep = self.count_old(p.days, p.days).await?;
+        self.store_choice(p.days).await?;
+        Ok(keep)
+    }
+
+    async fn store_choice(&self, days: Option<u32>) -> Result<()> {
         let write = self.db.write(move |tx| {
             tx.execute(
                 "INSERT INTO agents_keep(one,days,ran_ms) VALUES(1,?1,0) ON CONFLICT(one) DO UPDATE SET days=excluded.days,ran_ms=0",
-                [p.days],
+                [days],
             )
         });
         write
             .await
             .internal("choose how long past tasks are kept")?;
-        Ok(keep)
+        Ok(())
     }
 
     async fn count_old(&self, chosen: Option<u32>, asked: Option<u32>) -> Result<HistoryKeep> {
@@ -176,8 +215,8 @@ impl AgentsService {
                     let Ok(task) = store::decode(row) else {
                         return Ok(None);
                     };
-                    let kept = blocked(tx, &task, false)?;
-                    Ok(kept.is_none().then_some(Left {
+                    let goes = is_old(&task, limit_ms) && blocked(tx, &task, false)?.is_none();
+                    Ok(goes.then_some(Left {
                         id: task.id,
                         folder: task.worktree_path,
                         branch: task.project_id.zip(task.branch),
@@ -208,11 +247,7 @@ impl AgentsService {
                     projects.insert(project.clone(), branches);
                 }
                 let branches = projects[&project].as_ref();
-                // Git names a branch in the second way when a tag has the same name.
-                let there = branches.is_none_or(|names| {
-                    names.contains(&branch) || names.contains(&format!("heads/{branch}"))
-                });
-                if there {
+                if branches.is_none_or(|refs| refs.contains(&format!("refs/heads/{branch}"))) {
                     continue;
                 }
             }
@@ -224,17 +259,17 @@ impl AgentsService {
         })
     }
 
-    /// The branches of a project, none if there is no such project anymore. `None` without an
-    /// answer.
+    /// The branches of a project as whole refs, none if there is no such project anymore. `None`
+    /// without a certain answer: Git leaves a damaged branch out and only warns.
     async fn branches(&self, project: &str) -> Option<HashSet<String>> {
-        match self.projects.get(project).await {
-            Ok(Some(project)) => {
-                let names = devbox_git::branches(Path::new(&project.path)).await;
-                names.ok().map(HashSet::from_iter)
-            }
-            Ok(None) => Some(HashSet::new()),
-            Err(_) => None,
-        }
+        let Some(project) = self.projects.get(project).await.ok()? else {
+            return Some(HashSet::new());
+        };
+        // Whole, because Git writes a short name in another way if a tag has it too.
+        let list = ["for-each-ref", "--format=%(refname)", "refs/heads/"];
+        let answer = devbox_git::run::output(Path::new(&project.path), &list).await;
+        let (code, refs, warnings) = answer.ok()?;
+        (code == 0 && warnings.is_empty()).then(|| refs.lines().map(String::from).collect())
     }
 
     /// Once a day, if the user chose how long: deletes the old tasks, with a rest after each round.
@@ -261,18 +296,17 @@ impl AgentsService {
             if (0..DAY_MS).contains(&(now_ms - chosen.ran_ms)) {
                 return Ok(None);
             }
-            let to_come =
+            let ahead =
                 "SELECT EXISTS(SELECT 1 FROM agents_tasks WHERE state='closed' AND closed_ms>?1)";
-            let closed_later: bool = tx.query_row(to_come, [now_ms], |row| row.get(0))?;
-            Ok(Some((chosen, closed_later || chosen.ran_ms > now_ms)))
+            let closed_ahead: bool = tx.query_row(ahead, [now_ms], |row| row.get(0))?;
+            Ok(Some((chosen, doubt(chosen.ran_ms, now_ms, closed_ahead))))
         });
         let read = read.await.internal("read how long past tasks are kept")?;
-        let Some((chosen, set_back)) = read else {
+        let Some((chosen, doubt)) = read else {
             return Ok(None);
         };
-        // Then it is not known which of its times is right.
-        if set_back {
-            tracing::warn!("the clock was set back: old past tasks stay for another day");
+        if let Some(why) = doubt {
+            tracing::warn!(why, "old past tasks stay for another day");
             self.done_for(chosen, now_ms).await?;
             return Ok(None);
         }
@@ -289,10 +323,8 @@ impl AgentsService {
             let spared = move |tx: &Transaction<'_>, task: &AgentTask| {
                 Ok(if Chosen::read(tx)? != Some(chosen) {
                     Some(Spared::ChosenAnew)
-                } else if task.closed_ms.is_none_or(|closed_ms| closed_ms >= limit_ms) {
-                    Some(Spared::Kept)
                 } else {
-                    None
+                    (!is_old(task, limit_ms)).then_some(Spared::Kept)
                 })
             };
             match self.delete_unless(&id, spared).await {

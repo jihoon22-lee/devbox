@@ -1,4 +1,5 @@
 use super::delete_tests::{delete, git, project, stored};
+use super::keep::doubt;
 use super::test_fixture::*;
 use super::*;
 use crate::{
@@ -215,7 +216,7 @@ async fn the_daily_run_goes_on_after_200() {
     hourly(&f, now - DAY).await;
     hourly(&f, now - HOUR).await;
     // The version that does not do this by itself.
-    let off = f.svc.delete_old(now + 9 * DAY, false).await;
+    let off = f.svc.delete_old(now + DAY, false).await;
     off.expect("nothing to do");
     assert_eq!(left(&f).await, std::slice::from_ref(&next));
     assert_eq!(delete(&f, &[&next]).await.deleted, [next]);
@@ -238,6 +239,135 @@ async fn a_task_closed_in_time_to_come_stops_the_day() {
     assert_eq!(left(&f).await.len(), 2);
     hourly(&f, now + DAY).await;
     assert_eq!(left(&f).await, [later]);
+}
+
+/// It stops the first run only. The user would wait for a year.
+#[tokio::test]
+async fn a_closing_time_a_year_ahead_costs_one_day() {
+    let f = Fixture::new();
+    let now = now_ms();
+    choose(&f, Some(30)).await;
+    let later = stored(&f, old(now + 365 * DAY)).await;
+    for day in [1, 2] {
+        stored(&f, old(now - 100 * DAY)).await;
+        if day == 1 {
+            hourly(&f, now).await;
+            assert_eq!(left(&f).await.len(), 2);
+        }
+        hourly(&f, now + day * DAY).await;
+        assert_eq!(left(&f).await, std::slice::from_ref(&later), "day {day}");
+    }
+}
+
+/// At one look the date is a year ahead, and it is corrected before the next one.
+#[tokio::test]
+async fn a_date_a_year_ahead_loses_nothing() {
+    let f = Fixture::new();
+    let now = now_ms();
+    choose(&f, Some(30)).await;
+    hourly(&f, now).await;
+    let young = stored(&f, old(now - DAY)).await;
+    let nearly = stored(&f, old(now - 29 * DAY)).await;
+    for later in [365 * DAY, 365 * DAY + HOUR, DAY, DAY + HOUR] {
+        hourly(&f, now + later).await;
+        assert_eq!(left(&f).await, sorted(&[&young, &nearly]), "{later}");
+    }
+    // A day after the correction it is as before.
+    hourly(&f, now + 2 * DAY).await;
+    assert_eq!(left(&f).await, [young]);
+}
+
+#[tokio::test]
+async fn after_a_holiday_it_goes_on_a_day_later() {
+    let f = Fixture::new();
+    let now = now_ms();
+    choose(&f, Some(30)).await;
+    hourly(&f, now).await;
+    // A week is not long.
+    stored(&f, old(now - 100 * DAY)).await;
+    hourly(&f, now + 7 * DAY).await;
+    assert_eq!(left(&f).await.len(), 0);
+    stored(&f, old(now - 100 * DAY)).await;
+    let back = now + 21 * DAY;
+    for (time, there) in [(0, 1), (HOUR, 1), (DAY, 0)] {
+        hourly(&f, back + time).await;
+        assert_eq!(left(&f).await.len(), there, "{time}");
+    }
+}
+
+/// It was closed today, and the clock said another day.
+#[tokio::test]
+async fn a_task_closed_while_the_clock_was_behind_stays() {
+    let f = Fixture::new();
+    let now = now_ms();
+    let mut task = old(now - 100 * DAY);
+    task.created_ms = now - HOUR;
+    let task = stored(&f, task).await;
+    assert_eq!(choose(&f, Some(30)).await, kept(Some(30), 0, 1));
+    hourly(&f, now).await;
+    assert_eq!(left(&f).await, [task]);
+}
+
+#[test]
+fn the_log_says_which_time_is_in_doubt() {
+    let now = 100 * DAY;
+    for (ran, closed_ahead, why) in [
+        (now + 1, false, Some("the last time lies ahead")),
+        (now + 1, true, Some("the last time lies ahead")),
+        (0, true, Some("a closing time lies ahead")),
+        (now - 8 * DAY, true, Some("the last time is long ago")),
+        (now - 8 * DAY, false, Some("the last time is long ago")),
+        (now - DAY, true, None),
+        (now - DAY, false, None),
+        (0, false, None),
+    ] {
+        assert_eq!(doubt(ran, now, closed_ahead), why, "{ran} {closed_ahead}");
+    }
+}
+
+/// Git leaves it out of its list and only warns.
+#[tokio::test]
+async fn a_damaged_branch_is_not_gone() {
+    let f = Fixture::new();
+    let now = now_ms();
+    let (here, repo) = project(&f, "project").await;
+    let gone = f.svc.paths.home.join("gone");
+    git(&repo, &["branch", "agent/damaged"]);
+    let file = repo.join(".git/refs/heads/agent/damaged");
+    let commit = fs::read(&file).expect("branch");
+    fs::write(&file, "").expect("damage");
+    let mut tasks = vec![];
+    for branch in ["agent/damaged", "agent/cleaned"] {
+        let task = worktree(now - 91 * DAY, &here, branch, &gone);
+        tasks.push(stored(&f, task).await);
+    }
+    // What the list lacks is not known, so it says nothing of the other one either.
+    assert_eq!(choose(&f, Some(90)).await, kept(Some(90), 0, 2));
+    hourly(&f, now).await;
+    assert_eq!(left(&f).await.len(), 2);
+    fs::write(&file, commit).expect("repair");
+    assert_eq!(keep(&f, None).await, kept(Some(90), 1, 1));
+    hourly(&f, now + DAY).await;
+    assert_eq!(left(&f).await, [tasks.remove(0)]);
+}
+
+/// Counting can take long, and until the choice is stored a run goes on for the old one.
+#[tokio::test]
+async fn a_longer_time_is_stored_before_it_is_counted() {
+    let f = Fixture::new();
+    choose(&f, Some(90)).await;
+    let write = async |sql: &'static str| {
+        let written = f.svc.db.write(move |tx| tx.execute_batch(sql));
+        written.await.expect("sql");
+    };
+    for (days, stored) in [(30, 90), (180, 180), (90, 180)] {
+        write("ALTER TABLE agents_tasks RENAME TO away").await;
+        let days = Some(days);
+        let answer = f.svc.set_history_keep(SetKeep { days }).await;
+        assert!(answer.is_err(), "it cannot be counted: {answer:?}");
+        write("ALTER TABLE away RENAME TO agents_tasks").await;
+        assert_eq!(keep(&f, None).await.days, Some(stored), "{days:?}");
+    }
 }
 
 /// The run has found its tasks and waits for another action when the user chooses anew.
