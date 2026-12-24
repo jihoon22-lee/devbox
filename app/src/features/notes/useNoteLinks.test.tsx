@@ -12,7 +12,7 @@ import { targetKey } from "../../workbench/target";
 import { noteTarget } from "./notePaths";
 import { usePlaces } from "./notePlace";
 import { Preview } from "./Preview";
-import { NotesWire } from "./test-wire";
+import { holdNote, NotesWire } from "./test-wire";
 
 let wire: NotesWire;
 let answers: ((value: unknown) => void)[];
@@ -39,12 +39,13 @@ const one = (path: string) => ({ paths: [path], ambiguous: false });
 
 /** The preview of `a.md` in the pane that shows it. */
 async function show(path = "a.md") {
+  holdNote(path, "x");
   openTarget(noteTarget(path), { place: "preview" });
   const id = findPane(useWorkbench.getState().layout, key(path))?.id;
   const view = render(
     <RpcProvider client={wire.client}>
       <PaneContext.Provider value={{ id, active: true, holdsFocus: () => true }}>
-        <Preview path={path} text="x" onOpenNote={onOpen} />
+        <Preview path={path} onOpenNote={onOpen} />
       </PaneContext.Provider>
       <ToastHost />
     </RpcProvider>,

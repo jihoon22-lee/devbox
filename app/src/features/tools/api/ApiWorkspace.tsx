@@ -1,6 +1,7 @@
 /** 도구 본문(API): 열린 요청 탭 + 요청 | 응답 분할. 칸의 폭이 760px 미만이면 응답이 아래로 간다. */
 import { useRef, useState } from "react";
 import { Button, EmptyState, SplitPane, Tabs } from "../../../ui";
+import { useNarrow } from "../../../ui/useNarrow";
 import { useKept } from "../../../workbench/kept";
 import s from "./Api.module.css";
 import { CodegenDialog } from "./CodegenDialog";
@@ -11,7 +12,6 @@ import { RequestTabs } from "./RequestTabs";
 import { ResponseNoteAction } from "./ResponseNoteAction";
 import { ResponseView } from "./ResponseView";
 import { useActiveTab, useApiTabs } from "./store";
-import { useNarrow } from "./useNarrow";
 
 export function ApiWorkspace() {
   const tab = useActiveTab();

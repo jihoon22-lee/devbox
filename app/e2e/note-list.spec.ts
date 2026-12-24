@@ -122,3 +122,30 @@ test("a link in the preview opens the note it names at its heading", async ({ pa
   };
   await expect.poll(below, { timeout: 15_000 }).toBeLessThan(30);
 });
+
+test("the second heading of one name in the outline comes to the top of the editor", async ({ page, stack }) => {
+  const vault = join(stack.home, "notes");
+  mkdirSync(vault, { recursive: true });
+  const lines = (word: string) => Array.from({ length: 80 }, (_, i) => `${word} ${i}`).join("\n\n");
+  writeFileSync(join(vault, "장애.md"), `## 준비\n\n${lines("앞")}\n\n## 준비\n\n${lines("뒤")}\n`);
+  await stack.stopDaemon();
+  await stack.startDaemon();
+  await page.goto(`/notes?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom`);
+  const list = page.getByRole("log", { name: "노트 목록" });
+  await list.locator('button[title="장애.md"]:not([aria-label])').click({ timeout: 15_000 });
+  const outline = page.getByRole("navigation", { name: "목차" });
+  await outline.getByRole("button", { name: "준비" }).nth(1).click();
+
+  const editor = page.getByRole("textbox", { name: "노트 편집기" });
+  await expect(editor).toBeFocused();
+  // How far the second heading is from the top of what the editor shows.
+  const top = async () => {
+    const [heading, scroller] = await Promise.all([
+      editor.locator(".cm-line", { hasText: "## 준비" }).last().boundingBox(),
+      editor.locator("xpath=ancestor::*[contains(@class,'cm-scroller')]").boundingBox(),
+    ]);
+    return heading && scroller ? Math.abs(heading.y - scroller.y) : Number.POSITIVE_INFINITY;
+  };
+  await expect(editor.locator(".cm-line", { hasText: /^뒤 0$/ })).toBeInViewport();
+  await expect.poll(top, { timeout: 15_000 }).toBeLessThan(30);
+});

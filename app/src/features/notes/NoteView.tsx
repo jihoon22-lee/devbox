@@ -1,12 +1,10 @@
-import { ExternalLink, Link2, SquareSplitHorizontal, Star } from "lucide-react";
+import { ExternalLink, Link2, ListTree, SquareSplitHorizontal, Star } from "lucide-react";
 import { useMemo, useRef } from "react";
 import { Button, EmptyState, IconButton, SplitPane } from "../../ui";
+import { useNarrow } from "../../ui/useNarrow";
 import { useKept } from "../../workbench/kept";
-import { keyId } from "../documents/offlineJournal";
-import { useDocuments } from "../documents/store";
 import { useOpenDocument } from "../documents/useOpenDocument";
 import { setFavorite } from "./actions";
-import { Backlinks } from "./Backlinks";
 import { CompareView } from "./CompareView";
 import { InsertSummary } from "./InsertSummary";
 import { NoteEditor } from "./NoteEditor";
@@ -15,14 +13,17 @@ import { useVaultNotes } from "./noteMemory";
 import { noteKey, stem } from "./notePaths";
 import s from "./notes.module.css";
 import { openNotePopout } from "./openNoteWindow";
+import { PathLine } from "./PathLine";
 import { Preview } from "./Preview";
 import { OpenError, ReadOnlyBar, SaveError } from "./ReadOnlyBar";
 import { RecoveryView } from "./RecoveryView";
 import { SaveStatus } from "./SaveStatus";
+import { SidePanel } from "./SidePanel";
 import { useNoteTree } from "./useNoteTree";
+import type { WikiCandidate } from "./wikiComplete";
 
 /** What the user chose last: a new pane starts with it, so a preview stays on while going through notes. */
-const last = { preview: false, ratio: 0.5, backlinks: true };
+const last = { preview: false, ratio: 0.5, outline: true, backlinks: true };
 const NOTE = { kind: "note" } as const;
 
 /** A value of this pane that the next new pane starts with. A popout starts with `alone` every time. */
@@ -35,10 +36,46 @@ function useChoice<K extends keyof typeof last>(name: K, popout: boolean, alone:
   return [value, choose] as const;
 }
 
+/** The editor, its preview split and the side panel, which goes under the editor in a narrow pane. */
+function NoteBody({
+  path,
+  candidates,
+  preview,
+  ratio,
+  onRatio,
+  outline,
+  backlinks,
+  onOpen,
+}: {
+  path: string;
+  candidates: WikiCandidate[];
+  preview: boolean;
+  ratio: number;
+  onRatio(ratio: number): void;
+  outline: boolean;
+  backlinks: boolean;
+  onOpen(path: string, show?: "behind"): void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const narrow = useNarrow(box, 640);
+  return (
+    <div ref={box} className={s.workspace} data-preview={preview ? "on" : "off"} data-narrow={narrow || undefined}>
+      <SplitPane dir="row" ratio={preview ? ratio : 1} min={preview ? 0.15 : 0} onRatio={onRatio} label="미리보기 너비">
+        <NoteEditor path={path} candidates={candidates} />
+        {preview ? <Preview path={path} onOpenNote={onOpen} /> : null}
+      </SplitPane>
+      {(outline || backlinks) && (
+        <SidePanel path={path} outline={outline} backlinks={backlinks} narrow={narrow} onOpen={onOpen} />
+      )}
+    </div>
+  );
+}
+
 /**
  * One open note: header with the save state, the read-only / conflict / recovery panels, and the
- * editor with an optional preview split and the backlinks panel. The editor stays mounted while
- * the panels come and go, so every note keeps its own undo history.
+ * editor with an optional preview split and the side panel. The editor stays mounted while the
+ * panels come and go, so every note keeps its own undo history. The text is read by what uses it:
+ * a key typed does not draw this view again.
  */
 export function NoteView({
   path,
@@ -57,9 +94,9 @@ export function NoteView({
   const tree = useNoteTree();
   const candidates = useMemo(() => (tree.data?.items ?? []).filter((item) => !item.dir), [tree.data]);
   const title = candidates.find((item) => item.path === path)?.title.trim() || stem(path);
-  const text = useDocuments((st) => Object.values(st.docs).find((d) => keyId(d.key) === keyId(key))?.text);
   const [preview, setPreview] = useChoice("preview", popout, false);
   const [ratio, setRatio] = useChoice("ratio", popout, 0.5);
+  const [outline, setOutline] = useChoice("outline", popout, false);
   const [backlinks, setBacklinks] = useChoice("backlinks", popout, false);
   const { missing, check } = useOpenDocument(key, NOTE);
   const { vault, favorites } = useVaultNotes();
@@ -82,7 +119,7 @@ export function NoteView({
         <h2 title={path}>{title}</h2>
         <SaveStatus docKey={key} />
         <InsertSummary onOpen={onOpen} />
-        <NoteTaskButton host={host} text={text} />
+        <NoteTaskButton host={host} path={path} />
         <span className={s.spacer} />
         {!popout && (
           <IconButton
@@ -99,6 +136,7 @@ export function NoteView({
           icon={<SquareSplitHorizontal size={16} />}
           onClick={() => setPreview(!preview)}
         />
+        <IconButton label="목차" pressed={outline} icon={<ListTree size={16} />} onClick={() => setOutline(!outline)} />
         <IconButton
           label="백링크"
           pressed={backlinks}
@@ -113,24 +151,29 @@ export function NoteView({
           />
         )}
       </header>
+      <PathLine
+        key={`${path}\n${title}`}
+        path={path}
+        title={title}
+        notes={candidates}
+        popout={popout}
+        onOpen={onOpen}
+      />
       <OpenError docKey={key} onClose={onClose} />
       <ReadOnlyBar docKey={key} />
       <SaveError docKey={key} />
       <CompareView docKey={key} />
       <RecoveryView docKey={key} />
-      <div className={s.workspace} data-preview={preview ? "on" : "off"}>
-        <SplitPane
-          dir="row"
-          ratio={preview ? ratio : 1}
-          min={preview ? 0.15 : 0}
-          onRatio={setRatio}
-          label="미리보기 너비"
-        >
-          <NoteEditor path={path} candidates={candidates} />
-          {preview && text !== undefined ? <Preview path={path} text={text} onOpenNote={onOpen} /> : null}
-        </SplitPane>
-        {backlinks && <Backlinks path={path} onOpen={onOpen} />}
-      </div>
+      <NoteBody
+        path={path}
+        candidates={candidates}
+        preview={preview}
+        ratio={ratio}
+        onRatio={setRatio}
+        outline={outline}
+        backlinks={backlinks}
+        onOpen={onOpen}
+      />
     </article>
   );
 }

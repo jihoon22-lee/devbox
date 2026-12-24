@@ -2,12 +2,17 @@ import { EditorView } from "@codemirror/view";
 import type { RefObject } from "react";
 import { Button } from "../../ui";
 import { useAgentsUi } from "../agents/ui";
+import { useDocuments } from "../documents/store";
+import { noteKey } from "./notePaths";
 import { noteTaskPrompt } from "./noteTask";
-export function NoteTaskButton({ host, text }: { host: RefObject<HTMLElement | null>; text: string | undefined }) {
+export function NoteTaskButton({ host, path }: { host: RefObject<HTMLElement | null>; path: string }) {
+  // Only whether there is a text: the text is read at the press.
+  const there = useDocuments((state) => !!state.find(noteKey(path)));
   return (
     <Button
-      disabled={text === undefined}
+      disabled={!there}
       onClick={() => {
+        const text = useDocuments.getState().find(noteKey(path))?.text;
         if (text === undefined) return;
         const element = host.current?.querySelector<HTMLElement>(".cm-editor");
         const view = element ? EditorView.findFromDOM(element) : null;

@@ -6,6 +6,10 @@ import s from "./Menu.module.css";
 
 export interface MenuItem {
   label: string;
+  /** Tells items of one label apart. */
+  key?: string;
+  /** Marks the item that stands for what is shown now. */
+  current?: boolean;
   onSelect: () => void;
   danger?: boolean;
   disabled?: boolean;
@@ -73,7 +77,8 @@ export function Menu({
         >
           {items.map((item) => (
             <M.Item
-              key={item.label}
+              key={item.key ?? item.label}
+              aria-current={item.current ? "page" : undefined}
               className={s.item}
               data-danger={item.danger || undefined}
               disabled={item.disabled}

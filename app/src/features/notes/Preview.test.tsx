@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcError } from "../../rpc/client";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { Preview } from "./Preview";
-import { NotesWire } from "./test-wire";
+import { holdNote, NotesWire } from "./test-wire";
 
 const mermaid = vi.hoisted(() => ({
   initialize: vi.fn(),
@@ -36,6 +36,7 @@ beforeEach(() => {
   wire = new NotesWire();
   wire.handlers["notes.render"] = () => ({ html: HOSTILE, mermaid: ["graph TD; A-->B", ""] });
   wire.handlers["notes.resolve"] = () => ({ paths: ["sub/b.md"], ambiguous: false });
+  holdNote("sub/a.md", "# a");
 });
 afterEach(() => {
   cleanup();
@@ -47,7 +48,7 @@ afterEach(() => {
 async function shown() {
   const view = render(
     <RpcProvider client={wire.client}>
-      <Preview path="sub/a.md" text="# a" onOpenNote={opened} />
+      <Preview path="sub/a.md" onOpenNote={opened} />
     </RpcProvider>,
   );
   await screen.findByText("hello");
@@ -134,9 +135,10 @@ test.each([
   "flowchart TD\nclassDef image fill:url(https://example.invalid/x)",
 ])("resource-capable Mermaid input is rejected before rendering: %s", async (source) => {
   wire.handlers["notes.render"] = () => ({ html: '<div class="mermaid-block" data-idx="0"></div>', mermaid: [source] });
+  holdNote("a.md", "diagram");
   render(
     <RpcProvider client={wire.client}>
-      <Preview path="a.md" text="diagram" onOpenNote={opened} />
+      <Preview path="a.md" onOpenNote={opened} />
     </RpcProvider>,
   );
   await screen.findByText("외부 리소스 차단을 위해 이 다이어그램 종류나 문법은 표시하지 않습니다.");
@@ -149,7 +151,7 @@ test("a preview refused because notes are off says how to turn them back on", as
   };
   render(
     <RpcProvider client={wire.client}>
-      <Preview path="sub/a.md" text="# a" onOpenNote={opened} />
+      <Preview path="sub/a.md" onOpenNote={opened} />
     </RpcProvider>,
   );
   const alert = await screen.findByRole("alert");

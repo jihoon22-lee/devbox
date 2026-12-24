@@ -26,10 +26,14 @@ export function useOpenDocument(key: DocKey, policy: DocPolicy): { missing: bool
   const missing = useMissing((state) => state.ids.has(id));
   const busy = useInTransition(key);
   const closing = useDocuments((state) => state.windowClosing);
-  const doc = useDocuments((state) => Object.values(state.docs).find((d) => keyId(d.key) === id));
-  const open = !!doc;
+  // Single values, not the document: that is a new object with every key typed.
+  const docId = useDocuments((state) => Object.values(state.docs).find((d) => keyId(d.key) === id)?.id);
+  const open = !!docId;
   // The daemon leases a note that has no file with an empty text. A draft would be `Recovering` or `Orphaned`.
-  const gone = doc?.policy.kind === "note" && doc.state === "Clean" && !doc.diskRev && !doc.deletedRev;
+  const gone = useDocuments((state) => {
+    const doc = Object.values(state.docs).find((d) => keyId(d.key) === id);
+    return doc?.policy.kind === "note" && doc.state === "Clean" && !doc.diskRev && !doc.deletedRev;
+  });
   const { kind } = policy;
 
   // Before the paint, so that the empty editor is never seen.
@@ -44,8 +48,8 @@ export function useOpenDocument(key: DocKey, policy: DocPolicy): { missing: bool
   // document to open again.
   const held = useRef<{ key: string; doc: string }>(undefined);
   useEffect(() => {
-    if (doc) held.current = { key: id, doc: doc.id };
-  }, [doc, id]);
+    if (docId) held.current = { key: id, doc: docId };
+  }, [docId, id]);
 
   useEffect(() => {
     if (open || missing || busy || closing) return;

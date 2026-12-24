@@ -1,7 +1,16 @@
 import { RpcClient, RpcError, type Transport, type TransportState } from "../../rpc/client";
 import { decodeFrame, jsonFrame } from "../../rpc/frame";
 import type { Methods, Topics, TreeItem } from "../../rpc/gen/rpc";
+import type { Doc } from "../documents/machine";
+import { useDocuments } from "../documents/store";
 import { FakeDocumentsDaemon } from "../documents/test-daemon";
+import { noteKey } from "./notePaths";
+
+/** A note open in this window with `text`, for a screen that only reads the buffer. */
+export function holdNote(path: string, text: string) {
+  const doc = { id: path, key: noteKey(path), text, state: "Clean", policy: { kind: "note" } };
+  useDocuments.setState({ docs: { [path]: doc as unknown as Doc } });
+}
 
 type Handler = (params: Record<string, unknown>) => unknown;
 type Request = { id: number; method: string; params: Record<string, unknown> };
