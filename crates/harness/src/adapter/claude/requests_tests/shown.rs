@@ -125,12 +125,13 @@ fn a_stop_that_is_not_written_after_the_request_is_withdrawn_is_told() {
     drive.line(&asks("a", "Bash", json!({"command": "ls"}), json!({})));
     let command = Input::Do(answer("g1-a", ChatChoice::RefuseAndStop));
     let step = drive.unconfirmed(command);
+    let stop = |drive: &Drive| drive.adapter.save().state.contains("\"interrupt\"");
+    assert!(stop(&drive));
     drive.line(&cancel("a"));
     let failed = drive.unconfirmed(Input::NotWritten(step.writes[0].id));
     let turn = Event::InterruptFailed {
         turn: "g1-t1".into(),
     };
     assert_eq!(failed.events, [turn]);
-    let saved = drive.adapter.save().state;
-    assert!(!saved.contains("\"interrupt\""), "{saved}");
+    assert!(!stop(&drive));
 }
