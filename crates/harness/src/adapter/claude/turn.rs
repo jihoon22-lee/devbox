@@ -393,6 +393,9 @@ impl Session {
 
     /// A command that did not call the model: what it wrote, or why it was blocked.
     fn without_a_turn(&mut self, step: &mut Step, result: &TurnResult, blocked: bool) {
+        if !blocked && let Some(reason) = self.0.blocked.take() {
+            self.notice(step, NoticeLevel::Warning, NoticeCode::Tool, &reason);
+        }
         for id in std::mem::take(&mut self.0.held) {
             let given = self.0.given.iter().find(|given| given.id == id);
             let name = match given.map(|given| &given.kind) {

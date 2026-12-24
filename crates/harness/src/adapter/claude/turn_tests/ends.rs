@@ -44,6 +44,11 @@ fn failures_have_a_reason() {
         (json!("billing_error"), json!({}), UsageLimit),
         (Value::Null, status(500), Server),
         (json!("server_error"), json!({}), Server),
+        (
+            Value::Null,
+            json!({"api_error": "connection_failed"}),
+            Network,
+        ),
         // The pair a dropped connection really carries.
         (
             json!("server_error"),
@@ -203,4 +208,17 @@ fn a_block_without_a_reason_is_still_told() {
         json!({"prompt_ending": {"kind": "blocked_by_hook"}}),
     ));
     assert_eq!(step.events, [item("g1/n1", None, body), finished("one")]);
+}
+
+#[test]
+fn a_block_that_did_not_end_a_command_without_a_turn_is_told() {
+    let mut drive = given("one", slash("hello", ""));
+    drive.line(&life("one", "started"));
+    drive.line(&blocked_line(Some("kept")));
+    let step = drive.line(&result(json!({})));
+    let body = notice(NoticeLevel::Warning, NoticeCode::Tool, "kept");
+    // The command's own output follows.
+    assert_eq!(step.events[0], item("g1/n1", None, body));
+    assert!(matches!(&step.events[1], Event::Item(output) if output.key == "one/output"));
+    assert_eq!(step.events[2..], [finished("one")]);
 }
