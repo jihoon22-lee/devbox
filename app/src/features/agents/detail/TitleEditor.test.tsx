@@ -137,6 +137,19 @@ test("a half-typed title stays through a hidden tab, takes no focus back, and a 
   fireEvent.click(screen.getByRole("button", { name: "저장" }));
   await act(async () => {});
   expect(sent(wire)).toHaveLength(1);
+  // Refused while hidden: the title the user has not seen is not expected by the next save.
+  view.rerender(page(false));
+  await act(async () =>
+    wire.deliver({
+      type: "response",
+      id: wire.request("agents.set_title", -1).id,
+      error: { code: "agents.title_changed", detail: { title: "그사이 제목" } },
+    }),
+  );
+  view.rerender(page(true));
+  fireEvent.click(screen.getByRole("button", { name: "저장" }));
+  await waitFor(() => expect(sent(wire)).toHaveLength(2));
+  expect(sent(wire)[1]).toMatchObject({ expect: { title: "처음 제목" } });
   await act(async () => wire.reply("agents.set_title", { ...item, title: "쓰던 제목" }));
   await waitFor(() => expect(screen.queryByRole("textbox")).not.toBeInTheDocument());
 });

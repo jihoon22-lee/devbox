@@ -66,7 +66,8 @@ export function TitleEditor({ task }: { task: AgentTask }) {
       close();
     } catch (error) {
       const { code, detail } = error as RpcError;
-      if (code !== "agents.title_changed") return;
+      // Answered to a hidden tab, the refusal was never seen: the next save is refused again.
+      if (code !== "agents.title_changed" || !box.current) return;
       const { title } = detail as { title: string };
       setDraft((current) => current && { ...current, expect: title });
     } finally {
