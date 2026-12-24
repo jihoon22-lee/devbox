@@ -3,7 +3,7 @@
 use crate::{AgentMode, AgentsError, AgentsService, chat::settings::plain, service::Result};
 use devbox_harness::model::ChosenSettings;
 use devbox_protocol::{Done, Fail, Internal};
-use rusqlite::{Row, Transaction, params, types::Type};
+use rusqlite::{Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -61,21 +61,22 @@ struct Values {
     settings: ChosenSettings,
 }
 
-fn read(row: &Row<'_>) -> rusqlite::Result<AgentPreset> {
-    let body: String = row.get(2)?;
-    // The parser's own message can quote what is stored, and errors are logged.
-    let values: Values = serde_json::from_str(&body).map_err(|_| {
-        let error = std::io::Error::other("unreadable body of a start profile");
-        rusqlite::Error::FromSqlConversionFailure(2, Type::Text, Box::new(error))
-    })?;
-    Ok(AgentPreset {
-        id: row.get(0)?,
+/// `None` for a body this version cannot read. The row still counts and holds its name.
+fn read(row: &Row<'_>) -> rusqlite::Result<Option<AgentPreset>> {
+    let id: String = row.get(0)?;
+    let body = row.get::<_, String>(2).ok();
+    let Some(values) = body.and_then(|body| serde_json::from_str::<Values>(&body).ok()) else {
+        tracing::warn!(%id, "a start profile cannot be read and is not listed");
+        return Ok(None);
+    };
+    Ok(Some(AgentPreset {
+        id,
         name: row.get(1)?,
         version: row.get(3)?,
         profile: values.profile,
         mode: values.mode,
         settings: values.settings,
-    })
+    }))
 }
 
 /// The preset to store. `new` is told apart from the version, which a request may give as 0.
@@ -168,6 +169,7 @@ impl AgentsService {
             .read(|c| {
                 c.prepare("SELECT id,name,body,version FROM agents_presets ORDER BY name")?
                     .query_map([], read)?
+                    .filter_map(rusqlite::Result::transpose)
                     .collect()
             })
             .await

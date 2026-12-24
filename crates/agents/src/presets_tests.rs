@@ -158,6 +158,33 @@ async fn the_51st_preset_is_refused() {
 }
 
 #[tokio::test]
+async fn an_unreadable_preset_does_not_hide_the_others() {
+    let f = Fixture::new();
+    let broken = f.svc.preset_save(save("Broken")).await.expect("first");
+    f.svc.preset_save(save("Whole")).await.expect("second");
+    let id = broken.id.clone();
+    f.svc
+        .db
+        .write(move |tx| tx.execute("UPDATE agents_presets SET body='{}' WHERE id=?1", [id]))
+        .await
+        .expect("another shape");
+    assert_eq!(names(&f).await, ["Whole"]);
+    // It holds its name until it is deleted.
+    let error = refused(f.svc.preset_save(save("broken")).await);
+    assert!(
+        matches!(error, AgentsError::PresetNameTaken {}),
+        "{error:?}"
+    );
+    let delete = DeletePreset {
+        id: broken.id,
+        version: broken.version,
+    };
+    f.svc.preset_delete(delete).await.expect("delete");
+    f.svc.preset_save(save("broken")).await.expect("free again");
+    assert_eq!(names(&f).await, ["broken", "Whole"]);
+}
+
+#[tokio::test]
 async fn a_deleted_preset_leaves_tasks_alone() {
     let f = Fixture::new();
     f.chat("a", AgentState::Idle).await;

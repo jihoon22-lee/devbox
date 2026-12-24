@@ -113,6 +113,8 @@ fn the_sixth_schema_keeps_every_row() {
     assert_eq!(rows(&db), before);
     assert_eq!(turn_of(&db, "one", 1).as_deref(), Some("t1"));
     assert_eq!(turn_of(&db, "one", 2), None);
+    // An answer has a turn too, but its body is not parsed for it.
+    assert_eq!(turn_of(&db, "one", 3), None);
     assert_eq!(turn_of(&db, "two", 100), None);
     assert_eq!(count(&db, AGENTS_VERSION), 6);
     assert_eq!(
@@ -131,6 +133,19 @@ fn the_sixth_schema_keeps_every_row() {
     let db = owned.upgrade();
     assert_eq!(rows(&db), before);
     assert_eq!(count(&db, AGENTS_VERSION), 6);
+}
+
+#[test]
+fn a_daemon_that_knows_schema_five_refuses_schema_six() {
+    let owned = OwnedDb {
+        root: tempfile::tempdir().expect("owned folder"),
+    };
+    drop(owned.upgrade());
+    let refused = owned.open(schema_five()).err().expect("refused");
+    assert!(
+        refused.to_string().contains("newer than supported"),
+        "{refused}"
+    );
 }
 
 #[test]

@@ -470,7 +470,7 @@ fn schema_five_keeps_the_tasks_and_reads_them_as_command_line_ones() {
 }
 
 #[test]
-fn a_daemon_that_knows_schema_four_refuses_schema_five() {
+fn a_daemon_that_knows_schema_four_refuses_a_newer_one() {
     let records = fixture();
     let owned = OwnedDb::schema_three(&records);
     drop(owned.upgrade());

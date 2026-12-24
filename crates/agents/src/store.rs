@@ -57,10 +57,12 @@ CREATE TABLE agents_folder_trust (
 CREATE TABLE agents_tool_worked (tool TEXT PRIMARY KEY, version TEXT NOT NULL, at_ms INTEGER NOT NULL) WITHOUT ROWID;";
 
 /// Every table of start profiles and past conversations at once. No row of before is written.
-/// The `CASE` keeps a broken item body from stopping the index.
+/// The `CASE` keeps a broken item body from stopping the index, and an answer, which is written
+/// again and again while it grows, from being parsed at each write. A query uses the index only
+/// with `kind IN ('files','command')` written out like this: bound values cannot.
 pub const MIGRATION_6: &str = "
 ALTER TABLE agents_items ADD COLUMN turn TEXT GENERATED ALWAYS AS
-  (CASE WHEN json_valid(body) THEN json_extract(body,'$.turn') END) VIRTUAL;
+  (CASE WHEN kind IN ('files','command') AND json_valid(body) THEN json_extract(body,'$.turn') END) VIRTUAL;
 CREATE INDEX agents_items_turn ON agents_items(chat, turn, position) WHERE kind IN ('files','command');
 CREATE TABLE agents_presets (
   id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, version INTEGER NOT NULL, body TEXT NOT NULL) WITHOUT ROWID;
