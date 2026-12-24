@@ -2,7 +2,7 @@
 
 mod card;
 
-use super::{Pending, Session, questions, wire};
+use super::{Pending, Session, guard, questions, wire};
 use crate::adapter::{Event, ItemUpdate, Step, WriteKind};
 use crate::model::text::short_id;
 use crate::model::{
@@ -127,6 +127,20 @@ impl Session {
             .and_then(|raw| serde_json::from_str(raw.get()).ok())
             .unwrap_or_default();
         let subtype = request.subtype.as_deref();
+        // Before `Opened` and after `Close` too.
+        if subtype == Some("hook_callback")
+            && request.callback_id.as_deref() == Some(guard::CALLBACK)
+        {
+            let input = request.input.as_deref();
+            let input: wire::HookInput = input
+                .and_then(|raw| serde_json::from_str(raw.get()).ok())
+                .unwrap_or_default();
+            let asked = wire::HookCallback {
+                request_id: &id,
+                source: input.source.as_deref(),
+            };
+            return self.keep_out(step, &asked);
+        }
         if subtype == Some("can_use_tool") && self.is_open() {
             // One number for two questions: the tool can only be told no.
             if self.0.asked.iter().any(|asked| asked.wire == id) {

@@ -2,7 +2,7 @@
 //! folder's settings, the model and the rights are looked at, and the chosen values hold.
 
 use super::wire::{self, Settings};
-use super::{CLAUDE_MIN_VERSION, MAX_MESSAGE, Pending, Phase, Session, message};
+use super::{CLAUDE_MIN_VERSION, MAX_MESSAGE, Pending, Phase, Session, guard, message};
 use crate::adapter::{
     ChatCommand, ChatWork, Event, FolderSettings, Open, OpenFailure, Step, WriteKind, older,
 };
@@ -275,9 +275,11 @@ impl Session {
         self.initialize(step, Pending::Start);
     }
 
-    /// Task 7.4c gives `hooks` a value in the first of the two.
+    /// The first of the two sets the guard.
     fn initialize(&mut self, step: &mut Step, pending: Pending) {
-        let request = json!({"subtype": "initialize", "hooks": null});
+        let first = matches!(pending, Pending::Start);
+        let hooks = first.then(guard::hooks);
+        let request = json!({"subtype": "initialize", "hooks": hooks});
         self.opening_ask(step, pending, request);
     }
 

@@ -1,5 +1,6 @@
 //! Claude Code: JSON lines over pipes, one conversation per process.
 
+mod guard;
 mod items;
 mod open;
 pub mod past;
@@ -11,6 +12,8 @@ pub mod trust;
 mod turn;
 mod wire;
 
+#[cfg(test)]
+mod guard_tests;
 #[cfg(test)]
 mod items_tests;
 #[cfg(test)]
@@ -247,6 +250,8 @@ struct State {
     asked: Vec<requests::Asked>,
     /// Said that a hook changed an input nobody saw.
     hook_told: bool,
+    /// Said that the guard kept something of the folder out.
+    kept_out_told: bool,
     /// The key of the last plan item of this turn.
     plan_item: Option<String>,
     /// The user approved a plan in this turn and the tool has not said its mode since.

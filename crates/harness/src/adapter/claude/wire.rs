@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 mod asks;
-pub(super) use asks::{CanUseTool, ControlRequest, ToolRequest};
+pub(super) use asks::{CanUseTool, ControlRequest, HookCallback, HookInput, ToolRequest};
 
 /// An instruction; `uuid` is how the tool names it from then on.
 pub(super) fn user_message(uuid: &str, text: &str, priority: &str) -> String {

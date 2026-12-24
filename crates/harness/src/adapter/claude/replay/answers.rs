@@ -58,6 +58,11 @@ pub(super) fn check_shape(line: &Value) {
     }
     assert_eq!(keys(response), ["request_id", "response", "subtype"]);
     let said = &response["response"];
+    // The guard's answer.
+    if !said["decision"].is_null() {
+        assert_eq!(keys(said), ["decision"], "{line}");
+        return;
+    }
     let fields: &[&[&str]] = match said["behavior"].as_str() {
         Some("allow") => &[
             &["behavior"],

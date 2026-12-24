@@ -44,6 +44,9 @@ pub(in super::super) struct CanUseTool {
     pub description: Option<String>,
     #[serde(default, deserialize_with = "loose")]
     pub mcp_server: Option<McpServer>,
+    /// Of a `hook_callback`: which of our hooks.
+    #[serde(default, deserialize_with = "loose")]
+    pub callback_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -75,4 +78,17 @@ pub(in super::super) struct McpServer {
 pub(in super::super) struct ToolRequest<'a> {
     pub request_id: &'a str,
     pub request: &'a CanUseTool,
+}
+
+/// Of a hook's `input`, only what changed is read.
+#[derive(Default, Deserialize)]
+pub(in super::super) struct HookInput {
+    #[serde(default, deserialize_with = "loose")]
+    pub source: Option<String>,
+}
+
+/// A `hook_callback` under the id the tool gave it.
+pub(in super::super) struct HookCallback<'a> {
+    pub request_id: &'a str,
+    pub source: Option<&'a str>,
 }
