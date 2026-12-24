@@ -198,6 +198,18 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     title: "같은 요청으로 다른 지시를 보냈습니다",
     action: "지금 내용으로 보내려면 다시 누르세요.",
   },
+  "agents.request_closed": {
+    title: "이미 끝난 요청입니다",
+    action: "대화에서 지금 상태를 확인하세요.",
+  },
+  "agents.request_changed": {
+    title: "요청의 내용이 바뀌었습니다",
+    action: "바뀐 내용을 확인하고 답하세요.",
+  },
+  "agents.answer_invalid": {
+    title: "답을 보내지 못했습니다",
+    action: "비었거나 맞지 않는 칸을 고치세요.",
+  },
   "agents.instruction_changed": {
     title: "이미 바뀌었거나 보낸 지시입니다",
     action: "예약 목록을 확인하세요.",

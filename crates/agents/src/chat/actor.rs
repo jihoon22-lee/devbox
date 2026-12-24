@@ -57,6 +57,14 @@ pub(crate) enum ActorMessage {
         request: ChangeQueue,
         reply: oneshot::Sender<Result<ChatQueue>>,
     },
+    Respond {
+        request: RespondRequest,
+        reply: oneshot::Sender<Result<()>>,
+    },
+    Interrupt {
+        request: InterruptChat,
+        reply: oneshot::Sender<Result<()>>,
+    },
 }
 
 /// A step of the adapter, or a write of what it said, panicked.
@@ -143,6 +151,12 @@ impl Actor {
             }
             ActorMessage::Queue { request, reply } => {
                 let _ = reply.send(self.change_queue(request).await);
+            }
+            ActorMessage::Respond { request, reply } => {
+                let _ = reply.send(self.asked(Ask::respond(request)).await);
+            }
+            ActorMessage::Interrupt { request, reply } => {
+                let _ = reply.send(self.asked(Ask::interrupt(request)).await);
             }
         }
     }

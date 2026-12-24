@@ -155,7 +155,9 @@ pub(super) fn submit(
             if matches!(p.content, ChatContent::Command { .. }) {
                 return Err(AgentsError::InvalidInput.into());
             }
-            let Some(open) = chat.record.turn.as_ref().filter(|open| open.id == *turn) else {
+            // A turn that is being stopped takes nothing more.
+            let steerable = |open: &&OpenTurn| open.id == *turn && chat.record.stopping.is_none();
+            let Some(open) = chat.record.turn.as_ref().filter(steerable) else {
                 return Err(AgentsError::TurnOver {}.into());
             };
             if !features.steer || open.quiet {

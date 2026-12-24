@@ -8,7 +8,7 @@ use crate::{
     service::{AgentsService, Result},
 };
 use devbox_core::log::place_only;
-use devbox_harness::model::ChatItemBody;
+use devbox_harness::model::{ChatItemBody, RequestState};
 use devbox_protocol::{Fail, Internal};
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -70,6 +70,7 @@ fn page(
             open: row.open,
             body: row.stored.item,
             part: row.stored.part,
+            shown: None,
         };
         if item.open {
             let mut text = String::new();
@@ -91,6 +92,12 @@ fn page(
             size = name.len();
             item.body = ChatItemBody::Hidden { name };
         }
+        item.shown = match &item.body {
+            ChatItemBody::Request(request) if item.open && request.state == RequestState::Open => {
+                Some(request.shown())
+            }
+            _ => None,
+        };
         if !items.is_empty() && bytes + size > PAGE_BYTES {
             more = true;
             break;

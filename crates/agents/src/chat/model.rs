@@ -1,8 +1,10 @@
 //! The types of a conversation: what the app is sent and what is stored.
 
 use devbox_harness::{
-    adapter::{ChatCommand, ChatContent, Conversation, Open, OpenFailure, TokenCount, TurnBy},
-    model::{ChatItemBody, ChosenSettings, ReportedSettings},
+    adapter::{
+        ChatCommand, ChatContent, ChatWork, Conversation, Open, OpenFailure, TokenCount, TurnBy,
+    },
+    model::{ChatAnswer, ChatItemBody, ChosenSettings, ReportedSettings},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -71,6 +73,34 @@ pub struct TimelineItem {
     pub body: ChatItemBody,
     /// The number of the last piece of text in the body.
     pub part: u32,
+    /// Of an open request only: names what is shown here. An answer gives it back as it is.
+    pub shown: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RespondRequest {
+    pub id: String,
+    pub generation: u32,
+    pub request: String,
+    /// `TimelineItem.shown` of the card that was answered.
+    pub shown: String,
+    pub answer: ChatAnswer,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InterruptChat {
+    pub id: String,
+    pub generation: u32,
+    pub what: InterruptWhat,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum InterruptWhat {
+    Turn { turn: String },
+    Work { work: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -232,6 +262,10 @@ pub struct ChatRecord {
     pub commands: Option<Vec<ChatCommand>>,
     /// How many instructions have been sent so far.
     pub sends: u64,
+    /// The background work the tool told of. `None` when it cannot be known.
+    pub work: Option<Vec<ChatWork>>,
+    /// When the stop of the open turn was sent. Its end is waited for.
+    pub stopping: Option<i64>,
 }
 
 /// Why a conversation cannot go on as it is.

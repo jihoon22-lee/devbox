@@ -5,13 +5,14 @@ use crate::chat::{model::*, queue};
 use crate::{model::Tokens, state::AgentState};
 use devbox_harness::{
     adapter::{ChatCommand, Conversation, Event, ItemUpdate, TurnBy, TurnEnd},
-    model::{ItemStatus, NoticeCode, NoticeLevel, ReportedSettings},
+    model::{ChatItemBody, ItemStatus, NoticeCode, NoticeLevel, ReportedSettings, RequestState},
 };
 
 /// The list is written with every change of the record, so it is bounded.
 const MAX_COMMANDS: usize = 500;
 const MAX_DESCRIPTION: usize = 200;
 const MAX_COMMAND_NAME: usize = 256;
+const MAX_WORK: usize = 200;
 
 impl Applying<'_, '_> {
     pub(super) fn event(&mut self, at_ms: i64, event: Event) -> rusqlite::Result<()> {
@@ -57,15 +58,20 @@ impl Applying<'_, '_> {
             Event::RequestClosed { request } => {
                 self.close(&request, ItemStatus::Stopped, true)?;
             }
+            Event::AnswerFailed { request } => self.answer_failed(at_ms, &request)?,
+            Event::InterruptFailed { turn } => self.interrupt_failed(at_ms, turn)?,
+            Event::Work(work) => {
+                self.chat.record.work = work.map(|mut work| {
+                    work.truncate(MAX_WORK);
+                    work
+                });
+            }
             // `Append` comes as `Change::Text`. The others are stored by later tasks.
             Event::Append { .. }
             | Event::SettingRefused { .. }
-            | Event::AnswerFailed { .. }
-            | Event::InterruptFailed { .. }
             | Event::CompactFailed { .. }
             | Event::Chose { .. }
             | Event::Context { .. }
-            | Event::Work(_)
             | Event::Features(_)
             | Event::Models(_) => {}
         }
@@ -116,6 +122,8 @@ impl Applying<'_, '_> {
         if self.open_turn().as_ref() == Some(&id) {
             return Ok(());
         }
+        // A stop asked for an earlier turn: that one is over without a sign.
+        self.stop_over()?;
         self.chat.record.turn = Some(OpenTurn {
             id: id.clone(),
             by,
@@ -155,9 +163,12 @@ impl Applying<'_, '_> {
         };
         for row in chats::open_requests(self.tx, &self.chat.id)? {
             if row.stored.turn.as_ref() == Some(&id) {
-                item::close(self.tx, self.chat, row, ItemStatus::Stopped, false)?;
+                item::close(self.tx, self.chat, row, ItemStatus::Stopped, true)?;
             }
         }
+        // Before the reason of the end: a stopped turn holds the queue as stopped, however it
+        // ended.
+        self.stop_over()?;
         let turn = Some(id.clone());
         match &end {
             TurnEnd::Failed { message, .. } => {
@@ -197,6 +208,41 @@ impl Applying<'_, '_> {
             });
         }
         Ok(())
+    }
+
+    /// The turn that a stop was sent for is over. What was reserved meanwhile waits.
+    fn stop_over(&mut self) -> rusqlite::Result<()> {
+        if self.chat.record.stopping.take().is_some() {
+            queue::pause(self.tx, self.chat, PauseReason::Interrupted)?;
+        }
+        Ok(())
+    }
+
+    /// The answer did not arrive: the request is open again and told again.
+    fn answer_failed(&mut self, at_ms: i64, key: &str) -> rusqlite::Result<()> {
+        let Some(mut row) = chats::item(self.tx, &self.chat.id, key)?.filter(|row| row.open) else {
+            return Ok(());
+        };
+        let ChatItemBody::Request(request) = &mut row.stored.item else {
+            return Ok(());
+        };
+        if !matches!(request.state, RequestState::Answering { .. }) {
+            return Ok(());
+        }
+        request.state = RequestState::Open;
+        chats::put_item(self.tx, self.chat, key, true, &row.stored)?;
+        self.asked.push((key.to_owned(), at_ms));
+        Ok(())
+    }
+
+    /// One that crossed the end of its turn says nothing.
+    fn interrupt_failed(&mut self, at_ms: i64, turn: String) -> rusqlite::Result<()> {
+        if self.open_turn().as_ref() != Some(&turn) {
+            return Ok(());
+        }
+        self.chat.record.stopping = None;
+        let code = NoticeCode::InterruptFailed;
+        self.notice(at_ms, Some(turn), NoticeLevel::Warning, code, "")
     }
 
     /// The instruction is in the conversation. `finished`: it is done without a turn.
@@ -282,17 +328,25 @@ impl Applying<'_, '_> {
         let earlier = chats::item(self.tx, &self.chat.id, &update.key)?;
         let mut body = update.body;
         body.bound();
+        let mut open = update.open;
+        // A request told again changes what is asked, not what became of it.
+        if let (Some(row), ChatItemBody::Request(request)) = (&earlier, &mut body)
+            && let ChatItemBody::Request(before) = &row.stored.item
+        {
+            request.state = before.state.clone();
+            open &= row.open;
+        }
         let was_asking = earlier
             .as_ref()
             .is_some_and(|row| row.open && item::is_asking(&row.stored.item));
-        if update.open && item::is_asking(&body) && !was_asking {
+        if open && item::is_asking(&body) && !was_asking {
             self.asked.push((update.key.clone(), at_ms));
         }
         item::put(
             self.tx,
             self.chat,
             &update.key,
-            update.open,
+            open,
             at_ms,
             update.turn,
             body,

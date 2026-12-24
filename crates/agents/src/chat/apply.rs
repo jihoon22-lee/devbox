@@ -110,6 +110,8 @@ pub enum Change {
     /// The conversation cannot go on as it is, for a reason the records do not carry. The first
     /// reason stays.
     Failed { at_ms: i64, failure: ChatFailure },
+    /// The open tool tells of its background work: the list starts empty.
+    ListsWork,
     /// The process has ended. `asked`: we told it to.
     Over { at_ms: i64, asked: bool },
 }
@@ -174,6 +176,8 @@ pub fn process_over(
     chat.record.turn = None;
     chat.record.awaiting_turn = None;
     chat.record.tool_process = None;
+    chat.record.work = None;
+    chat.record.stopping = None;
     chat.record.process = ChatProcess::Off;
     Ok(left)
 }
@@ -259,6 +263,11 @@ impl<'a, 't> Applying<'a, 't> {
                     }
                 }
                 Change::Over { at_ms, asked } => self.over(at_ms, asked)?,
+                Change::ListsWork => {
+                    if self.chat.record.process != ChatProcess::Off {
+                        self.chat.record.work.get_or_insert_default();
+                    }
+                }
                 Change::Text { .. } => {}
             }
         }

@@ -181,6 +181,7 @@ impl AgentsService {
                 add_unsent(link, key, text);
                 continue;
             }
+            let lists_work = matches!(event, Event::Opened { .. }) && link.tool.features().work;
             match &event {
                 Event::Opened { .. } => link.open_until = None,
                 Event::OpenFailed(_) => {
@@ -193,6 +194,9 @@ impl AgentsService {
             // a second time.
             self.seal(id, link, false);
             link.changes.push(Change::Event { at_ms, event });
+            if lists_work {
+                link.changes.push(Change::ListsWork);
+            }
             link.urgent = true;
         }
         if !step.writes.is_empty() {

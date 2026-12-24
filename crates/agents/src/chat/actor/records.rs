@@ -78,13 +78,18 @@ impl AgentsService {
             }
         };
         let before = link.writes.len();
+        self.give(id, link, command);
+        let sent: Vec<u64> = link.writes[before..].iter().map(|write| write.id).collect();
+        link.instructions.extend(sent);
+        Ok(true)
+    }
+
+    /// Gives the adapter a command within the write that stores what it answers.
+    fn give(&self, id: &str, link: &mut Link, command: Command) {
         if self.step(id, link, Input::Do(command), now_ms()).is_err() {
             // The write of the conversation catches it, and nothing of it is stored.
             std::panic::resume_unwind(Box::new("an adapter step panicked"));
         }
-        let sent: Vec<u64> = link.writes[before..].iter().map(|write| write.id).collect();
-        link.instructions.extend(sent);
-        Ok(true)
     }
 }
 
@@ -243,11 +248,12 @@ impl Actor {
                 let mut command = None;
                 let mut sends = false;
                 let mut answer = None;
+                let mut answered = false;
                 if let Some(ask) = ask {
                     match (ask.act)(tx, chat, task, linked) {
                         Ok(steer) => command = steer,
                         Err(Refusal::Domain(error)) => {
-                            return Ok((link, Err(Fail::Domain(error)), false));
+                            return Ok((link, Err(Fail::Domain(error)), false, false));
                         }
                         Err(Refusal::Sql(error)) => return Err(error).internal("store an ask"),
                     }
@@ -264,6 +270,12 @@ impl Actor {
                         return Ok(Vec::new());
                     };
                     if send && link.takes_instructions() {
+                        // An answer or a stop is no instruction: nothing follows its write.
+                        let other = command.take_if(|c| !matches!(c, Command::Steer { .. }));
+                        if let Some(other) = other {
+                            answered = matches!(other, Command::Answer { .. });
+                            svc.give(&id, link, other);
+                        }
                         sent = svc.send_next(&id, link, tx, chat, task, command.take())?;
                     }
                     Ok(std::mem::take(&mut link.changes))
@@ -290,10 +302,10 @@ impl Actor {
                     .map(|answer| answer(tx, chat))
                     .transpose()
                     .internal("read the answer")?;
-                Ok((link, Ok(answer), sent))
+                Ok((link, Ok(answer), sent, answered))
             })
             .await;
-        let (link, answer, sent) = match stored {
+        let (link, answer, sent, answered) = match stored {
             Ok(ChatWrite::Done(done)) => done,
             Ok(ChatWrite::Panicked) => {
                 self.link = None;
@@ -326,6 +338,9 @@ impl Actor {
         self.stored().await;
         if sent {
             self.svc.reached(Fault::SendStored);
+        }
+        if answered {
+            self.svc.reached(Fault::AnswerStored);
         }
         self.tell_host(send).await;
         Ok(answer)

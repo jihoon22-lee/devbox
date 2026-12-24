@@ -36,6 +36,12 @@ domain_error! {
         // The tool reads text that starts with "/" as a command.
         TextMayBeCommand {} = "agents.text_may_be_command",
         CommandUnknown { name: String } = "agents.command_unknown",
+        // The request was answered, or became void.
+        RequestClosed {} = "agents.request_closed",
+        // Other content than the answer was given to.
+        RequestChanged {} = "agents.request_changed",
+        // `field` is what is wrong: `choice`, `fields` or the name of a field.
+        AnswerInvalid { field: String } = "agents.answer_invalid",
         ProjectNotFound { id: String } = "agents.project_not_found",
         ProfileNotFound { id: String } = "agents.profile_not_found",
         BadState { state: String } = "agents.bad_state",

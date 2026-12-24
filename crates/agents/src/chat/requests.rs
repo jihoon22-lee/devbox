@@ -1,0 +1,170 @@
+//! `agents.respond` and `agents.interrupt`: what the user answers and stops.
+
+use super::{
+    actor::{ActorMessage, Ask},
+    model::*,
+    queue::pause,
+    store::{self as chats, ChatRow},
+    submit::Refusal,
+};
+use crate::{
+    model::AgentsError,
+    service::{AgentsService, Result, now_ms},
+};
+use devbox_harness::{
+    adapter::Command,
+    model::{ChatAnswer, ChatAsk, ChatItemBody, RequestState, check_answer},
+};
+use devbox_protocol::Done;
+use rusqlite::Transaction;
+
+/// The answer as it is stored: without the values of secret fields.
+fn redacted(ask: &ChatAsk, answer: &ChatAnswer) -> ChatAnswer {
+    let mut kept = answer.clone();
+    if let (ChatAsk::Question { fields, .. }, ChatAnswer::Fields { fields: given }) =
+        (ask, &mut kept)
+    {
+        for answer in given {
+            if fields
+                .iter()
+                .any(|field| field.secret && field.name == answer.name)
+            {
+                answer.values.iter_mut().for_each(String::clear);
+            }
+        }
+    }
+    kept
+}
+
+fn same_generation(chat: &ChatRow, generation: u32) -> std::result::Result<(), AgentsError> {
+    if generation == chat.generation {
+        Ok(())
+    } else {
+        Err(AgentsError::ChatChanged {
+            generation: chat.generation,
+        })
+    }
+}
+
+/// Every check comes before the write. The answer to give the tool, unless it has it already.
+pub(super) fn respond(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    p: &RespondRequest,
+    linked: bool,
+) -> std::result::Result<Option<Command>, Refusal> {
+    same_generation(chat, p.generation)?;
+    if !linked {
+        return Err(AgentsError::ChatOff {}.into());
+    }
+    let closed = || Refusal::from(AgentsError::RequestClosed {});
+    let mut row = chats::item(tx, &chat.id, &p.request)?
+        .filter(|row| row.open)
+        .ok_or_else(closed)?;
+    let ChatItemBody::Request(request) = &mut row.stored.item else {
+        return Err(closed());
+    };
+    let kept = redacted(&request.ask, &p.answer);
+    match &request.state {
+        RequestState::Open => {}
+        // A window that lost the response asks again.
+        RequestState::Answering { answer } if redacted(&request.ask, answer) == kept => {
+            return Ok(None);
+        }
+        _ => return Err(closed()),
+    }
+    if p.shown != request.shown() {
+        return Err(AgentsError::RequestChanged {}.into());
+    }
+    check_answer(request, &p.answer).map_err(|field| AgentsError::AnswerInvalid { field })?;
+    request.state = RequestState::Answering { answer: kept };
+    chats::put_item(tx, chat, &row.key, true, &row.stored)?;
+    Ok(Some(Command::Answer {
+        request: p.request.clone(),
+        answer: p.answer.clone(),
+    }))
+}
+
+/// Every check comes before the write. What to tell the tool, unless there is nothing to tell.
+pub(super) fn interrupt(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    p: &InterruptChat,
+    linked: bool,
+) -> std::result::Result<Option<Command>, Refusal> {
+    same_generation(chat, p.generation)?;
+    let off = || Refusal::from(AgentsError::ChatOff {});
+    match &p.what {
+        InterruptWhat::Turn { turn } => {
+            if chat
+                .record
+                .turn
+                .as_ref()
+                .is_none_or(|open| open.id != *turn)
+            {
+                return Err(AgentsError::TurnOver {}.into());
+            }
+            if chat.record.stopping.is_some() {
+                return Ok(None);
+            }
+            if !linked {
+                return Err(off());
+            }
+            chat.record.stopping = Some(now_ms());
+            pause(tx, chat, PauseReason::Interrupted)?;
+            Ok(Some(Command::Interrupt { turn: turn.clone() }))
+        }
+        InterruptWhat::Work { work } => {
+            let all = chat.record.work.as_deref().unwrap_or_default();
+            if !all.iter().any(|running| running.id == *work) {
+                return Ok(None);
+            }
+            if !linked {
+                return Err(off());
+            }
+            Ok(Some(Command::EndWork { work: work.clone() }))
+        }
+    }
+}
+
+impl AgentsService {
+    pub async fn respond(&self, p: RespondRequest) -> Result<Done> {
+        let id = p.id.clone();
+        self.chats
+            .ask(&id, |reply| ActorMessage::Respond { request: p, reply })
+            .await?;
+        Ok(self.done())
+    }
+
+    pub async fn interrupt(&self, p: InterruptChat) -> Result<Done> {
+        let id = p.id.clone();
+        self.chats
+            .ask(&id, |reply| ActorMessage::Interrupt { request: p, reply })
+            .await?;
+        Ok(self.done())
+    }
+
+    fn done(&self) -> Done {
+        Done {
+            rev: self.db.rev().to_string(),
+        }
+    }
+}
+
+impl Ask<()> {
+    pub(super) fn respond(p: RespondRequest) -> Self {
+        Ask {
+            sends: false,
+            act: Box::new(move |tx, chat, _, linked| respond(tx, chat, &p, linked)),
+            answer: Box::new(|_, _| Ok(())),
+        }
+    }
+
+    pub(super) fn interrupt(p: InterruptChat) -> Self {
+        Ask {
+            sends: false,
+            act: Box::new(move |tx, chat, _, linked| interrupt(tx, chat, &p, linked)),
+            answer: Box::new(|_, _| Ok(())),
+        }
+    }
+}
