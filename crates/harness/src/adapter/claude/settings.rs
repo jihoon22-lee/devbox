@@ -30,7 +30,9 @@ impl Pending {
             | Self::Model
             | Self::Mode(_)
             | Self::Context(_)
-            | Self::Interrupt { .. } => None,
+            | Self::Interrupt { .. }
+            | Self::Gap { .. }
+            | Self::Stop => None,
         }
     }
 }
@@ -254,7 +256,9 @@ impl Session {
             | Pending::Model
             | Pending::Mode(_)
             | Pending::Context(_)
-            | Pending::Interrupt { .. } => {}
+            | Pending::Interrupt { .. }
+            | Pending::Gap { .. }
+            | Pending::Stop => {}
         }
     }
 

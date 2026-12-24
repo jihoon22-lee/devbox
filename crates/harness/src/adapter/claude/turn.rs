@@ -122,10 +122,6 @@ impl Session {
         content: ChatContent,
         priority: &str,
     ) {
-        if self.0.closing {
-            step.events.push(Event::Returned { instruction: id });
-            return;
-        }
         let (kind, said) = match content {
             ChatContent::Text { text } => (GivenKind::Text, text),
             ChatContent::Command { name, args } => {
@@ -211,6 +207,7 @@ impl Session {
     /// The model works in the main conversation. With no turn open one starts: `User` for the
     /// command that waited for this, else `Tool`.
     pub(super) fn working(&mut self, step: &mut Step, ids: &[String]) {
+        self.0.unsure = false;
         for id in ids {
             self.entered(step, id);
         }
@@ -246,7 +243,7 @@ impl Session {
     }
 
     /// Closes what is still open in the turn, then `TurnEnded`.
-    fn end_turn(&mut self, step: &mut Step, end: TurnEnd) {
+    pub(super) fn end_turn(&mut self, step: &mut Step, end: TurnEnd) {
         // A block that did not end the turn is still told in it.
         if self.0.turn.is_some()
             && let Some(reason) = self.0.blocked.take()
@@ -257,6 +254,8 @@ impl Session {
             return;
         };
         self.0.api_error = None;
+        self.0.gap = false;
+        self.0.unsure = false;
         let of_turn = format!("{}/", turn.id);
         self.0.used.retain(|(key, _)| !key.starts_with(&of_turn));
         self.0.plan_item = None;
@@ -511,7 +510,7 @@ impl Session {
     }
 
     /// How full the context is; the question calls no model.
-    fn ask_context(&mut self, step: &mut Step) {
+    pub(super) fn ask_context(&mut self, step: &mut Step) {
         let waiting = (self.0.pending.values()).any(|p| matches!(p, Pending::Context(_)));
         if waiting || self.0.closing {
             return;

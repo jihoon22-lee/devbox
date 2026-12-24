@@ -24,8 +24,7 @@ impl Session {
         }
     }
 
-    /// A stop was sent for the open turn, so nothing may be allowed: the tool may read an allow
-    /// before it withdraws the card.
+    /// A stop was sent for the open turn.
     pub(super) fn stopping(&self) -> bool {
         self.0.turn.as_ref().is_some_and(|turn| turn.stopping)
     }

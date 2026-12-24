@@ -105,6 +105,10 @@ pub(super) struct Play<'a> {
     pub reload: bool,
     /// Fed before every line of the tool.
     pub noise: &'a [Vec<u8>],
+    /// `in` lines that are not fed; `Lost` once where the first one was.
+    pub lose: &'a [usize],
+    /// At this line `Close` is given. An `interrupt` there pairs with the one the adapter writes.
+    pub close: usize,
 }
 
 pub(super) struct Replay {
@@ -265,7 +269,8 @@ impl Run {
             return;
         }
         let (body, at) = match subtype {
-            "initialize" => (self.initialize(), 0),
+            // Asked again after a gap: on the line that asked.
+            "initialize" => (self.initialize(), if self.opened { line } else { 0 }),
             "get_settings" => (self.settings(), 0),
             "get_context_usage" => (json!({"totalTokens": 1000, "maxTokens": 400000}), 0),
             "set_permission_mode" => (json!({"mode": request["mode"]}), line),
@@ -476,6 +481,16 @@ pub(super) fn replay(name: &str, run: Option<&str>, play: &Play<'_>) -> Replay {
         run.at = index;
         let (at, line) = run.lines[index].clone();
         let msg = &line["msg"];
+        if at == play.close {
+            run.step(Input::Close, at);
+            continue;
+        }
+        if play.lose.contains(&at) {
+            if play.lose.first() == Some(&at) {
+                run.step(Input::Lost, at);
+            }
+            continue;
+        }
         match line["dir"].as_str() {
             Some("out") => run.done(at, msg),
             Some("in") => {

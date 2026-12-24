@@ -10,6 +10,7 @@ mod notices;
 mod open;
 pub mod past;
 mod questions;
+mod recover;
 mod requests;
 mod results;
 mod settings;
@@ -31,6 +32,8 @@ mod past_tests;
 #[cfg(test)]
 mod questions_tests;
 #[cfg(test)]
+mod recover_tests;
+#[cfg(test)]
 mod replay;
 #[cfg(test)]
 mod requests_tests;
@@ -46,8 +49,8 @@ mod turn_tests;
 use config::config_folder;
 
 use super::{
-    Adapter, ChatCommand, ChatWork, Command, Event, Input, Open, OpenFailure, ProcessStep, Saved,
-    Step, Stream, TokenCount, WriteKind, Writes,
+    Adapter, ChatCommand, ChatWork, Command, Event, Input, Open, OpenFailure, Saved, Step, Stream,
+    TokenCount, WriteKind, Writes,
 };
 use crate::model::text::{clean, cut_end, mend_surrogates};
 use crate::model::{ChatItemBody, NoticeCode, NoticeLevel};
@@ -128,6 +131,14 @@ enum Pending {
     /// How full the context is, asked after a turn.
     /// With the number of its write, to ask again when that did not arrive.
     Context(u64),
+    /// `initialize` again, after lines were missing.
+    Gap {
+        /// The requests closed since this was written.
+        #[serde(default)]
+        closed: Vec<String>,
+    },
+    /// The `interrupt` before closing.
+    Stop,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -209,6 +220,12 @@ struct State {
     sent_again: Vec<String>,
     /// `Close` was given.
     closing: bool,
+    /// The input was asked to be closed.
+    asked_to_end: bool,
+    /// Lines are missing, and the turn they were of has not ended since.
+    gap: bool,
+    /// The turn may be over and only background work running: asked again when that changes.
+    unsure: bool,
     left: Option<turn::Left>,
 }
 
@@ -314,6 +331,7 @@ impl Session {
             (Some("system"), Some("compact_boundary")) if self.is_open() => {
                 self.compact_boundary(step, &line);
             }
+            (Some("system"), Some("task_notification")) => self.ask_if_unsure(step),
             (Some("command_lifecycle"), _) if self.is_open() => self.lifecycle(step, &line),
             (Some("stream_event"), _) if self.is_open() => self.streamed(step, &line),
             (Some("assistant"), _) if self.is_open() => self.assistant(step, &line),
@@ -346,7 +364,13 @@ impl Session {
         match pending {
             Some(Pending::Context(_)) => self.context(step, reply),
             Some(Pending::Interrupt { turn, wire, .. }) => {
-                self.interrupted(step, turn, wire, reply)
+                self.interrupted(step, turn, wire, reply);
+                self.ask_if_unsure(step);
+            }
+            Some(Pending::Stop) => self.ask_if_unsure(step),
+            Some(Pending::Gap { closed }) => {
+                let listed = answer.pending_permission_requests.unwrap_or_default();
+                self.gap_answered(step, &closed, &listed, reply);
             }
             Some(pending) if pending.sets().is_some() => self.setting(step, pending, reply),
             Some(pending) => self.opening(step, pending, reply),
@@ -369,7 +393,15 @@ impl Session {
         if !self.is_open() {
             return;
         }
-        if self.0.left.is_some() {
+        // After `Close` nothing new goes to the tool; what is open is still answered.
+        let new = matches!(
+            command,
+            Command::Instruct { .. }
+                | Command::Steer { .. }
+                | Command::Set { .. }
+                | Command::Compact
+        );
+        if self.0.left.is_some() || (self.0.closing && new) {
             return self.turned_away(step, command);
         }
         match command {
@@ -443,22 +475,23 @@ impl Adapter for Session {
             Input::Wrote(id) => self.wrote(&mut step, id),
             Input::NotWritten(id) => self.not_written(&mut step, id),
             Input::Do(command) => self.command(&mut step, command),
-            Input::Close => {
-                self.0.closing = true;
-                // A tool that left was already asked to end.
-                if self.0.left.is_none() {
-                    step.process = Some(ProcessStep::CloseInput);
-                }
-            }
+            Input::Close => self.close(&mut step),
             Input::Ended { .. } => {
                 self.0.left = self.0.left.map(|_| turn::Left::Stopped);
                 let message = message(self.0.stderr.trim_end());
                 self.fail(&mut step, OpenFailure::Tool { message });
             }
             Input::Wake => self.waited(&mut step),
-            // Task 7.5 asks again for what was lost.
-            Input::TooLong { .. } | Input::Lost => {}
+            // The dropped line may have been the end of a turn.
+            Input::Lost
+            | Input::TooLong {
+                stream: Stream::Out,
+            } => self.ask_what_is_so(&mut step),
+            Input::TooLong {
+                stream: Stream::Err,
+            } => {}
         }
+        self.end_input(&mut step);
         step
     }
 

@@ -116,6 +116,9 @@ pub(super) struct Response {
     pub response: Option<Box<RawValue>>,
     #[serde(default, deserialize_with = "loose")]
     pub error: Option<String>,
+    /// Beside the answer to `initialize`: the `control_request` lines the tool still waits for.
+    #[serde(default, deserialize_with = "each")]
+    pub pending_permission_requests: Option<Vec<ControlRequest>>,
 }
 
 #[derive(Deserialize)]

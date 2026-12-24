@@ -128,6 +128,15 @@ impl Session {
             .request
             .and_then(|raw| serde_json::from_str(raw.get()).ok())
             .unwrap_or_default();
+        let request = wire::ToolRequest {
+            request_id: &id,
+            request: &request,
+        };
+        self.route(step, &request);
+    }
+
+    fn route(&mut self, step: &mut Step, asked: &wire::ToolRequest<'_>) {
+        let (id, request) = (asked.request_id, asked.request);
         let subtype = request.subtype.as_deref();
         // Before `Opened` and after `Close` too.
         if subtype == Some("hook_callback")
@@ -138,7 +147,7 @@ impl Session {
                 .and_then(|raw| serde_json::from_str(raw.get()).ok())
                 .unwrap_or_default();
             let asked = wire::HookCallback {
-                request_id: &id,
+                request_id: id,
                 source: input.source.as_deref(),
             };
             return self.keep_out(step, &asked);
@@ -146,15 +155,11 @@ impl Session {
         if subtype == Some("can_use_tool") && self.is_open() {
             // One number for two questions: the tool can only be told no.
             if self.0.asked.iter().any(|asked| asked.wire == id) {
-                self.write_protocol(step, response(&id, deny()));
+                self.write_protocol(step, response(id, deny()));
                 self.notice(step, NoticeLevel::Warning, NoticeCode::Tool, SAME_NUMBER);
                 return;
             }
-            let request = wire::ToolRequest {
-                request_id: &id,
-                request: &request,
-            };
-            return self.asked(step, &request);
+            return self.asked(step, asked);
         }
         let error = json!({"type": "control_response",
             "response": {"subtype": "error", "request_id": id, "error": UNSUPPORTED}});
@@ -165,7 +170,23 @@ impl Session {
         }
     }
 
-    /// Opens the card. Task 7.5 gives it the requests a gap swallowed.
+    /// After a gap the list of the tool is right: closes what it no longer waits for and takes
+    /// what we never saw as if its line came now.
+    pub(super) fn reconcile(&mut self, step: &mut Step, waiting: &[wire::ToolRequest<'_>]) {
+        let listed = |wire: &str| waiting.iter().any(|w| w.request_id == wire);
+        let gone = self.0.asked.iter().filter(|asked| !listed(&asked.wire));
+        let gone: Vec<String> = gone.map(|asked| asked.key.clone()).collect();
+        for key in gone {
+            self.close_request(step, &key);
+        }
+        for request in waiting {
+            if !(self.0.asked.iter()).any(|asked| asked.wire == request.request_id) {
+                self.route(step, request);
+            }
+        }
+    }
+
+    /// Opens the card.
     fn asked(&mut self, step: &mut Step, request: &wire::ToolRequest<'_>) {
         let ask = request.request;
         let input: Option<Value> =
@@ -237,20 +258,27 @@ impl Session {
         let Some(at) = self.0.asked.iter().position(|asked| asked.key == key) else {
             return;
         };
-        let request = self.0.asked.remove(at).key;
+        let closed = self.0.asked.remove(at);
+        self.closed_request(&closed.wire);
+        let request = closed.key;
         step.events.push(Event::RequestClosed { request });
     }
 
     /// Closes the requests of a turn that ends, or with `None` every one.
     pub(super) fn close_requests(&mut self, step: &mut Step, turn: Option<&str>) {
+        let mut closed = Vec::new();
         self.0.asked.retain(|asked| {
             let close = turn.is_none() || asked.turn.as_deref() == turn;
             if close {
+                closed.push(asked.wire.clone());
                 let request = asked.key.clone();
                 step.events.push(Event::RequestClosed { request });
             }
             !close
         });
+        for wire in closed {
+            self.closed_request(&wire);
+        }
     }
 
     /// `control_cancel_request`: the tool no longer waits.
@@ -279,7 +307,9 @@ impl Session {
 
     /// An answer to what is no longer asked, or was answered, is dropped.
     pub(super) fn answer(&mut self, step: &mut Step, key: &str, answer: &ChatAnswer) {
-        let stopping = self.stopping();
+        // After a stop nothing may be allowed: the tool may read an allow before it withdraws
+        // the card.
+        let stopping = self.stopping() || self.0.closing;
         let Some(asked) = (self.0.asked.iter_mut()).find(|a| a.key == key && !a.answered) else {
             return;
         };

@@ -18,6 +18,9 @@ pub(in super::super) struct Initialized {
     pub commands: Option<Vec<Command>>,
     #[serde(default, deserialize_with = "loose")]
     pub work_in_flight: Option<WorkInFlight>,
+    /// "idle", "running" or "requires_action".
+    #[serde(default, deserialize_with = "loose")]
+    pub session_state: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -59,6 +62,8 @@ pub(in super::super) struct Command {
 
 #[derive(Deserialize)]
 pub(in super::super) struct WorkInFlight {
+    #[serde(default, deserialize_with = "loose")]
+    pub background_tasks: Option<u64>,
     #[serde(default, deserialize_with = "each")]
     pub session_cron_list: Option<Vec<Cron>>,
 }

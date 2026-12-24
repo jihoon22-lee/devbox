@@ -202,7 +202,7 @@ impl Session {
         if line.parent_tool_use_id.is_some() {
             return;
         }
-        self.working(step, line.uuids());
+        self.spoke(step, line.uuids());
         // No turn while our compaction is held.
         if self.0.turn.is_none() {
             return;
@@ -373,7 +373,7 @@ impl Session {
         if command {
             return;
         }
-        self.working(step, line.uuids());
+        self.spoke(step, line.uuids());
         if self.0.turn.is_none() {
             return;
         }
