@@ -617,11 +617,38 @@ async fn the_day_summary_names_personal_failures() {
         })
         .await
         .expect("recorded run");
+    // Its folder is gone at the due time: the schedule fails before it has a run.
+    let folder = home.path().canonicalize().expect("owned folder");
+    for def in [
+        serde_json::json!({"kind":"task","id":"report","command":"true","cwd":folder}),
+        serde_json::json!({"kind":"schedule","id":"nightly","task":"report","cron":"0 15 * * *"}),
+    ] {
+        let request = devbox_runtime::DefineRun {
+            owner: Some(devbox_runtime::RunOwner::Personal),
+            project_id: None,
+            def: serde_json::from_value(def).expect("definition"),
+            save_to: devbox_runtime::SaveTo::ThisPc,
+            expected: None,
+        };
+        services.runs.define(request).await.expect("saved");
+    }
+    services
+        .db
+        .write(move |tx| {
+            tx.execute(
+                "INSERT INTO runtime_schedule_claims(owner,project_id,schedule_id,at_ms,task,result)
+                 VALUES('personal',NULL,'nightly',?1,'report','\"failed\"')",
+                [ended],
+            )
+        })
+        .await
+        .expect("failed claim");
     let now = at("2026-10-21T18:00:00+09:00");
     let out = compose(&Live { s: services }, &day("2026-10-21"), now)
         .await
         .expect("compose");
     assert!(out.contains("  - 개인: [backup](devbox:run/own) (작업)\n"), "{out}");
+    assert!(out.contains("  - 개인: 예약 nightly\n"), "{out}");
 }
 
 #[tokio::test]

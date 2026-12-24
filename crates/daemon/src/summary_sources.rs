@@ -8,7 +8,7 @@ use chrono::DateTime;
 use devbox_agents::state::AgentState;
 use devbox_notes::NotesError;
 use devbox_protocol::Fail;
-use devbox_runtime::{Run, RunState};
+use devbox_runtime::{Run, RunOwner, RunState};
 use futures::StreamExt;
 use std::path::Path;
 use std::sync::Arc;
@@ -18,6 +18,7 @@ type R<T> = Result<T, Fail<NotesError>>;
 /// Per project, both Git commands together.
 const GIT_LIMIT: Duration = Duration::from_secs(3);
 const COMMITS_PER_PROJECT: &str = "50";
+const PERSONAL: &str = "개인";
 /// The most `runtime.runs` gives.
 const RUNS_READ: usize = 256;
 
@@ -75,7 +76,7 @@ pub(super) fn records_of(runs: Vec<Run>, name: impl Fn(&str) -> String) -> Recor
         let Some(at) = ended.and_then(|ms| i64::try_from(ms).ok()) else {
             continue;
         };
-        let project = run.project_id.as_deref().map_or_else(|| "개인".into(), &name);
+        let project = run.project_id.as_deref().map_or_else(|| PERSONAL.into(), &name);
         match run.state {
             RunState::Failed => out.failures.push(Failure {
                 project_id: run.project_id,
@@ -241,10 +242,12 @@ impl SummarySources for Live {
             .await
             .map_err(|_| Fail::Internal("list runs".into()))?;
         let mut out = records_of(runs.items, name);
-        for project in &projects {
+        let personal = (RunOwner::Personal, PERSONAL.to_owned());
+        let owners = projects.into_iter().map(|p| (RunOwner::Project { id:p.id }, p.name));
+        for (owner, project) in std::iter::once(personal).chain(owners) {
             let query = devbox_runtime::SchedulesQuery {
-                owner: None,
-                project_id: Some(project.id.clone()),
+                owner: Some(owner.clone()),
+                project_id: None,
             };
             // No `devbox.toml`, untrusted or invalid: nothing to report here.
             let Ok(schedules) = self.s.runs.schedules(query).await else {
@@ -257,8 +260,8 @@ impl SummarySources for Live {
                     && let Ok(at) = at
                 {
                     out.failures.push(Failure {
-                        project_id: Some(project.id.clone()),
-                        project: project.name.clone(),
+                        project_id: owner.project_id().map(str::to_owned),
+                        project: project.clone(),
                         what: Failed::Schedule { id: item.id },
                         at_ms: at,
                     });
