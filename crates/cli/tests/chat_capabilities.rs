@@ -1,0 +1,313 @@
+//! `agents.capabilities`, with a real daemon and the scripted tools.
+
+mod support;
+
+use devbox_cli::client::Client;
+use serde_json::{Value, json};
+use std::process::Stdio;
+use support::chat::*;
+use support::codex::*;
+
+async fn ask(client: &Client, profile: &str) -> Value {
+    call(client, "agents.capabilities", json!({"profile":profile})).await
+}
+
+async fn ask_again(client: &Client, profile: &str) -> Value {
+    let params = json!({"profile":profile,"fresh":true});
+    call(client, "agents.capabilities", params).await
+}
+
+fn a_profile(id: &str, command: &str, hooks: &str) -> String {
+    let command = serde_json::to_string(command).expect("TOML string");
+    format!("[[agents.profiles]]\nid='{id}'\nlabel='{id}'\ncommand={command}\nhooks='{hooks}'\n")
+}
+
+fn support_of<'a>(answer: &'a Value, item: &str) -> &'a str {
+    let support = answer["support"].as_array().expect("support");
+    let found = support.iter().find(|one| one[0] == item).expect("item");
+    found[1].as_str().expect("support")
+}
+
+/// The methods the app servers received.
+fn methods(codex: &Codex) -> Vec<String> {
+    let received = codex.received();
+    let named = received
+        .iter()
+        .filter_map(|line| line["line"]["method"].as_str());
+    named.map(str::to_owned).collect()
+}
+
+#[tokio::test]
+async fn a_terminal_only_tool_starts_nothing() {
+    let mut codex = Codex::new();
+    let gone = a_profile("plain", "no-such-tool", "none");
+    codex.chat.daemon.write_config(&gone);
+    codex.chat.daemon.launch();
+    let client = codex.chat.daemon.client().await;
+    for profile in ["claude", "plain"] {
+        assert_eq!(ask(&client, profile).await, json!({"state":"unsupported"}));
+    }
+    assert!(
+        !codex
+            .chat
+            .daemon
+            .paths
+            .data_dir
+            .join("agent-probe")
+            .exists()
+    );
+    let params = json!({"profile":"nobody"});
+    let (code, _) = refused(&client, "agents.capabilities", params).await;
+    assert_eq!(code, "agents.profile_not_found");
+}
+
+#[tokio::test]
+async fn missing_old_signed_out_and_broken_tools_say_so() {
+    let codex = Codex::launched(json!({}));
+    let client = codex.chat.daemon.client().await;
+    std::fs::remove_file(codex.program()).expect("remove the tool");
+    assert_eq!(
+        ask(&client, "codex").await,
+        json!({"state":"missing","command":"codex"})
+    );
+    // Installed since: asking again looks it up again.
+    codex.replace_program();
+    codex.set_up(json!({"version":"0.179.9"}));
+    assert_eq!(
+        ask_again(&client, "codex").await,
+        json!({"state":"old","version":"0.179.9","needs":"0.180.0"})
+    );
+    codex.set_up(json!({"signedIn":false}));
+    assert_eq!(ask_again(&client, "codex").await, json!({"state":"signIn"}));
+    let said = "Error: approval_policy = \"untrusted\" is no longer supported";
+    codex.set_up(json!({"broken":said}));
+    assert_eq!(
+        ask(&client, "codex").await,
+        json!({"state":"failed","message":said})
+    );
+    let log = codex.chat.log();
+    assert!(log.contains("asked a tool what it can do"), "{log}");
+    assert!(!log.contains("no longer supported"), "{log}");
+}
+
+#[tokio::test]
+async fn a_tool_that_cannot_open_is_asked_again() {
+    let codex = Codex::launched(json!({}));
+    let client = codex.chat.daemon.client().await;
+    assert_eq!(ask(&client, "codex").await["state"], "ready");
+    codex.set_up(json!({"signedIn":false}));
+    let id = start(&client, codex.request("hi")).await;
+    state(&client, &id, "failed").await;
+    assert_eq!(ask(&client, "codex").await, json!({"state":"signIn"}));
+}
+
+fn two_models() -> Value {
+    let model = |id: &str, is_default: bool| {
+        json!({"id":id,"model":id,"displayName":id,"hidden":false,
+            "supportedReasoningEfforts":[{"reasoningEffort":"medium","description":"medium"}],
+            "defaultReasoningEffort":"medium","isDefault":is_default})
+    };
+    json!([model("one", true), model("two", false)])
+}
+
+#[tokio::test]
+async fn ready_lists_models_and_permissions() {
+    let codex = Codex::launched(json!({"models":two_models()}));
+    let client = codex.chat.daemon.client().await;
+    let ready = ask(&client, "codex").await;
+    assert_eq!(ready["state"], "ready", "{ready}");
+    assert_eq!(
+        (&ready["version"], &ready["worked"]),
+        (&json!("0.180.0"), &Value::Null)
+    );
+    assert_eq!(ready["models"].as_array().expect("models").len(), 2);
+    let permissions = ready["permissions"].as_array().expect("permissions");
+    let values: Vec<_> = permissions.iter().map(|choice| &choice["value"]).collect();
+    assert_eq!(values, ["read-only", "workspace", "full"]);
+    assert_eq!(ready["support"].as_array().expect("support").len(), 11);
+    assert_eq!(
+        ready["features"],
+        json!({"steer":true,"compact":true,"slashText":false,"work":true})
+    );
+    assert_eq!(ready["ignored"], json!([]));
+}
+
+#[tokio::test]
+async fn two_windows_share_one_probe() {
+    let slow = json!({"delay":{"initialize":0.5}});
+    let codex = Codex::launched(slow.clone());
+    let one = codex.chat.daemon.client().await;
+    let two = codex.chat.daemon.client().await;
+    let asked = || codex.sent("initialize").len();
+    let (first, second) = tokio::join!(ask(&one, "codex"), ask(&two, "codex"));
+    assert_eq!(first, second);
+    assert_eq!(ask(&one, "codex").await, first);
+    assert_eq!(asked(), 1);
+    codex.replace_program();
+    ask(&one, "codex").await;
+    assert_eq!(asked(), 2);
+    ask_again(&one, "codex").await;
+    assert_eq!(asked(), 3);
+
+    // Signing in changes no file, so that answer is shared and not remembered.
+    let mut signed_out = slow;
+    signed_out["signedIn"] = json!(false);
+    codex.set_up(signed_out);
+    codex.replace_program();
+    let (first, second) = tokio::join!(ask(&one, "codex"), ask(&two, "codex"));
+    assert_eq!(
+        (&first["state"], &second["state"]),
+        (&json!("signIn"), &json!("signIn"))
+    );
+    assert_eq!(asked(), 4);
+    ask(&one, "codex").await;
+    assert_eq!(asked(), 5);
+}
+
+#[tokio::test]
+async fn asking_leaves_nothing() {
+    for version in ["0.180.0", "0.181.0"] {
+        let codex = Codex::launched(json!({"version":version}));
+        let client = codex.chat.daemon.client().await;
+        assert_eq!(ask(&client, "codex").await["state"], "ready");
+        let settings = std::fs::read(codex.home.join("config.toml")).expect("settings");
+        assert_eq!(settings, SETTINGS.as_bytes());
+        assert_eq!(
+            methods(&codex),
+            ["initialize", "initialized", "account/read", "model/list"]
+        );
+        let folder = codex.chat.daemon.paths.data_dir.join("agent-probe");
+        assert_eq!(codex.received()[0]["cwd"], json!(folder));
+        assert_eq!(std::fs::read_dir(&folder).expect("folder").count(), 0);
+        assert_eq!(codex.servers(), Vec::<i32>::new());
+        assert_eq!(
+            codex.chat.query("SELECT id FROM agents_tasks").await.len(),
+            0
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_newer_codex_shows_what_it_lost() {
+    let codex = Codex::launched(json!({"version":"0.181.0","missing":["turn/steer"]}));
+    let client = codex.chat.daemon.client().await;
+    let ready = ask(&client, "codex").await;
+    assert_eq!(ready["state"], "ready", "{ready}");
+    assert_eq!(support_of(&ready, "steer"), "no");
+    assert_eq!(ready["features"]["steer"], false);
+    assert_eq!(ready["features"]["compact"], true);
+
+    let gate = codex.chat.daemon.home.path().join("gate");
+    let id = start(&client, codex.request(&format!("hold: {}", gate.display()))).await;
+    turn_open(&codex.chat).await;
+    let conversation = call(&client, "agents.conversation", json!({"id":id})).await;
+    assert_eq!(conversation["features"]["steer"], false, "{conversation}");
+    let listed = items_when(&client, &id, |items| !items.is_empty()).await;
+    let how = format!("steer:{}", listed[0]["turn"].as_str().expect("turn"));
+    let steer = submission(&id, "more", text("more"), &how);
+    let (code, _) = refused(&client, "agents.submit", steer).await;
+    assert_eq!(code, "agents.steer_unavailable");
+    std::fs::write(&gate, "").expect("gate");
+    state(&client, &id, "idle").await;
+
+    codex.set_up(json!({"version":"0.181.0","missing":["turn/interrupt"]}));
+    let failed = ask_again(&client, "codex").await;
+    assert_eq!(failed["state"], "failed", "{failed}");
+    let message = failed["message"].as_str().expect("message");
+    assert!(message.contains("turn/interrupt"), "{message}");
+
+    codex.set_up(json!({"version":"0.181.0","schemaFails":true}));
+    let unknown = ask_again(&client, "codex").await;
+    for item in ["approval", "steer", "compact", "work"] {
+        assert_eq!(support_of(&unknown, item), "unknown");
+    }
+    assert_eq!(
+        unknown["features"],
+        json!({"steer":false,"compact":false,"slashText":false,"work":false})
+    );
+}
+
+#[tokio::test]
+async fn an_option_a_conversation_drops_is_named() {
+    let mut codex = Codex::new();
+    let narrow = a_profile("narrow", "codex --sandbox read-only", "codex");
+    let chained = a_profile("chained", "true && codex", "codex");
+    codex
+        .chat
+        .daemon
+        .write_config(&format!("{narrow}{chained}"));
+    codex.chat.daemon.launch();
+    let client = codex.chat.daemon.client().await;
+    let narrow = ask(&client, "narrow").await;
+    assert_eq!(
+        narrow["ignored"],
+        json!([{"name":"--sandbox","rights":true}])
+    );
+    let chained = ask(&client, "chained").await;
+    assert_eq!(chained["state"], "ready", "{chained}");
+    assert_eq!(chained["ignored"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_conversation_that_worked_is_remembered() {
+    let mut codex = Codex::launched(json!({}));
+    let client = codex.chat.daemon.client().await;
+    start(&client, codex.request("fail: other")).await;
+    until("the turn ended", || codex.completed() == 1).await;
+    assert_eq!(ask(&client, "codex").await["worked"], Value::Null);
+    let id = start(&client, codex.request("hi")).await;
+    state(&client, &id, "idle").await;
+    assert_eq!(ask(&client, "codex").await["worked"], "0.180.0");
+    drop(client);
+    codex.chat.terminate(PATIENCE).await;
+    codex.chat.relaunch();
+    let client = codex.chat.daemon.client().await;
+    assert_eq!(ask(&client, "codex").await["worked"], "0.180.0");
+}
+
+/// What the stored conversation of `id` says about the version of its tool.
+async fn version_of(chat: &Chat, id: &str) -> Value {
+    let sql = format!("SELECT body FROM agents_chats WHERE id='{id}'");
+    let body = chat.query(&sql).await.remove(0);
+    serde_json::from_str::<Value>(&body).expect("record")["version"].clone()
+}
+
+#[tokio::test]
+async fn a_tool_that_hides_its_version_is_asked_with_an_option() {
+    let chat = Chat::launched();
+    let probed = json!({"probed":{"type":"ready","support":[]}});
+    let opened = json!({"type":"opened","value":{"conversation":"$id","replaced":false}});
+    chat.write_script(json!([
+        {"on":"probe","do":[{"raw":probed.to_string()}]},
+        {"on":"open","do":[{"event":opened}]},
+    ]));
+    // As the daemon reads it: through the user's login shell.
+    let mut python = chat.daemon.environment("bash");
+    python
+        .args(["-lic", "python3 --version"])
+        .stdout(Stdio::piped());
+    let said = python.output().expect("python3").stdout;
+    let said = String::from_utf8(said).expect("text");
+    let expected = json!(said.split_whitespace().last().expect("version"));
+    let client = chat.daemon.client().await;
+
+    // Nothing is remembered of the tool: the version is read beside the opening.
+    let first = chat.opened(&client).await;
+    let deadline = std::time::Instant::now() + PATIENCE;
+    while version_of(&chat, &first).await != expected {
+        assert!(std::time::Instant::now() < deadline, "no version in time");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(ask(&client, "synth").await["worked"], Value::Null);
+    submit(&client, &first, "go", "send").await;
+    state(&client, &first, "idle").await;
+    let ready = ask(&client, "synth").await;
+    assert_eq!(
+        (&ready["version"], &ready["worked"]),
+        (&expected, &expected)
+    );
+
+    // Remembered by now, so it is there with the opening.
+    let second = chat.opened(&client).await;
+    assert_eq!(version_of(&chat, &second).await, expected);
+}

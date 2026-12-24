@@ -290,6 +290,16 @@ pub fn tool_worked(
     Ok(())
 }
 
+/// The last version of a tool that finished an answer on this PC.
+pub fn worked(c: &Connection, tool: &str) -> rusqlite::Result<Option<String>> {
+    c.query_row(
+        "SELECT version FROM agents_tool_worked WHERE tool=?1",
+        [tool],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
 /// Closes an open item and leaves the rest of it as stored. Whether there was one to close.
 ///
 /// For a row whose body cannot be read: [`put_item`] would replace the body with its stand-in.

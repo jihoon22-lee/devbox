@@ -12,6 +12,8 @@ pub struct Codex {
     pub chat: Chat,
     /// `CODEX_HOME`.
     pub home: PathBuf,
+    /// The script of the program `codex`.
+    body: String,
 }
 
 impl Codex {
@@ -36,11 +38,9 @@ impl Codex {
         chat.daemon
             .extra_env
             .push(("CODEX_HOME".into(), home.display().to_string()));
-        chat.fake(
-            "codex",
-            &format!("#!/bin/sh\nexec python3 -I {fake} \"$@\"\n"),
-        );
-        let codex = Self { chat, home };
+        let body = format!("#!/bin/sh\nexec python3 -I {fake} \"$@\"\n");
+        chat.fake("codex", &body);
+        let codex = Self { chat, home, body };
         codex.set_up(json!({}));
         codex
     }
@@ -56,6 +56,20 @@ impl Codex {
     /// Writes `fake.json`, which each app server reads as it starts.
     pub fn set_up(&self, setup: Value) {
         std::fs::write(self.home.join("fake.json"), setup.to_string()).expect("setup");
+    }
+
+    /// The program a lookup finds.
+    pub fn program(&self) -> PathBuf {
+        self.chat.daemon.home.path().join("bin/codex")
+    }
+
+    /// Another program file under the same name, as an update of the tool leaves it.
+    pub fn replace_program(&self) {
+        let program = self.program();
+        let mut body = std::fs::read_to_string(&program).unwrap_or_else(|_| self.body.clone());
+        body.push_str("# updated\n");
+        let _ = std::fs::remove_file(&program);
+        devbox_test_support::write_executable(&program, &body);
     }
 
     pub fn request(&self, prompt: &str) -> Value {

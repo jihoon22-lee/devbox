@@ -4,6 +4,7 @@
 use super::launch::ToolLine;
 use crate::bounded::{self, Group};
 use crate::plan::sh_quote;
+use devbox_core::log::place_only;
 use devbox_harness::{
     adapter::{Probe, ProbeInput, ProbeStep, Probed},
     client::own_uid,
@@ -41,12 +42,14 @@ const MAX_OUTPUT: usize = 1024 * 1024;
 /// One probe within `limit`. `line` is the profile's command without arguments, since what a
 /// probe runs a second time takes others than the `arguments` of the first. `folder` is Devbox's
 /// own one for this and is made when it is not there.
-pub(super) async fn run(
+/// Once `stop` is done the probe is given up, and the tool ends as after any other.
+pub(super) async fn run_until(
     line: &ToolLine,
     arguments: &[String],
     folder: &Path,
     mut probe: Box<dyn Probe>,
     limit: Duration,
+    stop: impl Future<Output = ()>,
 ) -> Probed {
     let deadline = Instant::now() + limit;
     let shell = Shell { line, folder };
@@ -56,9 +59,30 @@ pub(super) async fn run(
     let Some(mut tool) = tool else {
         return failed(String::new());
     };
-    let probed = tool.converse(&shell, probe.as_mut(), deadline).await;
+    let probed = tokio::select! {
+        probed = tool.converse(&shell, probe.as_mut(), deadline) => probed,
+        () = stop => failed(String::new()),
+    };
     tool.end().await;
     probed
+}
+
+#[cfg(test)]
+pub(super) async fn run(
+    line: &ToolLine,
+    arguments: &[String],
+    folder: &Path,
+    probe: Box<dyn Probe>,
+    limit: Duration,
+) -> Probed {
+    let never = std::future::pending();
+    run_until(line, arguments, folder, probe, limit, never).await
+}
+
+/// One step of the probe. A panic's text could quote the tool, so it writes only its place.
+fn step_of(probe: &mut dyn Probe, input: ProbeInput<'_>) -> ProbeStep {
+    let _place = place_only();
+    probe.step(input)
 }
 
 fn failed(message: String) -> Probed {
@@ -259,7 +283,7 @@ impl Running {
         deadline: Instant,
     ) -> Probed {
         let late = || failed(String::new());
-        let mut step = probe.step(ProbeInput::Started);
+        let mut step = step_of(probe, ProbeInput::Started);
         loop {
             step = match step {
                 ProbeStep::Done(probed) => return probed,
@@ -271,10 +295,10 @@ impl Running {
                     }
                     match timeout_at(deadline, self.next_line()).await {
                         Err(_) => return late(),
-                        Ok(Some(line)) => probe.step(ProbeInput::Line(&line)),
+                        Ok(Some(line)) => step_of(probe, ProbeInput::Line(&line)),
                         Ok(None) => {
                             let said = self.said().await;
-                            return match probe.step(ProbeInput::Ended { stderr: &said }) {
+                            return match step_of(probe, ProbeInput::Ended { stderr: &said }) {
                                 ProbeStep::Done(probed) => probed,
                                 _ => failed(said),
                             };
@@ -284,12 +308,14 @@ impl Running {
                 ProbeStep::Files { arguments, names } => {
                     let files = shell.files(&arguments, &names);
                     match timeout_at(deadline, files).await {
-                        Ok(files) => probe.step(ProbeInput::Files(files)),
+                        Ok(files) => step_of(probe, ProbeInput::Files(files)),
                         Err(_) => return late(),
                     }
                 }
                 // It keeps to the deadline itself, to give what it read until then.
-                ProbeStep::Run { arguments } => probe.step(shell.once(&arguments, deadline).await),
+                ProbeStep::Run { arguments } => {
+                    step_of(probe, shell.once(&arguments, deadline).await)
+                }
             };
         }
     }

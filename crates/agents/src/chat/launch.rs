@@ -365,9 +365,13 @@ impl AgentsService {
             tracing::warn!(agent = %id, generation, kind, "the tool's record was not read");
         }
         let kept = open.clone();
+        let (features, version) = self.starting_tool(id, &profile, family).await;
         let stored = self
             .chat_write(id, generation, move |_, chat, _| {
                 chat.record.open = Some(kept);
+                chat.record.features = features;
+                // Until the tool says its own.
+                chat.record.version = version;
                 Ok(())
             })
             .await;

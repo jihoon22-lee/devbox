@@ -255,6 +255,9 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_agents::AgentsCompact, _, _>(|s, _, p| async move {
             s.agents.compact(p).await
         })
+        .register::<devbox_agents::AgentsCapabilities, _, _>(|s, _, p| async move {
+            s.agents.capabilities(p).await
+        })
         .register::<devbox_agents::AgentsSend, _, _>(
             |s, _, p| async move { s.agents.send(p).await },
         )
@@ -393,12 +396,7 @@ mod tests {
         let t = tempfile::tempdir().expect("create fixture directory");
         let s = crate::build_services_for_test(t.path());
         let r = super::router(s);
-        // Declared for the app's types; the daemon does not answer them yet.
-        const NOT_ROUTED: &[&str] = &[
-            "agents.capabilities", // Task 5.15
-        ];
         let mut want = declared.methods.clone();
-        want.retain(|method| !NOT_ROUTED.contains(method));
         want.push("debug.echo");
         want.sort_unstable();
         assert_eq!(r.names(), want);

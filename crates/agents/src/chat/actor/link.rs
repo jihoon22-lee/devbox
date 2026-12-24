@@ -13,7 +13,7 @@ use crate::{
 };
 use devbox_core::log::place_only;
 use devbox_harness::{
-    adapter::{Adapter, Event, Input, Open, ProcessStep, Step, Tool, Write},
+    adapter::{Adapter, Event, Input, Open, OpenFailure, ProcessStep, Step, Tool, Write},
     client::HostClient,
 };
 use std::{
@@ -177,14 +177,25 @@ impl AgentsService {
             .map_err(|_| Panicked)?
         };
         link.wake_at = wake.map(|wake| Instant::now() + wake);
-        for event in step.events {
+        for mut event in step.events {
             if let Event::Append { key, text } = event {
                 add_unsent(link, key, text);
                 continue;
             }
+            if let Event::Opened { version, .. } = &mut event
+                && version.is_none()
+            {
+                *version = self.unnamed_version(id, link.generation);
+            }
             match &event {
                 Event::Opened { .. } => link.open_until = None,
-                Event::OpenFailed(_) => {
+                Event::OpenFailed(why) => {
+                    if matches!(
+                        why,
+                        OpenFailure::SignIn | OpenFailure::TooOld { .. } | OpenFailure::Tool { .. }
+                    ) {
+                        self.forget_tool(id);
+                    }
                     link.open_failed = true;
                     link.open_until = None;
                 }

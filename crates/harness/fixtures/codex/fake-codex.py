@@ -10,6 +10,7 @@ $CODEX_HOME/fake-received.jsonl. Threads are kept in $CODEX_HOME/fake-threads/. 
 instruction picks what a turn does: `run: <command>`, `patch: <file>`, `ask`, `slow: <seconds>`,
 `hold: <file>` (echoed once the file is there), `fail: <code>`, `compact`, else it is echoed.
 `completions` in fake.json sends `turn/completed` that often, and `completedAt` is its time.
+`broken` is written to the standard error by an app server that then exits with 1.
 """
 
 import fcntl
@@ -564,6 +565,8 @@ if __name__ == "__main__":
     if words == ["--version"]:
         print(f"codex-cli {settings().get('version', VERSION)}")
     elif after == []:
+        if broken := settings().get("broken"):
+            sys.exit(broken)
         Server().serve()
     elif after and after[0] == "generate-json-schema" and "--out" in after[:-1]:
         write_schema(after[after.index("--out") + 1])

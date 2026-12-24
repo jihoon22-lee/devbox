@@ -1,0 +1,335 @@
+//! `agents.capabilities`, and what the daemon remembers of the tools it asked. A tool is asked
+//! without a conversation; one question runs at a time for one command and program file.
+
+use super::{probe, store as chats, wire::*};
+use crate::{
+    command_path::{ResolvedCommand, plain_words, program_of, version},
+    model::AgentsError,
+    profile::{ToolProfile, chat_family},
+    reserve::tool_name,
+    service::{AgentsService, Result},
+};
+use devbox_harness::adapter::{
+    self, ChatFeatures, Family, FolderSettings, Probed, Support, SupportItem, Tool,
+};
+use devbox_protocol::{Fail, Internal};
+use std::{
+    collections::HashMap,
+    os::unix::fs::MetadataExt,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::time::Instant;
+
+/// How long an answer holds for a command whose program cannot be told.
+const UNTOLD_FOR: Duration = Duration::from_secs(5 * 60);
+
+/// The program file of a command: an update of the tool changes it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Program {
+    /// Where the lookup found it, which is what is run.
+    found: PathBuf,
+    real: PathBuf,
+    inode: u64,
+    size: u64,
+    modified: (i64, i64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Key {
+    /// The tool's name in the store.
+    family: String,
+    command: String,
+    program: Option<Program>,
+}
+
+#[derive(Default)]
+struct Slot {
+    /// Held while the tool is asked.
+    asking: tokio::sync::Mutex<()>,
+    told: Mutex<Told>,
+}
+
+#[derive(Default)]
+struct Told {
+    /// How many questions were answered.
+    count: u64,
+    answer: Option<(Probed, Instant)>,
+    /// Of a tool that does not say its version itself.
+    version: Option<String>,
+}
+
+/// The tool a conversation of this daemon was last started with.
+#[derive(Clone)]
+struct Launched {
+    key: Key,
+    version: Option<String>,
+}
+
+#[derive(Default)]
+pub(super) struct Probes {
+    slots: Mutex<HashMap<Key, Arc<Slot>>>,
+    launched: Mutex<HashMap<String, Launched>>,
+}
+
+impl Probes {
+    fn slot(&self, key: &Key) -> Arc<Slot> {
+        super::locked(&self.slots)
+            .entry(key.clone())
+            .or_default()
+            .clone()
+    }
+
+    fn forget(&self, family: &str) {
+        super::locked(&self.slots).retain(|key, _| key.family != family);
+    }
+}
+
+impl Slot {
+    /// An answer to use instead of asking: one that came since `since`, or a remembered one.
+    fn answer(&self, key: &Key, since: u64, fresh: bool) -> Option<Probed> {
+        let told = super::locked(&self.told);
+        let (probed, at) = told.answer.as_ref()?;
+        let waited_for = told.count != since;
+        let kept = matches!(probed, Probed::Ready { .. } | Probed::Old { .. })
+            && (key.program.is_some() || at.elapsed() < UNTOLD_FOR);
+        (waited_for || !fresh && kept).then(|| probed.clone())
+    }
+}
+
+/// What the tool is known to do, without what was not seen to work.
+fn features_with(tool: &dyn Tool, support: &[(SupportItem, Support)]) -> ChatFeatures {
+    let yes = |item| support.contains(&(item, Support::Yes));
+    let known = tool.features();
+    ChatFeatures {
+        steer: known.steer && yes(SupportItem::Steer),
+        compact: known.compact && yes(SupportItem::Compact),
+        work: known.work && yes(SupportItem::Work),
+        slash_text: known.slash_text,
+    }
+}
+
+async fn key_of(profile: &ToolProfile, family: Family, found: Option<ResolvedCommand>) -> Key {
+    let program = match found {
+        Some(found) => {
+            let real = tokio::fs::canonicalize(&found.program).await.ok();
+            let meta = tokio::fs::metadata(&found.program).await.ok();
+            real.zip(meta).map(|(real, meta)| Program {
+                found: found.program,
+                real,
+                inode: meta.ino(),
+                size: meta.len(),
+                modified: (meta.mtime(), meta.mtime_nsec()),
+            })
+        }
+        None => None,
+    };
+    Key {
+        family: tool_name(family),
+        command: profile.command.clone(),
+        program,
+    }
+}
+
+impl AgentsService {
+    pub async fn capabilities(self: &Arc<Self>, p: GetCapabilities) -> Result<ChatSupport> {
+        let profile = crate::profile::resolve(&self.profiles, &p.profile).ok_or_else(|| {
+            AgentsError::ProfileNotFound {
+                id: p.profile.clone(),
+            }
+        })?;
+        let Some(family) = chat_family(&profile) else {
+            return Ok(ChatSupport::Unsupported);
+        };
+        // A tool installed or updated a moment ago is looked up again.
+        if let (true, Some(program)) = (p.fresh, program_of(&profile.command)) {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            self.lookups.refresh(program, &path, &self.shell).await;
+        }
+        let found = match self.resolve_tool(&profile).await {
+            Ok(found) => found,
+            Err(Fail::Domain(AgentsError::ToolMissing { command })) => {
+                return Ok(ChatSupport::Missing { command });
+            }
+            Err(error) => return Err(error),
+        };
+        let key = key_of(&profile, family, found).await;
+        let (service, asked_of, fresh) = (self.clone(), profile.clone(), p.fresh);
+        // A window that closes does not end a question another one may wait for.
+        let asked = self
+            .background
+            .spawn(async move { service.ask_tool(&asked_of, family, key, fresh).await });
+        // What a panic said could quote the tool, so it is not logged.
+        let gone = |_| Fail::Internal("ask a tool: the question was not answered".into());
+        let probed = asked.await.map_err(gone)??;
+        let (version, models, support) = match probed {
+            Probed::Ready {
+                version,
+                models,
+                support,
+            } => (version, models, support),
+            Probed::SignIn => return Ok(ChatSupport::SignIn),
+            Probed::Old { version, needs } => return Ok(ChatSupport::Old { version, needs }),
+            Probed::Failed { message } => return Ok(ChatSupport::Failed { message }),
+        };
+        let tool = adapter::tool(family);
+        let name = tool_name(family);
+        let worked = self.db.read(move |c| chats::worked(c, &name)).await;
+        Ok(ChatSupport::Ready {
+            version,
+            worked: worked.internal("read the version that worked")?,
+            models,
+            permissions: tool.permissions(FolderSettings::NotAsked, &[], &profile.command),
+            features: features_with(tool, &support),
+            support,
+            ignored: plain_words(&profile.command)
+                .map(|words| tool.ignored(words.get(1..).unwrap_or_default())),
+        })
+    }
+
+    async fn ask_tool(
+        &self,
+        profile: &ToolProfile,
+        family: Family,
+        key: Key,
+        fresh: bool,
+    ) -> Result<Probed> {
+        let slot = self.chats.probes.slot(&key);
+        let since = super::locked(&slot.told).count;
+        let _asking = slot.asking.lock().await;
+        if let Some(probed) = slot.answer(&key, since, fresh) {
+            return Ok(probed);
+        }
+        super::locked(&slot.told).answer = None;
+        let started = Instant::now();
+        let line = self.tool_line(profile, &[]).await?;
+        let tool = adapter::tool(family);
+        let (arguments, asking) = tool.probe(env!("CARGO_PKG_VERSION"));
+        let folder = self.paths.data_dir.join("agent-probe");
+        let limit = tool.probe_limit();
+        let stop = self.stop.cancelled();
+        let mut probed = probe::run_until(&line, &arguments, &folder, asking, limit, stop).await;
+        let mut told_version = None;
+        if let (Probed::Ready { version: said, .. }, Some(program)) = (&mut probed, &key.program)
+            && said.is_none()
+        {
+            told_version = tokio::select! {
+                read = read_version(&program.found) => read,
+                () = self.stop.cancelled() => None,
+            };
+            said.clone_from(&told_version);
+        }
+        // What a stopping daemon gave up is not an answer of the tool.
+        if self.stop.is_cancelled() {
+            return Err(Fail::Internal("ask a tool: the daemon is stopping".into()));
+        }
+        let state = match &probed {
+            Probed::Ready { .. } => "ready",
+            Probed::SignIn => "signIn",
+            Probed::Old { .. } => "old",
+            Probed::Failed { .. } => "failed",
+        };
+        let ms = started.elapsed().as_millis() as u64;
+        tracing::info!(profile = %profile.id, ms, state, "asked a tool what it can do");
+        let mut told = super::locked(&slot.told);
+        told.count += 1;
+        told.answer = Some((probed.clone(), Instant::now()));
+        told.version = told_version.or(told.version.take());
+        Ok(probed)
+    }
+
+    /// What is remembered of the tool that is about to start a conversation: its features, and
+    /// the version of one that does not say it. Nothing is asked and nothing waited for.
+    pub(super) async fn starting_tool(
+        &self,
+        task: &str,
+        profile: &ToolProfile,
+        family: Family,
+    ) -> (Option<ChatFeatures>, Option<String>) {
+        let found = self.resolve_tool(profile).await.ok().flatten();
+        let key = key_of(profile, family, found).await;
+        let (features, version) = {
+            let slot = super::locked(&self.chats.probes.slots).get(&key).cloned();
+            match slot {
+                Some(slot) => {
+                    let told = super::locked(&slot.told);
+                    let current = |at: &Instant| key.program.is_some() || at.elapsed() < UNTOLD_FOR;
+                    let features = match &told.answer {
+                        Some((Probed::Ready { support, .. }, at)) if current(at) => {
+                            Some(features_with(adapter::tool(family), support))
+                        }
+                        _ => None,
+                    };
+                    (features, told.version.clone())
+                }
+                None => (None, None),
+            }
+        };
+        let launched = Launched {
+            key,
+            version: version.clone(),
+        };
+        super::locked(&self.chats.probes.launched).insert(task.to_owned(), launched);
+        (features, version)
+    }
+
+    /// The version for an opening that named none: the remembered one. Without one it is read
+    /// now and stored when it is there.
+    pub(super) fn unnamed_version(&self, task: &str, generation: u32) -> Option<String> {
+        let launched = super::locked(&self.chats.probes.launched)
+            .get(task)
+            .cloned()?;
+        if launched.version.is_some() {
+            return launched.version;
+        }
+        let program = launched.key.program.clone()?;
+        let service = self.chats.service().ok()?;
+        let task = task.to_owned();
+        self.background.spawn(async move {
+            let read = tokio::select! {
+                read = read_version(&program.found) => read,
+                () = service.stop.cancelled() => return,
+            };
+            let Some(read) = read else {
+                return;
+            };
+            let slot = service.chats.probes.slot(&launched.key);
+            super::locked(&slot.told).version = Some(read.clone());
+            // The opening may not be stored yet, which would take the version off again.
+            for _ in 0..100 {
+                let read = read.clone();
+                let stored = service
+                    .chat_write(&task, generation, move |_, chat, _| {
+                        if chat.record.process == super::model::ChatProcess::Starting {
+                            return Ok(false);
+                        }
+                        chat.record.version.get_or_insert(read);
+                        Ok(true)
+                    })
+                    .await;
+                if !matches!(stored, Ok(super::ChatWrite::Done(false)))
+                    || service.stop.is_cancelled()
+                {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        });
+        None
+    }
+
+    /// After a tool could not open for a reason its remembered answer may not show.
+    pub(super) fn forget_tool(&self, task: &str) {
+        let launched = super::locked(&self.chats.probes.launched)
+            .get(task)
+            .cloned();
+        if let Some(launched) = launched {
+            self.chats.probes.forget(&launched.key.family);
+        }
+    }
+}
+
+async fn read_version(program: &std::path::Path) -> Option<String> {
+    version(program, &std::env::var_os("PATH").unwrap_or_default()).await
+}

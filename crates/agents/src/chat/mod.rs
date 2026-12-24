@@ -8,6 +8,7 @@
 pub(crate) mod actor;
 mod apart;
 pub mod apply;
+mod capabilities;
 mod compact;
 mod conversation;
 pub mod fault;
@@ -15,8 +16,6 @@ pub(crate) mod launch;
 pub mod live;
 pub mod model;
 pub mod next;
-// Its caller is the method that says what a tool can do.
-#[cfg_attr(not(test), expect(dead_code))]
 mod probe;
 pub(crate) mod procs;
 mod queue;
@@ -68,6 +67,7 @@ pub(crate) struct Chats {
     service: OnceLock<Weak<AgentsService>>,
     actors: Mutex<HashMap<String, mpsc::UnboundedSender<ActorMessage>>>,
     hosts: Hosts,
+    probes: capabilities::Probes,
     /// The conversations in which what waits was stopped, or had nothing to stop, since the
     /// daemon started.
     stopped: Mutex<HashSet<String>>,

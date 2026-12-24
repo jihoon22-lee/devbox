@@ -9,10 +9,7 @@
 //!
 //! A lookup never starts the program it finds. Only the environment check asks the agent CLIs
 //! it knows for their versions, with [`version`].
-// Its caller is the method that says what a tool can do.
-#[cfg_attr(not(test), expect(dead_code))]
 mod words;
-#[cfg_attr(not(test), expect(unused_imports))]
 pub(crate) use words::plain_words;
 
 use futures::future::BoxFuture;
