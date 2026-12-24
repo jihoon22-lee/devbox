@@ -322,6 +322,8 @@ impl Actor {
             sent: chat.record.sent_write,
             held: Vec::new(),
         });
+        // Also after a restart of the daemon.
+        self.has_turn(&chat.record.tool);
         self.link = Some(Box::new(link));
         // Where the open items are, for the text that is added to them.
         self.stored().await;
@@ -366,13 +368,17 @@ impl Actor {
             return;
         };
         let held = link.replay.take().map(|replay| replay.held);
-        self.send_writes(held.unwrap_or_default());
+        self.send_writes(held.unwrap_or_default()).await;
+        if self.holds_back() {
+            self.commit(true).await;
+        }
     }
 
-    /// Gives the host what was stored as to be sent. A connection that does not take one is given
-    /// up before anything later goes out, whose number would hide the gap: the next greeting says
-    /// what arrived, and the adapter is told of the rest.
-    pub(super) fn send_writes(&mut self, writes: Vec<Write>) {
+    /// Gives the host what was stored as to be sent and may still go out. A connection that does
+    /// not take one is given up before anything later goes out, whose number would hide the gap:
+    /// the next greeting says what arrived, and the adapter is told of the rest.
+    pub(super) async fn send_writes(&mut self, writes: Vec<Write>) {
+        let writes = self.allowed(writes).await;
         let Some(link) = &self.link else {
             return;
         };

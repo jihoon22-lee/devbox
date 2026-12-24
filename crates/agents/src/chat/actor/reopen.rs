@@ -90,6 +90,9 @@ impl Actor {
 
     /// (2) to (4): the host of the raised generation and the connection to it.
     pub(super) async fn host(&mut self, chat: ChatRow, task: AgentTask) {
+        if !self.has_turn(&chat.record.tool) {
+            return self.watch_turn(chat.record.tool);
+        }
         match self.svc.launch(&chat, &task, self.once.take()).await {
             // A stopping daemon leaves the host for the next one.
             Ok(_) if self.svc.stop.is_cancelled() => {}
@@ -134,7 +137,7 @@ impl Actor {
             // Before anything is ended.
             Ok(there) => {
                 let trusted = self.trusted(request.trust, request.ask_again).await;
-                trusted.map(|()| there)
+                trusted.map(|_| there)
             }
             Err(error) => Err(error),
         };

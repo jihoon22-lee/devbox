@@ -5,6 +5,7 @@ use devbox_protocol::message::ClientKind;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+pub mod acp;
 mod agents;
 pub mod chat;
 pub mod claude;

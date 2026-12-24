@@ -5,7 +5,7 @@ use super::{
     model::*,
     queue::chat_queue,
     store::{self as chats, ChatRow, InstructionRow, ReadChat},
-    wire::{ChatApplies, ChatConversation, ChatTurn},
+    wire::{ChatApplies, ChatConversation, ChatTurn, PermissionLock},
 };
 use crate::{
     model::{AgentsError, GetAgent},
@@ -85,6 +85,7 @@ struct Around {
     sending: Option<i64>,
     requests: Vec<u64>,
     permissions: Vec<PermissionChoice>,
+    locked_by: Option<PermissionLock>,
 }
 
 fn view(chat: ChatRow, around: Around) -> ChatConversation {
@@ -103,6 +104,7 @@ fn view(chat: ChatRow, around: Around) -> ChatConversation {
         settings_version: record.settings_version,
         applies: applies(&record, &around.permissions),
         permissions: around.permissions,
+        permission_locked_by: around.locked_by,
         features: features_of(&record),
         folder_settings: record.open.as_ref().map(|open| open.trust),
         turn: record.turn.map(|turn| ChatTurn {
@@ -140,6 +142,18 @@ pub(super) fn permissions(offers: &Offers, record: &ChatRecord) -> Vec<Permissio
     adapter::tool(*family).permissions(trust, shown, &profile.command)
 }
 
+/// Why none of them can be chosen.
+fn locked_by(offers: &Offers, permissions: &[PermissionChoice]) -> Option<PermissionLock> {
+    let (profile, family) = offers.as_ref().filter(|_| permissions.is_empty())?;
+    let tool = adapter::tool(*family);
+    let without_files = tool.permissions(FolderSettings::NotAsked, &[], &profile.command);
+    Some(if without_files.is_empty() {
+        PermissionLock::Command
+    } else {
+        PermissionLock::Folder
+    })
+}
+
 impl AgentsService {
     pub async fn conversation(&self, p: GetAgent) -> Result<ChatConversation> {
         let task = self.get(&p.id).await?;
@@ -164,11 +178,13 @@ impl AgentsService {
                     return Ok(Some(view(chat, Around::default())));
                 }
             };
+            let permissions = permissions(&offers, &chat.record);
             let around = Around {
                 queue: chat_queue(tx, &chat)?,
                 sending: sending_since(tx, &chat)?,
                 requests: open_requests(tx, &chat.id)?,
-                permissions: permissions(&offers, &chat.record),
+                locked_by: locked_by(&offers, &permissions),
+                permissions,
             };
             Ok(Some(view(chat, around)))
         };

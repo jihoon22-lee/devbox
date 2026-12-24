@@ -12,7 +12,7 @@ use crate::{
     command_path::{ResolvedCommand, end_reaches, program_of, tool_path},
     model::{AgentTask, AgentsError},
     profile::ToolProfile,
-    reserve::tool_name,
+    reserve::program_name,
     service::{AgentsService, Result, now_ms},
 };
 use devbox_core::{agent_scope::AgentScope, log::place_only};
@@ -103,7 +103,7 @@ pub(super) const CHAINED: &str =
 
 /// The command might run something else or start outside the checked folder.
 pub(crate) fn ends_elsewhere(family: Family, command: &str) -> bool {
-    !end_reaches(command, &tool_name(family))
+    !end_reaches(command, &program_name(family))
 }
 
 /// `found` is the program the lookup gave for the profile's command.
@@ -247,6 +247,17 @@ pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String
     record.models = None;
     record.context = None;
     record.clear_stop();
+}
+
+/// What the tool is started with counts from here on. That its record may hold an instruction
+/// stays known after the user has decided about that one: it is never replaced by a new one.
+pub(super) fn opened_with(record: &mut ChatRecord, open: Open) {
+    if let (Some(stored), Some(recalled)) = (&mut record.conversation, &open.conversation)
+        && stored.id == recalled.id
+    {
+        stored.used |= recalled.used;
+    }
+    record.open = Some(open);
 }
 
 /// Generation 0 ended before a tool was started: nothing can be opened again, so what was to be
@@ -400,7 +411,7 @@ impl AgentsService {
         let (features, version) = self.starting_tool(id, &profile, seen, family).await;
         let stored = self
             .chat_write(id, generation, move |_, chat, _| {
-                chat.record.open = Some(kept);
+                opened_with(&mut chat.record, kept);
                 chat.record.features = features;
                 // Until the tool says its own.
                 chat.record.version = version;

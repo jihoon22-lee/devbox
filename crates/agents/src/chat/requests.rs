@@ -185,6 +185,7 @@ impl Ask<()> {
             sends: Sends::Nothing,
             generation: p.generation,
             trust: None,
+            ends: None,
             act: Box::new(move |tx, chat, _, linked| respond(tx, chat, &p, linked)),
             answer: Arc::new(|_, _| Ok(())),
         }
@@ -195,6 +196,7 @@ impl Ask<()> {
             sends: Sends::Nothing,
             generation: p.generation,
             trust: None,
+            ends: None,
             act: Box::new(move |tx, chat, _, linked| interrupt(tx, chat, &p, linked)),
             answer: Arc::new(|_, _| Ok(())),
         }

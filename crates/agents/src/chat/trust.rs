@@ -62,9 +62,13 @@ pub(crate) struct AskTrust {
 
 impl Trust {
     /// How the tool may be opened, or what a request that would open it is refused with.
-    pub(crate) fn used(self) -> std::result::Result<Option<TrustAnswer>, AgentsError> {
+    pub(crate) fn used(self) -> std::result::Result<(UsedTrust, Option<TrustAnswer>), AgentsError> {
         match self {
-            Trust::Ready { once, .. } => Ok(once),
+            Trust::Ready {
+                settings,
+                shown,
+                once,
+            } => Ok((UsedTrust { settings, shown }, once)),
             Trust::Ask(ask) => Err(AgentsError::FolderTrust {
                 folder: ask.folder,
                 files: ask.files,
@@ -230,7 +234,8 @@ pub(super) fn stop_for_trust(chat: &mut ChatRow, task: &mut AgentTask, at_ms: i6
 
 /// The same for a changed setting, which goes on also while the queue is stopped: it has a mark of
 /// its own instead (`PendingRow.asks_trust`), is told of whatever stopped the queue, and leaves
-/// that reason alone. The mark keeps it from being tried again.
+/// that reason alone. The mark keeps it from being tried again. Where the tool was to be opened
+/// again for the files themselves, the queue stops as above.
 pub(super) fn hold_for_trust(
     tx: &Transaction<'_>,
     chat: &mut ChatRow,
@@ -238,6 +243,9 @@ pub(super) fn hold_for_trust(
     at_ms: i64,
 ) -> Result<()> {
     settings::ask_trust(&mut chat.record);
+    if chat.record.folder_changed.take().is_some() {
+        stop(&mut chat.record, PauseReason::Trust);
+    }
     // The end of the turn is told first: the notice left is the one that needs the user.
     apply(tx, chat, task, Vec::new())?;
     tell_question(task, at_ms);

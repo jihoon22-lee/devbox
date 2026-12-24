@@ -1,0 +1,151 @@
+//! The settings files of the folder while the tool is open. A tool that reads them again
+//! (`Tool::reads_folder_again`) runs what they say with the next thing it is given, so they are
+//! looked at right before that. What is asked about them is in `chat/trust.rs`.
+
+use super::{Actor, Ask, Sends, records::Answered};
+use crate::{
+    chat::{
+        apply::Change,
+        model::{ChatProcess, ChatRecord, FolderChanged, UsedTrust},
+        wire::CompactChat,
+    },
+    reserve::named_tool,
+    service::{Result, now_ms},
+};
+use devbox_harness::adapter::{Input, Open, Write};
+use std::sync::Arc;
+
+/// What the open tool was opened with, when it reads the folder's files again.
+fn reads_again(record: &ChatRecord) -> Option<&Open> {
+    let open = record.open.as_ref();
+    open.filter(|open| {
+        record.process == ChatProcess::On
+            && named_tool(&record.tool).is_some_and(|tool| tool.reads_folder_again(open))
+    })
+}
+
+impl Actor {
+    /// Whether the open tool finds what it was opened with. What cannot be read is something
+    /// else.
+    async fn finds_the_same(&mut self, open: &Open) -> bool {
+        let Ok(task) = self.svc.get(&self.id).await else {
+            return false;
+        };
+        let looked = self
+            .svc
+            .task_trust(&task, &open.folder, None, None, false, false);
+        let used = looked.await.and_then(|trust| Ok(trust.used()?));
+        used.is_ok_and(|(used, _)| used.is_of(open))
+    }
+
+    /// `writes` without the instructions the open tool must not get now. The adapter is told that
+    /// these did not arrive, and [`Actor::holds_back`] that this is still to be stored.
+    pub(super) async fn allowed(&mut self, writes: Vec<Write>) -> Vec<Write> {
+        let Some(link) = &self.link else {
+            return writes;
+        };
+        let instructs = |write: &Write| link.instructions.contains(&write.id);
+        if !writes.iter().any(instructs) || !link.tool.reads_folder_again(&link.open) {
+            return writes;
+        }
+        let (held, others) = writes.iter().cloned().partition::<Vec<_>, _>(instructs);
+        let open = link.open.clone();
+        if self.finds_the_same(&open).await {
+            return writes;
+        }
+        let Some(link) = &mut self.link else {
+            return writes;
+        };
+        let at_ms = now_ms();
+        for write in held {
+            link.instructions.remove(&write.id);
+            let told = Input::NotWritten(write.id);
+            if self.svc.step(&self.id, link, told, at_ms).is_err() {
+                self.panicked().await;
+                return Vec::new();
+            }
+        }
+        link.changes.push(Change::FolderChanged { at_ms });
+        link.held_back = true;
+        others
+    }
+
+    /// Whether an instruction that is stored as sent was held back since this was asked last.
+    pub(super) fn holds_back(&mut self) -> bool {
+        let link = self.link.as_mut();
+        link.is_some_and(|link| std::mem::take(&mut link.held_back))
+    }
+
+    /// `answer`, read once more by `read` when its instruction was held back.
+    pub(super) async fn read_again<T: Send + 'static>(
+        &mut self,
+        read: Arc<Answered<T>>,
+        generation: u32,
+        answer: T,
+    ) -> T {
+        if !self.holds_back() {
+            return answer;
+        }
+        let ask = Ask {
+            act: Box::new(|_, _, _, _| Ok(None)),
+            answer: read,
+            sends: Sends::Nothing,
+            generation,
+            trust: None,
+            ends: None,
+        };
+        match self.transact(true, Some(ask)).await {
+            Ok(Some(answer)) => answer,
+            Ok(None) => answer,
+            // The instruction is stored: refused, the window would send it once more.
+            Err(error) => {
+                self.log_failure(&error);
+                answer
+            }
+        }
+    }
+
+    /// Whether [계속] looks at the folder although nothing asks about it yet: the instruction it
+    /// lets go would be held back.
+    pub(super) fn looks_first(sends: Sends, record: &ChatRecord) -> bool {
+        sends == Sends::Waiting && reads_again(record).is_some()
+    }
+
+    /// The user has answered with `used` for the files that are there now. An open tool that was
+    /// opened with others is to be opened again; what that would end is named before. `ends`: the
+    /// `state` the user confirmed.
+    pub(super) async fn changes_the_folder(
+        &mut self,
+        record: &ChatRecord,
+        used: &UsedTrust,
+        ends: Option<String>,
+    ) -> Result<Option<FolderChanged>> {
+        if reads_again(record).is_none_or(|open| used.is_of(open)) {
+            return Ok(None);
+        }
+        let task = self.svc.get(&self.id).await?;
+        let confirmed = self.svc.may_end(&task, ends.as_deref()).await?;
+        Ok(Some(if confirmed {
+            FolderChanged::EndsWork
+        } else {
+            FolderChanged::Opens
+        }))
+    }
+
+    /// A compaction is a turn that nothing is stored of before it is written, so it is not held
+    /// back but refused.
+    pub(super) async fn compact(&mut self, request: CompactChat) -> Result<()> {
+        let open = self.link.as_ref().filter(|link| {
+            link.generation == request.generation && link.tool.reads_folder_again(&link.open)
+        });
+        let open = open.map(|link| link.open.clone());
+        if let Some(open) = open
+            && !self.finds_the_same(&open).await
+        {
+            // Also with an answer: this tool was opened before it. Only without any file there is
+            // nothing to ask about, and nothing that could run.
+            self.trusted(None, true).await?;
+        }
+        self.asked(Ask::compact(request)).await
+    }
+}

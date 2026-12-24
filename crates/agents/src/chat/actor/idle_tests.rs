@@ -174,6 +174,8 @@ fn submission(words: &str) -> SubmitInstruction {
         content: ChatContent::Text { text: words.into() },
         how: SubmitHow::Send,
         trust: None,
+        stop_running: false,
+        confirmed: None,
     }
 }
 

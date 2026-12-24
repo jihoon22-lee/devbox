@@ -70,8 +70,8 @@ impl Session {
             step.events.push(refused(""));
             return;
         }
-        if self.part.fixed(&self.state.open, key) {
-            step.events.push(refused(""));
+        if let Some(why) = self.part.fixed(&self.state.open, key) {
+            step.events.push(refused(why));
             return;
         }
         let Some(setting) = self.state.kept.setting(key).cloned() else {

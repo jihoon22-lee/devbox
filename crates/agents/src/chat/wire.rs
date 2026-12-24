@@ -67,6 +67,8 @@ pub struct ChatConversation {
     pub carried: Option<ChosenSettings>,
     /// The permissions that can be chosen, narrowest first.
     pub permissions: Vec<PermissionChoice>,
+    /// Why there are none to choose from. `None` where there are, or the profile is gone.
+    pub permission_locked_by: Option<PermissionLock>,
     /// `None` when the tool has not told yet.
     pub models: Option<Vec<ChatModel>>,
     pub applies: ChatApplies,
@@ -78,6 +80,16 @@ pub struct ChatConversation {
     /// The background work the tool told of. `None` when it cannot be known.
     pub work: Option<Vec<ChatWork>>,
     pub folder_settings: Option<FolderSettings>,
+}
+
+/// What decides the permission in the user's place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum PermissionLock {
+    /// The profile's command, whatever is in the folder.
+    Command,
+    /// The settings files of the folder.
+    Folder,
 }
 
 /// How a change of each setting reaches the tool.

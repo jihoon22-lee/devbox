@@ -78,6 +78,8 @@ pub(super) struct Link {
     /// The writes that carry an instruction, and whether one was just confirmed.
     pub(super) instructions: HashSet<u64>,
     pub(super) instruction_written: bool,
+    /// One of them was not sent for the files of the folder, which is among the changes.
+    pub(super) held_back: bool,
     /// Added text that has no number yet, by item.
     pub(super) unsent: Vec<(String, String)>,
     pub(super) texts: HashMap<String, TextOf>,
@@ -136,6 +138,7 @@ impl Link {
             instructed: chat.record.baseline.is_some(),
             instructions: HashSet::new(),
             instruction_written: false,
+            held_back: false,
             unsent: Vec::new(),
             texts: HashMap::new(),
             held: Vec::new(),

@@ -4,6 +4,7 @@
 
 mod attach;
 mod end_host;
+mod folder;
 mod hold;
 mod idle;
 #[cfg(test)]
@@ -22,6 +23,7 @@ pub(super) use hold::Inbox;
 pub(super) use records::{Ask, Sends};
 
 use super::{
+    alone::Turn,
     apply::{Change, apply},
     conversation::features_of,
     launch::{LaunchError, TAKE_OVER},
@@ -158,6 +160,8 @@ struct Panicked;
 
 /// What a conversation without a connection waits for.
 enum Watch {
+    /// Another conversation opens this tool, which can only be opened alone: nothing is started.
+    Turn { at: Instant, tool: String },
     /// The host is looked for again.
     Again(Instant),
     /// The store did not answer the first step: it is taken again, with what was found then.
@@ -191,6 +195,8 @@ pub(super) struct Actor {
     inbox: Inbox,
     link: Option<Box<Link>>,
     watch: Option<Watch>,
+    /// Its tool may be started, and no other's before this one has opened.
+    turn: Option<Turn>,
     /// An ask of this actor stored an instruction that a tool which is off has to get.
     open_wanted: bool,
     /// An answer for the last look of this opening only. Never read back from storage.
@@ -214,6 +220,7 @@ impl Actor {
             inbox: Inbox::new(messages),
             link: None,
             watch: None,
+            turn: None,
             open_wanted: false,
             once: None,
             reopen_wanted: false,
@@ -231,6 +238,7 @@ impl Actor {
             self.log_failure(&error);
         }
         loop {
+            self.pass_turn();
             let wanted = self.link.as_ref().is_some_and(|link| link.open_failed);
             if wanted && let Err(error) = self.end_tool().await {
                 self.log_failure(&error);
@@ -244,7 +252,10 @@ impl Actor {
             let rests_at = self.rests_at();
             let Some(link) = &mut self.link else {
                 let at = self.watch.as_ref().map(|watch| match watch {
-                    Watch::Again(at) | Watch::Arrive(at, _) | Watch::Gone { at, .. } => *at,
+                    Watch::Again(at)
+                    | Watch::Arrive(at, _)
+                    | Watch::Gone { at, .. }
+                    | Watch::Turn { at, .. } => *at,
                 });
                 if at.is_some() || self.inbox.held() {
                     tokio::select! {
@@ -388,7 +399,7 @@ impl Actor {
                 let _ = reply.send(self.configure(request, held).await);
             }
             ActorMessage::Compact { request, reply } => {
-                let _ = reply.send(self.asked(Ask::compact(request)).await);
+                let _ = reply.send(self.compact(request).await);
             }
         }
     }

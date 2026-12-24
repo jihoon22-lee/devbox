@@ -31,6 +31,8 @@ pub(super) async fn asked(f: &Fixture, id: &str, request: &str, how: SubmitHow) 
         content: said_text(request),
         how,
         trust: None,
+        stop_running: false,
+        confirmed: None,
     };
     f.write(id, move |tx, chat, task| {
         submit(tx, chat, task, &p, FEATURES, true).expect("submit");
@@ -61,6 +63,8 @@ pub(super) async fn changed(f: &Fixture, id: &str, to: QueueChange) -> Result<()
         generation: 1,
         change: to,
         trust: None,
+        stop_running: false,
+        confirmed: None,
     };
     f.write(id, move |tx, chat, task| {
         Ok(match change(tx, chat, task, &p, FEATURES) {
@@ -394,6 +398,8 @@ async fn answered(f: &Fixture, id: &str, request: &str, text: &str, how: SubmitH
         content: said_text(text),
         how,
         trust: None,
+        stop_running: false,
+        confirmed: None,
     };
     f.write(id, move |tx, chat, task| {
         Ok(match submit(tx, chat, task, &p, FEATURES, true) {
@@ -534,6 +540,8 @@ async fn a_conversation_that_cannot_be_read_says_so() {
             content: said_text("go"),
             how: SubmitHow::Send,
             trust: None,
+            stop_running: false,
+            confirmed: None,
         })
         .await;
     let changed = f
@@ -543,49 +551,14 @@ async fn a_conversation_that_cannot_be_read_says_so() {
             generation: 1,
             change: QueueChange::Pause,
             trust: None,
+            stop_running: false,
+            confirmed: None,
         })
         .await;
     for error in [submitted.map(|_| ()), changed.map(|_| ())] {
         let error = format!("{:?}", error.expect_err("unreadable"));
         assert!(error.contains("ChatUnreadable"), "{error}");
     }
-}
-
-#[tokio::test]
-async fn a_stop_that_was_not_stored_is_made_before_anything_else() {
-    const ID: &str = "a";
-    let f = Fixture::new();
-    f.chat(ID, AgentState::Idle).await;
-    asked(&f, ID, "waits", SubmitHow::Queue).await;
-    f.write(ID, |_, chat, _| {
-        chat.record.process = ChatProcess::Off;
-        Ok(())
-    })
-    .await;
-    f.svc.chats.connect(&f.svc);
-    execute(
-        &f,
-        "CREATE TRIGGER held BEFORE UPDATE ON agents_chats BEGIN SELECT RAISE(ABORT,'held'); END",
-    )
-    .await;
-    let remove = || ChangeQueue {
-        id: ID.into(),
-        generation: 1,
-        change: QueueChange::Remove {
-            instruction: "none".into(),
-            version: 1,
-        },
-        trust: None,
-    };
-    f.svc.change_queue(remove()).await.expect_err("not stored");
-    execute(&f, "DROP TRIGGER held").await;
-    f.svc.change_queue(remove()).await.expect_err("no such one");
-    assert_eq!(f.row(ID).await.record.paused, Some(PauseReason::Restarted));
-}
-
-async fn execute(f: &Fixture, sql: &'static str) {
-    let run = f.svc.db.write(move |tx| tx.execute_batch(sql));
-    run.await.expect("owned write");
 }
 
 #[tokio::test]

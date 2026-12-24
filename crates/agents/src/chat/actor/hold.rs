@@ -122,6 +122,11 @@ impl Actor {
             return Ok(());
         };
         let generation = chat.generation;
+        if matches!(self.watch, Some(Watch::Turn { .. })) {
+            // Nothing was started yet.
+            self.watch = None;
+            self.over(generation, true, false).await;
+        }
         match &mut self.watch {
             Some(Watch::Again(_)) => {
                 self.unspeakable(generation).await;

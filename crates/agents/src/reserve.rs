@@ -67,6 +67,14 @@ pub(crate) fn tool_name(family: Family) -> String {
     }
 }
 
+/// The file name of the tool's program.
+pub(crate) fn program_name(family: Family) -> String {
+    match family {
+        Family::Antigravity => "agy".into(),
+        family => tool_name(family),
+    }
+}
+
 /// The tool that a stored [`tool_name`] stands for.
 pub(crate) fn named_tool(name: &str) -> Option<&'static dyn Tool> {
     // Every family there is.
@@ -211,8 +219,9 @@ impl AgentsService {
                         }
                         None => (None, None),
                     };
-                    if let Err(e) =
-                        crate::antigravity_service::hooks_folder_free(&profile, worktree.as_deref())
+                    // A conversation gets no folder of hooks.
+                    let beside = worktree.as_deref().filter(|_| cli);
+                    if let Err(e) = crate::antigravity_service::hooks_folder_free(&profile, beside)
                     {
                         return Ok(Err(e));
                     }

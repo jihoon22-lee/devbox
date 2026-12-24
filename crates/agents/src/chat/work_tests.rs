@@ -71,6 +71,8 @@ async fn paused(f: &Fixture, id: &str) -> Result<ChatQueue> {
         generation: 1,
         change: QueueChange::Pause,
         trust: None,
+        stop_running: false,
+        confirmed: None,
     };
     f.svc.change_queue(request).await
 }

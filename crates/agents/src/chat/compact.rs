@@ -44,6 +44,7 @@ impl Ask<()> {
             sends: Sends::Nothing,
             generation: p.generation,
             trust: None,
+            ends: None,
             act: Box::new(move |tx, chat, _, linked| compact(tx, chat, &p, linked)),
             answer: Arc::new(|_, _| Ok(())),
         }

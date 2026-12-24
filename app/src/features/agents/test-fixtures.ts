@@ -105,6 +105,7 @@ export function conversation(
     tokens: null,
     work: null,
     folderSettings: null,
+    permissionLockedBy: null,
     ...over,
   };
 }

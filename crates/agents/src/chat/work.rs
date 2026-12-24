@@ -111,6 +111,27 @@ impl StillRunning {
     pub(super) fn none(&self) -> bool {
         !self.turn && self.total == 0 && self.known
     }
+
+    /// What names it to the user, who has to say yes to its end.
+    fn refusal(self, id: &str) -> Fail<AgentsError> {
+        let StillRunning {
+            state,
+            turn,
+            items,
+            total,
+            known,
+        } = self;
+        // How many alone: a command line can hold a secret.
+        tracing::info!(agent = %id, turn, total, known, "what still runs is named first");
+        AgentsError::WorkRunning {
+            state,
+            turn,
+            items,
+            total,
+            known,
+        }
+        .into()
+    }
 }
 
 /// The processes of a task.
@@ -332,23 +353,23 @@ impl AgentsService {
         if left.none() {
             return Ok(());
         }
-        let StillRunning {
-            state,
-            turn,
-            items,
-            total,
-            known,
-        } = left;
-        // How many alone: a command line can hold a secret.
-        tracing::info!(agent = %task.id, turn, total, known, "what still runs is named first");
-        Err(AgentsError::WorkRunning {
-            state,
-            turn,
-            items,
-            total,
-            known,
+        Err(left.refusal(&task.id))
+    }
+
+    /// Whether the user has `confirmed` that what still runs ends with the tool. Without that it
+    /// is refused with what runs. During a turn nobody is asked: nothing ends before it is over,
+    /// and what runs then is looked at then.
+    pub(super) async fn may_end(&self, task: &AgentTask, confirmed: Option<&str>) -> Result<bool> {
+        let left = self.still_running(task).await;
+        if left.turn || left.none() {
+            return Ok(false);
         }
-        .into())
+        if let Some(state) = confirmed
+            && self.stored(task).await.known_to(state)
+        {
+            return Ok(true);
+        }
+        Err(left.refusal(&task.id))
     }
 
     /// Ends every process of a conversation, of all its generations: what its tools started

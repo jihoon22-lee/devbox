@@ -354,6 +354,7 @@ impl Ask<ChatQueue> {
             },
             generation: p.generation,
             trust: p.trust.take(),
+            ends: p.confirmed.take().filter(|_| p.stop_running),
             act: Box::new(move |tx, chat, task, _| {
                 change(tx, chat, task, &p, features).map(|()| None)
             }),

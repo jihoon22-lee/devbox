@@ -1,6 +1,7 @@
 //! Changing the settings of an open conversation.
 
 use super::*;
+use crate::adapter::FolderSettings;
 use crate::adapter::acp::replay::{OPENCODE, Traced, replay};
 use crate::model::SettingKey;
 
@@ -415,14 +416,32 @@ fn what_the_tool_changes_is_told_once() {
 }
 
 #[test]
-fn a_permission_the_command_fixed_is_not_set() {
+fn a_locked_permission_is_not_set_and_says_why() {
+    const BY_COMMAND: &str = "프로필의 명령에 적힌 대로 묻지 않고 실행합니다.";
+    const BY_FOLDER: &str = "이 폴더의 훅이 승인을 대신할 수 있어 권한을 고를 수 없습니다.";
+    let used = |file: &str| Open {
+        trust: FolderSettings::Use,
+        shown: vec![file.into()],
+        ..choosing(None, None, None)
+    };
+    let mut talk = start(&Antigravity, used("/work/.agents/hooks.json"));
+    talk.options(&[model("m1"), mode("default")]);
+    let step = change(&mut talk, Permission, Some("plan"));
+    assert_eq!(step.writes, []);
+    let said = format!("Refused Permission {BY_FOLDER}");
+    assert_eq!(outcome(&step.events), [said]);
+    // Servers approve nothing.
+    let mut talk = start(&Antigravity, used("/work/.agents/mcp_config.json"));
+    talk.options(&[model("m1"), mode("default")]);
+    assert_eq!(change(&mut talk, Permission, Some("plan")).writes.len(), 1);
     let mut talk = start(&Antigravity, choosing(None, None, Some(SKIP)));
     talk.options(&[model("m1"), mode("default")]);
     let skips = permission(None, "묻지 않고 실행");
     for value in [None, Some("default"), Some("plan")] {
         let step = change(&mut talk, Permission, value);
         assert_eq!(step.writes, []);
-        assert_eq!(outcome(&step.events), ["Refused Permission "]);
+        let said = format!("Refused Permission {BY_COMMAND}");
+        assert_eq!(outcome(&step.events), [said]);
     }
     let update = json!({
         "sessionUpdate": "config_option_update",

@@ -4,7 +4,7 @@
 use super::{Actor, Ask, Sends, reopen::work_folder};
 use crate::{
     chat::{
-        model::PauseReason,
+        model::{PauseReason, UsedTrust},
         queue::pause,
         reopen::ReopenFor,
         settings,
@@ -26,13 +26,13 @@ pub(super) fn needs_answer(error: &Fail<AgentsError>) -> bool {
 }
 
 impl Actor {
-    /// Refuses to open the tool with the settings files of its folder as they are, unless this
-    /// `answer` or the stored one allows it.
+    /// How the tool may be opened with the settings files of its folder as they are. Refused
+    /// unless this `answer` or the stored one allows it.
     pub(super) async fn trusted(
         &mut self,
         answer: Option<TrustAnswer>,
         ask_again: bool,
-    ) -> Result<()> {
+    ) -> Result<UsedTrust> {
         let chosen = self.row().await?.0.record.chosen.permission;
         self.trusted_with(chosen.as_deref(), answer, ask_again)
             .await
@@ -44,7 +44,7 @@ impl Actor {
         permission: Option<&str>,
         answer: Option<TrustAnswer>,
         ask_again: bool,
-    ) -> Result<()> {
+    ) -> Result<UsedTrust> {
         let (_, task) = self.row().await?;
         let work = work_folder(&task).await?;
         let trust = self
@@ -58,8 +58,9 @@ impl Actor {
                 false,
             )
             .await?;
-        self.once = trust.used()?;
-        Ok(())
+        let (used, once) = trust.used()?;
+        self.once = once;
+        Ok(used)
     }
 
     /// Clears the way for the tool `ask` would open. What stands in it is told before anything is
@@ -83,19 +84,25 @@ impl Actor {
             ask.sends = Sends::Nothing;
             return Ok(ask);
         }
-        let stopped = record.paused == Some(PauseReason::Trust) || settings::asks_trust(&record);
+        let stopped = record.paused == Some(PauseReason::Trust)
+            || settings::asks_trust(&record)
+            || Self::looks_first(ask.sends, &record);
+        let mut changed = None;
         if opens || stopped {
-            self.trusted(ask.trust.take(), false).await?;
+            let used = self.trusted(ask.trust.take(), false).await?;
+            let ends = ask.ends.take();
+            changed = self.changes_the_folder(&record, &used, ends).await?;
         }
         if opens {
             self.clear_way(ReopenFor::Instruction).await?;
         }
         if stopped {
             // It has its answer now. A stop for another reason is not lifted by that.
-            ask = ask.and(|_, chat, task| {
+            ask = ask.and(move |_, chat, task| {
                 let trust = |why: &mut PauseReason| *why == PauseReason::Trust;
                 chat.record.paused.take_if(trust);
                 settings::trusted(&mut chat.record);
+                chat.record.folder_changed = changed;
                 end_question(task);
                 Ok(())
             });
@@ -107,7 +114,7 @@ impl Actor {
     /// led here is stored whatever becomes of the tool.
     async fn by_itself<T>(&mut self, mut ask: Ask<T>) -> Ask<T> {
         let way = match self.trusted(ask.trust.take(), false).await {
-            Ok(()) => self.clear_way(ReopenFor::Instruction).await,
+            Ok(_) => self.clear_way(ReopenFor::Instruction).await,
             Err(error) => Err(error),
         };
         let Err(error) = way else {

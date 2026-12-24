@@ -309,7 +309,7 @@ impl AgentsService {
             permission: chosen.permission.as_deref(),
         };
         let trust = self.folder_trust(open, start.trust.clone(), false).await?;
-        Ok(trust.used()?)
+        Ok(trust.used()?.1)
     }
 
     /// The task `request_id` already made, as it is now.

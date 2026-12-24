@@ -90,6 +90,10 @@ pub trait Tool: Sync {
     fn reads_folder_again(&self, _open: &Open) -> bool {
         false
     }
+    /// Two processes that open a data folder nobody has opened before can end each other.
+    fn opens_alone(&self) -> bool {
+        false
+    }
     /// Processes the tool keeps for itself: they are not named to the user before a conversation
     /// is ended, and they end with it. Leave out what is not certain, or a server of the user ends
     /// unannounced.

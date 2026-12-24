@@ -28,6 +28,9 @@ pub const ANTIGRAVITY_MIN_VERSION: &str = "1.6.3";
 /// In the profile's command it turns every question off. `recall` stores it as the chosen
 /// permission.
 pub const SKIP: &str = "--dangerously-skip-permissions";
+/// Why the permission cannot be changed: by the command, and by the folder.
+const SKIPS: &str = "프로필의 명령에 적힌 대로 묻지 않고 실행합니다.";
+const HOOKS: &str = "이 폴더의 훅이 승인을 대신할 수 있어 권한을 고를 수 없습니다.";
 
 const CHOICES: [(&str, &str, &str); 3] = [
     (
@@ -314,8 +317,15 @@ impl Part for Antigravity {
     }
 
     /// Skipping every question is the command's choice, and lasts as long as the command does.
-    fn fixed(&self, open: &Open, key: SettingKey) -> bool {
-        key == SettingKey::Permission && open.settings.permission.as_deref() == Some(SKIP)
+    fn fixed(&self, open: &Open, key: SettingKey) -> Option<&'static str> {
+        if key != SettingKey::Permission {
+            None
+        } else if open.settings.permission.as_deref() == Some(SKIP) {
+            Some(SKIPS)
+        } else {
+            let none = permissions(open.trust, &open.shown, "").is_empty();
+            none.then_some(HOOKS)
+        }
     }
 
     fn mode_wish<'a>(&self, open: &'a Open, _now: Option<&str>) -> Option<&'a str> {

@@ -209,9 +209,9 @@ pub(in crate::adapter) trait Part: Tool {
     fn no_effort(&self) -> Option<&'static str> {
         None
     }
-    /// Whether the setting is decided outside the conversation, so that no `Set` changes it.
-    fn fixed(&self, _open: &Open, _key: SettingKey) -> bool {
-        false
+    /// Why no `Set` changes the setting: it is decided outside the conversation.
+    fn fixed(&self, _open: &Open, _key: SettingKey) -> Option<&'static str> {
+        None
     }
     /// The mode to set while opening. `now` = the value of the mode in use.
     fn mode_wish<'a>(&self, _open: &'a Open, _now: Option<&str>) -> Option<&'a str> {

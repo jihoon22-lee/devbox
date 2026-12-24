@@ -59,6 +59,8 @@ pub(crate) struct Ask<T> {
     pub generation: u32,
     /// The answer about the folder's settings files that came along.
     pub trust: Option<TrustAnswer>,
+    /// The `state` of what runs that the user confirmed ends.
+    pub ends: Option<String>,
 }
 
 impl<T> Ask<T> {
@@ -296,9 +298,14 @@ impl Actor {
     /// Stores everything up to the last record taken, then sends, confirms and ends what that
     /// write decided. `send`: the host is still to be told something.
     pub(super) async fn commit(&mut self, send: bool) {
-        // Without an ask only a failed write comes back, and it has let go of the connection.
-        if let Err(error) = self.transact::<()>(send, None).await {
-            self.log_failure(&error);
+        loop {
+            // Without an ask only a failed write comes back, and it has let go of the connection.
+            if let Err(error) = self.transact::<()>(send, None).await {
+                self.log_failure(&error);
+            }
+            if !self.holds_back() {
+                return;
+            }
         }
     }
 
@@ -307,13 +314,15 @@ impl Actor {
         if self.link.is_some() {
             self.commit(true).await;
         }
+        let (read, generation) = (ask.answer.clone(), ask.generation);
         let answer = self.transact(true, Some(ask)).await?;
-        answer.ok_or_else(|| Fail::Internal("an ask without an answer".into()))
+        let answer = answer.ok_or_else(|| Fail::Internal("an ask without an answer".into()))?;
+        Ok(self.read_again(read, generation, answer).await)
     }
 
     /// One write: the changes of the records, what an app asked, the instruction that goes out
     /// next, and the state that all of it leaves. Then what that write said to send.
-    async fn transact<T: Send + 'static>(
+    pub(super) async fn transact<T: Send + 'static>(
         &mut self,
         send: bool,
         ask: Option<Ask<T>>,
@@ -528,7 +537,7 @@ impl Actor {
         if send {
             match &mut link.replay {
                 Some(replay) => replay.held.extend(writes),
-                None => self.send_writes(writes),
+                None => self.send_writes(writes).await,
             }
             let Some(link) = &self.link else {
                 return;

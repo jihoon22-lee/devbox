@@ -189,6 +189,7 @@ impl Actor {
             sends: Sends::Settled,
             generation: chat.generation,
             trust: None,
+            ends: None,
         };
         let (reply, answered) = oneshot::channel();
         self.ask_to_send(ask, reply).await;

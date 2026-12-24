@@ -143,6 +143,10 @@ impl Tool for OpenCode {
         !asks && open.trust != FolderSettings::Without
     }
 
+    fn opens_alone(&self) -> bool {
+        true
+    }
+
     fn arguments(&self, _open: &Open) -> Vec<String> {
         vec!["acp".into()]
     }

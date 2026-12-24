@@ -1,6 +1,8 @@
 use super::apply::{Change, apply};
 use super::apply_fixture::event;
-use super::launch::{CallError, call_tool, ends_elsewhere, open_of, raise_generation, recalled};
+use super::launch::{
+    CallError, call_tool, ends_elsewhere, open_of, opened_with, raise_generation, recalled,
+};
 use super::model::*;
 use super::test_fixture::Fixture;
 use super::write::ChatWrite;
@@ -105,6 +107,34 @@ async fn a_panicking_recall_leaves_the_values_as_they_were() {
         }
     );
     assert_eq!(kind.as_deref(), Some("panic"));
+}
+
+/// An instruction that was never confirmed may be in the conversation, and still may when the
+/// user has decided about it.
+#[tokio::test]
+async fn a_conversation_that_may_have_been_used_stays_so() {
+    for family in [Family::OpenCode, Family::Antigravity] {
+        let mut record = ChatRecord {
+            conversation: Some(Conversation {
+                id: "c".into(),
+                used: false,
+            }),
+            ..Default::default()
+        };
+        for (unsettled, used) in [(None, false), (Some("i1"), true), (None, true)] {
+            let open = Open {
+                conversation: record.conversation.clone(),
+                unsettled: unsettled.into_iter().map(str::to_owned).collect(),
+                ..Default::default()
+            };
+            let paths = ("/work".into(), "/home".into());
+            let tool = adapter::tool(family);
+            let looked = recalled(soon(), tool, open, paths.0, paths.1, "tool".into()).await;
+            opened_with(&mut record, looked.expect("the call ended").0);
+            let kept = record.conversation.as_ref().expect("a conversation");
+            assert_eq!(kept.used, used, "{family:?} {unsettled:?}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -281,6 +311,12 @@ fn arguments_that_would_not_reach_the_tool_are_seen() {
     }
     assert!(ends_elsewhere(Family::Synthetic, "cd dir; python3 tool.py"));
     assert!(ends_elsewhere(Family::Codex, "true && codex"));
+    // The program, not the name in the store.
+    for (family, program) in [(Family::Antigravity, "agy"), (Family::OpenCode, "opencode")] {
+        let command = format!("cd x && {program}");
+        assert!(ends_elsewhere(family, &command), "{command:?}");
+        assert!(ends_elsewhere(family, &format!("{program} && true")));
+    }
     assert!(ends_elsewhere(Family::Synthetic, "python3 tool.py && true"));
     assert!(!ends_elsewhere(Family::Synthetic, "python3 tool.py"));
 }

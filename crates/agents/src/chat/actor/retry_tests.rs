@@ -282,6 +282,8 @@ async fn reserve(actor: &mut Actor) -> Result<QueuedInstruction> {
         content: ChatContent::Text { text: "go".into() },
         how: SubmitHow::Queue,
         trust: None,
+        stop_running: false,
+        confirmed: None,
     };
     actor.handle(ActorMessage::Submit { request, reply }).await;
     answered.await.expect("answer")
@@ -398,6 +400,8 @@ async fn what_is_stored_is_answered_when_the_tool_cannot_be_opened() {
         generation: 1,
         change: QueueChange::Resume,
         trust: None,
+        stop_running: false,
+        confirmed: None,
     };
     actor.handle(ActorMessage::Queue { request, reply }).await;
     let ChatQueue { paused, items, .. } = answered.await.expect("answer").expect("it is stored");
