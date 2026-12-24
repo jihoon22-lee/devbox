@@ -176,6 +176,12 @@ test.each<[string, string, string[]]>([
   ["a joiner at an end", "👨\u200d", ["200d"]],
   ["selectors with nothing to select", "a\ufe0f \u{e0100}❤\ufe0f\ufe0f", ["fe0f", "e0100", "fe0f"]],
   ["a flag of tags", "🏴\u{e0067}\u{e007f}", ["e0067", "e007f"]],
+  [
+    "Hangul fillers and the grapheme joiner",
+    "a\u115f\u1160\u3164\uffa0\u034fb",
+    ["115f", "1160", "3164", "ffa0", "34f"],
+  ],
+  ["Hangul syllables and letters", "한 ㄱ \u1112\u1161\u11ab", []],
   ["a family", "👨\u200d👩\u200d👧", []],
   ["pictures with a selector or a tone", "🏳\ufe0f\u200d🌈 👩🏽\u200d💻 1\ufe0f\u20e3 葛\u{e0100}", []],
   ["letters that join", "می\u200cخواهم क्\u200dष", []],
