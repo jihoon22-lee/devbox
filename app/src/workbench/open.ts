@@ -43,12 +43,27 @@ interface Options {
   fill?: boolean;
 }
 
+const closing = () => !mainWindow() || useDocuments.getState().windowClosing;
+
+/** A shell or a page is not something the next click should replace. */
+function placeFor(target: Target, place: NonNullable<Options["place"]> = "tab") {
+  return place === "preview" && (target.kind === "terminal" || target.kind === "page") ? "tab" : place;
+}
+
+/** Whether the target can be opened. Says why not, and changes nothing. */
+export function admits(target: Target, { place, seen }: { place?: "preview"; seen: boolean }): boolean {
+  if (closing()) return false;
+  const how = { place: placeFor(target, place), show: seen, fill: seen };
+  const next = openPane(useWorkbench.getState().layout, target, how);
+  if (typeof next !== "string") return true;
+  useToasts.getState().push({ tone: "warn", ...REFUSALS[next] });
+  return false;
+}
+
 function open(target: Target, options: Options): boolean {
-  if (!mainWindow() || useDocuments.getState().windowClosing) return false;
+  if (closing()) return false;
   const { beside, show = "focus" } = options;
-  let { place = "tab" } = options;
-  // A shell or a page is not something the next click should replace.
-  if (place === "preview" && (target.kind === "terminal" || target.kind === "page")) place = "tab";
+  const place = placeFor(target, options.place);
   const seen = show !== "behind";
   // With no tab to spare, the document of the preview tab closes first and the target opens after it.
   if (keptForReplace(target, place, seen, () => void open(target, options))) return true;

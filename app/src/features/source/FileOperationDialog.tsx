@@ -39,6 +39,7 @@ function DeleteDialog({ docKey, onClose }: { docKey: DocKey; onClose(): void }) 
           { key: query.data.key, expect: query.data.rev },
           {
             onSuccess: () => {
+              forget(docKey);
               void invalidateProjectTrees(cache, [projectIdFromRoot(docKey.root)]);
               onClose();
             },
@@ -62,6 +63,13 @@ function DeleteDialog({ docKey, onClose }: { docKey: DocKey; onClose(): void }) 
       )}
     </ConfirmDialog>
   );
+}
+/** A code tab nobody has opened since a reload is only in the saved record: nothing else would take it out. */
+function forget(key: DocKey) {
+  // An open document keeps its tab, where its text can still be read.
+  if (useDocuments.getState().find(key)) return;
+  useSource.getState().resume(key.root);
+  useSource.getState().send({ type: "closed", key });
 }
 function NameDialog({ operation, onClose }: { operation: FileOperation; onClose(): void }) {
   const [name, setName] = useState(operation.key.path);

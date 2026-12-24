@@ -121,6 +121,21 @@ test("a target from outside is shown when nothing is in the way, and a refusal a
   expect(openFromOutside(run("over"))).toBe(false);
 });
 
+test("a refused link changes nothing, nor does one behind a dialog whose pane is on screen", () => {
+  const prepare = vi.fn();
+  openTarget(run("seen"));
+  const dialog = document.body.appendChild(document.createElement("div"));
+  dialog.setAttribute("role", "dialog");
+  expect(applyLink({ prepare, target: run("seen") }, { outside: true })).toBe(false);
+  expect(prepare).not.toHaveBeenCalled();
+  dialog.remove();
+  for (let index = 1; index < LIMITS.tabs; index += 1) openTarget(run(`t${index}`));
+  expect(applyLink({ prepare, target: run("over"), scope: { kind: "project", id: "p" } })).toBe(false);
+  expect(prepare).not.toHaveBeenCalled();
+  expect(useCurrentProject.getState().id).toBeUndefined();
+  expect(useToasts.getState().items).toHaveLength(1);
+});
+
 test("opening a target folds only a list that showList unfolded on a narrow window", () => {
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1000 });
   useLayout.setState({ listCollapsed: false, listAutoCollapsed: true, listShown: false });

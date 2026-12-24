@@ -11,7 +11,7 @@ import { useCurrentProject } from "../projects/store";
 import { ProjectWire, projects } from "../projects/test-wire";
 import { useGitTools } from "./gitTools";
 import { SourceRoute } from "./SourceRoute";
-import { a, changed, measureText, resetSource, show, type } from "./test-source";
+import { a, b, changed, measureText, resetSource, show, type } from "./test-source";
 
 beforeAll(measureText);
 afterEach(() => {
@@ -215,4 +215,23 @@ test("over the tab limit neither a listed file nor a new one opens in the editor
   expect(wire.requests("documents.claim")).toHaveLength(0);
   expect(useGitTools.getState().byProject.p).toBeUndefined();
   expect(targets()).toHaveLength(LIMITS.tabs);
+});
+
+test("a file deleted while no pane has shown it leaves no saved code tab behind", async () => {
+  const saved = "devbox.workspace.v1.files.p";
+  const row = (path: string, active: boolean) => ({ path, group: 0, pinned: true, active });
+  const tabs = [row("a.ts", true), row("b.ts", false)];
+  localStorage.setItem(saved, JSON.stringify({ at: 10, data: { tabs, group: 0 } }));
+  const { wire } = show({ restore: true, area: true });
+  const rev = { hash: "hash", size: 5, mtimeNs: "1", ino: "2" };
+  wire.handlers["files.stat"] = () => ({ key: b, kind: "file", rev });
+  wire.handlers["files.delete"] = () => ({});
+  fireEvent.contextMenu(await screen.findByRole("button", { name: "b.ts" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "삭제" }));
+  const dialog = await screen.findByRole("dialog", { name: "파일 삭제" });
+  await within(dialog).findByText("확인한 크기: 5 바이트");
+  fireEvent.click(within(dialog).getByRole("button", { name: "삭제" }));
+  await waitFor(() =>
+    expect(JSON.parse(localStorage.getItem(saved)!).data.tabs.map((t: { path: string }) => t.path)).toEqual(["a.ts"]),
+  );
 });

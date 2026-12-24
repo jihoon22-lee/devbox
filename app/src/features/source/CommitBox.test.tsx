@@ -4,6 +4,7 @@ import { RpcError } from "../../rpc/client";
 import type { SourceTarget } from "../../rpc/gen/rpc";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { NotesWire } from "../notes/test-wire";
+import { ChangesList } from "./ChangesList";
 import { CommitBox } from "./CommitBox";
 import { retryUncertain, useSourceGit } from "./gitState";
 
@@ -33,7 +34,10 @@ function show(target: SourceTarget) {
   wire.handlers["git.commit"] = () => ({});
   // Leaving a section removes the box only: the app keeps its connection.
   const box = (next: SourceTarget | null) => (
-    <RpcProvider client={wire.client}>{next && <CommitBox target={next} />}</RpcProvider>
+    <RpcProvider client={wire.client}>
+      {next && <ChangesList target={next} onSelect={() => {}} />}
+      {next && <CommitBox target={next} />}
+    </RpcProvider>
   );
   const view = render(box(target));
   return {
@@ -167,4 +171,17 @@ test("a commit confirmed by sending it again empties the message and switches am
   await act(() => retryUncertain(view.wire.client, target));
   expect(view.wire.requests("git.commit")).toHaveLength(2);
   expectBox("", false, false);
+});
+
+test("a press while the status is read again is not dropped: it commits what is shown", async () => {
+  const view = show({ projectId: "reading" });
+  write("written");
+  await waitFor(() => expect(screen.getByRole("button", { name: "커밋" })).toBeEnabled());
+  view.wire.handlers["git.status"] = () => new Promise(() => {});
+  // The list beside the box reads the same status: its refresh is one of the ways a new reading starts.
+  fireEvent.click(screen.getByRole("button", { name: "변경 목록 새로고침" }));
+  await waitFor(() => expect(view.wire.requests("git.status")).toHaveLength(2));
+  fireEvent.keyDown(message(), { key: "Enter", ctrlKey: true });
+  await waitFor(() => expect(view.wire.requests("git.commit")).toHaveLength(1));
+  expect(view.wire.requests("git.commit")[0]).toMatchObject({ message: "written", expect: { indexHash: "index" } });
 });

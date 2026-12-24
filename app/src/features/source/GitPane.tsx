@@ -112,7 +112,7 @@ function ProjectTools({ project }: { project: Project }) {
           {panel === "diff" &&
             selected &&
             (selected.conflicted ? (
-              <MergePanel target={target} initialPath={selected.path} />
+              <MergePanel target={target} initialPath={selected.path} choice={selected} />
             ) : (
               <SourceDiff target={target} path={selected.path} staged={selected.staged} />
             ))}

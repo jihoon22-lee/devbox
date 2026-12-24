@@ -11,8 +11,8 @@ export function CommitBox({ target }: { target: SourceTarget }) {
   const entry = useSourceGit((state) => state.entries[key]);
   const { message, amend, push } =
     useGitTools((state) => state.byProject[target.projectId]?.commit) ?? emptyGitTools.commit;
-  const disabled =
-    !message.trim() || !status.data || status.isFetching || !!status.error || entry?.busy || !!entry?.uncertain;
+  // Not while reading again: the press would be lost without a word. The daemon checks `expect` itself.
+  const disabled = !message.trim() || !status.data || !!status.error || entry?.busy || !!entry?.uncertain;
   const submit = async () => {
     if (disabled || !status.data) return;
     await commitSource(client, { target, message, amend, expect: status.data.expect }, push);

@@ -6,9 +6,11 @@ import { toolsSearch } from "../features/tools/search";
 import { useToolsView } from "../features/tools/toolsView";
 import { useLayout } from "../shell/layout";
 import { currentSection, goSection, showSection } from "./history";
+import { findPane } from "./layout";
 import { MOVED } from "./moved";
-import { interrupted, openFromOutside, openTarget } from "./open";
-import { parseTarget, type Target } from "./target";
+import { admits, interrupted, openFromOutside, openTarget } from "./open";
+import { useWorkbench } from "./store";
+import { parseTarget, type Target, targetKey } from "./target";
 
 export interface Link {
   /** The list on the left. Without it the list stays (settings, search). */
@@ -88,9 +90,21 @@ function showScope(scope: Scope): void {
   else project.set(scope.kind === "project" ? scope.id : undefined);
 }
 
+/** In the tab the user looks at. */
+function isInFront(target: Target): boolean {
+  const { layout } = useWorkbench.getState();
+  return findPane(layout, targetKey(target))?.tab.id === layout.active;
+}
+
 /** `outside`: nobody pressed anything here, so a dialog, a menu or a composition is not disturbed. */
 export function applyLink(link: Link, { outside = false }: { outside?: boolean } = {}): boolean {
   const behind = outside && interrupted();
+  if (link.target) {
+    // Behind a dialog or a composition the pane on screen is left as it is.
+    if (behind && isInFront(link.target)) return false;
+    // Before anything changes: a link that is refused changes nothing.
+    if (!admits(link.target, { place: link.place, seen: !behind })) return false;
+  }
   link.prepare?.();
   if (!behind) {
     // Before the list: a project's saved panels come in with it and may fold the list.

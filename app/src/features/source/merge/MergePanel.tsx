@@ -15,23 +15,37 @@ function errorText(error: unknown) {
   const message = messageFor(error.code, error.detail);
   return `${message.title} ${message.action ?? ""}`;
 }
-export function MergePanel({ target, initialPath }: { target: SourceTarget; initialPath?: string }) {
-  return <TargetMergePanel key={mergeKey(target, "")} target={target} initialPath={initialPath} />;
+type Props = {
+  target: SourceTarget;
+  initialPath?: string;
+  /** A new one for each choice made outside: it replaces the file chosen in the panel. */
+  choice?: object;
+};
+export function MergePanel(props: Props) {
+  return <TargetMergePanel key={mergeKey(props.target, "")} {...props} />;
 }
-function TargetMergePanel({ target, initialPath }: { target: SourceTarget; initialPath?: string }) {
-  const files = useRpcQuery("git.conflicts", { target });
-  // Under the change it was opened for, so another one chosen in the list shows that file.
-  const [selected, setSelected] = useKept(`merge:${mergeKey(target, initialPath ?? "")}`, initialPath);
-  const path = selected ?? files.data?.[0]?.path;
+function TargetMergePanel({ target, initialPath, choice }: Props) {
+  const files = useRpcQuery("git.conflicts", { target }, { staleTime: 0 });
+  const [kept, setKept] = useKept(`merge:${choice ? "chosen" : "all"}:${mergeKey(target, "")}`, {
+    choice,
+    path: initialPath,
+  });
+  const selected = kept.choice === choice ? kept.path : initialPath;
+  // The one resolved here stays with its notice; any other that is no conflict any more gives way.
+  const [applied, setApplied] = useState<string>();
+  const gone =
+    !files.isFetching && selected !== applied && !!files.data && !files.data.some((file) => file.path === selected);
+  const path = !selected || gone ? files.data?.[0]?.path : selected;
+  const select = (next: string) => setKept({ choice, path: next });
   useEffect(() => {
-    if (!selected && files.data?.[0]) setSelected(files.data[0].path);
-  }, [selected, files.data, setSelected]);
+    if (kept.choice !== choice || kept.path !== path) setKept({ choice, path });
+  }, [kept, choice, path, setKept]);
   return (
     <section className={s.panel} aria-label="충돌 해결">
       <div className={s.toolbar}>
         <Button onClick={() => void files.refetch()}>충돌 목록 새로고침</Button>
         {(files.data ?? []).map((file) => (
-          <Button key={file.path} onClick={() => setSelected(file.path)}>
+          <Button key={file.path} onClick={() => select(file.path)}>
             {file.path}
           </Button>
         ))}
@@ -40,7 +54,15 @@ function TargetMergePanel({ target, initialPath }: { target: SourceTarget; initi
       {files.isLoading && <p>충돌 목록을 불러오는 중…</p>}
       {!files.isLoading && files.data?.length === 0 && <p>현재 충돌 파일이 없습니다.</p>}
       {path && (
-        <MergeFile key={mergeKey(target, path)} target={target} path={path} onApplied={() => void files.refetch()} />
+        <MergeFile
+          key={mergeKey(target, path)}
+          target={target}
+          path={path}
+          onApplied={() => {
+            setApplied(path);
+            void files.refetch();
+          }}
+        />
       )}
     </section>
   );
