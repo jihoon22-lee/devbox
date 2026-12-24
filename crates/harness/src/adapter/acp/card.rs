@@ -4,7 +4,7 @@ use super::Session;
 use super::part::{Call, Holds, Remark};
 use super::wire::{ToolCall, ToolDiff};
 use crate::model::text::visible;
-use crate::model::{ChatAsk, ChatItemBody, PermissionAction};
+use crate::model::{ChatAsk, ChatFileChange, ChatItemBody, PermissionAction};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::mem::discriminant;
@@ -44,7 +44,28 @@ impl Session {
             let from_diffs = files_body
                 && !call.diffs.is_empty()
                 && (self.part.whole_diffs() || shaped.is_none());
-            reason = self.remarks(call, own, &chosen, whole, from_diffs);
+            // A folder only the command's own form would have shown.
+            let lost = match &shaped {
+                Some(Call::Command { folder, .. }) if !matches!(chosen, Call::Command { .. }) => {
+                    folder.as_deref()
+                }
+                _ => None,
+            };
+            reason = self.remarks(call, own, &chosen, lost, whole, from_diffs);
+            if let Call::Files(changes) = &chosen {
+                if let Some(name) = name.filter(|name| !self.part.edits_files(name)) {
+                    reason.insert(0, visible(&format!("도구: {name}")));
+                }
+                let written = changes
+                    .iter()
+                    .any(|change| change.kind == ChatFileChange::Write);
+                let mut content = self.fields(call, Holds::Content);
+                if written && call.diffs.is_empty() && content.any(|value| value == "") {
+                    reason.push(
+                        "이 파일을 빈 파일로 만듭니다. 이미 있던 내용은 남지 않습니다.".into(),
+                    );
+                }
+            }
             // Diffs the part does not show as they are need a body of the same files, and diffs
             // that stand in for the input have to be of what the input says.
             let dropped = !call.diffs.is_empty() && !self.part.whole_diffs();
@@ -106,21 +127,40 @@ impl Session {
         let Call::Files(changes) = body else {
             return false;
         };
-        let path = |path: &String| self.absolute(path.clone());
+        let path = |path: &String| self.file_of(path);
         let named: BTreeSet<String> = changes.iter().map(|change| path(&change.path)).collect();
         let diffed: BTreeSet<String> = call.diffs.iter().map(|diff| path(&diff.path)).collect();
         named == diffed
+    }
+
+    /// The file a path means, as far as its text says.
+    fn file_of(&self, path: &str) -> String {
+        resolved(&self.absolute(path.to_owned()))
+    }
+
+    /// Whether a path of the input can mean the file of a diff. The home folder is not known, so
+    /// after `~/` only the rest is compared, and the card shows both paths.
+    fn may_name(&self, named: &str, diffed: &str) -> bool {
+        let Some(rest) = named.strip_prefix("~/") else {
+            return self.file_of(named) == self.file_of(diffed);
+        };
+        let parts = rest.split('/').filter(|part| !matches!(*part, "" | "."));
+        let parts: Vec<&str> = parts.collect();
+        !parts.is_empty()
+            && !parts.contains(&"..")
+            && self
+                .file_of(diffed)
+                .ends_with(&format!("/{}", parts.join("/")))
     }
 
     /// The diffs of the file the input names; all of them when it names none.
     fn at_input<'a>(&'a self, call: &'a ToolCall) -> impl Iterator<Item = &'a ToolDiff> {
         call.diffs.iter().filter(move |diff| {
             let mut paths = self.fields(call, Holds::Path);
-            let path = self.absolute(diff.path.clone());
             paths.all(|named| {
                 named
                     .as_str()
-                    .is_some_and(|named| self.absolute(named.into()) == path)
+                    .is_some_and(|named| self.may_name(named, &diff.path))
             })
         })
     }
@@ -141,6 +181,27 @@ impl Session {
         self.at_input(call).next().is_some() && (call.name.is_none() || !described || changes())
     }
 
+    /// Whether making the input's replacement in the old text gives the new one.
+    fn gives(&self, call: &ToolCall, diff: &ToolDiff) -> bool {
+        let one = |held| self.fields(call, held).next().and_then(Value::as_str);
+        let (Some(old), Some(new)) = (one(Holds::Old), one(Holds::New)) else {
+            return false;
+        };
+        let before = diff.old.as_deref().unwrap_or_default();
+        let every = self.fields(call, Holds::Every).any(|value| value == true);
+        if !every {
+            return changed(diff) && before.replacen(old, new, 1) == diff.new;
+        }
+        // The length is compared first: replacing everywhere could make a huge text.
+        let count = before.matches(old).count();
+        let length =
+            (before.len() - count * old.len()).saturating_add(count.saturating_mul(new.len()));
+        changed(diff)
+            && !old.is_empty()
+            && length == diff.new.len()
+            && before.replace(old, new) == diff.new
+    }
+
     /// Whether the diffs that are shown have this value of an input field.
     fn in_diffs(&self, call: &ToolCall, field: &str, value: &Value) -> bool {
         let Some(value) = value.as_str() else {
@@ -148,13 +209,10 @@ impl Session {
         };
         let mut diffs = self.at_input(call);
         match self.part.holds(field) {
-            Some(Holds::Path) => diffs.next().is_some(),
+            Some(Holds::Path) => diffs.any(|diff| self.file_of(value) == self.file_of(&diff.path)),
             Some(Holds::Content) => diffs.any(|diff| diff.new == value),
-            Some(Holds::Old) => diffs.any(|diff| {
-                changed(diff) && diff.old.as_ref().is_some_and(|old| old.contains(value))
-            }),
-            Some(Holds::New) => diffs.any(|diff| changed(diff) && diff.new.contains(value)),
-            None => false,
+            Some(Holds::Old | Holds::New) => diffs.any(|diff| self.gives(call, diff)),
+            Some(Holds::Every) | None => false,
         }
     }
 
@@ -166,6 +224,7 @@ impl Session {
         call: &ToolCall,
         own: Option<std::mem::Discriminant<Call>>,
         chosen: &Call,
+        lost: Option<&str>,
         whole: bool,
         from_diffs: bool,
     ) -> Vec<String> {
@@ -185,7 +244,11 @@ impl Session {
         };
         let fields = call.input.iter().flatten();
         fields
-            .filter(|(field, value)| !self.part.idle(field) && !off(field, value))
+            .filter(|(field, value)| {
+                // A field that otherwise says nothing names the folder the command runs in.
+                let idle = self.part.idle(field) && !(lost.is_some() && value.as_str() == lost);
+                !idle && !off(field, value)
+            })
             .flat_map(|(field, value)| {
                 let listed = || {
                     let value = value
@@ -210,6 +273,24 @@ impl Session {
             })
             .collect()
     }
+}
+
+/// An absolute path with `.`, `..` and `//` resolved as text: no disk is read.
+fn resolved(path: &str) -> String {
+    if !path.starts_with('/') {
+        return path.to_owned();
+    }
+    let mut parts = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    format!("/{}", parts.join("/"))
 }
 
 fn changed(diff: &ToolDiff) -> bool {

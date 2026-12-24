@@ -82,6 +82,8 @@ pub(in crate::adapter) enum Holds {
     Old,
     /// A part of the file after.
     New,
+    /// Whether every part that matches is replaced.
+    Every,
 }
 
 /// What a line says of another try.
@@ -185,6 +187,10 @@ pub(in crate::adapter) trait Part: Tool {
     }
     /// An input field that says nothing about what will happen.
     fn idle(&self, _field: &str) -> bool {
+        false
+    }
+    /// A tool whose card of files needs no name: changing files is all it does.
+    fn edits_files(&self, _name: &str) -> bool {
         false
     }
     /// `None`: no diff shows this input field.

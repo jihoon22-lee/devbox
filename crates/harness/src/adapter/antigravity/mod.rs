@@ -307,6 +307,10 @@ impl Part for Antigravity {
         asked == Asked::Permission
     }
 
+    fn edits_files(&self, name: &str) -> bool {
+        matches!(name, "write_file" | "edit_file")
+    }
+
     fn holds(&self, field: &str) -> Option<Holds> {
         calls::holds(field)
     }

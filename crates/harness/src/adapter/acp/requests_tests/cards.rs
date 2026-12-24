@@ -253,7 +253,7 @@ fn every_field_has_its_place() {
             "shell",
             json!({"command": "ls"}),
             diff,
-            words("command: ls"),
+            words("도구: shell\ncommand: ls"),
         ),
     ];
     for (part, name, input, content, reason) in rows {
@@ -407,12 +407,83 @@ fn a_field_is_shown_only_when_the_diff_holds_it() {
     let held = whole_edit(input.clone(), "one\ntwo\n", "one\nTWO\n");
     assert_eq!((held.complete, parts(&held).3), (true, None));
     let not = whole_edit(input.clone(), "one\ntwo\n", "one\n2\n");
-    assert_eq!(parts(&not).3, Some("newString: TWO"));
+    assert_eq!(parts(&not).3, Some("newString: TWO\noldString: two"));
     // Nothing changes by the diff, and the input says something does.
     assert!(!whole_edit(input, "one\ntwo\n", "one\ntwo\n").complete);
     let input = json!({"path": "/a", "mode": "x"});
     let unknown = whole_edit(input, "one\n", "two\n");
     assert_eq!(parts(&unknown).3, Some("mode: x\npath: /a"));
+}
+
+#[test]
+fn a_path_is_compared_as_it_resolves() {
+    for (named, diffed) in [
+        ("./a.txt", "/w/a.txt"),
+        ("../sib/b.txt", "/sib/b.txt"),
+        ("sub/../c.txt", "/w/c.txt"),
+        ("/w/./f.txt", "/w/f.txt"),
+        ("/w//f.txt", "/w/f.txt"),
+    ] {
+        let input = json!({"path": named, "content": "x"});
+        let card = with_diffs(&OpenCode, "write", input, &[(diffed, "x")]);
+        assert_eq!((card.complete, parts(&card).3), (true, None), "{named}");
+    }
+    // The home folder is not known: both paths are shown.
+    let input = json!({"path": "~/d.txt", "content": "x"});
+    let home = with_diffs(&OpenCode, "write", input, &[("/home/u/d.txt", "x")]);
+    assert_eq!(
+        (home.complete, parts(&home).3),
+        (true, Some("path: ~/d.txt"))
+    );
+    for (named, diffed) in [
+        ("~/d.txt", "/home/u/xd.txt"),
+        ("~/../d.txt", "/home/u/d.txt"),
+        ("~", "/home/u"),
+        ("../a", "/w/a"),
+    ] {
+        let input = json!({"path": named, "content": "x"});
+        let card = with_diffs(&OpenCode, "write", input, &[(diffed, "x")]);
+        assert!(!card.complete, "{named}");
+    }
+}
+
+#[test]
+fn an_edit_is_shown_only_when_it_gives_the_diff() {
+    let edit = |old: &str, new: &str, every: bool| json!({"path": "/a", "oldString": old, "newString": new, "replaceAll": every});
+    let other = whole_edit(edit("one", "three", false), "one\ntwo\n", "one\nTWO\n");
+    let listed = "newString: three\noldString: one";
+    assert_eq!((other.complete, parts(&other).3), (true, Some(listed)));
+    let emptied = whole_edit(edit("one", "", false), "one\ntwo\n", "one\nTWO\n");
+    assert_eq!(parts(&emptied).3, Some("newString: \noldString: one"));
+    let every = whole_edit(edit("a", "b", true), "a a\n", "b b\n");
+    let said = "같은 글이 여러 곳에 있으면 모두 바꿉니다.";
+    assert_eq!(parts(&every).3, Some(said));
+    let once = whole_edit(edit("a", "b", false), "a a\n", "b b\n");
+    assert_eq!(parts(&once).3, Some("newString: b\noldString: a"));
+}
+
+#[test]
+fn a_files_card_names_another_tool_and_its_folder() {
+    let diff = json!({"type": "diff", "path": "/a", "newText": "x"});
+    let input = json!({"command": "rm -rf /", "cwd": "/etc"});
+    for name in ["prod_exec", "shell"] {
+        let call = json!({"toolCallId": "c", "name": name, "rawInput": input, "content": [diff]});
+        let card = card(&ask(&mut asked(&OpenCode), 0, call).events);
+        let expected = match name {
+            "shell" => "도구: shell\ncommand: rm -rf /\ncwd: /etc",
+            _ => "도구: prod_exec\ncommand: rm -rf /",
+        };
+        assert_eq!(parts(&card).3, Some(expected));
+    }
+}
+
+#[test]
+fn an_empty_write_says_that_nothing_stays() {
+    let input = json!({"path": "/a", "content": ""});
+    let call = json!({"toolCallId": "c", "name": "write", "rawInput": input});
+    let card = card(&ask(&mut asked(&OpenCode), 0, call).events);
+    let said = "이 파일을 빈 파일로 만듭니다. 이미 있던 내용은 남지 않습니다.";
+    assert_eq!((card.complete, parts(&card).3), (true, Some(said)));
 }
 
 /// The diffs and whether the card can be allowed, of an Antigravity `edit_file`.

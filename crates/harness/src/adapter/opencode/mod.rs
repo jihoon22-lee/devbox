@@ -417,6 +417,10 @@ impl Part for OpenCode {
         true
     }
 
+    fn edits_files(&self, name: &str) -> bool {
+        matches!(name, "write" | "edit" | "patch" | "apply_patch")
+    }
+
     fn holds(&self, field: &str) -> Option<Holds> {
         calls::holds(field)
     }

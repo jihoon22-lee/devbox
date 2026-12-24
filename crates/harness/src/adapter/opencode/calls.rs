@@ -51,6 +51,7 @@ pub(super) fn holds(field: &str) -> Option<Holds> {
         "content" => Some(Holds::Content),
         "oldString" => Some(Holds::Old),
         "newString" => Some(Holds::New),
+        "replaceAll" => Some(Holds::Every),
         _ => None,
     }
 }
