@@ -13,9 +13,23 @@ const UNREADABLE: &str = "Claude Code의 답을 읽지 못했습니다.";
 const NO_SAFE_MODE: &str = "unknown option '--safe-mode'";
 /// Of an instruction in the command, in characters.
 const MAX_INSTRUCTION: usize = 40;
+const PROMPTS: &str = "--permission-prompt-tool";
+const MODE: &str = "--permission-mode";
+/// What [`ignored`] says of a command that names this mode last. An opening narrows it.
+pub(super) const AUTO: &str = "--permission-mode auto";
+/// Options that say nothing about rights. Any other may, also one that is not known.
+const NOT_RIGHTS: [&str; 5] = [
+    "--append-system-prompt",
+    "--effort",
+    "--fallback-model",
+    "--model",
+    "--verbose",
+];
 
-/// In safe mode no hook, server or skill of the user runs. The id makes a command that opens an
-/// earlier conversation fail instead of doing so; no record is made under it.
+/// In safe mode no hook, server or skill of the user runs. What still can is the `apiKeyHelper` of
+/// a settings file the command names: the sign-in may come from it, and the user wrote it there.
+/// The id makes a command that opens an earlier conversation fail instead of doing so; no record
+/// is made under it.
 pub(super) fn arguments() -> Vec<String> {
     [
         "-p",
@@ -33,7 +47,6 @@ pub(super) fn arguments() -> Vec<String> {
 
 /// What the words of the profile's command say and a conversation does not do.
 pub(super) fn ignored(words: &[String]) -> Vec<IgnoredOption> {
-    const PROMPTS: &str = "--permission-prompt-tool";
     let option = |name: &str, rights| IgnoredOption {
         name: name.to_owned(),
         rights,
@@ -45,20 +58,23 @@ pub(super) fn ignored(words: &[String]) -> Vec<IgnoredOption> {
         let shown: String = visible(first).chars().take(MAX_INSTRUCTION).collect();
         found.push(option(&shown, false));
     }
-    let named = |word: &String, name: &str| word.split('=').next() == Some(name);
-    if words.iter().any(|word| named(word, PROMPTS)) {
-        found.push(option(PROMPTS, true));
-    }
-    // The tool takes the last one, and an opening narrows this one.
-    let mode = words
-        .iter()
-        .rposition(|word| named(word, "--permission-mode"));
+    let name = |word: &String| word.split('=').next().unwrap_or_default().to_owned();
+    // The tool takes the last one.
+    let mode = words.iter().rposition(|word| name(word) == MODE);
     let value = mode.and_then(|at| match words[at].split_once('=') {
         Some((_, value)) => Some(value),
         None => words.get(at + 1).map(String::as_str),
     });
-    if value == Some("auto") {
-        found.push(option("--permission-mode auto", true));
+    let auto = value == Some("auto");
+    // Everything else about rights holds in a conversation too.
+    let mut options = words.iter().filter(|word| word.starts_with('-')).map(name);
+    let rights = options
+        .all(|name| NOT_RIGHTS.contains(&name.as_str()) || name == PROMPTS || auto && name == MODE);
+    if words.iter().any(|word| name(word) == PROMPTS) {
+        found.push(option(PROMPTS, rights));
+    }
+    if auto {
+        found.push(option(AUTO, rights));
     }
     found
 }

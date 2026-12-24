@@ -337,3 +337,32 @@ async fn the_settings_files_of_the_user_are_never_written() {
     }
     assert!(!claude.chat.daemon.home.path().join(".claude").exists());
 }
+
+#[tokio::test]
+async fn what_the_window_says_is_dropped_does_not_hold() {
+    let mut claude = Claude::new();
+    let command = "claude --permission-mode auto";
+    let named = format!(
+        "[[agents.profiles]]\nid='named'\nlabel='named'\ncommand='{command}'\nhooks='claude'\n"
+    );
+    claude.chat.daemon.write_config(&named);
+    // The user's own settings choose it too.
+    let own = json!({"source":"userSettings","settings":{"permissions":{"defaultMode":"auto"}}});
+    claude.set_up(json!({"sources":[own]}));
+    claude.chat.daemon.launch();
+    let client = claude.chat.daemon.client().await;
+    let ready = call(&client, "agents.capabilities", json!({"profile":"named"})).await;
+    let said = json!([{"name":"--permission-mode auto","rights":true}]);
+    assert_eq!(ready["ignored"], said);
+
+    let mut request = claude.request("hi");
+    request["profile"] = json!("named");
+    let id = start(&client, request).await;
+    state(&client, &id, "idle").await;
+    let mut modes = claude.got("control_request");
+    modes.retain(|line| line["line"]["request"]["subtype"] == "set_permission_mode");
+    assert_eq!(modes.len(), 1, "{modes:?}");
+    assert_eq!(modes[0]["line"]["request"]["mode"], "default");
+    let record = claude.chat.record().await;
+    assert_eq!(record["reported"]["permission"]["value"], "default");
+}

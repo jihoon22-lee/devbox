@@ -287,6 +287,8 @@ pub struct ChatRecord {
     pub trust: Option<UsedTrust>,
     /// How the generation before was opened when its tool read settings that nobody could find.
     pub unfound: Option<UsedTrust>,
+    /// `failure` was told in place of a `FolderFiles`.
+    pub not_found: bool,
     /// This generation's new UUID (`Open.fresh`).
     pub fresh: String,
     /// The tool's pid and the start time of `/proc/<pid>/stat`.
@@ -395,14 +397,12 @@ const NOT_FOUND: &str = "도구가 작업 폴더의 설정을 읽었는데 Devbo
 impl ChatFailure {
     /// The tool read settings of the folder that the user was not shown.
     pub(super) fn unshown(&self) -> bool {
-        match self {
-            Self::Open { why } => match why {
-                OpenFailure::FolderFiles { .. } => true,
-                OpenFailure::Tool { message } => message == NOT_FOUND,
-                _ => false,
-            },
-            _ => false,
-        }
+        matches!(
+            self,
+            Self::Open {
+                why: OpenFailure::FolderFiles { .. }
+            }
+        )
     }
 
     pub(super) fn not_found() -> Self {

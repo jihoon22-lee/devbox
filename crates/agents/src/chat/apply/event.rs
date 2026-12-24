@@ -31,6 +31,7 @@ impl Applying<'_, '_> {
                     let mut failure = ChatFailure::Open { why };
                     if again && failure.unshown() {
                         failure = ChatFailure::not_found();
+                        self.chat.record.not_found = true;
                     }
                     self.fail(at_ms, failure);
                 }

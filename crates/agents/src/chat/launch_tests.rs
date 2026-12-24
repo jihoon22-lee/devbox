@@ -217,7 +217,7 @@ async fn a_new_generation_forgets_how_the_last_one_was_opened() {
                 settings: FolderSettings::Use,
                 shown: vec!["/owned/work/.codex/config.toml".into()],
             });
-            let before = open_of(chat, vec![]);
+            let before = open_of(chat, vec![], vec![]);
             raise_generation(chat, "/owned/work".into(), "f-2".into());
             Ok((before.trust, before.shown.len(), chat.record.trust.clone()))
         })

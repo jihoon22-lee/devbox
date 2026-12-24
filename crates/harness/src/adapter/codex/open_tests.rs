@@ -37,6 +37,7 @@ pub(super) fn open_of(folder: &str) -> Open {
         trust: FolderSettings::NotAsked,
         shown: Vec::new(),
         unsettled: Vec::new(),
+        ignored: Vec::new(),
         client: "1.2.3".into(),
     }
 }

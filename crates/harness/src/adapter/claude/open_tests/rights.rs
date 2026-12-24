@@ -177,6 +177,22 @@ fn rights_that_nobody_chose_are_narrowed() {
         assert_eq!(permission.value.as_deref(), choice.then_some(now), "{row}");
     }
 
+    // The command names it, and the user was told that a conversation does not use that.
+    for (told, user, set) in [
+        ("auto", Some("auto"), &["default"][..]),
+        ("auto", Some("acceptEdits"), &["acceptEdits"]),
+        ("auto", None, &["default"]),
+        ("acceptEdits", Some("acceptEdits"), &[]),
+        ("bypassPermissions", Some("auto"), &[]),
+    ] {
+        let mut open = open_of("/w");
+        open.ignored = vec!["--permission-mode auto".into()];
+        let mut drive = Drive::new(open);
+        drive.questions(answering(Some(told)), modes_of(None, user));
+        let wanted: Vec<Value> = set.iter().map(|value| mode(value)).collect();
+        assert_eq!(then_set(&drive), wanted, "{told} {user:?}");
+    }
+
     let mut drive = asked(None, None, settings());
     assert_eq!(then_set(&drive), Vec::<Value>::new());
     drive.reply("apply_flag_settings", json!({}));

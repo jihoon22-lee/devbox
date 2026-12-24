@@ -15,7 +15,8 @@ use std::time::Duration;
 
 pub(super) const HOOK_BLOCKED: &str = "이 지시는 훅이 막았습니다.";
 const LEFT: &str = "도구가 다른 대화로 넘어가서 멈췄습니다.";
-/// How long a tool that was asked to end gets before its scope is stopped.
+/// How long a tool that was asked to end gets before its host is ended, and with it the tool's
+/// process group.
 const LEAVING: Duration = Duration::from_secs(10);
 
 /// An instruction of ours the tool is not done with. Never its words: of a command only the name.
@@ -81,7 +82,7 @@ impl Turn {
 #[serde(rename_all = "camelCase")]
 pub(super) enum Left {
     Ending,
-    /// Its scope was asked to be stopped too, or it has ended.
+    /// The end of its host was asked for too, or it has ended.
     Stopped,
 }
 

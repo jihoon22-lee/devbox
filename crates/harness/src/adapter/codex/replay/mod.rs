@@ -278,6 +278,7 @@ pub(super) fn replay(name: &str, play: &Play<'_>) -> Replay {
         trust: FolderSettings::NotAsked,
         shown: Vec::new(),
         unsettled: play.unsettled.iter().map(|id| (*id).to_owned()).collect(),
+        ignored: Vec::new(),
         client: "0.0.0".into(),
     };
     let ahead = lines

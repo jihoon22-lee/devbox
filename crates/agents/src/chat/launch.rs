@@ -2,7 +2,7 @@
 //! and the host.
 
 use super::{
-    apart,
+    apart, capabilities,
     fault::Fault,
     model::*,
     store::{self as chats, ChatRow, ReadChat},
@@ -45,9 +45,17 @@ const SOCKET_PATH: usize = 107;
 /// How much of what a host that did not start said is kept.
 const SAID: usize = 4 * 1024;
 
-/// The values the tool is opened with, from the stored ones alone. The chosen settings are those
-/// this generation opened with.
-pub(super) fn open_of(chat: &ChatRow, unsettled: Vec<String>) -> Open {
+/// The options the start window says a conversation drops. Not an instruction in the command:
+/// these are stored.
+fn ignored(family: Family, command: &str) -> Vec<String> {
+    let ignored = capabilities::ignored(family, command).unwrap_or_default();
+    let names = ignored.into_iter().map(|option| option.name);
+    names.filter(|name| name.starts_with('-')).collect()
+}
+
+/// The values the tool is opened with, from the stored ones and the command alone. The chosen
+/// settings are those this generation opened with.
+pub(super) fn open_of(chat: &ChatRow, unsettled: Vec<String>, ignored: Vec<String>) -> Open {
     let record = &chat.record;
     // Without a look nothing of the folder's settings is used.
     let trust = record.trust.clone().unwrap_or_default();
@@ -62,6 +70,7 @@ pub(super) fn open_of(chat: &ChatRow, unsettled: Vec<String>) -> Open {
         trust: trust.settings,
         shown: trust.shown,
         unsettled,
+        ignored,
         client: env!("CARGO_PKG_VERSION").to_owned(),
     }
 }
@@ -214,7 +223,9 @@ pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String
     record.process = ChatProcess::Starting;
     let trust = record.trust.take();
     let failure = record.failure.take();
-    record.unfound = trust.filter(|_| failure.is_some_and(|why| why.unshown()));
+    let unshown = failure.is_some_and(|why| why.unshown());
+    record.unfound = trust.filter(|_| unshown || record.not_found);
+    record.not_found = false;
     record.open = None;
     record.awaiting_turn = None;
     record.tool_process = None;
@@ -355,7 +366,7 @@ impl AgentsService {
         let (open, problem) = recalled(
             until,
             tool,
-            open_of(chat, unsettled),
+            open_of(chat, unsettled, ignored(family, &command)),
             folder.clone(),
             home.clone(),
             command.clone(),

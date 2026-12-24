@@ -122,16 +122,23 @@ fn starts_the_tool(family: Family, command: &str) -> bool {
     }
 }
 
-/// What a conversation drops of the profile's command. `None` when it cannot be read as words.
-fn ignored(family: Family, command: &str) -> Option<Vec<IgnoredOption>> {
-    let words = plain_words(command)?;
-    let (program, mut rest) = words.split_first()?;
-    // Behind a wrapper such as `npx` the words before the first option name the tool.
-    if !starts_the_tool(family, program) {
-        let option = rest.iter().position(|word| word.starts_with('-'));
-        rest = &rest[option.unwrap_or(rest.len())..];
-    }
-    Some(adapter::tool(family).ignored(rest))
+/// What a conversation drops of the profile's command. `None` when it cannot be read as words,
+/// of which the window says that no right of the command holds: Claude Code keeps most of them.
+pub(super) fn ignored(family: Family, command: &str) -> Option<Vec<IgnoredOption>> {
+    let Some(words) = plain_words(command) else {
+        return (family == Family::Claude).then(Vec::new);
+    };
+    let name = tool_name(family);
+    let tool = |word: &String| word.rsplit('/').next() == Some(name.as_str());
+    let after = match words.iter().position(tool) {
+        Some(tool) => tool + 1,
+        // Behind a wrapper such as `npx` the words before the first option may name the tool.
+        None => {
+            let option = words.iter().position(|word| word.starts_with('-'));
+            option.unwrap_or(words.len())
+        }
+    };
+    Some(adapter::tool(family).ignored(&words[after..]))
 }
 
 async fn key_of(profile: &ToolProfile, family: Family, found: Option<ResolvedCommand>) -> Key {
@@ -378,29 +385,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_word_of_a_wrapper_is_not_an_instruction() {
+    fn what_follows_the_tools_own_word_is_looked_at() {
         const PROMPTS: &str = "--permission-prompt-tool";
-        let cases: [(Family, &str, Option<&[&str]>); 12] = [
-            (Family::Claude, "claude hi", Some(&["hi"])),
+        use Family::{Claude, Codex};
+        let cases: [(Family, &str, Option<&[&str]>); 19] = [
+            (Claude, "claude hi", Some(&["hi"])),
+            (Claude, "/opt/claude 'fix it' --verbose", Some(&["fix it"])),
+            (Claude, "~/.local/bin/claude 'fix it'", Some(&["fix it"])),
+            (Claude, "'/opt/my tools/claude' hi", Some(&["hi"])),
+            (Claude, "/opt/claude@2/bin/claude hi", Some(&["hi"])),
+            (Claude, "env A=1 claude hi", Some(&["hi"])),
+            (Claude, "claude", Some(&[])),
+            (Claude, "npx claude", Some(&[])),
+            (Claude, "npx -y claude hi", Some(&["hi"])),
+            (Claude, "nice claude hi", Some(&["hi"])),
+            (Claude, "nice -n 5 claude --verbose", Some(&[])),
             (
-                Family::Claude,
-                "/opt/claude 'fix it' --verbose",
-                Some(&["fix it"]),
-            ),
-            (Family::Claude, "env A=1 claude hi", Some(&["hi"])),
-            (Family::Claude, "claude", Some(&[])),
-            (Family::Claude, "npx claude", Some(&[])),
-            (Family::Claude, "npx @anthropic-ai/claude-code", Some(&[])),
-            (Family::Claude, "npx -y claude hi", Some(&[])),
-            (Family::Claude, "nice claude hi", Some(&[])),
-            (
-                Family::Claude,
+                Claude,
                 "npx claude --permission-prompt-tool x",
                 Some(&[PROMPTS]),
             ),
-            (Family::Claude, "claude hi && true", None),
-            (Family::Codex, "codex --sandbox x", Some(&["--sandbox"])),
-            (Family::Codex, "npx codex --sandbox x", Some(&["--sandbox"])),
+            // No word is the tool's: those before the first option may name it.
+            (Claude, "npx @anthropic-ai/claude-code", Some(&[])),
+            (
+                Claude,
+                "npx @anthropic-ai/claude-code --permission-prompt-tool x",
+                Some(&[PROMPTS]),
+            ),
+            // Not said to be cannot be read: the window would say that no right of it holds.
+            (
+                Claude,
+                "claude --dangerously-skip-permissions && true",
+                Some(&[]),
+            ),
+            (Codex, "codex --sandbox x", Some(&["--sandbox"])),
+            (Codex, "npx codex --sandbox x", Some(&["--sandbox"])),
+            (Codex, "npx -y codex --sandbox x", Some(&["--sandbox"])),
+            (Codex, "codex && true", None),
         ];
         for (family, command, expected) in cases {
             let found = ignored(family, command);

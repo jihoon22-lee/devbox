@@ -88,6 +88,7 @@ impl Live {
             trust: FolderSettings::NotAsked,
             shown: Vec::new(),
             unsettled,
+            ignored: Vec::new(),
             client: "0.0.0".into(),
         });
         let mut live = Self {

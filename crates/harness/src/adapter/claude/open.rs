@@ -2,7 +2,7 @@
 //! folder's settings, the model and the rights are looked at, and the chosen values hold.
 
 use super::wire::{self, Settings};
-use super::{CLAUDE_MIN_VERSION, Pending, Phase, Session, guard, message, work};
+use super::{CLAUDE_MIN_VERSION, Pending, Phase, Session, guard, message, probe, work};
 use crate::adapter::{
     ChatCommand, Event, FolderSettings, Open, OpenFailure, Step, WriteKind, older,
 };
@@ -232,8 +232,8 @@ fn user_set_plan_checks(settings: &Settings) -> bool {
 }
 
 /// The mode to set when no permission was chosen and the folder or the tool decided a wider one
-/// than the user did.
-fn narrowed<'a>(mode: &str, settings: &'a Settings) -> Option<&'a str> {
+/// than the user did, or the command an `auto` that is `ignored`.
+fn narrowed<'a>(mode: &str, settings: &'a Settings, ignored: &[String]) -> Option<&'a str> {
     // Plan is narrow already; a folder cannot turn on bypass, so the user or the profile did.
     if mode == "plan" || mode == "bypassPermissions" {
         return None;
@@ -245,10 +245,9 @@ fn narrowed<'a>(mode: &str, settings: &'a Settings) -> Option<&'a str> {
     let folder = ["projectSettings", "localSettings"]
         .iter()
         .any(|name| of_source(settings, name).any(|s| default_mode(s) == Some(mode)));
-    if !folder && !(mode == "auto" && user != Some("auto")) {
-        return None;
-    }
-    if user == Some(mode) {
+    let named = mode == "auto" && ignored.iter().any(|name| name == probe::AUTO);
+    let decided = folder || mode == "auto";
+    if !named && (!decided || user == Some(mode)) {
         return None;
     }
     let wider = |user: &str| match (rank(user), rank(mode)) {
@@ -408,7 +407,7 @@ impl Session {
                 (mode != Some(chosen) && !narrower).then(|| chosen.clone())
             }
             None => mode
-                .and_then(|mode| narrowed(mode, &settings))
+                .and_then(|mode| narrowed(mode, &settings, &self.0.open.ignored))
                 .map(str::to_owned),
         };
         // Approving a plan goes back to the mode from before it, which nobody chose when the

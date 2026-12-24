@@ -145,6 +145,7 @@ impl Run {
             trust: FolderSettings::NotAsked,
             shown: Vec::new(),
             unsettled: launch.unsettled,
+            ignored: Vec::new(),
             client: "0.0.0".into(),
         };
         let command = ["claude"]

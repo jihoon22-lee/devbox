@@ -132,7 +132,8 @@ pub trait Tool: Sync {
         Duration::from_secs(10)
     }
     /// Options of the profile's command a conversation does not use, each name once. `words` are
-    /// those after the program, or from the first option on when the program is not the tool.
+    /// those after the tool's own, or from the first option on when none is. With one about
+    /// `rights` the window says that no right of the command holds: only set it when that is so.
     fn ignored(&self, words: &[String]) -> Vec<IgnoredOption>;
 }
 
@@ -239,6 +240,8 @@ pub struct Open {
     /// for each one it finds in the tool's history, or, if it cannot ask the tool, for each one
     /// [`Tool::recall`] left here.
     pub unsettled: Vec<String>,
+    /// The options of the profile's command that [`Tool::ignored`] named: they must not hold.
+    pub ignored: Vec<String>,
     /// Devbox's version.
     pub client: String,
 }

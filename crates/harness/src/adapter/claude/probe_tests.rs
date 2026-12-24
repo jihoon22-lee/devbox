@@ -199,7 +199,7 @@ fn what_a_conversation_drops_is_named() {
     let cut = "x".repeat(40);
     // The words, and what is said of them.
     type Case<'a> = (&'a [&'a str], &'a [(&'a str, bool)]);
-    let cases: [Case<'_>; 12] = [
+    let cases: [Case<'_>; 19] = [
         (&[], &[]),
         (&["--model", "opus", "--dangerously-skip-permissions"], &[]),
         (&["--permission-mode", "plan"], &[]),
@@ -231,6 +231,53 @@ fn what_a_conversation_drops_is_named() {
             &["--permission-mode=auto", "--permission-mode", "plan"],
             &[],
         ),
+        // Nothing here is about rights besides what is dropped.
+        (
+            &[
+                "--model=opus",
+                "--effort",
+                "high",
+                "--permission-mode=plan",
+                "--permission-mode=auto",
+            ],
+            &[(MODE, true)],
+        ),
+        // Other rights of the command stay, so not all of them are said to be gone.
+        (
+            &[
+                "--permission-prompt-tool",
+                "mcp__p__ask",
+                "--dangerously-skip-permissions",
+            ],
+            &[(PROMPTS, false)],
+        ),
+        (
+            &[
+                "--allowedTools",
+                "Bash(python3 *)",
+                "--permission-prompt-tool=a",
+            ],
+            &[(PROMPTS, false)],
+        ),
+        (
+            &["--permission-prompt-tool=a", "--permission-mode", "plan"],
+            &[(PROMPTS, false)],
+        ),
+        (
+            &["--settings=/s.json", "--permission-mode", "auto"],
+            &[(MODE, false)],
+        ),
+        (
+            &[
+                "--permission-mode=auto",
+                "--permission-prompt-tool=a",
+                "--add-dir",
+                "/",
+            ],
+            &[(PROMPTS, false), (MODE, false)],
+        ),
+        // One that is not known may be about rights.
+        (&["--permission-mode=auto", "--no-such"], &[(MODE, false)]),
     ];
     for (words, expected) in cases {
         let words: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
