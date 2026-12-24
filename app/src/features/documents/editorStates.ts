@@ -12,6 +12,9 @@ export const editorSaves = new Map<string, (() => void) | undefined>();
 export function cacheEditor(id: string, state: EditorState) {
   if (useDocuments.getState().docs[id]) editorStates.set(id, state);
 }
+export function cacheScroll(id: string, scroll: StateEffect<unknown>) {
+  if (useDocuments.getState().docs[id]) editorScrolls.set(id, scroll);
+}
 useDocuments.subscribe(({ docs }, previous) => {
   if (docs === previous.docs) return;
   for (const [id, state] of editorStates) {

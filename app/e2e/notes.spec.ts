@@ -118,3 +118,30 @@ test("a completion list stands at the cursor inside a zoomed pane", async ({ pag
     })
     .toBe("at the cursor");
 });
+
+test("a long note comes back from another tab at the same top line", async ({ page, stack }) => {
+  const vault = vaultOf(stack.home);
+  writeFileSync(join(vault, "long.md"), Array.from({ length: 300 }, (_, i) => `line ${i}`).join("\n"));
+  writeFileSync(join(vault, "other.md"), "other body\n");
+  await page.goto(notesUrl(stack.gatewayUrl));
+  const list = page.getByRole("log", { name: "노트 목록" });
+  await list.getByRole("button", { name: "long", exact: true }).dblclick({ timeout: 15_000 });
+  const editor = page.getByRole("textbox", { name: "노트 편집기" });
+  await expect(editor).toContainText("line 0");
+  const topLine = () =>
+    page.locator(".cm-scroller").evaluate((scroller) => {
+      const top = scroller.getBoundingClientRect().top;
+      const lines = [...scroller.querySelectorAll(".cm-line")];
+      return lines.find((line) => line.getBoundingClientRect().bottom > top + 2)?.textContent;
+    });
+  await page.locator(".cm-scroller").evaluate((scroller) => {
+    scroller.scrollTop = 2000;
+  });
+  await expect.poll(topLine).not.toBe("line 0");
+  const before = await topLine();
+  await list.getByRole("button", { name: "other", exact: true }).dblclick();
+  await expect(editor).toContainText("other body");
+  await page.getByRole("tab", { name: "long" }).click();
+  await expect(editor).not.toContainText("other body");
+  await expect.poll(topLine).toBe(before);
+});

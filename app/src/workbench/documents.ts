@@ -4,6 +4,7 @@ import type { CloseChoice, Doc } from "../features/documents/machine";
 import { keyId } from "../features/documents/offlineJournal";
 import { needsCloseChoice, useDocuments } from "../features/documents/store";
 import { inTransition, runDocumentTransition, useTransitions } from "../features/documents/transition";
+import { recheckDocument } from "../features/documents/useOpenDocument";
 import type { RpcClient } from "../rpc/client";
 import type { DocKey } from "../rpc/gen/rpc";
 import { useToasts } from "../ui";
@@ -32,8 +33,23 @@ const mustAsk = (doc: Doc) =>
   (doc.policy.kind === "code" && (unsaved(doc) || doc.state === "Orphaned"));
 const deletedEdit = (doc: Doc) => doc.policy.kind === "note" && doc.state === "Orphaned" && unsaved(doc);
 
-const closeSafely = (key: DocKey, choice?: CloseChoice, shown?: Doc) =>
-  useDocuments.getState().closeSafely(key, choice, shown);
+/**
+ * `closeSafely` stops the journal and autosave timers first. A document that stays open gets both back, so
+ * that an edit is never left in memory alone.
+ */
+async function closeSafely(key: DocKey, choice?: CloseChoice, shown?: Doc): Promise<boolean> {
+  const id = find(key)?.id;
+  const done = await useDocuments.getState().closeSafely(key, choice, shown);
+  // By ID: the document may have been renamed meanwhile.
+  const { docs, closingDocs, dispatch } = useDocuments.getState();
+  const left = done || !id || closingDocs[id] === true ? undefined : docs[id];
+  if (left) {
+    dispatch(left.id, { type: "journalTick" });
+    // A save the daemon refused is not sent again by itself.
+    if (left.policy.kind === "note" && left.state === "Dirty" && !left.error) dispatch(left.id, { type: "save" });
+  }
+  return done;
+}
 
 async function closeOne(key: DocKey, choice: CloseChoice | undefined, shown: Doc | undefined): Promise<boolean> {
   const doc = find(key);
@@ -46,7 +62,10 @@ async function closeOne(key: DocKey, choice: CloseChoice | undefined, shown: Doc
     return !find(key);
   }
   // A note whose save is still to come saves without asking, as when the window closes.
-  return closeSafely(key, doc.policy.kind === "note" && unsaved(doc) && !mustAsk(doc) ? "save" : undefined);
+  return closeSafely(
+    key,
+    doc.policy.kind === "note" && unsaved(doc) && !mustAsk(doc) && !deletedEdit(doc) ? "save" : undefined,
+  );
 }
 
 /**
@@ -144,10 +163,14 @@ function keepEdited(): void {
 
 /** A pane that just left took its document with it. What cannot close comes back as a tab behind. */
 function closeLeft(target: TargetOf<"document">): void {
-  if (useDocuments.getState().windowClosing || findPane(layoutNow(), targetKey(target)) || !find(target)) return;
+  const id = find(target)?.id;
+  if (useDocuments.getState().windowClosing || findPane(layoutNow(), targetKey(target)) || !id) return;
   void runDocumentTransition(target, async () => {
     const done = await closeSafely(target);
-    if (!done && find(target) && !findPane(layoutNow(), targetKey(target))) openTarget(target, { show: "behind" });
+    // By ID: renamed meanwhile, it comes back under its new name.
+    const left = done ? undefined : useDocuments.getState().docs[id];
+    const back = left && documentTarget(left.key);
+    if (back && !findPane(layoutNow(), targetKey(back))) openTarget(back, { show: "behind" });
     return done;
   });
 }
@@ -184,6 +207,7 @@ export function followDocuments(client: RpcClient): () => void {
         const old = before.docs[doc.id];
         if (!old || keyId(old.key) === keyId(doc.key)) continue;
         const from = targetKey(documentTarget(old.key));
+        recheckDocument(doc.key);
         changeLayout((layout) => retarget(layout, from, documentTarget(doc.key)));
       }
       keepEdited();
@@ -194,7 +218,10 @@ export function followDocuments(client: RpcClient): () => void {
       (_rev, moved) => {
         for (const [key, target] of documentsIn(layoutNow())) {
           const to = movedKey(target, moved.from, moved.to);
-          if (to && !find(target)) changeLayout((layout) => retarget(layout, key, documentTarget(to)));
+          if (!to || find(target)) continue;
+          // The new name may have been looked for before, and not found then.
+          recheckDocument(to);
+          changeLayout((layout) => retarget(layout, key, documentTarget(to)));
         }
       },
       () => {},

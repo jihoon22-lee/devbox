@@ -65,5 +65,6 @@ export function useOpenDocument(key: DocKey, policy: DocPolicy): { missing: bool
     const [root, path] = JSON.parse(id) as [string, string];
     recheckDocument({ root, path });
   }, [id]);
-  return { missing, check };
+  // An open session is shown, whatever was once found under this name.
+  return { missing: missing && !open, check };
 }

@@ -1,6 +1,6 @@
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { useLayoutEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import type { DocKey } from "../../rpc/gen/rpc";
 import {
   documentExtensions,
@@ -11,7 +11,7 @@ import {
   placeholderState,
   replaceText,
 } from "./editorExtensions";
-import { activeEditors, cacheEditor, editorSaves, editorScrolls, editorStates } from "./editorStates";
+import { activeEditors, cacheEditor, cacheScroll, editorSaves, editorScrolls, editorStates } from "./editorStates";
 import type { DocState } from "./machine";
 import { keyId } from "./offlineJournal";
 import { useDocuments } from "./store";
@@ -68,6 +68,13 @@ export function EditorHost({
     extra.current = extensions;
   }, [onSave, extensions]);
 
+  // A kept scroll is put back at the editor's next measure. Until then the editor is still at the top and
+  // must not be read: a remount (StrictMode) or a quick tab switch would keep that instead.
+  const restoring = useRef(false);
+  const keepScroll = useCallback((id: string, editor: EditorView) => {
+    if (!restoring.current) cacheScroll(id, editor.scrollSnapshot());
+  }, []);
+
   useLayoutEffect(() => {
     if (!host.current) return;
     const created = new EditorView({
@@ -93,14 +100,14 @@ export function EditorHost({
       if (active.current) {
         cacheEditor(active.current, created.state);
         // While the editor is still in the page: the scroll is read from it.
-        editorScrolls.set(active.current, created.scrollSnapshot());
+        keepScroll(active.current, created);
         if (activeEditors.get(active.current) === created) activeEditors.delete(active.current);
       }
       active.current = undefined;
       view.current = null;
       created.destroy();
     };
-  }, []);
+  }, [keepScroll]);
 
   // Swap the document's own state in (never just its text), creating it on first show.
   useLayoutEffect(() => {
@@ -108,7 +115,7 @@ export function EditorHost({
     if (!current) return;
     if (active.current) {
       cacheEditor(active.current, current.state);
-      editorScrolls.set(active.current, current.scrollSnapshot());
+      keepScroll(active.current, current);
       if (activeEditors.get(active.current) === current) activeEditors.delete(active.current);
     }
     const docs = useDocuments.getState().docs;
@@ -131,8 +138,16 @@ export function EditorHost({
     );
     current.setState(next);
     const scroll = editorScrolls.get(doc.id);
-    if (scroll) current.dispatch({ effects: scroll });
-  }, [id, loaded, ariaLabel]);
+    restoring.current = !!scroll;
+    if (!scroll) return;
+    current.dispatch({ effects: scroll });
+    current.requestMeasure({
+      read: () => current.scrollDOM.clientHeight,
+      write: (height) => {
+        if (height) restoring.current = false;
+      },
+    });
+  }, [id, loaded, ariaLabel, keepScroll]);
 
   useLayoutEffect(() => {
     const current = view.current;
