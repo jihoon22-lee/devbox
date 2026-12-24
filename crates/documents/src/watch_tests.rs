@@ -3,6 +3,7 @@
 use super::*;
 use devbox_core::{HubMessage, HubReceiver};
 use std::collections::HashMap;
+use std::time::Duration;
 
 struct Vault {
     _tmp: tempfile::TempDir,
@@ -14,11 +15,15 @@ struct Vault {
     seen: Vec<String>,
 }
 fn watched() -> Vault {
-    let tmp = tempfile::tempdir().expect("owned fixture");
+    watched_in(tempfile::tempdir().expect("owned fixture"), |_| {})
+}
+/// `fill` writes into the vault before it is watched.
+fn watched_in(tmp: tempfile::TempDir, fill: impl FnOnce(&Path)) -> Vault {
     let base = tmp.path().canonicalize().expect("canonical fixture");
     let (vault, outside) = (base.join("vault"), base.join("outside"));
     std::fs::create_dir_all(&vault).expect("vault");
     std::fs::create_dir_all(&outside).expect("outside");
+    fill(&vault);
     let hub = Arc::new(Hub::new());
     let rx = hub.subscribe("documents.changed");
     let watch = Arc::new(Watch::new(hub, Arc::new(AtomicU64::new(0))));
@@ -89,6 +94,12 @@ impl Vault {
     async fn each(&mut self, want: &[(String, bool)]) {
         assert!(matches!(self.told(want).await, Told::All), "resync instead");
     }
+    /// Takes what still comes, further looks included, until nothing has for a while.
+    async fn drain(&mut self) {
+        while let Ok(Some(_)) =
+            tokio::time::timeout(Duration::from_millis(2_500), self.rx.recv()).await
+        {}
+    }
     /// Records what still comes until nothing has for a while.
     async fn settle(&mut self) {
         while let Ok(Some(message)) =
@@ -112,8 +123,18 @@ fn under(folder: &str, rels: &[String], here: bool) -> Vec<(String, bool)> {
 async fn notes_copied_in_with_their_folders_are_all_told() {
     let mut v = watched();
     let rels = two_hundred(&v.vault.join("in"));
-    // A burst this size may overflow the queue: then everything is looked at again.
-    v.told(&under("in", &rels, true)).await;
+    // A burst this size may overflow the queue: then everything is looked at again, and
+    // every folder has its watch afterwards.
+    if matches!(v.told(&under("in", &rels, true)).await, Told::Resync) {
+        v.drain().await;
+    }
+    let mut next = Vec::new();
+    for i in 0..20 {
+        let rel = format!("in/a{}/b{}/later.md", i % 4, i % 5);
+        put(&v.vault.join(&rel), "y\n");
+        next.push((rel, true));
+    }
+    v.each(&next).await;
 }
 
 #[tokio::test]
@@ -130,7 +151,7 @@ async fn a_folder_moved_in_out_or_renamed_tells_its_notes() {
     v.each(&under("in", &rels, true)).await;
     v.settle().await;
 
-    // A folder that only changed its permissions is walked again: known bytes stay quiet.
+    // A folder that only changed its permissions tells nothing again.
     let before = v.seen.len();
     let mode = std::os::unix::fs::PermissionsExt::from_mode(0o750);
     std::fs::set_permissions(v.vault.join("in"), mode).expect("fixture permissions");
@@ -188,21 +209,96 @@ async fn a_burst_larger_than_the_queue_ends_in_one_look_over_everything() {
     }
     let want: Vec<(String, bool)> = rels.into_iter().map(|rel| (rel, true)).collect();
     assert!(matches!(v.told(&want).await, Told::Resync), "no resync");
+    // Longer than the pause before a next look, so a postponed one shows too.
     let again = async {
         while let Some(message) = v.rx.recv().await {
             assert!(!matches!(message, HubMessage::Resync), "a second look");
         }
     };
-    let _ = tokio::time::timeout(Duration::from_secs(2), again).await;
+    let _ = tokio::time::timeout(feed::FIRST_PAUSE * 4, again).await;
 }
 
-#[test]
-fn a_kernel_overflow_asks_for_a_look_and_wakes_the_reader() {
-    let (tx, mut rx) = mpsc::channel(1);
-    let missed = AtomicBool::new(false);
-    let overflow =
-        notify::Event::new(notify::EventKind::Other).set_flag(notify::event::Flag::Rescan);
-    forward(&tx, &missed, Ok(overflow));
-    assert!(missed.load(Ordering::SeqCst));
-    assert_eq!(rx.try_recv().ok(), Some(Vec::new()));
+/// Watching a watched vault again opens every folder while the thread that reads events
+/// is busy with it: with more folders than half the kernel queue, that overflows again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_look_over_a_vault_of_many_folders_asks_for_no_other() {
+    let limit = std::fs::read_to_string("/proc/sys/fs/inotify/max_queued_events");
+    let limit: usize = limit.expect("limit").trim().parse().expect("number");
+    let count = limit / 2 + 808;
+    // Not in /tmp, which is memory; the guard removes it also when the test fails.
+    let tmp = tempfile::Builder::new()
+        .prefix("devbox-watch-")
+        .tempdir_in("/var/tmp")
+        .expect("owned fixture");
+    let mut v = watched_in(tmp, |vault| {
+        for i in 0..count {
+            std::fs::create_dir(vault.join(format!("d{i}"))).expect("fixture folder");
+        }
+    });
+
+    v.watch.overflow();
+    let first = tokio::time::timeout(Duration::from_secs(60), v.rx.recv()).await;
+    assert_eq!(first.expect("a look"), Some(HubMessage::Resync));
+    // A reader now opens every folder, as the notes' rescan does.
+    for entry in std::fs::read_dir(&v.vault).expect("vault") {
+        let mut inner = std::fs::read_dir(entry.expect("entry").path()).expect("folder");
+        assert!(inner.next().is_none());
+    }
+    // Longer than the pause before a next look, so a postponed one shows too.
+    let second = tokio::time::timeout(feed::FIRST_PAUSE * 8, v.rx.recv()).await;
+    assert!(second.is_err(), "a second look: {second:?}");
+    put(&v.vault.join("d0/after.md"), "x\n");
+    v.each(&[("d0/after.md".into(), true)]).await;
+}
+
+#[tokio::test]
+async fn only_a_folder_that_was_created_or_moved_in_is_walked() {
+    let v = watched();
+    let folder = v.vault.join("f");
+    put(&folder.join("sub/n.md"), "x\n");
+    let walked = |how| {
+        v.watch
+            .expand(&Batch::from([(folder.clone(), how)]))
+            .0
+            .contains(&folder.join("sub/n.md"))
+    };
+    assert!(!walked(0), "a change of attributes");
+    assert!(walked(ARRIVED));
+    // A child is walked when the folder above it is in the batch for another reason.
+    let batch = Batch::from([(folder.clone(), 0), (folder.join("sub"), ARRIVED)]);
+    assert!(v.watch.expand(&batch).0.contains(&folder.join("sub/n.md")));
+}
+
+#[tokio::test]
+async fn a_folder_swapped_for_another_of_its_name_has_everything_read_again() {
+    let mut v = watched();
+    put(&v.vault.join("f/old.md"), "x\n");
+    v.each(&[("f/old.md".into(), true)]).await;
+    v.settle().await;
+    put(&v.outside.join("new/new.md"), "y\n");
+    std::fs::rename(v.vault.join("f"), v.outside.join("old")).expect("move out");
+    std::fs::rename(v.outside.join("new"), v.vault.join("f")).expect("move in");
+    assert!(matches!(
+        v.told(&[("f/old.md".into(), false)]).await,
+        Told::Resync
+    ));
+}
+
+#[tokio::test]
+async fn a_folder_that_cannot_be_read_whole_has_everything_read_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut v = watched();
+    put(&v.outside.join("f/shut/n.md"), "x\n");
+    let shut = v.outside.join("f/shut");
+    let mode = |m| std::fs::Permissions::from_mode(m);
+    std::fs::set_permissions(&shut, mode(0o000)).expect("fixture permissions");
+    std::fs::rename(v.outside.join("f"), v.vault.join("f")).expect("move in");
+    let told = v.told(&[("f/shut/n.md".into(), true)]).await;
+    std::fs::set_permissions(v.vault.join("f/shut"), mode(0o700)).expect("restore");
+    assert!(matches!(told, Told::Resync));
+
+    let mut budget = 1;
+    put(&v.vault.join("two/a.md"), "x\n");
+    put(&v.vault.join("two/b.md"), "x\n");
+    assert!(!notes_below(&v.vault.join("two"), &mut HashSet::new(), &mut budget).1);
 }
