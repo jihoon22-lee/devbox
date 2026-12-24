@@ -3,9 +3,12 @@ import { useRef, useState } from "react";
 import { confirmPolicy, useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { shortFolder } from "../../shell/homePath";
 import { Button, ConfirmDialog, EmptyState, ErrorState } from "../../ui";
+import { openItems } from "../../workbench/menus";
+import { closeTargets, openTarget } from "../../workbench/open";
+import { targetKey } from "../../workbench/target";
 import { useOptionalProjectData, useProjectList } from "../projects/ProjectData";
 import type { Scope } from "../projects/store";
-import { useTerminalFocus } from "./focus";
+import { useBells } from "./focus";
 import { linkName } from "./linkName";
 import { openPopout } from "./popout";
 import { SessionFolderDialog } from "./SessionFolderDialog";
@@ -23,9 +26,6 @@ export function SessionList({
   scope,
   focusedSession,
   onRetry,
-  onOpen,
-  onMoveToSplit,
-  onEnded,
 }: {
   sessions: Session[];
   loading: boolean;
@@ -33,14 +33,11 @@ export function SessionList({
   scope: Scope;
   focusedSession?: string;
   onRetry: () => void;
-  onOpen: (id: string) => void;
-  onMoveToSplit?: (id: string, dir: "row" | "column") => void;
-  onEnded: (id: string) => void;
 }) {
   const rename = useRpcMutation("terminal.rename");
   const close = useRpcMutation("terminal.close");
   const cache = useQueryClient();
-  const bells = useTerminalFocus((state) => state.bells);
+  const bells = useBells((state) => state.bells);
   const [editing, setEditing] = useState<string>();
   const [title, setTitle] = useState("");
   const [ending, setEnding] = useState<Session>();
@@ -87,7 +84,7 @@ export function SessionList({
     setError(undefined);
     try {
       await close.mutateAsync({ id: session.id });
-      onEnded(session.id);
+      void closeTargets([targetKey({ kind: "terminal", id: session.id })]);
       await cache.invalidateQueries({ queryKey: ["terminal.list"] });
     } catch {
       setError(`${session.title} 터미널을 끝내지 못했습니다. 다시 시도하세요`);
@@ -133,8 +130,9 @@ export function SessionList({
           draft={editing === session.id ? title : undefined}
           renaming={rename.isPending}
           closing={close.isPending}
-          focusedSession={focusedSession}
-          onOpen={() => onOpen(session.id)}
+          current={focusedSession === session.id}
+          openItems={openItems({ kind: "terminal", id: session.id })}
+          onOpen={() => openTarget({ kind: "terminal", id: session.id })}
           onDraft={(draft) => {
             setEditing(draft === undefined ? undefined : session.id);
             setTitle(draft ?? "");
@@ -145,7 +143,6 @@ export function SessionList({
           }}
           onChangeProject={() => setLinking(session)}
           onViewFolder={() => setViewing({ id: session.id, title: session.title, kind: session.kind })}
-          onMoveToSplit={onMoveToSplit && ((dir) => onMoveToSplit(session.id, dir))}
           onEnd={() => {
             if (confirmPolicy("terminal.close") === "always") setEnding(session);
           }}

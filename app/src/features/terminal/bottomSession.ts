@@ -1,3 +1,4 @@
+export const projectKey = (id: string) => `project:${id}`;
 const inflight = new WeakMap<object, Map<string, Promise<string>>>();
 const remembered = new WeakMap<object, Map<string, string>>();
 export function readBottomSession(client: object, project: string): string | undefined {

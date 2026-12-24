@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { mainWindow } from "../../shell/mainWindow";
 
 /** What the lists show: everything, only work linked to no project, or one project. */
 export type Scope = { kind: "all" } | { kind: "unlinked" } | { kind: "project"; id: string };
@@ -23,6 +24,8 @@ const storage = createJSONStorage<{ id?: string; unlinked?: boolean }>(() => ({
     }
   },
   setItem: (key, value) => {
+    // A popout changes only its own scope: the saved one is what the main window starts with.
+    if (!mainWindow()) return;
     try {
       localStorage.setItem(key, value);
     } catch {
@@ -30,6 +33,7 @@ const storage = createJSONStorage<{ id?: string; unlinked?: boolean }>(() => ({
     }
   },
   removeItem: (key) => {
+    if (!mainWindow()) return;
     try {
       localStorage.removeItem(key);
     } catch {

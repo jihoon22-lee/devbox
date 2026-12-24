@@ -2,11 +2,10 @@ import { useCurrentProject } from "../features/projects/store";
 import { readWorkspace } from "../features/projects/workspace";
 import { startSection } from "../features/settings/preferences";
 import type { Tabs } from "../features/source/editor/tabs";
-import { readFileTabs } from "../features/source/editor/workspace";
 import { lastSection } from "../shell/router";
-import { type Layout, LIMITS, newLeaf, type Pane, type Tab } from "./layout";
+import { clampRatio, type Layout, LIMITS, newLeaf, type Pane, type Tab } from "./layout";
 import { arranged } from "./saved";
-import { documentTarget, type Target, targetKey } from "./target";
+import { documentTarget, record, type Target, targetKey, validId } from "./target";
 
 type OldPane =
   | { kind: "leaf"; session: string }
@@ -23,13 +22,8 @@ export interface OldState {
   section: string;
 }
 
-const clamp = (ratio: number) => (Number.isFinite(ratio) ? Math.max(0.15, Math.min(0.85, ratio)) : 0.5);
-const record = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === "object" && !Array.isArray(value);
-const validId = (value: unknown): value is string => typeof value === "string" && !!value.trim() && value.length <= 256;
-
-// A copy of `sanitizeProjects` of the terminal store, which goes away with that store.
-function sanitizeProjects(value: unknown): Record<string, OldLayout> {
+/** Reads what the terminal page of 1.0.5 saved. A broken or repeated part is dropped. */
+export function sanitizeProjects(value: unknown): Record<string, OldLayout> {
   if (!record(value)) return {};
   const output: Record<string, OldLayout> = {};
   for (const [key, saved] of Object.entries(value).slice(0, 200)) {
@@ -46,7 +40,7 @@ function sanitizeProjects(value: unknown): Record<string, OldLayout> {
         return null;
       const a = parse(input.a, seen, depth + 1),
         b = parse(input.b, seen, depth + 1);
-      return a && b ? { kind: "split", dir: input.dir, ratio: clamp(input.ratio), a, b } : null;
+      return a && b ? { kind: "split", dir: input.dir, ratio: clampRatio(input.ratio), a, b } : null;
     };
     const tabs = saved.tabs.slice(0, 64).flatMap((input) => {
       if (!record(input) || !validId(input.id) || ids.has(input.id)) return [];
@@ -85,8 +79,7 @@ export function readOld(): OldState {
     section: preference === "last" ? lastSection() : preference,
   };
   if (!id) return state;
-  const files = readFileTabs(`project:${id}`);
-  if (files.tabs.length) state.files = files;
+  // `files` stays empty until the body can draw a file pane.
   const run = readWorkspace(id, "run");
   if (record(run) && typeof run.runId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(run.runId)) state.run = run.runId;
   return state;

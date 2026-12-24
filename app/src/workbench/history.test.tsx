@@ -6,7 +6,7 @@ import { buildRouter } from "../shell/router";
 import { TooltipProvider } from "../ui";
 import { Area } from "./Area";
 import { goSection } from "./history";
-import { activateTab, activePane, focusPane, openPane, targetsIn } from "./layout";
+import { activateTab, activePane, emptyLayout, focusPane, type Layout, openPane, targetsIn } from "./layout";
 import { applyLink } from "./links";
 import { moveTo, splitPane } from "./menus";
 import { MOVED } from "./moved";
@@ -28,18 +28,19 @@ const go = async (step: -1 | 1, expected: () => void) => {
 };
 
 let view: ReturnType<typeof render>;
+const Body = () => (
+  <Wired>
+    <TooltipProvider>
+      <Area kinds={fakeKinds} />
+    </TooltipProvider>
+  </Wired>
+);
 /** A main window that starts on the runs section, with the layout as it is. */
 async function start() {
   window.history.replaceState({}, "", "/runs");
   const router = buildRouter(
     {
-      frame: () => (
-        <Wired>
-          <TooltipProvider>
-            <Area kinds={fakeKinds} />
-          </TooltipProvider>
-        </Wired>
-      ),
+      frame: () => <Body />,
       pages: {},
       settings: () => null,
       popouts: [],
@@ -62,6 +63,31 @@ afterEach(() => {
   view.unmount();
   moved.clear();
   window.history.replaceState({}, "", "/");
+});
+
+// First in the file: the routers of earlier tests stay on the browser history and would write the entry too.
+test("the pane of the entry the window starts on is kept in that entry, so Back finds it after a reload", async () => {
+  view.unmount();
+  // Laid out without the store's actions: the router of this file's `start` would still record them.
+  const opened = openPane(emptyLayout(), run("a"), { place: "tab", show: true }) as Layout;
+  resetWorkbench(openPane(opened, run("b"), { place: "tab", show: false }) as Layout);
+  const entries = length();
+  await start();
+  expect(length()).toBe(entries);
+  expect(window.history.state.pane).toBe("run:a");
+  await user(() => changeLayout((layout) => activateTab(layout, layout.tabs[1]!.id)));
+  expect(window.history.state.pane).toBe("run:b");
+  // A reload: what only the old window remembered is gone, the entries and the layout stay.
+  view.unmount();
+  const saved = layout();
+  resetWorkbench(saved);
+  const router = buildRouter(
+    { frame: () => <Body />, pages: {}, settings: () => null, popouts: [] },
+    createBrowserHistory(),
+  );
+  view = render(<RouterProvider router={router} />);
+  await screen.findByRole("tablist");
+  await go(-1, () => expect(shown()).toEqual(run("a")));
 });
 
 test("back and forward show the list and the pane of that entry, and never reopen a closed one", async () => {

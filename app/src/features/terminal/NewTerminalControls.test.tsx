@@ -4,29 +4,30 @@ import { useEffect, useRef } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { TooltipProvider, useToasts } from "../../ui";
+import { resetWorkbench } from "../../workbench/store";
 import { useCurrentProject } from "../projects/store";
 import { ProjectWire } from "../projects/test-wire";
-import { useTerminalFocus } from "./focus";
 import { NewTerminalControls } from "./NewTerminalControls";
 import { handleNewTerminals, useNewTerminal } from "./newTerminal";
-import { useTerminalLayout } from "./store";
 import { TerminalCommands } from "./TerminalCommands";
-import { TerminalPage } from "./TerminalPage";
+import { ShellScreen } from "./test-shells";
 
 vi.mock("./TerminalView", () => ({
-  TerminalView: ({ id, autoFocus }: { id: string; autoFocus?: boolean }) => {
+  TerminalView: ({ id, focusRequest, mayFocus }: { id: string; focusRequest?: number; mayFocus?: () => boolean }) => {
     const input = useRef<HTMLTextAreaElement>(null);
+    const may = useRef(mayFocus);
+    may.current = mayFocus;
     useEffect(() => {
-      if (autoFocus) input.current?.focus();
-    }, [autoFocus]);
+      if (focusRequest !== undefined && (may.current?.() ?? true)) input.current?.focus();
+    }, [focusRequest]);
     return <textarea ref={input} aria-label={`view ${id}`} />;
   },
 }));
 
 beforeEach(() => {
   useCurrentProject.getState().set(undefined);
-  useTerminalLayout.setState({ byProject: {}, pendingLaunches: {} });
-  useTerminalFocus.setState({ byProject: {}, bells: {} });
+  resetWorkbench();
+  localStorage.clear();
   useToasts.setState({ items: [] });
   useNewTerminal.setState({ busy: false });
 });
@@ -36,9 +37,9 @@ function mount(page = false) {
   render(
     <RpcProvider client={wire.client}>
       <TooltipProvider>
-        {page && <TerminalCommands navigate={() => {}} />}
+        {page && <TerminalCommands />}
         <NewTerminalControls />
-        {page && <TerminalPage />}
+        {page && <ShellScreen />}
       </TooltipProvider>
     </RpcProvider>,
   );

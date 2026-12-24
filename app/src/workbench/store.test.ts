@@ -3,7 +3,6 @@ import { useCurrentProject } from "../features/projects/store";
 import { setWorkspaceEnabled, writeWorkspace } from "../features/projects/workspace";
 import { emptyTabs, reduceTabs } from "../features/source/editor/tabs";
 import { saveFileTabs } from "../features/source/editor/workspace";
-import { emptyLayout as emptyOld, openTab, splitActive, useTerminalLayout } from "../features/terminal/store";
 import { useToasts } from "../ui";
 import * as old from "./importOld";
 import { activePane, closePane, emptyLayout, type Layout, openPane, targetsIn } from "./layout";
@@ -11,6 +10,7 @@ import { SAVED_KEY, UNREADABLE_KEY } from "./saved";
 import { changeLayout, resetWorkbench, startWorkbench, useWorkbench } from "./store";
 import { type Target, targetKey } from "./target";
 import { checkLayout } from "./test-layout";
+import { OLD_LAYOUT, OLD_LAYOUT_WITH_ALL } from "./test-old";
 
 const t = (id: string): Target => ({ kind: "terminal", id });
 const layout = () => useWorkbench.getState().layout;
@@ -27,6 +27,12 @@ function restart() {
   checkLayout(layout());
 }
 
+/** One tab of one shell, in the shape of 1.0.5. */
+const oldTab = (session: string) => ({
+  tabs: [{ id: session, root: { kind: "leaf", session } }],
+  active: session,
+});
+
 const OLD_KEYS = [
   "devbox.terminalLayout",
   "devbox.workspace.v1.files.p1",
@@ -36,17 +42,9 @@ const OLD_KEYS = [
 ];
 const oldText = () => OLD_KEYS.map((key) => localStorage.getItem(key));
 
-/** What 1.0.5 left behind, written by the code that still writes it. */
+/** What 1.0.5 left behind: its layouts as it wrote them, and the rest written by the code that still writes it. */
 async function install(project: string | undefined, all = false) {
-  const none = openTab(openTab(emptyOld(), "shared"), "loose");
-  const one = splitActive(openTab(emptyOld(), "shared"), "shared", "api", "row");
-  const two = openTab(openTab(emptyOld(), "web"), "shared");
-  // Starts with a shell that "none" lacks, and shows it, so that the order of the two can be told.
-  const every = openTab(["everything", "shared", "loose"].reduce(openTab, emptyOld()), "everything");
-  // 1.0.5 had no "all" scope; its persisted state is exactly `byProject`.
-  useTerminalLayout.setState({
-    byProject: { none, "project:p1": one, "project:p2": two, ...(all ? { all: every } : {}) },
-  });
+  localStorage.setItem("devbox.terminalLayout", all ? OLD_LAYOUT_WITH_ALL : OLD_LAYOUT);
   const files = (["a.ts", "b.ts", "c.ts"] as const).reduce(
     (tabs, path) => reduceTabs(tabs, { type: "open", key: { root: "project:p1", path }, pinned: true }),
     emptyTabs(),
@@ -70,12 +68,7 @@ afterEach(() => resetWorkbench());
 
 describe("the first start after 1.0.5", () => {
   test.each([
-    [
-      "a chosen project",
-      "p1",
-      "terminal:shared",
-      [["shared", "api"], ["loose"], ["web"], ["a.ts"], ["b.ts"], ["c.ts"], ["run-1"]],
-    ],
+    ["a chosen project", "p1", "terminal:shared", [["shared", "api"], ["loose"], ["web"], ["run-1"]]],
     ["no chosen project", undefined, "terminal:loose", [["shared"], ["loose"], ["api"], ["web"]]],
   ])("imports the layout with %s", async (_, project, active, expected) => {
     await install(project);
@@ -106,11 +99,10 @@ describe("the first start after 1.0.5", () => {
   });
 
   test("70 old layouts open 64 without a notice", () => {
-    useTerminalLayout.setState({
-      byProject: Object.fromEntries(
-        Array.from({ length: 70 }, (_, index) => [`project:p${index}`, openTab(emptyOld(), `s${index}`)]),
-      ),
-    });
+    const byProject = Object.fromEntries(
+      Array.from({ length: 70 }, (_, index) => [`project:p${index}`, oldTab(`s${index}`)]),
+    );
+    localStorage.setItem("devbox.terminalLayout", JSON.stringify({ state: { byProject }, version: 0 }));
     startWorkbench();
     checkLayout(layout());
     expect(layout().tabs).toHaveLength(64);
@@ -130,7 +122,7 @@ describe("restoring", () => {
   });
 
   test("an unreadable value is set aside, the old layout is imported and a notice says so", () => {
-    useTerminalLayout.setState({ byProject: { none: openTab(emptyOld(), "A") } });
+    localStorage.setItem("devbox.terminalLayout", JSON.stringify({ state: { byProject: { none: oldTab("A") } } }));
     const broken = '{"version":2,"tabs":[]}';
     localStorage.setItem(SAVED_KEY, broken);
     startWorkbench();

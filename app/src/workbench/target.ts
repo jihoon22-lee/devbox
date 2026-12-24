@@ -39,9 +39,10 @@ export function targetKey(target: Target): string {
   }
 }
 
-const record = (value: unknown): value is Record<string, unknown> =>
+export const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
-const validId = (value: unknown): value is string => typeof value === "string" && !!value.trim() && value.length <= 256;
+export const validId = (value: unknown): value is string =>
+  typeof value === "string" && !!value.trim() && value.length <= 256;
 
 /** Notes follow the same rules for path parts as project files, and are Markdown. */
 function validDocument(root: unknown, path: unknown): boolean {

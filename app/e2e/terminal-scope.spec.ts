@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, type Stack, test } from "./support";
 
-const pane = (page: Page, id: string) => page.locator(`[data-terminal-page] [data-terminal-session="${id}"]`);
+const pane = (page: Page, id: string) => page.locator(`[data-workbench] [data-terminal-session="${id}"]`);
 const row = (page: Page, id: string) => page.locator(`[data-terminal-list-session="${id}"]`);
 const shells = async (stack: Stack) => (await stack.rpc("terminal.list", { projectId: null })).items;
 const ids = async (stack: Stack) => (await shells(stack)).map((session) => session.id).toSorted();
@@ -126,9 +126,9 @@ test("leaving a project keeps its shell and opens a personal one", async ({ page
       ].toSorted(),
     );
     // Rows alone would not show a shell that a restore put in two tabs or panes.
-    const tabs = page.locator("[data-terminal-page]").getByRole("tab");
+    const tabs = page.locator("[data-workbench]").getByRole("tab");
     await expect(tabs).toHaveCount(2);
-    const panes = page.locator("[data-terminal-page] [data-terminal-session]");
+    const panes = page.locator("[data-workbench] [data-terminal-session]");
     const shown: (string | null)[] = [];
     for (const tab of await tabs.all()) {
       await tab.click();
@@ -138,7 +138,13 @@ test("leaving a project keeps its shell and opens a personal one", async ({ page
     }
     expect(shown.toSorted()).toEqual([project, personal].toSorted());
   };
+  // A scope that leaves the project shell out of the list touches neither its pane nor its attachment.
+  await screen.evaluate((element) => element.setAttribute("data-e2e-mounted", "scoped"));
+  const attached = clients(stack, project);
   await onlyPersonalIsUnlinked();
+  await expect(pane(page, project).locator(".xterm")).toHaveAttribute("data-e2e-mounted", "scoped");
+  await ready(page, project);
+  expect(clients(stack, project)).toBe(attached);
   await page.reload();
   await expect(page.getByText("데몬 연결됨")).toBeVisible();
   await eachOnce();
@@ -252,7 +258,6 @@ test("a popout opens its folder in the main window", async ({ page, stack }) => 
   await page.keyboard.press("Control+1");
   await expect(page).toHaveURL(/\/agents/);
   const fresh = await added(stack, () => popup.keyboard.press("Control+Shift+T"));
-  await expect(page).toHaveURL(/\/terminal/);
   expect(await folderOf(page, stack, fresh)).toBe(realpathSync(folder));
   await popup.close();
 });

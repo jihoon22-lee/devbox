@@ -1,4 +1,8 @@
 import { queryOptions, useQueries } from "@tanstack/react-query";
+import { useOptionalProjectData, useProjectList } from "../features/projects/ProjectData";
+import { useBells } from "../features/terminal/focus";
+import { linkName } from "../features/terminal/linkName";
+import { type Session, useSessions } from "../features/terminal/useSessions";
 import type { RpcClient } from "../rpc/client";
 import { useRpcSession } from "../rpc/RpcProvider";
 import { type Tab, targetsIn } from "./layout";
@@ -64,6 +68,17 @@ function labelOf(target: Target): Label {
   }
 }
 
+/** A shell is named by its title; equal titles are told apart by their project and then their folder. */
+function shellLabel(session: Session, projects: Parameters<typeof linkName>[0], rang: boolean): Label {
+  const path = session.currentPath ?? session.cwd;
+  return {
+    title: session.title || "터미널",
+    project: session.projectId ? linkName(projects, session.projectId) : undefined,
+    folder: path.split("/").filter(Boolean).at(-1),
+    mark: rang ? "터미널 벨" : undefined,
+  };
+}
+
 export function useLabels(targets: Target[]): Map<string, Label> {
   const { client, state } = useRpcSession();
   const read = targets.filter(
@@ -73,9 +88,15 @@ export function useLabels(targets: Target[]): Map<string, Label> {
     queries: read.map((target) => ({ ...nameQuery(client, target), enabled: state === "ready" })),
   });
   const titles = new Map(read.map((target, index) => [targetKey(target), names[index]!.data?.title]));
+  const shells = targets.some((target) => target.kind === "terminal");
+  const sessions = useSessions({ enabled: shells, poll: false });
+  const shared = useOptionalProjectData();
+  const own = useProjectList(shells && !shared);
+  const bells = useBells((state) => state.bells);
   return new Map(
     targets.map((target) => {
-      const label = labelOf(target);
+      const session = target.kind === "terminal" && sessions.items.find((item) => item.id === target.id);
+      const label = session ? shellLabel(session, shared ?? own, !!bells[session.id]) : labelOf(target);
       const title = titles.get(targetKey(target));
       return [targetKey(target), title ? { ...label, title } : label];
     }),

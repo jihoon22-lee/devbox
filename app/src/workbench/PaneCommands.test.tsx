@@ -231,15 +231,17 @@ test("the palette closes no pane when the active one changed after it opened", a
 function WithList() {
   const [shown, setShown] = useState(false);
   return (
-    <TooltipProvider>
-      <button type="button" onClick={() => setShown(true)}>
-        명령
-      </button>
-      <SectionLayout list={<button type="button">목록 항목</button>}>
-        <Area kinds={fakeKinds} />
-      </SectionLayout>
-      <CommandPalette open={shown} onOpenChange={setShown} />
-    </TooltipProvider>
+    <Wired>
+      <TooltipProvider>
+        <button type="button" onClick={() => setShown(true)}>
+          명령
+        </button>
+        <SectionLayout list={<button type="button">목록 항목</button>}>
+          <Area kinds={fakeKinds} />
+        </SectionLayout>
+        <CommandPalette open={shown} onOpenChange={setShown} />
+      </TooltipProvider>
+    </Wired>
   );
 }
 function split() {

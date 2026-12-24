@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useSearch } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { RpcError } from "../../rpc/client";
 import type { FileEntry, Project } from "../../rpc/gen/rpc";
@@ -8,12 +8,13 @@ import { useRpc } from "../../rpc/RpcProvider";
 import { SectionLayout } from "../../shell/SectionLayout";
 import { folderSource, useStartSource } from "../../shell/startSource";
 import { Button, Dialog, useToasts } from "../../ui";
+import { startedHere } from "../../workbench/input";
+import { openTarget } from "../../workbench/open";
 import { keyId } from "../documents/offlineJournal";
 import { needsCloseChoice, useDocuments } from "../documents/store";
 import { NoProjectState } from "../projects/AddProjectAction";
 import { useProjectData } from "../projects/ProjectData";
 import { useCurrentProject } from "../projects/store";
-import { openTab, projectKey, useTerminalLayout } from "../terminal/store";
 import { useCreateSession } from "../terminal/useSessions";
 import { BlameGutter } from "./BlameGutter";
 import { BranchList } from "./BranchList";
@@ -98,7 +99,6 @@ function ProjectSource({ project }: { project: Project }) {
   const [operation, setOperation] = useState<FileOperation>();
   const client = useRpc();
   const cache = useQueryClient();
-  const navigate = useNavigate();
   const createTerminal = useCreateSession();
   const [busy, setBusy] = useState(false);
   const fail = (error: unknown) =>
@@ -120,6 +120,7 @@ function ProjectSource({ project }: { project: Project }) {
         return;
       }
       if (kind === "terminal") {
+        const here = startedHere();
         const dir = entry.kind === "directory" ? entry.key.path : entry.key.path.split("/").slice(0, -1).join("/");
         const session = await createTerminal({
           projectId: project.id,
@@ -128,8 +129,7 @@ function ProjectSource({ project }: { project: Project }) {
           command: null,
           attachZellij: null,
         });
-        useTerminalLayout.getState().update(projectKey(project.id), (layout) => openTab(layout, session.id));
-        if (useCurrentProject.getState().id === project.id) void navigate({ to: "/terminal" });
+        openTarget({ kind: "terminal", id: session.id }, { show: here() ? "focus" : "behind" });
         return;
       }
       if (kind === "delete") {

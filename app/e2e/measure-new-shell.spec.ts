@@ -29,6 +29,8 @@ test("time from Ctrl+Shift+T to the first output of a new shell", async ({ page,
   const anchor = (await livePane(page, {})).session;
   let count = 1000;
   const measure = async () => {
+    // A shell that ended leaves the keyboard on the next pane's frame, not in its terminal.
+    await page.locator(`${PANE}[data-terminal-session="${anchor}"]`).click();
     await livePane(page, { id: anchor });
     count += 1;
     await page.evaluate(() => {

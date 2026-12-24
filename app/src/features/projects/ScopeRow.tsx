@@ -1,4 +1,3 @@
-import { showEverything } from "../terminal/scope";
 import s from "./Projects.module.css";
 import { type Scope, useCurrentProject } from "./store";
 
@@ -8,7 +7,7 @@ export const scopeChoices = (scope: Scope) => [
     name: "전체",
     description: "모든 프로젝트와 미연결",
     current: scope.kind === "all",
-    choose: showEverything,
+    choose: () => useCurrentProject.getState().set(undefined),
   },
   {
     name: "미연결",

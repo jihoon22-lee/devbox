@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { useCurrentProject } from "../features/projects/store";
 import { setWorkspaceEnabled, writeWorkspace } from "../features/projects/workspace";
 import { emptyTabs, reduceTabs, type Tabs } from "../features/source/editor/tabs";
-import { importOld, type OldState, readOld } from "./importOld";
+import { importOld, type OldState, readOld, sanitizeProjects } from "./importOld";
 import { activePane, type Layout, LIMITS, targetsIn } from "./layout";
 import { targetKey } from "./target";
 import { checkLayout } from "./test-layout";
@@ -126,6 +126,29 @@ describe("importOld", () => {
   });
 });
 
+describe("sanitizeProjects", () => {
+  test("untrusted persisted layouts discard malformed, duplicate and excessively deep trees", () => {
+    const leaf = { kind: "leaf", session: "s1" };
+    let deep: unknown = leaf;
+    for (let index = 0; index < 40; index++) deep = { kind: "split", dir: "row", ratio: 0.5, a: deep, b: leaf };
+    const projects = sanitizeProjects({
+      p: {
+        active: "missing",
+        tabs: [
+          { id: "one", root: { kind: "split", dir: "row", ratio: 100, a: leaf, b: { kind: "leaf", session: "s2" } } },
+          { id: "two", root: leaf },
+          { id: "bad", root: deep },
+        ],
+      },
+      broken: null,
+    });
+    expect(projects.p!.tabs).toHaveLength(1);
+    expect(projects.p!.active).toBe("one");
+    expect(projects.p!.tabs[0]!.root).toMatchObject({ ratio: 0.85 });
+    expect(projects.broken).toBeUndefined();
+  });
+});
+
 describe("readOld", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -138,7 +161,7 @@ describe("readOld", () => {
     expect(readOld()).toEqual({ layouts: {}, scope: "all", section: "/agents" });
   });
 
-  test("names the scope, and reads files and the run only of a project", () => {
+  test("names the scope, and reads the run only of a project and no files yet", () => {
     writeWorkspace("p", "run", { runId: "r1" });
     writeWorkspace("p", "files", { group: 0, tabs: [{ path: "a", group: 0, pinned: true, active: true }] });
     useCurrentProject.setState({ unlinked: true });
@@ -146,7 +169,7 @@ describe("readOld", () => {
     useCurrentProject.setState({ id: "p", unlinked: false });
     const state = readOld();
     expect(state).toMatchObject({ scope: "project:p", run: "r1" });
-    expect(state.files!.tabs.map((tab) => tab.key)).toEqual([{ root: "project:p", path: "a" }]);
+    expect(state.files).toBeUndefined();
   });
 
   test("the start section wins over the last one, and broken values are passed over", () => {

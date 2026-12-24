@@ -7,12 +7,13 @@ import type { Scope } from "../projects/store";
 export type Session = Methods["terminal.create"]["result"];
 export type NewSession = Methods["terminal.create"]["params"];
 /** Always every shell: whether one is alive must not depend on what a list shows. */
-export function useSessions(options: { enabled?: boolean } = {}) {
+export function useSessions({ enabled, poll = true }: { enabled?: boolean; poll?: boolean } = {}) {
   const params = { projectId: null };
   const query = useRpcQuery("terminal.list", params, {
-    ...options,
+    enabled,
     staleTime: 0,
-    refetchInterval: 2000,
+    // Without the poll the list is read again on `terminal.changed` and when the window gets the focus.
+    refetchInterval: poll ? 2000 : false,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
   });

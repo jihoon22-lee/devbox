@@ -6,7 +6,8 @@ export interface NewTerminalRequest {
   at?: "auto" | "home" | { folder: string };
   /** Without it the shell in `beside`, and then the active pane. `null`: no active folder. */
   source?: StartSource | null;
-  place?: "tab" | "row" | "column";
+  place?: "tab" | "right" | "down";
+  /** The `targetKey` of the pane to split. */
   beside?: string;
   command?: string;
   /** Only named in notices; the session's title stays empty. */
@@ -36,12 +37,15 @@ export function chooseNewTerminalFolder(request: NewTerminalRequest = {}): void 
   handler?.choose(request);
 }
 
+/** How the `targetKey` of a shell starts. */
+const SHELL = "terminal:";
+
 /** Where the folder comes from. A chosen folder wins; a zellij session and home take none. */
 export function sourceFor({ at, source, beside, attachZellij }: NewTerminalRequest): StartSource | null {
   if (typeof at === "object") return { kind: "folder", path: at.folder };
   if (at === "home" || attachZellij !== undefined) return null;
   if (source !== undefined) return source;
-  if (beside) return { kind: "terminal", id: beside };
+  if (beside?.startsWith(SHELL)) return { kind: "terminal", id: beside.slice(SHELL.length) };
   return activeSource() ?? null;
 }
 

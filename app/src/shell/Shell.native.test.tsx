@@ -5,7 +5,6 @@ import { useAgentsUi } from "../features/agents/ui";
 import { useNotifications } from "../features/notifications/store";
 import { useCurrentProject } from "../features/projects/store";
 import { ProjectWire, projects } from "../features/projects/test-wire";
-import { openTab, useTerminalLayout } from "../features/terminal/store";
 import { useApiTabs } from "../features/tools/api/store";
 import { useTransformHandoff } from "../features/tools/transforms/handoff";
 import { RpcProvider } from "../rpc/RpcProvider";
@@ -28,6 +27,8 @@ vi.mock("../features/terminal/TerminalView", () => ({
 const intent = (sequence: number, id: string) => ({ sequence, to: "/agents", search: { id, view: "list" } });
 const nativeReply = async (name: string) => (name === "activity_drain" ? { events: [] } : undefined);
 beforeEach(() => {
+  // A workbench that a test started would otherwise stay for the next one.
+  resetWorkbench();
   mocks.invoke.mockReset();
   mocks.listen.mockReset();
   mocks.label = "main";
@@ -394,8 +395,7 @@ test("leaving a project for everything with the bottom panel open creates no she
     fireEvent.keyDown(window, { code: "Backquote", ctrlKey: true });
     await answer(() => screen.getByTestId("view-mine"));
     expect(useLayout.getState()).toMatchObject({ bottomOpen: true, restoreBottom: false });
-    const { showEverything } = await import("../features/terminal/scope");
-    await act(async () => showEverything());
+    await act(async () => useCurrentProject.getState().set(undefined));
     await answer(() => screen.getByText("다시 연결할 하단 터미널이 없습니다"));
     expect(useLayout.getState().bottomOpen).toBe(true);
     expect(wire.requests("terminal.create")).toHaveLength(0);
@@ -407,19 +407,20 @@ test("leaving a project for everything with the bottom panel open creates no she
 });
 test("a native popout whose project disappeared leaves the saved layouts alone", async () => {
   mocks.label = "popout-agent-a1";
-  useCurrentProject.getState().set("gone");
-  useTerminalLayout.setState({ byProject: {} });
-  useTerminalLayout.getState().update("project:gone", (layout) => openTab(layout, "s1"));
-  const stored = localStorage.getItem("devbox.terminalLayout");
+  // The main window saved both: a popout shares the storage and must write neither.
+  localStorage.setItem("devbox.currentProject", JSON.stringify({ state: { id: "gone" }, version: 0 }));
+  localStorage.setItem("devbox.workbench", "as the main window left it");
+  useCurrentProject.setState({ id: "gone" });
+  const stored = () => [localStorage.getItem("devbox.currentProject"), localStorage.getItem("devbox.workbench")];
+  const before = stored();
   window.history.replaceState({}, "", "/tools");
   try {
     const { view } = await setup();
     await waitFor(() => expect(useCurrentProject.getState().id).toBeUndefined());
-    expect(localStorage.getItem("devbox.terminalLayout")).toBe(stored);
+    expect(stored()).toEqual(before);
     view.unmount();
   } finally {
     useCurrentProject.getState().set(undefined);
-    useTerminalLayout.setState({ byProject: {} });
     localStorage.clear();
   }
 });

@@ -12,7 +12,7 @@ import { sourceSearch } from "../features/source/editor/location";
 import { PopoutCode } from "../features/source/PopoutCode";
 import { SourceRoute } from "../features/source/SourcePage";
 import { PopoutTerminal } from "../features/terminal/PopoutTerminal";
-import { TerminalPage } from "../features/terminal/TerminalPage";
+import { TerminalRoute } from "../features/terminal/TerminalRoute";
 import { toolsSearch } from "../features/tools/search";
 import { ToolsPage } from "../features/tools/ToolsPage";
 import type { RouterParts } from "./router";
@@ -22,7 +22,7 @@ export { SettingsRoute };
 /** The route table of the main window's sections and of the popouts. */
 export const PAGES: RouterParts["pages"] = {
   "/source": { component: SourceRoute, validateSearch: sourceSearch },
-  "/terminal": { component: TerminalPage },
+  "/terminal": { component: TerminalRoute },
   "/runs": { component: RunsRoute, validateSearch: runsSearch },
   "/agents": { component: AgentsPage, validateSearch: agentsSearch },
   "/tools": { component: ToolsPage, validateSearch: toolsSearch },

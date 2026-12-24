@@ -4,15 +4,15 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TooltipProvider, useToasts } from "../../ui";
+import { activePane } from "../../workbench/layout";
+import { resetWorkbench, useWorkbench } from "../../workbench/store";
 import { useCurrentProject } from "../projects/store";
 import { setTerminalFont } from "../settings/preferences";
-import { useTerminalFocus } from "./focus";
-import { showEverything } from "./scope";
-import { emptyLayout, openTab, splitActive, useTerminalLayout } from "./store";
+import { useBells } from "./focus";
 import { TerminalCommands } from "./TerminalCommands";
-import { TerminalPage } from "./TerminalPage";
 import { TerminalView } from "./TerminalView";
 import { mock } from "./terminal-view-fixture";
+import { openShell, ShellScreen, shell } from "./test-shells";
 
 const flush = async () => {
   await act(async () => {
@@ -20,68 +20,17 @@ const flush = async () => {
     await Promise.resolve();
   });
 };
-test("selecting an existing split session focuses its real view, including selecting the same session again", async () => {
-  useCurrentProject.getState().set(undefined);
-  useTerminalLayout.setState({ byProject: { all: splitActive(openTab(emptyLayout(), "s1"), "s1", "s2", "row") } });
-  useTerminalFocus.setState({ byProject: { all: "s1" }, bells: {} });
+const renderScreen = async (commands = false) => {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <TooltipProvider>
-        <TerminalPage />
+        {commands && <TerminalCommands />}
+        <ShellScreen />
       </TooltipProvider>
     </QueryClientProvider>,
   );
   await flush();
-  const first = mock.terms[0],
-    second = mock.terms[1];
-  expect(first.focus).toHaveBeenCalledTimes(1);
-  expect(second.focus).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByRole("button", { name: /s2.*bash/ }));
-  expect(second.focus).toHaveBeenCalledTimes(1);
-  await userEvent.click(screen.getByRole("button", { name: /s2.*bash/ }));
-  expect(second.focus).toHaveBeenCalledTimes(2);
-  act(() => second.events.key(new KeyboardEvent("keydown", { code: "KeyF", ctrlKey: true, shiftKey: true })));
-  const search = screen.getByRole("textbox", { name: "터미널 검색" });
-  expect(search).toHaveFocus();
-  act(() => useTerminalFocus.getState().ring("s2"));
-  expect(second.focus).toHaveBeenCalledTimes(2);
-  expect(search).toHaveFocus();
-  expect(mock.terms).toHaveLength(2);
-  expect(mock.links).toHaveLength(2);
-  expect(first.dispose).not.toHaveBeenCalled();
-  expect(second.dispose).not.toHaveBeenCalled();
-});
-test("directly focusing another pane supersedes an old selection request when its tab remounts", async () => {
-  useCurrentProject.getState().set(undefined);
-  const split = splitActive(openTab(emptyLayout(), "s1"), "s1", "s2", "row");
-  const layout = { ...openTab(split, "s3"), active: split.active };
-  useTerminalLayout.setState({ byProject: { all: layout } });
-  useTerminalFocus.setState({ byProject: { all: "s1" }, bells: {} });
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <TooltipProvider>
-        <TerminalPage />
-      </TooltipProvider>
-    </QueryClientProvider>,
-  );
-  await flush();
-  await userEvent.click(screen.getByRole("button", { name: /s2.*bash/ }));
-  expect(mock.terms[1].focus).toHaveBeenCalledTimes(1);
-  // The renderer fixture has no textarea; add one to exercise real browser focus
-  // capture through the actual PaneTree, rather than updating the focus store.
-  const input = document.createElement("textarea");
-  document.querySelector('[data-terminal-session="s1"]')!.append(input);
-  act(() => input.focus());
-  expect(useTerminalFocus.getState().byProject.all).toBe("s1");
-  await userEvent.click(screen.getByRole("tab", { name: "s3" }));
-  await flush();
-  await userEvent.click(screen.getByRole("tab", { name: "s1 +1" }));
-  await flush();
-  expect(mock.terms).toHaveLength(5);
-  expect(mock.terms[3].focus).toHaveBeenCalledTimes(1);
-  expect(mock.terms[4].focus).not.toHaveBeenCalled();
-  expect(useTerminalFocus.getState().byProject.all).toBe("s1");
-});
+};
 beforeEach(() => {
   for (const list of [mock.terms, mock.links, mock.fits, mock.searches, mock.webgl, mock.callbacks]) list.length = 0;
   mock.create.mockClear();
@@ -90,6 +39,7 @@ beforeEach(() => {
   mock.webglError = false;
   for (const item of useToasts.getState().items) useToasts.getState().dismiss(item.id);
   localStorage.clear();
+  resetWorkbench();
   window.history.replaceState({}, "", "/");
   vi.stubGlobal(
     "ResizeObserver",
@@ -101,26 +51,72 @@ beforeEach(() => {
   Object.defineProperty(document, "fonts", { configurable: true, value: { load: vi.fn().mockResolvedValue([]) } });
 });
 afterEach(() => vi.unstubAllGlobals());
-test("leaving a project for everything attaches no shell again", async () => {
-  useCurrentProject.getState().set("a");
-  const split = splitActive(openTab(emptyLayout(), "s1"), "s1", "s2", "row");
-  useTerminalLayout.setState({ byProject: { "project:a": split } });
-  useTerminalFocus.setState({ byProject: { "project:a": "s2" }, bells: {} });
-  const terms = mock.terms.length,
-    links = mock.links.length;
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <TooltipProvider>
-        <TerminalPage />
-      </TooltipProvider>
-    </QueryClientProvider>,
-  );
+test("selecting an existing split session focuses its real view, including selecting the same session again", async () => {
+  useCurrentProject.getState().set(undefined);
+  openShell("s1");
+  openShell("s2", "right", "s1");
+  openShell("s1", "tab");
+  await renderScreen();
+  const first = mock.terms[0],
+    second = mock.terms[1];
+  // The active pane takes the focus when the body starts.
+  expect(first.focus).toHaveBeenCalledTimes(1);
+  expect(second.focus).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: /s2.*bash/ }));
+  expect(second.focus).toHaveBeenCalledTimes(1);
+  await userEvent.click(screen.getByRole("button", { name: /s2.*bash/ }));
+  expect(second.focus).toHaveBeenCalledTimes(2);
+  act(() => second.events.key(new KeyboardEvent("keydown", { code: "KeyF", ctrlKey: true, shiftKey: true })));
+  const search = screen.getByRole("textbox", { name: "터미널 검색" });
+  expect(search).toHaveFocus();
+  act(() => useBells.getState().ring("s2"));
+  expect(second.focus).toHaveBeenCalledTimes(2);
+  expect(search).toHaveFocus();
+  expect(mock.terms).toHaveLength(2);
+  expect(mock.links).toHaveLength(2);
+  expect(first.dispose).not.toHaveBeenCalled();
+  expect(second.dispose).not.toHaveBeenCalled();
+});
+test("a tab drawn again focuses the pane that was used last, not the one selected before", async () => {
+  useCurrentProject.getState().set(undefined);
+  openShell("s3");
+  openShell("s1");
+  openShell("s2", "right", "s1");
+  await renderScreen();
+  await userEvent.click(screen.getByRole("button", { name: /s2.*bash/ }));
+  // The renderer fixture has no textarea; add one to exercise real browser focus
+  // capture through the pane's frame.
+  const input = document.createElement("textarea");
+  document.querySelector('[data-terminal-session="s1"]')!.append(input);
+  act(() => input.focus());
+  expect(activePane(useWorkbench.getState().layout)).toEqual(shell("s1"));
+  await userEvent.click(screen.getByRole("tab", { name: "s3" }));
   await flush();
-  await act(async () => showEverything());
+  await userEvent.click(screen.getByRole("tab", { name: "s1 +1" }));
   await flush();
-  expect(mock.terms).toHaveLength(terms + 2);
-  expect(mock.links).toHaveLength(links + 2);
-  for (const term of mock.terms.slice(terms)) expect(term.dispose).not.toHaveBeenCalled();
+  expect(mock.terms).toHaveLength(5);
+  expect(mock.terms[3].focus).toHaveBeenCalledTimes(1);
+  expect(mock.terms[4].focus).not.toHaveBeenCalled();
+});
+test("a change of the scope attaches no shell again and keeps its screen", async () => {
+  openShell("s1");
+  openShell("s2", "right", "s1");
+  await renderScreen();
+  const screens = () => [...document.querySelectorAll("[data-terminal-session]")];
+  const before = screens();
+  for (const change of [
+    () => useCurrentProject.getState().set("a"),
+    () => useCurrentProject.getState().showUnlinked(),
+    () => useCurrentProject.getState().set(undefined),
+  ]) {
+    await act(async () => change());
+    await flush();
+  }
+  expect(screens()).toEqual(before);
+  expect(screens()[0]).toBe(before[0]);
+  expect(mock.terms).toHaveLength(2);
+  expect(mock.links).toHaveLength(2);
+  for (const term of mock.terms) expect(term.dispose).not.toHaveBeenCalled();
 });
 test("callbacks update without remount, raw binary remains bytes and cleanup owns one link", async () => {
   const first = vi.fn(),
@@ -398,17 +394,8 @@ test("readable old font storage cannot override the live or newly opened font af
 
 test.each(["KeyT", "KeyE"])("a new tab/split uses the daemon's folder (%s)", async (code) => {
   useCurrentProject.getState().set(undefined);
-  useTerminalLayout.setState({ byProject: { all: openTab(emptyLayout(), "s1") } });
-  useTerminalFocus.setState({ byProject: { all: "s1" }, bells: {} });
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <TooltipProvider>
-        <TerminalCommands navigate={() => {}} />
-        <TerminalPage />
-      </TooltipProvider>
-    </QueryClientProvider>,
-  );
-  await flush();
+  openShell("s1");
+  await renderScreen(true);
   fireEvent.keyDown(window, { code, ctrlKey: true, shiftKey: true });
   await flush();
   expect(mock.client.call).toHaveBeenCalledWith("terminal.current_directory", { id: "s1" });

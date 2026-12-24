@@ -1,5 +1,8 @@
 import { createCurrentProjectStore, scopeOf } from "./store";
 
+const native = vi.hoisted(() => ({ label: "main" }));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: native.label }) }));
+
 test("selection survives reload, validates persisted type and tolerates blocked storage", () => {
   localStorage.clear();
   const first = createCurrentProjectStore();
@@ -38,4 +41,25 @@ test("the scope is everything, unlinked or one project and survives reload", () 
   };
   expect(saved({ id: "a", unlinked: true })).toEqual({ kind: "project", id: "a" });
   expect(saved({ id: " ", unlinked: "yes" })).toEqual({ kind: "all" });
+});
+
+test("a popout never writes the saved scope, the main window does", () => {
+  localStorage.clear();
+  const text = JSON.stringify({ state: { id: "gone" }, version: 0 });
+  localStorage.setItem("devbox.currentProject", text);
+  Object.assign(window, { __TAURI_INTERNALS__: {} });
+  try {
+    native.label = "popout-terminal-1";
+    const popout = createCurrentProjectStore();
+    // What the popout does when the project is gone from the list.
+    popout.getState().set(undefined);
+    expect(popout.getState().id).toBeUndefined();
+    popout.persist.clearStorage();
+    expect(localStorage.getItem("devbox.currentProject")).toBe(text);
+    native.label = "main";
+    createCurrentProjectStore().getState().set(undefined);
+    expect(localStorage.getItem("devbox.currentProject")).not.toBe(text);
+  } finally {
+    Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  }
 });

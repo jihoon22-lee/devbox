@@ -24,7 +24,6 @@ test("launch requires visible unchanged command consent before opening terminals
   await expect(trust).toContainText("printf changed; exec bash");
   expect((await stack.rpc("terminal.list", { projectId: project })).items).toHaveLength(0);
   await trust.getByRole("button", { name: "명령 실행 승인", exact: true }).click();
-  await expect(page).toHaveURL(/\/terminal/);
   expect(page.url()).toContain("gateway=");
   expect(page.url()).toContain("renderer=dom");
   await expect(page.getByRole("tab", { name: "web" })).toBeVisible();

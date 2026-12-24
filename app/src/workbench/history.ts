@@ -131,6 +131,7 @@ function openAddress(router: AnyRouter, pathname: string, search: Record<string,
 /** Ties the body to the addresses and the history of the main window's router. */
 export function bindHistory(router: AnyRouter): () => void {
   bound = router;
+  let started = false;
   const offs = [
     router.subscribe("onBeforeNavigate", ({ toLocation }) => {
       // StrictMode builds two routers; the one that loads is the one on the screen.
@@ -138,7 +139,13 @@ export function bindHistory(router: AnyRouter): () => void {
       openAddress(router, toLocation.pathname, toLocation.search as Record<string, unknown>);
       // The entry the window starts on, or one of a plain navigation, names no pane: Back needs one.
       const pane = activeKey();
-      if (pane && !entryPane(router)) memory.set(entryKey(router), pane);
+      // The first one keeps it in the entry itself: tabs are restored after a reload, the memory is not.
+      // "/" only redirects.
+      const first = !started && toLocation.pathname !== "/";
+      if (first) started = true;
+      if (!pane || entryPane(router)) return;
+      if (first) router.history.replace(router.history.location.href, { ...router.history.location.state, pane });
+      else memory.set(entryKey(router), pane);
     }),
     (router.history as RouterHistory).subscribe(({ action }) => {
       if (bound === router && (action.type === "BACK" || action.type === "FORWARD" || action.type === "GO"))

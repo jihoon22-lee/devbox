@@ -32,6 +32,8 @@ export interface TerminalViewProps {
   onClose?: () => void;
   autoFocus?: boolean;
   focusRequest?: number;
+  /** Asked before the focus is taken when the screen was not ready at once. */
+  mayFocus?: () => boolean;
 }
 export function TerminalView({
   id,
@@ -42,6 +44,7 @@ export function TerminalView({
   onClose,
   autoFocus,
   focusRequest,
+  mayFocus,
 }: TerminalViewProps) {
   const client = useRpc();
   const host = useRef<HTMLDivElement>(null);
@@ -50,8 +53,8 @@ export function TerminalView({
   const searchRef = useRef<SearchAddon | undefined>(undefined);
   const termRef = useRef<Terminal | undefined>(undefined);
   const openedRef = useRef(false);
-  const callbacks = useRef({ onBell, onTitle, autoFocus, focusRequest });
-  callbacks.current = { onBell, onTitle, autoFocus, focusRequest };
+  const callbacks = useRef({ onBell, onTitle, autoFocus, focusRequest, mayFocus });
+  callbacks.current = { onBell, onTitle, autoFocus, focusRequest, mayFocus };
   // Scaled previews always use the upstream grid, even if readOnly was omitted.
   const preview = readOnly || scale !== undefined;
   useEffect(() => {
@@ -229,7 +232,8 @@ export function TerminalView({
         }
         fitView();
         void link.open(term.cols, term.rows);
-        if ((callbacks.current.autoFocus || callbacks.current.focusRequest !== undefined) && !preview) term.focus();
+        const { autoFocus, focusRequest, mayFocus } = callbacks.current;
+        if ((autoFocus || focusRequest !== undefined) && !preview && (mayFocus?.() ?? true)) term.focus();
       })
       .catch(() => {
         if (disposed) return;
@@ -251,7 +255,8 @@ export function TerminalView({
   useEffect(() => {
     // Selection is an explicit intent. Changing callbacks/autoFocus or opening
     // search must not pull focus away from its controls on an existing view.
-    if (focusRequest !== undefined && openedRef.current && !preview) termRef.current?.focus();
+    if (focusRequest !== undefined && openedRef.current && !preview && (callbacks.current.mayFocus?.() ?? true))
+      termRef.current?.focus();
   }, [focusRequest, preview]);
   const validScale = scale !== undefined && Number.isFinite(scale) && scale > 0 ? scale : undefined;
   return (

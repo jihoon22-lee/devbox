@@ -1,5 +1,5 @@
-import { type Layout, LIMITS, newLeaf, type Pane, prune, type Tab, targetsIn } from "./layout";
-import { parseTarget, type Target, targetKey } from "./target";
+import { clampRatio, type Layout, LIMITS, newLeaf, type Pane, prune, type Tab, targetsIn } from "./layout";
+import { parseTarget, record, type Target, targetKey } from "./target";
 
 export const SAVED_KEY = "devbox.workbench";
 export const UNREADABLE_KEY = "devbox.workbench.unreadable";
@@ -34,10 +34,7 @@ export function arranged(tabs: Tab[], active: string | undefined): Layout {
   return first ? { tabs, active: first, recent: [first, ...ids.filter((id) => id !== first)] } : { tabs, recent: [] };
 }
 
-const record = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === "object" && !Array.isArray(value);
-const ratioOf = (value: unknown) =>
-  typeof value === "number" && Number.isFinite(value) ? Math.max(0.15, Math.min(0.85, value)) : 0.5;
+const ratioOf = (value: unknown) => clampRatio(typeof value === "number" ? value : Number.NaN);
 
 function parse(value: Record<string, unknown>, saved: unknown[]): Layout {
   const seen = new Set<string>();

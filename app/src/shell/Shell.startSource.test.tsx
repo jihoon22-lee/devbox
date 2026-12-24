@@ -2,9 +2,9 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { useCurrentProject } from "../features/projects/store";
 import { ProjectWire } from "../features/projects/test-wire";
-import { openTab, projectKey, useTerminalLayout } from "../features/terminal/store";
 import { RpcProvider } from "../rpc/RpcProvider";
 import { TooltipProvider } from "../ui";
+import { openTarget } from "../workbench/open";
 import { resetWorkbench } from "../workbench/store";
 import { useLayout } from "./layout";
 import { Shell } from "./Shell";
@@ -23,8 +23,6 @@ test("the bottom shell is the active pane while it was focused last; other panel
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   localStorage.setItem("devbox.bottomTerminal.project:p", "under");
   useCurrentProject.setState({ id: "p" });
-  useTerminalLayout.setState({ byProject: {} });
-  useTerminalLayout.getState().update(projectKey("p"), (layout) => openTab(layout, "main"));
   useLayout.setState({ bottomOpen: true, bottomTab: "terminal" });
   const wire = new ProjectWire();
   const view = render(
@@ -34,6 +32,8 @@ test("the bottom shell is the active pane while it was focused last; other panel
       </TooltipProvider>
     </RpcProvider>,
   );
+  // The window reads the saved layout when it starts, so the pane is opened after that.
+  await act(async () => void openTarget({ kind: "terminal", id: "main" }));
   await waitFor(() => expect(wire.requests("terminal.list").length).toBeGreaterThan(0));
   const session = (id: string) => ({
     id,
@@ -51,7 +51,7 @@ test("the bottom shell is the active pane while it was focused last; other panel
   act(() => under.focus());
   expect(activeSource()).toEqual({ kind: "terminal", id: "under" });
   // Plain page text takes the focus to the page, not past it to the unmarked <main>.
-  await userEvent.click(document.querySelector("[data-terminal-page]") as HTMLElement);
+  await userEvent.click(document.querySelector("[data-workbench]") as HTMLElement);
   expect(activeSource()).toEqual({ kind: "terminal", id: "main" });
   act(() => under.focus());
   act(() => screen.getByRole("button", { name: "알림 0개" }).focus());

@@ -301,7 +301,7 @@ test("목록은 메뉴와 대화상자가 열려도 보이고, 닫히면 초점�
   await page.goto(at("/terminal?renderer=dom", stack.gatewayUrl));
   await expect(page.getByText("데몬 연결됨")).toBeVisible();
   await page.getByRole("button", { name: "새 터미널", exact: true }).click();
-  await expect(page.locator("[data-terminal-page] .xterm-rows")).toBeVisible();
+  await expect(page.locator("[data-workbench] .xterm-rows")).toBeVisible();
   // An open popup hides the list from role queries.
   const row = page.locator("[data-terminal-list-session]");
   const more = row.getByRole("button", { name: / 메뉴$/ });

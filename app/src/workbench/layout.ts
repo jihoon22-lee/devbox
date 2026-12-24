@@ -309,13 +309,13 @@ export function prune(layout: Layout, keep: (target: Target) => boolean): Layout
     .reduce(closePane, layout);
 }
 
-const clamp = (ratio: number) => (Number.isFinite(ratio) ? Math.max(0.15, Math.min(0.85, ratio)) : 0.5);
+export const clampRatio = (ratio: number) => (Number.isFinite(ratio) ? Math.max(0.15, Math.min(0.85, ratio)) : 0.5);
 
 export function setRatio(layout: Layout, tabId: string, path: ("a" | "b")[], ratio: number): Layout {
   const walk = (pane: Pane, rest: ("a" | "b")[]): Pane => {
     if (pane.kind === "leaf") return pane;
     const [head, ...tail] = rest;
-    if (!head) return pane.ratio === clamp(ratio) ? pane : { ...pane, ratio: clamp(ratio) };
+    if (!head) return pane.ratio === clampRatio(ratio) ? pane : { ...pane, ratio: clampRatio(ratio) };
     const child = walk(pane[head], tail);
     return child === pane[head] ? pane : { ...pane, [head]: child };
   };

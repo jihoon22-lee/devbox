@@ -8,10 +8,14 @@ import { useCommands } from "../../shell/commands";
 import { type Binding, useKeymap } from "../../shell/keymap";
 import type { StartSource } from "../../shell/startSource";
 import { useToasts } from "../../ui";
+import { startedHere } from "../../workbench/input";
+import { activePane, closePane } from "../../workbench/layout";
+import { openTarget } from "../../workbench/open";
+import { changeLayout, useWorkbench } from "../../workbench/store";
+import { targetKey } from "../../workbench/target";
 import { FolderDialog } from "../folders/FolderDialog";
 import { scopeOf, useCurrentProject } from "../projects/store";
 import { pushCreateFailure } from "./createFailure";
-import { useTerminalFocus } from "./focus";
 import {
   absoluteFolder,
   chooseNewTerminalFolder,
@@ -23,7 +27,6 @@ import {
   useNewTerminal,
 } from "./newTerminal";
 import { openPopout } from "./popout";
-import { activeSession, closePane, openTab, scopeKey, splitActive, useTerminalLayout } from "./store";
 import { type Session, useCreateSession, useSessions } from "./useSessions";
 
 type SessionList = Methods["terminal.list"]["result"];
@@ -31,8 +34,11 @@ type SessionList = Methods["terminal.list"]["result"];
 interface Pressed {
   request: NewTerminalRequest;
   projectId: string | null;
-  key: string;
   source: StartSource | null;
+  /** Whether the user is still where they pressed: then the new shell takes the focus. */
+  stayed: () => boolean;
+  /** The `targetKey` of the pane a split goes beside. */
+  beside?: string;
   /** The source shell's row, kept for its last folder: an ended shell loses `currentPath`. */
   from?: SessionList["items"][number];
 }
@@ -46,20 +52,30 @@ interface Asking {
 /** A profile or zellij shell that is watched for ending right after its start. */
 interface Launch {
   id: string;
-  key: string;
   name: string;
 }
 
 const START_WATCH_MS = 5000;
 
-export function TerminalCommands({ navigate }: { navigate: () => void }) {
+const activeKey = () => {
+  const target = activePane(useWorkbench.getState().layout);
+  return target && targetKey(target);
+};
+/** True until the user types, goes to another pane or has another one brought to the front. */
+function watchUser(): () => boolean {
+  const here = startedHere();
+  const pane = activeKey();
+  return () => here() && activeKey() === pane;
+}
+
+export function TerminalCommands() {
   const client = useRpc();
   const cache = useQueryClient();
   const create = useCreateSession();
   const [asking, setAsking] = useState<Asking>();
   const [launches, setLaunches] = useState<Launch[]>([]);
-  const actions = useRef({ client, cache, create, navigate });
-  actions.current = { client, cache, create, navigate };
+  const actions = useRef({ client, cache, create });
+  actions.current = { client, cache, create };
   const submitRef = useRef<(pressed: Pressed, path: string) => Promise<string | undefined>>(async () => undefined);
   const register = useCommands((state) => state.register);
   useEffect(() => {
@@ -71,13 +87,14 @@ export function TerminalCommands({ navigate }: { navigate: () => void }) {
       return {
         request,
         source,
-        key: scopeKey(scope),
+        stayed: watchUser(),
+        beside: request.beside ?? activeKey(),
         projectId: request.at !== "home" && scope.kind === "project" ? scope.id : null,
         from: source?.kind === "terminal" ? list()?.items.find((item) => item.id === source.id) : undefined,
       };
     };
-    const attempt = async ({ request, projectId, key, source }: Pressed, beforePlacing?: () => void) => {
-      const { client, create, navigate } = actions.current;
+    const attempt = async ({ request, projectId, source, stayed, beside }: Pressed, beforePlacing?: () => void) => {
+      const { client, create } = actions.current;
       const cwd =
         source?.kind === "terminal"
           ? (await client.call("terminal.current_directory", { id: source.id })).path
@@ -92,17 +109,13 @@ export function TerminalCommands({ navigate }: { navigate: () => void }) {
         attachZellij: request.attachZellij ?? null,
       });
       beforePlacing?.();
-      const { place = "tab", beside } = request;
-      const split = place !== "tab" && beside ? { place, beside } : undefined;
-      useTerminalLayout
-        .getState()
-        .update(key, (layout) =>
-          split ? splitActive(layout, split.beside, session.id, split.place) : openTab(layout, session.id),
-        );
-      useTerminalFocus.getState().focus(key, session.id);
-      if (!split) navigate();
+      // A pane to split that is gone by now gives a new tab.
+      openTarget(
+        { kind: "terminal", id: session.id },
+        { place: request.place, beside, show: stayed() ? "focus" : "behind" },
+      );
       const name = request.label ?? request.attachZellij ?? request.command;
-      if (name !== undefined) setLaunches((current) => [...current, { id: session.id, key, name }]);
+      if (name !== undefined) setLaunches((current) => [...current, { id: session.id, name }]);
     };
     const askAgain = (pressed: Pressed, error: unknown) => {
       if (!(error instanceof FolderProblem) && !isFolderError(error)) return false;
@@ -145,7 +158,9 @@ export function TerminalCommands({ navigate }: { navigate: () => void }) {
       useNewTerminal.setState({ busy: true });
       try {
         // Close before the pane appears, or the dialog keeps the focus away from it.
-        await attempt({ ...pressed, source: { kind: "folder", path } }, () => setAsking(undefined));
+        // The press on the dialog's button is what the new shell answers.
+        const again = { ...pressed, source: { kind: "folder" as const, path }, stayed: watchUser() };
+        await attempt(again, () => setAsking(undefined));
       } catch (error) {
         if (error instanceof FolderProblem) return error.message;
         if (isFolderError(error)) return messageFor(error.code, error.detail).title;
@@ -184,12 +199,12 @@ export function TerminalCommands({ navigate }: { navigate: () => void }) {
         label: "터미널을 새 창으로",
         pane: true,
         run: () => {
-          const id = activeSession(scopeKey(scopeOf(useCurrentProject.getState())));
-          if (!id) {
+          const target = activePane(useWorkbench.getState().layout);
+          if (target?.kind !== "terminal") {
             useToasts.getState().push({ tone: "info", title: "먼저 터미널을 여세요" });
             return;
           }
-          void openPopout("terminal", id).catch(() =>
+          void openPopout("terminal", target.id).catch(() =>
             useToasts.getState().push({ tone: "danger", title: "새 창을 열지 못했습니다" }),
           );
         },
@@ -255,7 +270,7 @@ function LaunchWatch({ launch, onDone }: { launch: Launch; onDone: () => void })
       if (reported.current || items.find((item) => item.id === launch.id)?.alive !== false) return false;
       reported.current = true;
       useToasts.getState().push({ tone: "danger", title: "시작하자마자 끝났습니다", body: launch.name });
-      useTerminalLayout.getState().update(launch.key, (layout) => closePane(layout, launch.id));
+      changeLayout((layout) => closePane(layout, targetKey({ kind: "terminal", id: launch.id })));
       return true;
     },
     [launch],

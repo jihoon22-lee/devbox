@@ -12,10 +12,14 @@ export const mock = {
   openError: false,
   webglError: false,
 };
-vi.mock("../../rpc/RpcProvider", () => ({ useRpc: () => mock.client }));
+vi.mock("../../rpc/RpcProvider", () => ({
+  useRpc: () => mock.client,
+  useRpcSession: () => ({ client: mock.client, state: "ready", generation: 0 }),
+}));
 vi.mock("../../rpc/query", () => ({
   useRpcMutation: () => ({ isPending: false }),
   useRpcQuery: () => ({ data: { items: [] } }),
+  useTopicInvalidation: () => {},
   confirmPolicy: () => "always",
 }));
 vi.mock("./useSessions", async (importOriginal) => {

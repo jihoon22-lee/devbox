@@ -19,6 +19,7 @@ import { restorePreferences } from "../features/settings/preferences";
 import { SettingsCommands } from "../features/settings/SettingsCommands";
 import { SourceCommands } from "../features/source/SourceCommands";
 import { SourceSession } from "../features/source/session";
+import { useShellPanes } from "../features/terminal/shellPanes";
 import { TerminalCommands } from "../features/terminal/TerminalCommands";
 import { ToolsCommands } from "../features/tools/ToolsCommands";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
@@ -26,6 +27,7 @@ import { ToastHost } from "../ui/Toast";
 import { goSection } from "../workbench/history";
 import { watchInput } from "../workbench/input";
 import { applyLink, readLink } from "../workbench/links";
+import { startWorkbench } from "../workbench/store";
 import { useBottomTabs } from "./bottomTabs";
 import { CommandPalette, type PaletteTrace } from "./CommandPalette";
 import { Frame } from "./Frame";
@@ -43,6 +45,12 @@ function windowLabel() {
   return location.pathname.startsWith("/popout/") ? `popout-${location.pathname.split("/")[2]}-` : "main";
 }
 
+/** A component, so that only the main window keeps shell panes in step. */
+function ShellPanes() {
+  useShellPanes();
+  return null;
+}
+
 export function Shell() {
   const [label] = useState(windowLabel);
   const ownsAttention = label === "main";
@@ -56,19 +64,19 @@ export function Shell() {
   const [paletteTrace, setPaletteTrace] = useState<PaletteTrace>();
   const [projects, setProjects] = useState(false);
   const forward = ownsAttention ? undefined : openMain;
-  const router = useMemo(
-    () =>
-      buildRouter({
-        popoutLabel: ownsAttention ? undefined : label,
-        frame: () => (
-          <Frame project={<ProjectTitle onOpen={() => setProjects(true)} />} onOpenPalette={() => setPalette(true)} />
-        ),
-        pages: PAGES,
-        settings: SettingsRoute,
-        popouts: POPOUTS,
-      }),
-    [ownsAttention, label],
-  );
+  const router = useMemo(() => {
+    // Before the router: it reads which pane is active when it starts.
+    if (ownsAttention) startWorkbench();
+    return buildRouter({
+      popoutLabel: ownsAttention ? undefined : label,
+      frame: () => (
+        <Frame project={<ProjectTitle onOpen={() => setProjects(true)} />} onOpenPalette={() => setPalette(true)} />
+      ),
+      pages: PAGES,
+      settings: SettingsRoute,
+      popouts: POPOUTS,
+    });
+  }, [ownsAttention, label]);
   const attentionLocation = useMemo(() => () => router.state.location, [router]);
   const showAgent = useMemo(
     () => (id?: string) => {
@@ -122,6 +130,12 @@ export function Shell() {
       ),
     [router, forward],
   );
+  // Shells opened tabs of their own; without one the list of what did start is shown.
+  const showLaunched = (result: { terminals: number; agents: number; services: number }) => {
+    if (result.terminals > 0) return;
+    if (result.agents > 0) void router.navigate({ to: "/agents" });
+    else if (result.services > 0) goSection("/runs");
+  };
   const showPalette = useMemo(() => () => (forward ? forward("palette") : setPalette(true)), [forward]);
   useEffect(() => restorePreferences(), []);
   useShellKeys({ label, router, forward, showPalette, openProjects: setProjects });
@@ -161,17 +175,11 @@ export function Shell() {
                 onCancel={() => request.answer(false)}
               />
             )}
-            <TerminalCommands navigate={() => void router.navigate({ to: "/terminal" })} />
+            <ShellPanes />
+            <TerminalCommands />
             <ToolsCommands navigate={(search) => router.navigate({ to: "/tools", search })} />
             <SearchCommands navigate={() => void router.navigate({ to: "/search" })} />
-            <SettingsCommands
-              paletteOpen={palette}
-              onLaunched={(result) => {
-                if (result.terminals > 0) void router.navigate({ to: "/terminal" });
-                else if (result.agents > 0) void router.navigate({ to: "/agents" });
-                else if (result.services > 0) goSection("/runs");
-              }}
-            />
+            <SettingsCommands paletteOpen={palette} onLaunched={showLaunched} />
             <CommandPalette
               open={palette}
               trace={paletteTrace}
@@ -180,11 +188,7 @@ export function Shell() {
                 if (!open) setPaletteTrace(undefined);
               }}
             />
-            <ProjectSwitcher
-              open={projects}
-              onOpenChange={setProjects}
-              onLaunched={() => void router.navigate({ to: "/terminal" })}
-            />
+            <ProjectSwitcher open={projects} onOpenChange={setProjects} onLaunched={showLaunched} />
           </>
         )}
       </AgentDataProvider>

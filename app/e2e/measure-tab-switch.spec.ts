@@ -28,17 +28,21 @@ declare global {
   }
 }
 
-/** Today: the section in the activity bar, then the terminal tab or the task's row. Returns the last press. */
+const section = (page: Page, label: string) =>
+  page.getByRole("navigation", { name: "섹션" }).getByRole("button", { name: label, exact: true });
+
+/**
+ * For a target with no tab: the section in the activity bar, then the terminal tab or the task's row. Returns the
+ * last press.
+ */
 async function lastPressOnSections(page: Page, name: Name) {
-  const section = (label: string) =>
-    page.getByRole("navigation", { name: "섹션" }).getByRole("button", { name: label, exact: true });
-  if (name === "note") return section("노트");
-  if (name === "log") return section("실행");
+  if (name === "note") return section(page, "노트");
+  if (name === "log") return section(page, "실행");
   if (name === "agent") {
-    await section("에이전트").click();
+    await section(page, "에이전트").click();
     return page.getByRole("button").filter({ has: page.getByText("Waiting one", { exact: true }) });
   }
-  if (new URL(page.url()).pathname !== "/terminal") await section("터미널").click();
+  if (new URL(page.url()).pathname !== "/terminal") await section(page, "터미널").click();
   // The anchor's tab was opened first.
   return page
     .locator("[data-terminal-page]")
@@ -194,7 +198,9 @@ test("time from the last press to an open target being shown again", async ({ pa
   const ready = async (name: Name) => {
     const { root, lines, text } = shown[name];
     await expect(page.locator(lines ? `${root} ${lines}` : root)).toContainText(text, { timeout: WAIT_MS });
-    if (workbench) tabIds.set(name, await keepTab(page));
+    // A kind that is not a pane yet stays on its section's own screen.
+    const inBody = () => page.locator(root).evaluate((element) => element.closest("[data-workbench]") !== null);
+    if (workbench && (await inBody())) tabIds.set(name, await keepTab(page));
   };
 
   shown.agent = {
@@ -225,15 +231,17 @@ test("time from the last press to an open target being shown again", async ({ pa
   await ready("log");
 
   const select = async (name: Name) => {
-    if (!workbench) return lastPressOnSections(page, name);
     const tabId = tabIds.get(name);
-    if (!tabId) throw new Error(`No tab was noted for ${name}`);
-    return lastPressOnTabRow(page, tabId);
+    if (!tabId) return lastPressOnSections(page, name);
+    const tab = lastPressOnTabRow(page, tabId);
+    // The tab row is out of sight on a section that has no body; going back is not the measured press.
+    if (!(await tab.isVisible())) await section(page, "터미널").click();
+    return tab;
   };
-  // Today a task's terminal takes the keyboard only after one more press, so its focus is measured with tabs only.
+  // A task's terminal on its section takes the keyboard only after one more press, so only its tab's focus counts.
   const focuses: Record<(typeof TARGETS)[number], boolean> = {
     shell: true,
-    agent: workbench,
+    agent: tabIds.has("agent"),
     note: false,
     log: false,
   };
@@ -283,6 +291,7 @@ test("time from the last press to an open target being shown again", async ({ pa
   );
   await attachJson(info, "tab-switch", {
     screen: workbench ? "tabs" : "sections",
+    tabs: [...tabIds.keys()],
     runsPerSet: RUNS,
     warmup: WARMUP,
     targets,

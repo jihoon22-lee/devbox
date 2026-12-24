@@ -27,8 +27,6 @@ test("agent terminal menu directs lifecycle work to the agent page", async () =>
           failed={false}
           scope={{ kind: "project", id: "p" }}
           onRetry={vi.fn()}
-          onOpen={vi.fn()}
-          onEnded={vi.fn()}
         />
       </RpcProvider>
     </TooltipProvider>,

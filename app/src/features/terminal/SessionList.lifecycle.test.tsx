@@ -27,8 +27,6 @@ test("an exited terminal still exposes record cleanup", async () => {
           failed={false}
           scope={{ kind: "project", id: "p" }}
           onRetry={vi.fn()}
-          onOpen={vi.fn()}
-          onEnded={vi.fn()}
         />
       </RpcProvider>
     </TooltipProvider>,

@@ -1,14 +1,17 @@
-import { Activity, Box, Play, SquareDashed } from "lucide-react";
+import { Activity, Box, Play, SquareDashed, SquareTerminal } from "lucide-react";
 import type { ReactNode } from "react";
 import { ContainerPane } from "../features/runs/ContainerPane";
 import { RunPane } from "../features/runs/RunPane";
 import { SystemPane } from "../features/runs/SystemPane";
+import { openNewTerminal } from "../features/terminal/newTerminal";
+import { openPopout } from "../features/terminal/popout";
+import { TerminalPane } from "../features/terminal/TerminalPane";
 import { useStartSource } from "../shell/startSource";
 import { Button, EmptyState } from "../ui";
 import { sourceOfEmpty } from "./menus";
 import { closeTargets } from "./open";
 import { usePane } from "./pane";
-import type { Target, TargetOf } from "./target";
+import { type Target, type TargetOf, targetKey } from "./target";
 
 export interface PaneKind<K extends Target["kind"]> {
   icon: ReactNode;
@@ -42,6 +45,14 @@ export function CannotOpen({ onClose }: { onClose: () => void }) {
 }
 
 export const KINDS: PaneKinds = {
+  terminal: {
+    icon: <SquareTerminal size={14} />,
+    ownsFocus: true,
+    render: (target) => <TerminalPane id={target.id} />,
+    popout: (target) => openPopout("terminal", target.id),
+    // A new shell in the folder of this one.
+    split: (target, place) => void openNewTerminal({ place, beside: targetKey(target) }),
+  },
   run: { icon: <Play size={14} />, render: (target) => <RunPane id={target.id} /> },
   container: { icon: <Box size={14} />, render: (target) => <ContainerPane id={target.id} /> },
   page: {

@@ -6,8 +6,7 @@ import { useNativeRuntime } from "../../shell/nativeRuntime";
 import { useStartSource } from "../../shell/startSource";
 import { Button, EmptyState, ErrorState } from "../../ui";
 import { useCurrentProject } from "../projects/store";
-import { ensureBottomSession, readBottomSession, rememberBottomSession } from "./bottomSession";
-import { projectKey } from "./store";
+import { ensureBottomSession, projectKey, readBottomSession, rememberBottomSession } from "./bottomSession";
 import { TerminalView } from "./TerminalView";
 import { useCreateSession, useSessions } from "./useSessions";
 
