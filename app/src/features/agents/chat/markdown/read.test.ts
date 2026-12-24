@@ -31,6 +31,28 @@ function grow(before: Reading, after: string, open = false) {
   return { now, made: now.blocks.filter((block) => !old.has(block)) };
 }
 
+/** The text without white space and fence marks, which a code block leaves out. */
+const bare = (text: string) => text.replace(/[\s`~]/g, "");
+
+/** What the blocks hold, in their order. */
+function told(reading: Reading) {
+  const parts = reading.blocks.map((block) => {
+    switch (block.kind) {
+      case "node":
+        return block.text.slice(block.node.from, block.node.to);
+      case "items":
+        return block.text.slice(block.items[0]?.from, block.items.at(-1)?.to);
+      case "table":
+        return block.text.slice(block.node.from, block.node.to) + (block.rest?.text ?? "");
+      case "code":
+        return block.info + block.code;
+      default:
+        return block.text;
+    }
+  });
+  return bare(parts.join("\n"));
+}
+
 const list = (count: number) => Array.from({ length: count }, (_, i) => `- 항목 ${i}`).join("\n");
 
 describe("read", () => {
@@ -203,6 +225,31 @@ describe("read", () => {
     expect(lengths[0]).toBeLessThan(40_000);
     expect(made.length).toBeLessThanOrEqual(2);
     expect(now.chunks.filter((chunk, i) => chunk !== before.chunks[i])).toHaveLength(1);
+  });
+
+  it.each(["<div>", "<!--"])("keeps rows that the grammar reads as part of %s", (opening) => {
+    const text = `${opening}\n| a | b |\n|---|---|\n${"| 1 | 2 |\n".repeat(230)}`;
+    const reading = read(text, false);
+    expect(reading.blocks.map((block) => block.kind)).toEqual(["node", "text"]);
+    expect(reading.blocks[1]).toMatchObject({ text: "| 1 | 2 |\n".repeat(30) });
+    expect(told(reading)).toBe(bare(text));
+    const before = read(text.slice(0, -40), true);
+    grow(before, text, true);
+  });
+
+  it("loses no text of the source, also beside raw HTML", () => {
+    const next = random(13);
+    const html = ["<div>", "<!--", "<details>"];
+    for (let doc = 0; doc < 400; doc++) {
+      const rows = `| a | b |\n|---|---|\n${`| ${doc} | 2 |\n`.repeat(190 + Math.floor(next() * 30))}`;
+      const opening = `${html[doc % html.length]}\n`;
+      const parts = [document(next, html), doc % 2 ? opening : "", doc % 4 < 3 ? rows : "", document(next, html)];
+      const text = parts.join("\n");
+      expect({ text, told: told(read(text, false, undefined, doc % 3 ? 40 : undefined)) }).toEqual({
+        text,
+        told: bare(text),
+      });
+    }
   });
 
   it("slowly_ends_the_same", () => {

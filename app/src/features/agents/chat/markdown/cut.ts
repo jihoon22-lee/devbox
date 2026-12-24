@@ -17,8 +17,10 @@ const ROWS = 200;
 const RUN_LENGTH = 32 * 1024;
 const RUN_MARKS = 2000;
 const NESTING = 32;
-// The grammar's autolink counts them again for each one it drops from the end of an address.
-const PARENTHESES = ")".repeat(201);
+// The grammar's autolink drops `)` and `&a;` from the end of an address one at a time and reads the whole address
+// again for each, so one address with many of them takes seconds.
+const ADDRESS = /(?:www\.|https?:\/\/)[^\s<]*/g;
+const RECOUNTS = 200;
 const LONG = 32 * 1024;
 // The HTML blocks that go on over blank lines, and what ends them.
 const HTML: [RegExp, RegExp][] = [
@@ -210,6 +212,16 @@ function markCount(text: string, from: number, to: number): number {
   return count;
 }
 
+function crowded(line: string): boolean {
+  if (line.length <= RECOUNTS) return false;
+  for (const [address] of line.matchAll(ADDRESS)) {
+    let count = 0;
+    for (const char of address) if (char === ")" || char === ";") count++;
+    if (count > RECOUNTS) return true;
+  }
+  return false;
+}
+
 /** Ends the piece that is being read at `at` and starts another one there. */
 function segment(state: State, kind: State["segment"]["kind"], at: number) {
   const { segment } = state;
@@ -240,12 +252,7 @@ function run(state: State, text: string, from: number, to: number, fresh: boolea
   }
   state.run.marks += markCount(text, from, to);
   if (state.segment.kind === "plain") return;
-  if (
-    deep ||
-    text.slice(from, to).includes(PARENTHESES) ||
-    to - state.run.from > RUN_LENGTH ||
-    state.run.marks > RUN_MARKS
-  ) {
+  if (deep || crowded(text.slice(from, to)) || to - state.run.from > RUN_LENGTH || state.run.marks > RUN_MARKS) {
     segment(state, "plain", state.run.from);
     if (state.table) state.table.whole = false;
   }
@@ -293,7 +300,8 @@ function read(state: State, text: string, from: number, to: number, long: number
       let body = line;
       for (let depth = 0; depth < fence.quote; depth++) body = body.slice(body.indexOf(">") + 1);
       const [first, column] = blanks(body, 0, 0);
-      if (column - fence.base < 4 && closes(fence, body.slice(first))) {
+      // Inside a list the closing marks are measured from the innermost item's content.
+      if (column - (fence.base && state.list.inner) < 4 && closes(fence, body.slice(first))) {
         state.fence = null;
         state.list.bare = 0;
       }

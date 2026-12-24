@@ -108,11 +108,13 @@ function table(next: () => number): string {
   return [pipe ? "| a | b |" : "a | b", pipe ? "|---|---|" : "--|--", ...rows, end, ""].join("\n");
 }
 
-export function document(next: () => number): string {
+/** `more` adds lines to draw from. */
+export function document(next: () => number, more: string[] = []): string {
+  const pool = more.length ? [...lines, ...more] : lines;
   const parts: string[] = [];
   const count = 1 + Math.floor(next() * 24);
   for (let i = 0; i < count; i++) {
-    parts.push(next() < 0.004 ? table(next) : (lines[Math.floor(next() * lines.length)] as string));
+    parts.push(next() < 0.004 ? table(next) : (pool[Math.floor(next() * pool.length)] as string));
   }
   return parts.join("\n") + (next() < 0.5 ? "\n" : "");
 }

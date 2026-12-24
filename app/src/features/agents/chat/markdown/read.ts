@@ -188,6 +188,7 @@ function* markdown(piece: Piece, text: string, held: boolean, prior: Part | unde
           const group = items;
           const isFirst = first;
           const from = (group[0] as SyntaxNode).from;
+          // A block that is kept holds the `list` of an older tree: only the start number may be read from it.
           add(from, (group.at(-1) as SyntaxNode).to, () => ({
             kind: "items",
             key: key(from),
@@ -225,10 +226,10 @@ function sameKind(a: Block, b: Block): boolean {
 
 const entry = (block: Block, from: number, to: number): Entry => ({ block, from, to, names: [], defines: [] });
 
-function code(piece: Piece & { kind: "code" }, text: string, open: boolean, prior: Part | undefined): Part {
+function code(piece: Piece & { kind: "code" }, text: string, held: boolean, prior: Part | undefined): Part {
   let body = text.slice(piece.body, piece.bodyEnd);
   // A last line of fence marks is the closing fence being typed.
-  if (open && !piece.closed && !text.endsWith("\n")) {
+  if (held && !piece.closed && !text.endsWith("\n")) {
     const line = body.lastIndexOf("\n") + 1;
     if (/^ {0,3}(?:`+|~+)[ \t\r]*$/.test(body.slice(line))) body = body.slice(0, Math.max(0, line - 1));
   }
@@ -237,7 +238,7 @@ function code(piece: Piece & { kind: "code" }, text: string, open: boolean, prio
   const block: Block = same
     ? old
     : { kind: "code", key: String(piece.from), info: piece.info, code: body, closed: piece.closed };
-  return part(piece, open, "", [entry(block, piece.from, piece.to)]);
+  return part(piece, held, "", [entry(block, piece.from, piece.to)]);
 }
 
 function plain(piece: Piece, text: string, prior: Part | undefined): Part {
@@ -307,9 +308,10 @@ function blocksOf(parts: Part[], state: State | undefined, old: Reading | undefi
   const blocks = old?.blocks.slice(0, stayed) ?? [];
   for (let index = start; index < parts.length; index++) {
     const now = parts[index] as Part;
-    if (now.piece.kind === "rows") {
+    const base = now.piece.kind === "rows" ? (parts[index - 1] as Part).entries.at(-1)?.block : undefined;
+    // Where the grammar read no table before them (they stand in raw HTML, say), the rows are shown as text.
+    if (now.piece.kind === "rows" && base?.kind === "table") {
       blocks.pop();
-      const base = (parts[index - 1] as Part).entries.at(-1)?.block as Block & { kind: "table" };
       const rest = { text: now.source, count: now.piece.count };
       const shown = now.table?.base === base && now.table.shown.kind === "table" ? now.table.shown : undefined;
       now.table = { base, shown: shown && shown.rest?.text === rest.text ? shown : { ...base, rest } };
@@ -362,7 +364,8 @@ export function* readSlowly(text: string, open: boolean, before?: Reading, long?
     else if (piece.kind === "markdown") now = yield* markdown(piece, text, held, prior);
     else if (piece.kind === "code") now = code(piece, text, held, prior);
     else if (piece.kind === "plain") now = plain(piece, text, prior);
-    else now = { ...part(piece, false, text.slice(piece.from, piece.to), []), table: prior?.table };
+    // Its own blocks are text, shown only when what stands before it is no table.
+    else now = { ...plain(piece, text, prior), source: text.slice(piece.from, piece.to), table: prior?.table };
     parts.push(now);
     yield;
   }

@@ -137,14 +137,30 @@ describe("cut", () => {
     expect(cuts).toBeGreaterThan(1000);
   });
 
-  it("keeps a run of more than 200 closing parentheses as plain text", () => {
+  it("keeps an address the grammar would recount too often as plain text", () => {
     expect(kinds(`http://a.bc/${")".repeat(200)}`)).toEqual(["markdown"]);
     expect(kinds(`http://a.bc/${")".repeat(201)}\n\n뒤`)).toEqual(["plain", "markdown"]);
+    expect(kinds(`http://a.bc/${").".repeat(201)}`)).toEqual(["plain"]);
+    expect(kinds(`보기 www.a.bc/${"&a;".repeat(201)}`)).toEqual(["plain"]);
+    // Only one address counts: not marks outside it, not two addresses together.
+    expect(kinds(")".repeat(300))).toEqual(["markdown"]);
+    expect(kinds(`http://a.bc/ ${") ".repeat(300)}`)).toEqual(["markdown"]);
+    expect(kinds(`http://a.bc/${")".repeat(150)} http://a.bc/${";".repeat(150)}`)).toEqual(["markdown"]);
     const parse = vi.spyOn(parser, "startParse");
-    read(`http://a.bc/${")".repeat(32_000)}`, false);
+    read(`http://a.bc/${").".repeat(16_000)}`, false);
     expect(parse.mock.calls.reduce((sum, [input]) => sum + input.length, 0)).toBe(0);
     parse.mockRestore();
   });
+
+  it.each(["- a\n  - b\n    - c\n      ", "1. a\n   1. b\n      1. c\n         "])(
+    "sees the end of a fence three items deep: %j",
+    (head) => {
+      const indent = " ".repeat(head.length - head.lastIndexOf("\n") - 1);
+      const text = `${head}\`\`\`\n${indent}x\n${indent}\`\`\`\n\n뒤\n\n끝`;
+      expect(cut(text, undefined, 0).pieces.length).toBeGreaterThan(1);
+      expect(fromPieces(text, cut(text, undefined, 0).pieces)).toEqual(blocks(text));
+    },
+  );
 
   it("does not close a tilde fence with backticks", () => {
     const text = "~~~js\n```\na\n~~~\n뒤";
