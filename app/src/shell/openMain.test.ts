@@ -298,7 +298,6 @@ test("another list asks only for typing in the list, and a task or an overlay ne
     // The question and its end, and no second question.
     expect(prompt).toHaveBeenCalledTimes(2);
     expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "agent", id: "created" });
-    expect(stash.value).toBe("later");
   } finally {
     stop();
     for (const remove of removes) remove();

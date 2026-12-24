@@ -439,7 +439,7 @@ test("split panes keep their controls inside at each UI scale", async ({ page, s
   await expect(preview).toHaveAttribute("aria-selected", "true");
   await expect(preview.getByText(names.at(-1) as string)).toHaveCSS("font-style", "italic");
   await expect(tabs.getByRole("tab").first().locator("span").nth(1)).toHaveCSS("font-style", "normal");
-  // Folded again, so that the row has its own width.
+  // Pressing a section never folds its list: the row is measured beside it.
   await activity("노트").click();
   const scrolled = () => tabs.evaluate((node) => ({ at: node.scrollLeft, more: node.scrollWidth - node.clientWidth }));
   expect((await scrolled()).more).toBeGreaterThan(0);
