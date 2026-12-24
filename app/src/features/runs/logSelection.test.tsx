@@ -157,7 +157,7 @@ describe("picking lines of a log", () => {
     expect(screen.queryByText("line 10", { exact: true })).toBeNull();
     fireEvent.contextMenu(row(58));
     const items = screen.getAllByRole("menuitem").map((item) => item.textContent);
-    expect(items).toEqual(["변환 도구로 보내기", "대화에 인용"]);
+    expect(items).toEqual(["변환 도구로 보내기", "대화에 인용", "노트로 보내기"]);
     await user.click(screen.getByRole("menuitem", { name: "변환 도구로 보내기" }));
     const sent = useTransformHandoff.getState().pending!.text.split("\n");
     expect(sent).toHaveLength(51);

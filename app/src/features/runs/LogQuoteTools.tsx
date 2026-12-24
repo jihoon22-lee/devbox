@@ -1,15 +1,20 @@
 import { useRef, useState } from "react";
 import type { LogLine } from "../../rpc/gen/rpc";
+import { useRpcSession } from "../../rpc/RpcProvider";
 import { mainWindow } from "../../shell/mainWindow";
 import { Button } from "../../ui";
+import { sendToNote } from "../notes/sendToNote";
 import { sendToTransforms } from "../tools/transforms/handoff";
 import { shownText } from "./LogBody";
 import { capLines, type PickedLog, useLogSelection } from "./logSelection";
 import type { LogRow } from "./logState";
+import { pickedLog, sourceNames } from "./noteLog";
 import { QuoteDialog } from "./QuoteDialog";
 
 /** What a log list needs to pick lines, send them to the transforms and quote them in a conversation. */
 export function useLogQuote(rows: readonly LogRow[], projectId?: string) {
+  const { client } = useRpcSession();
+  const note = useRef<ReturnType<typeof pickedLog>>(null);
   const selection = useLogSelection(rows);
   const visible = useRef<{ start: number; end: number } | null>(null);
   const [quoting, setQuoting] = useState<PickedLog | null>(null);
@@ -31,6 +36,7 @@ export function useLogQuote(rows: readonly LogRow[], projectId?: string) {
     visible,
     getSelection: (element: HTMLElement) => {
       const lines = selection.all();
+      note.current = pickedLog(element, rows);
       const native = selection.native(element);
       menuPick.current = lines.length ? capLines(lines) : native.length ? capLines(native) : null;
       // Over several lines a browser selection goes wrong: the virtual list removes rows and reuses them.
@@ -41,7 +47,7 @@ export function useLogQuote(rows: readonly LogRow[], projectId?: string) {
           if (text) return text;
         }
       }
-      return lines.map(shownText).join("\n");
+      return lines.map(shownText).join("\n") || note.current?.text || "";
     },
     items: [
       { label: "변환 도구로 보내기", onSelect: (text: string) => void sendToTransforms(text, "log") },
@@ -52,6 +58,13 @@ export function useLogQuote(rows: readonly LogRow[], projectId?: string) {
               onSelect: () => {
                 const picked = menuPick.current;
                 if (picked?.lines.length) setQuoting(picked);
+              },
+            },
+            {
+              label: "노트로 보내기",
+              onSelect: () => {
+                const picked = note.current;
+                if (picked) sendToNote({ text: picked.text, sources: sourceNames(client, picked.sources) });
               },
             },
           ]

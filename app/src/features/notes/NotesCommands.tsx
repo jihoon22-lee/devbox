@@ -13,6 +13,7 @@ import { noteMemory, useVaultNotes } from "./noteMemory";
 import { whyNotView } from "./noteMode";
 import { noteTarget } from "./notePaths";
 import { moveNoteViews, NOTE_MODES, type NoteMode, useNoteViews } from "./noteViews";
+import { SendToNote } from "./SendToNoteDialog";
 import { NotesSession } from "./session";
 import { askSubPage, whyNoSubPage } from "./subPage";
 
@@ -127,7 +128,8 @@ function useMovedViews(): void {
 }
 
 /**
- * Notes shortcuts and palette commands, plus this window's document session (`NotesSession`).
+ * Notes shortcuts and palette commands, plus this window's document session (`NotesSession`) and its
+ * window "노트로 보내기".
  * Ctrl+Alt+D opens today's daily note from anywhere in the main window; Ctrl+N makes a note from
  * a note's pane or beside the notes list, outside the editor (the keymap does not pass Ctrl+letter into editors).
  * Ctrl+S is the editor's own CodeMirror keymap.
@@ -204,5 +206,10 @@ export function NotesCommands({ navigate }: { navigate: () => void }) {
     ];
     return () => cleanups.forEach((cleanup) => cleanup());
   }, [register, actions]);
-  return <NotesSession />;
+  return (
+    <>
+      <NotesSession />
+      <SendToNote />
+    </>
+  );
 }

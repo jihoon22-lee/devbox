@@ -25,6 +25,11 @@ export function shownText(line: LogLine): string {
   return (clipped && !truncated ? plain + daemonMarker : plain).replace(/\p{Surrogate}/gu, "\uFFFD");
 }
 
+/** A note also keeps the warning shown on a row clipped for display. */
+export function shownNoteText(line: LogLine): string {
+  return shownText(line) + (line.text.length > limit ? " … (표시 길이 제한)" : "");
+}
+
 /** The time column in full: a narrow log hides the date and the zone. */
 export function shownTime(ts: string) {
   const stamp = ts

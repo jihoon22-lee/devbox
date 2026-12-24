@@ -81,6 +81,7 @@ export function NoteRow({
   gone,
   onForget,
   onChoose,
+  chosen,
   ...drag
 }: {
   path: string;
@@ -95,17 +96,25 @@ export function NoteRow({
   onForget?: () => void;
   /** The row is a choice: pressing it calls this instead of opening the note, and it has no menu. */
   onChoose?: () => void;
+  /** With `onChoose`: this row is the one chosen. */
+  chosen?: boolean;
 } & Pick<DOMAttributes<HTMLDivElement>, "onDragEnter" | "onDragOver" | "onDrop">) {
   const lost = useId();
   const second = useId();
   const where = folder || "보관함";
   return (
-    <div className={`${s.treeRow} ${s.noteRow}`} data-gone={gone || undefined} {...drag}>
+    <div
+      className={`${s.treeRow} ${s.noteRow}`}
+      data-gone={gone || undefined}
+      data-selected={chosen || undefined}
+      {...drag}
+    >
       <button
         type="button"
         className={s.treeButton}
         aria-label={`${title} ${where}`}
         aria-disabled={gone || undefined}
+        aria-pressed={chosen}
         aria-describedby={gone ? lost : snippet ? second : undefined}
         title={path}
         data-note={gone || onChoose ? undefined : path}
