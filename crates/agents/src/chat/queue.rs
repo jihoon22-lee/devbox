@@ -289,6 +289,7 @@ impl Ask<ChatQueue> {
                 QueueChange::Settle { .. } => Sends::Settled,
                 _ => Sends::Nothing,
             },
+            generation: p.generation,
             trust: p.trust.take(),
             act: Box::new(move |tx, chat, task, _| {
                 change(tx, chat, task, &p, features).map(|()| None)

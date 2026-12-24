@@ -376,7 +376,9 @@ impl Actor {
             .as_deref()
             .filter(|id| queue.iter().any(|row| row.id == *id))
             .map(str::to_owned);
-        let mut paused = record.paused;
+        // A request that is let through answers the folder's question, so that stop is over.
+        let lifted = |why: &PauseReason| *why == PauseReason::Trust && sends != Sends::Settled;
+        let mut paused = record.paused.filter(|why| !lifted(why));
         match sends {
             Sends::Nothing => return false,
             Sends::Now => direct = Some(String::new()),

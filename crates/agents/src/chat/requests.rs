@@ -179,6 +179,7 @@ impl Ask<()> {
     pub(super) fn respond(p: RespondRequest) -> Self {
         Ask {
             sends: Sends::Nothing,
+            generation: p.generation,
             trust: None,
             act: Box::new(move |tx, chat, _, linked| respond(tx, chat, &p, linked)),
             answer: Box::new(|_, _| Ok(())),
@@ -188,6 +189,7 @@ impl Ask<()> {
     pub(super) fn interrupt(p: InterruptChat) -> Self {
         Ask {
             sends: Sends::Nothing,
+            generation: p.generation,
             trust: None,
             act: Box::new(move |tx, chat, _, linked| interrupt(tx, chat, &p, linked)),
             answer: Box::new(|_, _| Ok(())),

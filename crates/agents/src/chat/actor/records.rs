@@ -48,6 +48,8 @@ pub(crate) struct Ask<T> {
     pub act: Box<Act>,
     pub answer: Box<Answered<T>>,
     pub sends: Sends,
+    /// The one the window saw.
+    pub generation: u32,
     /// The answer about the folder's settings files that came along.
     pub trust: Option<TrustAnswer>,
 }

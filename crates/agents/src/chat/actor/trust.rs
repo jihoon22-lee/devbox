@@ -35,6 +35,16 @@ impl Actor {
     /// Clears the way for the tool `ask` would open. What stands in it is told before anything is
     /// stored.
     pub(super) async fn way_for<T>(&mut self, mut ask: Ask<T>) -> Result<Ask<T>> {
+        let record = {
+            let (chat, _) = self.row().await?;
+            if chat.generation != ask.generation {
+                // Its own check refuses it, or answers what the same request stored before.
+                // Nobody is asked and nothing is opened for a window that saw another tool.
+                ask.sends = Sends::Nothing;
+                return Ok(ask);
+            }
+            chat.record
+        };
         let opens = self.off().await && self.opens(ask.sends).await;
         if ask.sends == Sends::Settled {
             if opens {
@@ -43,7 +53,7 @@ impl Actor {
             ask.sends = Sends::Nothing;
             return Ok(ask);
         }
-        let stopped = self.row().await?.0.record.paused == Some(PauseReason::Trust);
+        let stopped = record.paused == Some(PauseReason::Trust);
         if opens || stopped {
             self.trusted(ask.trust.take(), false).await?;
         }

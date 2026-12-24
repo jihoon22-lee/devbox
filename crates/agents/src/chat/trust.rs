@@ -6,6 +6,7 @@ use super::{
     apply::alert,
     launch::{LaunchError, call_tool, place},
     model::*,
+    queue::stop,
     store::{self as chats, ChatRow, FolderAnswer},
     wire::{TrustAnswer, TrustChoice},
     write::ChatWrite,
@@ -126,6 +127,12 @@ struct Found {
     names: BTreeSet<String>,
 }
 
+/// The folder that could not be read, and why.
+struct Unread {
+    folder: PathBuf,
+    kind: io::ErrorKind,
+}
+
 impl Found {
     fn look(
         tool: &dyn Tool,
@@ -133,19 +140,29 @@ impl Found {
         owner: &Path,
         home: &Path,
         command: &str,
-    ) -> io::Result<Self> {
-        let (work, owner) = (fs::canonicalize(work)?, fs::canonicalize(owner)?);
-        let id = FolderId::of(&owner)?.to_string();
-        let files = tool.trust_files(&place(&work, home, command))?;
-        let named = files.files.iter().map(|file| name(file, &work, &owner));
+    ) -> std::result::Result<Self, Unread> {
+        let of = |folder: &Path| {
+            let folder = folder.to_owned();
+            move |error: io::Error| Unread {
+                folder,
+                kind: error.kind(),
+            }
+        };
         // What is not UTF-8 could be neither stored nor passed on.
-        let named = named.collect::<Option<_>>().zip(owner.to_str());
-        let (names, owner) = named.ok_or(io::ErrorKind::InvalidData)?;
+        let odd = || io::Error::from(io::ErrorKind::InvalidData);
+        let real = fs::canonicalize(work).map_err(of(work))?;
+        let kept = fs::canonicalize(owner).map_err(of(owner))?;
+        let id = FolderId::of(&kept).map_err(of(owner))?.to_string();
+        let path = kept.to_str().ok_or_else(odd).map_err(of(owner))?.to_owned();
+        let looked = tool.trust_files(&place(&real, home, command));
+        let files = looked.map_err(of(work))?;
+        let named = files.files.iter().map(|file| name(file, &real, &kept));
+        let names = named.collect::<Option<_>>().ok_or_else(odd);
         Ok(Self {
-            owner: owner.to_owned(),
+            owner: path,
             id,
+            names: names.map_err(of(work))?,
             files,
-            names,
         })
     }
 
@@ -188,10 +205,13 @@ fn name(file: &Path, work: &Path, owner: &Path) -> Option<String> {
 }
 
 /// The daemon would open the tool by itself and nobody has answered for its folder: it waits, also
-/// with nothing in the queue, and is not tried again until the user goes on. Told once.
+/// with nothing in the queue, and is not tried again until the user goes on. Told once. A stop
+/// with an earlier reason stays as it is and is not told of: what waits there did not go on anyway.
 /// In a write that changes the task's state it comes after `apply`, which may take an alert away.
 pub(super) fn stop_for_trust(chat: &mut ChatRow, task: &mut AgentTask, at_ms: i64) {
-    if chat.record.paused.replace(PauseReason::Trust) != Some(PauseReason::Trust) {
+    let before = chat.record.paused;
+    stop(&mut chat.record, PauseReason::Trust);
+    if chat.record.paused != before {
         alert(
             task,
             "idle",
@@ -273,14 +293,14 @@ impl AgentsService {
         let (home, command) = (self.paths.home.clone(), open.command.to_owned());
         let until = Instant::now() + self.opening_limit();
         let look = move || Found::look(tool, &work, &owner, &home, &command);
-        let kind = match call_tool(until, look).await {
+        let (folder, kind) = match call_tool(until, look).await {
             Ok(Ok(found)) => return Ok(found),
-            Ok(Err(error)) => format!("{:?}", error.kind()),
-            Err(error) => format!("{error:?}"),
+            Ok(Err(unread)) => (unread.folder, format!("{:?}", unread.kind)),
+            Err(error) => (open.work.to_owned(), format!("{error:?}")),
         };
         tracing::warn!(kind, "the settings files of a folder were not read");
         Err(AgentsError::FolderInvalid {
-            path: open.work.display().to_string(),
+            path: folder.display().to_string(),
         }
         .into())
     }
@@ -328,8 +348,18 @@ impl AgentsService {
     ) -> std::result::Result<ChatRow, LaunchError> {
         let work = Path::new(&chat.record.folder);
         let permission = chat.record.opening.permission.as_deref();
+        let failed = |error: Fail<AgentsError>| {
+            // The text of either can name a folder.
+            let kind = match &error {
+                Fail::Domain(code) => code.to_string(),
+                Fail::Internal(_) => "internal".to_owned(),
+            };
+            let generation = chat.generation;
+            tracing::error!(agent = %task.id, generation, kind, "the last look at a folder failed");
+            LaunchError::refused()
+        };
         let trust = self.task_trust(task, work, permission, None, false).await;
-        let why = match trust.map_err(|_| LaunchError::refused())? {
+        let why = match trust.map_err(failed)? {
             Trust::Ready { settings, shown } => {
                 let stored = self
                     .chat_write(&task.id, chat.generation, move |_, chat, _| {
@@ -339,7 +369,8 @@ impl AgentsService {
                     .await;
                 return match stored {
                     Ok(ChatWrite::Done(chat)) => Ok(chat),
-                    _ => Err(LaunchError::refused()),
+                    Ok(_) => Err(LaunchError::refused()),
+                    Err(error) => Err(failed(error)),
                 };
             }
             Trust::Ask(ask) => OpenFailure::FolderFiles {

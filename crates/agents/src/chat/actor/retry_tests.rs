@@ -2,14 +2,23 @@
 
 use super::{
     super::{
-        model::{ChatProcess, ChatRecord, OpenTurn},
+        model::{
+            ChatProcess, ChatRecord, OpenTurn, PauseReason, QueuedInstruction, SubmitHow,
+            SubmitInstruction,
+        },
         test_fixture::Fixture,
     },
     Actor, ActorMessage, After, Sends, Watch,
 };
 use crate::chat::reopen::ReopenFor;
-use crate::{state::AgentState, store};
-use devbox_harness::adapter::TurnBy;
+use crate::{
+    model::{AgentsError, TaskLocation},
+    service::Result,
+    state::AgentState,
+    store,
+};
+use devbox_harness::adapter::{ChatContent, TurnBy};
+use devbox_protocol::Fail;
 use futures::FutureExt;
 use tokio::{
     sync::{mpsc, oneshot},
@@ -175,4 +184,80 @@ async fn a_loss_the_user_looks_at_raises_no_alert() {
         let task = f.svc.get("a").await.expect("task");
         assert_eq!(task.attention, None);
     }
+}
+
+/// A conversation whose tool is off and which waits for an answer about its folder.
+async fn stopped_for_trust(f: &Fixture) -> tempfile::TempDir {
+    let folder = conversation(f).await;
+    f.write("a", |_, chat, task| {
+        chat.record.process = ChatProcess::Off;
+        chat.record.paused = Some(PauseReason::Trust);
+        task.profile = "synth".into();
+        task.location = TaskLocation::Directory;
+        Ok(())
+    })
+    .await;
+    folder
+}
+
+/// Reserves an instruction as the window that saw generation 1.
+async fn reserve(actor: &mut Actor) -> Result<QueuedInstruction> {
+    let (reply, answered) = oneshot::channel();
+    let request = SubmitInstruction {
+        id: "a".into(),
+        request_id: "r".into(),
+        generation: 1,
+        content: ChatContent::Text { text: "go".into() },
+        how: SubmitHow::Queue,
+        trust: None,
+    };
+    actor.handle(ActorMessage::Submit { request, reply }).await;
+    answered.await.expect("answer")
+}
+
+#[tokio::test]
+async fn a_reservation_that_ends_a_trust_stop_opens_beside_no_other_process() {
+    let f = Fixture::new();
+    let _folder = stopped_for_trust(&f).await;
+    let mut actor = actor(&f);
+    let socket = actor.target(1).socket;
+    std::fs::create_dir_all(socket.parent().expect("parent")).expect("folder");
+    let listener = tokio::net::UnixListener::bind(&socket).expect("a host that says nothing");
+    let left = tokio::spawn(async move { while listener.accept().await.is_ok() {} });
+    let refused = reserve(&mut actor).await;
+    assert!(
+        matches!(refused, Err(Fail::Domain(AgentsError::OldProcess {}))),
+        "{refused:?}"
+    );
+    left.abort();
+    let row = f.row("a").await;
+    assert_eq!(row.generation, 1);
+    assert_eq!(row.record.paused, Some(PauseReason::Trust));
+    assert_eq!(f.dump("a").await.len(), 2, "no instruction");
+
+    // With nothing in the way the same reservation opens the next one.
+    let f = Fixture::new();
+    let _folder = stopped_for_trust(&f).await;
+    reserve(&mut self::actor(&f)).await.expect("stored");
+    assert_eq!(f.row("a").await.generation, 2);
+}
+
+#[tokio::test]
+async fn a_repeated_request_of_an_older_generation_gets_what_it_stored() {
+    let f = Fixture::new();
+    let _folder = stopped_for_trust(&f).await;
+    let mut actor = actor(&f);
+    let first = reserve(&mut actor).await.expect("stored");
+    // The tool of the second generation came and went.
+    let gone = f.svc.chat_write("a", 2, |_, chat, task| {
+        chat.record.failure = None;
+        chat.record.paused = None;
+        chat.record.process = ChatProcess::Off;
+        task.state = AgentState::Idle;
+        Ok(())
+    });
+    gone.await.expect("owned write");
+    let again = reserve(&mut actor).await.expect("the same");
+    assert_eq!((again.id, again.at_ms), (first.id, first.at_ms));
+    assert_eq!(f.row("a").await.generation, 2);
 }

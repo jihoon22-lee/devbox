@@ -236,6 +236,7 @@ impl Ask<QueuedInstruction> {
                 SubmitHow::Queue => Sends::Reserved,
                 SubmitHow::Steer { .. } => Sends::Nothing,
             },
+            generation: p.generation,
             trust: p.trust.take(),
             act: Box::new(move |tx, chat, task, linked| {
                 submit(tx, chat, task, &p, features, linked)

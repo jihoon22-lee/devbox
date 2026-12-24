@@ -504,19 +504,25 @@ async fn a_folder_that_cannot_be_read_is_refused() {
 
 #[tokio::test]
 async fn an_opening_of_the_daemon_that_needs_an_answer_is_told_once() {
-    let f = Fixture::new();
-    f.chat("a", AgentState::Idle).await;
-    let (seq, alert) = f
-        .write("a", |_, chat, task| {
-            // The reservations may have stopped before, for another reason.
-            chat.record.paused = Some(PauseReason::User);
-            stop_for_trust(chat, task, 5);
-            stop_for_trust(chat, task, 6);
-            Ok((task.activity_seq, task.attention.clone()))
-        })
-        .await;
-    assert_eq!(f.row("a").await.record.paused, Some(PauseReason::Trust));
-    let alert = alert.expect("alert");
-    assert_eq!((alert.kind.as_str(), alert.at_ms, seq), ("idle", 5, 1));
-    assert_eq!(alert.message, "폴더의 도구 설정을 확인해야 이어 갑니다");
+    use PauseReason::{Returned, Trust, User};
+    // As for every other stop, only what came back gives way to a later reason.
+    for (before, after) in [(None, Trust), (Some(Returned), Trust), (Some(User), User)] {
+        let f = Fixture::new();
+        f.chat("a", AgentState::Idle).await;
+        let (seq, alert) = f
+            .write("a", move |_, chat, task| {
+                chat.record.paused = before;
+                stop_for_trust(chat, task, 5);
+                stop_for_trust(chat, task, 6);
+                Ok((task.activity_seq, task.attention.clone()))
+            })
+            .await;
+        assert_eq!(f.row("a").await.record.paused, Some(after), "{before:?}");
+        let told = alert.map(|alert| (alert.kind, alert.message, alert.at_ms));
+        let expected = (after == Trust).then(|| {
+            let message = "폴더의 도구 설정을 확인해야 이어 갑니다";
+            ("idle".to_owned(), message.to_owned(), 5)
+        });
+        assert_eq!((told, seq), (expected, u64::from(after == Trust)));
+    }
 }

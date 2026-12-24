@@ -10,6 +10,7 @@ pub mod chat;
 pub mod codex;
 pub mod hosts;
 pub mod runtime;
+pub mod trust;
 
 pub struct ChildGuard(pub Child);
 impl Drop for ChildGuard {

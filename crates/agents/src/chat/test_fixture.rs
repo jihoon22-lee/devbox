@@ -3,7 +3,10 @@
 use super::model::*;
 use super::store::{self as chats, ChatRow, ReadChat};
 use super::*;
-use crate::{model::*, service::AgentsService, state::AgentState, store, tracker::Binding};
+use crate::{
+    model::*, profile::ToolProfile, service::AgentsService, state::AgentState, store,
+    tracker::Binding,
+};
 use devbox_core::{Db, Env, Hub, Instance, Migration, Paths};
 use devbox_harness::model::ChatItemBody;
 use devbox_projects::ProjectsService;
@@ -72,7 +75,7 @@ impl Fixture {
             paths,
             projects,
             terminal,
-            vec![],
+            vec![synth()],
             crate::AgentRuntime {
                 devbox_bin: "/owned/devbox".into(),
                 use_scope: false,
@@ -172,6 +175,14 @@ impl Fixture {
             .await
             .expect("dump")
     }
+}
+
+/// The profile of a tool that a conversation can be opened with, in so far as there is one.
+fn synth() -> ToolProfile {
+    serde_json::from_value(json!({
+        "id":"synth","label":"synth","command":"synthetic","hooks":"synthetic"
+    }))
+    .expect("owned profile")
 }
 
 pub(super) fn task(id: &str, mode: &str, state: AgentState) -> AgentTask {
