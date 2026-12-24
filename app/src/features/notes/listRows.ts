@@ -14,18 +14,32 @@ export type ListRow =
 export interface ListInput {
   items: TreeItem[];
   tree: TreeRow[];
-  /** The tree is read to the end, not cut and not incomplete: only then is a path that is not in it gone. */
-  whole: boolean;
+  /** The listed paths known to be gone (`lostPaths`). */
+  lost: ReadonlySet<string>;
   favorites: string[];
   recent: string[];
   closed: ReadonlySet<ListGroup>;
   allRecent: boolean;
 }
 
+/**
+ * The listed paths a whole tree does not show. `undefined` while the tree cannot tell: not there, being
+ * read, cut, or incomplete.
+ */
+export function lostPaths(
+  tree: { items: TreeItem[]; truncated: boolean; incomplete: boolean } | undefined,
+  reading: boolean,
+  listed: string[],
+): ReadonlySet<string> | undefined {
+  if (!tree || reading || tree.truncated || tree.incomplete) return undefined;
+  const files = new Set(tree.items.filter((item) => !item.dir).map((item) => item.path));
+  return new Set(listed.filter((path) => !files.has(path)));
+}
+
 const FEW_RECENT = 5;
 const LABEL = { favorites: "즐겨찾기", recent: "최근", folders: "폴더" } as const;
 
-export function listRows({ items, tree, whole, favorites, recent, closed, allRecent }: ListInput): ListRow[] {
+export function listRows({ items, tree, lost, favorites, recent, closed, allRecent }: ListInput): ListRow[] {
   const folders: ListRow[] = tree.map((row) => ({ kind: "tree", ...row }));
   if (!favorites.length && !recent.length) return folders;
   const titles = new Map(items.filter((item) => !item.dir).map((item) => [item.path, item.title.trim()]));
@@ -35,7 +49,7 @@ export function listRows({ items, tree, whole, favorites, recent, closed, allRec
     path,
     title: titles.get(path) || stem(path),
     folder: folderOf(path),
-    gone: whole && !titles.has(path),
+    gone: lost.has(path),
   });
   const group = (id: ListGroup, rows: ListRow[]): ListRow[] => [
     { kind: "group", id, label: LABEL[id], open: !closed.has(id) },

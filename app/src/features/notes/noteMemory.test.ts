@@ -17,6 +17,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** `useVaultNotes` of the vault `/v`. */
+function hook() {
+  const wire = new NotesWire();
+  wire.handlers["system.info"] = () => ({ notesVaultReal: "/v" });
+  const wrapper = ({ children }: { children: ReactNode }) =>
+    createElement(RpcProvider, { client: wire.client, children });
+  return { wire, ...renderHook(() => useVaultNotes(), { wrapper }) };
+}
+
 test("two vaults do not mix", () => {
   noteMemory.favorite("/a", "plan.md", true);
   noteMemory.opened("/b", "today.md");
@@ -52,7 +61,7 @@ test("a move under another root changes nothing", () => {
   expect(of("/v").favorites).toEqual(["a.md"]);
 });
 
-test("a version that is not known is neither read nor written over", () => {
+test("a version that is not known is neither read nor written over", async () => {
   const newer = JSON.stringify({ version: 2, vaults: { "/v": { favorites: ["a.md"], recent: [] } } });
   seed(newer);
   noteMemory.opened("/v", "b.md");
@@ -60,6 +69,9 @@ test("a version that is not known is neither read nor written over", () => {
   noteMemory.forget("/v", "a.md");
   noteMemory.moved("/v", noteKey("a.md"), noteKey("c.md"));
   expect(localStorage.getItem(KEY)).toBe(newer);
+  const { result, wire } = hook();
+  await waitFor(() => expect(wire.requests("system.info")).toHaveLength(1));
+  await waitFor(() => expect(result.current).toEqual({ vault: "/v", favorites: [], recent: [] }));
 });
 
 test("text that is not JSON starts from nothing, and only broken entries are dropped", () => {
@@ -107,12 +119,8 @@ test("a popout writes nothing", () => {
 });
 
 test("the lists are those of the vault the daemon names, and follow this and other windows", async () => {
-  const wire = new NotesWire();
-  wire.handlers["system.info"] = () => ({ notesVaultReal: "/v" });
   seed({ version: 1, vaults: { "/v": { favorites: ["a.md"], recent: [] } } });
-  const wrapper = ({ children }: { children: ReactNode }) =>
-    createElement(RpcProvider, { client: wire.client, children });
-  const { result } = renderHook(() => useVaultNotes(), { wrapper });
+  const { result } = hook();
   expect(result.current).toEqual({ favorites: [], recent: [] });
   await waitFor(() => expect(result.current).toEqual({ vault: "/v", favorites: ["a.md"], recent: [] }));
   act(() => noteMemory.opened("/v", "b.md"));

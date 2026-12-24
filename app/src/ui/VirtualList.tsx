@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
+import { type ReactNode, type RefObject, useCallback, useLayoutEffect, useRef } from "react";
 import s from "./VirtualList.module.css";
 
 export function VirtualList<T>({
@@ -30,13 +30,15 @@ export function VirtualList<T>({
   itemKey?: (item: T) => string;
 }) {
   const parent = useRef<HTMLDivElement>(null);
+  // The virtualizer measures every row again when this function changes.
+  const getItemKey = useCallback((index: number) => itemKey!(items[index]!), [items, itemKey]);
   const virtual = useVirtualizer({
     count: items.length,
     getScrollElement: () => parent.current,
     estimateSize: () => rowHeight,
     overscan: 8,
     initialRect: { width: 800, height: 320 },
-    ...(itemKey ? { getItemKey: (index: number) => itemKey(items[index]!) } : {}),
+    ...(itemKey ? { getItemKey } : {}),
   });
   useLayoutEffect(() => {
     if (follow && items.length) virtual.scrollToIndex(items.length - 1, { align: "end" });

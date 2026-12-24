@@ -100,7 +100,7 @@ export function NoteRow({
   const second = useId();
   const where = folder || "보관함";
   return (
-    <div className={s.treeRow} data-gone={gone || undefined} {...drag}>
+    <div className={`${s.treeRow} ${s.noteRow}`} data-gone={gone || undefined} {...drag}>
       <button
         type="button"
         className={s.treeButton}

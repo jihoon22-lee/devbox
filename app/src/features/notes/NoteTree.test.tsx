@@ -1,9 +1,11 @@
-import { cleanup, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcError } from "../../rpc/client";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { NoteTree } from "./NoteTree";
+import { noteMemory } from "./noteMemory";
+import { noteKey } from "./notePaths";
 import { NotesWire } from "./test-wire";
 import { useNoteList } from "./useNoteList";
 
@@ -133,4 +135,72 @@ test("an incomplete reading says so, and the empty change that ends it reads the
   wire.emit("notes.changed", { rev: "2", paths: [] });
   await screen.findByText("노트가 없습니다");
   expect(screen.queryByText("노트를 읽는 중이거나 읽지 못한 폴더가 있습니다.")).toBeNull();
+});
+
+/** A stored favourite that the tree does not list. */
+function favouriteOf(path: string, tree: () => unknown) {
+  const wire = new NotesWire();
+  wire.handlers["system.info"] = () => ({ notesVaultReal: "/v" });
+  wire.handlers["notes.tree"] = tree;
+  localStorage.setItem(
+    "devbox.notes",
+    JSON.stringify({ version: 1, vaults: { "/v": { favorites: [path], recent: [] } } }),
+  );
+  show(wire);
+  return wire;
+}
+const page = (rev: string, paths: string[], more: object = {}) => ({
+  rev,
+  items: paths.map((path) => ({ path, dir: false, title: "" })),
+  nextCursor: null,
+  truncated: false,
+  incomplete: false,
+  ...more,
+});
+const never = () => new Promise(() => {});
+const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 20)));
+
+test.each([
+  ["was cut", () => page("1", ["a.md"], { truncated: true })],
+  ["is incomplete", () => page("1", ["a.md"], { incomplete: true })],
+  ["is still being read", never],
+])("a favourite is not called lost while the tree %s", async (_name, tree) => {
+  const wire = favouriteOf("far.md", tree);
+  const row = await screen.findByRole("button", { name: "far 보관함" });
+  await waitFor(() => expect(wire.requests("notes.tree")).toHaveLength(1));
+  await settle();
+  expect(row).not.toHaveAttribute("aria-disabled");
+  expect(screen.queryByRole("button", { name: "목록에서 빼기" })).toBeNull();
+});
+
+test("a lost favourite stays lost while the tree is read again, until a whole tree shows it", async () => {
+  let answer = () => page("1", ["a.md"]) as unknown;
+  let finish = (_page: unknown) => {};
+  const wire = favouriteOf("far.md", () => answer());
+  const row = await screen.findByRole("button", { name: "far 보관함" });
+  await waitFor(() => expect(row).toHaveAttribute("aria-disabled", "true"));
+  const forget = screen.getByRole("button", { name: "목록에서 빼기" });
+  forget.focus();
+  answer = () =>
+    new Promise((done) => {
+      finish = done;
+    });
+  wire.emit("notes.changed", { rev: "2", paths: ["a.md"] });
+  await waitFor(() => expect(wire.requests("notes.tree")).toHaveLength(2));
+  await settle();
+  expect(row).toHaveAttribute("aria-disabled", "true");
+  expect(forget).toHaveFocus();
+  act(() => finish(page("2", ["a.md", "far.md"])));
+  await waitFor(() => expect(row).not.toHaveAttribute("aria-disabled"));
+});
+
+test("a favourite that was just renamed is not called lost by the tree read before", async () => {
+  favouriteOf("old.md", () => page("1", ["old.md"]));
+  await screen.findByRole("button", { name: "old 보관함" });
+  await settle();
+  // The daemon says the note moved before the changed tree arrives.
+  act(() => noteMemory.moved("/v", noteKey("old.md"), noteKey("new.md")));
+  const row = screen.getByRole("button", { name: "new 보관함" });
+  expect(row).not.toHaveAttribute("aria-disabled");
+  expect(screen.queryByRole("button", { name: "목록에서 빼기" })).toBeNull();
 });

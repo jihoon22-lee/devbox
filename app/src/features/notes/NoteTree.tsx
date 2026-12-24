@@ -16,6 +16,7 @@ import s from "./notes.module.css";
 import { RenameDialog } from "./RenameDialog";
 import { renameNote } from "./renameStatus";
 import { type TreeRow, treeRows } from "./treeRows";
+import { useLostPaths } from "./useLostPaths";
 import { flipped, useNoteList } from "./useNoteList";
 import { useNoteTree } from "./useNoteTree";
 
@@ -48,18 +49,19 @@ export function NoteTree() {
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [startAt, setStartAt] = useState<{ index: number }>();
   const items = tree.data?.items;
+  const lost = useLostPaths(tree.data, tree.isFetching, vault, [...favorites, ...recent]);
   const rows = useMemo(
     () =>
       listRows({
         items: items ?? [],
         tree: treeRows(items ?? [], collapsed),
-        whole: !!tree.data && !tree.isFetching && !tree.data.truncated && !tree.data.incomplete,
+        lost,
         favorites,
         recent,
         closed,
         allRecent,
       }),
-    [items, tree.data, tree.isFetching, collapsed, favorites, recent, closed, allRecent],
+    [items, lost, collapsed, favorites, recent, closed, allRecent],
   );
 
   useEffect(() => {

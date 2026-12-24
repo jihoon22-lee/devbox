@@ -124,6 +124,7 @@
   box-shadow: var(--focus-ring);
 }
 .treeLabel {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -133,11 +134,32 @@
   color: var(--fg-muted);
   font-weight: 600;
 }
+/* A virtual row grows with its text: this one takes the width of the list, and title and path are cut. */
+.noteRow {
+  width: 0;
+  min-width: 100%;
+}
+.noteRow svg {
+  flex-shrink: 0;
+}
+/* A short title stays whole; a long one leaves the path a part of the row. */
+.noteRow .treeLabel {
+  flex-shrink: 0;
+  max-width: 60%;
+}
+/* Beside [목록에서 빼기] there is less room: the title gives way too. */
+.noteRow[data-gone] .treeLabel {
+  flex-shrink: 1;
+}
 .where {
-  margin-left: auto;
+  flex: 1 1 0;
+  min-width: 0;
   padding-left: var(--space-2);
+  overflow: hidden;
+  text-align: right;
   color: var(--fg-muted);
   font-size: var(--text-xs);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .lost {

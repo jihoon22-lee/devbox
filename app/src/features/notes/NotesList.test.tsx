@@ -55,18 +55,23 @@ test("a vanished favourite opens nothing, not even the note of the same title", 
 });
 
 test("reveal opens the closed folders, selects the folder and scrolls to its row", async () => {
+  // Three rows of room, so that the offset tells which row is put at the top.
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(84);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(84);
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(260);
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(1000);
   const scrolled = vi.fn();
   Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: scrolled });
   lists([], ["a/plan.md"]);
   useNoteList.setState({ tab: "tags", collapsed: new Set(["b", "b/deep"]), query: "q", closed: new Set(["folders"]) });
   showNotes(wire);
   act(() => useNoteList.getState().reveal("b/deep"));
-  const folder = await screen.findByRole("button", { name: "deep" });
-  expect(folder).toHaveAttribute("aria-current", "true");
-  expect(screen.getByRole("button", { name: "Deep" })).toBeVisible();
+  // Above `b/deep`: three group heads, one recent note, then `a`, its note and `b`.
+  await waitFor(() => expect(scrolled).toHaveBeenCalledWith(expect.objectContaining({ top: 7 * 28 })));
   expect(useNoteList.getState().query).toBe("");
-  await waitFor(() => expect(scrolled).toHaveBeenCalled());
   expect(newNoteFolder()).toBe("b/deep");
+  expect(useNoteList.getState().collapsed.size).toBe(0);
+  expect(useNoteList.getState().closed.size).toBe(0);
   Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
 });
 

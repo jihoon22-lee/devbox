@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { TreeItem } from "../../rpc/gen/rpc";
-import { type ListInput, listRows } from "./listRows";
+import { type ListInput, listRows, lostPaths } from "./listRows";
 import { treeRows } from "./treeRows";
 
 const items: TreeItem[] = [
@@ -11,7 +11,7 @@ const tree = treeRows(items, new Set());
 const input = (more: Partial<ListInput> = {}): ListInput => ({
   items,
   tree,
-  whole: true,
+  lost: new Set(["gone.md"]),
   favorites: ["운영/장애/plan.md", "gone.md"],
   recent: ["a.md"],
   closed: new Set(),
@@ -38,9 +38,14 @@ test("favourites, recent and folders come in three groups", () => {
   expect(rows.slice(-tree.length)).toEqual(tree.map((row) => ({ kind: "tree", ...row })));
 });
 
-test("a tree that is cut, still being read or incomplete marks nothing as gone", () => {
-  // `whole` is false in all three cases.
-  expect(notes(listRows(input({ whole: false }))).filter((row) => row.gone)).toEqual([]);
+test("a tree that is cut, still being read or incomplete tells nothing about what is gone", () => {
+  const listed = ["gone.md", "a.md"];
+  const read = { items, truncated: false, incomplete: false };
+  expect(lostPaths(read, false, listed)).toEqual(new Set(["gone.md"]));
+  expect(lostPaths(undefined, false, listed)).toBeUndefined();
+  expect(lostPaths(read, true, listed)).toBeUndefined();
+  expect(lostPaths({ ...read, truncated: true }, false, listed)).toBeUndefined();
+  expect(lostPaths({ ...read, incomplete: true }, false, listed)).toBeUndefined();
 });
 
 test("with both lists empty the rows are those of the tree alone", () => {
