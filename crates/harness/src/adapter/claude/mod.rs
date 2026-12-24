@@ -1,6 +1,7 @@
 //! Claude Code: JSON lines over pipes, one conversation per process.
 
 mod command;
+mod config;
 mod git;
 mod guard;
 mod items;
@@ -10,6 +11,7 @@ mod questions;
 mod requests;
 mod results;
 mod settings;
+mod tool;
 pub mod trust;
 mod turn;
 mod wire;
@@ -37,18 +39,17 @@ mod trust_text_tests;
 #[cfg(test)]
 mod turn_tests;
 
+use config::config_folder;
+
 use super::{
-    Adapter, ChatCommand, ChatFeatures, ChatWork, Command, Event, FolderSettings, Input, Open,
-    OpenFailure, Place, ProcessStep, Saved, Step, Stream, Support, SupportItem, TokenCount, Tool,
-    TrustFiles, WriteKind, Writes,
+    Adapter, ChatCommand, ChatWork, Command, Event, Input, Open, OpenFailure, ProcessStep, Saved,
+    Step, Stream, TokenCount, WriteKind, Writes,
 };
 use crate::model::text::{clean, cut_end, mend_surrogates};
-use crate::model::{Applies, ChatItemBody, NoticeCode, NoticeLevel, PermissionChoice, SettingKey};
+use crate::model::{ChatItemBody, NoticeCode, NoticeLevel};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::io;
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const VERSION: u32 = 1;
@@ -57,96 +58,7 @@ pub const CLAUDE_MIN_VERSION: &str = "2.1.357";
 const MAX_STDERR: usize = 4 * 1024;
 /// For a text of the tool in an event.
 const MAX_MESSAGE: usize = 4 * 1024;
-/// Each `Yes` was seen in a recorded trace of `CLAUDE_MIN_VERSION`.
-const SUPPORT: [(SupportItem, Support); 11] = {
-    use Support::{Unknown, Yes};
-    use SupportItem::*;
-    [
-        (Approval, Yes),
-        (Question, Yes),
-        (Interrupt, Yes),
-        (Steer, Yes),
-        (Resume, Yes),
-        (History, Yes),
-        (Commands, Yes),
-        (Context, Yes),
-        (Compact, Yes),
-        (Work, Yes),
-        (Delegation, Unknown),
-    ]
-};
-
 pub struct Claude;
-
-impl Tool for Claude {
-    fn support(&self) -> &'static [(SupportItem, Support)] {
-        &SUPPORT
-    }
-
-    fn features(&self) -> ChatFeatures {
-        ChatFeatures {
-            steer: true,
-            compact: true,
-            slash_text: true,
-            work: true,
-        }
-    }
-
-    fn recall(&self, open: &mut Open, place: &Place<'_>) -> io::Result<()> {
-        past::recall(open, place)
-    }
-
-    fn arguments(&self, open: &Open) -> Vec<String> {
-        open::arguments(open)
-    }
-
-    fn trust_files(&self, place: &Place<'_>) -> io::Result<TrustFiles> {
-        trust::files(place)
-    }
-
-    /// The mode we pass wins over the folder, the user's settings and the profile's command.
-    fn permissions(
-        &self,
-        _trust: FolderSettings,
-        _shown: &[PathBuf],
-        _command: &str,
-    ) -> Vec<PermissionChoice> {
-        open::CHOICES
-            .iter()
-            .map(|choice| PermissionChoice {
-                value: choice.value.into(),
-                label: choice.label.into(),
-                note: choice.note.into(),
-            })
-            .collect()
-    }
-
-    fn applies(&self, key: SettingKey, value: Option<&str>) -> Applies {
-        match (key, value) {
-            (SettingKey::Permission, None | Some("bypassPermissions")) => Applies::Reopen,
-            _ => Applies::ByItself,
-        }
-    }
-
-    fn resume_proven(&self) -> Option<&'static str> {
-        None
-    }
-
-    fn open(&self, open: Open) -> Box<dyn Adapter> {
-        Box::new(Session(State {
-            open,
-            ..State::default()
-        }))
-    }
-
-    fn load(&self, saved: &Saved) -> Option<Box<dyn Adapter>> {
-        if saved.version != VERSION {
-            return None;
-        }
-        let state = serde_json::from_str(&saved.state).ok()?;
-        Some(Box::new(Session(state)))
-    }
-}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -532,65 +444,4 @@ impl Adapter for Session {
             state,
         }
     }
-}
-
-/// The folder Claude Code keeps its settings and histories in: named in the profile's command,
-/// else `$CLAUDE_CONFIG_DIR`, else `~/.claude`. `None` when that is not an absolute path we can
-/// read.
-fn config_folder(place: &Place<'_>) -> Option<PathBuf> {
-    const NAMED: &str = "CLAUDE_CONFIG_DIR=";
-    let command = place.command;
-    let named = command
-        .match_indices(NAMED)
-        .filter(|(at, _)| {
-            !command[..*at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
-        })
-        .last();
-    let folder = match named {
-        Some((at, _)) => spelled(&command[at + NAMED.len()..], place.home)?,
-        None => (place.var)("CLAUDE_CONFIG_DIR")
-            .map_or_else(|| place.home.join(".claude"), PathBuf::from),
-    };
-    folder.is_absolute().then_some(folder)
-}
-
-/// The path written at the start of `rest`, up to the end of that shell word. `None` when a shell
-/// would do more to it than put the home folder in front: we do not guess.
-fn spelled(rest: &str, home: &Path) -> Option<PathBuf> {
-    let mut open = None;
-    let end = rest.find(|c| match open {
-        Some(quote) => {
-            if c == quote {
-                open = None;
-            }
-            false
-        }
-        None if c == '\'' || c == '"' => {
-            open = Some(c);
-            false
-        }
-        None => " \t\n;&|".contains(c),
-    });
-    let word = &rest[..end.unwrap_or(rest.len())];
-    let (quote, value) = ['\'', '"']
-        .into_iter()
-        .find_map(|quote| {
-            let inside = word.strip_prefix(quote)?.strip_suffix(quote)?;
-            Some((Some(quote), inside))
-        })
-        .unwrap_or((None, word));
-    let below = [
-        ("~/", quote.is_none()),
-        ("$HOME/", quote != Some('\'')),
-        ("${HOME}/", quote != Some('\'')),
-    ]
-    .into_iter()
-    .find_map(|(start, replaced)| value.strip_prefix(start).filter(|_| replaced));
-    if below.unwrap_or(value).contains(['$', '`', '\\', '\'', '"']) {
-        return None;
-    }
-    Some(match below {
-        Some(below) => home.join(below.trim_start_matches('/')),
-        None => PathBuf::from(value),
-    })
 }
