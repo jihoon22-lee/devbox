@@ -61,7 +61,7 @@ pub(crate) fn render_reading(
     while text.contains(&nonce) {
         nonce = uuid::Uuid::new_v4().simple().to_string();
     }
-    let marked = within_budget(load_image, budget, |load, pictures| {
+    let marked = within_budget(load_image, budget, until, |load, pictures| {
         let events = mark(text, base, events, &wiki, Some(&nonce), until);
         draw(events, load, pictures, Some(&nonce), budget.total, until)
     })?;
@@ -69,7 +69,7 @@ pub(crate) fn render_reading(
         return Ok(marked);
     }
     // An unclosed `<title>` and the like turned the marks into text: draw without them.
-    within_budget(load_image, budget, |load, pictures| {
+    within_budget(load_image, budget, until, |load, pictures| {
         let events = parse(&text[base..], base, &Wiki::new(), until);
         let events = mark(text, base, events, &Wiki::new(), None, until);
         draw(events, load, pictures, None, budget.total, until)

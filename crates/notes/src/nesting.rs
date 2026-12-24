@@ -6,13 +6,13 @@ use crate::pace::{PIECE, Until, pieces};
 use crate::render::{MAX_NESTING, OverBudget};
 use html5ever::interface::tree_builder::{ElementFlags, NodeOrText, QuirksMode, TreeSink};
 use html5ever::tendril::{StrTendril, TendrilSink};
-use html5ever::{Attribute, ExpandedName, QualName, driver, local_name, ns};
+use html5ever::{Attribute, ExpandedName, Parser, QualName, driver, local_name, ns};
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// Elements open at once, the one that holds the innermost text included. Approximate once
-/// the parser has moved nodes about.
+/// Elements open at once, the one that holds the innermost text included. Never counted
+/// too few; too many for some of what the parser has moved about.
 const MAX_DEPTH: usize = MAX_NESTING + 1;
 /// What is built, each element, text and comment with its weight below. The parser makes
 /// formatting elements again in every cell and paragraph, so the size of the note does not
@@ -26,10 +26,7 @@ const TEXT: usize = 64;
 /// [`OverBudget`] when `html` nests too deep, would have too much built, or `until` passes
 /// while it is read.
 pub(crate) fn check(html: &str, until: Until) -> Result<(), OverBudget> {
-    // As `ammonia` parses: a fragment in a `<div>`.
-    let name = QualName::new(None, ns!(html), local_name!("div"));
-    let mut parser =
-        driver::parse_fragment(Sink::default(), Default::default(), name, Vec::new(), false);
+    let mut parser = parser();
     for piece in pieces(html, PIECE) {
         until.check()?;
         parser.process(piece.into());
@@ -41,11 +38,18 @@ pub(crate) fn check(html: &str, until: Until) -> Result<(), OverBudget> {
     Ok(())
 }
 
+/// As `ammonia` parses: a fragment in a `<div>`.
+fn parser() -> Parser<Sink> {
+    let name = QualName::new(None, ns!(html), local_name!("div"));
+    driver::parse_fragment(Sink::default(), Default::default(), name, Vec::new(), false)
+}
+
 type Node = Rc<Element>;
 
 struct Element {
     name: QualName,
-    /// Below the document; 0 until placed.
+    /// Below the document; 0 until placed. A move takes an element higher up, never deeper,
+    /// so for what it holds, which is not counted again, this is an upper bound.
     depth: Cell<usize>,
     template: Option<Node>,
     integration_point: bool,
@@ -146,6 +150,12 @@ impl TreeSink for Sink {
     }
 
     fn append(&self, parent: &Node, child: NodeOrText<Node>) {
+        // An element that moves gets its new parents before those are placed themselves.
+        if let NodeOrText::AppendNode(node) = &child
+            && parent.depth.get() == 0
+        {
+            parent.depth.set(node.depth.get().saturating_sub(1));
+        }
         self.put(parent.depth.get() + 1, &child);
     }
 
@@ -161,9 +171,8 @@ impl TreeSink for Sink {
         }
     }
 
-    fn remove_from_parent(&self, target: &Node) {
-        target.depth.set(0);
-    }
+    /// Only to be put elsewhere right after, for which the depth it had is needed.
+    fn remove_from_parent(&self, _: &Node) {}
 
     fn reparent_children(&self, _: &Node, _: &Node) {}
 
@@ -181,5 +190,59 @@ impl TreeSink for Sink {
 
     fn is_mathml_annotation_xml_integration_point(&self, target: &Node) -> bool {
         target.integration_point
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn counted(html: &str) -> usize {
+        let mut parser = parser();
+        parser.process(html.into());
+        parser.tokenizer.sink.sink.deepest.get()
+    }
+
+    /// How deep the sanitizer's own tree of `html` is, read from what it writes of it: it
+    /// keeps every element here, and each is one that is closed.
+    fn built(html: &str) -> usize {
+        let mut builder = ammonia::Builder::default();
+        let written = builder.add_tags(["form"]).clean(html).to_string();
+        let (mut depth, mut deepest) = (0_usize, 0);
+        for tag in written.split('<').skip(1) {
+            if tag.starts_with('/') {
+                depth -= 1;
+            } else {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+        }
+        deepest
+    }
+
+    #[test]
+    fn elements_the_parser_moves_are_never_counted_too_high_up() {
+        for (unit, deep) in [
+            ("<a><b><div></a>", 61),
+            ("<b><i><u><div></b>", 91),
+            ("<a><b><i><u><s><div></a>", 121),
+            ("<u><h1><h1><a>", 61),
+            ("<i><p><b><div></i></p>", 61),
+            ("<b><i><code><em><u><div><p></b></i>", 47),
+            ("<table><b><i><div></b>", 6),
+            // What is moved again and again does not go deeper by it.
+            ("<form><a></form>", 2),
+            ("<b><p></b>", 2),
+        ] {
+            assert_eq!(built(&unit.repeat(30)), deep, "{unit}");
+            for times in [1, 2, 30] {
+                let html = unit.repeat(times);
+                let (counted, built) = (counted(&html), built(&html));
+                assert!(
+                    (built..=2 * built).contains(&counted),
+                    "{unit} x{times}: {counted} of {built}"
+                );
+            }
+        }
     }
 }

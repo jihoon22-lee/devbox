@@ -383,7 +383,7 @@ pub fn render_bounded(
     budget: Budget,
 ) -> Result<(String, Vec<String>), OverBudget> {
     let until = Until::within(budget.time);
-    within_budget(load_image, budget, |load, pictures| {
+    within_budget(load_image, budget, until, |load, pictures| {
         let parser = Parser::new_ext(body, OPTIONS);
         let (events, mermaid) = events_of(until.paced(parser), load);
         let mut builder = sanitizer();
@@ -394,10 +394,12 @@ pub fn render_bounded(
     })
 }
 
-/// Runs `render` with the image budget, then fits its output into the response budget.
+/// Runs `render` with the image budget, then fits its output into the response budget, all
+/// before `until` passes.
 pub(crate) fn within_budget(
     load_image: &dyn Fn(&str) -> ImageResult,
     budget: Budget,
+    until: Until,
     render: impl FnOnce(
         &dyn Fn(&str) -> ImageResult,
         Arc<Pictures>,
@@ -428,6 +430,7 @@ pub(crate) fn within_budget(
         if size <= budget.total {
             break;
         }
+        until.check()?;
         size -= escaped_len(&mermaid[idx]);
         mermaid[idx].clear();
         let from = format!(r#"<div class="mermaid-block" data-idx="{idx}"></div>"#);

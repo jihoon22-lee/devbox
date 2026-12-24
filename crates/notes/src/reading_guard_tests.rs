@@ -4,7 +4,7 @@ use crate::links::parse_wikilinks;
 use crate::nesting::check;
 use crate::pace::Until;
 use crate::reading::render_reading;
-use crate::render::{Budget, ImageResult, MAX_NESTING, render_bounded};
+use crate::render::{Budget, ImageResult, MAX_NESTING, render_bounded, within_budget};
 use std::time::{Duration, Instant};
 
 /// Time enough that only depth and size can refuse, however slow the build and the machine.
@@ -118,6 +118,10 @@ fn tags_the_parser_ignores_or_reorders_do_not_hide_depth() {
     ] {
         refused(format!("{}\n", unit.repeat(300)));
     }
+    // Each `<div>` moves into a new `<b>`, which is not placed itself yet.
+    for times in [300, 7_500] {
+        refused(format!("{}\n", "<a><b><div></a>".repeat(times)));
+    }
     refused("</span><hr><span>\n\n".repeat(300));
     refused(format!(
         "<svg></svg>\n{}",
@@ -185,6 +189,26 @@ fn a_costly_note_takes_no_longer_than_its_time() {
             assert!(took < Duration::from_secs(10), "{what}: {took:?}");
         }
     }
+}
+
+/// Each diagram trimmed goes over the whole answer again, and an empty one gives nothing back.
+#[test]
+fn trimming_diagrams_takes_no_longer_than_the_time() {
+    let blocks = 8_000;
+    let html: String = (0..blocks)
+        .map(|idx| format!("<div class=\"mermaid-block\" data-idx=\"{idx}\"></div>\n"))
+        .collect();
+    let tight = Budget {
+        total: html.len(),
+        ..budget(Duration::from_millis(50))
+    };
+    // Of this thread's own time. All the blocks take several times this, in any build.
+    let enough = Until::within(Duration::from_secs(2));
+    let trimmed = within_budget(&no_images, tight, Until::within(tight.time), |_, _| {
+        Ok((html, vec![String::new(); blocks]))
+    });
+    assert!(trimmed.is_err());
+    assert!(enough.check().is_ok(), "trimmed on past its time");
 }
 
 #[test]
