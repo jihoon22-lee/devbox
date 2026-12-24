@@ -2,6 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import type { ClientState } from "../../rpc/client";
 import type { ClientStream, StreamHandlers } from "../../rpc/client-streams";
 import type { OpenLogs } from "../../rpc/gen/rpc";
+import { logKey } from "./logState";
 import { LiveLogBuffer } from "./model";
 import { useLogLines } from "./useLogLines";
 
@@ -179,4 +180,19 @@ test("cancels pending publication and closes each stream on replacement and unmo
   expect(opened.end).toHaveBeenCalledTimes(1);
   expect(vi.getTimerCount()).toBe(0);
   expect(ack).toHaveBeenCalledTimes(15);
+});
+
+test("a container read that starts again does not show the kept lines twice", () => {
+  const container = { kind: "container", id: "web" } as const;
+  const at = (second: number, text: string) =>
+    ({ src: container, ts: `2026-12-20T00:00:0${second}.000000000Z`, stream: "stdout", text }) as const;
+  const kept = {
+    current: { key: logKey([container], {}), rows: [at(1, "one"), at(2, "two")], top: 0 },
+  };
+  const { result } = renderHook(() => useLogLines([container], {}, 0, kept));
+  const { onData } = handlers();
+  // The read starts with the container's last lines: two that are kept, one more at the same moment, one later.
+  const sent = [at(1, "one"), at(2, "two"), at(2, "two more"), at(3, "three")];
+  act(() => onData(new TextEncoder().encode(sent.map((line) => `${JSON.stringify(line)}\n`).join("")), vi.fn()));
+  expect(result.current.lines).toEqual([at(1, "one"), at(2, "two"), { gap: true }, at(2, "two more"), at(3, "three")]);
 });

@@ -376,3 +376,38 @@ async fn container_reaps_natural_exit_while_first_row_waits_for_credit() {
     assert_eq!(open.data().iter().filter(|&&b| b == b'\n').count(), 6);
     service.shutdown().await;
 }
+
+/// A log opened at its tail starts with the last lines; one read from an offset is not cut.
+#[tokio::test]
+async fn a_live_container_log_starts_with_its_last_200_lines() {
+    for (from, asked) in [
+        (
+            LogFrom::Tail(Tail::Tail),
+            "logs --timestamps --follow --tail 200",
+        ),
+        (LogFrom::Offset { offset: 0 }, "logs --timestamps --follow"),
+    ] {
+        let temp = tempfile::tempdir().expect("fixture result");
+        let service = ObserveService::new(docker(temp.path()));
+        let open = Open::new(256 * 1024);
+        let target = source("args");
+        service
+            .open(
+                open.ctx(),
+                OpenLogs {
+                    sources: vec![target.source.clone()],
+                    from,
+                    filter: None,
+                },
+                vec![target],
+                vec![],
+            )
+            .await
+            .expect("fixture result");
+        until(|| open.finished()).await;
+        let args =
+            std::fs::read_to_string(temp.path().join("args")).expect("fake Docker arguments");
+        assert_eq!(args, asked);
+        service.shutdown().await;
+    }
+}

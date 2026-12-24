@@ -40,7 +40,7 @@ async function defineTask(stack: Stack, projectId: string, id: string, command: 
 
 test("with no project registered, a port leads to the log of its container", async ({ page, stack }) => {
   stack.containers([WEB]);
-  stack.containerLog(WEB.id, "line from before");
+  stack.containerLog(WEB.id, "owned container line");
   await openRuns(page, stack);
   expect((await stack.rpc("projects.list", {})).items).toEqual([]);
   await expect(list(page).getByText(WEB.name, { exact: true })).toBeVisible();
@@ -50,9 +50,7 @@ test("with no project registered, a port leads to the log of its container", asy
     .getByRole("button", { name: `포트 8080 · ${WEB.name} 컨테이너 열기` })
     .first()
     .click();
-  // A container's log pane shows what comes after it opened.
-  await expect.poll(() => stack.containerFollowed(WEB.id)).toBe(true);
-  stack.containerLog(WEB.id, "owned container line");
+  // Written before the pane opened.
   await expect(logLines(page).getByText("owned container line", { exact: true })).toBeVisible();
 });
 

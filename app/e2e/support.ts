@@ -1,6 +1,6 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -55,10 +55,7 @@ if [ "$1" = "logs" ]; then
   lines=${quote(join(home, "docker-log-"))}$id
   if [ -f "$lines" ]; then
     case " $* " in
-      *" --tail 0 "*)
-        before=$(wc -l < "$lines")
-        : > "$lines.followed"
-        exec tail -n +$((before + 1)) -f "$lines" ;;
+      *" --tail 200 "*) exec tail -n 200 -f "$lines" ;;
       *" --follow "*) exec tail -n +1 -f "$lines" ;;
       *) exec cat "$lines" ;;
     esac
@@ -236,10 +233,6 @@ export class Stack {
       }),
     );
     writeFileSync(join(this.home, "docker-rows"), rows.map((row) => `${row}\n`).join(""));
-  }
-  /** Whether a live read of this log began: only what is added after that is sent, as with Docker. */
-  containerFollowed(id: string) {
-    return existsSync(join(this.home, `docker-log-${id}.followed`));
   }
   containerLog(id: string, text: string) {
     appendFileSync(join(this.home, `docker-log-${id}`), `${new Date().toISOString()} ${text}\n`);

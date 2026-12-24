@@ -71,6 +71,9 @@ impl Pipe {
         Poll::Pending
     }
 }
+/// What a log opened at its tail starts with, before it follows.
+const TAIL_LINES: &str = "200";
+
 pub(crate) struct ContainerSource {
     child: Child,
     output: ContainerOutput,
@@ -99,7 +102,7 @@ impl ContainerSource {
             command.arg("--follow");
         }
         if tail {
-            command.args(["--tail", "0"]);
+            command.args(["--tail", TAIL_LINES]);
         }
         let mut child = command
             .arg(id)

@@ -18,6 +18,22 @@ const MAX_ROWS = 10_000;
 /** How long a new read may take to reach the line the kept rows end with. */
 const CATCH_UP_MS = 5000;
 
+/**
+ * A container's live read starts with its last lines, of which the kept rows may have some: those up to the
+ * newest kept one. Docker's times all have one width, so they compare as text.
+ */
+function unseen(kept: readonly LogRow[]): (line: LogLine) => boolean {
+  const newest = new Map<string, string>();
+  for (const row of kept)
+    if (!("gap" in row) && row.src.kind === "container" && row.ts > (newest.get(row.src.id) ?? ""))
+      newest.set(row.src.id, row.ts);
+  return (line) => {
+    if (line.src.kind !== "container") return true;
+    const last = newest.get(line.src.id) ?? "";
+    return line.ts > last || (line.ts === last && !kept.some((row) => sameLine(row, line)));
+  };
+}
+
 export function useLogLines(
   sources: LogSource[],
   filter: LogFilter,
@@ -57,6 +73,7 @@ export function useLogLines(
     if (request.state !== "ready" || params.sources.length === 0) return;
     reading.current ??= request;
     const before = standsIn(request);
+    const added = before?.tail ? unseen(before.rows) : undefined;
     let disposed = false;
     let ended = false;
     let shown = false;
@@ -69,7 +86,7 @@ export function useLogLines(
       shown = true;
       catchingUp = false;
       window.clearTimeout(deadline);
-      const lines = live.snapshot();
+      const lines = added ? live.snapshot().filter(added) : live.snapshot();
       const view: LogSnapshot = !before?.tail
         ? { lines, error, ended }
         : lines.length
