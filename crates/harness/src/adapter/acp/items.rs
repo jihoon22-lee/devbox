@@ -95,6 +95,13 @@ impl Session {
         if over {
             status = self.finish(&mut body, &call, status);
         }
+        if over && !completed {
+            if self.call_refused(&held.id) {
+                status = ItemStatus::Refused;
+            } else if self.turn_refused() && self.state.turns.turn.as_deref() == Some(&held.turn) {
+                status = ItemStatus::Stopped;
+            }
+        }
         let plan = matches!(body, ChatItemBody::Plan { .. });
         body.end(status);
         if over || changed {
@@ -115,54 +122,75 @@ impl Session {
         })
     }
 
+    /// The key of the item of the call `id`, when it has one.
+    pub(super) fn key_of(&self, id: &str) -> Option<String> {
+        let calls = &self.state.turns.calls;
+        let held = calls.iter().find(|held| held.id == id)?;
+        held.body.is_some().then(|| held.key.clone())
+    }
+
     /// The first of these that fits.
     fn chosen(&self, held: &Held, call: &ToolCall, given: bool, completed: bool) -> Chosen {
-        let diffs = &call.diffs;
-        if !diffs.is_empty() && (completed || self.part.whole_diffs()) {
-            return Chosen::New(files(diffs, hunk));
-        }
         if !given
-            && diffs.is_empty()
+            && call.diffs.is_empty()
             && let Some(before) = &held.body
         {
             return Chosen::Before(before.clone());
         }
         let name = held.name.as_deref();
+        // An earlier line may have shown the diff of the whole file.
+        if completed
+            && call.diffs.is_empty()
+            && let Some(before @ ChatItemBody::Files { .. }) = &held.body
+            && name.is_some_and(|name| self.shaped(name, call).is_some())
+        {
+            return Chosen::Before(before.clone());
+        }
+        Chosen::New(self.formed(name, held.title.as_deref(), call, completed))
+    }
+
+    pub(super) fn shaped(&self, name: &str, call: &ToolCall) -> Option<Call> {
+        let empty = Map::new();
+        self.part.shape(name, call.input.as_ref().unwrap_or(&empty))
+    }
+
+    /// What one line says the call does, without what an earlier one showed.
+    pub(super) fn formed(
+        &self,
+        name: Option<&str>,
+        title: Option<&str>,
+        call: &ToolCall,
+        completed: bool,
+    ) -> Call {
+        let diffs = &call.diffs;
+        if !diffs.is_empty() && (completed || self.part.whole_diffs()) {
+            return files(diffs, hunk);
+        }
+        if let Some(shaped) = name.and_then(|name| self.shaped(name, call)) {
+            return shaped;
+        }
         let empty = Map::new();
         let input = call.input.as_ref().unwrap_or(&empty);
-        if let Some(shaped) = name.and_then(|name| self.part.shape(name, input)) {
-            // An earlier line may have shown the diff of the whole file.
-            return match &held.body {
-                Some(before @ ChatItemBody::Files { .. }) if completed => {
-                    Chosen::Before(before.clone())
-                }
-                _ => Chosen::New(shaped),
-            };
-        }
         if name.is_none()
             && let Some(line) = input.get("command").and_then(Value::as_str)
         {
-            return Chosen::New(Call::Command {
+            return Call::Command {
                 line: line.into(),
                 folder: input.get("cwd").and_then(Value::as_str).map(str::to_owned),
-            });
+            };
         }
         if !diffs.is_empty() {
-            return Chosen::New(files(diffs, fragment));
+            return files(diffs, fragment);
         }
-        Chosen::New(Call::Tool {
-            name: held
-                .name
-                .clone()
-                .or_else(|| held.title.clone())
-                .unwrap_or_default(),
+        Call::Tool {
+            name: name.or(title).unwrap_or_default().into(),
             server: None,
             input: Value::Object(input.clone()),
-        })
+        }
     }
 
     /// The call as an item that is under way.
-    fn item_body(&self, call: Call) -> ChatItemBody {
+    pub(super) fn item_body(&self, call: Call) -> ChatItemBody {
         let status = ItemStatus::Running;
         match call {
             Call::Command { line, folder } => ChatItemBody::Command {
@@ -174,27 +202,11 @@ impl Session {
                 exit_code: None,
                 status,
             },
-            Call::Files(changes) => {
-                let mut joined: Vec<Change> = Vec::new();
-                for change in changes {
-                    let path = self.absolute(change.path);
-                    match joined.iter_mut().find(|file| file.path == path) {
-                        Some(file) => file.diff.push_str(&change.diff),
-                        None => joined.push(Change { path, ..change }),
-                    }
-                }
-                let files = joined.into_iter().map(|change| ChatFile {
-                    path: visible(&change.path),
-                    change: change.kind,
-                    diff: patch(&change.diff),
-                    left_out: 0,
-                });
-                ChatItemBody::Files {
-                    files: files.collect(),
-                    more: 0,
-                    status,
-                }
-            }
+            Call::Files(changes) => ChatItemBody::Files {
+                files: self.files(changes, patch),
+                more: 0,
+                status,
+            },
             Call::Tool {
                 name,
                 server,
@@ -219,6 +231,25 @@ impl Session {
                 text: plan_text(&steps),
             },
         }
+    }
+
+    /// One for each path. A request writes its diffs out with `visible`, an item with `patch`.
+    pub(super) fn files(&self, changes: Vec<Change>, diff: fn(&str) -> String) -> Vec<ChatFile> {
+        let mut joined: Vec<Change> = Vec::new();
+        for change in changes {
+            let path = self.absolute(change.path);
+            match joined.iter_mut().find(|file| file.path == path) {
+                Some(file) => file.diff.push_str(&change.diff),
+                None => joined.push(Change { path, ..change }),
+            }
+        }
+        let files = joined.into_iter().map(|change| ChatFile {
+            path: visible(&change.path),
+            change: change.kind,
+            diff: diff(&change.diff),
+            left_out: 0,
+        });
+        files.collect()
     }
 
     /// Relative to the conversation's folder. The tool reads `~` as the home folder.

@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 
 /// The longest request id that is sent back.
 const MAX_REQUEST_ID: usize = 256;
+/// A request that is told apart from an unknown one even when its id is too long.
+pub(super) const PERMISSION: &str = "session/request_permission";
 /// The error every tool gives when nobody is signed in.
 pub(in crate::adapter) const SIGN_IN: i64 = -32000;
 /// Said of a reply that has neither an error nor a result that can be read.
@@ -36,7 +38,15 @@ impl ErrorReply {
 /// A line of the tool that is acted on.
 pub(super) enum Message {
     /// `id` goes back exactly as it came.
-    Request { id: Box<RawValue>, method: String },
+    Request {
+        id: Box<RawValue>,
+        method: String,
+        params: Option<Box<RawValue>>,
+        /// The id is longer than what is kept.
+        long: bool,
+    },
+    /// `$/cancel_request`: the tool takes back a request of its own.
+    Cancel { id: Box<RawValue> },
     /// To the request of ours with this number.
     Reply {
         id: u64,
@@ -74,6 +84,7 @@ pub(super) enum Update {
 }
 
 /// One line about a tool call. What it does not say is as it was.
+#[derive(Clone, Default)]
 pub(super) struct ToolCall {
     /// A `tool_call`, not an update.
     pub new: bool,
@@ -89,6 +100,7 @@ pub(super) struct ToolCall {
     pub diffs: Vec<ToolDiff>,
 }
 
+#[derive(Clone)]
 pub(super) struct ToolDiff {
     pub path: String,
     /// `None` for a new file.
@@ -214,6 +226,10 @@ pub(super) fn parse(line: &[u8]) -> Option<Message> {
     if fields.contains_key("method") {
         let method: String = field(&fields, "method")?;
         let Some(id) = fields.remove("id") else {
+            if method == "$/cancel_request" {
+                let id = object(&fields, "params").remove("requestId")?;
+                return Some(Message::Cancel { id });
+            }
             if method != "session/update" {
                 return None;
             }
@@ -228,7 +244,14 @@ pub(super) fn parse(line: &[u8]) -> Option<Message> {
             Some(b'-' | b'0'..=b'9') => id.get().len(),
             _ => return None,
         };
-        return (length <= MAX_REQUEST_ID).then_some(Message::Request { id, method });
+        let long = length > MAX_REQUEST_ID;
+        // Too long to keep for later, so anything but an approval gets nothing.
+        return (!long || method == PERMISSION).then(|| Message::Request {
+            id,
+            method,
+            params: fields.remove("params"),
+            long,
+        });
     }
     let id = field(&fields, "id")?;
     let error = fields.remove("error").filter(|raw| raw.get() != "null");
@@ -246,6 +269,90 @@ pub(super) fn parse(line: &[u8]) -> Option<Message> {
             .ok_or_else(ErrorReply::unreadable),
     };
     Some(Message::Reply { id, result })
+}
+
+/// What a `session/request_permission` asks.
+pub(super) struct PermissionRequest {
+    /// `id` is empty when the request names none.
+    pub call: ToolCall,
+    /// Something of it is there and cannot be read, or is of a kind that is not shown.
+    pub unreadable: bool,
+    /// The texts of its `content`.
+    pub texts: Vec<String>,
+    /// The `optionId` of each option that allows once. `None`: one that cannot be sent back.
+    pub allow: Vec<Option<String>>,
+    pub reject: Option<String>,
+}
+
+/// A field that may be left out. One of another type says that not everything was read.
+fn optional<T: DeserializeOwned>(fields: &Fields, name: &str, unreadable: &mut bool) -> Option<T> {
+    let raw = fields.get(name).filter(|raw| raw.get() != "null")?;
+    let read = read(raw);
+    *unreadable |= read.is_none();
+    read
+}
+
+pub(super) fn permission(params: Option<&RawValue>) -> PermissionRequest {
+    let params: Fields = params.and_then(read).unwrap_or_default();
+    let mut unreadable = false;
+    let tool: Option<Fields> = optional(&params, "toolCall", &mut unreadable);
+    unreadable |= tool.is_none();
+    let tool = tool.unwrap_or_default();
+    let mut call = ToolCall {
+        id: optional(&tool, "toolCallId", &mut unreadable).unwrap_or_default(),
+        name: optional(&tool, "name", &mut unreadable),
+        title: optional(&tool, "title", &mut unreadable),
+        // Its item takes it as an update of a call that has not started.
+        status: Some("pending".into()),
+        input: optional(&tool, "rawInput", &mut unreadable),
+        ..ToolCall::default()
+    };
+    let mut texts = Vec::new();
+    let content: Vec<Box<RawValue>> =
+        optional(&tool, "content", &mut unreadable).unwrap_or_default();
+    for part in &content {
+        let part: Fields = read(part).unwrap_or_default();
+        match field::<String>(&part, "type").as_deref() {
+            Some("content") => {
+                let content = object(&part, "content");
+                let text = field::<String>(&content, "type")
+                    .filter(|kind| kind == "text")
+                    .and_then(|_| field::<String>(&content, "text"));
+                unreadable |= text.is_none();
+                texts.extend(text);
+            }
+            Some("diff") => {
+                let old = optional(&part, "oldText", &mut unreadable);
+                match (field(&part, "path"), field(&part, "newText")) {
+                    (Some(path), Some(new)) => call.diffs.push(ToolDiff { path, old, new }),
+                    _ => unreadable = true,
+                }
+            }
+            _ => unreadable = true,
+        }
+    }
+    let options: Vec<Box<RawValue>> = field(&params, "options").unwrap_or_default();
+    let options: Vec<Fields> = options.iter().filter_map(|option| read(option)).collect();
+    let of = |kind: &'static str| {
+        let matching = options
+            .iter()
+            .filter(move |option| field::<String>(option, "kind").as_deref() == Some(kind));
+        matching.map(|option| {
+            field::<String>(option, "optionId").filter(|id| id.len() <= MAX_REQUEST_ID)
+        })
+    };
+    PermissionRequest {
+        allow: of("allow_once").collect(),
+        reject: of("reject_once").find_map(|id| id),
+        call,
+        unreadable,
+        texts,
+    }
+}
+
+/// The conversation the params of a request name.
+pub(super) fn session_of(params: Option<&RawValue>) -> Option<String> {
+    field(&read::<Fields>(params?)?, "sessionId")
 }
 
 /// The reply to `initialize`.
@@ -351,6 +458,12 @@ impl Listed {
 
 pub(super) fn request(id: u64, method: &str, params: &Value) -> String {
     json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string()
+}
+
+/// The reply to a request of the tool. `id` is its JSON.
+pub(super) fn result(id: &str, result: &Value) -> String {
+    // Put together by hand so that the id stays as the tool wrote it.
+    format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{result}}}"#)
 }
 
 /// The reply to a request of the tool that Devbox does not answer otherwise.

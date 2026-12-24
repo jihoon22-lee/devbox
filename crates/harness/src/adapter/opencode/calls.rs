@@ -1,6 +1,6 @@
 //! The tools of OpenCode that have a form of their own.
 
-use crate::adapter::acp::{Call, Change, StepState};
+use crate::adapter::acp::{Call, Change, Remark, StepState};
 use crate::adapter::diff::{fragment, hunk};
 use crate::model::ChatFileChange;
 use serde_json::{Map, Value};
@@ -32,5 +32,22 @@ pub(super) fn shape(name: &str, input: &Map<String, Value>) -> Option<Call> {
             steps.collect::<Option<Vec<_>>>().map(Call::Plan)
         }
         _ => None,
+    }
+}
+
+/// What a card says of an input field. `Shown` is what [`shape`] reads of the value.
+pub(super) fn remark(name: &str, field: &str, value: &Value) -> Remark {
+    let on = *value == Value::Bool(true);
+    match (name, field) {
+        (_, "background") if on => Remark::Words("답이 끝난 뒤에도 계속 실행됩니다."),
+        (_, "replaceAll") if on => Remark::Words("같은 글이 여러 곳에 있으면 모두 바꿉니다."),
+        ("shell", "command" | "workdir")
+        | ("write", "path" | "content")
+        | ("edit", "path" | "oldString" | "newString")
+            if value.is_string() =>
+        {
+            Remark::Shown
+        }
+        _ => Remark::Listed,
     }
 }

@@ -17,7 +17,8 @@ pub use environment::environment;
 pub use trust::files as trust_files;
 
 use crate::adapter::acp::{
-    self, AvailableCommand, Call, ErrorReply, Initialized, NotTaken, Part, Retry, SIGN_IN, Session,
+    self, Asked, AvailableCommand, Call, ErrorReply, Initialized, NotTaken, Part, Remark, Retry,
+    SIGN_IN, Session,
 };
 use crate::adapter::checkout::{Seen, seen};
 use crate::adapter::{
@@ -318,6 +319,15 @@ impl Part for OpenCode {
 
     fn created(&self, said: &str) -> bool {
         said.starts_with("Created")
+    }
+
+    /// It ends the turn on a refused approval.
+    fn refusal_ends(&self, asked: Asked) -> bool {
+        asked == Asked::Permission
+    }
+
+    fn remark(&self, name: &str, field: &str, value: &Value) -> Remark {
+        calls::remark(name, field, value)
     }
 }
 

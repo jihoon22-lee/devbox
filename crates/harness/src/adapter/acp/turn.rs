@@ -103,8 +103,10 @@ impl Session {
     pub(super) fn wrote(&mut self, step: &mut Step, id: u64) {
         let kind = self.state.writes.wrote(id);
         let waits = self.state.turns.sent.iter().any(|sent| sent.write == id);
-        if matches!(kind, Some(WriteKind::Instruction(_))) && waits {
-            self.begin(step);
+        match kind {
+            Some(WriteKind::Instruction(_)) if waits => self.begin(step),
+            Some(WriteKind::Answer(_)) => self.answer_wrote(step, id),
+            _ => {}
         }
     }
 
@@ -114,7 +116,12 @@ impl Session {
         let lost = sent
             .iter()
             .position(|sent| sent.write == id && !sent.accepted);
+        let answered = self.answer_lost(id);
         self.state.writes.not_written(id, step);
+        if !answered {
+            step.events
+                .retain(|event| !matches!(event, Event::AnswerFailed { .. }));
+        }
         match lost {
             // Its reply, if one comes all the same, is to a request nobody knows.
             Some(at) => {
@@ -460,6 +467,10 @@ impl Session {
 
     /// Closes what the turn left open, then ends it.
     fn end_turn(&mut self, step: &mut Step, mut end: TurnEnd) {
+        // Whatever the tool calls the end of a turn the user refused.
+        if self.turn_refused() {
+            end = TurnEnd::Interrupted;
+        }
         // An error told as the last answer is how this turn ended.
         if end == TurnEnd::Completed
             && let Some(text) = self.state.turns.text.take_if(|text| text.trouble.is_some())
@@ -483,6 +494,7 @@ impl Session {
             self.end_retry(step);
         }
         self.end_calls(step, &end);
+        self.end_requests(step);
         if let Some(turn) = self.state.turns.turn.take() {
             step.events.push(Event::TurnEnded { turn, end });
         }

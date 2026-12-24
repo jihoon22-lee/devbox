@@ -53,6 +53,22 @@ impl StepState {
     }
 }
 
+/// What the user was asked.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::adapter) enum Asked {
+    Permission,
+}
+
+/// How the card of an approval tells an input field.
+pub(in crate::adapter) enum Remark {
+    /// The card shows it in its own place.
+    Shown,
+    /// Its name and value are written out.
+    Listed,
+    /// These words say what it does, also of a field the card shows.
+    Words(&'static str),
+}
+
 /// What a line says of another try.
 pub(in crate::adapter) enum Retry {
     Same,
@@ -159,5 +175,13 @@ pub(in crate::adapter) trait Part: Tool {
     /// The text of a finished write says that the file is new.
     fn created(&self, _said: &str) -> bool {
         false
+    }
+    /// The tool ends the turn when the user refuses this.
+    fn refusal_ends(&self, _asked: Asked) -> bool {
+        false
+    }
+    /// How the card of an approval tells an input field beside its command, files or tool input.
+    fn remark(&self, _name: &str, _field: &str, _value: &Value) -> Remark {
+        Remark::Listed
     }
 }

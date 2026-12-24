@@ -6,6 +6,7 @@ use crate::adapter::antigravity::Antigravity;
 use crate::adapter::opencode::OpenCode;
 use crate::adapter::tests::Contract;
 use crate::adapter::*;
+use crate::model::{ChatAnswer, ChatChoice, ChatItemBody, ChatRequest};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -58,6 +59,8 @@ impl Traced {
 pub(super) struct Replay {
     pub events: BTreeMap<usize, Vec<Event>>,
     pub writes: Vec<Value>,
+    /// The same, by the line that made the adapter write them.
+    pub sent: BTreeMap<usize, Vec<Value>>,
 }
 
 /// The lines the adapter wrote.
@@ -141,6 +144,7 @@ impl<'a> Run<'a> {
                     self.unmatched.entry(method).or_default().push_back(id);
                 }
             }
+            self.replay.sent.entry(line).or_default().push(sent.clone());
             self.replay.writes.push(sent);
         }
         for event in &step.events {
@@ -171,6 +175,26 @@ impl<'a> Run<'a> {
     }
 }
 
+/// What the trace's reply to a request chose. A card that can only be refused is refused.
+fn chosen(asked: &Value, reply: &Value, card: &ChatRequest) -> ChatChoice {
+    let option = &reply["result"]["outcome"]["optionId"];
+    let allows = asked["params"]["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|known| {
+            known["optionId"] == *option
+                && known["kind"]
+                    .as_str()
+                    .is_some_and(|k| k.starts_with("allow"))
+        });
+    if allows && card.complete {
+        ChatChoice::AllowOnce
+    } else {
+        ChatChoice::Refuse
+    }
+}
+
 /// Follows the first `session/new` or `session/resume` that was answered well, else the first.
 pub(super) fn replay(traced: &Traced, name: &str) -> Replay {
     replay_with(traced, name, |_| {})
@@ -178,6 +202,20 @@ pub(super) fn replay(traced: &Traced, name: &str) -> Replay {
 
 /// [`replay`] with an `Open` that `change` has had a look at.
 pub(super) fn replay_with(traced: &Traced, name: &str, change: impl FnOnce(&mut Open)) -> Replay {
+    follow(traced, name, None, change)
+}
+
+/// [`replay`] of the conversation that the request of line `opening` opens.
+pub(super) fn replay_from(traced: &Traced, name: &str, opening: usize) -> Replay {
+    follow(traced, name, Some(opening - 1), |_| {})
+}
+
+fn follow(
+    traced: &Traced,
+    name: &str,
+    opening: Option<usize>,
+    change: impl FnOnce(&mut Open),
+) -> Replay {
     let lines = traced.lines(name);
     // The trace's own requests: the line and method of each, by id.
     let requests: BTreeMap<String, (usize, &str)> = lines
@@ -198,8 +236,8 @@ pub(super) fn replay_with(traced: &Traced, name: &str, change: impl FnOnce(&mut 
         })
     };
     let openings = || (0..lines.len()).filter(|&at| opens(&lines[at]["msg"]["method"]));
-    let followed = openings()
-        .find(|&at| answered(at))
+    let followed = opening
+        .or_else(|| openings().find(|&at| answered(at)))
         .or_else(|| openings().next());
     let params = followed.map_or(Value::Null, |at| lines[at]["msg"]["params"].clone());
     let mut open = Open {
@@ -236,6 +274,8 @@ pub(super) fn replay_with(traced: &Traced, name: &str, change: impl FnOnce(&mut 
         let mut replies = replies.filter(|line| Some(&line["msg"]["id"]) == followed_id.as_ref());
         replies.find_map(|line| line["msg"]["result"]["sessionId"].as_str())
     });
+    // The cards of the tool's requests, by the request's id, with the line that asked.
+    let mut cards: BTreeMap<String, (usize, ChatRequest)> = BTreeMap::new();
     let mut before = 0;
     for (at, line) in lines.iter().enumerate() {
         // Time passes between two lines.
@@ -247,6 +287,17 @@ pub(super) fn replay_with(traced: &Traced, name: &str, change: impl FnOnce(&mut 
         }
         if line["dir"] != "in" {
             let msg = &line["msg"];
+            if msg["method"].is_null()
+                && let Some((asked, card)) = cards.get(&msg["id"].to_string())
+            {
+                let choice = chosen(&lines[*asked]["msg"], msg, card);
+                let answer = Command::Answer {
+                    request: card.id.clone(),
+                    answer: ChatAnswer::Choice { choice },
+                };
+                run.feed(Input::Do(answer), at + 1, &methods);
+                continue;
+            }
             let ours = msg["params"]["sessionId"].as_str() == conversation;
             // An instruction into a running turn is not sent yet.
             if msg["method"] == "session/prompt" && ours && !run.in_turn {
@@ -300,6 +351,15 @@ pub(super) fn replay_with(traced: &Traced, name: &str, change: impl FnOnce(&mut 
             bytes: &bytes,
         };
         run.feed(input, at + 1, &methods);
+        if msg["method"] == "session/request_permission" {
+            for event in run.replay.events.get(&(at + 1)).into_iter().flatten() {
+                if let Event::Item(item) = event
+                    && let ChatItemBody::Request(card) = &item.body
+                {
+                    cards.insert(msg["id"].to_string(), (at, card.clone()));
+                }
+            }
+        }
     }
     if let Err(broken) = run.contract.finish() {
         panic!("{name}: {broken:?}");

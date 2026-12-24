@@ -1,6 +1,6 @@
 //! The tools of Antigravity that have a form of their own, and what it puts around output.
 
-use crate::adapter::acp::{Call, Change, StepState};
+use crate::adapter::acp::{Call, Change, Remark, StepState};
 use crate::adapter::diff::{fragment, hunk};
 use crate::model::ChatFileChange;
 use serde_json::{Map, Value};
@@ -38,6 +38,10 @@ pub(super) fn shape(name: &str, input: &Map<String, Value>) -> Option<Call> {
                 Some(fragment(old, edit["Replacement"].as_str()?))
             };
             let diff = match input.get("Edits") {
+                // Beside `Edits` they are not used, so the whole input has to be shown.
+                Some(_) if input.contains_key("Target") || input.contains_key("Replacement") => {
+                    return None;
+                }
                 Some(edits) => {
                     let pieces = edits.as_array()?.iter().map(piece);
                     pieces.collect::<Option<String>>()?
@@ -60,6 +64,37 @@ pub(super) fn shape(name: &str, input: &Map<String, Value>) -> Option<Call> {
             steps.collect::<Option<Vec<_>>>().map(Call::Plan)
         }
         _ => None,
+    }
+}
+
+/// What a card says of an input field. `Shown` is what [`shape`] reads of the value.
+pub(super) fn remark(name: &str, field: &str, value: &Value) -> Remark {
+    let on = *value == Value::Bool(true);
+    // A piece that says more than what it replaces and with what.
+    let plain = |piece: &Value| {
+        let mut fields = piece.as_object().into_iter().flat_map(Map::keys);
+        fields.all(|field| field == "Target" || field == "Replacement")
+    };
+    match (name, field) {
+        (_, "Overwrite") if on => Remark::Words("같은 이름의 파일이 있으면 통째로 바꿉니다."),
+        (_, "Append") if on => Remark::Words("파일 끝에 덧붙입니다."),
+        (_, "IsDaemon") if on => Remark::Words("답이 끝난 뒤에도 계속 실행됩니다."),
+        (_, "BypassSandbox") if on => Remark::Words("샌드박스 밖에서 실행합니다."),
+        // It replaces every match, which the request does not say.
+        ("edit_file", "Path") => Remark::Words("같은 글이 여러 곳에 있으면 모두 바꿉니다."),
+        ("edit_file", "Edits") if value.as_array().is_some_and(|all| all.iter().all(plain)) => {
+            Remark::Shown
+        }
+        ("call_mcp_tool", "Arguments") => Remark::Shown,
+        ("run_command", "CommandLine")
+        | ("write_file", "Path" | "Content")
+        | ("edit_file", "Target" | "Replacement")
+        | ("call_mcp_tool", "ServerName" | "ToolName")
+            if value.is_string() =>
+        {
+            Remark::Shown
+        }
+        _ => Remark::Listed,
     }
 }
 

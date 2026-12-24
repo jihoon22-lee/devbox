@@ -61,13 +61,17 @@ impl Talk {
         talk
     }
 
-    /// One step, and the `Wrote` of all it wrote. The step's events have those of the `Wrote`s.
+    /// One step, and the `Wrote` of all it wrote. The step has the events and writes of those
+    /// `Wrote`s.
     pub(super) fn feed(&mut self, input: Input<'_>) -> Step {
         let mut step = self.give(input);
-        for write in &step.writes {
-            let after = self.give(Input::Wrote(write.id));
-            assert!(after.writes.is_empty() && after.process.is_none());
+        let mut at = 0;
+        while let Some(id) = step.writes.get(at).map(|write| write.id) {
+            at += 1;
+            let after = self.give(Input::Wrote(id));
+            assert!(after.process.is_none());
             step.events.extend(after.events);
+            step.writes.extend(after.writes);
         }
         step
     }
@@ -90,6 +94,11 @@ impl Talk {
         })
     }
 
+    /// The state as it would be kept.
+    pub(super) fn save(&self) -> String {
+        self.session.save().state
+    }
+
     pub(super) fn line(&mut self, line: &Value) -> Step {
         self.raw(line.to_string().as_bytes())
     }
@@ -101,7 +110,8 @@ impl Talk {
     }
 
     pub(super) fn request(&self) -> &Value {
-        let request = self.written.iter().rev().find(|line| !line["id"].is_null());
+        let mut requests = self.written.iter().rev();
+        let request = requests.find(|line| !line["id"].is_null() && !line["method"].is_null());
         request.expect("a request")
     }
 

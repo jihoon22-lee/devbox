@@ -4,6 +4,7 @@
 mod items;
 mod open;
 mod part;
+mod requests;
 mod settings;
 mod turn;
 mod wire;
@@ -17,12 +18,14 @@ mod plain;
 #[cfg(test)]
 mod replay;
 #[cfg(test)]
+mod requests_tests;
+#[cfg(test)]
 mod settings_tests;
 #[cfg(test)]
 mod turn_tests;
 
 pub(in crate::adapter) use open::recall;
-pub(in crate::adapter) use part::{Call, Change, NotTaken, Part, Retry, StepState};
+pub(in crate::adapter) use part::{Asked, Call, Change, NotTaken, Part, Remark, Retry, StepState};
 pub(in crate::adapter) use wire::{
     AvailableCommand, ErrorReply, Initialized, SIGN_IN, SessionReply,
 };
@@ -116,6 +119,8 @@ struct State {
     last_item: u64,
     #[serde(default)]
     turns: turn::Turns,
+    #[serde(default)]
+    requests: requests::Requests,
     /// Whether the last list of commands had `compact`. `None`: no list came.
     #[serde(default)]
     compact: Option<bool>,
@@ -157,6 +162,7 @@ impl Session {
             features: None,
             last_item: 0,
             turns: turn::Turns::default(),
+            requests: requests::Requests::default(),
             compact: None,
         };
         Self { part, state }
@@ -191,8 +197,23 @@ impl Session {
             return;
         }
         match wire::parse(bytes) {
-            // No request of the tool is answered yet. Its ids are its own and may equal ours.
-            Some(Message::Request { id, method }) => self.refuse(step, &id, &method),
+            // The tool's ids are its own and may equal ours.
+            Some(Message::Request {
+                id,
+                method,
+                params,
+                long,
+            }) => {
+                let session = wire::session_of(params.as_deref());
+                let ours = self.state.phase == Phase::Opened
+                    && session.as_deref() == Some(self.state.conversation.as_str());
+                if method == wire::PERMISSION && ours && !long {
+                    self.permission_request(step, &id, &method, params.as_deref());
+                } else {
+                    self.refuse(step, &id, &method);
+                }
+            }
+            Some(Message::Cancel { id }) => self.withdrawn(step, &id),
             Some(Message::Reply { id, result }) => self.reply(step, id, result),
             Some(Message::Update { session, update })
                 if session.as_deref() == Some(self.state.conversation.as_str()) =>
@@ -291,10 +312,12 @@ impl Adapter for Session {
             Input::Do(Command::Instruct { id, content, .. }) => {
                 self.instruct(&mut step, id, &content);
             }
+            Input::Do(Command::Answer { request, answer }) => {
+                self.answer(&mut step, request, &answer);
+            }
             // What goes with an instruction is not taken yet.
             Input::Do(
                 Command::Steer { .. }
-                | Command::Answer { .. }
                 | Command::Interrupt { .. }
                 | Command::Set { .. }
                 | Command::Compact

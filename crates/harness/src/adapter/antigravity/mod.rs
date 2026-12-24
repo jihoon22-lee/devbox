@@ -9,7 +9,7 @@ mod trust_tests;
 pub use trust::{NOTE as TRUST_NOTE, files as trust_files};
 
 use crate::adapter::acp::{
-    self, Call, ErrorReply, Initialized, NotTaken, Part, Session, SessionReply,
+    self, Asked, Call, ErrorReply, Initialized, NotTaken, Part, Remark, Session, SessionReply,
 };
 use crate::adapter::{
     Adapter, ChatFeatures, FailReason, FolderSettings, Open, Place, Saved, Support, SupportItem,
@@ -300,5 +300,13 @@ impl Part for Antigravity {
 
     fn output(&self, text: String) -> String {
         calls::output(text)
+    }
+
+    fn refusal_ends(&self, asked: Asked) -> bool {
+        asked == Asked::Permission
+    }
+
+    fn remark(&self, name: &str, field: &str, value: &Value) -> Remark {
+        calls::remark(name, field, value)
     }
 }
