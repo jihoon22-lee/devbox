@@ -1,6 +1,8 @@
 use super::{OsProbe, runner};
+use devbox_protocol::system::ToolPlace;
 use devbox_tools::doctor::{
     AgentAuth, AgentCommand, AgentTool, DockerProbe, Probe, ProbeIssue, Probed, RustVersions,
+    ToolLookup,
 };
 use std::path::{Path, PathBuf};
 const GH_AUTH_ARGS: &[&str] = &["auth", "status", "--no-refresh"];
@@ -132,20 +134,49 @@ impl Probe for OsProbe {
             })
         })
     }
+    /// Both commands share one deadline; a silent `info` keeps the version already read.
     fn docker(&self) -> Probed<DockerProbe> {
-        self.run(async {
-            let version = runner::version("docker", &["--version"]).await?;
+        runner::block_on(runner::with_vars(self.vars.clone(), async {
+            let deadline = tokio::time::Instant::now() + runner::DEADLINE;
+            let version = runner::version("docker", &["--version"]);
+            let version = tokio::time::timeout_at(deadline, version)
+                .await
+                .map_err(|_| ProbeIssue::Timeout)??;
             let responsive = if version.is_some() {
-                runner::command("docker", &["info", "--format", "{{.ServerVersion}}"], false)
-                    .await?
-                    .success
+                let info =
+                    runner::command("docker", &["info", "--format", "{{.ServerVersion}}"], false);
+                match tokio::time::timeout_at(deadline, info).await {
+                    Ok(output) => output.map(|output| output.success),
+                    Err(_) => Err(ProbeIssue::Timeout),
+                }
             } else {
-                false
+                Ok(false)
             };
             Ok(DockerProbe {
                 version,
                 responsive,
             })
+        }))
+    }
+    fn tool_lookup(&self, program: &str, path: &str) -> Probed<ToolLookup> {
+        let (login, interactive) = self.places(program, path)?;
+        let version = match program {
+            "git" | "gh" | "node" => match &login {
+                ToolPlace::Found { path } => self
+                    .run(runner::version(path, &["--version"]))
+                    .ok()
+                    .flatten(),
+                _ => None,
+            },
+            _ => match AgentTool::ALL.into_iter().find(|a| a.binary() == program) {
+                Some(agent) => self.agent_cli(agent, path)?.and_then(|found| found.version),
+                None => None,
+            },
+        };
+        Ok(ToolLookup {
+            login,
+            interactive,
+            version,
         })
     }
     fn gh_authenticated(&self) -> Probed<bool> {

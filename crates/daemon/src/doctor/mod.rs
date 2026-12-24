@@ -2,8 +2,10 @@ mod agent_cli;
 mod environment;
 mod os;
 mod runner;
+use devbox_agents::command_path::{InteractiveShell, LookupCache, ShellProbe};
 use devbox_protocol::system::{DoctorReport, Status};
 pub use devbox_tools::doctor::{Probe, Scope, checks, checks_for};
+use std::sync::Arc;
 
 pub struct OsProbe {
     pub env_file: std::path::PathBuf,
@@ -11,19 +13,23 @@ pub struct OsProbe {
     /// Set over the process environment for tool lookups and the commands this check starts.
     /// Empty for the daemon and the app's start-up check, whose own environment is the answer.
     vars: Vec<(String, String)>,
-    /// This check's look at the agent CLIs, made once, on first use.
-    agents: std::sync::OnceLock<
-        devbox_tools::doctor::Probed<Vec<Option<devbox_tools::doctor::AgentCommand>>>,
-    >,
+    /// The interactive shell asked about tools, and the cache its answers refresh.
+    shell: Arc<dyn ShellProbe>,
+    lookups: Arc<LookupCache>,
+    /// This check's look at the tools, made once, on first use.
+    look: std::sync::OnceLock<devbox_tools::doctor::Probed<agent_cli::Look>>,
 }
 impl OsProbe {
-    /// A probe for one check: each check looks at the agent CLIs afresh.
+    /// A probe for one check: each check looks at the tools afresh.
     pub fn new(env_file: std::path::PathBuf, hook_binary: std::path::PathBuf) -> Self {
         Self {
             env_file,
             hook_binary,
             vars: Vec::new(),
-            agents: std::sync::OnceLock::new(),
+            shell: Arc::new(InteractiveShell),
+            // The shared cache is the one the daemon's task starts read.
+            lookups: LookupCache::shared(),
+            look: std::sync::OnceLock::new(),
         }
     }
     /// A hand-run check looks in the environment selected for it.
@@ -90,6 +96,9 @@ pub async fn run_for_paths(
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tool_rows_tests;
 
 #[cfg(test)]
 mod scope_tests {

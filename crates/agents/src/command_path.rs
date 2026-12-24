@@ -23,14 +23,14 @@ use std::{
 use tokio::{process::Command, time::Instant};
 
 /// The interactive shell gets this long, and at most this much of its output is read.
-const SHELL_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const SHELL_TIMEOUT: Duration = Duration::from_secs(5);
 const OUTPUT_LIMIT: usize = 64 * 1024;
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long [`LookupCache::resolve`] reuses a lookup the shell answered, found or not. Each
 /// environment check looks again with [`LookupCache::refresh`], and a lookup the shell did not
 /// answer is never kept.
 const CACHE_FOR: Duration = Duration::from_secs(5 * 60);
-const MARKER: u8 = 0x1e;
+pub(crate) const MARKER: u8 = 0x1e;
 /// The program name stays `$1`; it is never part of the script.
 const SCRIPT: &str = r#"printf "\036%s\036" "$(command -v -- "$1")""#;
 /// Shell keywords and builtins: a command starting with one is shell syntax, not a program.
@@ -156,11 +156,22 @@ pub trait ShellProbe: Send + Sync {
     /// The shell's answer for `command -v -- <program>`. Nothing else of what the shell prints
     /// leaves the probe.
     fn command_v<'a>(&'a self, program: &'a str) -> BoxFuture<'a, ShellAnswer>;
+
+    /// [`ShellProbe::command_v`] for each of `programs`, in their order.
+    fn command_v_all<'a>(&'a self, programs: &'a [&'a str]) -> BoxFuture<'a, Vec<ShellAnswer>> {
+        Box::pin(futures::future::join_all(
+            programs.iter().map(|program| self.command_v(program)),
+        ))
+    }
 }
 
 impl<T: ShellProbe + ?Sized> ShellProbe for Arc<T> {
     fn command_v<'a>(&'a self, program: &'a str) -> BoxFuture<'a, ShellAnswer> {
         (**self).command_v(program)
+    }
+
+    fn command_v_all<'a>(&'a self, programs: &'a [&'a str]) -> BoxFuture<'a, Vec<ShellAnswer>> {
+        (**self).command_v_all(programs)
     }
 }
 
@@ -174,6 +185,12 @@ impl ShellProbe for InteractiveShell {
     fn command_v<'a>(&'a self, program: &'a str) -> BoxFuture<'a, ShellAnswer> {
         Box::pin(ask(probe_command(program)))
     }
+
+    /// One shell for all of them, with the same limits.
+    fn command_v_all<'a>(&'a self, programs: &'a [&'a str]) -> BoxFuture<'a, Vec<ShellAnswer>> {
+        let command = crate::shell_lookup::probe_command(programs);
+        Box::pin(crate::shell_lookup::ask(command, programs.len()))
+    }
 }
 
 /// The probe's command: an interactive (`-i`) login (`-l`) shell, like the ones the user's
@@ -185,19 +202,22 @@ fn probe_command(program: &str) -> Command {
     command
 }
 
-/// Runs the probe's command and reads its answer. Whatever environment the command has, it gets
-/// `MOTD_SHOWN` too, so a login shell leaves Ubuntu's once-a-day notice alone.
-async fn ask(mut command: Command) -> ShellAnswer {
+/// Runs the probe's command and reads its answer.
+async fn ask(command: Command) -> ShellAnswer {
+    answer(probe_output(command).await)
+}
+
+/// The stdout of a probe's command, `None` without a usable one. Whatever environment the command
+/// has, it gets `MOTD_SHOWN` too, so a login shell leaves Ubuntu's once-a-day notice alone.
+pub(crate) async fn probe_output(mut command: Command) -> Option<Vec<u8>> {
     // `/etc/profile.d/update-motd.sh` runs `update-motd` and touches `~/.motd_shown` in an
     // interactive shell unless `MOTD_SHOWN` is set: a lookup must not write to the user's home or
     // use up the notice their next terminal would show.
     command.env("MOTD_SHOWN", "devbox-probe");
     // The exit status says nothing here: the markers are the answer.
-    answer(
-        crate::bounded::run(command, SHELL_TIMEOUT, OUTPUT_LIMIT)
-            .await
-            .map(|(_, stdout)| stdout),
-    )
+    crate::bounded::run(command, SHELL_TIMEOUT, OUTPUT_LIMIT)
+        .await
+        .map(|(_, stdout)| stdout)
 }
 
 /// The answer in the shell's stdout: the value between its last two markers, passed on only
@@ -213,12 +233,16 @@ fn answer(stdout: Option<Vec<u8>>) -> ShellAnswer {
     let Some(start) = stdout[..end].iter().rposition(|&b| b == MARKER) else {
         return ShellAnswer::NoAnswer;
     };
-    let path = std::str::from_utf8(&stdout[start + 1..end])
+    ShellAnswer::Answered(named_path(&stdout[start + 1..end]))
+}
+
+/// The text between two markers, when it is an absolute path.
+pub(crate) fn named_path(value: &[u8]) -> Option<PathBuf> {
+    std::str::from_utf8(value)
         .ok()
         .filter(|text| !text.chars().any(char::is_control))
         .map(PathBuf::from)
-        .filter(|path| path.is_absolute());
-    ShellAnswer::Answered(path)
+        .filter(|path| path.is_absolute())
 }
 
 /// The program a profile command starts, when it can be found the way a shell would: a plain
@@ -367,7 +391,7 @@ async fn find(program: &str, service_path: &OsStr, probe: &impl ShellProbe) -> L
     Lookup { found, keep }
 }
 
-fn usable(path: &Path) -> Option<PathBuf> {
+pub(crate) fn usable(path: &Path) -> Option<PathBuf> {
     let text = path.to_str()?;
     (path.is_absolute() && !text.chars().any(char::is_control) && executable(path))
         .then(|| path.to_path_buf())
@@ -470,7 +494,7 @@ fn version_token(text: &str) -> Option<String> {
     })
 }
 
-type Key = (String, OsString);
+pub(crate) type Key = (String, OsString);
 
 struct Entry {
     at: Instant,
@@ -508,7 +532,7 @@ impl LookupCache {
             .then(|| entry.found.clone())
     }
 
-    fn remember(&self, key: Key, found: Option<ResolvedCommand>) {
+    pub(crate) fn remember(&self, key: Key, found: Option<ResolvedCommand>) {
         let now = self.now();
         if let Ok(mut entries) = self.entries.lock() {
             entries.retain(|_, entry| now.saturating_duration_since(entry.at) < CACHE_FOR);

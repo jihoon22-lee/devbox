@@ -1,5 +1,7 @@
 use devbox_core::{Db, Env, Instance, Paths};
-use devbox_protocol::system::{Check, DoctorReport, Status};
+use devbox_protocol::system::{
+    Check, DoctorReport, Status, ToolCheck, ToolPlace, ToolResult, ToolShell,
+};
 use devbox_secrets::{SecretsService, SetSecret, crypto::Key};
 use devbox_tools::support::{BundleInput, VaultSnapshot, create_bundle};
 use std::{collections::BTreeMap, io::Read};
@@ -48,6 +50,7 @@ fn input(paths: &Paths) -> BundleInput {
                 status: Status::Ok,
                 message: "fixture doctor".into(),
                 fix: None,
+                tool: None,
             }],
         },
         version: "fixture-version".into(),
@@ -461,3 +464,37 @@ async fn support_bundle_masks_the_configured_vault_outside_home() {
 
 #[path = "support_bundle/paths.rs"]
 mod path_tests;
+
+#[tokio::test]
+async fn the_support_bundle_masks_tool_paths() {
+    let (_temp, _db, paths, secrets) = fixture().await;
+    let value = "fixture-sensitive-token-0123456789";
+    secrets
+        .set(SetSecret {
+            name: "PRIVATE_TOKEN_NAME".into(),
+            value: value.into(),
+        })
+        .await
+        .expect("fixture secret");
+    let home = paths.home.to_str().expect("fixture home").to_owned();
+    let mut input = input(&paths);
+    input.doctor.checks[0].tool = Some(ToolCheck {
+        result: ToolResult::Ok,
+        reason: None,
+        login: ToolPlace::Found {
+            path: format!("{home}/bin/claude"),
+        },
+        interactive: ToolPlace::Found {
+            path: format!("/opt/{value}/claude"),
+        },
+        runs: Some(ToolShell::Interactive),
+        version: Some(value.into()),
+        needs: None,
+        sign_in: None,
+    });
+    let bundle = create_bundle(input, &secrets).await.expect("bundle");
+    let doctor = &entries(&bundle.path)["doctor.json"];
+    assert!(doctor.contains("/bin/claude"), "{doctor}");
+    assert!(!doctor.contains(&home), "{doctor}");
+    assert!(!doctor.contains(value), "{doctor}");
+}

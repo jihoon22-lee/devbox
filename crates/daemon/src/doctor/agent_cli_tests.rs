@@ -55,7 +55,9 @@ fn a_check_finds_a_cli_installed_since_and_the_next_start_uses_it() {
     let pi = tool(&bin, "pi", "#!/bin/sh\necho 'pi 1.3.0'\n");
     assert_eq!(start("pi", &path, &shell, &cache), None);
     // The environment check looks again and shows it...
-    let found = look_up(&path, &shell, &cache).expect("doctor runtime");
+    let found = look_up(&path, &shell, &cache)
+        .expect("doctor runtime")
+        .agents;
     let shown = at(&found, AgentTool::Pi).expect("pi found");
     assert_eq!(shown.path, pi.display().to_string());
     assert_eq!(shown.version.as_deref(), Some("1.3.0"));
@@ -90,7 +92,9 @@ fn each_check_asks_the_clis_for_their_versions_again() {
     };
     let path = service.display().to_string();
     let cache = LookupCache::new();
-    let found = look_up(&path, &shell, &cache).expect("doctor runtime");
+    let found = look_up(&path, &shell, &cache)
+        .expect("doctor runtime")
+        .agents;
     assert!(at(&found, AgentTool::Claude).is_none());
     let shown = at(&found, AgentTool::Opencode).expect("opencode found");
     assert!(shown.interactive);
@@ -105,6 +109,8 @@ fn each_check_asks_the_clis_for_their_versions_again() {
     assert_eq!(version(&found).as_deref(), Some("1.2.0"));
     // An upgrade shows on the next check.
     tool(&service, "pi", "#!/bin/sh\necho 'pi 1.3.0'\n");
-    let found = look_up(&path, &shell, &cache).expect("doctor runtime");
+    let found = look_up(&path, &shell, &cache)
+        .expect("doctor runtime")
+        .agents;
     assert_eq!(version(&found).as_deref(), Some("1.3.0"));
 }

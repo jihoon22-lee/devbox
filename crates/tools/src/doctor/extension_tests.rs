@@ -73,7 +73,7 @@ impl Probe for FakeProbe {
             version: self
                 .ready
                 .then(|| format!("Docker version {}", self.version)),
-            responsive: self.ready,
+            responsive: Ok(self.ready),
         })
     }
     fn gh_authenticated(&self) -> Probed<bool> {

@@ -13,6 +13,7 @@ pub(super) fn check(
         status,
         message: message.into(),
         fix: fix.map(Into::into),
+        tool: None,
     }
 }
 /// Ubuntu packages known to be affected by tmux LP #2169164 (`control_write()` SIGSEGV):
@@ -135,13 +136,16 @@ pub fn checks_for(p: &dyn Probe, scope: Scope) -> Vec<Check> {
             "loginctl enable-linger <user>",
         ));
     }
-    out.push(match p.tmux_version() {
-        Ok(Some(v)) if tmux_at_least(&v, (3, 2)) => {
+    let tmux = p.tmux_version();
+    let mut tmux_affected = false;
+    out.push(match &tmux {
+        Ok(Some(v)) if tmux_at_least(v, (3, 2)) => {
             if scope != Scope::Launch
-                && !tmux_at_least(&v, (3, 7))
+                && !tmux_at_least(v, (3, 7))
                 && let Some(pkg) = p.tmux_package_version()
-                && is_ubuntu_lp_2169164_affected(&v, &pkg)
+                && is_ubuntu_lp_2169164_affected(v, &pkg)
             {
+                tmux_affected = true;
                 check(
                     "tool.tmux",
                     Status::Warn,
@@ -168,10 +172,17 @@ pub fn checks_for(p: &dyn Probe, scope: Scope) -> Vec<Check> {
         ),
         Err(issue) => super::extended::unknown(
             "tool.tmux",
-            issue,
+            *issue,
             "sudo apt install tmux 또는 최신 tmux 설치",
         ),
     });
+    let path = p.daemon_path();
+    if scope == Scope::Full
+        && let Some(row) = out.last_mut()
+    {
+        let running = tmux.as_ref().ok().and_then(Option::as_deref);
+        row.tool = Some(super::tool_row::tmux(p, &path, running, tmux_affected));
+    }
     if scope != Scope::Launch {
         out.push(match p.inotify_instances() {
             Ok(text) => {
@@ -216,7 +227,6 @@ pub fn checks_for(p: &dyn Probe, scope: Scope) -> Vec<Check> {
             ));
         }
     }
-    let path = p.daemon_path();
     let tools: &[&str] = if scope == Scope::Launch {
         &["git"]
     } else {
@@ -227,14 +237,15 @@ pub fn checks_for(p: &dyn Probe, scope: Scope) -> Vec<Check> {
     for &tool in tools {
         if let Some(agent) = AgentTool::ALL.into_iter().find(|a| a.binary() == tool) {
             if scope == Scope::Full {
-                out.push(super::agent_tools::tool_check(
-                    agent,
-                    p.agent_command(agent, &path),
-                ));
+                let found = p.agent_command(agent, &path);
+                let lookup = p.tool_lookup(tool, &path);
+                let mut row = super::agent_tools::tool_check(agent, found.clone(), &lookup);
+                row.tool = Some(super::tool_row::agent(agent, found, lookup));
+                out.push(row);
             }
             continue;
         }
-        out.push(boolean(
+        let mut row = boolean(
             &format!("tool.{tool}"),
             p.which(tool, &path),
             if tool == "git" {
@@ -249,7 +260,11 @@ pub fn checks_for(p: &dyn Probe, scope: Scope) -> Vec<Check> {
             } else {
                 "설치했다면 셸 환경 다시 읽기"
             },
-        ));
+        );
+        if scope == Scope::Full {
+            row.tool = Some(super::tool_row::on_path(p, &path, tool));
+        }
+        out.push(row);
     }
     out.push(boolean(
         "hook.binary",
@@ -260,7 +275,7 @@ pub fn checks_for(p: &dyn Probe, scope: Scope) -> Vec<Check> {
         "devbox 실행 파일 배치를 확인하세요",
     ));
     if scope != Scope::Launch {
-        out.extend(super::extended::checks(p, scope));
+        super::extended::checks(p, scope, &mut out);
     }
     out
 }

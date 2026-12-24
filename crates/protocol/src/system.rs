@@ -106,7 +106,86 @@ pub struct Check {
     pub status: Status,
     pub message: String,
     pub fix: Option<String>,
+    /// Where a `tool.*` row's tool is, from the full check only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tool: Option<ToolCheck>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCheck {
+    pub result: ToolResult,
+    /// Only with [`ToolResult::Unknown`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reason: Option<UnknownReason>,
+    /// The daemon's `PATH`, which setup or a shell environment reload saved from the login shell.
+    pub login: ToolPlace,
+    /// What the interactive shell (`bash -lic`) answered.
+    pub interactive: ToolPlace,
+    /// Which of the two Devbox starts this tool from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub runs: Option<ToolShell>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub version: Option<String>,
+    /// The version an old tool has to reach.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub needs: Option<String>,
+    /// Only for tools whose sign-in can be checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sign_in: Option<SignIn>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolResult {
+    Ok,
+    Old,
+    Missing,
+    Unknown,
+    Problem,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub enum UnknownReason {
+    ShellNoAnswer,
+    VersionNoAnswer,
+    NotChecked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum ToolPlace {
+    Found { path: String },
+    Missing,
+    NoAnswer,
+    NotAsked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolShell {
+    Login,
+    Interactive,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SignIn {
+    /// A sign-in file is there; whether it is valid is not checked.
+    File,
+    NoFile,
+    SignedIn,
+    SignedOut,
+    NotChecked,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct DoctorReport {
     pub checks: Vec<Check>,

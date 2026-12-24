@@ -1,6 +1,6 @@
 use super::checks::{Scope, check};
-use super::{AgentTool, Probe, ProbeIssue, Probed};
-use devbox_protocol::system::{Check, Status};
+use super::{AgentAuth, AgentTool, Probe, ProbeIssue, Probed, tool_row};
+use devbox_protocol::system::{Check, SignIn, Status};
 
 pub(super) fn unknown(id: &str, issue: ProbeIssue, fix: &str) -> Check {
     let message = match issue {
@@ -14,11 +14,11 @@ pub(super) fn unknown(id: &str, issue: ProbeIssue, fix: &str) -> Check {
     };
     check(id, Status::Warn, message, Some(fix))
 }
-fn auth(p: &dyn Probe, agent: AgentTool) -> Check {
+fn auth(agent: AgentTool, value: Probed<AgentAuth>) -> Check {
     let id = format!("auth.{}", agent.binary());
     let fix =
         "CLI에서 로그인 상태를 확인하세요. 키링·환경 변수 인증은 파일 존재만으로 판단하지 않습니다";
-    match p.agent_auth(agent) {
+    match value {
         Ok(value) => match (version(value.version.as_deref()), value.file_present) {
             (Some(version), true) => check(
                 &id,
@@ -40,8 +40,9 @@ fn auth(p: &dyn Probe, agent: AgentTool) -> Check {
     }
 }
 /// Render only the numeric version core, never arbitrary CLI output/paths.
-fn version(text: Option<&str>) -> Option<String> {
+pub(super) fn version(text: Option<&str>) -> Option<String> {
     text?.split_whitespace().find_map(|word| {
+        let word = word.strip_prefix('v').unwrap_or(word);
         let number: String = word
             .chars()
             .take_while(|c| c.is_ascii_digit() || *c == '.')
@@ -58,7 +59,9 @@ fn evidence(id: &str, value: Probed<bool>, ok: &str, missing: &str, fix: &str) -
         Err(issue) => unknown(id, issue, fix),
     }
 }
-pub(super) fn checks(p: &dyn Probe, scope: Scope) -> Vec<Check> {
+/// Appends the rows. In the full check it also describes the two tools only read here, and
+/// copies what the sign-in rows read into their tools' rows.
+pub(super) fn checks(p: &dyn Probe, scope: Scope, out: &mut Vec<Check>) {
     let idle_fix = "앱 연결을 유지하세요. 선택적으로 Windows .wslconfig의 [general] instanceIdleTimeout=-1을 검토하세요(자동 변경 안 함)";
     let idle = match p
         .wsl_config()
@@ -89,7 +92,8 @@ pub(super) fn checks(p: &dyn Probe, scope: Scope) -> Vec<Check> {
         Err(issue) => unknown("wsl.idle", issue, idle_fix),
     };
     let rust_fix = "rustup 공식 설치 안내를 확인하고 cargo·rustc가 PATH에 있는지 확인하세요";
-    let rust = match p.rust_versions() {
+    let rust_versions = p.rust_versions();
+    let mut rust = match &rust_versions {
         Ok(value) => match (
             version(value.cargo.as_deref()),
             version(value.rustc.as_deref()),
@@ -107,17 +111,19 @@ pub(super) fn checks(p: &dyn Probe, scope: Scope) -> Vec<Check> {
                 Some(rust_fix),
             ),
         },
-        Err(issue) => unknown("tool.rust", issue, rust_fix),
+        Err(issue) => unknown("tool.rust", *issue, rust_fix),
     };
     let docker_fix = "Docker Desktop 설치·실행 상태와 이 배포판의 WSL 연동을 확인하세요";
-    let docker = match p.docker() {
+    let docker_probe = p.docker();
+    let mut docker = match &docker_probe {
         Ok(value) => match (version(value.version.as_deref()), value.responsive) {
-            (Some(version), true) => check(
+            (Some(version), Ok(true)) => check(
                 "tool.docker",
                 Status::Ok,
                 format!("Docker {version} · 데몬 응답 확인"),
                 None,
             ),
+            (_, Err(issue)) => unknown("tool.docker", issue, docker_fix),
             _ => check(
                 "tool.docker",
                 Status::Warn,
@@ -125,15 +131,20 @@ pub(super) fn checks(p: &dyn Probe, scope: Scope) -> Vec<Check> {
                 Some(docker_fix),
             ),
         },
-        Err(issue) => unknown("tool.docker", issue, docker_fix),
+        Err(issue) => unknown("tool.docker", *issue, docker_fix),
     };
+    if scope == Scope::Full {
+        let path = p.daemon_path();
+        rust.tool = Some(tool_row::rust(p, &path, rust_versions.as_ref().ok()));
+        docker.tool = Some(tool_row::docker(p, &path, docker_probe.as_ref().ok()));
+    }
     let gh = p.gh_authenticated();
     let gh_fix = if matches!(gh, Err(ProbeIssue::UnsupportedCapability)) {
         "GitHub CLI를 업데이트해 --no-refresh 지원을 확인하세요. 자동 인증 조회는 생략했습니다"
     } else {
         "gh auth login으로 로그인 상태를 확인하세요"
     };
-    let mut out = vec![
+    out.extend([
         idle,
         rust,
         docker,
@@ -144,11 +155,28 @@ pub(super) fn checks(p: &dyn Probe, scope: Scope) -> Vec<Check> {
             "GitHub CLI 인증 상태를 확인하지 못했습니다",
             gh_fix,
         ),
-    ];
+    ]);
+    let gh_sign_in = gh.map_or(SignIn::NotChecked, |signed_in| {
+        if signed_in {
+            SignIn::SignedIn
+        } else {
+            SignIn::SignedOut
+        }
+    });
+    tool_row::sign_in(out, "tool.gh", gh_sign_in);
     for agent in [AgentTool::Claude, AgentTool::Codex] {
         // The version comes from the agent CLI lookup, which the start-up check leaves out.
         if scope == Scope::Full {
-            out.push(auth(p, agent));
+            let value = p.agent_auth(agent);
+            let sign_in = value.as_ref().map_or(SignIn::NotChecked, |value| {
+                if value.file_present {
+                    SignIn::File
+                } else {
+                    SignIn::NoFile
+                }
+            });
+            tool_row::sign_in(out, &format!("tool.{}", agent.binary()), sign_in);
+            out.push(auth(agent, value));
         }
         // Global settings are not read: each task is started with its hooks attached.
         out.push(check(
@@ -158,5 +186,4 @@ pub(super) fn checks(p: &dyn Probe, scope: Scope) -> Vec<Check> {
             None,
         ));
     }
-    out
 }
