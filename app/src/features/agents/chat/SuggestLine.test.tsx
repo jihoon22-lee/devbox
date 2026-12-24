@@ -1,5 +1,6 @@
 import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useRpcQuery } from "../../../rpc/query";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { ProjectWire } from "../../projects/test-wire";
 import { openNewTerminal } from "../../terminal/newTerminal";
@@ -25,12 +26,10 @@ afterEach(cleanup);
 const task = { ...chatTask("a"), workdir: "/work/내 폴더" };
 const TERMINAL = "로그인처럼 터미널 화면이 필요한 명령은 여기에 없습니다.";
 const button = () => screen.queryByRole("button", { name: "터미널에서 열기" });
-const answer = (wire: ProjectWire, items = profiles) =>
-  act(async () => {
-    wire.reply("agents.profiles", { items });
-    // The query tells of its answer in a task of its own.
-    await new Promise<void>((done) => setTimeout(done, 5));
-  });
+/** Is there with the answer, also where the line shows nothing of it. */
+function Told() {
+  return useRpcQuery("agents.profiles", {}).data ? <i data-testid="told" /> : null;
+}
 
 async function mount(note?: string, { popout = false, items = profiles } = {}) {
   const wire = new ProjectWire();
@@ -38,10 +37,12 @@ async function mount(note?: string, { popout = false, items = profiles } = {}) {
   render(
     <RpcProvider client={wire.client}>
       <SuggestLine now={now} task={task} tool="claude" popout={popout} />
+      <Told />
     </RpcProvider>,
   );
   await act(async () => {});
-  await answer(wire, items);
+  await act(async () => wire.reply("agents.profiles", { items }));
+  await screen.findByTestId("told");
 }
 
 test.each([
@@ -87,6 +88,8 @@ test("a press of the mouse leaves the focus in the box, and a held Enter opens o
   fireEvent(button()!, first!);
   fireEvent(button()!, held!);
   expect([first!.defaultPrevented, held!.defaultPrevented]).toEqual([false, true]);
+  // A held Tab goes on to the next one.
+  expect(fireEvent.keyDown(button()!, { key: "Tab", repeat: true })).toBe(true);
 });
 
 test("Esc, Tab and Enter lead to it from the box", async () => {
@@ -96,7 +99,8 @@ test("Esc, Tab and Enter lead to it from the box", async () => {
   typeText("/");
   expect(await screen.findByRole("option")).toHaveTextContent("/review");
   await waitFor(() => expect(chat.wire.requests("agents.profiles")).toHaveLength(1));
-  await answer(chat.wire);
+  await act(async () => chat.wire.reply("agents.profiles", { items: profiles }));
+  await waitFor(() => expect(button()).toBeInTheDocument());
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("option")).not.toBeInTheDocument();
   await user.keyboard("{Tab}");

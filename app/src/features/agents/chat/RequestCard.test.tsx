@@ -170,6 +170,8 @@ test("a_late_enter_does_not_answer_the_next_request", async () => {
   await later(600);
   await act(async () => enter(true));
   expect(chat.sent()).toHaveLength(1);
+  // A held Tab goes on to the next one.
+  expect(fireEvent.keyDown(allow(), { key: "Tab", repeat: true })).toBe(true);
 });
 
 test("a_click_aimed_at_the_former_card_allows_nothing", async () => {
@@ -440,11 +442,14 @@ test("a refusal of the daemon is said and unlocks the card", async () => {
     chat.wire.deliver({ type: "response", id: chat.sent()[0]!.id, error: { code: "agents.chat_off" } }),
   );
   await chat.row(card(1));
-  await waitFor(() => expectOn(allow()));
   expect(screen.getByRole("alert")).toHaveTextContent("도구가 종료된 상태입니다");
   await later(100);
   await act(async () => fireEvent.click(allow()));
   expect(chat.sent()).toHaveLength(1);
+  // Unlocked: it takes a press again once it has stood. Its look waits for that too, on a real clock.
+  await later(600);
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(2);
 });
 
 test("an_incomplete_card_offers_no_yes", async () => {

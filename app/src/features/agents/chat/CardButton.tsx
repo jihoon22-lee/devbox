@@ -1,5 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useRef } from "react";
 import { Button, type ButtonProps } from "../../../ui/Button";
+import { ignoreHeld } from "./useHeadSaid";
 
 /** For a button that may go away: its focus goes to its row. `stay`: without scrolling there. */
 export function useLeavingButton(stay = false) {
@@ -47,10 +48,7 @@ export function CardButton({
       onClick={() => {
         if (!off) onClick();
       }}
-      // A held Enter clicks again and again.
-      onKeyDown={(event) => {
-        if (event.repeat) event.preventDefault();
-      }}
+      onKeyDown={ignoreHeld}
     />
   );
 }

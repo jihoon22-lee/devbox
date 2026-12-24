@@ -6,6 +6,7 @@ import type { AgentTask } from "../model";
 import s from "./Chat.module.css";
 import type { SuggestNow } from "./suggest";
 import { toolText } from "./toolText";
+import { ignoreHeld } from "./useHeadSaid";
 
 /** While files are looked for: that it takes long, and then what there is to say about what was found. */
 function FileLine({ found }: { found: SuggestNow["found"] }): ReactNode {
@@ -53,10 +54,7 @@ function CommandLine({ now, task, tool, popout }: Props): ReactNode {
           size="sm"
           // The focus stays where the text is.
           onMouseDown={(event) => event.preventDefault()}
-          // A held Enter clicks again and again.
-          onKeyDown={(event) => {
-            if (event.repeat) event.preventDefault();
-          }}
+          onKeyDown={ignoreHeld}
           onClick={() =>
             void openNewTerminal({
               at: { folder: task.workdir },
