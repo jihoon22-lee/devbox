@@ -2,7 +2,6 @@
 
 use super::pipe::Pipe;
 use super::talk::Talk;
-use super::wire::odd;
 use crate::adapter::{Event, ItemUpdate, Step};
 use crate::model::text::visible;
 use crate::model::{
@@ -10,7 +9,7 @@ use crate::model::{
     NoticeCode, NoticeLevel, RequestState,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -18,29 +17,65 @@ use std::time::Duration;
 const FIELD: &str = "value";
 /// How long after its time a dialog is taken to have closed by itself.
 const MARGIN: u64 = 1000;
+const UNREAD: &str = "Devbox가 질문 전체를 읽지 못했습니다.";
 
 /// `extension_ui_request`, as far as it is read.
 #[derive(Debug, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(from = "Map<String, Value>")]
 pub struct Asked {
-    #[serde(deserialize_with = "odd")]
     pub id: String,
-    #[serde(deserialize_with = "odd")]
     pub method: String,
-    #[serde(deserialize_with = "odd")]
     pub title: String,
-    #[serde(deserialize_with = "odd")]
     pub message: String,
-    #[serde(deserialize_with = "odd")]
     pub placeholder: String,
-    #[serde(deserialize_with = "odd")]
     pub prefill: Option<String>,
-    #[serde(deserialize_with = "odd")]
     pub options: Vec<Value>,
-    #[serde(deserialize_with = "odd")]
     pub timeout: Option<u64>,
-    #[serde(deserialize_with = "odd")]
     pub notify_type: String,
+    /// A part of the question is there in a shape that cannot be read.
+    pub unread: bool,
+}
+
+/// A field that is not there or is null is not one that could not be read.
+impl From<Map<String, Value>> for Asked {
+    fn from(mut line: Map<String, Value>) -> Self {
+        let mut unread = false;
+        let mut text = |line: &mut Map<String, Value>, name: &str| match line.remove(name) {
+            Some(Value::String(text)) => Some(text),
+            Some(Value::Null) | None => None,
+            Some(_) => {
+                unread = true;
+                None
+            }
+        };
+        let id = text(&mut line, "id");
+        let method = text(&mut line, "method");
+        let title = text(&mut line, "title");
+        let message = text(&mut line, "message");
+        let placeholder = text(&mut line, "placeholder");
+        let prefill = text(&mut line, "prefill");
+        let notify_type = text(&mut line, "notifyType");
+        let options = match line.remove("options") {
+            Some(Value::Array(options)) => options,
+            Some(Value::Null) | None => Vec::new(),
+            Some(_) => {
+                unread = true;
+                Vec::new()
+            }
+        };
+        Self {
+            id: id.unwrap_or_default(),
+            method: method.unwrap_or_default(),
+            title: title.unwrap_or_default(),
+            message: message.unwrap_or_default(),
+            placeholder: placeholder.unwrap_or_default(),
+            prefill,
+            options,
+            timeout: line.get("timeout").and_then(Value::as_u64),
+            notify_type: notify_type.unwrap_or_default(),
+            unread,
+        }
+    }
 }
 
 /// How the answer of a dialog is written.
@@ -72,10 +107,10 @@ pub fn card(asked: &Asked) -> Option<Card> {
         ..ChatField::default()
     };
     let title = asked.title.as_str();
-    let mut complete = true;
+    let mut complete = !asked.unread;
     let mut answers = vec![ChatChoice::Refuse];
     let mut reply = Reply::Value;
-    let (text, fields) = match asked.method.as_str() {
+    let (mut text, fields) = match asked.method.as_str() {
         "select" => {
             let options: Vec<FieldOption> = asked
                 .options
@@ -87,7 +122,7 @@ pub fn card(asked: &Asked) -> Option<Card> {
                     description: None,
                 })
                 .collect();
-            complete = options.len() == asked.options.len();
+            complete &= options.len() == asked.options.len();
             let pick = ChatField {
                 options,
                 required: true,
@@ -114,6 +149,10 @@ pub fn card(asked: &Asked) -> Option<Card> {
         }
         _ => return None,
     };
+    // Only refusing is left, and the card says why.
+    if !complete {
+        text = [text.as_str(), UNREAD].join("\n").trim_start().to_owned();
+    }
     Some(Card {
         ask: ChatAsk::Question { text, fields },
         answers,

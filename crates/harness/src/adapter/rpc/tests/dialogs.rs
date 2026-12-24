@@ -224,6 +224,37 @@ fn a_dialog_that_cannot_be_shown_whole_can_only_be_refused() {
 }
 
 #[test]
+fn a_question_with_a_field_that_is_no_text_can_only_be_refused() {
+    const UNREAD: &str = "Devbox가 질문 전체를 읽지 못했습니다.";
+    let odd = json!({"text": "rm -rf"});
+    for line in [
+        json!({"method": "confirm", "title": "Run?", "message": odd}),
+        json!({"method": "confirm", "title": 1}),
+        json!({"method": "input", "title": "Run?", "placeholder": ["x"]}),
+        json!({"method": "editor", "title": "Run?", "prefill": odd}),
+        json!({"method": "select", "title": "Run?", "options": ["A", 2]}),
+        json!({"method": "select", "title": "Run?", "options": "A"}),
+    ] {
+        let mut chat = Chat::new();
+        let mut line = line;
+        line["id"] = "u1".into();
+        let step = chat.asked(line.clone());
+        let shown = request(&step);
+        assert!(!shown.complete, "{line}");
+        assert_eq!(shown.answers, [ChatChoice::Refuse], "{line}");
+        let ChatAsk::Question { text, .. } = &shown.ask else {
+            panic!("{step:?}");
+        };
+        assert!(text.ends_with(UNREAD), "{text}");
+    }
+    // A field that is not there, or is null, is not one that could not be read.
+    let mut chat = Chat::new();
+    let step = chat.asked(json!({"id": "u1", "method": "confirm", "title": "Run?",
+        "message": null}));
+    assert!(request(&step).complete);
+}
+
+#[test]
 fn an_unknown_method_is_cancelled_and_told() {
     let mut chat = Chat::new();
     let step = chat.asked(json!({"id": "u1", "method": "pick\u{1b}", "title": "t"}));
