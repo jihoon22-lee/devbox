@@ -1,11 +1,12 @@
 import { isolateHistory, undoDepth } from "@codemirror/commands";
-import { Compartment, EditorState, type Extension, StateEffect, StateField, type Transaction } from "@codemirror/state";
-import { Decoration, EditorView, WidgetType } from "@codemirror/view";
+import { Compartment, EditorState, type Extension, StateEffect, StateField, Transaction } from "@codemirror/state";
+import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { DocPolicy } from "../../rpc/gen/rpc";
 import { codeColors, codeLook, codeTheme } from "../../ui/code/theme";
+import { guard } from "../notes/editor/guard";
 import { EditorHost } from "./EditorHost";
 import { documentExtensions, editing, editingSlot, fromStore } from "./editorExtensions";
 import { layerSlot, setStateSafely, updateSafely, withLayer } from "./editorLayer";
@@ -137,6 +138,34 @@ describe("updateSafely", () => {
     view.destroy();
   });
 
+  test("a rebuilt editor keeps the lock and what kind of change it was", () => {
+    const { view, slot } = mount("alpha", inDrawing);
+    const before = view.state;
+    const tr = before.update({
+      changes: { from: 5, insert: " !" },
+      effects: slot.reconfigure(editing(true, "글")),
+      annotations: [Transaction.addToHistory.of(false), Transaction.remote.of(true)],
+    });
+    const rebuilt = vi.spyOn(view, "setState");
+    expect(updateSafely(view, [tr], () => {})).toBe("rebuilt");
+    expect(view.state.readOnly).toBe(true);
+    expect(undoDepth(view.state)).toBe(0);
+    expect(rebuilt).toHaveBeenCalledTimes(1);
+    view.destroy();
+  });
+
+  test("a change sent again stays remote and out of the history", () => {
+    const { view, seen } = mount("alpha", inState);
+    const tr = view.state.update({
+      changes: { from: 5, insert: " !" },
+      annotations: [Transaction.addToHistory.of(false), Transaction.remote.of(true)],
+    });
+    expect(updateSafely(view, [tr], () => {})).toBe("again");
+    expect(seen[0]?.annotation(Transaction.remote)).toBe(true);
+    expect(undoDepth(view.state)).toBe(0);
+    view.destroy();
+  });
+
   test("lets an editor without a layer throw as before", () => {
     const { view } = mount("alpha", codeColors);
     const failed = vi.fn();
@@ -254,6 +283,68 @@ describe("EditorHost", () => {
     expect(layerSlot.get(view().state)).toBe(codeColors);
     expect(edit).not.toHaveBeenCalled();
     expect(failed).toHaveBeenCalledTimes(1);
+  });
+
+  test("hands the typed text to the store even if the screen's callback throws", () => {
+    const { view } = shown(inDrawing, () => {
+      throw new Error("callback");
+    });
+    expect(() => type(view, " !")).toThrow("callback");
+    expect(docs().find(key)?.text).toBe("alpha !");
+  });
+
+  const other = { root: "vault", path: "b.md" };
+  const host = (path: typeof key, layer: Extension, onLayerFailed: () => void = () => {}) =>
+    createElement(EditorHost, { docKey: path, layer, onLayerFailed });
+  async function withOther() {
+    daemon.write(other, "beta");
+    docs().open(other, note);
+    await docs().settled();
+  }
+  const current = () => EditorView.findFromDOM(screen.getByRole("textbox", { name: "문서 편집기" })) as EditorView;
+
+  test("keeps newer text from disk in a document whose layer fails while it is off screen", async () => {
+    await withOther();
+    const rendered = render(host(key, inState));
+    rendered.rerender(host(other, inState));
+    await act(async () => {
+      daemon.emit("documents.changed", { key, rev: daemon.write(key, "alpha! from disk") });
+      await docs().settled();
+    });
+    rendered.rerender(host(key, inState));
+    expect(current().state.doc.toString()).toBe("alpha! from disk");
+    type(current(), " typed");
+    expect(docs().find(key)?.text).toBe("alpha! from disk typed");
+    await act(async () => {
+      docs().dispatch(docs().find(key)?.id ?? "", { type: "save" });
+      await docs().settled();
+    });
+    expect([...daemon.files.values()].map((file) => file.text)).toContain("alpha! from disk typed");
+  });
+
+  test("leaves the next document its edit view when the last one fails while it is put away", async () => {
+    await withOther();
+    const destroys = [
+      guard,
+      ViewPlugin.define(() => ({
+        destroy: () => {
+          throw new Error("destroy");
+        },
+      })),
+    ];
+    const failed = vi.fn();
+    const rendered = render(host(key, destroys, failed));
+    vi.useFakeTimers();
+    try {
+      rendered.rerender(host(other, destroys, failed));
+      act(() => {
+        vi.runAllTimers();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(layerSlot.get(current().state)).toBe(destroys);
+    expect(failed).not.toHaveBeenCalled();
   });
 
   test("sends a new layer and locks with the state it puts in", () => {

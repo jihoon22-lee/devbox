@@ -1,6 +1,7 @@
 import type { EditorState, StateEffect } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { takeOutside } from "./outsideText";
+import { withLayer } from "./editorLayer";
+import { settled, takeOutside } from "./outsideText";
 import { useDocuments } from "./store";
 
 /** Window/document-session lifetime, independent of section or split-pane mounts. */
@@ -13,6 +14,14 @@ export const editorSaves = new Map<string, (() => void) | undefined>();
 export const failedLayers = new Set<string>();
 export function cacheEditor(id: string, state: EditorState) {
   if (useDocuments.getState().docs[id]) editorStates.set(id, state);
+}
+/**
+ * A document that is not on screen never runs the edit layer: its kept state is updated with no net
+ * around it, and an extension that threw there would leave the old text to be saved over the newer one.
+ * The layer goes back in when the document is shown. What is held from outside goes in after it is off.
+ */
+export function leaveScreen(id: string, state: EditorState) {
+  cacheEditor(id, settled(withLayer(state, undefined)));
 }
 export function cacheScroll(id: string, scroll: StateEffect<unknown>) {
   if (useDocuments.getState().docs[id]) editorScrolls.set(id, scroll);

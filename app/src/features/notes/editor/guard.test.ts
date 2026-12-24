@@ -1,11 +1,13 @@
+import { defaultKeymap } from "@codemirror/commands";
 import { EditorState, type Extension, RangeSet, StateField } from "@codemirror/state";
-import { Decoration, EditorView, runScopeHandlers, showTooltip, WidgetType } from "@codemirror/view";
+import { Decoration, EditorView, keymap, runScopeHandlers, showTooltip, WidgetType } from "@codemirror/view";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { codeColors } from "../../../ui/code/theme";
-import { layerFailed, layerSlot } from "../../documents/editorLayer";
+import { documentId, layerFailed, layerSlot } from "../../documents/editorLayer";
 import {
   atoms,
   bubble,
+  drawn,
   field,
   filter,
   guard,
@@ -115,6 +117,22 @@ describe("field", () => {
   });
 });
 
+describe("drawn", () => {
+  test("answers no decorations when reading them from the field throws", () => {
+    const made = field<number>({
+      create: () => 0,
+      update: (value) => value + 1,
+      empty: 0,
+      moved: (value) => value,
+      provide: (own) => drawn(own, (value) => (value ? fail() : Decoration.none)),
+    });
+    const editor = mount(made);
+    expect(() => type(editor.view)).not.toThrow();
+    expect(editor.view.state.doc.toString()).toBe("xone\ntwo");
+    left(editor);
+  });
+});
+
 describe("plugin", () => {
   test.each([
     ["create", () => plugin(fail)],
@@ -184,6 +202,44 @@ test("handlers and keys have handled nothing when they throw", () => {
   left(editor);
 });
 
+// A key or an event must never do its work twice: what has changed the state has been handled.
+test("a key that threw after changing the text is not run by the next binding", () => {
+  const enter = keys([
+    {
+      key: "Enter",
+      run: (view) => {
+        view.dispatch(view.state.replaceSelection("\n"));
+        return fail();
+      },
+    },
+  ]);
+  const editor = mount([enter, keymap.of(defaultKeymap)]);
+  const event = new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true });
+  editor.view.contentDOM.dispatchEvent(event);
+  expect(editor.view.state.doc.toString()).toBe("\none\ntwo");
+  expect(event.defaultPrevented).toBe(true);
+  left(editor);
+});
+
+test.each([
+  ["handlers", (run: (view: EditorView) => boolean) => handlers({ dblclick: (_, view) => run(view) })],
+  [
+    "a plugin's handlers",
+    (run: (view: EditorView) => boolean) => plugin(() => ({}), { eventHandlers: { dblclick: (_, view) => run(view) } }),
+  ],
+])("%s have handled an event they changed the text for", (_, make) => {
+  const editor = mount(
+    make((view) => {
+      type(view);
+      return fail();
+    }),
+  );
+  const event = new MouseEvent("dblclick", { bubbles: true, cancelable: true });
+  editor.view.contentDOM.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
+  left(editor);
+});
+
 test("listener keeps the change", () => {
   const editor = mount(listener(fail));
   type(editor.view);
@@ -196,6 +252,24 @@ test("filter lets the change through as it came", () => {
   type(editor.view);
   expect(editor.view.state.doc.toString()).toBe("xone\ntwo");
   left(editor);
+});
+
+test.each([
+  ["a selection past the end", { selection: { anchor: 999 } }],
+  ["a change past the end", { changes: { from: 999, insert: "y" } }],
+])("a filter that answers %s lets the change through as it came", (_, wrong) => {
+  const editor = mount(filter((tr) => [tr, wrong]));
+  expect(() => type(editor.view)).not.toThrow();
+  type(editor.view, "y");
+  expect(editor.view.state.doc.toString()).toBe("yxone\ntwo");
+  left(editor);
+});
+
+test("a filter's answer is still applied", () => {
+  const editor = mount(filter((tr) => (tr.docChanged ? [tr, { changes: { from: 0, insert: "-" } }] : tr)));
+  type(editor.view);
+  expect(editor.view.state.doc.toString()).toBe("x-one\ntwo");
+  expect(leave).not.toHaveBeenCalled();
 });
 
 describe("on", () => {
@@ -303,25 +377,26 @@ describe("SafeWidget", () => {
   });
 });
 
-test("leaves only the editor that failed, and not one that shows another document by then", () => {
-  let id = "doc-1";
+test("leaves the document whose state failed, not the one the screen shows by then", () => {
   const run = vi.fn(fail);
-  const first = mount([]);
-  const second = new EditorView({
-    parent: document.body,
-    state: EditorState.create({
-      extensions: [noteHost.of({ docId: () => id, leave }), layerSlot.of([guard, listener(run), codeColors])],
-    }),
-  });
-  views.push(second);
-  second.dispatch({ changes: { from: 0, insert: "x" } });
-  id = "doc-2";
+  const state = (id: string) =>
+    EditorState.create({
+      extensions: [
+        documentId.of(id),
+        // What a screen answers: the note it is on.
+        noteHost.of({ docId: () => "doc-b", leave }),
+        layerSlot.of([guard, listener(run), codeColors]),
+      ],
+    });
+  const view = new EditorView({ parent: document.body, state: state("doc-a") });
+  views.push(view);
+  view.dispatch({ changes: { from: 0, insert: "x" } });
+  view.setState(state("doc-b"));
   vi.runAllTimers();
   expect(leave).not.toHaveBeenCalled();
-  expect(layerSlot.get(first.view.state)).not.toBe(codeColors);
-  second.dispatch({ changes: { from: 0, insert: "x" } });
+  expect(layerSlot.get(view.state)).not.toBe(codeColors);
+  view.dispatch({ changes: { from: 0, insert: "x" } });
   vi.runAllTimers();
   expect(leave).toHaveBeenCalledTimes(1);
-  expect(layerSlot.get(second.state)).toBe(codeColors);
-  expect(layerSlot.get(first.view.state)).not.toBe(codeColors);
+  expect(layerSlot.get(view.state)).toBe(codeColors);
 });

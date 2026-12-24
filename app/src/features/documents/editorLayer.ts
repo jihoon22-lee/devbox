@@ -6,6 +6,7 @@ import {
   Compartment,
   type EditorState,
   type Extension,
+  Facet,
   StateEffect,
   Transaction,
   type TransactionSpec,
@@ -18,6 +19,9 @@ import { fromStore } from "./editorExtensions";
 export const layerSlot = new Compartment();
 /** Sent by an extension that caught its own failure and took the slot off; the host tells its screen. */
 export const layerFailed = StateEffect.define<unknown>();
+
+/** The document a state belongs to. A failure names it: the screen may show another one by then. */
+export const documentId = Facet.define<string, string | undefined>({ combine: (values) => values[0] });
 
 const emptied = () => layerSlot.reconfigure(codeColors);
 
@@ -70,6 +74,12 @@ function bare(start: EditorState, transactions: readonly Transaction[]): boolean
   }
 }
 
+/** Never anything of the note: only what was thrown. */
+function report(failed: (error: unknown) => void, error: unknown) {
+  console.error("note editor", error);
+  failed(error);
+}
+
 /** Stands for `editor.update` in `dispatchTransactions`. After "rebuilt" no update listener has run. */
 export function updateSafely(
   view: EditorView,
@@ -87,7 +97,7 @@ export function updateSafely(
     // Nothing was touched yet, so the same change goes through without the extensions and a composition goes on.
     if (view.state === start && transactions.length === 1) {
       view.update([again(start, first)]);
-      failed(error);
+      report(failed, error);
       return "again";
     }
     // The screen is half drawn: build the state again and draw all of it.
@@ -97,7 +107,7 @@ export function updateSafely(
     if (focused) view.focus();
     if (transactions.some((tr) => tr.scrollIntoView))
       view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main) });
-    failed(error);
+    report(failed, error);
     return "rebuilt";
   }
 }
@@ -111,6 +121,6 @@ export function setStateSafely(view: EditorView, state: EditorState, failed: (er
     if (isEmpty(state)) throw error;
     view.setState(withLayer(state, undefined));
     if (focused) view.focus();
-    failed(error);
+    report(failed, error);
   }
 }

@@ -24,7 +24,7 @@ export interface EditorPage {
 
 export const test = base.extend<{ editor: EditorPage }, { site: string }>({
   site: [
-    async ({ browserName: _ }, use, worker) => {
+    async ({ browser }, use, worker) => {
       const { host, port, origin } = endpoints(worker.parallelIndex);
       const cache = new ViteCache();
       // The config throws without these two.
@@ -37,6 +37,11 @@ export const test = base.extend<{ editor: EditorPage }, { site: string }>({
         });
         try {
           await server.listen();
+          // Vite prebundles on the first visit, which would else come out of the first test's time.
+          const first = await browser.newPage();
+          await first.goto(`${origin}/e2e/pages/note-editor.html`);
+          await first.waitForFunction(() => "noteEditor" in window);
+          await first.close();
           await use(origin);
         } finally {
           await server.close();
@@ -45,7 +50,7 @@ export const test = base.extend<{ editor: EditorPage }, { site: string }>({
         cache.close();
       }
     },
-    { scope: "worker" },
+    { scope: "worker", timeout: 120_000 },
   ],
   editor: async ({ page, site }, use) => {
     const outside: string[] = [];

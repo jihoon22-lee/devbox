@@ -27,7 +27,7 @@ import {
   WidgetType,
 } from "@codemirror/view";
 import { codeColors } from "../../../ui/code/theme";
-import { layerFailed, layerSlot } from "../../documents/editorLayer";
+import { documentId, layerFailed, layerSlot } from "../../documents/editorLayer";
 
 export interface NoteHost {
   docId(): string | undefined;
@@ -46,12 +46,12 @@ const mounted = new Map<EditorView, Set<() => void>>();
 function leave(state: EditorState | null, error: unknown) {
   // Never anything of the note: only what was thrown.
   console.error("note editor", error);
-  const doc = state?.facet(noteHost)?.docId();
   setTimeout(() => {
     for (const view of [...mounted.keys()]) {
       const host = view.state.facet(noteHost);
       // One view shows many documents, and may show another one by now.
-      if (state && (host !== state.facet(noteHost) || host?.docId() !== doc)) continue;
+      if (state && (host !== state.facet(noteHost) || view.state.facet(documentId) !== state.facet(documentId)))
+        continue;
       try {
         host?.leave(error);
       } catch (again) {
@@ -69,6 +69,18 @@ function safely<T>(state: EditorState | null, run: () => T, otherwise: T): T {
   } catch (error) {
     leave(state, error);
     return otherwise;
+  }
+}
+
+/** Runs a key command or an event handler. */
+function handled(view: EditorView, run: () => boolean | undefined): boolean | undefined {
+  const before = view.state;
+  try {
+    return run();
+  } catch (error) {
+    leave(view.state, error);
+    // What has changed the state has handled the key: nothing else may do its work a second time.
+    return view.state !== before;
   }
 }
 
@@ -96,6 +108,13 @@ export function field<T>(spec: {
   });
 }
 
+/** Decorations read from a field, block ones among them. In place of `provide`'s own `decorations.from`. */
+export function drawn<T>(field: StateField<T>, read: (value: T) => DecorationSet): Extension {
+  return EditorView.decorations.compute([field], (state) =>
+    safely(state, () => read(state.field(field)), Decoration.none),
+  );
+}
+
 /** CodeMirror refuses these from a plugin, in the middle of drawing. */
 function allowed(view: EditorView, set: DecorationSet): DecorationSet {
   const refused = (from: number, to: number, value: Decoration) =>
@@ -108,14 +127,13 @@ function allowed(view: EditorView, set: DecorationSet): DecorationSet {
   return set;
 }
 
-/** A DOM handler that throws has handled nothing. */
 function guarded<This>(map: DOMEventHandlers<This>): DOMEventHandlers<This> {
   type Handler = (this: This, event: Event, view: EditorView) => boolean | undefined;
   return Object.fromEntries(
     Object.entries(map as Record<string, Handler>).map(([type, run]) => [
       type,
       function (this: This, event: Event, view: EditorView) {
-        return safely(view.state, () => run.call(this, event, view), false);
+        return handled(view, () => run.call(this, event, view));
       },
     ]),
   ) as DOMEventHandlers<This>;
@@ -153,7 +171,17 @@ export function listener(run: (update: ViewUpdate) => void): Extension {
 }
 
 export function filter(run: (tr: Transaction) => TransactionSpec | readonly TransactionSpec[]): Extension {
-  return EditorState.transactionFilter.of((tr) => safely(tr.startState, () => run(tr), tr));
+  return EditorState.transactionFilter.of((tr) =>
+    safely(
+      tr.startState,
+      () => {
+        const answer = run(tr);
+        // Resolved here: CodeMirror would do it after the net, and a wrong answer would refuse all typing.
+        return answer === tr ? tr : tr.startState.update(...[answer].flat(), { filter: false });
+      },
+      tr,
+    ),
+  );
 }
 
 export function keys(bindings: readonly KeyBinding[]): Extension {
@@ -162,9 +190,9 @@ export function keys(bindings: readonly KeyBinding[]): Extension {
       const { run, shift, any } = binding;
       return {
         ...binding,
-        run: run && ((view: EditorView) => safely(view.state, () => run(view), false)),
-        shift: shift && ((view: EditorView) => safely(view.state, () => shift(view), false)),
-        any: any && ((view: EditorView, event: KeyboardEvent) => safely(view.state, () => any(view, event), false)),
+        run: run && ((view: EditorView) => !!handled(view, () => run(view))),
+        shift: shift && ((view: EditorView) => !!handled(view, () => shift(view))),
+        any: any && ((view: EditorView, event: KeyboardEvent) => !!handled(view, () => any(view, event))),
       };
     }),
   );

@@ -12,7 +12,7 @@ import {
   languageSlot,
   placeholderState,
 } from "./editorExtensions";
-import { layerFailed, layerSlot, setStateSafely, updateSafely, withLayer } from "./editorLayer";
+import { documentId, layerFailed, layerSlot, setStateSafely, updateSafely, withLayer } from "./editorLayer";
 import {
   activeEditors,
   cacheEditor,
@@ -21,10 +21,11 @@ import {
   editorScrolls,
   editorStates,
   failedLayers,
+  leaveScreen,
 } from "./editorStates";
 import type { DocState } from "./machine";
 import { keyId } from "./offlineJournal";
-import { bringIn, flushOutside, fullText, heldChanges, settled } from "./outsideText";
+import { bringIn, flushOutside, fullText, heldChanges } from "./outsideText";
 import { useDocuments } from "./store";
 
 export interface EditorHostProps {
@@ -96,7 +97,6 @@ export function EditorHost({
     const shown = active.current;
     if (!shown || failedLayers.has(shown)) return;
     failedLayers.add(shown);
-    console.error("note editor", error);
     tellFailed.current?.(error);
   }, []);
 
@@ -118,13 +118,16 @@ export function EditorHost({
       state: placeholderState(initialLabel.current),
       dispatchTransactions(transactions, editor) {
         const shown = active.current;
-        const result = updateSafely(editor, transactions, reportFailure);
+        const failures: unknown[] = [];
+        const result = updateSafely(editor, transactions, (error) => failures.push(error));
         for (const tr of transactions)
-          for (const effect of tr.effects) if (effect.is(layerFailed)) reportFailure(effect.value);
+          for (const effect of tr.effects) if (effect.is(layerFailed)) failures.push(effect.value);
         // A rebuilt editor ran no update listener, so what the user typed goes to the store from here.
         if (result === "rebuilt" && shown && transactions.some((tr) => tr.docChanged && !tr.annotation(fromStore)))
           useDocuments.getState().dispatch(shown, { type: "edit", text: fullText(editor.state) });
         if (active.current) cacheEditor(active.current, editor.state);
+        // Last: the screen's callback may throw, and the text is with the store by now.
+        for (const error of failures) reportFailure(error);
       },
     });
     view.current = created;
@@ -136,7 +139,7 @@ export function EditorHost({
       off();
       // Keep the active document's state (and history) for a remount (StrictMode runs effects twice).
       if (active.current) {
-        cacheEditor(active.current, settled(created.state));
+        leaveScreen(active.current, created.state);
         // While the editor is still in the page: the scroll is read from it.
         keepScroll(active.current, created);
         if (activeEditors.get(active.current) === created) activeEditors.delete(active.current);
@@ -152,7 +155,7 @@ export function EditorHost({
     const current = view.current;
     if (!current) return;
     if (active.current) {
-      cacheEditor(active.current, settled(current.state));
+      leaveScreen(active.current, current.state);
       keepScroll(active.current, current);
       if (activeEditors.get(active.current) === current) activeEditors.delete(active.current);
     }
@@ -185,6 +188,7 @@ export function EditorHost({
       next = withLayer(next, failedLayers.has(doc.id) ? undefined : wantedLayer.current);
     } catch (error) {
       next = withLayer(next, undefined);
+      console.error("note editor", error);
       reportFailure(error);
     }
     setStateSafely(current, next, reportFailure);
@@ -263,6 +267,6 @@ function createState(id: string, text: string, label: string, extensions: Extens
   // Starts locked; the editing effect unlocks it for editable states.
   return EditorState.create({
     doc: text,
-    extensions: [documentExtensions(handlers, true, label), extraSlot.of(extensions)],
+    extensions: [documentExtensions(handlers, true, label), extraSlot.of(extensions), documentId.of(id)],
   });
 }
