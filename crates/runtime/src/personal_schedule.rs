@@ -30,12 +30,17 @@ impl ScheduleUse {
 }
 
 /// What a personal schedule starts, in start order; its task is the last.
-pub(crate) fn steps(merged: &MergedDefinitions, schedule: &ScheduleDef) -> Vec<RunDef> {
+fn steps(merged: &MergedDefinitions, schedule: &ScheduleDef) -> Vec<RunDef> {
     let order = merged.order_for(&schedule.task);
     let found = order
         .iter()
         .filter_map(|id| merged.defs.iter().find(|d| d.def.id() == id));
     found.map(|d| d.def.clone()).collect()
+}
+
+/// What the user has to have confirmed of a personal schedule, wherever it is read.
+pub(crate) fn current_digest(merged: &MergedDefinitions, schedule: &ScheduleDef) -> String {
+    digest(schedule, &steps(merged, schedule))
 }
 
 /// The personal definitions and what is kept of their schedules, as of one moment.
@@ -62,14 +67,13 @@ impl Stored {
                 return None;
             };
             let state = self.states.get(&schedule.id);
-            let steps = steps(&self.merged, schedule);
-            let digest = digest(schedule, &steps);
+            let digest = current_digest(&self.merged, schedule);
             let consent = ScheduleUse::of(state, &digest);
             Some(Compared {
                 definition,
                 schedule,
                 state,
-                steps,
+                steps: steps(&self.merged, schedule),
                 digest,
                 consent,
             })

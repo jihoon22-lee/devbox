@@ -1,8 +1,7 @@
 //! Event-driven scheduling. A due occurrence is claimed on the disk before anything starts, and
 //! a claim is started once: one whose start was cut short is settled, never started again.
 use crate::{
-    personal_schedule::steps,
-    schedule_digest::digest,
+    personal_schedule::current_digest,
     schedule_model::ScheduleClaim,
     schedule_service::{ScheduleFailure, next},
     schedule_timers::{Pending, Retry, Timers, Wake},
@@ -277,7 +276,7 @@ impl Scheduler {
                 .internal("read schedule cursor")?;
             // A personal schedule has a digest where a project has its approval.
             let (approval_stamp, consent) = if personal {
-                let digest = digest(def, &steps(&merged, def));
+                let digest = current_digest(&merged, def);
                 let consent = ScheduleUse::of(previous.as_ref(), &digest);
                 (digest, Some(consent))
             } else {

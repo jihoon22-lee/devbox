@@ -1,7 +1,6 @@
 use crate::{
     owner::required,
-    personal_schedule::steps,
-    schedule_digest::digest,
+    personal_schedule::current_digest,
     schedule_model::ScheduleClaim,
     service::{project_error, publish_changed},
     *,
@@ -220,7 +219,7 @@ impl RuntimeService {
                     .await
                     .internal("read schedule status")?;
                 let consent = personal
-                    .then(|| ScheduleUse::of(state.as_ref(), &digest(def, &steps(&merged, def))));
+                    .then(|| ScheduleUse::of(state.as_ref(), &current_digest(&merged, def)));
                 let now = Utc::now().timestamp_millis();
                 items.push(ScheduleStatus {
                     id: def.id.clone(),

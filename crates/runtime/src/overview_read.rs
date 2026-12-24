@@ -2,9 +2,8 @@
 //! transaction.
 use crate::{
     overview_rows::{rows, state},
-    personal_schedule::steps,
+    personal_schedule::current_digest,
     run_store::StoredRun,
-    schedule_digest::digest,
     schedule_store, *,
 };
 use devbox_projects::{Project, ProjectsError, TrustPreviewStatus};
@@ -489,9 +488,7 @@ fn cached(
             }
         };
         let digest = match &definition.def {
-            RunDef::Schedule(d) if *owner == RunOwner::Personal => {
-                Some(digest(d, &steps(merged, d)))
-            }
+            RunDef::Schedule(d) if *owner == RunOwner::Personal => Some(current_digest(merged, d)),
             _ => None,
         };
         defs.push(CachedDef {
