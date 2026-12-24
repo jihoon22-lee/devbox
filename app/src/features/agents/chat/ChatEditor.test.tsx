@@ -154,6 +154,16 @@ test("paths are marked wherever they are, addresses are not", () => {
   expect(marked).toEqual(["@src/main.rs", "@docs/a.md", '@"내 메모.md"', "@b", "@c"]);
 });
 
+test("a character that is not seen is written out, and goes as it is", () => {
+  mount();
+  pasteText("a\u202eb\u202a\tc\nd");
+  const marks = [...document.querySelectorAll(".cm-specialChar")];
+  expect(marks.map((mark) => mark.textContent)).toEqual(["\\u{202e}", "\\u{202a}"]);
+  expect(marks[0]).toHaveAttribute("aria-label", "보이지 않는 문자 \\u{202e}");
+  expect(boxText()).toBe("a\u202eb\u202a\tc\nd");
+  expect(draftOf("a").text).toBe("a\u202eb\u202a\tc\nd");
+});
+
 describe("a_text_that_comes_in_during_a_composition_is_kept", () => {
   test.each<[string, string, () => void]>([
     ["behind the text", "먼저 ", () => composeText("하")],

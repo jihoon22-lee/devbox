@@ -6,8 +6,10 @@ import {
   type CompletionResult,
   closeCompletion,
   completionStatus,
+  currentCompletions,
   moveCompletionSelection,
   pickedCompletion,
+  selectedCompletionIndex,
   startCompletion,
 } from "@codemirror/autocomplete";
 import { isolateHistory } from "@codemirror/commands";
@@ -61,20 +63,38 @@ const looking = StateField.define<boolean>({
 /** Also while it is dimmed because the next letter is looked for: a pick does nothing then, and the key is spent. */
 export const listShown = (state: EditorState): boolean => state.facet(showTooltip).some(Boolean);
 
+/** What the list shows and which row is chosen. Empty when there is none, or while it is dimmed. */
+function seenIn(state: EditorState): string {
+  const rows = currentCompletions(state);
+  if (!rows.length) return "";
+  return JSON.stringify([selectedCompletionIndex(state), ...rows.map(({ label, detail }) => [label, detail])]);
+}
+
 /**
- * Since when a list is there that was told anew while the user looked at another one, `Infinity` until it is
- * drawn. CodeMirror counts the time in which a list takes no key only from when it opened.
+ * Since when a list is there that took the place of another one, which CodeMirror does not count: the time in
+ * which it takes no key runs from when a list opened. `since` is `Infinity` for one that was told anew until it
+ * is drawn. `seen` is what was there last, also while it is dimmed.
  */
-const renewed = StateField.define<number>({
-  create: () => 0,
-  update(since, tr) {
-    const told = tr.startState.facet(suggestSources) !== tr.state.facet(suggestSources);
-    if (told && listShown(tr.startState)) return Number.POSITIVE_INFINITY;
-    return since === Number.POSITIVE_INFINITY && completionStatus(tr.state) === "active" ? Date.now() : since;
+const renewed = StateField.define<{ since: number; seen: string }>({
+  create: () => ({ since: 0, seen: "" }),
+  update(last, tr) {
+    const shown = listShown(tr.state);
+    const rows = seenIn(tr.state);
+    const seen = rows || (shown ? last.seen : "");
+    let { since } = last;
+    if (tr.startState.facet(suggestSources) !== tr.state.facet(suggestSources) && listShown(tr.startState))
+      since = Number.POSITIVE_INFINITY;
+    else if (since === Number.POSITIVE_INFINITY) {
+      if (completionStatus(tr.state) === "active") since = Date.now();
+    } else if (rows && rows !== last.seen && listShown(tr.startState) && !seenIn(tr.startState)) {
+      // A late answer in place of a dimmed list. Commands are at hand with the letter that asks for them.
+      if (placeIn(tr.state)?.source.id === "path") since = Date.now();
+    }
+    return since === last.since && seen === last.seen ? last : { since, seen };
   },
 });
 /** As `interactionDelay`. */
-const tooEarly = (state: EditorState) => Date.now() - state.field(renewed) < 75;
+const tooEarly = (state: EditorState) => Date.now() - state.field(renewed).since < 75;
 
 export const pickSuggestion: Command = (view) => !tooEarly(view.state) && acceptCompletion(view);
 /** Until the next letter that is typed. */
@@ -89,6 +109,8 @@ function completionOf({ label, detail, insert, command }: Suggestion): Completio
     label,
     detail,
     apply(view, picked, from, to) {
+      // A click comes here without the check of the keys.
+      if (tooEarly(view.state)) return;
       // A space that is there already is the one that comes along.
       const spaced = insert.endsWith(" ") && /[^\S\n]/.test(view.state.sliceDoc(to, to + 1));
       view.dispatch({
@@ -229,13 +251,20 @@ export function suggestList(parent: HTMLElement, tell: (now: SuggestNow | undefi
         if (startState.field(looking)) closeCompletion(view);
         return say(undefined);
       }
+      // A cursor that is moved, or a deletion, can make CodeMirror give up a search whose answer is awaited.
+      const given =
+        !!now &&
+        !now.found &&
+        completionStatus(startState) === "pending" &&
+        completionStatus(state) === null &&
+        transactions.some((tr) => tr.selection || tr.docChanged);
       // CodeMirror stops at a search that found nothing, and at some deletions: it goes on only with the next
       // typed letter. A list the user closed stays closed until then.
       const none = now?.found?.items.length === 0;
       const stopped = completionStatus(state) === null;
       const deleted = transactions.some((tr) => tr.isUserEvent("delete"));
       const told = startState.facet(suggestSources) !== state.facet(suggestSources);
-      if ((deleted && stopped && (none || listShown(startState))) || (told && (none || !stopped)))
+      if (given || (deleted && stopped && (none || listShown(startState))) || (told && (none || !stopped)))
         startCompletion(view);
     }),
   ];

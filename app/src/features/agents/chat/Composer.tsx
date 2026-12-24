@@ -111,6 +111,8 @@ export function Composer({
           onSuggest={setSuggesting}
           focusRequest={focusRequest}
           onSubmit={() => pressed.current?.()}
+          // What came of a search for files is said also in a command.
+          besideCommand={suggesting?.source === "path"}
         >
           {suggesting && <SuggestLine now={suggesting} task={task} tool={tool} popout={popout} />}
         </ChatEditor>

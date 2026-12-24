@@ -192,6 +192,7 @@ export function ChatEditor({
   onSuggest,
   focusRequest,
   onSubmit,
+  besideCommand = false,
   children,
 }: {
   ref?: Ref<ChatEditorHandle>;
@@ -213,8 +214,9 @@ export function ChatEditor({
   focusRequest?: number;
   /** Once per press. What to send is `draftOf(task)`. */
   onSubmit(): void;
-  /** What stands under the box as long as the line that names the command does not. */
+  /** What stands under the box. The line that names the command takes its place, unless `besideCommand`. */
   children?: ReactNode;
+  besideCommand?: boolean;
 }): ReactNode {
   const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -245,6 +247,8 @@ export function ChatEditor({
     () => editor.current?.settings(placeholder, commands, suggest),
     [task, placeholder, commands, suggest],
   );
+  /** The command the draft goes out as. */
+  const command = outAsText ? undefined : marked;
   useImperativeHandle(
     ref,
     () => ({ submit: () => editor.current?.submit(), focus: () => editor.current?.focus() }),
@@ -263,9 +267,9 @@ export function ChatEditor({
       <div ref={box} className={s.editor} data-as-text={outAsText || undefined}>
         <div ref={list} className={s.list} />
       </div>
-      {marked !== undefined && !outAsText ? (
+      {command !== undefined && (
         <p role="status">
-          명령으로 보냅니다: /{marked}{" "}
+          명령으로 보냅니다: /{command}{" "}
           <Button
             size="sm"
             // The focus stays where the text is.
@@ -275,9 +279,8 @@ export function ChatEditor({
             글로 바꾸기
           </Button>
         </p>
-      ) : (
-        children
       )}
+      {(command === undefined || besideCommand) && children}
     </div>
   );
 }

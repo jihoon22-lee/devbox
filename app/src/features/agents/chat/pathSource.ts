@@ -27,6 +27,25 @@ function candidate(hit: FolderHit): Suggestion[] {
   return [{ label, detail: cut < 0 ? undefined : copied(hit.path.slice(0, cut)), insert }];
 }
 
+const PAIRS: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
+/**
+ * How much of `rest` belongs to the unquoted word that began with `head`: not a closing bracket that was not
+ * opened in it, nor `,` `;` `:` at its end.
+ */
+function wordRest(head: string, rest: string): string {
+  const open: string[] = [];
+  let length = 0;
+  for (const [at, char] of [...`${head}${rest}`].entries()) {
+    if ("([{".includes(char)) open.push(char);
+    else if (PAIRS[char]) {
+      if (open.at(-1) === PAIRS[char]) open.pop();
+      else if (at >= [...head].length) break;
+    }
+    if (at >= [...head].length) length += char.length;
+  }
+  return rest.slice(0, length).replace(/[,;:]+$/, "");
+}
+
 export function pathSource(search: FolderSearch): SuggestSource {
   return {
     id: "path",
@@ -34,8 +53,8 @@ export function pathSource(search: FolderSearch): SuggestSource {
       const word = WORD.exec(before);
       if (!word) return undefined;
       const quoted = word[0][1] === '"';
-      const rest = (quoted && QUOTED_REST.exec(after)) || /^[^\s"]*/.exec(after)!;
-      return { from: word.index, to: before.length + rest[0].length, query: word[0].slice(quoted ? 2 : 1) };
+      const rest = (quoted && QUOTED_REST.exec(after)?.[0]) || wordRest(word[0].slice(1), /^[^\s"]*/.exec(after)![0]);
+      return { from: word.index, to: before.length + rest.length, query: word[0].slice(quoted ? 2 : 1) };
     },
     async find(query) {
       try {

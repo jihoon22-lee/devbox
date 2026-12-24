@@ -1,10 +1,11 @@
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { FolderWire, view as folderView } from "../../folders/test-wire";
+import { setEnterSends } from "../../settings/preferences";
 import { useDrafts, useSending } from "../detail/drafts";
 import { chatTask } from "../test-fixtures";
 import { forgetWindow } from "./submission";
 import { commandLine, mount, names, turn } from "./test-composer";
-import { boxText, pressKey, typeText } from "./testing";
+import { boxText, chatEditor, pasteText, pressKey, typeText } from "./testing";
 
 // The files of the task's folder, offered while the instruction is written.
 
@@ -14,7 +15,10 @@ beforeEach(() => {
   useSending.setState({ keys: {} });
   forgetWindow();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  setEnterSends(false);
+});
 
 /** The candidates of the list. */
 const offered = () => screen.queryAllByRole("option").map((option) => option.textContent);
@@ -103,16 +107,103 @@ test("a search that failed is not made again before the next letter", async () =
   await chat.wire.sends("folders.find", 2);
 });
 
-test("the notes of the files are not there while a command is marked", async () => {
+test("the notes of the files are there beside the line of a marked command", async () => {
   const wire = new FolderWire();
   const chat = await mount({ state: names("x") }, wire);
   typeText("/x @m");
   await wire.answer("folders.open", folderView("v1"));
+  expect(await screen.findByText("파일을 찾는 중…")).toBeInTheDocument();
+  expect(commandLine()).toBeDefined();
   await wire.answer("folders.find", { items: [], truncated: true });
   await settled();
   expect(commandLine()).toBeDefined();
-  expect(screen.queryByText(/파일이 많아/)).toBeNull();
+  expect(screen.getByText(/파일이 많아/)).toBeInTheDocument();
   expect(chat.text()).toBe("/x @m");
+});
+
+/** A clock that only the test moves. */
+function stopClock() {
+  let now = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  return (ms: number) => {
+    now += ms;
+  };
+}
+const chosen = () => screen.queryByRole("option", { selected: true })?.textContent;
+/** A list that was read, and another one that has just taken its place. */
+async function replaced(second: string[] = ["mz.md", "ma.md"]) {
+  const chat = await searching("m");
+  const pass = stopClock();
+  await chat.wire.answer("folders.find", files("ma.md", "mb.md"));
+  await waitFor(() => expect(offered()).toHaveLength(2));
+  pass(1000);
+  typeText("a");
+  await chat.wire.sends("folders.find", 2);
+  await chat.wire.answer("folders.find", files(...second), 2);
+  await waitFor(() => expect(offered()).toEqual(second));
+  return { ...chat, pass };
+}
+/** The key, and whether the box kept it from the browser. */
+function press(key: string) {
+  const { contentDOM } = chatEditor();
+  const kept = !fireEvent.keyDown(contentDOM, { key });
+  fireEvent.keyUp(contentDOM, { key });
+  return kept;
+}
+
+test.each(["Tab", "Enter"])("a list that has just changed takes no pick: %s", async (key) => {
+  setEnterSends(true);
+  const chat = await replaced();
+  expect(press(key)).toBe(true);
+  expect(boxText()).toBe("@ma");
+  // A send would be on its way only now.
+  await settled();
+  expect(chat.wire.requests("agents.submit")).toHaveLength(0);
+  chat.pass(100);
+  press(key);
+  expect(boxText()).toBe("@mz.md ");
+  await settled();
+  expect(chat.wire.requests("agents.submit")).toHaveLength(0);
+});
+
+test("a list that has just changed takes no arrow and no click", async () => {
+  const chat = await replaced();
+  expect(press("ArrowDown")).toBe(true);
+  expect(chosen()).toBe("mz.md");
+  fireEvent.mouseDown(screen.getByRole("option", { name: "ma.md" }));
+  expect(boxText()).toBe("@ma");
+  chat.pass(100);
+  fireEvent.mouseDown(screen.getByRole("option", { name: "ma.md" }));
+  expect(boxText()).toBe("@ma.md ");
+});
+
+test("the same candidates again take a pick at once", async () => {
+  await replaced(["ma.md", "mb.md"]);
+  press("Tab");
+  expect(boxText()).toBe("@ma.md ");
+});
+
+test("a cursor moved while the folder is searched asks again for the word there", async () => {
+  const chat = await searching("me");
+  act(() => chatEditor().dispatch({ selection: { anchor: 2 }, userEvent: "select" }));
+  await chat.wire.sends("folders.find", 2);
+  expect(chat.wire.request("folders.find", -1).params).toMatchObject({ query: "m" });
+  await chat.wire.answer("folders.find", files("m.md"), 2);
+  await waitFor(() => expect(offered()).toEqual(["m.md"]));
+});
+
+test("a letter deleted ahead of the cursor while the folder is searched asks again", async () => {
+  const wire = new FolderWire();
+  await mount({}, wire);
+  pasteText("z");
+  act(() => chatEditor().dispatch({ selection: { anchor: 0 }, userEvent: "select" }));
+  typeText("@m");
+  await wire.answer("folders.open", folderView("v1"));
+  await wire.sends("folders.find");
+  act(() => chatEditor().dispatch({ changes: { from: 2, to: 3 }, userEvent: "delete.forward" }));
+  await wire.sends("folders.find", 2);
+  await wire.answer("folders.find", files("m.md"), 2);
+  await waitFor(() => expect(offered()).toEqual(["m.md"]));
 });
 
 test("the empty box says what can be written in it", async () => {

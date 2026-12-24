@@ -4,6 +4,7 @@ import {
   Decoration,
   type DecorationSet,
   EditorView,
+  highlightSpecialChars,
   keymap,
   MatchDecorator,
   placeholder,
@@ -46,6 +47,22 @@ const pathMarks = ViewPlugin.fromClass(
   { decorations: (plugin) => plugin.decorations },
 );
 
+/**
+ * A character that is not seen, or that changes the order of what is seen, is shown by its number. The text
+ * stays as it is.
+ */
+const unseen = highlightSpecialChars({
+  // The bidirectional controls that the list of CodeMirror leaves out.
+  addSpecialChars: /[\u202a-\u202c\u2068]/g,
+  render(code) {
+    const mark = document.createElement("span");
+    mark.className = "cm-specialChar";
+    mark.textContent = `\\u{${code.toString(16)}}`;
+    mark.setAttribute("aria-label", `보이지 않는 문자 ${mark.textContent}`);
+    return mark;
+  },
+});
+
 /** As the app's text boxes look: one line to ten, then it scrolls. */
 const look = EditorView.theme({
   "&.cm-focused": { outline: "none" },
@@ -54,6 +71,8 @@ const look = EditorView.theme({
   ".cm-line": { padding: "0 var(--space-2)" },
   ".cm-placeholder": { color: "var(--fg-muted)" },
   ".cm-command": { color: "var(--accent)" },
+  // Over the red of CodeMirror's own theme.
+  ".cm-line .cm-specialChar": { color: "var(--warn)" },
   ".cm-path": { backgroundColor: "var(--selection)", borderRadius: "var(--radius-sm)" },
 });
 
@@ -61,6 +80,7 @@ const look = EditorView.theme({
 export const editorExtensions = ({ command: name, origin, late }: Draft, changed: () => void): Extension => [
   commandMarks({ name, origin, late }),
   pathMarks,
+  unseen,
   history(),
   EditorView.lineWrapping,
   look,

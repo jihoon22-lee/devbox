@@ -30,6 +30,15 @@ describe("at", () => {
     // Without its closing stroke the word ends at a space, so a pick leaves the rest of the line.
     ['@"ab| 그리고 "x" 끝', { from: 0, to: 4, query: "ab" }],
     ['@"a b" @c|', { from: 7, to: 9, query: "c" }],
+    // A closing bracket without its opening one and punctuation at the end are not part of the word.
+    ["(see @sr|)", { from: 5, to: 8, query: "sr" }],
+    ["@sr|,", { from: 0, to: 3, query: "sr" }],
+    ["@sr|), 그리고", { from: 0, to: 3, query: "sr" }],
+    ["@sr|;:", { from: 0, to: 3, query: "sr" }],
+    ["[@a|b]", { from: 1, to: 4, query: "a" }],
+    ["@a(b|)", { from: 0, to: 5, query: "a(b" }],
+    ["@src/(gro|up)/x.ts", { from: 0, to: 17, query: "src/(gro" }],
+    ["@a|,b", { from: 0, to: 4, query: "a" }],
   ])("%s", (text, place) => expect(line(text)).toEqual(place));
 
   test("in the second line as well", () => expect(line("@a|", false)).toEqual({ from: 0, to: 2, query: "a" }));
