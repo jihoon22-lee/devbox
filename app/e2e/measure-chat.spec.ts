@@ -354,28 +354,26 @@ test("an approval request is shown", async ({ page, stack }, info) => {
 });
 
 /**
- * Listens for the next press in `box`: `window.chatTyped` is the time from it to the first screen update after
- * the composer has the letter. Awaited before the press: in a busy page a key is handled ahead of a script that
- * was sent before it.
+ * `window.chatTyped` is when the next letter in `box` was painted, on the Unix clock. Awaited before the press: in
+ * a busy page a key is handled ahead of a script that was sent before it.
  */
-const listenForPress = (page: Page, box: string) =>
+const listenForLetter = (page: Page, box: string) =>
   page.evaluate(
     ({ box, wait }) => {
       window.chatTyped = new Promise((resolve) => {
         const input = document.querySelector(box) as HTMLElement;
-        const presses = ["keydown", "compositionupdate", "beforeinput"];
-        let pressed = 0;
-        const press = (event: Event) => {
-          pressed ||= event.timeStamp;
-        };
         const done = (value: number | null) => {
           clearTimeout(timer);
-          for (const type of presses) input.removeEventListener(type, press, true);
           input.removeEventListener("input", drawn);
           resolve(value);
         };
-        const drawn = () => requestAnimationFrame(() => done(performance.now() - pressed));
-        for (const type of presses) input.addEventListener(type, press, true);
+        // A frame calls its functions before it lays out and paints: a message sent from one comes after that.
+        const drawn = () =>
+          requestAnimationFrame(() => {
+            const { port1, port2 } = new MessageChannel();
+            port1.onmessage = () => done(Date.now());
+            port2.postMessage(null);
+          });
         input.addEventListener("input", drawn, { once: true });
         const timer = setTimeout(() => done(null), wait);
       });
@@ -390,10 +388,16 @@ async function clear(input: Locator) {
   await expect(input.locator(".cm-placeholder")).toBeVisible();
 }
 
+/**
+ * From the press itself, not from the time its event names: an event of a composition is made only once the page
+ * has time for it, and the wait before that is what a user feels.
+ */
 async function typed(page: Page, box: string, press: () => Promise<unknown>) {
-  await listenForPress(page, box);
+  await listenForLetter(page, box);
+  const pressed = Date.now();
   await press();
-  return page.evaluate(() => window.chatTyped);
+  const painted = await page.evaluate(() => window.chatTyped);
+  return painted === null ? null : painted - pressed;
 }
 
 test("typing while four answers stream", async ({ page, stack }, info) => {
