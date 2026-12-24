@@ -77,9 +77,7 @@ function enter(region: Region): boolean {
 
 /** The next or the previous area that has something. */
 export function focusRegion(step: 1 | -1): void {
-  // A palette has the focus while its command runs: go on from where the user was.
-  const from =
-    regionOf(document.activeElement) ?? (document.activeElement?.closest('[role="dialog"]') ? last : undefined);
+  const from = regionInUse();
   const start = from ? ORDER.indexOf(from) : step > 0 ? -1 : ORDER.length;
   for (let count = 1; count <= ORDER.length; count++) {
     const region = ORDER[(start + step * count + ORDER.length * 2) % ORDER.length]!;

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { dragRatio, edgeAt, paneToward, rectsOf } from "./geometry";
+import { edgeAt } from "./drag";
+import { dragRatio, paneToward, rectsOf } from "./geometry";
 import type { Pane } from "./layout";
 
 const leaf = (id: number, name: string): Pane => ({ kind: "leaf", id, target: { kind: "terminal", id: name } });
@@ -46,12 +47,14 @@ describe("geometry", () => {
     expect(paneToward(columns, "terminal:D", "left")).toBe("terminal:B");
   });
 
-  test("the nearest edge of a box", () => {
-    const box = { x: 1, y: 1, width: 4, height: 2 };
-    expect(edgeAt({ x: 1.1, y: 2 }, box)).toBe("left");
-    expect(edgeAt({ x: 4.9, y: 2 }, box)).toBe("right");
-    expect(edgeAt({ x: 3, y: 1.1 }, box)).toBe("up");
-    expect(edgeAt({ x: 3, y: 2.9 }, box)).toBe("down");
+  test("the nearest edge of a box, in proportion to its sides", () => {
+    const box = { left: 1, top: 1, width: 4, height: 2 } as DOMRect;
+    expect(edgeAt(box, 1.1, 2)).toBe("left");
+    expect(edgeAt(box, 4.9, 2)).toBe("right");
+    expect(edgeAt(box, 3, 1.1)).toBe("up");
+    expect(edgeAt(box, 3, 2.9)).toBe("down");
+    // 0.8 from the left and 0.6 from the top: nearer to the left for a box this wide.
+    expect(edgeAt(box, 1.8, 1.6)).toBe("left");
   });
 });
 

@@ -1,4 +1,3 @@
-import { useState } from "react";
 import type { SourceTarget } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
@@ -14,7 +13,7 @@ export function StashPanel({ target }: { target: SourceTarget }) {
   );
   const message = useGitTools((state) => state.byProject[target.projectId]?.stashMessage) ?? "";
   const update = useGitTools((state) => state.update);
-  const [untracked, setUntracked] = useState(false);
+  const untracked = useGitTools((state) => state.byProject[target.projectId]?.stashUntracked) ?? false;
   const disabled = busy || !status.data || status.isFetching || !!status.error || !!list.error || list.isFetching;
   return (
     <section aria-label="stash">
@@ -37,7 +36,11 @@ export function StashPanel({ target }: { target: SourceTarget }) {
         />
       </label>
       <label>
-        <input type="checkbox" checked={untracked} onChange={(event) => setUntracked(event.target.checked)} />
+        <input
+          type="checkbox"
+          checked={untracked}
+          onChange={(event) => update(target.projectId, { stashUntracked: event.target.checked })}
+        />
         추적하지 않는 파일 포함
       </label>
       <Button

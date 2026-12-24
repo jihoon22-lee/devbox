@@ -2,7 +2,7 @@ import type { SearchQuery } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { Button } from "../../ui";
-import { useKept } from "../../workbench/kept";
+import { useKept, useKeptRef } from "../../workbench/kept";
 export function SavedSearches({ query, onSelect }: { query?: SearchQuery; onSelect(query: SearchQuery): void }) {
   const saved = useRpcQuery("search.saved", {});
   const save = useRpcMutation("search.save");
@@ -11,12 +11,18 @@ export function SavedSearches({ query, onSelect }: { query?: SearchQuery; onSele
   const error = save.error ?? remove.error ?? saved.error;
   const busy = save.isPending || remove.isPending;
   // After the await, not a callback of `mutate`: that one is not called once the tab is hidden.
+  // Kept: a press after leaving and returning must not save the search twice.
+  const saving = useKeptRef("search.saving", false);
   const add = async (found: SearchQuery) => {
+    if (saving.current) return;
+    saving.current = true;
     const sent = name;
     try {
       await save.mutateAsync({ name: sent.trim(), query: found });
     } catch {
       return;
+    } finally {
+      saving.current = false;
     }
     setName((now) => (now === sent ? "" : now));
     void saved.refetch();

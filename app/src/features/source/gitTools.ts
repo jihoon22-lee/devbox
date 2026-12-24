@@ -12,6 +12,7 @@ export interface GitToolsState {
   commit: { message: string; amend: boolean; push: boolean };
   branchName: string;
   stashMessage: string;
+  stashUntracked: boolean;
 }
 
 export const emptyGitTools: Readonly<GitToolsState> = {
@@ -19,6 +20,7 @@ export const emptyGitTools: Readonly<GitToolsState> = {
   commit: { message: "", amend: false, push: false },
   branchName: "",
   stashMessage: "",
+  stashUntracked: false,
 };
 
 export const useGitTools = create<{
@@ -42,8 +44,12 @@ export function editCommit(projectId: string, patch: Partial<GitToolsState["comm
 export function committed(projectId: string, message: string): void {
   if (gitTools(projectId).commit.message === message) editCommit(projectId, { message: "", amend: false });
 }
-export function sent(projectId: string, field: "branchName" | "stashMessage", value: string): void {
-  if (gitTools(projectId)[field] === value) useGitTools.getState().update(projectId, { [field]: "" });
+export function branched(projectId: string, name: string): void {
+  if (gitTools(projectId).branchName === name) useGitTools.getState().update(projectId, { branchName: "" });
+}
+export function stashed(projectId: string, message: string): void {
+  if (gitTools(projectId).stashMessage === message)
+    useGitTools.getState().update(projectId, { stashMessage: "", stashUntracked: false });
 }
 
 /** Chooses a panel and a change, and opens that project's Git tools pane. `false` over a limit. */

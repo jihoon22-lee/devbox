@@ -10,7 +10,7 @@ import type {
 } from "../../rpc/gen/rpc";
 import { RPC_ERROR_CODES } from "../../rpc/gen/rpc";
 import { messageFor } from "../../rpc/messages";
-import { committed, sent } from "./gitTools";
+import { branched, committed, stashed } from "./gitTools";
 export type GitMethod =
   | "git.stage"
   | "git.unstage"
@@ -101,10 +101,9 @@ export async function runGit(client: RpcClient, input: GitAction, requestId: str
       ...("id" in result ? { operation: result, operationDaemonId: attempt.daemonId, lostOperation: undefined } : {}),
     });
     // Here too, for a request confirmed by sending it again.
-    if (action.method === "git.checkout" && action.params.create)
-      sent(target.projectId, "branchName", action.params.branch);
+    if (action.method === "git.checkout" && action.params.create) branched(target.projectId, action.params.branch);
     if (action.method === "git.stash" && action.params.payload.action === "push")
-      sent(target.projectId, "stashMessage", action.params.payload.message);
+      stashed(target.projectId, action.params.payload.message);
     return true;
   } catch (error) {
     updateGit(target, {

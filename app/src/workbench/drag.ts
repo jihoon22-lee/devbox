@@ -40,7 +40,7 @@ function indexAt(area: Element, layout: Layout, what: Dragged, x: number): numbe
   return fixed ? Math.min(index, pinned - 1) : Math.max(index, pinned);
 }
 
-function edgeAt(rect: DOMRect, x: number, y: number): Edge {
+export function edgeAt(rect: DOMRect, x: number, y: number): Edge {
   const across = (x - rect.left) / rect.width;
   const down = (y - rect.top) / rect.height;
   const near: [Edge, number][] = [

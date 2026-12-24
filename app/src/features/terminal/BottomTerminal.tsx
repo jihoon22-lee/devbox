@@ -5,6 +5,8 @@ import { useLayout } from "../../shell/layout";
 import { useNativeRuntime } from "../../shell/nativeRuntime";
 import { useStartSource } from "../../shell/startSource";
 import { Button, EmptyState, ErrorState } from "../../ui";
+import { startedHere } from "../../workbench/input";
+import { interrupted } from "../../workbench/open";
 import { useCurrentProject } from "../projects/store";
 import { ensureBottomSession, projectKey, readBottomSession, rememberBottomSession } from "./bottomSession";
 import { ShellElsewhere } from "./ShellElsewhere";
@@ -18,10 +20,17 @@ const bottomKey = (projectId: string | null) => (projectId ? projectKey(projectI
 
 /** The last press of the bottom terminal's shortcut that was acted on. A panel drawn again does not repeat it. */
 let pressed = 0;
+/** Where the user was at the newest press: its shell may be ready long after. */
+let seen: { press: number; stayed(): boolean } | undefined;
 /** For tests. */
 export const forgetBottomPress = () => {
   pressed = 0;
+  seen = undefined;
 };
+const hold = (press: number) => {
+  seen = { press, stayed: startedHere() };
+};
+const mayFocus = () => !interrupted() && (seen?.stayed() ?? true);
 
 /**
  * The focus the bottom shell asks for: only for a new press of the shortcut, or [여기서 보기]. A press
@@ -34,6 +43,7 @@ function useBottomFocus(shown: string | undefined, failed: boolean, place: Retur
   const wasHere = useRef(false);
   useLayoutEffect(() => {
     const here = !!shown && place.here;
+    if (bottomFocus !== pressed && bottomFocus !== seen?.press) hold(bottomFocus);
     if ((shown || failed) && bottomFocus !== pressed) {
       pressed = bottomFocus;
       if (!shown) return;
@@ -43,6 +53,7 @@ function useBottomFocus(shown: string | undefined, failed: boolean, place: Retur
     wasHere.current = here;
   });
   const takeHere = () => {
+    hold(bottomFocus);
     place.take();
     setAsked(bottomFocus);
   };
@@ -163,6 +174,7 @@ function ProjectBottomTerminal({ projectId }: { projectId: string | null }) {
     return !place.here ? null : (
       <TerminalView
         focusRequest={asked}
+        mayFocus={mayFocus}
         id={id}
         onClose={() => {
           rememberBottomSession(client, project);

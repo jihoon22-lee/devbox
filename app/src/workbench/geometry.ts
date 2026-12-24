@@ -73,17 +73,6 @@ export function paneToward(root: Pane, key: string, edge: Edge): string | undefi
   return best?.key;
 }
 
-/** The side of `box` nearest to `point`. */
-export function edgeAt(point: { x: number; y: number }, box: Rect): Edge {
-  const distances: [Edge, number][] = [
-    ["left", point.x - box.x],
-    ["right", box.x + box.width - point.x],
-    ["up", point.y - box.y],
-    ["down", box.y + box.height - point.y],
-  ];
-  return distances.reduce((nearest, next) => (next[1] < nearest[1] ? next : nearest))[0];
-}
-
 /** The ratio a drag gives: neither side gets shorter than `min`, unless both cannot fit. */
 export function dragRatio(offset: number, length: number, min: number): number {
   const kept = length >= 2 * min ? Math.max(min, Math.min(length - min, offset)) : offset;

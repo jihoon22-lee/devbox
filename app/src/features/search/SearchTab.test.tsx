@@ -261,6 +261,11 @@ test("a search saved while its tab was hidden is listed and its name is emptied"
   await waitFor(() => expect(wire.requests("search.save")).toHaveLength(1));
   view.rerender(page(false));
   view.rerender(page(true));
+  // A second press while the answer is held: the daemon would keep the search twice.
+  await waitFor(() => expect(screen.getByRole("button", { name: "검색 저장" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "검색 저장" }));
+  await act(async () => {});
+  expect(wire.requests("search.save")).toHaveLength(1);
   await act(async () => answer());
   expect(await screen.findByRole("button", { name: "mine" })).toBeVisible();
   expect(name()).toHaveValue("");

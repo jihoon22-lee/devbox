@@ -169,10 +169,12 @@ test("a new branch name and a stash message stay through another list, and empty
     await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name }));
   };
+  const untracked = () => screen.getByRole("checkbox", { name: "추적하지 않는 파일 포함" });
   await screen.findByRole("button", { name: "a.ts" });
   tab("브랜치");
   fireEvent.change(branch(), { target: { value: "topic" } });
   fireEvent.change(stash(), { target: { value: "later" } });
+  fireEvent.click(untracked());
   tab("파일");
   await act(() => router.navigate({ to: "/agents" }));
   await act(() => router.navigate({ to: "/source" }));
@@ -180,6 +182,7 @@ test("a new branch name and a stash message stay through another list, and empty
   tab("브랜치");
   expect(branch()).toHaveValue("topic");
   expect(stash()).toHaveValue("later");
+  expect(untracked()).toBeChecked();
   await press("만들고 전환");
   await waitFor(() => expect(wire.requests("git.checkout")).toHaveLength(1));
   await press("stash 만들기");
@@ -191,6 +194,8 @@ test("a new branch name and a stash message stay through another list, and empty
   await waitFor(() => expect(branch()).toHaveValue(""));
   await press("stash 만들기");
   await waitFor(() => expect(stash()).toHaveValue(""));
+  expect(untracked()).not.toBeChecked();
+  expect(wire.requests("git.stash").at(-1)).toMatchObject({ payload: { message: "later", includeUntracked: true } });
 });
 
 test("over the tab limit neither a listed file nor a new one is opened", async () => {
