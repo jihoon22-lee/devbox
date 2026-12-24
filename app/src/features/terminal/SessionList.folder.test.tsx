@@ -26,8 +26,6 @@ function list(wire: FolderWire, sessions: ReturnType<typeof shell>[]) {
           failed={false}
           scope={{ kind: "unlinked" }}
           onRetry={vi.fn()}
-          onOpen={vi.fn()}
-          onEnded={vi.fn()}
         />
       </RpcProvider>
     </TooltipProvider>

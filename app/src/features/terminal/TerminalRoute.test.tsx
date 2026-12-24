@@ -92,6 +92,7 @@ test("the menu of a row puts its shell beside the active pane without an RPC cal
   expect(items).toEqual([
     "이름 바꾸기",
     "프로젝트 연결 바꾸기…",
+    "이 폴더 보기",
     "새 탭에서 열기",
     "현재 칸 오른쪽으로",
     "현재 칸 아래로",
