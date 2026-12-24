@@ -5,6 +5,7 @@ import { RpcProvider } from "../../../rpc/RpcProvider";
 import { TooltipProvider, useToasts } from "../../../ui";
 import { FolderWire } from "../../folders/test-wire";
 import { projects } from "../../projects/test-wire";
+import { AgentDataProvider } from "../AgentData";
 import type { AgentTask } from "../model";
 import { task } from "../test-fixtures";
 import { AgentActions } from "./AgentActions";
@@ -30,11 +31,15 @@ async function show(item: AgentTask, sessionAlive = true) {
   render(
     <TooltipProvider>
       <RpcProvider client={wire.client}>
-        <AgentActions task={item} sessionAlive={sessionAlive} />
+        {/* A folder is offered for registration only once the tasks are read. */}
+        <AgentDataProvider>
+          <AgentActions task={item} sessionAlive={sessionAlive} />
+        </AgentDataProvider>
       </RpcProvider>
     </TooltipProvider>,
   );
   await wire.answer("projects.list", { rev: "1", items: projects });
+  await wire.answer("agents.list", { rev: "1", items: [item] });
   return wire;
 }
 async function menu() {

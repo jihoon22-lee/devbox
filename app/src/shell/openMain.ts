@@ -102,13 +102,14 @@ interface Action {
   replacesToolInput?: boolean;
 }
 
-function agentRequest(id: string, label: string): Action | undefined {
+/** `look`: the next one may take its tab, as when it is asked for in the main window itself. */
+function agentRequest(id: string, label: string, look = false): Action | undefined {
   const link = readLink("/agents", { id });
   if (!link) return;
   return {
     kind: "page",
     label,
-    run: () => void applyLink(link, { outside: true }),
+    run: () => void applyLink(link, { outside: !look || interrupted() }),
     // The user's own answer: the dialog that asked is still closing and must not count as in front.
     approved: () => void applyLink(link),
     // Only adds a tab while something is in front, so it need not wait for that or ask.
@@ -123,7 +124,7 @@ function navigation(value: unknown, showAgents: () => void): Action | undefined 
     // It opens a task, so it is treated as a request for that task.
     if (value === "agents.nextWaiting") {
       const id = agentCursor.next?.();
-      return id ? agentRequest(id, command.label) : undefined;
+      return id ? agentRequest(id, command.label, true) : undefined;
     }
     return {
       kind: value === "palette" || value === "projects.open" ? "overlay" : "page",

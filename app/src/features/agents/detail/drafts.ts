@@ -34,3 +34,11 @@ export const useDrafts = create<{
     },
   ),
 );
+
+/**
+ * Instructions and failure logs on their way, by task or run. Outside the screen that sent them: a look at
+ * another tab must not offer the same text again.
+ */
+export const useSending = create<{ keys: Record<string, boolean> }>(() => ({ keys: {} }));
+export const markSending = (key: string, on: boolean) =>
+  useSending.setState(({ keys }) => ({ keys: { ...keys, [key]: on } }));

@@ -182,49 +182,55 @@ test("persisted agent test runs restore latest run and allow switching history",
   expect(wire.request("runtime.get", 1).params).toEqual({ runId: "run-1" });
 });
 
-test("a log that may have arrived stays marked in its pane after a look at another tab", async () => {
-  const wire = new ProjectWire({ trustNotRequired: true });
-  useAgentRuns.getState().set("a1", "run-1");
-  const tree = () => (
-    <PaneContext.Provider value={{ id: 7, active: true, holdsFocus: () => true }}>
-      <RpcProvider client={wire.client}>
-        <TooltipProvider>
-          <RunTab task={task("a1", "running")} />
-        </TooltipProvider>
-      </RpcProvider>
-    </PaneContext.Provider>
-  );
-  // Each mount reads anew: the answers go to its own requests.
-  const read = async (mount: number) => {
-    await waitFor(() => expect(wire.requests("projects.config")).toHaveLength(mount));
-    await waitFor(() => expect(wire.requests("runtime.get")).toHaveLength(mount));
-    await act(async () => {
-      wire.reply("projects.config", { config: { agent: { test: "true" } }, error: null });
-      wire.reply("runtime.get", {
-        rev: "1",
-        run: { ...runFixture, kind: "agentTest", state: "failed", exit: { code: 1 } },
+test.each(["answered as unknown", "still on its way"] as const)(
+  "a log %s cannot be sent again after a look at another tab",
+  async (when) => {
+    // What a pane keeps lives as long as the window: a pane of its own for each case.
+    const pane = when === "still on its way" ? 8 : 7;
+    const wire = new ProjectWire({ trustNotRequired: true });
+    useAgentRuns.getState().set("a1", "run-1");
+    // The connection stays over a change of tabs: only the screen goes.
+    const tree = (shown: boolean) => (
+      <PaneContext.Provider value={{ id: pane, active: true, holdsFocus: () => true }}>
+        <RpcProvider client={wire.client}>
+          <TooltipProvider>{shown && <RunTab task={task("a1", "running")} />}</TooltipProvider>
+        </RpcProvider>
+      </PaneContext.Provider>
+    );
+    // Each mount reads anew: the answers go to its own requests.
+    const read = async (mount: number) => {
+      await waitFor(() => expect(wire.requests("projects.config")).toHaveLength(mount));
+      await waitFor(() => expect(wire.requests("runtime.get")).toHaveLength(mount));
+      await act(async () => {
+        wire.reply("projects.config", { config: { agent: { test: "true" } }, error: null });
+        wire.reply("runtime.get", {
+          rev: "1",
+          run: { ...runFixture, kind: "agentTest", state: "failed", exit: { code: 1 } },
+        });
       });
-    });
-    return screen.findByRole("button", { name: "에이전트에게 실패 로그 보내기" });
-  };
-  const first = render(tree());
-  fireEvent.click(await read(1));
-  await waitFor(() => expect(wire.requests("logs.search")).toHaveLength(1));
-  await act(async () =>
-    wire.reply("logs.search", {
-      items: [{ src: { kind: "run", runId: "run-1" }, text: "boom", ts: "1", stream: "stderr" }],
-      nextCursor: null,
-    }),
-  );
-  await waitFor(() => expect(wire.requests("agents.send")).toHaveLength(1));
-  await act(async () =>
-    wire.deliver({
-      type: "response",
-      id: wire.request("agents.send").id,
-      error: { code: "agents.delivery_unknown" },
-    }),
-  );
-  first.unmount();
-  render(tree());
-  expect(await read(2)).toBeDisabled();
-});
+      return screen.findByRole("button", { name: "에이전트에게 실패 로그 보내기" });
+    };
+    const view = render(tree(true));
+    fireEvent.click(await read(1));
+    await waitFor(() => expect(wire.requests("logs.search")).toHaveLength(1));
+    await act(async () =>
+      wire.reply("logs.search", {
+        items: [{ src: { kind: "run", runId: "run-1" }, text: "boom", ts: "1", stream: "stderr" }],
+        nextCursor: null,
+      }),
+    );
+    await waitFor(() => expect(wire.requests("agents.send")).toHaveLength(1));
+    if (when === "answered as unknown") {
+      await act(async () =>
+        wire.deliver({
+          type: "response",
+          id: wire.request("agents.send").id,
+          error: { code: "agents.delivery_unknown" },
+        }),
+      );
+    }
+    view.rerender(tree(false));
+    view.rerender(tree(true));
+    expect(await screen.findByRole("button", { name: "에이전트에게 실패 로그 보내기" })).toBeDisabled();
+  },
+);

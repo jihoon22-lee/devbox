@@ -8,7 +8,7 @@ import { useKept } from "../../../workbench/kept";
 import type { AgentTask } from "../model";
 import s from "./Detail.module.css";
 import { useAgentResult } from "./data";
-import { useDrafts } from "./drafts";
+import { markSending, useDrafts, useSending } from "./drafts";
 
 export { useDrafts } from "./drafts";
 export function Compose({
@@ -27,13 +27,13 @@ export function Compose({
   const text = useDrafts((state) => state.text[agentId] ?? "");
   const send = useRpcMutation("agents.send");
   const result = useAgentResult();
+  const sending = useSending((state) => !!state.keys[agentId]);
   // Why the last instruction did not go: kept by the pane until the next one is sent.
   const [failure, setFailure] = useKept<RpcError | undefined>("compose.failure", undefined);
   const { state } = useRpcSession();
   const box = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false),
     queued = useRef(false),
-    pending = useRef(false),
     enterDown = useRef(false);
   const lifetime = useRef(0);
   // Pasted text and Enter could answer the tool's approval prompt. The draft stays editable.
@@ -59,12 +59,12 @@ export function Compose({
       queued.current = true;
       return;
     }
-    if (disabled || waiting || state !== "ready" || pending.current || !value.trim()) return;
+    if (disabled || waiting || state !== "ready" || useSending.getState().keys[agentId] || !value.trim()) return;
     const capturedId = agentId;
     const drafts = useDrafts.getState();
     if ((drafts.text[agentId] ?? "") !== value) drafts.set(agentId, value);
     const revision = useDrafts.getState().revisions[agentId];
-    pending.current = true;
+    markSending(capturedId, true);
     setFailure(undefined);
     void (async () => {
       try {
@@ -83,7 +83,7 @@ export function Compose({
           useDrafts.getState().set(capturedId, "");
         }
       } finally {
-        pending.current = false;
+        markSending(capturedId, false);
       }
     })();
   };
@@ -142,7 +142,7 @@ export function Compose({
       <Button
         type="submit"
         variant={answerInTerminal ? "secondary" : "primary"}
-        disabled={disabled || waiting || state !== "ready" || !text.trim() || send.isPending}
+        disabled={disabled || waiting || state !== "ready" || !text.trim() || sending}
       >
         보내기 <Kbd keys={["Ctrl", "Enter"]} />
       </Button>

@@ -24,7 +24,12 @@ export function write(id: string, next: Entry[]): void {
 export const entries = (id: string) => shells.get(id) ?? [];
 export const holder = (id: string) => entries(id).findLast((entry) => entry.onScreen);
 
+let takes = 0;
+/** How often the user asked for a shell somewhere: a late answer compares it with its press. */
+export const shellTakes = () => takes;
+
 export function move(id: string, owner: Owner, to: "front" | "back"): void {
+  if (to === "front") takes += 1;
   const mine = entries(id).find((entry) => entry.owner === owner);
   if (!mine) return;
   const rest = entries(id).filter((entry) => entry !== mine);

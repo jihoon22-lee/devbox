@@ -13,6 +13,7 @@ import { resultLabel } from "../../runs/runPresentation";
 import { type AgentTask, ownerProject } from "../model";
 import s from "./Detail.module.css";
 import { useAgentResult } from "./data";
+import { markSending, useSending } from "./drafts";
 import { readFailureLogs } from "./failureLogs";
 import { QueryError } from "./QueryError";
 export const useAgentRuns = create<{
@@ -22,6 +23,8 @@ export const useAgentRuns = create<{
   runs: {},
   set: (id, runId) => set({ runs: { ...get().runs, [id]: runId } }),
 }));
+const logsKey = (task: string, run: string) => `logs:${task}:${run}`;
+
 export function RunTab({ task }: { task: AgentTask }) {
   const selected = useAgentRuns((state) => state.runs[task.id]);
   const test = useRpcMutation("agents.test");
@@ -42,6 +45,7 @@ export function RunTab({ task }: { task: AgentTask }) {
   const runs = useRpcQuery("runtime.runs", listed, { enabled: !!owner });
   const history = runs.data?.items ?? [];
   const id = selected ?? history[0]?.id;
+  const onItsWay = useSending((state) => !!id && !!state.keys[logsKey(task.id, id)]);
   const detail = useRpcQuery("runtime.get", { runId: id ?? "" }, { enabled: !!id });
   useTopicInvalidation("runtime.changed", [
     ["runtime.runs", listed],
@@ -82,6 +86,9 @@ export function RunTab({ task }: { task: AgentTask }) {
   };
   const sendLogs = async () => {
     if (!id || task.state === "closed" || task.state === "waiting" || sending.current || sent === id) return;
+    const key = logsKey(task.id, id);
+    if (useSending.getState().keys[key]) return;
+    markSending(key, true);
     const controller = new AbortController();
     sending.current = controller;
     setBusy(true);
@@ -100,6 +107,7 @@ export function RunTab({ task }: { task: AgentTask }) {
         setFeedback(messageText(error.code, error.detail, error.diagnosticId));
       } else setFeedback(localizedError(error, "실패 로그를 보내지 못했습니다."));
     } finally {
+      markSending(key, false);
       if (sending.current === controller) {
         sending.current = null;
         setBusy(false);
@@ -154,7 +162,7 @@ export function RunTab({ task }: { task: AgentTask }) {
             <Button
               // Text sent while the agent waits could answer its approval prompt, as in the composer.
               disabled={
-                state !== "ready" || busy || send.isPending || test.isPending || sent === id || task.state === "waiting"
+                state !== "ready" || busy || onItsWay || test.isPending || sent === id || task.state === "waiting"
               }
               onClick={() => void sendLogs()}
             >

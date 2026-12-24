@@ -340,3 +340,23 @@ test("the next waiting task a popout asks for stays behind a composition in a sh
     resetWorkbench();
   }
 });
+
+test("the next waiting task asked for by a popout takes the one preview tab, press after press", () => {
+  resetWorkbench();
+  const waiting = ["w1", "w2", "w3"];
+  agentCursor.next = () => waiting.shift();
+  const remove = useCommands.getState().register({ id: "agents.nextWaiting", label: "다음 입력 대기", run: vi.fn() });
+  const stop = receiveMainNavigation(vi.fn(), vi.fn());
+  try {
+    for (const id of ["w1", "w2", "w3"]) {
+      openMainEvent("agents.nextWaiting");
+      expect(activePane(useWorkbench.getState().layout)).toEqual({ kind: "agent", id });
+    }
+    expect(useWorkbench.getState().layout.tabs).toHaveLength(1);
+  } finally {
+    remove();
+    stop();
+    agentCursor.next = undefined;
+    resetWorkbench();
+  }
+});

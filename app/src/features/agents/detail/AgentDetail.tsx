@@ -1,5 +1,5 @@
 import { useParams } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRpcQuery } from "../../../rpc/query";
 import { useStartSource } from "../../../shell/startSource";
 import { Button, EmptyState, Tabs, useToasts } from "../../../ui";
@@ -25,6 +25,7 @@ import { ChangesTab } from "./ChangesTab";
 import { CommitsTab } from "./CommitsTab";
 import { Compose } from "./Compose";
 import s from "./Detail.module.css";
+import { holdUser } from "./holdUser";
 import { InstructionsTab } from "./InstructionsTab";
 import { QueryError } from "./QueryError";
 import { RunTab, useAgentRuns } from "./RunTab";
@@ -83,6 +84,9 @@ export function AgentDetail({
   // The pane's own request: the shell takes it if it is still wanted, and it outdates the buttons'.
   const { id: paneId, key: paneKey, active, focusRequest: paneFocus, holdsFocus } = usePane();
   const [seenFocus, setSeenFocus] = useState(paneFocus);
+  // Of a [재개] or [새 대화로 시작]: its answer moves the user only if they stayed.
+  const held = useRef<() => boolean>(undefined);
+  const mayFocus = useRef<() => boolean>(undefined);
   if (seenFocus !== paneFocus) {
     setSeenFocus(paneFocus);
     setTerminalFocus(undefined);
@@ -114,6 +118,7 @@ export function AgentDetail({
     if (paneId !== undefined) takePane(paneId);
   };
   const showTerminal = () => {
+    mayFocus.current = undefined;
     takeTerminal();
     setTab("terminal");
     setTerminalFocus((previous) => (previous ?? 0) + 1);
@@ -122,6 +127,15 @@ export function AgentDetail({
     if (next === "terminal") takeTerminal();
     setTab(next);
     setTerminalFocus(undefined);
+  };
+  const pressResume = () => {
+    selectTab("terminal");
+    held.current = holdUser(paneKey);
+  };
+  const resumed = () => {
+    if (!held.current?.()) return;
+    mayFocus.current = held.current;
+    setTerminalFocus((previous) => (previous ?? 0) + 1);
   };
   // Only a folder outside any project's rules may become a project: Devbox never removes it.
   const canRegister = task.location === "managed" || task.location === "directory";
@@ -155,7 +169,8 @@ export function AgentDetail({
         sessionAlive={sessionAlive}
         sessionKnown={!!sessions.data}
         onInstruct={instruct}
-        onResume={showTerminal}
+        onResumePress={pressResume}
+        onResume={resumed}
         onShowTerminal={showTerminal}
         onTest={(runId) => {
           useAgentRuns.getState().set(id, runId);
@@ -194,7 +209,7 @@ export function AgentDetail({
                 <TaskShell
                   id={task.terminalId}
                   focusRequest={terminalFocus ?? paneFocus}
-                  mayFocus={terminalFocus === undefined ? holdsFocus : undefined}
+                  mayFocus={terminalFocus === undefined ? holdsFocus : mayFocus.current}
                 />
               )}
             </div>
