@@ -146,13 +146,25 @@ async fn at_once_with(chat: &Chat, mut actions: Vec<Value>, later: Value) -> Str
             .any(|line| line.get("open").is_some())
     })
     .await;
+    let tools = chat.tools();
+    assert!(!tools.is_empty(), "the tool runs");
     let daemon = chat.daemon.child.as_ref().expect("daemon");
     let daemon = nix::unistd::Pid::from_raw(daemon.0.id() as i32);
     nix::sys::signal::kill(daemon, nix::sys::signal::Signal::SIGSTOP).expect("stop");
     std::fs::write(&go, "").expect("go");
     until("the tool said it all", || done.exists()).await;
-    // The host has to have read the lines.
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    if exit.is_some() {
+        // Gone and reaped: a tool that is still ending would take what is written to it.
+        until("the tool is gone", || {
+            tools
+                .iter()
+                .all(|pid| !std::path::Path::new(&format!("/proc/{pid}")).exists())
+        })
+        .await;
+    } else {
+        // The host has to have read the lines.
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
     nix::sys::signal::kill(daemon, nix::sys::signal::Signal::SIGCONT).expect("go on");
     id
 }

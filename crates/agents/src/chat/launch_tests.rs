@@ -146,6 +146,25 @@ fn opened() -> Change {
 }
 
 #[tokio::test]
+async fn a_new_generation_has_no_work_and_no_stop_of_the_old_one() {
+    let f = Fixture::new();
+    f.chat("a", AgentState::Idle).await;
+    f.write("a", |_, chat, _| {
+        chat.record.work = Some(vec![ChatWork {
+            id: "w".into(),
+            command: "sleep".into(),
+            turn: None,
+            process: true,
+        }]);
+        chat.record.stopping = Some(1);
+        raise_generation(chat, "/work".into(), "fresh".into());
+        assert_eq!((&chat.record.work, chat.record.stopping), (&None, None));
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_new_generation_forgets_the_old_permission() {
     let f = Fixture::new();
     let silent = event(Event::Reported(ReportedSettings::default()));

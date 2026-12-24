@@ -1,5 +1,6 @@
 //! What an answer and a stop do to the stored conversation, and what the tool's events do to them.
 
+use super::apply::Change;
 use super::apply_fixture::*;
 use super::model::*;
 use super::queue::{decide, mark_sending};
@@ -11,7 +12,7 @@ use devbox_harness::{
     adapter::{ChatContent, ChatFeatures, ChatWork, Command, Event, FailReason, TurnEnd},
     model::{
         ChatAnswer, ChatAsk, ChatChoice, ChatField, ChatItemBody, ChatRequest, FieldAnswer,
-        FieldKind, NoticeCode, RequestState,
+        FieldKind, NoticeCode, PermissionAction, RequestState,
     },
 };
 
@@ -356,4 +357,154 @@ async fn background_work_is_replaced_bounded_and_ended_by_name() {
     assert_eq!(f.row("a").await.record.work.expect("work").len(), 1);
     f.apply("a", vec![over(true)]).await;
     assert_eq!(f.row("a").await.record.work, None);
+}
+
+/// An approval whose card offers [거절하고 중단].
+fn stoppable(id: &str, turn: Option<&str>) -> Change {
+    let card = ChatRequest {
+        id: id.into(),
+        ask: ChatAsk::Permission {
+            action: PermissionAction::Command,
+            subject: "rm x".into(),
+            folder: None,
+            files: vec![],
+            reason: None,
+        },
+        answers: vec![
+            ChatChoice::AllowOnce,
+            ChatChoice::Refuse,
+            ChatChoice::RefuseAndStop,
+        ],
+        complete: true,
+        state: RequestState::Open,
+        ..Default::default()
+    };
+    item(id, turn, true, ChatItemBody::Request(card))
+}
+
+#[tokio::test]
+async fn refusing_and_stopping_is_a_stop() {
+    let f = Fixture::new();
+    f.running("a").await;
+    let both = vec![
+        started("t1"),
+        stoppable("r", Some("t1")),
+        stoppable("s", Some("t1")),
+    ];
+    f.apply("a", both).await;
+    answer(&f, "a", "r", choice(ChatChoice::RefuseAndStop))
+        .await
+        .expect("answered");
+    assert!(f.row("a").await.record.stopping.is_some());
+    let said = answer(&f, "a", "s", choice(ChatChoice::AllowOnce)).await;
+    assert_eq!(said, Err(AgentsError::RequestClosed {}));
+    assert_eq!(request(&f, "a", "s").await.1.state, RequestState::Open);
+    // Reserved after it, and the tool tells another end.
+    asked(&f, "a", "q", SubmitHow::Queue).await.expect("queued");
+    f.apply("a", vec![completed("t1")]).await;
+    let record = f.row("a").await.record;
+    assert_eq!(record.stopping, None);
+    assert_eq!(record.paused, Some(PauseReason::Interrupted));
+}
+
+#[tokio::test]
+async fn refusing_and_stopping_without_a_turn_holds_what_is_reserved() {
+    let f = Fixture::new();
+    for (id, reserved) in [("empty", false), ("full", true)] {
+        f.running(id).await;
+        f.apply(id, vec![stoppable("r", None)]).await;
+        if reserved {
+            let a = format!("{id}-a");
+            asked(&f, id, &a, SubmitHow::Queue).await.expect("queued");
+        }
+        answer(&f, id, "r", choice(ChatChoice::RefuseAndStop))
+            .await
+            .expect("answered");
+        let record = f.row(id).await.record;
+        assert_eq!(record.stopping, None, "{id}");
+        let expected = reserved.then_some(PauseReason::Interrupted);
+        assert_eq!(record.paused, expected, "{id}");
+    }
+}
+
+#[tokio::test]
+async fn refusing_stops_only_where_the_card_offers_it() {
+    let f = Fixture::new();
+    // `approval` offers nothing: the tool declines and goes on, so nothing waits for an end.
+    waiting(&f, "a").await;
+    answer(&f, "a", "r", choice(ChatChoice::RefuseAndStop))
+        .await
+        .expect("answered");
+    assert_eq!(f.row("a").await.record.stopping, None);
+}
+
+#[tokio::test]
+async fn a_stop_answer_that_did_not_arrive_is_no_stop() {
+    let f = Fixture::new();
+    f.running("a").await;
+    f.apply("a", vec![started("t1"), stoppable("r", Some("t1"))])
+        .await;
+    answer(&f, "a", "r", choice(ChatChoice::RefuseAndStop))
+        .await
+        .expect("answered");
+    let failed = Event::AnswerFailed {
+        request: "r".into(),
+    };
+    f.apply("a", vec![event(failed)]).await;
+    assert_eq!(f.row("a").await.record.stopping, None);
+    let said = answer(&f, "a", "r", choice(ChatChoice::AllowOnce)).await;
+    assert!(matches!(said, Ok(Some(Command::Answer { .. }))), "{said:?}");
+}
+
+#[tokio::test]
+async fn a_new_turn_ends_a_pending_stop() {
+    let f = Fixture::new();
+    waiting(&f, "a").await;
+    stop(&f, "a", turn("t1")).await.expect("stop");
+    asked(&f, "a", "q", SubmitHow::Queue).await.expect("queued");
+    f.write("a", |_, chat, _| {
+        chat.record.paused = None;
+        Ok(())
+    })
+    .await;
+    f.apply("a", vec![started("t2")]).await;
+    let record = f.row("a").await.record;
+    assert_eq!(record.stopping, None);
+    assert_eq!(record.paused, Some(PauseReason::Interrupted));
+}
+
+#[tokio::test]
+async fn a_closed_request_told_again_is_left_as_it_was() {
+    let f = Fixture::new();
+    waiting(&f, "a").await;
+    answer(&f, "a", "r", choice(ChatChoice::Refuse))
+        .await
+        .expect("answered");
+    f.apply("a", vec![closed_request("r")]).await;
+    let before = request(&f, "a", "r").await;
+    f.apply("a", vec![approval("r", Some("t1"), "rm y")]).await;
+    let after = request(&f, "a", "r").await;
+    assert_eq!(after.1, before.1);
+    assert!(!after.0.open);
+}
+
+#[tokio::test]
+async fn background_work_keeps_bounded_names_and_commands() {
+    let f = Fixture::new();
+    f.running("a").await;
+    let work = |id: String, command: String| ChatWork {
+        id,
+        command,
+        turn: None,
+        process: true,
+    };
+    let told = vec![
+        work("w".repeat(257), "sleep".into()),
+        work("w".into(), "가".repeat(10_000)),
+    ];
+    f.apply("a", vec![event(Event::Work(Some(told)))]).await;
+    let kept = f.row("a").await.record.work.expect("work");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].id, "w");
+    assert_eq!(kept[0].command, "가".repeat(1365));
 }

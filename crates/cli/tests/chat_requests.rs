@@ -193,6 +193,7 @@ async fn an_old_card_answers_nothing() {
     assert_eq!(code, "agents.request_closed");
     let (code, _) = not_taken(&client, &id, "r2", &old, choice("allowOnce")).await;
     assert_eq!(code, "agents.request_changed");
+    all_told(&chat, &client, &id).await;
     assert_eq!(told_of(&chat, "answer"), Vec::<Value>::new());
 }
 
@@ -256,7 +257,8 @@ async fn only_offered_answers_are_accepted() {
         let shown = card(&client, &id, key).await["shown"].clone();
         respond(&client, &id, key, &shown, choice("refuse")).await;
     }
-    until("the tool has them", || told_of(&chat, "answer").len() == 3).await;
+    all_told(&chat, &client, &id).await;
+    assert_eq!(told_of(&chat, "answer").len(), 3);
 }
 
 #[tokio::test]
@@ -399,6 +401,48 @@ async fn refusing_and_stopping_holds_the_queue() {
     state(&client, &id, "idle").await;
     until("a goes out", || chat.told().len() == 2).await;
     assert_eq!(chat.told(), ["go", "a"]);
+}
+
+#[tokio::test]
+async fn nothing_is_allowed_while_a_stop_is_out() {
+    let chat = Chat::launched();
+    let gate = chat.daemon.home.path().join("gate");
+    chat.write_script(json!([
+        turn(vec![approval("r"), approval("s")]),
+        rule(
+            "interrupt",
+            vec![
+                json!({"waitFor":gate}),
+                event("interruptFailed", json!({"turn":"$turn"})),
+            ]
+        ),
+    ]));
+    let client = chat.daemon.client().await;
+    let id = chat.start(&client, "go").await;
+    let item = card(&client, &id, "r").await;
+    let other = card(&client, &id, "s").await["shown"].clone();
+    let this = stop(&id, json!({"type":"turn","turn":item["turn"]}));
+    call(&client, "agents.interrupt", this.clone()).await;
+    let shown = item["shown"].clone();
+    let (code, _) = not_taken(&client, &id, "r", &shown, choice("allowOnce")).await;
+    assert_eq!(code, "agents.request_closed");
+    let kept = card(&client, &id, "r").await;
+    assert_eq!(kept["body"]["state"]["type"], "open");
+    respond(&client, &id, "s", &other, choice("refuse")).await;
+    open(&gate);
+    let deadline = std::time::Instant::now() + PATIENCE;
+    while chat.record().await["stopping"] != Value::Null {
+        assert!(std::time::Instant::now() < deadline, "the stop fails");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    respond(&client, &id, "r", &shown, choice("allowOnce")).await;
+    // A second stop comes after anything that was written before.
+    call(&client, "agents.interrupt", this).await;
+    until("both stops arrive", || {
+        told_of(&chat, "interrupt").len() == 2
+    })
+    .await;
+    assert_eq!(told_of(&chat, "answer").len(), 2);
 }
 
 #[tokio::test]

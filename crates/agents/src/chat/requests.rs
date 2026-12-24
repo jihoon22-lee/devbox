@@ -13,7 +13,7 @@ use crate::{
 };
 use devbox_harness::{
     adapter::Command,
-    model::{ChatAnswer, ChatAsk, ChatItemBody, RequestState, check_answer},
+    model::{ChatAnswer, ChatAsk, ChatChoice, ChatItemBody, RequestState, check_answer},
 };
 use devbox_protocol::Done;
 use rusqlite::Transaction;
@@ -73,10 +73,33 @@ pub(super) fn respond(
         }
         _ => return Err(closed()),
     }
+    let turn = row.stored.turn.as_deref();
+    let of_open = turn.is_some() && turn == chat.record.turn.as_ref().map(|open| open.id.as_str());
+    let choice = match p.answer {
+        ChatAnswer::Choice { choice } => Some(choice),
+        ChatAnswer::Fields { .. } => None,
+    };
+    let refuses = matches!(choice, Some(ChatChoice::Refuse | ChatChoice::RefuseAndStop));
+    // What is being stopped is allowed nothing more.
+    if !refuses && of_open && chat.record.stopping.is_some() {
+        return Err(closed());
+    }
     if p.shown != request.shown() {
         return Err(AgentsError::RequestChanged {}.into());
     }
     check_answer(request, &p.answer).map_err(|field| AgentsError::AnswerInvalid { field })?;
+    if choice == Some(ChatChoice::RefuseAndStop) {
+        if turn.is_none() {
+            pause(tx, chat, PauseReason::Interrupted)?;
+        } else if of_open
+            // Where the card does not offer it, the tool declines and goes on.
+            && request.answers.contains(&ChatChoice::RefuseAndStop)
+            && chat.record.stopping.is_none()
+        {
+            chat.record.stopping = Some(now_ms());
+            pause(tx, chat, PauseReason::Interrupted)?;
+        }
+    }
     request.state = RequestState::Answering { answer: kept };
     chats::put_item(tx, chat, &row.key, true, &row.stored)?;
     Ok(Some(Command::Answer {

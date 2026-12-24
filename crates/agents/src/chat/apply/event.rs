@@ -5,7 +5,10 @@ use crate::chat::{model::*, queue};
 use crate::{model::Tokens, state::AgentState};
 use devbox_harness::{
     adapter::{ChatCommand, Conversation, Event, ItemUpdate, TurnBy, TurnEnd},
-    model::{ChatItemBody, ItemStatus, NoticeCode, NoticeLevel, ReportedSettings, RequestState},
+    model::{
+        ChatAnswer, ChatChoice, ChatItemBody, ItemStatus, NoticeCode, NoticeLevel,
+        ReportedSettings, RequestState,
+    },
 };
 
 /// The list is written with every change of the record, so it is bounded.
@@ -13,6 +16,7 @@ const MAX_COMMANDS: usize = 500;
 const MAX_DESCRIPTION: usize = 200;
 const MAX_COMMAND_NAME: usize = 256;
 const MAX_WORK: usize = 200;
+const MAX_WORK_COMMAND: usize = 4 * 1024;
 
 impl Applying<'_, '_> {
     pub(super) fn event(&mut self, at_ms: i64, event: Event) -> rusqlite::Result<()> {
@@ -62,7 +66,12 @@ impl Applying<'_, '_> {
             Event::InterruptFailed { turn } => self.interrupt_failed(at_ms, turn)?,
             Event::Work(work) => {
                 self.chat.record.work = work.map(|mut work| {
+                    work.retain(|one| one.id.len() <= MAX_COMMAND_NAME);
                     work.truncate(MAX_WORK);
+                    for one in &mut work {
+                        let end = one.command.floor_char_boundary(MAX_WORK_COMMAND);
+                        one.command.truncate(end);
+                    }
                     work
                 });
             }
@@ -235,8 +244,15 @@ impl Applying<'_, '_> {
         let ChatItemBody::Request(request) = &mut row.stored.item else {
             return Ok(());
         };
-        if !matches!(request.state, RequestState::Answering { .. }) {
+        let RequestState::Answering { answer } = &request.state else {
             return Ok(());
+        };
+        let stop = ChatAnswer::Choice {
+            choice: ChatChoice::RefuseAndStop,
+        };
+        // The stop that went with the answer did not arrive either.
+        if *answer == stop && row.stored.turn == self.open_turn() {
+            self.chat.record.stopping = None;
         }
         request.state = RequestState::Open;
         chats::put_item(self.tx, self.chat, key, true, &row.stored)?;
@@ -368,25 +384,27 @@ impl Applying<'_, '_> {
         let earlier = chats::item(self.tx, &self.chat.id, &update.key)?;
         let mut body = update.body;
         body.bound();
-        let mut open = update.open;
         // A request told again changes what is asked, not what became of it.
         if let (Some(row), ChatItemBody::Request(request)) = (&earlier, &mut body)
             && let ChatItemBody::Request(before) = &row.stored.item
         {
+            // A closed one stays as the user last saw it.
+            if !row.open {
+                return Ok(());
+            }
             request.state = before.state.clone();
-            open &= row.open;
         }
         let was_asking = earlier
             .as_ref()
             .is_some_and(|row| row.open && item::is_asking(&row.stored.item));
-        if open && item::is_asking(&body) && !was_asking {
+        if update.open && item::is_asking(&body) && !was_asking {
             self.asked.push((update.key.clone(), at_ms));
         }
         item::put(
             self.tx,
             self.chat,
             &update.key,
-            open,
+            update.open,
             at_ms,
             update.turn,
             body,
