@@ -175,6 +175,27 @@ fn the_mode_of_the_command_is_told() {
     assert_eq!(program("\"$OMP\""), "omp");
 }
 
+/// A mode that is said and cannot be read is not one that was not said: the file's never counts.
+#[test]
+fn a_mode_of_the_command_that_cannot_be_read_asks() {
+    let home = home(Some("tools:\n  approvalMode: yolo\n"));
+    for command in [
+        "omp --approval-mode \"$MODE\"",
+        "omp --approval-mode $MODE",
+        "omp --approval-mode",
+        "omp --approval-mode=",
+        "omp --approval-mode=\"$MODE\"",
+        "omp --approval-mode ask",
+        "omp --approval-mode write --approval-mode \"$MODE\"",
+    ] {
+        assert_eq!(
+            mode_with(home.path(), command, &[]),
+            "always-ask",
+            "{command}"
+        );
+    }
+}
+
 #[test]
 fn what_the_folder_can_override_is_not_told() {
     for (mode, told) in [("always-ask", None), ("yolo", Some("yolo"))] {

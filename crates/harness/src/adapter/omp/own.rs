@@ -7,6 +7,9 @@ use crate::adapter::checkout::{Seen, file_within, seen};
 use std::path::PathBuf;
 
 const MODES: [&str; 4] = ["always-ask", "always-ask-cached", "write", "yolo"];
+/// For a mode the command gives and we cannot read, as a variable is: the narrowest, and never
+/// the file's.
+const UNREAD: &str = "always-ask";
 const MAX_FILE: u64 = 1024 * 1024;
 
 fn mode(word: &str) -> Option<&'static str> {
@@ -45,9 +48,9 @@ pub(super) fn said(command: &str) -> Option<&'static str> {
     let mut words = words(command);
     while let Some(word) = words.next() {
         if word == "--approval-mode" {
-            said = words.next().and_then(mode);
+            said = Some(words.next().and_then(mode).unwrap_or(UNREAD));
         } else if let Some(value) = word.strip_prefix("--approval-mode=") {
-            said = mode(unquoted(value));
+            said = Some(mode(unquoted(value)).unwrap_or(UNREAD));
         }
     }
     said
