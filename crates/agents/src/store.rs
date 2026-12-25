@@ -250,20 +250,37 @@ const IN_TERMINAL: &str = "CASE WHEN json_valid(body) THEN \
     (NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id) \
     OR json_extract(body,'$.mode') IS NOT 'chat') ELSE 0 END";
 
+/// A body may be valid JSON from a newer version. Keep database errors, skip unreadable tasks.
+fn watch_tasks(tx: &Transaction<'_>, sql: &str) -> rusqlite::Result<Vec<AgentTask>> {
+    let mut stmt = tx.prepare_cached(sql)?;
+    let mut rows = stmt.query([])?;
+    let mut tasks = Vec::new();
+    while let Some(row) = rows.next()? {
+        if let Ok(task) = decode(row) {
+            tasks.push(task);
+        }
+    }
+    Ok(tasks)
+}
+
 /// Only open tasks need lifecycle exit recovery and Codex metadata polling.
 pub(crate) fn open_tasks(tx: &Transaction<'_>) -> rusqlite::Result<Vec<AgentTask>> {
-    let mut stmt = tx.prepare_cached(&format!(
-        "SELECT body,id FROM agents_tasks WHERE state != 'closed' AND {IN_TERMINAL} ORDER BY updated_ms DESC, id",
-    ))?;
-    stmt.query_map([], decode)?.collect()
+    watch_tasks(
+        tx,
+        &format!(
+            "SELECT body,id FROM agents_tasks WHERE state != 'closed' AND {IN_TERMINAL} ORDER BY updated_ms DESC, id",
+        ),
+    )
 }
 
 /// Only active turns and existing output waits are polled every pass.
 pub(crate) fn active_watch_tasks(tx: &Transaction<'_>) -> rusqlite::Result<Vec<AgentTask>> {
-    let mut stmt = tx.prepare_cached(&format!(
-        "SELECT body,id FROM agents_tasks WHERE state IN ('running','waiting') AND {IN_TERMINAL} ORDER BY updated_ms DESC,id"
-    ))?;
-    stmt.query_map([], decode)?.collect()
+    watch_tasks(
+        tx,
+        &format!(
+            "SELECT body,id FROM agents_tasks WHERE state IN ('running','waiting') AND {IN_TERMINAL} ORDER BY updated_ms DESC, id",
+        ),
+    )
 }
 
 /// A fixed end for each round prevents newly created idle tasks from starving older ones.
@@ -275,22 +292,23 @@ pub(crate) struct IdleCursor {
 
 impl IdleCursor {
     /// The state index includes rowid. Seek the next row in this round, then wrap and start
-    /// another round if it ended (even when the last row was removed). Decode at most one task.
+    /// another round if it ended (even when the last row was removed). Stop at the first readable task.
     pub(crate) fn next(self, tx: &Transaction<'_>) -> rusqlite::Result<Option<(Self, AgentTask)>> {
         let mut stmt = tx.prepare_cached(&format!(
-            "SELECT body,rowid,id FROM agents_tasks WHERE state='idle' AND rowid>?1 AND rowid<=?2 AND {IN_TERMINAL} ORDER BY rowid LIMIT 1"
+            "SELECT body,rowid,id FROM agents_tasks WHERE state='idle' AND rowid>?1 AND rowid<=?2 AND {IN_TERMINAL} ORDER BY rowid"
         ))?;
         let mut read = |after, through| {
-            stmt.query_row(params![after, through], |row| {
-                Ok((
-                    Self {
+            let mut rows = stmt.query(params![after, through])?;
+            while let Some(row) = rows.next()? {
+                if let Ok(task) = decode(row) {
+                    let next = Self {
                         after: row.get(1)?,
                         through,
-                    },
-                    decode(row)?,
-                ))
-            })
-            .optional()
+                    };
+                    return Ok::<_, rusqlite::Error>(Some((next, task)));
+                }
+            }
+            Ok(None)
         };
         if self.after < self.through
             && let Some(next) = read(self.after, self.through)?

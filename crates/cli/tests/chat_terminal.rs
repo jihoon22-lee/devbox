@@ -18,20 +18,6 @@ const TOOLS: [Tool; 6] = [
     Tool::Omp,
 ];
 
-/// A new conversation whose first instruction was answered.
-async fn answered(client: &Client, request: Value) -> String {
-    let id = start(client, request).await;
-    answers(client, &id, 1).await;
-    id
-}
-
-/// The conversation has `count` answers and waits for the next instruction.
-async fn answers(client: &Client, id: &str, count: usize) {
-    let some = |items: &[Value]| of_kind(items, "answer").len() >= count;
-    items_when(client, id, some).await;
-    state(client, id, "idle").await;
-}
-
 /// `agents.start` that goes on with the conversation of the task `id` of `profile`.
 fn carry_on(id: &str, profile: &str) -> Value {
     let mut request = request(json!({"kind":"past","task":id}), profile, "");
@@ -97,7 +83,7 @@ async fn there_and_back(
     task_when(client, &back, |task| task["chat"]["process"] == "on").await;
     let instruction = submission(&back, "again", text("again"), "queue");
     call(client, "agents.submit", instruction).await;
-    answers(client, &back, 1).await;
+    answers(client, &back).await;
     assert_eq!(chat.conversation_of(&back).await, conversation);
     assert_eq!(overlaps(), 0);
 }
@@ -111,7 +97,6 @@ async fn one_program_at_a_time_in_every_tool() {
         let first = answered(&client, scripted.request("하나")).await;
         let moved = scripted.moves(&client, &first).await;
         there_and_back(&client, chat, &first, &moved, || scripted.overlaps()).await;
-        println!("{tool:?}");
     }
     // The tool does not end when its input is closed, nor when it is asked to.
     let chat = Chat::launched();
@@ -205,7 +190,7 @@ async fn codex_lets_go_after_a_while() {
     assert_eq!(shown().await["waitsTool"], true);
     assert_eq!(codex.told(), ["하나"]);
     drop(held);
-    answers(&client, &back, 1).await;
+    answers(&client, &back).await;
     assert_eq!(shown().await.get("waitsTool"), None);
     assert_eq!(codex.told(), ["하나", "later"]);
 
@@ -275,7 +260,7 @@ async fn a_move_ends_the_host_and_opens_one_terminal() {
     let own = support::acp::AcpChat::launched(REGISTERED, json!({}));
     let client = own.chat.daemon.client().await;
     let id = start_with(&client, &own.request("하나"), "use").await;
-    answers(&client, &id, 1).await;
+    answers(&client, &id).await;
     let before = (stored(&own.chat, &id).await, own.chat.hosts(), own.tools());
     let refusal = refused(&client, "agents.to_terminal", to_terminal(&id)).await;
     let expected = ("agents.past_unavailable".into(), json!({"reason":"tool"}));

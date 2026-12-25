@@ -74,6 +74,11 @@ impl Tool for Claude {
         same_id(conversation)
     }
 
+    fn cli_permission(&self, permission: &str) -> Option<Vec<String>> {
+        open::rank(permission)?;
+        Some(vec![format!("--permission-mode={permission}")])
+    }
+
     fn from_cli(&self, session: &str, stored: &Conversation) -> Option<Conversation> {
         same_talk(session, stored)
     }

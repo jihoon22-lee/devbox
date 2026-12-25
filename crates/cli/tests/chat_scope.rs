@@ -3,7 +3,6 @@
 
 mod support;
 
-use devbox_cli::client::Client;
 use devbox_core::agent_scope::AgentScope;
 use devbox_harness::{
     host::start::{self, StartFile},
@@ -18,7 +17,7 @@ use std::{
 use support::hosts::{alive, gone};
 use support::private;
 use support::{ChildGuard, TestDaemon};
-use support::{chat::*, codex::Codex, scripted::Scripted};
+use support::{chat::*, codex::Codex, scripted::Scripted, terminal::answered};
 
 fn bus() -> String {
     use std::os::unix::fs::MetadataExt;
@@ -517,7 +516,7 @@ async fn the_codex_daemon_ends_with_its_task() {
     let scripted = Scripted::Codex(codex);
     let chat = scripted.chat();
     let client = chat.daemon.client().await;
-    let id = chat_task(&client, scripted.request("하나")).await;
+    let id = answered(&client, scripted.request("하나")).await;
     let task = scripted.moves(&client, &id).await["task"].clone();
     chat.answers_there(&task, "there").await;
     let scope = AgentScope::unit(&chat.daemon.instance, &id, 2);
@@ -552,12 +551,4 @@ async fn the_codex_daemon_ends_with_its_task() {
     let words = std::fs::read(format!("/proc/{pid}/cmdline")).expect("command line");
     let words = String::from_utf8_lossy(&words).replace('\0', " ");
     assert!(words.ends_with("app-server --listen unix "), "{words}");
-}
-
-/// A new conversation whose first instruction was answered.
-async fn chat_task(client: &Client, request: serde_json::Value) -> String {
-    let id = start(client, request).await;
-    items_when(client, &id, |items| !of_kind(items, "answer").is_empty()).await;
-    state(client, &id, "idle").await;
-    id
 }

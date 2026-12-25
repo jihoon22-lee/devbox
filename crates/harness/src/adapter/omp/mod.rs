@@ -214,6 +214,13 @@ impl Tool for Omp {
         rpc::Record::cli_id(conversation)
     }
 
+    fn cli_permission(&self, permission: &str) -> Option<Vec<String>> {
+        Some(vec![
+            "--approval-mode".into(),
+            own::mode(permission)?.into(),
+        ])
+    }
+
     fn from_cli(&self, session: &str, stored: &Conversation) -> Option<Conversation> {
         rpc::Record::from_cli(session, stored)
     }

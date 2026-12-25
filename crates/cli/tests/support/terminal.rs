@@ -2,13 +2,27 @@
 //! tools. No other program than the stand-in is started there.
 
 use super::{
-    chat::{Chat, PATIENCE, get, task_when},
+    chat::{Chat, PATIENCE, get, items_when, of_kind, start, state, task_when},
     codex::Codex,
     scripted::Scripted,
 };
 use devbox_cli::client::{Client, ClientError};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
+
+/// A new conversation whose first instruction was answered.
+pub async fn answered(client: &Client, request: Value) -> String {
+    let id = start(client, request).await;
+    answers(client, &id).await;
+    id
+}
+
+/// The conversation has an answer and waits for the next instruction.
+pub async fn answers(client: &Client, id: &str) {
+    let some = |items: &[Value]| !of_kind(items, "answer").is_empty();
+    items_when(client, id, some).await;
+    state(client, id, "idle").await;
+}
 
 /// The parameters of `agents.to_terminal` in the first generation.
 pub fn to_terminal(id: &str) -> Value {

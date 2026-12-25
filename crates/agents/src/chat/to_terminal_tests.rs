@@ -41,6 +41,12 @@ async fn the_terminal_takes_over_one_conversation() {
 
         let answer = place.moves(id).await.expect("moved");
         assert_eq!(answer.withdrawn, []);
+        assert!(
+            serde_json::to_value(&answer)
+                .expect("answer")
+                .get("uncarriedPermission")
+                .is_none()
+        );
         let task = answer.task;
         assert_eq!(task.mode, AgentMode::Cli);
         assert!(task.was_chat && !task.tool_exited);
@@ -55,7 +61,9 @@ async fn the_terminal_takes_over_one_conversation() {
             line == &ends || line.ends_with(&format!(" {ends}")),
             "{line}"
         );
-        assert!(!line.contains("--add-dir"), "{line}");
+        for extra in ["--add-dir", " -a ", "--permission-mode", "--approval-mode"] {
+            assert!(!line.contains(extra), "{line}");
+        }
         let binding = place.binding(id).await;
         assert!(binding.from_chat);
         assert_eq!(binding.generation, 2);
@@ -87,6 +95,93 @@ async fn the_terminal_takes_over_one_conversation() {
         .filter(|name| name.to_string_lossy().starts_with("work"))
         .collect();
     assert_eq!(beside, ["work"]);
+}
+
+#[tokio::test]
+async fn the_terminal_gets_only_the_permission_of_its_conversation() {
+    for (name, permission, actual, flag) in [
+        (
+            "codex",
+            "read-only",
+            None,
+            Some("-a on-request -s read-only"),
+        ),
+        (
+            "codex",
+            "workspace",
+            None,
+            Some("-a on-request -s workspace-write"),
+        ),
+        (
+            "codex",
+            "full",
+            None,
+            Some("-a never -s danger-full-access"),
+        ),
+        ("codex", "future", None, None),
+        (
+            "codex",
+            "full",
+            Some("read-only"),
+            Some("-a on-request -s read-only"),
+        ),
+        (
+            "codex",
+            "workspace",
+            Some("full"),
+            Some("-a on-request -s workspace-write"),
+        ),
+        (
+            "claude",
+            "acceptEdits",
+            None,
+            Some("--permission-mode=acceptEdits"),
+        ),
+        (
+            "omp",
+            "always-ask",
+            None,
+            Some("--approval-mode always-ask"),
+        ),
+        ("opencode", "ask", None, None),
+        ("antigravity", "plan", None, None),
+        ("pi", "unasked", None, None),
+    ] {
+        let place = Place::new().await;
+        let tool = TOOLS
+            .into_iter()
+            .find(|tool| tool.id == name)
+            .expect("tool");
+        let id = "a";
+        place.chat(id, &tool).await;
+        place
+            .f
+            .write(id, move |_, chat, _| {
+                chat.record.chosen.permission = Some(permission.into());
+                chat.record.reported.permission =
+                    actual.map(|value: &str| devbox_harness::model::ReportedPermission {
+                        value: Some(value.into()),
+                        detail: value.into(),
+                    });
+                Ok(())
+            })
+            .await;
+        let moved = place.moves(id).await.expect("moved");
+        let answer = serde_json::to_value(&moved).expect("answer");
+        place.answers(&moved.task, "hello").await;
+        let starts = place.starts(&tool);
+        let line = starts.last().expect("command");
+        if let Some(flag) = flag {
+            assert!(line.contains(flag), "{line}");
+            assert!(answer.get("uncarriedPermission").is_none());
+        } else {
+            assert_eq!(answer["uncarriedPermission"], permission);
+            assert!(
+                !line.split_whitespace().any(|arg| arg == permission),
+                "{line}"
+            );
+        }
+    }
 }
 
 /// The work folder that Devbox made for a conversation has the connection beside it from then on.
@@ -172,6 +267,48 @@ async fn a_crash_between_stop_and_launch_leaves_a_resumable_task() {
         );
     }
     svc.shutdown().await;
+}
+
+#[tokio::test]
+async fn resume_waits_for_a_program_without_a_stored_terminal() {
+    resume_after_loss(None).await;
+}
+
+#[tokio::test]
+async fn resume_waits_for_a_program_that_outlived_its_terminal() {
+    resume_after_loss(Some("t0123456789abcdef0123456789abcdef".into())).await;
+}
+
+async fn resume_after_loss(terminal: Option<String>) {
+    let place = Place::new().await;
+    let svc = &place.f.svc;
+    place.chat("a", &CODEX).await;
+    let task = svc.leave_chat(&asked("a")).await.expect("moved").task;
+    let binding = place.binding("a").await;
+    let phase = svc.phase_path(&task, binding.launch_id.as_deref().expect("launch"));
+    std::fs::write(phase, "tool\n").expect("tool started");
+    svc.update("a", move |task| {
+        task.terminal_id = terminal;
+        task.tool_exited = false;
+        task.state = AgentState::Failed;
+        task.reason = Some("session_lost".into());
+        true
+    })
+    .await
+    .expect("lost");
+    let program = crate::past_tests::live_program(&place.f).await;
+    let refused = domain(svc.resume("a").await);
+    assert!(matches!(refused, AgentsError::ToolRunning), "{refused:?}");
+    assert_eq!(place.binding("a").await, binding);
+    assert_eq!(place.terminals(), 0);
+    drop(program);
+    // The lost terminal cannot write exit:0. The absence of the program is enough.
+    let task = svc
+        .resume("a")
+        .await
+        .expect("resumed after the program ended");
+    place.answers(&task, "hello").await;
+    assert_eq!(place.starts(&CODEX).len(), 1);
 }
 
 /// Whatever starts a tool on a stored conversation: another task that is open has it.
@@ -322,14 +459,22 @@ async fn a_move_without_a_terminal_is_a_move_all_the_same() {
 #[tokio::test]
 async fn one_broken_row_stops_no_status() {
     let place = Place::new().await;
+    // An unreadable idle row comes before the readable one in rowid order.
+    put(
+        &place.f,
+        place.task("idle-chat", &CODEX),
+        place.record(&CODEX, "idle-chat"),
+    )
+    .await;
     place.chat("moved", &CODEX).await;
     let task = place.moves("moved").await.expect("moved").task;
     place.answers(&task, "hello").await;
-    for id in ["running", "idle", "running-chat", "idle-chat"] {
+    for id in ["running", "idle", "running-chat"] {
         let record = id.ends_with("chat").then(|| place.record(&CODEX, id));
         put(&place.f, place.task(id, &CODEX), record.flatten()).await;
     }
-    let sql = "UPDATE agents_tasks SET body='{',state=CASE WHEN id LIKE 'running%' THEN 'running' \
+    let sql = "UPDATE agents_tasks SET body=CASE WHEN id LIKE '%-chat' THEN '{}' ELSE '{' END, \
+        state=CASE WHEN id LIKE 'running%' THEN 'running' \
         ELSE 'idle' END WHERE id!='moved'";
     let written = place.f.svc.db.write(move |tx| tx.execute(sql, [])).await;
     assert_eq!(written.expect("owned write").0, 4);

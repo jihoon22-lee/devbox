@@ -54,17 +54,27 @@ pub(crate) async fn put(f: &Fixture, task: AgentTask, record: Option<ChatRecord>
         store::put(tx, &task)?;
         store::put_binding(tx, &task.id, &Binding::new(0))?;
         let Some(record) = record else { return Ok(()) };
-        let row = ChatRow {
-            id: task.id,
+        insert_chat(tx, &task.id, record)
+    });
+    written.await.expect("owned write");
+}
+
+pub(crate) fn insert_chat(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    record: ChatRecord,
+) -> rusqlite::Result<()> {
+    chats::insert(
+        tx,
+        &ChatRow {
+            id: id.into(),
             generation: 1,
             applied_seq: 0,
             change: 0,
             record,
             adapter: None,
-        };
-        chats::insert(tx, &row)
-    });
-    written.await.expect("owned write");
+        },
+    )
 }
 
 async fn past(f: &Fixture, id: &str) -> PastTask {
@@ -274,7 +284,25 @@ async fn a_record_that_the_tool_lost_is_told() {
 }
 
 /// Ended also when the test fails.
-struct Program(Child);
+pub(crate) struct Program(Child);
+
+/// A program of task a, still running without a terminal.
+pub(crate) async fn live_program(f: &Fixture) -> Program {
+    let mut program = Command::new("sh");
+    program
+        .args(["-c", "echo 끝났습니다; exec sleep 60"])
+        .env("DEVBOX_AGENT_ID", "a")
+        .env("DEVBOX_INSTANCE", f.svc.paths.instance.as_str())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null());
+    let program = Program(program.spawn().expect("a program"));
+    // Until then its environment is the one of the test.
+    let environ = format!("/proc/{}/environ", program.0.id());
+    while !std::fs::read_to_string(&environ).is_ok_and(|read| read.contains("DEVBOX_AGENT_ID=a")) {
+        tokio::task::yield_now().await;
+    }
+    program
+}
 
 impl Drop for Program {
     fn drop(&mut self) {
@@ -309,19 +337,7 @@ async fn a_program_left_in_the_terminal_keeps_the_conversation_there() {
     let ready = CarryOn::Ready { alone: false };
     assert_eq!(past(&f, "a").await.carry_on, ready);
 
-    let mut program = Command::new("sh");
-    program
-        .args(["-c", "echo 끝났습니다; exec sleep 60"])
-        .env("DEVBOX_AGENT_ID", "a")
-        .env("DEVBOX_INSTANCE", f.svc.paths.instance.as_str())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null());
-    let program = Program(program.spawn().expect("a program"));
-    // Until then its environment is the one of the test.
-    let environ = format!("/proc/{}/environ", program.0.id());
-    while !std::fs::read_to_string(&environ).is_ok_and(|read| read.contains("DEVBOX_AGENT_ID=a")) {
-        tokio::task::yield_now().await;
-    }
+    let program = live_program(&f).await;
     assert!(f.svc.terminal_runs(&task).await);
     let reason = PastReason::Running;
     for id in ["a", "b"] {

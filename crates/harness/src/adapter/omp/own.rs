@@ -15,7 +15,7 @@ const CACHED: &str = "always-ask-cached";
 const UNREAD: &str = "always-ask";
 const MAX_FILE: u64 = 1024 * 1024;
 
-fn mode(word: &str) -> Option<&'static str> {
+pub(super) fn mode(word: &str) -> Option<&'static str> {
     MODES.into_iter().find(|mode| *mode == word)
 }
 

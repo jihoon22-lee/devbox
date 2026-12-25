@@ -161,7 +161,7 @@ export const AGENT_MESSAGES: Messages<Domain> = {
   },
   "agents.tool_running": {
     title: "도구가 아직 실행 중입니다.",
-    action: "도구까지 끝내려면 확인 창에서 [세션 끝내기]를 누르세요.",
+    action: "도구가 끝난 뒤 [재개]를 다시 누르세요. 도구까지 끝내려면 확인 창에서 [세션 끝내기]를 누르세요.",
   },
   "agents.close_unavailable": {
     title: "이 작업은 폐기나 병합으로 닫습니다.",

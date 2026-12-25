@@ -115,6 +115,18 @@ impl Tool for Codex {
         same_id(conversation)
     }
 
+    fn cli_permission(&self, permission: &str) -> Option<Vec<String>> {
+        let choice = open::CHOICES
+            .iter()
+            .find(|choice| choice.value == permission)?;
+        Some(vec![
+            "-a".into(),
+            choice.approval.into(),
+            "-s".into(),
+            choice.mode.into(),
+        ])
+    }
+
     fn from_cli(&self, session: &str, stored: &Conversation) -> Option<Conversation> {
         same_talk(session, stored)
     }

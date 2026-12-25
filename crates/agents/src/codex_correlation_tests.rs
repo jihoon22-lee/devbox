@@ -276,6 +276,17 @@ async fn a_codex_thread_of_the_chat_is_followed() {
         );
     }
     f.seed(known(true)).await;
+    f.svc
+        .db
+        .write(|tx| {
+            let mut task = crate::store::get(tx, "a")?.expect("task");
+            task.was_chat = true;
+            crate::store::put(tx, &task)?;
+            let record = crate::past_tests::had("codex", "talk").expect("record");
+            crate::past_tests::insert_chat(tx, "a", record)
+        })
+        .await
+        .expect("moved");
     let path = chat_rollout(&f, "talk", &f.workdir);
     let task = f.svc.get("a").await.expect("owned fixture");
     assert_eq!(f.svc.resume_thread(&task).await.expect("found"), "talk");
@@ -294,8 +305,7 @@ async fn a_codex_thread_of_the_chat_is_followed() {
     let tokens = usage().await.expect("usage");
     assert_eq!((tokens.input, tokens.output), (9, 3));
 
-    // The user begins a new conversation in the terminal: from then on its records are asked for
-    // where they come from, as for any other task there.
+    // A new conversation in the terminal needs a primary CLI record.
     f.rollout(
         "second",
         "user",
@@ -310,4 +320,20 @@ async fn a_codex_thread_of_the_chat_is_followed() {
     assert!(second.matches("second", "two") && !second.from_chat);
     let task = f.svc.get("a").await.expect("owned fixture");
     assert_eq!(task.session_id.as_deref(), Some("second"));
+
+    // Only this task's own chat can come back with an app-server record.
+    chat_rollout(&f, "another", &f.workdir);
+    f.notify_from("live", "another", "one")
+        .await
+        .expect_err("another chat");
+    f.next_turn(&path, "three", "2026-10-13T00:00:06Z");
+    f.notify_from("live", "talk", "three")
+        .await
+        .expect("back in the original chat");
+    let back = f.svc.launch_binding("a").await.expect("binding");
+    assert!(back.matches("talk", "three") && back.from_chat);
+    let task = f.svc.get("a").await.expect("task");
+    assert_eq!(task.session_id.as_deref(), Some("talk"));
+    assert_eq!(f.svc.resume_thread(&task).await.expect("found"), "talk");
+    assert_eq!(usage().await, Some(tokens));
 }

@@ -1,4 +1,5 @@
 use crate::{
+    chat::to_terminal::{original_chat, permission_args},
     model::*,
     past::free,
     profile::chat_family,
@@ -67,6 +68,10 @@ impl AgentsService {
             Some(Phase::Tool | Phase::Ended(AgentEvent::Exited { .. }))
         ) {
             return Err(AgentsError::ResumeUnavailable.into());
+        }
+        // tmux may have disappeared, or the daemon died before it stored the terminal ID.
+        if task.was_chat && phase == Some(Phase::Tool) && self.terminal_runs(&task).await {
+            return Err(AgentsError::ToolRunning.into());
         }
         if task.terminal_id.as_ref().is_some_and(|id| !id.is_empty())
             && self
@@ -137,12 +142,28 @@ impl AgentsService {
         let talk = family
             .zip(session_id.clone())
             .map(|(family, session)| (tool_name(family, &profile.id), session));
+        let mut tool_command = profile.command.clone();
         if let Some((tool, session)) = talk.clone() {
             let own = task.id.clone();
-            let free = self
-                .db
-                .read(move |tx| free(tx, &tool, &session, Some(&own)));
-            free.await.internal("read who has the conversation")??;
+            let moved = task.was_chat;
+            let checked = self.db.read(move |tx| {
+                if let Err(held) = free(tx, &tool, &session, Some(&own))? {
+                    return Ok(Err(held));
+                }
+                let args = if moved {
+                    original_chat(tx, &own, &tool, &session)?
+                        .and_then(|chat| permission_args(&chat.record))
+                } else {
+                    None
+                };
+                Ok(Ok(args))
+            });
+            if let Some(args) = checked.await.internal("read who has the conversation")?? {
+                for word in args {
+                    tool_command.push(' ');
+                    tool_command.push_str(&crate::plan::sh_quote(&word));
+                }
+            }
         }
         // Stored with the launch below. A number is never used twice: what is left of an earlier
         // launch may still hold its name.
@@ -191,7 +212,7 @@ impl AgentsService {
             phase_file: phase.to_string_lossy().into_owned(),
             workdir: task.workdir.clone(),
             setup: vec![],
-            tool_command: profile.command.clone(),
+            tool_command,
             tool_dir: tool
                 .as_ref()
                 .and_then(crate::command_path::ResolvedCommand::dir)

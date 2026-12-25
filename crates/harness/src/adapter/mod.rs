@@ -167,6 +167,11 @@ pub trait Tool: Sync {
     fn cli_id(&self, _conversation: &Conversation) -> Option<String> {
         None
     }
+    /// Arguments for a permission chosen in the chat. Only values the tool knows may reach
+    /// its resume command. `None` means the window must say it cannot be carried over.
+    fn cli_permission(&self, _permission: &str) -> Option<Vec<String>> {
+        None
+    }
     /// What to store for the conversation that the terminal program calls `session`. `stored` is
     /// what the task had before it moved there, and stays as it is when its [`Tool::cli_id`] is
     /// `session`.

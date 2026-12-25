@@ -148,6 +148,55 @@ fn quiesce_stops_every_generation() {
 }
 
 #[test]
+fn a_move_waits_for_the_end_of_every_scope() {
+    with_scopes("a_move_waits_for_the_end_of_every_scope", |s| async move {
+        let svc = &s.f.svc;
+        svc.chats.connect(svc);
+        let task = AgentTask {
+            mode: AgentMode::Chat,
+            state: AgentState::Idle,
+            ..s.task()
+        };
+        svc.db
+            .write(move |tx| {
+                crate::store::put(tx, &task)?;
+                let record = crate::past_tests::had("claude", "one").expect("record");
+                crate::past_tests::insert_chat(tx, TASK, record)
+            })
+            .await
+            .expect("chat");
+        s.load(&[(1, "active", Some("deactivating"))]);
+        let result = svc
+            .to_terminal(crate::chat::to_terminal::ToTerminal {
+                id: TASK.into(),
+                generation: 1,
+                stop_running: true,
+                confirmed: Some("1:".into()),
+            })
+            .await;
+        assert!(
+            matches!(
+                result,
+                Err(devbox_protocol::Fail::Domain(AgentsError::OldProcess {}))
+            ),
+            "{result:?}"
+        );
+        assert_eq!(s.calls(), [format!("stop {}", s.unit(1))]);
+        let task = svc.get(TASK).await.expect("task");
+        assert_eq!(task.mode, AgentMode::Chat);
+        assert_eq!(task.terminal_id, None);
+        assert!(
+            svc.terminal
+                .tmux()
+                .list()
+                .await
+                .expect("sessions")
+                .is_empty()
+        );
+    });
+}
+
+#[test]
 fn one_generation_is_stopped_alone() {
     with_scopes("one_generation_is_stopped_alone", |s| async move {
         let two = s.unit(2);

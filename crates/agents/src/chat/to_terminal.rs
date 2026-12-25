@@ -49,11 +49,55 @@ pub struct ToTerminal {
 pub struct MovedToTerminal {
     pub task: AgentTask,
     /// What the reservations said that were taken back, in the order in which they would have
-    /// gone out.
+    /// gone out. The timeline keeps the withdrawn rows, but only this reply returns the texts
+    /// for reuse. Keep them in the window until copied or dismissed. Losing the reply loses that
+    /// opportunity.
     pub withdrawn: Vec<ChatContent>,
+    // The explicit permission that the terminal command cannot take, for the window to name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub uncarried_permission: Option<String>,
 }
 
 type Checked<T> = rusqlite::Result<std::result::Result<T, AgentsError>>;
+
+/// A terminal can switch conversations. Only this task's original one inherits its chat settings
+/// and, for Codex, the app-server origin of its record.
+pub(crate) fn original_chat(
+    tx: &Transaction<'_>,
+    id: &str,
+    tool: &str,
+    session: &str,
+) -> rusqlite::Result<Option<Box<ChatRow>>> {
+    let ReadChat::Found(chat) = chats::read(tx, id)? else {
+        return Ok(None);
+    };
+    let original = chat.record.conversation.as_ref().filter(|talk| talk.used);
+    let same = chat.record.tool == tool
+        && original.and_then(|talk| cli_id(tool, &talk.id)).as_deref() == Some(session);
+    Ok(same.then_some(chat))
+}
+
+/// Do not turn a wider choice still waiting for an instruction into a wider launch.
+pub(crate) fn permission_args(record: &ChatRecord) -> Option<Vec<String>> {
+    let chosen = record.chosen.permission.as_deref()?;
+    let tool = crate::reserve::named_tool(&record.tool)?;
+    let args = tool.cli_permission(chosen)?;
+    let reported = record
+        .reported
+        .permission
+        .as_ref()
+        .and_then(|p| p.value.as_deref());
+    if let Some(actual) = reported
+        && actual != chosen
+    {
+        let levels = tool.permissions(devbox_harness::adapter::FolderSettings::Without, &[], "");
+        if super::settings::widens(&levels, Some(actual), Some(chosen)) {
+            return tool.cli_permission(actual);
+        }
+    }
+    Some(args)
+}
 
 /// A conversation that its terminal program can open.
 struct Movable {
@@ -190,6 +234,12 @@ fn put_moved(tx: &Transaction<'_>, p: &ToTerminal, launch: String, codex: bool) 
     if let ReadChat::Found(now) = chats::read(tx, &p.id)? {
         chat = *now;
     }
+    let uncarried_permission = chat
+        .record
+        .chosen
+        .permission
+        .clone()
+        .filter(|_| permission_args(&chat.record).is_none());
     Ok(Ok(Moved {
         timeline: TimelineChanged {
             id: p.id.clone(),
@@ -197,7 +247,11 @@ fn put_moved(tx: &Transaction<'_>, p: &ToTerminal, launch: String, codex: bool) 
             head: chat.record.head,
             live: vec![],
         },
-        answer: MovedToTerminal { task, withdrawn },
+        answer: MovedToTerminal {
+            task,
+            withdrawn,
+            uncarried_permission,
+        },
     }))
 }
 
