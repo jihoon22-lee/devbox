@@ -121,6 +121,15 @@ impl Folders {
         }
     }
 
+    /// Waits until nothing runs in the work folder: what was killed takes a moment to go.
+    pub fn wait_until_empty(&self) {
+        let limit = Instant::now() + PATIENCE;
+        while let left @ [_, ..] = &self.processes()[..] {
+            assert!(Instant::now() < limit, "{left:?} still run");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// The processes that run in the work folder: nobody else's do.
     pub fn processes(&self) -> Vec<u32> {
         let work = self.work();

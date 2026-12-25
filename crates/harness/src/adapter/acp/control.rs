@@ -137,7 +137,10 @@ impl Session {
             return false;
         };
         let Steered {
-            instruction, turn, ..
+            instruction,
+            turn,
+            lost,
+            ..
         } = self.state.control.steered.remove(at);
         match reply {
             Ok(result) => match wire::outcome(result).as_deref() {
@@ -146,6 +149,8 @@ impl Session {
                     // A reply that comes after its turn says nothing of a later one.
                     if self.state.turns.turn.as_ref() == Some(&turn) {
                         self.taken();
+                    } else if !lost {
+                        self.notice(step, NoticeCode::Tool, UNREAD.into());
                     }
                 }
                 Some("promptRequired") => step.events.push(Event::Returned { instruction }),

@@ -150,11 +150,19 @@ impl Session {
     pub(super) fn missed(&mut self, step: &mut Step) {
         self.distrust();
         self.change_again(step);
-        if self.state.turns.turn.is_some() {
-            self.state.quiet.lost = true;
-        } else {
+        if self.state.turns.turn.is_none() {
             // A reply that may be among them belongs to a turn that is over.
             self.lose_steering();
+            // So may the start of a prompt be, or all of it: its turn ends like any that lost its
+            // end.
+            if self.waiting() {
+                self.begin(step);
+            } else if self.compacting() {
+                self.begin_compaction(step);
+            }
+        }
+        if self.state.turns.turn.is_some() {
+            self.state.quiet.lost = true;
         }
         if let Some(reopen) = &mut self.state.quiet.reopen {
             reopen.lost = true;
@@ -286,10 +294,15 @@ impl Session {
     /// Stops a turn of the tool that `session/cancel` does not reach.
     pub(super) fn close_to_stop(&mut self, step: &mut Step, turn: String) {
         if let Some(reopen) = &self.state.quiet.reopen {
-            // It was for a run that our instruction took the place of, and its reply may never come:
-            // nobody knows whether the conversation is open.
-            if reopen.lost && reopen.turn != turn {
+            if reopen.turn == turn {
+                return;
+            }
+            // It was for a run that our instruction took the place of. Its reply is waited for, or
+            // may never come: then nobody knows whether the conversation is open.
+            if reopen.lost {
                 self.cannot_stop(step);
+            } else {
+                step.events.push(Event::InterruptFailed { turn });
             }
             return;
         }

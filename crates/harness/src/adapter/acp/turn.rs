@@ -126,7 +126,7 @@ impl Session {
     }
 
     /// Opens a turn unless one is open.
-    fn begin(&mut self, step: &mut Step) {
+    pub(super) fn begin(&mut self, step: &mut Step) {
         self.begin_as(step, TurnBy::User, false);
     }
 

@@ -196,7 +196,7 @@ fn works(family: Family) -> Vec<(String, Value)> {
     let closing = Instant::now();
     assert_eq!(run.close(), Some(0));
     assert!(closing.elapsed() < Duration::from_secs(5));
-    assert_eq!(folders.processes(), [0_u32; 0]);
+    folders.wait_until_empty();
 
     let conversation = conversation(&run);
     let mut again = Run::start(
@@ -413,7 +413,7 @@ fn starts_by_itself(family: Family) -> Vec<(String, Value)> {
     }
     assert_eq!(run.process, [ProcessStep::CloseInput]);
     assert_eq!(run.finish(), Some(0));
-    assert_eq!(folders.processes(), [0_u32; 0]);
+    folders.wait_until_empty();
     run.told()
 }
 
@@ -439,6 +439,7 @@ fn stop_its_turn(run: &mut Run, opencode: bool) {
     }
 }
 
+/// Both tools work with the fake, and what it says has the shape of the recorded lines.
 #[test]
 fn the_fake_answers_like_the_recorded_tool() {
     for family in BOTH {
@@ -449,20 +450,6 @@ fn the_fake_answers_like_the_recorded_tool() {
             .filter_map(|(about, line)| kinds.wrong(about, line));
         let wrong: BTreeSet<String> = wrong.collect();
         assert!(wrong.is_empty(), "{family:?}: {wrong:#?}");
-    }
-}
-
-#[test]
-fn both_tools_work_with_the_fake() {
-    for family in BOTH {
-        works(family);
-    }
-}
-
-#[test]
-fn what_the_tool_starts_by_itself() {
-    for family in BOTH {
-        starts_by_itself(family);
     }
 }
 

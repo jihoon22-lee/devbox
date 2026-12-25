@@ -310,6 +310,95 @@ fn a_run_after_a_lost_reply_can_be_stopped() {
     assert_eq!(step.process, Some(ProcessStep::CloseInput));
 }
 
+/// The reply to closing the conversation may still come, and says nothing of a later run.
+#[test]
+fn a_stop_that_has_to_wait_for_another_is_told_as_failed() {
+    let mut talk = selfrun(&OpenCode);
+    stop(&mut talk);
+    let close = talk.request()["id"].clone();
+    talk.feed(instruct("i1", say("hi")));
+    let id = prompts(&talk)[0].clone();
+    reply(&mut talk, &id);
+    update(&mut talk, answer("m2", "again"));
+    let stop = |talk: &mut Talk| {
+        let turn = "g1-t3".into();
+        talk.feed(Input::Do(Command::Interrupt { turn }))
+    };
+    let step = stop(&mut talk);
+    let failed = Event::InterruptFailed {
+        turn: "g1-t3".into(),
+    };
+    assert_eq!((step.events, step.writes), (vec![failed], vec![]));
+    // The conversation is open again.
+    talk.line(&json!({"id": close, "result": {}}));
+    talk.reply(json!({}));
+    assert_eq!(stop(&mut talk).events, []);
+    assert_eq!(talk.asked(), "session/close");
+}
+
+/// The word that it was written, or its reply, may be among the missing lines.
+#[test]
+fn a_prompt_without_a_turn_is_not_waited_for_forever() {
+    let begun = |compacts: bool| {
+        let mut talk = asked(&Plain);
+        let id = prompts(&talk)[0].clone();
+        reply(&mut talk, &id);
+        let step = if compacts {
+            talk.give(Input::Do(Command::Compact))
+        } else {
+            talk.give(instruct("i2", say("more")))
+        };
+        let events = talk.give(Input::Lost).events;
+        let started = Event::TurnStarted {
+            turn: "g1-t2".into(),
+            by: TurnBy::User,
+            quiet: compacts,
+        };
+        assert_eq!(turns(&events), [started]);
+        assert_eq!(talk.wake(), secs(60));
+        (talk, step.writes[0].id)
+    };
+    for compacts in [false, true] {
+        let (mut talk, write) = begun(compacts);
+        assert_eq!(turns(&talk.give(Input::Wrote(write)).events), []);
+        let events = wake(&mut talk).events;
+        assert_eq!(turns(&events), [ended("g1-t2", TurnEnd::Quiet)]);
+        assert!(!returned(&events));
+        assert_eq!(talk.wake(), None);
+        assert_eq!(compact(&mut talk).writes.len(), 1, "{compacts}");
+    }
+    // It did not arrive after all.
+    let (mut talk, write) = begun(false);
+    let events = talk.give(Input::NotWritten(write)).events;
+    assert!(returned(&events));
+    assert_eq!(turns(&events).len(), 1, "{events:?}");
+    assert_eq!(talk.wake(), None);
+}
+
+/// It was taken into a turn that has ended since, so nobody has read it.
+#[test]
+fn a_steering_reply_after_its_turn_is_told_as_unread() {
+    for lost in [false, true] {
+        let mut talk = running(&OpenCode);
+        steer(&mut talk, "s1");
+        let steered = talk.request()["id"].clone();
+        if lost {
+            talk.feed(Input::Lost);
+        }
+        let id = prompts(&talk)[0].clone();
+        reply(&mut talk, &id);
+        let result = json!({"outcome": "injected"});
+        let events = talk.line(&json!({"id": steered, "result": result})).events;
+        assert_eq!(events[0], accepted("s1"));
+        let said = notices(&events);
+        // With missing lines nobody knows.
+        assert_eq!(said.len(), usize::from(!lost), "{said:?}");
+        let unread =
+            |(_, _, text): &(_, _, String)| text.starts_with("개입한 지시를 모델이 읽기 전에");
+        assert!(said.iter().all(unread), "{said:?}");
+    }
+}
+
 #[test]
 fn a_broken_message_may_have_been_a_reply() {
     let asks = r#"{"id":"\ud83d","method":"session/request_permission","params":{"sessionId":"n1","toolCall":{"rawInput":{"command":"ls"}},"options":[{"optionId":"once","kind":"allow_once"}]}}"#;

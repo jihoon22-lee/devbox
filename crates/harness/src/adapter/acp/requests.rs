@@ -388,7 +388,7 @@ impl Session {
         cards.any(|card| card.turn == turn)
     }
 
-    /// A card of the open turn waits for its answer to arrive.
+    /// A card waits for the user, or for its answer to arrive: one of the turn or of a subagent.
     pub(super) fn asking(&self) -> bool {
         !self.state.requests.open.is_empty()
     }
