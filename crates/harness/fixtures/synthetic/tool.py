@@ -21,9 +21,9 @@ else is only echoed. A turn that was not interrupted or failed ends with the ans
 <script.json>.<id>.state.json, and every received line says the work folder. "past" there are
 {"id", "folder", "title", "items"} each: conversations that can be opened again in their folder.
 
-With `--resume` and a first line that is no object it is the tool in a terminal: every line is
-answered once, until `exit` or the end of the input. A process that opens a conversation another one
-has open leaves a line in overlap.log beside the script.
+With `--resume` it is the tool in a terminal when it is on a screen, or when its first line is no
+object: every line is answered once, until `exit` or the end of the input. A process that opens a
+conversation another one has open leaves a line in overlap.log beside the script.
 """
 
 import json
@@ -422,6 +422,8 @@ class Tool(Words):
             "settings": os.environ.get("SYNTHETIC_SETTINGS"),
         }
         self.record(json.dumps(started))
+        if sys.stdin.isatty():
+            self.is_typed()
         for option in ("--resume", "--session-id"):
             if option in words:
                 self.hold(words[words.index(option) + 1])
@@ -438,6 +440,8 @@ class Tool(Words):
             except ValueError:
                 continue
             self.handle(message)
+        # Closed before its first line.
+        self.is_typed()
         while self.hanging:
             time.sleep(60)
 

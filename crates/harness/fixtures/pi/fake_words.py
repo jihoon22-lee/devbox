@@ -90,19 +90,17 @@ class Kept:
         return {"role": role, "content": block(item.get("user", item.get("answer", "")))}
 
     def hold(self):
-        """Keeps the conversation while this process runs. Does no other have it open? The tool opens it all the same,
-        and `overlap.log` says so."""
-        os.makedirs(os.path.dirname(self.file), exist_ok=True)
-        self.held = open(f"{self.file}.lock", "w")
+        """Keeps the conversation while this process runs, by its ID: one that is not written yet can have several
+        names for its file. One that another has open is opened all the same, as the tool does, and `overlap.log` says
+        so."""
+        folder = os.path.dirname(self.file)
+        os.makedirs(folder, exist_ok=True)
+        self.held = open(os.path.join(folder, f"{self.id}.lock"), "w")
         try:
             fcntl.flock(self.held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            return False
-        return True
-
-    def overlap(self):
-        with open(os.path.join(self.home, "overlap.log"), "a", encoding="utf-8") as file:
-            file.write(json.dumps({"id": self.id, "argv": sys.argv}) + "\n")
+            with open(os.path.join(self.home, "overlap.log"), "a", encoding="utf-8") as file:
+                file.write(json.dumps({"id": self.id, "argv": sys.argv}) + "\n")
 
     def terminal(self):
         """The program of the user: every line is answered once, until `exit` or the end of the input."""

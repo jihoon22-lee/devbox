@@ -138,9 +138,11 @@ class Fake(Kept, Tools):
     def remember(self, message):
         self.messages.append(message)
         os.makedirs(os.path.dirname(self.file), exist_ok=True)
-        with open(self.file, "w", encoding="utf-8") as file:
+        # Another one may open it at any time.
+        with open(self.file + ".new", "w", encoding="utf-8") as file:
             for line in [{"type": "session", "id": self.id, "cwd": os.getcwd()}, *self.messages]:
                 file.write(json.dumps(line) + "\n")
+        os.replace(self.file + ".new", self.file)
 
     # Lines.
 

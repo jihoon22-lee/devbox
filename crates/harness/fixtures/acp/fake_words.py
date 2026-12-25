@@ -236,7 +236,10 @@ class Record:
                 file.write(json.dumps({"id": conversation, "argv": sys.argv}) + "\n")
 
     def release(self, conversation):
-        self.held.pop(conversation).close()
+        """One that was only read is not held."""
+        lock = self.held.pop(conversation, None)
+        if lock:
+            lock.close()
 
     def result(self, request, result):
         """A turn is over in the record before its reply is out: what is read next has its end."""
@@ -292,9 +295,12 @@ class Record:
             self.folder.received({"typed": line})
             if line == "exit":
                 break
-            kept = self.folder.conversations()[id]
             turn = {"state": "done", "items": [{"user": line}, {"answer": f"echo: {line}", "of": new_id("msg")}]}
-            self.folder.keep(id, texts=[*kept["texts"], line], turns=[*kept.get("turns", []), turn])
+
+            def add(kept):
+                kept.update(texts=[*kept["texts"], line], turns=[*kept.get("turns", []), turn])
+
+            self.folder.keep(id, add)
             print(f"echo: {line}", flush=True)
         return 0
 

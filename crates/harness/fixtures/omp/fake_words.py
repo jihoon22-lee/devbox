@@ -90,8 +90,10 @@ class Kept:
         return {"role": role, "content": block(item.get("user", item.get("answer", "")))}
 
     def take_file(self):
-        os.makedirs(os.path.dirname(self.file), exist_ok=True)
-        self.writing = open(f"{self.file}.lock", "w", encoding="utf-8")
+        """By the ID of the conversation: before it is written each process has a name of its own for its file."""
+        folder = os.path.dirname(self.file)
+        os.makedirs(folder, exist_ok=True)
+        self.writing = open(os.path.join(folder, f"{self.id}.lock"), "w", encoding="utf-8")
         fcntl.flock(self.writing, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
     def hold(self):

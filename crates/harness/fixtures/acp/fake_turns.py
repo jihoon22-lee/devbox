@@ -28,6 +28,7 @@ EXITED = "The Antigravity process serving this session exited unexpectedly"
 
 
 class OpenCodeTalk(Kept):
+    ALONE = False
     ALLOW = [
         ("once", "allow_once", "Allow once"),
         ("always", "allow_always", "Always allow"),

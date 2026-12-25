@@ -36,6 +36,19 @@ class Failed(Exception):
     """The provider answered with an error."""
 
 
+def still_run(groups):
+    """Whether a process of these groups does. One that is dead and not collected does not."""
+    for name in filter(str.isdigit, os.listdir("/proc") if groups else []):
+        try:
+            with open(f"/proc/{name}/stat", encoding="utf-8", errors="replace") as file:
+                state, _, group = file.read().rsplit(") ", 1)[1].split()[:3]
+        except OSError:  # it has ended meanwhile
+            continue
+        if int(group) in groups and state not in "ZX":
+            return True
+    return False
+
+
 class Command:
     """A command in a process group of its own. It is not collected, so its number stays its own until the fake ends."""
 
@@ -264,23 +277,33 @@ class Talk:
 
 
 class Kept(Talk):
-    """The talk of a tool that tells an old conversation again. The record has its turns, {"state", "items"} each, and
-    an item is {"user"}, {"answer"} or the {"call"} as it is by now. It is written when the user says something, where a
-    run waits after a call has changed, and at the end of a turn: not while an answer grows."""
+    """The talk of a tool that tells an old conversation again. The record has its turns, {"id", "state", "items"}
+    each, and an item is {"user"}, {"answer"} or the {"call"} as it is by now. It is written when the user says
+    something, where a run waits after a call has changed, and at the end of a turn: not while an answer grows."""
+
+    ALONE = True  # what another process writes meanwhile is lost; else `turns` are only those of this one
 
     def __init__(self, fake, id, folder):
-        self.turns = fake.folder.conversations()[id].get("turns", [])
+        self.turns = fake.folder.conversations()[id].get("turns", []) if self.ALONE else []
         self.turn, self.unwritten = None, False  # the open one, and whether a call has changed since
         self.calls = {}  # those of this process, by their id
         super().__init__(fake, id, folder)
 
     def write(self):
         self.unwritten = False
-        self.fake.folder.keep(self.id, turns=self.turns)
+        self.fake.folder.keep(self.id, self.put)
+
+    def put(self, kept):
+        if self.ALONE:
+            kept["turns"] = self.turns
+            return
+        own = {turn["id"]: turn for turn in self.turns}
+        turns = [own.pop(turn.get("id"), turn) for turn in kept.get("turns", [])]
+        kept["turns"] = [*turns, *own.values()]
 
     def note(self, item):
         if self.turn is None:
-            self.turn = {"state": "running", "items": []}
+            self.turn = {"id": new_id(), "state": "running", "items": []}
             self.turns.append(self.turn)
         self.turn["items"].append(item)
 

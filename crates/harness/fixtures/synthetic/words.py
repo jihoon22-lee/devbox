@@ -284,12 +284,13 @@ class Words:
             with open(log, "a", encoding="utf-8") as file:
                 file.write(json.dumps({"id": conversation, "argv": sys.argv}) + "\n")
 
-    def is_typed(self, line):
+    def is_typed(self, line=None):
         """Whether a user types to it: a terminal starts it as Devbox does, whose first line is an
-        object."""
+        object. Without a line it is asked at the start, where only a screen tells, or at the end of
+        the input."""
         if self.typed is None:
             try:
-                self.typed = "--resume" in self.arguments and not isinstance(json.loads(line), dict)
+                self.typed = "--resume" in self.arguments and not isinstance(json.loads(line or ""), dict)
             except ValueError:
                 self.typed = "--resume" in self.arguments
             if self.typed:

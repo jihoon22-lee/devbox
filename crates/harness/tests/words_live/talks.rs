@@ -13,9 +13,9 @@ use std::path::{Path, PathBuf};
 
 /// The tools that list their conversations and tell what was said in one.
 const LISTS: [Family; 3] = [Family::Codex, Family::OpenCode, Family::Antigravity];
-const HERE: &str = "01a0c3f2-0000-7000-8000-00000000000a";
-const THERE: &str = "01a0c3f2-0000-7000-8000-00000000000b";
-const REFUSED: &str = "already has an active writer";
+pub(super) const HERE: &str = "01a0c3f2-0000-7000-8000-00000000000a";
+pub(super) const THERE: &str = "01a0c3f2-0000-7000-8000-00000000000b";
+pub(super) const REFUSED: &str = "already has an active writer";
 /// The bytes of a picture, the same in base64, and what a tool tells of it.
 const PICTURES: [(&[u8], &str, &str); 2] = [
     (b"one", "b25l", "그림 1: 3 7692c3ad3540"),
@@ -131,7 +131,7 @@ fn every_tool_answers_images_and_edit_alike() {
 }
 
 /// What Devbox keeps of a conversation that it goes on with.
-fn conversation(place: &Place, id: &str) -> Conversation {
+pub(super) fn conversation(place: &Place, id: &str) -> Conversation {
     let folder = place.folder();
     let name = match place.family {
         Family::Pi => format!("{id}.jsonl"),
@@ -367,7 +367,7 @@ fn what_was_said_in_the_terminal_is_read_with_the_rest() {
     }
 }
 
-fn allow(live: &mut Live, request: String) {
+pub(super) fn allow(live: &mut Live, request: String) {
     let choice = ChatChoice::AllowOnce;
     let answer = ChatAnswer::Choice { choice };
     live.command(Command::Answer { request, answer });
@@ -431,12 +431,11 @@ fn codex_leaves_its_daemon_behind_the_terminal() {
     live.turn();
     drop(live);
     let mut terminal = Terminal::open(&place, &talk.id);
-    terminal.say("second");
+    let answer = terminal.say("second");
+    // Before anything can fail: they end with this.
+    let mut left = Left::of(&place);
+    assert_eq!(answer.as_deref(), Some("echo: second"));
     assert!(terminal.end("exit\n").0);
-    let record = place.record();
-    let left = record.iter().find_map(|line| line["left"].as_array());
-    let left = left.expect("the two processes").iter();
-    let mut left = Left(left.filter_map(Value::as_u64).collect());
     let commands = left.0.iter().map(|pid| {
         let words = std::fs::read(format!("/proc/{pid}/cmdline")).expect("a process");
         String::from_utf8(words).expect("text").replace('\0', " ")
@@ -445,7 +444,7 @@ fn codex_leaves_its_daemon_behind_the_terminal() {
         commands.collect::<Vec<_>>(),
         [
             "codex app-server --listen unix ",
-            "codex app-server daemon pid-up "
+            "codex app-server daemon pid-update-loop "
         ]
     );
     // The first of them still writes the conversation.

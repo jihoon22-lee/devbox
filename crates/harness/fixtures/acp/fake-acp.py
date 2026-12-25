@@ -35,7 +35,7 @@ import traceback
 
 sys.dont_write_bytecode = True  # the folder is a part of the repository
 from fake_plain import PlainAnswers  # noqa: E402
-from fake_talk import new_id, now  # noqa: E402
+from fake_talk import new_id, now, still_run  # noqa: E402
 from fake_turns import AntigravityTalk, OpenCodeTalk  # noqa: E402
 from fake_words import AntigravityRecord, OpenCodeRecord, speaking  # noqa: E402
 
@@ -85,13 +85,17 @@ class Folder:
     def conversations(self):
         return {**self.past, **self.read("conversations.json")}
 
-    def keep(self, conversation, **changes):
-        """Changes what is kept of a conversation. One process at a time, and never half a file."""
+    def keep(self, conversation, change=None, **changes):
+        """Changes what is kept of a conversation, `change` as it is by now. One process at a time, and never half a
+        file."""
         folder = os.open(self.path, os.O_RDONLY)
         try:
             fcntl.flock(folder, fcntl.LOCK_EX)
             kept = self.read("conversations.json")
-            kept.setdefault(conversation, {**self.past.get(conversation, {})}).update(changes, updatedAt=now())
+            one = kept.setdefault(conversation, {**self.past.get(conversation, {})})
+            one.update(changes, updatedAt=now())
+            if change:
+                change(one)
             path = os.path.join(self.path, "conversations.json")
             with open(path + ".new", "w", encoding="utf-8") as file:
                 json.dump(kept, file, ensure_ascii=False, indent=1)
@@ -173,8 +177,11 @@ class Fake:
         """Leaves no command behind, nor what one of them started."""
         for command in list(self.commands):
             command.kill()
-            # Killed is not gone yet: whoever looks once the fake has ended would still find it.
-            os.waitid(os.P_PID, command.process.pid, os.WEXITED | os.WNOWAIT)
+        # Killed is not gone yet: whoever looks once the fake has ended would still find it.
+        groups = {command.process.pid for command in self.commands}
+        end = time.monotonic() + 2
+        while still_run(groups) and time.monotonic() < end:
+            time.sleep(0.005)
         os._exit(code)
 
     def open(self, conversation):

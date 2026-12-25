@@ -344,8 +344,8 @@ class Threads:
             return process.pid
 
         # With the open file it has the lock, also when the terminal is gone.
-        server = start(["--listen", "unix"], self.held.fileno())
-        self.record({"left": [server, start(["daemon", "pid-up"])]})
+        server = start(["--listen", "unix"], self.held[self.thread["id"]].fileno())
+        self.record({"left": [server, start(["daemon", "pid-update-loop"])]})
 
     def terminal(self, wanted):
         """`codex resume`: every line is answered once, until `exit` or the end of the input."""

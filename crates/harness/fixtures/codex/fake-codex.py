@@ -86,7 +86,7 @@ class Server(Words, Threads):
         self.lock = threading.RLock()
         self.out = threading.Lock()
         self.thread = None
-        self.held = None
+        self.held = {}  # the lock of each thread it has open
         self.turn = None
         self.waiting = {}
         self.asked = 0
@@ -135,7 +135,7 @@ class Server(Words, Threads):
 
     def hold(self, thread):
         """One server writes a thread at a time."""
-        if self.held:
+        if thread in self.held:
             return
         file = open(self.path(thread, ".lock"), "w")
         try:
@@ -143,7 +143,7 @@ class Server(Words, Threads):
         except OSError:
             file.close()
             raise Rpc(f"thread {thread} already has an active writer")
-        self.held = file
+        self.held[thread] = file
 
     def save(self):
         with self.lock:

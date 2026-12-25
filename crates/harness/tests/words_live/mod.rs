@@ -4,6 +4,7 @@ mod acp;
 mod programs;
 mod rpc;
 mod talks;
+mod writers;
 
 use devbox_harness::adapter::*;
 use devbox_harness::model::*;
@@ -78,7 +79,7 @@ impl Place {
         self.work.path().canonicalize().expect("work")
     }
 
-    /// What the tool wrote down of what it was given and did.
+    /// What the tool wrote down of what it was given and did: nothing before it has started.
     pub fn record(&self) -> Vec<Value> {
         let name = match self.family {
             Family::Synthetic => "script.json.received.jsonl",
@@ -87,7 +88,7 @@ impl Place {
             Family::Registered => unreachable!("it speaks no words"),
         };
         std::fs::read_to_string(self.home.path().join(name))
-            .expect("record")
+            .unwrap_or_default()
             .lines()
             .map(|line| serde_json::from_str(line).expect("JSON"))
             .collect()

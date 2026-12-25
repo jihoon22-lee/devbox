@@ -114,15 +114,16 @@ class Fake(Kept):
         folder = os.path.join(self.home, "sessions")
         self.id = args.session_id or str(uuid.uuid4())
         self.file = args.session or os.path.join(folder, f"{self.id}.jsonl")
-        alone = not args.keep or self.hold()  # before it is read, or what the other one still writes is lost
         if os.path.exists(self.file):
             with open(self.file, encoding="utf-8") as file:
-                head, *self.messages = [json.loads(line) for line in file]
-            self.id = head["id"]
+                self.id = json.loads(file.readline())["id"]
         elif there := self.past(os.path.basename(self.file)):
             self.id, self.messages = there
-        if not alone:
-            self.overlap()
+        if args.keep:
+            self.hold()
+        if os.path.exists(self.file):  # read only now, or what another one still writes is lost
+            with open(self.file, encoding="utf-8") as file:
+                self.messages = [json.loads(line) for line in file][1:]
         if not args.keep:
             self.file = None
 
@@ -131,9 +132,11 @@ class Fake(Kept):
         if self.file is None:
             return
         os.makedirs(os.path.dirname(self.file), exist_ok=True)
-        with open(self.file, "w", encoding="utf-8") as file:
+        # Another one may open it at any time.
+        with open(self.file + ".new", "w", encoding="utf-8") as file:
             for line in [{"type": "session", "id": self.id, "cwd": os.getcwd()}, *self.messages]:
                 file.write(json.dumps(line) + "\n")
+        os.replace(self.file + ".new", self.file)
 
     # Lines.
 

@@ -7,7 +7,7 @@ use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 use std::io::{Read as _, Write as _};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, ChildStdin, Command as Process, Stdio};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -116,8 +116,24 @@ impl Drop for Terminal {
     }
 }
 
+/// Runs its arguments on a screen of their own.
+const SCREEN: &str = "import pty, sys; pty.spawn(sys.argv[1:])";
+
 impl Terminal {
     pub fn open(place: &Place, id: &str) -> Self {
+        Self::start(place, program(place), id)
+    }
+
+    /// As in tmux, where the tool sees that it is on a screen.
+    pub fn on_a_screen(place: &Place, id: &str) -> Self {
+        let tool = program(place);
+        let mut process = Process::new("python3");
+        process.args(["-c", SCREEN]).arg(tool.get_program());
+        process.args(tool.get_args());
+        Self::start(place, process, id)
+    }
+
+    fn start(place: &Place, mut process: Process, id: &str) -> Self {
         let words: &[&str] = match place.family {
             Family::Codex => &["-c", "tui.x=1", "resume", id],
             Family::OpenCode => &["-s", id],
@@ -125,7 +141,7 @@ impl Terminal {
             Family::Pi => &["--session-id", id],
             _ => &["--resume", id],
         };
-        let mut child = program(place)
+        let mut child = process
             .args(words)
             .current_dir(place.folder())
             .stdin(Stdio::piped())
@@ -172,10 +188,33 @@ pub fn overlaps(place: &Place, id: &str) -> usize {
     ids.len()
 }
 
+/// Waits for what another process does.
+pub fn until(what: &str, done: impl Fn() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(started.elapsed() < PATIENCE, "no {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// How many processes run in this folder. One that has ended is in none.
+pub fn here(folder: &Path) -> usize {
+    let entries = std::fs::read_dir("/proc").expect("processes").flatten();
+    let folders = entries.filter_map(|entry| std::fs::read_link(entry.path().join("cwd")).ok());
+    folders.filter(|one| one == folder).count()
+}
+
 /// The processes a tool has left, ended with the test.
 pub struct Left(pub Vec<u64>);
 
 impl Left {
+    /// Those it wrote down.
+    pub fn of(place: &Place) -> Self {
+        let record = place.record();
+        let left = record.iter().filter_map(|line| line["left"].as_array());
+        Self(left.flatten().filter_map(Value::as_u64).collect())
+    }
+
     pub fn end(&mut self) {
         for pid in self.0.drain(..) {
             let pid_of = i32::try_from(pid).ok().and_then(Pid::from_raw);
