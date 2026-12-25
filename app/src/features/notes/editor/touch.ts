@@ -59,11 +59,16 @@ export function touches(state: EditorState, from: number, to: number): boolean {
   return state.field(placed, false) !== false && state.selection.ranges.some((r) => r.from <= to && r.to >= from);
 }
 
-/** When a drawn block opens as its source: the cursor touches it, or a selection begins or ends inside. */
-export function entered(state: EditorState, from: number, to: number): boolean {
-  if (state.readOnly || state.field(placed, false) === false) return false;
+/** A cursor touches the block, or a selection begins or ends inside it, even when locked. */
+export function cursorIn(state: EditorState, from: number, to: number): boolean {
+  if (state.field(placed, false) === false) return false;
   const inside = (at: number) => from < at && at < to;
   return state.selection.ranges.some((r) =>
     r.empty ? from <= r.head && r.head <= to : inside(r.from) || inside(r.to),
   );
+}
+
+/** When a drawn block opens as its source. */
+export function entered(state: EditorState, from: number, to: number): boolean {
+  return !state.readOnly && cursorIn(state, from, to);
 }

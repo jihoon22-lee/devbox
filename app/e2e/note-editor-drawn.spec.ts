@@ -122,3 +122,36 @@ test("seven headings keep their eight pixel offset with known pictures", async (
     expect.soft(Math.abs(offset - 8), name + " at " + offset).toBeLessThanOrEqual(1);
   }
 });
+
+test("identical diagrams keep their own labels and arrows after the first is folded", async ({ editor }) => {
+  const { page } = editor;
+  const source = "\n~~~mermaid\ngraph TD\naccTitle: 순서\nA[가]-->B[나]\n~~~\n";
+  await editor.open("# 첫째" + source + "# 둘째" + source);
+  const copies = page.locator(".cm-note-diagram svg");
+  await expect(copies).toHaveCount(2, { timeout: 15000 });
+  const check = async () => {
+    for (const svg of await copies.all()) {
+      await expect(svg).toHaveAccessibleName("순서");
+      await expect(svg).toBeVisible();
+      expect(
+        await svg.evaluate((el) => {
+          const root = el.getRootNode() as Document | ShadowRoot;
+          const edge = el.querySelector("[marker-end]")!;
+          const id = edge.getAttribute("marker-end")!.match(/#([^)]+)/)?.[1];
+          return (
+            !!id &&
+            el.contains(root.getElementById(id)) &&
+            getComputedStyle(edge).markerEnd !== "none" &&
+            getComputedStyle(el).maxWidth !== "none"
+          );
+        }),
+      ).toBe(true);
+    }
+  };
+  await check();
+  const first = page.locator(".cm-note-h1").first();
+  await first.hover();
+  await first.locator(".cm-note-fold").click();
+  await expect(copies).toHaveCount(1);
+  await check();
+});

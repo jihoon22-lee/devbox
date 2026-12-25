@@ -13,10 +13,32 @@ function drawingBoard(): HTMLElement {
   return board;
 }
 
-export async function drawDiagram(source: string): Promise<{ svg: DocumentFragment } | { refused: string }> {
-  try {
-    if (!networkFreeDiagram(source)) return { refused: NETWORK_BLOCKED };
+export const DIAGRAM_TIMEOUT = "다이어그램을 그리는 데 10초가 넘게 걸렸습니다.";
+type Result = { svg: DocumentFragment } | { refused: string };
+
+// Mermaid serializes renders internally. A timed-out job can still own that queue.
+// Serialize here too, so only a recovery render needs to bypass a stuck queue.
+let ready = Promise.resolve();
+let rendering = false;
+
+export async function drawDiagram(source: string): Promise<Result> {
+  if (!networkFreeDiagram(source)) return { refused: NETWORK_BLOCKED };
+  let board: HTMLElement | undefined;
+  let expired = false;
+  const timeout = { refused: DIAGRAM_TIMEOUT };
+  let timer: ReturnType<typeof setTimeout>;
+  const deadline = new Promise<Result>((resolve) => {
+    timer = setTimeout(() => {
+      expired = true;
+      resolve(timeout);
+    }, 10000);
+  });
+  const previous = ready;
+  const draw = async (): Promise<Result> => {
+    await previous;
+    if (expired) return timeout;
     const { default: mermaid } = await import("mermaid");
+    if (expired) return timeout;
     mermaid.initialize({
       startOnLoad: false,
       securityLevel: "strict",
@@ -26,15 +48,25 @@ export async function drawDiagram(source: string): Promise<{ svg: DocumentFragme
       theme: "default",
       look: "classic",
     });
-
-    const board = drawingBoard();
+    board = drawingBoard();
+    const id = `devbox-mermaid-${++renders}`;
+    const recover = rendering && mermaid.mermaidAPI;
+    if (!recover) rendering = true;
     try {
-      const { svg } = await mermaid.render(`devbox-mermaid-${++renders}`, source, board);
-      return { svg: sanitizeDiagram(svg) };
+      const { svg } = await (recover || mermaid).render(id, source, board);
+      return expired ? timeout : { svg: sanitizeDiagram(svg) };
     } finally {
-      board.remove();
+      if (!recover) rendering = false;
     }
-  } catch {
-    return { refused: "다이어그램을 그리지 못했습니다. 문법을 확인해 주세요." };
+  };
+  const result = Promise.race([draw(), deadline]).catch(() => ({
+    refused: "다이어그램을 그리지 못했습니다. 문법을 확인해 주세요.",
+  }));
+  ready = result.then(() => {});
+  try {
+    return await result;
+  } finally {
+    clearTimeout(timer!);
+    board?.remove();
   }
 }

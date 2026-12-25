@@ -1,5 +1,5 @@
 import type { EditorView } from "@codemirror/view";
-import { drawDiagram } from "../../diagram";
+import { DIAGRAM_TIMEOUT, drawDiagram } from "../../diagram";
 import type { Drawer } from "../blocks";
 import { later, SafeWidget, soon } from "../guard";
 import { entered } from "../touch";
@@ -68,15 +68,26 @@ class Diagram extends SafeWidget {
       saved.delete(source);
       saved.set(source, entry);
       if (saved.size > 50) saved.delete(saved.keys().next().value!);
-      dom.replaceChildren(entry.svg.cloneNode(true));
+      // A separate tree for each copy keeps Mermaid's IDs, fragment URLs, CSS and ARIA references local.
+      const picture = document.createElement("div");
+      const root = picture.attachShadow({ mode: "open" });
+      root.append(entry.svg.cloneNode(true));
+      const svg = root.querySelector("svg");
+      if (svg) {
+        svg.style.display = "block";
+        svg.style.maxWidth ||= "100%";
+        svg.style.height = "auto";
+      }
+      dom.replaceChildren(picture);
       view.requestMeasure({
         read: () => {
           if (live()) entry.height = dom.offsetHeight;
         },
       });
     };
-    const hit = saved.get(source);
+    const hit = !changed && saved.get(source);
     if (hit) return show(hit);
+    dom.querySelector("pre")?.remove();
     const reason = dom.querySelector(".cm-note-reason") ?? document.createElement("div");
     reason.className = "cm-note-reason";
     reason.textContent = "다이어그램을 그리는 중입니다.";
@@ -89,10 +100,16 @@ class Diagram extends SafeWidget {
         soon(view, () => {
           if (!live()) return;
           if ("svg" in result) keepCursor(view, dom, () => show({ svg: result.svg, height: -1 }));
-          else {
-            reason.textContent = result.refused;
-            view.requestMeasure();
-          }
+          else
+            keepCursor(view, dom, () => {
+              reason.textContent = result.refused;
+              if (result.refused === DIAGRAM_TIMEOUT || !dom.firstElementChild?.shadowRoot) {
+                const text = document.createElement("pre");
+                text.textContent = source;
+                dom.append(text);
+              }
+              view.requestMeasure();
+            });
         }),
       );
     };

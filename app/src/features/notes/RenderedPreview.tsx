@@ -16,8 +16,15 @@ async function drawMermaid(host: HTMLElement, sources: string[], current: () => 
   );
   for (const el of blocks) {
     if (!current()) return;
-    const result = await drawDiagram(sources[Number(el.dataset.idx)] as string);
-    if (current()) el.replaceChildren("svg" in result ? result.svg : result.refused);
+    const source = sources[Number(el.dataset.idx)] as string;
+    const result = await drawDiagram(source);
+    if (!current()) return;
+    if ("svg" in result) el.replaceChildren(result.svg);
+    else {
+      const text = document.createElement("pre");
+      text.textContent = source;
+      el.replaceChildren(result.refused, text);
+    }
   }
 }
 

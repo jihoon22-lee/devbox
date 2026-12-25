@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { noteLanguage } from "../markdown/language";
 import { blocks, drawnAt } from "./blocks";
 import { DatabaseBox } from "./drawn/database";
+import { setFold } from "./folds";
 
 const render = vi.hoisted(() =>
   vi.fn(async (source: string) => {
@@ -16,8 +18,17 @@ const render = vi.hoisted(() =>
 );
 vi.mock("../diagram", () => ({ drawDiagram: render }));
 
+afterEach(() => {
+  vi.useRealTimers();
+  render.mockClear();
+});
+const label = (dom: Element) => dom.firstElementChild?.shadowRoot?.textContent ?? dom.textContent;
 const language = await noteLanguage();
-const stateOf = (doc: string) => EditorState.create({ doc, extensions: [language, blocks] });
+function stateOf(doc: string, locked = false) {
+  const state = EditorState.create({ doc, extensions: [language, blocks, EditorState.readOnly.of(locked)] });
+  ensureSyntaxTree(state, state.doc.length, 5000);
+  return state.update({}).state;
+}
 
 function widgets(state: EditorState) {
   const result = [];
@@ -79,7 +90,7 @@ test("a diagram keeps its element, waits for the last edit, and drops a late ans
     const painted = () => view.dom.querySelector(".cm-note-diagram")!;
     const first = painted();
     await vi.advanceTimersByTimeAsync(0);
-    expect(first.textContent).toBe("graph TD; A-->B");
+    expect(label(first)).toBe("graph TD; A-->B");
     const at = state.doc.line(4).to;
     view.dispatch({ selection: { anchor: at } });
     let late!: (value: { svg: DocumentFragment }) => void;
@@ -98,16 +109,92 @@ test("a diagram keeps its element, waits for the last edit, and drops a late ans
     svg.append("old");
     late({ svg });
     await vi.advanceTimersByTimeAsync(299);
-    expect(painted().textContent).toContain("A-->B");
+    expect(label(painted())).toContain("A-->B");
     expect(painted()).toBe(first);
     expect(render).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(1);
-    expect(first.textContent).toBe("graph TD; A-->B12");
+    expect(label(first)).toBe("graph TD; A-->B12");
     view.setState(state);
-    expect(painted().textContent).toBe("graph TD; A-->B");
+    expect(label(painted())).toBe("graph TD; A-->B");
     expect(render).toHaveBeenCalledTimes(3);
   } finally {
     view.destroy();
     vi.useRealTimers();
+  }
+});
+
+test("an edit back to cached A still waits 300 ms after B", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const state = stateOf("~~~mermaid\ngraph TD; A-->CachedA\n~~~\n");
+  const view = new EditorView({ parent: document.body, state });
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const to = state.doc.line(2).to;
+    const edit = (insert: string) =>
+      view.dispatch({ changes: { from: to - 1, to, insert }, selection: { anchor: to } });
+    edit("B");
+    await vi.advanceTimersByTimeAsync(300);
+    const dom = view.dom.querySelector(".cm-note-diagram")!;
+    expect(label(dom)).toContain("CachedB");
+    edit("A");
+    await vi.advanceTimersByTimeAsync(299);
+    expect(label(dom)).toContain("CachedB");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(label(dom)).toContain("CachedA");
+    expect(render).toHaveBeenCalledTimes(2);
+  } finally {
+    view.destroy();
+  }
+});
+
+test("the copy button follows a locked cursor without hovering", () => {
+  const view = new EditorView({ parent: document.body, state: stateOf("위\n\n~~~js\n글\n~~~\n", true) });
+  try {
+    const button = () => view.dom.querySelector(".cm-note-copy");
+    view.dispatch({ selection: { anchor: view.state.doc.line(4).from } });
+    expect(button()).toHaveAttribute("data-inside");
+    view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
+    expect(button()).not.toHaveAttribute("data-inside");
+    view.dispatch({ selection: { anchor: 0 } });
+    expect(button()).not.toHaveAttribute("data-inside");
+  } finally {
+    view.destroy();
+  }
+});
+
+test("two copies have local marker, style and title references even after folding the first", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const template = document.createElement("template");
+  template.innerHTML =
+    '<svg id="chart" aria-labelledby="title" aria-describedby="details"><style>#chart path{marker-end:url(#arrow)}</style><title id="title">name</title><desc id="details">description</desc><defs><marker id="arrow"></marker></defs><path marker-end="url(#arrow)"></path></svg>';
+  render.mockResolvedValueOnce({ svg: template.content });
+  const block = "\n~~~mermaid\ngraph TD; same-->chart\n~~~\n";
+  const view = new EditorView({ parent: document.body, state: stateOf("# 처음" + block + "# 다음" + block) });
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const copies = () =>
+      [...view.dom.querySelectorAll(".cm-note-diagram")].map((dom) => {
+        const root = dom.firstElementChild?.shadowRoot ?? dom;
+        const svg = root.querySelector("svg")!;
+        const scope = svg.getRootNode() as Document | ShadowRoot;
+        for (const attr of ["aria-labelledby", "aria-describedby"]) {
+          expect(scope.getElementById(svg.getAttribute(attr)!)).toBe(
+            svg.querySelector(attr === "aria-labelledby" ? "title" : "desc"),
+          );
+        }
+        const marker = svg.querySelector("marker")!;
+        expect(scope.getElementById(marker.id)).toBe(marker);
+        expect(svg.querySelector("path")?.getAttribute("marker-end")).toBe("url(#" + marker.id + ")");
+        expect(svg.querySelector("style")?.textContent).toContain(
+          "#" + svg.id + " path{marker-end:url(#" + marker.id + ")}",
+        );
+        return svg;
+      });
+    expect(copies()).toHaveLength(2);
+    view.dispatch({ effects: setFold.of({ at: 0, closed: true }) });
+    expect(copies()).toHaveLength(1);
+    expect(render).toHaveBeenCalledOnce();
+  } finally {
+    view.destroy();
   }
 });

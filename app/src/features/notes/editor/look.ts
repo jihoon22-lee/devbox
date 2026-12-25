@@ -26,7 +26,15 @@ export const look: Extension = Prec.high(
     ".cm-line": { position: "relative", padding: "0" },
 
     ".cm-note-picture, .cm-note-diagram": { minHeight: "1.6em", whiteSpace: "normal", cursor: "pointer" },
-    ".cm-note-picture img, .cm-note-diagram svg": { display: "block", maxWidth: "100%", height: "auto" },
+    ".cm-note-diagram pre": { ...code, margin: "0", whiteSpace: "pre-wrap", overflowWrap: "anywhere" },
+    ".cm-note-picture button": {
+      color: "var(--fg)",
+      backgroundColor: "var(--bg-2)",
+      border: "none",
+      borderRadius: "var(--radius-sm)",
+      cursor: "pointer",
+    },
+    ".cm-note-picture img": { display: "block", maxWidth: "100%", height: "auto" },
     ".cm-note-picture .md-image-missing, .cm-note-reason": { ...dim, fontSize: "var(--text-sm)" },
     ".cm-note-database": {
       backgroundColor: "var(--bg-2)",

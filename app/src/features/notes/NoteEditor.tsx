@@ -112,10 +112,11 @@ export function NoteEditor({
       folds,
       noteHost.of({
         docId: () => useDocuments.getState().find(noteKey(current.current))?.id,
-        async render(text) {
+        async render(text, signal) {
           const path = current.current;
           const id = this.docId();
-          const { html } = await client.call("notes.render", { path, text });
+          const { html } = await client.call("notes.render", { path, text }, { signal });
+          signal?.throwIfAborted();
           if (!id || id !== this.docId() || path !== current.current) throw new Error("Note changed");
           const fragment = sanitizePreview(html);
           liftMarks(fragment);

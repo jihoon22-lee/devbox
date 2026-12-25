@@ -1,7 +1,7 @@
 import { Decoration, type EditorView } from "@codemirror/view";
 import type { Drawer, Seen } from "../blocks";
 import { noteHost, on, SafeWidget } from "../guard";
-import { entered } from "../touch";
+import { cursorIn } from "../touch";
 
 /** Only top-level fences with both marks have a body that can be copied or drawn. */
 export function fence(seen: Pick<Seen, "name" | "node" | "shift" | "text">) {
@@ -65,7 +65,7 @@ class Copy extends SafeWidget {
 export const code: Drawer = {
   draw(state, seen) {
     if (seen.name !== "FencedCode" || fence(seen) !== "code") return null;
-    const widget = new Copy(seen.text, entered(state, seen.from, seen.to));
+    const widget = new Copy(seen.text, cursorIn(state, seen.from, seen.to));
     return [Decoration.widget({ widget, side: 1 }).range(state.doc.lineAt(seen.from).to)];
   },
 };
