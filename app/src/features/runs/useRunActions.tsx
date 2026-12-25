@@ -6,7 +6,6 @@ import type {
   ContainerInfo,
   Definition,
   DefinitionList,
-  OverviewRow,
   Run,
   RunOwner,
 } from "../../rpc/gen/rpc";
@@ -107,11 +106,9 @@ function DeleteDialog({
 
 /** The actions of the run list. Each takes its owner from the row that was pressed, never from the scope. */
 export function useRunActions(
+  ownerLabel: (id: string) => string,
   /** A run that a start or a restart made, and the one it follows, read at the click. */
   onRun: (run: Run, previousId?: string) => void,
-  ownerLabel: (id: string) => string,
-  /** The rows of the list, for a window that says what an edit means for them. */
-  rows?: readonly OverviewRow[],
 ): {
   start(owner: RunOwner, id: string, previousId?: string): void;
   stop(run: Run, undoable?: boolean): void;
@@ -352,7 +349,6 @@ export function useRunActions(
             owner={editing.owner}
             projectLabel={editing.owner.kind === "project" ? editing.label : undefined}
             definition={editing.definition}
-            rows={rows}
             onClose={() => setEditing(undefined)}
             onSaved={reload}
           />

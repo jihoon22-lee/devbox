@@ -338,11 +338,15 @@ async function openPersonal(definition?: Definition, defs: Definition[] = defini
   return wire;
 }
 /** Picks a folder by typing it into the chooser and pressing Enter. */
-async function chooseFolder(path: string, button = "폴더 선택…") {
+async function chooseFolder(wire: ProjectWire, path: string, resolved = path, button = "폴더 선택…") {
   await userEvent.click(screen.getByRole("button", { name: button }));
   const field = await screen.findByRole("textbox", { name: "폴더" });
   await userEvent.clear(field);
   await userEvent.type(field, `${path}{Enter}`);
+  await waitFor(() => expect(wire.requests("runtime.resolve_folder")).toHaveLength(1));
+  expect(wire.request("runtime.resolve_folder").params).toEqual({ path });
+  expect(wire.requests("runtime.define")).toHaveLength(0);
+  await act(async () => wire.reply("runtime.resolve_folder", { path: resolved }));
   await waitFor(() => expect(screen.queryByRole("textbox", { name: "폴더" })).not.toBeInTheDocument());
 }
 async function refuse(wire: ProjectWire, code: string, detail?: unknown) {
@@ -370,15 +374,15 @@ test("a personal task is saved with its folder, and the next save expects what t
   expect(wire.requests("runtime.define")).toHaveLength(0);
 
   // Enter in the chooser picks the folder; it does not save the task behind it.
-  await chooseFolder("/home/me/link");
+  await chooseFolder(wire, "/home/me/link ", "/home/me/notes");
   expect(wire.requests("runtime.define")).toHaveLength(0);
   expect(screen.getByRole("button", { name: "폴더 바꾸기" })).toHaveFocus();
-  expect(screen.getByText("/home/me/link")).toBeVisible();
+  expect(screen.getByText("/home/me/notes")).toBeVisible();
 
   await save();
   await waitFor(() => expect(wire.requests("runtime.define")).toHaveLength(1));
   const first = wire.request("runtime.define").params;
-  expect(first).toEqual({ owner: personal, expect: "absent", def: { ...backup.def, cwd: "/home/me/link" }, saveTo: "thisPc" });
+  expect(first).toEqual({ owner: personal, expect: "absent", def: backup.def, saveTo: "thisPc" });
   await act(async () => wire.reply("runtime.define", { rev: "2", definition: backup }));
   expect(await screen.findByRole("heading", { name: "개인 작업 수정" })).toBeVisible();
   expect(screen.getByText("/home/me/notes")).toBeVisible();
@@ -418,7 +422,7 @@ test.each([
   const wire = await openPersonal();
   await userEvent.type(nameField(), "backup");
   await userEvent.type(commandField(), "tar cf notes.tar notes");
-  await chooseFolder("/gone");
+  await chooseFolder(wire, "/gone");
   await save();
   await waitFor(() => expect(wire.requests("runtime.define")).toHaveLength(1));
   await refuse(wire, code, detail);
@@ -439,7 +443,7 @@ test("a save cut off by a disconnect is sent once and what was typed stays", asy
   const wire = await openPersonal();
   await userEvent.type(nameField(), "backup");
   await userEvent.type(commandField(), "tar cf notes.tar notes");
-  await chooseFolder("/home/me/notes");
+  await chooseFolder(wire, "/home/me/notes");
   await save();
   await waitFor(() => expect(wire.requests("runtime.define")).toHaveLength(1));
   await act(async () => wire.close());
@@ -466,4 +470,13 @@ test("a personal schedule picks among the personal tasks and asks for no folder"
     def: { kind: "schedule", id: "nightly", task: "backup", cron: "0 9 * * *", tz: null, missed: "skip" },
     saveTo: "thisPc",
   });
+});
+
+test("editing another field keeps each dependency and the folder exactly as stored", async () => {
+  const def = { ...backup.def, dependsOn: ["a,b", "a", "b", "c "], cwd: "/home/me/work " };
+  const wire = await openPersonal({ ...backup, def } as Definition);
+  await userEvent.type(commandField(), " -v");
+  await save();
+  await waitFor(() => expect(wire.requests("runtime.define")).toHaveLength(1));
+  expect(wire.request("runtime.define").params).toMatchObject({ def: { dependsOn: def.dependsOn, cwd: def.cwd } });
 });

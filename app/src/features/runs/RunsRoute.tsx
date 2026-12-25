@@ -87,7 +87,7 @@ export function RunsRoute() {
     return item ? projectLabel(item, projects, home, true) : id;
   };
   const add = useAddDefinition(projectId, overview.retry, ownerLabel, home);
-  const actions = useRunActions((run, previousId) => showRun(run, previousId, stayed.current()), ownerLabel, overview.data?.rows);
+  const actions = useRunActions(ownerLabel, (run, previousId) => showRun(run, previousId, stayed.current()));
 
   // One object for the life of the list, so that a row is drawn again only when it changes.
   const latest = useRef({ actions, rows: overview.data?.rows });

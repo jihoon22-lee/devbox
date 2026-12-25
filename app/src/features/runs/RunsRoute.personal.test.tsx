@@ -89,6 +89,8 @@ test("without any project a personal task is added, saved and started, and its r
   await userEvent.clear(folder);
   await userEvent.type(folder, "/home/me/notes");
   await userEvent.click(screen.getByRole("button", { name: "선택" }));
+  await waitFor(() => expect(wire.requests("runtime.resolve_folder")).toHaveLength(1));
+  await act(async () => wire.reply("runtime.resolve_folder", { path: "/home/me/notes" }));
   await userEvent.click(await screen.findByRole("button", { name: "저장" }));
   await waitFor(() => expect(wire.requests("runtime.define")).toHaveLength(1));
   const definition = taskOf("backup");

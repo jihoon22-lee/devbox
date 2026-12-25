@@ -20,7 +20,7 @@ export interface DefinitionForm {
   worktree: string;
   env: KeyValueRow[];
   target: RunTarget;
-  dependencies: string;
+  dependencies: string[];
   secrets: string;
   restart: RestartPolicy;
   restartSec: string;
@@ -58,7 +58,7 @@ export function initialDefinitionForm(
     worktree: executable?.worktree ?? "",
     target: executable?.target ?? "linux",
     env: Object.entries(executable?.env ?? {}).map(([key, value]) => ({ id: crypto.randomUUID(), key, value })),
-    dependencies: executable?.dependsOn.join(", ") ?? "",
+    dependencies: executable?.dependsOn ?? [],
     secrets: executable?.secrets.join(", ") ?? "",
     restart: service?.restart ?? "no",
     restartSec: String(service?.restartSec ?? 1),
@@ -91,7 +91,7 @@ export function buildDefinition(form: DefinitionForm, personal = false): RunDef 
     return {
       id,
       kind,
-      task: form.task.trim(),
+      task: form.task,
       cron: form.cron.trim(),
       tz: form.tz.trim() || null,
       missed: form.missed,
@@ -103,15 +103,19 @@ export function buildDefinition(form: DefinitionForm, personal = false): RunDef 
   const names = entries.map(([key]) => key);
   if (names.some((name) => !name || /[=\0]/.test(name)) || new Set(names).size !== names.length)
     throw new Error("환경 변수 이름은 비어 있거나 중복될 수 없고 = 문자를 포함할 수 없습니다.");
+  if (form.dependencies.some((name) => !name.trim())) throw new Error("선행 작업·서비스의 이름을 입력해 주세요.");
+  const secrets = items(form.secrets);
+  if (personal && secrets.some((name) => names.includes(name)))
+    throw new Error("환경 변수와 비밀 참조에 같은 이름이 있습니다. 한 곳에만 남겨 주세요.");
   const common = {
     id,
     command: form.command,
-    cwd: form.cwd.trim() || null,
-    worktree: form.worktree.trim() || null,
+    cwd: form.cwd || null,
+    worktree: form.worktree || null,
     env: Object.fromEntries(entries),
     target: form.target,
-    dependsOn: items(form.dependencies),
-    secrets: items(form.secrets),
+    dependsOn: form.dependencies,
+    secrets,
   };
   if (kind === "task") return { ...common, kind };
   return {

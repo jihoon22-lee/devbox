@@ -133,3 +133,33 @@ test("a live run keeps what it was started with, and the window says so", async 
   await save(wire, " -v", "changed");
   expect(await screen.findByText(LIVE)).toBeVisible();
 });
+
+test("review checks the actual consent when reverting under a filter", async () => {
+  const wire = scheduleWire("personal", "changed");
+  useRunFilters.getState().set({ text: "prepare" });
+  await choose(wire, "prepare", "수정");
+  await save(wire, " original", "on");
+  expect(screen.queryByText(SCHEDULES)).toBeNull();
+  await waitFor(() => expect(wire.requests("runtime.schedules")).toHaveLength(1));
+  expect(wire.request("runtime.schedules").params).toEqual({ owner: { kind: "personal" } });
+  expect(screen.queryByText(SCHEDULES)).toBeNull();
+});
+
+test("while the schedule check is pending or failed, the affected schedule is named without a decision", async () => {
+  const wire = scheduleWire("personal", "changed");
+  const deliver = wire.deliver.bind(wire);
+  wire.deliver = (message: unknown) => {
+    const answer = message as { type?: string; id?: number; result?: { items?: { consent?: ScheduleUse }[] } };
+    if (answer.type === "response" && answer.result?.items?.[0]?.consent) return;
+    deliver(message);
+  };
+  await choose(wire, "prepare", "수정");
+  await save(wire, " -v", "changed");
+  const affected = /이 작업을 쓰는 예약/;
+  expect(await screen.findByText(affected)).toHaveTextContent("nightly");
+  expect(screen.queryByText(SCHEDULES)).toBeNull();
+  const { id } = wire.request("runtime.schedules");
+  await act(async () => deliver({ type: "response", id, error: { code: "internal" } }));
+  expect(screen.getByText(affected)).toHaveTextContent("nightly");
+  expect(screen.queryByText(SCHEDULES)).toBeNull();
+});

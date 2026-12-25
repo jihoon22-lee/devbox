@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { Definition } from "../../rpc/gen/rpc";
-import { TextArea } from "../../ui";
+import { Button, TextArea } from "../../ui";
 import { KeyValueEditor } from "../../ui/KeyValueEditor";
 import s from "./DefineDialog.module.css";
 import type { DefinitionForm } from "./definition-form";
@@ -66,13 +66,35 @@ export function ExecutionFields({
           placeholder="비밀 이름을 쉼표로 구분"
         />
       </Field>
-      <Field label="선행 작업·서비스">
-        <input
-          value={form.dependencies}
-          onChange={(event) => update("dependencies", event.target.value)}
-          placeholder="식별자를 쉼표로 구분"
-        />
-      </Field>
+      <fieldset className={s.folder}>
+        <legend>선행 작업·서비스</legend>
+        {form.dependencies.map((id, index) => (
+          <div className={s.dependency} key={index}>
+            <Field label={`선행 작업·서비스 ${index + 1}`}>
+              <input
+                required
+                value={id}
+                onChange={(event) => update("dependencies", form.dependencies.with(index, event.target.value))}
+              />
+            </Field>
+            <Button
+              size="sm"
+              aria-label={`선행 작업·서비스 ${index + 1} 제거`}
+              onClick={() =>
+                update(
+                  "dependencies",
+                  form.dependencies.filter((_, i) => i !== index),
+                )
+              }
+            >
+              제거
+            </Button>
+          </div>
+        ))}
+        <Button size="sm" onClick={() => update("dependencies", [...form.dependencies, ""])}>
+          선행 작업·서비스 추가
+        </Button>
+      </fieldset>
       {form.kind === "service" && <ServiceFields form={form} update={update} />}
     </>
   );

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { RpcError } from "../../rpc/client";
+import { messageText } from "../../rpc/messages";
 import { useRpc } from "../../rpc/RpcProvider";
 import { Button } from "../../ui";
 import { FolderDialog } from "../folders/FolderDialog";
@@ -19,11 +21,13 @@ export function RunFolderField({ path, onChange }: { path: string; onChange: (pa
   }, [choosing]);
   const submit = async (typed: string) => {
     try {
-      const folder = await absoluteFolder(client, typed.trim());
+      const path = await absoluteFolder(client, typed);
+      const folder = await client.call("runtime.resolve_folder", { path });
       chosen.current = true;
-      onChange(folder);
+      onChange(folder.path);
       setChoosing(false);
     } catch (error) {
+      if (error instanceof RpcError) return messageText(error.code, error.detail, error.diagnosticId);
       return error instanceof FolderProblem ? error.message : "폴더를 확인하지 못했습니다. 다시 시도해 주세요.";
     }
   };

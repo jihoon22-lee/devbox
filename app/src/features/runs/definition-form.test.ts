@@ -131,3 +131,17 @@ test("a definition made from a suggestion uses the suggestion id", () => {
     "web",
   );
 });
+
+test("review keeps exact folder, task and dependency names on unrelated edits", () => {
+  if (service.def.kind !== "service") throw new Error("fixture");
+  const form = initialDefinitionForm({
+    ...service,
+    def: { ...service.def, cwd: "/home/me/work ", dependsOn: ["a,b", "a", "b", "last "] },
+  });
+  form.command = "echo edited";
+  expect(buildDefinition(form)).toMatchObject({ cwd: "/home/me/work ", dependsOn: ["a,b", "a", "b", "last "] });
+  form.kind = "schedule";
+  form.task = "build ";
+  form.cron = "* * * * *";
+  expect(buildDefinition(form)).toMatchObject({ task: "build " });
+});

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
-import type { DefineResult, Definition, DefinitionList, OverviewRow, RunOwner, Suggestion } from "../../rpc/gen/rpc";
+import type { DefineResult, Definition, DefinitionList, RunOwner, Suggestion } from "../../rpc/gen/rpc";
 import { messageFor, messageText } from "../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { Banner, Button, Dialog, ErrorState } from "../../ui";
@@ -16,7 +16,6 @@ export function DefineDialog({
   projectLabel,
   definition,
   suggestion,
-  rows,
   onClose,
   onSaved,
 }: {
@@ -24,8 +23,6 @@ export function DefineDialog({
   projectLabel?: string;
   definition?: Definition;
   suggestion?: Suggestion;
-  /** The rows of the run list: they say which schedules wait for a confirmation. */
-  rows?: readonly OverviewRow[];
   onClose: () => void;
   onSaved?: (result: DefineResult) => void;
 }) {
@@ -75,7 +72,15 @@ export function DefineDialog({
           const { def } = saved.definition;
           // The daemon keeps a personal folder with its links resolved.
           const folder = personal && def.kind !== "schedule" ? { cwd: def.cwd ?? "" } : {};
-          setForm((current) => ({ ...current, id: def.id, ...folder }));
+          setForm((current) => ({
+            ...current,
+            id: def.id,
+            ...folder,
+            ...(personal &&
+              def.kind !== "schedule" && {
+                env: current.env.map((row) => ({ ...row, value: def.env[row.key.trim()] ?? row.value })),
+              }),
+          }));
           setSavedNotice(true);
           await qc.cancelQueries({ queryKey });
           qc.setQueryData<DefinitionList>(queryKey, (old) => upsertDefinition(old, saved));
@@ -125,7 +130,7 @@ export function DefineDialog({
       )}
       {savedNotice && <p role="status">저장했습니다.</p>}
       {savedNotice && personal && stored && list.data && (
-        <SavedEffects opened={definition} saved={stored} list={list.data} rows={rows} />
+        <SavedEffects opened={definition} saved={stored} list={list.data} />
       )}
       {savedNotice &&
         !personal &&
