@@ -12,3 +12,8 @@ test("Windows readiness failures identify supported ports without echoing raw di
   const unknown = messageFor("runtime.def_invalid", { reason: "private-value" });
   expect(unknown).toEqual(messageFor("runtime.def_invalid"));
 });
+
+test("review names the reserved folder variable and how to fix it", () => {
+  const message = messageFor("runtime.def_invalid", { reason: "DEVBOX_RUN_FOLDER is reserved" });
+  expect(message.action).toContain("DEVBOX_RUN_FOLDER");
+});

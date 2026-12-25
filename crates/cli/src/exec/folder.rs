@@ -13,12 +13,14 @@ pub(crate) async fn refusal(run: &str, attempt: &str) -> anyhow::Result<Option<E
     let Some(saved) = std::env::var_os(SAVED_FOLDER_ENV) else {
         return Ok(None);
     };
+    let paths = crate::paths()?;
     if let Some(saved) = saved.to_str()
-        && FolderCheck::default().holds(Path::new("."), saved).await
+        && FolderCheck::default()
+            .holds(&paths, Path::new("."), saved)
+            .await
     {
         return Ok(None);
     }
-    let paths = crate::paths()?;
     let store = ExitStore::new(&paths.data_dir.join("runs"), run)?;
     if store.keep_out(attempt, FOLDER_CHANGED_EXIT, ExitSource::Wrapper)? {
         let event = Exited {

@@ -141,5 +141,12 @@ domain_error! {
         DefinitionLimit { limit: u32 } = "runtime.definition_limit",
         // What the user confirms is no longer what is stored.
         ScheduleChanged { id: String } = "runtime.schedule_changed",
+        ScheduleTooLarge = "runtime.schedule_too_large",
     }
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionFolder {
+    pub path: String,
 }

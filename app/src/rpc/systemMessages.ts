@@ -41,12 +41,23 @@ export const SYSTEM_MESSAGES: Messages<Domain> = {
     title: `개인 작업은 ${field(detail, "limit")}개까지 둘 수 있습니다.`,
     action: "쓰지 않는 작업을 지운 뒤 다시 저장해 주세요.",
   }),
+  "runtime.schedule_too_large": {
+    title: "예약의 실행 내용을 한 번에 표시하기에는 너무 큽니다.",
+    action: "선행 작업 수나 명령의 길이를 줄인 뒤 다시 확인해 주세요.",
+  },
   "runtime.schedule_changed": {
     title: "예약 내용이 그사이 바뀌었습니다.",
     action: "바뀐 내용을 확인한 뒤 다시 눌러 주세요.",
   },
   "runtime.def_invalid": (detail) => {
     switch (field(detail, "reason")) {
+      case "DEVBOX_RUN_FOLDER is reserved":
+        return {
+          title: "실행 폴더를 확인하는 데 쓰는 이름입니다.",
+          action: "환경 변수나 비밀 참조에서 DEVBOX_RUN_FOLDER를 다른 이름으로 바꿔 주세요.",
+        };
+      case "conflicting environment sources":
+        return { title: "환경 변수와 비밀 참조에 같은 이름이 있습니다.", action: "한 곳에만 남겨 주세요." };
       case "invalid Windows ports_hint":
         return {
           title: "Windows 서비스의 준비 상태를 확인할 포트 목록이 올바르지 않습니다.",

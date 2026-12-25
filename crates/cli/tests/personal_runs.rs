@@ -221,6 +221,12 @@ async fn refusal(f: &RuntimeFixture, id: &str) {
 #[tokio::test]
 #[ignore = "needs systemd user"]
 async fn a_service_restarted_by_systemd_stays_out_of_a_replaced_folder() {
+    for link in [true, false] {
+        restart_after_replacement(link).await;
+    }
+}
+
+async fn restart_after_replacement(link: bool) {
     let f = RuntimeFixture::new();
     let c = f.daemon.client().await;
     let (server, other) = (folder(&f, "server"), folder(&f, "other"));
@@ -240,7 +246,11 @@ async fn a_service_restarted_by_systemd_stays_out_of_a_replaced_folder() {
     written(&home.join("count"), "x\n").await;
 
     std::fs::rename(&server, home.join("server-old")).expect("owned folder");
-    std::os::unix::fs::symlink(&other, &server).expect("owned link");
+    if link {
+        std::os::unix::fs::symlink(&other, &server).expect("owned link");
+    } else {
+        std::fs::create_dir(&server).expect("new directory at the same path");
+    }
     std::fs::write(home.join("crash"), "").expect("let the command fail");
     refusal(&f, &run.id).await;
     let failed = wait(&c, &run.id, RunState::Failed).await;
@@ -252,7 +262,7 @@ async fn a_service_restarted_by_systemd_stays_out_of_a_replaced_folder() {
     assert_eq!(state.get("ActiveState").map(String::as_str), Some("failed"));
     assert_eq!(find(&c, &run.id).await.state, RunState::Failed);
     written(&home.join("count"), "x\n").await;
-    assert!(!other.join("here").exists());
+    assert!(!server.join("here").exists());
 }
 
 async fn notices(c: &Client) -> Subscription {

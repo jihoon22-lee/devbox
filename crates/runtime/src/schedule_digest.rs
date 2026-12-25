@@ -150,3 +150,18 @@ impl Bytes {
         }
     }
 }
+
+use crate::{folder_identity::FolderIds, personal::stored_folder};
+/// Keep the definition prefix separately so the timer can maintain its cursor without
+/// waiting for mounts. Only the complete digest authorizes a start.
+pub(crate) fn bind(definitions: &str, steps: &[RunDef], folders: &FolderIds) -> String {
+    let mut bytes = Bytes(Sha256::new_with_prefix("devbox-schedule-folders-1\n"));
+    bytes.text(definitions);
+    for def in steps {
+        let Some(id) = folders.get(stored_folder(def)) else {
+            return format!("{definitions}:unavailable");
+        };
+        bytes.text(id);
+    }
+    format!("{definitions}:{:x}", bytes.0.finalize())
+}

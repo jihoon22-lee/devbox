@@ -53,6 +53,7 @@ fn task(id: &str) -> RunDef {
 
 fn graph(f: &Fixture, worktree: Option<&str>, def: &RunDef) -> PreparedGraph {
     PreparedGraph {
+        folder_ids: Default::default(),
         agent_test: false,
         owner: RunOwner::of(Some(&f.project)),
         schedule: None,

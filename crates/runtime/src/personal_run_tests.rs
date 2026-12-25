@@ -199,3 +199,30 @@ async fn a_personal_folder_that_does_not_answer_counts_as_changed() {
     save(&f, "last", &work, &[]).await;
     assert_changed(&f, "last", &work).await;
 }
+
+#[tokio::test]
+async fn review_later_folder_must_still_be_enterable() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture().await;
+    let last = folder(&f, "last");
+    save(&f, "first", &folder(&f, "first"), &[]).await;
+    save(&f, "last", &last, &["first"]).await;
+    std::fs::set_permissions(&last, std::fs::Permissions::from_mode(0o600)).expect("revoke");
+    let answer = prepare(&f, "last", None).await;
+    std::fs::set_permissions(&last, std::fs::Permissions::from_mode(0o700)).expect("restore");
+    assert!(matches!(answer,Err(RuntimeError::FolderChanged{id,..}) if id=="last"));
+}
+
+#[tokio::test]
+async fn review_library_becoming_private_blocks_the_whole_graph() {
+    let f = fixture().await;
+    let last = folder(&f, "library");
+    save(&f, "first", &folder(&f, "first"), &[]).await;
+    save(&f, "last", &last, &["first"]).await;
+    let bin = &f.runs.execution().expect("configured").paths.bin_dir;
+    std::fs::create_dir_all(bin.parent().expect("parent")).expect("fixture parent");
+    std::os::unix::fs::symlink(&last, bin).expect("new private root");
+    assert!(
+        matches!(prepare(&f,"last",None).await,Err(RuntimeError::FolderChanged{id,..}) if id=="last")
+    );
+}

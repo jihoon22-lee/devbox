@@ -172,7 +172,14 @@ impl RuntimeService {
             // This stands before the old run of a restart is stopped.
             if prepared.owner == RunOwner::Personal {
                 let stored = crate::personal::stored_folder(def);
-                self.folders.unchanged(def.id(), stored).await?;
+                self.folders
+                    .unchanged(
+                        &execution.paths,
+                        def.id(),
+                        stored,
+                        prepared.folder_ids.get(stored),
+                    )
+                    .await?;
             }
             // Checked after the folder, which may take seconds to answer.
             self.check_starting()?;
@@ -283,7 +290,8 @@ impl RuntimeService {
                 &execution.executable,
             );
             if prepared.owner == RunOwner::Personal {
-                launch::keep_in_folder(&mut args, crate::personal::stored_folder(def));
+                let path = crate::personal::stored_folder(def);
+                launch::keep_in_folder(&mut args, path, prepared.folder_ids.get(path));
             }
             if Systemd.run_transient(&args).await.is_err() {
                 value.run.state = RunState::Failed;

@@ -1,8 +1,9 @@
 //! A personal schedule has no project file to approve. The user confirms the digest of what it
 //! starts, and it runs only while the stored definitions still have that digest.
 use crate::{
+    folder_identity::FolderIds,
     graph::{GraphFailure, StartTarget},
-    personal::unchanged_folders,
+    personal::stored_folder,
     schedule_digest::digest,
     schedule_model::ScheduleClaim,
     schedule_service::{next, schedule_notification},
@@ -35,12 +36,28 @@ fn steps(merged: &MergedDefinitions, schedule: &ScheduleDef) -> Vec<RunDef> {
     let found = order
         .iter()
         .filter_map(|id| merged.defs.iter().find(|d| d.def.id() == id));
-    found.map(|d| d.def.clone()).collect()
+    found
+        .map(|d| {
+            let mut def = d.def.clone();
+            // Legacy conflicts remain visible for repair. Confirmation checks them again.
+            let _ = crate::personal_env::normalize(&mut def);
+            def
+        })
+        .collect()
 }
 
 /// What the user has to have confirmed of a personal schedule, wherever it is read.
 pub(crate) fn current_digest(merged: &MergedDefinitions, schedule: &ScheduleDef) -> String {
     digest(schedule, &steps(merged, schedule))
+}
+
+pub(crate) fn bound_digest(
+    merged: &MergedDefinitions,
+    schedule: &ScheduleDef,
+    folders: &FolderIds,
+) -> String {
+    let steps = steps(merged, schedule);
+    crate::schedule_digest::bind(&digest(schedule, &steps), &steps, folders)
 }
 
 /// The personal definitions and what is kept of their schedules, as of one moment.
@@ -57,7 +74,22 @@ struct Compared<'a> {
     state: Option<&'a State>,
     steps: Vec<RunDef>,
     digest: String,
-    consent: ScheduleUse,
+}
+
+impl Compared<'_> {
+    fn bound(&self, folders: &FolderIds) -> String {
+        crate::schedule_digest::bind(&self.digest, &self.steps, folders)
+    }
+    fn validate(&self, folders: &FolderIds) -> Result<(), RuntimeError> {
+        for step in &self.steps {
+            crate::personal_env::normalize(&mut step.clone())?;
+            let path = stored_folder(step);
+            if !folders.contains_key(path) {
+                return Err(crate::folder_identity::changed(step.id(), path));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Stored {
@@ -67,15 +99,14 @@ impl Stored {
                 return None;
             };
             let state = self.states.get(&schedule.id);
-            let digest = current_digest(&self.merged, schedule);
-            let consent = ScheduleUse::of(state, &digest);
+            let steps = steps(&self.merged, schedule);
+            let digest = digest(schedule, &steps);
             Some(Compared {
                 definition,
                 schedule,
                 state,
-                steps: steps(&self.merged, schedule),
+                steps,
                 digest,
-                consent,
             })
         })
     }
@@ -143,13 +174,30 @@ impl RuntimeService {
             next_ms.push(at);
             after = at;
         }
-        Ok(SchedulePreviewed {
-            state: shown.consent,
+        let folders = self.folder_ids(shown.steps.iter()).await;
+        for step in &shown.steps {
+            let path = stored_folder(step);
+            if !folders.contains_key(path) {
+                return Err(crate::folder_identity::changed(step.id(), path).into());
+            }
+        }
+        let digest = shown.bound(&folders);
+        let state = ScheduleUse::of(shown.state, &digest);
+        let folder_changed = state == ScheduleUse::Changed
+            && shown
+                .state
+                .and_then(|s| s.confirmed.as_ref())
+                .is_some_and(|prior| prior.starts_with(&shown.digest));
+        let answer = SchedulePreviewed {
+            folder_changed: folder_changed.then_some(true),
+            state,
             schedule: shown.schedule.clone(),
             steps: shown.steps,
-            digest: shown.digest,
+            digest,
             next_ms,
-        })
+        };
+        check_size(&answer)?;
+        Ok(answer)
     }
 
     pub async fn schedule_use(&self, p: UseSchedule) -> R<Done> {
@@ -165,13 +213,11 @@ impl RuntimeService {
         now: impl Fn() -> i64 + Send,
     ) -> R<Done> {
         let stored = self.stored_schedules().await?;
-        let seen = stored
-            .schedule(&p.id)
-            .filter(|found| found.digest == p.digest)
-            .ok_or_else(|| changed(&p.id))?;
-        if seen.consent != ScheduleUse::On {
-            let order: Vec<_> = seen.steps.iter().map(|def| def.id().to_owned()).collect();
-            unchanged_folders(self.folders, &only(seen.steps), &order).await?;
+        let seen = stored.schedule(&p.id).ok_or_else(|| changed(&p.id))?;
+        let folders = self.folder_ids(seen.steps.iter()).await;
+        seen.validate(&folders)?;
+        if seen.bound(&folders) != p.digest {
+            return Err(changed(&p.id).into());
         }
 
         let owner = RunOwner::Personal;
@@ -179,10 +225,10 @@ impl RuntimeService {
         let stored = self.stored_schedules().await?;
         let found = stored
             .schedule(&p.id)
-            .filter(|found| found.digest == p.digest)
+            .filter(|found| found.digest == seen.digest)
             .ok_or_else(|| changed(&p.id))?;
         let (id, digest) = (p.id.clone(), p.digest.clone());
-        let written = if found.consent == ScheduleUse::On {
+        let written = if ScheduleUse::of(found.state, &digest) == ScheduleUse::On {
             // Its next time stays: one that just came must not be passed over.
             if found.state.is_none_or(|state| state.notice_at.is_none()) {
                 return Ok(Done {
@@ -199,7 +245,9 @@ impl RuntimeService {
                 serde_json::to_string(found.definition).internal("encode confirmed schedule")?;
             let now = now();
             self.db
-                .write(move |tx| schedule_store::confirm(tx, &id, &definition, now, &digest))
+                .write_durable(move |tx| {
+                    schedule_store::confirm(tx, &id, &definition, now, &digest)
+                })
                 .await
         };
         let ((), rev) = written.internal("confirm personal schedule")?;
@@ -223,8 +271,13 @@ impl RuntimeService {
         let found = stored
             .schedule(expected.def.id())
             .ok_or_else(|| GraphFailure::ApprovalRequired(String::new()))?;
-        if found.definition != expected || found.consent != ScheduleUse::On {
-            return Err(GraphFailure::ApprovalRequired(found.digest));
+        let folders = self.folder_ids(found.steps.iter()).await;
+        let digest = found.bound(&folders);
+        if found.definition != expected
+            || found.validate(&folders).is_err()
+            || ScheduleUse::of(found.state, &digest) != ScheduleUse::On
+        {
+            return Err(GraphFailure::ApprovalRequired(digest));
         }
         #[cfg(test)]
         if let Ok(gate) = COMPARED.try_with(std::sync::Arc::clone) {
@@ -238,7 +291,15 @@ impl RuntimeService {
         };
         let roots = std::slice::from_ref(&target.id);
         // Every stored folder is absolute, so the root leaves it as it is.
-        Ok(crate::graph::prepare(self, &target, "/", only(found.steps), roots).await?)
+        Ok(crate::graph::prepare_with_folders(
+            self,
+            &target,
+            "/",
+            only(found.steps),
+            roots,
+            folders,
+        )
+        .await?)
     }
 
     /// The skips of changed schedules that the user was told of and has not answered.
@@ -253,11 +314,20 @@ impl RuntimeService {
                 return Vec::new();
             }
         };
+        if !stored
+            .states
+            .values()
+            .any(|state| state.notice_at.is_some())
+        {
+            return Vec::new();
+        }
+        let folders = self.scheduled_folders(&stored.merged).await;
         let told = stored.schedules().filter_map(|found| {
             let state = found.state?;
             let at = state.notice_at?;
-            let same = state.approval_stamp == found.digest;
-            if found.consent != ScheduleUse::Changed || !same {
+            let digest = found.bound(&folders);
+            let same = state.approval_stamp == digest;
+            if ScheduleUse::of(Some(state), &digest) != ScheduleUse::Changed || !same {
                 return None;
             }
             let claim = ScheduleClaim {
@@ -274,4 +344,35 @@ impl RuntimeService {
         });
         told.collect()
     }
+}
+
+/// Count the escaped wire bytes without allocating a second copy of the graph.
+/// The largest JSON response header has a ten-digit request id.
+fn check_size(preview: &SchedulePreviewed) -> Result<(), RuntimeError> {
+    use devbox_protocol::{frame::MAX_JSON_BYTES, message::ServerMessage};
+    let envelope = ServerMessage::Response {
+        id: u32::MAX,
+        result: Some(serde_json::value::RawValue::NULL.to_owned()),
+        error: None,
+        diagnostic_id: None,
+    };
+    let overhead = serde_json::to_vec(&envelope)
+        .expect("response envelope")
+        .len()
+        - 4;
+    struct Budget(usize);
+    impl std::io::Write for Budget {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self
+                .0
+                .checked_sub(bytes.len())
+                .ok_or_else(|| std::io::Error::other("preview too large"))?;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    serde_json::to_writer(Budget(MAX_JSON_BYTES - overhead), preview)
+        .map_err(|_| RuntimeError::ScheduleTooLarge)
 }

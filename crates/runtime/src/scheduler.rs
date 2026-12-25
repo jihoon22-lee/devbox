@@ -276,7 +276,15 @@ impl Scheduler {
                 .internal("read schedule cursor")?;
             // A personal schedule has a digest where a project has its approval.
             let (approval_stamp, consent) = if personal {
-                let digest = current_digest(&merged, def);
+                let definitions = current_digest(&merged, def);
+                // Keep a folder rejection across scans. Authorization after claiming
+                // reads the actual directories outside the owner lock.
+                let digest = previous
+                    .as_ref()
+                    .map(|s| &s.approval_stamp)
+                    .filter(|stamp| stamp.starts_with(&definitions))
+                    .cloned()
+                    .unwrap_or(definitions);
                 let consent = ScheduleUse::of(previous.as_ref(), &digest);
                 (digest, Some(consent))
             } else {

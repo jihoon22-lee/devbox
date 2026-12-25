@@ -10,6 +10,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+rustix.workspace = true
 sha2.workspace = true
 zeroize.workspace = true
 devbox-secrets.workspace = true

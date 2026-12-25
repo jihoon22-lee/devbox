@@ -24,6 +24,7 @@ pub use agent_test::AgentTestRequest;
 pub mod exit_record;
 #[cfg(test)]
 mod fake_manager_test_support;
+mod folder_identity;
 mod graph;
 pub mod launch;
 #[cfg(test)]
@@ -39,6 +40,7 @@ mod owner_schema;
 #[cfg(test)]
 mod owner_schema_tests;
 mod personal;
+mod personal_env;
 #[cfg(test)]
 mod personal_run_tests;
 mod personal_schedule;
@@ -124,6 +126,7 @@ method!(pub RuntimeContainerAction = "runtime.container_action", mutation(revers
 method!(pub RuntimeDetect = "runtime.detect", query, DetectRuns => Vec<Suggestion>, RuntimeError);
 method!(pub RuntimeOverview = "runtime.overview", query, OverviewQuery => Overview, RuntimeError);
 method!(pub RuntimeList = "runtime.list", query, ListRuns => DefinitionList, RuntimeError);
+method!(pub ResolveRunFolder = "runtime.resolve_folder", query, ExecutionFolder => ExecutionFolder, RuntimeError);
 method!(pub RuntimeDefine = "runtime.define", mutation, DefineRun => DefineResult, RuntimeError);
 method!(pub RuntimeUndefine = "runtime.undefine", mutation(always), UndefineRun => devbox_protocol::Done, RuntimeError);
 method!(pub RuntimeStart = "runtime.start", mutation, StartRun => Run, RuntimeError);
@@ -156,6 +159,7 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<RuntimeGet>();
     x.method::<RuntimeList>();
     x.method::<RuntimeOverview>();
+    x.method::<ResolveRunFolder>();
     x.method::<RuntimeDefine>();
     x.method::<RuntimeUndefine>();
     x.topic::<RuntimeChanged>();

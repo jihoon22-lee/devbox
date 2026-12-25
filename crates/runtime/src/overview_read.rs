@@ -2,7 +2,7 @@
 //! transaction.
 use crate::{
     overview_rows::{rows, state},
-    personal_schedule::current_digest,
+    personal_schedule::bound_digest,
     run_store::StoredRun,
     schedule_store, *,
 };
@@ -372,7 +372,7 @@ impl RuntimeService {
         }
     }
 
-    /// Straight from the database: no folder can make it wait.
+    /// Only scheduled folders are probed, under a shared deadline.
     async fn read_personal(&self) -> R<Result<Defs, UnavailableReason>> {
         let local = match self
             .db
@@ -391,8 +391,11 @@ impl RuntimeService {
         };
         Ok(match merge(Vec::new(), local) {
             Ok(merged) => {
-                let personal = &RunOwner::Personal;
-                Ok(cached(personal, &merged, false).internal("encode a personal schedule")?)
+                let folders = self.scheduled_folders(&merged).await;
+                Ok(
+                    cached(Some(&folders), &merged, false)
+                        .internal("encode a personal schedule")?,
+                )
             }
             Err(error) => Err(unmerged(error)),
         })
@@ -427,7 +430,7 @@ impl RuntimeService {
             Err(error) => return unavailable(unmerged(error), "definition"),
         };
         let approval = matches!(state.trust, TrustPreviewStatus::ApprovalRequired);
-        match cached(&owner, &merged, approval) {
+        match cached(None, &merged, approval) {
             Ok(defs) => Read::Defs(defs),
             Err(_) => unavailable(UnavailableReason::Failed, "schedule"),
         }
@@ -486,7 +489,7 @@ fn unmerged(error: RuntimeError) -> UnavailableReason {
 }
 
 fn cached(
-    owner: &RunOwner,
+    folders: Option<&crate::folder_identity::FolderIds>,
     merged: &MergedDefinitions,
     approval: bool,
 ) -> serde_json::Result<Defs> {
@@ -502,7 +505,7 @@ fn cached(
             }
         };
         let digest = match &definition.def {
-            RunDef::Schedule(d) if *owner == RunOwner::Personal => Some(current_digest(merged, d)),
+            RunDef::Schedule(d) => folders.map(|ids| bound_digest(merged, d, ids)),
             _ => None,
         };
         defs.push(CachedDef {

@@ -1,6 +1,6 @@
 use crate::{
     owner::required,
-    personal_schedule::current_digest,
+    personal_schedule::bound_digest,
     schedule_model::ScheduleClaim,
     service::{project_error, publish_changed},
     *,
@@ -201,6 +201,11 @@ impl RuntimeService {
         };
         let (local, _) = self.local(&owner).await?;
         let merged = merge(file, local)?;
+        let folders = if owner == RunOwner::Personal {
+            self.scheduled_folders(&merged).await
+        } else {
+            Default::default()
+        };
         let mut items = Vec::new();
         for definition in &merged.defs {
             let encoded = serde_json::to_string(definition).internal("encode current schedule")?;
@@ -218,8 +223,9 @@ impl RuntimeService {
                     })
                     .await
                     .internal("read schedule status")?;
-                let consent = personal
-                    .then(|| ScheduleUse::of(state.as_ref(), &current_digest(&merged, def)));
+                let consent = personal.then(|| {
+                    ScheduleUse::of(state.as_ref(), &bound_digest(&merged, def, &folders))
+                });
                 let now = Utc::now().timestamp_millis();
                 items.push(ScheduleStatus {
                     id: def.id.clone(),

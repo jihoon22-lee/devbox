@@ -138,14 +138,14 @@ pub(crate) const NO_FOLDER_EXIT: i32 = 200;
 /// How a personal run's unit ends when its folder kept the command from starting.
 pub const FOLDER_EXITS: [i32; 2] = [FOLDER_CHANGED_EXIT, NO_FOLDER_EXIT];
 
-/// What a personal run's unit has beyond a project's. The folder goes in as environment: the
-/// command line is the unit's description, which the journal records.
-pub(crate) fn keep_in_folder(args: &mut Vec<String>, folder: &str) {
+/// A personal unit carries the folder guard across automatic systemd restarts.
+pub(crate) fn keep_in_folder(args: &mut Vec<String>, folder: &str, identity: Option<&String>) {
     let command = args
         .iter()
         .position(|arg| arg == "--")
         .expect("the command follows the unit's options");
-    let saved = transient_quote(&format!("{SAVED_FOLDER_ENV}={folder}"));
+    let guard = identity.map_or_else(|| folder.to_owned(), |id| format!("{id}:{folder}"));
+    let saved = transient_quote(&format!("{SAVED_FOLDER_ENV}={guard}"));
     let [changed, gone] = FOLDER_EXITS;
     args.splice(
         command..command,

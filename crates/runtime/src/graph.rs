@@ -5,6 +5,7 @@ use devbox_protocol::{Fail, Internal};
 use std::path::{Path, PathBuf};
 
 pub struct PreparedGraph {
+    pub(crate) folder_ids: crate::folder_identity::FolderIds,
     pub(crate) agent_test: bool,
     pub(crate) owner: RunOwner,
     pub(crate) schedule: Option<crate::schedule_model::ScheduleClaim>,
@@ -256,6 +257,17 @@ pub(crate) async fn prepare(
     merged: MergedDefinitions,
     roots: &[String],
 ) -> R<PreparedGraph> {
+    prepare_with_folders(service, p, project, merged, roots, Default::default()).await
+}
+
+pub(crate) async fn prepare_with_folders(
+    service: &RuntimeService,
+    p: &StartTarget,
+    project: &str,
+    merged: MergedDefinitions,
+    roots: &[String],
+    mut folder_ids: crate::folder_identity::FolderIds,
+) -> R<PreparedGraph> {
     let personal = p.owner == RunOwner::Personal;
     if let Some(execution) = &service.execution {
         if !execution.paths.instance_config_dir.join("env").is_file() {
@@ -278,7 +290,20 @@ pub(crate) async fn prepare(
         }
     }
     if personal {
-        crate::personal::unchanged_folders(service.folders, &merged, &ordered).await?;
+        if folder_ids.is_empty() {
+            // A manual service starts by name. Bind its automatic retries to today's folder.
+            let restartable: Vec<_> = merged.defs.iter().map(|d| &d.def).filter(|def| {
+                matches!(def, RunDef::Service(s) if s.restart != RestartPolicy::No && seen.contains(&s.id))
+            }).collect();
+            folder_ids = service.folder_ids(restartable.iter().copied()).await;
+            for def in restartable {
+                let path = crate::personal::stored_folder(def);
+                if !folder_ids.contains_key(path) {
+                    return Err(crate::folder_identity::changed(def.id(), path).into());
+                }
+            }
+        }
+        crate::personal::unchanged_folders(service, &folder_ids, &merged, &ordered).await?;
     }
     let root = canonical_directory(&p.id, Path::new(project)).await?;
     let mut nodes = Vec::new();
@@ -312,6 +337,9 @@ pub(crate) async fn prepare(
             }
             _ => None,
         };
+        if personal {
+            crate::personal_env::normalize(&mut def)?;
+        }
         let command_secret = def.command().is_some_and(|s| s.contains("{{secret:"));
         let (cwd, worktree, target, env, secrets) = match &mut def {
             RunDef::Task(d) => (&mut d.cwd, &d.worktree, d.target, &mut d.env, &d.secrets),
@@ -328,6 +356,11 @@ pub(crate) async fn prepare(
             )
             .into());
         }
+        if env.contains_key(launch::SAVED_FOLDER_ENV)
+            || secrets.iter().any(|key| key == launch::SAVED_FOLDER_ENV)
+        {
+            return Err(invalid(&id, "DEVBOX_RUN_FOLDER is reserved").into());
+        }
         if secrets.iter().any(|name| {
             !devbox_secrets::valid_name(name)
                 || [
@@ -338,7 +371,6 @@ pub(crate) async fn prepare(
                     "XDG_RUNTIME_DIR",
                     "DEVBOX_INSTANCE",
                     "DEVBOX_RUN_ATTEMPT",
-                    launch::SAVED_FOLDER_ENV,
                     "DEVBOX_PORT",
                     "INVOCATION_ID",
                     "NOTIFY_SOCKET",
@@ -360,7 +392,6 @@ pub(crate) async fn prepare(
                 "XDG_RUNTIME_DIR",
                 "DEVBOX_INSTANCE",
                 "DEVBOX_RUN_ATTEMPT",
-                launch::SAVED_FOLDER_ENV,
                 "INVOCATION_ID",
                 "NOTIFY_SOCKET",
                 "LISTEN_FDS",
@@ -506,6 +537,7 @@ pub(crate) async fn prepare(
         .filter(|s| !s.chars().any(char::is_control))
         .ok_or_else(|| invalid(&p.id, "invalid execution binary path"))?;
     Ok(PreparedGraph {
+        folder_ids,
         agent_test: false,
         schedule: None,
         owner: p.owner.clone(),

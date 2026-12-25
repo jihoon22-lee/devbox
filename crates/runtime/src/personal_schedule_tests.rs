@@ -144,7 +144,11 @@ async fn a_preview_shows_what_a_due_time_starts() {
     let steps: Vec<_> = shown.steps.iter().map(RunDef::id).collect();
     assert_eq!(steps, ["first", "task"]);
     assert_eq!(RunDef::Schedule(shown.schedule.clone()).id(), "daily");
-    assert_eq!(shown.digest, digest(&shown.schedule, &shown.steps));
+    assert!(
+        shown
+            .digest
+            .starts_with(&digest(&shown.schedule, &shown.steps))
+    );
     let [one, two, three] = shown.next_ms[..] else {
         panic!("three times: {:?}", shown.next_ms);
     };
@@ -365,10 +369,13 @@ async fn a_schedule_whose_folder_is_gone_is_neither_confirmed_nor_started() {
     let mut alerts = h.f.hub.subscribe("notify.raised");
     h.look(1).await;
     assert_eq!(h.count(), 0);
-    assert_eq!(h.claimed().await, [(1, ScheduleOutcome::Failed)]);
+    assert_eq!(h.claimed().await, [(1, ScheduleOutcome::SkippedTrust)]);
     let alert = notification(&mut alerts).await;
-    assert!(matches!(alert.reason, NotificationReason::ScheduleFailed));
-    assert_eq!(alert.task.as_deref(), Some("task"));
+    assert!(matches!(
+        alert.reason,
+        NotificationReason::ScheduleTrustRequired
+    ));
+    assert_eq!(alert.task.as_deref(), Some("daily"));
 }
 
 /// The user confirms the change while the scheduler looks at a time that came before.

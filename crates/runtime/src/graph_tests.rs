@@ -185,10 +185,8 @@ async fn a_definition_cannot_name_the_wrappers_folder() {
         secrets: vec![name.into()],
         ..Default::default()
     };
-    for (def, expected) in [
-        (as_variable, "invalid or reserved execution environment"),
-        (as_secret, "invalid secret name"),
-    ] {
+    for def in [as_variable, as_secret] {
+        let expected = "DEVBOX_RUN_FOLDER is reserved";
         f.runs
             .define(DefineRun {
                 expected: None,

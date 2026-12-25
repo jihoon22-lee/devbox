@@ -16,34 +16,13 @@ tokio::task_local!(pub(crate) static SILENT_FOLDER: ());
 /// The folder `path` names with its links resolved: one that can be entered and is not
 /// Devbox's own. Call it without a lock.
 pub(crate) async fn checked_folder(paths: &Paths, path: &str) -> Result<String, RuntimeError> {
-    let invalid = || RuntimeError::FolderInvalid { path: path.into() };
-    let check = async {
-        #[cfg(test)]
-        if SILENT_FOLDER.try_with(|()| ()).is_ok() {
-            std::future::pending::<()>().await;
-        }
-        if !Path::new(path).is_absolute() {
-            return Err(invalid());
-        }
-        let folder = tokio::fs::canonicalize(path).await.map_err(|_| invalid())?;
-        let resolved = folder
-            .to_str()
-            .filter(|path| !path.chars().any(char::is_control))
-            .ok_or_else(invalid)?;
-        let found = tokio::fs::metadata(&folder).await.map_err(|_| invalid())?;
-        // Stat of `<folder>/.` needs the search permission on the folder itself.
-        if !found.is_dir() || tokio::fs::metadata(folder.join(".")).await.is_err() {
-            return Err(invalid());
-        }
-        if paths.is_private(&folder) {
-            return Err(RuntimeError::FolderPrivate { path: path.into() });
-        }
-        Ok(resolved.to_owned())
-    };
-    // The thread stuck in the system call stays; only the answer stops waiting for it.
-    tokio::time::timeout(FOLDER_WAIT, check)
+    if !Path::new(path).is_absolute() {
+        return Err(RuntimeError::FolderInvalid { path: path.into() });
+    }
+    FolderCheck::default()
+        .inspect(paths, Path::new(path), false)
         .await
-        .unwrap_or_else(|_| Err(invalid()))
+        .map(|(path, _)| path)
 }
 
 /// How long a saved folder may take to answer that it still is the one saved.
@@ -65,40 +44,16 @@ impl Default for FolderCheck {
     }
 }
 
-impl FolderCheck {
-    /// Whether the folder at `at` is the stored one: it is there and no link leads elsewhere.
-    /// The daemon asks about the stored path, the wrapper about the folder it stands in.
-    pub async fn holds(self, at: &Path, stored: &str) -> bool {
-        let check = async {
-            #[cfg(test)]
-            if self.silent {
-                std::future::pending::<()>().await;
-            }
-            crate::graph::canonical_directory("", at).await
-        };
-        let found = tokio::time::timeout(self.wait, check).await;
-        matches!(found, Ok(Ok(found)) if found.to_str() == Some(stored))
-    }
-
-    /// Checked before anything starts and again right before each step does.
-    pub(crate) async fn unchanged(self, id: &str, stored: &str) -> Result<(), RuntimeError> {
-        if self.holds(Path::new(stored), stored).await {
-            return Ok(());
-        }
-        Err(RuntimeError::FolderChanged {
-            id: id.into(),
-            path: stored.into(),
-        })
-    }
-}
-
 /// Every step's folder at once, so nothing starts when one of them changed. The first
 /// changed step in start order is the one named.
 pub(crate) async fn unchanged_folders(
-    folders: FolderCheck,
+    service: &RuntimeService,
+    expected: &crate::folder_identity::FolderIds,
     merged: &MergedDefinitions,
     order: &[String],
 ) -> R<()> {
+    let paths = &service.execution()?.paths;
+    let folders = service.folders;
     let checks: Vec<_> = order
         .iter()
         .filter_map(|id| merged.defs.iter().find(|d| d.def.id() == id))
@@ -106,7 +61,13 @@ pub(crate) async fn unchanged_folders(
         .filter(|d| !matches!(d.def, RunDef::Schedule(_)))
         .map(|d| {
             let (id, stored) = (d.def.id().to_owned(), stored_folder(&d.def).to_owned());
-            tokio::spawn(async move { folders.unchanged(&id, &stored).await })
+            let paths = paths.clone();
+            let expected = expected.get(&stored).cloned();
+            tokio::spawn(async move {
+                folders
+                    .unchanged(&paths, &id, &stored, expected.as_ref())
+                    .await
+            })
         })
         .collect();
     for check in checks {
@@ -131,6 +92,11 @@ fn unchanged(current: Option<&RunDef>, expected: &Definition) -> bool {
 }
 
 impl RuntimeService {
+    pub async fn resolve_folder(&self, p: ExecutionFolder) -> R<ExecutionFolder> {
+        let path = checked_folder(&self.execution()?.paths, &p.path).await?;
+        Ok(ExecutionFolder { path })
+    }
+
     pub(crate) async fn define_personal(
         &self,
         mut def: RunDef,
@@ -158,7 +124,15 @@ impl RuntimeService {
                 return Err(refused("personal definitions have no worktree").into());
             }
             let paths = &self.execution()?.paths;
-            *cwd = Some(checked_folder(paths, cwd.as_deref().unwrap_or_default()).await?);
+            let path = cwd.as_deref().unwrap_or_default();
+            if checked_folder(paths, path).await? != path {
+                return Err(RuntimeError::FolderChanged {
+                    id,
+                    path: path.into(),
+                }
+                .into());
+            }
+            crate::personal_env::normalize(&mut def)?;
         }
         let owner = RunOwner::Personal;
         let _guard = self.owner_lock(&owner).await;

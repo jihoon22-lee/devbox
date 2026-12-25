@@ -201,7 +201,17 @@ async fn a_folder_is_stored_as_its_real_path() {
     std::os::unix::fs::symlink(&real, &link).expect("fixture link");
     let link = link.display().to_string();
 
-    let kept = save(&f, task_in("linked", "true", &link), None)
+    let selected = f
+        .runs
+        .resolve_folder(ExecutionFolder { path: link.clone() })
+        .await
+        .expect("resolved");
+    assert_eq!(selected.path, real);
+    assert!(matches!(
+        save(&f, task_in("linked", "true", &link), None).await,
+        Err(RuntimeError::FolderChanged { .. })
+    ));
+    let kept = save(&f, task_in("linked", "true", &selected.path), None)
         .await
         .expect("a folder through a link");
     assert_eq!(kept.def, task_in("linked", "true", &real));
@@ -562,3 +572,6 @@ async fn personal_history_is_found_behind_newer_project_runs() {
         .collect();
     assert_eq!(seen.len(), 257);
 }
+
+#[path = "definition_review_tests.rs"]
+mod review;

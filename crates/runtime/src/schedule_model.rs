@@ -63,6 +63,10 @@ pub struct UseSchedule {
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SchedulePreviewed {
+    /// The same paths now name different directories.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folder_changed: Option<bool>,
     pub digest: String,
     pub state: ScheduleUse,
     pub schedule: ScheduleDef,

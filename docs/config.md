@@ -327,11 +327,11 @@ write = false
 | `id` | 필수 | 1–128바이트, NUL 없음. 작업·서비스·예약 사이에서 겹치면 안 된다 |
 | `command` | 필수 | 실행할 명령 |
 | `cwd` | `"."` | 실행 폴더. 저장소(또는 `worktree`의 작업 폴더) 기준 상대 경로 |
-| `env` | 없음 | 환경 변수 표. 키는 영문자·숫자·`_`이고 숫자로 시작하지 않는다. `HOME`·`XDG_CONFIG_HOME`·`XDG_DATA_HOME`·`XDG_STATE_HOME`·`XDG_RUNTIME_DIR`·`DEVBOX_INSTANCE`·`DEVBOX_RUN_ATTEMPT`·`INVOCATION_ID`·`NOTIFY_SOCKET`·`LISTEN_FDS`·`LISTEN_PID`는 쓸 수 없다. 값에는 제어 문자를 쓸 수 없고, `{{secret:이름}}`으로 비밀 값을 넣을 수 있다 |
+| `env` | 없음 | 환경 변수 표. 키는 영문자·숫자·`_`이고 숫자로 시작하지 않는다. `HOME`·`XDG_CONFIG_HOME`·`XDG_DATA_HOME`·`XDG_STATE_HOME`·`XDG_RUNTIME_DIR`·`DEVBOX_INSTANCE`·`DEVBOX_RUN_ATTEMPT`·`DEVBOX_RUN_FOLDER`·`INVOCATION_ID`·`NOTIFY_SOCKET`·`LISTEN_FDS`·`LISTEN_PID`는 쓸 수 없다. 값에는 제어 문자를 쓸 수 없고, `{{secret:이름}}`으로 비밀 값을 넣을 수 있다 |
 | `target` | `"linux"` | `"linux"` 또는 `"windows"` |
 | `dependsOn` | 없음 | 먼저 실행할 작업·서비스 id. `depends_on`으로 써도 된다 |
 | `worktree` | 없음 | 실행할 작업 폴더. 없거나 `"main"`이면 저장소에서 실행한다. 그 밖에는 같은 프로젝트에서 작업 폴더가 있고 준비가 끝난, 닫히지 않은 에이전트 작업의 id다. 이때 `env`의 `DEVBOX_PORT`와 `portsHint`가 없으면 그 작업의 포트를 `DEVBOX_PORT`로 넘긴다 |
-| `secrets` | 없음 | 같은 이름의 환경 변수로 넘길 비밀 이름 |
+| `secrets` | 없음 | 같은 이름의 환경 변수로 넘길 비밀 이름. 개인 작업과 프로젝트 작업 모두 `DEVBOX_RUN_FOLDER`는 실행 폴더 확인용이라 환경 변수나 비밀 이름으로 쓸 수 없다. 개인 작업은 `env`와 `secrets`에 같은 이름을 둘 수 없다 |
 
 위 `env`·`worktree` 규칙은 대부분(빈 키, 키의 `=`, NUL 말고) 파일을 읽을 때가 아니라 실행을 시작할 때 확인한다. 맞지 않으면 그 실행을 시작하지 않는다.
 
