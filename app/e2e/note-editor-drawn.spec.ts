@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decodeFrame } from "../src/rpc/frame";
+import type { RowGroup } from "../src/rpc/gen/rpc";
 import { call, expect, test } from "./editor-page";
 import { Ime } from "./ime";
 import { test as withDaemon } from "./support";
@@ -473,14 +474,20 @@ withDaemon(
       "---\ntitle: 점검" + String(n).padStart(2, "0") + "\ndevbox-row: ops/r" + n + "\nday: 2026-12-30\n---\n";
     for (let i = 0; i < 55; i++) writeFileSync(join(folder, "row" + i + ".md"), row(i));
     const saved: unknown[] = [];
-    let reads = 0;
+    const changedDay = "2026-12-31";
+    let refreshed = false;
     let received = false;
     page.on("websocket", (socket) => {
       socket.on("framereceived", ({ payload }) => {
         if (typeof payload === "string" || payload[4] !== 0) return;
         const response = JSON.parse(new TextDecoder().decode(decodeFrame(payload).body));
         if (response.type !== "response") return;
-        if (response.result?.groups) reads++;
+        const groups: RowGroup[] | undefined = response.result?.groups;
+        if (
+          Array.isArray(groups) &&
+          groups.some((group) => group.rows?.some((item) => item.id === "r1" && item.cells.day?.value === changedDay))
+        )
+          refreshed = true;
         if (response.result?.key?.path === "ops.md" && response.result.text?.startsWith("앞에 새 글")) received = true;
       });
       socket.on("framesent", ({ payload }) => {
@@ -513,9 +520,9 @@ withDaemon(
       await page.keyboard.press("Control+a");
       await ime.type(word, { finish: false });
       if (!i) {
-        const before = reads;
-        writeFileSync(join(folder, "row1.md"), row(1) + "바깥 글");
-        await expect.poll(() => reads).toBeGreaterThan(before);
+        // Body-only edits do not invalidate a database. Wait for this field, even if another read races it.
+        writeFileSync(join(folder, "row1.md"), row(1).replace("2026-12-30", changedDay));
+        await expect.poll(() => refreshed).toBe(true);
       } else if (i === 1) {
         const rect = (await grid.boundingBox())!;
         await page.mouse.move(rect.x + 50, rect.y + 90);
