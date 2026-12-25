@@ -129,11 +129,12 @@
 
 | 기능 | 판정 | 비고 |
 |---|---|---|
-| 노트: vault 폴더(WSL, 기본 `~/notes`, Git 동기화 권장), Markdown, 폴더 트리, 태그, 위키링크·백링크, 템플릿, 이미지 붙여넣기, Mermaid, 살균된 미리보기 | 유지 | `knowledge-vault-engine`, `markdown` |
+| 노트: vault 폴더(WSL, 기본 `~/notes`, Git 동기화 권장)의 Markdown 파일. 편집·원문·읽기, 블록과 표 편집, 즐겨찾기·최근·폴더·태그, 하위 페이지, 위키링크·백링크, 템플릿, 이미지 붙여넣기, Mermaid, 살균된 미리보기 | 유지·확장 | §8.4 |
 | 자동 저장(1초 멈춤) + 복구 저널 + 외부 변경 비교 | 유지 | 문서 모델(§8.4) |
 | 일일 기록 + "오늘 한 일" 요약 삽입(활동·커밋·닫힌 에이전트 작업·실행 결과) (1.0.0에는 활동 합계가 없다 — [#661](https://github.com/jihoon22-lee/devbox/issues/661)). 요약은 PC 이름 소제목 아래에 넣는다 | 단순화 | 두 PC 동시 기록 충돌 방지 |
 | 빠른 캡처: 전역 단축키 → 작은 창 → inbox | 유지 | |
-| 노트에서 에이전트 작업 만들기(선택한 내용을 초기 지시문으로) | 신규 | S3 선택 과제 |
+| 노트에서 에이전트 작업 만들기(선택한 내용을 초기 지시문으로) | 신규 | 선택이 없으면 노트 전체에서 앞 64 KiB까지 |
+| 노트로 보내기, 관련 작업 연결 | 신규 | 로그와 대화의 글을 확인한 뒤 넣는다. 프로젝트·작업·실행 링크는 해당 화면만 연다 |
 | 활동 기록: Windows 전면 창(앱·제목) 수집, 동의·일시중지, 개인정보 규칙(fail-closed), idle 세션화, 프로젝트 귀속, 일·주 보기, 내보내기 | 유지 | `activity-engine` |
 | 통합 검색: 노트 + 프로젝트 코드 + 파일 이름, 저장된 검색, 제외 규칙. 진입점 둘(Ctrl+Shift+F 검색 탭, 편집기의 프로젝트 검색)이 같은 `search` crate를 쓴다 | 단순화 | `content-index-engine`, `search` |
 
@@ -533,7 +534,7 @@ topic!(pub AgentsChanged = "agents.changed", AgentChanged);
 ### 6.4 WebView
 
 - CSP: `default-src 'self'`.
-- 노트와 문서의 Markdown은 데몬에서 `pulldown-cmark` + `ammonia`로 살균한 HTML만 받는다.
+- 노트 [읽기]와 문서 미리보기는 데몬에서 `pulldown-cmark` + `ammonia`로 살균한 HTML을 받는다. 노트 [편집]은 CodeMirror가 글 자체에 장식과 위젯을 그린다. 본문 HTML은 넣지 않는다. 그림의 바이트를 읽고 다이어그램을 그릴 때는 세 화면이 같은 함수와 제한을 쓴다.
 - 대화 답변의 Markdown은 화면이 글에서 React 요소로만 그린다. 글 속의 HTML은 글자 그대로 보인다. 주소는 http·https만 앱 밖에서 열고, 원격 이미지는 불러오지 않는다.
 - Mermaid는 `securityLevel: "strict"`로 렌더한다. 원격 이미지는 막는다.
 
@@ -650,7 +651,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 | 터미널 | 목록: 조회 범위의 터미널(이름·폴더로 찾기). 칸: 셸(tmux 세션), 폴더 보기 | 새 터미널, 분할, 프로젝트 연결 바꾸기, 이 폴더 보기(읽기 전용 파일·변경), 분리 창, 검색, 선택을 변환 도구로 |
 | 실행 | 목록: 서비스·작업·예약·정의 없는 실행·컨테이너(Compose 묶음·단독, 범위가 프로젝트면 접힌 '다른 컨테이너')·사용자 서비스. 조회 범위(프로젝트·전체·미연결)는 목록만 바꾼다. 읽지 못한 프로젝트는 빈 곳으로 보이지 않고 목록 위에 까닭을 보인다. 목록 위 [작업 추가]·[시스템 상태]와 찾기·상태·유형 필터. 칸: 실행·컨테이너의 로그(가상 스크롤, 시각·스트림 열) + 위쪽 포트·자원 칩, 시스템 상태(포트·프로세스·사용자 서비스·WSL 리소스) | 시작·중지·재시작, 로그 검색·필터·소스 병합, 대화에 인용, 포트 열기·점유 종료, 문제 이동 |
 | 소스 | 목록 위 [파일 \| 변경 \| 브랜치] 전환. 칸: 파일마다 편집기, 프로젝트마다 Git 도구(비교·커밋 기록·브랜치·충돌 해결) | 파일 편집, stage/commit/push, 충돌 해결, 정리, 미리보기 |
-| 노트 | 목록: 폴더 트리 + 태그 + 활동(일·주). 칸: 편집기(미리보기 분할), 오른쪽 백링크(접기) | 새 노트, 일일 기록(Ctrl+Alt+D), 빠른 캡처, 노트에서 에이전트 작업 |
+| 노트 | 목록에 노트 찾기, 즐겨찾기·최근·폴더, 태그, 활동(일·주). 본문에 경로 줄, 편집·원문·읽기와 미리보기 분할, 목차와 백링크(좁은 칸에서는 아래) | 새 노트, 하위 페이지 추가, 일일 기록(Ctrl+Alt+D), 빠른 캡처, 에이전트 작업 만들기, 관련 작업 연결 |
 | 도구 | 목록: API 컬렉션 트리 · 웹훅 · 변환 도구 · 개발 환경 점검. 칸: 도구(요청 \| 응답 2분할, 칸 폭이 760px 미만이면 응답이 아래로, 요청 종류에 맞는 패널만) | 보내기(Ctrl+Enter), 저장, 코드 생성, 가져오기, 응답을 노트에 |
 | 검색(칸) | Ctrl+Shift+F로 열리는 통합 검색 탭(노트·코드·파일 이름) | 결과 열기, 저장된 검색 |
 | 설정(칸) | 일반·단축키·에이전트(도구 프로필·hook)·실행·노트·활동·비밀·앱 진단·정보 | 다시 설정, 지원 번들, 업데이트 |
@@ -706,6 +707,8 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
     - `editSeq`, `savedSeq`, `inflight{seq, baseRev}`, `journalSeq`
     - 문서별 `EditorState`(undo 포함), `policy`
   - **undo:** 문서를 바꿀 때 `view.setState()`로 그 문서의 `EditorState`로 전환한다. 텍스트만 교체하지 않는다(AU-K1).
+  - **노트 편집기**는 Markdown 하나를 쓴다. [편집]·[원문]은 같은 상태에서 `layerSlot`의 확장만 바꾼다. [읽기]에서도 편집기를 유지하며 체크 상자는 원문의 한 글자를 바꾼다. 보기와 접기는 글을 바꾸지 않는다. 편집 확장에서 오류가 나면 안전망이 그 노트만 같은 글의 [원문]으로 돌리고 저장을 이어 간다.
+  - **바깥 글**은 서로 떨어진 변경으로 나누어 한 번에 반영한다. 큰 변경은 같은 앞뒤를 빼고 가운데를 한 번에 바꾼다. 조합 중에는 변경을 보관하고 그동안 친 글에 맞춰 위치를 옮긴 뒤 조합이 끝나면 반영한다.
   - **`DocumentPolicy`:**
     - 저장: 노트는 1초 자동, 코드는 수동(설정 가능)
     - 저장 뒤: 노트는 링크 색인, 코드는 LSP `didSave`
@@ -754,6 +757,8 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 - 레지스트리 하나에 범위(전역·앱·섹션·터미널·편집기)와 함께 정의한다. 설정 화면에서 충돌을 검사한다.
 
 **IME**
+- 노트에서 조합 중에 누른 키는 뗄 때까지 블록 명령과 메뉴의 Enter·Tab에 쓰지 않는다. 글의 Enter·Backspace와 방향키는 입력기가 넘긴 대로 받는다. 표의 칸에서도 조합을 센다.
+- [편집]의 블록 키는 이동 Alt+↑↓, 복제 Shift+Alt+↑↓, 삭제 Ctrl+Shift+K, 목록 들여쓰기·내어쓰기 Tab·Shift+Tab, 할 일 전환 Ctrl+Enter, 블록 메뉴 메뉴 키·Shift+F10, 넣기 `/`, 접기·펴기 Ctrl+Shift+[·]다. 표 안에서는 칸의 키가 먼저다.
 - 지시를 쓰는 입력란의 Enter·Tab·Esc는 `composeKey` 하나가 정한다. 한 번 누름에 한 가지 일만 한다. 누른 채 되풀이되는 키는 보내지도 고르지도 않는다.
 - 조합을 끝내는 Enter는 글자만 확정한다. 조합 중에 누른 Ctrl+Enter는 `compositionend` 뒤 한 번 보낸다.
 - 에이전트 지시는 xterm이 아니라 작성란에서 받고 bracketed paste로 보낸다.
@@ -850,7 +855,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 | `observe` | 포트(`/proc/net/tcp*`)·프로세스(`/proc`)·사용자 systemd unit 목록(읽기 전용)·문제 추출·WSL 자원(PSI·meminfo·df)·로그 소스(파일 tail·컨테이너 로그) | `observe.port_list/processes/units/problems/system`, `logs.search/quote`(인용은 저장한 비밀 값과 알려진 토큰 형식만 가린다) | `observe.problems.changed` |
 | `lsp` | 서버 수명(프로젝트·언어별, 세션 0개부터 15분 유휴 종료), 메시지 단위 중계(데몬이 Content-Length 프레이밍을 벗기고 붙여 JSON 문자열을 주고받음, `@codemirror/lsp-client`의 `Transport`와 맞춤) + `publishDiagnostics` 엿보기, URI 권위, UTF-16 위치만 광고, 재시작 백오프(5분 3회 초과면 실패), 서버 감지·설치 명령. `/mnt/c`의 Windows 쪽 변경은 inotify가 감지하지 못함 | `lsp.open/close/servers/install` | 스트림, `lsp.restarted` |
 | `documents` | 문서 lease·읽기·저장(CAS·원자적 교체·mode/EOL/BOM 보존)·저널·rename·외부 변경 감시. 저널은 데이터 폴더(`<data>/journals/`)에만 둔다. 원자적 교체의 같은 폴더 임시 파일은 `.devbox-tmp-<난수>` 이름을 쓰고, 트리·감시·색인·링크 재작성에서 제외하며, 데몬 시작 때 1시간 넘은 것을 지운다(CV-F06) | `documents.claim/release/save/journal/rename` | `documents.changed` |
-| `notes` | vault·frontmatter·위키링크·백링크·템플릿·첨부·링크 재작성·일일 기록·살균 HTML | `notes.tree/daily/render/links/...` | `notes.changed` |
+| `notes` | vault·frontmatter·위키링크·백링크·템플릿·첨부·링크 재작성·일일 기록·살균 HTML·태그별 목록·되풀이해도 한 번만 넣기 | `notes.tree/daily/render/links/with_tag/insert_preview/insert/...` | `notes.changed` |
 | `search` | 노트 FTS5(`index.db`) + 코드 검색(`grep-searcher`·`ignore`) + 파일 이름, 저장된 검색 | `search.query/saved` | — |
 | `activity` | 이벤트 저장(묶어 쓰기), sessionizer(idle), 개인정보 규칙 검증·저장, 프로젝트 귀속, 요약·내보내기 | `activity.ingest/day/range/rules/summary` | `activity.changed` |
 | `api` | HTTP·GraphQL·WS·SSE·gRPC·MCP 실행, 환경·변수·비밀, 인증·쿠키·TLS, assertion·캡처, 실행기, 코드 생성, 가져오기, 기록 | `api.send/cancel/collections/import/codegen/...` | 스트림 |
@@ -899,7 +904,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 12. **확인한 상태로만 실행 (AR-F01):** 에이전트 병합·PR·폐기, Git push·pull·force push·브랜치 삭제, 프로세스 종료는 §5.2의 `expect`를 받는다. 확인 뒤 브랜치·HEAD·upstream이 바뀌었으면 `git.state_changed`로 거절하고 원격 ref를 바꾸지 않는다.
 13. **생성 결과와 조회 실패의 분리 (AR-F04·F15):** 생성 mutation이 성공하면 화면은 응답의 ID로 편집 상태를 바로 바꾼다. 이어지는 목록 조회 실패는 조회 오류로만 보이고, 저장 버튼을 다시 눌러도 같은 `clientRequestId`로 보내 새로 만들지 않는다. 열린 상세는 `*.changed` rev로 갱신한다(처음 읽은 값에 고정하지 않음).
 14. **API 초안과 결과 출처 (AR-F06·F07·F08):** 본문 종류(GraphQL·JSON·raw·form·multipart)와 gRPC (대상, 메서드)마다 초안을 메모리에 따로 둔다. 송신 snapshot과 파일 저장에는 활성 종류만 넣고 비밀 정화 규칙을 그대로 지킨다. 결과는 그것을 만든 요청(메서드·요청 ID)을 표시하고, 지금 편집기와 출처가 다르면 드러낸다. 컬렉션 요청은 "저장"(같은 파일 갱신)과 "새 요청으로 저장"을 나누고 dirty를 표시한다(AR U04).
-15. **텍스트 범위의 단위 (AR-F09):** 텍스트 안의 위치를 데몬과 화면 사이로 보낼 때는 UTF-16 code unit으로 보내고 필드 이름에 단위를 적는다(`*_utf16`). 변환 도구 정규식은 화면(TS)에서 실행한다. LSP는 UTF-16만 광고한다(§9 `lsp`).
+15. **텍스트 범위의 단위 (AR-F09):** 텍스트 안의 위치를 데몬과 화면 사이로 보낼 때는 UTF-16 code unit으로 보내고 필드 이름에 단위를 적는다(`*_utf16`). 노트 [읽기]의 표시 `data-at`·`data-task`도 UTF-16이다. 변환 도구 정규식은 화면(TS)에서 실행한다. LSP는 UTF-16만 광고한다(§9 `lsp`).
 16. **노트 제목 대체 (AR-F10):** frontmatter `title`이 없거나 공백뿐이면 색인·위키링크 해석의 제목은 파일 이름(확장자 제외)이다. 원본 노트는 고치지 않는다.
 17. **서비스 준비와 재시작 원인 (AR-F02):** 재시작 원인은 프로세스 종료뿐이고 `restart` 정책을 systemd가 그대로 따른다(`no`면 다시 띄우지 않음). 준비 상태는 `ports_hint` 포트 수신 관찰로만 정한다(`127.0.0.1`·`::1`·`0.0.0.0`·`::`). 서비스 의존 순서는 앞 서비스의 준비됨을 기다리고(기본 60초), 넘으면 뒤 서비스를 시작하지 않고 실패로 표시한다.
 18. **대화에 보내기:**
@@ -913,6 +918,10 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
    - 저장한 대화 ID로 연다. 도구가 다른 대화를 열거나 그 대화를 찾지 못하면 아무것도 보내지 않고 실패한다. 아직 쓰지 않은 대화만 새 대화로 바꿀 수 있다.
    - 앞의 도구가 살아 있으면 먼저 끝낸다. 끝났는지 알 수 없으면 새로 띄우지 않는다.
    - 폴더에 전에 보이지 않은 도구 설정 파일이 있으면 열기 전에 묻는다. 데몬이 스스로 여는 때도 같다.
+
+21. **보기만 한 노트**는 쓰지 않는다. 보기 전환·접기·너비 조절·커서 이동으로 파일의 바이트와 수정 시각이 바뀌거나 저널이 생기지 않는다.
+22. **편집 확장의 오류**가 나면 같은 글의 원문으로 돌아가고 저장이 이어진다.
+23. **노트에 넣기**는 같은 요청에 한 번만 쓴다. 결과를 모르면 다시 쓰지 않는다. 확인한 글이나 대상이 달라졌거나 비밀 값을 가릴 수 없으면 쓰지 않는다.
 
 ### 9.2 에이전트 작업 상태 기계
 
@@ -1040,7 +1049,8 @@ CV·AR이 확정한 v0.9.0 결함을 새 구조에서 어떻게 막는지 적는
 |---|---|---|---|
 | L1 | Rust 단위: 도메인 순수 로직, `mux` 라우팅, 이식한 기존 테스트 | Linux | 매 PR |
 | L2 | 데몬 통합: `DEVBOX_INSTANCE=test-<난수>`로 실제 git·tmux·systemd user에서 데몬을 띄워 RPC 시나리오 실행 | Linux(WSL·CI) | 매 PR |
-| L3 | 화면 E2E: Playwright(Chromium) + dev-gateway + 실제 데몬. 섹션당 대표 여정 3–5개, 병렬. 전체 40개 이하가 목표였으나 넘어서 지금 78개다. 새 기능은 여정 하나만 더하고 나머지는 L1·L2에서 본다 | Linux | 매 PR 전부 |
+| L3 | 화면 E2E 101개. Playwright(Chromium) + dev-gateway + 실제 데몬으로 여정을 검증한다. 별도로 측정할 때만 켜는 시험 9개가 있다 | Linux | 매 PR 전부(측정 제외) |
+| 브라우저 부품 시험 | 실제 Chromium에서 데몬 없이 노트 편집기만 띄워 키·조합·초점·선택·배치를 검증한다(141개) | Linux | 매 PR 전부 |
 | L4 | Windows: `crates/win` 단위 테스트, 앱 빌드, self-check | Windows CI | 태그, 수동 실행, `app/src-tauri/**`·`crates/win/**`를 바꾼 PR |
 | L5 | 에이전트 Windows CI 설치본 스모크 | Windows(WSL에서 절대 경로 PowerShell 호출) | S1부터 하위 프로젝트마다 PR 전 1회. 사용자 실사용은 기능 완성 뒤 기본, S2 뒤 선택적 조기 사용 |
 
