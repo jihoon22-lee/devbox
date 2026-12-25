@@ -94,7 +94,7 @@ test("agent_state_mark_matches_across_list_header_and_grid", async () => {
       {items.map((item) => (
         <div key={item.id}>
           <AgentRow task={item} selected={false} place="devbox" toolName="Claude Code" now={1000} />
-          <AgentHeader task={item} place="devbox" toolName="Claude Code" now={1000} />
+          <AgentHeader task={item} place="devbox" toolName="Claude Code" />
         </div>
       ))}
       <AgentGrid tasks={items} onOpen={() => {}} />

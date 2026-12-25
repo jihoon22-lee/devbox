@@ -25,7 +25,6 @@ test.each(["running", "idle", "closed"] as const)(
           }}
           place="family"
           toolName="Codex"
-          now={999999}
         />
       </RpcProvider>,
     );
@@ -65,7 +64,6 @@ test.each([
         task={{ ...task("a"), location, baseBranch, reason, projectId: null, workdir: "/srv/app", prompt: "p" }}
         place="~"
         toolName="Codex"
-        now={1}
       />
     </RpcProvider>,
   );
@@ -84,7 +82,7 @@ test("header shows raw overlapping token counters, fixed closed age and cleanup 
   };
   render(
     <RpcProvider client={wire.client}>
-      <AgentHeader task={item} place="fixture" toolName="Codex" now={999999} />
+      <AgentHeader task={item} place="fixture" toolName="Codex" />
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.requests("agents.usage")).toHaveLength(1));
@@ -111,7 +109,6 @@ function header(cleanupError: string) {
         task={{ ...task("a", "closed", 1000), closedHow: "merged", cleanupError }}
         place="fixture"
         toolName="Codex"
-        now={999999}
       />
     </RpcProvider>,
   );
@@ -233,7 +230,7 @@ test("no cleanup notice is shown when nothing was left behind", () => {
   const wire = new ProjectWire();
   render(
     <RpcProvider client={wire.client}>
-      <AgentHeader task={task("a", "closed", 1000)} place="fixture" toolName="Codex" now={999999} />
+      <AgentHeader task={task("a", "closed", 1000)} place="fixture" toolName="Codex" />
     </RpcProvider>,
   );
   expect(screen.queryByText(/정리하지 못한 항목/)).not.toBeInTheDocument();
@@ -255,7 +252,7 @@ test("cleanup notice links directly to agents settings for the task project exce
     };
     const { rerender } = render(
       <RpcProvider client={wire.client}>
-        <AgentHeader task={item} place="fixture" toolName="Codex" now={999999} />
+        <AgentHeader task={item} place="fixture" toolName="Codex" />
       </RpcProvider>,
     );
     await userEvent.click(screen.getByRole("button", { name: "정리 후보 보기" }));
@@ -264,7 +261,7 @@ test("cleanup notice links directly to agents settings for the task project exce
     expect(nav).toHaveBeenCalledOnce();
     rerender(
       <RpcProvider client={wire.client}>
-        <AgentHeader task={item} place="fixture" toolName="Codex" now={999999} popout />
+        <AgentHeader task={item} place="fixture" toolName="Codex" popout />
       </RpcProvider>,
     );
     expect(screen.queryByRole("button", { name: "정리 후보 보기" })).toBeNull();
@@ -273,21 +270,73 @@ test("cleanup notice links directly to agents settings for the task project exce
   }
 });
 
-test("elapsed time uses days and hours for long-running tasks", () => {
-  const wire = new ProjectWire();
-  render(
-    <RpcProvider client={wire.client}>
-      <AgentHeader
-        task={task("a", "running", 1000)}
-        place="fixture"
-        toolName="Codex"
-        now={1000 + 26 * 3600_000}
-        behind={0}
-      />
-    </RpcProvider>,
-  );
-  expect(screen.getByText("경과 1일 2시간")).toBeInTheDocument();
-  expect(screen.queryByText("뒤처짐 0")).not.toBeInTheDocument();
+describe("the time in the head", () => {
+  beforeEach(() => void vi.useFakeTimers({ now: 1_000_000 }));
+  afterEach(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    // First: the spies stand on the clocks of the fake timers.
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+  const show = (state: Parameters<typeof task>[1], createdMs: number) => {
+    const wire = new ProjectWire();
+    const node = (state: Parameters<typeof task>[1]) => (
+      <RpcProvider client={wire.client}>
+        <AgentHeader task={task("a", state, createdMs)} place="fixture" toolName="Codex" behind={0} />
+      </RpcProvider>
+    );
+    const view = render(node(state));
+    return { become: (next: Parameters<typeof task>[1]) => view.rerender(node(next)) };
+  };
+  const time = () => screen.getByText(/^경과/).textContent;
+  const pass = (ms: number) => act(async () => vi.advanceTimersByTime(ms));
+  const see = (value: "visible" | "hidden") =>
+    act(async () => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  test("uses days and hours for long tasks", () => {
+    show("idle", 1_000_000 - 26 * 3600_000);
+    expect(time()).toBe("경과 1일 2시간");
+    expect(screen.queryByText("뒤처짐 0")).not.toBeInTheDocument();
+  });
+
+  test.each(["preparing", "running"] as const)("goes on while the task is %s", async (state) => {
+    show(state, 1_000_000);
+    expect(time()).toBe("경과 0초");
+    await pass(7000);
+    expect(time()).toBe("경과 7초");
+    await pass(60_000);
+    expect(time()).toBe("경과 1분");
+  });
+
+  test("no clock runs when nothing runs or the window is hidden", async () => {
+    const set = vi.spyOn(window, "setInterval");
+    const clear = vi.spyOn(window, "clearInterval");
+    const clocks = () => {
+      const cleared = clear.mock.calls.map(([clock]) => clock as unknown);
+      return set.mock.results.filter(({ value }) => !cleared.includes(value)).length;
+    };
+    const chat = show("idle", 1_000_000);
+    await pass(5000);
+    expect(time()).toBe("경과 0초");
+    expect(clocks()).toBe(0);
+    chat.become("running");
+    await pass(3000);
+    expect(time()).toBe("경과 8초");
+    expect(clocks()).toBe(1);
+    await see("hidden");
+    expect(clocks()).toBe(0);
+    await pass(4000);
+    expect(time()).toBe("경과 8초");
+    // Seen again it is right at once.
+    await see("visible");
+    expect(time()).toBe("경과 12초");
+    chat.become("idle");
+    expect(clocks()).toBe(0);
+    await pass(9000);
+    expect(time()).toBe("경과 12초");
+  });
 });
 
 test("a cleanup stopped by a used folder names the users and sends the user to the list", () => {
@@ -315,7 +364,6 @@ test.each(["managed", "directory"] as const)(
           task={{ ...task("a", "closed", 1000), location, cleanupError: '{"code":"agents.folder_use_unknown"}' }}
           place="devbox"
           toolName="Codex"
-          now={999999}
         />
       </RpcProvider>,
     );
@@ -335,7 +383,6 @@ test.each([
         task={{ ...task("a", "closed", 1000), location, closedHow: "discarded" }}
         place="fixture"
         toolName="Codex"
-        now={999999}
       />
     </RpcProvider>,
   );

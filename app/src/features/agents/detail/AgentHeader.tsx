@@ -1,5 +1,6 @@
 import type { Methods } from "../../../rpc/gen/rpc";
 import { useRpcQuery } from "../../../rpc/query";
+import { useVisibleClock } from "../../../shell/visibility";
 import { Button } from "../../../ui";
 import { AgentStateMark } from "../AgentStateMark";
 import type { AgentTask } from "../model";
@@ -11,12 +12,18 @@ import s from "./Detail.module.css";
 import { openAgentPr } from "./links";
 import { TitleEditor } from "./TitleEditor";
 
+/** The clock runs only while the tool works in a window that is seen. */
+function Elapsed({ task }: { task: AgentTask }) {
+  useVisibleClock(task.state === "preparing" || task.state === "running" ? 1000 : false);
+  const end = task.closedMs ?? Date.now();
+  return <span>경과 {elapsed(Math.max(0, Math.floor((end - task.createdMs) / 1000)))}</span>;
+}
+
 export function AgentHeader({
   task,
   place,
   folder,
   toolName,
-  now,
   resource,
   behind,
   popout = false,
@@ -27,14 +34,12 @@ export function AgentHeader({
   /** A folder task's folder (`taskFolder`), named beside a linked project. */
   folder?: string;
   toolName: string;
-  now: number;
   resource?: Methods["agents.resources"]["result"]["items"][number];
   behind?: number;
   /** Shown in a popout window, where [같은 지시로 새 작업] is left out. */
   popout?: boolean;
 }) {
   const usage = useRpcQuery("agents.usage", { id: task.id });
-  const seconds = Math.max(0, Math.floor(((task.closedMs ?? now) - task.createdMs) / 1000));
   const tokens = usage.data ? usage.data.tokens : task.tokens;
   // A failed conversation's attention says the same as why it failed.
   const note = isChat(task) && task.state === "failed" ? undefined : attentionNote(task);
@@ -64,7 +69,7 @@ export function AgentHeader({
         <span>{toolName}</span>
       </div>
       <div className={s.metrics}>
-        <span>경과 {elapsed(seconds)}</span>
+        <Elapsed task={task} />
         {resource?.cpuPercent != null && <span>CPU {resource.cpuPercent.toFixed(1)}%</span>}
         {resource?.memoryBytes != null && <span>메모리 {(resource.memoryBytes / 1048576).toFixed(0)} MB</span>}
         <TokenMetrics tokens={tokens} truncated={usage.data?.truncated ?? task.tokensTruncated} />

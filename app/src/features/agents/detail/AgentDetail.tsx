@@ -178,7 +178,6 @@ export function AgentDetail({
         place={taskPlace(task, projects.data?.items, home)}
         folder={taskFolder(task, home)}
         toolName={toolLabel(data.profiles.data?.items, task.profile)}
-        now={data.now}
         resource={data.resources.get(id)}
         behind={data.stats.get(id)?.behind}
         popout={popout}
