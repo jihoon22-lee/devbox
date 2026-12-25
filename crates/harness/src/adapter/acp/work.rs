@@ -17,7 +17,7 @@ const MAX_ID: usize = 256;
 const MAX_LINE: usize = 4 * 1024;
 const UNNAMED: &str = "하위 작업";
 const NOT_ENDED: &str = "하위 작업을 따로 끝내지 못했습니다. 작업을 끝내면 함께 끝납니다.";
-const NOT_ALONE: &str = "이 예약만 따로 끝낼 수 없습니다. 답을 중단하거나 작업을 끝내면 예약과 배경 \
+const NOT_ALONE: &str = "이 예약만 따로 끝낼 수 없습니다. 답을 중단하거나 작업을 끝내면 예약과 도구가 띄운 \
                          명령이 모두 끝납니다. 따로 띄운 프로그램은 남을 수 있습니다.";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

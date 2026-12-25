@@ -17,7 +17,7 @@ const LOST_END: Duration = Duration::from_secs(60);
 /// How long nothing has to come after a turn of the tool was cancelled or refused.
 const CANCELLED: Duration = Duration::from_secs(2);
 const STOPPED_TOO: &str = "이 답을 멈추면서 하위 작업도 끝냈습니다.";
-const CANNOT: &str = "이 답만 따로 멈출 수 없어 도구를 끝냈습니다. 도구의 배경 작업도 함께 끝났습니다. \
+const CANNOT: &str = "이 답만 따로 멈출 수 없어 도구를 끝냈습니다. 도구가 띄운 작업도 함께 끝났습니다. \
      따로 띄운 프로그램은 남을 수 있습니다.";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]

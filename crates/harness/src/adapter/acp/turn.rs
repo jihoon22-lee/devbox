@@ -322,6 +322,8 @@ impl Session {
         } else {
             piece = piece.trim_start_matches('\n').to_owned();
             if !piece.is_empty() {
+                // Only seen when the first piece has the whole mark, as in every recording. Split
+                // over pieces it is shown as an answer, and the turn ends well.
                 if voice == Voice::Answer && self.part.trouble(&piece).is_some() {
                     cut_end(&mut piece, MAX_MESSAGE);
                     text.trouble = Some(piece);
