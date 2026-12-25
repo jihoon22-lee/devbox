@@ -176,3 +176,67 @@ fn a_title_alone_can_only_be_refused() {
         assert!(unnamed(call).complete, "{field}");
     }
 }
+
+#[test]
+fn a_call_without_a_name_says_its_title_and_where() {
+    use PermissionAction::{Files, Tool};
+    let drop = "DROP TABLE users";
+    let query = |title: &str| json!({"title": title, "rawInput": {"command": drop}});
+    let diff = json!([{"type": "diff", "path": "/w/a.txt", "newText": "x"}]);
+    let edit = |title: &str| json!({"title": title, "content": diff});
+    let at = |mut call: Value, paths: &[&str]| {
+        let paths = paths.iter().map(|path| json!({"path": path, "line": 3}));
+        call["locations"] = paths.collect();
+        call
+    };
+    let read = json!({"title": "Read", "rawInput": {"path": "a.txt"}});
+    for (call, action, subject, reason) in [
+        (
+            query("prod-db: execute"),
+            Tool,
+            drop,
+            Some("prod-db: execute"),
+        ),
+        (query("Run\u{202e}"), Tool, drop, Some("Run\\u{202e}")),
+        (query(drop), Tool, drop, None),
+        (query("TABLE"), Tool, drop, Some("TABLE")),
+        (query(" "), Tool, drop, None),
+        (json!({"rawInput": {"command": drop}}), Tool, drop, None),
+        (
+            edit("Undo the release"),
+            Files,
+            "",
+            Some("Undo the release"),
+        ),
+        (edit("a.txt"), Files, "", None),
+        // Where it is, when the card does not say it.
+        (
+            at(query("Clean"), &["/etc", "/w"]),
+            Tool,
+            drop,
+            Some("Clean\n경로: /etc\n경로: /w"),
+        ),
+        (
+            at(edit("Tidy"), &["a.txt", "/w/b.txt"]),
+            Files,
+            "",
+            Some("Tidy\n경로: /w/b.txt"),
+        ),
+        (
+            at(read, &["/w/a.txt", "/w/a"]),
+            Tool,
+            "Read\n{\n  \"path\": \"a.txt\"\n}",
+            Some("경로: /w/a"),
+        ),
+    ] {
+        let card = unnamed(call.clone());
+        assert_eq!(parts(&card), (action, subject, None, reason), "{call}");
+        assert!(card.complete, "{call}");
+    }
+    // Something is said of a place that cannot be read.
+    for places in [json!("/etc"), json!([{"line": 3}])] {
+        let mut call = query("Clean");
+        call["locations"] = places;
+        assert!(!unnamed(call).complete);
+    }
+}

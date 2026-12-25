@@ -275,10 +275,11 @@ impl Session {
             call,
             unreadable,
             texts,
+            places,
             options,
             ..
         } = permission;
-        let (ask, shown) = self.approval(&call, &texts);
+        let (ask, shown) = self.approval(&call, &texts, &places);
         let whole = shown && !unreadable;
         if self.part.own_options() {
             let offered = options.own.filter(|_| whole).unwrap_or_default();

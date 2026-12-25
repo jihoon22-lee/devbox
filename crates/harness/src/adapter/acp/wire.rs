@@ -318,6 +318,8 @@ pub(super) struct PermissionRequest {
     pub unreadable: bool,
     /// The texts of its `content`.
     pub texts: Vec<String>,
+    /// The paths of its `locations`, when it has no name.
+    pub places: Vec<String>,
     /// The `_meta` of its `toolCall`.
     pub meta: Option<Box<RawValue>>,
     pub options: Options,
@@ -370,11 +372,20 @@ pub(super) fn permission(params: Option<&RawValue>) -> PermissionRequest {
             _ => unreadable = true,
         }
     }
+    // Without a name what the call is has to be told by all the rest.
+    let places = call
+        .name
+        .is_none()
+        .then(|| optional::<Vec<Fields>>(&tool, "locations", &mut unreadable));
+    let places = places.flatten().unwrap_or_default();
+    let places: Vec<Option<String>> = places.iter().map(|place| field(place, "path")).collect();
+    unreadable |= places.contains(&None);
     PermissionRequest {
         options: Options::read(&params),
         call,
         unreadable,
         texts,
+        places: places.into_iter().flatten().collect(),
         meta: tool.get("_meta").cloned(),
     }
 }

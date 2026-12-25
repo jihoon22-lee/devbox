@@ -11,7 +11,12 @@ use std::mem::discriminant;
 
 impl Session {
     /// What the card asks, from this request alone, and whether that is all of it.
-    pub(super) fn approval(&self, call: &ToolCall, texts: &[String]) -> (ChatAsk, bool) {
+    pub(super) fn approval(
+        &self,
+        call: &ToolCall,
+        texts: &[String],
+        places: &[String],
+    ) -> (ChatAsk, bool) {
         let empty = Map::new();
         let input = call.input.as_ref().unwrap_or(&empty);
         let mut action = PermissionAction::Tool;
@@ -86,7 +91,10 @@ impl Session {
                         folder: place,
                         ..
                     } => {
-                        action = PermissionAction::Command;
+                        // A tool without a name may run it anywhere, not in a shell of this PC.
+                        if name.is_some() {
+                            action = PermissionAction::Command;
+                        }
                         folder = place;
                         subject = command;
                         !subject.is_empty()
@@ -114,6 +122,31 @@ impl Session {
             all && stands && (name.is_none() || call.input.is_some())
         };
         reason.extend(texts.iter().map(|text| visible(text)));
+        if call.name.is_none() {
+            let title = visible(call.title.as_deref().unwrap_or_default());
+            let places = places.iter().map(|place| visible(&self.file_of(place)));
+            for path in places {
+                let line = format!("경로: {path}");
+                let shown = reason
+                    .iter()
+                    .chain([&subject, &title])
+                    .any(|text| self.says(text, &path))
+                    || files.iter().any(|file| self.file_of(&file.path) == path)
+                    || folder.as_ref().is_some_and(|place| *place == path)
+                    || reason.contains(&line);
+                if !shown {
+                    reason.push(line);
+                }
+            }
+            // Only where it stands by itself: a word of a command says nothing of the tool.
+            let stands = subject == title
+                || subject.starts_with(&format!("{title}\n"))
+                || reason.contains(&title)
+                || files.iter().any(|file| file.path == self.file_of(&title));
+            if !title.trim().is_empty() && !stands {
+                reason.insert(0, title);
+            }
+        }
         let reason = reason.join("\n");
         let ask = ChatAsk::Permission {
             action,
@@ -133,6 +166,12 @@ impl Session {
         let named: BTreeSet<String> = changes.iter().map(|change| path(&change.path)).collect();
         let diffed: BTreeSet<String> = call.diffs.iter().map(|diff| path(&diff.path)).collect();
         named == diffed
+    }
+
+    /// Whether a word of `text` is this path.
+    fn says(&self, text: &str, path: &str) -> bool {
+        text.split(|c: char| c.is_whitespace() || "\"'`,;:()[]{}".contains(c))
+            .any(|word| !word.is_empty() && self.file_of(word) == path)
     }
 
     /// The file a path means, as far as its text says.
