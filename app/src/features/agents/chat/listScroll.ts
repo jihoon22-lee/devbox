@@ -23,8 +23,6 @@ const TEXT_MS = 5000;
 const SAME = 2;
 /** So much of a row is its head. */
 const HEAD = 32;
-/** What [맨 아래로] takes at the bottom of the list. */
-const END = 48;
 
 const FIELDS = "input, textarea, select, [contenteditable]";
 /** What changes the height of a row when it is pressed. */
@@ -487,7 +485,7 @@ export class ListScroll implements ListHandle {
     const { scrollTop, clientHeight } = this.box!;
     const answers = answersIn(row);
     const last = end - start > clientHeight && answers ? start + topIn(answers) : start;
-    return Math.min(Math.max(scrollTop, end + END - clientHeight), last);
+    return Math.min(Math.max(scrollTop, end - clientHeight), last);
   }
 
   /**

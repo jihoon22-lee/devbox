@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { at, box, expectHit, expectReach, inside } from "./boxes";
-import { pressAllow } from "./chatScreen";
+import { pressAllow, toEnd } from "./chatScreen";
 import { startChat, useWords } from "./measure";
 import { expect, type Stack, showScale, test } from "./support";
 
@@ -118,6 +118,13 @@ test("a conversation keeps its parts in the smallest window and in half a pane",
       const [field, button] = [await box(composer), await box(send)];
       expect(button.y, "[전송 예약] under the composer").toBeGreaterThanOrEqual(field.y + field.height - 0.5);
       if (low) {
+        // Leave the end deliberately. The way back must not cover a button as it scrolls into view.
+        await list.press("Home");
+        const end = toEnd(page);
+        await expect(end).toBeVisible();
+        await expectHit(end, "[맨 아래로]");
+        const view = await box(list);
+        expect((await box(end)).y, "[맨 아래로] below the messages").toBeGreaterThanOrEqual(view.y + view.height - 0.5);
         // The list is lower than the card: it scrolls to what does not fit.
         for (const [lines, draft] of Object.entries({ "one line": "한 줄", "three lines": "한 줄\n두 줄\n세 줄" })) {
           await composer.fill(draft);
