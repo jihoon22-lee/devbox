@@ -156,7 +156,7 @@ async fn round2_unreadable_live_dependency_blocks_only_its_own_start() {
         let row=recorded(&project,"damaged","db",RunState::Running,10);
         run_store::put(tx,&row)?;
         tx.execute("UPDATE runtime_runs SET body=json_remove(body,'$.start_limit_notified') WHERE id='damaged'",[])?;
-        assert!(run_store::live_services(tx,&project,None)?.is_empty());
+        assert!(run_store::live_services(tx, &RunOwner::of(Some(&project)), None)?.is_empty());
         Ok(())
     }).await.expect("owned live row");
     for (id, worktree) in [("queue", None), ("db", Some("elsewhere"))] {
