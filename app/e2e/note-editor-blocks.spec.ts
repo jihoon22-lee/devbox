@@ -273,6 +273,32 @@ test("a block is dragged to the line that is shown, and one undo brings it back"
   expect(await call(editor, "undoOnce")).toBe(lines(THREE).replace("¦", ""));
 });
 
+test("a drag ends the open syllable first, which then stands in the text once", async ({ editor }) => {
+  const { page, ime } = editor;
+  await editor.open("", { views: true });
+  // The block with the open syllable, and another one.
+  for (const [taken, to, want] of [
+    ["둘", "하나", "둘의¦⏎⏎하나⏎⏎셋⏎"],
+    ["셋", "하나", "셋⏎⏎하나⏎⏎둘의¦⏎"],
+  ] as const) {
+    await call(editor, "put", lines(THREE));
+    await ime.type("의", { finish: false });
+    const { ends } = await editor.read();
+    await takeHold(editor, taken);
+    expect((await editor.read()).ends, "a press alone leaves it open").toBe(ends);
+    await dragTo(editor, lineOf(editor, to), "upper");
+    await expect(drop(editor)).toBeVisible();
+    expect((await editor.read()).ends).toBe(ends + 1);
+    await page.mouse.up();
+    expect(await marked(editor)).toBe(want);
+    expect(await call(editor, "undoOnce")).toBe(lines("하나⏎⏎둘의⏎⏎셋⏎"));
+    await expect(page.locator(".cm-content")).toBeFocused();
+    await ime.type("가");
+    expect(await marked(editor)).toBe("하나⏎⏎둘의가¦⏎⏎셋⏎");
+  }
+  expect((await editor.read()).failed).toBe(0);
+});
+
 test("an item that is dragged out of its list goes to the end of the list", async ({ editor }) => {
   await editor.open("", { views: true });
   await call(editor, "put", lines("위⏎⏎1. 가⏎2. 나⏎   - 안⏎3. 다⏎⏎아래¦⏎"));

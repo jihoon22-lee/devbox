@@ -121,6 +121,19 @@ test("in a note that is only read by now nothing is done", () => {
   expect(say).not.toHaveBeenCalled();
 });
 
+test("while a syllable is open it says so, and the key that closed one is no reason to do nothing", () => {
+  const { view, choose, read, say } = menuOf("하나¦⏎⏎둘⏎", "둘");
+  const send = (event: Event) => view.contentDOM.dispatchEvent(event);
+  send(new CompositionEvent("compositionstart", { bubbles: true }));
+  choose(UP);
+  expect(read()).toBe("하나¦⏎⏎둘⏎");
+  expect(say.mock.calls).toEqual([[refusalText.composing, false]]);
+  send(new KeyboardEvent("keydown", { key: "Process", code: "KeyD", isComposing: true, bubbles: true }));
+  send(new CompositionEvent("compositionend", { bubbles: true }));
+  choose(UP);
+  expect(read()).toBe("둘⏎⏎하나¦⏎");
+});
+
 test("why a block cannot be moved is said when it is chosen", () => {
   const { items, choose, read, say } = menuOf("앞⏎⏎```⏎코드¦");
   expect(labels(items)).toEqual([UP, DOWN, "복제", "삭제"]);

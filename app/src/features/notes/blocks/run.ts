@@ -62,7 +62,10 @@ export function runBlock(
   seen?: SeenBlock,
 ): boolean {
   const { state } = view;
-  if (state.readOnly || composing(view) || heldSinceComposing(view)) return true;
+  const open = composing(view);
+  // The key that closes a syllable does nothing else. A menu and a handle are not called by it, and say why.
+  if (state.readOnly || (!seen && (open || heldSinceComposing(view)))) return true;
+  if (open) return refused(view, "composing");
   if (seen && state.facet(noteHost)?.docId() !== seen.docId) return refused(view, "changed");
   const unit = seen ? (seen.from > state.doc.length ? null : unitAt(state, seen.from)) : selected(state);
   if (unit === "unread" || unit === "many") return refused(view, unit);

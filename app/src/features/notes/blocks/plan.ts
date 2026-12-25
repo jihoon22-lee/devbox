@@ -15,6 +15,7 @@ export type Refusal =
   | "many"
   | "changed"
   | "unread"
+  | "composing"
   | "differs"
   | "still";
 /** `at`: where the block is that was put in somewhere. Without it, it is where its first line has gone. */
@@ -31,6 +32,7 @@ export const refusalText: Record<Exclude<Refusal, "still">, string> = {
   many: "블록 하나에서만 할 수 있습니다. 선택을 줄여 주세요.",
   changed: "블록의 글이 바뀌었습니다. 다시 선택해 주세요.",
   unread: "노트를 아직 읽는 중입니다. 잠시 뒤 다시 해 주세요.",
+  composing: "글자를 입력하는 중이라 바꾸지 않았습니다. 입력을 마치고 다시 해 주세요.",
   differs: "다른 글의 뜻이 달라져 바꾸지 않았습니다. 원문에서 고쳐 주세요.",
 };
 

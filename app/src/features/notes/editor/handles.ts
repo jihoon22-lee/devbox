@@ -1,9 +1,10 @@
 /** The handle on the left of the block under the pointer: a press opens the block's menu, a drag moves the block. */
 import type { EditorState, Extension } from "@codemirror/state";
 import { BlockType, type EditorView, type PluginValue, type ViewUpdate } from "@codemirror/view";
+import { composing, quiet, whenQuiet } from "../../documents/composition";
 import { moveTo } from "../blocks/move";
 import type { Planned } from "../blocks/plan";
-import { blockItems, runBlock, type SeenBlock, seenNow } from "../blocks/run";
+import { blockItems, refused, runBlock, type SeenBlock, seenNow } from "../blocks/run";
 import { siblings, type Unit, unitAt } from "../blocks/unit";
 import { textStart } from "./caret";
 import { later, noteHost, on, plugin } from "./guard";
@@ -49,6 +50,13 @@ function blockAt(state: EditorState, pos: number): Unit | null {
   return unit && unit !== "unread" && unit.kind !== "front" ? unit : null;
 }
 
+/** Leaves the field with an open syllable and comes back. The browser closes the syllable, and the text keeps it. */
+function closeSyllable() {
+  const field = document.activeElement as HTMLElement | null;
+  field?.blur();
+  field?.focus({ preventScroll: true });
+}
+
 interface Press {
   pointer: number;
   /** Where it began. */
@@ -58,7 +66,9 @@ interface Press {
   now: number;
   unit: Unit;
   seen: SeenBlock;
-  /** From when it is a drag: what the block can go in front of. */
+  /** It has gone further than a press does. */
+  drags: boolean;
+  /** What the block can go in front of. Not while a syllable is open: the text may change when it closes. */
   among: Unit[] | null;
   /** What a release does at each boundary that the pointer came to: the first is above all of `among`. */
   plans: Map<number, Planned>;
@@ -139,6 +149,7 @@ class Handle implements PluginValue {
       now: event.clientY,
       unit,
       seen: seenNow(view.state, unit),
+      drags: false,
       among: null,
       plans: new Map(),
       at: 0,
@@ -147,13 +158,21 @@ class Handle implements PluginValue {
         on<PointerEvent>(view, document, "pointermove", (event) => this.move(event)),
         on<PointerEvent>(view, document, "pointerup", (event) => this.release(event)),
         on<PointerEvent>(view, document, "pointercancel", () => this.stop()),
-        on<KeyboardEvent>(view, document, "keydown", ({ key }) => {
-          // The last two open the menu of the block with the cursor.
-          if (key === "Escape" || key === "ContextMenu" || key === "F10") this.stop();
-        }),
+        // Before the editor, to which Esc means other things.
+        on<KeyboardEvent>(view, document, "keydown", (event) => this.key(event), true),
         on(view, window, "blur", () => this.stop()),
       ],
     };
+  }
+
+  private key(event: KeyboardEvent) {
+    const { key } = event;
+    // The last two open the menu of the block with the cursor.
+    if (key !== "Escape" && key !== "ContextMenu" && key !== "F10") return;
+    this.stop();
+    if (key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
   }
 
   /** Ends the press, and with it a drag. The block stays where it is. */
@@ -173,25 +192,37 @@ class Handle implements PluginValue {
     // The release was not heard, or came with another button still down.
     if (!(event.buttons & 1)) return this.stop();
     press.now = event.clientY;
-    if (!press.among) {
+    if (!press.drags) {
       if (Math.hypot(event.clientX - press.x, event.clientY - press.y) <= SLACK) return;
-      press.among = siblings(view.state, press.unit);
-      if (!press.among.length) press.plans.set(0, { refused: "unread" });
+      press.drags = true;
+      const begin = () => this.begin(press);
+      if (quiet(view)) return begin();
+      if (composing(view)) closeSyllable();
+      press.ends.push(whenQuiet(view, () => later(view, begin)));
     }
     this.aim();
     if (!press.scrolls) this.scroll();
+  }
+
+  private begin(press: Press) {
+    if (this.press !== press) return;
+    press.among = siblings(this.view.state, press.unit);
+    if (!press.among.length) press.plans.set(0, { refused: "unread" });
+    this.aim();
+    this.scroll();
   }
 
   private release(event: PointerEvent) {
     const { press, view, grip } = this;
     if (press?.pointer !== event.pointerId) return;
     this.stop();
-    const { among, plans, at, unit, seen } = press;
-    if (!among) {
+    const { drags, among, plans, at, unit, seen } = press;
+    if (!drags) {
       const { left, bottom } = grip.getBoundingClientRect();
       view.state.facet(noteHost)?.menu({ x: left, y: bottom }, blockItems(view, unit));
       return;
     }
+    if (!among) return void refused(view, "composing");
     const plan = plans.get(at);
     // Made again for the selection there is now.
     if (plan)

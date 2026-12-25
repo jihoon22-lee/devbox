@@ -1,8 +1,10 @@
+import { defaultKeymap } from "@codemirror/commands";
 import { forceParsing } from "@codemirror/language";
 import { Compartment, EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorView, keymap } from "@codemirror/view";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { MenuItem } from "../../../ui";
+import { watchComposition } from "../../documents/composition";
 import { moveTo } from "../blocks/move";
 import { refusalText } from "../blocks/plan";
 import { inLine, lines } from "../blocks/test-notes";
@@ -34,14 +36,17 @@ function mount(note: string, { readOnly = false, parsed = true } = {}) {
   const say = vi.fn();
   const leave = vi.fn();
   const sent = vi.fn();
+  const tab = vi.fn(() => true);
   let docId = "note";
   const view = new EditorView({
     parent: document.body,
     state: EditorState.create({
       doc: lines(note),
       extensions: [
+        watchComposition,
         guard,
         language,
+        keymap.of([{ key: "Tab", run: tab }, ...defaultKeymap]),
         noteHost.of({ docId: () => docId, leave, follow() {}, say, menu }),
         locked.of(EditorState.readOnly.of(readOnly)),
         handles,
@@ -61,6 +66,7 @@ function mount(note: string, { readOnly = false, parsed = true } = {}) {
     say,
     leave,
     sent,
+    tab,
     text: () => inLine(view.state.doc.toString()),
     other: () => void (docId = "other"),
   };
@@ -283,6 +289,70 @@ test.each(OUT)("%s ends a drag, and the block stays where it is", async (_, end)
   expect(mounted.text()).toBe(after);
   expect(mounted.menu).not.toHaveBeenCalled();
   expect(mounted.leave).not.toHaveBeenCalled();
+});
+
+/** The browser ends the composition when the editor loses the focus. Here only when `ends`. */
+function compose({ view }: Mounted, ends: boolean) {
+  const send = (type: string) => view.contentDOM.dispatchEvent(new CompositionEvent(type, { bubbles: true }));
+  view.focus();
+  send("compositionstart");
+  if (ends) view.contentDOM.addEventListener("blur", () => send("compositionend"), { once: true });
+}
+const beat = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+test("a drag begins when the syllable that was open is closed", async () => {
+  const mounted = mount("하나⏎⏎둘⏎⏎셋⏎");
+  const { view, say, text } = mounted;
+  compose(mounted, true);
+  drag(mounted, "셋", "하나");
+  expect(moveTo).not.toHaveBeenCalled();
+  await beat();
+  await shown(view);
+  expect(line(view).hidden).toBe(false);
+  expect(view.hasFocus).toBe(true);
+  release();
+  expect(text()).toBe("셋⏎⏎하나⏎⏎둘⏎");
+  expect(say).not.toHaveBeenCalled();
+});
+
+test("a release while a syllable is still open says why nothing moved", async () => {
+  const mounted = mount("하나⏎⏎둘⏎⏎셋⏎");
+  const { view, say, menu, text } = mounted;
+  compose(mounted, false);
+  drag(mounted, "셋", "하나");
+  await beat();
+  await shown(view);
+  expect(line(view).hidden).toBe(true);
+  release();
+  expect(say.mock.calls).toEqual([[refusalText.composing, false]]);
+  // Another one begun during the drag.
+  view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+  await beat();
+  drag(mounted, "셋", "하나");
+  compose(mounted, false);
+  release();
+  expect(say).toHaveBeenCalledTimes(2);
+  expect(text()).toBe("하나⏎⏎둘⏎⏎셋⏎");
+  expect(menu).not.toHaveBeenCalled();
+});
+
+test("the Esc that ends a press or a drag is not one for the editor", () => {
+  const mounted = mount("하나⏎⏎둘⏎");
+  const { view, tab } = mounted;
+  view.dispatch({ selection: { anchor: 0, head: 2 } });
+  const down = (key: string, keyCode: number) =>
+    view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key, keyCode, bubbles: true, cancelable: true }));
+  for (const hold of [() => press(mounted, "둘"), () => drag(mounted, "둘", "하나")]) {
+    hold();
+    expect(down("Escape", 27), "kept").toBe(false);
+    expect(view.state.selection.main).toMatchObject({ from: 0, to: 2 });
+    release();
+  }
+  down("Tab", 9);
+  expect(tab).toHaveBeenCalledTimes(1);
+  // After that it is the editor's again.
+  down("Escape", 27);
+  expect(view.state.selection.main.empty).toBe(true);
 });
 
 test("a press that ends before its release opens no menu", () => {
