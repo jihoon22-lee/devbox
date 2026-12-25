@@ -306,6 +306,25 @@ describe("what is under the line", () => {
     }
   });
 
+  test.each([
+    ["a code block", `\`\`\`\n${lines(41)}\n\`\`\``, ["모두 보기 (41줄)"]],
+    ["a table", `| a |\n|---|\n${lines(2300, "| ")}\n`, ["2,000줄 더 보기", "모두 보기"]],
+  ])("[모두 보기] of %s leaves its focus to the row", (_, text, presses) => {
+    render(
+      <article data-row="1" tabIndex={-1}>
+        {tree({ kind: "answer", text, questions: [] }, files(), {})}
+      </article>,
+    );
+    for (const name of presses) {
+      const more = screen.getByRole("button", { name });
+      more.focus();
+      fireEvent.click(more);
+      // It is there as long as there is more to show.
+      expect(name === presses.at(-1) ? screen.getByRole("article") : more).toHaveFocus();
+    }
+    expect(screen.queryByRole("button", { name: /보기/ })).not.toBeInTheDocument();
+  });
+
   test("a row that is taken off and drawn again is still open", () => {
     const view = draw(changes([file("a.ts", "+a"), file("b.ts", "+b")]));
     press();

@@ -1,6 +1,6 @@
 import type { SyntaxNode } from "@lezer/common";
 import { memo, useMemo } from "react";
-import { Button } from "../../../../ui";
+import { MoreButton } from "../CardButton";
 import { cutText } from "../chatText";
 import { useOpened } from "../opened";
 import { type Draw, inline } from "./inline";
@@ -160,9 +160,9 @@ export function TableBlock({
           {open ? (
             <span>전체는 답변이 끝난 뒤에 볼 수 있습니다</span>
           ) : (
-            <Button size="sm" data-more onClick={() => setShown(shown + Math.min(remaining, STEP))}>
+            <MoreButton onClick={() => setShown(shown + Math.min(remaining, STEP))}>
               {remaining > STEP ? "2,000줄 더 보기" : "모두 보기"}
-            </Button>
+            </MoreButton>
           )}
         </div>
       )}

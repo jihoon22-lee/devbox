@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef } from "react";
+import { createContext, type ReactNode, useContext, useLayoutEffect, useRef } from "react";
 import { Button, type ButtonProps } from "../../../ui/Button";
 import { ignoreHeld } from "./useHeadSaid";
 
@@ -13,6 +13,16 @@ export function useLeavingButton(stay = false) {
     };
   }, [stay]);
   return button;
+}
+
+/** Shows what was left out, and goes away once nothing is. The list keeps the place of what is read. */
+export function MoreButton({ onClick, children }: { onClick(): void; children: ReactNode }): ReactNode {
+  const button = useLeavingButton(true);
+  return (
+    <Button ref={button} size="sm" data-more onClick={onClick}>
+      {children}
+    </Button>
+  );
 }
 
 /** What the ids of a card's title and of what it is about begin with. */

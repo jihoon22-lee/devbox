@@ -1,6 +1,7 @@
 import type { Parser, Tree } from "@lezer/common";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../../../../ui";
+import { MoreButton } from "../CardButton";
 import { CutMark } from "../CutMark";
 import { cutText } from "../chatText";
 import { useOpened } from "../opened";
@@ -152,9 +153,7 @@ export function CodeBlock({ info, code, open, keep }: { info: string; code: stri
       {folded && (
         <>
           <CutMark>{cutText("처음", FOLDED, lines.length - FOLDED)}</CutMark>
-          <Button size="sm" data-more onClick={() => setExpanded(true)}>
-            모두 보기 ({lines.length}줄)
-          </Button>
+          <MoreButton onClick={() => setExpanded(true)}>모두 보기 ({lines.length}줄)</MoreButton>
         </>
       )}
     </div>

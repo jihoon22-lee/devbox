@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import type { ChatOutput } from "../../../../rpc/gen/rpc";
-import { Button } from "../../../../ui";
-import { useLeavingButton } from "../CardButton";
+import { MoreButton } from "../CardButton";
 import s from "../Chat.module.css";
 import { CutMark } from "../CutMark";
 import { leftOutText, openTail } from "../chatText";
@@ -24,16 +23,12 @@ export function TextHead({ label, copy }: { label: string; copy?: string }): Rea
   );
 }
 
-/** Shows the lines that were left out, and goes away. `cut`: what a copy says in its place. */
+/** Shows the lines that were left out. `cut`: what a copy says in its place. */
 export function More({ lines, cut, onClick }: { lines: number; cut: string; onClick(): void }): ReactNode {
-  // The list keeps the place of what is read.
-  const button = useLeavingButton(true);
   return (
     <>
       <CutMark>{cut}</CutMark>
-      <Button ref={button} size="sm" data-more onClick={onClick}>
-        모두 보기 ({lines}줄)
-      </Button>
+      <MoreButton onClick={onClick}>모두 보기 ({lines}줄)</MoreButton>
     </>
   );
 }
