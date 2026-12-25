@@ -280,6 +280,10 @@ test("a definition that is not changed says what is wrong and in which line", ()
       { kind: "unknown_name", at: "views[0].columns[2]", found: "담당" },
       '없는 속성이나 선택지를 가리킵니다: `views[0].columns[2]` "담당"',
     ],
+    [
+      { kind: "limit", at: "devbox-db", found: "768 KiB" },
+      "데이터베이스 정의가 한 페이지에 들어가지 않습니다(768 KiB). 속성이나 선택지를 줄여 주세요.",
+    ],
     [{ kind: "limit", at: "fields", found: "65개(64개까지)" }, "한도를 넘었습니다: `fields` 65개(64개까지)"],
     [{ kind: "limit", line: 4, found: "33겹(32겹까지)" }, "한도를 넘었습니다: 33겹(32겹까지) (4번째 줄)"],
     [{ kind: "same_id", paths: ["a.md", "b.md"] }, "같은 ID의 데이터베이스가 또 있습니다."],

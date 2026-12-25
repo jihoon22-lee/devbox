@@ -78,15 +78,10 @@ impl NotesService {
             },
         };
         let id = read.record.id.clone();
-        let rows = match &id {
-            Some(id) => self.rows(id).await?,
-            None => Vec::new(),
-        };
         let (definition, problem) = match read.record.found {
             Ok(definition) => (Some(definition), None),
             Err(problem) => (None, Some(problem)),
         };
-        let total = rows.len() as u32;
         let view = definition.as_ref().and_then(|definition| {
             let asked = definition.views.iter();
             let asked = asked
@@ -104,23 +99,28 @@ impl NotesService {
             definition: definition.clone(),
             problem,
             groups: Vec::new(),
-            count: match &definition {
-                Some(_) => total,
-                None => 0,
-            },
-            total,
+            count: 0,
+            total: 0,
             incomplete,
         };
         match (view, cursor) {
             (Some((definition, view)), None) => {
-                self.first_page(&mut answer, rev, definition, view, rows)
+                self.first_page(&mut answer, rev, definition, view).await?
             }
             (Some((definition, view)), Some(cursor)) => {
-                self.next_page(&mut answer, cursor, definition, view, rows)?
+                self.next_page(&mut answer, cursor, definition, view)
+                    .await?
             }
             // The view whose pages these were is gone.
             (None, Some(_)) => return Err(NotesError::StaleCursor.into()),
-            (None, None) => {}
+            (None, None) => {
+                if let Some(id) = &answer.id {
+                    answer.total = self.rows(id).await?.len() as u32;
+                    if definition.is_some() {
+                        answer.count = answer.total;
+                    }
+                }
+            }
         }
         // The rows were read: they are of this version only if it still is the one.
         if p.cursor.is_some() && self.s.databases_rev.load(Ordering::SeqCst) != rev {
@@ -341,8 +341,12 @@ impl NotesService {
 
     pub(crate) async fn rows(&self, database: &str) -> R<Vec<IndexedRow>> {
         let templates = &self.s.settings.templates_folder;
-        let rows = self.s.index.rows_of(templates, database.into()).await;
-        rows.internal("read note index")
+        let rows = self
+            .s
+            .index
+            .view_rows(templates, database.into(), Vec::new(), None)
+            .await;
+        Ok(rows.internal("read note index")?.1)
     }
 
     /// What was asked by ID may have been written and not indexed: the index gets it

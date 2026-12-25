@@ -235,6 +235,14 @@ pub(crate) fn read_page(text: &str) -> Page {
                 fields,
                 views,
             };
+            if serde_json::to_vec(&definition)
+                .is_ok_and(|bytes| bytes.len() > crate::tree::PAGE_BYTES)
+            {
+                return Page::Problem {
+                    id: Some(definition.id),
+                    problem: page_limit(Some(opened)),
+                };
+            }
             Page::Ready {
                 json,
                 definition,
@@ -258,6 +266,16 @@ pub(crate) fn read_page(text: &str) -> Page {
                 },
             }
         }
+    }
+}
+
+pub(crate) fn page_limit(line: Option<u32>) -> DefinitionProblem {
+    DefinitionProblem {
+        kind: ProblemKind::Limit,
+        at: Some("devbox-db".into()),
+        line,
+        found: Some(format!("{} KiB", crate::tree::PAGE_BYTES / 1024)),
+        paths: Vec::new(),
     }
 }
 

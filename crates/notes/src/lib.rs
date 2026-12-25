@@ -153,6 +153,8 @@ mod database_missing_tests;
 #[cfg(test)]
 mod database_query_tests;
 #[cfg(test)]
+mod database_review_tests;
+#[cfg(test)]
 mod database_view_tests;
 #[cfg(test)]
 mod definition_edit_tests;

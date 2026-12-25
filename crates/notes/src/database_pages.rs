@@ -12,6 +12,7 @@ use crate::definition::{Definition, Field, View};
 use crate::service::{MAX_ROWS, NotesService};
 use crate::tree::{PAGE_BYTES, TTL_MS};
 use crate::{NotesError, R};
+use devbox_protocol::Internal;
 
 /// Orders kept for the pages of views.
 const KEEP: usize = 8;
@@ -142,15 +143,33 @@ fn used<'a>(definition: &'a Definition, view: &'a View) -> (Vec<&'a Field>, BTre
 }
 
 impl NotesService {
-    pub(crate) fn first_page(
+    async fn page_rows(
+        &self,
+        answer: &mut DatabaseView,
+        definition: &Definition,
+        fields: &[&Field],
+        paths: Option<Vec<String>>,
+    ) -> R<Vec<IndexedRow>> {
+        let keys = fields.iter().map(|f| f.key.clone()).collect();
+        let templates = &self.s.settings.templates_folder;
+        let (total, rows) = self
+            .s
+            .index
+            .view_rows(templates, definition.id.clone(), keys, paths)
+            .await
+            .internal("read note index")?;
+        answer.total = total;
+        Ok(rows)
+    }
+    pub(crate) async fn first_page(
         &self,
         answer: &mut DatabaseView,
         rev: u64,
         definition: &Definition,
         view: &View,
-        rows: Vec<IndexedRow>,
-    ) {
+    ) -> R<()> {
         let (fields, shown) = used(definition, view);
+        let rows = self.page_rows(answer, definition, &fields, None).await?;
         let rows = rows.into_iter().map(|row| type_row(&fields, row)).collect();
         let groups = arrange(definition, view, rows);
         answer.count = groups.iter().map(|(_, rows)| rows.len() as u32).sum();
@@ -166,7 +185,10 @@ impl NotesService {
             })
             .collect();
         // What the definition and the groups take is not there for rows.
-        let mut left = PAGE_BYTES.saturating_sub(size(answer));
+        let Some(mut left) = PAGE_BYTES.checked_sub(size(answer)) else {
+            too_large(answer);
+            return Ok(());
+        };
         let limit = (MAX_ROWS / groups.len().max(1)).max(1);
         let (mut full, mut any, mut more) = (false, false, false);
         // What a group did not send, for the order.
@@ -184,6 +206,10 @@ impl NotesService {
             group.next_cursor = (taken < all).then(|| cursor(n, taken));
             more |= taken < all;
             after.push((option, unfit, rows));
+        }
+        if size(answer) > PAGE_BYTES {
+            too_large(answer);
+            return Ok(());
         }
         if more {
             let key = Key {
@@ -207,15 +233,15 @@ impl NotesService {
                 groups,
             });
         }
+        Ok(())
     }
 
-    pub(crate) fn next_page(
+    pub(crate) async fn next_page(
         &self,
         answer: &mut DatabaseView,
         cursor: Cursor,
         definition: &Definition,
         view: &View,
-        rows: Vec<IndexedRow>,
     ) -> R<()> {
         if cursor.definition != definition.rev || cursor.view != view.id {
             return Err(NotesError::StaleCursor.into());
@@ -234,6 +260,10 @@ impl NotesService {
         answer.count = order.iter().map(|(_, paths)| paths.len() as u32).sum();
 
         let (fields, shown) = used(definition, view);
+        let wanted = rest.iter().take(MAX_ROWS).cloned().collect();
+        let rows = self
+            .page_rows(answer, definition, &fields, Some(wanted))
+            .await?;
         let mut by_path: BTreeMap<String, IndexedRow> = rows
             .into_iter()
             .map(|row| (row.path.clone(), row))
@@ -266,13 +296,28 @@ impl NotesService {
             rows: Vec::new(),
             next_cursor: Some(text(paths.len())),
         }];
-        let mut left = PAGE_BYTES.saturating_sub(size(answer));
+        let Some(mut left) = PAGE_BYTES.checked_sub(size(answer)) else {
+            too_large(answer);
+            return Ok(());
+        };
         let mut found = found.into_iter();
         let (rows, _) = page(&mut found, &shown, MAX_ROWS, &mut left, true);
         let taken = cursor.offset + rows.len();
         let group = &mut answer.groups[0];
         group.rows = rows;
         group.next_cursor = (taken < paths.len()).then(|| text(taken));
+        if size(answer) > PAGE_BYTES {
+            too_large(answer);
+        }
         Ok(())
     }
+}
+
+/// A header with its groups and even one row must fit in the response.
+fn too_large(answer: &mut DatabaseView) {
+    answer.definition = None;
+    answer.view = None;
+    answer.groups.clear();
+    answer.count = 0;
+    answer.problem = Some(crate::definition::page_limit(None));
 }

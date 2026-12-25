@@ -97,6 +97,8 @@ const definitionSentence = ({ kind, at, found }: DefinitionProblem): string => {
     case "unknown_name":
       return `없는 속성이나 선택지를 가리킵니다:${place} "${found}"`;
     case "limit":
+      if (at === "devbox-db")
+        return `데이터베이스 정의가 한 페이지에 들어가지 않습니다(${found}). 속성이나 선택지를 줄여 주세요.`;
       return `한도를 넘었습니다:${place} ${found}`;
     // The screen that lists `paths` says which ones.
     case "same_id":

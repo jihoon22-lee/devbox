@@ -422,6 +422,23 @@ async fn a_shell_client_cannot_change_a_row() {
         let saved = std::fs::read_to_string(vault.join("r.md")).expect("note");
         assert_eq!(saved, row, "{kind:?}");
     }
+    for member in ["value", "was"] {
+        let mut malformed = params.clone();
+        malformed["change"]
+            .as_object_mut()
+            .expect("change")
+            .remove(member);
+        let reply = renderer(&d, "notes.row_update", malformed).await;
+        assert!(
+            matches!(reply, ServerMessage::Response { error: Some(_), .. }),
+            "{reply:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(vault.join("r.md")).expect("unchanged"),
+            row
+        );
+    }
+    let mut clear = params.clone();
     let reply = renderer(&d, "notes.row_update", params).await;
     let ServerMessage::Response {
         error: None,
@@ -436,6 +453,17 @@ async fn a_shell_client_cannot_change_a_row() {
     assert_eq!(updated, expected);
     let saved = std::fs::read_to_string(vault.join("r.md")).expect("note");
     assert_eq!(saved, row.replace("old", "new"));
+    clear["change"]["was"] = json!("new");
+    clear["change"]["value"] = Value::Null;
+    let reply = renderer(&d, "notes.row_update", clear).await;
+    assert!(
+        matches!(reply, ServerMessage::Response { error: None, .. }),
+        "{reply:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(vault.join("r.md")).expect("cleared"),
+        row.replace("old", "")
+    );
 }
 
 #[tokio::test]

@@ -89,11 +89,11 @@ impl NotesService {
             let mut seen = std::collections::HashSet::new();
             let (mut fresh, mut bodies) = (Vec::new(), Vec::new());
             for rel in scan.files {
-                seen.insert(rel.clone());
                 let Some((hash, text)) = vault::read_note(&vault, &rel) else {
                     incomplete = true;
                     continue;
                 };
+                seen.insert(rel.clone());
                 if known.get(&rel) == Some(&hash) {
                     continue;
                 }
@@ -109,6 +109,18 @@ impl NotesService {
         told.incomplete = incomplete;
         // Before any note leaves the index: the tree must not call itself whole without it.
         told.flipped = incomplete && self.mark_tree(|tree| tree.scanned = false);
+        // Remove failed reads before making any new batch visible.
+        if !removed.is_empty() {
+            self.s.sink.removed(removed.clone()).await;
+        }
+        let (gone, databases) = self
+            .s
+            .index
+            .remove(removed)
+            .await
+            .internal("write note index")?;
+        told.paths.extend(gone);
+        told.databases |= databases;
         let mut fresh = fresh;
         let mut bodies = bodies;
         while !fresh.is_empty() {
@@ -135,17 +147,6 @@ impl NotesService {
                 self.changed(told);
             }
         }
-        if !removed.is_empty() {
-            self.s.sink.removed(removed.clone()).await;
-        }
-        let (gone, databases) = self
-            .s
-            .index
-            .remove(removed)
-            .await
-            .internal("write note index")?;
-        told.paths.extend(gone);
-        told.databases |= databases;
         if !incomplete {
             // The whole vault was read: nothing is left behind.
             let missed = self.missed();
@@ -292,7 +293,23 @@ impl NotesService {
             match read {
                 Ok((hash, text)) if is_note(&path) => {
                     let known = self.s.index.hash_of(path.clone()).await;
-                    if known.internal("read note index")?.as_deref() == Some(hash.as_str()) {
+                    let known = known.internal("read note index")?;
+                    // The update lock serializes this check and insertion with all scans.
+                    if known.is_none()
+                        && self
+                            .s
+                            .index
+                            .at_capacity()
+                            .await
+                            .internal("read note index")?
+                    {
+                        self.s.scan_failed.store(true, Ordering::SeqCst);
+                        told.flipped |= self.mark_tree(|tree| tree.scanned = false);
+                        partial.get_or_insert_with(|| self.s.committed.load(Ordering::SeqCst));
+                        done.insert(name);
+                        continue;
+                    }
+                    if known.as_deref() == Some(hash.as_str()) {
                         done.insert(name);
                         continue;
                     }

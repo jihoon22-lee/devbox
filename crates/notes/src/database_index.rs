@@ -287,25 +287,56 @@ fn rows(
     tx: &Transaction<'_>,
     templates: &str,
     database: &str,
-) -> rusqlite::Result<Vec<IndexedRow>> {
+    keys: Option<Vec<String>>,
+    paths: Option<Vec<String>>,
+) -> rusqlite::Result<(u32, Vec<IndexedRow>)> {
+    // Keep hidden properties out of the result set. Project one record at a time
+    // inside SQLite and only for this page's paths when we already have the order.
     let mut st = tx.prepare(&format!(
-        "SELECT path, notes_rows.title, data, hash FROM notes_rows JOIN notes_files USING(path) WHERE database = ?2 AND {OUTSIDE} ORDER BY path"
+        "SELECT path, notes_rows.title,
+          CASE WHEN ?3 IS NULL THEN data ELSE json_set(data,'$.values',(
+             SELECT json_group_array(json(item.value)) FROM json_each(data,'$.values') AS item
+             WHERE json_extract(item.value,'$[0]') IN (SELECT value FROM json_each(?3))
+          )) END, hash
+         FROM notes_rows JOIN notes_files USING(path)
+         WHERE database = ?2 AND {OUTSIDE}
+           AND (?4 IS NULL OR path IN (SELECT value FROM json_each(?4))) ORDER BY path"
     ))?;
+    let keys = keys.as_ref().map(json).transpose()?;
+    let paths = paths.as_ref().map(json).transpose()?;
     let mut rows: Vec<IndexedRow> = st
-        .query_map(params![templates, database], indexed_row)?
+        .query_map(params![templates, database, keys, paths], indexed_row)?
         .collect::<rusqlite::Result<_>>()?;
     let mut shared: HashMap<String, Vec<String>> = HashMap::new();
-    for row in &rows {
-        if let Some(id) = &row.record.row {
-            shared.entry(id.clone()).or_default().push(row.path.clone());
+    let total = if paths.is_some() {
+        // A duplicate outside the page still makes its row read-only.
+        let mut ids = tx.prepare(&format!(
+            "SELECT path,row FROM notes_rows
+            WHERE database=?2 AND {OUTSIDE} ORDER BY path"
+        ))?;
+        let mut all = ids.query(params![templates, database])?;
+        let mut total = 0;
+        while let Some(item) = all.next()? {
+            total += 1;
+            if let Some(id) = item.get::<_, Option<String>>(1)? {
+                shared.entry(id).or_default().push(item.get(0)?);
+            }
         }
-    }
+        total
+    } else {
+        for row in &rows {
+            if let Some(id) = &row.record.row {
+                shared.entry(id.clone()).or_default().push(row.path.clone());
+            }
+        }
+        rows.len() as u32
+    };
     for row in &mut rows {
         if let Some(paths) = row.record.row.as_ref().and_then(|id| shared.get(id)) {
             mark_same_row(row, paths);
         }
     }
-    Ok(rows)
+    Ok((total, rows))
 }
 
 fn indexed_row(r: &Row<'_>) -> rusqlite::Result<IndexedRow> {
@@ -349,7 +380,8 @@ impl NoteIndex {
         path: String,
     ) -> Result<Option<IndexedDatabase>, CoreError> {
         let templates = templates.to_owned();
-        self.db
+        self.bound_db()
+            .await?
             .read(move |tx| {
                 let mut found = databases(tx, &templates, "path", &path)?;
                 mark_same_database(tx, &templates, &mut found)?;
@@ -364,7 +396,8 @@ impl NoteIndex {
         id: String,
     ) -> Result<Vec<IndexedDatabase>, CoreError> {
         let templates = templates.to_owned();
-        self.db
+        self.bound_db()
+            .await?
             .read(move |tx| {
                 let mut found = databases(tx, &templates, "id", &id)?;
                 mark_same_database(tx, &templates, &mut found)?;
@@ -375,7 +408,8 @@ impl NoteIndex {
     /// Every ID that a definition has, also a broken one.
     pub async fn database_ids(&self, templates: &str) -> Result<HashSet<String>, CoreError> {
         let templates = templates.to_owned();
-        self.db
+        self.bound_db()
+            .await?
             .read(move |tx| {
                 let mut st = tx.prepare(&format!(
                     "SELECT DISTINCT id FROM notes_databases WHERE id IS NOT NULL AND {OUTSIDE}"
@@ -384,15 +418,30 @@ impl NoteIndex {
             })
             .await
     }
+    pub async fn view_rows(
+        &self,
+        templates: &str,
+        database: String,
+        keys: Vec<String>,
+        paths: Option<Vec<String>>,
+    ) -> Result<(u32, Vec<IndexedRow>), CoreError> {
+        let templates = templates.to_owned();
+        self.bound_db()
+            .await?
+            .read(move |tx| rows(tx, &templates, &database, Some(keys), paths))
+            .await
+    }
     /// In path order.
+    #[cfg(test)]
     pub async fn rows_of(
         &self,
         templates: &str,
         database: String,
     ) -> Result<Vec<IndexedRow>, CoreError> {
         let templates = templates.to_owned();
-        self.db
-            .read(move |tx| rows(tx, &templates, &database))
+        self.bound_db()
+            .await?
+            .read(move |tx| rows(tx, &templates, &database, None, None).map(|(_, rows)| rows))
             .await
     }
     pub async fn rows_with(
@@ -402,7 +451,8 @@ impl NoteIndex {
         row: String,
     ) -> Result<Vec<String>, CoreError> {
         let templates = templates.to_owned();
-        self.db
+        self.bound_db()
+            .await?
             .read(move |tx| row_paths(tx, &templates, &database, &row))
             .await
     }
@@ -413,7 +463,7 @@ impl NoteIndex {
         path: String,
     ) -> Result<Option<IndexedRow>, CoreError> {
         let templates = templates.to_owned();
-        self.db
+        self.bound_db().await?
             .read(move |tx| {
                 let row = tx
                     .query_row(
@@ -437,7 +487,8 @@ impl NoteIndex {
     }
     /// The notes that could not be read as text: how many, and the first five.
     pub async fn unread(&self) -> Result<(u32, Vec<String>), CoreError> {
-        self.db
+        self.bound_db()
+            .await?
             .read(|tx| {
                 let count =
                     tx.query_row("SELECT COUNT(*) FROM notes_files WHERE unread", [], |r| {

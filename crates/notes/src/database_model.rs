@@ -140,6 +140,11 @@ pub struct DatabasePage {
     pub title: String,
 }
 
+/// Nullable is not optional. In particular, omitting a value must never clear it.
+fn required_cell<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<CellValue>, D::Error> {
+    Option::deserialize(d)
+}
+
 /// The definition the screen showed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -169,7 +174,9 @@ pub enum RowChange {
     Set {
         key: String,
         /// `Cell.value` as it was shown.
+        #[serde(deserialize_with = "required_cell")]
         was: Option<CellValue>,
+        #[serde(deserialize_with = "required_cell")]
         value: Option<CellValue>,
     },
     /// A new row ID, for a note that shares its own with another.

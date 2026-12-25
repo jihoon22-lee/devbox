@@ -147,7 +147,7 @@ impl NotesService {
     pub fn new(c: NotesConfig) -> Result<Self, CoreError> {
         Ok(Self {
             s: Arc::new(Inner {
-                index: NoteIndex::open(c.index)?,
+                index: NoteIndex::open(c.index, c.settings.vault.clone())?,
                 settings: c.settings,
                 docs: Arc::new(c.documents.scoped_to(VAULT)),
                 hub: c.hub,

@@ -10,6 +10,7 @@ use rusqlite::{OptionalExtension, params};
 use std::collections::HashMap;
 
 pub const NOTES_SCHEMA: &str = "
+CREATE TABLE notes_vault(id BLOB NOT NULL);
 CREATE TABLE notes_files(path TEXT PRIMARY KEY, title TEXT NOT NULL, hash TEXT NOT NULL,
   unread INTEGER NOT NULL);
 CREATE TABLE notes_keys(key TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(key, path));
@@ -23,12 +24,13 @@ CREATE TABLE notes_databases(path TEXT PRIMARY KEY, id TEXT, title TEXT NOT NULL
 CREATE INDEX notes_databases_id ON notes_databases(id);
 CREATE TABLE notes_rows(path TEXT PRIMARY KEY, database TEXT NOT NULL, row TEXT, title TEXT NOT NULL,
   data TEXT NOT NULL);
-CREATE INDEX notes_rows_database ON notes_rows(database);";
+CREATE INDEX notes_rows_database ON notes_rows(database,path);";
 /// 2: links in code blocks and HTML comments are no longer indexed (rebuilds older indexes).
 /// 3: a leading BOM is not part of the analyzed text (titles, UTF-16 link offsets).
 /// 4: Markdown paths have exact, case-sensitive keys separate from wiki names.
 /// 5: databases, their rows and the notes not read as text.
-const SCHEMA_VERSION: u32 = 5;
+/// 6: vault identity and the revised front matter reader.
+const SCHEMA_VERSION: u32 = 6;
 
 /// A note as the index read it, for search (Task 7). `body` has no BOM.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,16 +151,59 @@ pub type LinkHit = (String, String, String, u32, u32, u32);
 
 #[derive(Clone)]
 pub struct NoteIndex {
-    pub(crate) db: IndexDb,
+    db: IndexDb,
+    vault: std::path::PathBuf,
+    bound: std::sync::Arc<tokio::sync::OnceCell<()>>,
 }
 impl NoteIndex {
     /// Synchronous; call once at service creation (a version change empties the domain).
-    pub fn open(db: IndexDb) -> Result<Self, CoreError> {
+    pub fn open(db: IndexDb, vault: std::path::PathBuf) -> Result<Self, CoreError> {
         db.ensure_domain("notes", SCHEMA_VERSION, NOTES_SCHEMA)?;
-        Ok(Self { db })
+        Ok(Self {
+            db,
+            vault,
+            bound: Default::default(),
+        })
+    }
+
+    /// All readers, even those racing the first scan, wait for this one transaction.
+    /// The daemon instance keeps its index when the configured vault changes.
+    pub(crate) async fn bound_db(&self) -> Result<&IndexDb, CoreError> {
+        self.bound
+            .get_or_try_init(|| async {
+                let vault = self.vault.clone();
+                self.db
+                    .write(move |tx| {
+                        use std::os::unix::fs::MetadataExt;
+                        let mut id = vault.as_os_str().as_encoded_bytes().to_vec();
+                        if let Ok(metadata) = vault.metadata() {
+                            id.push(0);
+                            id.extend(metadata.dev().to_le_bytes());
+                            id.extend(metadata.ino().to_le_bytes());
+                        }
+                        let same: bool = tx.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM notes_vault WHERE id=?1)",
+                            [&id],
+                            |row| row.get(0),
+                        )?;
+                        if !same {
+                            tx.execute_batch(
+                                "DELETE FROM notes_rows; DELETE FROM notes_databases;
+                        DELETE FROM notes_keys; DELETE FROM notes_links; DELETE FROM notes_tags;
+                        DELETE FROM notes_files; DELETE FROM notes_vault;",
+                            )?;
+                            tx.execute("INSERT INTO notes_vault(id) VALUES (?1)", [&id])?;
+                        }
+                        Ok(())
+                    })
+                    .await
+            })
+            .await?;
+        Ok(&self.db)
     }
     pub async fn hashes(&self) -> Result<HashMap<String, String>, CoreError> {
-        self.db
+        self.bound_db()
+            .await?
             .read(|tx| {
                 let mut st = tx.prepare("SELECT path, hash FROM notes_files")?;
                 st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
@@ -167,7 +212,7 @@ impl NoteIndex {
     }
     /// `true` when what the database views see changed.
     pub async fn upsert(&self, notes: Vec<Analyzed>) -> Result<bool, CoreError> {
-        self.db
+        self.bound_db().await?
             .write(move |tx| {
                 let mut databases = false;
                 for n in &notes {
@@ -206,7 +251,7 @@ impl NoteIndex {
     /// Removes the notes at `paths` and every note below them (a removed folder).
     /// Also tells whether what the database views see changed.
     pub async fn remove(&self, paths: Vec<String>) -> Result<(Vec<String>, bool), CoreError> {
-        self.db
+        self.bound_db().await?
             .write(move |tx| {
                 let mut gone = Vec::new();
                 let mut databases = false;
@@ -228,8 +273,21 @@ impl NoteIndex {
             })
             .await
     }
+    pub async fn at_capacity(&self) -> Result<bool, CoreError> {
+        self.bound_db()
+            .await?
+            .read(|tx| {
+                tx.query_row(
+                    "SELECT COUNT(*) >= ?1 FROM notes_files",
+                    [crate::vault::MAX_NOTES],
+                    |row| row.get(0),
+                )
+            })
+            .await
+    }
     pub async fn hash_of(&self, path: String) -> Result<Option<String>, CoreError> {
-        self.db
+        self.bound_db()
+            .await?
             .read(move |tx| {
                 tx.query_row(
                     "SELECT hash FROM notes_files WHERE path = ?1",
@@ -241,7 +299,8 @@ impl NoteIndex {
             .await
     }
     pub async fn candidates(&self, key: String) -> Result<Vec<String>, CoreError> {
-        self.db
+        self.bound_db()
+            .await?
             .read(move |tx| {
                 let mut st = tx.prepare("SELECT path FROM notes_keys WHERE key = ?1")?;
                 st.query_map([key], |r| r.get(0))?.collect()
@@ -249,7 +308,8 @@ impl NoteIndex {
             .await
     }
     pub async fn title(&self, path: String) -> Result<Option<String>, CoreError> {
-        self.db
+        self.bound_db()
+            .await?
             .read(move |tx| {
                 tx.query_row(
                     "SELECT title FROM notes_files WHERE path = ?1",
@@ -262,7 +322,8 @@ impl NoteIndex {
     }
     /// Links whose key is one of `path`'s keys, with the source title.
     pub async fn links_to(&self, path: String) -> Result<Vec<(LinkHit, String)>, CoreError> {
-        self.db
+        self.bound_db()
+            .await?
             .read(move |tx| {
                 let mut st = tx.prepare(
                     "SELECT l.src, l.kind, l.key, l.line, l.from_utf16, l.to_utf16, f.title
@@ -289,7 +350,8 @@ impl NoteIndex {
     }
     /// Notes holding a link whose key is one of `keys`, sorted.
     pub async fn sources(&self, keys: Vec<String>) -> Result<Vec<String>, CoreError> {
-        self.db
+        self.bound_db()
+            .await?
             .read(move |tx| {
                 let mut st = tx.prepare("SELECT DISTINCT src FROM notes_links WHERE key = ?1")?;
                 let mut out = std::collections::BTreeSet::new();
@@ -303,7 +365,8 @@ impl NoteIndex {
             .await
     }
     pub async fn tags(&self) -> Result<Vec<(String, u32)>, CoreError> {
-        self.db
+        self.bound_db()
+            .await?
             .read(|tx| {
                 let mut st = tx.prepare(
                     "SELECT tag, COUNT(*) FROM notes_tags GROUP BY tag ORDER BY COUNT(*) DESC, tag",
@@ -318,7 +381,8 @@ impl NoteIndex {
         tag: String,
         after: Option<String>,
     ) -> Result<(Vec<crate::TaggedNote>, bool), CoreError> {
-        self.db
+        self.bound_db()
+            .await?
             .read(move |tx| {
                 let mut st = tx.prepare(
                     "SELECT f.path, f.title FROM notes_tags t JOIN notes_files f ON f.path = t.path
@@ -360,7 +424,8 @@ impl NoteIndex {
     }
     /// Every note `(path, title)` sorted by path.
     pub async fn list(&self) -> Result<Vec<(String, String)>, CoreError> {
-        self.db
+        self.bound_db()
+            .await?
             .read(|tx| {
                 let mut st = tx.prepare("SELECT path, title FROM notes_files ORDER BY path")?;
                 st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
