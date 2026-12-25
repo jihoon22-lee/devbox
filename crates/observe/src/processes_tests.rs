@@ -101,7 +101,7 @@ fn process_stat_cpu_delta_priority_and_disappearing_entries() {
 }
 /// An idle personal run has no project whose rows its pane could ask for.
 #[test]
-fn an_idle_personal_run_keeps_its_row_past_the_busiest_fifty() {
+fn personal_runs_come_first_and_the_list_ends_at_fifty_rows() {
     let temp = tempfile::tempdir().expect("owned proc fixture");
     fs::write(temp.path().join("stat"), "btime 1700000000\n").expect("boot time");
     for pid in 10..72 {
@@ -137,8 +137,14 @@ fn an_idle_personal_run_keeps_its_row_past_the_busiest_fifty() {
             .collect::<Vec<_>>()
     };
     let busiest: Vec<u32> = (10..60).collect();
-    assert_eq!(pids(None), [&busiest[..], &[71]].concat());
+    assert_eq!(pids(None), [&[71], &busiest[..49]].concat());
     assert_eq!(pids(Some("p")), [&[70], &busiest[..]].concat());
+    // One personal run may have any number of processes.
+    for pid in 10..70 {
+        let unit = "0::/user.slice/devbox-run-71.service\n";
+        fs::write(temp.path().join(format!("{pid}/cgroup")), unit).expect("owned run unit");
+    }
+    assert_eq!(pids(None), busiest);
 }
 #[tokio::test]
 async fn kill_refuses_a_reused_pid_and_signals_only_owned_children() {

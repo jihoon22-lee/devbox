@@ -2,7 +2,10 @@ import type { RunOwner } from "../../rpc/gen/rpc";
 
 export type RunsSearch = {
   projectId?: string;
-  /** `personal`; any other value stays here so that the link is refused, not read as another one. */
+  /**
+   * `personal`. Any other text stays here so that the link is refused, not read as another one. An empty
+   * `owner` is dropped like the other empty values: the address then reads as if it had none.
+   */
   owner?: string;
   runId?: string;
   task?: string;

@@ -1,3 +1,4 @@
+import links from "../features/notifications/run-links.json";
 import { useCurrentProject } from "../features/projects/store";
 import { writeWorkspace } from "../features/projects/workspace";
 import { useRunReveal } from "../features/runs/runReveal";
@@ -32,6 +33,20 @@ test("a run address naming only a project scopes the list, and a task asks the l
   applyLink(link);
   expect(useRunReveal.getState().target).toMatchObject({ owner: { kind: "project", id: "p" }, id: "t" });
   useRunReveal.setState({ target: undefined });
+});
+
+// `app` marks what the address bar of this window takes and a notice does not: an owner alone, or a run alone.
+test.each(links)("$note: $uri", ({ uri, search, app }) => {
+  const query = Object.fromEntries(new URLSearchParams(uri.split("?")[1]));
+  const link = readLink("/runs", query);
+  if (!search && !app) return expect(link).toBeUndefined();
+  if (query.runId) return expect(link).toEqual({ section: "/runs", target: run(query.runId) });
+  expect(link).toEqual({
+    section: "/runs",
+    scope: query.owner ? { kind: "personal" } : { kind: "project", id: query.projectId },
+    ...(query.task && { prepare: expect.any(Function) }),
+  });
+  expect(app === "scope").toBe(!query.task);
 });
 
 test.each([
@@ -103,6 +118,8 @@ test("anything else gives nothing: an unknown address, no target, or a value tod
     ["/runs", { task: "t" }],
     ["/runs", { task: "t", owner: "x" }],
     ["/runs", { task: "t", owner: "personal", projectId: "p" }],
+    ["/runs", { task: "t".repeat(257), owner: "personal" }],
+    ["/runs", { runId: "r".repeat(257), owner: "personal" }],
     ["/agents", {}],
     ["/agents", { id: "" }],
     ["/agents", { id: "../x" }],

@@ -1,7 +1,7 @@
 import { useRenameReport } from "../features/notes/renameReportStore";
 import { type Scope, useCurrentProject } from "../features/projects/store";
 import { revealRun } from "../features/runs/runReveal";
-import { linkOwner } from "../features/runs/search";
+import { linkOwner, runLink } from "../features/runs/search";
 import { SETTINGS_TABS, type SettingsTab, useSettingsUi } from "../features/settings/open";
 import { sourceLink } from "../features/source/sourceLink";
 import { toolsSearch } from "../features/tools/search";
@@ -84,17 +84,19 @@ function toolsLink(search: Record<string, unknown>): Link | undefined {
 
 const named = (value: unknown): value is string => typeof value === "string" && !!value.trim() && value.length <= 256;
 
+/** Takes what `run-links.json` has: a notice's address, and in this window an owner alone or a run alone too. */
 function runsLink(search: Record<string, unknown>): Link | undefined {
-  const owner = linkOwner(search);
-  // An owner nobody knows, or two of them.
-  if (!owner && search.owner !== undefined) return;
+  const { runId, task } = search;
   // A run is found by its ID alone.
-  const target = parseTarget({ kind: "run", id: search.runId });
+  const target = parseTarget({ kind: "run", id: runId });
+  const unowned = search.projectId === undefined && search.owner === undefined;
+  if (unowned ? !target : !runLink(search)) return;
   if (target) return { section: "/runs", target };
   // Without a run the address names an owner, and perhaps a definition in its list.
-  if (!owner || (owner.kind === "project" && !named(owner.id))) return;
-  const { task } = search;
-  return { section: "/runs", scope: owner, ...(named(task) && { prepare: () => revealRun(owner, task) }) };
+  const owner = linkOwner(search);
+  if (runId !== undefined || !owner || (owner.kind === "project" && !named(owner.id))) return;
+  if (task === undefined) return { section: "/runs", scope: owner };
+  return named(task) ? { section: "/runs", scope: owner, prepare: () => revealRun(owner, task) } : undefined;
 }
 
 function showScope(scope: NonNullable<Link["scope"]>): void {

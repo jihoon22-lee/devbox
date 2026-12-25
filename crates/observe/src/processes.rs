@@ -108,28 +108,24 @@ impl ProcessSampler {
         }
         self.previous = next;
         self.sampled_ms = Some(now);
-        let prioritized =
-            |p: &ProcessInfo| selected.is_some() && p.project_id.as_deref() == selected;
+        // First the rows somebody asks for: those of the selected project, or without one those of
+        // the personal runs, whose pane has no project to select.
+        let asked = |p: &ProcessInfo| match selected {
+            Some(_) => p.project_id.as_deref() == selected,
+            None => p.run_id.is_some() && p.project_id.is_none(),
+        };
         result.sort_by(|a, b| {
-            prioritized(b)
-                .cmp(&prioritized(a))
+            asked(b)
+                .cmp(&asked(a))
                 .then_with(|| b.cpu_percent.total_cmp(&a.cpu_percent))
                 .then(a.pid.cmp(&b.pid))
         });
-        // Beyond the 50 busiest stay the rows somebody asks for: those of the selected project, or
-        // without one those of the personal runs, whose pane has no project to select.
-        let mut others = 50;
-        result.retain(|p| {
-            let asked = match selected {
-                Some(_) => prioritized(p),
-                None => p.run_id.is_some() && p.project_id.is_none(),
-            };
-            if !asked && others > 0 {
-                others -= 1;
-                return true;
-            }
-            asked
-        });
+        // A project's rows all stay, before the 50 busiest others. Personal ones are among the 50.
+        let kept = match selected {
+            Some(_) => result.partition_point(asked),
+            None => 0,
+        };
+        result.truncate(kept + 50);
         // Keep query responses below the existing transport budget; never silently drop project rows.
         if serde_json::to_vec(&result)
             .map_err(|e| devbox_protocol::Fail::Internal(e.to_string()))?

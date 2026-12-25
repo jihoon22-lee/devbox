@@ -24,7 +24,7 @@
   { "note": "two owners", "uri": "devbox://runs?projectId=p&owner=personal&runId=run-1", "search": null },
   { "note": "two owners", "uri": "devbox://runs?owner=personal&projectId=p&task=build", "search": null },
   { "note": "two owners, one empty", "uri": "devbox://runs?projectId=&owner=personal&task=build", "search": null },
-  { "note": "no owner", "uri": "devbox://runs?runId=run-1", "search": null },
+  { "note": "no owner", "uri": "devbox://runs?runId=run-1", "search": null, "app": "run" },
   { "note": "no owner", "uri": "devbox://runs?task=build", "search": null },
   { "note": "unknown owner", "uri": "devbox://runs?owner=x&runId=run-1", "search": null },
   { "note": "unknown owner", "uri": "devbox://runs?owner=Personal&task=build", "search": null },
@@ -36,6 +36,6 @@
   { "note": "empty run", "uri": "devbox://runs?owner=personal&runId=", "search": null },
   { "note": "empty run beside a task", "uri": "devbox://runs?owner=personal&runId=&task=build", "search": null },
   { "note": "blank task", "uri": "devbox://runs?owner=personal&task=%20", "search": null },
-  { "note": "nothing to open", "uri": "devbox://runs?owner=personal", "search": null },
-  { "note": "nothing to open", "uri": "devbox://runs?projectId=p", "search": null }
+  { "note": "nothing to open", "uri": "devbox://runs?owner=personal", "search": null, "app": "scope" },
+  { "note": "nothing to open", "uri": "devbox://runs?projectId=p", "search": null, "app": "scope" }
 ]
