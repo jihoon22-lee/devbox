@@ -5,6 +5,118 @@ const note = "위\n\n" + table + "\n\n아래";
 const cell = (e: EditorPage, name: string) => e.page.getByRole("textbox", { name, exact: true });
 const focused = (e: EditorPage, name: string) => expect(cell(e, name)).toBeFocused();
 
+test("composition survives two outside rewrites, including pane closure", async ({ editor: e }) => {
+  for (const close of [false, true]) {
+    const before = note.replace("다 | 라", "그린 | 라");
+    await e.open(before);
+    await cell(e, "1행 1열").focus();
+    await press(e, "End Space");
+    await e.ime.type("그", { finish: false });
+    await call(e, "rewrite", [["위", "윗글"]]);
+    await call(e, "rewrite", [
+      ["그린 그", "그!"],
+      ["아래", "아랫글"],
+    ]);
+    await e.ime.compose("긍");
+    const wanted = before.replace("위", "윗글").replace("그린", "긍!").replace("아래", "아랫글");
+    await expect.poll(async () => (await call(e, "read")).stored).toBe(wanted);
+    if (close) await call(e, "closePane");
+    else await e.ime.commit();
+    await expect.poll(async () => (await call(e, "read")).saved).toBe(wanted);
+    const result = await call(e, "read");
+    expect(result.stored).toBe(wanted);
+    if (!close) expect(result.text).toBe(wanted);
+    expect(result.starts).toBe(result.ends);
+  }
+});
+
+test("a tab already in a cell and Unicode spaces survive uninterrupted composition", async ({ editor: e }) => {
+  const original = note.replace("다 | 라", "　a\tb\u00a0 | 라");
+  await e.open(original);
+  const box = cell(e, "1행 1열");
+  await box.focus();
+  await press(e, "End");
+  await e.ime.type("한글", { finish: false });
+  const open = await e.read();
+  expect(open.starts).toBe(open.ends + 1);
+  await e.ime.commit();
+  expect((await e.read()).text).toBe(original.replace("b\u00a0", "b\u00a0한글"));
+  expect((await e.read()).ends).toBe(open.starts);
+});
+
+test("a caret after an escaped pipe survives two source trips, search and the menu", async ({ editor: e }) => {
+  const original = note.replace("라", "왼\\|오른");
+  await e.open(original, { views: true });
+  const choose = (name: string) => e.page.getByRole("button", { name, exact: true }).click();
+  await cell(e, "1행 2열").focus();
+  await press(e, "End ArrowLeft ArrowLeft");
+  for (let i = 0; i < 2; i++) {
+    await choose("원문");
+    await expect.poll(() => call(e, "marked")).toBe(original.replace("오른", "¦오른"));
+    await choose("편집");
+    await focused(e, "1행 2열");
+  }
+  await press(e, "Control+f");
+  await expect(e.page.locator(".cm-search input").first()).toBeFocused();
+  await press(e, "Escape");
+  await focused(e, "1행 2열");
+  await press(e, "Shift+F10");
+  await expect(e.page.getByRole("menu", { name: "표 메뉴" })).toBeVisible();
+  await press(e, "Escape");
+  await focused(e, "1행 2열");
+  await press(e, "x");
+  expect((await e.read()).text).toBe(original.replace("오른", "x오른"));
+});
+
+test("outside insertion before offset zero keeps block shortcuts on the table", async ({ editor: e }) => {
+  for (const key of ["Control+Shift+KeyK", "Alt+ArrowUp"]) {
+    await e.open(table);
+    await cell(e, "1행 2열").focus();
+    await call(e, "rewrite", [["| 가", "앞\n\n| 가"]]);
+    await expect.poll(() => call(e, "marked")).toBe("앞\n\n¦" + table);
+    await press(e, key);
+    expect((await e.read()).text).toBe(key.startsWith("Alt") ? table + "\n\n앞" : "앞");
+    await press(e, "Control+z");
+    await focused(e, "1행 2열");
+    expect((await e.read()).text).toBe("앞\n\n" + table);
+  }
+});
+
+test("history beforeinput returns to the edited column despite the two new pipes", async ({ editor: e }) => {
+  const original = table.replace("| 다 | 라 |", "다 | 라");
+  for (const redo of [false, true]) {
+    await e.open(original);
+    await cell(e, "1행 1열").focus();
+    await press(e, "End x");
+    const history = async (inputType: string) => {
+      const other = cell(e, "2행 2열");
+      await other.focus();
+      expect(
+        await other.evaluate(
+          (box, inputType) =>
+            box.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType })),
+          inputType,
+        ),
+      ).toBe(false);
+      await focused(e, "1행 1열");
+    };
+    await history("historyUndo");
+    if (redo) await history("historyRedo");
+    await press(e, "z");
+    expect((await e.read()).text).toBe(table.replace("다", redo ? "다xz" : "다z"));
+  }
+});
+
+test("after visiting two tables only the held cell stays tabbable while locked", async ({ editor: e }) => {
+  await e.open(table + "\n\n" + table);
+  const pair = cell(e, "1행 2열");
+  await pair.first().focus();
+  await pair.last().focus();
+  await call(e, "lock", true);
+  await expect(e.page.locator('table [tabindex="0"]')).toHaveCount(1);
+  await expect(pair.last()).toHaveAttribute("tabindex", "0");
+});
+
 test("table menu edits are one undo and keep focus in the grid", async ({ editor: e }) => {
   await e.open(note, { views: true });
   test.slow();
@@ -24,7 +136,7 @@ test("table menu edits are one undo and keep focus in the grid", async ({ editor
     await expect.poll(async () => (await e.read()).text).toBe(note.replace(table, rows));
     await press(e, "Control+z");
     expect((await e.read()).text).toBe(note);
-    await expect(e.page.locator("table [role=textbox]:focus")).toHaveCount(1);
+    await focused(e, "1행 2열");
   }
 });
 test("menu key and button return to the same cell, and locked tables have neither", async ({ editor: e }) => {
@@ -254,10 +366,14 @@ test("deletions at both ends enter the table without joining surrounding text", 
     [4 + table.length, "Control+Shift+Backspace"],
     [5 + table.length, "Backspace"],
   ] as const) {
+    await call(e, "put", note.slice(0, pos) + "¦" + note.slice(pos));
+    // The first press only enters. Later presses can delete the letter in the focused cell.
+    const cleared = note.replace(pos === 2 ? "가" : "바", "");
     for (let i = 0; i < 4; i++) {
-      await call(e, "put", note.slice(0, pos) + "¦" + note.slice(pos));
       await press(e, key);
-      expect((await e.read()).text).toBe(note);
+      const actual = (await e.read()).text;
+      if (!i) expect(actual).toBe(note);
+      else expect([note, cleared]).toContain(actual);
     }
   }
 });
@@ -357,8 +473,49 @@ test("paste plain text, escape pipes and discard only uncommitted edge blanks", 
 });
 
 for (const zoom of [1, 1.5]) {
+  test("grid commands and the margin at " + zoom, async ({ editor: e }) => {
+    test.slow();
+    const { page } = e;
+    await e.open(table, { zoom });
+    await call(e, "transactions");
+    const bounds = (await page.locator(".cm-note-grid").boundingBox())!;
+    await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height + 4);
+    await focused(e, "2행 1열");
+    for (const chord of ["Control+g", "Control+Shift+KeyG", "F3", "Shift+F3"]) {
+      await press(e, chord);
+      await expect(page.locator(".cm-search input").first()).toBeFocused();
+      await press(e, "Escape");
+      await focused(e, "2행 1열");
+    }
+    expect(await call(e, "writes")).toBe(0);
+    await e.open(note, { zoom });
+    await cell(e, "1행 2열").focus();
+    await press(e, "Alt+ArrowDown");
+    expect((await e.read()).text).toBe("위\n\n아래\n\n" + table);
+    await focused(e, "1행 2열");
+    for (const direction of ["Down", "Up"]) {
+      await press(e, "Alt+Shift+Arrow" + direction);
+      expect((await e.read()).text).toBe("위\n\n아래\n\n" + table + "\n\n" + table);
+      await expect(page.locator("table [role=textbox]:focus")).toHaveCount(1);
+      await press(e, "Control+z");
+      await focused(e, "1행 2열");
+    }
+    await press(e, "Control+Shift+KeyK");
+    expect((await e.read()).text).toBe("위\n\n아래");
+    await press(e, "Control+z");
+    await focused(e, "1행 2열");
+    await e.open("바탕", { views: true, zoom });
+    await page.locator(".cm-line", { hasText: "바탕" }).hover();
+    await page.getByTitle("블록 넣기").click();
+    await page.getByRole("combobox", { name: "넣을 블록 찾기" }).fill("표");
+    await page.getByRole("option", { name: "표", exact: true }).click();
+    await focused(e, "머리글 1열");
+    await press(e, "a");
+    expect((await e.read()).text).toContain("| a |  |");
+  });
   test(`표의 칸을 지나고 한글을 쓴다 ${zoom}`, async ({ editor: e }) => {
     await e.open(note, { zoom });
+    await call(e, "transactions");
     const key = (key: string) => e.page.keyboard.press(key);
     await expect(cell(e, "머리글 2열")).toHaveText("나");
     await cell(e, "1행 1열").focus();
@@ -371,6 +528,7 @@ for (const zoom of [1, 1.5]) {
     await key("ArrowLeft");
     await focused(e, "1행 1열");
     expect((await e.read()).text).toBe(note);
+    expect(await call(e, "writes")).toBe(0);
     await e.ime.type("한글");
     expect((await e.read()).text).toBe(note.replace("다", "다한글"));
     expect(await e.undoAll()).toBe(note);

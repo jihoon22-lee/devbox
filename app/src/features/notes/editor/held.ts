@@ -3,8 +3,11 @@ import { type Extension, StateEffect, type Transaction } from "@codemirror/state
 import type { EditorView } from "@codemirror/view";
 import { codeColors } from "../../../ui/code/theme";
 import { composing } from "../../documents/composition";
+import { fromStore } from "../../documents/editorExtensions";
 import { layerSlot } from "../../documents/editorLayer";
+import { nestedCursor } from "../../documents/outsideText";
 import { field, on, plugin, soon } from "./guard";
+import { cellHistory, destination, restoredCell } from "./table/history";
 
 export interface Held {
   from: number;
@@ -19,7 +22,10 @@ export function inSource(state: Transaction["startState"]) {
 /** History restores the editor's selection, but not the browser's selection in a cell. */
 function restored(tr: Transaction): Held | null {
   const { head, empty } = tr.newSelection.main;
-  if (!empty || inSource(tr.startState) || !(tr.isUserEvent("undo") || tr.isUserEvent("redo"))) return null;
+  if (inSource(tr.startState) || !(tr.isUserEvent("undo") || tr.isUserEvent("redo"))) return null;
+  const cell = destination(tr);
+  if (cell !== undefined) return cell && restoredCell(tr, cell);
+  if (!empty) return null;
   const node = syntaxTree(tr.state).topNode.childAfter(head);
   if (node?.name !== "Table" || tr.newDoc.lineAt(node.from).from !== head) return null;
   let at = head;
@@ -33,13 +39,14 @@ export const held = field<Held | null>({
   create: () => null,
   update(value, tr) {
     for (const effect of tr.effects) if (effect.is(hold)) return effect.value;
-    if (tr.selection) return restored(tr);
+    if (tr.selection && !tr.annotation(fromStore)) return restored(tr);
     if (!value || !tr.docChanged) return value;
     const from = tr.newDoc.lineAt(tr.changes.mapPos(value.from, 1)).from;
     return { from, at: Math.max(from, tr.changes.mapPos(value.at, 1)) };
   },
   empty: null,
   moved: () => null,
+  provide: (own) => [nestedCursor.from(own), cellHistory],
 });
 
 const active = new WeakMap<EditorView, HTMLElement>();
@@ -62,9 +69,11 @@ export function bindFocus(view: EditorView, dom: HTMLElement, placeOf: () => Hel
       active.set(view, dom);
       const place = placeOf();
       const before = view.state.field(held, false);
-      if (before?.from === place.from && before.at === place.at) return;
+      const { main, ranges } = view.state.selection;
+      const aligned = before?.from === place.from && main.empty && ranges.length === 1 && main.head === place.from;
+      if (aligned && before.at === place.at) return;
       view.dispatch({
-        selection: before?.from === place.from ? undefined : { anchor: place.from },
+        selection: aligned ? undefined : { anchor: place.from },
         effects: hold.of(place),
       });
     }),

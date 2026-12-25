@@ -2,6 +2,7 @@
  * The safety net of the note editor's extensions. Every function CodeMirror calls is made here: it
  * catches, answers with something harmless and takes the edit view's slot off.
  */
+import { invertedEffects } from "@codemirror/commands";
 import {
   type ChangeDesc,
   EditorState,
@@ -9,6 +10,7 @@ import {
   Facet,
   RangeSet,
   type RangeValue,
+  StateEffect,
   StateField,
   type Transaction,
   type TransactionSpec,
@@ -116,6 +118,19 @@ export function field<T>(spec: {
     },
     provide: spec.provide,
   });
+}
+
+/** Effects stored in history must survive both grouping and edits outside history. */
+export function reversible<T>(reverse: (value: T) => T, map: (value: T, by: ChangeDesc) => T) {
+  const effect = StateEffect.define<T>({ map: (value, by) => safely(null, () => map(value, by), undefined) });
+  const history = invertedEffects.of((tr) =>
+    safely(tr.startState, () => {
+      if (!tr.docChanged) return [];
+      const found = tr.effects.filter((e) => e.is(effect));
+      return found.reverse().map((e) => effect.of(reverse(e.value)));
+    }, []),
+  );
+  return { effect, history };
 }
 
 /** Decorations read from a field, block ones among them. In place of `provide`'s own `decorations.from`. */
@@ -227,6 +242,26 @@ export function on<E extends Event>(
   target.addEventListener(type, listen, first);
   mounted.get(view)?.add(off);
   return off;
+}
+
+/** The native menu comes with the press or, on Windows, just after release. */
+const pendingMenu = new WeakMap<EditorView, () => void>();
+export function suppressMenu(view: EditorView, key: string) {
+  pendingMenu.get(view)?.();
+  const clear = () => {
+    for (const off of ends.splice(0)) off();
+    if (pendingMenu.get(view) === clear) pendingMenu.delete(view);
+  };
+  const ends = [
+    on<MouseEvent>(view, document, "contextmenu", (event) => {
+      if (event.button !== 2) event.preventDefault();
+    }),
+    on<KeyboardEvent>(view, document, "keyup", (event) => {
+      if (event.key === key) later(view, clear);
+    }),
+    on(view, window, "blur", clear),
+  ];
+  pendingMenu.set(view, clear);
 }
 
 /** Runs `run` right behind the update that goes on now, before anything is drawn or another key comes. */

@@ -1,4 +1,4 @@
-import { type Row, type TableText, written } from "./read";
+import { content, type Row, type TableText, written } from "./read";
 
 export interface Change {
   from: number;
@@ -25,7 +25,7 @@ export function cellChange(table: TableText, row: number, column: number, next: 
   const { cells, from, to, lead, tail } = line;
   const cell = cells[column],
     text = table.text;
-  const value = written(next.trim());
+  const value = written(content(next.replace(/\r\n?|\n/g, " ")));
   const old = cell ? text.slice(cell.from, cell.to) : "";
   if (value === old) return null;
   const changes: Change[] = [];

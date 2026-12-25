@@ -12,7 +12,7 @@ import { frontEnd } from "../markdown/front";
 import type { SyntaxNode } from "../markdown/language";
 import { toggleTask } from "../taskBox";
 import { inCode, textStart } from "./caret";
-import { keys, later, noteHost, on } from "./guard";
+import { keys, noteHost, suppressMenu } from "./guard";
 
 const block =
   (command: (state: EditorState, unit: Unit) => Planned): Command =>
@@ -85,25 +85,13 @@ export function openBlockMenu(view: EditorView): boolean {
   return true;
 }
 
-/** The menu of the browser comes with the press of the key or, on Windows, right behind its release. */
-let awaited = () => {};
-const menuKey: Command = (view) => {
-  if (!openBlockMenu(view)) return false;
-  awaited();
-  const ends = [
-    on<MouseEvent>(view, document, "contextmenu", (event) => {
-      if (event.button !== 2) event.preventDefault();
-    }),
-    on<KeyboardEvent>(view, document, "keyup", ({ key }) => {
-      if (key === "ContextMenu" || key === "F10") later(view, awaited);
-    }),
-    on(view, window, "blur", () => awaited()),
-  ];
-  awaited = () => {
-    for (const off of ends.splice(0)) off();
+const menuKey =
+  (key: string): Command =>
+  (view) => {
+    if (!openBlockMenu(view)) return false;
+    suppressMenu(view, key);
+    return true;
   };
-  return true;
-};
 
 export const blockKeys: Extension = Prec.high(
   keys([
@@ -115,8 +103,8 @@ export const blockKeys: Extension = Prec.high(
     { key: "Mod-]", run: leveled(1) },
     { key: "Mod-[", run: leveled(-1) },
     { key: "Mod-Enter", run: tick },
-    { key: "ContextMenu", run: menuKey },
-    { key: "Shift-F10", run: menuKey },
+    { key: "ContextMenu", run: menuKey("ContextMenu") },
+    { key: "Shift-F10", run: menuKey("F10") },
     { key: "Backspace", run: backspace, shift: backspace },
   ]),
 );

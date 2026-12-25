@@ -8,6 +8,8 @@ import { body, fence } from "../editor/drawn/code";
 import { foldAt, folding, setFold } from "../editor/folds";
 import { noteHost } from "../editor/guard";
 import { held as focused, hold } from "../editor/held";
+import { cellStep, point } from "../editor/table/history";
+import { cellAt, readTable } from "../editor/table/read";
 import type { SyntaxNode } from "../markdown/language";
 import { toggleTask } from "../taskBox";
 import { type BlockKind, convert, kindsFor } from "./convert";
@@ -46,6 +48,13 @@ export function ends({ doc, selection }: EditorState): { first: Line; last: Line
 
 /** The one block with all that is selected. */
 export function selected(state: EditorState): Unit | null | "unread" | "many" {
+  const place = state.field(focused, false);
+  if (place) {
+    const { main, ranges } = state.selection;
+    if (!main.empty || ranges.length !== 1 || main.head !== place.from) return null;
+    const block = unitAt(state, place.from);
+    return block && block !== "unread" && block.from === place.from && block.kind === "Table" ? block : null;
+  }
   const { first, last } = ends(state);
   const unit = unitAt(state, first.from);
   return unit && unit !== "unread" && last.from > unit.to ? "many" : unit;
@@ -94,6 +103,18 @@ export function runBlock(
   const at = planned.at ?? set.mapPos(unit.from, 1);
   const effects = shown(state, spec, unit, at);
   const here = state.field(focused, false);
+  if (here?.from === unit.from && unit.kind === "Table") {
+    const table = readTable(state.sliceDoc(unit.from, unit.to));
+    if (typeof table !== "string") {
+      const before = point(table, here, cellAt(table, here.at - here.from).column ?? 0);
+      effects.push(
+        cellStep(
+          before,
+          spec.userEvent === "delete.block" ? null : { ...before, from: spec.selection ? at : unit.from },
+        ),
+      );
+    }
+  }
   if (here?.from === unit.from && (spec.userEvent?.startsWith("move") || spec.userEvent === "input.block.duplicate")) {
     const from = spec.selection ? at : unit.from;
     effects.push(hold.of({ from, at: from + here.at - unit.from }));

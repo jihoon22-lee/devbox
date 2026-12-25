@@ -5,14 +5,16 @@ import { composing, heldSinceComposing } from "../../../documents/composition";
 import { unitAt } from "../../blocks/unit";
 import type { SeenPlace } from "../../viewPlace";
 import { atEdge, drawnAt } from "../blocks";
-import { filter, handlers, keys, listener, on, soon } from "../guard";
-import { held, heldElement, hold, holding, inSource } from "../held";
-import { cellAt, readTable, type TableText, written } from "./read";
+import { filter, handlers, keys, listener, on, plugin, soon } from "../guard";
+import { type Held, held, heldElement, hold, holding, inSource } from "../held";
+import { destination } from "./history";
+import { cellAt, content, readTable, type TableText, withoutLeading, written } from "./read";
 
 interface Goal {
   row: number;
   column: number;
   at?: "start" | "end";
+  caret?: number;
 }
 const goalAt = StateEffect.define<Goal>();
 export function enterTable(from: number, goal: Goal): TransactionSpec {
@@ -27,6 +29,7 @@ export interface Grid {
   table: TableText;
   /** The source has no distinct offsets for several missing cells at the end of a short row. */
   current?: HTMLElement;
+  returning?: Held;
   button?: HTMLButtonElement;
 }
 export const grids = new WeakMap<HTMLElement, Grid>();
@@ -40,7 +43,7 @@ export function offsetOf(grid: Grid, box: HTMLElement, caret?: number) {
   const cell = line.cells[column];
   if (!cell) return line.to;
   if (caret === undefined) return cell.to;
-  const prefix = (box.textContent ?? "").slice(0, caret).trimStart();
+  const prefix = withoutLeading((box.textContent ?? "").slice(0, caret));
   return Math.min(cell.to, cell.from + written(prefix).length);
 }
 export function caretOf(box: HTMLElement) {
@@ -85,7 +88,33 @@ export function backTo(view: EditorView, grid: Grid, goal?: Goal) {
         : 0
       : column);
   const box = target(grid, goal?.row ?? row, index < 0 ? Infinity : index);
-  focus(box, goal ? (goal.at === "start" ? 0 : box.textContent!.length) : caret);
+  if (!goal || goal.caret !== undefined) grid.returning = place;
+  try {
+    focus(box, goal?.caret ?? (goal ? (goal.at === "start" ? 0 : box.textContent!.length) : caret));
+  } finally {
+    grid.returning = undefined;
+  }
+}
+
+/** Observe the native caret while it still belongs to a cell. No editor selection or input. */
+function rememberCaret(view: EditorView) {
+  const dom = heldElement(view),
+    place = view.state.field(held, false);
+  const grid = dom && grids.get(dom);
+  const box = grid?.current;
+  if (
+    !grid ||
+    !place ||
+    grid.returning ||
+    !box ||
+    document.activeElement !== box ||
+    !box.contains(document.getSelection()?.focusNode ?? null) ||
+    composing(view) ||
+    view.state.readOnly
+  )
+    return;
+  const at = place.from + offsetOf(grid, box, caretOf(box));
+  if (at !== place.at) view.dispatch({ effects: hold.of({ from: place.from, at }) });
 }
 
 export function cellPlace(view: EditorView): SeenPlace | null {
@@ -215,6 +244,8 @@ function pressed(view: EditorView, grid: Grid, event: KeyboardEvent, add: () => 
 
 export function listenKeys(view: EditorView, grid: Grid, add: () => void) {
   return [
+    on(view, grid.dom, "keyup", () => rememberCaret(view)),
+    on(view, grid.dom, "pointerup", () => rememberCaret(view)),
     on<KeyboardEvent>(view, grid.dom, "keydown", (event) => pressed(view, grid, event, add)),
     on<InputEvent>(view, grid.dom, "beforeinput", (event) => {
       if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
@@ -262,9 +293,9 @@ const protect = filter((tr) => {
   let go: TransactionSpec | undefined;
   tr.changes.iterChangedRanges((from, to) => {
     const line = state.doc.lineAt(from);
-    const above = line.from > 0 && !line.text.trim() ? tableAt(state, line.from - 1) : null;
+    const above = line.from > 0 && !content(line.text) ? tableAt(state, line.from - 1) : null;
     const block =
-      tableAt(state, from) ?? tableAt(state, to) ?? (to > line.to && state.doc.lineAt(to).text.trim() ? above : null);
+      tableAt(state, from) ?? tableAt(state, to) ?? (to > line.to && content(state.doc.lineAt(to).text) ? above : null);
     if (!block) return;
     const near = state.selection.main.head <= block.from ? 0 : Infinity;
     go = enterTable(block.from, { row: near, column: near, at: near ? "end" : "start" });
@@ -274,6 +305,10 @@ const protect = filter((tr) => {
 
 export const tableKeys: Extension = [
   holding,
+  plugin((view) => {
+    const off = on(view, document, "selectionchange", () => rememberCaret(view));
+    return { destroy: off };
+  }),
   protect,
   // The stock history map supplies Shift+Ctrl+Z only on Linux.
   keys([{ key: "Ctrl-Shift-z", run: (view) => !!heldElement(view) && redo(view) }]),
@@ -296,7 +331,9 @@ export const tableKeys: Extension = [
     const place = state.field(held, false),
       before = startState.field(held, false);
     const history = transactions.some((tr) => tr.isUserEvent("undo") || tr.isUserEvent("redo"));
-    const goal = transactions.flatMap((tr) => tr.effects).find((e) => e.is(goalAt))?.value;
+    const goal =
+      transactions.flatMap((tr) => tr.effects).find((e) => e.is(goalAt))?.value ??
+      (history ? (destination(transactions.at(-1)!) ?? undefined) : undefined);
     if (!place && !before) return;
     if (!history && !goal && !docChanged && place === before) return;
     soon(view, () => {
@@ -310,6 +347,18 @@ export const tableKeys: Extension = [
       if (!drawnAt(view.state, place.from) || (!grid && before && tableAt(startState, before.from))) {
         view.focus();
         view.dispatch({ selection: { anchor: place.at }, userEvent: "select" });
+      } else if (
+        docChanged &&
+        (view.state.selection.main.head !== place.from ||
+          !view.state.selection.main.empty ||
+          view.state.selection.ranges.length !== 1)
+      ) {
+        // History supplies its own selection. Other non-store changes may map the cursor to the left.
+        view.dispatch({
+          selection: { anchor: place.from },
+          effects: goal ? [hold.of(place), goalAt.of(goal)] : hold.of(place),
+          userEvent: "select",
+        });
       } else if (
         grid &&
         (history ||

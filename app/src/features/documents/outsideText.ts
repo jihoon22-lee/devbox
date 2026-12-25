@@ -8,6 +8,7 @@ import {
   ChangeSet,
   type EditorState,
   type Extension,
+  Facet,
   StateEffect,
   StateField,
   type TransactionSpec,
@@ -15,6 +16,11 @@ import {
 import type { EditorView } from "@codemirror/view";
 import { quiet, whenQuiet } from "./composition";
 import { fromStore } from "./editorExtensions";
+
+/** A nested editor holds the outer cursor at its block's start and composes at its own caret. */
+export const nestedCursor = Facet.define<{ from: number; at: number } | null, { from: number; at: number } | null>({
+  combine: (values) => values[0] ?? null,
+});
 
 const hold = StateEffect.define<ChangeSet | null>();
 /** The changes not put in yet, for the text the editor has now. */
@@ -75,24 +81,31 @@ function changesTo(state: EditorState, text: string, composed = false): ChangeSe
   const now = fullText(state);
   const next = sameLines(text);
   if (now === next) return waiting;
-  const { head } = state.selection.main;
+  const head = state.facet(nestedCursor)?.at ?? state.selection.main.head;
   const open = composed ? (waiting?.mapPos(head) ?? head) : 0;
   const more = ChangeSet.of(outsideChanges(now, next, open), now.length);
   return waiting ? waiting.compose(more) : more;
 }
 
 /** One step for the undo, which the user's typing before and after does not join. No filter may alter it. */
-const putIn = (changes: ChangeSet): TransactionSpec => ({
-  changes,
-  effects: hold.of(null),
-  annotations: [fromStore.of(true), isolateHistory.of("full")],
-  filter: false,
-});
+function putIn(state: EditorState, changes: ChangeSet): TransactionSpec {
+  const cursor = state.facet(nestedCursor);
+  const selection = cursor
+    ? { anchor: changes.apply(state.doc).lineAt(changes.mapPos(cursor.from, 1)).from }
+    : undefined;
+  return {
+    changes,
+    selection,
+    effects: hold.of(null),
+    annotations: [fromStore.of(true), isolateHistory.of("full")],
+    filter: false,
+  };
+}
 
 /** Makes the text of a state that is not on screen `text`. */
 export function takeOutside(state: EditorState, text: string): TransactionSpec | null {
   const changes = changesTo(state, text);
-  return changes && putIn(changes);
+  return changes && putIn(state, changes);
 }
 
 /** Brings the new text of the store into the editor. During a composition it is held. */
@@ -100,7 +113,7 @@ export function bringIn(view: EditorView, text: string): void {
   const now = quiet(view);
   const changes = changesTo(view.state, text, !now);
   if (!changes) return;
-  if (now) view.dispatch(putIn(changes));
+  if (now) view.dispatch(putIn(view.state, changes));
   else if (changes !== heldChanges(view.state)) {
     // First: when the edit view fails on the change, the dispatch may throw what the screen's callback threw.
     whenQuiet(view, () => flushOutside(view));
@@ -111,11 +124,11 @@ export function bringIn(view: EditorView, text: string): void {
 /** Puts in what is held, now. */
 export function flushOutside(view: EditorView): void {
   const changes = heldChanges(view.state);
-  if (changes) view.dispatch(putIn(changes));
+  if (changes) view.dispatch(putIn(view.state, changes));
 }
 
 /** The state with what is held put in: for a state that leaves the screen. */
 export function settled(state: EditorState): EditorState {
   const changes = heldChanges(state);
-  return changes ? state.update(putIn(changes)).state : state;
+  return changes ? state.update(putIn(state, changes)).state : state;
 }

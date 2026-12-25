@@ -21,6 +21,15 @@ export interface TableText {
 }
 export type Untidy = "big" | "long" | "slash";
 
+/** Only horizontal ASCII padding belongs to the Markdown separators. */
+export function content(text: string) {
+  const start = withoutLeading(text);
+  let end = start.length;
+  while (end && /[ \t]/.test(start[end - 1]!)) end--;
+  return start.slice(0, end);
+}
+export const withoutLeading = (text: string) => text.replace(/^[ \t]+/, "");
+
 function line(text: string, from: number, to: number): Row | Untidy {
   const cells: Cell[] = [];
   let lead = false,
@@ -44,7 +53,7 @@ function line(text: string, from: number, to: number): Row | Untidy {
     if (text[i] === "|") {
       if (slashes && !(slashes % 2)) return "slash";
       if (!slashes) {
-        if (open === from && !text.slice(from, i).trim()) lead = true;
+        if (open === from && !content(text.slice(from, i))) lead = true;
         else push(i);
         if (cells.length > 2000) return "big";
         open = i + 1;
@@ -52,7 +61,7 @@ function line(text: string, from: number, to: number): Row | Untidy {
     }
     slashes = 0;
   }
-  if (open > from && !text.slice(open, to).trim()) tail = true;
+  if (open > from && !content(text.slice(open, to))) tail = true;
   else push(to);
   return { from, to, cells, lead, tail };
 }
@@ -99,7 +108,7 @@ function bars(text: string, write: boolean): string {
   return result + text.slice(start);
 }
 export const shown = (source: string) => bars(source, false);
-export const written = (text: string) => bars(text.replace(/\r\n?|\n|\t/g, " "), true);
+export const written = (text: string) => bars(text, true);
 
 export function cellAt(table: TableText, offset: number): { row: number; column: number | null; caret: number } {
   const { rows, text } = table;

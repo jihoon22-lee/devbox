@@ -207,6 +207,7 @@ interface Options {
 const followed: TextLink[] = [];
 const counted = new WeakSet<EditorView>();
 let transactions = 0;
+let writes = 0;
 /** One object for all notes, as in the app. */
 const extensions = [
   placed,
@@ -339,16 +340,19 @@ const noteEditor = {
     if (!counted.has(view)) {
       const { update } = view;
       view.update = (all) => {
+        writes += all.filter((tr) => tr.docChanged).length;
         transactions += all.length;
         update.call(view, all);
       };
       counted.add(view);
       transactions = 0;
     }
+    writes = 0;
     const had = transactions;
     transactions = 0;
     return had;
   },
+  writes: () => writes,
   /** Where the letter at `at` is on the screen. */
   letter(at: number) {
     const { left = 0, top = 0, bottom = 0 } = editor().coordsAtPos(at, 1) ?? {};

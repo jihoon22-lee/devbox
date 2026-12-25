@@ -69,10 +69,11 @@ test.each([
     undo(view);
     await Promise.resolve();
     expect(view.state.doc.toString()).toBe(text);
-    expect(document.activeElement?.closest("table")).toBeTruthy();
+    expect(document.activeElement?.ariaLabel).toBe("1행 2열");
     redo(view);
     await Promise.resolve();
     expect(view.state.doc.toString()).toBe(after);
+    expect(document.activeElement?.ariaLabel).toBe(label);
   } finally {
     view.destroy();
   }

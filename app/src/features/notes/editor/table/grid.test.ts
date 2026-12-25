@@ -38,6 +38,7 @@ test("the held position follows an input and edits ahead, undo and redo", async 
     view.dispatch({ changes: { from: 3, insert: "글\n\n" } });
     await Promise.resolve();
     expect(box.isConnected).toBe(true);
+    expect(view.state.selection.main.head).toBe(6);
     expect(view.state.field(held)).toEqual({ from: 6, at: text.indexOf("한") + 4 });
     view.dispatch({ changes: { from: text.indexOf("| 다") + 3, insert: "| 새 | 행 |\n" } });
     await Promise.resolve();

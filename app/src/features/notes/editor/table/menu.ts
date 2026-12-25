@@ -3,7 +3,7 @@ import type { MenuItem } from "../../../../ui";
 import { composing, heldSinceComposing } from "../../../documents/composition";
 import { blockItems, refused } from "../../blocks/run";
 import { unitAt } from "../../blocks/unit";
-import { later, noteHost, on } from "../guard";
+import { noteHost, on, suppressMenu } from "../guard";
 import { held, heldElement } from "../held";
 import type { TableEdit } from "./edit";
 import { editTable } from "./grid";
@@ -73,13 +73,7 @@ export function menuButton(view: EditorView, grid: Grid) {
       if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
       if (view.state.readOnly || event.isComposing || event.keyCode === 229 || composing(view)) return;
       event.preventDefault();
-      const off = on<MouseEvent>(view, document, "contextmenu", (event) => {
-        if (event.button !== 2) event.preventDefault();
-      });
-      const up = on(view, document, "keyup", () => {
-        up();
-        later(view, off);
-      });
+      suppressMenu(view, event.key);
       open(view, grid, event.target as HTMLElement);
     }),
   ];
