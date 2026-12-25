@@ -21,7 +21,7 @@ export function WidenDialog({
     `바꾼 뒤: ${next}`,
     note,
     "이 대화에만 적용합니다.",
-    requests && "지금 떠 있는 요청에는 따로 답해야 합니다.",
+    requests && "지금 답을 기다리는 요청에는 따로 답해야 합니다.",
   ];
   return (
     <AskDialog

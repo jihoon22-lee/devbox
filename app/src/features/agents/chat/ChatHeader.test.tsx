@@ -133,7 +133,7 @@ test("the tool's own setting may be wider, and an open request keeps its own ans
   expect(chat.sent()[0]).toEqual(chat.set("permission", null));
   await chat.refuse("agents.setting_widens");
   expect(dialog("권한을 넓힐까요?")).toHaveTextContent(
-    "바꾼 뒤: 도구 설정대로 도구 설정에 적힌 권한을 씁니다. 지금보다 넓을 수 있습니다. 이 대화에만 적용합니다. 지금 떠 있는 요청에는 따로 답해야 합니다.",
+    "바꾼 뒤: 도구 설정대로 도구 설정에 적힌 권한을 씁니다. 지금보다 넓을 수 있습니다. 이 대화에만 적용합니다. 지금 답을 기다리는 요청에는 따로 답해야 합니다.",
   );
 });
 

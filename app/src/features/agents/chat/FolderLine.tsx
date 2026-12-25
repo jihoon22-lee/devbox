@@ -20,7 +20,7 @@ const SETTINGS = { use: "이 폴더의 도구 설정을 씁니다", without: "�
 function changeBlocked(chat: ChatConversation): string | undefined {
   if (chat.compacting !== null) return "압축이 끝난 뒤에 바꿀 수 있습니다.";
   if (chat.turn || chat.sending !== null || chat.process === "starting") return "답변이 끝난 뒤에 바꿀 수 있습니다.";
-  if (chat.requests.length) return "떠 있는 요청에 답한 뒤에 바꿀 수 있습니다.";
+  if (chat.requests.length) return "답을 기다리는 요청에 답한 뒤에 바꿀 수 있습니다.";
   if (chat.pending.some(({ state }) => state === "asked")) return "바꾼 설정을 확인한 뒤에 바꿀 수 있습니다.";
 }
 

@@ -138,7 +138,7 @@ test.each<[string, Partial<ChatConversation>]>([
 
 test.each<[string, Partial<ChatConversation>, string]>([
   ["during a compaction", { compacting: 1 }, "압축이 끝난 뒤에 바꿀 수 있습니다."],
-  ["with a request open", { requests: [1] }, "떠 있는 요청에 답한 뒤에 바꿀 수 있습니다."],
+  ["with a request open", { requests: [1] }, "답을 기다리는 요청에 답한 뒤에 바꿀 수 있습니다."],
   [
     "with a setting on its way",
     { pending: [{ key: "model", value: "m", state: "asked", message: null, atMs: 1 }] },

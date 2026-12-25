@@ -13,6 +13,6 @@ export function compactBlocked(chat: ChatConversation): string | undefined {
   if (chat.compacting !== null) return "압축하는 중입니다.";
   if (chat.process !== "on") return "도구가 켜져 있을 때 쓸 수 있습니다.";
   if (chat.turn || chat.sending !== null) return "답변이 끝난 뒤에 쓸 수 있습니다.";
-  if (chat.requests.length) return "떠 있는 요청에 답한 뒤에 쓸 수 있습니다.";
+  if (chat.requests.length) return "답을 기다리는 요청에 답한 뒤에 쓸 수 있습니다.";
   if (chat.pending.some(({ state }) => state === "asked")) return "바꾼 설정을 확인한 뒤에 쓸 수 있습니다.";
 }

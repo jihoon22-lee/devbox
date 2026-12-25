@@ -24,7 +24,7 @@ test.each<[string, Parameters<typeof conversation>[1], string]>([
   ["starting", { process: "starting", requests: [1] }, "도구가 켜져 있을 때 쓸 수 있습니다."],
   ["in a turn", { turn, requests: [1] }, "답변이 끝난 뒤에 쓸 수 있습니다."],
   ["sending", { sending: 1 }, "답변이 끝난 뒤에 쓸 수 있습니다."],
-  ["asked about", { requests: [1], pending: [asked] }, "떠 있는 요청에 답한 뒤에 쓸 수 있습니다."],
+  ["asked about", { requests: [1], pending: [asked] }, "답을 기다리는 요청에 답한 뒤에 쓸 수 있습니다."],
   ["a setting on its way", { pending: [asked] }, "바꾼 설정을 확인한 뒤에 쓸 수 있습니다."],
 ])("compaction cannot be asked while %s", (_, state, why) => {
   expect(compactBlocked(conversation("a", state))).toBe(why);
