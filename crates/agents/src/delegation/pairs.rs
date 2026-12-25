@@ -10,9 +10,10 @@ use crate::{
     command_path::{executable, plain_launch, program_of, search_path, tool_path},
     error::project_trust_failure,
     profile,
+    reserve::program_name,
 };
 use devbox_harness::{
-    adapter::{self, FolderSettings},
+    adapter::{self, Family, FolderSettings},
     model::SettingKey,
     rights::child,
 };
@@ -43,6 +44,13 @@ fn behind_prefix(program: &str, path: Option<&str>, wrapper: Option<&Path>) -> O
         return None;
     }
     search_path(program, &path)
+}
+
+/// Only the family's own executable can be judged by its known arguments.
+/// A differently named launcher may supply additional grants, even with no arguments.
+fn own_arguments(family: Family, words: &[String]) -> Option<&[String]> {
+    let (program, arguments) = words.split_first()?;
+    (Path::new(program).file_name()? == program_name(family).as_str()).then_some(arguments)
 }
 
 fn permission_error() -> Fail<AgentsError> {
@@ -140,13 +148,29 @@ impl AgentsService {
             .resolve_chat_tool(&profile)
             .await
             .map_err(|e| (Profile, e))?;
-        let launch = plain_launch(&profile.command);
+        let launch = plain_launch(&profile.command, Some(&self.paths.home));
         let direct = found.as_ref().map(|tool| tool.program.as_path());
+        let mut wrappers = Vec::new();
         let program = match &launch {
-            Some(line) if line.prefixed && profile.acp.is_none() => {
+            Some(line) if profile.acp.is_none() && (direct.is_none() || !line.envs.is_empty()) => {
+                for (env, path) in &line.envs {
+                    let wrapper = behind_prefix(env, path.as_deref(), direct)
+                        .filter(|path| executable(path))
+                        .ok_or_else(|| changed(Profile))?;
+                    wrappers.push(
+                        tokio::fs::canonicalize(wrapper)
+                            .await
+                            .map_err(|_| changed(Profile))?,
+                    );
+                }
                 behind_prefix(&line.words[0], line.path.as_deref(), direct)
             }
-            None if program_of(&profile.command) == Some("env") => None,
+            // With uncertain env syntax a lookup found only the wrapper.
+            None if program_of(&profile.command)
+                .is_some_and(|word| word.rsplit('/').next() == Some("env")) =>
+            {
+                None
+            }
             _ => direct.map(Path::to_owned),
         }
         .filter(|path| executable(path).unwrap_or(false))
@@ -156,13 +180,14 @@ impl AgentsService {
             .map_err(|_| changed(Profile))?;
         let arguments = launch
             .as_ref()
-            .filter(|line| !line.prefixed && profile.acp.is_none())
-            .map(|line| &line.words[1..]);
+            .filter(|_| profile.acp.is_none())
+            .and_then(|line| own_arguments(family, &line.words));
         // The command includes environment assignments. Neither it nor the ACP arguments
         // belong in a row. A label or a new version of the same tool changes nothing.
         let encoded = serde_json::to_vec(&(
             family,
             direct,
+            wrappers,
             program,
             real_program,
             &profile.command,
@@ -219,13 +244,7 @@ impl AgentsService {
                 if snapshot.canonical_path() != folder {
                     return Err(changed(Project));
                 }
-                let heads = devbox_git::branches(&real)
-                    .await
-                    .map_err(|_| changed(Project))?;
-                if !heads.contains(base_branch) {
-                    return Err(changed(Project));
-                }
-                let commit = devbox_git::run::resolve(&real, base_branch)
+                let commit = devbox_git::checked_out::branch_commit(&real, base_branch)
                     .await
                     .map_err(|_| changed(Project))?;
                 Some(commit)

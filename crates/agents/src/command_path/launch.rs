@@ -18,53 +18,68 @@ struct Word {
 pub(crate) struct PlainLaunch {
     pub words: Vec<String>,
     pub path: Option<String>,
-    pub prefixed: bool,
+    pub envs: Vec<(String, Option<String>)>,
 }
 
-pub(crate) fn plain_launch(command: &str) -> Option<PlainLaunch> {
-    let mut words = split(command)?.into_iter().peekable();
-    let prefixed = words
-        .peek()
-        .is_some_and(|word| word.assignment || word.text == "env");
+pub(crate) fn plain_launch(command: &str, home: Option<&std::path::Path>) -> Option<PlainLaunch> {
+    let mut words = split(command, home)?.into_iter().peekable();
+    let mut envs = Vec::new();
     let mut path = None;
-    let mut remember = |word: Word| {
-        if let Some(value) = word.text.strip_prefix("PATH=") {
-            path = Some(value.to_owned());
-        }
-    };
     loop {
-        while let Some(word) = words.next_if(|word| word.assignment) {
-            remember(word);
+        // The shell needs an unquoted assignment. env takes any word with an equals sign.
+        while let Some(word) = words.next_if(|word| {
+            word.assignment
+                || (!envs.is_empty() && word.text.contains('=') && !word.text.starts_with('-'))
+        }) {
+            if let Some(value) = word.text.strip_prefix("PATH=") {
+                path = Some(value.to_owned());
+            }
         }
-        if words.next_if(|word| word.text == "env").is_none() {
-            break;
-        }
-        // `env` reads them as assignments however they were quoted.
-        while let Some(word) =
-            words.next_if(|word| word.text.contains('=') && !word.text.starts_with('-'))
-        {
-            remember(word);
-        }
-        // An option of `env` may take the next word, so the program cannot be told.
-        if words.peek().is_some_and(|word| word.text.starts_with('-')) {
+        if !envs.is_empty() && words.peek().is_some_and(|word| word.text.starts_with('-')) {
             return None;
         }
+        let Some(env) = words.next_if(|word| word.text.rsplit('/').next() == Some("env")) else {
+            break;
+        };
+        envs.push((env.text, path.clone()));
     }
     let words: Vec<String> = words.map(|word| word.text).collect();
-    (!words.is_empty()).then_some(PlainLaunch {
-        words,
-        path,
-        prefixed,
-    })
+    (!words.is_empty()).then_some(PlainLaunch { words, path, envs })
 }
 
-fn split(command: &str) -> Option<Vec<Word>> {
+fn split(command: &str, home: Option<&std::path::Path>) -> Option<Vec<Word>> {
     let mut words = Vec::new();
     let mut word: Option<Word> = None;
     let mut quote = None;
     // Whether the current word had a quote before this character.
     let mut quoted = false;
-    for c in command.chars() {
+    let mut chars = command.chars();
+    while let Some(c) = chars.next() {
+        // Only a literal, unquoted home prefix at the start of a word expands here.
+        if word.is_none()
+            && let Some(home) = home
+        {
+            let rest = chars.as_str();
+            let below = match c {
+                '~' => Some(rest),
+                '$' => rest
+                    .strip_prefix("HOME")
+                    .or_else(|| rest.strip_prefix("{HOME}")),
+                _ => None,
+            };
+            if let Some(below) = below.filter(|text| text.starts_with('/')) {
+                let home = home.to_str()?;
+                if c == '$' && home.contains([' ', '\t', '\n', '*', '?', '[']) {
+                    return None;
+                }
+                word = Some(Word {
+                    text: home.to_owned(),
+                    assignment: false,
+                });
+                chars = below.chars();
+                continue;
+            }
+        }
         if ANYWHERE.contains(&c) {
             return None;
         }

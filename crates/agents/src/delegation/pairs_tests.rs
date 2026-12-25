@@ -417,13 +417,24 @@ async fn a_profile_can_give_more_than_its_permission_name() {
 
 #[tokio::test]
 async fn a_prefixed_command_identifies_the_program_it_will_run() {
+    for prefix in [
+        "TOKEN=private",
+        "/usr/bin/env",
+        "TOKEN=private /usr/bin/env",
+        "/usr/bin/env A=1 /usr/bin/env",
+    ] {
+        check_prefix(prefix).await;
+    }
+}
+
+async fn check_prefix(prefix: &str) {
     let mut f = Fixture::new();
     let root = tempfile::tempdir().expect("folder");
     let bin = root.path().join("bin");
     fs::create_dir(&bin).expect("bin");
     let program = bin.join("owned-agent");
     let mut profile = profile::resolve(&[], "claude").expect("profile");
-    profile.command = format!("TOKEN=private PATH={} owned-agent", bin.display());
+    profile.command = format!("{prefix} PATH={} owned-agent", bin.display());
     Arc::get_mut(&mut f.svc)
         .expect("service")
         .profiles
@@ -440,7 +451,15 @@ async fn a_prefixed_command_identifies_the_program_it_will_run() {
     symlink(&second, &program).expect("second");
     assert_eq!(f.svc.recheck(&saved).await, Some(Recheck::Profile));
     fs::remove_file(&program).expect("gone");
-    assert!(f.svc.look(&target, None).await.is_err());
+    assert_eq!(f.svc.recheck(&saved).await, Some(Recheck::Profile));
+    assert_eq!(
+        f.svc
+            .look(&target, None)
+            .await
+            .expect_err("missing program")
+            .0,
+        Recheck::Profile
+    );
     assert!(!bin.join("owned-agent.invoked").exists());
 }
 
@@ -483,4 +502,81 @@ async fn an_external_checkout_filter_refuses_the_settings_without_starting_it() 
     );
     assert_eq!(f.svc.recheck(&saved).await, Some(Recheck::Settings));
     assert!(!root.join("ran").exists());
+}
+
+#[tokio::test]
+async fn a_wrapper_is_never_the_tools_own_program() {
+    let root = tempfile::tempdir().expect("folder");
+    let wrapper = root.path().join("claude-with-edits");
+    devbox_test_support::write_executable(&wrapper, "#!/bin/sh\ntouch \"$0.invoked\"\n");
+    for args in ["", " --model y"] {
+        let mut f = Fixture::new();
+        let mut profile = profile::resolve(&[], "claude").expect("profile");
+        profile.command = format!("{}{args}", wrapper.display());
+        Arc::get_mut(&mut f.svc)
+            .expect("service")
+            .profiles
+            .push(profile);
+        let mut saved = confirm(
+            &f.svc,
+            choice(root.path(), "claude", "default"),
+            TrustChoice::Use,
+        )
+        .await;
+        assert_eq!(saved.pair.step, Rights::All);
+        saved.pair.step = Rights::Reads;
+        saved.pair.cap = Rights::Reads;
+        assert_eq!(f.svc.recheck(&saved).await, Some(Recheck::Permission));
+        assert!(!root.path().join("claude-with-edits.invoked").exists());
+    }
+}
+
+#[tokio::test]
+async fn the_tool_is_recognised_after_plain_prefixes() {
+    for start in [
+        "~/bin/claude",
+        "TOKEN=private ~/bin/claude",
+        "/usr/bin/env ~/bin/claude",
+        "KEY=1 /usr/bin/env X=1 ~/bin/claude",
+        "/usr/bin/env X=1 $HOME/bin/claude",
+        "TOKEN=private /usr/bin/env ${HOME}/bin/claude",
+    ] {
+        let mut f = Fixture::new();
+        let bin = f.svc.paths.home.join("bin");
+        fs::create_dir(&bin).expect("bin");
+        devbox_test_support::write_executable(&bin.join("claude"), "#!/bin/sh\nexit 1\n");
+        let target = choice(&bin, "claude", "default");
+        let mut profile = profile::resolve(&[], "claude").expect("profile");
+        profile.command = format!("{start} --model y");
+        Arc::get_mut(&mut f.svc)
+            .expect("service")
+            .profiles
+            .push(profile);
+        let saved = confirm(&f.svc, target, TrustChoice::Use).await;
+        assert_eq!(saved.pair.step, Rights::Reads);
+    }
+}
+
+#[tokio::test]
+async fn an_uncertain_env_program_is_refused() {
+    let root = tempfile::tempdir().expect("folder");
+    for command in [
+        "/usr/bin/env -i claude",
+        "/usr/bin/env $TOOL",
+        "A=1 /usr/bin/env",
+        "/usr/bin/env PATH=.:/bin owned-agent",
+    ] {
+        let mut f = Fixture::new();
+        let mut profile = profile::resolve(&[], "claude").expect("profile");
+        profile.command = command.into();
+        Arc::get_mut(&mut f.svc)
+            .expect("service")
+            .profiles
+            .push(profile);
+        let target = choice(root.path(), "claude", "default");
+        assert_eq!(
+            f.svc.look(&target, None).await.expect_err("uncertain").0,
+            Recheck::Profile
+        );
+    }
 }

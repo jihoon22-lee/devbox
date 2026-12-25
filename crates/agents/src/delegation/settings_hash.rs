@@ -2,7 +2,7 @@
 
 use super::store::SeenFile;
 use crate::chat::trust::name;
-use devbox_git::checked_out::checked_out;
+use devbox_git::checked_out::Checkout;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -148,15 +148,13 @@ pub(crate) async fn at_branch(
     let mut seen = tokio::task::spawn_blocking(move || of_folder(&owned))
         .await
         .ok()??;
-    let commit = devbox_git::run::resolve(project, base).await.ok()?;
+    let checkout = Checkout::open(project, base).await.ok()?;
     // An absolute name is outside the project. It can only have a folder copy.
     for (name, _) in files
         .iter()
         .filter(|(name, _)| !Path::new(name).is_absolute())
     {
-        let contents = checked_out(project, &commit, name, FILES, TOTAL, FILE)
-            .await
-            .ok()?;
+        let contents = checkout.read(name, FILES, TOTAL, FILE).await.ok()?;
         let hash = match contents.as_slice() {
             [] => continue,
             [file] if file.path == *name => digest(&file.bytes),

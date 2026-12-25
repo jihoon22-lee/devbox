@@ -1,4 +1,6 @@
 //! What a new checkout of a commit would hold.
+#![cfg(target_os = "linux")]
+
 mod source_support;
 
 use devbox_git::{
@@ -178,4 +180,109 @@ async fn checking_a_commit_never_starts_an_external_filter() {
     );
     assert!(read(root, "deep").await.is_err());
     assert!(!root.join("filter-ran").exists());
+}
+
+mod untrusted_support;
+
+#[tokio::test]
+async fn checkout_ignores_inherited_git_config() {
+    let env = |root: &Path| vec![("GIT_CONFIG", root.join("empty.cfg").into_os_string())];
+    let Some(lab) = untrusted_support::isolated("checkout_ignores_inherited_git_config", env)
+    else {
+        return;
+    };
+    untrusted_support::write(&lab.root.join("empty.cfg"), "");
+    let repo = lab.repo(
+        "settings",
+        &[("tool.json", untrusted_support::SECRET)],
+        "*.json filter=local\n",
+    );
+    let script = lab.script("smudge", "cat");
+    lab.git(&repo, &["config", "filter.local.smudge", &script]);
+    lab.assert_hostile(
+        &repo,
+        &[&["cat-file", "--filters", "HEAD:tool.json"]],
+        &["smudge"],
+    );
+    let result = read(&repo, "tool.json").await;
+    assert_eq!(lab.markers.fired(), Vec::<String>::new());
+    assert!(result.is_err());
+}
+
+#[tokio::test]
+async fn checkout_never_fetches_a_promised_blob() {
+    let Some(lab) =
+        untrusted_support::isolated("checkout_never_fetches_a_promised_blob", |_| vec![])
+    else {
+        return;
+    };
+    let source = lab.repo("source", &[("settings", "{}")], "");
+    lab.git(&source, &["config", "uploadpack.allowFilter", "true"]);
+    lab.git(
+        &source,
+        &["config", "uploadpack.allowAnySHA1InWant", "true"],
+    );
+    let url = format!("file://{}", source.display());
+    lab.git(
+        &lab.root,
+        &[
+            "clone",
+            "-q",
+            "--filter=blob:none",
+            "--no-checkout",
+            &url,
+            "partial",
+        ],
+    );
+    let repo = lab.root.join("partial");
+    let fetch = lab.script("lazy-fetch", "exit 1");
+    lab.git(&repo, &["config", "remote.origin.uploadpack", &fetch]);
+    lab.assert_hostile(
+        &repo,
+        &[&["cat-file", "--filters", "HEAD:settings"]],
+        &["lazy-fetch"],
+    );
+    let result = read(&repo, "settings").await;
+    assert_eq!(lab.markers.fired(), Vec::<String>::new());
+    assert!(result.is_err());
+}
+
+#[tokio::test]
+async fn checkout_checks_old_git_before_resolving_a_commit() {
+    let env = |root: &Path| {
+        let mut path = devbox_test_support::old_git(root).into_os_string();
+        path.push(":");
+        path.push(std::env::var_os("PATH").expect("PATH"));
+        vec![("PATH", path)]
+    };
+    let Some(lab) =
+        untrusted_support::isolated("checkout_checks_old_git_before_resolving_a_commit", env)
+    else {
+        return;
+    };
+    let source = lab.repo("source", &[("a", "text")], "");
+    let repo = lab.repo("partial", &[("settings", "{}")], "");
+    let fetch = lab.script("old-fetch", "exit 1");
+    lab.git(
+        &repo,
+        &[
+            "config",
+            "remote.origin.url",
+            &format!("file://{}", source.display()),
+        ],
+    );
+    lab.git(&repo, &["config", "remote.origin.promisor", "true"]);
+    lab.git(&repo, &["config", "remote.origin.uploadpack", &fetch]);
+    untrusted_support::write(
+        &repo.join(".git/refs/heads/main"),
+        &format!("{}\n", "1".repeat(40)),
+    );
+    lab.assert_hostile(
+        &repo,
+        &[&["rev-parse", "--verify", "main^{commit}"]],
+        &["old-fetch"],
+    );
+    let result = read(&repo, "settings").await;
+    assert_eq!(lab.markers.fired(), Vec::<String>::new());
+    assert!(result.is_err());
 }
