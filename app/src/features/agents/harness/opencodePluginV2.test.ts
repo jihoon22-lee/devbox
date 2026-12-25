@@ -68,22 +68,27 @@ test("recorded opencode 2 events become devbox reports in order", () => {
 type Shell = { env: Record<string, string> };
 
 /** opencode 2's context: the events it streams, and the hook it lets the plugin register. */
-function context(events: unknown[]) {
+function context(events: unknown[], before = async (_index: number) => {}) {
+  let finish = () => {};
+  const done = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
   const hooks: ((input: Shell) => void)[] = [];
   const subscribed: string[][] = [];
   return {
     hooks,
     subscribed,
+    done,
     ctx: {
       event: {
         subscribe: ({ types }: { types: string[] }) => {
           subscribed.push(types);
           return (async function* () {
-            // One at a time, as a live stream does: every listener hears an event before the next.
-            for (const event of events) {
-              await new Promise((next) => setTimeout(next, 1));
+            for (const [index, event] of events.entries()) {
+              await before(index);
               yield event;
             }
+            finish();
           })();
         },
       },
@@ -147,11 +152,41 @@ test("a reload in the middle of a turn keeps the task, its state and the command
 test("two copies of the plugin that hear the same events report each state once", async () => {
   inTask();
   const events = [at("session.execution.started"), at("session.execution.succeeded")];
-  const first = context(events);
-  const second = context(events);
+  // Each listener must finish the preceding event before either sees the next one.
+  const waiting = new Map<number, () => void>();
+  const barrier = (index: number) =>
+    new Promise<void>((resolve) => {
+      const release = waiting.get(index);
+      if (release) {
+        release();
+        resolve();
+      } else waiting.set(index, resolve);
+    });
+  const first = context(events, barrier);
+  const second = context(events, barrier);
   await (await reload()).setup(first.ctx);
   await (await reload()).setup(second.ctx);
-  await vi.waitFor(() => expect(second.subscribed).toHaveLength(1));
-  await new Promise((done) => setTimeout(done, 20));
+  await Promise.all([first.done, second.done]);
+  const store = (globalThis as { [key: symbol]: { queue: Promise<void> } })[Symbol.for("devbox.opencode")];
+  await store?.queue;
   expect(reported()).toEqual(turn);
+});
+
+test("a child can ask before the root finishes and keep waiting", () => {
+  const state = newState();
+  const record = readFileSync(fileURLToPath(new URL(RECORDING, import.meta.url)), "utf8");
+  const events =
+    record
+      .split("# case 6:")[1]
+      ?.split("\n")
+      .slice(1, 12)
+      .map((line) => JSON.parse(line)) ?? [];
+  const hear = (index: number) => toDevboxEvent(asV1(events[index]), state);
+  expect(hear(0)).toEqual(working);
+  hear(1);
+  hear(3);
+  expect(hear(6)).toEqual(shell);
+  expect(hear(5)).toEqual(shell);
+  expect(hear(7)).toEqual(resolved);
+  expect(hear(10)).toBeUndefined();
 });

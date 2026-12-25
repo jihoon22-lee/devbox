@@ -160,3 +160,36 @@ fn other_tools_are_never_asked() {
     let s = render_start_script(&plan());
     assert!(!s.contains("--help") && !s.contains("standalone"), "{s}");
 }
+
+#[test]
+fn the_profile_runs_only_once() {
+    for compound in [false, true] {
+        let root = tempfile::tempdir().expect("owned folder");
+        let tool = fake(root.path(), true);
+        let wrapper = root.path().join("wrapper");
+        devbox_test_support::write_executable(
+            &wrapper,
+            "#!/bin/sh\necho run >> count\necho ok > args\n",
+        );
+        let command = if compound {
+            format!("{} && {tool}", wrapper.display())
+        } else {
+            wrapper.display().to_string()
+        };
+        let ran = run(root.path(), &opencode(root.path(), command));
+        assert_eq!(
+            fs::read_to_string(root.path().join("count")).expect("count"),
+            "run\n"
+        );
+        assert!(ran.help.is_none());
+    }
+}
+
+#[test]
+fn the_help_uses_only_the_executable_and_fixed_arguments() {
+    let root = tempfile::tempdir().expect("owned folder");
+    let command = format!("{} --port 1234", fake(root.path(), true));
+    let ran = run(root.path(), &opencode(root.path(), command));
+    assert_eq!(ran.help.as_deref(), Some("unset unset unset\n"));
+    assert_eq!(ran.args, "--port\n1234\n--standalone\n--prompt=fix it\n");
+}

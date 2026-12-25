@@ -72,7 +72,9 @@ test("an Antigravity task in a work folder sends its prompt like any other", asy
 test("Antigravity starts in the project's own folder like any other tool", async () => {
   const wire = await dialog("antigravity");
   await waitFor(() => expect(screen.getByRole("combobox", { name: "도구" })).toHaveTextContent("Antigravity"));
+  expect(screen.queryByText(/터미널에 직접 입력/)).toBeNull();
   await userEvent.click(screen.getByRole("radio", { name: "프로젝트" }));
+  expect(await screen.findByText(/터미널에 직접 입력/)).toBeInTheDocument();
   await userEvent.type(screen.getByLabelText("지시문"), "fix it");
   await userEvent.click(screen.getByRole("button", { name: "시작" }));
   await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));

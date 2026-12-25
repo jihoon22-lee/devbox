@@ -141,7 +141,8 @@ export function toDevboxEvent(event: unknown, state: PluginState): DevboxPayload
       const ended = state.busy.delete(session);
       let dropped = false;
       for (const [key, request] of state.pending) {
-        if (belongsTo(state, request.session, session)) {
+        // v2 children run independently, even after their parent's execution ends.
+        if (properties.independent ? request.session === session : belongsTo(state, request.session, session)) {
           state.pending.delete(key);
           dropped = true;
         }
@@ -244,7 +245,7 @@ export function asV1(event: unknown): unknown {
   const data = fields(fields(event)?.data) ?? {};
   const status = (value: string) => ({
     type: "session.status",
-    properties: { sessionID: data.sessionID, status: { type: value } },
+    properties: { sessionID: data.sessionID, status: { type: value }, independent: true },
   });
   switch (type) {
     case "session.created":
