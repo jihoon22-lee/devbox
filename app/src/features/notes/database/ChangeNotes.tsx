@@ -3,8 +3,19 @@ import type { Field } from "../../../rpc/gen/rpc";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button } from "../../../ui";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
+import { CellEditor } from "./CellEditor";
+import { sameValue } from "./cellInput";
 import s from "./database.module.css";
-import { canRetry, dropChange, reconcileRow, retryChange, useRowChanges, valueName } from "./rowChanges";
+import {
+  canRetry,
+  changeValue,
+  dropChange,
+  keepInvalid,
+  reconcileRow,
+  retryChange,
+  useRowChanges,
+  valueName,
+} from "./rowChanges";
 import type { LoadedGroup } from "./useDatabase";
 
 export function ChangeNotes({
@@ -26,6 +37,7 @@ export function ChangeNotes({
 }) {
   const { client, state } = useRpcSession();
   const changes = useRowChanges((s) => s.changes);
+  const [repair, edit] = useState<string>();
   const [all, expand] = useState(false);
   const lines = Object.entries(changes).filter(([, item]) => item.database.id === id && item.state !== "sending");
   useEffect(() => {
@@ -42,13 +54,66 @@ export function ChangeNotes({
         const title = visible(item.title);
         const name = visible(item.field.name);
         const next = valueName(item.field, item.value);
+        if (item.state === "invalid") {
+          const { typed, state, value, ...change } = item;
+          const draft = typed ?? "";
+          const why =
+            item.field.type === "number"
+              ? "숫자가 아니라서"
+              : item.field.type === "date"
+                ? "날짜가 아니라서"
+                : "1,000자를 넘어서";
+          return (
+            <div key={key}>
+              <span>
+                ‘{visible(draft)}’는 {why} 저장하지 않았습니다.
+              </span>
+              {repair === key ? (
+                <CellEditor
+                  field={item.field}
+                  label={name}
+                  cell={{ value: draft, issue: null }}
+                  onCancel={() => edit(undefined)}
+                  onSave={(next) => {
+                    edit(undefined);
+                    dropChange(key);
+                    if (!sameValue(item.was, next)) void changeValue(client, { ...change, value: next }, reread);
+                  }}
+                  onInvalid={(typed) => {
+                    edit(undefined);
+                    dropChange(key);
+                    keepInvalid(change, typed);
+                  }}
+                />
+              ) : (
+                <>
+                  {verified && canRetry(item, fields) && (
+                    <Button
+                      size="sm"
+                      aria-disabled={offline}
+                      onClick={() => {
+                        if (!offline) edit(key);
+                      }}
+                    >
+                      다시 고치기
+                    </Button>
+                  )}
+                  <Button size="sm" onClick={() => dropChange(key)}>
+                    버리기
+                  </Button>
+                </>
+              )}
+            </div>
+          );
+        }
         const { current } = item;
         const checking = item.state === "checking";
         const unsure = item.state === "unsure";
         const actionable = verified && (unsure || canRetry(item, fields));
         const label = unsure ? "다시 확인" : current !== undefined ? `‘${next}’으로 바꾸기` : "다시 시도";
-        const message =
-          current !== undefined
+        const message = item.newId
+          ? `‘${title}’의 새 행 ID · ${checking ? "저장됐는지 확인하는 중" : item.text}`
+          : current !== undefined
             ? `‘${title}’의 ${name}가 다른 곳에서 ‘${valueName(item.field, current)}’로 바뀌었습니다.${actionable ? "" : " 바꾸려던 값은 ‘" + next + "’입니다."}`
             : checking || unsure
               ? `‘${title}’의 ${name} → ‘${next}’ · ${checking ? "저장됐는지 확인하는 중" : item.text}`

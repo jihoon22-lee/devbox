@@ -59,7 +59,7 @@ pie
 ~~~
 
 ~~~devbox-db
-{"version":1,"id":"ops","fields":[{"key":"day","name":"날짜","type":"date"},{"key":"state","type":"status","name":"상태","options":[{"value":"doing","name":"진행 중"},{"value":"done","name":"완료"}]}],"views":[{"id":"all","name":"전체","type":"table","columns":["day"],"filters":[],"sort":[]},{"id":"board","name":"보드","type":"board","groupBy":"state","columns":[],"filters":[],"sort":[]}]}
+{"version":1,"id":"ops","fields":[{"key":"day","name":"날짜","type":"date"},{"key":"num","name":"수","type":"number"},{"key":"state","type":"status","name":"상태","options":[{"value":"doing","name":"진행 중"},{"value":"done","name":"완료"}]}],"views":[{"id":"all","name":"전체","type":"table","columns":["day","num"],"filters":[],"sort":[]},{"id":"board","name":"보드","type":"board","groupBy":"state","columns":[],"filters":[],"sort":[]}]}
 ~~~
 
 ---
@@ -373,6 +373,13 @@ for (const theme of THEMES)
     const rowDialog = page.getByRole("dialog", { name: "새 행" });
     expectReadable(await look(rowDialog.getByRole("textbox", { name: "제목" })), "row title");
     await rowDialog.getByRole("button", { name: "취소" }).click();
+    await grid.getByRole("gridcell").nth(2).dblclick();
+    const number = grid.getByRole("textbox");
+    await number.fill("12a");
+    await number.press("Enter");
+    expectReadable(await look(number), "a number being edited");
+    expectReadable(await look(grid.getByText("숫자만 적을 수 있습니다. 예: 12, -3.5")), "a number error");
+    await number.press("Escape");
     await read.getByRole("tab", { name: "보드" }).click();
     const board = read.getByRole("region", { name: "데이터베이스의 보드" });
     const card = board.getByRole("button", { name: "점검" });

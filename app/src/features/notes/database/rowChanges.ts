@@ -16,6 +16,7 @@ import { sameRev } from "../../documents/machine";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
 import { noteKey } from "../notePaths";
 import { readAgain, settleNote } from "../rewrite";
+import { sameValue } from "./cellInput";
 import { checkOnce, once } from "./once";
 
 export interface PendingChange {
@@ -27,7 +28,9 @@ export interface PendingChange {
   field: Field;
   was: CellValue | null;
   value: CellValue | null;
-  state: "sending" | "checking" | "refused" | "unsure";
+  state: "sending" | "checking" | "refused" | "unsure" | "invalid";
+  typed?: string;
+  newId?: boolean;
   text?: string;
   current?: CellValue | null;
   refusedAt?: DiskRev;
@@ -67,17 +70,32 @@ function clear(key: string) {
 }
 export function dropChange(key: string): void {
   const item = changes()[key];
-  if (item && (item.state === "refused" || item.state === "unsure")) clear(key);
+  if (item && (item.state === "refused" || item.state === "unsure" || item.state === "invalid")) clear(key);
+}
+
+function unusedKey(path: string, field: string) {
+  let key = changeKey(path, field);
+  while (changes()[key]) key += ".";
+  return key;
+}
+
+export function keepInvalid(change: Omit<PendingChange, "state" | "value">, typed: string): void {
+  put(unusedKey(change.path, change.field.key), { ...change, value: null, typed, state: "invalid" });
 }
 
 export function canRetry(change: PendingChange, fields: Field[]): boolean {
+  if (change.newId) return true;
   const field = fields.find((f) => f.key === change.field.key);
   if (change.text === removed || !field || field.type !== change.field.type) return false;
   const { value } = change;
   return (
     value === null ||
     !field.options ||
-    (Array.isArray(value) ? value : [value]).every((item) => field.options?.some((o) => o.value === item))
+    (Array.isArray(value) ? value : [value]).every(
+      (item) =>
+        field.options?.some((o) => o.value === item) ||
+        (field.type === "multi" && Array.isArray(change.was) && change.was.includes(item)),
+    )
   );
 }
 
@@ -85,10 +103,7 @@ function matches(change: Change, row: Row): boolean {
   const cell = Object.hasOwn(row.cells, change.field.key) ? row.cells[change.field.key] : undefined;
   if (cell?.issue?.kind === "unread" || cell?.issue?.kind === "long") return false;
   const actual = cell?.value ?? null;
-  const wanted = change.value;
-  if (Array.isArray(actual) && Array.isArray(wanted))
-    return JSON.stringify([...new Set(actual)].sort()) === JSON.stringify([...new Set(wanted)].sort());
-  return actual === wanted;
+  return sameValue(actual, change.value);
 }
 
 function sameRow(
@@ -104,7 +119,7 @@ function sameRow(
     !!row &&
     row.path === change.path &&
     row.id === change.row &&
-    !row.problem &&
+    (change.newId ? row.problem?.kind === "same_id" : !row.problem) &&
     database === change.database.id &&
     !!page &&
     !problem &&
@@ -124,6 +139,7 @@ export async function reconcileRow(
   groups: { rows: Row[] }[],
   shown: string[],
 ) {
+  if (item.newId) return;
   if (item.text !== unsaved || !item.row || !shown.includes(item.field.key)) return;
   if (
     !groups.some((g) => g.rows.some((r) => r.id === item.row && r.path === item.path && !r.problem && matches(item, r)))
@@ -226,7 +242,17 @@ async function saved(key: string, change: Change, answer: RowUpdated, reread: Re
 async function run(client: RpcClient, key: string, reread: Reread, mode: "send" | "retry" | "check") {
   const item = changes()[key]!;
   const { path, field, value, was, title, view } = item;
-  const change: Change = { path, field, value, was, title, view, database: item.database, row: item.row };
+  const change: Change = {
+    path,
+    field,
+    value,
+    was,
+    title,
+    view,
+    database: item.database,
+    row: item.row,
+    newId: item.newId,
+  };
   let reason = unsure;
   const uncertain = () => put(key, { ...change, state: "unsure", text: reason });
   // An unresolved first ID cannot be borrowed from the occupant of this path.
@@ -263,7 +289,7 @@ async function run(client: RpcClient, key: string, reread: Reread, mode: "send" 
         return;
       }
       change.database = { ...change.database, path: page.path, fieldsRev: definition.fieldsRev };
-      change.field = definition.fields.find((f) => f.key === field.key)!;
+      if (!item.newId) change.field = definition.fields.find((f) => f.key === field.key)!;
       put(key, { ...change, state: "sending" });
     } catch (error) {
       if (error instanceof RpcError && error.code === "notes.not_found") reason = moved;
@@ -276,6 +302,7 @@ async function run(client: RpcClient, key: string, reread: Reread, mode: "send" 
       reason = moved;
       throw new RpcError("internal");
     }
+    if (item.newId) return null;
     if (!canRetry(item, answer.definition.fields)) throw new RpcError("internal");
     if (!matches(change, answer.row)) return null;
     return { path, row: answer.row.id, value, left: null };
@@ -288,7 +315,7 @@ async function run(client: RpcClient, key: string, reread: Reread, mode: "send" 
         row: change.row,
         database: change.database,
         view: view ?? null,
-        change: { kind: "set", key: field.key, was, value },
+        change: item.newId ? { kind: "new_id" } : { kind: "set", key: field.key, was, value },
       });
     } catch (error) {
       if (error instanceof RpcError && (error.code === "connection_lost" || error.code === "internal"))
@@ -324,13 +351,17 @@ async function enqueue(
 
 export async function changeValue(client: RpcClient, change: Change, reread: Reread): Promise<void> {
   if (
-    client.state !== "ready" ||
+    (!change.newId && sameValue(change.was, change.value)) ||
     changeFor(changes(), change.database.id, { path: change.path, id: change.row }, change.field.key)
   )
     return;
   // Keep an older occupant's notice reachable even when its path has been reused.
-  let key = changeKey(change.path, change.field.key);
-  while (changes()[key]) key += ".";
+  const key = unusedKey(change.path, change.field.key);
+  // A connection can drop after an editor opens. Keep that draft for an explicit retry.
+  if (client.state !== "ready") {
+    put(key, { ...change, state: "refused", text: "데몬에 연결되면 바꿀 수 있습니다." });
+    return;
+  }
   await enqueue(client, key, change, reread, "send");
 }
 

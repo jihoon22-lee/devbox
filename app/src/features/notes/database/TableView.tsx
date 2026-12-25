@@ -1,11 +1,16 @@
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Field, FieldType } from "../../../rpc/gen/rpc";
+import type { RpcClient } from "../../../rpc/client";
+import type { CellValue, Field, FieldType, Row, ShownDatabase } from "../../../rpc/gen/rpc";
 import { useKeptRef } from "../../../workbench/kept";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
+import { CellEditor } from "./CellEditor";
 import { CellText, Issue } from "./CellText";
+import { sameValue } from "./cellInput";
 import s from "./database.module.css";
+import { IssueMenu } from "./IssueMenu";
 import { useNewTitle } from "./newTitle";
+import { changeFor, changeValue, keepInvalid, useRowChanges } from "./rowChanges";
 import { rowReason, shortTitle } from "./texts";
 import { type LoadedGroup, rowKey } from "./useDatabase";
 
@@ -25,7 +30,21 @@ interface Selection {
   index: number;
   key: string;
 }
+interface Editing {
+  client: RpcClient;
+  database: ShownDatabase;
+  offline: boolean;
+  hold(on: boolean): void;
+  reread(): Promise<unknown>;
+}
+interface Session {
+  index: number;
+  key: string;
+  mode: "issue" | "edit" | "empty";
+  edit: Editing;
+}
 interface Props {
+  edit?: Editing;
   view: string;
   fields: Field[];
   groups: LoadedGroup[];
@@ -33,7 +52,7 @@ interface Props {
   onOpen(path: string): void;
 }
 
-export function TableView({ view, fields, groups, more, onOpen }: Props) {
+export function TableView({ view, fields, groups, more, onOpen, edit }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const saved = useKeptRef("db-scroll:" + view, { top: 0, left: 0 });
   const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
@@ -43,6 +62,13 @@ export function TableView({ view, fields, groups, more, onOpen }: Props) {
   useNewTitle(rows, pick, root);
   const focus = useRef<HTMLElement | null>(null);
   const end = useRef(false);
+  const [session, setSession] = useState<Session>();
+  const lock = session?.edit;
+  useLayoutEffect(() => {
+    if (!lock) return;
+    lock.hold(true);
+    return () => lock.hold(false);
+  }, [lock]);
   const found = picked ? rows.findIndex((row) => rowKey(row) === picked.id) : -1;
   const index = found < 0 ? Math.min(picked?.index ?? 0, rows.length - 1) : found;
   const col = Math.max(
@@ -67,11 +93,10 @@ export function TableView({ view, fields, groups, more, onOpen }: Props) {
     initialRect: { height: 320, width: 640 },
     rangeExtractor: (range) => {
       const items = defaultRangeExtractor(range);
-      if (index >= 0 && !items.includes(index)) {
-        if (index < range.startIndex) items.unshift(index);
-        else items.push(index);
+      for (const i of [index, session?.index]) {
+        if (i !== undefined && i >= 0 && i < rows.length && !items.includes(i)) items.push(i);
       }
-      return items;
+      return items.sort((a, b) => a - b);
     },
   });
   const windowRows = virtual.getVirtualItems();
@@ -106,7 +131,7 @@ export function TableView({ view, fields, groups, more, onOpen }: Props) {
   // A refreshed cell can lose its focused button without changing either coordinate.
   useLayoutEffect(() => {
     const box = root.current!;
-    if (!focus.current) return;
+    if (!focus.current || session) return;
     const active = document.activeElement;
     if (active !== document.body && !box.contains(active)) return;
     if (active === document.body && focus.current.isConnected) return;
@@ -172,15 +197,6 @@ export function TableView({ view, fields, groups, more, onOpen }: Props) {
           end.current = groups.some((group) => group.more);
         }
         break;
-      case "Enter": {
-        if (event.target instanceof HTMLButtonElement) return;
-        const button = (event.target as HTMLElement).querySelector("button");
-        if (button) {
-          event.preventDefault();
-          button.click();
-        }
-        return;
-      }
       default:
         return;
     }
@@ -195,7 +211,7 @@ export function TableView({ view, fields, groups, more, onOpen }: Props) {
       ref={root}
       role="grid"
       aria-label="데이터베이스의 표"
-      aria-readonly="true"
+      aria-readonly={!edit || edit.offline}
       aria-rowcount={count + 1}
       aria-colcount={columns.length}
       className={s.grid}
@@ -236,7 +252,6 @@ export function TableView({ view, fields, groups, more, onOpen }: Props) {
         {windowRows.map((item) => {
           const row = rows[item.index]!;
           const identity = rowKey(row);
-          const title = visible(row.title || row.path.split("/").at(-1) || row.path);
           return (
             <div
               role="row"
@@ -249,42 +264,198 @@ export function TableView({ view, fields, groups, more, onOpen }: Props) {
                 const selected = !unresolved && item.index === index && n === col;
                 const name = field?.key ?? "title";
                 return (
-                  <div
-                    role="gridcell"
+                  <GridCell
                     key={name}
-                    aria-colindex={n + 1}
-                    aria-selected={selected}
-                    tabIndex={selected ? 0 : -1}
-                    onFocus={() => {
+                    row={row}
+                    field={field}
+                    column={n}
+                    view={view}
+                    selected={selected}
+                    edit={edit}
+                    session={session?.index === item.index && session.key === name ? session : undefined}
+                    begin={(mode, active) => setSession({ index: item.index, key: name, mode, edit: active })}
+                    select={() => {
                       if (!selected) pick({ id: identity, index: item.index, key: name });
                     }}
-                  >
-                    {field ? (
-                      <CellText
-                        field={field}
-                        cell={Object.hasOwn(row.cells, field.key) ? row.cells[field.key] : undefined}
-                      />
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          tabIndex={-1}
-                          className={s.cut}
-                          title={shortTitle(title)}
-                          onClick={() => onOpen(row.path)}
-                        >
-                          {title}
-                        </button>
-                        {row.problem && <Issue reason={rowReason(row.problem, row.path)} />}
-                      </>
-                    )}
-                  </div>
+                    finish={(then) => {
+                      setSession(undefined);
+                      const next = Math.max(
+                        0,
+                        Math.min(fields.length, n + (then === "next" ? 1 : then === "previous" ? -1 : 0)),
+                      );
+                      pick({ id: identity, index: item.index, key: columns[next]?.key ?? "title" });
+                      if (document.activeElement instanceof HTMLElement) focus.current = document.activeElement;
+                    }}
+                    onOpen={onOpen}
+                  />
                 );
               })}
             </div>
           );
         })}
       </div>
+    </div>
+  );
+}
+
+const idField: Field = { type: "text", name: "행 ID", key: "devbox-row" };
+interface GridCellProps {
+  row: Row;
+  view: string;
+  field?: Field;
+  column: number;
+  selected: boolean;
+  edit?: Editing;
+  session?: Session;
+  begin(mode: Session["mode"], active: Editing): void;
+  select(): void;
+  finish(then: "stay" | "next" | "previous"): void;
+  onOpen(path: string): void;
+}
+function GridCell({ row, view, field, column, selected, edit, session, select, begin, finish, onOpen }: GridCellProps) {
+  const active = session?.edit ?? edit;
+  const title = visible(row.title || row.path.split("/").at(-1) || row.path);
+  const cell = field && Object.hasOwn(row.cells, field.key) ? row.cells[field.key] : undefined;
+  const was = cell?.value ?? null;
+  const key = row.problem ? idField.key : (field?.key ?? "title");
+  const pending = useRowChanges((state) => edit && changeFor(state.changes, edit.database.id, row, key));
+  const sending = pending?.state === "sending" || pending?.state === "checking";
+  const locked = !!pending || !!edit?.offline;
+  const issue = !!(row.problem || cell?.issue);
+  const change = active && {
+    database: active.database,
+    view,
+    path: row.path,
+    row: row.id,
+    title: row.title,
+    field: field ?? idField,
+    was,
+  };
+  function save(value: CellValue | null, then: "stay" | "next" | "previous" = "stay") {
+    if (session) finish(then);
+    if (!active || !change || sameValue(was, value)) return;
+    void changeValue(active.client, { ...change, value }, active.reread);
+  }
+  function start() {
+    if (session) return;
+    if (issue && active) {
+      begin("issue", active);
+      return;
+    }
+    if (!field) {
+      onOpen(row.path);
+      return;
+    }
+    if (locked || !active) return;
+    if (field.type === "checkbox") save(was === "true" ? "false" : "true");
+    else begin("edit", active);
+  }
+  const shown = sending && !pending.newId ? { value: pending.value, issue: null } : cell;
+  return (
+    <div
+      role="gridcell"
+      aria-colindex={column + 1}
+      aria-selected={selected}
+      aria-disabled={locked || undefined}
+      tabIndex={selected && !session ? 0 : -1}
+      data-editing={session?.mode === "edit" || session?.mode === "empty" || undefined}
+      onFocus={select}
+      onClick={(event) => {
+        if (
+          session ||
+          !event.currentTarget.contains(event.target as Node) ||
+          (event.target as HTMLElement).closest("button")
+        )
+          return;
+        event.currentTarget.focus({ preventScroll: true });
+        if (event.detail <= 1 && (issue || field?.type === "checkbox")) start();
+      }}
+      onDoubleClick={(event) => {
+        if (session || issue || field?.type === "checkbox" || (event.target as HTMLElement).closest("button")) return;
+        event.currentTarget.focus({ preventScroll: true });
+        start();
+      }}
+      onKeyDown={(event) => {
+        if (session || event.nativeEvent.isComposing || event.keyCode === 229 || event.target !== event.currentTarget)
+          return;
+        if (event.key === "Enter" || event.key === "F2" || (event.key === " " && field?.type === "checkbox")) {
+          event.preventDefault();
+          event.stopPropagation();
+          start();
+        } else if (field && (event.key === "Delete" || event.key === "Backspace")) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!locked && !issue) save(null);
+        }
+      }}
+    >
+      {session && active && change ? (
+        session.mode === "issue" ? (
+          <IssueMenu
+            client={active.client}
+            field={field}
+            cell={cell}
+            row={row}
+            offline={!!edit?.offline || !!pending}
+            onOpen={onOpen}
+            onClose={() => finish("stay")}
+            onEdit={(empty) => begin(empty ? "empty" : "edit", active)}
+            onFix={(value) => {
+              if (field?.type !== "multi" || !Array.isArray(was)) return save(value);
+              const named = field.options?.find((o) => o.value === value)?.name;
+              save([...new Set(was.map((item) => (item === named ? value : item)))]);
+            }}
+            onNewId={() => {
+              finish("stay");
+              void changeValue(
+                active.client,
+                { ...change, field: idField, was: null, value: null, newId: true },
+                active.reread,
+              );
+            }}
+          />
+        ) : (
+          field && (
+            <CellEditor
+              field={field}
+              cell={session.mode === "empty" ? undefined : cell}
+              label={title + " · " + visible(field.name)}
+              onSave={save}
+              onCancel={() => finish("stay")}
+              onInvalid={(typed) => {
+                finish("stay");
+                keepInvalid(change, typed);
+              }}
+            />
+          )
+        )
+      ) : field?.type === "checkbox" && edit && !shown?.issue ? (
+        <span
+          role="checkbox"
+          aria-label={visible(field.name)}
+          aria-checked={shown?.value == null ? "mixed" : shown.value === "true"}
+          aria-disabled={locked || !!row.problem}
+          className={s.check}
+        >
+          {shown?.value == null ? "−" : shown.value === "true" ? "✓" : ""}
+        </span>
+      ) : field ? (
+        <CellText field={field} cell={shown} />
+      ) : (
+        <>
+          <button
+            type="button"
+            tabIndex={-1}
+            className={s.cut}
+            title={shortTitle(title)}
+            onClick={() => onOpen(row.path)}
+          >
+            {title}
+          </button>
+          {row.problem && <Issue reason={rowReason(row.problem, row.path)} />}
+        </>
+      )}
+      {sending && <span className={s.saving}>저장하는 중</span>}
     </div>
   );
 }

@@ -442,3 +442,103 @@ withDaemon("a board drag and a menu move each write once and leave the editor al
   expect(writes).toBe(2);
   expect(readFileSync(join(folder, "ops.md"), "utf8")).toBe(source);
 });
+
+withDaemon(
+  "a composing table cell survives a refresh, wheel scrolling and an outside edit",
+  async ({ page, stack }) => {
+    const folder = join(stack.home, "notes");
+    mkdirSync(folder, { recursive: true });
+    const definition = {
+      version: 1,
+      id: "ops",
+      fields: [{ type: "text", name: "메모", key: "memo" }],
+      views: [
+        {
+          id: "all",
+          name: "전체",
+          type: "table",
+          columns: ["memo"],
+          filters: [],
+          sort: [{ key: "title", dir: "asc" }],
+        },
+      ],
+    };
+    const file = join(folder, "ops.md");
+    let source = "본문\n\n~~~devbox-db\n" + JSON.stringify(definition) + "\n~~~\n";
+    writeFileSync(file, source);
+    const row = (n: number) => "---\ntitle: 점검" + String(n).padStart(2, "0") + "\ndevbox-row: ops/r" + n + "\n---\n";
+    for (let i = 0; i < 55; i++) writeFileSync(join(folder, "row" + i + ".md"), row(i));
+    const saved: string[] = [];
+    let reads = 0;
+    let received = false;
+    page.on("websocket", (socket) => {
+      socket.on("framereceived", ({ payload }) => {
+        if (typeof payload === "string" || payload[4] !== 0) return;
+        const response = JSON.parse(new TextDecoder().decode(decodeFrame(payload).body));
+        if (response.type !== "response") return;
+        if (response.result?.groups) reads++;
+        if (response.result?.key?.path === "ops.md" && response.result.text?.startsWith("앞에 새 글")) received = true;
+      });
+      socket.on("framesent", ({ payload }) => {
+        if (typeof payload === "string" || payload[4] !== 0) return;
+        const request = JSON.parse(new TextDecoder().decode(decodeFrame(payload).body));
+        if (request.method === "notes.row_update") saved.push(request.params.change.value);
+      });
+    });
+    await page.goto(at("/notes", stack.gatewayUrl) + "&path=ops.md");
+    const grid = page.getByRole("grid", { name: "데이터베이스의 표" });
+    await expect(grid).toHaveAttribute("aria-rowcount", "56", { timeout: 15000 });
+    const ime = new Ime(page, await page.context().newCDPSession(page));
+    const words = ["완료", "한글", "입력"];
+    for (const [i, word] of words.entries()) {
+      await grid.evaluate((el) => {
+        el.scrollTop = 0;
+      });
+      const cell = grid.getByRole("row").filter({ hasText: "점검00" }).getByRole("gridcell").nth(1);
+      await cell.dblclick();
+      const input = grid.getByRole("textbox");
+      await expect(input).toBeFocused();
+      await input.evaluate((el) => {
+        for (const name of ["compositionstart", "compositionend"])
+          el.addEventListener(name, () => {
+            el.setAttribute(name, String(Number(el.getAttribute(name)) + 1));
+          });
+      });
+      for (let n = 0; n < 5; n++) await page.keyboard.press("Control+z");
+      await page.keyboard.press("Control+a");
+      await ime.type(word, { finish: false });
+      if (!i) {
+        const before = reads;
+        writeFileSync(join(folder, "row1.md"), row(1) + "바깥 글");
+        await expect.poll(() => reads).toBeGreaterThan(before);
+      } else if (i === 1) {
+        const rect = (await grid.boundingBox())!;
+        await page.mouse.move(rect.x + 50, rect.y + 90);
+        await page.mouse.wheel(0, 1300);
+        await expect.poll(() => grid.evaluate((el) => el.scrollTop)).toBeGreaterThan(800);
+      } else {
+        source = "앞에 새 글\n" + source;
+        writeFileSync(file, source);
+        await expect.poll(() => received).toBe(true);
+      }
+      await expect(input).toBeFocused();
+      await ime.enter("passes");
+      if (i === 2) await expect(page.getByText("앞에 새 글", { exact: true })).toBeVisible();
+      await expect(input).toHaveValue(word);
+      const counts = await input.evaluate((el) =>
+        ["compositionstart", "compositionend"].map((name) => Number(el.getAttribute(name))),
+      );
+      expect(counts[0]).toBeGreaterThan(0);
+      expect(counts[0]).toBe(counts[1]);
+      expect(saved).toHaveLength(i);
+      await page.keyboard.press("Enter");
+      await expect.poll(() => saved).toEqual(words.slice(0, i + 1));
+      await expect(cell).toContainText(word);
+      await expect(cell).not.toContainText("저장하는 중");
+      expect(readFileSync(file, "utf8")).toBe(source);
+    }
+    await page.getByRole("button", { name: "원문", exact: true }).click();
+    await expect(page.getByRole("textbox", { name: "노트 편집기" })).toContainText("앞에 새 글");
+    expect(readFileSync(file, "utf8")).toBe(source);
+  },
+);

@@ -43,11 +43,11 @@ function Warnings({ incomplete }: { incomplete: Incomplete }) {
 function Database(props: Props) {
   const [goal, select] = useState<Goal>();
   const [chosen, choose] = useKept<string | undefined>("db-view", undefined);
-  const { loaded, error, loading, more, reload } = useDatabase(props.path, chosen, (fallback) => {
+  const { loaded, error, loading, more, reload, hold } = useDatabase(props.path, chosen, (fallback) => {
     useToasts.getState().push({ tone: "warn", title: `고른 보기가 없어져 ‘${visible(fallback.name)}’를 보입니다.` });
     choose(fallback.id);
   });
-  const { state } = useRpcSession();
+  const { state, client } = useRpcSession();
   const answer = loaded?.answer;
   const view = answer?.definition?.views.find((view) => view.id === answer.view);
   // Only the tabs survive a cold read. Rows and counts belong to their own answers.
@@ -109,6 +109,7 @@ function Database(props: Props) {
       )}
       {!answer && loading && <div role="status">읽는 중…</div>}
       {answer?.incomplete && <Warnings incomplete={answer.incomplete} />}
+      {view?.type === "table" && state !== "ready" && <div role="status">데몬에 연결되면 바꿀 수 있습니다.</div>}
       <ChangeNotes
         shown={[...(view?.columns ?? []), ...(view?.groupBy ? [view.groupBy] : [])]}
         path={props.path}
@@ -151,6 +152,17 @@ function Database(props: Props) {
           ) : (
             <NewTitle.Provider value={goal}>
               <TableView
+                edit={
+                  answer.definition
+                    ? {
+                        client,
+                        hold,
+                        reread: reload,
+                        database: { path: answer.path, id: answer.definition.id, fieldsRev: answer.definition.fieldsRev },
+                        offline: state !== "ready",
+                      }
+                    : undefined
+                }
                 key={view.id}
                 view={view.id}
                 fields={columns}

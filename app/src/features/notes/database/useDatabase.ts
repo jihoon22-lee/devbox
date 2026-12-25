@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type RpcClient, RpcError } from "../../../rpc/client";
 import type { DatabaseView, Row, RowGroup, View, ViewParams } from "../../../rpc/gen/rpc";
 import { useTopicInvalidation } from "../../../rpc/query";
@@ -86,6 +86,7 @@ export function useDatabase(
   loaded?: Loaded;
   error: RpcError | null;
   loading: boolean;
+  hold(on: boolean): void;
   more(option: string | null): void;
   reload(): Promise<Loaded | null>;
 } {
@@ -110,7 +111,10 @@ export function useDatabase(
     },
   });
   const { data, isFetching, isSuccess, isFetchedAfterMount, refetch } = query;
-  const loaded = data && matches(data, view) ? data : undefined;
+  const latest = data && matches(data, view) ? data : undefined;
+  const [snapshot, freeze] = useState<{ key: typeof key; loaded: Loaded }>();
+  const held = snapshot?.key === key ? snapshot.loaded : undefined;
+  const loaded = held ?? latest;
   useLayoutEffect(() => {
     if (!ready || !isSuccess || isFetching || !data || loaded) return;
     const current = qc.getQueryState(key);
@@ -131,10 +135,18 @@ export function useDatabase(
   });
   return {
     loaded,
-    error: query.error,
+    error: held ? null : query.error,
+    hold(on) {
+      freeze(on && loaded ? { key, loaded } : undefined);
+    },
     loading: query.isFetching,
     more(option) {
-      if (!ready || qc.isFetching({ queryKey: key }) || !loaded?.groups.some((g) => g.option === option && g.more))
+      if (
+        held ||
+        !ready ||
+        qc.isFetching({ queryKey: key }) ||
+        !loaded?.groups.some((g) => g.option === option && g.more)
+      )
         return;
       extra.current = option;
       void query.refetch({ cancelRefetch: false });

@@ -101,6 +101,40 @@ function locked(view: EditorView, at: Node) {
   return !view.state.facet(EditorView.editable);
 }
 
+type Keys = Pick<Watch, "at" | "pressed">;
+function listenKeys(dom: HTMLElement, keys: Keys, start?: () => void, end?: () => void) {
+  const listeners = {
+    compositionstart(event: Event) {
+      keys.at = event.target as Node;
+      start?.();
+    },
+    compositionend() {
+      keys.at = undefined;
+      end?.();
+    },
+    keydown(event: Event) {
+      const { code, key, isComposing, keyCode } = event as KeyboardEvent;
+      const physical = code || key;
+      if (isComposing || keyCode === 229 || dom.contains(keys.at ?? null)) keys.pressed = physical;
+      else if (physical !== keys.pressed) keys.pressed = undefined;
+    },
+    keyup(event: Event) {
+      const { code, key } = event as KeyboardEvent;
+      if ((code || key) === keys.pressed) keys.pressed = undefined;
+    },
+  };
+  for (const [type, listener] of Object.entries(listeners)) dom.addEventListener(type, listener, true);
+  return () => {
+    for (const [type, listener] of Object.entries(listeners)) dom.removeEventListener(type, listener, true);
+  };
+}
+
+export function watchKeys(dom: HTMLElement) {
+  const keys: Keys = {};
+  const stop = listenKeys(dom, keys);
+  return { composing: () => !!keys.at && dom.contains(keys.at), held: () => keys.pressed !== undefined, stop };
+}
+
 /** On `view.dom` and before the others: CodeMirror's own handlers are not called for keys of a composition. */
 export const watchComposition: Extension = [
   identity,
@@ -120,26 +154,15 @@ export const watchComposition: Extension = [
     watch.watcher = watcher;
     watch.document = document;
 
-    const listeners: { [K in "compositionstart" | "compositionend" | "keydown" | "keyup"]: (e: Event) => void } = {
-      compositionstart(event) {
+    const stop = listenKeys(
+      view.dom,
+      watch,
+      () => {
         clearTimeout(watch.beat);
         watch.beat = undefined;
-        watch.at = event.target as Node;
       },
-      compositionend() {
-        watch.at = undefined;
-        startBeat(view, watch);
-      },
-      keydown(event) {
-        const { code, isComposing, keyCode } = event as KeyboardEvent;
-        if (isComposing || keyCode === 229) watch.pressed = code;
-        else if (code !== watch.pressed) watch.pressed = undefined;
-      },
-      keyup(event) {
-        if ((event as KeyboardEvent).code === watch.pressed) watch.pressed = undefined;
-      },
-    };
-    for (const [type, listen] of Object.entries(listeners)) view.dom.addEventListener(type, listen, true);
+      () => startBeat(view, watch),
+    );
     return {
       update() {
         if (!watch.at && !watch.waiting.length) return;
@@ -152,7 +175,7 @@ export const watchComposition: Extension = [
         });
       },
       destroy() {
-        for (const [type, listen] of Object.entries(listeners)) view.dom.removeEventListener(type, listen, true);
+        stop();
         // A rebuilt editor has a new watcher by then.
         queueMicrotask(() => {
           if (watch.watcher !== watcher) return;

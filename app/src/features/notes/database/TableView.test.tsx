@@ -1,5 +1,10 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { Field, Row } from "../../../rpc/gen/rpc";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { RpcError } from "../../../rpc/client";
+import type { Cell, Field, Row } from "../../../rpc/gen/rpc";
+import { RpcProvider } from "../../../rpc/RpcProvider";
+import { NotesWire } from "../test-wire";
+import { DatabaseBlock } from "./DatabaseBlock";
+import { useRowChanges } from "./rowChanges";
 import { TableView } from "./TableView";
 import { rowKey } from "./useDatabase";
 
@@ -33,6 +38,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   open.mockClear();
+  useRowChanges.setState({ changes: {} });
 });
 const key = (key: string, ctrlKey = false) => fireEvent.keyDown(document.activeElement!, { key, ctrlKey });
 function selected(index: number, col: number) {
@@ -181,4 +187,214 @@ test("removing the focused URL button returns focus to the cell, without taking 
   rerender(after);
   expect(other).toHaveFocus();
   other.remove();
+});
+
+async function editable(type: Field["type"] = "text", problem: Row["problem"] = null, cell?: Cell) {
+  const wire = new NotesWire();
+  const field: Field = {
+    key: "data",
+    name: "값",
+    type,
+    options:
+      type === "multi"
+        ? [
+            { name: "완료", value: "done" },
+            { name: "할 일", value: "todo" },
+          ]
+        : undefined,
+  };
+  const a = {
+    ...rows[0]!,
+    problem,
+    cells: { data: cell ?? { value: type === "number" ? "12" : type === "checkbox" ? "false" : "원래", issue: null } },
+  };
+  const b = { ...rows[1]!, cells: {} };
+  let items: Row[] = [a, b];
+  wire.handlers["notes.database_view"] = () => ({
+    id: "ops",
+    path: "ops.md",
+    view: "all",
+    definition: {
+      id: "ops",
+      fieldsRev: "one",
+      fields: [field],
+      views: [{ type: "table", id: "all", name: "전체", columns: ["data"], filters: [] }],
+    },
+    groups: [{ option: null, count: items.length, rows: items, nextCursor: null }],
+    count: items.length,
+    total: items.length,
+  });
+  wire.handlers["notes.row_update"] = () => ({ path: a.path, row: "0", value: "완료", left: null });
+  const ui = render(
+    <RpcProvider client={wire.client}>
+      <DatabaseBlock path="ops.md" text={() => ""} onOpen={open} onSource={vi.fn()} />
+    </RpcProvider>,
+  );
+  await screen.findByRole("grid");
+  enter();
+  key("ArrowRight");
+  return {
+    wire,
+    ui,
+    writes: () => wire.requests("notes.row_update"),
+    async refresh(remove: boolean) {
+      items = remove ? [b] : [b, a];
+      const count = wire.requests("notes.database_view").length;
+      await act(async () => wire.emit("notes.changed", { rev: "2", databases: true, paths: [] }));
+      await waitFor(() => expect(wire.requests("notes.database_view").length).toBeGreaterThan(count));
+      await waitFor(() =>
+        expect(screen.getByRole("grid").closest("[aria-busy]")).toHaveAttribute("aria-busy", "false"),
+      );
+    },
+  };
+}
+test.each([false, true])("a focused cell survives a refresh until commit, removal %s", async (remove) => {
+  const { refresh, writes } = await editable();
+  key("F2");
+  const input = screen.getByRole("textbox");
+  fireEvent.compositionStart(input);
+  fireEvent.change(input, { target: { value: "완료" } });
+  await refresh(remove);
+  expect(screen.getByRole("textbox")).toBe(input);
+  expect(input).toHaveFocus();
+  expect(writes()).toHaveLength(0);
+  fireEvent.compositionEnd(input);
+  key("Enter");
+  await waitFor(() => expect(writes()).toHaveLength(1));
+  expect(writes()[0]).toMatchObject({ path: "0.md", change: { key: "data", was: "원래", value: "완료" } });
+  await waitFor(() => selected(remove ? 0 : 1, 1));
+});
+test("leaving an invalid number keeps the exact draft for repair", async () => {
+  const { writes } = await editable("number");
+  key("Enter");
+  const input = screen.getByRole("textbox");
+  fireEvent.change(input, { target: { value: "12a" } });
+  fireEvent.blur(input);
+  expect(screen.getByText("‘12a’는 숫자가 아니라서 저장하지 않았습니다.")).toBeVisible();
+  expect(writes()).toHaveLength(0);
+  fireEvent.click(screen.getByText("다시 고치기"));
+  expect(screen.getByRole("textbox")).toHaveValue("12a");
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "17" } });
+  key("Enter");
+  await waitFor(() => expect(writes()[0]).toMatchObject({ change: { was: "12", value: "17" } }));
+  expect(screen.queryByText("버리기")).toBeNull();
+});
+test.each(["13", "12a"])("detaching an editor with %s keeps exactly one outcome", async (value) => {
+  const { ui, wire, writes } = await editable("number");
+  key("Enter");
+  fireEvent.change(screen.getByRole("textbox"), { target: { value } });
+  // Closing a note removes the editor while the window still owns the connection.
+  await act(async () => ui.rerender(<RpcProvider client={wire.client}>{null}</RpcProvider>));
+  expect(writes()).toHaveLength(value === "13" ? 1 : 0);
+  expect(Object.keys(useRowChanges.getState().changes)).toHaveLength(value === "13" ? 0 : 1);
+});
+test("no-op and cancellation never send, Backspace clears once", async () => {
+  const { writes } = await editable();
+  key("Enter");
+  key("Enter");
+  key("Enter");
+  key("Escape");
+  key("Backspace");
+  await waitFor(() => expect(writes()).toHaveLength(1));
+  expect(writes()[0]).toMatchObject({ change: { was: "원래", value: null } });
+});
+test("space toggles a checkbox", async () => {
+  const { writes } = await editable("checkbox");
+  key(" ");
+  await waitFor(() => expect(writes()[0]).toMatchObject({ change: { was: "false", value: "true" } }));
+});
+test("a duplicate ID needs confirmation and a refusal only offers an explicit retry", async () => {
+  const { wire, writes } = await editable("text", { kind: "same_id", paths: ["0.md", "1.md"] });
+  wire.handlers["notes.row_update"] = () => {
+    throw new RpcError("notes.busy");
+  };
+  key("Enter");
+  fireEvent.click(screen.getByRole("button", { name: "새 행으로 만들기" }));
+  expect(screen.getByText("이 노트에 새 행 ID를 붙입니다. 다른 노트는 그대로입니다.")).toBeVisible();
+  expect(writes()).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "새 행으로 만들기" }));
+  await screen.findByText(/노트 링크를 고치는 중입니다/);
+  expect(writes()).toHaveLength(1);
+  expect(writes()[0]).toMatchObject({ path: "0.md", row: "0", change: { kind: "new_id" } });
+  fireEvent.click(screen.getByText("그대로 두기"));
+  expect(writes()).toHaveLength(1);
+});
+
+test("a suggested multi repair only replaces its matching unknown item", async () => {
+  const { writes } = await editable("multi", null, {
+    value: ["todo", "완료", "other"],
+    issue: { kind: "unknown", items: ["완료", "other"], suggest: "done" },
+  });
+  key("Enter");
+  fireEvent.click(screen.getByRole("button", { name: "‘완료’으로 고치기" }));
+  await waitFor(() =>
+    expect(writes()[0]).toMatchObject({ change: { was: ["todo", "완료", "other"], value: ["todo", "done", "other"] } }),
+  );
+});
+test("unread cells show their raw value and only open the corresponding line in source", async () => {
+  const { wire, writes } = await editable("text", null, {
+    value: null,
+    issue: { kind: "unread", raw: "<img>\u202E", line: 3 },
+  });
+  wire.docs.write({ root: "vault", path: "0.md" }, "---\ntitle: A\ndata: {}\n---\n");
+  key("Enter");
+  expect(screen.getByText("<img>\\u202E")).toBeVisible();
+  expect(screen.queryByText("다른 값으로 고치기")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "원문에서 열기" }));
+  await waitFor(() => expect(open).toHaveBeenCalledWith("0.md"));
+  const { usePlaces } = await import("../notePlace");
+  const { useNoteViews } = await import("../noteViews");
+  expect(useNoteViews.getState().modes["0.md"]).toBe("source");
+  expect(usePlaces.getState().places["0.md"]).toEqual({ at: "---\ntitle: A\n".length });
+  expect(writes()).toHaveLength(0);
+});
+test("an empty replacement left untouched does not clear the bad value", async () => {
+  const { writes } = await editable("number", null, { value: "12a", issue: { kind: "invalid" } });
+  key("Enter");
+  fireEvent.click(screen.getByRole("button", { name: "다른 값으로 고치기" }));
+  const input = await screen.findByRole("textbox");
+  expect(input).toHaveValue("");
+  await act(async () => {
+    fireEvent.blur(input);
+  });
+  expect(writes()).toHaveLength(0);
+});
+
+test("a disconnected edit stays visible for an explicit retry", async () => {
+  const { wire, writes } = await editable();
+  key("Enter");
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "오프라인" } });
+  act(() => wire.close());
+  key("Enter");
+  expect(writes()).toHaveLength(0);
+  expect(screen.getByText(/오프라인/)).toBeVisible();
+  expect(screen.getByText("다시 시도")).toHaveAttribute("aria-disabled", "true");
+});
+test("a checkbox stays focused and shows its pending value without another request", async () => {
+  const { wire, writes } = await editable("checkbox");
+  let resolve!: () => void;
+  wire.handlers["notes.row_update"] = () =>
+    new Promise((done) => {
+      resolve = () => done({ path: "0.md", row: "0", value: "true", left: null });
+    });
+  const cell = document.activeElement;
+  fireEvent.click(screen.getAllByRole("checkbox")[0]!);
+  await screen.findByText("저장하는 중");
+  expect(cell).toHaveFocus();
+  expect(cell).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getAllByRole("checkbox")[0]).toHaveAttribute("aria-checked", "true");
+  key(" ");
+  await waitFor(() => expect(writes()).toHaveLength(1));
+  await act(async () => resolve());
+  await waitFor(() => expect(screen.queryByText("저장하는 중")).toBeNull());
+  expect(writes()).toHaveLength(1);
+});
+
+test("a malformed checkbox waits for an explicit replacement", async () => {
+  const { writes } = await editable("checkbox", null, { value: "perhaps", issue: { kind: "invalid" } });
+  key("Enter");
+  fireEvent.click(screen.getByRole("button", { name: "다른 값으로 고치기" }));
+  expect(writes()).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "체크 해제" }));
+  await waitFor(() => expect(writes()[0]).toMatchObject({ change: { was: "perhaps", value: "false" } }));
 });
