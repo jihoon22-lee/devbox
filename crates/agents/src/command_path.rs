@@ -310,61 +310,50 @@ impl LookupCache {
         service_path: &OsStr,
         probe: &impl ShellProbe,
     ) -> Option<ResolvedCommand> {
-        match self
+        self.for_start(program, service_path, probe)
+            .await
+            .ok()
+            .flatten()
+    }
+
+    pub(crate) async fn for_start(
+        &self,
+        program: &str,
+        service_path: &OsStr,
+        probe: &impl ShellProbe,
+    ) -> Result<Option<ResolvedCommand>, crate::shell_lookup::Unseen> {
+        if let Some(found) = self
             .cached(&(program.to_owned(), service_path.to_owned()))
             .await
         {
-            Some(found) => found,
-            None => self.refresh(program, service_path, probe).await,
+            return Ok(found);
         }
+        self.lookup(program, service_path, probe).await
     }
 
-    /// Refresh a name the same way as the doctor, including its fallback to a
-    /// still usable cached answer if the interactive shell cannot reply.
+    /// Refresh through the same lookup as the doctor. Keep a usable cached
+    /// answer if the interactive shell cannot reply.
     pub async fn refresh(
         &self,
         program: &str,
         service_path: &OsStr,
         probe: &impl ShellProbe,
     ) -> Option<ResolvedCommand> {
-        if program.is_empty() || program.chars().any(char::is_control) {
-            return None;
-        }
-        if program.contains('/') {
-            let path = PathBuf::from(program);
-            let usable = crate::shell_lookup::checked(move || usable(&path))
-                .await
-                .ok()?;
-            let resolved = usable.map(|path| found(path, CommandSource::ServicePath));
-            self.remember(
-                (program.to_owned(), service_path.to_owned()),
-                resolved.clone(),
-            );
-            return resolved;
-        }
-        self.look_all(&[program], service_path, probe)
+        self.lookup(program, service_path, probe)
             .await
-            .first()?
-            .resolved()
+            .ok()
+            .flatten()
     }
 }
 
 /// The first executable in the absolute folders of the service PATH.
 pub fn search_path(program: &str, path: &OsStr) -> Option<PathBuf> {
-    search_checked(program, path).ok().flatten()
-}
-
-pub(crate) fn search_checked(program: &str, path: &OsStr) -> std::io::Result<Option<PathBuf>> {
     if program.is_empty() || program.contains('/') {
-        return Ok(None);
+        return None;
     }
-    for dir in std::env::split_paths(path).filter(|dir| dir.is_absolute()) {
-        let candidate = dir.join(program);
-        if executable(&candidate)? {
-            return Ok(Some(candidate));
-        }
-    }
-    Ok(None)
+    std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .find_map(|dir| usable(&dir.join(program)).ok().flatten())
 }
 
 fn found(program: PathBuf, source: CommandSource) -> ResolvedCommand {
@@ -531,13 +520,9 @@ impl LookupCache {
             entry.found.clone()
         };
         if let Some(command) = &found {
-            let program = command.program.clone();
-            if !crate::shell_lookup::checked(move || executable(&program))
+            crate::shell_lookup::check_file(command.program.clone())
                 .await
-                .ok()?
-            {
-                return None;
-            }
+                .ok()??;
         }
         Some(found)
     }

@@ -145,3 +145,38 @@ async fn service_starts_of_one_definition_identity_are_serialized() {
     let next = start_lock(&f, None, &service("db")).await;
     assert!(next.expect("released identity").is_some());
 }
+
+#[tokio::test]
+async fn round2_unreadable_live_dependency_blocks_only_its_own_start() {
+    let f = Fixture::new().await;
+    let project = f.project.clone();
+    f.db.write(move |tx|{
+        let row=recorded(&project,"damaged","db",RunState::Running,10);
+        run_store::put(tx,&row)?;
+        tx.execute("UPDATE runtime_runs SET body=json_remove(body,'$.start_limit_notified') WHERE id='damaged'",[])?;
+        assert!(run_store::live_services(tx,&project,None)?.is_empty());
+        Ok(())
+    }).await.expect("owned live row");
+    for (id, worktree) in [("queue", None), ("db", Some("elsewhere"))] {
+        let def = service(id);
+        assert!(
+            f.runs
+                .running_dependency(&graph(&f, worktree, &def), &def)
+                .await
+                .expect("can launch")
+                .is_none()
+        );
+    }
+    let def = service("db");
+    let result = f
+        .runs
+        .running_dependency(&graph(&f, None, &def), &def)
+        .await;
+    let Err(devbox_protocol::Fail::Domain(error)) = result else {
+        panic!("must refuse duplicate launch: {result:?}")
+    };
+    assert_eq!(
+        serde_json::to_value(error).expect("wire"),
+        serde_json::json!({"code":"runtime.run_unreadable","detail":{"id":"damaged"}})
+    );
+}

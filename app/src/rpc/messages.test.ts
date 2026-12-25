@@ -345,3 +345,9 @@ test("a refused conversation points to the terminal available in its folder", ()
   expect(action).toContain("설치한 도구의 실행 파일을 직접 지정");
   expect(action).toContain("[여기서 터미널 열기]");
 });
+
+test("uncertain tool lookup and damaged service records say what could not be checked", () => {
+  expect(messageFor("agents.tool_unavailable").title).toContain("확인하지 못했습니다");
+  expect(messageFor("runtime.run_unreadable", { id: "damaged" }).title).toContain("damaged");
+  expect(messageFor("runtime.run_unreadable").title).not.toContain("undefined");
+});

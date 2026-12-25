@@ -115,6 +115,7 @@ domain_error! {
         DiscardSnapshotUnavailable { reason: String } = "agents.discard_snapshot_unavailable",
         ListChanged = "agents.list_changed",
         ProjectTrustRequired { id: String } = "agents.project_trust_required",
+        ToolUnavailable = "agents.tool_unavailable",
         ToolMissing { command: String } = "agents.tool_missing",
         // The profile's tool family keeps its connection beside the task's work folder, so a task
         // without one is refused before anything starts. `tool` is the profile's label.

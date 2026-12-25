@@ -101,6 +101,7 @@ domain_error! {
         ProjectConfigChanged { id: String } = "projects.trust_preview_stale",
         ProjectConfigInvalid { message: String } = "runtime.project_config_invalid",
         RunNotFound { id: String } = "runtime.run_not_found",
+        RunUnreadable { id: String } = "runtime.run_unreadable",
         NotReady { id: String } = "runtime.not_ready",
         DependencyFailed { id: String } = "runtime.dependency_failed",
         DetectParse { file: String, message: String } = "runtime.detect_parse",

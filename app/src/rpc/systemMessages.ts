@@ -55,6 +55,13 @@ export const SYSTEM_MESSAGES: Messages<Domain> = {
     title: "프로젝트 실행 설정을 읽거나 저장할 수 없습니다.",
     action: ".devbox/devbox.toml의 내용과 쓰기 권한을 확인해 주세요.",
   },
+  "runtime.run_unreadable": (detail) => ({
+    title:
+      typeof field(detail, "id") === "string"
+        ? "실행 기록 " + field(detail, "id") + "을(를) 읽지 못했습니다."
+        : "서비스 실행 기록을 읽지 못했습니다.",
+    action: "서비스가 중복으로 시작되지 않도록 중단했습니다. 실행 상태를 확인해 주세요.",
+  }),
   "runtime.run_not_found": { title: "실행을 찾을 수 없습니다.", action: "실행 목록을 새로고침해 주세요." },
   // The detail names the service that missed its ready deadline, not one of its dependencies.
   "runtime.not_ready": (detail) => {

@@ -128,7 +128,7 @@ async fn the_answers_refresh_the_cache_and_silence_keeps_it() {
     assert_eq!(kept.map(|found| found.program), Some(interactive));
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_shell_that_never_returns_leaves_the_service_path() {
     struct Hung;
     impl ShellProbe for Hung {
@@ -160,13 +160,14 @@ async fn a_path_not_searched_in_time_is_not_remembered_as_missing() {
     let login = tool(root.path(), "fixture-cli");
     let path = root.path().as_os_str();
     let cache = LookupCache::stopped();
-    // No slot ever frees, as when earlier searches hang on a folder.
-    let slots = Arc::new(Semaphore::new(0));
+    // Simulate a queue that never gets to start its work.
+    let probes = Probes::new(0);
     let found = cache
-        .look_all_in(slots, &["fixture-cli"], path, &Nowhere)
+        .look_all_in(&probes, &["fixture-cli"], path, &Nowhere)
         .await;
     assert_eq!(found[0].service, Err(Unseen));
     assert_eq!(found[0].resolved(), None);
+    tokio::time::resume();
     let next = cache.resolve("fixture-cli", path, &Nowhere).await;
     assert_eq!(next.map(|found| found.program), Some(login));
 }
@@ -197,4 +198,73 @@ async fn review_unreadable_paths_are_unknown_and_never_cached_missing() {
         }
     }
     assert!(cache.resolve("fixture-cli", path, &Empty).await.is_some());
+}
+
+#[tokio::test]
+async fn round2_two_stuck_directories_do_not_starve_a_healthy_tool() {
+    let root = tempfile::tempdir().expect("fixture");
+    let healthy = tool(&root.path().join("healthy"), "fixture-cli");
+    let probes = Probes::new(2);
+    let (release, block) = std::sync::mpsc::channel::<()>();
+    let (more, other) = std::sync::mpsc::channel::<()>();
+    let stuck = |name: &str, rx: std::sync::mpsc::Receiver<()>| {
+        probes.check(root.path().join(name), move || {
+            let _ = rx.recv_timeout(Duration::from_secs(15));
+            Ok(())
+        })
+    };
+    let (a, b) = tokio::join!(stuck("slow", block), stuck("other", other));
+    assert_eq!((a, b), (Err(Unseen), Err(Unseen)));
+    assert_eq!(probes.busy.lock().expect("registry").len(), 2);
+    assert_eq!(probes.slots.available_permits(), 2);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let called = calls.clone();
+    assert_eq!(
+        probes
+            .check(root.path().join("slow"), move || {
+                called.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            })
+            .await,
+        Err(Unseen)
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        probes.file(healthy.clone(), usable).await,
+        Ok(Some(healthy.clone()))
+    );
+    let path =
+        std::env::join_paths(["slow", "healthy"].map(|name| root.path().join(name))).expect("PATH");
+    assert_eq!(
+        probes.search(&["fixture-cli", "absent"], &path).await,
+        [Ok(Some(healthy)), Err(Unseen)]
+    );
+    drop((release, more));
+}
+
+#[test]
+fn round2_hung_probes_are_bounded_and_do_not_block_runtime_shutdown() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let probes = Probes::new(2);
+    let mut guards = vec![];
+    for i in 0..MAX_WORKERS {
+        let (guard, wait) = std::sync::mpsc::channel::<()>();
+        guards.push(guard);
+        let blocked = probes.check(PathBuf::from(format!("/owned-{i}")), move || {
+            let _ = wait.recv_timeout(Duration::from_secs(30));
+            Ok(())
+        });
+        assert_eq!(runtime.block_on(blocked), Err(Unseen));
+    }
+    assert_eq!(
+        runtime.block_on(probes.check(PathBuf::from("/overflow"), || Ok(()))),
+        Err(Unseen)
+    );
+    drop(runtime);
+    // All eight workers are still blocked even after the runtime has shut down.
+    assert_eq!(probes.busy.lock().expect("registry").len(), MAX_WORKERS);
+    drop(guards);
 }

@@ -389,7 +389,7 @@ async fn a_start_without_an_answer_uses_the_service_path_once() {
     assert_eq!(shell.asked(), 1);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_check_without_an_answer_keeps_the_cached_interactive_path() {
     let root = tempfile::tempdir().expect("owned fixture");
     let cache = LookupCache::stopped();
