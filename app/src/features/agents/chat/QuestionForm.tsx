@@ -3,7 +3,7 @@ import type { ChatField } from "../../../rpc/gen/rpc";
 import { TextArea } from "../../../ui";
 import { keysText } from "../detail/composeKey";
 import { useComposeKeys } from "../detail/useComposeKeys";
-import { type FieldValues, firstValues, missing } from "./answer";
+import { type FieldValues, firstValues, missing, ownValue } from "./answer";
 import c from "./Card.module.css";
 import { CardButton } from "./CardButton";
 import s from "./Chat.module.css";
@@ -62,8 +62,8 @@ export function QuestionForm({
   const [secret, setSecret] = useState<Form>(blank);
   const first = firstValues(fields);
   const form = (field: ChatField) => (field.secret ? secret : kept);
-  const picked = (field: ChatField) => form(field).values[field.name] ?? first[field.name]!;
-  const typed = (field: ChatField) => form(field).typed[field.name] ?? "";
+  const picked = (field: ChatField) => ownValue(form(field).values, field.name) ?? first[field.name]!;
+  const typed = (field: ChatField) => ownValue(form(field).typed, field.name) ?? "";
   const set = (field: ChatField, values: string[], other = typed(field)) => {
     const now = form(field);
     (field.secret ? setSecret : setKept)({

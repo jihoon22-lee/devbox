@@ -2,12 +2,16 @@ import type { ChatAnswer, ChatField } from "../../../rpc/gen/rpc";
 
 export type FieldValues = Record<string, string[]>;
 
+/** A tool can name a field after a property of Object.prototype. */
+export const ownValue = <T>(entries: Record<string, T>, name: string): T | undefined =>
+  Object.hasOwn(entries, name) ? entries[name] : undefined;
+
 export const firstValues = (fields: ChatField[]): FieldValues =>
   Object.fromEntries(fields.map((field) => [field.name, [...field.preset]]));
 
 /** What of a field goes to the daemon. Its check is mirrored: an option may be the empty string. */
 function filled(field: ChatField, values: FieldValues): string[] {
-  const given = values[field.name] ?? [];
+  const given = ownValue(values, field.name) ?? [];
   const typed = field.kind === "number" ? given.map((value) => value.trim()) : given;
   return typed.filter((value) => value !== "" || field.options.some((option) => option.value === ""));
 }

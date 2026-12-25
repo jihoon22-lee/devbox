@@ -9,6 +9,7 @@ import { usePreferences } from "../../settings/preferences";
 import { useDrafts } from "../detail/drafts";
 import { chatTask, conversation } from "../test-fixtures";
 import { ChatTab } from "./ChatTab";
+import { openedOf } from "./opened";
 import { fakeLayout } from "./test-layout";
 import { sizedList } from "./testing";
 
@@ -21,6 +22,7 @@ const later = async (ms: number) => {
 };
 beforeEach(() => {
   now = 1000;
+  openedOf("c").clear();
   vi.spyOn(performance, "now").mockImplementation(() => now);
   place = fakeLayout();
   sizedList({ width: 800, height: 600, row: 100 });
@@ -284,4 +286,29 @@ test("a number field sends what is on screen", async () => {
   type("수", "12e");
   await act(async () => fireEvent.click(send()));
   expect(chat.sent()[0]).toMatchObject({ params: { answer: { fields: [{ name: "n", values: ["12e"] }] } } });
+});
+
+test.each([false, true])("review: inherited names are ordinary question fields, refuse=%s", async (refuse) => {
+  const chat = await mount([
+    question(
+      ["constructor", "__proto__"].map((name) =>
+        field(name, { kind: "one", options: colors, other: true, preset: ["red"] }),
+      ),
+    ),
+  ]);
+  expect(screen.getAllByRole("radio", { name: "빨강", checked: true })).toHaveLength(2);
+  fireEvent.click(screen.getAllByRole("radio", { name: "파랑" })[0]!);
+  type("__proto__ 직접 입력", "green");
+  const button = refuse ? screen.getByRole("button", { name: "거절" }) : send();
+  await act(async () => fireEvent.click(button));
+  const answer = refuse
+    ? { type: "choice", choice: "refuse" }
+    : {
+        type: "fields",
+        fields: [
+          { name: "constructor", values: ["blue"] },
+          { name: "__proto__", values: ["green"] },
+        ],
+      };
+  expect(chat.sent()[0]).toMatchObject({ params: { answer } });
 });
