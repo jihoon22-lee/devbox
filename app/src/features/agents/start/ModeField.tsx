@@ -94,9 +94,26 @@ export function useStartMode(selected: ToolProfile | undefined, draft: StartDraf
   };
 }
 
+interface Held {
+  draft: StartDraft;
+  profile: string | undefined;
+  /** The way and the values that were shown. */
+  mode: AgentMode | undefined;
+  values: string;
+}
+const NO_VALUES = "{}";
+
+/** Whether what the answer made of the way and the values is what was shown at the press. */
+function asShown(held: Held, mode: AgentMode | undefined, values: string): boolean {
+  // A terminal shows no values and takes none.
+  if (held.mode === mode) return mode === "cli" || held.values === values;
+  // The way was open: the answer decides it, but values that were shown go only with a conversation.
+  return !held.mode && held.values === (mode === "cli" ? NO_VALUES : values);
+}
+
 /**
  * A [시작] pressed while the tool is still asked. It holds for what was on the screen: a change drops
- * it, and so does an answer that blocks or a question that fails.
+ * it, and so does an answer that blocks, that brings another way or other values, or a question that fails.
  */
 export function useHeldStart(
   { asking, failed, mode, choice }: Pick<ReturnType<typeof useStartMode>, "asking" | "failed" | "mode" | "choice">,
@@ -105,17 +122,16 @@ export function useHeldStart(
   ready: boolean,
   start: () => void,
 ) {
-  const [held, setHeld] = useState<{ draft: StartDraft; profile: string | undefined; values: string }>();
+  const [held, setHeld] = useState<Held>();
   const values = JSON.stringify(parseSettings(choice));
   useEffect(() => {
     if (!held) return;
-    // The answer may take a last value away that was shown. A terminal takes none of them.
-    const same = held.draft === draft && held.profile === profile && (mode === "cli" || held.values === values);
+    const same = held.draft === draft && held.profile === profile && asShown(held, mode, values);
     if (same && ready && asking) return;
     setHeld(undefined);
     if (same && ready && !failed) start();
   });
-  return { held: !!held, hold: () => setHeld({ draft, profile, values }) };
+  return { held: !!held, hold: () => setHeld({ draft, profile, mode, values }) };
 }
 
 /** The options of the profile's command that a conversation drops, above all those about rights. */

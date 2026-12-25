@@ -7,7 +7,7 @@ import { AgentCommands } from "../AgentCommands";
 import { AgentDataProvider } from "../AgentData";
 import { chatReady, chatTask, profiles, task } from "../test-fixtures";
 import { type AgentDraft, useAgentsUi } from "../ui";
-import { choose, rememberChoice } from "./choices";
+import { choose, rememberChoice, type StartChoice } from "./choices";
 import { StartSettings } from "./StartSettings";
 import { emptyForm, openStart, pickProject, pickTool, radio, startButton } from "./start-chat";
 import { StartWire } from "./start-wire";
@@ -315,6 +315,49 @@ test("a start pressed while the tool is asked goes with the values that were sho
   await waitFor(() => expect(summary()).toHaveTextContent("권한 도구 설정대로"));
   expect(startButton()).toBeEnabled();
   expect(second.wire.starts()).toEqual([]);
+});
+
+const ONLY_TERMINAL: ChatSupport = { state: "unsupported" };
+const LIMITED = lists({ ignored: [{ name: "--sandbox", rights: true }] });
+describe("a held start goes on only in the way it was pressed for", () => {
+  const kept = { permission: "ask" };
+  test.each<[string, StartChoice, ChatSupport, object]>([
+    ["the way and the values are those shown", { mode: "chat", ...kept }, lists(), { mode: "chat", settings: kept }],
+    ["only the values were shown, and they are used", kept, lists(), { mode: "chat", settings: kept }],
+    ["nothing was shown, and it is a conversation", {}, lists(), { mode: "chat" }],
+    ["nothing was shown, and it is a terminal", {}, ONLY_TERMINAL, { mode: "cli" }],
+  ])("it goes on: %s", async (_, last, support, sent) => {
+    rememberChoice(undefined, "claude", last);
+    const { wire } = await openStart(null, { prompt: "p" });
+    await userEvent.click(startButton());
+    expect(wire.starts()).toEqual([]);
+    await act(async () => wire.reply("agents.capabilities", support));
+    await waitFor(() => expect(wire.starts()).toHaveLength(1));
+    expect(wire.starts()[0]).toMatchObject(sent);
+    expect("settings" in wire.starts()[0]!).toBe("settings" in sent);
+  });
+
+  const alone = "Claude Code는 아직 터미널로만 시작할 수 있습니다.";
+  const own = "도구의 터미널 화면에서 직접 씁니다.";
+  test.each<[string, StartChoice, ChatSupport, string]>([
+    ["a conversation with a permission", { mode: "chat", ...kept }, ONLY_TERMINAL, alone],
+    ["a conversation without values", { mode: "chat" }, ONLY_TERMINAL, alone],
+    ["values, and the tool has no conversation", kept, ONLY_TERMINAL, alone],
+    ["values, and the command's rights would be lost", kept, LIMITED, own],
+  ])("it is dropped where a terminal comes of %s", async (_, last, support, said) => {
+    rememberChoice(undefined, "claude", last);
+    const { wire } = await openStart(null, { prompt: "p" });
+    await userEvent.click(startButton());
+    await act(async () => wire.reply("agents.capabilities", support));
+    await waitFor(() => expect(radio("터미널")).toBeChecked());
+    expect(screen.getByText(said).closest('[role="status"]')).toBeInTheDocument();
+    expect(startButton()).toBeEnabled();
+    expect(wire.starts()).toEqual([]);
+    // Pressed again, it is for what is shown now.
+    const sent = await send(wire);
+    expect(sent).toMatchObject({ mode: "cli" });
+    expect(sent).not.toHaveProperty("settings");
+  });
 });
 
 test("a start in another window changes no value of an open form", async () => {
