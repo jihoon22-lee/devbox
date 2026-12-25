@@ -108,6 +108,7 @@ fn what_a_wrapper_says_first_leaves_a_changed_steer_ours() {
         fed(&mut drive, said("go"));
         let content = ChatContent::Text {
             text: "plain".into(),
+            images: vec![],
         };
         let (id, turn) = ("s1".into(), String::new());
         let steered = command(&mut drive, Command::Steer { id, turn, content });

@@ -70,6 +70,7 @@ impl Run<'_> {
                     id: format!("i{}", self.at),
                     content: content(&text(&msg["message"])),
                     settings: ChosenSettings::default(),
+                    images: vec![],
                 });
             }
             "prompt" if msg["streamingBehavior"] == "steer" => return Some(steer()),
@@ -188,6 +189,9 @@ fn content(text: &str) -> ChatContent {
                 args: args.into(),
             }
         }
-        None => ChatContent::Text { text: text.into() },
+        None => ChatContent::Text {
+            text: text.into(),
+            images: vec![],
+        },
     }
 }

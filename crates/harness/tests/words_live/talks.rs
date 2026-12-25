@@ -8,7 +8,7 @@ use crate::common;
 use devbox_harness::adapter::rpc::Record;
 use devbox_harness::adapter::*;
 use devbox_harness::model::*;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::path::{Path, PathBuf};
 
 /// The tools that list their conversations and tell what was said in one.
@@ -22,37 +22,18 @@ const PICTURES: [(&[u8], &str, &str); 2] = [
     (b"second", "c2Vjb25k", "그림 2: 6 16367aacb67a"),
 ];
 
-/// Puts the pictures into the line of an instruction, in the form the tool takes them in.
-fn illustrate(family: Family, home: &Path, line: &mut Value) {
-    let add = |list: &mut Value, block: &dyn Fn(usize, &str) -> Value| {
-        let list = list.as_array_mut().expect("a list");
-        list.extend((0..).zip(PICTURES).map(|(at, one)| block(at, one.1)));
+/// The pictures as the daemon gives them to the adapter, their files in `home`.
+fn pictures(home: &Path) -> Vec<InstructImage> {
+    let picture = |(at, (bytes, data, _)): (usize, &(&[u8], &str, &str))| {
+        let path = home.join(format!("{at}.png"));
+        std::fs::write(&path, bytes).expect("a picture");
+        InstructImage {
+            mime: "image/png".into(),
+            path,
+            data: (*data).into(),
+        }
     };
-    let plain =
-        |_: usize, data: &str| json!({"type": "image", "mimeType": "image/png", "data": data});
-    match family {
-        Family::Codex if line["method"] == "turn/start" => {
-            add(&mut line["params"]["input"], &|at, _| {
-                let path = home.join(format!("{at}.png"));
-                std::fs::write(&path, PICTURES[at].0).expect("a picture");
-                json!({"type": "localImage", "path": path})
-            });
-        }
-        Family::Claude if line["type"] == "user" => {
-            add(&mut line["message"]["content"], &|_, data| {
-                let source = json!({"type": "base64", "media_type": "image/png", "data": data});
-                json!({"type": "image", "source": source})
-            });
-        }
-        Family::OpenCode | Family::Antigravity if line["method"] == "session/prompt" => {
-            add(&mut line["params"]["prompt"], &plain);
-        }
-        Family::Pi | Family::Omp if line["type"] == "prompt" => {
-            line["images"] = json!([]);
-            add(&mut line["images"], &plain);
-        }
-        _ => {}
-    }
+    PICTURES.iter().enumerate().map(picture).collect()
 }
 
 /// The only file among the changed ones.
@@ -74,8 +55,17 @@ fn every_tool_answers_images_and_edit_alike() {
         let place = Place::new(family);
         let mut live = Live::open(&place, "f-1", None);
         live.opened();
-        let answered = |live: &mut Live| {
-            live.say("images");
+        let answered = |live: &mut Live, images: Vec<InstructImage>| {
+            live.show("images", images.clone());
+            // The adapter keeps the instruction, but neither an image nor its path.
+            assert!(live.saved.contains(&format!("i-{}", live.sent)));
+            for kept in [&live.saved, &live.adapter.save().state] {
+                for image in &images {
+                    let path = image.path.to_str().expect("a path");
+                    let found = kept.contains(&image.data) || kept.contains(path);
+                    assert!(!found, "{family:?}: {kept}");
+                }
+            }
             let said = common(&live.turn());
             assert_eq!(
                 said[1..],
@@ -84,16 +74,15 @@ fn every_tool_answers_images_and_edit_alike() {
             );
             said[0].clone()
         };
-        assert_eq!(answered(&mut live), "answer 그림 없음", "{family:?}");
-        let home = place.home.path().to_path_buf();
-        live.change = Some(Box::new(move |line| illustrate(family, &home, line)));
+        let none = answered(&mut live, vec![]);
+        assert_eq!(none, "answer 그림 없음", "{family:?}");
         let told = match family {
             // It takes none.
             Family::Synthetic => "그림 없음".into(),
             _ => PICTURES.map(|(_, _, told)| told).join("\n"),
         };
-        assert_eq!(answered(&mut live), format!("answer {told}"), "{family:?}");
-        live.change = None;
+        let said = answered(&mut live, pictures(place.home.path()));
+        assert_eq!(said, format!("answer {told}"), "{family:?}");
 
         let folder = place.folder();
         std::fs::create_dir(folder.join("sub")).expect("a folder");

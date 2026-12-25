@@ -172,6 +172,7 @@ fn every_item_body_has_its_kind_and_comes_back() {
             ChatItemBody::User {
                 text: "t".into(),
                 instruction: Some("n1".into()),
+                images: vec![],
             },
             json!({"kind": "user", "text": "t", "instruction": "n1"}),
         ),

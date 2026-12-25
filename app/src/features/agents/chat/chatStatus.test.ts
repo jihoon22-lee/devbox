@@ -12,7 +12,7 @@ const pending = (state: PendingState, seconds = 1): ChatPending => ({
   message: null,
   atMs: ago(seconds),
 });
-const steering = { steer: true, compact: false, slashText: false, work: false };
+const steering = { steer: true, compact: false, slashText: false, work: false, images: false };
 const reserved = row("q", { state: "queued" });
 const unsure = row("u", { state: "unknown" });
 const paused = (reason: PauseReason, items = [reserved]): Partial<ChatConversation> => ({

@@ -41,7 +41,12 @@ impl Tool for Registered {
             slash_text: true,
             stops_subagents: false,
             work: false,
+            images: false,
         }
+    }
+
+    fn images(&self) -> ImageForm {
+        ImageForm::Bytes
     }
 
     fn recall(&self, open: &mut Open, _place: &Place<'_>) -> io::Result<()> {

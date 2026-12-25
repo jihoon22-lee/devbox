@@ -196,7 +196,7 @@ async fn ready_lists_models_and_permissions() {
     assert_eq!(ready["support"].as_array().expect("support").len(), 11);
     assert_eq!(
         ready["features"],
-        json!({"steer":true,"compact":true,"slashText":false,"work":true})
+        json!({"steer":true,"compact":true,"slashText":false,"work":true,"images":true})
     );
     assert_eq!(ready["ignored"], json!([]));
 }
@@ -292,7 +292,7 @@ async fn a_newer_codex_shows_what_it_lost() {
     }
     assert_eq!(
         unknown["features"],
-        json!({"steer":false,"compact":false,"slashText":false,"work":false})
+        json!({"steer":false,"compact":false,"slashText":false,"work":false,"images":true})
     );
 }
 

@@ -45,12 +45,20 @@ pub(in crate::adapter::omp) fn instruct_with(
             id: id.into(),
             content,
             settings: ChosenSettings::default(),
+            images: vec![],
         },
     )
 }
 
 pub(in crate::adapter::omp) fn instruct(drive: &mut Drive, id: &str, text: &str) -> Step {
-    instruct_with(drive, id, ChatContent::Text { text: text.into() })
+    instruct_with(
+        drive,
+        id,
+        ChatContent::Text {
+            text: text.into(),
+            images: vec![],
+        },
+    )
 }
 
 /// The response to the one command `step` wrote.

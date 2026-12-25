@@ -36,8 +36,8 @@ use super::rpc::settings::Settings;
 use super::rpc::talk::Talk;
 use super::rpc::{self, Complaint};
 use super::{
-    Adapter, ChatFeatures, Command, Conversation, Event, FolderSettings, IgnoredOption, Input,
-    Kept, Open, Place, Probe, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool,
+    Adapter, ChatFeatures, Command, Conversation, Event, FolderSettings, IgnoredOption, ImageForm,
+    Input, Kept, Open, Place, Probe, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool,
     TrustFiles, WriteKind,
 };
 use crate::model::{Applies, PermissionChoice, SettingKey};
@@ -111,7 +111,12 @@ impl Tool for Pi {
             slash_text: true,
             stops_subagents: false,
             work: false,
+            images: true,
         }
+    }
+
+    fn images(&self) -> ImageForm {
+        ImageForm::Bytes
     }
 
     /// Pi's record has no id of our instructions, so none can be found, and what is left here
@@ -301,10 +306,15 @@ impl Adapter for Session {
                 _ => {}
             },
             Input::NotWritten(id) => self.not_written(&mut step, id),
-            Input::Do(Command::Instruct { id, content, .. }) => {
+            Input::Do(Command::Instruct {
+                id,
+                content,
+                images,
+                ..
+            }) => {
                 // A value of `settings` that applies by itself has already been set.
                 if self.0.phase == Phase::Opened {
-                    self.instruct(&mut step, id, &content);
+                    self.instruct(&mut step, id, &content, &images);
                 }
             }
             Input::Do(Command::Steer { id, turn, content }) => {

@@ -18,7 +18,14 @@ fn steer_with(drive: &mut Drive, id: &str, content: ChatContent) -> Step {
 }
 
 fn steer(drive: &mut Drive, id: &str, text: &str) -> Step {
-    steer_with(drive, id, ChatContent::Text { text: text.into() })
+    steer_with(
+        drive,
+        id,
+        ChatContent::Text {
+            text: text.into(),
+            images: vec![],
+        },
+    )
 }
 
 /// The events of `step` and, when it asks whether the conversation is still ours, of the answer.
@@ -211,6 +218,7 @@ fn a_steer_of_a_stranger_is_theirs() {
     let body = crate::model::ChatItemBody::User {
         text: "theirs".into(),
         instruction: None,
+        images: vec![],
     };
     assert_eq!(update.body, body);
     assert_eq!(fed(&mut drive, said("ours")).events, [accepted("s1")]);

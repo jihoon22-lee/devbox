@@ -416,7 +416,7 @@ describe("sending", () => {
 
   const answering = {
     turn: { id: "t", by: "user" as const, startedMs: 1 },
-    features: { steer: true, compact: false, slashText: false, work: false },
+    features: { steer: true, compact: false, slashText: false, work: false, images: false },
   };
 
   test("so does an instruction that joins the answer", async () => {

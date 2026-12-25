@@ -428,6 +428,7 @@ fn a_compaction_the_user_typed_is_an_instruction() {
             args: String::new(),
         },
         settings: ChosenSettings::default(),
+        images: vec![],
     });
     let accepted = Event::Accepted {
         instruction: "i".into(),

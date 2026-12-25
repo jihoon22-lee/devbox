@@ -123,6 +123,7 @@ async fn a_write_the_connection_does_not_take_comes_back() {
         stored: Some(StoredInstruction {
             content: ChatContent::Text {
                 text: "x".repeat(MAX_BODY),
+                images: vec![],
             },
             reason: None,
             at_ms: 1,
@@ -284,7 +285,10 @@ async fn reserve(actor: &mut Actor) -> Result<QueuedInstruction> {
         id: "a".into(),
         request_id: "r".into(),
         generation: 1,
-        content: ChatContent::Text { text: "go".into() },
+        content: ChatContent::Text {
+            text: "go".into(),
+            images: vec![],
+        },
         how: SubmitHow::Queue,
         trust: None,
         stop_running: false,

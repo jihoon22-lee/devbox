@@ -19,10 +19,14 @@ const FEATURES: ChatFeatures = ChatFeatures {
     compact: true,
     slash_text: true,
     work: true,
+    images: false,
 };
 
 fn said_text(text: &str) -> ChatContent {
-    ChatContent::Text { text: text.into() }
+    ChatContent::Text {
+        text: text.into(),
+        images: vec![],
+    }
 }
 
 pub(super) async fn asked(f: &Fixture, id: &str, request: &str, how: SubmitHow) {
@@ -36,8 +40,9 @@ pub(super) async fn asked(f: &Fixture, id: &str, request: &str, how: SubmitHow) 
         stop_running: false,
         confirmed: None,
     };
+    let paths = f.svc.paths.clone();
     f.write(id, move |tx, chat, task| {
-        submit(tx, chat, task, &p, FEATURES, true).expect("submit");
+        submit(tx, chat, task, &p, FEATURES, &paths, true).expect("submit");
         Ok(())
     })
     .await;
@@ -68,8 +73,9 @@ pub(super) async fn changed(f: &Fixture, id: &str, to: QueueChange) -> Result<()
         stop_running: false,
         confirmed: None,
     };
+    let paths = f.svc.paths.clone();
     f.write(id, move |tx, chat, task| {
-        Ok(match change(tx, chat, task, &p, FEATURES) {
+        Ok(match change(tx, chat, task, &p, FEATURES, &paths) {
             Ok(()) => Ok(()),
             Err(Refusal::Domain(error)) => Err(error),
             Err(Refusal::Sql(error)) => return Err(error),
@@ -403,8 +409,9 @@ async fn answered(f: &Fixture, id: &str, request: &str, text: &str, how: SubmitH
         stop_running: false,
         confirmed: None,
     };
+    let paths = f.svc.paths.clone();
     f.write(id, move |tx, chat, task| {
-        Ok(match submit(tx, chat, task, &p, FEATURES, true) {
+        Ok(match submit(tx, chat, task, &p, FEATURES, &paths, true) {
             Ok(_) => "stored".to_owned(),
             Err(Refusal::Domain(error)) => format!("{error:?}"),
             Err(Refusal::Sql(error)) => return Err(error),

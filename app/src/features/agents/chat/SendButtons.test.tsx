@@ -16,7 +16,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const features = { steer: true, compact: false, slashText: false, work: false };
+const features = { steer: true, compact: false, slashText: false, work: false, images: false };
 const answering = { turn, features };
 const steer = () => screen.queryByRole("button", { name: "지금 개입" });
 const instead = () => screen.queryByRole("button", { name: "중단하고 보내기" });

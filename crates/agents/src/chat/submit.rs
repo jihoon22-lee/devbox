@@ -4,6 +4,7 @@ use super::{
     actor::{ActorMessage, Ask, Sends},
     model::*,
     queue::{mark_sending, view},
+    send_images,
     store::{self as chats, ChatRow, InstructionRow, content_hash},
 };
 use crate::{
@@ -12,6 +13,7 @@ use crate::{
     service::{AgentsService, Result, now_ms},
     state::AgentState,
 };
+use devbox_core::Paths;
 use devbox_harness::adapter::{ChatCommand, ChatContent, ChatFeatures, Command};
 use devbox_protocol::{Fail, Internal};
 use rusqlite::{Connection, Transaction};
@@ -41,7 +43,7 @@ impl From<rusqlite::Error> for Refusal {
 
 fn bytes(content: &ChatContent) -> usize {
     match content {
-        ChatContent::Text { text } => text.len(),
+        ChatContent::Text { text, .. } => text.len(),
         ChatContent::Command { name, args } => name.len() + args.len(),
     }
 }
@@ -64,8 +66,8 @@ pub(super) fn check_content(
         });
     }
     match content {
-        ChatContent::Text { text } if text.trim().is_empty() => Err(AgentsError::InvalidInput),
-        ChatContent::Text { text } if features.slash_text && reads_as_command(text) => {
+        ChatContent::Text { text, .. } if text.trim().is_empty() => Err(AgentsError::InvalidInput),
+        ChatContent::Text { text, .. } if features.slash_text && reads_as_command(text) => {
             Err(AgentsError::TextMayBeCommand {})
         }
         ChatContent::Command { name, .. }
@@ -121,6 +123,7 @@ pub(super) fn submit(
     task: &AgentTask,
     p: &SubmitInstruction,
     features: ChatFeatures,
+    paths: &Paths,
     linked: bool,
 ) -> std::result::Result<Option<Command>, Refusal> {
     // Again: the same request may have arrived while this one was on its way.
@@ -137,6 +140,9 @@ pub(super) fn submit(
         return Err(AgentsError::ChatOff {}.into());
     }
     check_content(&p.content, features, chat.record.commands.as_deref())?;
+    // No tool takes them into a running turn.
+    let takes = features.images && !matches!(p.how, SubmitHow::Steer { .. });
+    send_images::check(tx, paths, &chat.id, &p.content, takes)?;
     let rows = chats::unfinished(tx, &chat.id)?;
     match &p.how {
         SubmitHow::Send => {
@@ -198,6 +204,7 @@ pub(super) fn submit(
         }));
     }
     chats::put_instruction(tx, chat, &row)?;
+    send_images::keep(tx, &p.content)?;
     if p.how == SubmitHow::Send {
         chat.record.direct = Some(row.id);
     }
@@ -231,13 +238,14 @@ impl AgentsService {
 }
 
 impl Ask<QueuedInstruction> {
-    pub(super) fn submit(p: SubmitInstruction, features: ChatFeatures) -> Self {
-        Self::submit_to(p, features, None)
+    pub(super) fn submit(p: SubmitInstruction, features: ChatFeatures, paths: Paths) -> Self {
+        Self::submit_to(p, features, paths, None)
     }
 
     pub(super) fn submit_to(
         mut p: SubmitInstruction,
         features: ChatFeatures,
+        paths: Paths,
         adapter: Option<&dyn devbox_harness::adapter::Adapter>,
     ) -> Self {
         let ended =
@@ -257,7 +265,7 @@ impl Ask<QueuedInstruction> {
                 if ended && p.generation == chat.generation && same(tx, &p)?.is_none() {
                     return Err(AgentsError::TurnOver {}.into());
                 }
-                submit(tx, chat, task, &p, features, linked)
+                submit(tx, chat, task, &p, features, &paths, linked)
             }),
             answer: Arc::new(move |tx, _| {
                 let row = chats::instruction(tx, &request)?;

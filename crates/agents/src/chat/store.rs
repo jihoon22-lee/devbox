@@ -146,7 +146,10 @@ pub fn new_chat(
     let Some((instruction, text)) = first.filter(|(_, text)| !text.is_empty()) else {
         return Ok(());
     };
-    let content = ChatContent::Text { text: text.into() };
+    let content = ChatContent::Text {
+        text: text.into(),
+        images: vec![],
+    };
     let row = InstructionRow {
         id: instruction.into(),
         place: 1,

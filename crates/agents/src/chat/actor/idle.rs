@@ -148,14 +148,16 @@ impl Actor {
                 if self.rest.later.is_empty() && request.trust.is_none() =>
             {
                 let ask = self.features().await;
-                let ask = ask.map(|features| Ask::submit(request, features));
+                let paths = self.svc.paths.clone();
+                let ask = ask.map(|features| Ask::submit(request, features, paths));
                 let _ = reply.send(self.only_stored(ask).await);
             }
             ActorMessage::Queue { request, reply }
                 if self.rest.later.is_empty() && request.trust.is_none() =>
             {
                 let ask = self.features().await;
-                let ask = ask.map(|features| Ask::change(request, features));
+                let paths = self.svc.paths.clone();
+                let ask = ask.map(|features| Ask::change(request, features, paths));
                 let _ = reply.send(self.only_stored(ask).await);
             }
             message => self.rest.later.push(message),

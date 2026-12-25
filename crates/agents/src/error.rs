@@ -85,6 +85,8 @@ domain_error! {
         ImageOffset { received: u64 } = "agents.image_offset",
         // The task has no such image, or its file is gone.
         ImageMissing { id: String } = "agents.image_missing",
+        // The tool takes no images, or takes none into a running turn.
+        ImagesUnsupported {} = "agents.images_unsupported",
         ProjectNotFound { id: String } = "agents.project_not_found",
         ProfileNotFound { id: String } = "agents.profile_not_found",
         BadState { state: String } = "agents.bad_state",

@@ -253,6 +253,7 @@ pub(super) fn user(text: &str) -> StoredItem {
     item(ChatItemBody::User {
         text: text.into(),
         instruction: None,
+        images: vec![],
     })
 }
 

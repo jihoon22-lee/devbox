@@ -9,15 +9,18 @@ use crate::model::text;
 use crate::model::*;
 
 fn content() -> ChatContent {
-    ChatContent::Text { text: "hi".into() }
+    ChatContent::Text {
+        text: "hi".into(),
+        images: vec![],
+    }
 }
 
 fn instruct(id: &str) -> Input<'static> {
-    let settings = ChosenSettings::default();
     Input::Do(Command::Instruct {
         id: id.into(),
         content: content(),
-        settings,
+        settings: ChosenSettings::default(),
+        images: vec![],
     })
 }
 

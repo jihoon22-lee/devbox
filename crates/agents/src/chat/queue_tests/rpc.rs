@@ -98,7 +98,7 @@ async fn review_the_next_instruction_waits_for_a_matching_session() {
                 stop_running: false,
                 confirmed: None,
             };
-            let request = crate::chat::actor::Ask::submit_to(steer, FEATURES, Some(&*adapter));
+            let request = crate::chat::actor::Ask::submit_to(steer, FEATURES, f.svc.paths.clone(), Some(&*adapter));
             f.write("a", move |tx, chat, task| {
                 assert!(matches!(
                     (request.act)(tx, chat, task, true),

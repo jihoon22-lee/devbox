@@ -230,6 +230,7 @@ fn content(params: &Value) -> ChatContent {
         },
         None => ChatContent::Text {
             text: text.join("\n"),
+            images: vec![],
         },
     }
 }
@@ -371,6 +372,7 @@ pub(super) fn replay(name: &str, play: &Play<'_>) -> Replay {
                         id,
                         content,
                         settings: ChosenSettings::default(),
+                        images: vec![],
                     }
                 } else {
                     Command::Steer {

@@ -445,9 +445,14 @@ impl Session {
         }
         match command {
             // A value that applies by itself is already set.
-            Command::Instruct { id, content, .. } => self.instruct(step, id, content, "later"),
+            Command::Instruct {
+                id,
+                content,
+                images,
+                ..
+            } => self.instruct(step, id, content, &images, "later"),
             // A turn that has just ended gets it as the next one, so `turn` is not looked at.
-            Command::Steer { id, content, .. } => self.instruct(step, id, content, "next"),
+            Command::Steer { id, content, .. } => self.instruct(step, id, content, &[], "next"),
             Command::Set { key, value } => self.set(step, key, value),
             Command::Answer { request, answer } => self.answer(step, &request, &answer),
             Command::Interrupt { turn } => self.stop(step, turn),

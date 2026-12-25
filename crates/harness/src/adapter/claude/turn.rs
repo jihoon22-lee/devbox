@@ -4,8 +4,8 @@
 use super::wire::{self, TurnResult};
 use super::{Pending, Session, message};
 use crate::adapter::{
-    ChatContent, Command, Event, FailReason, ItemUpdate, ProcessStep, Step, TokenCount, TurnBy,
-    TurnEnd, WriteKind,
+    ChatContent, Command, Event, FailReason, InstructImage, ItemUpdate, ProcessStep, Step,
+    TokenCount, TurnBy, TurnEnd, WriteKind,
 };
 use crate::model::text::{clean, visible};
 use crate::model::{ChatItemBody, ChatOutput, ItemStatus, NoticeCode, NoticeLevel};
@@ -123,10 +123,11 @@ impl Session {
         step: &mut Step,
         id: String,
         content: ChatContent,
+        images: &[InstructImage],
         priority: &str,
     ) {
         let (kind, said) = match content {
-            ChatContent::Text { text } => (GivenKind::Text, text),
+            ChatContent::Text { text, .. } => (GivenKind::Text, text),
             ChatContent::Command { name, args } => {
                 let said = if args.is_empty() {
                     format!("/{name}")
@@ -136,7 +137,7 @@ impl Session {
                 (GivenKind::Command { name }, said)
             }
         };
-        let line = wire::user_message(&id, &said, priority);
+        let line = wire::user_message(&id, &said, images, priority);
         let write = WriteKind::Instruction(id.clone());
         self.0.given.push(Given {
             id,

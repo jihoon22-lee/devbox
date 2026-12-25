@@ -53,8 +53,8 @@ use super::rpc::talk::Talk;
 use super::rpc::{self, Complaint};
 use super::{
     Adapter, ChatFeatures, Command, Conversation, Event, FolderSettings, Helper, IgnoredOption,
-    Input, Kept, Open, Place, Probe, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool,
-    TrustFiles, WriteKind,
+    ImageForm, Input, Kept, Open, Place, Probe, ProcessStep, Saved, Step, Stream, Support,
+    SupportItem, Tool, TrustFiles, WriteKind,
 };
 use crate::model::{Applies, PermissionChoice, SettingKey};
 use serde::{Deserialize, Serialize};
@@ -117,7 +117,12 @@ impl Tool for Omp {
             slash_text: true,
             stops_subagents: false,
             work: true,
+            images: true,
         }
+    }
+
+    fn images(&self) -> ImageForm {
+        ImageForm::Bytes
     }
 
     fn recall(&self, open: &mut Open, place: &Place<'_>) -> io::Result<()> {
@@ -367,10 +372,15 @@ impl Adapter for Session {
                     self.0.settings.set(&mut step, &mut self.0.pipe, key, value);
                 }
             }
-            Input::Do(Command::Instruct { id, content, .. }) => {
+            Input::Do(Command::Instruct {
+                id,
+                content,
+                images,
+                ..
+            }) => {
                 // A value of `settings` that applies by itself has already been set.
                 if self.0.phase == Phase::Opened {
-                    self.instruct(&mut step, id, &content);
+                    self.instruct(&mut step, id, &content, &images);
                 }
             }
             Input::Do(Command::Steer { id, turn, content }) => {

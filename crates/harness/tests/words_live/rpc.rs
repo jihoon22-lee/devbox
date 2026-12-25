@@ -70,7 +70,10 @@ fn what_comes_into_an_answer_is_answered_after_it() {
         live.command(Command::Steer {
             id: "s-1".into(),
             turn: turn.clone(),
-            content: ChatContent::Text { text: "더".into() },
+            content: ChatContent::Text {
+                text: "더".into(),
+                images: vec![],
+            },
         });
         events.extend(live.turn());
         let slow = "느림 ".repeat(5);

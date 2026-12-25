@@ -9,6 +9,7 @@ mod hold;
 mod idle;
 #[cfg(test)]
 mod idle_tests;
+mod instruct;
 mod link;
 mod records;
 mod reopen;
@@ -388,7 +389,7 @@ impl Actor {
             ActorMessage::Submit { request, reply } => match self.features().await {
                 Ok(features) => {
                     let adapter = self.link.as_ref().and_then(|link| link.adapter.as_deref());
-                    let ask = Ask::submit_to(request, features, adapter);
+                    let ask = Ask::submit_to(request, features, self.svc.paths.clone(), adapter);
                     self.ask_to_send(ask, reply).await
                 }
                 Err(error) => {
@@ -397,8 +398,11 @@ impl Actor {
             },
             ActorMessage::Queue { request, reply } => match self.features().await {
                 Ok(features) => {
-                    self.ask_to_send(Ask::change(request, features), reply)
-                        .await
+                    self.ask_to_send(
+                        Ask::change(request, features, self.svc.paths.clone()),
+                        reply,
+                    )
+                    .await
                 }
                 Err(error) => {
                     let _ = reply.send(Err(error));

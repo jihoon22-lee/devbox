@@ -1,6 +1,7 @@
 //! The items and instructions `apply` writes.
 
 use crate::chat::model::*;
+use crate::chat::send_images;
 use crate::chat::store::{self as chats, ChatRow, InstructionRow, ItemRow};
 use devbox_harness::{
     adapter::ChatContent,
@@ -32,13 +33,15 @@ pub(in crate::chat) fn user(
     at_ms: i64,
     turn: Option<String>,
 ) -> rusqlite::Result<()> {
+    let images = send_images::shown(tx, &chat.id, &content)?;
     let text = match content {
-        ChatContent::Text { text } => text,
+        ChatContent::Text { text, .. } => text,
         ChatContent::Command { name, args } => format!("/{name} {args}").trim_end().to_owned(),
     };
     let body = ChatItemBody::User {
         text,
         instruction: Some(instruction.to_owned()),
+        images,
     };
     put(tx, chat, &user_key(instruction), false, at_ms, turn, body)
 }

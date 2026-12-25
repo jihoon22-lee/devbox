@@ -110,6 +110,7 @@ impl Session {
         }
         self.state.steers = self.part.steers(&told);
         self.state.works = self.part.works(&told);
+        self.state.images = told.images;
         if self.state.open.conversation.is_none() {
             self.start(step);
         } else if self.part.lists_first() {

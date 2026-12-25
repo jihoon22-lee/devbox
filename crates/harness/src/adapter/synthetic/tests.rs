@@ -62,6 +62,7 @@ pub(super) fn written(step: &Step) -> Vec<Value> {
 pub(super) fn content() -> ChatContent {
     ChatContent::Text {
         text: "secret words".into(),
+        images: vec![],
     }
 }
 
@@ -70,6 +71,7 @@ pub(super) fn instruct(id: &str) -> Command {
         id: id.into(),
         content: content(),
         settings: ChosenSettings::default(),
+        images: vec![],
     }
 }
 
@@ -100,6 +102,7 @@ fn every_command_goes_out_as_a_line() {
                     model: Some("m".into()),
                     ..ChosenSettings::default()
                 },
+                images: vec![],
             },
             json!({"type": "instruct", "id": "i", "content": {"type": "command", "name": "n", "args": "a"},
                 "settings": {"model": "m"}}),
@@ -359,10 +362,11 @@ fn every_event_comes_in_as_a_line() {
                 compact: false,
                 slash_text: true,
                 work: false,
+                images: false,
             }),
             event(
                 "features",
-                json!({"steer": true, "compact": false, "slashText": true, "work": false}),
+                json!({"steer": true, "compact": false, "slashText": true, "work": false, "images": false}),
             ),
         ),
         (

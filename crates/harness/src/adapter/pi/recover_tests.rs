@@ -81,7 +81,10 @@ impl Recorded {
     /// The user's action behind a recorded command, and which of our lines stands for it.
     fn ask(&mut self, at: usize, msg: &Value) -> Step {
         let text = msg["message"].as_str().unwrap_or_default();
-        let content = ChatContent::Text { text: text.into() };
+        let content = ChatContent::Text {
+            text: text.into(),
+            images: vec![],
+        };
         let kind = msg["type"].as_str().unwrap_or_default();
         let behavior = msg["streamingBehavior"].as_str();
         let step = match (kind, behavior) {

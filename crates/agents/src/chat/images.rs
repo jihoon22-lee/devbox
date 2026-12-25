@@ -19,6 +19,7 @@ use crate::{
 };
 use data_encoding::BASE64;
 use devbox_core::Paths;
+use devbox_harness::model::ChatImage;
 use devbox_protocol::{Done, Fail, Internal};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -81,16 +82,6 @@ pub struct AttachState {
     pub done: Option<ChatImage>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatImage {
-    pub id: String,
-    pub name: String,
-    /// What its first bytes say: PNG, JPEG, GIF or WebP.
-    pub mime: String,
-    pub size: u64,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GetAttachment {
@@ -136,14 +127,14 @@ impl Default for Reads {
     }
 }
 
+/// What Devbox keeps of the task in files. The ID has to be of the shape of one.
+pub(super) fn own_folder(paths: &Paths, task: &str) -> PathBuf {
+    paths.data_dir.join("agents").join(task)
+}
+
 /// Both IDs have to be of the shape that [`checked_ids`] asks for.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "for the tool that takes a path")
-)]
 pub(crate) fn image_path(paths: &Paths, task: &str, image: &str) -> PathBuf {
-    let folder = paths.data_dir.join("agents").join(task);
-    folder.join("images").join(image)
+    own_folder(paths, task).join("images").join(image)
 }
 
 pub(super) fn is_image_id(text: &str) -> bool {
@@ -151,7 +142,7 @@ pub(super) fn is_image_id(text: &str) -> bool {
     uuid::Uuid::try_parse(text).is_ok_and(|id| id.to_string() == text)
 }
 
-fn checked_ids(task: &str, image: &str) -> std::result::Result<(), AgentsError> {
+pub(super) fn checked_ids(task: &str, image: &str) -> std::result::Result<(), AgentsError> {
     if is_task_id(task) && is_image_id(image) {
         Ok(())
     } else {
@@ -199,17 +190,17 @@ fn checked(p: &mut AttachPiece) -> std::result::Result<Vec<u8>, AgentsError> {
     Ok(bytes)
 }
 
-struct Row {
-    task: String,
+pub(super) struct Row {
+    pub task: String,
     name: String,
     mime: Option<String>,
     size: u64,
-    sha256: String,
+    pub sha256: String,
     done: bool,
 }
 
 impl Row {
-    fn read(tx: &Transaction<'_>, image: &str) -> rusqlite::Result<Option<Self>> {
+    pub fn read(tx: &Transaction<'_>, image: &str) -> rusqlite::Result<Option<Self>> {
         tx.query_row(
             "SELECT chat,name,mime,size,sha256,done FROM agents_images WHERE id=?1",
             [image],
@@ -232,7 +223,7 @@ impl Row {
     }
 
     /// The image, if it is whole.
-    fn done(self, id: &str) -> Option<ChatImage> {
+    pub fn done(self, id: &str) -> Option<ChatImage> {
         let mime = self.mime.filter(|_| self.done)?;
         Some(ChatImage {
             id: id.to_owned(),
@@ -292,11 +283,6 @@ fn settled<T>(
 }
 
 impl AgentsService {
-    /// What Devbox keeps of the task in files. The ID has to be of the shape of one.
-    fn own_folder(&self, task: &str) -> PathBuf {
-        self.paths.data_dir.join("agents").join(task)
-    }
-
     /// Takes one piece of an image. The same request again is answered with what is there.
     pub async fn attach(&self, mut p: AttachPiece) -> Result<AttachState> {
         let bytes = checked(&mut p)?;
@@ -316,7 +302,7 @@ impl AgentsService {
         }
         // The preparation of a task makes its folder and takes no folder that is there, so an
         // image never makes it first.
-        let own = self.own_folder(&p.id);
+        let own = own_folder(&self.paths, &p.id);
         let made = tokio::task::spawn_blocking(move || Folder::make(&own)).await;
         let made = made.internal("folder of images")?;
         let Some(folder) = made.internal("folder of images")? else {
@@ -402,7 +388,7 @@ impl AgentsService {
         let image = row.and_then(|row| row.done(&p.image)).ok_or_else(missing)?;
         let reads = self.chats.image_reads.0.clone();
         let one = reads.acquire_owned().await.internal("read image")?;
-        let (own, id) = (self.own_folder(&p.id), p.image.clone());
+        let (own, id) = (own_folder(&self.paths, &p.id), p.image.clone());
         let read = tokio::task::spawn_blocking(move || {
             // Until the end of the work, which goes on when the request is given up.
             let _one = one;

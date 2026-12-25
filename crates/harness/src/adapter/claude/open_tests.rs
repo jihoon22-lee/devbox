@@ -384,8 +384,12 @@ fn a_conversation_is_opened_with_these_arguments() {
 fn command(id: &str) -> Command {
     Command::Instruct {
         id: id.into(),
-        content: ChatContent::Text { text: "hi".into() },
+        content: ChatContent::Text {
+            text: "hi".into(),
+            images: vec![],
+        },
         settings: ChosenSettings::default(),
+        images: vec![],
     }
 }
 
@@ -533,6 +537,7 @@ fn what_the_daemon_knows_of_claude_before_it_runs() {
             compact: true,
             slash_text: true,
             work: true,
+            images: true,
         }
     );
     let choices = claude.permissions(FolderSettings::Without, &[], "claude");

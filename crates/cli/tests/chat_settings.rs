@@ -193,7 +193,8 @@ async fn two_windows_change_at_once() {
 #[tokio::test]
 async fn what_the_tool_tells_while_it_opens_counts() {
     let mut chat = Chat::launched();
-    let features = json!({"steer":false,"compact":false,"slashText":true,"work":true});
+    let features =
+        json!({"steer":false,"compact":false,"slashText":true,"work":true,"images":true});
     let said = json!({"conversation":"$id","version":"1.0.0","replaced":false});
     chat.write_script(json!([
         rule(

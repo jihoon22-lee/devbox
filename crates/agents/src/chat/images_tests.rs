@@ -7,6 +7,7 @@ use crate::{
     state::AgentState,
 };
 use data_encoding::{BASE64, HEXLOWER};
+use devbox_harness::model::ChatImage;
 use devbox_protocol::Fail;
 use sha2::{Digest, Sha256};
 use std::{

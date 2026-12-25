@@ -5,7 +5,7 @@ mod items;
 mod settings;
 mod steer;
 
-use super::open_tests::{Drive, open_of, user_layer};
+use super::open_tests::{Drive, hi, open_of, user_layer};
 use super::replay::{Play, Replay, TRACES, replay};
 use crate::adapter::*;
 use crate::model::*;
@@ -383,8 +383,9 @@ fn item(method: &str, item: Value) -> Value {
 fn instruct(id: &str, settings: ChosenSettings) -> Command {
     Command::Instruct {
         id: id.into(),
-        content: ChatContent::Text { text: "hi".into() },
+        content: hi(),
         settings,
+        images: vec![],
     }
 }
 
@@ -476,6 +477,7 @@ fn a_command_is_the_skill_of_that_name() {
             args: "this file".into(),
         },
         settings: ChosenSettings::default(),
+        images: vec![],
     });
     assert_eq!(
         drive.asked("turn/start")["params"]["input"],
@@ -556,7 +558,7 @@ fn writes_only_fields_the_schema_has() {
     drive.command(Command::Steer {
         id: "i-2".into(),
         turn: "u-1".into(),
-        content: ChatContent::Text { text: "hi".into() },
+        content: hi(),
     });
     let asked = &drive.asked("thread/resume")["params"];
     assert_eq!(asked["permissions"], ":read-only");

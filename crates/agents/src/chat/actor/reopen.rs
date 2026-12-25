@@ -419,6 +419,7 @@ impl Actor {
                 version: 1,
                 content: ChatContent::Text {
                     text: String::new(),
+                    images: vec![],
                 },
                 reason: None,
                 at_ms: 0,

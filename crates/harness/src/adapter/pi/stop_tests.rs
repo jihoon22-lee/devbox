@@ -312,7 +312,10 @@ fn a_turn_that_ends_forgets_its_dialogs() {
 #[test]
 fn a_lost_answer_of_the_emptied_queue_tells_nothing_as_surely_arrived() {
     let (mut drive, turn) = running();
-    let content = ChatContent::Text { text: "one".into() };
+    let content = ChatContent::Text {
+        text: "one".into(),
+        images: vec![],
+    };
     let steer = Command::Steer {
         id: "s1".into(),
         turn: turn.clone(),
@@ -345,7 +348,10 @@ fn a_lost_answer_of_the_emptied_queue_tells_nothing_as_surely_arrived() {
 #[test]
 fn what_stood_in_the_queue_at_a_loss_is_not_surely_arrived_in_a_later_turn() {
     let (mut drive, turn) = running();
-    let content = ChatContent::Text { text: "one".into() };
+    let content = ChatContent::Text {
+        text: "one".into(),
+        images: vec![],
+    };
     let steer = Command::Steer {
         id: "s1".into(),
         turn: turn.clone(),

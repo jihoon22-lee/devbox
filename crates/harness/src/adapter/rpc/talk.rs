@@ -440,6 +440,7 @@ impl Talk {
                 let body = ChatItemBody::User {
                     text: clean(&message.content),
                     instruction: None,
+                    images: vec![],
                 };
                 tell(step, key, turn, false, body);
             }

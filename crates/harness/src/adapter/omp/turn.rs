@@ -8,7 +8,7 @@ use crate::adapter::rpc::pipe::{After, Pipe, Why, number};
 use crate::adapter::rpc::talk::Talk;
 use crate::adapter::rpc::wire::{Line, odd, said};
 use crate::adapter::rpc::{command, fail, message, text, turned_down};
-use crate::adapter::{ChatContent, Event, Step, TurnBy, TurnEnd};
+use crate::adapter::{ChatContent, Event, InstructImage, Step, TurnBy, TurnEnd};
 use crate::model::text::{clean, sha256_hex, short_id, visible};
 use crate::model::{ChatItemBody, ChatOutput, ItemStatus, NoticeCode, NoticeLevel};
 use serde::{Deserialize, Serialize};
@@ -167,7 +167,13 @@ struct Printed {
 }
 
 impl Session {
-    pub(super) fn instruct(&mut self, step: &mut Step, instruction: String, content: &ChatContent) {
+    pub(super) fn instruct(
+        &mut self,
+        step: &mut Step,
+        instruction: String,
+        content: &ChatContent,
+        images: &[InstructImage],
+    ) {
         if self.0.closed {
             step.events.push(Event::Returned { instruction });
             return;
@@ -179,7 +185,10 @@ impl Session {
             instruction,
             command: command(content),
         };
-        let fields = json!({"message": text(content)});
+        let mut fields = json!({"message": text(content)});
+        if !images.is_empty() {
+            fields["images"] = images.iter().map(InstructImage::block).collect();
+        }
         self.0.runs.recover_after = self.0.pipe.ask(step, why, "prompt", fields);
     }
 

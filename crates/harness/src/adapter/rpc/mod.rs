@@ -89,7 +89,7 @@ pub fn compact(step: &mut Step, pipe: &mut Pipe, talk: &Talk) {
 /// What is sent for an instruction: the text as it is, or "/name args" without a trailing blank.
 pub fn text(content: &ChatContent) -> String {
     match content {
-        ChatContent::Text { text } => text.clone(),
+        ChatContent::Text { text, .. } => text.clone(),
         ChatContent::Command { name, args } => format!("/{name} {args}").trim_end().to_owned(),
     }
 }

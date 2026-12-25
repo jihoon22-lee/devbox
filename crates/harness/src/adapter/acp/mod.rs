@@ -133,6 +133,8 @@ struct State {
     steers: bool,
     #[serde(default)]
     works: bool,
+    #[serde(default)]
+    images: bool,
     /// The whole list of conversations did not have the one to resume.
     #[serde(default)]
     unlisted: bool,
@@ -198,6 +200,7 @@ impl Session {
             version: None,
             steers: false,
             works: false,
+            images: false,
             unlisted: false,
             cursors: Vec::new(),
             replaced: false,
@@ -360,6 +363,7 @@ impl Session {
                 && !(self.compacting() && self.state.turns.turn.is_some()),
             compact: known.compact && self.state.compact.unwrap_or(true),
             work: self.state.works,
+            images: self.state.images,
             ..known
         };
         if self.state.features != Some(now) {
@@ -392,8 +396,13 @@ impl Adapter for Session {
             }
             Input::Wrote(id) => self.wrote(&mut step, id),
             Input::NotWritten(id) => self.not_written(&mut step, id),
-            Input::Do(Command::Instruct { id, content, .. }) => {
-                self.instruct(&mut step, id, &content);
+            Input::Do(Command::Instruct {
+                id,
+                content,
+                images,
+                ..
+            }) => {
+                self.instruct(&mut step, id, &content, &images);
             }
             Input::Do(Command::Answer { request, answer }) => {
                 self.answer(&mut step, request, &answer);

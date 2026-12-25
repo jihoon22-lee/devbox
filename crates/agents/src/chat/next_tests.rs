@@ -7,7 +7,10 @@ use devbox_harness::adapter::ChatContent;
 fn waiting(id: &str, state: InstructionState) -> QueuedInstruction {
     QueuedInstruction {
         id: id.into(),
-        content: ChatContent::Text { text: "go".into() },
+        content: ChatContent::Text {
+            text: "go".into(),
+            images: vec![],
+        },
         state,
         reason: None,
         version: 1,

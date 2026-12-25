@@ -53,7 +53,10 @@ fn lose(drive: &mut Drive) -> Step {
 }
 
 fn steer(drive: &mut Drive, turn: &str, id: &str, text: &str) -> Step {
-    let content = ChatContent::Text { text: text.into() };
+    let content = ChatContent::Text {
+        text: text.into(),
+        images: vec![],
+    };
     let turn = turn.into();
     command(
         drive,

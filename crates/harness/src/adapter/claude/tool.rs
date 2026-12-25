@@ -2,8 +2,8 @@
 
 use super::{Claude, Session, State, VERSION, open, past, probe, trust};
 use crate::adapter::{
-    Adapter, ChatFeatures, Conversation, FolderSettings, IgnoredOption, Kept, Open, Place, Probe,
-    Saved, Support, SupportItem, Tool, TrustFiles,
+    Adapter, ChatFeatures, Conversation, FolderSettings, IgnoredOption, ImageForm, Kept, Open,
+    Place, Probe, Saved, Support, SupportItem, Tool, TrustFiles,
 };
 use crate::model::{Applies, PermissionChoice, SettingKey};
 use std::io;
@@ -54,7 +54,12 @@ impl Tool for Claude {
             compact: true,
             slash_text: true,
             work: true,
+            images: true,
         }
+    }
+
+    fn images(&self) -> ImageForm {
+        ImageForm::Bytes
     }
 
     fn recall(&self, open: &mut Open, place: &Place<'_>) -> io::Result<()> {

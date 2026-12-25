@@ -24,8 +24,8 @@ use crate::adapter::acp::{
 };
 use crate::adapter::checkout::{Seen, seen};
 use crate::adapter::{
-    Adapter, ChatFeatures, FailReason, FolderSettings, Helper, IgnoredOption, Open, Place, Probe,
-    Saved, Support, SupportItem, Tool, TrustFiles,
+    Adapter, ChatFeatures, FailReason, FolderSettings, Helper, IgnoredOption, ImageForm, Open,
+    Place, Probe, Saved, Support, SupportItem, Tool, TrustFiles,
 };
 use crate::model::{Applies, ChatModel, PermissionChoice, ReportedPermission, SettingKey};
 use serde_json::value::RawValue;
@@ -113,7 +113,12 @@ impl Tool for OpenCode {
             // Stopping a user turn leaves children running. Only a tool turn needs a close.
             stops_subagents: false,
             work: true,
+            images: true,
         }
+    }
+
+    fn images(&self) -> ImageForm {
+        ImageForm::Bytes
     }
 
     fn recall(&self, open: &mut Open, _place: &Place<'_>) -> io::Result<()> {

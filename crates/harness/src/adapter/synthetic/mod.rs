@@ -90,6 +90,7 @@ impl Tool for Synthetic {
             compact: true,
             slash_text: true,
             work: true,
+            images: false,
         }
     }
 

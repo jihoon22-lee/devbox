@@ -12,7 +12,7 @@ use crate::{
         idle::unrested,
         model::{ChatProcess, InstructionState},
         procs::since_tool,
-        queue::{Decided, decide, mark_sending},
+        queue::{Decided, decide},
         settings,
         store::{self as chats, ChatRow, ReadChat},
         submit::Refusal,
@@ -136,24 +136,10 @@ impl AgentsService {
         let command = match out.steer {
             Some(command) => command,
             None => match decide(tx, chat, task, out.held)? {
-                Decided::Send(mut row) => {
-                    // Without a readable body there is nothing to send.
-                    let Some(stored) = &mut row.stored else {
-                        return Ok(went);
-                    };
-                    stored.sent_with = Some((chat.generation, settings::sent(&mut chat.record)));
-                    let content = stored.content.clone();
-                    mark_sending(tx, chat, &mut row)?;
-                    Command::Instruct {
-                        id: row.id,
-                        content,
-                        settings: settings::carried_by(
-                            &chat.record,
-                            link.tool,
-                            &link.open.settings,
-                        ),
-                    }
-                }
+                Decided::Send(row) => match self.instruct(link, tx, chat, *row)? {
+                    Some(command) => command,
+                    None => return Ok(went),
+                },
                 Decided::Set => {
                     if let Some(command) = settings::ask(&mut chat.record, now_ms()) {
                         self.give(id, link, command);

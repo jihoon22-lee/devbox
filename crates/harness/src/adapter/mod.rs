@@ -42,7 +42,9 @@ pub use writes::*;
 
 use crate::model::*;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::ffi::OsString;
+use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -64,6 +66,11 @@ pub trait Tool: Sync {
     /// What is known before the tool is asked. What only an open tool can tell is false here and
     /// `Unknown` in [`Tool::support`], and comes with `Event::Features`.
     fn features(&self) -> ChatFeatures;
+    /// `No` exactly where `features().images` is false, but for a tool the user registered: only
+    /// an open one tells whether it takes them, and this is how they go to it then.
+    fn images(&self) -> ImageForm {
+        ImageForm::No
+    }
     /// Corrects `open` by what the tool itself has kept: the conversation (another one, or whether
     /// it was used) and which of the unsettled instructions arrived. One that is found stays in
     /// `unsettled`, and the adapter says `Accepted` for it after `Opened`. One that is not found
@@ -192,6 +199,17 @@ pub enum Support {
     No,
     /// Not checked.
     Unknown,
+}
+
+/// How a tool takes the images of an instruction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageForm {
+    /// Not at all.
+    No,
+    /// The tool gets the path of the file and reads it itself.
+    Path,
+    /// The bytes go into the line of the instruction, in base64.
+    Bytes,
 }
 
 /// An option of the profile's command that a conversation does not use.
@@ -338,6 +356,9 @@ pub enum Command {
         content: ChatContent,
         #[serde(default)]
         settings: ChosenSettings,
+        /// Those that `content` names, in their order.
+        #[serde(skip)]
+        images: Vec<InstructImage>,
     },
     Steer {
         id: String,
@@ -370,6 +391,49 @@ pub enum Command {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ChatContent {
-    Text { text: String },
-    Command { name: String, args: String },
+    Text {
+        text: String,
+        /// The IDs of images that were attached to the task before.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(as = "Option<Vec<String>>", optional)]
+        images: Vec<String>,
+    },
+    Command {
+        name: String,
+        args: String,
+    },
+}
+
+impl ChatContent {
+    pub fn images(&self) -> &[String] {
+        match self {
+            Self::Text { images, .. } => images,
+            Self::Command { .. } => &[],
+        }
+    }
+}
+
+/// An image as the adapter gets it: whole, checked and in a folder of Devbox.
+#[derive(Clone, PartialEq, Eq)]
+pub struct InstructImage {
+    /// What the bytes say.
+    pub mime: String,
+    pub path: PathBuf,
+    /// In base64. Empty for a tool that takes the path.
+    pub data: String,
+}
+
+impl InstructImage {
+    /// As the Agent Client Protocol, Pi and omp take it.
+    fn block(&self) -> Value {
+        json!({"type": "image", "mimeType": self.mime, "data": self.data})
+    }
+}
+
+/// Neither the image nor its path gets into a message.
+impl fmt::Debug for InstructImage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { mime, data, .. } = self;
+        write!(f, "InstructImage({mime}, {} in base64)", data.len())
+    }
 }

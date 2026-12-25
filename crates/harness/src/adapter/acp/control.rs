@@ -4,7 +4,7 @@ use super::part::Steering;
 use super::turn::Sent;
 use super::wire::{self, ErrorReply};
 use super::{Phase, Session, message};
-use crate::adapter::{ChatContent, Event, Step, TurnEnd, WriteKind};
+use crate::adapter::{ChatContent, Event, InstructImage, Step, TurnEnd, WriteKind};
 use crate::model::{ChatItemBody, NoticeCode, NoticeLevel};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -40,7 +40,13 @@ pub(super) struct Control {
 }
 
 impl Session {
-    pub(super) fn instruct(&mut self, step: &mut Step, id: String, content: &ChatContent) {
+    pub(super) fn instruct(
+        &mut self,
+        step: &mut Step,
+        id: String,
+        content: &ChatContent,
+        images: &[InstructImage],
+    ) {
         if self.state.phase != Phase::Opened {
             return;
         }
@@ -48,7 +54,11 @@ impl Session {
             step.events.push(Event::Returned { instruction: id });
             return;
         }
-        self.prompt(step, id, content, false);
+        let mut params = self.prompt_params(content);
+        if let Some(prompt) = params["prompt"].as_array_mut() {
+            prompt.extend(images.iter().map(InstructImage::block));
+        }
+        self.prompt(step, id, &params, false);
     }
 
     /// An instruction into the running turn. What cannot go there is given back unwritten.
@@ -67,10 +77,10 @@ impl Session {
             step.events.push(Event::Returned { instruction: id });
             return;
         }
+        let params = self.prompt_params(content);
         match self.part.steering() {
-            Steering::Prompt => self.prompt(step, id, content, true),
+            Steering::Prompt => self.prompt(step, id, &params, true),
             Steering::Request(method) => {
-                let params = self.prompt_params(content);
                 let (request, write) = self.send_instruction(step, &id, method, &params);
                 self.state.control.steered.push(Steered {
                     request,
@@ -83,9 +93,8 @@ impl Session {
         }
     }
 
-    fn prompt(&mut self, step: &mut Step, id: String, content: &ChatContent, steer: bool) {
-        let params = self.prompt_params(content);
-        let (request, write) = self.send_instruction(step, &id, "session/prompt", &params);
+    fn prompt(&mut self, step: &mut Step, id: String, params: &Value, steer: bool) {
+        let (request, write) = self.send_instruction(step, &id, "session/prompt", params);
         self.state.turns.sent.push(Sent {
             request,
             write,
@@ -98,7 +107,7 @@ impl Session {
 
     fn prompt_params(&self, content: &ChatContent) -> Value {
         let text = match content {
-            ChatContent::Text { text } => text.clone(),
+            ChatContent::Text { text, .. } => text.clone(),
             ChatContent::Command { name, args } if args.is_empty() => format!("/{name}"),
             ChatContent::Command { name, args } => format!("/{name} {args}"),
         };

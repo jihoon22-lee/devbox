@@ -3,7 +3,8 @@
 use super::wire::{self, ErrorInfo};
 use super::{MAX_MESSAGE, OpenItem, Pending, Phase, Session, message};
 use crate::adapter::{
-    ChatCommand, ChatContent, Event, FailReason, ItemUpdate, Step, TokenCount, TurnBy, TurnEnd,
+    ChatCommand, ChatContent, Event, FailReason, InstructImage, ItemUpdate, Step, TokenCount,
+    TurnBy, TurnEnd,
 };
 use crate::model::text::{clean, cut_end, sha256_hex, short_id};
 use crate::model::{ChatItemBody, ChosenSettings, ItemStatus, NoticeCode, NoticeLevel};
@@ -66,17 +67,17 @@ impl wire::Turn {
 
 impl Session {
     /// The content as Codex reads it. A command is a skill.
-    fn input(&self, content: &ChatContent) -> Value {
+    fn input(&self, content: &ChatContent) -> Vec<Value> {
         let text = |text: &str| json!({"type": "text", "text": text, "text_elements": []});
         match content {
-            ChatContent::Text { text: said } => json!([text(said)]),
+            ChatContent::Text { text: said, .. } => vec![text(said)],
             ChatContent::Command { name, args } => {
                 let said = format!("${name} {args}");
                 let mut input = vec![text(said.trim_end())];
                 if let Some(path) = self.0.skills.get(name) {
                     input.push(json!({"type": "skill", "name": name, "path": path}));
                 }
-                Value::Array(input)
+                input
             }
         }
     }
@@ -101,6 +102,7 @@ impl Session {
         id: String,
         content: &ChatContent,
         settings: &ChosenSettings,
+        images: &[InstructImage],
     ) {
         let Some(thread) = self.takes(step, &id) else {
             return;
@@ -113,10 +115,16 @@ impl Session {
         let unsure = self.turn_unanswered();
         let model = model.filter(|model| unsure || self.0.model.as_ref() != Some(model));
         let effort = effort.filter(|effort| unsure || self.0.effort.as_ref() != Some(effort));
+        let mut input = self.input(content);
+        input.extend(
+            images
+                .iter()
+                .map(|image| json!({"type": "localImage", "path": image.path.to_string_lossy()})),
+        );
         let mut params = json!({
             "threadId": thread,
             "clientUserMessageId": id,
-            "input": self.input(content),
+            "input": input,
         });
         if let Some(model) = &model {
             params["model"] = json!(model);

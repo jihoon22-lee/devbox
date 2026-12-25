@@ -113,7 +113,7 @@ test.each<[string, string, string, Partial<ChatConversation>]>([
     "지금 개입",
     "개입하는 중…",
     "agents.submit",
-    { turn, features: { steer: true, compact: false, slashText: false, work: false } },
+    { turn, features: { steer: true, compact: false, slashText: false, work: false, images: false } },
   ],
   ["보내기", "보내는 중…", "agents.submit", {}],
   ["전송 예약", "전송 예약하는 중…", "agents.submit", { turn }],

@@ -84,7 +84,7 @@ async fn a_tool_is_asked_without_a_conversation() {
         assert_eq!(offered, permissions);
         assert_eq!(
             ready["features"],
-            json!({"steer":true,"compact":true,"slashText":true,"work":true})
+            json!({"steer":true,"compact":true,"slashText":true,"work":true,"images":true})
         );
         assert_eq!(ready["support"].as_array().expect("support").len(), 11);
         assert_eq!(ready["ignored"], json!([]));

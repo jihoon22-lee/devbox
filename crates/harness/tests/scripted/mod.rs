@@ -230,8 +230,12 @@ impl Run {
     pub fn instruct(&mut self, id: &str, text: &str) -> Vec<Event> {
         self.give(Input::Do(Command::Instruct {
             id: id.into(),
-            content: ChatContent::Text { text: text.into() },
+            content: ChatContent::Text {
+                text: text.into(),
+                images: vec![],
+            },
             settings: ChosenSettings::default(),
+            images: vec![],
         }))
     }
 

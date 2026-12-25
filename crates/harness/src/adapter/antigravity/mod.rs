@@ -13,8 +13,8 @@ use crate::adapter::acp::{
     SessionReply, listed_model,
 };
 use crate::adapter::{
-    Adapter, ChatFeatures, FailReason, FolderSettings, IgnoredOption, Open, Place, Probe, Saved,
-    Support, SupportItem, Tool, TrustFiles,
+    Adapter, ChatFeatures, FailReason, FolderSettings, IgnoredOption, ImageForm, Open, Place,
+    Probe, Saved, Support, SupportItem, Tool, TrustFiles,
 };
 use crate::model::{Applies, ChatModel, PermissionChoice, ReportedPermission, SettingKey};
 use serde_json::value::RawValue;
@@ -174,7 +174,12 @@ impl Tool for Antigravity {
             // Cancellation ends commands and timers. No background subagents are reported.
             stops_subagents: false,
             work: true,
+            images: true,
         }
+    }
+
+    fn images(&self) -> ImageForm {
+        ImageForm::Bytes
     }
 
     fn recall(&self, open: &mut Open, place: &Place<'_>) -> io::Result<()> {

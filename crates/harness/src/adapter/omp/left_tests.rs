@@ -79,7 +79,10 @@ fn another_conversation_is_left_at_once() {
     let turn = turn.clone();
     moved(&step);
 
-    let content = || ChatContent::Text { text: "x".into() };
+    let content = || ChatContent::Text {
+        text: "x".into(),
+        images: vec![],
+    };
     let id = |id: &str| id.to_owned();
     let cases = [
         (
@@ -87,6 +90,7 @@ fn another_conversation_is_left_at_once() {
                 id: id("i2"),
                 content: content(),
                 settings: ChosenSettings::default(),
+                images: vec![],
             },
             vec![returned("i2")],
         ),
@@ -169,6 +173,7 @@ fn what_is_open_is_closed_when_the_conversation_is_left() {
     }
     let content = ChatContent::Text {
         text: "also".into(),
+        images: vec![],
     };
     let (id, turn) = ("s1".into(), String::new());
     let steer = command(&mut drive, Command::Steer { id, turn, content });

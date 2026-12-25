@@ -29,9 +29,9 @@ mod trust_tests;
 mod turn_tests;
 
 use super::{
-    Adapter, ChatFeatures, Command, Event, FolderSettings, IgnoredOption, Input, Open, OpenFailure,
-    Place, Probe, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles,
-    WriteKind, Writes,
+    Adapter, ChatFeatures, Command, Event, FolderSettings, IgnoredOption, ImageForm, Input, Open,
+    OpenFailure, Place, Probe, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool,
+    TrustFiles, WriteKind, Writes,
 };
 use crate::model::text::{Cleaner, clean, cut_end};
 use crate::model::{Applies, PermissionChoice, SettingKey};
@@ -99,7 +99,12 @@ impl Tool for Codex {
             compact: true,
             slash_text: false,
             work: true,
+            images: true,
         }
+    }
+
+    fn images(&self) -> ImageForm {
+        ImageForm::Path
     }
 
     fn arguments(&self, _open: &Open) -> Vec<String> {
@@ -427,7 +432,8 @@ impl Session {
                 id,
                 content,
                 settings,
-            } => self.instruct(step, id, &content, &settings),
+                images,
+            } => self.instruct(step, id, &content, &settings, &images),
             Command::Steer { id, turn, content } => self.steer(step, id, &turn, &content),
             Command::Answer { request, answer } => self.answer(step, request, &answer),
             Command::Interrupt { turn } => self.interrupt(step, turn),

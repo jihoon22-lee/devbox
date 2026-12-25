@@ -275,6 +275,7 @@ impl Session {
             body: ChatItemBody::User {
                 text: clean(&texts(&said.content)),
                 instruction: None,
+                images: vec![],
             },
         }));
     }

@@ -221,11 +221,18 @@ fn instruct(id: &str, content: ChatContent) -> Command {
         id: id.into(),
         content,
         settings: ChosenSettings::default(),
+        images: vec![],
     }
 }
 
 pub(super) fn text(id: &str) -> Command {
-    instruct(id, ChatContent::Text { text: "hi".into() })
+    instruct(
+        id,
+        ChatContent::Text {
+            text: "hi".into(),
+            images: vec![],
+        },
+    )
 }
 
 fn slash(id: &str) -> Command {
@@ -535,7 +542,10 @@ fn after_a_close_nothing_new_goes_out() {
     let steer = Command::Steer {
         id: "s".into(),
         turn: "g1-t1".into(),
-        content: ChatContent::Text { text: "no".into() },
+        content: ChatContent::Text {
+            text: "no".into(),
+            images: vec![],
+        },
     };
     let key = SettingKey::Effort;
     let set = Command::Set { key, value: None };

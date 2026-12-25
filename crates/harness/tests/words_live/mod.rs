@@ -133,9 +133,6 @@ fn lines_of(stdout: ChildStdout) -> Receiver<String> {
     lines
 }
 
-/// Changes a line of the adapter before the tool gets it.
-type Change = Box<dyn Fn(&mut Value)>;
-
 pub struct Live {
     pub adapter: Box<dyn Adapter>,
     pub child: Child,
@@ -144,7 +141,8 @@ pub struct Live {
     pub lines: Receiver<String>,
     pub events: VecDeque<Event>,
     pub sent: u32,
-    pub change: Option<Change>,
+    /// What the adapter kept before the lines of the last input were written.
+    pub saved: String,
     /// Whether it ends what it started at the end of its input, and leaves it on a signal.
     by_input: bool,
 }
@@ -215,7 +213,7 @@ impl Live {
             lines,
             events: VecDeque::new(),
             sent: 0,
-            change: None,
+            saved: String::new(),
             by_input: matches!(place.family, Family::Pi | Family::Omp),
         };
         live.step(Input::Started);
@@ -224,17 +222,12 @@ impl Live {
 
     pub fn step(&mut self, input: Input<'_>) {
         let mut queue = VecDeque::from([self.adapter.step(input)]);
+        self.saved = self.adapter.save().state;
         while let Some(step) = queue.pop_front() {
             self.events.extend(step.events);
             for write in step.writes {
-                let mut bytes = write.bytes;
-                if let Some(change) = &self.change {
-                    let mut line = serde_json::from_slice(&bytes).expect("a line of JSON");
-                    change(&mut line);
-                    bytes = format!("{line}\n").into_bytes();
-                }
                 let stdin = self.stdin.as_mut().expect("stdin");
-                stdin.write_all(&bytes).expect("write");
+                stdin.write_all(&write.bytes).expect("write");
                 queue.push_back(self.adapter.step(Input::Wrote(write.id)));
             }
         }
@@ -280,16 +273,28 @@ impl Live {
         self.step(Input::Do(command));
     }
 
-    pub fn say_with(&mut self, text: &str, model: Option<&str>) {
+    fn instruct(&mut self, text: &str, model: Option<&str>, images: Vec<InstructImage>) {
         self.sent += 1;
         self.command(Command::Instruct {
             id: format!("i-{}", self.sent),
-            content: ChatContent::Text { text: text.into() },
+            content: ChatContent::Text {
+                text: text.into(),
+                images: (0..images.len()).map(|at| format!("image-{at}")).collect(),
+            },
             settings: ChosenSettings {
                 model: model.map(Into::into),
                 ..ChosenSettings::default()
             },
+            images,
         });
+    }
+
+    pub fn say_with(&mut self, text: &str, model: Option<&str>) {
+        self.instruct(text, model, vec![]);
+    }
+
+    pub fn show(&mut self, text: &str, images: Vec<InstructImage>) {
+        self.instruct(text, None, images);
     }
 
     pub fn say(&mut self, text: &str) {

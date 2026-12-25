@@ -48,7 +48,7 @@ impl Session {
         self.0.compacts += 1;
         let (generation, number) = (self.0.open.generation, self.0.compacts);
         let id = format!("{generation:08x}-c0de-4000-8000-{number:012x}");
-        let line = wire::user_message(&id, "/compact", "later");
+        let line = wire::user_message(&id, "/compact", &[], "later");
         self.0.writes.push(step, WriteKind::Compact, line);
         self.0.given.push(Given {
             id,

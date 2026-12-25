@@ -117,6 +117,7 @@ fn features_with(tool: &dyn Tool, support: &[(SupportItem, Support)]) -> ChatFea
         compact: known.compact && yes(SupportItem::Compact),
         work: known.work && yes(SupportItem::Work),
         slash_text: known.slash_text,
+        images: known.images,
     }
 }
 

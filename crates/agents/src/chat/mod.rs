@@ -27,6 +27,7 @@ mod queue;
 pub mod reopen;
 mod requests;
 pub(crate) mod restore;
+mod send_images;
 pub(crate) mod settings;
 pub mod state;
 pub mod store;
@@ -260,6 +261,8 @@ mod requests_stop_tests;
 mod requests_tests;
 #[cfg(test)]
 mod restore_tests;
+#[cfg(test)]
+mod send_images_tests;
 #[cfg(test)]
 mod settings_folder_tests;
 #[cfg(test)]

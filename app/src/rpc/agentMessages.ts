@@ -273,6 +273,10 @@ export const AGENT_MESSAGES: Messages<Domain> = {
   // Not shown: the app sends the rest from where the daemon is.
   "agents.image_offset": { title: "그림을 다 올리지 못했습니다", action: "다시 시도하세요." },
   "agents.image_missing": { title: "그림을 찾을 수 없습니다", action: "그림을 빼거나 다시 넣으세요." },
+  "agents.images_unsupported": {
+    title: "이 도구는 그림을 받지 않습니다",
+    action: "그림을 빼고 보내세요.",
+  },
   "agents.preset_name_taken": { title: "같은 이름의 시작 프로필이 있습니다", action: "다른 이름을 쓰세요." },
   "agents.preset_changed": { title: "다른 창에서 이 시작 프로필을 바꿨습니다", action: "다시 열어 확인하세요." },
   "agents.preset_limit": {

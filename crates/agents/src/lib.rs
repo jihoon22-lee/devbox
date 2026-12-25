@@ -20,9 +20,7 @@ mod title;
 pub mod tracker;
 pub use actions::AgentTestSpec;
 pub use chat::idle::ConversationSettings;
-pub use chat::images::{
-    AttachPiece, AttachState, AttachmentData, ChatImage, GetAttachment, ImageRefusal,
-};
+pub use chat::images::{AttachPiece, AttachState, AttachmentData, GetAttachment, ImageRefusal};
 pub use chat::model::*;
 pub use chat::wire::*;
 pub use close::CloseAgent;

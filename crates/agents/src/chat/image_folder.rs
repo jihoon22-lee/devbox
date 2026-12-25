@@ -150,6 +150,13 @@ impl Folder {
         file.as_ref().map(read).transpose()
     }
 
+    /// How long a whole image is, or `None` if it is not there.
+    pub fn size(&self, image: &str) -> io::Result<Option<u64>> {
+        let file = self.file(image, OFlag::O_RDONLY)?;
+        let size = file.map(|file| file.metadata().map(|known| known.len()));
+        size.transpose()
+    }
+
     /// Removes an image, whole or not. What cannot be removed is looked for again when it is a
     /// week old.
     pub fn remove(&self, image: &str) {
