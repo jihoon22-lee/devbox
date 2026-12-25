@@ -29,17 +29,18 @@ function wait() {
   return Math.min(typed + TYPING, since + LATEST) - performance.now();
 }
 
-function arm() {
+/** `gave`: the frame before went to a letter. This one does not, or a key that is held would stop the pieces. */
+function arm(gave = false) {
   const ms = wait();
   if (ms > 0) {
-    const timer = setTimeout(arm, ms);
+    const timer = setTimeout(() => arm(), ms);
     stop = () => clearTimeout(timer);
     return;
   }
   const before = typed;
   const asked = requestAnimationFrame(() => {
     // A letter came since: this frame is its own.
-    if (typed !== before) return arm();
+    if (typed !== before && !gave) return arm(true);
     stop = undefined;
     const all = [...waiting.keys()];
     for (const draw of performance.now() - typed < TYPES ? all.slice(0, 1) : all) {

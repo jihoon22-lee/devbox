@@ -106,6 +106,17 @@ it("pieces_are_drawn_a_few_times_a_second_while_someone_types", () => {
   expect(all[0]!.drawn).toHaveLength(20);
 });
 
+it("a_letter_in_every_frame_does_not_stop_the_pieces", () => {
+  const all = conversations(4);
+  for (const { draw } of all) drawPieces(draw);
+  // A key that is held, on frames that are slower than its repeat.
+  for (let at = 0; at < 300 + 9 * FRAME; at += FRAME) {
+    type();
+    vi.advanceTimersByTime(FRAME);
+  }
+  expect(all.map(({ drawn }) => drawn.length)).toEqual([1, 1, 1, 1]);
+});
+
 it("while_nobody_types_every_piece_is_drawn_as_it_comes_however_long_a_drawing_takes", () => {
   const [slow] = conversations(1, 300);
   pieces([slow!], 1000);
