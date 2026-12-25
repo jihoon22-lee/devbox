@@ -1,4 +1,4 @@
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, renderHook, waitFor } from "@testing-library/react";
 import { ProjectWire } from "../../projects/test-wire";
 import { feedOf } from "./feed";
 import {
@@ -6,6 +6,7 @@ import {
   answerRows,
   changeVisibility,
   conversation,
+  frames,
   listen,
   mountFeed,
   nextFrame,
@@ -152,6 +153,23 @@ test("notices_in_one_frame_are_applied_once", async () => {
   await nextFrame();
   expect(told).toHaveBeenCalledTimes(1);
   expect(chat.texts()).toEqual(["abcdef"]);
+});
+
+test("while_someone_types_pieces_wait_and_the_end_of_the_answer_does_not", async () => {
+  const chat = await mountFeed();
+  await chat.reply(timelinePage([openRow(1, "a", 1)], 7));
+  const told = listen(chat.feed(), 1);
+  // The letter was typed just now, however long the test takes.
+  vi.spyOn(performance, "now").mockReturnValue(performance.now());
+  fireEvent.input(document.body);
+  await act(async () => chat.notice(7, [{ position: 1, part: 2, text: "b" }]));
+  await frames(3);
+  expect(told).not.toHaveBeenCalled();
+  await act(async () => chat.notice(8));
+  await chat.asked(2);
+  await chat.reply(timelinePage([answerRow(1)], 8));
+  expect(told).toHaveBeenCalledTimes(1);
+  expect(chat.texts()).toEqual(["r1"]);
 });
 
 test("a missed piece reads that row again, and a notice of another conversation is dropped", async () => {

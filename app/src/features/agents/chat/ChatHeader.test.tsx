@@ -307,6 +307,8 @@ test("text_that_arrives_draws_no_header", async () => {
   // Drawn, a setting is looked up.
   const drawn = vi.mocked(views.settingView);
   drawn.mockClear();
+  // The clock stands still, and pieces wait for a while after a key.
+  await later(10_000);
   for (let part = 1; part <= 10; part++) {
     await act(async () => notice(1, [{ position: 1, part, text: "글" }], 0, chat.task.id));
     await nextFrame();

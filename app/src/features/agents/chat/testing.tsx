@@ -7,6 +7,7 @@ import { ProjectWire } from "../../projects/test-wire";
 import type { PressedKey } from "../detail/composeKey";
 import { chatTask, conversation as resting } from "../test-fixtures";
 import { ChatList, type ListHandle, useList } from "./ChatList";
+import { drawPieces } from "./drawPieces";
 import type { Feed } from "./feed";
 import { ListProvider } from "./listHandle";
 import { OpenedContext, openedOf } from "./opened";
@@ -113,7 +114,8 @@ export async function mountFeed() {
   return { ...chat, view, feed, texts: () => heldTexts(feed()) };
 }
 
-export const nextFrame = () => act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+/** The frame in which the pieces that wait are drawn. */
+export const nextFrame = () => act(() => new Promise<void>((done) => void drawPieces(done)));
 
 export async function changeVisibility() {
   await act(async () => {

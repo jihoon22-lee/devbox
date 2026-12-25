@@ -1,5 +1,6 @@
 import { type RpcClient, RpcError } from "../../../rpc/client";
 import type { ChatConversation, LiveText, Methods, TimelineChanged, TimelineItem } from "../../../rpc/gen/rpc";
+import { drawPieces } from "./drawPieces";
 import { deliver, finish, forget, type Store, takeState, type Waiting } from "./feedStore";
 import { around, empty, keeping, type Timeline, withChanges, withLive, withNewer, withOlder } from "./timeline";
 
@@ -28,9 +29,9 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
   const urgent: Job[] = [];
   const waiting: Job[] = [];
   let reading = false;
-  /** Pieces that wait for the next frame, or for the answer that is being read. */
+  /** Pieces that wait to be drawn, or for the answer that is being read. */
   let live: LiveText[] = [];
-  let frame = 0;
+  let cancelDraw = () => {};
   let noticed = 0;
   let changesQueued = false;
   /** The changes are to be read also without a notice. */
@@ -326,6 +327,11 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
     stateReading = false;
   };
 
+  const draw = () => {
+    if (reading) return;
+    join();
+    publish();
+  };
   const notice = (changed: TimelineChanged) => {
     if (changed.id !== store.id) return;
     if (changed.head > Math.max(askedHead, store.conversation?.head ?? 0)) {
@@ -338,12 +344,7 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
     }
     if (!changed.live.length) return;
     live.push(...changed.live);
-    frame ||= requestAnimationFrame(() => {
-      frame = 0;
-      if (reading) return;
-      join();
-      publish();
-    });
+    cancelDraw = drawPieces(draw);
   };
   const unsubscribe = client.subscribe(
     "agents.timeline_changed",
@@ -442,7 +443,7 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
     },
     close() {
       closed = true;
-      cancelAnimationFrame(frame);
+      cancelDraw();
       unsubscribe();
       for (const job of [...urgent.splice(0), ...waiting.splice(0), ...restating.splice(0)]) job.resolve(false);
     },
