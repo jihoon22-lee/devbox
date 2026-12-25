@@ -115,6 +115,19 @@ test("a list that cannot be read says so and can be asked for again without clos
   expect(screen.queryByRole("menuitem", { name: "다시 시도" })).toBeNull();
 });
 
+test("a press while the request is on its way opens nothing later", async () => {
+  const { wire } = await openMenu([]);
+  await userEvent.click(startButton());
+  await waitFor(() => expect(wire.starts()).toHaveLength(1));
+  const button = screen.getByRole("button", { name: "시작 프로필" });
+  expect(button).toHaveAttribute("aria-disabled", "true");
+  await userEvent.click(button);
+  await act(async () => wire.fail("agents.start"));
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  expect(button).not.toHaveAttribute("aria-disabled");
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
 test("what is saved is what the dialog shows", async () => {
   const { wire, open } = await openMenu([], { prompt: "p", profile: "codex" });
   fireEvent.click(summary());

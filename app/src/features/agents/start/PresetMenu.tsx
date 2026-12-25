@@ -64,7 +64,8 @@ export function PresetMenu({
     <>
       <Menu
         open={open && !disabled}
-        onOpenChange={setOpen}
+        // Not remembered while it waits: it would open by itself afterwards.
+        onOpenChange={(next) => setOpen(next && !disabled)}
         trigger={
           <Button aria-disabled={disabled || undefined}>
             시작 프로필
