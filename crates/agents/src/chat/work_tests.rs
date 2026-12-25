@@ -357,9 +357,16 @@ async fn a_closed_conversation_keeps_nothing_open() {
 /// The process ignores SIGTERM too.
 #[tokio::test]
 async fn what_was_found_is_ended_when_the_next_list_fails() {
+    let root = tempfile::tempdir().expect("private proc tree");
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let mut child = std::process::Command::new("sh")
-        .args(["-c", "trap '' TERM; echo; exec sleep 300"])
+    // No exec after the ready byte: /proc/<pid>/environ can be empty during exec.
+    let mut child = std::process::Command::new("/usr/bin/python3")
+        .args([
+            "-IS",
+            "-c",
+            "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); \
+             print(flush=True); time.sleep(300)",
+        ])
         .env("DEVBOX_AGENT_ID", &id)
         .env("DEVBOX_INSTANCE", "test-a")
         .stdout(std::process::Stdio::piped())
@@ -368,17 +375,25 @@ async fn what_was_found_is_ended_when_the_next_list_fails() {
     let mut ready = [0];
     let mut told = child.stdout.take().expect("output");
     std::io::Read::read_exact(&mut told, &mut ready).expect("the trap is set");
-    let found = of_task("/proc".as_ref(), "test-a", &id, own_uid());
+    // Only this child's files matter. Another test may be starting or ending its own processes.
+    let pid = child.id().to_string();
+    let found = std::os::unix::fs::symlink(format!("/proc/{pid}"), root.path().join(pid))
+        .and_then(|()| of_task(root.path(), "test-a", &id, own_uid()));
     let ended = match found {
         Ok(found) if found.procs.len() == 1 => {
             let list = || async { Err(Fail::Internal("no list".into())) };
             end_all(found.procs, list).await
         }
-        _ => Err(Fail::Internal("the child was not found".into())),
+        Ok(_) => Err(Fail::Internal("the child was not found".into())),
+        Err(error) => Err(Fail::Internal(error.to_string())),
     };
-    let _ = child.kill();
-    let status = child.wait().expect("child");
+    let status = child.try_wait().expect("child");
+    if status.is_none() {
+        let _ = child.kill();
+        child.wait().expect("cleanup");
+    }
     ended.expect("ended");
+    let status = status.expect("end_all killed the child before cleanup");
     assert_eq!(
         std::os::unix::process::ExitStatusExt::signal(&status),
         Some(9)
