@@ -47,6 +47,51 @@ fn given(
     Ok(serde_json::from_str(text).expect("JSON"))
 }
 
+/// The last policies have reading asked, whatever ours say before them.
+fn asks_to_read(value: &Value) -> bool {
+    let reading =
+        ["read:*", "grep:*", "glob:*"].map(|name| policy("experimental.tool.auto", name, "deny"));
+    let all = value["policies"].as_array().expect("policies");
+    all.ends_with(&reading)
+}
+
+/// An agent file for one of OpenCode's own agents may forbid it to read a file. That is not read,
+/// and our rules come after it.
+#[test]
+fn reading_is_asked_beside_a_file_for_one_of_its_agents() {
+    let asked = |file: Option<(&str, &str)>| {
+        let (_keep, root) = root();
+        write(&root, OWN, RULED);
+        if let Some((file, text)) = file {
+            write(&root, &format!("home/.config/opencode/{file}"), text);
+        }
+        let trust = FolderSettings::NotAsked;
+        asks_to_read(&given(&root, "up/p", None, trust, Some(ASK)).expect("holds"))
+    };
+    assert!(!asked(None));
+    for (file, text) in [
+        ("agents/build.md", ""),
+        ("agent/explore.md", ""),
+        ("mode/plan.md", ""),
+        ("modes/general.md", ""),
+        ("agents/mine.md", "---\nname: build\n---\n"),
+        ("agents/team/mine.md", "---\n\"name\" : 'plan'\n---\n"),
+    ] {
+        assert!(asked(Some((file, text))), "{file}: {text}");
+    }
+    for (file, text) in [
+        (
+            "agents/mine.md",
+            "---\nname: code-explore\n---\nPlan, then build.",
+        ),
+        // Its name is `team/build`.
+        ("agents/team/build.md", ""),
+        ("agents/build.txt", ""),
+    ] {
+        assert!(!asked(Some((file, text))), "{file}: {text}");
+    }
+}
+
 fn policy(action: &str, resource: &str, effect: &str) -> Value {
     json!({"action": action, "resource": resource, "effect": effect})
 }
@@ -122,6 +167,13 @@ fn what_cannot_be_said_again_keeps_the_project_in() {
             r#"{"agent": {"mine": {"permission": {"bash": "deny"}}}}"#.into(),
         ),
         (own, r#"{"mode": {"mine": {"tools": {}}}}"#.into()),
+        // A server or a provider of the user's other files may be switched off here.
+        (own, r#"{"mcp": {"x": {"enabled": false}}}"#.into()),
+        (
+            "home/opencode.json",
+            r#"{"disabled_providers": ["x"]}"#.into(),
+        ),
+        (own, r#"{"enabled_providers": ["x"]}"#.into()),
         // What such a file forbids is not known.
         (own, "{".into()),
     ] {
@@ -134,7 +186,14 @@ fn what_cannot_be_said_again_keeps_the_project_in() {
         without("up/p").expect("not read from there");
         // Asking still covers commands and edits, but not what a file could not tell.
         let asked = given(&root, "home/p", None, FolderSettings::NotAsked, Some(ASK));
-        assert_eq!(asked.is_ok(), text != "{", "{file}: {text}");
+        match asked {
+            // An agent may have been forbidden to read: then that is asked too.
+            Ok(value) => {
+                let rights = !text.contains("mcp") && !text.contains("providers");
+                assert_eq!(asks_to_read(&value), rights, "{file}: {text}");
+            }
+            Err(error) => assert_eq!((text.as_str(), error.kind()), ("{", ErrorKind::InvalidData)),
+        }
     }
     let (_keep, root) = root();
     write(&root, OWN, RULED);

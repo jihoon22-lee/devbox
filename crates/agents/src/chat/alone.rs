@@ -42,6 +42,11 @@ impl Firsts {
             by,
         })
     }
+
+    /// Whether the first opening of the tool is behind it, so that nobody waits any more.
+    pub(super) fn over(&self, tool: &str) -> bool {
+        matches!(locked(&self.0).get(tool), Some(First::Over))
+    }
 }
 
 /// The conversation that has it may start its tool. Dropped before [`Turn::over`], as when the

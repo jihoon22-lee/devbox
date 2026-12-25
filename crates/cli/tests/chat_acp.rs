@@ -409,6 +409,7 @@ async fn what_waited_for_its_turn_when_the_daemon_ended_is_sent_once() {
     );
     // [재연결] waits like a start: the first is still being opened.
     call(&client, "agents.reopen", reopening(&id, 1)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(acp.starts().len(), 1);
     ends(&client, "agents.close", &first, false).await;
     on_in(&client, &id, 2).await;

@@ -206,6 +206,17 @@ impl LaunchError {
         }
     }
 
+    /// Without a variable that narrows its rights the tool would run unlike chosen.
+    pub(super) fn no_variables(kind: io::ErrorKind) -> Self {
+        let text = match kind {
+            io::ErrorKind::InvalidData => {
+                "도구의 설정 파일을 읽지 못해 시작하지 않았습니다. 설정 파일의 형식과 읽기 권한을 확인해 보세요."
+            }
+            _ => "도구에 줄 환경 변수를 만들지 못했습니다.",
+        };
+        Self::Refused { text: text.into() }
+    }
+
     pub(super) fn failure(self) -> ChatFailure {
         let text = match self {
             Self::Refused { text } => text,
@@ -435,11 +446,8 @@ impl AgentsService {
         };
         let (variables, arguments, apart) = asked.map_err(late)?;
         let variables = variables.map_err(|error: io::Error| {
-            // Without a variable that narrows its rights the tool would run unlike chosen.
             tracing::warn!(agent = %id, generation, kind = ?error.kind(), "no variables for the tool");
-            LaunchError::Refused {
-                text: "도구에 줄 환경 변수를 만들지 못했습니다.".to_owned(),
-            }
+            LaunchError::no_variables(error.kind())
         })?;
         let found = found.map_err(|_| LaunchError::refused())?;
         let mut line = tool_line(&profile, found, &arguments);

@@ -335,7 +335,7 @@ impl Actor {
         // The connection goes into the write to give the adapter the instruction there. An ask
         // may be turned down, so then it goes only when it can take one.
         let asking = ask.is_some();
-        let ends = ask.as_ref().is_some_and(|ask| ask.ends.is_some());
+        let ends = ask.as_ref().is_some_and(Ask::ends_what_runs);
         let mut link = self
             .link
             .take_if(|link| !asking || link.takes_instructions());

@@ -32,6 +32,10 @@ fn rules(forbidden: &[&[Value]]) -> Vec<Value> {
 
 const AUTO: &str = "experimental.tool.auto";
 
+fn auto(resource: &str, effect: &str) -> Value {
+    json!({"action": AUTO, "resource": resource, "effect": effect})
+}
+
 /// Asked even where a saved "always" or an agent of the user allows it. The name is experimental,
 /// so the rules stand beside it.
 fn policies() -> [Value; 6] {
@@ -43,7 +47,13 @@ fn policies() -> [Value; 6] {
         ("question:*", "allow"),
         ("todowrite:*", "allow"),
     ]
-    .map(|(resource, effect)| json!({"action": AUTO, "resource": resource, "effect": effect}))
+    .map(|(resource, effect)| auto(resource, effect))
+}
+
+/// Behind [`policies`]: an agent file that was not read may forbid what our rules allow, so
+/// reading is asked too.
+fn reading() -> [Value; 3] {
+    ["read:*", "grep:*", "glob:*"].map(|resource| auto(resource, "deny"))
 }
 
 /// The rules of the user's files and, last, of the variable. With `strict` a file that cannot be
@@ -60,7 +70,7 @@ fn users_rules(
             Ok(Some(config)) => rules.add(&config),
             Ok(None) => {}
             Err(_) if !strict => {}
-            Err(_) => return Err(cannot_hold()),
+            Err(_) => return Err(cannot_read()),
         }
     }
     rules.add(content);
@@ -158,6 +168,14 @@ fn cannot_hold() -> io::Error {
     )
 }
 
+/// The daemon tells this from [`cannot_hold`] by its kind.
+fn cannot_read() -> io::Error {
+    io::Error::new(
+        ErrorKind::InvalidData,
+        "a settings file of OpenCode cannot be read",
+    )
+}
+
 pub fn environment(place: &Place<'_>, open: &Open) -> io::Result<Vec<(&'static str, String)>> {
     environment_in(Path::new(SYSTEM), place, open)
 }
@@ -222,7 +240,11 @@ pub(super) fn environment_in(
             agents.insert((*name).into(), to_raw_value(&entry)?);
         }
         content.insert("agents".into(), to_raw_value(&agents)?);
-        add_policies(&mut content, dropped.policies, &policies())?;
+        let mut ours = policies().to_vec();
+        if dropped.agents || own::built_in_files(place) {
+            ours.extend(reading());
+        }
+        add_policies(&mut content, dropped.policies, &ours)?;
     } else if elsewhere {
         add_policies(&mut content, Vec::new(), &policies())?;
     } else {

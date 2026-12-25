@@ -234,6 +234,30 @@ fn a_lost_reply_while_stopping_a_run_ends_the_process() {
     }
 }
 
+/// Our instruction took the place of the run that was being stopped, and the reply to closing the
+/// conversation never came: that blocks no later stop.
+#[test]
+fn a_run_after_a_lost_reply_can_be_stopped() {
+    let mut talk = selfrun(&OpenCode);
+    stop(&mut talk);
+    talk.feed(instruct("i1", say("hi")));
+    talk.feed(Input::Lost);
+    let id = prompts(&talk)[0].clone();
+    reply(&mut talk, &id);
+    let run = update(&mut talk, answer("m2", "again"));
+    assert_eq!(turns(&run), [by_tool("g1-t3")]);
+    let step = talk.feed(Input::Do(Command::Interrupt {
+        turn: "g1-t3".into(),
+    }));
+    assert_eq!(turns(&step.events), [ended("g1-t3", TurnEnd::Interrupted)]);
+    let said = notices(&step.events);
+    assert!(
+        matches!(said.as_slice(), [(_, _, text)] if text == CANNOT),
+        "{said:?}"
+    );
+    assert_eq!(step.process, Some(ProcessStep::CloseInput));
+}
+
 #[test]
 fn a_broken_message_may_have_been_a_reply() {
     let asks = r#"{"id":"\ud83d","method":"session/request_permission","params":{"sessionId":"n1","toolCall":{"rawInput":{"command":"ls"}},"options":[{"optionId":"once","kind":"allow_once"}]}}"#;

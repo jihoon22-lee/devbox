@@ -127,6 +127,8 @@ fn any_other_command_gets_only_the_policies_and_no_choice() {
         "sh -c 'export XDG_CONFIG_HOME=/other; opencode'",
         "HOME=/other opencode",
         "HOME+=/other opencode",
+        "HOME+=/x/opencode opencode",
+        "XDG_CONFIG_HOME+=/x/opencode opencode",
         "export HOME=/other; $HOME/bin/opencode",
         "unset HOME; opencode",
         "env -u XDG_CONFIG_HOME opencode",

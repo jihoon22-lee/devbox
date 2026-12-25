@@ -1,7 +1,8 @@
 use super::apply::{Change, apply};
 use super::apply_fixture::event;
 use super::launch::{
-    CallError, call_tool, ends_elsewhere, open_of, opened_with, raise_generation, recalled,
+    CallError, LaunchError, call_tool, ends_elsewhere, open_of, opened_with, raise_generation,
+    recalled,
 };
 use super::model::*;
 use super::test_fixture::Fixture;
@@ -15,6 +16,23 @@ use devbox_harness::{
 };
 use std::{io, path::PathBuf};
 use tokio::time::{Duration, Instant};
+
+/// The adapter tells a settings file that it cannot read from everything else by the kind alone.
+#[test]
+fn a_settings_file_that_cannot_be_read_is_told() {
+    let text = |kind| match LaunchError::no_variables(kind).failure() {
+        ChatFailure::Start { text } => text,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        text(io::ErrorKind::InvalidData),
+        "도구의 설정 파일을 읽지 못해 시작하지 않았습니다. 설정 파일의 형식과 읽기 권한을 확인해 보세요."
+    );
+    assert_eq!(
+        text(io::ErrorKind::InvalidInput),
+        "도구에 줄 환경 변수를 만들지 못했습니다."
+    );
+}
 
 fn synthetic() -> &'static dyn Tool {
     adapter::tool(Family::Synthetic)

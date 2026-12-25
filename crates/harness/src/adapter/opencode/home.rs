@@ -5,13 +5,18 @@ use super::own::{agent_files, below_home, read};
 use crate::adapter::Place;
 use serde_json::value::RawValue;
 
+/// What they say may switch off servers and providers of the user's other files.
+const SWITCHES: [&str; 3] = ["mcp", "disabled_providers", "enabled_providers"];
+
 #[derive(Default)]
 pub(super) struct Dropped {
     pub(super) rules: Rules,
     /// In the order OpenCode goes through them, the files from the last to the first.
     pub(super) policies: Vec<Box<RawValue>>,
-    /// Something of them is not known or cannot be said again: an agent file, the rights of an
-    /// agent of the user's own, a file that cannot be read.
+    /// Rights that cannot be said again: an agent file, or an agent of the user's own.
+    pub(super) agents: bool,
+    /// Something of them cannot be said again or is not known: `agents`, a server or a provider
+    /// they switch, a file that cannot be read.
     pub(super) lost: bool,
 }
 
@@ -19,11 +24,12 @@ pub(super) fn dropped(place: &Place<'_>) -> Dropped {
     let mut dropped = Dropped::default();
     let mut said = Vec::new();
     for folder in below_home(place) {
-        dropped.lost |= folder.ends_with(".opencode") && agent_files(&folder);
+        dropped.agents |= folder.ends_with(".opencode") && agent_files(&folder);
         for file in super::trust::SETTINGS.map(|name| folder.join(name)) {
             match read(&file) {
                 Ok(Some(config)) => {
                     dropped.rules.add(&config);
+                    dropped.lost |= SWITCHES.iter().any(|name| config.contains_key(*name));
                     said.push(policies(&config));
                 }
                 Ok(None) => {}
@@ -31,7 +37,8 @@ pub(super) fn dropped(place: &Place<'_>) -> Dropped {
             }
         }
     }
-    dropped.lost |= dropped.rules.others();
+    dropped.agents |= dropped.rules.others();
+    dropped.lost |= dropped.agents;
     dropped.policies = said.into_iter().rev().flatten().collect();
     dropped
 }

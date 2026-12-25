@@ -4,14 +4,16 @@ use super::{
     super::{
         idle_tests::rested,
         model::{
-            ChatProcess, ChatRecord, InstructionState, PauseReason, QueuedInstruction, SubmitHow,
-            SubmitInstruction,
+            ChangeQueue, ChatProcess, ChatRecord, InstructionState, PauseReason, QueueChange,
+            QueuedInstruction, SubmitHow, SubmitInstruction,
         },
         restore::Scopes,
+        settings_tests::changed,
         store as chats,
         test_fixture::Fixture,
     },
     Actor, ActorMessage, Ask, Sends, Watch,
+    hold::Taken,
 };
 use crate::{
     model::{AgentTask, TaskLocation},
@@ -22,6 +24,7 @@ use crate::{
 use devbox_harness::{
     adapter::{self, ChatContent, ChatFeatures, Family, Input, Open, Stream},
     client::HostTarget,
+    model::SettingKey,
     wire::{Entry, FromHost, PROTOCOL, ToHost, read_frame, write_frame},
 };
 use tokio::{
@@ -270,6 +273,41 @@ async fn what_waits_for_a_tool_that_stays_is_stopped() {
     assert_eq!(stands(&f).await, (ChatProcess::Unknown, false));
     assert!(matches!(actor.watch, Some(Watch::Gone { .. })));
     assert_eq!(stopped(&f).await, Some(PauseReason::Ended));
+}
+
+/// A write that sends nothing finds a chosen setting to open again for. Nobody compared the yes that
+/// came with it to what runs, so it is no yes to end that.
+#[tokio::test]
+async fn a_yes_that_nobody_looked_at_ends_nothing() {
+    let mut ends = Vec::new();
+    for meanwhile in [false, true] {
+        let f = Fixture::new();
+        let (mut actor, _sender, _) = conversation(&f, |_| ()).await;
+        let _host = hosted(&f, &mut actor, true, true).await;
+        f.write("a", |tx, chat, _| {
+            changed(&mut chat.record, SettingKey::Permission, Some("wide"));
+            chats::update(tx, chat)
+        })
+        .await;
+        let (reply, answered) = oneshot::channel();
+        let request = ChangeQueue {
+            id: "a".into(),
+            generation: 1,
+            change: QueueChange::Pause,
+            trust: None,
+            stop_running: true,
+            confirmed: Some("of another time".into()),
+        };
+        let message = ActorMessage::Queue { request, reply };
+        if meanwhile {
+            actor.asked_meanwhile(Taken::Message(message)).await;
+        } else {
+            actor.handle(message).await;
+        }
+        soon(answered).await.expect("answer").expect("stored");
+        ends.push(actor.reopen_wanted);
+    }
+    assert_eq!(ends, [Some(false); 2]);
 }
 
 /// The tool is off, an instruction came while it ended, and nobody has answered for the settings

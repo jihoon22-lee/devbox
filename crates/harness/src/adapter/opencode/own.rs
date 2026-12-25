@@ -1,5 +1,6 @@
 //! What the settings a conversation reads already say about asking.
 
+use super::denials::AGENTS;
 use super::trust::{FOLDERS, SETTINGS};
 use super::{CONTENT, DISABLE_PROJECT, PROJECT_DISABLE};
 use crate::adapter::checkout::{Seen, seen};
@@ -99,20 +100,11 @@ fn says(config: &Object) -> bool {
     new || old
 }
 
-/// The settings in a file: `None` when there is none, an error when what it says cannot be known.
-pub(super) fn read(path: &Path) -> io::Result<Option<Object>> {
+/// The text of a file that is not too large.
+fn small(path: &Path) -> io::Result<String> {
     let unknown = || io::Error::new(ErrorKind::InvalidData, "a settings file cannot be read");
-    match seen(path)? {
-        Seen::Absent => return Ok(None),
-        Seen::There => {}
-        Seen::Unsure => return Err(unknown()),
-    }
-    let meta = fs::metadata(path)?;
-    if meta.is_dir() {
-        return Ok(None);
-    }
     // Anything but a file could hang or never end.
-    if !meta.is_file() {
+    if !fs::metadata(path)?.is_file() {
         return Err(unknown());
     }
     let mut text = String::new();
@@ -122,6 +114,21 @@ pub(super) fn read(path: &Path) -> io::Result<Option<Object>> {
     if text.len() as u64 > MAX_SIZE {
         return Err(unknown());
     }
+    Ok(text)
+}
+
+/// The settings in a file: `None` when there is none, an error when what it says cannot be known.
+pub(super) fn read(path: &Path) -> io::Result<Option<Object>> {
+    let unknown = || io::Error::new(ErrorKind::InvalidData, "a settings file cannot be read");
+    match seen(path)? {
+        Seen::Absent => return Ok(None),
+        Seen::There => {}
+        Seen::Unsure => return Err(unknown()),
+    }
+    if fs::metadata(path)?.is_dir() {
+        return Ok(None);
+    }
+    let text = small(path)?;
     let text = plain(text.trim_start_matches('\u{feff}'));
     if text.trim().is_empty() {
         return Ok(Some(Object::new()));
@@ -162,10 +169,12 @@ pub(super) fn below_home(place: &Place<'_>) -> Vec<PathBuf> {
     vec![home.clone(), home.join(".opencode")]
 }
 
+const AGENT_FOLDERS: [&str; 4] = ["agent", "agents", "mode", "modes"];
+
 /// Something is where OpenCode looks for agent files in a folder of its settings, or cannot be
 /// looked at. What it forbids or allows is not read.
 pub(super) fn agent_files(folder: &Path) -> bool {
-    ["agent", "agents", "mode", "modes"].iter().any(|name| {
+    AGENT_FOLDERS.iter().any(|name| {
         let agents = folder.join(name);
         match seen(&agents) {
             Ok(Seen::Absent) => false,
@@ -177,20 +186,68 @@ pub(super) fn agent_files(folder: &Path) -> bool {
     })
 }
 
+/// The folder of the user's own settings, which every conversation reads.
+fn own_folder(place: &Place<'_>) -> PathBuf {
+    let var = |name: &str| (place.var)(name).filter(|value| !value.is_empty());
+    let folder = var("OPENCODE_CONFIG_DIR").map_or_else(
+        || {
+            var("XDG_CONFIG_HOME")
+                .map_or_else(|| place.home.join(".config"), PathBuf::from)
+                .join("opencode")
+        },
+        PathBuf::from,
+    );
+    // A relative path of a variable counts from where the tool is started.
+    place.folder.join(folder)
+}
+
+/// An agent file of the user's own settings is for one of [`AGENTS`], or cannot be looked at. What
+/// it forbids is not read.
+pub(super) fn built_in_files(place: &Place<'_>) -> bool {
+    let own = own_folder(place);
+    let mut folders = AGENT_FOLDERS.iter().map(|name| own.join(name));
+    folders.any(|folder| for_built_in(&folder, 0).unwrap_or(true))
+}
+
+/// How deep a folder of agent files is searched.
+const DEEPEST: usize = 8;
+
+/// OpenCode names an agent by the path of its file, unless the file says a `name`.
+fn for_built_in(folder: &Path, depth: usize) -> io::Result<bool> {
+    match seen(folder)? {
+        Seen::Absent => return Ok(false),
+        Seen::There if depth < DEEPEST => {}
+        Seen::There | Seen::Unsure => return Ok(true),
+    }
+    let ours = |word: &str| AGENTS.contains(&word);
+    for entry in fs::read_dir(folder)? {
+        let path = entry?.path();
+        let found = if fs::metadata(&path)?.is_dir() {
+            for_built_in(&path, depth + 1)?
+        } else if path.extension() == Some(OsStr::new("md")) {
+            let stem = path.file_stem().and_then(OsStr::to_str);
+            depth == 0 && stem.is_some_and(ours)
+                || small(&path)?.lines().any(|line| {
+                    let mut words =
+                        line.split(|c: char| !c.is_alphanumeric() && !"-_/".contains(c));
+                    words.find(|word| !word.is_empty()) == Some("name") && words.any(ours)
+                })
+        } else {
+            false
+        };
+        if found {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The settings files this conversation reads, apart from the variable, in the order OpenCode
 /// reads them. `every` adds those below home although the project is left out, so that what they
 /// forbid is not lost with them.
 pub(super) fn files(place: &Place<'_>, open: &Open, every: bool) -> Vec<PathBuf> {
-    let var = |name: &str| {
-        (place.var)(name)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    };
-    let config = var("OPENCODE_CONFIG_DIR").unwrap_or_else(|| {
-        var("XDG_CONFIG_HOME")
-            .unwrap_or_else(|| place.home.join(".config"))
-            .join("opencode")
-    });
+    let config = own_folder(place);
+    let named = (place.var)("OPENCODE_CONFIG").filter(|value| !value.is_empty());
     let mut project = Vec::new();
     if every || open.trust != FolderSettings::Without {
         for folder in below_home(place) {
@@ -211,7 +268,7 @@ pub(super) fn files(place: &Place<'_>, open: &Open, every: bool) -> Vec<PathBuf>
     SETTINGS
         .iter()
         .map(|name| config.join(name))
-        .chain(var("OPENCODE_CONFIG"))
+        .chain(named.map(PathBuf::from))
         .chain(project)
         // A relative path of a variable counts from where the tool is started.
         .map(|file| place.folder.join(file))

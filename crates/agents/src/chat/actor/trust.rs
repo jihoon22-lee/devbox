@@ -25,6 +25,14 @@ pub(super) fn needs_answer(error: &Fail<AgentsError>) -> bool {
     )
 }
 
+impl<T> Ask<T> {
+    /// Whether the user confirmed the end of what runs. With an ask that sends nothing nobody
+    /// compared the yes to it ([`Actor::way_for`]), so it is none.
+    pub(super) fn ends_what_runs(&self) -> bool {
+        self.sends != Sends::Nothing && self.ends.is_some()
+    }
+}
+
 impl Actor {
     /// How the tool may be opened with the settings files of its folder as they are. Refused
     /// unless this `answer` or the stored one allows it.

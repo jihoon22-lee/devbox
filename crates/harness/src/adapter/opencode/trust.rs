@@ -14,7 +14,7 @@ pub(super) const FOLDERS: [&str; 10] = [
 ];
 pub(super) const SETTINGS: [&str; 2] = ["opencode.json", "opencode.jsonc"];
 
-pub(super) const COMMAND: &str = "프로필의 명령이 OpenCode의 설정을 바꿀 수 있어 이 폴더의 설정을 빼고 시작할 수 없습니다. 무엇을 먼저 물을지는 OpenCode의 설정이 정합니다.";
+pub(super) const COMMAND: &str = "프로필의 명령이 OpenCode의 설정을 바꿀 수 있어 이 폴더의 설정을 빼고 시작할 수 없습니다. OpenCode의 설정에서 허용한 것도 먼저 물을 수 있습니다.";
 pub(super) const EMPTY: &str = "프로필의 명령이 환경 변수를 비우고 OpenCode를 시작해 Devbox가 이 폴더의 설정을 빼거나 먼저 묻게 할 수 없습니다. 무엇을 먼저 물을지는 OpenCode의 설정만 정합니다.";
 pub(super) const HOME: &str = "이 폴더의 설정을 빼면 홈 폴더의 OpenCode 설정이 막아 둔 것까지 풀릴 수 있어 빼고 시작할 수 없습니다.";
 

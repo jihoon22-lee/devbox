@@ -89,5 +89,6 @@ fn is_opencode(word: &str) -> bool {
         .iter()
         .find_map(|home| word.strip_prefix(home).filter(|rest| rest.starts_with('/')))
         .unwrap_or(word);
-    (path == "opencode" || path.ends_with("/opencode")) && plain(path)
+    // `HOME+=/x/opencode` is no program: it adds to a variable.
+    (path == "opencode" || path.ends_with("/opencode")) && plain(path) && !path.contains('=')
 }

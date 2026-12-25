@@ -321,6 +321,21 @@ async fn a_host_that_says_nothing_has_the_turn_only_so_long() {
 }
 
 #[tokio::test]
+async fn a_stopping_daemon_still_starts_a_tool_that_has_opened_before() {
+    let f = Fixture::new();
+    let opencode = "opencode";
+    let mut first = actor(&f);
+    assert!(first.has_turn(opencode, false));
+    f.svc.stop.cancel();
+    // It let go of its turn, but its tool goes on opening.
+    first.turn = None;
+    assert!(!actor(&f).has_turn(opencode, false));
+    let turn = f.svc.chats.firsts.turn(opencode, f.svc.turn_limit(), false);
+    turn.expect("nobody has it").over();
+    assert!(actor(&f).has_turn(opencode, false));
+}
+
+#[tokio::test]
 async fn a_change_that_cannot_open_is_still_answered() {
     let f = Fixture::new();
     let _folder = conversation(&f).await;

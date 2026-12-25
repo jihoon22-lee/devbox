@@ -43,10 +43,11 @@ impl Actor {
     /// if it is to be started `anyway`.
     pub(super) fn has_turn(&mut self, tool: &str, anyway: bool) -> bool {
         let alone = named_tool(tool).is_some_and(|tool| tool.opens_alone());
-        // What the others let go of when the daemon stops is not free: their tools go on.
-        if alone && self.turn.is_none() && !self.svc.stop.is_cancelled() {
-            let limit = self.svc.turn_limit();
-            self.turn = self.svc.chats.firsts.turn(tool, limit, anyway);
+        let firsts = &self.svc.chats.firsts;
+        // What the others let go of when the daemon stops is not free: their tools go on opening.
+        let free = !self.svc.stop.is_cancelled() || firsts.over(tool);
+        if alone && self.turn.is_none() && free {
+            self.turn = firsts.turn(tool, self.svc.turn_limit(), anyway);
         }
         !alone || self.turn.is_some()
     }

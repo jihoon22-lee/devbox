@@ -338,7 +338,7 @@ fn a_settings_file_that_cannot_be_read_keeps_ask_from_opening() {
         write(&root, OWN, broken);
         let error = run(&root, "opencode", None, FolderSettings::NotAsked, Some(ASK))
             .expect_err("cannot hold");
-        assert_eq!(error.kind(), ErrorKind::InvalidInput, "{broken}");
+        assert_eq!(error.kind(), ErrorKind::InvalidData, "{broken}");
         // Without a choice the rules still go, as nothing is known to be decided.
         assert_eq!(
             given(&root, None, FolderSettings::NotAsked, None).1,
@@ -352,7 +352,7 @@ fn a_settings_file_that_cannot_be_read_keeps_ask_from_opening() {
     std::os::unix::fs::symlink("gone", root.join(OWN)).expect("link");
     let error =
         run(&root, "opencode", None, FolderSettings::NotAsked, Some(ASK)).expect_err("cannot hold");
-    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert_eq!(error.kind(), ErrorKind::InvalidData);
 }
 
 /// The system's files win over the variable.

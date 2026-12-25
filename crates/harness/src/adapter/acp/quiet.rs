@@ -281,7 +281,12 @@ impl Session {
 
     /// Stops a turn of the tool that `session/cancel` does not reach.
     pub(super) fn close_to_stop(&mut self, step: &mut Step, turn: String) {
-        if self.state.quiet.reopen.is_some() {
+        if let Some(reopen) = &self.state.quiet.reopen {
+            // It was for a run that our instruction took the place of, and its reply may never come:
+            // nobody knows whether the conversation is open.
+            if reopen.lost && reopen.turn != turn {
+                self.cannot_stop(step);
+            }
             return;
         }
         if self.state.quiet.hid {
