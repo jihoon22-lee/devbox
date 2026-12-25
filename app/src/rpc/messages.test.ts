@@ -306,12 +306,14 @@ test("a definition that is not changed says what is wrong and in which line", ()
 
 test("a database or a row that is not made says what is there already", () => {
   expect(messageFor("notes.id_taken", { path: "운영/점검.md", free: "ops-2" })).toEqual({
-    title: "이미 쓰는 ID입니다: ops(운영/점검.md).",
+    title: "이미 쓰는 ID입니다(운영/점검.md).",
     action: "다른 ID를 적어 주세요.",
   });
   expect(messageFor("notes.id_taken", { path: "운영/점검 2.md", free: "ops-2-10" }).title).toBe(
-    "이미 쓰는 ID입니다: ops-2(운영/점검 2.md).",
+    "이미 쓰는 ID입니다(운영/점검 2.md).",
   );
+  const free = "가".repeat(62) + "-2";
+  expect(messageFor("notes.id_taken", { path: "점검.md", free }).title).toBe("이미 쓰는 ID입니다(점검.md).");
   expect(messageFor("notes.id_taken").title).toBe("이미 쓰는 ID입니다.");
   expect(messageFor("notes.already_row", { database: "자산" })).toEqual({
     title: "이미 다른 데이터베이스의 행입니다: 자산.",

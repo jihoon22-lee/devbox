@@ -174,9 +174,8 @@ export const KNOWLEDGE_MESSAGES: Messages<Domain> = {
     };
   },
   "notes.id_taken": (d) => {
-    const [path, free] = [field(d, "path"), field(d, "free")];
-    // The free ID is the used one with a number after it.
-    const used = path && free ? `: ${String(free).replace(/-\d+$/, "")}(${path})` : "";
+    const path = field(d, "path");
+    const used = path ? `(${path})` : "";
     return { title: `이미 쓰는 ID입니다${used}.`, action: "다른 ID를 적어 주세요." };
   },
   // The screen that adds the row shows the values.
