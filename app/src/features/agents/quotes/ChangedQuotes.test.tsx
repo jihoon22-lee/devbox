@@ -117,6 +117,26 @@ test("another change during the question asks again with both files", async () =
   expect(JSON.stringify(chat.params().content).match(/지금은 바뀌었음/g)).toHaveLength(2);
   await chat.answer();
 });
+test.each([
+  ["새 글", "새 글\n\n보낼 글"],
+  ["보낼 글 다음 글", "보낼 글 다음 글"],
+  ["다음 글 보낼 글", "다음 글 보낼 글"],
+])("editing during an interrupt keeps the original instruction once: %s", async (edit, expected) => {
+  const wire = wireFor(old);
+  const chat = await mount({ state: { turn, features } }, wire);
+  const before = partsOf("c");
+  fireEvent.click(button(/^중단하고 보내기/));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "중단하고 보내기" }));
+  await waitFor(() => expect(wire.requests("agents.interrupt")).toHaveLength(1));
+  chat.type(edit);
+  await act(async () => wire.reply("agents.interrupt", {}));
+  chat.become({ features });
+  await waitFor(() => expect(useSending.getState().keys.c).toBeFalsy());
+  expect(wire.requests("agents.submit")).toHaveLength(0);
+  expect(chat.text()).toBe(expected);
+  expect(partsOf("c")).toEqual(before);
+  expect(screen.getByRole("alert")).toHaveTextContent("보내지 않았습니다");
+});
 test.each(["work", "interrupt"])("recheck after waiting for %s", async (way) => {
   const wire = wireFor(old);
   const chat = await mount(way === "work" ? {} : { state: { turn, features } }, wire);

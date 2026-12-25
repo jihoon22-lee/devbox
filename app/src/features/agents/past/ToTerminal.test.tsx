@@ -281,13 +281,15 @@ test("a terminal move labels known and newly changed quotes and unreadable arriv
     source: { kind: "file" as const, task: "c", path: "a", from: 1, to: 1 },
     note: "의견",
   };
-  useParts.getState().change("c", (now) => ({
-    ...now,
-    quotes: [
-      { ...first, changed: "changed" },
-      { ...first, id: "b", source: { ...first.source, path: "b" } },
-    ],
-  }));
+  act(() =>
+    useParts.getState().change("c", (now) => ({
+      ...now,
+      quotes: [
+        { ...first, changed: "changed" },
+        { ...first, id: "b", source: { ...first.source, path: "b" } },
+      ],
+    })),
+  );
   await ask(wire);
   fireEvent.click(button(move));
   await waitFor(() => expect(wire.requests("agents.to_terminal")).toHaveLength(1));

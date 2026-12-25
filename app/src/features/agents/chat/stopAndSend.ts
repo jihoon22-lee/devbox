@@ -8,6 +8,7 @@ import { keep, type Outgoing, outAs, outgoing, post, unsentText, withKept } from
 
 /** How long the answer may take to end. */
 const WAIT_MS = 10_000;
+const NOT_SENT = "답변은 중단했지만 지시는 보내지 않았습니다. 초안을 확인한 뒤 다시 보내세요.";
 const UNCONFIRMED = "중단을 확인하지 못해 보내지 않았습니다. 지금 상태를 보고 다시 보내세요.";
 
 interface Run {
@@ -78,7 +79,7 @@ export async function stopAndSend(
   try {
     await client.call("agents.interrupt", { id: task, generation, what: { type: "turn", turn } });
     if (await over(feed, generation, turn)) {
-      last = IDLE;
+      last = { running: false, message: NOT_SENT };
       const checked = recheck ? await recheck() : draft;
       if (!checked) return;
       const done = await post(feed, checked, "send", (request) =>
@@ -92,14 +93,14 @@ export async function stopAndSend(
   } catch {
     // The stop was refused or its answer was lost.
   } finally {
-    if (last.message === UNCONFIRMED) {
+    if (last.message === UNCONFIRMED || last.message === NOT_SENT) {
       const key = contentKey(draft.content);
       // Another window may have reserved the same text meanwhile, out of the draft that they share.
       const reserved = feed
         .conversation()
         ?.queue.items.some(({ id, content }) => !listed.has(id) && contentKey(content) === key);
       // It was not sent now, but may have been before.
-      if (!reserved) last = { running: false, message: withKept(UNCONFIRMED, keep(feed, draft, outAs(task, key))) };
+      if (!reserved) last = { running: false, message: withKept(last.message, keep(feed, draft, outAs(task, key))) };
     }
     release();
     markSending(task, false);
