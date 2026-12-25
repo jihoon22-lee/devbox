@@ -202,3 +202,40 @@ fn measure_schema_six() {
     println!("schema 6 upgrade including backup: {:?}", start.elapsed());
     assert_eq!(count(&db, "SELECT count(*) FROM agents_items"), 30000);
 }
+
+#[test]
+fn growing_text_gets_its_turn_only_when_closed() {
+    let owned = OwnedDb {
+        root: tempfile::tempdir().expect("owned folder"),
+    };
+    let db = owned.upgrade();
+    conversations(&db);
+    for kind in [
+        "answer",
+        "thinking",
+        "plan",
+        "command",
+        "tool",
+        "preparation",
+        "files",
+        "user",
+    ] {
+        db.execute(
+            "UPDATE agents_items SET kind=?1, open=1 WHERE chat='one' AND position=3",
+            [kind],
+        )
+        .expect("open");
+        let grows = !matches!(kind, "files" | "user");
+        assert_eq!(
+            turn_of(&db, "one", 3).as_deref(),
+            (!grows).then_some("t3"),
+            "{kind}"
+        );
+        db.execute(
+            "UPDATE agents_items SET open=0 WHERE chat='one' AND position=3",
+            [],
+        )
+        .expect("close");
+        assert_eq!(turn_of(&db, "one", 3).as_deref(), Some("t3"), "{kind}");
+    }
+}

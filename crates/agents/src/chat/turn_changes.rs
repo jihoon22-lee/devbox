@@ -242,23 +242,36 @@ pub(super) fn read(
             AgentsError::NotFound { id: request.id }
         }));
     };
-    let last: Option<String> = tx
-        .prepare_cached(LAST)?
-        .query_row([id], |row| row.get(0))
-        .optional()?;
-    let Some(turn) = request.turn.as_deref().or(last.as_deref()) else {
+    // A running turn may have only an open answer, which is not indexed yet.
+    let last: Option<String> = if request.turn.is_none() && active.is_none() {
+        tx.prepare_cached(LAST)?
+            .query_row([id], |row| row.get(0))
+            .optional()?
+    } else {
+        None
+    };
+    let Some(turn) = request
+        .turn
+        .as_deref()
+        .or(active.as_deref())
+        .or(last.as_deref())
+    else {
         return Ok(Ok(TurnChanges::default()));
     };
     let first: Option<i64> = tx
         .prepare_cached(FIRST)?
         .query_row([id, turn], |row| row.get(0))
         .optional()?;
-    let Some(first) = first else {
-        return Ok(Err(AgentsError::InvalidInput));
+    let running = active.as_deref() == Some(turn);
+    let first = match first {
+        Some(position) => position,
+        // With no indexed item yet, all earlier reports precede the active turn.
+        None if running => i64::MAX,
+        None => return Ok(Err(AgentsError::InvalidInput)),
     };
     let mut page = TurnChanges {
         turn: Some(turn.into()),
-        running: last.as_deref() == Some(turn) && active.as_deref() == Some(turn),
+        running,
         started_ms: tx
             .prepare_cached(USER)?
             .query_row([id, turn], |row| row.get(0))

@@ -57,15 +57,16 @@ CREATE TABLE agents_folder_trust (
 CREATE TABLE agents_tool_worked (tool TEXT PRIMARY KEY, version TEXT NOT NULL, at_ms INTEGER NOT NULL) WITHOUT ROWID;";
 
 /// Every table of start profiles and past conversations at once. No row of before is written.
-/// A broken body has no turn. All kinds can start or end a turn, but navigation only
-/// visits file and command reports, in position order, and checks for an earlier report
-/// of the same turn. The two report indexes serve those opposite lookups.
+/// Skip JSON parsing on every append to a growing item (see ChatItemBody::append).
+/// Its turn enters the indexes when it closes. A broken body has no turn.
+/// The two report indexes walk by position and check for earlier reports of a turn.
 ///
 /// In `agents_deleted`, `worktree_path` is the work folder that devbox made for the task, and
 /// `directory` the folder that a `directory` task was started in ([`directory_task_in`]).
 pub const MIGRATION_6: &str = "
 ALTER TABLE agents_items ADD COLUMN turn TEXT GENERATED ALWAYS AS
-  (CASE WHEN json_valid(body) THEN json_extract(body,'$.turn') END) VIRTUAL;
+  (CASE WHEN open<>0 AND kind IN ('answer','thinking','plan','command','tool','preparation') THEN NULL
+        WHEN json_valid(body) THEN json_extract(body,'$.turn') END) VIRTUAL;
 CREATE INDEX agents_items_any_turn ON agents_items(chat, turn, position) WHERE turn IS NOT NULL;
 CREATE INDEX agents_items_latest ON agents_items(chat, position) WHERE turn IS NOT NULL;
 CREATE INDEX agents_items_report_position ON agents_items(chat, position, turn)

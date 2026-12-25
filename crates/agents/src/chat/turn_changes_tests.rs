@@ -217,6 +217,9 @@ async fn the_last_turn_can_be_only_words() {
             quiet: false,
             started_ms: 1,
         });
+        let mut earlier = files("old");
+        earlier.turn = Some("before".into());
+        put_item(tx, chat, "earlier", false, &earlier)?;
         for n in 0..5000 {
             let mut row = answer("words");
             row.turn = Some("before".into());
@@ -238,6 +241,19 @@ async fn the_last_turn_can_be_only_words() {
     assert!(page.running);
     assert_eq!(page.turn.as_deref(), Some("now"));
     assert_eq!(page.started_ms, None);
+    assert_eq!(page.previous.as_deref(), Some("before"));
+    assert!(page.files.is_empty());
+    assert!(read(&f, Some("now")).await.running);
+    assert!(!read(&f, Some("before")).await.running);
+    f.write("a", |tx, chat, _| {
+        chat.record.turn = None;
+        super::store::close_item(tx, chat, "last")?;
+        Ok(())
+    })
+    .await;
+    let closed = read(&f, None).await;
+    assert!(!closed.running);
+    assert_eq!(closed.turn.as_deref(), Some("now"));
 }
 
 #[tokio::test]
