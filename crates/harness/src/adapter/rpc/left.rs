@@ -7,7 +7,7 @@ use crate::adapter::{Command, Event, FailReason, ProcessStep, Step, TurnBy, Turn
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-const MOVED: &str = "도구가 다른 대화로 넘어가서 멈췄습니다.";
+pub const MOVED: &str = "도구가 다른 대화로 넘어가서 멈췄습니다.";
 /// How long the tool has to end by itself.
 const ENDING: Duration = Duration::from_secs(10);
 
@@ -24,12 +24,24 @@ pub enum Left {
 impl Left {
     /// Closes everything that is open and asks for the end of the tool. No `Close` comes, so
     /// whatever stayed open would be taken for a sudden end.
-    pub fn leave(step: &mut Step, talk: &mut Talk, dialogs: &mut Dialogs) -> Left {
+    pub fn leave(
+        step: &mut Step,
+        talk: &mut Talk,
+        dialogs: &mut Dialogs,
+        checks: &mut super::check::Checks,
+        message: &str,
+    ) -> Left {
+        if checks.fail(step, message) && talk.turn.is_none() {
+            dialogs.close_all(step);
+            step.process = Some(ProcessStep::Terminate);
+            return Left::Ending;
+        }
         if talk.turn.is_none() {
             // Only a turn has a place to say why.
             talk.start(step, TurnBy::Tool, false, None);
         }
         dialogs.close_all(step);
+        talk.unconfirmed(step, u64::MAX);
         // What left the queue before is in a conversation, as at the end of any turn.
         for instruction in talk.handed.gone() {
             step.events.push(Event::Accepted { instruction });
@@ -42,7 +54,7 @@ impl Left {
         talk.unsure(step, rest);
         let end = TurnEnd::Failed {
             reason: FailReason::Other,
-            message: MOVED.into(),
+            message: message.into(),
         };
         // One that stood in its queue may still run, so it stays unconfirmed.
         talk.end(step, end);

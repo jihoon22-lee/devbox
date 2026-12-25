@@ -210,35 +210,64 @@ fn a_handled_instruction_ends_with_the_state() {
     let step = fed(&mut drive, answer(&asked, state(FRESH)));
     assert_eq!(step.events, [finished("i1")]);
 
-    // An error says nothing: the next state does.
+    // No later instruction is released on an error.
     let asked = handled(&mut drive, "i2");
-    let mut failed = response(&asked);
+    let mut failed = answer(&asked, Value::Null);
     failed["success"] = false.into();
-    assert_eq!(fed(&mut drive, failed).events, []);
-    let lost = drive.step(Input::Lost);
-    let step = fed(&mut drive, answer(&lost, state(FRESH)));
-    assert_eq!(step.events, [finished("i2")]);
+    paused(&fed(&mut drive, failed));
+}
+
+fn paused(step: &Step) {
+    assert!(step.events.iter().any(|event|matches!(event,Event::TurnEnded{end:TurnEnd::Failed{message,..},..} if !message.is_empty())));
+    assert!(
+        !step
+            .events
+            .iter()
+            .any(|event| matches!(event, Event::Finished { .. }))
+    );
+    assert_eq!(step.process, Some(ProcessStep::Terminate));
 }
 
 #[test]
-fn a_run_that_ended_elsewhere_is_noticed() {
+fn review_an_earlier_state_cannot_complete_a_later_command() {
     let mut drive = chat();
+    let old = drive.step(Input::Lost);
+    let asked = handled(&mut drive, "i1");
+    let early = fed(&mut drive, answer(&old, state(FRESH)));
+    assert!(
+        !early
+            .events
+            .iter()
+            .any(|event| matches!(event, Event::Finished { .. }))
+    );
+    paused(&fed(&mut drive, answer(&asked, json!({}))));
+}
+
+#[test]
+fn review_timeout_pauses_the_queue() {
+    let mut drive = chat();
+    handled(&mut drive, "i1");
+    assert!(drive.adapter.wake().is_some());
+    paused(&drive.step(Input::Wake));
+}
+
+#[test]
+fn review_an_end_waits_for_the_conversation_check() {
+    let mut drive = chat();
+    drive.delay_check = true;
     let sent = begun(&mut drive);
     fed(&mut drive, json!({"type": "agent_end", "yielded": true}));
     let result = json!({"type": "prompt_result", "id": written(&sent)[0]["id"],
         "status": "completed"});
     let step = fed(&mut drive, result);
+    assert!(
+        !step
+            .events
+            .iter()
+            .any(|e| matches!(e, Event::TurnEnded { .. }))
+    );
     assert_eq!(written(&step)[0]["type"], "get_session_stats");
     let step = fed(&mut drive, answer(&step, json!({"sessionId": OTHER})));
-    assert!(
-        matches!(
-            step.events.first(),
-            Some(Event::TurnStarted {
-                by: TurnBy::Tool,
-                ..
-            })
-        ),
-        "{step:?}"
-    );
+    assert!(matches!(step.events.first(), Some(Event::TurnEnded{turn,..}) if turn=="g1-t1"));
     moved(&step);
 }

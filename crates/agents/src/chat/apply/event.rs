@@ -61,6 +61,21 @@ impl Applying<'_, '_> {
                 self.give_back(at_ms, &instruction, InstructionState::Queued, None)?;
             }
             Event::Waiting { instruction } => self.waiting(&instruction)?,
+            Event::Unconfirmed { instruction } => {
+                if let Some((of, row)) = chats::instruction(self.tx, &instruction)?
+                    && of == self.chat.id
+                    && row.state == InstructionState::Sending
+                {
+                    item::move_instruction(
+                        self.tx,
+                        self.chat,
+                        &instruction,
+                        InstructionState::Unknown,
+                        None,
+                        at_ms,
+                    )?;
+                }
+            }
             Event::Commands(commands) => self.commands(commands),
             Event::Item(update) => self.item(at_ms, update)?,
             Event::Closed { key, status } => self.close(&key, status, false)?,

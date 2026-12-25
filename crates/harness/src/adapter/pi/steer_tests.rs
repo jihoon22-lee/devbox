@@ -135,7 +135,7 @@ fn each_run_steers_as_recorded() {
             (9, &["end Completed"]),
             (71, &["turn User quiet", "c open compaction Running"]),
             (72, &["c closed compaction Done"]),
-            (73, &["end Completed"]),
+            (75, &["end Completed"]),
         ],
     );
     let context = Event::Context {

@@ -28,6 +28,8 @@ pub(super) struct Held {
 #[serde(default)]
 struct Answered {
     #[serde(deserialize_with = "odd")]
+    command: String,
+    #[serde(deserialize_with = "odd")]
     data: Said,
 }
 
@@ -46,34 +48,50 @@ impl Session {
         self.0.pipe.ask(step, why, "get_state", json!({}));
     }
 
-    /// Leaves when the answer is about another conversation than the one that was opened.
-    pub(super) fn moved(&mut self, step: &mut Step, line: &Line<'_>) -> bool {
+    /// Only a successful answer to the specific post-command query can release it.
+    pub(super) fn moved(
+        &mut self,
+        step: &mut Step,
+        line: &Line<'_>,
+        success: bool,
+        expected: &str,
+    ) -> bool {
         let said = line.read::<Answered>().data.session_id;
-        if said.is_empty() || said == self.0.session {
-            return false;
+        let number = self.0.pipe.heard();
+        let pending = self.0.pipe.checks.waits(number);
+        if success && !said.is_empty() && said != self.0.session {
+            self.leave(step, crate::adapter::rpc::left::MOVED);
+            return true;
         }
-        let State { talk, dialogs, .. } = &mut self.0;
-        self.0.left = Some(Left::leave(step, talk, dialogs));
-        self.0.unfinished.clear();
-        true
+        if pending {
+            if !success || said.is_empty() || line.read::<Answered>().command != expected {
+                self.leave(step, crate::adapter::rpc::check::UNKNOWN);
+                return true;
+            }
+            self.0.pipe.checks.confirm(step, number);
+            if step
+                .events
+                .iter()
+                .any(|event| matches!(event, Event::Finished { .. }))
+            {
+                self.0.dialogs.handled(step);
+            }
+        }
+        false
     }
 
-    /// An instruction without a turn. It is finished once the state shows that the conversation
-    /// is still ours, so that the next one does not go into another.
+    pub(super) fn leave(&mut self, step: &mut Step, message: &str) {
+        let State {
+            talk,
+            dialogs,
+            pipe,
+            ..
+        } = &mut self.0;
+        self.0.left = Some(Left::leave(step, talk, dialogs, &mut pipe.checks, message));
+    }
+
     pub(super) fn handled(&mut self, step: &mut Step, instruction: String) {
-        self.0.unfinished.push(instruction);
-        self.ask_state(step, After::Change);
-    }
-
-    /// A state of the open conversation: what waited for one is finished.
-    pub(super) fn still_ours(&mut self, step: &mut Step) {
-        if self.0.unfinished.is_empty() {
-            return;
-        }
-        for instruction in std::mem::take(&mut self.0.unfinished) {
-            step.events.push(Event::Finished { instruction });
-        }
-        self.0.dialogs.handled(step);
+        self.0.pipe.verify_command(step, instruction);
     }
 
     /// Lines are missing here.
@@ -120,6 +138,7 @@ impl Session {
                 self.0.dialogs.close(step, &turn.id);
                 self.0.pipe.give_up(|why| *why == Why::Compact);
                 talk.end(step, how);
+                self.0.pipe.verify_end(step);
             }
             Some(_) if !self.0.pipe.waits(|why| *why == Why::LastText) => {
                 let (why, name) = (Why::LastText, "get_last_assistant_text");
@@ -228,7 +247,7 @@ impl Session {
         }
         let last = success.then(|| line.read::<Answered>().data.text).flatten();
         talk.recover(step, last.as_deref(), false, false);
-        pipe.ask(step, Why::Stats, "get_session_stats", json!({}));
+        pipe.verify_end(step);
         // The line that took a steer out of the queue may be among the lost ones.
         if talk.handed.any() && !pipe.waits(|why| *why == Why::Queue) {
             pipe.ask(step, Why::Queue, "clear_queue", json!({}));

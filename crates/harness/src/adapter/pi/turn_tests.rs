@@ -444,7 +444,7 @@ fn each_run_reads_as_recorded() {
         &[
             (67, &["a open compaction Running"]),
             (68, &["a closed compaction Done"]),
-            (77, &["end Completed"]),
+            (79, &["end Completed"]),
         ],
     );
 

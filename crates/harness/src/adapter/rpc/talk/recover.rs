@@ -56,6 +56,7 @@ impl Talk {
         };
         let stopping = turn.stopping;
         let mut rest: Vec<String> = turn.first.take().into_iter().collect();
+        self.unconfirmed(step, u64::MAX);
         if stopping || emptied {
             rest.extend(self.handed.rest());
         }

@@ -215,9 +215,6 @@ struct State {
     /// The id of the conversation that was opened.
     #[serde(default)]
     session: String,
-    /// Instructions without a turn that the next state finishes.
-    #[serde(default)]
-    unfinished: Vec<String>,
     /// The hashes of the prompts that are not answered, by the number of their command.
     #[serde(default)]
     sent: BTreeMap<u64, String>,
@@ -245,7 +242,6 @@ impl State {
             talk,
             dialogs: Dialogs::default(),
             session: String::new(),
-            unfinished: Vec::new(),
             sent: BTreeMap::new(),
             held: None,
             left: None,
@@ -262,6 +258,19 @@ impl Adapter for Session {
         if self.0.left.is_some() {
             self.after_leaving(&mut step, input);
             return step;
+        }
+        let wait = self.0.pipe.checks.wait();
+        if let Some(wait) = wait
+            && (wait.is_zero()
+                || matches!(input, Input::Wake)
+                    && self.0.dialogs.wait().is_none_or(|other| wait <= other)
+                || matches!(input, Input::Ended { .. }))
+        {
+            self.leave(&mut step, rpc::check::UNKNOWN);
+            return step;
+        }
+        if !matches!(input, Input::Wake) {
+            self.0.dialogs.expire(&mut step);
         }
         let turn = self.turn_id();
         match input {
@@ -338,13 +347,20 @@ impl Adapter for Session {
             // Its answer must not end a later turn.
             self.0.pipe.give_up(|why| *why == Why::LastText);
         }
+        self.0.pipe.checks.follow(&mut step);
         step
     }
 
     fn wake(&self) -> Option<Duration> {
         match self.0.left {
             Some(left) => left.wait(),
-            None => self.0.dialogs.wait(),
+            None => self
+                .0
+                .dialogs
+                .wait()
+                .into_iter()
+                .chain(self.0.pipe.checks.wait())
+                .min(),
         }
     }
 

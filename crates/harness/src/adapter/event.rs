@@ -46,6 +46,11 @@ pub enum Event {
     Waiting {
         instruction: String,
     },
+    /// Several unrelated queue entries might be this steer. Only the user
+    /// can decide whether to send it again.
+    Unconfirmed {
+        instruction: String,
+    },
     /// In the conversation, by the tool's own sign.
     Accepted {
         instruction: String,

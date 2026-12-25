@@ -206,13 +206,18 @@ impl Session {
     fn empty_queue(&mut self, step: &mut Step) {
         let talk = &self.0.talk;
         let asked = self.0.pipe.waits(|why| *why == Why::Queue);
-        if talk.turn.is_none() && talk.handed.any() && !asked {
+        let uncertain = step
+            .events
+            .iter()
+            .any(|event| matches!(event, Event::Unconfirmed { .. }));
+        if talk.turn.is_none() && (uncertain || talk.handed.any()) && !asked {
             self.0.pipe.ask(step, Why::Queue, "clear_queue", json!({}));
         }
     }
 
     /// The response of `clear_queue`.
     pub(super) fn given_back(&mut self, step: &mut Step, line: &Line<'_>) {
+        self.0.talk.unconfirmed(step, u64::MAX);
         let given = line.read::<Returning>().data;
         for texts in [given.steering, given.follow_up] {
             for instruction in self.0.talk.handed.given_back(&texts) {
@@ -296,12 +301,15 @@ impl Session {
                     TurnEnd::Completed
                 };
                 talk.end(step, how);
-                self.0
-                    .pipe
-                    .ask(step, Why::Stats, "get_session_stats", json!({}));
+                self.0.pipe.verify_end(step);
             }
             _ => match error {
-                None => talk.compacted(step),
+                None => {
+                    talk.compacted(step);
+                    if talk.turn.is_none() {
+                        self.0.pipe.verify_end(step);
+                    }
+                }
                 Some(error) => step.events.push(Event::CompactFailed {
                     message: message(error),
                 }),
@@ -391,9 +399,7 @@ impl Session {
                 talk.outcome()
             };
             talk.end(step, how);
-            self.0
-                .pipe
-                .ask(step, Why::Stats, "get_session_stats", json!({}));
+            self.0.pipe.verify_end(step);
         }
         self.empty_queue(step);
     }

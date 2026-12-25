@@ -292,6 +292,7 @@ impl Contract {
             Event::TurnStarted { .. }
                 | Event::TurnEnded { .. }
                 | Event::Waiting { .. }
+                | Event::Unconfirmed { .. }
                 | Event::Accepted { .. }
                 | Event::Refused { .. }
                 | Event::Returned { .. }
@@ -303,6 +304,7 @@ impl Contract {
             )?;
         }
         if let Event::Waiting { instruction }
+        | Event::Unconfirmed { instruction }
         | Event::Accepted { instruction }
         | Event::Refused { instruction, .. }
         | Event::Returned { instruction }
@@ -379,6 +381,9 @@ impl Contract {
                     "Accepted comes before the first item of the answer",
                 )?;
                 instruction.owes_turn = (!instruction.steer || between) && !instruction.has_turn;
+            }
+            Event::Unconfirmed { instruction } => {
+                self.end(instruction)?;
             }
             Event::Refused { instruction, .. } | Event::Returned { instruction } => {
                 let instruction = self.end(instruction)?;

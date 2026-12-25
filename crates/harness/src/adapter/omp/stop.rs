@@ -108,6 +108,7 @@ impl Session {
             }
             return;
         }
+        talk.unconfirmed(step, pipe.heard());
         let given = line.read::<Returning>().data;
         for queued in [given.steering, given.follow_up] {
             for instruction in talk.handed.given_back(&texts(queued)) {

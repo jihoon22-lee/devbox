@@ -147,6 +147,12 @@ impl Talk {
         self.folder = open.folder.clone();
     }
 
+    pub fn unconfirmed(&mut self, step: &mut Step, below: u64) {
+        for instruction in self.handed.ambiguous(below) {
+            step.events.push(Event::Unconfirmed { instruction });
+        }
+    }
+
     pub fn gap(&mut self) {
         for call in self.calls.values_mut() {
             call.cut = true;
@@ -191,6 +197,7 @@ impl Talk {
         let Some(turn) = self.turn.take() else {
             return;
         };
+        self.unconfirmed(step, u64::MAX);
         self.close_texts(step, ItemStatus::Stopped);
         let calls = std::mem::take(&mut self.calls);
         let compaction = self.compacting.take().map(|(key, _)| key);

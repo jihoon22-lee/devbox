@@ -40,6 +40,7 @@ pub(super) fn stored(open: &mut Open, id: &str, folder: &str, used: bool) -> Str
 
 /// An adapter fed by hand, its trace checked when asked.
 pub(super) struct Drive {
+    pub(super) delay_check: bool,
     pub(super) adapter: Box<dyn Adapter>,
     pub(super) trace: Vec<(Input<'static>, Step)>,
 }
@@ -49,6 +50,7 @@ impl Drive {
         let mut drive = Self {
             adapter: Omp.open(open),
             trace: Vec::new(),
+            delay_check: false,
         };
         drive.step(Input::Started);
         drive
@@ -67,7 +69,11 @@ impl Drive {
     pub(super) fn step(&mut self, input: Input<'static>) -> Step {
         let step = self.adapter.step(input.clone());
         self.trace.push((input, step.clone()));
-        step
+        if self.delay_check {
+            step
+        } else {
+            crate::adapter::rpc::replay::checked(self.adapter.as_mut(), &mut self.trace, step)
+        }
     }
 
     pub(super) fn line(&mut self, stream: Stream, line: impl ToString) -> Step {

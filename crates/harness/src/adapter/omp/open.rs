@@ -317,7 +317,12 @@ impl Session {
         let error = (!head.success).then_some(head.error.as_str());
         let of_the_conversation = matches!(why, Why::Stats)
             || matches!(why, Why::State { after } if after != After::Open);
-        if of_the_conversation && head.success && self.moved(step, line) {
+        let expected = if why == Why::Stats {
+            "get_session_stats"
+        } else {
+            "get_state"
+        };
+        if of_the_conversation && self.moved(step, line, head.success, expected) {
             return;
         }
         match why {
@@ -328,11 +333,10 @@ impl Session {
                 } else {
                     let (settings, pipe) = (&mut self.0.settings, &mut self.0.pipe);
                     settings.told(step, pipe, after, state.as_ref());
-                    if let Some(state) = state {
-                        self.still_ours(step);
-                        if after == After::Lost {
-                            self.found(step, &state);
-                        }
+                    if let Some(state) = state
+                        && after == After::Lost
+                    {
+                        self.found(step, &state);
                     }
                 }
             }

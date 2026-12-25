@@ -344,7 +344,7 @@ fn a_turn_whose_end_was_lost_is_found_out() {
         ),
         "{step:?}"
     );
-    assert_eq!(step.writes, []);
+    assert_eq!(types(&step), ["get_session_stats"]);
     let events = run.play(78..=91);
     let turn = run.turn.clone();
     let end = TurnEnd::Completed;

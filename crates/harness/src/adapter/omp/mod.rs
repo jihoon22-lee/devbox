@@ -274,9 +274,6 @@ struct State {
     /// The id of the conversation that was opened.
     #[serde(default)]
     session: String,
-    /// Instructions without a turn that the next state finishes.
-    #[serde(default)]
-    unfinished: Vec<String>,
     #[serde(default)]
     left: Option<Left>,
     /// The input of the tool is being closed.
@@ -308,7 +305,6 @@ impl State {
             asking: BTreeSet::new(),
             runs: turn::Runs::default(),
             session: String::new(),
-            unfinished: Vec::new(),
             left: None,
             closed: false,
         }
@@ -322,6 +318,15 @@ impl Adapter for Session {
         let mut step = Step::default();
         if self.0.left.is_some() {
             self.after_leaving(&mut step, input);
+            return step;
+        }
+        let wait = self.0.pipe.checks.wait();
+        if let Some(wait) = wait
+            && (wait.is_zero()
+                || matches!(input, Input::Wake)
+                || matches!(input, Input::Ended { .. }))
+        {
+            self.leave(&mut step, rpc::check::UNKNOWN);
             return step;
         }
         let turn = self.turn_id();
@@ -403,11 +408,15 @@ impl Adapter for Session {
             // Its answer must not end a later turn.
             self.0.pipe.give_up(|why| *why == Why::LastText);
         }
+        self.0.pipe.checks.follow(&mut step);
         step
     }
 
     fn wake(&self) -> Option<Duration> {
-        self.0.left.and_then(Left::wait)
+        self.0
+            .left
+            .and_then(Left::wait)
+            .or_else(|| self.0.pipe.checks.wait())
     }
 
     fn save(&self) -> Saved {

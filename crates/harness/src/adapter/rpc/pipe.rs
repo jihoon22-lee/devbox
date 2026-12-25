@@ -84,6 +84,7 @@ struct Asked {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Pipe {
+    pub checks: super::check::Checks,
     writes: Writes,
     last: u64,
     /// The number of the command answered last.
@@ -155,9 +156,9 @@ impl Pipe {
         // still awaited was lost, and would keep another one from being asked. The number does
         // not tell the order, as a line that is written again keeps it.
         if matches!(why, Why::State { .. }) {
-            self.asked.retain(|_, asked| {
+            self.asked.retain(|number, asked| {
                 let in_order = matches!(asked.why, Why::State { .. } | Why::LastText | Why::Queue);
-                asked.write > write || !in_order
+                asked.write > write || !in_order || self.checks.waits(*number)
             });
         }
         Some((number, why))

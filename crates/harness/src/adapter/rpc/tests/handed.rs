@@ -122,3 +122,17 @@ fn an_extension_that_changes_one_of_two_equal_steers_leaves_each_its_own() {
     assert_eq!(handed.said("A"), some("s1"));
     assert_eq!(handed.said("a"), some("s2"));
 }
+
+#[test]
+fn review_an_extension_then_a_rewrite_stays_unconfirmed() {
+    let mut handed = Handed::default();
+    handed.sent("s", "A");
+    queue(&mut handed, &["E"]);
+    queue(&mut handed, &["E", "A changed"]);
+    queue(&mut handed, &["A changed"]);
+    assert_eq!(handed.said("E"), None);
+    assert!(handed.given_back(&["A changed".into()]).is_empty());
+    assert!(handed.gone().is_empty());
+    assert_eq!(handed.ambiguous(u64::MAX), ["s"]);
+    assert!(handed.rest().is_empty());
+}

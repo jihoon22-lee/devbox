@@ -4,7 +4,9 @@
 //! Only the answer to the opening `get_state` is taken from the trace. Later ones are made up from
 //! what the tool holds by then: the adapter may ask at other moments than the recording did.
 
+mod checked;
 mod input;
+pub(in crate::adapter) use checked::checked;
 
 use crate::adapter::tests::Contract;
 use crate::adapter::*;
@@ -261,6 +263,17 @@ impl Run<'_> {
 
     /// Whether the rest of the run has a response to `command` that no waiting command takes.
     fn recorded(&self, command: &str) -> bool {
+        // A later turn's statistics cannot stand in for this check. Some
+        // recordings ask for totals only after several complete turns.
+        if command == "get_session_stats"
+            && self.opened
+            && !self
+                .lines
+                .iter()
+                .any(|(at, line)| *at == self.at + 1 && line["msg"]["type"] == command)
+        {
+            return false;
+        }
         let left = self.lines.iter().filter(|(at, line)| {
             let msg = &line["msg"];
             *at > self.at
@@ -309,6 +322,7 @@ impl Run<'_> {
                 reply(true, json!({"steering": [], "followUp": []}))
             }
             _ if converted || self.recorded(command) => None,
+            "get_session_stats" => reply(true, json!({"sessionId":self.held.state["sessionId"]})),
             _ => reply(false, Value::Null),
         }
     }

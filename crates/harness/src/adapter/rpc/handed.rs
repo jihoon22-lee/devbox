@@ -13,6 +13,8 @@ struct Steer {
     sent: String,
     /// The text of the tool's queue that is taken to be this one.
     queued: Option<String>,
+    /// More unfamiliar texts arrived than there were steers to explain them.
+    ambiguous: bool,
     /// The number of its command: a stop takes back only what was written before it.
     number: u64,
     /// Lines were lost while it was on its way: only a line that names it says where it went.
@@ -42,6 +44,7 @@ impl Handed {
             instruction: instruction.to_owned(),
             sent: hash(text),
             queued: None,
+            ambiguous: false,
             number: 0,
             lost: false,
         });
@@ -98,8 +101,25 @@ impl Handed {
                 let next = steers.iter().position(|steer| steer.queued.is_none());
                 next.filter(|_| !self.blind)
             });
+        let displaced = at.is_some_and(|at| self.steers[at].queued.is_some());
         if let Some(at) = at {
-            self.steers[at].queued = Some(added.clone());
+            let steer = &mut self.steers[at];
+            steer.queued = Some(added.clone());
+            steer.ambiguous = false;
+        }
+        if displaced || at.is_none() {
+            // An extension may have inserted its own text before rewriting ours. Never
+            // treat consumption or return of either candidate as evidence of delivery.
+            for steer in &mut self.steers {
+                if steer
+                    .queued
+                    .as_ref()
+                    .is_some_and(|text| *text != steer.sent)
+                {
+                    steer.ambiguous = true;
+                    steer.lost = true;
+                }
+            }
         }
     }
 
@@ -113,10 +133,9 @@ impl Handed {
     /// A message of the user. Takes it out when it is one of ours.
     pub fn said(&mut self, text: &str) -> Option<String> {
         let said = hash(text);
-        let at = self
-            .steers
-            .iter()
-            .position(|steer| *steer.queued.as_ref().unwrap_or(&steer.sent) == said)?;
+        let at = self.steers.iter().position(|steer| {
+            !steer.ambiguous && *steer.queued.as_ref().unwrap_or(&steer.sent) == said
+        })?;
         Some(self.steers.remove(at).instruction)
     }
 
@@ -146,7 +165,8 @@ impl Handed {
         let queue = &self.queue;
         let mut gone = Vec::new();
         self.steers.retain(|steer| {
-            let left = steer.lost == lost
+            let left = !steer.ambiguous
+                && steer.lost == lost
                 && (steer.queued.as_ref()).is_some_and(|queued| !queue.contains(queued));
             if left {
                 gone.push(steer.instruction.clone());
@@ -164,6 +184,20 @@ impl Handed {
                 .as_ref()
                 .is_some_and(|queued| self.queue.contains(queued))
         })
+    }
+
+    /// Neither arrival nor return can be inferred from an ambiguous pairing.
+    pub fn ambiguous(&mut self, below: u64) -> Vec<String> {
+        let mut ids = Vec::new();
+        self.steers.retain(|s| {
+            if s.ambiguous && s.number < below {
+                ids.push(s.instruction.clone());
+                false
+            } else {
+                true
+            }
+        });
+        ids
     }
 
     /// Takes everything that stood in the tool's queue: nothing stands there any more.

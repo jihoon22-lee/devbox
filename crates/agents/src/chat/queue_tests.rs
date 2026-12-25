@@ -1,5 +1,7 @@
 //! When the reservations stop, in which order they stand and what a change may touch.
 
+mod rpc;
+
 use super::apply_fixture::*;
 use super::model::*;
 use super::queue::{Decided, change, chat_queue, decide, mark_sending, pause};
