@@ -146,6 +146,10 @@ jobs:
   e2e:
     needs: changes
     if: needs.changes.outputs.code == 'true'
+    # Two halves: together the browser tests take longer than one job may.
+    strategy:
+      fail-fast: false
+      matrix: { shard: [1, 2] }
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -158,11 +162,11 @@ jobs:
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter app exec playwright install --with-deps chromium
-      - run: pnpm --filter app e2e
+      - run: pnpm --filter app e2e --shard=${{ matrix.shard }}/2
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: e2e-diagnostics
+          name: e2e-diagnostics-${{ matrix.shard }}
           path: app/test-results/
           retention-days: 7
   # Rust (Windows) is enforced independently by windows.yml; this aggregate is supplemental.
