@@ -26,7 +26,7 @@ const folded = ({ page }: EditorPage) =>
     .locator(".cm-line", { has: page.locator(".cm-note-fold[aria-expanded=false]") })
     .evaluateAll((all) => all.map((line) => line.textContent?.replace(/^(#+|> \[!\w+\][+-]) /, "")));
 
-const HIDDEN = `앞 글⏎⏎> [!NOTE] 안내⏎> 안내 글⏎⏎\`\`\`js⏎${"const a = 1;⏎".repeat(30)}\`\`\`⏎⏎## 안쪽⏎깊은 글⏎`;
+const HIDDEN = `앞 글⏎⏎![그림](pic.png)⏎⏎> [!NOTE] 안내⏎> 안내 글⏎⏎\`\`\`js⏎${"const a = 1;⏎".repeat(30)}\`\`\`⏎⏎## 안쪽⏎깊은 글⏎`;
 const NOTE = `# 접는 제목⏎${HIDDEN}# 다음 제목⏎다음 글⏎`;
 const FOLD = "Control+Shift+BracketLeft";
 /** With the cursor in the folded heading: the keys, the cursor then, and whether the heading is still folded. */

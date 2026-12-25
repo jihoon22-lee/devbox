@@ -28,7 +28,7 @@ function dice(seed: number) {
   return { below, pick };
 }
 
-class Picture extends SafeWidget {
+class Table extends SafeWidget {
   override readonly block = true;
   constructor(readonly text: string) {
     super();
@@ -41,17 +41,17 @@ class Picture extends SafeWidget {
   }
 }
 let drawnBlocks = 0;
-/** Stands for what later tasks draw: code and tables in place of their text, quotes that are no callouts line by line. */
+/** Stands for what later tasks draw: tables in place of their text, quotes that are no callouts line by line. */
 const others: Drawer = {
   draw(state, seen) {
     drawnBlocks++;
     const { name, from, to, node, shift } = seen;
-    if (name === "FencedCode" || name === "Table") {
+    if (name === "Table") {
       if (entered(state, from, to)) return null;
       // The place of a child, as a drawer has to find it.
       const child = node.firstChild!;
       const text = `${seen.text}|${state.sliceDoc(from + child.from - shift, from + child.to - shift)}`;
-      return [Decoration.replace({ widget: new Picture(text), block: true }).range(from, to)];
+      return [Decoration.replace({ widget: new Table(text), block: true }).range(from, to)];
     }
     if (name !== "Blockquote") return null;
     const { doc } = state;
@@ -168,6 +168,9 @@ const PIECES = [
   "---",
   "<div>\n글\n</div>",
   "    코드",
+  "글\n![그림](a.png)\n글",
+  "~~~mermaid\ngraph TD; A-->B\n~~~",
+  '~~~devbox-db\n{"id":"ops"}\n~~~',
   "",
 ];
 const BITS = [
@@ -343,26 +346,26 @@ test.each([
 });
 
 test("a block behind what is parsed is drawn from its own text, and shows it to the cursor", () => {
-  const note = `${"글\n\n".repeat(400)}\`\`\`\n하나\n\`\`\`\n\n끝`;
+  const note = `${"글\n\n".repeat(400)}\`\`\`devbox-db\n하나\n\`\`\`\n\n끝`;
   let state = read(make(note));
   const from = note.indexOf("```");
   const texts = () => {
     const found: string[] = [];
     for (const set of state.facet(EditorView.decorations))
       if (typeof set !== "function")
-        for (const at = set.iter(); at.value; at.next()) found.push((at.value.spec.widget as Picture).text);
+        for (const at = set.iter(); at.value; at.next()) found.push(at.value.spec.widget.source);
     return found;
   };
-  expect(texts()).toEqual(["```\n하나\n```|```"]);
+  expect(texts()).toEqual(["하나"]);
   let clock = 0;
   vi.spyOn(Date, "now").mockImplementation(() => (clock += 30));
   state = state.update({ changes: { from: 0, insert: "가" }, selection: { anchor: 1 } }).state;
   expect(syntaxTree(state).length).toBeLessThan(from);
-  expect(texts()).toEqual(["```\n하나\n```|```"]);
+  expect(texts()).toEqual(["하나"]);
   // Another program changes the text of it.
-  state = state.update({ changes: { from: from + 5, insert: "둘 " } }).state;
-  expect(texts()).toEqual(["```\n둘 하나\n```|```"]);
-  expect(drawnAt(state, from + 6)).toEqual({ from: from + 1, to: from + 13 });
+  state = state.update({ changes: { from: from + 14, insert: "둘 " } }).state;
+  expect(texts()).toEqual(["둘 하나"]);
+  expect(drawnAt(state, from + 6)).toEqual({ from: from + 1, to: from + 22 });
   state = state.update({ selection: { anchor: from + 6 } }).state;
   expect([texts(), drawnAt(state, from + 6)]).toEqual([[], null]);
 });

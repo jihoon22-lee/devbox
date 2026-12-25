@@ -17,7 +17,16 @@ afterEach(() => {
 /** An editor with the note, and the menu of the block that `needle` is in, or of the one at the cursor. */
 function menuOf(marked: string, needle?: string, more: Extension = []) {
   const say = vi.fn();
-  const host = { docId: () => "note", leave() {}, follow() {}, say, menu() {} };
+  const copy = vi.fn();
+  const host = {
+    render: async () => document.createDocumentFragment(),
+    copy,
+    docId: () => "note",
+    leave() {},
+    follow() {},
+    say,
+    menu() {},
+  };
   const state = open(marked).update({
     effects: StateEffect.appendConfig.of([watchComposition, noteHost.of(host), more]),
   }).state;
@@ -38,7 +47,7 @@ function menuOf(marked: string, needle?: string, more: Extension = []) {
     const text = view.state.doc.toString();
     return inLine(`${text.slice(0, from)}¦${from === to ? "" : `${text.slice(from, to)}¦`}${text.slice(to)}`);
   };
-  return { view, say, items, choose, read };
+  return { view, say, items, choose, read, copy };
 }
 const labels = (items: MenuItem[] | undefined) => items?.map(({ label }) => label);
 
@@ -158,4 +167,18 @@ test("why a block cannot be moved is said when it is chosen", () => {
   choose(UP);
   expect(read()).toBe(inLine(lines("앞⏎⏎```⏎코드¦")));
   expect(say.mock.calls).toEqual([[refusalText.openFence, true]]);
+});
+
+test("code copy checks the current fence, and is available on its own when locked", () => {
+  const text = "  ~~~mermaid⏎  graph TD¦⏎    A-->B⏎  ~~~";
+  const locked = menuOf(text, undefined, EditorState.readOnly.of(true));
+  expect(labels(locked.items)).toEqual(["코드 복사"]);
+  locked.choose("코드 복사");
+  expect(locked.copy).toHaveBeenCalledWith("graph TD\n  A-->B");
+  const { view, choose, say, copy } = menuOf(text);
+  view.dispatch({ changes: { from: view.state.selection.main.head, insert: "!" } });
+  choose("코드 복사");
+  expect(copy).not.toHaveBeenCalled();
+  expect(say).toHaveBeenCalledWith(refusalText.changed, false);
+  expect(labels(menuOf("앞⏎⏎~~~devbox-db⏎{}¦⏎~~~⏎⏎뒤").items)).toEqual([UP, DOWN, "삭제"]);
 });

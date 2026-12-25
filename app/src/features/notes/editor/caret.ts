@@ -311,7 +311,7 @@ function room(state: EditorState): { before: string; after: string } | null {
   if (!block || block.from > line.to) return null;
   const only = block.firstChild;
   const picture =
-    block.name === "Paragraph" && only?.name === "Image" && only.from === block.from && only.to === block.to;
+    block.name === "Paragraph" && only?.name === "Image" && only.from === block.from && only.to === line.to;
   return picture || !GOES_ON.test(block.name) ? { before: "", after: "\n\n" } : null;
 }
 

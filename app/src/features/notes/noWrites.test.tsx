@@ -20,6 +20,11 @@ Object.defineProperties(Range.prototype, {
   getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
 });
 
+// This test observes transactions. Actual Mermaid layout is exercised in the browser.
+vi.mock("mermaid", () => ({
+  default: { initialize() {}, render: async () => ({ svg: "<svg><text>그림</text></svg>" }) },
+}));
+
 const AWKWARD = resolve(__dirname, "../../../../crates/notes/tests/fixtures/awkward");
 const NOTES = readdirSync(AWKWARD).filter((name) => name.endsWith(".md"));
 /** The text of the file as the editor has it: no byte order mark, one kind of line end. */
@@ -174,6 +179,15 @@ test.each(NOTES)("looking at %s writes nothing", async (name) => {
     choose("편집");
     if (!round) {
       visitLines(view);
+      if (name === "images.md" || name === "fences.md") {
+        const element = view.dom.querySelector(name === "images.md" ? ".cm-note-picture" : ".cm-note-diagram")!;
+        const pos = view.posAtDOM(element);
+        expect(drawnAt(view.state, pos)).not.toBeNull();
+        fireEvent.click(element);
+        expect(drawnAt(view.state, pos)).toBeNull();
+        act(() => view.dispatch({ selection: { anchor: view.state.doc.length } }));
+        expect(drawnAt(view.state, pos)).not.toBeNull();
+      }
       const linked = visitLink(view);
       if (name === "links.md") expect(linked).toBe(true);
       const folded = visitFolds(view);

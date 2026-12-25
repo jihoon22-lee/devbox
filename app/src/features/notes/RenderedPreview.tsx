@@ -2,59 +2,22 @@ import { type KeyboardEvent, type MouseEvent, type Ref, useLayoutEffect, useRef 
 import type { RenderedNote } from "../../rpc/gen/rpc";
 import { openExternal } from "../../shell/external";
 import c from "./callouts.module.css";
+import { drawDiagram } from "./diagram";
 import { dressCallouts, foldCallout } from "./dressCallouts";
 import type { NoteLink } from "./linkTarget";
-import { NETWORK_BLOCKED, networkFreeDiagram } from "./mermaidPolicy";
 import s from "./notes.module.css";
 import { liftMarks, type ReadBlock } from "./readMarks";
 import { sanitizePreview } from "./safeHtml";
-import { sanitizeDiagram } from "./safeSvg";
-
-let renders = 0;
-
-/**
- * Where mermaid lays a diagram out before it is shown. In the body itself, its default, the diagram makes
- * the page longer for a moment, and an editor that scrolls just then scrolls the whole window with it.
- */
-function drawingBoard(): HTMLElement {
-  const board = document.body.appendChild(document.createElement("div"));
-  board.style.cssText = "position: fixed; inset: 0; overflow: hidden; visibility: hidden";
-  return board;
-}
 
 /** Draws each mermaid block from its source list. Strict mode: no HTML labels, no click handlers. */
 async function drawMermaid(host: HTMLElement, sources: string[], current: () => boolean) {
   const blocks = [...host.querySelectorAll<HTMLElement>(".mermaid-block")].filter(
     (el) => el.dataset.reason !== "budget" && (sources[Number(el.dataset.idx)] ?? "").trim() !== "",
   );
-  if (!blocks.length) return;
-  const { default: mermaid } = await import("mermaid");
-  mermaid.initialize({
-    startOnLoad: false,
-    securityLevel: "strict",
-    htmlLabels: false,
-    flowchart: { htmlLabels: false },
-    layout: "dagre",
-    theme: "default",
-    look: "classic",
-  });
   for (const el of blocks) {
     if (!current()) return;
-    const source = sources[Number(el.dataset.idx)] as string;
-    if (!networkFreeDiagram(source)) {
-      if (current()) el.textContent = NETWORK_BLOCKED;
-      continue;
-    }
-    const board = drawingBoard();
-    try {
-      renders += 1;
-      const { svg } = await mermaid.render(`devbox-mermaid-${renders}`, source, board);
-      if (current()) el.replaceChildren(sanitizeDiagram(svg));
-    } catch {
-      if (current()) el.textContent = "다이어그램을 그리지 못했습니다. 문법을 확인해 주세요.";
-    } finally {
-      board.remove();
-    }
+    const result = await drawDiagram(sources[Number(el.dataset.idx)] as string);
+    if (current()) el.replaceChildren("svg" in result ? result.svg : result.refused);
   }
 }
 

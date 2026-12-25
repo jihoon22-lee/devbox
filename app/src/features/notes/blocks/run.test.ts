@@ -37,7 +37,15 @@ function mount(marked: string, more: Extension = [], first: Extension = language
         watchComposition,
         blockKeys,
         keymap.of(defaultKeymap),
-        noteHost.of({ docId: () => "note", leave() {}, follow() {}, say, menu() {} }),
+        noteHost.of({
+          render: async () => document.createDocumentFragment(),
+          copy() {},
+          docId: () => "note",
+          leave() {},
+          follow() {},
+          say,
+          menu() {},
+        }),
         EditorView.updateListener.of(({ docChanged, selectionSet }) => {
           if (docChanged || selectionSet) sent();
         }),

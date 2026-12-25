@@ -139,7 +139,16 @@ let key = { root: "vault", path: "note.md" };
 let opened = 0;
 const other = { root: "vault", path: "other.md" };
 const wire = new NotesWire();
-wire.handlers["notes.render"] = drawLines;
+const image = () => {
+  const canvas = document.createElement("canvas");
+  canvas.width = 280;
+  canvas.height = 120;
+  canvas.getContext("2d")?.fillRect(0, 0, 280, 120);
+  return '<img alt="그림" src="' + canvas.toDataURL() + '">';
+};
+wire.handlers["notes.render"] = (params) =>
+  String(params.text).startsWith("![") ? { html: image(), mermaid: [] } : drawLines(params);
+let copied = "";
 const daemon = wire.docs;
 const counts = { starts: 0, ends: 0, failed: 0 };
 document.addEventListener("compositionstart", () => counts.starts++);
@@ -170,7 +179,7 @@ function Views({ path, notes = ["배포 절차", "배포 기록"] }: { path: str
           preview={false}
           ratio={0.5}
           onRatio={() => {}}
-          outline={false}
+          outline={!!shownWith.outline}
           backlinks={false}
           onOpen={() => {}}
         />
@@ -186,6 +195,7 @@ interface Options {
   zoom?: number;
   /** With the three views of a note around the editor, which has the layer of notes then. */
   views?: boolean;
+  outline?: boolean;
   /** The app has just made this note. Only with `views`. */
   made?: boolean;
   /** The names that `[[` offers. Only with `views`. */
@@ -200,6 +210,14 @@ const extensions = [
   folds,
   noteHost.of({
     docId: () => useDocuments.getState().find(key)?.id,
+    async render() {
+      const template = document.createElement("template");
+      template.innerHTML = image();
+      return template.content;
+    },
+    copy(text) {
+      copied = text;
+    },
     leave() {},
     follow: (link) => followed.push(link),
     say() {},
@@ -263,6 +281,7 @@ const noteEditor = {
     await show(key);
     Object.assign(counts, { starts: 0, ends: 0, failed: 0 });
   },
+  copied: () => copied,
   focus: () => editor().focus(),
   /** Another text in the same editor, not to be undone. `¦` is the cursor, two of them are a selection. */
   async put(marked: string) {

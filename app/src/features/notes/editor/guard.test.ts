@@ -54,7 +54,15 @@ afterEach(() => {
 
 function mount(extension: Extension, doc = "one\ntwo", id = "doc-1") {
   const told: unknown[] = [];
-  const host = { docId: () => id, leave, follow() {}, say() {}, menu() {} };
+  const host = {
+    render: async () => document.createDocumentFragment(),
+    copy() {},
+    docId: () => id,
+    leave,
+    follow() {},
+    say() {},
+    menu() {},
+  };
   const view = new EditorView({
     parent: document.body,
     state: EditorState.create({ doc, extensions: [noteHost.of(host), layerSlot.of([guard, extension, codeColors])] }),
@@ -418,7 +426,15 @@ test("leaves the document whose state failed, not the one the screen shows by th
       extensions: [
         documentId.of(id),
         // What a screen answers: the note it is on.
-        noteHost.of({ docId: () => "doc-b", leave, follow() {}, say() {}, menu() {} }),
+        noteHost.of({
+          render: async () => document.createDocumentFragment(),
+          copy() {},
+          docId: () => "doc-b",
+          leave,
+          follow() {},
+          say() {},
+          menu() {},
+        }),
         layerSlot.of([guard, listener(run), codeColors]),
       ],
     });

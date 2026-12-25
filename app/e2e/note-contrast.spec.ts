@@ -44,6 +44,14 @@ tags: [하나, 둘]
 const text = "글"; // 설명
 \`\`\`
 
+~~~mermaid
+pie
+~~~
+
+~~~devbox-db
+{"id":"ops"}
+~~~
+
 ---
 
 ${TONES.map((word) => `> [!${word}]+ 제목 ${word}\n> 본문 ${word}\n`).join("\n")}
@@ -134,6 +142,12 @@ for (const theme of THEMES)
     await expectVisibleBox(page, boxes.nth(0), "an open box");
     await expectVisibleBox(page, boxes.nth(1), "a ticked box");
     const code = editor.locator(".cm-line", { hasText: "const text" });
+    await code.hover();
+    for (const name of ["copy", "reason", "database"]) {
+      const element = find(".cm-note-" + name);
+      await expect(element).toBeVisible();
+      expectReadable(await look(element), name);
+    }
     const block = (await painted(code, "::before")).color;
     const colours = await code
       .locator("span")
@@ -252,7 +266,7 @@ for (const theme of THEMES)
     }
     for (const name of ["strong", "p > code", "pre code", "a", "blockquote p", "ol > li"])
       expectReadable(await look(read.locator(name).first()), `${name}, read`);
-    expect([await sizeOf(read.locator("pre code")), await sizeOf(read.locator("p > code"))]).toEqual(sizes);
+    expect([await sizeOf(read.locator("pre code").first()), await sizeOf(read.locator("p > code"))]).toEqual(sizes);
     for (const word of TONES) {
       const callout = read.locator("blockquote", { hasText: `제목 ${word}` });
       for (const text of [callout.locator("strong"), callout.locator("p")])

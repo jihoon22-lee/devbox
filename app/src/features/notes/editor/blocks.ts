@@ -20,6 +20,10 @@ import { Decoration, type DecorationSet, type EditorView } from "@codemirror/vie
 import { span } from "../blocks/unit";
 import { noteParser, type SyntaxNode } from "../markdown/language";
 import { callout } from "./drawn/callout";
+import { code } from "./drawn/code";
+import { database } from "./drawn/database";
+import { diagram } from "./drawn/diagram";
+import { picture } from "./drawn/picture";
 import { front as properties } from "./drawn/properties";
 import { type Fold, foldOf, folds, holds, setFold } from "./folds";
 import { front } from "./front";
@@ -46,7 +50,7 @@ export interface Drawer {
 }
 
 /** They are asked in order, and the first answer is taken. */
-export const drawers: readonly Drawer[] = [properties, callout];
+export const drawers: readonly Drawer[] = [properties, callout, picture, diagram, database, code];
 
 class Block implements Seen {
   private made?: string;
@@ -393,13 +397,14 @@ function update(value: Screen, tr: Transaction): Screen {
   });
 
   const carried = value.parts.map(changes);
-  /** Blocks behind what is parsed that the cursor is in. */
+  const whole = value.whole.map(changes);
+  /** A picture replaces one line. Its paragraph can start much earlier. */
   const opened = new Set<number>();
   if (known < ALL) {
     readApart(fresh, state, carried, known, merged(changed));
     for (const { from } of cursors)
       if (from >= known)
-        carried.between(from, from, (from, to) => {
+        whole.between(from, from, (from, to) => {
           if (from >= known && entered(state, from, to)) opened.add(from);
         });
   }
@@ -415,7 +420,7 @@ function update(value: Screen, tr: Transaction): Screen {
   return {
     ...made,
     drawn: value.drawn.map(changes).update({ ...bounds, filter: stays, add: fresh.drawn, sort: true }),
-    whole: value.whole.map(changes).update({ ...bounds, filter: stays, add: fresh.drawn.filter(replaces), sort: true }),
+    whole: whole.update({ ...bounds, filter: stays, add: fresh.drawn.filter(replaces), sort: true }),
     parts: carried.update({ ...bounds, filter: (from) => !fresh.has(from), add: fresh.parts, sort: true }),
     closed,
     ...visibility(closed, made, value),

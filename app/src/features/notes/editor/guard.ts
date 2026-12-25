@@ -33,6 +33,8 @@ import type { TextLink } from "./links";
 
 export interface NoteHost {
   docId(): string | undefined;
+  render(markdown: string): Promise<DocumentFragment>;
+  copy(text: string): void;
   leave(error: unknown): void;
   follow(link: TextLink): void;
   /** One notice at a time. `toSource`: with a button to the source view, for what can be done there. */

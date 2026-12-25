@@ -252,7 +252,15 @@ describe("on the screen", () => {
           links,
           more,
           EditorView.contentAttributes.of({ tabindex: "0" }),
-          noteHost.of({ docId: () => "note", leave() {}, follow, say() {}, menu() {} }),
+          noteHost.of({
+            render: async () => document.createDocumentFragment(),
+            copy() {},
+            docId: () => "note",
+            leave() {},
+            follow,
+            say() {},
+            menu() {},
+          }),
         ],
       }),
     });

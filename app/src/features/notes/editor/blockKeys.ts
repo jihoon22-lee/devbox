@@ -74,13 +74,14 @@ function underLine(view: EditorView, unit: Unit): { x: number; y: number } {
 /** Opens the menu of the block that the cursor is in, or says why not. False when there is no block to open it for. */
 export function openBlockMenu(view: EditorView): boolean {
   const { state } = view;
-  if (state.readOnly) return false;
   if (composing(view) || heldSinceComposing(view)) return true;
   const unit = selected(state);
-  if (!unit) return false;
+  if (!unit || (state.readOnly && (typeof unit === "string" || unit.kind !== "FencedCode"))) return false;
   if (unit === "unread" || unit === "many") return refused(view, unit);
   if (unit.kind === "front") return refused(view, "front");
-  state.facet(noteHost)?.menu(underLine(view, unit), blockItems(view, unit));
+  const items = blockItems(view, unit);
+  if (!items.length) return false;
+  state.facet(noteHost)?.menu(underLine(view, unit), items);
   return true;
 }
 

@@ -350,3 +350,38 @@ test("a note is where it was after another tab, in the editor and in the reading
   await choose(page, "편집");
   expect(Math.abs((await topOf(page, place)) - read)).toBeLessThanOrEqual(3);
 });
+
+test("an attachment and every blocked or missing picture are the same in editing and reading", async ({
+  page,
+  stack,
+}) => {
+  const external: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.protocol !== "data:" && url.hostname !== "127.0.0.1") external.push(url.origin);
+  });
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg==";
+  write(stack, "첨부/pic.png", Buffer.from(png, "base64"));
+  const targets = [
+    "첨부/pic.png",
+    "missing.png",
+    "../../outside.png",
+    "http://example.invalid/x",
+    "//example.invalid/x",
+    "data:image/png;base64,AAAA",
+  ];
+  write(stack, "그림.md", targets.map((src, i) => `![그림${i}](${src})`).join("\n\n"));
+  await open(page, stack, "그림.md");
+  const content = async (root: ReturnType<typeof editor>) => {
+    await expect(root.locator("img")).toHaveCount(1);
+    await expect(root.locator("img")).toHaveJSProperty("naturalWidth", 1);
+    const missing = root.locator(".md-image-missing");
+    await expect(missing).toHaveCount(5);
+    return { src: await root.locator("img").getAttribute("src"), reasons: await missing.allTextContents() };
+  };
+  const edited = await content(editor(page));
+  expect(edited.src).toBe("data:image/png;base64," + png);
+  await choose(page, "읽기");
+  expect(await content(reading(page))).toEqual(edited);
+  expect(external).toEqual([]);
+});

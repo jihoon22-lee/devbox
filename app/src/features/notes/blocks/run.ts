@@ -4,6 +4,7 @@ import { EditorView } from "@codemirror/view";
 import type { MenuItem } from "../../../ui";
 import { composing, heldSinceComposing } from "../../documents/composition";
 import { foldsOver, hiddenAt } from "../editor/blocks";
+import { body, fence } from "../editor/drawn/code";
 import { foldAt, folding, setFold } from "../editor/folds";
 import { noteHost } from "../editor/guard";
 import type { SyntaxNode } from "../markdown/language";
@@ -146,16 +147,41 @@ export function blockItems(view: EditorView, unit: Unit): MenuItem[] {
     shortcut: ["Ctrl", "Shift", hides ? "]" : "["],
     onSelect: () => runFold(view, seen, !hides),
   };
+  const kind = unit.node && fence({ name: unit.kind, node: unit.node, shift: unit.from, text: seen.text });
+  const copy: MenuItem = {
+    label: "코드 복사",
+    onSelect: () => {
+      const { state } = view;
+      const host = state.facet(noteHost);
+      const now = seen.from <= state.doc.length && unitAt(state, seen.from);
+      if (
+        !host ||
+        host.docId() !== seen.docId ||
+        !now ||
+        now === "unread" ||
+        now.kind !== "FencedCode" ||
+        now.from !== seen.from ||
+        state.sliceDoc(now.from, now.to) !== seen.text
+      ) {
+        refused(view, "changed");
+        return;
+      }
+      host.copy(body(seen.text));
+    },
+  };
+  const copies = kind === "code" || kind === "diagram" ? [copy] : [];
+  if (state.readOnly) return copies;
   const kinds = kindsFor(state, unit).map((kind) => item(nameOf(kind), (state, unit) => convert(state, unit, kind)));
   return [
     ...(kinds.length ? [{ label: "유형 바꾸기", items: kinds, onSelect() {} }] : []),
+    ...copies,
     ...(fold ? [foldItem] : []),
     ...going("위로 옮기기", (state, unit) => move(state, unit, -1), ["Alt", "↑"]),
     ...going("아래로 옮기기", (state, unit) => move(state, unit, 1), ["Alt", "↓"]),
     ...(unit.item ? going("들여쓰기", (state, unit) => level(state, unit, 1), ["Tab"]) : []),
     ...(unit.item ? going("내어쓰기", (state, unit) => level(state, unit, -1), ["Shift", "Tab"]) : []),
     ...(boxOf(unit.node) ? [item("체크 전환", tick, ["Ctrl", "Enter"])] : []),
-    item("복제", duplicate, ["Shift", "Alt", "↓"]),
+    ...(kind === "database" ? [] : [item("복제", duplicate, ["Shift", "Alt", "↓"])]),
     { ...item("삭제", remove, ["Ctrl", "Shift", "K"]), danger: true },
   ];
 }

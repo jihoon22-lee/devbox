@@ -1,6 +1,6 @@
 import type { Extension, StateEffect, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { openExternal } from "../../shell/external";
 import { type MenuItem, useToasts } from "../../ui";
@@ -20,6 +20,8 @@ import { type Place, usePlace, usePlaces } from "./notePlace";
 import { takeMade, useNoteViews } from "./noteViews";
 import { findHeading } from "./outline";
 import { imagePaste } from "./pasteImage";
+import { liftMarks } from "./readMarks";
+import { sanitizePreview } from "./safeHtml";
 import { headingNow, textArrived, useOutline } from "./useOutline";
 import { type WikiCandidate, wikiCompletion } from "./wikiComplete";
 
@@ -63,7 +65,7 @@ export function NoteEditor({
   const items = useRef(candidates);
   const followed = useRef(onFollow);
   const opened = useRef(onMenu);
-  useEffect(() => {
+  useLayoutEffect(() => {
     current.current = path;
     items.current = candidates;
     followed.current = onFollow;
@@ -110,6 +112,23 @@ export function NoteEditor({
       folds,
       noteHost.of({
         docId: () => useDocuments.getState().find(noteKey(current.current))?.id,
+        async render(text) {
+          const path = current.current;
+          const id = this.docId();
+          const { html } = await client.call("notes.render", { path, text });
+          if (!id || id !== this.docId() || path !== current.current) throw new Error("Note changed");
+          const fragment = sanitizePreview(html);
+          liftMarks(fragment);
+          return fragment;
+        },
+        copy(text) {
+          void Promise.resolve()
+            .then(() => navigator.clipboard.writeText(text))
+            .then(
+              () => useToasts.getState().push({ tone: "ok", title: "코드를 복사했습니다" }),
+              () => useToasts.getState().push({ tone: "warn", title: "클립보드에 복사하지 못했습니다" }),
+            );
+        },
         // `EditorHost` tells of the failure.
         leave() {},
         follow(link) {
