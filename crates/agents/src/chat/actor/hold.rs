@@ -3,16 +3,55 @@
 
 use super::{Actor, ActorMessage, After, Watch};
 use crate::{
-    chat::{apply::apply, model::PauseReason, queue::pause, restore::Scopes, store::ReadChat},
+    chat::{
+        apply::apply,
+        model::{ChatProcess, InterruptChat, InterruptWhat, PauseReason, QueueChange},
+        queue::pause,
+        restore::Scopes,
+        store::ReadChat,
+        takes_input,
+    },
     model::AgentsError,
     service::Result,
 };
 use devbox_protocol::{Fail, Internal};
+use futures::FutureExt;
 use std::{collections::VecDeque, convert::Infallible};
 use tokio::sync::{
     mpsc::UnboundedReceiver,
     oneshot::{Receiver, Sender},
 };
+
+/// Answers a message that nothing is done for.
+pub(super) fn refuse(message: ActorMessage, error: Fail<AgentsError>) {
+    match message {
+        ActorMessage::Launch { reply, .. }
+        | ActorMessage::Hold { reply, .. }
+        | ActorMessage::SaveDelegation { reply, .. }
+        | ActorMessage::Halt { reply }
+        | ActorMessage::Stop { reply }
+        | ActorMessage::ReopenHeld { reply, .. }
+        | ActorMessage::Respond { reply, .. }
+        | ActorMessage::Interrupt { reply, .. } => {
+            let _ = reply.send(Err(error));
+        }
+        ActorMessage::Reopen { reply, .. } => {
+            let _ = reply.send(Err(error));
+        }
+        ActorMessage::Submit { reply, .. } => {
+            let _ = reply.send(Err(error));
+        }
+        ActorMessage::Queue { reply, .. } => {
+            let _ = reply.send(Err(error));
+        }
+        ActorMessage::Configure { reply, .. } => {
+            let _ = reply.send(Err(error));
+        }
+        ActorMessage::Compact { reply, .. } => {
+            let _ = reply.send(Err(error));
+        }
+    }
+}
 
 /// What an actor turns to next.
 pub(super) enum Taken {
@@ -27,6 +66,7 @@ pub(in crate::chat) struct Inbox {
     waiting: VecDeque<ActorMessage>,
     /// Ends when the holder is gone, however that came.
     hold: Option<Receiver<Infallible>>,
+    confirmed: Option<String>,
 }
 
 impl Inbox {
@@ -35,6 +75,7 @@ impl Inbox {
             messages,
             waiting: VecDeque::new(),
             hold: None,
+            confirmed: None,
         }
     }
 
@@ -44,6 +85,7 @@ impl Inbox {
 
     pub(super) fn let_go(&mut self) {
         self.hold = None;
+        self.confirmed = None;
     }
 
     /// Nothing is lost when this is dropped while it waits.
@@ -62,13 +104,14 @@ impl Inbox {
                     // These come from the holder.
                     message @ (ActorMessage::Stop { .. }
                     | ActorMessage::ReopenHeld { .. }
+                    | ActorMessage::SaveDelegation { .. }
                     | ActorMessage::Configure { held: true, .. }) => {
                         return Some(Taken::Message(message));
                     }
                     message => self.waiting.push_back(message),
                 },
                 _ = hold => {
-                    self.hold = None;
+                    self.let_go();
                     return Some(Taken::LetGo);
                 }
             }
@@ -91,6 +134,50 @@ impl Inbox {
 }
 
 impl Actor {
+    /// A task that closed or moved to a terminal while its conversation was held takes nothing any
+    /// more. While a process of before is out of reach nothing is opened, sent or set.
+    pub(super) async fn refuse_old(&mut self, message: ActorMessage) -> Option<ActorMessage> {
+        let task = self.svc.get(&self.id).await;
+        if let Ok(Err(over)) = task.as_ref().map(takes_input) {
+            refuse(message, over.into());
+            return None;
+        }
+        let unknown = task.is_ok_and(|task| {
+            task.chat
+                .is_some_and(|chat| chat.process == ChatProcess::Unknown)
+        });
+        // A conversation that cannot be read says so itself; its summary says unknown too.
+        let unreadable = |error| matches!(error, Fail::Domain(AgentsError::ChatUnreadable {}));
+        if !unknown || self.row().await.is_err_and(unreadable) {
+            return Some(message);
+        }
+        match message {
+            // They are what ends a process of before.
+            message @ (ActorMessage::Reopen { .. }
+            | ActorMessage::Hold { .. }
+            | ActorMessage::SaveDelegation { .. }
+            | ActorMessage::Stop { .. }
+            | ActorMessage::Halt { .. }
+            | ActorMessage::Interrupt {
+                request: InterruptChat { what: InterruptWhat::Everything {}, .. },
+                ..
+            }
+            | ActorMessage::ReopenHeld { .. }
+            // It looks at the generation first.
+            | ActorMessage::Configure { .. }) => Some(message),
+            // What only changes the store.
+            ActorMessage::Queue { ref request, .. }
+                if !matches!(request.change, QueueChange::Resume) =>
+            {
+                Some(message)
+            }
+            message => {
+                refuse(message, AgentsError::OldProcess {}.into());
+                None
+            }
+        }
+    }
+
     pub(super) async fn take_up(&mut self, taken: Taken) {
         match taken {
             Taken::Message(message) => self.handle(message).await,
@@ -103,10 +190,127 @@ impl Actor {
     }
 
     /// Answers once everything the tool said so far is stored.
-    pub(super) async fn hold(&mut self, until: Receiver<Infallible>, reply: Sender<Result<()>>) {
+    pub(super) async fn hold(
+        &mut self,
+        until: Receiver<Infallible>,
+        confirmed: Option<String>,
+        reply: Sender<Result<()>>,
+    ) {
         self.inbox.hold = Some(until);
-        self.commit(true).await;
-        let _ = reply.send(Ok(()));
+        self.inbox.confirmed = confirmed;
+        let _ = reply.send(self.flush_host().await);
+    }
+
+    /// Include buffered host events before deciding what the user is about to end.
+    async fn flush_host(&mut self) -> Result<()> {
+        while let Some(link) = &mut self.link {
+            let Some(entry) = link.client.next().now_or_never() else {
+                break;
+            };
+            self.records(entry).await;
+        }
+        if self.link.is_some() {
+            self.transact::<()>(true, None).await?;
+        }
+        Ok(())
+    }
+
+    /// A hold queues app requests, but the host can still start new work. Drain it
+    /// again if anything arrived during the process scan.
+    pub(super) async fn check_held(&mut self) -> Result<()> {
+        let confirmed = self.inbox.confirmed.clone();
+        self.check_ending(confirmed.as_deref()).await
+    }
+
+    pub(super) async fn check_ending(&mut self, confirmed: Option<&str>) -> Result<()> {
+        loop {
+            self.flush_host().await?;
+            let task = self.svc.get(&self.id).await?;
+            self.svc.check_work(&task, confirmed).await?;
+            let Some(entry) = self
+                .link
+                .as_mut()
+                .and_then(|link| link.client.next().now_or_never())
+            else {
+                return Ok(());
+            };
+            self.records(entry).await;
+        }
+    }
+
+    pub(super) async fn save_delegation(
+        &mut self,
+        save: crate::delegation::settings::Save,
+        stop_running: bool,
+        reply: Sender<Result<()>>,
+    ) {
+        use crate::chat::{fault::Fault, reopen::ReopenFor};
+        let result = async {
+            self.flush_host().await?;
+            let (chat, task) = self.row().await?;
+            if save.reopens(&chat) {
+                save.trust(&self.svc, &task, &chat).await?;
+                self.check_held().await?;
+            }
+            if !self.svc.store_delegation(save, true).await? {
+                return Ok(None);
+            }
+            self.svc.at(Fault::DelegationSaved).await;
+            self.check_held().await?;
+            let (chat, _) = self.row().await?;
+            if chat.record.process == crate::ChatProcess::Off {
+                return Ok(None);
+            }
+            self.reopen_as(ReopenFor::Setting, stop_running)
+                .await
+                .map(Some)
+        }
+        .await;
+        match result {
+            Ok(Some((chat, task))) => {
+                let _ = reply.send(Ok(()));
+                self.svc.at(Fault::ReopenStored).await;
+                self.host(chat, task).await;
+            }
+            other => {
+                let _ = reply.send(other.map(|_| ()));
+            }
+        }
+    }
+
+    /// The same for whoever holds the conversation: what is there is ended. A setting is stored
+    /// before this, so one that cannot be opened for now waits for the user like the daemon's own.
+    pub(super) async fn reopen_held(
+        &mut self,
+        why: crate::chat::reopen::ReopenFor,
+        stop_running: bool,
+        reply: Sender<Result<()>>,
+    ) {
+        use crate::chat::{fault::Fault, reopen::ReopenFor};
+        let staged = self.staged.is_some();
+        let raised = match self.may_reopen(None, why).await {
+            Ok(_) => self.reopen_as(why, stop_running).await,
+            Err(error) => Err(error),
+        };
+        match raised {
+            Ok((chat, task)) => {
+                let _ = reply.send(Ok(()));
+                self.svc.at(Fault::ReopenStored).await;
+                self.host(chat, task).await;
+            }
+            Err(error)
+                if why == ReopenFor::Setting
+                    && !staged
+                    && !matches!(error, Fail::Domain(AgentsError::WorkRunning { .. })) =>
+            {
+                self.log_failure(&error);
+                self.put_off().await;
+                let _ = reply.send(Ok(()));
+            }
+            Err(error) => {
+                let _ = reply.send(Err(error));
+            }
+        }
     }
 
     /// Ends the tool because the user ends the task, and stops what waits. A host that takes no
@@ -147,35 +351,5 @@ impl Actor {
             })
             .await?;
         Ok(())
-    }
-}
-
-/// Answers a message that nothing is done for.
-pub(super) fn refuse(message: ActorMessage, error: Fail<AgentsError>) {
-    match message {
-        ActorMessage::Launch { reply, .. }
-        | ActorMessage::Hold { reply, .. }
-        | ActorMessage::Stop { reply }
-        | ActorMessage::Halt { reply }
-        | ActorMessage::ReopenHeld { reply, .. }
-        | ActorMessage::Respond { reply, .. }
-        | ActorMessage::Interrupt { reply, .. } => {
-            let _ = reply.send(Err(error));
-        }
-        ActorMessage::Reopen { reply, .. } => {
-            let _ = reply.send(Err(error));
-        }
-        ActorMessage::Submit { reply, .. } => {
-            let _ = reply.send(Err(error));
-        }
-        ActorMessage::Queue { reply, .. } => {
-            let _ = reply.send(Err(error));
-        }
-        ActorMessage::Configure { reply, .. } => {
-            let _ = reply.send(Err(error));
-        }
-        ActorMessage::Compact { reply, .. } => {
-            let _ = reply.send(Err(error));
-        }
     }
 }

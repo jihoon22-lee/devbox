@@ -283,20 +283,14 @@ pub(super) struct ChildCheck {
 }
 
 impl AgentsService {
-    /// A request can carry the answer to just one of several questions. Use any
-    /// answer already kept before looking at the one that came with this request.
+    /// An answer to one of several questions applies only to its own digest.
     pub(crate) async fn trust_or_ask(
         &self,
         open: ToOpen<'_>,
         answer: Option<&TrustAnswer>,
     ) -> Result<Trust> {
-        let trust = self.folder_trust(open, None, false).await?;
-        match (&trust, answer) {
-            (Trust::Ask(question), Some(answer)) if question.digest == answer.digest => {
-                self.folder_trust(open, Some(answer.clone()), false).await
-            }
-            _ => Ok(trust),
-        }
+        let found = self.settings_files(adapter::tool(open.family), &open).await?;
+        self.decide_trust(open, found, answer.cloned(), false, true).await
     }
 
     /// Whether the tool can be opened as `open` says. An `answer` counts when its digest is that
@@ -311,7 +305,7 @@ impl AgentsService {
         let found = self
             .settings_files(adapter::tool(open.family), &open)
             .await?;
-        self.decide_trust(open, found, answer, ask_again).await
+        self.decide_trust(open, found, answer, ask_again, false).await
     }
 
     async fn decide_trust(
@@ -320,6 +314,7 @@ impl AgentsService {
         found: Found,
         answer: Option<TrustAnswer>,
         ask_again: bool,
+        multiple: bool,
     ) -> Result<Trust> {
         let tool = adapter::tool(open.family);
         let name = open.answered_for()?;
@@ -332,6 +327,7 @@ impl AgentsService {
             FolderSettings::NotAsked
         } else {
             let digest = found.digest(&name)?;
+            let answer = answer.filter(|a| !multiple || a.digest == digest);
             let choice = match answer {
                 Some(answer) if answer.digest != digest => None,
                 Some(answer) => {
@@ -383,11 +379,11 @@ impl AgentsService {
                 }
             }
         };
-        let shown = found.files.files;
+        let shown = &found.files.files;
         // The folder's settings or the command can override a permission. Looked at here alone:
         // of its many callers one would forget it.
         if let Some(chosen) = open.permission {
-            let offered = tool.permissions(settings, &shown, open.command);
+            let offered = tool.permissions(settings, shown, open.command);
             if open.family == Family::OpenCode
                 && found.files.note.as_deref() == Some(adapter::opencode::MOVED)
                 || !offered.iter().any(|choice| choice.value == chosen)
@@ -397,18 +393,25 @@ impl AgentsService {
         }
         if let Some(given) = given {
             let answer = FolderAnswer {
-                inode: found.id,
+                inode: found.id.clone(),
                 answer: given,
-                files: found.names,
+                files: found.names.clone(),
             };
-            self.db
-                .write(move |tx| chats::put_folder_answer(tx, &name, &found.owner, answer))
+            let owner = found.owner.clone();
+            let tool = name.clone();
+            let (saved, _) = self
+                .db
+                .write(move |tx| chats::answer_folder(tx, &tool, &owner, answer, multiple))
                 .await
                 .internal("store a folder's answer")?;
+            if !saved {
+                let digest = found.digest(&name)?;
+                return Ok(Trust::Ask(found.question(digest)));
+            }
         }
         Ok(Trust::Ready {
             settings,
-            shown,
+            shown: found.files.files,
             once,
         })
     }
@@ -454,6 +457,19 @@ impl AgentsService {
         ask_again: bool,
         last: bool,
     ) -> Result<Trust> {
+        self.task_answer((task, original), work, permission, answer, Some((ask_again, last)))
+            .await
+    }
+
+    /// With several questions the supplied answer may belong to a target.
+    pub(crate) async fn task_answer(
+        &self,
+        (task, original): (&AgentTask, &str),
+        work: &Path,
+        permission: Option<&str>,
+        answer: Option<TrustAnswer>,
+        ask_again: Option<(bool, bool)>,
+    ) -> Result<Trust> {
         let (profile, family) = self.chat_profile(task, original)?;
         // A changed profile must not cost the user a running conversation.
         if super::launch::unusable(family, &profile.command).is_some() {
@@ -486,9 +502,10 @@ impl AgentsService {
             permission,
         };
         let found = self.settings_files(adapter::tool(family), &open).await?;
+        let (again, last) = ask_again.unwrap_or_default();
         // A durable answer may have changed since admission. Only replay a one-time answer.
         let answer = answer.filter(|_| !last || found.files.ask_each_time);
-        self.decide_trust(open, found, answer, ask_again).await
+        self.decide_trust(open, found, answer, again, ask_again.is_none()).await
     }
 
     /// The seat owns the original confirmation. Switching delegation off or

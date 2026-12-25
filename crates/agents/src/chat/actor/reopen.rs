@@ -225,39 +225,13 @@ impl Actor {
         }
     }
 
-    /// The same for whoever holds the conversation: what is there is ended. A setting is stored
-    /// before this, so one that cannot be opened for now waits for the user like the daemon's own.
-    pub(super) async fn reopen_held(
-        &mut self,
-        why: ReopenFor,
-        stop_running: bool,
-        reply: oneshot::Sender<Result<()>>,
-    ) {
-        let staged = self.staged.is_some();
-        let raised = match self.may_reopen(None, why).await {
-            Ok(_) => self.reopen_as(why, stop_running).await,
-            Err(error) => Err(error),
-        };
-        match raised {
-            Ok((chat, task)) => {
-                let _ = reply.send(Ok(()));
-                self.svc.at(Fault::ReopenStored).await;
-                self.host(chat, task).await;
-            }
-            Err(error) if why == ReopenFor::Setting && !staged => {
-                self.log_failure(&error);
-                self.put_off().await;
-                let _ = reply.send(Ok(()));
-            }
-            Err(error) => {
-                let _ = reply.send(Err(error));
-            }
-        }
-    }
-
     /// Every refusal but of what still runs, and whether a tool has to be ended first.
     /// `generation` is the one the user saw.
-    async fn may_reopen(&mut self, generation: Option<u32>, why: ReopenFor) -> Result<bool> {
+    pub(super) async fn may_reopen(
+        &mut self,
+        generation: Option<u32>,
+        why: ReopenFor,
+    ) -> Result<bool> {
         // The table reads what the tool told so far.
         if self.link.is_some() {
             self.commit(true).await;
@@ -349,6 +323,9 @@ impl Actor {
             }
         }
         if let Err(error) = self.end_tool().await {
+            if matches!(error, Fail::Domain(AgentsError::WorkRunning { .. })) {
+                return Err(error);
+            }
             self.log_failure(&error);
             return Err(AgentsError::OldProcess {}.into());
         }

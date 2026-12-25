@@ -8,7 +8,7 @@ use crate::{
     AgentMode, AgentTask, AgentsError, AgentsService, ChatProcess, GetAgent, TaskRef, TrustAnswer,
     chat::{
         ChatWrite,
-        reopen::ReopenFor,
+        fault::Fault,
         store::{self as chats, ChatRow, ReadChat},
     },
     profile,
@@ -238,7 +238,7 @@ fn permission_text(svc: &AgentsService, target: &StoredPair) -> Option<(String, 
 }
 
 fn step(svc: &AgentsService, task: &AgentTask, chat: &ChatRow) -> Option<Rights> {
-    let offers = svc.chat_profile(task).ok();
+    let offers = svc.chat_profile(task, &chat.record.tool).ok();
     let record = &chat.record;
     let (_, family) = offers.as_ref()?;
     if Some(*family) != named_family(&record.tool) {
@@ -283,8 +283,20 @@ fn basis(
     if super::is_child(tx, task).internal("check delegation owner")? {
         return Err(AgentsError::DelegationChild {}.into());
     }
-    let row = store::delegation(tx, &task.id).internal("read delegation settings")?;
-    let version = row.as_ref().map_or(0, |r| r.version);
+    let (row, version) = if p.enabled {
+        let row = store::delegation(tx, &task.id).internal("read delegation settings")?;
+        let version = row.as_ref().map_or(0, |r| r.version);
+        (row, version)
+    } else {
+        let version = tx
+            .query_row(
+                "SELECT coalesce((SELECT version FROM agents_delegation WHERE parent=?1),0)",
+                [&task.id],
+                |r| r.get(0),
+            )
+            .internal("read delegation version")?;
+        (None, version)
+    };
     if version != p.version {
         return Err(AgentsError::DelegationChanged { version }.into());
     }
@@ -311,12 +323,7 @@ fn basis(
         return Err(AgentsError::DelegationEmpty {}.into());
     }
     let step = step(svc, task, chat).ok_or(AgentsError::DelegationStep {})?;
-    let reopen = record.process != ChatProcess::Off
-        && record
-            .open
-            .as_ref()
-            .and_then(|o| o.delegate.as_ref())
-            .is_none();
+    let reopen = reopens(chat);
     let busy = reopen
         && (record.process != ChatProcess::On
             || record.turn.is_some()
@@ -335,6 +342,58 @@ fn basis(
         reopen,
         busy,
     })
+}
+
+fn reopens(chat: &ChatRow) -> bool {
+    chat.record.process != ChatProcess::Off
+        && chat
+            .record
+            .open
+            .as_ref()
+            .and_then(|o| o.delegate.as_ref())
+            .is_none()
+}
+
+/// Target inspection can take time. The actor checks these assumptions in
+/// the save itself and only that write decides whether it needs a new host.
+pub(crate) struct Save {
+    request: SetDelegation,
+    inspected: Option<Inspected>,
+}
+
+struct Inspected {
+    folder: String,
+    step: Rights,
+    stored: Stored,
+}
+
+impl Save {
+    pub(crate) fn reopens(&self, chat: &ChatRow) -> bool {
+        self.request.enabled && reopens(chat)
+    }
+
+    pub(crate) async fn trust(
+        &self,
+        svc: &AgentsService,
+        task: &AgentTask,
+        chat: &ChatRow,
+    ) -> Result<()> {
+        let folder = tokio::fs::canonicalize(&task.workdir).await.map_err(|_| {
+            AgentsError::FolderInvalid {
+                path: task.workdir.clone(),
+            }
+        })?;
+        svc.task_answer(
+            (task, &chat.record.tool),
+            &folder,
+            chat.record.chosen.permission.as_deref(),
+            self.request.trust.clone(),
+            None,
+        )
+        .await?
+        .used()?;
+        Ok(())
+    }
 }
 
 impl AgentsService {
@@ -376,6 +435,18 @@ impl AgentsService {
     }
 
     pub async fn set_delegation(self: &Arc<Self>, p: SetDelegation) -> Result<Delegation> {
+        let id = p.id.clone();
+        if !p.enabled {
+            self.store_delegation(
+                Save {
+                    request: p,
+                    inspected: None,
+                },
+                false,
+            )
+            .await?;
+            return self.delegation(GetAgent { id }).await;
+        }
         let svc = self.clone();
         let request = p.clone();
         let (task, before) = self
@@ -399,45 +470,72 @@ impl AgentsService {
             })
             .await
             .internal("read delegation owner")??;
-        let stored = match before.step {
-            Some(step) => Some(
-                self.prepare_targets(
-                    &p.pairs,
-                    before.row.as_ref(),
-                    step,
-                    Some(Path::new(&task.workdir)),
-                    p.trust.as_ref(),
-                )
-                .await?,
-            ),
-            None => None,
+        self.at(Fault::DelegationRead).await;
+        let step = before.step.ok_or(AgentsError::DelegationStep {})?;
+        let stored = self
+            .prepare_targets(
+                &p.pairs,
+                before.row.as_ref(),
+                step,
+                Some(Path::new(&task.workdir)),
+                p.trust.as_ref(),
+            )
+            .await?;
+        let inspected = Inspected {
+            folder: task.workdir.clone(),
+            step,
+            stored,
         };
-        if before.busy {
-            return Err(AgentsError::TurnRunning {}.into());
+        let save = Save {
+            request: p,
+            inspected: Some(inspected),
+        };
+        if before.reopen && !before.busy {
+            // Check the live parent's own question and work before attachment
+            // can settle a missing host and lose what it last reported.
+            let parent = id.clone();
+            let current = self
+                .db
+                .read(move |tx| chats::read(tx, &parent))
+                .await
+                .internal("read parent")?;
+            if let ReadChat::Found(chat) = current
+                && save.reopens(&chat)
+            {
+                save.trust(self, &task, &chat).await?;
+                let p = &save.request;
+                let confirmed = p.confirmed.as_deref().filter(|_| p.stop_running);
+                let stop = self.may_end(&task, confirmed).await?;
+                let held = self.hold_chat(&task, stop, confirmed).await?;
+                self.at(Fault::DelegationHeld).await;
+                held.save_delegation(save).await?;
+                return self.delegation(GetAgent { id }).await;
+            }
         }
-        let hold = if before.reopen {
-            // Attaching to a missing host can clear its last list of background work.
-            // Name that work first. The hold checks again after the actor has caught up.
-            let confirmed = p.confirmed.as_deref().filter(|_| p.stop_running);
-            let stop = self.may_end(&task, confirmed).await?;
-            Some(self.hold_chat(&task, stop, confirmed).await?)
-        } else {
-            None
-        };
-        let folder = task.workdir.clone();
+        self.store_delegation(save, false).await?;
+        self.delegation(GetAgent { id }).await
+    }
+
+    pub(crate) async fn store_delegation(self: &Arc<Self>, save: Save, held: bool) -> Result<bool> {
+        let p = save.request;
         let id = p.id.clone();
         let svc = self.clone();
         let written = self
             .chat_write(&id, p.generation, move |tx, chat, task| {
-                // A turn or a competing edit may have started while looking at the targets.
                 let now = basis(&svc, tx, task, chat, &p)?;
-                if now.busy || now.reopen && !before.reopen {
+                if now.busy || now.reopen && !held {
                     return Err(AgentsError::TurnRunning {}.into());
                 }
-                if let Some(stored) = stored {
-                    if now.step != before.step || task.workdir != folder {
+                if let Some(Inspected {
+                    folder,
+                    step,
+                    stored,
+                }) = save.inspected
+                {
+                    if now.step != Some(step) || task.workdir != folder {
                         return Err(AgentsError::DelegationChanged { version: p.version }.into());
                     }
+                    stored.check_parents(&p.pairs, task, chat)?;
                     if now.row.is_some() {
                         let body = serde_json::to_string(&stored).internal("encode delegation")?;
                         tx.execute(
@@ -453,12 +551,12 @@ impl AgentsService {
                 } else {
                     disable(tx, chat).internal("disable delegation")?;
                 }
-                Snapshot::read(&svc, tx, task).internal("read changed delegation")
+                Ok(now.reopen)
             })
             .await?;
-        let snapshot = match written {
-            ChatWrite::Done(snapshot) => snapshot,
-            ChatWrite::Unreadable => return Err(AgentsError::ChatUnreadable {}.into()),
+        match written {
+            ChatWrite::Done(reopen) => Ok(reopen),
+            ChatWrite::Unreadable => Err(AgentsError::ChatUnreadable {}.into()),
             ChatWrite::Over => {
                 let current = self.get(&id).await?;
                 if current.state == AgentState::Closed {
@@ -467,16 +565,12 @@ impl AgentsService {
                     }
                     .into());
                 }
-                return Err(AgentsError::ChatChanged {
+                Err(AgentsError::ChatChanged {
                     generation: current.chat.map_or(0, |c| c.generation),
                 }
-                .into());
+                .into())
             }
-            ChatWrite::Panicked => return Err(Fail::Internal("change delegation panicked".into())),
-        };
-        if let Some(held) = hold {
-            held.reopen(ReopenFor::Setting).await?;
+            ChatWrite::Panicked => Err(Fail::Internal("change delegation panicked".into())),
         }
-        Ok(snapshot.show(self).await)
     }
 }

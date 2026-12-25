@@ -39,6 +39,25 @@ fn problem(name: &str, (reason, error): (Recheck, Fail<AgentsError>)) -> Fail<Ag
 }
 
 impl Stored {
+    /// A live host can still be working where this generation opened, even
+    /// when the task's saved path now points to another folder.
+    pub(super) fn check_parents(
+        &self,
+        choices: &[PairChoice],
+        task: &crate::AgentTask,
+        chat: &crate::chat::store::ChatRow,
+    ) -> std::result::Result<(), AgentsError> {
+        for (target, choice) in self.pairs.iter().zip(choices) {
+            if choice.confirm {
+                shared(target, Path::new(&task.workdir))?;
+                if chat.record.process != crate::ChatProcess::Off {
+                    shared(target, Path::new(&chat.record.folder))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn check_shared(&self, parent: &Path) -> std::result::Result<(), AgentsError> {
         self.pairs
             .iter()
@@ -52,7 +71,8 @@ fn shared(target: &StoredPair, parent: &Path) -> std::result::Result<(), AgentsE
     if matches!(pair.place, PairPlace::Folder { .. })
         && pair.step > Rights::Reads
         && !pair.shared
-        && (path.starts_with(parent) || parent.starts_with(path))
+        && (!devbox_harness::settings_hash::same_folder(path, &target.seen.folder_id)
+            || super::workers::overlap(path, parent))
     {
         return Err(invalid(&pair.name, PairProblem::Shared));
     }
@@ -73,6 +93,7 @@ impl AgentsService {
         }
         let mut next = old.map_or(1, |row| row.stored.next);
         let mut pairs = Vec::<StoredPair>::new();
+        let mut submitted = std::collections::HashSet::new();
         for choice in choices {
             let name = &choice.name;
             if name.trim().is_empty()
@@ -91,7 +112,7 @@ impl AgentsService {
                 ),
                 None => None,
             };
-            if pairs.iter().any(|t| Some(&t.pair.id) == choice.id.as_ref()) {
+            if choice.id.as_ref().is_some_and(|id| !submitted.insert(id)) {
                 return Err(AgentsError::InvalidInput.into());
             }
             if !choice.confirm {
@@ -120,8 +141,19 @@ impl AgentsService {
                 return Err(invalid(name, PairProblem::Wider).into());
             }
             let id = match prior {
-                Some(saved) => saved.pair.id.clone(),
-                None => {
+                Some(saved)
+                    if !saved.unknown()
+                        && saved.seen == seen
+                        && saved.pair.profile == choice.profile
+                        && saved.pair.settings == choice.settings
+                        && saved.pair.place == choice.place
+                        && saved.pair.shared == choice.shared
+                        && saved.pair.step == step
+                        && saved.pair.cap == cap =>
+                {
+                    saved.pair.id.clone()
+                }
+                _ => {
                     let id = format!("t{next}");
                     next = next.checked_add(1).ok_or(AgentsError::InvalidInput)?;
                     id

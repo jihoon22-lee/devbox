@@ -20,16 +20,19 @@ use tokio::{
 impl Actor {
     /// Ends the tool: a failed start, a reopening, an ending and one that nobody uses.
     pub(super) async fn end_tool(&mut self) -> Result<()> {
-        let Some(link) = &self.link else {
+        if !self.inbox.held() && self.link.is_none() {
+            return Ok(());
+        }
+        let before = self.process().await;
+        if self.inbox.held() {
+            self.check_held().await?;
+        }
+        let Some(link) = &mut self.link else {
             return Ok(());
         };
         if link.ending || link.over {
             return Ok(());
         }
-        let before = self.process().await;
-        let Some(link) = &mut self.link else {
-            return Ok(());
-        };
         link.open_failed = false;
         link.open_until = None;
         link.ending = true;

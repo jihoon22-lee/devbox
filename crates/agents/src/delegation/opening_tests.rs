@@ -278,10 +278,19 @@ async fn off_returns_only_held_seats_and_on_reuses_the_opening() {
     let (f, dir) = parent("narrow").await;
     switch(&f, &dir, true).await;
     assert!(opened(&f, "original", "1.0.0").await.is_empty());
+    f.chat("bound", AgentState::Running).await;
+    f.write("bound", |_, chat, task| {
+        task.delegated_by = Some("p".into());
+        chat.record.turn = Some(turn());
+        Ok(())
+    })
+    .await;
     f.write("p", |tx, chat, _| {
         chat.record.turn = Some(turn());
         tx.execute_batch(
             "UPDATE agents_lines SET used=2;
+            INSERT INTO agents_children(parent,number,line,state,task,request,body)
+            SELECT 'p',2,line,'bound','bound','two','{}' FROM agents_lines;
             INSERT INTO agents_children(parent,number,line,state,request,body)
             SELECT 'p',1,line,'held','one','{}' FROM agents_lines;",
         )?;
@@ -294,11 +303,30 @@ async fn off_returns_only_held_seats_and_on_reuses_the_opening() {
     let off = f.svc.set_delegation(p).await.expect("off");
     assert_eq!(off.used, 1);
     assert!(!off.enabled);
+    bound_survives(&f).await;
     denied(&f.svc, "p").await;
     let mut p = request(vec![choice(&dir, "claude", "default")]);
     p.version = 2;
     let on = f.svc.set_delegation(p).await.expect("on");
+    bound_survives(&f).await;
     assert_eq!(on.used, 1);
     assert!(on.enabled);
     assert_eq!(f.row("p").await.generation, 1);
 }
+
+async fn bound_survives(f: &Fixture) {
+    f.write("bound", |tx, chat, task| {
+        assert_eq!(task.state, AgentState::Running);
+        assert!(chat.record.turn.is_some());
+        assert!(
+            tx.prepare("SELECT 1 FROM agents_children WHERE state='bound' AND task='bound'")?
+                .exists([])?
+        );
+        assert!(crate::delegation::seats::busy(tx, "bound")?);
+        Ok(())
+    })
+    .await;
+}
+
+#[path = "revision_tests.rs"]
+mod revision_tests;

@@ -382,6 +382,17 @@ async fn a_resting_child_waits_for_the_folder() {
 }
 
 pub(super) async fn editing(f: &Fixture) {
+    // Other workers need distinct, resolvable folders for an identity check.
+    for id in ["a", "b", "c", "p"] {
+        let dir = f.svc.paths.home.join(id);
+        std::fs::create_dir_all(&dir).expect("folder");
+        f.write(id, move |_, chat, task| {
+            task.workdir = dir.display().to_string();
+            chat.record.folder = task.workdir.clone();
+            Ok(())
+        })
+        .await;
+    }
     let folder = f.task("a").await.workdir;
     let pair = StoredPair::new(
         DelegationPair {

@@ -472,6 +472,31 @@ pub(super) fn folder_answer(
     }))
 }
 
+/// Two windows answered the same question differently. Invalidate that
+/// answer and ask afresh, so the next explicit choice can resolve the conflict.
+pub(super) fn answer_folder(
+    tx: &Transaction<'_>,
+    tool: &str,
+    path: &str,
+    now: FolderAnswer,
+    multiple: bool,
+) -> rusqlite::Result<bool> {
+    if multiple
+        && let Some(saved) = folder_answer(tx, tool, path)?
+        && saved.inode == now.inode
+        && saved.files == now.files
+        && saved.answer != now.answer
+    {
+        tx.execute(
+            "DELETE FROM agents_folder_trust WHERE tool=?1 AND path=?2",
+            [tool, path],
+        )?;
+        return Ok(false);
+    }
+    put_folder_answer(tx, tool, path, now)?;
+    Ok(true)
+}
+
 /// Not a write of a conversation: at a start there is none yet, and the answer is for every task
 /// in the folder. Files that were allowed before stay allowed: a project's folder and its work
 /// folders would ask in turns otherwise.

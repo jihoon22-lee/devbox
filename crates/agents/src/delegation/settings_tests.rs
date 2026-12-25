@@ -337,11 +337,24 @@ async fn two_windows_change_it() {
     f.svc.set_delegation(p.clone()).await.expect("enable");
     p.version = 1;
     p.pairs[0].name = "first".into();
-    f.svc.set_delegation(p.clone()).await.expect("first edit");
+    let launch = |p| {
+        let svc = f.svc.clone();
+        tokio::spawn(async move { svc.set_delegation(p).await })
+    };
+    let point = crate::chat::fault::Fault::DelegationRead;
+    let first = f.svc.gate.stop(point);
+    let one = launch(p.clone());
+    first.reached().await;
+    let second = f.svc.gate.stop(point);
     p.pairs[0].name = "second".into();
+    let two = launch(p);
+    second.reached().await;
+    first.release();
+    one.await.expect("first window").expect("first edit");
+    second.release();
     assert!(matches!(
-        refused(&f, p).await,
-        AgentsError::DelegationChanged { version: 2 }
+        two.await.expect("second window"),
+        Err(Fail::Domain(AgentsError::DelegationChanged { version: 2 }))
     ));
     assert_eq!(read(&f).await.pairs[0].pair.name, "first");
 }

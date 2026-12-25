@@ -39,7 +39,7 @@ async fn soon<T>(what: impl Future<Output = T>) -> T {
 }
 
 /// The host of a conversation, played by the test.
-pub(super) struct Host {
+pub(crate) struct Host {
     /// What it was given for the tool.
     pub(super) lines: mpsc::UnboundedReceiver<String>,
     says: mpsc::UnboundedSender<(FromHost, Vec<u8>)>,
@@ -47,7 +47,7 @@ pub(super) struct Host {
 
 impl Host {
     /// Its tool says one event, as record `seq`.
-    pub(super) fn say(&self, seq: u64, kind: &str, value: &str) {
+    pub(crate) fn say(&self, seq: u64, kind: &str, value: &str) {
         let line = (entry(seq, Entry::Out), said(kind, value));
         assert!(self.says.send(line).is_ok());
     }
@@ -146,6 +146,14 @@ pub(super) async fn conversation(
 
 /// Connects it to a host whose tool is open, or still opens.
 pub(super) async fn hosted(f: &Fixture, actor: &mut Actor, opened: bool, ends: bool) -> Host {
+    let host = scripted(f, "a", opened, ends).await;
+    actor.attach(&Scopes::NotAsked).await;
+    assert!(actor.link.is_some(), "connected");
+    host
+}
+
+/// A host for a service test that lets the real actor attach on the first request.
+pub(crate) async fn scripted(f: &Fixture, id: &str, opened: bool, ends: bool) -> Host {
     let open = Open {
         generation: 1,
         ..Default::default()
@@ -163,16 +171,20 @@ pub(super) async fn hosted(f: &Fixture, actor: &mut Actor, opened: bool, ends: b
         });
     }
     let saved = adapter.save();
-    f.write("a", move |tx, chat, _| {
+    f.write(id, move |tx, chat, _| {
         chat.adapter = Some(saved);
         chat.record.open = Some(open);
         chats::update(tx, chat)
     })
     .await;
-    let host = host(&actor.target(1), ends);
-    actor.attach(&Scopes::NotAsked).await;
-    assert!(actor.link.is_some(), "connected");
-    host
+    host(
+        &HostTarget {
+            task: id.into(),
+            generation: 1,
+            socket: f.svc.paths.agent_socket(id, 1),
+        },
+        ends,
+    )
 }
 
 /// A line of the scripted tool.

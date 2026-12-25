@@ -9,7 +9,6 @@ use super::{
 use crate::{
     chat::{
         apply::{Change, apply_then},
-        conversation::features_of,
         fault::Fault,
         idle::unrested,
         model::{ChatProcess, InstructionState},
@@ -26,7 +25,7 @@ use crate::{
 };
 use devbox_core::log::place_only;
 use devbox_harness::{
-    adapter::{ChatFeatures, Command, Event, ProcessStep},
+    adapter::{Command, Event, ProcessStep},
     client::Received,
     model::text::clean,
     wire::{Entry, ToHost},
@@ -178,12 +177,6 @@ impl AgentsService {
 }
 
 impl Actor {
-    pub(super) async fn features(&mut self) -> Result<ChatFeatures> {
-        let (chat, task) = self.row().await?;
-        self.svc.chat_profile(&task, &chat.record.tool)?;
-        Ok(features_of(&chat.record))
-    }
-
     /// Takes in what has arrived and stores it, at once unless it is added text alone.
     pub(super) async fn records(&mut self, first: Option<Received>) {
         if self.link.is_none() {

@@ -8,7 +8,7 @@ mod folder;
 mod hold;
 mod idle;
 #[cfg(test)]
-mod idle_tests;
+pub(crate) mod idle_tests;
 mod instruct;
 mod link;
 mod records;
@@ -33,12 +33,12 @@ pub(super) use records::{Ask, Sends};
 use super::{
     alone::Turn,
     apply::{Change, apply},
+    conversation::features_of,
     launch::{LaunchError, TAKE_OVER},
     model::*,
     reopen::ReopenFor,
     restore::Found,
     store::{self as chats, ChatRow, ReadChat},
-    takes_input,
     wire::{CompactChat, ConfigureChat},
 };
 use crate::{
@@ -46,7 +46,7 @@ use crate::{
     service::{AgentsService, Result, now_ms},
 };
 use devbox_harness::{
-    adapter::{self, Input},
+    adapter::{self, ChatFeatures, Input},
     client::{HostClient, HostTarget},
 };
 use devbox_protocol::{Fail, Internal};
@@ -86,9 +86,15 @@ pub(crate) enum ActorMessage {
         request: ReopenChat,
         reply: oneshot::Sender<Result<Option<AgentTask>>>,
     },
-    /// Everything but the next two waits from now on, until the sender of `until` is gone.
+    /// Only messages of the holder go through until the sender is gone.
     Hold {
         until: oneshot::Receiver<Infallible>,
+        confirmed: Option<String>,
+        reply: oneshot::Sender<Result<()>>,
+    },
+    SaveDelegation {
+        save: Box<crate::delegation::settings::Save>,
+        stop_running: bool,
         reply: oneshot::Sender<Result<()>>,
     },
     Halt {
@@ -290,47 +296,10 @@ impl Actor {
         }
     }
 
-    /// A task that closed or moved to a terminal while its conversation was held takes nothing any
-    /// more. While a process of before is out of reach nothing is opened, sent or set.
-    async fn refuse_old(&mut self, message: ActorMessage) -> Option<ActorMessage> {
-        let task = self.svc.get(&self.id).await;
-        if let Ok(Err(over)) = task.as_ref().map(takes_input) {
-            refuse(message, over.into());
-            return None;
-        }
-        let unknown = task.is_ok_and(|task| {
-            task.chat
-                .is_some_and(|chat| chat.process == ChatProcess::Unknown)
-        });
-        // A conversation that cannot be read says so itself; its summary says unknown too.
-        let unreadable = |error| matches!(error, Fail::Domain(AgentsError::ChatUnreadable {}));
-        if !unknown || self.row().await.is_err_and(unreadable) {
-            return Some(message);
-        }
-        match message {
-            // They are what ends a process of before.
-            message @ (ActorMessage::Reopen { .. }
-            | ActorMessage::Hold { .. }
-            | ActorMessage::Stop { .. }
-            | ActorMessage::Halt { .. }
-            | ActorMessage::Interrupt {
-                request: InterruptChat { what: InterruptWhat::Everything {}, .. },
-                ..
-            }
-            | ActorMessage::ReopenHeld { .. }
-            // It looks at the generation first.
-            | ActorMessage::Configure { .. }) => Some(message),
-            // What only changes the store.
-            ActorMessage::Queue { ref request, .. }
-                if !matches!(request.change, QueueChange::Resume) =>
-            {
-                Some(message)
-            }
-            message => {
-                refuse(message, AgentsError::OldProcess {}.into());
-                None
-            }
-        }
+    async fn features(&mut self) -> Result<ChatFeatures> {
+        let (chat, task) = self.row().await?;
+        self.svc.chat_profile(&task, &chat.record.tool)?;
+        Ok(features_of(&chat.record))
     }
 
     async fn handle(&mut self, message: ActorMessage) {
@@ -355,10 +324,19 @@ impl Actor {
                 self.start(reply).await;
             }
             ActorMessage::Reopen { request, reply } => self.reopen(request, reply).await,
-            ActorMessage::Hold { until, reply } => self.hold(until, reply).await,
             ActorMessage::Halt { reply } => {
                 let _ = reply.send(self.asked(Ask::halt()).await);
             }
+            ActorMessage::Hold {
+                until,
+                confirmed,
+                reply,
+            } => self.hold(until, confirmed, reply).await,
+            ActorMessage::SaveDelegation {
+                save,
+                stop_running,
+                reply,
+            } => self.save_delegation(*save, stop_running, reply).await,
             ActorMessage::Stop { reply } => {
                 let _ = reply.send(self.stop().await);
             }
