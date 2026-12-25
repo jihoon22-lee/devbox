@@ -94,7 +94,7 @@ pub(super) enum Failed {
         run_id: String,
     },
     /// A schedule's last claim failed (its run may be listed as a `Scheduled` run).
-    Schedule { id: String },
+    Schedule { id: String, run_id: Option<String> },
 }
 #[derive(Debug, Clone)]
 pub(super) struct Failure {
@@ -274,18 +274,16 @@ pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -
         .filter(|f| day.contains(f.at_ms))
         .collect();
     // A failed scheduled run already stands for its schedule's failed claim.
-    let ran: Vec<Option<&str>> = failures
+    let ran: std::collections::HashSet<_> = failures
         .iter()
-        .filter(|f| {
-            matches!(
-                f.what,
-                Failed::Run {
-                    kind: RunKind::Scheduled,
-                    ..
-                }
-            )
+        .filter_map(|f| match &f.what {
+            Failed::Run {
+                kind: RunKind::Scheduled,
+                run_id,
+                ..
+            } => Some((f.project_id.as_deref(), run_id.as_str())),
+            _ => None,
         })
-        .map(|f| f.project_id.as_deref())
         .collect();
     let mut out = String::new();
     let activity = src.activity_ms(day).await?;
@@ -352,8 +350,13 @@ pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -
                 devbox_link(DevboxLink::Run, run_id, &clean(id)),
                 kind(*k)
             )),
-            Failed::Schedule { .. } if ran.contains(&f.project_id.as_deref()) => None,
-            Failed::Schedule { id } => Some(format!("{}: 예약 {}", clean(&f.project), clean(id))),
+            Failed::Schedule {
+                run_id: Some(run_id),
+                ..
+            } if ran.contains(&(f.project_id.as_deref(), run_id.as_str())) => None,
+            Failed::Schedule { id, .. } => {
+                Some(format!("{}: 예약 {}", clean(&f.project), clean(id)))
+            }
         })
         .collect();
     section(&mut out, "실패한 실행·예약", failure_lines);

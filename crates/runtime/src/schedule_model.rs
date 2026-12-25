@@ -77,6 +77,10 @@ pub struct SchedulePreviewed {
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct ScheduleLast {
+    /// Used locally to deduplicate the daily note. Preserve the 1.0.5 wire shape.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub run_id: Option<String>,
     pub at: String,
     pub result: ScheduleOutcome,
 }

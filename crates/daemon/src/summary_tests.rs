@@ -194,7 +194,10 @@ async fn failed_runs_and_schedules_of_the_day_are_listed_once() {
         id: id.into(),
         run_id: format!("r{}", id.len()),
     };
-    let schedule = |id: &str| Failed::Schedule { id: id.into() };
+    let schedule = |id: &str| Failed::Schedule {
+        id: id.into(),
+        run_id: (id == "nightly").then(|| "r11".into()),
+    };
     let fake = Fake {
         failures: vec![
             failure(
@@ -476,6 +479,7 @@ fn run(project: &str, def: &str, id: &str, state: RunState, ended: Option<&str>)
         pid: None,
         port: None,
         attempt_id: None,
+        graph_fingerprint: None,
         agent_id: None,
         windows: None,
     }
@@ -602,7 +606,7 @@ async fn the_day_summary_names_personal_failures() {
     let services = crate::build_services_for_test(home.path());
     let ended = at("2026-10-21T15:00:00+09:00");
     let body = serde_json::json!({"run":{"id":"own","projectId":null,"defId":"backup",
-        "kind":"task","state":"failed","exit":null,"startedMs":ended,"endedMs":ended,
+        "kind":"scheduled","state":"failed","exit":null,"startedMs":ended,"endedMs":ended,
         "restarts":0,"unit":"devbox-test-own.service","ready":false,"pid":null,"port":null,
         "attemptId":null},"restart":"no","start_limit":null,"worktree":null,
         "start_limit_notified":false})
@@ -620,6 +624,8 @@ async fn the_day_summary_names_personal_failures() {
     // Its folder is gone at the due time: the schedule fails before it has a run.
     let folder = home.path().canonicalize().expect("owned folder");
     for def in [
+        serde_json::json!({"kind":"task","id":"backup","command":"true","cwd":folder}),
+        serde_json::json!({"kind":"schedule","id":"daily","task":"backup","cron":"0 15 * * *"}),
         serde_json::json!({"kind":"task","id":"report","command":"true","cwd":folder}),
         serde_json::json!({"kind":"schedule","id":"nightly","task":"report","cron":"0 15 * * *"}),
     ] {
@@ -636,8 +642,9 @@ async fn the_day_summary_names_personal_failures() {
         .db
         .write(move |tx| {
             tx.execute(
-                "INSERT INTO runtime_schedule_claims(owner,project_id,schedule_id,at_ms,task,result)
-                 VALUES('personal',NULL,'nightly',?1,'report','\"failed\"')",
+                "INSERT INTO runtime_schedule_claims(owner,project_id,schedule_id,at_ms,task,result,run_id)
+                 VALUES('personal',NULL,'nightly',?1,'report','\"failed\"',NULL),
+                       ('personal',NULL,'daily',?1,'backup','\"failed\"','own')",
                 [ended],
             )
         })
@@ -647,7 +654,11 @@ async fn the_day_summary_names_personal_failures() {
     let out = compose(&Live { s: services }, &day("2026-10-21"), now)
         .await
         .expect("compose");
-    assert!(out.contains("  - 개인: [backup](devbox:run/own) (작업)\n"), "{out}");
+    assert!(
+        out.contains("  - 개인: [backup](devbox:run/own) (예약 실행)\n"),
+        "{out}"
+    );
+    assert!(!out.contains("예약 daily"), "{out}");
     assert!(out.contains("  - 개인: 예약 nightly\n"), "{out}");
 }
 
@@ -664,6 +675,7 @@ async fn a_personal_failure_hides_no_projects_schedule() {
         "개인",
         Failed::Schedule {
             id: "nightly".into(),
+            run_id: Some("own".into()),
         },
         when,
     );

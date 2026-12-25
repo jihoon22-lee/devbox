@@ -76,7 +76,10 @@ pub(super) fn records_of(runs: Vec<Run>, name: impl Fn(&str) -> String) -> Recor
         let Some(at) = ended.and_then(|ms| i64::try_from(ms).ok()) else {
             continue;
         };
-        let project = run.project_id.as_deref().map_or_else(|| PERSONAL.into(), &name);
+        let project = run
+            .project_id
+            .as_deref()
+            .map_or_else(|| PERSONAL.into(), &name);
         match run.state {
             RunState::Failed => out.failures.push(Failure {
                 project_id: run.project_id,
@@ -243,7 +246,9 @@ impl SummarySources for Live {
             .map_err(|_| Fail::Internal("list runs".into()))?;
         let mut out = records_of(runs.items, name);
         let personal = (RunOwner::Personal, PERSONAL.to_owned());
-        let owners = projects.into_iter().map(|p| (RunOwner::Project { id:p.id }, p.name));
+        let owners = projects
+            .into_iter()
+            .map(|p| (RunOwner::Project { id: p.id }, p.name));
         for (owner, project) in std::iter::once(personal).chain(owners) {
             let query = devbox_runtime::SchedulesQuery {
                 owner: Some(owner.clone()),
@@ -262,7 +267,10 @@ impl SummarySources for Live {
                     out.failures.push(Failure {
                         project_id: owner.project_id().map(str::to_owned),
                         project: project.clone(),
-                        what: Failed::Schedule { id: item.id },
+                        what: Failed::Schedule {
+                            id: item.id,
+                            run_id: last.run_id,
+                        },
                         at_ms: at,
                     });
                 }

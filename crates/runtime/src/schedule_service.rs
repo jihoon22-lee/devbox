@@ -254,7 +254,8 @@ impl RuntimeService {
                     id: def.id.clone(),
                     cron: def.cron.clone(),
                     next: upcoming(def, &encoded, state, consent, now)?.map(timestamp),
-                    last: last.map(|(at, result, _)| ScheduleLast {
+                    last: last.map(|(at, result, run_id)| ScheduleLast {
+                        run_id,
                         at: timestamp(at),
                         result,
                     }),
