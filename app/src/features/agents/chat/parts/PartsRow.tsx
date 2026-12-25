@@ -53,6 +53,8 @@ export function PartsRow({ task, disabled }: { task: AgentTask; disabled: boolea
     if (state === "ready") void removeUnknown(client, id);
   }, [state, client, id]);
   const limit = imageLimit(parts?.images ?? []);
+  // The daemon returns the bytes along with metadata. Resolve only one missing size at a time.
+  const restoring = parts?.images.find((image) => !image.size)?.id;
   const remove = (image: string, off = disabled) => (
     <PassingButton size="sm" off={off} onClick={() => stopUpload(client, id, image)}>
       빼기
@@ -64,7 +66,7 @@ export function PartsRow({ task, disabled }: { task: AgentTask; disabled: boolea
         if ("id" in row)
           return (
             <div className={s.item} key={row.id} data-image={row.id} data-state="ready">
-              <ImageView task={id} image={row.id} meta={row} draft />
+              <ImageView task={id} image={row.id} meta={row} draft restore={row.id === restoring} />
               {remove(row.id)}
             </div>
           );

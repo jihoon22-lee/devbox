@@ -2,14 +2,12 @@ import { type DragEvent, useState } from "react";
 import { useRpc } from "../../../../rpc/RpcProvider";
 import { type AgentTask, isChat } from "../../model";
 import type { Feed } from "../feed";
-import { useConversation } from "../useFeed";
-import { addFiles } from "./upload";
+import { pickFiles } from "./upload";
 
 export function useTakeFiles(task: AgentTask, feed: Feed) {
   const client = useRpc();
-  const features = useConversation(feed, (chat) => chat.features);
-  if (!isChat(task) || task.state === "closed" || !features) return;
-  return (files: File[]) => addFiles(client, task, features, files);
+  if (!isChat(task) || task.state === "closed") return;
+  return (files: File[]) => pickFiles(client, task, feed, files);
 }
 export function useDropFiles(task: AgentTask, feed: Feed) {
   const take = useTakeFiles(task, feed);

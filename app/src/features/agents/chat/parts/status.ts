@@ -1,3 +1,4 @@
+import { checking, subscribeSubmissions } from "../submission";
 import { partsOf, useParts, wasDeleted } from "./parts";
 import { imageLimit, uploadsOf, useFiles } from "./upload";
 
@@ -11,20 +12,24 @@ export function partsStatus(task: string) {
   const { pending, images, quotes } = partsOf(task);
   const picks = uploadsOf(task);
   if (imageLimit(images) || picks.some((row) => !row.outside && row.state === "failed")) return "failed";
-  if (pending.length || images.some((i) => !i.size) || picks.some((p) => !p.outside || p.quoting)) return "loading";
-  return images.length || quotes.length ? "ready" : "none";
+  if (picks.some((p) => p.quoting)) return "masking";
+  if (pending.length || images.some((i) => !i.size) || picks.some((p) => !p.outside)) return "loading";
+  if (!images.length && !quotes.length) return "none";
+  return checking(task) ? "checking" : "ready";
 }
 export function canPost(task: string, command: boolean, joining = false) {
   if (wasDeleted(task) || !currentParts(task)) return false;
   const parts = partsStatus(task);
-  if (parts === "failed" || parts === "loading") return false;
+  if (parts !== "none" && parts !== "ready") return false;
   return !(command && parts !== "none") && !(joining && partsOf(task).images.length);
 }
 export function subscribeParts(run: () => void) {
   const parts = useParts.subscribe(run);
   const files = useFiles.subscribe(run);
+  const submits = subscribeSubmissions(run);
   return () => {
     parts();
     files();
+    submits();
   };
 }

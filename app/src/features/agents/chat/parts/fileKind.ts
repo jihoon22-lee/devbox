@@ -25,7 +25,7 @@ const mimeOf = (bytes: Uint8Array) => {
 export async function fileKind(file: File): Promise<{ mime: string } | { text: string } | undefined> {
   const mime = mimeOf(await bytesOf(file.slice(0, 12)));
   if (mime) return { mime };
-  if (file.size > INPUT_BYTES || /\.svgz?$/i.test(file.name) || file.type === "image/svg+xml") return;
+  if (file.size > INPUT_BYTES) return;
   const bytes = await bytesOf(file);
   let text: string;
   try {
@@ -33,6 +33,14 @@ export async function fileKind(file: File): Promise<{ mime: string } | { text: s
   } catch {
     return;
   }
-  if (!text.trim() || text.includes("\0") || /<svg\b/i.test(text) || /^\s*(%PDF-|PK\x03\x04)/.test(text)) return;
+  // An SVG document may have an XML declaration, comments or a doctype before its root.
+  const root = text.trimStart().replace(/^(?:(?:<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE\s[^>]*>)\s*)+/i, "");
+  if (
+    !text.trim() ||
+    text.includes("\0") ||
+    /^<(?:[\w.-]+:)?svg(?=[\s/>])/i.test(root) ||
+    /^\s*(%PDF-|PK\x03\x04)/.test(text)
+  )
+    return;
   return { text };
 }

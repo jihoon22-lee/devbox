@@ -1,16 +1,23 @@
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { AttachPiece } from "../../../rpc/gen/rpc";
+import { RpcProvider } from "../../../rpc/RpcProvider";
 import { refuseFileDrops } from "../../../shell/fileDrop";
+import { resetWorkbench } from "../../../workbench/store";
+import { ProjectWire } from "../../projects/test-wire";
 import { useDrafts, useSending } from "../detail/drafts";
 import { chatTask, conversation } from "../test-fixtures";
+import { renderAgents } from "../test-panes";
 import { ChatTab } from "./ChatTab";
+import { feedOf } from "./feed";
 import { partsOf, useParts } from "./parts/parts";
 import { restore } from "./queueReturns";
 import { forgetWindow, intoDraft, returning } from "./submission";
-import { button, mount, turn } from "./test-composer";
+import { button, row as instruction, mount, turn } from "./test-composer";
 import { fakeLayout } from "./test-layout";
 import { mountTab } from "./test-tab";
 import { composeText, requestRow, row, sizedList, timelinePage, typeText } from "./testing";
+
+vi.mock("../../terminal/TerminalView", () => ({ TerminalView: () => null }));
 
 const features = { ...conversation("c").features, images: true, steer: true };
 const image = { id: "one", name: "one.png", size: 8, mime: "image/png" };
@@ -28,6 +35,211 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+function quote(id: string) {
+  useParts.getState().change("c", (now) => ({
+    ...now,
+    quotes: [...now.quotes, { id, text: id, masked: 0, note: "", atMs: 1, source: { kind: "file", path: "a" } }],
+  }));
+}
+test.each([false, true])(
+  "an in-flight selection in another window only permits the original request, local fallback %s",
+  async (fallback) => {
+    ready();
+    const chat = await mount({ state: { features } });
+    chat.type("원문");
+    if (fallback) {
+      const storage = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+        throw new Error("quota");
+      });
+      returning("elsewhere", "lost", "임시");
+      storage.mockRestore();
+    }
+    // A separate submission store with the same storage and no shared useSending flag.
+    vi.resetModules();
+    const other = await import("./submission");
+    let release = () => {};
+    const pending = other.post({ id: "c", missed: () => {} }, other.outgoing("c"), "queue", async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return undefined;
+    });
+    const record = JSON.parse(localStorage.getItem("devbox.chatSubmits")!).sent[0];
+    chat.type("고친 글");
+    chat.press();
+    expect(chat.wire.requests("agents.submit")).toHaveLength(0);
+    chat.type("원문");
+    chat.press();
+    await chat.sent(1);
+    expect(chat.params()).toMatchObject({ requestId: record.requestId, how: { type: "queue" } });
+    release();
+    await pending;
+  },
+);
+
+test("a shared selection stays put if its request cannot be recorded", async () => {
+  ready();
+  const chat = await mount({ state: { features } });
+  chat.type("글");
+  const original = Storage.prototype.setItem;
+  const writes = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (key === "devbox.chatSubmits") throw new Error("quota");
+    original.call(this, key, value);
+  });
+  try {
+    chat.press();
+    await act(async () => {});
+    expect(chat.wire.requests("agents.submit")).toHaveLength(0);
+    expect(chat.text()).toBe("글");
+    expect(partsOf("c").images).toEqual([image]);
+    expect(screen.getByRole("alert")).toHaveTextContent("저장");
+  } finally {
+    writes.mockRestore();
+  }
+  chat.press();
+  await chat.sent(1);
+});
+
+test.each(["image", "quote"])("a changed retry waits for delivery of its %s in either window", async (kind) => {
+  if (kind === "image") ready();
+  else quote("first");
+  const chat = await mount({ state: { turn, features } });
+  chat.type("설명");
+  chat.press();
+  await chat.sent(1);
+  const first = chat.params();
+  await chat.lose();
+  act(() => quote("second"));
+  chat.press();
+  expect(chat.wire.requests("agents.submit")).toHaveLength(1);
+  expect(screen.getByText(/앞의 지시를 보냈는지 확인하는 중/)).toBeInTheDocument();
+  chat.view.unmount();
+  forgetWindow();
+  const other = await mount({ state: { features } });
+  other.press();
+  expect(other.wire.requests("agents.submit")).toHaveLength(0);
+  expect(button(/^보내기/)).toHaveAttribute("aria-disabled", "true");
+  other.become({
+    features,
+    queue: {
+      items: [instruction(first.requestId, { content: first.content, state: "queued" })],
+      paused: null,
+      direct: null,
+    },
+  });
+  expect(partsOf("c").images).toEqual([]);
+  expect(partsOf("c").quotes.map((q) => q.id)).toEqual(["second"]);
+  expect(other.text()).toBe("설명");
+  other.press();
+  await other.sent(1);
+  expect(other.params().requestId).not.toBe(first.requestId);
+});
+test.each(["add", "remove"])("a deferred press ignores a selection change during composition: %s", async (kind) => {
+  if (kind === "remove") ready();
+  const chat = await mount({ state: { features } });
+  chat.type("한ㄱ");
+  fireEvent.compositionStart(chat.box());
+  fireEvent.keyDown(chat.box(), { key: "Enter", ctrlKey: true, isComposing: true });
+  act(() => {
+    if (kind === "add") quote("later");
+    else useParts.getState().sent("c", { images: ["one"], quotes: [] });
+  });
+  fireEvent.compositionEnd(chat.box());
+  composeText("글", 1);
+  fireEvent.keyUp(chat.box(), { key: "Enter" });
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+  expect(chat.wire.requests("agents.submit")).toHaveLength(0);
+  expect(chat.text()).toBe("한글");
+  chat.press();
+  await chat.sent(1);
+  expect(chat.params().content).toMatchObject({ text: expect.stringContaining("한글") });
+});
+test.each([false, true])("a late arrival never clears retyped words, reload %s", async (reload) => {
+  ready();
+  const chat = await mount({ state: { features } });
+  chat.type("설명해 줘");
+  chat.press();
+  await chat.sent(1);
+  const old = chat.params();
+  await chat.lose();
+  chat.type("딴 글");
+  chat.type("설명해 줘");
+  act(() => useParts.getState().change("c", (now) => ({ ...now, images: [{ ...image, id: "new" }] })));
+  if (reload) forgetWindow();
+  chat.become({
+    features,
+    queue: {
+      items: [instruction(old.requestId, { content: old.content, state: "queued" })],
+      paused: null,
+      direct: null,
+    },
+  });
+  expect(chat.text()).toBe("설명해 줘");
+  expect(partsOf("c").images.map((i) => i.id)).toEqual(["new"]);
+});
+test("a return below the fold reads metadata in order and keeps previews lazy", async () => {
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  try {
+    ready();
+    intoDraft("c", "글", undefined, ["a", "b"]);
+    const chat = await mount({ state: { features } });
+    for (const [index, id] of ["a", "b"].entries()) {
+      await waitFor(() => expect(chat.wire.requests("agents.attachment")).toHaveLength(index + 1));
+      expect(chat.wire.request("agents.attachment", -1).params).toEqual({ id: "c", image: id });
+      await act(async () =>
+        chat.wire.reply("agents.attachment", { image: { ...image, id, name: id + ".png" }, data: "AAAA" }),
+      );
+    }
+    expect(partsOf("c").images.map((i) => i.name)).toEqual(["one.png", "a.png", "b.png"]);
+    expect(document.querySelector("[data-image] img")).toBeNull();
+    chat.press();
+    await chat.sent(1);
+    expect(chat.params().content).toMatchObject({ images: ["one", "a", "b"] });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+test("files before the first conversation answer follow the original task", async () => {
+  const wire = new ProjectWire();
+  const tab = (id: string) => (
+    <RpcProvider client={wire.client}>
+      <ChatTab task={chatTask(id)} />
+    </RpcProvider>
+  );
+  const view = render(tab("c"));
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
+  const box = screen.getByLabelText("에이전트에게 보낼 지시");
+  paste(box);
+  fireEvent.paste(box, { clipboardData: { files: [file], getData: () => "글" } });
+  fireEvent.drop(document.querySelector("[data-chat]")!, { dataTransfer: { types: ["Files"], files: [file] } });
+  expect(wire.requests("agents.attach")).toHaveLength(0);
+  view.rerender(tab("d"));
+  act(() => feedOf(wire.client, "d").accept(conversation("d", { features })));
+  expect(wire.requests("agents.attach")).toHaveLength(0);
+  act(() => feedOf(wire.client, "c").accept(conversation("c", { features })));
+  await waitFor(() => expect(wire.requests("agents.attach")).toHaveLength(1));
+  expect(wire.request("agents.attach").params).toMatchObject({ id: "c" });
+  view.rerender(tab("c"));
+  expect(document.querySelectorAll("[data-image]")).toHaveLength(3);
+  expect(button(/^보내기/)).toHaveAttribute("aria-disabled", "true");
+  expect(useDrafts.getState().text.c).toBe("글");
+});
+test("opening and reconnecting clean up waiting images", async () => {
+  const chat = await mount({ state: { features } });
+  for (const count of [1, 2]) {
+    if (count === 2) await chat.lose();
+    await waitFor(() => expect(chat.wire.requests("agents.attachments")).toHaveLength(count));
+    await act(async () => chat.wire.reply("agents.attachments", { images: ["lost" + count] }));
+    expect(chat.wire.request("agents.attachment_remove", -1).params).toEqual({ id: "c", image: "lost" + count });
+    await act(async () => chat.wire.reply("agents.attachment_remove", {}));
+  }
+});
 test("nothing_goes_out_while_an_image_is_loading", async () => {
   const chat = await mount({ state: { features } });
   chat.type("읽기");
@@ -118,10 +330,15 @@ test("a_file_is_taken_only_by_the_conversation", async () => {
     );
     const drop = (el: Element) => fireEvent.drop(el, { dataTransfer: { types: ["Files"], files: [file] } });
     const pane = document.querySelector("[data-chat]")!;
-    expect(drop(document.body)).toBe(false);
+    resetWorkbench();
+    const list = await renderAgents([chatTask("listed")]);
+    expect(drop(screen.getByRole("complementary", { name: "목록" }))).toBe(false);
+    expect(list.wire.requests("agents.attach")).toHaveLength(0);
+    list.view.unmount();
     expect(drop(pane.querySelector('[data-card="waiting"] [data-request]')!)).toBe(false);
     expect(drop(pane)).toBe(false);
     await waitFor(() => expect(wire.requests("agents.attach")).toHaveLength(1));
+    expect(wire.request("agents.attach").params).toMatchObject({ id: "c", image: partsOf("c").pending[0]!.id });
     wire.show(<ChatTab task={chatTask("c", "closed")} />);
     expect(drop(document.querySelector("[data-chat]")!)).toBe(false);
     expect(wire.requests("agents.attach")).toHaveLength(1);
@@ -193,6 +410,8 @@ test("a_dropped_text_file_asks_first", async () => {
   const insert = await screen.findByText("글로 넣기");
   expect(wire.requests("secrets.mask")).toHaveLength(0);
   fireEvent.click(insert);
+  expect(screen.queryByText("그림을 올리는 중입니다")).toBeNull();
+  expect(screen.getByText("비밀을 확인하는 중입니다")).toBeInTheDocument();
   await act(async () =>
     wire.deliver({ type: "response", id: wire.request("secrets.mask").id, error: { code: "secrets_locked" } }),
   );

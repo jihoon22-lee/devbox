@@ -8,8 +8,8 @@ import { fileName } from "./fileKind";
 import s from "./Parts.module.css";
 import { useParts } from "./parts";
 
-type Props = { task: string; image: string; meta?: ChatImage; url?: string; draft?: boolean };
-export function ImageView({ task, image, meta, url, draft }: Props): ReactNode {
+type Props = { task: string; image: string; meta?: ChatImage; url?: string; draft?: boolean; restore?: boolean };
+export function ImageView({ task, image, meta, url, draft, restore }: Props): ReactNode {
   const { client, state } = useRpcSession();
   // The same keyed thumbnail survives the last piece. Closing it releases the data URL.
   const [picked] = useState(url);
@@ -27,16 +27,19 @@ export function ImageView({ task, image, meta, url, draft }: Props): ReactNode {
     observer.observe(root.current);
     return () => observer.disconnect();
   }, [visible]);
+  const read = draft && !meta?.size ? restore : visible;
+  const inView = useRef(visible);
+  inView.current = visible;
   // biome-ignore lint/correctness/useExhaustiveDependencies: A press reads this image again.
   useEffect(() => {
-    if (!visible || picked || loaded || state !== "ready") return;
+    if (!read || picked || loaded || state !== "ready") return;
     let live = true;
     setFailed(false);
     void client.call("agents.attachment", { id: task, image }).then(
       ({ image: info, data }) => {
         if (!live) return;
         if (info.id !== image || !/^image\/(png|gif|jpeg|webp)$/.test(info.mime)) return setFailed(true);
-        setLoaded({ name: info.name, size: info.size, url: `data:${info.mime};base64,${data}` });
+        if (inView.current) setLoaded({ name: info.name, size: info.size, url: `data:${info.mime};base64,${data}` });
         if (draft && !meta?.size)
           useParts
             .getState()
@@ -49,7 +52,7 @@ export function ImageView({ task, image, meta, url, draft }: Props): ReactNode {
     return () => {
       live = false;
     };
-  }, [client, state, visible, task, image, picked, loaded, attempt, draft, meta?.size]);
+  }, [client, state, read, task, image, picked, loaded, attempt, draft, meta?.size]);
   const src = picked ?? loaded?.url;
   const name = shown(fileName(loaded?.name ?? meta?.name ?? "그림"));
   const size = loaded?.size ?? meta?.size;

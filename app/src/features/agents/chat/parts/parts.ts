@@ -123,14 +123,14 @@ const without = (parts: Parts, tasks: ReadonlySet<string>): Parts =>
 export const useParts = create<{
   parts: Parts;
   /** `now` is what is stored now, also by another window. */
-  change(task: string, change: (now: DraftParts) => DraftParts): void;
+  change(task: string, change: (now: DraftParts) => DraftParts, requireStorage?: boolean): void;
   /** Takes away what went out with an instruction that was accepted. What was added since stays. */
   sent(task: string, gone: { images: string[]; quotes: string[] }): void;
   /** Takes away all of these tasks for good. Their records were deleted. */
   forget(tasks: string[]): void;
 }>()((set, get) => ({
   parts: stored() ?? {},
-  change: (task, change) => {
+  change: (task, change, requireStorage) => {
     if (deleted.has(task)) return;
     const held = get().parts;
     const all = stored();
@@ -141,6 +141,7 @@ export const useParts = create<{
     const next = { images, pending, quotes };
     if (!same(next, now)) {
       if (all && store(withOwn(all, task, next))) unsaved.delete(task);
+      else if (requireStorage) return;
       else unsaved.set(task, all ? shared : (base ?? shared));
     } else if (base && all) {
       unsaved.set(task, shared);
@@ -166,6 +167,22 @@ export const useParts = create<{
 }));
 
 export const partsOf = (task: string): DraftParts => useParts.getState().parts[task] ?? NONE;
+
+/** A local recovery alone would leave the daemon's row exposed to cleanup in another window. */
+export function reserveImage(task: string, id: string, name: string): boolean {
+  useParts.getState().change(
+    task,
+    (now) =>
+      now.pending.some((p) => p.id === id)
+        ? now
+        : {
+            ...now,
+            pending: [...now.pending, { id, name }],
+          },
+    true,
+  );
+  return !!stored()?.[task]?.pending.some((p) => p.id === id);
+}
 
 /** Read after the list from the daemon arrives. A failed read is not an empty draft. */
 export function storedParts(task: string): DraftParts | undefined {

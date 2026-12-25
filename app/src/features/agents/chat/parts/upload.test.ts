@@ -3,7 +3,7 @@ import type { AttachPiece } from "../../../../rpc/gen/rpc";
 import { ProjectWire } from "../../../projects/test-wire";
 import { chatTask, conversation } from "../../test-fixtures";
 import { partsOf, useParts } from "./parts";
-import { addFiles, dropUploads, removeUnknown, stopUpload, uploadsOf } from "./upload";
+import { addFiles, dropUploads, insertText, removeUnknown, retryUpload, stopUpload, uploadsOf } from "./upload";
 
 const task = chatTask("c");
 const features = { ...conversation("c").features, images: true };
@@ -30,6 +30,62 @@ function done({ image, name, size }: AttachPiece) {
 function refuse(code: string, detail: unknown) {
   wire.deliver({ type: "response", id: wire.request("agents.attach", -1).id, error: { code, detail } });
 }
+test("a text file name stays private until masked, even behind another pick", async () => {
+  const name = "private-name.txt";
+  const stored = vi.spyOn(Storage.prototype, "setItem");
+  try {
+    addFiles(wire.client, task, features, [png, new File(["글"], name)]);
+    const first = await ask();
+    done(first);
+    await waitFor(() => expect(uploadsOf("c")[0]?.text).toBe("글"));
+    const inserting = insertText("c", uploadsOf("c")[0]!.image);
+    wire.deliver({ type: "response", id: wire.request("secrets.mask").id, error: { code: "secrets_locked" } });
+    await inserting;
+    expect(uploadsOf("c")[0]?.message).toContain("잠겨");
+    expect(stored.mock.calls.some(([, value]) => value.includes(name))).toBe(false);
+  } finally {
+    stored.mockRestore();
+  }
+});
+
+test("a reservation that did not reach storage blocks the first piece until retry", async () => {
+  const writes = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("quota");
+  });
+  try {
+    addFiles(wire.client, task, features, [png]);
+    await waitFor(() => expect(uploadsOf("c")[0]?.state).not.toBe("reading"));
+    expect(wire.requests("agents.attach")).toHaveLength(0);
+    expect(uploadsOf("c")[0]).toMatchObject({ state: "failed", retry: true });
+    const image = uploadsOf("c")[0]!.image;
+    vi.resetModules();
+    const other = await import("./upload");
+    const clean = other.removeUnknown(wire.client, "c");
+    wire.reply("agents.attachments", { images: [] });
+    await clean;
+    retryUpload("c", image);
+    expect((await ask()).image).toBe(image);
+    expect(JSON.parse(localStorage.getItem("devbox.agentParts")!).c.pending[0].id).toBe(image);
+    const again = other.removeUnknown(wire.client, "c");
+    wire.reply("agents.attachments", { images: [image] });
+    await again;
+    expect(wire.requests("agents.attachment_remove")).toHaveLength(0);
+  } finally {
+    writes.mockRestore();
+  }
+});
+
+test("inline SVG in source is text but an SVG document is not", async () => {
+  const source = 'const icon = "<svg></svg>"';
+  addFiles(wire.client, task, features, [
+    new File([source], "icon.ts"),
+    new File(['<?xml version="1.0"?><!-- hi --><svg/>'], "art"),
+  ]);
+  await waitFor(() => expect(uploadsOf("c").every((p) => p.state === "failed")).toBe(true));
+  expect(uploadsOf("c")[0]?.text).toBe(source);
+  expect(uploadsOf("c")[1]?.text).toBeUndefined();
+});
+
 test("an_upload_goes_on_where_the_daemon_is", async () => {
   addFiles(wire.client, task, features, [new File([png, new Uint8Array(524288)], "one"), png]);
   const first = await ask();
@@ -99,7 +155,8 @@ test("neither an archive nor markup is offered as a text file", async () => {
     new File([new Uint8Array([255])], "four"),
     new File(["a".repeat(65537)], "five"),
   ]);
-  await waitFor(() => expect(partsOf("c").pending).toEqual([]));
+  await waitFor(() => expect(uploadsOf("c").every((row) => row.state === "failed")).toBe(true));
+  expect(partsOf("c").pending).toEqual([]);
   expect(uploadsOf("c")).toHaveLength(5);
   for (const row of uploadsOf("c")) expect(row.message).toContain("이 파일은 보낼 수 없습니다");
 });

@@ -13,6 +13,8 @@ import { commandSource } from "./commandSource";
 import type { Feed } from "./feed";
 import { searchOf } from "./folderSearch";
 import { FileButton, PartsRow } from "./parts/PartsRow";
+import { partsOf } from "./parts/parts";
+import { uploadsOf } from "./parts/upload";
 import { useTakeFiles } from "./parts/useDropFiles";
 import { pathSource } from "./pathSource";
 import { useRequested } from "./requested";
@@ -84,8 +86,16 @@ export function Composer({
       event.stopPropagation();
     }
   };
+  const selectionAtPress = (run: () => void) => {
+    const parts = partsOf(id);
+    const picks = uploadsOf(id);
+    const box = editor.current;
+    return () => {
+      if (box === editor.current && parts === partsOf(id) && picks === uploadsOf(id)) run();
+    };
+  };
   const press = (run: () => void) => {
-    pressed.current = run;
+    pressed.current = selectionAtPress(run);
     editor.current?.submit();
   };
   /** Of a button that sends: it goes grey, and the next thing to do is to write. */
@@ -116,7 +126,7 @@ export function Composer({
         }}
         onKeyDownCapture={(event) => {
           // Whether this key sends is for the editor to say. One that is held never does.
-          if (!isModifier(event) && !event.repeat) pressed.current = sendNow;
+          if (!isModifier(event) && !event.repeat) pressed.current = selectionAtPress(sendNow);
         }}
       >
         <PartsRow key={`parts-${id}`} task={task} disabled={busy} />

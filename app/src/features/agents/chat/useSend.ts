@@ -2,15 +2,14 @@ import { type ReactNode, useEffect, useRef } from "react";
 import type { ChatQueue } from "../../../rpc/gen/rpc";
 import { useRpc, useRpcSession } from "../../../rpc/RpcProvider";
 import { useKept } from "../../../workbench/kept";
-import { draftOf, markSending, takeSent, useDrafts, useSending } from "../detail/drafts";
+import { draftOf, markSending, takeSent, useSending } from "../detail/drafts";
 import { type AgentTask, ownWorktree } from "../model";
-import { contentKey } from "./content";
 import type { Feed } from "./feed";
 import { useList } from "./listHandle";
 import { useParts } from "./parts/parts";
 import { canPost } from "./parts/status";
 import { forgetMessage, lastRun, stopAndSend, useStopAndSend } from "./stopAndSend";
-import { known, type Notice, outgoing, post, returned, textHash, unsentText, written } from "./submission";
+import { known, type Notice, outgoing, post, returned, unsentText } from "./submission";
 import { useAskFirst } from "./useAskFirst";
 import { useConversation, useDelivered } from "./useFeed";
 
@@ -31,11 +30,10 @@ function useArrived(
   useEffect(() => {
     if (onItsWay) return;
     const ids = [...(queue?.items.map((item) => item.id) ?? []), ...delivered];
-    for (const { requestId, hash, first, parts } of known(task, ids)) {
+    for (const { requestId, first, parts } of known(task, ids)) {
       if (parts) useParts.getState().sent(task, parts);
-      if (written(draftOf(task)).some((content) => textHash(contentKey(content)) === (parts?.draftHash ?? hash)))
-        useDrafts.getState().set(task, "");
-      else if (first) takeSent(task, first.text, first.version);
+      // Equal words after a rewrite or reload do not identify the draft that went out.
+      if (first) takeSent(task, first.text, first.version);
       returned(task, requestId);
       // What was said about the lost answer no longer holds.
       setNotice((now) => (now?.requestId === requestId ? undefined : now));

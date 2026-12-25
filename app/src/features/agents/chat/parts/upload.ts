@@ -6,8 +6,9 @@ import { base64, bytesOf } from "../../../fileBytes";
 import { IMAGE_BYTES, IMAGE_COUNT, PIECE_BYTES } from "../../limits";
 import { type AgentTask, isChat } from "../../model";
 import { addQuote, QUOTE_REFUSED } from "../../quotes/addQuote";
+import type { Feed } from "../feed";
 import { fileKind, fileName } from "./fileKind";
-import { partsOf, storedParts, useParts, wasDeleted } from "./parts";
+import { partsOf, reserveImage, storedParts, useParts, wasDeleted } from "./parts";
 
 export interface Upload {
   image: string;
@@ -22,7 +23,7 @@ interface Pick extends Upload {
   file: File;
   task: AgentTask;
   client: RpcClient;
-  features: ChatFeatures;
+  features?: ChatFeatures;
   text?: string;
   quoting?: boolean;
   outside?: boolean;
@@ -41,6 +42,7 @@ interface Job {
   wake?: () => void;
 }
 const jobs = new Map<string, Job>();
+const waiting = new Map<string, () => void>();
 
 function update(task: string, image: string, patch?: Partial<Pick>) {
   const list = uploadsOf(task);
@@ -53,6 +55,7 @@ function update(task: string, image: string, patch?: Partial<Pick>) {
 }
 export function dropUploads(tasks: string[]) {
   for (const task of tasks) {
+    waiting.get(task)?.();
     for (const row of uploadsOf(task)) jobs.get(row.image)?.wake?.();
     useFiles.setState({ [task]: [] });
   }
@@ -78,6 +81,7 @@ export function stopUpload(client: RpcClient, task: string, image: string): void
   const job = jobs.get(image);
   finish(task, image);
   update(task, image);
+  if (!uploadsOf(task).length) waiting.get(task)?.();
   job?.wake?.();
   if (job?.piece)
     void job.piece.then(
@@ -134,7 +138,6 @@ async function run(row: Pick) {
   const active = () => uploadsOf(id).some((p) => p.image === image);
   const set = (patch: Partial<Pick>) => update(id, image, patch);
   const outside = (patch: Partial<Pick>) => {
-    finish(id, image);
     set({ state: "failed", outside: true, ...patch });
   };
   const fail = (message: string) => set({ state: "failed", message, retry: true });
@@ -144,9 +147,11 @@ async function run(row: Pick) {
     if (!kind) return outside({ message: unsupportedFile });
     if ("text" in kind) return outside({ text: kind.text });
     if (state === "preparing") return outside({ message: preparing });
-    if (!features.images) return outside({ unsupported: true });
+    if (!features?.images) return outside({ unsupported: true });
     const limit = waitingLimit(id, size);
     if (limit) return fail(limitText(limit));
+    if (!reserveImage(id, image, name))
+      return fail("그림을 초안에 저장하지 못했습니다. 저장 공간을 확인한 뒤 다시 시도하세요.");
     const bytes = await bytesOf(file);
     if (!active()) return;
     const url = `data:${kind.mime};base64,${base64(bytes)}`;
@@ -239,7 +244,7 @@ async function drain(task: string) {
   try {
     for (;;) {
       const next = uploadsOf(task).find((row) => row.state === "reading");
-      if (!next) return;
+      if (!next?.features) return;
       await run(next);
     }
   } finally {
@@ -247,7 +252,35 @@ async function drain(task: string) {
   }
 }
 
+/** Keep the original feed alive only until its first capabilities arrive, even if the pane switches tasks. */
+export function pickFiles(client: RpcClient, task: AgentTask, feed: Feed, files: File[]) {
+  const features = feed.conversation()?.features;
+  if (features) return addFiles(client, task, features, files);
+  const { id } = task;
+  enqueue(client, task, undefined, files);
+  if (!uploadsOf(id).length || waiting.has(id)) return;
+  const release = feed.retain();
+  const ready = () => {
+    const features = feed.conversation()?.features;
+    if (!features) return;
+    waiting.get(id)?.();
+    useFiles.setState({ [id]: uploadsOf(id).map((row) => (row.features ? row : { ...row, features })) });
+    void drain(id);
+  };
+  const off = feed.subscribe("conversation", ready);
+  waiting.set(id, () => {
+    waiting.delete(id);
+    off();
+    release();
+  });
+  ready();
+}
+
 export function addFiles(client: RpcClient, task: AgentTask, features: ChatFeatures, files: File[]): void {
+  enqueue(client, task, features, files);
+}
+
+function enqueue(client: RpcClient, task: AgentTask, features: ChatFeatures | undefined, files: File[]) {
   const { id } = task;
   if (!files.length || !isChat(task) || task.state === "closed" || wasDeleted(id)) return;
   const rows: Pick[] = files.map((file) => ({
@@ -261,10 +294,6 @@ export function addFiles(client: RpcClient, task: AgentTask, features: ChatFeatu
     sent: 0,
     state: "reading",
     url: "",
-  }));
-  useParts.getState().change(id, (now) => ({
-    ...now,
-    pending: [...now.pending, ...rows.map(({ image, name }) => ({ id: image, name }))],
   }));
   useFiles.setState({ [id]: [...uploadsOf(id), ...rows] });
   void drain(id);

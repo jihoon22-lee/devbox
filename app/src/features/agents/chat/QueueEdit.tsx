@@ -156,6 +156,9 @@ function Box({ feed, id, edit }: { feed: Feed; id: string; edit: QueueEditing })
     <QueueRow instruction={instruction}>
       <div role="status" className={q.place}>
         {placeText(place)}
+        {place.state === "changed" && place.content.type === "text" && (
+          <Images task={id} images={place.content.images} />
+        )}
       </div>
       <Images
         task={id}

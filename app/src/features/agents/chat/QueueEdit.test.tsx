@@ -82,6 +82,15 @@ async function editing(items = [row("i"), row("j")], first = "i의 글") {
   });
 }
 
+test("an image-only conflict shows the other selection before replacing it", async () => {
+  const wire = await editing([row("i", { content: { type: "text", text: "i의 글", images: ["ours"] } })]);
+  await wire.list([row("i", { version: 4, content: { type: "text", text: "i의 글", images: ["theirs"] } })]);
+  expect(edited().getByText(/다른 창에서 고쳤습니다/)).toBeInTheDocument();
+  const box = field().closest("[data-instruction]")!;
+  expect(box.querySelector('[data-image="theirs"]')).toBeInTheDocument();
+  expect(box.querySelector('[data-image="ours"]')).toBeInTheDocument();
+});
+
 test("an edit keeps the pictures unless the user removes them", async () => {
   const content: ChatContent = { type: "text", text: "i의 글", images: ["a", "b"] };
   const wire = await editing([row("i", { content })]);
