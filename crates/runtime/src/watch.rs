@@ -162,6 +162,11 @@ impl RuntimeService {
             return Ok(());
         }
         self.initialize_runs().await?;
+        // Start personal scheduling before any project watcher or mount is read.
+        if self.execution.is_some() {
+            let mut scheduler_slot = self.scheduler.lock().await;
+            *scheduler_slot = Some(crate::scheduler::Scheduler::launch(self.clone()).await?);
+        }
         // Any queued notification schedules a complete digest comparison, so one slot
         // coalesces bursts without retaining unbounded file event paths.
         let (send, mut receive) = mpsc::channel(1);
@@ -233,10 +238,6 @@ impl RuntimeService {
             }
         });
         *slot = Some(WatchHandle { cancel, join });
-        if self.execution.is_some() {
-            let mut scheduler_slot = self.scheduler.lock().await;
-            *scheduler_slot = Some(crate::scheduler::Scheduler::launch(self.clone()).await?);
-        }
         Ok(())
     }
 
@@ -293,7 +294,10 @@ impl RuntimeService {
             .into_iter()
             .flatten()
             {
-                if directory.is_dir() {
+                if tokio::fs::metadata(&directory)
+                    .await
+                    .is_ok_and(|m| m.is_dir())
+                {
                     wanted
                         .entry(directory)
                         .or_default()

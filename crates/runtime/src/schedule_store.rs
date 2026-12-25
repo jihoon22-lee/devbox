@@ -205,23 +205,60 @@ pub(crate) fn finish(
     Ok((true, false))
 }
 
-/// Ends the claims that nothing will end any more, and names their owners: none of their
-/// steps got as far as the scheduled run, that run is gone or over, or the user started it
-/// again without its schedule. Only right before the first scan of a daemon: later a claim
-/// whose earlier steps still run looks the same.
-pub(crate) fn settle_open(tx: &Transaction<'_>) -> rusqlite::Result<HashSet<RunOwner>> {
+/// Capture only startup candidates, before scheduling resumes. A retry must
+/// not settle a different occurrence, or one since attached to a real run.
+pub(crate) struct Open {
+    claim: ScheduleClaim,
+    run: Option<String>,
+    result: String,
+}
+pub(crate) fn open_claims(tx: &Transaction<'_>) -> rusqlite::Result<Vec<Open>> {
     tx.prepare(
-        r#"UPDATE runtime_schedule_claims SET result=?1
+        r#"SELECT project_id,schedule_id,task,at_ms,run_id,result FROM runtime_schedule_claims
            WHERE result IN ('"claimed"','"running"') AND NOT EXISTS (
              SELECT 1 FROM runtime_runs r WHERE r.id=runtime_schedule_claims.run_id
-               AND r.live=1 AND json_extract(r.body,'$.schedule') IS NOT NULL)
-           RETURNING project_id"#,
+               AND r.live=1 AND r.owner=runtime_schedule_claims.owner
+               AND json_extract(r.body,'$.schedule.schedule_id')=runtime_schedule_claims.schedule_id
+               AND json_extract(r.body,'$.schedule.at')=runtime_schedule_claims.at_ms
+               AND json_extract(r.body,'$.schedule.task')=runtime_schedule_claims.task)"#,
     )?
-    .query_map([encode(ScheduleOutcome::Unknown)], |row| {
-        let project: Option<String> = row.get(0)?;
-        Ok(RunOwner::of(project.as_deref()))
+    .query_map([], |r| {
+        Ok(Open {
+            claim: ScheduleClaim {
+                project_id: r.get(0)?,
+                schedule_id: r.get(1)?,
+                task: r.get(2)?,
+                at: r.get(3)?,
+            },
+            run: r.get(4)?,
+            result: r.get(5)?,
+        })
     })?
     .collect()
+}
+pub(crate) fn settle_open(
+    tx: &Transaction<'_>,
+    candidates: &[Open],
+) -> rusqlite::Result<HashSet<RunOwner>> {
+    let mut owners = HashSet::new();
+    let mut update=tx.prepare("UPDATE runtime_schedule_claims SET result=?1 WHERE owner=?2 AND schedule_id=?3 AND at_ms=?4 AND task=?5 AND run_id IS ?6 AND result=?7 AND NOT EXISTS (SELECT 1 FROM runtime_runs r WHERE r.id=?6 AND r.owner=?2 AND r.live=1 AND json_extract(r.body,'$.schedule.schedule_id')=?3 AND json_extract(r.body,'$.schedule.at')=?4 AND json_extract(r.body,'$.schedule.task')=?5)")?;
+    for candidate in candidates {
+        let c = &candidate.claim;
+        let owner = RunOwner::of(c.project_id.as_deref());
+        if update.execute(params![
+            encode(ScheduleOutcome::Unknown),
+            owner.key(),
+            c.schedule_id,
+            c.at,
+            c.task,
+            candidate.run,
+            candidate.result
+        ])? != 0
+        {
+            owners.insert(owner);
+        }
+    }
+    Ok(owners)
 }
 
 /// The scan might predate a reapproval and subsequent edit. Publish once

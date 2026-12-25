@@ -46,12 +46,24 @@ pub(crate) fn start_runner(runs: Arc<RuntimeService>) -> Runner {
     })
 }
 
+#[derive(PartialEq)]
+enum Scope {
+    Both,
+    Personal,
+    Projects,
+}
+
 pub struct Scheduler {
     service: Arc<RuntimeService>,
     clock: Clock,
     runner: Runner,
     workers: Mutex<JoinSet<()>>,
     tick_lock: Mutex<()>,
+    scope: Scope,
+    after: std::sync::Mutex<Option<String>>,
+    preparing: Arc<tokio::sync::Semaphore>,
+    #[cfg(test)]
+    pub(crate) project_gate: Option<Arc<[tokio::sync::Notify; 2]>>,
 }
 /// What the owners of one scan share.
 #[derive(Default)]
@@ -76,6 +88,11 @@ impl Scheduler {
             runner,
             workers: Mutex::new(JoinSet::new()),
             tick_lock: Mutex::new(()),
+            scope: Scope::Both,
+            after: std::sync::Mutex::default(),
+            preparing: Arc::new(tokio::sync::Semaphore::new(4)),
+            #[cfg(test)]
+            project_gate: None,
         }
     }
     /// An explicit scan reports errors to its caller. The background loop also
@@ -116,10 +133,13 @@ impl Scheduler {
                 .get(&RunOwner::Personal)
                 .is_some_and(|timer| timer.ready(now, instant)),
         };
-        if personal {
+        if personal && self.scope != Scope::Projects {
             let owners = vec![RunOwner::Personal];
             self.measure(timers, owners, (now, instant), startup, &mut batch)
                 .await;
+        }
+        if self.scope == Scope::Personal {
+            return batch.result();
         }
         let owners = match wake {
             Wake::Startup | Wake::All => {
@@ -226,6 +246,11 @@ impl Scheduler {
             None
         };
         // Personal work has no project file to read or to trust.
+        #[cfg(test)]
+        if !personal && let Some(gate) = &self.project_gate {
+            gate[0].notify_one();
+            gate[1].notified().await;
+        }
         let (file, trust, approval_stamp) = match owner.project_id() {
             Some(id) => match self.service.projects.run_config_status(id).await {
                 Ok(state) => (
@@ -260,7 +285,21 @@ impl Scheduler {
                 self.service.remove_schedule_state(owner, &id).await?;
             }
         }
-        for definition in &merged.defs {
+        // One claim per snapshot. Start after the last ID even if it has
+        // become due again by the time the next snapshot is available.
+        let mut schedules: Vec<_> = merged
+            .defs
+            .iter()
+            .filter(|d| matches!(&d.def, RunDef::Schedule(_)))
+            .collect();
+        if personal && let Some(after) = self.after.lock().expect("schedule position").as_deref() {
+            let start = schedules
+                .iter()
+                .position(|d| d.def.id() == after)
+                .map_or(0, |n| n + 1);
+            schedules.rotate_left(start);
+        }
+        for definition in schedules {
             let RunDef::Schedule(def) = &definition.def else {
                 continue;
             };
@@ -371,6 +410,15 @@ impl Scheduler {
                     task: def.task.clone(),
                     at,
                 };
+                let permit = if personal && outcome == ScheduleOutcome::Claimed {
+                    let Ok(permit) = self.preparing.clone().try_acquire_owned() else {
+                        // Leave it unclaimed until a worker can take the snapshot.
+                        return Ok(Some(Pending::Retry(Retry::after(None, startup))));
+                    };
+                    Some(permit)
+                } else {
+                    None
+                };
                 let stored = claim.clone();
                 let (claimed, rev) = self
                     .service
@@ -385,41 +433,49 @@ impl Scheduler {
                     if outcome == ScheduleOutcome::Claimed {
                         // Authorization is repeated for both normal and missed occurrences, and
                         // its immutable graph is the only input handed to the runner.
-                        let authorized = match held.take() {
-                            Some(held) => self.service.authorize_confirmed(definition, held).await,
-                            None => self.service.authorize_schedule(owner, definition).await,
-                        };
-                        match authorized {
-                            Ok(mut graph) => {
-                                graph.schedule = Some(claim.clone());
-                                let service = self.service.clone();
-                                let runner = self.runner.clone();
-                                self.workers.lock().await.spawn(async move {
-                                    let result = runner(graph).await;
-                                    // Told to end, it says nothing about the run. A claim
-                                    // that has one follows it; the next start settles the rest.
-                                    if result.is_err() && service.stopping.is_cancelled() {
-                                        return;
+                        let service = self.service.clone();
+                        let runner = self.runner.clone();
+                        if let Some(held) = held.take() {
+                            *self.after.lock().expect("schedule position") = Some(def.id.clone());
+                            let definition = definition.clone();
+                            // authorize_confirmed drops held immediately after its database snapshot.
+                            #[cfg(test)]
+                            let gate = personal_schedule::COMPARED.try_with(Arc::clone).ok();
+                            self.workers.lock().await.spawn(async move {
+                                let prepare = service.authorize_confirmed(&definition, held);
+                                #[cfg(test)]
+                                let prepare = async {
+                                    match gate {
+                                        Some(gate) => {
+                                            personal_schedule::COMPARED.scope(gate, prepare).await
+                                        }
+                                        None => prepare.await,
                                     }
-                                    let (outcome, run) = match result {
-                                        Ok(run) => (
-                                            ScheduleOutcome::from_run_state(run.state),
-                                            Some(run.id),
-                                        ),
-                                        Err(_) => (ScheduleOutcome::Failed, None),
-                                    };
-                                    if service.finish_schedule(claim, outcome, run).await.is_err() {
-                                        tracing::warn!("schedule completion record failed");
-                                    }
-                                });
-                            }
-                            Err(graph::GraphFailure::ApprovalRequired(stamp)) => {
-                                self.service.skip_unapproved_schedule(claim, stamp).await?;
-                            }
-                            Err(_) => {
-                                self.service
-                                    .finish_schedule(claim, ScheduleOutcome::Failed, None)
-                                    .await?;
+                                };
+                                let result = prepare.await;
+                                drop(permit);
+                                if worker::finish(&service, runner, claim, result)
+                                    .await
+                                    .is_err()
+                                {
+                                    tracing::warn!("personal schedule completion record failed");
+                                }
+                            });
+                        } else {
+                            match service.authorize_schedule(owner, definition).await {
+                                Ok(graph) => {
+                                    self.workers.lock().await.spawn(async move {
+                                        if worker::finish(&service, runner, claim, Ok(graph))
+                                            .await
+                                            .is_err()
+                                        {
+                                            tracing::warn!("schedule completion record failed");
+                                        }
+                                    });
+                                }
+                                Err(error) => {
+                                    worker::finish(&service, runner, claim, Err(error)).await?
+                                }
                             }
                         }
                         // The lock was free meanwhile, so the rest is read again.
@@ -449,6 +505,27 @@ impl Scheduler {
         Self::new(service).start().await
     }
     pub(super) async fn start(self) -> R<crate::watch::WatchHandle> {
+        // Each loop owns its own lock, event subscriptions, retries and deadlines.
+        // A suspended project filesystem must never hold the personal timer.
+        let mut personal = Self::with_boundaries(
+            self.service.clone(),
+            self.clock.clone(),
+            self.runner.clone(),
+        );
+        personal.scope = Scope::Personal;
+        let mut projects = self;
+        projects.scope = Scope::Projects;
+        let (mine, others) = tokio::join!(personal.start_loop(), projects.start_loop());
+        let (mine, others) = (mine?, others?);
+        let cancel = CancellationToken::new();
+        let stopped = cancel.clone();
+        let join = tokio::spawn(async move {
+            stopped.cancelled().await;
+            tokio::join!(mine.stop(), others.stop());
+        });
+        Ok(crate::watch::WatchHandle { cancel, join })
+    }
+    async fn start_loop(self) -> R<crate::watch::WatchHandle> {
         let scheduler = self;
         let mut changes = scheduler.service.hub.subscribe("runtime.changed");
         let mut approvals = scheduler.service.hub.subscribe("projects.changed");
@@ -478,7 +555,16 @@ impl Scheduler {
                     },
                     event = approvals.recv() => if event.is_none() {break} else { Wake::All },
                 };
-                if scheduler.scan(&mut timers, wake).await.is_err() {
+                match (&scheduler.scope, &wake) {
+                    (Scope::Personal, Wake::Owner(RunOwner::Project { .. }))
+                    | (Scope::Projects, Wake::Owner(RunOwner::Personal)) => continue,
+                    _ => {}
+                }
+                let result = tokio::select! {
+                    _=stopped.cancelled()=>break,
+                    result=scheduler.scan(&mut timers,wake)=>result,
+                };
+                if result.is_err() {
                     tracing::warn!("schedule recomputation incomplete; retrying");
                 }
             }
@@ -495,3 +581,5 @@ pub(crate) fn test_scheduler(
 ) -> Scheduler {
     Scheduler::with_boundaries(service, clock, runner)
 }
+
+mod worker;

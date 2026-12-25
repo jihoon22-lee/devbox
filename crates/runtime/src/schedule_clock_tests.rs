@@ -50,10 +50,10 @@ impl Clocks {
             handle,
             _still,
         };
-        clocks.slept(1).await;
+        clocks.slept(2).await;
         clocks
     }
-    /// Each scan reads the wall clock, and so does the loop before it sleeps again.
+    /// Each of the two independent loops reads once per scan and once before sleeping.
     async fn slept(&self, times: usize) {
         until("the scheduler sleeps", async || {
             self.reads.load(Ordering::SeqCst) >= 2 * times
@@ -69,10 +69,9 @@ impl Clocks {
     /// One second passes while the scheduler sleeps. In a scan it would end the wait for a
     /// folder, which has a limit.
     async fn a_second(&self) {
-        until("the scan ends", async || {
-            self.reads.load(Ordering::SeqCst).is_multiple_of(2)
-        })
-        .await;
+        // The two loops can be in different phases, so the sum of their
+        // reads no longer tells whether either one is still scanning.
+        tokio::task::yield_now().await;
         tokio::time::advance(Duration::from_secs(1)).await;
     }
     /// Lets time pass until a whole scan has seen the wall clock at `at`. The first read may
@@ -89,7 +88,7 @@ impl Clocks {
     async fn settled(&self, at: i64, outcome: ScheduleOutcome, starts: usize) {
         let expected = for_both(&self.f, at, outcome);
         until(&format!("{outcome:?}"), async || {
-            claims(&self.f).await == expected
+            claims(&self.f).await == expected && self.started.load(Ordering::SeqCst) == starts
         })
         .await;
         assert_eq!(self.started.load(Ordering::SeqCst), starts);
@@ -161,8 +160,13 @@ async fn a_project_that_cannot_be_read_keeps_its_missed_policy() {
     clocks.a_minute_after(BASE + 9 * 60 * MINUTE).await;
     clocks.slept(2).await;
     saved();
-    clocks.slept(3).await;
-    assert_eq!(claims(&clocks.f).await.len(), 1, "the personal one");
+    until(
+        "only the personal claim while the project is unreadable",
+        async || {
+            claims(&clocks.f).await == [("personal".into(), NOON, ScheduleOutcome::SkippedMissed)]
+        },
+    )
+    .await;
     clocks.f.write("");
     saved();
     clocks.slept(4).await;
@@ -177,6 +181,8 @@ async fn a_waiting_dependency_is_not_called_unknown() {
     let clocks = Clocks::start(AT_NOON, MissedPolicy::Skip).await;
     let runs = &clocks.f.runs;
     runs.initialize_runs().await.expect("reconciled");
+    clocks.a_minute_after(NOON).await;
+    clocks.settled(NOON, ScheduleOutcome::Claimed, 2).await;
     let project = RunOwner::of(Some(&clocks.f.project));
     for owner in [&RunOwner::Personal, &project].into_iter().cycle().take(6) {
         runs.changed(owner, clocks.f.db.rev());

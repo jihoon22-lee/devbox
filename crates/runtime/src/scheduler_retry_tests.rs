@@ -293,7 +293,7 @@ async fn scheduler_approval_retry_rechecks_trust_after_an_event_scan_fails() {
     h.f.runs
         .changed(&RunOwner::of(Some(&h.f.project)), h.f.db.rev());
     tokio::time::timeout(Duration::from_secs(3), async {
-        while calls.load(Ordering::SeqCst) < 4 {
+        while calls.load(Ordering::SeqCst) < 6 {
             tokio::task::yield_now().await;
         }
     })
@@ -340,7 +340,7 @@ async fn retry_after_claim_failure(untrusted: bool) {
     let scheduler = test_scheduler(
         h.f.runs.clone(),
         Arc::new(move || {
-            if clock_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            if clock_calls.fetch_add(1, Ordering::SeqCst) < 2 {
                 BASE
             } else {
                 BASE + 60000
@@ -359,17 +359,17 @@ async fn retry_after_claim_failure(untrusted: bool) {
         }),
     );
     let handle = scheduler.start().await.expect("start scheduler");
-    // Startup tick, first deadline, failed due tick, then next wait: the owned
+    // Two startup scans and waits, a failed project tick and its next wait: the owned
     // failure remains installed until the event loop has finished its error path.
     tokio::time::timeout(Duration::from_secs(2), async {
-        while calls.load(Ordering::SeqCst) < 4 {
+        while calls.load(Ordering::SeqCst) < 6 {
             tokio::task::yield_now().await;
         }
     })
     .await
     .expect("failed tick returned to wait");
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(calls.load(Ordering::SeqCst), 4, "errors must back off");
+    assert_eq!(calls.load(Ordering::SeqCst), 6, "errors must back off");
     assert_eq!(h.count(), 0);
     h.f.db
         .write(|tx| tx.execute_batch("DROP TRIGGER fail_claim;"))
@@ -427,5 +427,5 @@ async fn scheduler_without_schedules_stays_idle() {
     let handle = scheduler.start().await.expect("start empty scheduler");
     tokio::time::sleep(Duration::from_millis(1100)).await;
     handle.stop().await;
-    assert_eq!(calls.load(Ordering::SeqCst), 2, "empty scans do not retry");
+    assert_eq!(calls.load(Ordering::SeqCst), 4, "empty scans do not retry");
 }

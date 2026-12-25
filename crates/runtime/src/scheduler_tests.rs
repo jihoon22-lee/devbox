@@ -11,6 +11,8 @@ use devbox_core::{
 mod notices;
 #[path = "personal_schedule_tests.rs"]
 mod personal;
+#[path = "schedule_queue_tests.rs"]
+mod queue;
 #[path = "schedule_restart_tests.rs"]
 mod restart;
 #[path = "scheduler_retry_tests.rs"]

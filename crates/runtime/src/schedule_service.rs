@@ -108,23 +108,45 @@ impl RuntimeService {
 
     /// Once per start: every execution unit was looked at, and nothing is claimed yet.
     pub(crate) async fn settle_open_claims(&self) {
-        let settled = self
-            .db
-            .write_checked(|tx| {
-                let owners = schedule_store::settle_open(tx)?;
-                Ok(if owners.is_empty() {
-                    Err(())
-                } else {
-                    Ok(owners)
+        let mut captured = None;
+        for delay in [0, 100, 400] {
+            if delay != 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+            }
+            if captured.is_none() {
+                // No scheduler can start until this initial capture is complete.
+                let Ok(open) = self.db.read(schedule_store::open_claims).await else {
+                    continue;
+                };
+                if open.is_empty() {
+                    return;
+                }
+                captured = Some(std::sync::Arc::new(open));
+            }
+            let snapshot = captured.clone().expect("startup claims");
+            let settled = self
+                .db
+                .write_checked(move |tx| {
+                    let owners = schedule_store::settle_open(tx, &snapshot)?;
+                    Ok(if owners.is_empty() {
+                        Err(())
+                    } else {
+                        Ok(owners)
+                    })
                 })
-            })
-            .await;
-        match settled {
-            Ok(Ok((owners, rev))) => owners.iter().for_each(|owner| self.changed(owner, rev)),
-            Ok(Err(())) => {}
-            // An open claim starts nothing, so schedules go on without it.
-            Err(_) => tracing::warn!("open schedule claims are not settled"),
+                .await;
+            match settled {
+                Ok(Ok((owners, rev))) => {
+                    for owner in owners {
+                        self.changed(&owner, rev);
+                    }
+                    return;
+                }
+                Ok(Err(())) => return,
+                Err(_) => continue,
+            }
         }
+        tracing::warn!("open schedule claims are not settled");
     }
 
     /// A read-only view of unresolved skips. No timers, authorization, launch
