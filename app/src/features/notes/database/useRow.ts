@@ -25,6 +25,7 @@ export function useRow(
   const read = useQuery<RowOfNote, RpcError>({
     queryKey: key,
     enabled: ready,
+    refetchOnMount: "always",
     retry: false,
     networkMode: "always",
     meta: { generation },

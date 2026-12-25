@@ -448,11 +448,7 @@ function GridCell({
             onOpen={onOpen}
             onClose={() => finish("stay")}
             onEdit={(empty) => begin(empty ? "empty" : "edit", active)}
-            onFix={(value) => {
-              if (field?.type !== "multi" || !Array.isArray(was)) return save(value);
-              const named = field.options?.find((o) => o.value === value)?.name;
-              save([...new Set(was.map((item) => (item === named ? value : item)))]);
-            }}
+            onFix={save}
             onNewId={() => {
               finish("stay");
               void changeValue(

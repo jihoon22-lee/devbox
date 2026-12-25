@@ -1,6 +1,7 @@
 import {
   type ChangeSpec,
   EditorSelection,
+  type EditorState,
   type Extension,
   Prec,
   StateEffect,
@@ -10,6 +11,7 @@ import {
 import type { EditorView } from "@codemirror/view";
 import { composing, whenQuiet } from "../../documents/composition";
 import { fromStore } from "../../documents/editorExtensions";
+import { limitSelection } from "../../documents/editorLayer";
 import { closedAt, enterAt } from "./blocks";
 import { rowNote, setRowNote } from "./drawn/properties";
 import { front } from "./front";
@@ -115,17 +117,35 @@ const rowBody = filter((tr) => {
   return { changes, selection, scrollIntoView: tr.scrollIntoView, userEvent: tr.annotation(Transaction.userEvent) };
 });
 
-// CodeMirror copies the entire current line for an empty selection. With
-// no body line yet that would put the closing fence on the clipboard.
+export function clippedSelection(state: EditorState) {
+  const floor = state.field(rowNote, false) && state.field(front, false);
+  if (!floor || state.selection.ranges.every((range) => range.from >= floor)) return;
+  return EditorSelection.create(
+    state.selection.ranges.map((r) => EditorSelection.range(Math.max(floor, r.anchor), Math.max(floor, r.head))),
+    state.selection.mainIndex,
+  );
+}
+
+// Check again at the clipboard boundary, including a state restored from source.
+// Empty selections normally copy a whole line, which can be the closing marker.
 function onlyProperties(event: ClipboardEvent, view: EditorView) {
   const { state } = view;
-  if (
-    !state.field(rowNote, false) ||
-    state.field(front, false) !== state.doc.length ||
-    !state.doc.lineAt(state.doc.length).length
-  )
-    return false;
+  const floor = state.field(rowNote, false) && state.field(front, false);
+  if (!floor) return false;
+  const selection = clippedSelection(state);
+  const ranges = (selection ?? state.selection).ranges.filter((r) => !r.empty);
+  if (!ranges.length && !selection && state.doc.lineAt(floor).from === floor) return false;
   event.preventDefault();
+  if (!ranges.length || !event.clipboardData) return true;
+  const text = ranges.map((r) => state.sliceDoc(r.from, r.to)).join(state.lineBreak);
+  event.clipboardData.clearData();
+  event.clipboardData.setData("text/plain", text);
+  if (event.type === "cut" && !state.readOnly)
+    view.dispatch({
+      changes: ranges.map(({ from, to }) => ({ from, to })),
+      scrollIntoView: true,
+      userEvent: "delete.cut",
+    });
   return true;
 }
 
@@ -161,6 +181,7 @@ export const closed: Extension = [
     return { effects: refused.of(at) };
   }),
   rowBody,
+  limitSelection.of(clippedSelection),
   listener(({ view, transactions, state }) => {
     for (const tr of transactions)
       for (const effect of tr.effects)

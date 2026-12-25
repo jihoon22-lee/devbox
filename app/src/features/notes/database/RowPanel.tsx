@@ -1,15 +1,13 @@
 import { Fragment, useState } from "react";
 import type { Row, RowOfNote, ShownDatabase } from "../../../rpc/gen/rpc";
-import { messageFor } from "../../../rpc/messages";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { useKept } from "../../../workbench/kept";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
 import { otherProperties } from "../editor/drawn/properties";
-import { readAgain, settleNote } from "../rewrite";
+import { propertyLine } from "../editor/propertyKey";
 import { ChangeNotes } from "./ChangeNotes";
-import { once } from "./once";
 import { RowValue } from "./RowValue";
-import { changeFor, useRowChanges, valueName } from "./rowChanges";
+import { changeFor, changeValue, useRowChanges, valueName } from "./rowChanges";
 import s from "./rowPanel.module.css";
 import { definitionReason, rowReason } from "./texts";
 
@@ -23,43 +21,26 @@ interface Props {
 function FreshId({ row, database, reload }: { row: Row; database: ShownDatabase; reload: Props["reload"] }) {
   const { client, state } = useRpcSession();
   const [confirm, ask] = useState(false);
-  const [busy, wait] = useState(false);
-  const [error, tell] = useState("");
-  const send = async () => {
+  const frozen = useRowChanges((s) => s.frozen);
+  const pending = useRowChanges((s) => changeFor(s.changes, database.id, row, "devbox-row"));
+  const busy = !!pending || frozen;
+  const send = () => {
     if (busy || state !== "ready") return;
-    wait(true);
-    tell("");
-    const { path, id } = row;
-    const result = await once(
+    void changeValue(
       client,
-      async () => {
-        await settleNote(path);
-        return client.call("notes.row_update", { path, database, row: id, change: { kind: "new_id" }, view: null });
+      {
+        path: row.path,
+        title: row.title,
+        database,
+        row: row.id,
+        field: { key: "devbox-row", name: "행 ID", type: "text" },
+        was: null,
+        value: null,
+        newId: true,
       },
-      async () => {
-        const current = await client.call("notes.row", { at: { by: "path", path } });
-        if (
-          current.database !== database.id ||
-          current.row?.path !== path ||
-          !current.row.id ||
-          current.row.problem ||
-          current.row.id === id
-        )
-          return null;
-        return { path, row: current.row.id, value: null, left: null };
-      },
+      reload,
     );
-    if ("done" in result) {
-      readAgain(path);
-      await reload();
-      ask(false);
-    } else
-      tell(
-        "refused" in result
-          ? visible(messageFor(result.refused.code, result.refused.detail).title)
-          : "저장됐는지 확인하지 못했습니다.",
-      );
-    wait(false);
+    ask(false);
   };
   return confirm ? (
     <div>
@@ -76,10 +57,15 @@ function FreshId({ row, database, reload }: { row: Row; database: ShownDatabase;
       >
         취소
       </button>
-      {error && <span role="alert">{error}</span>}
     </div>
   ) : (
-    <button type="button" onClick={() => ask(true)}>
+    <button
+      type="button"
+      aria-disabled={busy || state !== "ready"}
+      onClick={() => {
+        if (!busy && state === "ready") ask(true);
+      }}
+    >
       새 행으로 만들기
     </button>
   );
@@ -99,10 +85,19 @@ export function RowPanel({ answer, front, reload, onOpen, onSource }: Props) {
     const cell = Object.hasOwn(row.cells, field.key) ? row.cells[field.key] : undefined;
     return cell?.value != null ? [visible(field.name) + " " + valueName(field, cell.value)] : [];
   });
-  const source = () => onSource(1);
+  const source = () =>
+    onSource(row.problem?.kind === "twice" ? row.problem.second : row.problem ? propertyLine(front, "devbox-row") : 1);
   return (
     <section className={s.rowPanel} aria-label="행 속성">
-      <button type="button" className={s.rowToggle} aria-expanded={!collapsed} onClick={() => collapse(!collapsed)}>
+      <button
+        type="button"
+        className={s.rowToggle}
+        aria-expanded={!collapsed}
+        onClick={() => {
+          hold(undefined);
+          collapse(!collapsed);
+        }}
+      >
         {collapsed ? ["행 속성", ...names].join(" · ") : "행 속성"}
       </button>
       {!collapsed && (
@@ -137,9 +132,9 @@ export function RowPanel({ answer, front, reload, onOpen, onSource }: Props) {
                         database={database}
                         row={row}
                         field={field}
-                        pending={!!changeFor(pending, id, row, field.key)}
+                        pending={changeFor(pending, id, row, field.key)}
                         reload={reload}
-                        onSource={onSource}
+                        onSource={() => onSource(propertyLine(front, field.key))}
                         hold={(on) => hold(on ? answer : undefined)}
                       />
                     </dd>
@@ -157,6 +152,7 @@ export function RowPanel({ answer, front, reload, onOpen, onSource }: Props) {
       )}
       {page && (
         <ChangeNotes
+          onlyRow={row.path}
           path={page.path}
           id={id}
           fields={fields}

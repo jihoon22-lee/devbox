@@ -23,6 +23,7 @@ import rowStyles from "./database/rowPanel.module.css";
 import { useDatabaseSlot } from "./database/slot";
 import { noteFront, useRow } from "./database/useRow";
 import { editLayer } from "./editor";
+import { clippedSelection } from "./editor/closed";
 import { maybeRow } from "./editor/drawn/properties";
 import { insertDatabase } from "./editor/slash";
 import { NoteEditor } from "./NoteEditor";
@@ -119,7 +120,8 @@ export function NoteBody({
   useImperativeHandle(selected, () => () => {
     if (reading) return reader.current?.picked() ?? "";
     const state = screen.docId ? activeEditors.get(screen.docId)?.state : undefined;
-    const ranges = state?.selection.ranges.filter((range) => !range.empty) ?? [];
+    const picked = state && screen.mode === "edit" ? clippedSelection(state) : undefined;
+    const ranges = (picked ?? state?.selection)?.ranges.filter((range) => !range.empty) ?? [];
     return ranges.map(({ from, to }) => state?.sliceDoc(from, to)).join("\n");
   });
   const { follow, choice } = useNoteLinks(path, onOpen, onOpenTarget);

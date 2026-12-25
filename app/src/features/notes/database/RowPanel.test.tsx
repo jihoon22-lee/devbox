@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcError } from "../../../rpc/client";
 import type { RowOfNote } from "../../../rpc/gen/rpc";
+import { useTopicInvalidation } from "../../../rpc/query";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { TooltipProvider } from "../../../ui";
 import { keyId, memoryJournal } from "../../documents/offlineJournal";
@@ -13,7 +14,9 @@ import { noteKey } from "../notePaths";
 import { useNoteViews } from "../noteViews";
 import { NotesSession } from "../session";
 import { NotesWire } from "../test-wire";
+import { RowPanel } from "./RowPanel";
 import { useRowChanges } from "./rowChanges";
+import { useRow } from "./useRow";
 
 vi.hoisted(() => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
@@ -76,7 +79,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   opened.mockClear();
-  useRowChanges.setState({ changes: {} });
+  useRowChanges.setState({ changes: {}, confirmed: {} });
 });
 async function open(text = note) {
   wire.docs.write(key, text);
@@ -237,4 +240,192 @@ test("a repeated ID offers a fresh ID, keeps editing off and opens source", asyn
   fireEvent.click(within(region).getByText("원문에서 열기"));
   await waitFor(() => expect(panel()).toBeNull());
   expect(wire.requests("notes.row_update")).toHaveLength(0);
+});
+
+const writes = () => wire.requests("notes.row_update");
+const changes = () => Object.values(useRowChanges.getState().changes);
+function multi(value: string[], unknown = false) {
+  const field = answer.definition!.fields[0]!;
+  field.type = "multi";
+  answer.row!.cells.state = {
+    value,
+    issue: unknown ? { kind: "unknown", items: ["완료", "다른 값"], suggest: "done" } : null,
+  };
+}
+test("a suggestion replaces only its matching unknown and retains the other file values", async () => {
+  const was = ["doing", "완료", "다른 값", "done"];
+  multi(was, true);
+  const before = note.replace("state: doing", "state: [doing, 완료, 다른 값, done]");
+  wire.handlers["notes.row_update"] = ({ change }) => {
+    const { value } = change as { value: string[] };
+    wire.docs.write(key, before.replace(/state: .*/, "state: [" + value.join(", ") + "]"));
+    return { path, row: "a", value, left: null };
+  };
+  await open(before);
+  fireEvent.click(within(await ready()).getByRole("button", { name: /상태.*확인 필요/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /완료.*으로 고치기/ }));
+  await waitFor(() => expect(writes()).toHaveLength(1));
+  expect(writes()[0]!.change).toEqual({ kind: "set", key: "state", was, value: ["doing", "done", "다른 값"] });
+  expect(disk()).toBe(before.replace("state: [doing, 완료, 다른 값, done]", "state: [doing, done, 다른 값]"));
+});
+
+test.each(["메모", "숫자"])(
+  "a disconnected %s draft is available in the reopened row without automatic retry",
+  async (name) => {
+    answer.definition!.fields.push({ key: "draft", name, type: name === "메모" ? "text" : "number" });
+    const typed = " 한글  ";
+    await open();
+    const region = await ready();
+    fireEvent.click(within(region).getByRole("button", { name: new RegExp(name) }));
+    fireEvent.input(within(region).getByRole("textbox", { name }), { target: { value: typed } });
+    act(() => wire.close());
+    await waitFor(() =>
+      expect(changes()[0]).toMatchObject({
+        path,
+        row: "a",
+        was: null,
+        database: { id: "ops", fieldsRev: "b" },
+        field: { key: "draft" },
+        ...(name === "메모" ? { value: typed } : { state: "invalid", typed }),
+      }),
+    );
+    cleanup();
+    await open();
+    expect(await ready()).toHaveTextContent("한글");
+    expect(writes()).toHaveLength(0);
+  },
+);
+test("the shared editor keeps composition keys and Tab moves from the list to the next property", async () => {
+  multi(["doing", "done"]);
+  await open();
+  const region = await ready();
+  fireEvent.click(within(region).getByRole("button", { name: /상태/ }));
+  const list = await screen.findByRole("listbox");
+  const first = within(list).getAllByRole("option")[0]!;
+  fireEvent.click(first);
+  fireEvent.click(first);
+  fireEvent.keyDown(list, { key: "Tab" });
+  expect(within(region).getByRole("button", { name: /기한/ })).toHaveFocus();
+  expect(writes()).toHaveLength(0);
+  fireEvent.click(within(region).getByRole("button", { name: /기한/ }));
+  const input = within(region).getByRole("textbox", { name: "기한" });
+  fireEvent.compositionStart(input);
+  fireEvent.keyDown(input, { key: "Enter", code: "Enter", isComposing: true });
+  fireEvent.compositionEnd(input);
+  expect(fireEvent.keyDown(input, { key: "Enter", code: "Enter", repeat: true })).toBe(false);
+  expect(input).toHaveFocus();
+  fireEvent.keyUp(input, { key: "Enter", code: "Enter" });
+  fireEvent.keyDown(input, { key: "Tab", shiftKey: true });
+  expect(within(region).getByRole("button", { name: /상태/ })).toHaveFocus();
+  expect(writes()).toHaveLength(0);
+});
+
+test("a duplicate ID repair stays queued through collapse and an unrelated replacement never proves it", async () => {
+  answer.row!.problem = { kind: "same_id", paths: [path, "other.md"] };
+  let lose!: () => void;
+  wire.handlers["notes.row_update"] = () =>
+    new Promise((_, reject) => {
+      lose = () => reject(new RpcError("internal"));
+    });
+  await open();
+  const region = await ready();
+  const repair = () => within(region).getByRole("button", { name: "새 행으로 만들기" });
+  fireEvent.click(repair());
+  fireEvent.click(repair());
+  await waitFor(() => expect(writes()).toHaveLength(1));
+  const fold = () => fireEvent.click(within(region).getByRole("button", { name: /행 속성/ }));
+  fold();
+  fold();
+  expect(changes()[0]).toMatchObject({ path, row: "a", newId: true, state: "sending" });
+  expect(repair()).toHaveAttribute("aria-disabled", "true");
+  const replacement = { ...answer, row: { ...answer.row!, problem: null, id: "unrelated" } };
+  wire.handlers["notes.row"] = () => replacement;
+  act(() => lose());
+  const check = await within(region).findByRole("button", { name: "다시 확인" });
+  fireEvent.click(check);
+  await waitFor(() => expect(changes()[0]?.state).toBe("unsure"));
+  expect(writes()).toHaveLength(1);
+  expect(wire.requests("notes.row").length).toBeGreaterThanOrEqual(3);
+});
+
+test("an escaped row key is read and hidden", async () => {
+  await open(note.replace("devbox-row", '"devbox\\u002drow"'));
+  const region = await ready();
+  expect(region).not.toHaveTextContent("devbox");
+  expect(editor().dom.querySelector(".cm-note-properties")).toBeNull();
+});
+
+test("a second pane and an immediate reopen both reread a row covered by a database subscription", async () => {
+  function Table() {
+    useTopicInvalidation("notes.changed", [["notes.row"]]);
+    return null;
+  }
+  function Pane() {
+    const { row } = useRow(path, true);
+    return <span>{row?.row?.title}</span>;
+  }
+  const ui = (count: number) => (
+    <RpcProvider client={wire.client}>
+      <Table />
+      {Array.from({ length: count }, (_, i) => (
+        <Pane key={i} />
+      ))}
+    </RpcProvider>
+  );
+  const { rerender } = render(ui(1));
+  await screen.findByText("점검");
+  const before = wire.requests("notes.row").length;
+  rerender(ui(2));
+  await waitFor(() => expect(screen.getAllByText("점검")).toHaveLength(2));
+  expect(wire.requests("notes.row").length).toBeGreaterThan(before);
+  rerender(ui(0));
+  const again = wire.requests("notes.row").length;
+  rerender(ui(1));
+  await screen.findByText("점검");
+  expect(wire.requests("notes.row").length).toBeGreaterThan(again);
+});
+
+test("the issue points at its key and collapsing it releases the previous answer", async () => {
+  const source = vi.fn();
+  const front = prefix.replace("state: doing", 'extra: x\n"st\\u0061te": old');
+  answer.row!.cells.state = { value: "old", issue: { kind: "invalid" } };
+  const ui = (current: RowOfNote) => (
+    <RpcProvider client={wire.client}>
+      <RowPanel answer={current} front={front} reload={async () => current} onOpen={opened} onSource={source} />
+    </RpcProvider>
+  );
+  const { rerender } = render(ui(answer));
+  const action = () => screen.getByRole("button", { name: /상태.*확인 필요/ });
+  await waitFor(() => expect(action()).toHaveAttribute("aria-disabled", "false"));
+  fireEvent.click(action());
+  fireEvent.click(await screen.findByText("원문에서 열기"));
+  expect(source).toHaveBeenCalledWith(4);
+  const fold = screen.getByRole("button", { name: "행 속성" });
+  fireEvent.click(action());
+  fireEvent.click(fold);
+  rerender(ui({ ...answer, row: { ...answer.row!, cells: { state: { value: "done", issue: null } } } }));
+  fireEvent.click(fold);
+  expect(screen.getByRole("button", { name: /상태.*완료/ })).toBeVisible();
+});
+test("a pending value names this row's field and other rows' drafts stay out of the panel", async () => {
+  const change = {
+    field: answer.definition!.fields[0]!,
+    row: "a",
+    path,
+    title: "점검",
+    database: { path: "ops.md", id: "ops", fieldsRev: "b" },
+    was: "doing",
+    value: "done",
+  };
+  useRowChanges.setState({
+    changes: {
+      one: { ...change, state: "sending" },
+      two: { ...change, path: "other.md", row: "b", title: "다른 행", state: "refused" },
+    },
+  });
+  await open();
+  const region = await ready();
+  expect(within(region).getByRole("button", { name: /상태.*완료/ })).toHaveAttribute("aria-disabled", "true");
+  expect(region).toHaveTextContent("저장하는 중");
+  expect(region).not.toHaveTextContent("다른 행");
 });

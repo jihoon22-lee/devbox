@@ -25,11 +25,13 @@ export function ChangeNotes({
   reread,
   shown,
   verified,
+  onlyRow,
 }: {
   path: string;
   fields: Field[];
   shown: string[];
   verified: boolean;
+  onlyRow?: string;
   groups?: LoadedGroup[];
   id?: string | null;
   reread: () => Promise<unknown>;
@@ -39,13 +41,16 @@ export function ChangeNotes({
   const changes = useRowChanges((s) => s.changes);
   const [repair, edit] = useState<string>();
   const [all, expand] = useState(false);
-  const lines = Object.entries(changes).filter(([, item]) => item.database.id === id && item.state !== "sending");
+  const lines = Object.entries(changes).filter(
+    ([, item]) => item.database.id === id && (!onlyRow || item.path === onlyRow) && item.state !== "sending",
+  );
   useEffect(() => {
     if (!verified || !groups || state !== "ready") return;
     for (const [key, item] of Object.entries(changes)) {
-      if (item.database.id === id) void reconcileRow(client, key, item, groups, shown);
+      if (item.database.id === id && (!onlyRow || item.path === onlyRow))
+        void reconcileRow(client, key, item, groups, shown);
     }
-  }, [verified, id, groups, shown, changes, client, state]);
+  }, [verified, id, onlyRow, groups, shown, changes, client, state]);
   if (!lines.length) return null;
   const offline = state !== "ready" || frozen;
   return (
@@ -111,7 +116,7 @@ export function ChangeNotes({
         const { current } = item;
         const checking = item.state === "checking";
         const unsure = item.state === "unsure";
-        const actionable = verified && (unsure || canRetry(item, fields));
+        const actionable = unsure || ((verified || item.newId) && canRetry(item, fields));
         const label = item.needsRead
           ? "다시 읽기"
           : unsure

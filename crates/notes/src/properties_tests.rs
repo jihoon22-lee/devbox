@@ -344,3 +344,18 @@ fn no_cut_or_changed_input_stops_the_reader() {
         read_front(&front(&[&line]));
     }
 }
+
+#[test]
+fn row_key_spellings() {
+    let cases: Vec<(String, bool)> =
+        serde_json::from_str(include_str!("../tests/fixtures/row-keys.json"))
+            .expect("row key spellings");
+    for (line, expected) in cases {
+        let text = front(&[&line]);
+        assert_eq!(
+            closed(&text).get("devbox-row").is_some(),
+            expected,
+            "{line}"
+        );
+    }
+}

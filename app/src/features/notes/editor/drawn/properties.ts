@@ -6,6 +6,7 @@ import { frontApart } from "../../../documents/outsideText";
 import { frontEnd } from "../../markdown/front";
 import type { Drawer } from "../blocks";
 import { field, on, SafeWidget } from "../guard";
+import { propertyKey } from "../propertyKey";
 import { entered } from "../touch";
 
 /** So much of the front matter is read. The line shows less. */
@@ -66,12 +67,12 @@ class Properties extends SafeWidget {
 
 /** Only the daemon decides if the candidate is a row. */
 export function maybeRow(front: string) {
-  return /^(?:devbox-row|"devbox-row"|'devbox-row')[ \t]*:/m.test(front);
+  return front.split("\n").some((line) => propertyKey(line) === "devbox-row");
 }
 
 export function otherProperties(front: string, hidden: ReadonlySet<string>) {
   return properties(front)
-    .filter(([key]) => !hidden.has(key.replace(/^(['"])(.*)\1$/, "$2")))
+    .filter(([key]) => !hidden.has(propertyKey(key + ":") ?? key))
     .map(([key, value]) => (value ? key + " " + value : key))
     .join(" · ");
 }

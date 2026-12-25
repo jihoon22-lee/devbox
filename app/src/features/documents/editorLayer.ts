@@ -4,6 +4,7 @@ import {
   type Annotation,
   type AnnotationType,
   Compartment,
+  type EditorSelection,
   type EditorState,
   type Extension,
   Facet,
@@ -23,6 +24,16 @@ export const layerFailed = StateEffect.define<unknown>();
 /** The document a state belongs to. A failure names it: the screen may show another one by then. */
 export const documentId = Facet.define<string, string | undefined>({ combine: (values) => values[0] });
 
+/** History bypasses transaction filters. Apply the active layer's selection limit
+ * as a final, history-free transaction before drawing or caching the result. */
+export const limitSelection = Facet.define<(state: EditorState) => EditorSelection | undefined>();
+function limit(state: EditorState) {
+  for (const constrain of state.facet(limitSelection)) {
+    const selection = constrain(state);
+    if (selection && !selection.eq(state.selection))
+      return state.update({ selection, filter: false, annotations: Transaction.addToHistory.of(false) });
+  }
+}
 const emptied = () => layerSlot.reconfigure(codeColors);
 
 function isEmpty(state: EditorState): boolean {
@@ -35,7 +46,8 @@ function isEmpty(state: EditorState): boolean {
 export function withLayer(state: EditorState, layer: Extension | undefined): EditorState {
   const wanted = layer ?? codeColors;
   if (layerSlot.get(state) === wanted) return state;
-  return state.update({ effects: layerSlot.reconfigure(wanted), filter: false }).state;
+  const next = state.update({ effects: layerSlot.reconfigure(wanted), filter: false }).state;
+  return limit(next)?.state ?? next;
 }
 
 function kept<T>(tr: Transaction, type: AnnotationType<T>): Annotation<T>[] {
@@ -116,7 +128,9 @@ export function updateSafely(
   const start = view.state;
   const focused = view.hasFocus;
   try {
-    view.update(transactions);
+    const last = transactions.at(-1);
+    const extra = last && limit(last.state);
+    view.update(extra ? [...transactions, extra] : transactions);
     return "ok";
   } catch (error) {
     const first = transactions[0];
@@ -143,7 +157,7 @@ export function updateSafely(
 export function setStateSafely(view: EditorView, state: EditorState, failed: (error: unknown) => void): void {
   const focused = view.hasFocus;
   try {
-    view.setState(state);
+    view.setState(limit(state)?.state ?? state);
   } catch (error) {
     if (isEmpty(state)) throw error;
     view.setState(withLayer(state, undefined));

@@ -427,7 +427,8 @@ async function run(
       reason = moved;
       throw new RpcError("internal");
     }
-    if (item.newId) return null;
+    // new_id has no caller-chosen replacement. A read cannot prove which request assigned it.
+    if (item.newId) throw new RpcError("internal");
     if (!canRetry(item, answer.definition.fields)) throw new RpcError("internal");
     if (!matches(change, answer.row)) return null;
     return { path, row: answer.row.id, value, left: null };
@@ -450,6 +451,12 @@ async function run(
     }
   };
   const result = mode === "check" ? await checkOnce(client, check, signal) : await once(client, send, check, signal);
+  if (
+    "done" in result &&
+    item.newId &&
+    (result.done.path !== path || !result.done.row || result.done.row === change.row)
+  )
+    return uncertain();
   if ("done" in result) await saved(key, change, result.done, reread);
   else if ("refused" in result) refuse(key, change, result.refused);
   else if ("unsure" in result) uncertain();

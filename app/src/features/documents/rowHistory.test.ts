@@ -96,3 +96,12 @@ test("direct typing in a source property is still undoable", () => {
   expect(undo(view)).toBe(true);
   expect(text()).toBe(first + "글");
 });
+
+test("a property update under an escaped row key stays outside body undo", () => {
+  const escaped = (text: string) => text.replace("devbox-row", '"devbox\\u002drow"');
+  open(escaped(first) + "글¦");
+  type("자", "input.type");
+  bringIn(view, escaped(second) + "글자");
+  while (undo(view)) {}
+  expect(text()).toBe(escaped(second) + "글");
+});

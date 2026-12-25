@@ -1,9 +1,10 @@
 import { useState } from "react";
 import type { RpcClient } from "../../../rpc/client";
-import type { Cell, Field, Row } from "../../../rpc/gen/rpc";
+import type { Cell, CellValue, Field, Row } from "../../../rpc/gen/rpc";
 import { Button, ConfirmDialog, Dialog, useToasts } from "../../../ui";
 import { useDocuments } from "../../documents/store";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
+import { propertyKey } from "../editor/propertyKey";
 import { noteKey } from "../notePaths";
 import { forgetPlace, requestPlace } from "../notePlace";
 import { useNoteViews } from "../noteViews";
@@ -17,10 +18,11 @@ interface Props {
   cell?: Cell;
   offline: boolean;
   onClose(): void;
-  onOpen(path: string): void;
+  onOpen?(path: string): void;
+  onSource?(): void;
   onEdit(empty: boolean): void;
-  onFix(value: string): void;
-  onNewId(): void;
+  onFix(value: CellValue): void;
+  onNewId?(): void;
 }
 
 async function openSource({ client, row, field, cell, onOpen }: Props) {
@@ -33,12 +35,7 @@ async function openSource({ client, row, field, cell, onOpen }: Props) {
   const lines = text.split("\n");
   const property = problem?.kind === "twice" ? problem.key : problem ? "devbox-row" : field?.key;
   const end = lines.findIndex((line, i) => i > 0 && line.trimEnd() === "---");
-  const atProperty = (line: string) =>
-    property !== undefined &&
-    line
-      .match(/^(?:"([^"]+)"|'([^']+)'|([^:\s]+))\s*:/)
-      ?.slice(1)
-      .includes(property);
+  const atProperty = (line: string) => property !== undefined && propertyKey(line) === property;
   const suggested =
     problem?.kind === "twice" ? problem.second : cell?.issue?.kind === "unread" ? cell.issue.line : undefined;
   const index = suggested ? suggested - 1 : lines.slice(0, Math.max(0, end)).findIndex((line) => !!atProperty(line));
@@ -50,7 +47,7 @@ async function openSource({ client, row, field, cell, onOpen }: Props) {
     forgetPlace(path);
     useToasts.getState().push({ tone: "warn", title: "속성이 적힌 줄을 찾지 못했습니다. 원문을 확인해 주세요." });
   }
-  onOpen(path);
+  onOpen?.(path);
 }
 
 export function IssueMenu(props: Props) {
@@ -72,7 +69,7 @@ export function IssueMenu(props: Props) {
         confirmLabel="새 행으로 만들기"
         tone="primary"
         onConfirm={() => {
-          if (!offline) props.onNewId();
+          if (!offline) props.onNewId?.();
         }}
         onCancel={onClose}
       />
@@ -96,7 +93,12 @@ export function IssueMenu(props: Props) {
             <Button
               aria-disabled={offline}
               onClick={() => {
-                if (!offline) props.onFix(suggestion);
+                if (offline) return;
+                if (field.type === "multi" && Array.isArray(cell?.value)) {
+                  const name = field.options?.find((o) => o.value === suggestion)?.name;
+                  if (!name || issue?.kind !== "unknown" || !issue.items.includes(name)) return;
+                  props.onFix([...new Set(cell.value.map((item) => (item === name ? suggestion : item)))]);
+                } else props.onFix(suggestion);
               }}
             >
               ‘{valueName(field, suggestion)}’으로 고치기
@@ -158,7 +160,8 @@ export function IssueMenu(props: Props) {
       <Button
         onClick={() => {
           onClose();
-          void openSource(props);
+          if (props.onSource) props.onSource();
+          else void openSource(props);
         }}
       >
         원문에서 열기

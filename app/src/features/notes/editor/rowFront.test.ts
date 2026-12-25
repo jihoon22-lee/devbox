@@ -1,6 +1,10 @@
-import { history, undo } from "@codemirror/commands";
+import { history, redo, undo } from "@codemirror/commands";
 import { Compartment, EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { expect, test } from "vitest";
+import spellings from "../../../../../crates/notes/tests/fixtures/row-keys.json";
+import { updateSafely } from "../../documents/editorLayer";
+import { bringIn, outsideText } from "../../documents/outsideText";
 import { noteLanguage } from "../markdown/language";
 import { drawnAt } from "./blocks";
 import { maybeRow, otherProperties, rowNote, setRowNote } from "./drawn/properties";
@@ -13,7 +17,10 @@ const body = "본문";
 const at = prefix.length;
 const layer = new Compartment();
 function make(doc = prefix + body) {
-  const state = EditorState.create({ doc, extensions: [language, history(), rowNote, layer.of(editLayer)] });
+  const state = EditorState.create({
+    doc,
+    extensions: [language, history(), outsideText, rowNote, layer.of(editLayer)],
+  });
   return state.update({ effects: setRowNote.of(true) }).state;
 }
 test("the marker only decides to ask and the other properties exclude row values", () => {
@@ -82,4 +89,80 @@ test("only changes touching the body survive a replacement of all matches", () =
       .update({ changes: { from: front.length, insert: "첫" }, userEvent: "input.type" })
       .newDoc.toString(),
   ).toBe(prefix + "첫");
+});
+
+function mounted(state: EditorState) {
+  return new EditorView({
+    state,
+    parent: document.body,
+    dispatchTransactions(tr, view) {
+      updateSafely(view, tr, (error) => {
+        throw error;
+      });
+    },
+  });
+}
+test("history cannot restore a selection in hidden properties, even from the source layer", () => {
+  const pos = prefix.indexOf("ops");
+  let state = make().update({ effects: layer.reconfigure([]) }).state;
+  state = state.update({ selection: { anchor: pos, head: pos + 3 } }).state;
+  state = state.update({
+    changes: { from: pos, to: pos + 3, insert: "new" },
+    selection: { anchor: pos + 3 },
+    userEvent: "input.type",
+  }).state;
+  const view = mounted(state.update({ effects: layer.reconfigure(editLayer), filter: false }).state);
+  try {
+    expect(undo(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe(prefix + body);
+    expect(view.state.selection.main.from).toBe(at);
+    expect(redo(view)).toBe(true);
+    expect(view.state.selection.main.from).toBe(at);
+    expect(undo(view)).toBe(true);
+    view.dispatch(view.state.replaceSelection("한"), { userEvent: "input.type" });
+    expect(view.state.doc.toString()).toBe(prefix + "한" + body);
+  } finally {
+    view.destroy();
+  }
+});
+test("unfiltered selections can copy and cut only the visible body", () => {
+  const view = mounted(make());
+  try {
+    view.dispatch({ selection: { anchor: at + 1, head: 0 }, filter: false });
+    expect(view.state.selection.main.head).toBe(at);
+    for (const type of ["copy", "cut"]) {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      const data = new Map<string, string>();
+      Object.defineProperty(event, "clipboardData", {
+        value: { clearData: () => data.clear(), setData: (key: string, value: string) => data.set(key, value) },
+      });
+      view.contentDOM.dispatchEvent(event);
+      expect(data.get("text/plain")).toBe("본");
+    }
+    expect(view.state.doc.toString()).toBe(prefix + "문");
+  } finally {
+    view.destroy();
+  }
+});
+test("a row attached at zero leaves undo, redo and the next character in the body", () => {
+  const view = mounted(make(body));
+  try {
+    view.dispatch({ changes: { from: 0, insert: "가" }, selection: { anchor: 1 }, userEvent: "input.type" });
+    bringIn(view, prefix + "가" + body);
+    expect(undo(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe(prefix + body);
+    expect(view.state.selection.main.from).toBe(at);
+    expect(redo(view)).toBe(true);
+    expect(view.state.selection.main.from).toBeGreaterThanOrEqual(at);
+    expect(undo(view)).toBe(true);
+    view.dispatch(view.state.replaceSelection("한"), { userEvent: "input.type" });
+    expect(view.state.doc.toString()).toBe(prefix + "한" + body);
+  } finally {
+    view.destroy();
+  }
+});
+test("the editor and daemon agree on row key spellings", () => {
+  for (const [line, expected] of spellings as [string, boolean][]) {
+    expect.soft(maybeRow("---\n" + line + "\n---"), line).toBe(expected);
+  }
 });
