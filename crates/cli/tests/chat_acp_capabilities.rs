@@ -93,7 +93,8 @@ async fn a_tool_is_asked_without_a_conversation() {
         let folder = acp.chat.daemon.paths.data_dir.join("agent-probe");
         let starts = acp.starts();
         let words = |start: &Value| {
-            assert_eq!(start["cwd"], json!(folder));
+            check_probe_folder(&start["cwd"], &folder);
+            assert_eq!(start["cwd"], starts[0]["cwd"]);
             json!(start["arguments"].as_array().expect("arguments")[4..])
         };
         assert_eq!(starts.iter().map(words).collect::<Vec<_>>(), runs);

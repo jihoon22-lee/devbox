@@ -123,7 +123,7 @@ async fn claude_is_asked_without_a_conversation() {
     let folder = claude.chat.daemon.paths.data_dir.join("agent-probe");
     let received = claude.received();
     assert_eq!(received.len(), 3, "{received:?}");
-    assert_eq!(received[0]["start"]["cwd"], json!(folder));
+    check_probe_folder(&received[0]["start"]["cwd"], &folder);
     assert_eq!(claude.arguments("--safe-mode"), [["--safe-mode"]]);
     assert_eq!(received[1]["line"]["request"]["subtype"], "initialize");
     assert_eq!(received[2]["end"], "eof");
@@ -246,7 +246,7 @@ async fn asking_leaves_nothing() {
             ["initialize", "initialized", "account/read", "model/list"]
         );
         let folder = codex.chat.daemon.paths.data_dir.join("agent-probe");
-        assert_eq!(codex.received()[0]["cwd"], json!(folder));
+        check_probe_folder(&codex.received()[0]["cwd"], &folder);
         assert_eq!(std::fs::read_dir(&folder).expect("folder").count(), 0);
         assert_eq!(codex.servers(), Vec::<i32>::new());
         assert_eq!(

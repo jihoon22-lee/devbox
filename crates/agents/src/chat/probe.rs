@@ -12,12 +12,11 @@ use devbox_harness::{
     model::text::clean,
 };
 use std::{
-    collections::BTreeSet,
     ffi::OsString,
     fs,
     io::ErrorKind,
     os::unix::fs::{MetadataExt, PermissionsExt},
-    path::{Path, PathBuf},
+    path::Path,
     process::Stdio,
     sync::{Arc, Mutex},
     time::Duration,
@@ -54,20 +53,22 @@ pub(super) async fn run_until(
 ) -> Probed {
     let mut stop = std::pin::pin!(stop);
     let deadline = Instant::now() + limit;
-    let shell = Shell {
-        line,
-        folder,
-        variables: probe.variables(folder),
-    };
     // A stop that came already starts nothing.
     tokio::select! {
         biased;
         () = &mut stop => return failed(String::new()),
         () = std::future::ready(()) => {}
     }
-    let tool = prepare(folder)
-        .ok()
-        .and_then(|()| Running::start(shell.command(arguments)));
+    let Ok(cwd) = prepare(folder) else {
+        return failed(String::new());
+    };
+    let shell = Shell {
+        line,
+        folder: cwd.path(),
+        // The probe's daemon can outlive the tool. Its address stays outside the temporary cwd.
+        variables: probe.variables(folder),
+    };
+    let tool = Running::start(shell.command(arguments));
     let Some(mut tool) = tool else {
         return failed(String::new());
     };
@@ -101,8 +102,8 @@ fn failed(message: String) -> Probed {
     Probed::Failed { message }
 }
 
-/// The folder as a private one of this user, without what an earlier daemon left in it.
-fn prepare(folder: &Path) -> std::io::Result<()> {
+/// A new empty folder for just this probe, owned until its processes have ended.
+fn prepare(folder: &Path) -> std::io::Result<tempfile::TempDir> {
     match crate::folder::create_private(folder) {
         Err(error) if error.kind() != ErrorKind::AlreadyExists => return Err(error),
         _ => {}
@@ -112,25 +113,10 @@ fn prepare(folder: &Path) -> std::io::Result<()> {
         return Err(ErrorKind::PermissionDenied.into());
     }
     fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
-    sweep(folder);
-    Ok(())
-}
-
-/// Removes the folders of `Shell::files` that a daemon that died could not. Only at the first use
-/// of a folder, when no probe of this process has made one; the lock keeps others waiting.
-fn sweep(folder: &Path) {
-    static SWEPT: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
-    let mut swept = SWEPT.lock().unwrap_or_else(|poison| poison.into_inner());
-    if !swept.insert(folder.to_owned()) {
-        return;
-    }
-    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-        let ours = entry.file_name().to_string_lossy().starts_with("files-");
-        if ours && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            // One that cannot be removed only takes space.
-            let _ = fs::remove_dir_all(entry.path());
-        }
-    }
+    tempfile::Builder::new()
+        .prefix("probe-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(folder)
 }
 
 /// How each process of one probe is started.

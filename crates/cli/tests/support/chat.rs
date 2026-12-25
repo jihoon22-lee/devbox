@@ -11,6 +11,13 @@ use std::{
 /// Far above what anything here takes, so that a loaded machine does not fail a test.
 pub const PATIENCE: Duration = Duration::from_secs(30);
 
+/// Every probe has its own working folder. Its owner removes it before answering.
+pub fn check_probe_folder(cwd: &Value, root: &Path) {
+    let path = Path::new(cwd.as_str().expect("probe working folder"));
+    assert_eq!(path.parent(), Some(root));
+    assert!(!path.exists());
+}
+
 pub struct Chat {
     pub daemon: TestDaemon,
     /// The folder of a task in a folder of the user's own.

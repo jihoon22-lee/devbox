@@ -310,7 +310,14 @@ impl AgentsService {
                 support: tool.support().to_vec(),
             };
         }
-        let mut told_version = None;
+        // Pi and omp already ran --version during the probe. Neither opening reports it,
+        // and a short first turn can finish before a second lookup would return.
+        let mut told_version = match &probed {
+            Probed::Ready { version, .. } if matches!(family, Family::Pi | Family::Omp) => {
+                version.clone()
+            }
+            _ => None,
+        };
         if let Some(program) = &key.program {
             let read = async {
                 tokio::select! {

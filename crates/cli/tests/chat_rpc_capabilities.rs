@@ -82,7 +82,7 @@ async fn a_tool_is_asked_without_a_conversation() {
         let starts = rpc.starts();
         assert_eq!(starts.len(), 1, "{tool:?}");
         assert_eq!(starts[0]["args"], arguments);
-        assert_eq!(starts[0]["cwd"], json!(folder));
+        check_probe_folder(&starts[0]["cwd"], &folder);
         if tool == OMP {
             // The `omp daemon` it starts is one of this folder, not the user's.
             let own = json!({"OMP_DAEMON_DIR":folder.join("omp-daemon"),"OMP_DAEMON_TCP":""});
@@ -267,5 +267,39 @@ async fn a_nested_launcher_is_refused_before_probe_start_or_reopen() {
         assert_eq!(rpc.chat.hosts(), hosts);
         assert_eq!(conversation(&client, &id).await["generation"], 1);
         assert!(!rpc.chat.daemon.home.path().join("npx-ran").exists());
+    }
+}
+
+#[tokio::test]
+async fn review_the_first_short_turn_uses_the_probed_version() {
+    for (tool, version) in [(PI, "1.10.0"), (OMP, "19.8.0")] {
+        let mut rpc = RpcChat::new(tool);
+        let program = rpc.chat.daemon.home.path().join("bin").join(tool.profile);
+        let body = std::fs::read_to_string(&program).expect("fake program");
+        let count = r#"if [ "$1" = --version ]; then
+            echo read >> "$HOME/versions"
+            [ "$(wc -l < "$HOME/versions")" = 1 ] || exit 1
+        fi"#;
+        rpc.chat.fake(
+            tool.profile,
+            &body.replace("#!/bin/sh", &format!("#!/bin/sh\n{count}")),
+        );
+        rpc.set_up(json!({}));
+        rpc.chat.daemon.launch();
+        let client = rpc.chat.daemon.client().await;
+        assert_eq!(ask(&client, tool.profile).await["version"], version);
+        let id = start(&client, rpc.request("hi")).await;
+        state(&client, &id, "idle").await;
+        assert_eq!(
+            rpc.chat
+                .query("SELECT version FROM agents_tool_worked")
+                .await,
+            [version]
+        );
+        assert_eq!(
+            std::fs::read_to_string(rpc.chat.daemon.home.path().join("versions"))
+                .expect("version calls"),
+            "read\n"
+        );
     }
 }

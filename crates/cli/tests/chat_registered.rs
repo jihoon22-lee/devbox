@@ -41,6 +41,8 @@ async fn nothing_starts_before_the_folder_is_answered_for() {
     assert_eq!(question["files"], json!([]));
     assert_eq!(question["without"], false);
     assert_eq!(question["note"], NOTE);
+    assert_eq!(question["acp"], json!(["goose", "acp", "$HOME", "a  *"]));
+    assert!(!acp.chat.log().contains("a  *"));
     let (code, _) = refused(
         &client,
         "agents.start",
@@ -242,7 +244,7 @@ async fn the_check_asks_for_the_handshake_alone() {
     let starts = acp.starts();
     // Not even its version is asked for in another way.
     assert_eq!(own_texts(&starts), [json!(["acp", "$HOME", "a  *"])]);
-    assert_eq!(starts[0]["cwd"], json!(folder));
+    check_probe_folder(&starts[0]["cwd"], &folder);
     assert_eq!(methods(&acp), ["initialize"]);
     assert_eq!(std::fs::read_dir(&folder).expect("folder").count(), 0);
     assert_eq!(acp.tools(), Vec::<i32>::new());
@@ -272,6 +274,7 @@ async fn registered_npx_waits_for_consent_to_its_exact_words() {
         let client = acp.chat.daemon.client().await;
         let request = acp.request("hi");
         let question = asked(&client, "agents.start", request.clone()).await;
+        assert_eq!(question["acp"], json!(["npx", "acp", "two words"]));
         assert!(
             question["note"]
                 .as_str()
@@ -282,5 +285,22 @@ async fn registered_npx_waits_for_consent_to_its_exact_words() {
         let id = start(&client, with(&request, &question, "use")).await;
         state(&client, &id, "idle").await;
         assert_eq!(own_texts(&acp.starts()), [json!(["acp", "two words"])]);
+    }
+}
+
+#[tokio::test]
+async fn a_home_relative_program_reaches_the_host_under_the_owned_home() {
+    for command in [r#"["~/bin/own-goose", "acp"]"#, r#""~/bin/own-goose acp""#] {
+        let mut acp = AcpChat::new(REGISTERED);
+        let fake = acp.program();
+        std::fs::rename(&fake, fake.with_file_name("own-goose")).expect("owned executable");
+        acp.chat
+            .daemon
+            .write_config(&GOOSE.replace("['goose','acp','$HOME','a  *']", command));
+        acp.chat.daemon.launch();
+        let client = acp.chat.daemon.client().await;
+        let id = opened(&acp, &client, "hi").await;
+        state(&client, &id, "idle").await;
+        assert_eq!(own_texts(&acp.starts()), [json!(["acp"])]);
     }
 }
