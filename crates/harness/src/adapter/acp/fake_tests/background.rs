@@ -59,3 +59,22 @@ fn a_run_of_the_tool_ends_while_its_command_goes_on() {
     assert_eq!(over(&mut run), (Some(turn), ItemStatus::Done));
     assert_eq!(run.close(), Some(0));
 }
+
+/// `ag:05-permissions:60`~64 with a command of an earlier turn that runs.
+#[test]
+fn a_refusal_stops_no_command_of_an_earlier_turn() {
+    let folders = Folders::new(Family::Antigravity);
+    let mut run = Run::start(&folders, launch(Family::Antigravity));
+    open(&mut run);
+    let (_, events, ended) = asked(&mut run, SERVER, ChatChoice::AllowOnce);
+    assert_eq!(ended, TurnEnd::Completed);
+    let (key, turn) = runs_on(&events);
+    let (_, events, ended) = asked(&mut run, "run: echo x", ChatChoice::RefuseAndStop);
+    assert_eq!(ended, TurnEnd::Interrupted);
+    assert_eq!(of_kind(&events, "command")[0]["status"], "refused");
+    let closed = |event: &Event| matches!(event, Event::Closed { key: of, .. } if *of == key);
+    assert!(!events.iter().any(closed), "{events:?}");
+    let_go(&folders);
+    assert_eq!(over(&mut run), (Some(turn), ItemStatus::Done));
+    assert_eq!(run.close(), Some(0));
+}

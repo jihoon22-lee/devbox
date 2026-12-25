@@ -486,9 +486,10 @@ impl Session {
 
     /// Closes what the turn left open, then ends it.
     pub(super) fn end_turn(&mut self, step: &mut Step, mut end: TurnEnd) {
+        // A refusal ends the turn, and nothing else that the tool does.
+        let cancelled = end == TurnEnd::Interrupted || self.stopping();
         // Whatever the tool calls the end of a turn the user refused.
-        // A stopped turn too.
-        if self.turn_refused() || self.stopping() {
+        if cancelled || self.turn_refused() {
             end = TurnEnd::Interrupted;
         }
         // An error told as the last answer is how this turn ended.
@@ -523,7 +524,7 @@ impl Session {
         if self.state.turns.retrying {
             self.end_retry(step);
         }
-        self.end_calls(step, &end);
+        self.end_calls(step, cancelled);
         self.end_requests(step);
         if unread {
             self.tell_unread(step);

@@ -5,7 +5,7 @@ use super::part::{Call, Change, StepState};
 use super::wire::{ToolCall, ToolDiff};
 use super::work;
 use crate::adapter::diff::{Sides, alike, fragment, hunk};
-use crate::adapter::{Event, ItemUpdate, Step, TurnEnd};
+use crate::adapter::{Event, ItemUpdate, Step};
 use crate::model::text::{clean, cut_end, patch, short_id, visible};
 use crate::model::{ChatFile, ChatFileChange, ChatItemBody, ChatOutput, ItemStatus};
 use serde::{Deserialize, Serialize};
@@ -432,37 +432,34 @@ impl Session {
         }));
     }
 
-    /// Closes the calls a turn leaves. A command may outlive its turn, and ends later.
-    pub(super) fn end_calls(&mut self, step: &mut Step, end: &TurnEnd) {
-        // Only a cancel stops a command: it runs on after an answer and after a failure.
-        let stops = *end == TurnEnd::Interrupted;
-        // Only after an answer does a call go on in the list of work.
-        let lasts = matches!(end, TurnEnd::Completed | TurnEnd::Quiet);
+    /// Closes the calls a turn leaves. A command that runs may outlive its turn, and ends later;
+    /// what goes on in the list of work does so there. Only a cancel ends both: a tool goes on
+    /// with them after an answer, a failure and a refusal.
+    pub(super) fn end_calls(&mut self, step: &mut Step, cancelled: bool) {
         let mut timers = Vec::new();
-        self.state.turns.calls.retain(|held| {
-            if held.child.is_some() {
-                return true;
+        for held in std::mem::take(&mut self.state.turns.calls) {
+            let refused = self.call_refused(&held.id);
+            let goes_on = !cancelled && !refused;
+            if held.child.is_some() || goes_on && held.lasting.is_none() && held.is_command() {
+                self.state.turns.calls.push(held);
+                continue;
             }
-            if lasts && let Some(line) = &held.lasting {
-                step.events.push(Event::Closed {
-                    key: held.key.clone(),
-                    status: ItemStatus::Done,
-                });
-                timers.push((held.id.clone(), line.clone(), held.turn.clone()));
-                return false;
-            }
-            if held.is_command() && !stops {
-                return true;
-            }
+            let status = match held.lasting {
+                Some(line) if goes_on => {
+                    timers.push((held.id, line, held.turn));
+                    ItemStatus::Done
+                }
+                _ if refused => ItemStatus::Refused,
+                _ => ItemStatus::Stopped,
+            };
             // A plan is never open, and what was not shown has nothing to close.
             if !matches!(held.body, None | Some(ChatItemBody::Plan { .. })) {
                 step.events.push(Event::Closed {
-                    key: held.key.clone(),
-                    status: ItemStatus::Stopped,
+                    key: held.key,
+                    status,
                 });
             }
-            false
-        });
+        }
         self.keep_timers(step, timers);
     }
 }

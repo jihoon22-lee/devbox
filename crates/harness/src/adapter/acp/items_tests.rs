@@ -1,5 +1,6 @@
 //! Tool calls and plans, against the recorded traces and made-up lines.
 
+mod ends;
 mod made;
 mod recorded;
 

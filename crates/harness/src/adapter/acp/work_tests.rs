@@ -342,6 +342,36 @@ fn timed(prompts: &[&str]) -> Talk {
     talk
 }
 
+/// Only a cancel ends it.
+#[test]
+fn a_timer_outlives_a_turn_that_was_refused_or_failed() {
+    let closed = |status| Event::Closed {
+        key: "g1-t1/1".into(),
+        status,
+    };
+    for way in ["refused", "failed", "cancelled"] {
+        let mut talk = asked(&Antigravity);
+        timer(&mut talk, "t0", "a");
+        if way == "refused" {
+            root_asks(&mut talk, 1);
+            answer_card(&mut talk, "g1-r1", ChatChoice::RefuseAndStop);
+        }
+        let reason = match way {
+            "refused" => "end_turn",
+            "failed" => "refusal",
+            _ => way,
+        };
+        let events = talk.reply(json!({"stopReason": reason})).events;
+        if way == "cancelled" {
+            assert!(events.contains(&closed(ItemStatus::Stopped)), "{events:?}");
+            assert_eq!(works(&events), [list(&[]); 0]);
+        } else {
+            assert!(events.contains(&closed(ItemStatus::Done)), "{way}");
+            assert_eq!(works(&events), [list(&[("t0", "schedule: 5 a")])], "{way}");
+        }
+    }
+}
+
 #[test]
 fn a_timer_is_ended_only_alone() {
     let mut talk = timed(&["a"]);
