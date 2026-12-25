@@ -106,10 +106,18 @@ fn change(block: &Block, key: &str, put: &Put) -> Result<String, Refused> {
     })
 }
 
-/// Drops the lines of the items that go and adds the new ones after the last.
+/// Leave a handwritten comment on its own line at the original indentation.
+fn remove_item(item: &Item) -> (Range<usize>, String) {
+    (
+        item.before_comment.as_ref().unwrap_or(&item.at).clone(),
+        String::new(),
+    )
+}
+
+/// Drops the items that go and adds the new ones after the last.
 fn change_items(text: &str, entry: &Entry, new: &[String]) -> String {
     let gone = entry.items.iter().filter(|item| !stays(&item.text, new));
-    let mut edits: Vec<_> = gone.map(|item| (item.at.clone(), String::new())).collect();
+    let mut edits: Vec<_> = gone.map(remove_item).collect();
     if let Some(last) = entry.items.last() {
         let line = &text[last.at.clone()];
         let indent = &line[..line.len() - line.trim_start_matches(' ').len()];
@@ -150,7 +158,7 @@ fn on_key_line(block: &Block, entry: &Entry, value: &str) -> String {
     }];
     if entry.form == Form::BlockList {
         let lines = entry.items.iter();
-        edits.extend(lines.map(|item| (item.at.clone(), String::new())));
+        edits.extend(lines.map(remove_item));
     }
     replace(text, edits)
 }

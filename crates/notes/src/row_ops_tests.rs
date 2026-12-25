@@ -183,7 +183,7 @@ async fn one_cell_changes_one_value() -> T {
             list(&["a", "b"]),
             list(&["b", "c"]),
             "  - a # 첫째\n  - b\n",
-            "  - b\n  - c\n",
+            "  # 첫째\n  - b\n  - c\n",
         ),
         (
             "memo",

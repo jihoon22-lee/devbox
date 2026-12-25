@@ -130,7 +130,11 @@ fn checked(text: &str, key: &str, put: &Put) -> Result<String, Refused> {
             });
             lines.map(str::to_owned).collect()
         };
-        assert_eq!(kept(new_lines), kept(old_lines), "{}", what());
+        // Removed items can add standalone comments. Existing ones stay in order.
+        let mut now = kept(new_lines).into_iter();
+        for old in kept(old_lines) {
+            assert!(now.any(|line| line == old), "{}", what());
+        }
     }
     let (old_value, old_others) = read(text, key);
     let (value, others) = read(&new, key);
@@ -186,7 +190,7 @@ fn an_edit_changes_only_its_value() {
         (
             &["a: # c", "  # 앞", "  - x # v", "", "  - z", "# 뒤"][..],
             t("글"),
-            &["a: 글 # c", "  # 앞", "", "# 뒤"][..],
+            &["a: 글 # c", "  # 앞", "  # v", "", "# 뒤"][..],
         ),
         (&["a:   ", "- x"], bare("1"), &["a: 1"]),
         (&["a: [x, v] # c"], t("글"), &["a: 글 # c"]),
@@ -565,4 +569,24 @@ fn awkward_files_change_only_as_listed() {
         seen += 1;
     }
     assert!(seen >= 17, "{seen}");
+}
+
+#[test]
+fn review_comments_stay_when_items_leave() {
+    let old = front(&[
+        "teams:",
+        "  - 'op#s' # ask Mina",
+        "  - # pending",
+        "  - dev",
+    ]);
+    for (put, lines) in [
+        (
+            list(&["dev"]),
+            &["teams:", "  # ask Mina", "  - # pending", "  - dev"][..],
+        ),
+        (Put::Clear, &["teams:", "  # ask Mina", "  # pending"]),
+        (t("one"), &["teams: one", "  # ask Mina", "  # pending"]),
+    ] {
+        assert_eq!(set(&old, "teams", &put), Ok(front(lines)));
+    }
 }

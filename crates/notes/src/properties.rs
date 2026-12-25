@@ -88,6 +88,8 @@ pub(crate) struct Entry {
 pub(crate) struct Item {
     /// `None` when the item is null: it is no part of the value.
     pub text: Option<String>,
+    /// In a block line with a comment, just the dash through the spaces before #.
+    pub before_comment: Option<Range<usize>>,
     /// The item inside the brackets, or its whole line in a block list.
     pub at: Range<usize>,
 }
@@ -406,8 +408,16 @@ fn read_value(text: &str, lines: &[Line], close: usize, draft: &Draft) -> Option
             return None;
         }
         let end = lines.get(index + 1).map_or(close, |next| next.start);
+        let value = item[1..].trim_start_matches(' ');
+        let (_, parsed, length) = scalar(value)?;
+        let tail = value[length..].trim_start_matches(' ');
+        let end_line = lines[index].end;
+        let before_comment = tail
+            .starts_with('#')
+            .then_some(end_line - item.len()..end_line - tail.len());
         items.push(Item {
-            text: scalar(item[1..].trim_start_matches(' '))?.1,
+            before_comment,
+            text: parsed,
             at: lines[index].start..end,
         });
     }
@@ -482,6 +492,7 @@ fn flow_list(value: &str, start: usize) -> Option<(Vec<Item>, usize)> {
         if rest.starts_with(['"', '\'']) {
             let (item, length) = quoted(rest)?;
             items.push(Item {
+                before_comment: None,
                 text: Some(item),
                 at: at..at + length,
             });
@@ -502,6 +513,7 @@ fn flow_list(value: &str, start: usize) -> Option<(Vec<Item>, usize)> {
             }
             let null = matches!(item, "~" | "null" | "Null" | "NULL");
             items.push(Item {
+                before_comment: None,
                 text: (!null).then(|| item.to_owned()),
                 at: at..at + item.len(),
             });
