@@ -125,7 +125,7 @@ test.each(["image", "quote", "late arrival"])("a lost answer shows one warning a
   await waitFor(() => expect(wire.requests("agents.conversation").length).toBeGreaterThan(1));
   await act(async () => wire.reply("agents.conversation", conversation("c", { features })));
   await waitFor(() => expect(wire.requests("agents.timeline").length).toBeGreaterThan(1));
-  expect(screen.queryByText(unsure)).toBeNull();
+  expect(screen.getByText(unsure)).toBeVisible();
   await act(async () => wire.reply("agents.timeline", timelinePage([], 1)));
   if (wire.requests("agents.timeline").length > 2)
     await act(async () => wire.reply("agents.timeline", timelinePage([], 1)));

@@ -62,7 +62,7 @@ function useUncertain(feed: Feed) {
       if (feed.gone(id) === "unsure") feed.missed(id);
     }
   }, [feed, pending]);
-  return fates.includes("unsure");
+  return fates.some((fate) => fate === "unsure" || fate === "reading");
 }
 
 /**
@@ -79,6 +79,7 @@ export function useSend(
   busy: boolean;
   /** Of `busy`: which way was pressed. */
   sending?: SendHow;
+  uncertain: boolean;
   refusal?: string;
   dialogs: ReactNode;
 } {
@@ -114,6 +115,8 @@ export function useSend(
     const generation = feed.conversation()?.generation;
     if (generation === undefined || state !== "ready" || useSending.getState().keys[id]) return;
     if (!draftOf(id).text.trim()) return;
+    // Expiry in another window can precede the timer that paints the warning.
+    if (!uncertain && unknownRequests(id).some((key) => ["reading", "unsure"].includes(feed.gone(key)))) return;
     const draft = outgoing(id);
     if (!canPost(id, draft.content.type === "command", typeof how === "object")) return;
     // A name with nothing behind it got its mark only as this was pressed.
@@ -144,11 +147,8 @@ export function useSend(
     stopFirst: (turn) => void stopFirst(turn),
     busy,
     sending,
-    refusal: uncertain
-      ? "앞에 보낸 지시가 닿았는지 확인하지 못했습니다. 다시 보내면 그림이나 인용이 두 번 갈 수 있습니다."
-      : notice
-        ? unsentText(notice)
-        : message,
+    uncertain,
+    refusal: notice ? unsentText(notice) : message,
     dialogs: ask.dialogs,
   };
 }

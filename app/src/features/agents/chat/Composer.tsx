@@ -60,7 +60,7 @@ export function Composer({
   const client = useRpc();
   const take = useTakeFiles(task, feed);
   const { compose } = useChatStatus(feed, task);
-  const { send, stopFirst, busy, sending, refusal, dialogs } = useSend(feed, task);
+  const { send, stopFirst, busy, sending, uncertain, refusal, dialogs } = useSend(feed, task);
   const enterSends = usePreferences((preferences) => preferences.enterSends);
   const { names, suggest } = useCommands(feed, client, id);
   const tool = useConversation(feed, (now) => now.tool) ?? "";
@@ -157,6 +157,11 @@ export function Composer({
           onInstead={(turn) => press(() => setAsked({ task: id, turn }))}
         />
         {compose.reason && <p>{compose.reason}</p>}
+        {uncertain && (
+          <p role="alert">
+            앞에 보낸 지시가 닿았는지 확인하지 못했습니다. 다시 보내면 그림이나 인용이 두 번 갈 수 있습니다.
+          </p>
+        )}
         {refusal && <p role="alert">{refusal}</p>}
       </form>
       {/* Outside the form: a key pressed in a dialog is not one pressed in the box. */}
