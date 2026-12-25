@@ -210,8 +210,10 @@ impl Applying<'_, '_> {
         if self.open_turn().as_ref() == Some(&id) {
             return Ok(());
         }
-        // A stop asked for an earlier turn: that one is over without a sign.
-        self.stop_over()?;
+        // A stop while sending belongs to the first turn that opens.
+        if self.chat.record.turn.is_some() {
+            self.stop_over()?;
+        }
         let turn = OpenTurn {
             id: id.clone(),
             by,

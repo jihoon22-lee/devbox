@@ -135,6 +135,7 @@ fn write<T>(
         task.updated_ms = now_ms();
         store::put(tx, &task)?;
     }
+    crate::delegation::stop::settled(tx, &task)?;
     // The number names an alert: one that only changed its words is not told again.
     let seq = |task: &AgentTask| task.attention.as_ref().map(|a| a.seq);
     let attention = task.attention.is_some() && seq(&task) != seq(&before_task);

@@ -282,6 +282,24 @@ impl AgentsService {
     }
 }
 
+impl AgentsService {
+    /// Gives the adapter a command within the write that stores what it answers.
+    pub(super) fn give(
+        &self,
+        id: &str,
+        link: &mut Link,
+        command: devbox_harness::adapter::Command,
+    ) {
+        if self
+            .step(id, link, Input::Do(command), crate::service::now_ms())
+            .is_err()
+        {
+            // The write of the conversation catches it, and nothing of it is stored.
+            std::panic::resume_unwind(Box::new("an adapter step panicked"));
+        }
+    }
+}
+
 fn wake_deadline(first: Option<Instant>, wake: Option<Duration>) -> Option<Instant> {
     wake.map(|after| first.unwrap_or_else(|| Instant::now() + after))
 }

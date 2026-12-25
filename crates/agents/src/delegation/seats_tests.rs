@@ -102,14 +102,14 @@ async fn folder(f: &Fixture, dir: &Path, permission: &str) -> StoredPair {
     confirm(&f.svc, choice(dir, "claude", permission), TrustChoice::Use).await
 }
 
-async fn fixture() -> Fixture {
+pub(crate) async fn fixture() -> Fixture {
     let f = Fixture::new();
     let target = folder(&f, &f.svc.paths.home.join("target"), "default").await;
     parent(&f, "p", target).await;
     f
 }
 
-async fn start(svc: &Arc<AgentsService>, id: &str, n: u32) -> Result<Started, No> {
+pub(crate) async fn start(svc: &Arc<AgentsService>, id: &str, n: u32) -> Result<Started, No> {
     svc.start_child(&caller(id, n), "t1", "/clear")
         .await
         .expect("start")

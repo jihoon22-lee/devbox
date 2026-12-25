@@ -8,6 +8,7 @@ use super::{
     submit::Refusal,
 };
 use crate::{
+    delegation::stop,
     model::AgentsError,
     service::{AgentsService, Result, now_ms},
 };
@@ -84,7 +85,9 @@ pub(super) fn respond(
         ChatAnswer::Fields { .. } => None,
     };
     // While a stop is out nothing is allowed, a subagent's request neither.
-    if !request.refused_by(&p.answer) && chat.record.stopping.is_some() {
+    if !request.refused_by(&p.answer)
+        && (chat.record.stopping.is_some() || stop::pending(tx, &chat.id)?)
+    {
         return Err(closed());
     }
     if p.shown != request.shown() {
@@ -119,6 +122,12 @@ pub(super) fn interrupt(
     same_generation(chat, p.generation)?;
     let off = || Refusal::from(AgentsError::ChatOff {});
     match &p.what {
+        InterruptWhat::Everything {} => {
+            let at_ms = now_ms();
+            let command = everything(tx, chat, linked, at_ms)?;
+            chat.record.halts = Some(stop::stop_with_children(tx, chat, at_ms)?);
+            Ok(command)
+        }
         InterruptWhat::Turn { turn } => {
             if chat
                 .record
@@ -135,11 +144,10 @@ pub(super) fn interrupt(
             if !linked {
                 return Err(off());
             }
-            chat.record.interrupting = true;
-            // The wait for the end is measured from this one.
-            chat.record.stopping = Some(now_ms());
-            pause(tx, chat, PauseReason::Interrupted)?;
-            Ok(Some(Command::Interrupt { turn: turn.clone() }))
+            let at_ms = now_ms();
+            let command = everything(tx, chat, true, at_ms)?;
+            chat.record.halts = Some(stop::stop_with_children(tx, chat, at_ms)?);
+            Ok(command)
         }
         InterruptWhat::Work { work } => {
             let all = chat.record.work.as_deref().unwrap_or_default();
@@ -152,6 +160,74 @@ pub(super) fn interrupt(
             Ok(Some(Command::EndWork { work: work.clone() }))
         }
     }
+}
+
+/// An opening can finish. Its unsent instruction must remain a reservation.
+fn everything(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    linked: bool,
+    at_ms: i64,
+) -> rusqlite::Result<Option<Command>> {
+    super::queue::interrupted(tx, chat)?;
+    let record = &mut chat.record;
+    if record.interrupting {
+        return Ok(None);
+    }
+    if record.turn.is_some() || record.awaiting_turn.is_some() || chats::sending(tx, &chat.id)? {
+        record.stopping = Some(at_ms);
+        if linked && let Some(turn) = &record.turn {
+            record.interrupting = true;
+            return Ok(Some(Command::Interrupt {
+                turn: turn.id.clone(),
+            }));
+        }
+    }
+    Ok(None)
+}
+
+/// The user may have sent a new instruction since the parent marked this child.
+pub(super) fn halt(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    linked: bool,
+) -> rusqlite::Result<Option<Command>> {
+    if !stop::pending(tx, &chat.id)? {
+        return Ok(None);
+    }
+    everything(tx, chat, linked, now_ms())
+}
+
+/// The turn arrived after the stop, or the host is reachable again.
+pub(super) fn deferred(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+) -> rusqlite::Result<Option<Command>> {
+    let r = &chat.record;
+    if let Some(at_ms) = r.stopping
+        && !r.interrupting
+        && r.stop_answers.is_empty()
+        && r.turn.is_some()
+    {
+        return everything(tx, chat, true, at_ms);
+    }
+    Ok(None)
+}
+
+/// A reconnect can also report that a stored interrupt never reached the host.
+pub(super) fn due(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    task: &crate::AgentTask,
+    replaying: bool,
+) -> rusqlite::Result<Option<Command>> {
+    if replaying
+        && task.delegated_by.is_some()
+        && let Some(command) = halt(tx, chat, true)?
+    {
+        return Ok(Some(command));
+    }
+    deferred(tx, chat)
 }
 
 impl AgentsService {
@@ -179,6 +255,18 @@ impl AgentsService {
 }
 
 impl Ask<()> {
+    pub(super) fn halt() -> Self {
+        Ask {
+            sends: Sends::Nothing,
+            // An internal stop follows the child across generations.
+            generation: 0,
+            trust: None,
+            ends: None,
+            act: Box::new(|tx, chat, _, linked| Ok(halt(tx, chat, linked)?)),
+            answer: Arc::new(|_, _| Ok(())),
+        }
+    }
+
     pub(super) fn respond(p: RespondRequest) -> Self {
         Ask {
             sends: Sends::Nothing,

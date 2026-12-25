@@ -50,6 +50,7 @@ use devbox_harness::{
     client::{HostClient, HostTarget},
 };
 use devbox_protocol::{Fail, Internal};
+use hold::refuse;
 use idle::Rest;
 use link::{Link, process_of};
 use std::{convert::Infallible, path::PathBuf, sync::Arc};
@@ -90,6 +91,9 @@ pub(crate) enum ActorMessage {
         until: oneshot::Receiver<Infallible>,
         reply: oneshot::Sender<Result<()>>,
     },
+    Halt {
+        reply: oneshot::Sender<Result<()>>,
+    },
     Stop {
         reply: oneshot::Sender<Result<()>>,
     },
@@ -127,35 +131,6 @@ pub(crate) enum ActorMessage {
         request: CompactChat,
         reply: oneshot::Sender<Result<()>>,
     },
-}
-
-/// Answers a message that nothing is done for.
-fn refuse(message: ActorMessage, error: Fail<AgentsError>) {
-    match message {
-        ActorMessage::Launch { reply, .. }
-        | ActorMessage::Hold { reply, .. }
-        | ActorMessage::Stop { reply }
-        | ActorMessage::ReopenHeld { reply, .. }
-        | ActorMessage::Respond { reply, .. }
-        | ActorMessage::Interrupt { reply, .. } => {
-            let _ = reply.send(Err(error));
-        }
-        ActorMessage::Reopen { reply, .. } => {
-            let _ = reply.send(Err(error));
-        }
-        ActorMessage::Submit { reply, .. } => {
-            let _ = reply.send(Err(error));
-        }
-        ActorMessage::Queue { reply, .. } => {
-            let _ = reply.send(Err(error));
-        }
-        ActorMessage::Configure { reply, .. } => {
-            let _ = reply.send(Err(error));
-        }
-        ActorMessage::Compact { reply, .. } => {
-            let _ = reply.send(Err(error));
-        }
-    }
 }
 
 async fn until(at: Option<Instant>) {
@@ -337,6 +312,11 @@ impl Actor {
             message @ (ActorMessage::Reopen { .. }
             | ActorMessage::Hold { .. }
             | ActorMessage::Stop { .. }
+            | ActorMessage::Halt { .. }
+            | ActorMessage::Interrupt {
+                request: InterruptChat { what: InterruptWhat::Everything {}, .. },
+                ..
+            }
             | ActorMessage::ReopenHeld { .. }
             // It looks at the generation first.
             | ActorMessage::Configure { .. }) => Some(message),
@@ -376,6 +356,9 @@ impl Actor {
             }
             ActorMessage::Reopen { request, reply } => self.reopen(request, reply).await,
             ActorMessage::Hold { until, reply } => self.hold(until, reply).await,
+            ActorMessage::Halt { reply } => {
+                let _ = reply.send(self.asked(Ask::halt()).await);
+            }
             ActorMessage::Stop { reply } => {
                 let _ = reply.send(self.stop().await);
             }
@@ -414,7 +397,15 @@ impl Actor {
                 let _ = reply.send(self.asked(Ask::respond(request)).await);
             }
             ActorMessage::Interrupt { request, reply } => {
-                let _ = reply.send(self.asked(Ask::interrupt(request)).await);
+                // Do not send a waiting instruction in a preliminary commit.
+                let result = if matches!(request.what, InterruptWhat::Everything {}) {
+                    self.transact(true, Some(Ask::interrupt(request)))
+                        .await
+                        .map(|_| ())
+                } else {
+                    self.asked(Ask::interrupt(request)).await
+                };
+                let _ = reply.send(result);
             }
             ActorMessage::Configure {
                 request,

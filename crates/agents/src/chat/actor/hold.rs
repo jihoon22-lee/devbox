@@ -149,3 +149,33 @@ impl Actor {
         Ok(())
     }
 }
+
+/// Answers a message that nothing is done for.
+pub(super) fn refuse(message: ActorMessage, error: Fail<AgentsError>) {
+    match message {
+        ActorMessage::Launch { reply, .. }
+        | ActorMessage::Hold { reply, .. }
+        | ActorMessage::Stop { reply }
+        | ActorMessage::Halt { reply }
+        | ActorMessage::ReopenHeld { reply, .. }
+        | ActorMessage::Respond { reply, .. }
+        | ActorMessage::Interrupt { reply, .. } => {
+            let _ = reply.send(Err(error));
+        }
+        ActorMessage::Reopen { reply, .. } => {
+            let _ = reply.send(Err(error));
+        }
+        ActorMessage::Submit { reply, .. } => {
+            let _ = reply.send(Err(error));
+        }
+        ActorMessage::Queue { reply, .. } => {
+            let _ = reply.send(Err(error));
+        }
+        ActorMessage::Configure { reply, .. } => {
+            let _ = reply.send(Err(error));
+        }
+        ActorMessage::Compact { reply, .. } => {
+            let _ = reply.send(Err(error));
+        }
+    }
+}

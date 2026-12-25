@@ -77,3 +77,234 @@ async fn a_shell_can_neither_switch_it_on_nor_reach_a_child() {
     mcp.finish();
     assert_eq!(chat.received(), before);
 }
+
+use serde_json::Value;
+use std::{fs, path::PathBuf};
+use support::settings::{conversation, conversation_when};
+
+struct Family {
+    chat: Chat,
+    app: Client,
+    parent: String,
+    child: String,
+    script: PathBuf,
+    waiting: Option<String>,
+}
+
+fn open_turn(approval: bool, deaf: bool) -> Value {
+    let mut actions = vec![accepted(), turn_started()];
+    if approval {
+        let body = json!({"kind":"request","id":"r","ask":{"type":"permission","action":"command","subject":"build"},
+            "answers":["allowOnce","refuse","refuseAndStop"],"complete":true,"state":{"type":"open"}});
+        actions.push(event(
+            "item",
+            json!({"key":"r","turn":"$turn","open":true,"body":body}),
+        ));
+    }
+    let mut script = vec![json!({"on":"instruct","do":actions})];
+    if deaf {
+        script.push(json!({"on":"interrupt","do":[]}));
+    }
+    Value::Array(script)
+}
+
+fn interrupted(script: &std::path::Path) -> usize {
+    received(script)
+        .iter()
+        .filter(|line| line["command"]["type"] == "interrupt")
+        .count()
+}
+
+async fn family(second: bool, deaf: bool) -> Family {
+    let mut chat = Chat::new();
+    let script = chat.folder.join("worker.json");
+    let waiting = chat.folder.join("waiting.json");
+    fs::write(&script, open_turn(false, deaf).to_string()).expect("worker");
+    fs::write(&waiting, open_turn(true, false).to_string()).expect("permission");
+    chat.write_script(open_turn(false, false));
+    let profiles = profile("synth", &chat.script)
+        + &profile("worker", &script)
+        + &profile("waiting", &waiting);
+    chat.daemon.write_config(&profiles);
+    chat.daemon.launch();
+    let app = chat.daemon.client().await;
+    let parent = chat.start(&app, "parent").await;
+    let target = json!({"kind":"directory","path":chat.folder,"projectId":null});
+    let child = start(&app, request(target.clone(), "worker", "child")).await;
+    let waiting = if second {
+        let id = start(&app, request(target, "waiting", "approval")).await;
+        state(&app, &id, "waiting").await;
+        Some(id)
+    } else {
+        None
+    };
+    for id in [&parent, &child] {
+        conversation_when(&app, id, |c| !c["turn"].is_null()).await;
+    }
+    drop(app);
+    let mut ids = vec![child.as_str()];
+    ids.extend(waiting.as_deref());
+    let app = chat.delegated(&parent, &ids).await;
+    Family {
+        chat,
+        app,
+        parent,
+        child,
+        script,
+        waiting,
+    }
+}
+
+fn stop(id: &str) -> Value {
+    json!({"id":id,"generation":1,"what":{"type":"everything"}})
+}
+
+async fn stopped(client: &Client, id: &str) {
+    state(client, id, "idle").await;
+    let rows = items(client, id).await;
+    assert!(rows.iter().any(|row| row["body"]["code"] == "turnStopped"));
+    assert!(
+        rows.iter()
+            .all(|row| row["body"]["state"]["type"] != "open")
+    );
+}
+
+#[tokio::test]
+async fn stopping_a_parent_reaches_every_child() {
+    let f = family(true, false).await;
+    let turn = conversation(&f.app, &f.parent).await["turn"]["id"].clone();
+    let ask = json!({"id":f.parent,"generation":1,"what":{"type":"turn","turn":turn}});
+    call(&f.app, "agents.interrupt", ask).await;
+    let other = f.waiting.as_deref().expect("waiting");
+    for id in [&f.parent, &f.child, other] {
+        stopped(&f.app, id).await;
+    }
+    assert_eq!(interrupted(&f.script), 1);
+    let waiting = f.chat.folder.join("waiting.json");
+    assert_eq!(interrupted(&waiting), 1);
+    assert!(
+        received(&waiting)
+            .iter()
+            .all(|row| row["command"]["type"] != "answer")
+    );
+    assert!(
+        f.chat
+            .query("SELECT task FROM agents_children WHERE halt_ms IS NOT NULL")
+            .await
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_stop_survives_the_daemon() {
+    let mut f = family(false, false).await;
+    drop(f.app);
+    f.chat.terminate(PATIENCE).await;
+    f.chat
+        .daemon
+        .extra_env
+        .push(("DEVBOX_TEST_FAULT".into(), "stop.stored".into()));
+    f.chat.daemon.launch();
+    let app = f.chat.daemon.client().await;
+    let _ = app
+        .raw_call("agents.interrupt", stop(&f.parent), None)
+        .await;
+    drop(app);
+    f.chat.dies().await;
+    assert_eq!(interrupted(&f.script), 0);
+    f.chat.relaunch();
+    let app = f.chat.daemon.client().await;
+    stopped(&app, &f.child).await;
+    assert_eq!(interrupted(&f.script), 1);
+}
+
+#[tokio::test]
+async fn a_stop_waits_for_a_process_out_of_reach() {
+    let mut f = family(false, false).await;
+    drop(f.app);
+    f.chat.terminate(PATIENCE).await;
+    // Without the worker's profile the daemon cannot read its adapter.
+    let parent = profile("synth", &f.chat.script);
+    f.chat.daemon.write_config(&parent);
+    f.chat.relaunch();
+    let app = f.chat.daemon.client().await;
+    conversation_when(&app, &f.child, |c| c["process"] == "unknown").await;
+    call(&app, "agents.interrupt", stop(&f.parent)).await;
+    conversation_when(&app, &f.child, |c| !c["stopping"].is_null()).await;
+    assert_eq!(
+        f.chat
+            .query("SELECT task FROM agents_children WHERE halt_ms IS NOT NULL")
+            .await,
+        std::slice::from_ref(&f.child)
+    );
+    assert_eq!(interrupted(&f.script), 0);
+    drop(app);
+    f.chat.terminate(PATIENCE).await;
+    f.chat
+        .daemon
+        .write_config(&(parent + &profile("worker", &f.script)));
+    f.chat.relaunch();
+    let app = f.chat.daemon.client().await;
+    stopped(&app, &f.child).await;
+    assert_eq!(interrupted(&f.script), 1);
+}
+
+#[tokio::test]
+async fn a_deaf_child_stays_stopping() {
+    let f = family(false, true).await;
+    call(&f.app, "agents.interrupt", stop(&f.parent)).await;
+    until("interrupt arrived", || interrupted(&f.script) > 0).await;
+    let c = conversation(&f.app, &f.child).await;
+    assert!(!c["stopping"].is_null() && c["interrupting"] == true);
+    assert_eq!(
+        f.chat
+            .query("SELECT task FROM agents_children WHERE halt_ms IS NOT NULL")
+            .await,
+        std::slice::from_ref(&f.child)
+    );
+    call(&f.app, "agents.interrupt", stop(&f.parent)).await;
+    assert_eq!(interrupted(&f.script), 1);
+}
+
+#[tokio::test]
+async fn closing_a_tab_and_switching_off_stop_nothing() {
+    let f = family(false, false).await;
+    let pid = || f.chat.processes(f.script.to_str().expect("path"));
+    let pids = pid();
+    assert!(!pids.is_empty());
+    let before = conversation(&f.app, &f.child).await;
+    drop(f.app);
+    let client = f.chat.daemon.client().await;
+    call(
+        &client,
+        "agents.set_delegation",
+        json!({"id":f.parent,"generation":1,"version":1,"enabled":false,"pairs":[]}),
+    )
+    .await;
+    assert_eq!(pid(), pids);
+    assert_eq!(
+        conversation(&client, &f.child).await["turn"],
+        before["turn"]
+    );
+    assert_eq!(interrupted(&f.script), 0);
+}
+
+#[tokio::test]
+async fn steering_the_parent_stops_nothing() {
+    let f = family(false, false).await;
+    let before = conversation(&f.app, &f.child).await;
+    let turn = conversation(&f.app, &f.parent).await["turn"]["id"]
+        .as_str()
+        .expect("turn")
+        .to_owned();
+    submit(&f.app, &f.parent, "steer", &format!("steer:{turn}")).await;
+    until("steered", || {
+        f.chat
+            .received()
+            .iter()
+            .any(|line| line["command"]["type"] == "steer")
+    })
+    .await;
+    assert_eq!(interrupted(&f.script), 0);
+    assert_eq!(conversation(&f.app, &f.child).await["turn"], before["turn"]);
+}

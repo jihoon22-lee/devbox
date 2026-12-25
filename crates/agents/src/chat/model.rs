@@ -129,6 +129,7 @@ pub struct InterruptChat {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum InterruptWhat {
+    Everything {},
     Turn { turn: String },
     Work { work: String },
 }
@@ -285,6 +286,9 @@ pub enum PauseReason {
 pub struct ChatRecord {
     #[serde(skip)]
     pub announce: bool,
+    /// Child actors to notify after this write commits, before telling this host.
+    #[serde(skip)]
+    pub(crate) halts: Option<Vec<String>>,
     pub tool: String,
     pub process: ChatProcess,
     pub conversation: Option<Conversation>,

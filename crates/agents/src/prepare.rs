@@ -558,6 +558,7 @@ impl AgentsService {
                         crate::chat::launch::never_started(tx, &mut task, failure)?;
                     }
                     crate::store::put(tx, &task)?;
+                    crate::delegation::stop::settled(tx, &task)?;
                     Ok(Ok((task, previous, queued)))
                 },
                 move |(task, previous, queued), rev| {

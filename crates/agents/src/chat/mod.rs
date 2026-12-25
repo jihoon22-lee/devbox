@@ -124,21 +124,30 @@ impl Chats {
         let service = self.service()?;
         takes_input(&service.get(id).await?)?;
         let (reply, answered) = oneshot::channel();
-        let message = command(reply);
-        {
-            // Sent under the lock an actor takes to leave, so no message is lost.
-            let mut actors = locked(&self.actors);
-            let unsent = match actors.get(id) {
-                Some(actor) => actor.send(message).err().map(|error| error.0),
-                None => Some(message),
-            };
-            if let Some(message) = unsent {
-                let sender = self.spawn(&mut actors, &service, id, None);
-                let _ = sender.send(message);
-            }
-        }
+        self.post(&service, id, command(reply));
         let gone = |_| Fail::Internal("conversation actor: left without an answer".into());
         answered.await.map_err(gone)?
+    }
+
+    /// Queue every message without waiting for any one child's reply.
+    pub(crate) fn send_halts(&self, service: &Arc<AgentsService>, ids: Vec<String>) {
+        for id in ids {
+            let (reply, _) = oneshot::channel();
+            self.post(service, &id, ActorMessage::Halt { reply });
+        }
+    }
+
+    fn post(&self, service: &Arc<AgentsService>, id: &str, message: ActorMessage) {
+        // Sent under the lock an actor takes to leave, so no message is lost.
+        let mut actors = locked(&self.actors);
+        let unsent = match actors.get(id) {
+            Some(actor) => actor.send(message).err().map(|error| error.0),
+            None => Some(message),
+        };
+        if let Some(message) = unsent {
+            let sender = self.spawn(&mut actors, service, id, None);
+            let _ = sender.send(message);
+        }
     }
 
     fn service(&self) -> Result<Arc<AgentsService>> {
@@ -281,6 +290,9 @@ mod settings_tests;
 mod settings_turn_tests;
 #[cfg(test)]
 mod state_tests;
+#[cfg(test)]
+#[path = "../delegation/stop_tests.rs"]
+mod stop_tests;
 #[cfg(test)]
 mod store_tests;
 #[cfg(test)]

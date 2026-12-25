@@ -294,6 +294,16 @@ impl<'a, 't> Applying<'a, 't> {
         self.take_in(changes)?;
         let more = then(self.tx, self.chat, self.task)?;
         self.take_in(more)?;
+        // An instruction can finish without ever opening its turn.
+        let record = &mut self.chat.record;
+        if record.stopping.is_some()
+            && record.turn.is_none()
+            && record.awaiting_turn.is_none()
+            && !chats::sending(self.tx, &self.chat.id)?
+        {
+            record.clear_stop();
+            queue::pause(self.tx, self.chat, PauseReason::Interrupted)?;
+        }
         self.settle()
     }
 

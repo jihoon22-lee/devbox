@@ -144,6 +144,7 @@ impl AgentsService {
                     crate::chat::store::withdraw(tx, &mut task)?;
                     crate::delegation::ends::parent_ends(tx, &id)?;
                     store::put(tx, &task)?;
+                    crate::delegation::stop::settled(tx, &task)?;
                     Ok(Ok((task, previous, queued)))
                 },
                 move |(task, previous, queued), rev| {

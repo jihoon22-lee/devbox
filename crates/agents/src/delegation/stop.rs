@@ -1,0 +1,119 @@
+//! Commit the intention to stop before contacting a child's actor. A missed
+//! message can be repeated because the actor checks the marker and the turn.
+use super::{ends::in_terminal, seats};
+use crate::{
+    AgentTask, AgentsService,
+    chat::{actor::ActorMessage, store::ChatRow},
+    service::{Result, now_ms},
+    store,
+};
+use devbox_protocol::Internal;
+use rusqlite::{Transaction, params};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Halted {
+    Stopping,
+    Resting,
+}
+
+pub(crate) fn pending(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<bool> {
+    tx.prepare_cached(
+        "SELECT 1 FROM agents_children WHERE task=?1 AND state='bound' AND halt_ms IS NOT NULL",
+    )?
+    .exists([id])
+}
+
+pub(crate) fn clear(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE agents_children SET halt_ms=NULL WHERE task=?1 AND halt_ms IS NOT NULL",
+        [id],
+    )?;
+    Ok(())
+}
+
+/// Called after both rows reflect this write. An unreachable tool is busy.
+pub(crate) fn settled(tx: &Transaction<'_>, task: &AgentTask) -> rusqlite::Result<()> {
+    if task.delegated_by.is_some() && pending(tx, &task.id)? && !seats::busy(tx, &task.id)? {
+        clear(tx, &task.id)?;
+    }
+    Ok(())
+}
+
+fn mark(tx: &Transaction<'_>, child: &str, at_ms: i64) -> rusqlite::Result<bool> {
+    if !seats::busy(tx, child)? {
+        return Ok(false);
+    }
+    Ok(tx.execute(
+        "UPDATE agents_children SET halt_ms=coalesce(halt_ms,?2)
+         WHERE task=?1 AND state='bound'",
+        params![child, at_ms],
+    )? == 1)
+}
+
+pub(crate) fn stop_with_children(
+    tx: &Transaction<'_>,
+    parent: &mut ChatRow,
+    at_ms: i64,
+) -> rusqlite::Result<Vec<String>> {
+    let id = &parent.id;
+    let returned = seats::give_back(tx, id, None)?;
+    let mut stmt = tx.prepare(
+        "SELECT task FROM agents_children
+        WHERE parent=?1 AND state='bound' AND task IS NOT NULL ORDER BY number",
+    )?;
+    let mut children = vec![];
+    for child in stmt.query_map([id], |row| row.get::<_, String>(0))? {
+        let child = child?;
+        if mark(tx, &child, at_ms)? {
+            children.push(child);
+        }
+    }
+    parent.record.announce |= returned != 0 || !children.is_empty();
+    Ok(children)
+}
+
+pub(crate) fn waiting(tx: &Transaction<'_>) -> rusqlite::Result<Vec<String>> {
+    tx.prepare(
+        "SELECT task FROM agents_children
+        WHERE state='bound' AND task IS NOT NULL AND halt_ms IS NOT NULL",
+    )?
+    .query_map([], |r| r.get(0))?
+    .collect()
+}
+
+impl AgentsService {
+    /// Stop one bound child. A terminal continuation belongs to the user.
+    pub(crate) async fn halt(&self, child: &str) -> Result<Halted> {
+        let id = child.to_owned();
+        let (marked, _) = self
+            .db
+            .write(move |tx| {
+                let Some(task) = store::get(tx, &id)? else {
+                    return Ok(false);
+                };
+                if in_terminal(&task) {
+                    return Ok(false);
+                }
+                mark(tx, &id, now_ms())
+            })
+            .await
+            .internal("mark child for interruption")?;
+        if !marked {
+            return Ok(Halted::Resting);
+        }
+        self.chats
+            .ask(child, |reply| ActorMessage::Halt { reply })
+            .await?;
+        let id = child.to_owned();
+        let waiting = self
+            .db
+            .read(move |tx| pending(tx, &id))
+            .await
+            .internal("check child interruption")?;
+        Ok(if waiting {
+            Halted::Stopping
+        } else {
+            Halted::Resting
+        })
+    }
+}

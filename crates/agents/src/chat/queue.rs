@@ -11,7 +11,7 @@ use super::{
     submit::{Refusal, check_content, check_room},
 };
 use crate::{
-    delegation::again,
+    delegation::{again, stop as child_stop},
     model::{AgentTask, AgentsError},
     service::{AgentsService, Result, now_ms},
     state::AgentState,
@@ -64,6 +64,11 @@ pub(super) fn end_empty_stop(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqli
         chat.record.paused = None;
     }
     Ok(())
+}
+
+pub(super) fn interrupted(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::Result<()> {
+    reserve_direct(tx, chat)?;
+    pause(tx, chat, PauseReason::Interrupted)
 }
 
 /// The direct instruction goes to the front of the reservations that were never sent.
@@ -166,6 +171,10 @@ pub(super) fn decide(
     task: &AgentTask,
     held: bool,
 ) -> rusqlite::Result<Decided> {
+    if task.delegated_by.is_some() && child_stop::pending(tx, &chat.id)? {
+        interrupted(tx, chat)?;
+        return Ok(Decided::Nothing);
+    }
     if chat.record.blocked_reopen.is_some() {
         return Ok(Decided::Nothing);
     }
@@ -205,6 +214,9 @@ pub(super) fn retry(
     chat: &ChatRow,
     task: &AgentTask,
 ) -> rusqlite::Result<bool> {
+    if task.delegated_by.is_some() && child_stop::pending(tx, &chat.id)? {
+        return Ok(false);
+    }
     let setting = settings::setting(&chat.record);
     Ok(matches!(
         decide_over(tx, chat, task, false, setting)?,
@@ -222,6 +234,9 @@ pub(super) fn follows(
     if chat.record.blocked_reopen.is_some()
         || (task.delegated_by.is_some() && chat.record.process == ChatProcess::Off)
     {
+        return Ok(false);
+    }
+    if task.delegated_by.is_some() && child_stop::pending(tx, &chat.id)? {
         return Ok(false);
     }
     let next = decide_over(tx, chat, task, false, None)?;

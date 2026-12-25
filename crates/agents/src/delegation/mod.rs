@@ -9,6 +9,7 @@ mod selection;
 pub(crate) mod settings;
 pub(crate) mod settings_hash;
 pub(crate) mod start;
+pub(crate) mod stop;
 pub(crate) mod store;
 pub(crate) mod workers;
 
@@ -17,7 +18,7 @@ mod ends_tests;
 #[cfg(test)]
 mod pairs_tests;
 #[cfg(test)]
-mod seats_tests;
+pub(crate) mod seats_tests;
 #[cfg(test)]
 mod settings_hash_tests;
 #[cfg(test)]

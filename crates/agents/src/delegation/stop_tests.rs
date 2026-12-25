@@ -1,0 +1,259 @@
+//! Exercise the child and parent writes separately, including the gap between them.
+use super::{
+    again_tests::family,
+    model::*,
+    queue_tests::{asked, send_next},
+};
+use serde_json::json;
+
+#[test]
+fn a_stop_can_name_everything() {
+    let what: InterruptWhat =
+        serde_json::from_value(json!({"type":"everything"})).expect("everything");
+    assert_eq!(
+        serde_json::to_value(what).expect("write"),
+        json!({"type":"everything"})
+    );
+}
+
+#[tokio::test]
+async fn the_user_goes_on_after_a_stop() {
+    let f = family().await;
+    asked(&f, "a", "waiting", SubmitHow::Queue).await;
+    mark(&f, "a").await;
+    assert_eq!(send_next(&f, "a").await, None);
+    mark(&f, "a").await;
+    asked(&f, "a", "new", SubmitHow::Send).await;
+    assert_eq!(send_next(&f, "a").await.as_deref(), Some("new"));
+    let pending = f
+        .write("a", |tx, chat, _| {
+            assert_eq!(chat.record.paused, Some(PauseReason::Interrupted));
+            tx.query_row(
+                "SELECT halt_ms FROM agents_children WHERE task='a'",
+                [],
+                |r| r.get::<_, Option<i64>>(0),
+            )
+        })
+        .await;
+    assert_eq!(pending, None);
+}
+
+use super::{
+    apply_fixture::{approval, completed, event, started},
+    fault::Fault,
+    requests,
+    requests_tests::{stop, turn},
+    test_fixture::Fixture,
+};
+use crate::{
+    AgentMode,
+    delegation::{
+        seats, seats_tests,
+        stop::{self as stops, Halted},
+    },
+    state::AgentState,
+};
+use devbox_harness::adapter::{Command, Event};
+
+async fn mark(f: &Fixture, id: &str) {
+    let id = id.to_owned();
+    f.svc
+        .db
+        .write(move |tx| tx.execute("UPDATE agents_children SET halt_ms=5 WHERE task=?1", [id]))
+        .await
+        .expect("mark");
+}
+
+async fn marks(f: &Fixture) -> Vec<String> {
+    f.svc
+        .db
+        .read(|tx| {
+            let mut stmt = tx.prepare(
+                "SELECT task FROM agents_children WHERE halt_ms IS NOT NULL ORDER BY task",
+            )?;
+            stmt.query_map([], |row| row.get(0))?.collect()
+        })
+        .await
+        .expect("pending")
+}
+
+#[tokio::test]
+async fn stopping_a_parent_reaches_every_child() {
+    let f = seats_tests::fixture().await;
+    let gate = f.svc.gate.stop(Fault::ChildPrepare);
+    let preparing = seats_tests::start(&f.svc, "p", 1)
+        .await
+        .expect("first")
+        .task;
+    gate.reached().await;
+    for (n, id) in [
+        (2, "working"),
+        (3, "approval"),
+        (4, "idle"),
+        (5, "terminal"),
+    ] {
+        f.chat(id, AgentState::Idle).await;
+        f.write(id, move |tx, chat, task| {
+            task.delegated_by = Some("p".into());
+            if id == "terminal" {
+                task.mode = AgentMode::Cli;
+                task.was_chat = true;
+                task.state = AgentState::Running;
+            }
+            tx.execute(
+                "INSERT INTO agents_children(parent,number,line,state,task,request,body)
+                        VALUES ('p',?1,'p','bound',?2,?2,'{}')",
+                rusqlite::params![n, chat.id],
+            )?;
+            Ok(())
+        })
+        .await;
+    }
+    f.apply("working", vec![started("t")]).await;
+    f.apply(
+        "approval",
+        vec![started("t"), approval("r", Some("t"), "work")],
+    )
+    .await;
+    let idle = f.dump("idle").await;
+    let terminal = f.dump("terminal").await;
+    let mut children = f
+        .write("p", |tx, chat, _| {
+            tx.execute_batch(
+                "UPDATE agents_lines SET used=6;
+            INSERT INTO agents_children(parent,number,line,state,request,body)
+            VALUES ('p',6,'p','held','held','{}');",
+            )?;
+            stops::stop_with_children(tx, chat, 7)
+        })
+        .await;
+    children.sort();
+    let mut expected = vec![
+        "approval".to_owned(),
+        "working".to_owned(),
+        preparing.clone(),
+    ];
+    expected.sort();
+    assert_eq!(children, expected);
+    assert_eq!(marks(&f).await, expected);
+    let used = f
+        .write("p", |tx, _, _| {
+            tx.query_row(
+                "SELECT used FROM agents_lines WHERE line='p' AND
+        EXISTS (SELECT 1 FROM agents_children WHERE number=6 AND state='returned')",
+                [],
+                |r| r.get::<_, u32>(0),
+            )
+        })
+        .await;
+    assert_eq!(used, 5);
+    for id in ["working", "approval"] {
+        let sent = f
+            .write(id, |tx, chat, _| requests::halt(tx, chat, true))
+            .await;
+        assert_eq!(sent, Some(Command::Interrupt { turn: "t".into() }));
+        assert_eq!(
+            f.write(id, |tx, chat, _| requests::halt(tx, chat, true))
+                .await,
+            None
+        );
+    }
+    assert_eq!(
+        f.svc.halt(&preparing).await.expect("preparing"),
+        Halted::Stopping
+    );
+    let row = f.row(&preparing).await;
+    assert_eq!(row.record.direct, None);
+    assert_eq!(row.record.paused, Some(PauseReason::Interrupted));
+    let view = f
+        .svc
+        .conversation(crate::GetAgent { id: preparing })
+        .await
+        .expect("prepared");
+    assert_eq!(view.queue.items[0].state, InstructionState::Queued);
+    assert_eq!(f.svc.halt("idle").await.expect("rest"), Halted::Resting);
+    assert_eq!(
+        f.svc.halt("terminal").await.expect("terminal"),
+        Halted::Resting
+    );
+    assert_eq!(f.dump("idle").await, idle);
+    assert_eq!(f.dump("terminal").await, terminal);
+    gate.release();
+}
+
+#[tokio::test]
+async fn a_deaf_child_stays_stopping() {
+    let f = family().await;
+    f.apply("a", vec![started("first")]).await;
+    mark(&f, "a").await;
+    let sent = f
+        .write("a", |tx, chat, _| requests::halt(tx, chat, true))
+        .await;
+    assert!(matches!(sent, Some(Command::Interrupt { .. })));
+    assert_eq!(marks(&f).await, ["a"]);
+    assert_eq!(
+        f.write("a", |tx, _, _| seats::running(tx, "l", None))
+            .await
+            .len(),
+        2
+    );
+    f.apply("a", vec![completed("first")]).await;
+    assert!(marks(&f).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_stop_waits_for_a_process_out_of_reach() {
+    let f = family().await;
+    f.apply("a", vec![started("first")]).await;
+    mark(&f, "a").await;
+    f.write("a", |tx, chat, _| {
+        chat.record.process = ChatProcess::Unknown;
+        assert_eq!(requests::halt(tx, chat, false)?, None);
+        Ok(())
+    })
+    .await;
+    assert_eq!(marks(&f).await, ["a"]);
+    let command = f
+        .write("a", |tx, chat, _| {
+            chat.record.process = ChatProcess::On;
+            requests::deferred(tx, chat)
+        })
+        .await;
+    assert_eq!(
+        command,
+        Some(Command::Interrupt {
+            turn: "first".into()
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_stop_catches_a_turn_on_its_way() {
+    for accepted in [false, true] {
+        let f = family().await;
+        asked(&f, "a", "first", SubmitHow::Send).await;
+        assert_eq!(send_next(&f, "a").await.as_deref(), Some("first"));
+        if accepted {
+            f.apply(
+                "a",
+                vec![event(Event::Accepted {
+                    instruction: "first".into(),
+                })],
+            )
+            .await;
+        }
+        assert_eq!(
+            stop(&f, "a", InterruptWhat::Everything {})
+                .await
+                .expect("stop"),
+            None
+        );
+        assert!(f.row("a").await.record.stopping.is_some());
+        f.apply("a", vec![started("one")]).await;
+        let command = f
+            .write("a", |tx, chat, _| requests::deferred(tx, chat))
+            .await;
+        assert_eq!(command, Some(Command::Interrupt { turn: "one".into() }));
+        assert_eq!(stop(&f, "a", turn("one")).await.expect("again"), None);
+    }
+}

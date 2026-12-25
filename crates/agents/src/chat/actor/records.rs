@@ -26,7 +26,7 @@ use crate::{
 };
 use devbox_core::log::place_only;
 use devbox_harness::{
-    adapter::{ChatFeatures, Command, Event, Input, ProcessStep},
+    adapter::{ChatFeatures, Command, Event, ProcessStep},
     client::Received,
     model::text::clean,
     wire::{Entry, ToHost},
@@ -101,6 +101,7 @@ pub(crate) enum Sends {
 /// What a write decided besides what it stored.
 #[derive(Default)]
 struct Went {
+    halts: Option<Vec<String>>,
     /// An instruction, the answer to a request, a setting or a compaction is on its way.
     sent: bool,
     answered: bool,
@@ -133,6 +134,10 @@ impl AgentsService {
         out: Out,
     ) -> rusqlite::Result<Went> {
         let mut went = Went::default();
+        if let Some(command) = crate::chat::requests::due(tx, chat, task, link.replay.is_some())? {
+            self.give(id, link, command);
+            return Ok(went);
+        }
         if self.chat_profile(task, &chat.record.tool).is_err() {
             return Ok(went);
         }
@@ -169,14 +174,6 @@ impl AgentsService {
         link.instructions.extend(sent);
         went.sent = true;
         Ok(went)
-    }
-
-    /// Gives the adapter a command within the write that stores what it answers.
-    fn give(&self, id: &str, link: &mut Link, command: Command) {
-        if self.step(id, link, Input::Do(command), now_ms()).is_err() {
-            // The write of the conversation catches it, and nothing of it is stored.
-            std::panic::resume_unwind(Box::new("an adapter step panicked"));
-        }
     }
 }
 
@@ -437,6 +434,7 @@ impl Actor {
                     went.wake =
                         Some(Wake::mark(tx, &svc, chat, runtime).internal("claim reopening")?);
                 }
+                went.halts = chat.record.halts.take();
                 let answer = answer
                     .map(|answer| answer(tx, chat))
                     .transpose()
@@ -481,6 +479,10 @@ impl Actor {
         let went = went.unwrap_or_default();
         if let Some(link) = self.link.as_ref().filter(|_| went.unrested) {
             self.svc.chats.never_rest(&link.named);
+        }
+        if let Some(children) = went.halts {
+            self.svc.at(Fault::StopStored).await;
+            self.svc.chats.send_halts(&self.svc, children);
         }
         self.wake = went.wake;
         self.open_wanted |= went.open;

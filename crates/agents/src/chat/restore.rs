@@ -224,6 +224,12 @@ impl AgentsService {
                 tracing::warn!(agent = %task.id, code, "a conversation was not restored");
             }
         }
+        let waiting = self
+            .db
+            .read(crate::delegation::stop::waiting)
+            .await
+            .internal("restore child interruptions")?;
+        self.chats.send_halts(self, waiting);
         if !sockets.is_empty() || unknown_scopes > 0 {
             tracing::warn!(
                 sockets = sockets.len(),

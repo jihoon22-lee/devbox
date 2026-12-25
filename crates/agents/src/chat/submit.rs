@@ -166,6 +166,9 @@ pub(super) fn submit(
         }
         SubmitHow::Queue => check_room(tx, &chat.id, &p.content, None)?,
         SubmitHow::Steer { turn } => {
+            if task.delegated_by.is_some() && crate::delegation::stop::pending(tx, &chat.id)? {
+                return Err(AgentsError::TurnOver {}.into());
+            }
             if matches!(p.content, ChatContent::Command { .. }) {
                 return Err(AgentsError::InvalidInput.into());
             }
@@ -209,6 +212,9 @@ pub(super) fn submit(
     chats::put_instruction(tx, chat, &row)?;
     send_images::keep(tx, &p.content)?;
     if p.how == SubmitHow::Send {
+        if task.delegated_by.is_some() {
+            crate::delegation::stop::clear(tx, &chat.id)?;
+        }
         chat.record.direct = Some(row.id);
     } else if let Some(reason) = chat.record.blocked_reopen {
         stop(&mut chat.record, reason);
