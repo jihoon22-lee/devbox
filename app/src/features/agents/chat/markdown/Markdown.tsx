@@ -10,6 +10,9 @@ const continues = (chunk: readonly Block[] | undefined) => {
   return first?.kind === "items" && !first.first;
 };
 
+/** A table that draws only its first rows. How to see the others is said in another way once the answer has ended. */
+const leavesOut = ([first]: readonly Block[]) => first?.kind === "table" && !!first.rest;
+
 /** Drawn again only when its blocks changed: a chunk whose blocks stayed is the same array. */
 const Chunk = memo(function Chunk({
   chunk,
@@ -50,8 +53,8 @@ const samePart = (before: Part, after: Part) => {
   for (let index = after.from; index < end; index++) if (before.chunks[index] !== after.chunks[index]) return false;
   const [was, next] = [before.chunks[end], after.chunks[end]];
   if (!was !== !next || continues(was) !== continues(next)) return false;
-  const { growing, open, keep, onPath } = after;
-  return before.growing === growing && before.open === open && before.keep === keep && before.onPath === onPath;
+  if (before.open !== after.open && after.chunks.slice(after.from, end).some(leavesOut)) return false;
+  return before.growing === after.growing && before.keep === after.keep && before.onPath === after.onPath;
 };
 
 /**
@@ -73,7 +76,7 @@ const Chunks = memo(({ chunks, from, growing, open, keep, onPath }: Part) => {
       }
     >
       {own.map((chunk, at) => (
-        <GrowingContext.Provider key={from + at} value={open && (from + at === growing || chunk[0]?.kind === "table")}>
+        <GrowingContext.Provider key={from + at} value={open && (from + at === growing || leavesOut(chunk))}>
           <Chunk
             chunk={chunk}
             index={from + at}

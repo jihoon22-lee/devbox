@@ -68,3 +68,12 @@ it("a list that goes on in the next part has no space between the two", () => {
   expect(chunk(50)).toHaveAttribute("data-continued");
   expect(chunk(50)).not.toHaveAttribute("data-goes-on");
 });
+
+it("the_end_of_an_answer_draws_only_what_reads_differently", () => {
+  const table = (i: number) => `문단 ${i}\n\n| a | b |\n|---|---|\n| ${i} | 2 |\n\n`;
+  const text = Array.from({ length: 1200 }, (_, i) => table(i)).join("");
+  const view = render(<Markdown text={text} open keep="1:text" />);
+  made.count = 0;
+  view.rerender(<Markdown text={text} open={false} keep="1:text" />);
+  expect(made.count).toBeLessThan(400);
+});
