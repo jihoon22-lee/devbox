@@ -34,12 +34,12 @@ use super::{
     reopen::ReopenFor,
     restore::Found,
     store::{self as chats, ChatRow, ReadChat},
+    takes_input,
     wire::{CompactChat, ConfigureChat},
 };
 use crate::{
     model::{AgentTask, AgentsError},
     service::{AgentsService, Result, now_ms},
-    state::AgentState,
 };
 use devbox_harness::{
     adapter::{self, ChatFeatures, Input},
@@ -312,13 +312,12 @@ impl Actor {
         Ok(features_of(&chat.record))
     }
 
-    /// A task that closed while its conversation was held takes nothing any more. While a process
-    /// of before is out of reach nothing is opened, sent or set.
+    /// A task that closed or moved to a terminal while its conversation was held takes nothing any
+    /// more. While a process of before is out of reach nothing is opened, sent or set.
     async fn refuse_old(&mut self, message: ActorMessage) -> Option<ActorMessage> {
         let task = self.svc.get(&self.id).await;
-        if matches!(&task, Ok(task) if task.state == AgentState::Closed) {
-            let state = "closed".into();
-            refuse(message, AgentsError::BadState { state }.into());
+        if let Ok(Err(over)) = task.as_ref().map(takes_input) {
+            refuse(message, over.into());
             return None;
         }
         let unknown = task.is_ok_and(|task| {

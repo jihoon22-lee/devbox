@@ -1,0 +1,292 @@
+//! A conversation goes on in the terminal. The same task becomes what a command-line task is once
+//! its tool has ended, and the resume of those opens the terminal. One program at a time writes a
+//! conversation of a tool, so everything the task runs has ended before that.
+
+use super::{
+    model::{ChatRecord, InstructionState, PauseReason, TimelineChanged},
+    queue::pause,
+    store::{self as chats, ChatRow, ReadChat},
+    takes_input,
+};
+use crate::{
+    AgentsTimelineChangedTopic,
+    actions::can_end,
+    events::changed,
+    limits::identity,
+    model::{AgentMode, AgentTask, AgentsError},
+    past::{PastReason, cli_id, free},
+    prepare::{private_dir, private_file},
+    profile::Hooks,
+    reserve::tool_name,
+    service::{AgentsService, Result, now_ms},
+    state::AgentState,
+    store,
+    tracker::Binding,
+};
+use devbox_harness::adapter::ChatContent;
+use devbox_protocol::{Fail, Internal};
+use rusqlite::Transaction;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use ts_rs::TS;
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToTerminal {
+    pub id: String,
+    /// The one the window shows.
+    pub generation: u32,
+    /// Only a confirmation that showed what still runs sends true. A turn is not ended for it.
+    pub stop_running: bool,
+    /// `state` of the `agents.work_running` the user confirmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub confirmed: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MovedToTerminal {
+    pub task: AgentTask,
+    /// What the reservations said that were taken back, in the order in which they would have
+    /// gone out.
+    pub withdrawn: Vec<ChatContent>,
+}
+
+type Checked<T> = rusqlite::Result<std::result::Result<T, AgentsError>>;
+
+/// A conversation that its terminal program can open.
+struct Movable {
+    task: AgentTask,
+    chat: ChatRow,
+    /// What that program calls it.
+    session: String,
+}
+
+impl Movable {
+    /// What holds before its tool ends and after that.
+    fn read(tx: &Transaction<'_>, p: &ToTerminal) -> Checked<Self> {
+        let unavailable = |reason| Ok(Err(AgentsError::PastUnavailable { reason }));
+        let Some(task) = store::get(tx, &p.id)? else {
+            return Ok(Err(AgentsError::NotFound { id: p.id.clone() }));
+        };
+        if let Err(over) = takes_input(&task) {
+            return Ok(Err(over));
+        }
+        let chat = match chats::read(tx, &p.id)? {
+            ReadChat::Found(chat) => *chat,
+            ReadChat::Unreadable { .. } => return Ok(Err(AgentsError::ChatUnreadable {})),
+            ReadChat::Absent => return Ok(Err(AgentsError::NotChat {})),
+        };
+        if chat.generation != p.generation {
+            let generation = chat.generation;
+            return Ok(Err(AgentsError::ChatChanged { generation }));
+        }
+        let used = chat.record.conversation.as_ref().filter(|talk| talk.used);
+        let Some(conversation) = used else {
+            return unavailable(PastReason::NeverUsed);
+        };
+        let (tool, id) = (&chat.record.tool, &conversation.id);
+        // It becomes a word of a command line, and no option of it.
+        let session = cli_id(tool, id)
+            .filter(|session| identity(session).is_ok() && !session.starts_with('-'));
+        let Some(session) = session else {
+            return unavailable(PastReason::Tool);
+        };
+        if let Err(held) = free(tx, tool, id, Some(&p.id))? {
+            return Ok(Err(held));
+        }
+        Ok(Ok(Self {
+            task,
+            chat,
+            session,
+        }))
+    }
+
+    /// The same for one in which nothing is under way. That is never cut, whatever the user has
+    /// confirmed: it is stopped or answered first.
+    fn at_rest(tx: &Transaction<'_>, p: &ToTerminal) -> Checked<Self> {
+        let found = match Self::read(tx, p)? {
+            Ok(found) => found,
+            Err(error) => return Ok(Err(error)),
+        };
+        let instructions = chats::unfinished(tx, &p.id)?;
+        let some = |state| instructions.iter().any(|row| row.state == state);
+        if answers(&found.chat.record)
+            || some(InstructionState::Sending)
+            || !chats::open_requests(tx, &p.id)?.is_empty()
+        {
+            return Ok(Err(AgentsError::TurnRunning {}));
+        }
+        if some(InstructionState::Unknown) {
+            return Ok(Err(AgentsError::DeliveryUnknown));
+        }
+        Ok(Ok(found))
+    }
+}
+
+fn answers(record: &ChatRecord) -> bool {
+    record.turn.is_some()
+        || record.awaiting_turn.is_some()
+        || record.stopping.is_some()
+        || record.interrupting
+        || record.compacting.is_some()
+}
+
+/// What the write that moves a task told.
+struct Moved {
+    answer: MovedToTerminal,
+    timeline: TimelineChanged,
+}
+
+/// The one write of the move. `launch` is the number of a launch whose tool has ended, as its
+/// phase file says already.
+fn put_moved(tx: &Transaction<'_>, p: &ToTerminal, launch: String, codex: bool) -> Checked<Moved> {
+    let Movable {
+        mut task,
+        mut chat,
+        session,
+    } = match Movable::read(tx, p)? {
+        Ok(found) => found,
+        Err(error) => return Ok(Err(error)),
+    };
+    // Puts an instruction that was to go out first in its place among the reservations.
+    pause(tx, &mut chat, PauseReason::User)?;
+    let withdrawn = chats::unfinished(tx, &p.id)?
+        .into_iter()
+        .filter(|row| row.state == InstructionState::Queued)
+        .filter_map(|row| Some(row.stored?.content))
+        .collect();
+    chat.record.head += 1;
+    chats::update(tx, &chat)?;
+    chats::withdraw(tx, &mut task)?;
+
+    let now = now_ms();
+    let before = store::binding(tx, &p.id)?.unwrap_or_else(|| Binding::new(now));
+    let binding = Binding {
+        launch_id: Some(launch),
+        // The scopes of the hosts and of the launches count on together.
+        generation: before.generation.max(chat.generation),
+        owned_rebase: before.owned_rebase,
+        resources: before.resources,
+        thread_id: codex.then(|| session.clone()),
+        from_chat: true,
+        ..Binding::new(now)
+    };
+    store::put_binding(tx, &p.id, &binding)?;
+    task.mode = AgentMode::Cli;
+    task.was_chat = true;
+    task.chat = None;
+    task.session_id = Some(session);
+    task.terminal_id = None;
+    // What a command-line task is after its tool ended with code 0.
+    task.tool_exited = true;
+    task.state = AgentState::Review;
+    task.reason = None;
+    task.attention = None;
+    task.activity_seq = task.activity_seq.wrapping_add(1);
+    task.updated_ms = now;
+    store::put(tx, &task)?;
+    if let ReadChat::Found(now) = chats::read(tx, &p.id)? {
+        chat = *now;
+    }
+    Ok(Ok(Moved {
+        timeline: TimelineChanged {
+            id: p.id.clone(),
+            change: chat.change,
+            head: chat.record.head,
+            live: vec![],
+        },
+        answer: MovedToTerminal { task, withdrawn },
+    }))
+}
+
+impl AgentsService {
+    /// `agents.to_terminal`. It goes on when nobody waits for the answer any more: a move that was
+    /// cut in half would leave the user without the conversation and without the terminal.
+    pub async fn to_terminal(self: &Arc<Self>, p: ToTerminal) -> Result<MovedToTerminal> {
+        let service = self.clone();
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        self.background.spawn(async move {
+            let _ = reply.send(service.move_to_terminal(p).await);
+        });
+        answer.await.internal("move to the terminal")?
+    }
+
+    async fn move_to_terminal(self: &Arc<Self>, p: ToTerminal) -> Result<MovedToTerminal> {
+        let mut moved = self.leave_chat(&p).await?;
+        // It has moved, and what was taken back has to reach the window: from here on nothing is a
+        // failure. The user opens the terminal of the ended task again.
+        match self.launch_after_exit(&p.id, None).await {
+            Ok(task) => moved.task = task,
+            Err(error) => {
+                let code = match &error {
+                    Fail::Domain(code) => code.to_string(),
+                    Fail::Internal(_) => "internal".to_owned(),
+                };
+                tracing::warn!(agent = %p.id, code, "the terminal of a moved conversation did not open");
+                if let Ok(task) = self.get(&p.id).await {
+                    moved.task = task;
+                }
+            }
+        }
+        Ok(moved)
+    }
+
+    /// The move without the terminal: the conversation's processes end and the task becomes a
+    /// command-line task whose tool has ended.
+    pub(crate) async fn leave_chat(&self, p: &ToTerminal) -> Result<MovedToTerminal> {
+        let _guard = self.actions.lock().await;
+        let task = self.at_rest(p).await?.task;
+        can_end(&task)?;
+        let _held = self
+            .hold_chat(&task, p.stop_running, p.confirmed.as_deref())
+            .await?;
+        // What the tool said until then is stored now, and no instruction goes out any more.
+        let Movable { task, chat, .. } = self.at_rest(p).await?;
+        let (profile, family) = self.chat_profile(&task, &chat.record.tool)?;
+        if tool_name(family, &profile.id) != chat.record.tool {
+            let reason = PastReason::Tool;
+            return Err(AgentsError::PastUnavailable { reason }.into());
+        }
+        if let Err(error) = self.quiesce(&task).await {
+            return Err(match error {
+                Fail::Domain(error) => error.into(),
+                Fail::Internal(_) => {
+                    tracing::warn!(agent = %p.id, "a conversation did not end and stays");
+                    AgentsError::OldProcess {}.into()
+                }
+            });
+        }
+        // Before the task names it: without that write it is one file more.
+        let launch = uuid::Uuid::new_v4().simple().to_string();
+        let folder = self.paths.data_dir.join("agents").join(&task.id);
+        private_dir(&folder).internal("data folder of a moved conversation")?;
+        private_file(&self.phase_path(&task, &launch), "exit:0\n", false)
+            .internal("phase of a moved conversation")?;
+        let (p, hub) = (p.clone(), self.hub.clone());
+        let codex = profile.hooks == Hooks::Codex;
+        let (moved, _) = self
+            .db
+            .write_checked_with_commit(
+                move |tx| put_moved(tx, &p, launch, codex),
+                move |moved: &Moved, rev| {
+                    changed(&hub, &moved.answer.task, rev, false);
+                    hub.publish::<AgentsTimelineChangedTopic>(rev, &moved.timeline);
+                },
+            )
+            .await
+            .internal("move a conversation to the terminal")?
+            .map_err(Fail::Domain)?;
+        let withdrawn = moved.answer.withdrawn.len();
+        tracing::info!(agent = %task.id, withdrawn, "a conversation moved to the terminal");
+        Ok(moved.answer)
+    }
+
+    async fn at_rest(&self, p: &ToTerminal) -> Result<Movable> {
+        let p = p.clone();
+        let read = self.db.read(move |tx| Movable::at_rest(tx, &p)).await;
+        read.internal("read a conversation that moves")?
+            .map_err(Fail::Domain)
+    }
+}

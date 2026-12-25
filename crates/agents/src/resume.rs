@@ -1,5 +1,8 @@
 use crate::{
     model::*,
+    past::free,
+    profile::chat_family,
+    reserve::tool_name,
     service::{AgentsService, Result, changed, now_ms},
     state::{AgentEvent, AgentState},
     tool_lifecycle::Phase,
@@ -129,6 +132,18 @@ impl AgentsService {
         } else {
             task.session_id.clone()
         };
+        let family = chat_family(&profile);
+        // What the tool will write to.
+        let talk = family
+            .zip(session_id.clone())
+            .map(|(family, session)| (tool_name(family, &profile.id), session));
+        if let Some((tool, session)) = talk.clone() {
+            let own = task.id.clone();
+            let free = self
+                .db
+                .read(move |tx| free(tx, &tool, &session, Some(&own)));
+            free.await.internal("read who has the conversation")??;
+        }
         // Stored with the launch below. A number is never used twice: what is left of an earlier
         // launch may still hold its name.
         let scope_generation = self
@@ -182,6 +197,7 @@ impl AgentsService {
                 .and_then(crate::command_path::ResolvedCommand::dir)
                 .map(Into::into),
             hooks: profile.hooks,
+            family,
             hook_file: settings,
             prompt_file,
             // A `promptArg` profile gets the prompt only on its first launch: the tool may have run
@@ -219,12 +235,14 @@ impl AgentsService {
             _ => false,
         };
         // agy opens a new conversation without a word when it does not know the id it is given,
-        // so the launch's first hook must name this one (`antigravity_service`).
+        // so the launch's first hook must name this one (`antigravity_service`). Without a work
+        // folder, where only a conversation of Devbox can have left an id, there is no hook.
         let unconfirmed_session = session_id.is_some()
-            && matches!(
-                profile.hooks,
-                crate::profile::Hooks::Antigravity | crate::profile::Hooks::Claude
-            );
+            && match profile.hooks {
+                crate::profile::Hooks::Claude => true,
+                crate::profile::Hooks::Antigravity => task.worktree_path.is_some(),
+                _ => false,
+            };
         let initial_session = session_id.clone();
         let hub = self.hub.clone();
         let approvals = self.approvals.clone();
@@ -232,6 +250,12 @@ impl AgentsService {
             .db
             .write_checked_with_commit(
                 move |tx| {
+                    // Another task may have taken it since then.
+                    if let Some((tool, session)) = &talk
+                        && let Err(held) = free(tx, tool, session, Some(&key))?
+                    {
+                        return Ok(Err(held));
+                    }
                     let mut binding = crate::store::binding(tx, &key)?
                         .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
                     let mut current =
@@ -267,12 +291,7 @@ impl AgentsService {
                     approvals.forget(&key);
                     crate::store::put_binding(tx, &key, &binding)?;
                     crate::store::put(tx, &current)?;
-                    Ok(Ok::<_, std::convert::Infallible>((
-                        current,
-                        previous,
-                        previous_binding,
-                        queued,
-                    )))
+                    Ok(Ok((current, previous, previous_binding, queued)))
                 },
                 move |(current, previous, _, queued), rev| {
                     let why = "the task was resumed";
@@ -282,7 +301,7 @@ impl AgentsService {
             )
             .await
             .internal("resume launch state")?
-            .unwrap_or_else(|never| match never {})
+            .map_err(devbox_protocol::Fail::Domain)?
             .0
             .2;
         let launched = self

@@ -28,6 +28,7 @@ pub(crate) const APP_ONLY: &[&str] = &[
     "agents.start",
     "agents.submit",
     "agents.timeline",
+    "agents.to_terminal",
     "folders.changes",
     "folders.find",
     "folders.open",

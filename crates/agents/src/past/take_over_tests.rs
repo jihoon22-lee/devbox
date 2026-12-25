@@ -91,3 +91,36 @@ async fn a_second_try_waits_for_what_the_terminal_left() {
     let carried = place.look("c").await;
     assert!(!place.take_over(carried).await.expect("taken over"));
 }
+
+/// `/clear` in the terminal begins a conversation that has no record until it is told something.
+#[tokio::test]
+async fn one_that_was_never_used_there_gives_way_to_the_one_before() {
+    let place = Place::new();
+    let (before, after) = (
+        "019b1c2d-0000-7000-8000-000000000001",
+        "019b1c2d-0000-7000-8000-000000000002",
+    );
+    let folder = place.folder.path().canonicalize().expect("real path");
+    let task = AgentTask {
+        profile: "claude".into(),
+        workdir: folder.display().to_string(),
+        worktree_path: None,
+        ..moved("a", Some(1), after)
+    };
+    put(&place.f, task.clone(), had("claude", before)).await;
+    let records = place.f.svc.paths.home.join(".claude/projects/work");
+    std::fs::create_dir_all(&records).expect("owned folder");
+    let look = async || place.f.svc.look(&task).await.expect("a look").carried;
+    assert_eq!(look().await.err(), Some(PastReason::RecordGone));
+
+    let record = |id: &str| records.join(format!("{id}.jsonl"));
+    std::fs::write(record(before), "").expect("owned file");
+    let carried = look().await.expect("the one it moved there with");
+    assert_eq!(carried.conversation.id, before);
+    // The program had it open there too, and what it left may still have it.
+    assert!(place.take_over(carried).await.expect("taken over"));
+
+    std::fs::write(record(after), "").expect("owned file");
+    let carried = look().await.expect("the last one");
+    assert_eq!(carried.conversation.id, after);
+}

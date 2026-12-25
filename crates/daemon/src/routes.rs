@@ -298,6 +298,9 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_agents::AgentsCompact, _, _>(|s, _, p| async move {
             s.agents.compact(p).await
         })
+        .register::<devbox_agents::AgentsToTerminal, _, _>(|s, _, p| async move {
+            s.agents.to_terminal(p).await
+        })
         .register::<devbox_agents::AgentsCapabilities, _, _>(|s, _, p| async move {
             s.agents.capabilities(p).await
         })

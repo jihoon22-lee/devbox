@@ -19,7 +19,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 #[derive(Debug)]
 pub enum ChatWrite<T> {
     Done(T),
-    /// The task is closed or the generation changed. Nothing was written.
+    /// The task is closed or no conversation any more, or the generation changed. Nothing was
+    /// written.
     Over,
     /// The conversation's row cannot be read. Only the task's summary was set to `Unknown`.
     Unreadable,
@@ -68,7 +69,8 @@ fn write<T>(
         let missing = AgentsError::NotFound { id: id.into() };
         return Ok(Err(Stop::Failed(missing.into())));
     };
-    if task.state == AgentState::Closed {
+    // The rows of one that moved to a terminal stay as they are.
+    if task.state == AgentState::Closed || task.was_chat {
         return Ok(Err(Stop::Over));
     }
     let before_task = task.clone();

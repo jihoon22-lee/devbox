@@ -226,3 +226,88 @@ async fn a_deleted_neighbour_does_not_give_away_its_conversation() {
     );
     assert_eq!(f.svc.get("a").await.expect("owned fixture"), task);
 }
+
+/// What the app server of Codex 0.180.0 writes of a thread, also after its terminal program went on
+/// with it: `source` is `vscode` and nobody says who began it.
+fn chat_rollout(f: &Fixture, id: &str, cwd: &str) -> PathBuf {
+    let path = f.sessions.join(format!("rollout-{id}.jsonl"));
+    let lines = [
+        serde_json::json!({"type":"session_meta","payload":{
+            "id":id,"timestamp":"2026-10-12T00:00:00Z","cwd":cwd,"originator":"devbox","source":"vscode"}}),
+        serde_json::json!({"type":"event_msg","timestamp":"2026-10-13T00:00:02Z",
+            "payload":{"type":"task_started","turn_id":"one"}}),
+        serde_json::json!({"type":"event_msg","timestamp":"2026-10-13T00:00:03Z","payload":{
+            "type":"token_count","info":{"total_token_usage":{"input_tokens":9,"output_tokens":3}}}}),
+    ];
+    let lines: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    fs::write(&path, lines).expect("owned fixture");
+    path
+}
+
+#[tokio::test]
+async fn a_codex_thread_of_the_chat_is_followed() {
+    let f = Fixture::new().await;
+    let known = |from_chat| Binding {
+        launch_id: Some("live".into()),
+        resumed_session: true,
+        thread_id: Some("talk".into()),
+        from_chat,
+        ..Binding::new(at("2026-10-13T00:00:00Z"))
+    };
+    let usage = async || {
+        let read = f.svc.usage("a").await;
+        read.expect("owned fixture").tokens
+    };
+    // The same record is nobody's for a task that began in the terminal, and one of another
+    // folder is not this task's either.
+    for (from_chat, cwd) in [(false, f.workdir.as_str()), (true, "/owned/elsewhere")] {
+        f.seed(known(from_chat)).await;
+        chat_rollout(&f, "talk", cwd);
+        let task = f.svc.get("a").await.expect("owned fixture");
+        assert!(f.svc.refresh_binding(&task, false).await.is_err());
+        f.notify_from("live", "talk", "one")
+            .await
+            .expect_err("no record of this task");
+        assert!(f.svc.resume_thread(&task).await.is_err());
+        assert_eq!(usage().await, None);
+        assert_eq!(
+            f.svc.launch_binding("a").await.expect("owned fixture"),
+            known(from_chat)
+        );
+    }
+    f.seed(known(true)).await;
+    let path = chat_rollout(&f, "talk", &f.workdir);
+    let task = f.svc.get("a").await.expect("owned fixture");
+    assert_eq!(f.svc.resume_thread(&task).await.expect("found"), "talk");
+    f.svc
+        .refresh_binding(&task, false)
+        .await
+        .expect("owned fixture");
+    let binding = f.svc.launch_binding("a").await.expect("owned fixture");
+    assert!(binding.matches("talk", "one") && binding.from_chat);
+    assert_eq!(binding.rollout.as_ref(), Some(&path));
+    assert!(!binding.resumed_session);
+    f.notify_from("live", "talk", "one")
+        .await
+        .expect("owned fixture");
+    assert_eq!(f.state().await, AgentState::Idle);
+    let tokens = usage().await.expect("usage");
+    assert_eq!((tokens.input, tokens.output), (9, 3));
+
+    // The user begins a new conversation in the terminal: from then on its records are asked for
+    // where they come from, as for any other task there.
+    f.rollout(
+        "second",
+        "user",
+        "2026-10-13T00:00:04Z",
+        "two",
+        "2026-10-13T00:00:05Z",
+    );
+    f.notify_from("live", "second", "two")
+        .await
+        .expect("owned fixture");
+    let second = f.svc.launch_binding("a").await.expect("owned fixture");
+    assert!(second.matches("second", "two") && !second.from_chat);
+    let task = f.svc.get("a").await.expect("owned fixture");
+    assert_eq!(task.session_id.as_deref(), Some("second"));
+}

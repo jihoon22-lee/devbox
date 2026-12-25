@@ -21,11 +21,13 @@ use crate::{
         write::ChatWrite,
     },
     model::{AgentTask, AgentsError, Attention},
+    past::free,
     service::{Result, now_ms},
     state::AgentState,
 };
 use devbox_harness::adapter::ChatContent;
 use devbox_protocol::{Fail, Internal};
+use rusqlite::Transaction;
 use std::{collections::BTreeSet, sync::Arc};
 use tokio::{
     sync::oneshot,
@@ -45,6 +47,15 @@ pub(super) async fn work_folder(task: &AgentTask) -> Result<String> {
         })
 }
 
+/// Whether the tool may be opened on the stored conversation: no other task that is open has it.
+fn unheld(tx: &Transaction<'_>, chat: &ChatRow) -> Result<()> {
+    if let Some(conversation) = &chat.record.conversation {
+        let (tool, id) = (&chat.record.tool, &conversation.id);
+        free(tx, tool, id, Some(&chat.id)).internal("read who has the conversation")??;
+    }
+    Ok(())
+}
+
 impl Actor {
     /// (1): a new generation with its folder and its new id, stored before anything starts. A
     /// reopening first closes what the generation before left open.
@@ -55,6 +66,8 @@ impl Actor {
         let raised = self
             .svc
             .chat_write(&self.id, chat.generation, move |tx, chat, task| {
+                // Another task may have come to it since the way was cleared.
+                unheld(tx, chat)?;
                 if why.is_some() {
                     let over = Change::Over {
                         at_ms: now_ms(),
@@ -242,8 +255,16 @@ impl Actor {
         self.svc.chat_profile(&task, &chat.record.tool)?;
         let standing = self.standing(&chat, &task).await?;
         may_open(why, &standing, now_ms())?;
+        self.nobody_else(&chat).await?;
         work_folder(&task).await?;
         Ok(self.link.is_some() || chat.record.process != ChatProcess::Off)
+    }
+
+    /// [`unheld`], before anything is ended or stored.
+    async fn nobody_else(&mut self, chat: &ChatRow) -> Result<()> {
+        let chat = chat.clone();
+        let read = self.svc.db.read(move |tx| Ok(unheld(tx, &chat))).await;
+        read.internal("read who has the conversation")?
     }
 
     async fn standing(&mut self, chat: &ChatRow, task: &AgentTask) -> Result<Standing> {
@@ -292,11 +313,13 @@ impl Actor {
         })
     }
 
-    /// The work folder is there, and the tool and the host of before are not. What else an
-    /// earlier generation left running is the user's and is not looked at.
+    /// The work folder is there, no other task has the conversation, and the tool and the host of
+    /// before are gone. What else an earlier generation left running is the user's and is not
+    /// looked at.
     pub(super) async fn clear_way(&mut self, why: ReopenFor) -> Result<()> {
-        let (_, task) = self.row().await?;
+        let (chat, task) = self.row().await?;
         work_folder(&task).await?;
+        self.nobody_else(&chat).await?;
         // What was not read, or lost its connection, is taken up first, so that what its host
         // still holds is stored.
         if self.link.is_none() {

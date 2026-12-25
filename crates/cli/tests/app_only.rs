@@ -99,6 +99,7 @@ async fn only_the_app_searches_and_deletes_past_tasks() {
     let ids = json!({"ids":["past"]});
     let one = json!({"id":"past"});
     let days = json!({"days":30});
+    let moves = json!({"id":"past","generation":1,"stopRunning":false});
     for kind in [ClientKind::Cli, ClientKind::Mcp] {
         let other = bounded(Client::connect(&d.socket, kind, &d.instance))
             .await
@@ -106,6 +107,7 @@ async fn only_the_app_searches_and_deletes_past_tasks() {
         for (method, params) in [
             ("agents.history", &words),
             ("agents.past", &one),
+            ("agents.to_terminal", &moves),
             ("agents.history_delete", &ids),
             ("agents.deleted", &ids),
             ("agents.history_keep", &days),

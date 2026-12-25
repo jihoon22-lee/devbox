@@ -7,6 +7,7 @@ use crate::{
         store::{self as chats, ChatRow},
         test_fixture::{Fixture, task},
     },
+    history::{DeleteHistory, KeptHistory, KeptReason},
     model::{AgentMode, AgentTask, GetAgent},
     past::{CarryOn, PastReason, PastTask, TaskRef, holder, last_user},
     state::AgentState,
@@ -326,6 +327,18 @@ async fn a_program_left_in_the_terminal_keeps_the_conversation_there() {
     for id in ["a", "b"] {
         assert_eq!(past(&f, id).await.carry_on, CarryOn::No { reason }, "{id}");
     }
+    // Without its record nothing would say that the program has the conversation.
+    let delete = async || {
+        let ids = vec!["a".into()];
+        let answer = f.svc.delete_history(DeleteHistory { ids }).await;
+        answer.expect("an answer")
+    };
+    let kept = KeptHistory {
+        id: "a".into(),
+        reason: KeptReason::Ending,
+    };
+    assert_eq!(delete().await.kept, [kept]);
     drop(program);
     assert!(!f.svc.terminal_runs(&task).await);
+    assert_eq!(delete().await.deleted, ["a"]);
 }

@@ -17,6 +17,7 @@ pub mod runtime;
 pub mod scripted;
 pub mod settings;
 pub mod shown;
+pub mod terminal;
 pub mod trust;
 
 pub struct ChildGuard(pub Child);

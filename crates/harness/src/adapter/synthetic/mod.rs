@@ -4,7 +4,8 @@
 use super::{
     Adapter, ChatFeatures, Command, Conversation, Event, FolderSettings, Helper, IgnoredOption,
     Input, Open, OpenFailure, Place, Probe, ProbeInput, ProbeStep, Probed, ProcessStep, Saved,
-    Step, Stream, Support, SupportItem, Tool, TrustFiles, TurnEnd, WriteKind, Writes,
+    Step, Stream, Support, SupportItem, Tool, TrustFiles, TurnEnd, WriteKind, Writes, same_id,
+    same_talk,
 };
 use crate::model::text::clean;
 use crate::model::{Applies, ChosenSettings, PermissionChoice, SettingKey};
@@ -136,16 +137,12 @@ impl Tool for Synthetic {
             .collect())
     }
 
-    /// The terminal goes by the same ID.
     fn cli_id(&self, conversation: &Conversation) -> Option<String> {
-        Some(conversation.id.clone())
+        same_id(conversation)
     }
 
     fn from_cli(&self, session: &str, stored: &Conversation) -> Option<Conversation> {
-        Some(Conversation {
-            id: session.into(),
-            used: stored.used,
-        })
+        same_talk(session, stored)
     }
 
     fn start_apart(&self, trust: FolderSettings) -> bool {

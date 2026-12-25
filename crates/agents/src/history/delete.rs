@@ -80,16 +80,18 @@ pub struct DeletedIds {
 }
 
 /// Why a task's record stays. The only place that knows a reason. [`AgentsService::delete_one`]
-/// asks in the write that deletes, so nothing comes between.
+/// asks in the write that deletes, so nothing comes between. `runs`: the terminal of one that was
+/// a conversation, whose record is what keeps the tool from being opened beside it.
 pub(crate) fn blocked(
     _tx: &Transaction<'_>,
     task: &AgentTask,
     folder_left: bool,
+    runs: bool,
 ) -> rusqlite::Result<Option<KeptReason>> {
     let tool = task.chat.as_ref().map(|chat| chat.process);
     Ok(if task.state != AgentState::Closed {
         Some(KeptReason::Open)
-    } else if tool.is_some_and(|process| process != ChatProcess::Off) {
+    } else if runs || tool.is_some_and(|process| process != ChatProcess::Off) {
         Some(KeptReason::Ending)
     } else if folder_left && task.cleanup_error.is_some() {
         Some(KeptReason::Cleaning)
@@ -225,6 +227,12 @@ impl AgentsService {
             .read(move |tx| store::get(tx, &asked))
             .await
             .internal("read past task")?;
+        let runs = match &task {
+            Some(task) if task.was_chat && task.state == AgentState::Closed => {
+                self.terminal_runs(task).await
+            }
+            _ => false,
+        };
         let folder_left = match task.and_then(|task| task.worktree_path) {
             Some(path) => !is_gone(tokio::fs::symlink_metadata(path).await),
             None => false,
@@ -238,7 +246,7 @@ impl AgentsService {
                         let before = store::is_deleted(tx, &asked)?;
                         return Ok(Err((!before).then_some(KeptReason::Missing.into())));
                     };
-                    let reason = match blocked(tx, &task, folder_left)? {
+                    let reason = match blocked(tx, &task, folder_left, runs)? {
                         Some(reason) => Some(reason.into()),
                         None => kept(tx, &task)?,
                     };

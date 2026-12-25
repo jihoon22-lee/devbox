@@ -153,4 +153,15 @@ impl Record {
             Ok(Seen::Unsure) | Err(_) => Kept::Unknown,
         }
     }
+
+    /// The terminal program takes the ID in the record.
+    pub fn cli_id(conversation: &Conversation) -> Option<String> {
+        let record: Record = serde_json::from_str(&conversation.id).ok()?;
+        Some(record.id)
+    }
+
+    /// Nobody knows the file of another conversation that the terminal went on to.
+    pub fn from_cli(session: &str, stored: &Conversation) -> Option<Conversation> {
+        (Self::cli_id(stored)? == session).then(|| stored.clone())
+    }
 }

@@ -315,6 +315,7 @@ impl AgentsService {
             tool_command: profile.command.clone(),
             tool_dir: tool.and_then(ResolvedCommand::dir).map(Into::into),
             hooks: profile.hooks,
+            family: crate::profile::chat_family(profile),
             hook_file,
             prompt_file: Some(prompt.to_string_lossy().into_owned()),
             prompt_arg: crate::prompt_arg::for_launch(profile, &task.prompt),

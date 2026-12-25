@@ -82,6 +82,10 @@ pub(crate) struct Binding {
     /// the first must name the task's (see `antigravity_service`).
     #[serde(default)]
     pub unconfirmed_session: bool,
+    /// Codex made `thread_id` for a conversation of Devbox, before the task moved to a terminal.
+    /// Its rollout says another origin than that of the terminal program, so none is asked for.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_chat: bool,
 }
 impl Binding {
     pub fn new(launch_ms: i64) -> Self {
@@ -104,6 +108,7 @@ impl Binding {
             transcript: None,
             claude_transcript: None,
             unconfirmed_session: false,
+            from_chat: false,
         }
     }
     pub fn matches(&self, thread: &str, turn: &str) -> bool {
@@ -177,8 +182,6 @@ struct Session {
     id: String,
     timestamp: String,
     cwd: String,
-    source: String,
-    thread_source: Option<String>,
 }
 #[derive(Deserialize)]
 struct Lifecycle {
@@ -322,16 +325,19 @@ fn read(
     if record.kind != "session_meta" {
         return Ok(None);
     }
-    let provenance: Provenance =
-        serde_json::from_str(record.payload.get()).map_err(|_| Diagnostic::Invalid)?;
-    if !provenance.primary() {
-        return Ok(None);
+    // Only with the thread known, which is compared below.
+    let from_chat = binding.from_chat && binding.thread_id.is_some();
+    if !from_chat {
+        let provenance: Provenance =
+            serde_json::from_str(record.payload.get()).map_err(|_| Diagnostic::Invalid)?;
+        if !provenance.primary() {
+            return Ok(None);
+        }
     }
     let meta: Session =
         serde_json::from_str(record.payload.get()).map_err(|_| Diagnostic::Invalid)?;
     let created = utc_ms(&meta.timestamp).ok_or(Diagnostic::Invalid)?;
-    if meta.source != "cli" || meta.thread_source.as_deref() != Some("user") || meta.cwd != workdir
-    {
+    if meta.cwd != workdir {
         return Ok(None);
     }
     if let Some(known) = &binding.thread_id {

@@ -29,9 +29,9 @@ mod trust_tests;
 mod turn_tests;
 
 use super::{
-    Adapter, ChatFeatures, Command, Event, FolderSettings, IgnoredOption, ImageForm, Input, Open,
-    OpenFailure, Place, Probe, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool,
-    TrustFiles, WriteKind, Writes,
+    Adapter, ChatFeatures, Command, Conversation, Event, FolderSettings, IgnoredOption, ImageForm,
+    Input, Open, OpenFailure, Place, Probe, ProcessStep, Saved, Step, Stream, Support, SupportItem,
+    Tool, TrustFiles, WriteKind, Writes, same_id, same_talk,
 };
 use crate::model::text::{Cleaner, clean, cut_end};
 use crate::model::{Applies, PermissionChoice, SettingKey};
@@ -109,6 +109,14 @@ impl Tool for Codex {
 
     fn arguments(&self, _open: &Open) -> Vec<String> {
         vec!["app-server".into()]
+    }
+
+    fn cli_id(&self, conversation: &Conversation) -> Option<String> {
+        same_id(conversation)
+    }
+
+    fn from_cli(&self, session: &str, stored: &Conversation) -> Option<Conversation> {
+        same_talk(session, stored)
     }
 
     fn trust_files(&self, place: &Place<'_>) -> io::Result<TrustFiles> {

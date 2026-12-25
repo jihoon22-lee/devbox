@@ -516,6 +516,7 @@ fn the_version_check_puts_the_cli_folder_where_the_start_script_does() {
             tool_command: "claude".into(),
             tool_dir: Some(dir.into()),
             hooks: crate::profile::Hooks::None,
+            family: None,
             hook_file: None,
             prompt_file: None,
             prompt_arg: None,

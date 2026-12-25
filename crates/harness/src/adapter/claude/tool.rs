@@ -3,7 +3,7 @@
 use super::{Claude, Session, State, VERSION, open, past, probe, trust};
 use crate::adapter::{
     Adapter, ChatFeatures, Conversation, FolderSettings, IgnoredOption, ImageForm, Kept, Open,
-    Place, Probe, Saved, Support, SupportItem, Tool, TrustFiles,
+    Place, Probe, Saved, Support, SupportItem, Tool, TrustFiles, same_id, same_talk,
 };
 use crate::model::{Applies, PermissionChoice, SettingKey};
 use std::io;
@@ -68,6 +68,14 @@ impl Tool for Claude {
 
     fn kept(&self, conversation: &Conversation, place: &Place<'_>) -> Kept {
         past::kept(conversation, place)
+    }
+
+    fn cli_id(&self, conversation: &Conversation) -> Option<String> {
+        same_id(conversation)
+    }
+
+    fn from_cli(&self, session: &str, stored: &Conversation) -> Option<Conversation> {
+        same_talk(session, stored)
     }
 
     fn arguments(&self, open: &Open) -> Vec<String> {

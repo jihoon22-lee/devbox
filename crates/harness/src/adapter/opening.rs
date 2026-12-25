@@ -58,6 +58,19 @@ pub struct Conversation {
     pub used: bool,
 }
 
+/// [`super::Tool::cli_id`] of a tool that calls a conversation the same everywhere.
+pub(super) fn same_id(conversation: &Conversation) -> Option<String> {
+    Some(conversation.id.clone())
+}
+
+/// [`super::Tool::from_cli`] of such a tool.
+pub(super) fn same_talk(session: &str, stored: &Conversation) -> Option<Conversation> {
+    Some(Conversation {
+        id: session.into(),
+        used: stored.used,
+    })
+}
+
 /// Whether the folder's own settings are used.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -78,4 +91,49 @@ pub enum Kept {
     /// Every place was looked at and it is in none.
     Gone,
     Unknown,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Conversation;
+    use crate::adapter::{Family, tool};
+
+    fn stored(id: &str) -> Conversation {
+        Conversation {
+            id: id.into(),
+            used: true,
+        }
+    }
+
+    #[test]
+    fn a_conversation_goes_by_the_name_of_its_terminal_program_and_back() {
+        for family in [
+            Family::Codex,
+            Family::Claude,
+            Family::OpenCode,
+            Family::Antigravity,
+            Family::Synthetic,
+        ] {
+            let of = tool(family);
+            assert_eq!(of.cli_id(&stored("one")).as_deref(), Some("one"));
+            for session in ["one", "other"] {
+                let back = of.from_cli(session, &stored("one"));
+                assert_eq!(back, Some(stored(session)), "{family:?}");
+            }
+        }
+        // These store the file of the record too, and nobody knows that of another conversation.
+        let record = r#"{"id":"one","file":"/s/one.jsonl","folder":"/w"}"#;
+        for family in [Family::Pi, Family::Omp] {
+            let of = tool(family);
+            assert_eq!(of.cli_id(&stored(record)).as_deref(), Some("one"));
+            assert_eq!(of.cli_id(&stored("one")), None, "{family:?}");
+            let back = of.from_cli("one", &stored(record));
+            assert_eq!(back, Some(stored(record)), "{family:?}");
+            assert_eq!(of.from_cli("other", &stored(record)), None, "{family:?}");
+        }
+        // Nothing is known of the program of a tool the user registered.
+        let of = tool(Family::Registered);
+        assert_eq!(of.cli_id(&stored("one")), None);
+        assert_eq!(of.from_cli("one", &stored("one")), None);
+    }
 }

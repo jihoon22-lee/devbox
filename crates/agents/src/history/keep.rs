@@ -244,7 +244,9 @@ impl AgentsService {
                     let Ok(task) = store::decode(row) else {
                         return Ok(None);
                     };
-                    let goes = is_old(&task, limit_ms) && blocked(tx, &task, false)?.is_none();
+                    // Whether a terminal still runs is asked when it is deleted.
+                    let goes =
+                        is_old(&task, limit_ms) && blocked(tx, &task, false, false)?.is_none();
                     Ok(goes.then_some(Left {
                         id: task.id,
                         folder: task.worktree_path,

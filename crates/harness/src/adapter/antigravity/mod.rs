@@ -13,8 +13,8 @@ use crate::adapter::acp::{
     SessionReply, listed_model,
 };
 use crate::adapter::{
-    Adapter, ChatFeatures, FailReason, FolderSettings, IgnoredOption, ImageForm, Open, Place,
-    Probe, Saved, Support, SupportItem, Tool, TrustFiles,
+    Adapter, ChatFeatures, Conversation, FailReason, FolderSettings, IgnoredOption, ImageForm,
+    Open, Place, Probe, Saved, Support, SupportItem, Tool, TrustFiles, same_id, same_talk,
 };
 use crate::model::{Applies, ChatModel, PermissionChoice, ReportedPermission, SettingKey};
 use serde_json::value::RawValue;
@@ -194,6 +194,14 @@ impl Tool for Antigravity {
 
     fn arguments(&self, _open: &Open) -> Vec<String> {
         vec!["acp".into(), "--process-per-session".into()]
+    }
+
+    fn cli_id(&self, conversation: &Conversation) -> Option<String> {
+        same_id(conversation)
+    }
+
+    fn from_cli(&self, session: &str, stored: &Conversation) -> Option<Conversation> {
+        same_talk(session, stored)
     }
 
     fn trust_files(&self, place: &Place<'_>) -> io::Result<TrustFiles> {

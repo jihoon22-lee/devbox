@@ -33,7 +33,9 @@ impl Codex {
         chat.daemon
             .extra_env
             .push(("CODEX_HOME".into(), home.display().to_string()));
-        let body = format!("#!/bin/sh\nexec python3 -I {fake} \"$@\"\n");
+        // A terminal does not get the variables of the daemon.
+        let own = devbox_core::sh_quote(home.to_str().expect("UTF-8 path"));
+        let body = format!("#!/bin/sh\nexport CODEX_HOME={own}\nexec python3 -I {fake} \"$@\"\n");
         chat.fake("codex", &body);
         let codex = Self { chat, home, body };
         codex.set_up(json!({}));

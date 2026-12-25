@@ -3,7 +3,7 @@
 
 use super::TaskRef;
 use crate::{
-    model::AgentTask,
+    model::{AgentTask, AgentsError},
     reserve::{REGISTERED, named_tool},
     store,
 };
@@ -22,7 +22,8 @@ pub(super) fn asked<T>(tool: &str, ask: impl FnOnce(&dyn Tool) -> Option<T>) -> 
     catch_unwind(AssertUnwindSafe(|| ask(tool))).ok().flatten()
 }
 
-fn cli_id(tool: &str, id: &str) -> Option<String> {
+/// What the terminal program of the tool calls the conversation that the store has as `id`.
+pub(crate) fn cli_id(tool: &str, id: &str) -> Option<String> {
     let conversation = Conversation {
         id: id.to_owned(),
         used: true,
@@ -215,6 +216,19 @@ pub(crate) fn holder(
         alike.is_some() && past.had(&talk)
     })
     .map(|past| past.and(alike).map(|user| user.task.clone()))
+}
+
+/// Nobody but the task `own` may start a tool on the conversation as long as that one has it.
+pub(crate) fn free(
+    tx: &Transaction<'_>,
+    tool: &str,
+    id: &str,
+    own: Option<&str>,
+) -> rusqlite::Result<Result<(), AgentsError>> {
+    Ok(match holder(tx, tool, id, own)? {
+        Some(TaskRef { id, title, .. }) => Err(AgentsError::ConversationHeld { task: id, title }),
+        None => Ok(()),
+    })
 }
 
 /// Whether the task that `user` carries on had the conversation. One in between may be as

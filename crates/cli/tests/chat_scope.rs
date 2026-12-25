@@ -3,6 +3,7 @@
 
 mod support;
 
+use devbox_cli::client::Client;
 use devbox_core::agent_scope::AgentScope;
 use devbox_harness::{
     host::start::{self, StartFile},
@@ -14,10 +15,10 @@ use std::{
     process::{Command, Output},
     time::Duration,
 };
-use support::chat::*;
 use support::hosts::{alive, gone};
 use support::private;
 use support::{ChildGuard, TestDaemon};
+use support::{chat::*, codex::Codex, scripted::Scripted};
 
 fn bus() -> String {
     use std::os::unix::fs::MetadataExt;
@@ -489,4 +490,74 @@ async fn the_scope_journal_says_nothing() {
         let unit = AgentScope::unit(&chat.daemon.instance, &walked.id, generation);
         walked.untold("journal", &journal(&unit).await);
     }
+}
+
+/// `codex app-server --listen unix` of somebody else: with the command line of what the scripted
+/// Codex leaves behind, but started by this test, and ended by its number alone.
+fn somebody_elses_server() -> ChildGuard {
+    use std::os::unix::process::CommandExt;
+    let mut server = Command::new("/bin/bash");
+    // It waits for an input that never comes.
+    server
+        .arg0("codex")
+        .args(["-c", "read -t 600 _", "app-server", "--listen", "unix"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null());
+    ChildGuard(server.spawn().expect("a server"))
+}
+
+#[tokio::test]
+#[ignore = "needs systemd user"]
+async fn the_codex_daemon_ends_with_its_task() {
+    let mut codex = Codex::new();
+    let _units = with_scopes(&mut codex.chat.daemon);
+    codex.set_up(json!({"linger":true}));
+    codex.chat.daemon.launch();
+    let other = somebody_elses_server();
+    let scripted = Scripted::Codex(codex);
+    let chat = scripted.chat();
+    let client = chat.daemon.client().await;
+    let id = chat_task(&client, scripted.request("하나")).await;
+    let task = scripted.moves(&client, &id).await["task"].clone();
+    chat.answers_there(&task, "there").await;
+    let scope = AgentScope::unit(&chat.daemon.instance, &id, 2);
+    assert_eq!(units(&chat.daemon.instance), [scope]);
+
+    // Codex is closed, and what it left goes on.
+    chat.leaves_there(&client, &task).await;
+    let received = scripted.received();
+    let left = received.iter().find_map(|line| line["left"].as_array());
+    let left = left.expect("what it left").iter();
+    let left: Vec<_> = left.map(|pid| pid.as_i64().expect("pid") as i32).collect();
+    assert_eq!(left.len(), 2);
+    assert!(left.iter().all(|&pid| alive(pid)));
+    ends(&client, "agents.close", &id, false).await;
+    for pid in left {
+        gone(pid).await;
+    }
+    assert_eq!(units(&chat.daemon.instance), Vec::<String>::new());
+
+    // Nobody has the thread open any more, so it opens at the first try.
+    let mut request = request(json!({"kind":"past","task":id}), "codex", "");
+    request["title"] = json!(null);
+    let back = start(&client, request).await;
+    task_when(&client, &back, |task| task["chat"]["process"] == "on").await;
+    let Scripted::Codex(codex) = &scripted else {
+        unreachable!()
+    };
+    assert_eq!(codex.sent("thread/resume").len(), 1);
+    assert_eq!(scripted.overlaps(), 0);
+    let pid = other.0.id() as i32;
+    assert!(alive(pid), "it was never this task's");
+    let words = std::fs::read(format!("/proc/{pid}/cmdline")).expect("command line");
+    let words = String::from_utf8_lossy(&words).replace('\0', " ");
+    assert!(words.ends_with("app-server --listen unix "), "{words}");
+}
+
+/// A new conversation whose first instruction was answered.
+async fn chat_task(client: &Client, request: serde_json::Value) -> String {
+    let id = start(client, request).await;
+    items_when(client, &id, |items| !of_kind(items, "answer").is_empty()).await;
+    state(client, &id, "idle").await;
+    id
 }

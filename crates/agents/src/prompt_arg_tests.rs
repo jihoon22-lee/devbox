@@ -26,6 +26,7 @@ fn plan(prompt_arg: Option<&str>) -> StartPlan {
         tool_command: "mine --verbose".into(),
         tool_dir: None,
         hooks: Hooks::None,
+        family: None,
         hook_file: None,
         prompt_file: Some("/d/it's prompt.md".into()),
         prompt_arg: prompt_arg.map(str::to_owned),

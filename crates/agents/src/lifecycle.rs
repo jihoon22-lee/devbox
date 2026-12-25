@@ -104,6 +104,7 @@ impl Binding {
             return None;
         }
         let mut next = self.clone();
+        next.from_chat &= !switched;
         next.thread_id = seen.thread_id;
         next.rollout = seen.rollout;
         next.rollout_stamp = seen.rollout_stamp;
@@ -185,6 +186,7 @@ impl AgentsService {
             if old.thread_id.as_deref() != Some(candidate.thread_id.as_str()) {
                 old.thread_id = Some(candidate.thread_id.clone());
                 old.rollout = None;
+                old.from_chat = false;
             }
         } else if old.thread_id.is_none()
             && old.launch_id.is_some()

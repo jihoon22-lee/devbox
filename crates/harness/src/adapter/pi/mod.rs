@@ -176,6 +176,14 @@ impl Tool for Pi {
         rpc::Record::kept(conversation)
     }
 
+    fn cli_id(&self, conversation: &Conversation) -> Option<String> {
+        rpc::Record::cli_id(conversation)
+    }
+
+    fn from_cli(&self, session: &str, stored: &Conversation) -> Option<Conversation> {
+        rpc::Record::from_cli(session, stored)
+    }
+
     fn open(&self, open: Open) -> Box<dyn Adapter> {
         Box::new(Session(State::new(open)))
     }

@@ -5,7 +5,7 @@
 mod take_over_tests;
 mod users;
 
-pub(crate) use users::{holder, last_user};
+pub(crate) use users::{cli_id, free, holder, last_user};
 
 use crate::{
     chat::{
@@ -125,6 +125,8 @@ pub(crate) struct Carried {
     pub managed: bool,
     /// The task that had the conversation last, in a terminal whose program does not run.
     terminal: Option<String>,
+    /// [`Stored::before`].
+    before: bool,
 }
 
 impl Carried {
@@ -139,8 +141,8 @@ impl Carried {
             return Ok(Err(error));
         }
         let (tool, id) = (&self.tool, &self.conversation.id);
-        if let Some(TaskRef { id, title, .. }) = holder(tx, tool, id, None)? {
-            return Ok(Err(AgentsError::ConversationHeld { task: id, title }));
+        if let Err(held) = free(tx, tool, id, None)? {
+            return Ok(Err(held));
         }
         let last = last_user(tx, tool, id)?;
         // What the terminal left may still have it, also when a task that waited for that ended.
@@ -157,7 +159,7 @@ impl Carried {
             let reason = PastReason::Running;
             return Ok(Err(AgentsError::PastUnavailable { reason }));
         }
-        Ok(Ok(waited || terminal.is_some()))
+        Ok(Ok(waited || terminal.is_some() || self.before))
     }
 }
 
@@ -190,6 +192,9 @@ fn present(task: &AgentTask, record: &ChatRecord) -> Option<Conversation> {
 
 /// What the store says about a past conversation.
 struct Stored {
+    /// It is the one that the task moved to its terminal with, and the program there went on to
+    /// another.
+    before: bool,
     /// Or why it has none.
     record: std::result::Result<ChatRecord, PastReason>,
     /// `None` also when the tool cannot tell.
@@ -201,17 +206,20 @@ struct Stored {
 }
 
 impl Stored {
-    fn read(tx: &Transaction<'_>, task: &AgentTask) -> rusqlite::Result<Self> {
+    fn read(tx: &Transaction<'_>, task: &AgentTask, before: bool) -> rusqlite::Result<Self> {
         let record = match chats::read(tx, &task.id)? {
             ReadChat::Found(chat) => Ok(chat.record),
             ReadChat::Absent if task.mode == AgentMode::Cli => Err(PastReason::Command),
             ReadChat::Absent | ReadChat::Unreadable { .. } => Err(PastReason::Unreadable),
         };
-        let conversation = record
-            .as_ref()
-            .ok()
-            .and_then(|record| present(task, record));
+        let conversation = record.as_ref().ok().and_then(|record| {
+            if before {
+                return record.conversation.clone();
+            }
+            present(task, record)
+        });
         let mut stored = Self {
+            before,
             record,
             conversation,
             held: None,
@@ -225,6 +233,18 @@ impl Stored {
             stored.lost = users::is_lost(tx, tool, id)?;
         }
         Ok(stored)
+    }
+
+    /// Whether the program in the terminal had another conversation at its end than the one that
+    /// came with the task.
+    fn went_on(&self) -> bool {
+        let came = self.record.as_ref().ok();
+        let came = came.and_then(|record| record.conversation.as_ref());
+        came.is_some_and(|came| {
+            self.conversation
+                .as_ref()
+                .is_some_and(|now| now.id != came.id)
+        })
     }
 }
 
@@ -311,10 +331,16 @@ impl AgentsService {
     }
 
     async fn look(&self, task: &AgentTask) -> Result<Look> {
-        let of = task.clone();
-        let stored = self.db.read(move |tx| Stored::read(tx, &of)).await;
-        let stored = stored.internal("read a past conversation")?;
-        let kept = self.kept(task, &stored).await;
+        let (mut stored, mut kept) = self.found(task, false).await?;
+        // A new one that got no instruction has no record. Then the task goes on with the one it
+        // moved there with.
+        let gone = |stored: &Stored, kept: &Kept| stored.lost || *kept == Kept::Gone;
+        if gone(&stored, &kept) && stored.went_on() {
+            let before = self.found(task, true).await?;
+            if !gone(&before.0, &before.1) {
+                (stored, kept) = before;
+            }
+        }
         Ok(Look {
             held: stored.held.clone(),
             file: match &kept {
@@ -325,6 +351,15 @@ impl AgentsService {
         })
     }
 
+    /// The conversation the task had last or, with `before`, when it moved to its terminal.
+    async fn found(&self, task: &AgentTask, before: bool) -> Result<(Stored, Kept)> {
+        let of = task.clone();
+        let stored = self.db.read(move |tx| Stored::read(tx, &of, before)).await;
+        let stored = stored.internal("read a past conversation")?;
+        let kept = self.kept(task, &stored).await;
+        Ok((stored, kept))
+    }
+
     /// In the order in which the reasons are told.
     async fn may_carry(
         &self,
@@ -333,15 +368,13 @@ impl AgentsService {
         gone: bool,
     ) -> std::result::Result<Carried, PastReason> {
         let open = task.state != AgentState::Closed;
-        let terminal = if open && task.was_chat {
-            Some(task)
-        } else {
-            stored.last.as_ref().filter(|last| last.was_chat)
-        };
-        if let Some(of) = terminal
-            && self.terminal_runs(of).await
-        {
-            return Err(PastReason::Running);
+        let terminal = stored.last.as_ref().filter(|last| last.was_chat);
+        // Its own, also when that went on to another conversation.
+        let own = (task.was_chat && (open || stored.before)).then_some(task);
+        for of in own.into_iter().chain(terminal.filter(|_| !open)) {
+            if self.terminal_runs(of).await {
+                return Err(PastReason::Running);
+            }
         }
         if open {
             return Err(PastReason::Open);
@@ -375,6 +408,7 @@ impl AgentsService {
             imported: task.imported,
             managed: task.location == TaskLocation::Managed,
             terminal: terminal.map(|of| of.id.clone()),
+            before: stored.before,
             tool: record.tool,
         })
     }

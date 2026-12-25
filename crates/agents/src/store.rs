@@ -243,19 +243,26 @@ pub fn list(
     stmt.query_map([include_closed_since_ms], decode)?.collect()
 }
 
-// The watchers of command-line tasks leave conversations out: they have no terminal to watch.
+/// The rows that the watchers of command-line tasks read. A conversation has no terminal to watch
+/// until it moves to one, and its rows stay then. A body that is no JSON must not take the status
+/// of the other tasks with it.
+const IN_TERMINAL: &str = "CASE WHEN json_valid(body) THEN \
+    (NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id) \
+    OR json_extract(body,'$.mode') IS NOT 'chat') ELSE 0 END";
 
 /// Only open tasks need lifecycle exit recovery and Codex metadata polling.
 pub(crate) fn open_tasks(tx: &Transaction<'_>) -> rusqlite::Result<Vec<AgentTask>> {
-    let mut stmt = tx.prepare(
-        "SELECT body,id FROM agents_tasks WHERE state != 'closed' AND NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id) ORDER BY updated_ms DESC, id",
-    )?;
+    let mut stmt = tx.prepare_cached(&format!(
+        "SELECT body,id FROM agents_tasks WHERE state != 'closed' AND {IN_TERMINAL} ORDER BY updated_ms DESC, id",
+    ))?;
     stmt.query_map([], decode)?.collect()
 }
 
 /// Only active turns and existing output waits are polled every pass.
 pub(crate) fn active_watch_tasks(tx: &Transaction<'_>) -> rusqlite::Result<Vec<AgentTask>> {
-    let mut stmt = tx.prepare("SELECT body,id FROM agents_tasks WHERE state IN ('running','waiting') AND NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id) ORDER BY updated_ms DESC,id")?;
+    let mut stmt = tx.prepare_cached(&format!(
+        "SELECT body,id FROM agents_tasks WHERE state IN ('running','waiting') AND {IN_TERMINAL} ORDER BY updated_ms DESC,id"
+    ))?;
     stmt.query_map([], decode)?.collect()
 }
 
@@ -270,9 +277,9 @@ impl IdleCursor {
     /// The state index includes rowid. Seek the next row in this round, then wrap and start
     /// another round if it ended (even when the last row was removed). Decode at most one task.
     pub(crate) fn next(self, tx: &Transaction<'_>) -> rusqlite::Result<Option<(Self, AgentTask)>> {
-        let mut stmt = tx.prepare_cached(
-            "SELECT body,rowid,id FROM agents_tasks WHERE state='idle' AND rowid>?1 AND rowid<=?2 AND NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id) ORDER BY rowid LIMIT 1",
-        )?;
+        let mut stmt = tx.prepare_cached(&format!(
+            "SELECT body,rowid,id FROM agents_tasks WHERE state='idle' AND rowid>?1 AND rowid<=?2 AND {IN_TERMINAL} ORDER BY rowid LIMIT 1"
+        ))?;
         let mut read = |after, through| {
             stmt.query_row(params![after, through], |row| {
                 Ok((
@@ -290,11 +297,9 @@ impl IdleCursor {
         {
             return Ok(Some(next));
         }
-        let end = tx.query_row(
-            "SELECT max(rowid) FROM agents_tasks WHERE state='idle' AND NOT EXISTS (SELECT 1 FROM agents_chats c WHERE c.id=agents_tasks.id)",
-            [],
-            |r| r.get::<_, Option<i64>>(0),
-        )?;
+        let end =
+            format!("SELECT max(rowid) FROM agents_tasks WHERE state='idle' AND {IN_TERMINAL}");
+        let end = tx.query_row(&end, [], |row| row.get::<_, Option<i64>>(0))?;
         match end {
             Some(through) => read(0, through),
             None => Ok(None),

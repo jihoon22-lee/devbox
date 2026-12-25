@@ -33,6 +33,7 @@ pub mod state;
 pub mod store;
 mod submit;
 mod timeline;
+pub mod to_terminal;
 pub(crate) mod trust;
 pub mod wire;
 pub(crate) mod work;
@@ -274,9 +275,13 @@ mod state_tests;
 #[cfg(test)]
 mod store_tests;
 #[cfg(test)]
+mod terminal_fixture;
+#[cfg(test)]
 pub(crate) mod test_fixture;
 #[cfg(test)]
 mod timeline_tests;
+#[cfg(test)]
+mod to_terminal_tests;
 #[cfg(test)]
 mod trust_registered_tests;
 #[cfg(test)]

@@ -24,8 +24,9 @@ use crate::adapter::acp::{
 };
 use crate::adapter::checkout::{Seen, seen};
 use crate::adapter::{
-    Adapter, ChatFeatures, FailReason, FolderSettings, Helper, IgnoredOption, ImageForm, Open,
-    Place, Probe, Saved, Support, SupportItem, Tool, TrustFiles,
+    Adapter, ChatFeatures, Conversation, FailReason, FolderSettings, Helper, IgnoredOption,
+    ImageForm, Open, Place, Probe, Saved, Support, SupportItem, Tool, TrustFiles, same_id,
+    same_talk,
 };
 use crate::model::{Applies, ChatModel, PermissionChoice, ReportedPermission, SettingKey};
 use serde_json::value::RawValue;
@@ -154,6 +155,14 @@ impl Tool for OpenCode {
 
     fn arguments(&self, _open: &Open) -> Vec<String> {
         vec!["acp".into()]
+    }
+
+    fn cli_id(&self, conversation: &Conversation) -> Option<String> {
+        same_id(conversation)
+    }
+
+    fn from_cli(&self, session: &str, stored: &Conversation) -> Option<Conversation> {
+        same_talk(session, stored)
     }
 
     fn trust_files(&self, place: &Place<'_>) -> io::Result<TrustFiles> {
