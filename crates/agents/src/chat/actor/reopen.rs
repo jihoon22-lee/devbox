@@ -175,7 +175,7 @@ impl Actor {
         match raised {
             Ok((chat, task)) => {
                 let _ = reply.send(self.svc.get(&self.id).await.map(Some));
-                self.svc.reached(Fault::ReopenStored);
+                self.svc.at(Fault::ReopenStored).await;
                 self.host(chat, task).await;
             }
             Err(error) => {
@@ -199,7 +199,7 @@ impl Actor {
         match raised {
             Ok((chat, task)) => {
                 let _ = reply.send(Ok(()));
-                self.svc.reached(Fault::ReopenStored);
+                self.svc.at(Fault::ReopenStored).await;
                 self.host(chat, task).await;
             }
             Err(error) if why == ReopenFor::Setting => {
@@ -504,7 +504,7 @@ impl Actor {
         match self.raise(Some(ReopenFor::Instruction)).await {
             Ok((chat, task)) => {
                 let _ = reply.send(answer);
-                self.svc.reached(Fault::ReopenStored);
+                self.svc.at(Fault::ReopenStored).await;
                 self.host(chat, task).await;
             }
             // It is stored: refused, the window would forget its number and send it once more.

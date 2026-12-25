@@ -14,7 +14,7 @@ use std::{
     sync::Arc,
 };
 
-fn choice(folder: &Path, profile: &str, permission: &str) -> PairChoice {
+pub(super) fn choice(folder: &Path, profile: &str, permission: &str) -> PairChoice {
     PairChoice {
         id: None,
         name: "read".into(),
@@ -31,7 +31,7 @@ fn choice(folder: &Path, profile: &str, permission: &str) -> PairChoice {
     }
 }
 
-fn write(root: &Path, file: &str, contents: &str) -> PathBuf {
+pub(super) fn write(root: &Path, file: &str, contents: &str) -> PathBuf {
     let path = root.join(file);
     fs::create_dir_all(path.parent().expect("parent")).expect("folder");
     fs::write(&path, contents).expect("file");
@@ -60,7 +60,7 @@ fn commit(root: &Path) {
     git(root, &["commit", "-qm", "fixture"]);
 }
 
-async fn project(svc: &AgentsService, root: &Path) -> PairChoice {
+pub(super) async fn project(svc: &AgentsService, root: &Path) -> PairChoice {
     git(root, &["init", "-b", "main"]);
     write(root, "readme", "hello");
     commit(root);
@@ -81,7 +81,11 @@ async fn project(svc: &AgentsService, root: &Path) -> PairChoice {
     }
 }
 
-async fn confirm(svc: &AgentsService, choice: PairChoice, answer: TrustChoice) -> StoredPair {
+pub(super) async fn confirm(
+    svc: &AgentsService,
+    choice: PairChoice,
+    answer: TrustChoice,
+) -> StoredPair {
     let (step, seen) = match svc.look(&choice, None).await {
         Err((Recheck::Settings, Fail::Domain(AgentsError::FolderTrust { digest, .. }))) => svc
             .look(&choice, Some(&TrustAnswer { digest, answer }))

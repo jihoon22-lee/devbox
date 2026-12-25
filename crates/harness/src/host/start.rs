@@ -20,6 +20,8 @@ pub struct StartFile {
     pub path: Option<String>,
     /// Variables for the tool only.
     pub environment: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<crate::settings_hash::FolderCheck>,
 }
 
 /// How the tool is started.
@@ -76,6 +78,7 @@ mod tests {
             (program, r#"["/bin/goose",["$HOME"]]"#),
         ] {
             let start = StartFile {
+                check: None,
                 protocol: 1,
                 socket: "/s".into(),
                 folder: "/w".into(),
@@ -86,6 +89,7 @@ mod tests {
             };
             write(&path, &start).expect("write");
             let text = fs::read_to_string(&path).expect("read");
+            assert!(!text.contains("\"check\""));
             assert!(text.contains(&format!(r#""tool":{written},"#)), "{text}");
             assert_eq!(take(&path).expect("take"), start);
         }

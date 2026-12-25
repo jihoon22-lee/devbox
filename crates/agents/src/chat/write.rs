@@ -114,6 +114,7 @@ fn write<T>(
         Ok(Err(error)) => return Ok(Err(Stop::Failed(error))),
         Err(_) => return Ok(Err(Stop::Panicked)),
     };
+    let announce = std::mem::take(&mut chat.record.announce);
     // The head only grows, and grows with every change of the record.
     let head = chat.record.head.max(before.record.head);
     chat.record.head = before.record.head;
@@ -148,7 +149,7 @@ fn write<T>(
         });
     Ok(Ok(Written {
         value: Some(value),
-        task: task_changed.then_some(task),
+        task: (task_changed || announce).then_some(task),
         attention,
         timeline,
     }))

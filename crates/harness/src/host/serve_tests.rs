@@ -15,6 +15,7 @@ async fn a_peer_of_another_user_gets_no_answer() {
     let socket = folder.path().join("host.sock");
     let listener = UnixListener::bind(&socket).expect("bind");
     let start = StartFile {
+        check: None,
         protocol: PROTOCOL,
         socket: socket.clone(),
         folder: folder.path().into(),
@@ -71,4 +72,91 @@ async fn a_peer_of_another_user_gets_no_answer() {
     timeout(Duration::from_secs(60), both)
         .await
         .expect("the test is stuck");
+}
+
+async fn after_setup(line: &str, allowed: bool) {
+    let dir = tempfile::tempdir().expect("owned");
+    let owner = dir.path().join("project");
+    let work = dir.path().join("worktree");
+    std::fs::create_dir(&owner).expect("project");
+    std::fs::create_dir(&work).expect("worktree");
+    let socket = dir.path().join("host.sock");
+    let listener = UnixListener::bind(&socket).expect("bind");
+    let start = StartFile {
+        check: Some(crate::settings_hash::FolderCheck {
+            family: crate::adapter::Family::Claude,
+            command: "claude".into(),
+            home: dir.path().join("home"),
+            owner: owner.clone(),
+            folder_id: crate::settings_hash::FolderId::of(&owner)
+                .expect("folder")
+                .to_string(),
+            settings: crate::adapter::FolderSettings::NotAsked,
+            shown: vec![],
+            expected: vec![],
+        }),
+        protocol: PROTOCOL,
+        socket: socket.clone(),
+        folder: work.clone(),
+        prepare: vec![line.into()],
+        tool: "touch tool-ran".into(),
+        path: None,
+        environment: vec![],
+    };
+    let file = dir.path().join("start.json");
+    super::start::write(&file, &start).expect("write");
+    let start = super::start::take(&file).expect("read");
+    let target = HostTarget {
+        socket,
+        task: "child".into(),
+        generation: 1,
+    };
+    let (greetings, taken) = mpsc::channel(1);
+    let (_stop, stopped) = mpsc::channel(1);
+    let observe = async {
+        let (connected, ()) = tokio::join!(HostClient::connect(&target, 0), async {
+            let (stream, _) = listener.accept().await.expect("accept");
+            greetings
+                .send(admit(stream, own_uid()).await.expect("hello"))
+                .await
+                .expect("serving");
+        });
+        let (mut client, _) = connected.expect("connect");
+        let mut failure = None;
+        let mut started = false;
+        while let Some(got) = client.next().await {
+            match got.entry {
+                Entry::Started { .. } => started = true,
+                Entry::Err => failure = Some(String::from_utf8(got.body.to_vec()).expect("text")),
+                Entry::End { .. } => client
+                    .send(ToHost::Ack { seq: got.seq }, vec![])
+                    .expect("ack"),
+                _ => {}
+            }
+        }
+        assert!(work.join("prepared").exists());
+        assert_eq!(work.join("tool-ran").exists(), allowed);
+        assert_eq!(started, allowed);
+        let message = "맡긴 폴더의 도구 설정이 확인한 때와 다릅니다: .claude/settings.json. 시작하지 않았습니다.";
+        assert_eq!(failure.as_deref(), (!allowed).then_some(message));
+    };
+    timeout(Duration::from_secs(30), async {
+        tokio::join!(serve(&start, "child", 1, taken, stopped), observe);
+    })
+    .await
+    .expect("host finished");
+}
+
+#[tokio::test]
+async fn setup_creating_settings_never_runs_the_child() {
+    after_setup(
+        "touch prepared && mkdir .claude && echo '{}' > .claude/settings.json",
+        false,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn setup_leaving_settings_alone_starts_the_child() {
+    after_setup("touch prepared", true).await;
 }

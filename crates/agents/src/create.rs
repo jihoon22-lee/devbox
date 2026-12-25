@@ -64,6 +64,7 @@ impl AgentsService {
         let taken = agent_slugs(repo, p.worktree).await?;
         self.reserve(NewTask {
             handover: false,
+            seat: None,
             id: new_id(),
             location: if p.worktree {
                 TaskLocation::Worktree

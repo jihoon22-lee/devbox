@@ -84,13 +84,7 @@ pub(crate) struct Seen {
     pub files: Vec<SeenFile>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct SeenFile {
-    pub name: String,
-    pub branch: bool,
-    pub hash: String,
-}
+pub(crate) use devbox_harness::settings_hash::SeenFile;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DelegationRow {

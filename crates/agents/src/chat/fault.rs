@@ -16,6 +16,9 @@ const ALONE: Duration = Duration::from_secs(100);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
+    SeatHeld,
+    SeatBound,
+    ChildPrepare,
     StartStored,
     HostStarted,
     SendStored,
@@ -36,8 +39,11 @@ pub enum Fault {
 }
 
 impl Fault {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
+            Self::SeatHeld => "seat.held",
+            Self::SeatBound => "seat.bound",
+            Self::ChildPrepare => "child.prepare",
             Self::StartStored => "start.stored",
             Self::HostStarted => "host.started",
             Self::SendStored => "send.stored",

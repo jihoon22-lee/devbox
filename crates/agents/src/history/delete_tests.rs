@@ -236,6 +236,7 @@ async fn a_late_start_does_not_bring_it_back() {
     refused(f.svc.start_in_folder(start(), None, None).await);
     let new = NewTask {
         handover: false,
+        seat: None,
         id: new_id(),
         location: TaskLocation::Directory,
         project: None,

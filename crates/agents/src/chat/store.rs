@@ -395,7 +395,7 @@ pub(super) fn waiting(c: &Connection, chat: &str) -> rusqlite::Result<(u32, bool
 }
 
 /// Whether an instruction is on its way to the tool.
-pub(super) fn sending(c: &Connection, chat: &str) -> rusqlite::Result<bool> {
+pub(crate) fn sending(c: &Connection, chat: &str) -> rusqlite::Result<bool> {
     c.query_row(
         "SELECT EXISTS(SELECT 1 FROM agents_instructions WHERE chat=?1 AND state='sending')",
         [chat],

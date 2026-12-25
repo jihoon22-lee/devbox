@@ -277,6 +277,8 @@ pub enum PauseReason {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ChatRecord {
+    #[serde(skip)]
+    pub announce: bool,
     pub tool: String,
     pub process: ChatProcess,
     pub conversation: Option<Conversation>,

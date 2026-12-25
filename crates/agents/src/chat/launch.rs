@@ -380,9 +380,10 @@ impl AgentsService {
             return Err(LaunchError::Refused { text });
         }
         let tool = adapter::tool(family);
-        // Nothing looks again after the preparation commands of a new work folder: they run with
-        // all the rights of the user, so a settings file they write can do nothing more.
-        let chat = &self.last_look(chat, task, once).await?;
+        let mut check = self
+            .child_check(chat, task, family, &profile.command)
+            .await?;
+        let chat = &self.last_look(chat, task, once, check.as_mut()).await?;
         let folder = PathBuf::from(&chat.record.folder);
         let home = self.paths.home.clone();
         let command = profile.command.clone();
@@ -464,7 +465,17 @@ impl AgentsService {
                 apart::ready(&self.paths.data_dir).map_err(|text| LaunchError::Refused { text })?;
             line.tool = apart::line(&empty, tool).into();
         }
+        if let Some(guard) = check.take() {
+            let work = folder.clone();
+            let unreadable = guard.unreadable();
+            let checked = call_tool(until, move || guard.verify(&work).map(|()| guard))
+                .await
+                .map_err(|_| LaunchError::Refused { text: unreadable })?
+                .map_err(|text| LaunchError::Refused { text })?;
+            check = (!chat.record.prepare.is_empty()).then_some(checked);
+        }
         Ok(StartFile {
+            check,
             protocol: PROTOCOL,
             socket: target.socket.clone(),
             folder,

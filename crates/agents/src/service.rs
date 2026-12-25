@@ -68,6 +68,8 @@ pub struct AgentsService {
     pub(crate) token_refreshes: crate::metrics::TokenRefreshes,
     /// Text of conversations that is not stored yet.
     pub(crate) live: crate::chat::live::LiveTexts,
+    #[cfg(test)]
+    pub(crate) gate: crate::chat::gate::Gate,
     /// The actors of the conversations.
     pub(crate) chats: crate::chat::Chats,
     pub(crate) conversations: crate::ConversationSettings,
@@ -160,6 +162,8 @@ impl AgentsService {
             started_ms: now_ms(),
             token_refreshes: Default::default(),
             live: Default::default(),
+            #[cfg(test)]
+            gate: Default::default(),
             chats: Default::default(),
             conversations: runtime.conversations,
             unobserved: Default::default(),

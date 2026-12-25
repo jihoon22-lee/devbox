@@ -155,7 +155,7 @@ impl AgentsService {
             Some(line) if profile.acp.is_none() && (direct.is_none() || !line.envs.is_empty()) => {
                 for (env, path) in &line.envs {
                     let wrapper = behind_prefix(env, path.as_deref(), direct)
-                        .filter(|path| executable(path))
+                        .filter(|path| executable(path).unwrap_or(false))
                         .ok_or_else(|| changed(Profile))?;
                     wrappers.push(
                         tokio::fs::canonicalize(wrapper)
@@ -268,7 +268,7 @@ impl AgentsService {
         if matches!(trust, Trust::NotKept) {
             return Err((Permission, permission_error()));
         }
-        let used = trust.used().map_err(|e| (Settings, e.into()))?;
+        let (used, _) = trust.used().map_err(|e| (Settings, e.into()))?;
         let settings = used.settings;
         if before.is_some_and(|old| old.settings != settings) {
             return Err(changed(Settings));

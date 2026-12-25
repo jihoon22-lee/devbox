@@ -4,10 +4,11 @@
 use crate::{
     chat::{trust::ToOpen, wire::TrustAnswer},
     create::{base_branch, new_id},
+    delegation::{seats::Seat, store::Seen},
     model::*,
     past::Carried,
     profile::ToolProfile,
-    reserve::{NewBranch, NewTask},
+    reserve::{NewBranch, NewTask, Reservation, ordinary},
     service::{AgentsService, Result},
     store::{self, Requested},
 };
@@ -219,6 +220,19 @@ impl AgentsService {
         project_id: String,
         worktree: Option<(Option<String>, Option<String>)>,
     ) -> Result<AgentTask> {
+        ordinary(
+            self.project_start(start, project_id, worktree, None)
+                .await?,
+        )
+    }
+
+    pub(crate) async fn project_start(
+        self: &Arc<Self>,
+        start: Start,
+        project_id: String,
+        worktree: Option<(Option<String>, Option<String>)>,
+        seat: Option<(Seat, Seen)>,
+    ) -> Result<Reservation> {
         let is_worktree = worktree.is_some();
         let (base, branch) = worktree.unwrap_or_default();
         let given = match branch.as_deref() {
@@ -240,7 +254,7 @@ impl AgentsService {
         // Again: the same request may have made its task while this one was on its way here.
         let (request_id, hash) = &start.request;
         if let Some(task) = self.requested(request_id, hash).await? {
-            return Ok(task);
+            return Ok(Ok(task));
         }
         let (project, profile, tool) = self
             .admit(
@@ -274,8 +288,9 @@ impl AgentsService {
         };
         let once = self.start_trust(&start, &profile, repo, repo).await?;
         let title = start.title(&profile);
-        self.reserve(NewTask {
+        self.reserve_task(NewTask {
             handover: start.handover,
+            seat,
             id: new_id(),
             location: if is_worktree {
                 TaskLocation::Worktree
@@ -307,6 +322,16 @@ impl AgentsService {
         path: Option<String>,
         link: Option<String>,
     ) -> Result<AgentTask> {
+        ordinary(self.folder_start(start, path, link, None).await?)
+    }
+
+    pub(crate) async fn folder_start(
+        self: &Arc<Self>,
+        start: Start,
+        path: Option<String>,
+        link: Option<String>,
+        seat: Option<(Seat, Seen)>,
+    ) -> Result<Reservation> {
         let profile = crate::profile::resolve(&self.profiles, &start.profile_id);
         let tool = match &profile {
             Some(profile) if start.chat.is_some() => self.resolve_chat_tool(profile).await,
@@ -316,7 +341,7 @@ impl AgentsService {
         let _reservation = self.reservations.lock().await;
         let (request_id, hash) = &start.request;
         if let Some(task) = self.requested(request_id, hash).await? {
-            return Ok(task);
+            return Ok(Ok(task));
         }
         if let Some(id) = &link {
             self.linked_project(id).await?;
@@ -373,8 +398,9 @@ impl AgentsService {
             }
         };
         let stored = self
-            .reserve(NewTask {
-                handover: start.handover,
+            .reserve_task(NewTask {
+            handover: start.handover,
+                seat,
                 id: id.clone(),
                 location,
                 link,
@@ -395,7 +421,7 @@ impl AgentsService {
         // Not stored, or the request had a task already: nothing uses the folder. `remove_dir`
         // leaves one that is not empty.
         if let Some(made) = made
-            && !stored.as_ref().is_ok_and(|task| task.id == id)
+            && !matches!(&stored, Ok(Ok(task)) if task.id == id)
             && tokio::fs::remove_dir(&made).await.is_err()
         {
             tracing::warn!(agent = %id, "unused task folder was not removed");
@@ -426,7 +452,7 @@ impl AgentsService {
             command: &profile.command,
             permission: chosen.permission.as_deref(),
         };
-        let trust = self.folder_trust(open, start.trust.clone(), false).await?;
+        let trust = self.trust_or_ask(open, start.trust.as_ref()).await?;
         Ok(trust.used()?.1)
     }
 

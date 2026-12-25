@@ -399,6 +399,14 @@ impl Host<'_> {
         }
         self.push(Entry::PrepEnd { code, signal }, Vec::new());
         if code == Some(0) && !self.cancelled {
+            if self.generation == 1
+                && let Some(check) = &self.start.check
+                && let Err(text) = check.verify(&self.start.folder)
+            {
+                // An error before Started becomes the conversation's start failure.
+                self.push(Entry::Err, text.into_bytes());
+                return self.finish(None, None);
+            }
             self.begin_tool();
         } else {
             self.finish(None, None);

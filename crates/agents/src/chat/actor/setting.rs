@@ -75,7 +75,7 @@ impl Actor {
         };
         match raised {
             Ok((chat, task)) => {
-                self.svc.reached(Fault::ReopenStored);
+                self.svc.at(Fault::ReopenStored).await;
                 self.host(chat, task).await;
             }
             Err(error) => {

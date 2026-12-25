@@ -20,16 +20,15 @@ use crate::{
 use devbox_harness::{
     adapter::{self, Family, FolderSettings, Open, OpenFailure, Tool, TrustFiles},
     model::{SettingKey, text::visible},
+    settings_hash::{CHANGED_FOLDER, FolderCheck, changed_settings},
 };
 use devbox_protocol::{Fail, Internal};
 use rusqlite::Transaction;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
-    fmt, fs, io,
-    os::unix::fs::MetadataExt,
+    fs, io,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::time::Instant;
 
@@ -89,36 +88,7 @@ impl Trust {
     }
 }
 
-/// The only thing that says that a folder is still the same one. The number of a removed folder is
-/// given to the next one, and the number of its device may change with a restart.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct FolderId {
-    pub inode: u64,
-    pub created: Option<SystemTime>,
-}
-
-impl FolderId {
-    pub(crate) fn of(folder: &Path) -> io::Result<Self> {
-        let meta = fs::metadata(folder)?;
-        Ok(Self {
-            inode: meta.ino(),
-            created: meta.created().ok(),
-        })
-    }
-}
-
-impl fmt::Display for FolderId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.inode)?;
-        let created = self
-            .created
-            .and_then(|at| at.duration_since(UNIX_EPOCH).ok());
-        match created {
-            Some(at) => write!(f, "-{}.{:09}", at.as_secs(), at.subsec_nanos()),
-            None => Ok(()),
-        }
-    }
-}
+pub(crate) use devbox_harness::settings_hash::{FolderId, name};
 
 /// `work` is where the tool is opened and `owner` the folder the answer is stored for; `command`
 /// is the profile's, and `permission` the one the tool would be opened with.
@@ -259,16 +229,6 @@ mod reader;
 #[path = "terminal_files.rs"]
 mod terminal_files;
 pub(super) use terminal_files::terminal_files;
-
-/// `file` as seen from the folder it is in, so that a work folder's file has the name of the
-/// project's. A folder within the owner keeps its own name in front: what one task was allowed
-/// does not count for the next one.
-pub(crate) fn name(file: &Path, work: &Path, owner: &Path) -> Option<String> {
-    let from = if work.starts_with(owner) { owner } else { work };
-    let inside = file.strip_prefix(from).or(file.strip_prefix(owner));
-    file.to_str()?;
-    inside.unwrap_or(file).to_str().map(str::to_owned)
-}
 
 /// The daemon would open the tool by itself for an instruction and nobody has answered for its
 /// folder: the queue stops, also with nothing in it, until the user goes on. Told once. A stop with
@@ -525,6 +485,56 @@ impl AgentsService {
         self.decide_trust(open, found, answer, ask_again).await
     }
 
+    /// The seat owns the original confirmation. Switching delegation off or
+    /// editing the target after binding cannot replace it.
+    pub(super) async fn child_check(
+        &self,
+        chat: &ChatRow,
+        task: &AgentTask,
+        family: Family,
+        command: &str,
+    ) -> std::result::Result<Option<FolderCheck>, LaunchError> {
+        if chat.generation != 1 || task.delegated_by.is_none() {
+            return Ok(None);
+        }
+        let id = task.id.clone();
+        let changed = || LaunchError::Refused {
+            text: CHANGED_FOLDER.into(),
+        };
+        let seen = self
+            .db
+            .read(move |tx| crate::delegation::seats::bound(tx, &id))
+            .await
+            .map_err(|_| changed())?
+            .confirmed
+            .seen;
+        let owner = match task.location {
+            TaskLocation::Directory => chat.record.folder.clone(),
+            TaskLocation::Worktree => {
+                self.projects
+                    .get(task.owner_project().map_err(|_| changed())?)
+                    .await
+                    .map_err(|_| changed())?
+                    .ok_or_else(changed)?
+                    .path
+            }
+            _ => return Err(changed()),
+        };
+        if seen.folder != owner {
+            return Err(changed());
+        }
+        Ok(Some(FolderCheck {
+            family,
+            command: command.into(),
+            home: self.paths.home.clone(),
+            owner: owner.into(),
+            folder_id: seen.folder_id,
+            settings: seen.settings,
+            shown: vec![],
+            expected: seen.files,
+        }))
+    }
+
     /// The last look, right before the tool is started: a branch, or the time since the question,
     /// may have brought other files. Nothing tells of hooks and rules after this one. Answers the
     /// conversation with how it is opened stored in it.
@@ -533,6 +543,7 @@ impl AgentsService {
         chat: &ChatRow,
         task: &AgentTask,
         once: Option<TrustAnswer>,
+        check: Option<&mut FolderCheck>,
     ) -> std::result::Result<ChatRow, LaunchError> {
         let work = Path::new(&chat.record.folder);
         let identity = FolderId::of(work)
@@ -559,6 +570,33 @@ impl AgentsService {
                 true,
             )
             .await;
+        if let Some(check) = check {
+            match &trust {
+                Ok(Trust::Ready { settings, shown, .. })
+                    if *settings == check.settings
+                        || (*settings == FolderSettings::NotAsked
+                            && task.location == TaskLocation::Worktree) =>
+                {
+                    check.settings = *settings;
+                    check.shown = shown.clone();
+                }
+                Ok(Trust::Ask(ask)) => {
+                    let new = ask
+                        .files
+                        .iter()
+                        .find(|name| !check.expected.iter().any(|file| file.name == **name));
+                    let text = new
+                        .or(ask.files.first())
+                        .map_or_else(|| check.unreadable(), |name| changed_settings(name));
+                    return Err(LaunchError::Refused { text });
+                }
+                _ => {
+                    return Err(LaunchError::Refused {
+                        text: check.unreadable(),
+                    });
+                }
+            }
+        }
         let why = match trust.map_err(failed)? {
             Trust::Ready {
                 settings,

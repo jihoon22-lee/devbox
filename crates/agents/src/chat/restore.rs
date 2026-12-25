@@ -188,6 +188,10 @@ impl AgentsService {
     /// Before the daemon serves requests: stops what waits to be sent and gives each
     /// conversation that may have a host its actor, without waiting for it.
     pub async fn restore_chats(self: &Arc<Self>) -> Result<()> {
+        self.db
+            .write(crate::delegation::seats::restore)
+            .await
+            .internal("return unbound seats")?;
         self.chats.connect(self);
         let tasks = self
             .db

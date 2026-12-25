@@ -481,6 +481,7 @@ mod tests {
             mode: crate::model::AgentMode::Cli,
             chat: None,
             continues: None,
+            delegated_by: None,
             was_chat: false,
             imported: false,
             location: crate::model::TaskLocation::Worktree,

@@ -1,6 +1,6 @@
 //! The process that runs one agent tool and keeps what it says until the daemon has stored it.
 //!
-//! It opens its start file, its socket folder and the tool, and nothing else.
+//! A delegated tool can require one last settings check after preparation.
 
 pub mod buffer;
 #[cfg(test)]
