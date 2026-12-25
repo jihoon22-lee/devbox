@@ -7,7 +7,7 @@ import { pacersOf, useRpcMutation } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
 import { Banner, Button, Dialog } from "../../ui";
 import { visibleTrustText as visible, visibleTrustNote } from "../projects/visibleTrustText";
-import { dayText, missedLabel, restartLabel } from "./runPresentation";
+import { dayText, kindLabel, missedLabel, restartLabel } from "./runPresentation";
 import s from "./ScheduleReview.module.css";
 
 /**
@@ -24,20 +24,37 @@ export function ScheduleReview({ id, onClose }: { id: string; onClose: () => voi
   const [changed, setChanged] = useState(false);
   const [error, setError] = useState<RpcError>();
   const [sending, setSending] = useState(false);
+  // When the times were last looked at. One that has come is not the next one any more.
+  const [now, setNow] = useState(Date.now);
+  const upcoming = after(now, preview);
   const reading = useRef<AbortController>(undefined);
   const close = useRef<HTMLButtonElement>(null);
 
-  const read = async () => {
+  const reload = () => {
+    for (const pacer of pacersOf(qc, ["runtime.overview"])) pacer.now();
+  };
+  /** With `shown` only the times of that content are renewed: it stays until the user presses or closes. */
+  const read = async (shown?: SchedulePreviewed) => {
     reading.current?.abort();
     const mine = new AbortController();
     reading.current = mine;
-    setPreview(undefined);
-    setError(undefined);
+    setPreview(shown);
+    if (!shown) setError(undefined);
     try {
       const next = await client.call("runtime.schedule_preview", { id }, { signal: mine.signal });
-      if (!mine.signal.aborted) setPreview(next);
+      if (mine.signal.aborted) return;
+      // A click may be on its way. For content nobody has read, the daemon refuses the old digest.
+      if (shown && shown.digest !== next.digest) return;
+      setNow(Date.now());
+      setPreview(next);
     } catch (failure) {
-      if (!mine.signal.aborted) setError(asError(failure));
+      if (mine.signal.aborted) return;
+      const error = asError(failure);
+      if (isGone(error)) {
+        setPreview(undefined);
+        reload();
+      } else if (shown) return;
+      setError(error);
     }
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: Read once when the window opens; `id` is its key.
@@ -45,11 +62,27 @@ export function ScheduleReview({ id, onClose }: { id: string; onClose: () => voi
     void read();
     return () => reading.current?.abort();
   }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `read` is another function at every render and does the same.
+  useEffect(() => {
+    const left = after(now, preview);
+    const [next] = left;
+    const last = left.at(-1);
+    if (!preview || next === undefined || last === undefined) return;
+    // By the clock and not by one long timer: a PC that slept wakes up later than the timer knows.
+    const timer = setInterval(() => {
+      const at = Date.now();
+      if (at < next) return;
+      setNow(at);
+      if (at >= last) void read(preview);
+    }, 1_000);
+    return () => clearInterval(timer);
+  }, [preview, now]);
+  const digest = preview?.digest;
   // The pressed button was off meanwhile and has lost the focus. It does not get it back: a key that is
   // still held down must not confirm what nobody has read.
   useEffect(() => {
-    if (error || (changed && preview)) close.current?.focus({ preventScroll: true });
-  }, [error, changed, preview]);
+    if (error || (changed && digest)) close.current?.focus({ preventScroll: true });
+  }, [error, changed, digest]);
 
   const confirm = async () => {
     if (!preview || sending) return;
@@ -57,7 +90,7 @@ export function ScheduleReview({ id, onClose }: { id: string; onClose: () => voi
     setError(undefined);
     try {
       await use.mutateAsync({ id: preview.schedule.id, digest: preview.digest });
-      for (const pacer of pacersOf(qc, ["runtime.overview"])) pacer.now();
+      reload();
       onClose();
     } catch (failure) {
       const error = asError(failure);
@@ -68,6 +101,7 @@ export function ScheduleReview({ id, onClose }: { id: string; onClose: () => voi
     }
   };
 
+  const gone = !!error && isGone(error);
   return (
     <Dialog
       open
@@ -85,28 +119,47 @@ export function ScheduleReview({ id, onClose }: { id: string; onClose: () => voi
           <Button ref={close} disabled={sending} onClick={onClose}>
             닫기
           </Button>
-          <Button variant="primary" disabled={!preview || sending} onClick={() => void confirm()}>
-            예약 사용
-          </Button>
+          {!gone && (
+            <Button variant="primary" disabled={!preview || sending} onClick={() => void confirm()}>
+              예약 사용
+            </Button>
+          )}
         </>
       }
     >
-      {changed && <Banner tone="warn">그사이 내용이 바뀌었습니다. 다시 확인해 주세요.</Banner>}
+      {changed && !gone && <Banner tone="warn">그사이 내용이 바뀌었습니다. 다시 확인해 주세요.</Banner>}
       {error && (
-        <Banner tone="danger" actions={!preview && <Button onClick={() => void read()}>다시 시도</Button>}>
-          {messageText(error.code, error.detail, error.diagnosticId)}
+        <Banner tone="danger" actions={!preview && !gone && <Button onClick={() => void read()}>다시 시도</Button>}>
+          {gone
+            ? "그사이 없어진 예약입니다. 목록을 다시 읽었습니다."
+            : messageText(error.code, error.detail, error.diagnosticId)}
         </Banner>
       )}
       {!preview && !error && <p role="status">예약 내용을 불러오는 중…</p>}
-      {preview && <Content preview={preview} />}
+      {preview && <Content preview={preview} upcoming={upcoming} />}
     </Dialog>
   );
 }
 
+const after = (now: number, preview?: SchedulePreviewed) => preview?.nextMs.filter((ms) => ms > now) ?? [];
 const asError = (failure: unknown) => (failure instanceof RpcError ? failure : new RpcError("internal"));
+/** What the daemon says of a schedule that it does not have; other definitions it refuses have other reasons. */
+const isGone = ({ code, detail }: RpcError) =>
+  code === "runtime.def_invalid" && (detail as { reason?: unknown } | undefined)?.reason === "definition not found";
 
 /** Everything the digest stands for (`crates/runtime/src/schedule_digest.rs`), whole and in its order. */
-function Content({ preview: { schedule, steps, nextMs } }: { preview: SchedulePreviewed }) {
+function Content({
+  preview: { schedule, steps, nextMs },
+  upcoming,
+}: {
+  preview: SchedulePreviewed;
+  /** Those of `nextMs` that are still to come. */
+  upcoming: number[];
+}) {
+  // The times are those of this PC, also under a time zone that is not.
+  const clock = [null, new Intl.DateTimeFormat().resolvedOptions().timeZone].includes(schedule.tz)
+    ? ""
+    : " (이 PC 시각)";
   return (
     <div className={s.review}>
       <p>{visibleTrustNote}</p>
@@ -130,7 +183,11 @@ function Content({ preview: { schedule, steps, nextMs } }: { preview: SchedulePr
         <dt>주기</dt>
         <dd>
           {visible(schedule.cron)}
-          <Names empty="다음 없음" names={nextMs.map((ms) => `다음 ${whenText(ms)}`)} />
+          {upcoming.length > 0 ? (
+            <Names names={upcoming.map((ms) => `다음 ${whenText(ms)}${clock}`)} />
+          ) : (
+            <p>{nextMs.length ? "여기 적은 시각이 모두 지났습니다." : "다음 없음"}</p>
+          )}
         </dd>
         <dt>시간대</dt>
         <dd>{schedule.tz === null ? "이 PC의 시간대" : visible(schedule.tz)}</dd>
@@ -155,7 +212,7 @@ function Step({ step }: { step: RunDef }): ReactNode {
   return (
     <>
       <h4>
-        {step.kind === "service" ? "서비스" : "작업"} · {visible(step.id)}
+        {kindLabel[step.kind]} · {visible(step.id)}
       </h4>
       <pre>{visible(step.command)}</pre>
       <dl>
@@ -206,8 +263,8 @@ function Step({ step }: { step: RunDef }): ReactNode {
 }
 
 /** One line each: a name may hold a comma itself. */
-function Names({ names, empty = "없음" }: { names: string[]; empty?: string }) {
-  if (!names.length) return empty;
+function Names({ names }: { names: string[] }) {
+  if (!names.length) return "없음";
   return (
     <ul>
       {names.map((name, index) => (

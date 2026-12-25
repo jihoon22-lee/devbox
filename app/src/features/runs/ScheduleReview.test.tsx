@@ -12,6 +12,9 @@ import { RunWire } from "./test-wire";
 
 const personal: RunOwner = { kind: "personal" };
 beforeEach(() => {
+  // The day before the first of the three times.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 11, 24, 12, 0));
   resetWorkbench();
   localStorage.clear();
   useCurrentProject.setState({ id: undefined, unlinked: true });
@@ -24,6 +27,7 @@ afterEach(() => {
   resetWorkbench();
   useToasts.setState({ items: [] });
   useCurrentProject.setState({ id: undefined, unlinked: false });
+  vi.useRealTimers();
 });
 
 const NIGHTLY: Definition = {
@@ -35,7 +39,7 @@ const LONG = `sh -c '${"echo a very long line of a command; ".repeat(40)}'`;
 const PREVIEW: SchedulePreviewed = {
   digest: "digest-1",
   state: "off",
-  schedule: { id: "nightly", task: "build", cron: "0 9 * * *", tz: "Asia/Seoul", missed: "runOnce" },
+  schedule: { id: "nightly", task: "build", cron: "0 9 * * *", tz: null, missed: "runOnce" },
   steps: [
     {
       kind: "task",
@@ -76,8 +80,10 @@ const PREVIEW: SchedulePreviewed = {
       secrets: [],
     },
   ],
-  nextMs: [25, 26, 27].map((day) => new Date(new Date().getFullYear(), 11, day, 9, 0).getTime()),
+  nextMs: [25, 26, 27].map((day) => new Date(2026, 11, day, 9, 0).getTime()),
 };
+/** With a time zone that is not the one of the PC the tests run on. */
+const FAR: SchedulePreviewed = { ...PREVIEW, schedule: { ...PREVIEW.schedule, tz: "Pacific/Chatham" } };
 
 function scheduleWire(consent: ScheduleUse = "off") {
   const wire = new RunWire();
@@ -176,9 +182,9 @@ const WORDS: Record<string, string> = {
 
 test("the window shows every value of the schedule and its steps, whole and in order", async () => {
   const wire = scheduleWire();
-  const dialog = await openReview(wire);
+  const dialog = await openReview(wire, FAR);
   const text = dialog.textContent!;
-  for (const value of leaves([PREVIEW.schedule, PREVIEW.steps]).filter((value) => value !== "linux"))
+  for (const value of leaves([FAR.schedule, FAR.steps]).filter((value) => value !== "linux"))
     expect(text).toContain(WORDS[value] ?? value);
 
   const steps = within(within(dialog).getByRole("region", { name: "실행 순서" }));
@@ -192,7 +198,9 @@ test("the window shows every value of the schedule and its steps, whole and in o
   // A name with a comma stays one name.
   expect(steps.getByText("fetch, all").tagName).toBe("LI");
   expect(steps.getByText(LONG).tagName).toBe("PRE");
-  for (const day of [25, 26, 27]) expect(within(dialog).getByText(`다음 12월 ${day}일 09:00`)).toBeVisible();
+  // The clock of the times is not that of the schedule.
+  for (const day of [25, 26, 27])
+    expect(within(dialog).getByText(`다음 12월 ${day}일 09:00 (이 PC 시각)`)).toBeVisible();
   const terms = within(dialog)
     .getAllByRole("term")
     .map((term) => term.textContent);
@@ -205,9 +213,103 @@ test("the window shows every value of the schedule and its steps, whole and in o
     expect(within(dialog).getByText(line)).toBeVisible();
 });
 
-test("without a time zone of its own the schedule follows this PC", async () => {
-  const dialog = await openReview(scheduleWire(), { ...PREVIEW, schedule: { ...PREVIEW.schedule, tz: null } });
-  expect(within(dialog).getByText("이 PC의 시간대")).toBeVisible();
+const own = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+test.each([
+  ["without a time zone of its own", null, "이 PC의 시간대"],
+  ["in the time zone of this PC", own, own],
+])("a schedule %s has one clock", async (_, tz, shown) => {
+  const dialog = await openReview(scheduleWire(), { ...PREVIEW, schedule: { ...PREVIEW.schedule, tz } });
+  expect(within(dialog).getByText(shown)).toBeVisible();
+  expect(within(dialog).getByText("다음 12월 25일 09:00")).toBeVisible();
+});
+
+test("a schedule without a next time says so on a line of its own", async () => {
+  const dialog = await openReview(scheduleWire(), { ...PREVIEW, nextMs: [] });
+  expect(within(dialog).getByText("다음 없음")).toBeVisible();
+});
+
+const soon = { timeout: 5_000 };
+const at = (day: number, hour: number, minute: number) => vi.setSystemTime(new Date(2026, 11, day, hour, minute));
+
+test("a time that comes while the window is open is no longer the next one", async () => {
+  const wire = scheduleWire();
+  await openReview(wire);
+  at(25, 9, 0);
+  await waitFor(() => expect(screen.queryByText("다음 12월 25일 09:00")).toBeNull(), soon);
+  expect(screen.getByText("다음 12월 26일 09:00")).toBeVisible();
+  expect(wire.requests("runtime.schedule_preview")).toHaveLength(1);
+});
+
+test("once all the times have come, the next ones are read behind the same content", async () => {
+  const wire = scheduleWire();
+  await openReview(wire);
+  use().focus();
+  at(27, 9, 1);
+  await waitFor(() => expect(wire.requests("runtime.schedule_preview")).toHaveLength(2), soon);
+  expect(screen.getByText("pnpm build")).toBeVisible();
+  expect(screen.getByText("여기 적은 시각이 모두 지났습니다.")).toBeVisible();
+  const nextMs = [28, 29, 30].map((day) => new Date(2026, 11, day, 9, 0).getTime());
+  await previewed(wire, { ...PREVIEW, nextMs });
+  expect(screen.getByText("다음 12월 28일 09:00")).toBeVisible();
+  expect(screen.queryByText("그사이 내용이 바뀌었습니다. 다시 확인해 주세요.")).toBeNull();
+  // It is the same content, so the user stays where he was.
+  expect(use()).toHaveFocus();
+});
+
+test("other content that comes with the next times does not take the place of what is read", async () => {
+  const wire = scheduleWire();
+  await openReview(wire);
+  use().focus();
+  at(27, 9, 1);
+  await waitFor(() => expect(wire.requests("runtime.schedule_preview")).toHaveLength(2), soon);
+  const steps = PREVIEW.steps.map((step) =>
+    step.kind !== "schedule" && step.id === "build" ? { ...step, command: "pnpm build --prod" } : step,
+  );
+  const nextMs = [new Date(2026, 11, 28, 9, 0).getTime()];
+  await previewed(wire, { ...PREVIEW, digest: "digest-2", steps, nextMs });
+  expect(screen.getByText("pnpm build")).toBeVisible();
+  expect(screen.queryByText("pnpm build --prod")).toBeNull();
+  // The press names what was read; the daemon refuses it, and only then the new content comes.
+  await userEvent.click(use());
+  await waitFor(() => expect(wire.requests("runtime.schedule_use")).toHaveLength(1));
+  expect(wire.request("runtime.schedule_use").params).toEqual({ id: "nightly", digest: "digest-1" });
+  await refuse(wire, "runtime.schedule_changed", { id: "nightly" });
+  await waitFor(() => expect(wire.requests("runtime.schedule_preview")).toHaveLength(3));
+});
+
+test("times that were past when they came are not read over and over", async () => {
+  const wire = scheduleWire();
+  at(28, 12, 0);
+  await openReview(wire);
+  expect(screen.getByText("여기 적은 시각이 모두 지났습니다.")).toBeVisible();
+  await new Promise((done) => setTimeout(done, 2_500));
+  expect(wire.requests("runtime.schedule_preview")).toHaveLength(1);
+});
+
+test("a schedule that is gone says so and can only be closed", async () => {
+  const wire = scheduleWire();
+  await openReview(wire);
+  const reads = wire.requests("runtime.overview").length;
+  await userEvent.click(use());
+  await waitFor(() => expect(wire.requests("runtime.schedule_use")).toHaveLength(1));
+  await refuse(wire, "runtime.schedule_changed", { id: "nightly" });
+  await waitFor(() => expect(wire.requests("runtime.schedule_preview")).toHaveLength(2));
+  wire.personal = [];
+  await act(async () =>
+    wire.deliver({
+      type: "response",
+      id: wire.request("runtime.schedule_preview", -1).id,
+      error: { code: "runtime.def_invalid", detail: { id: "nightly", reason: "definition not found" } },
+    }),
+  );
+  const dialog = within(await review());
+  expect(await dialog.findByRole("alert")).toHaveTextContent("그사이 없어진 예약입니다. 목록을 다시 읽었습니다.");
+  expect(dialog.queryByText("그사이 내용이 바뀌었습니다. 다시 확인해 주세요.")).toBeNull();
+  expect(dialog.getAllByRole("button")).toEqual([dialog.getByRole("button", { name: "닫기" })]);
+  expect(dialog.getByRole("button", { name: "닫기" })).toHaveFocus();
+  await waitFor(() => expect(wire.requests("runtime.overview").length).toBeGreaterThan(reads));
+  await userEvent.click(dialog.getByRole("button", { name: "닫기" }));
+  await waitFor(() => expect(list().queryByRole("button", { name: "nightly 더 보기" })).toBeNull(), soon);
 });
 
 test("a changed schedule shows the policy it has now", async () => {
