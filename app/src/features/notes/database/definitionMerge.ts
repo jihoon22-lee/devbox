@@ -4,6 +4,7 @@ import type { DraftFilter } from "./FilterRows";
 import type { DraftSort } from "./SortRows";
 
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const unique = (values: string[]) => [...new Set(values)];
 
 // Keep the current positions of unrelated items. Only reorder the slots the user moved.
 export function mergeOrder<T>(before: T[], local: T[], remote: T[]): T[] {
@@ -61,7 +62,7 @@ function matchLines(before: Line[], now: Line[]) {
   }
   const tests = [
     same,
-    (a: Line, b: Line) => a.key === b.key && "op" in a && "op" in b && a.op === b.op,
+    // An operator can change. Only pair remaining keys that are unique on both sides.
     (a: Line, b: Line) => a.key === b.key,
   ];
   for (const test of tests) {
@@ -124,7 +125,7 @@ function mergeLines<T extends Line>(before: T[], draft: T[], now: T[]) {
         const value =
           item.op === "between"
             ? edited.map((end, i) => (end === initial[i] ? latest[i]! : end))
-            : mergeOrder(initial, edited, latest);
+            : mergeOrder(unique(initial), unique(edited), unique(latest));
         merged = { ...current, value };
       } else if (typeof latest === "string" && typeof edited === "string") {
         merged = { ...current, value: edited };

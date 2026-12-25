@@ -246,3 +246,40 @@ test("a removed single selection shows the old label and can be cleared", async 
     else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
   }
 });
+
+test("a shared deletion blocks Apply when the survivor changed operator", async () => {
+  const survivor = { key: "title", op: "contains" as const, value: "B" };
+  const before = {
+    ...view,
+    filters: [
+      { ...survivor, value: "A" },
+      { ...survivor, op: "is" as const },
+    ],
+  };
+  await show({ ...base, views: [{ ...view, filters: [survivor] }] }, "view", { ...base, views: [before] });
+  fireEvent.click(screen.getAllByRole("button", { name: "필터 삭제" })[0]!);
+  await conflict();
+  expect(button("적용")).toBeDisabled();
+  expect(screen.getByLabelText("필터 1 값")).toHaveValue("B");
+  fireEvent.click(button("적용"));
+  expect(writes()).toHaveLength(1);
+});
+test("a repeated multi value stays editable through a concurrent rename", async () => {
+  const repeated = { ...view, filters: [{ key: "tags2", op: "any" as const, value: ["a", "b", "a"] }] };
+  await show({ ...base, views: [{ ...repeated, name: "변경" }] }, "view", { ...base, views: [repeated] });
+  fireEvent.click(screen.getByLabelText("첫째"));
+  fireEvent.click(screen.getByLabelText("첫째"));
+  await conflict();
+  expect(screen.getByLabelText("첫째")).toBeChecked();
+  expect(screen.getByLabelText("둘째")).toBeChecked();
+  expect(screen.getByLabelText("이름")).toHaveValue("변경");
+  fireEvent.click(screen.getByLabelText("셋째"));
+  expect(writes()).toHaveLength(1);
+  fireEvent.click(button("적용"));
+  await waitFor(() =>
+    expect(writes()[1]).toMatchObject({
+      rev: "2",
+      change: { view: { name: "변경", filters: [{ value: ["b", "a", "c"] }] } },
+    }),
+  );
+});

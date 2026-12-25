@@ -50,3 +50,18 @@ test("editing only the value preserves a compatible concurrent operator edit", (
   expect(mergeFilters([title("A")], indexed([title("B")]), [now]).items).toEqual(indexed([{ ...now, value: "B" }]));
   expect(mergeFilters([title("A")], indexed([title("B")]), [{ key: "title", op: "filled" }]).ambiguous).toBe(true);
 });
+
+test("a shared deletion cannot claim a surviving filter by operator", () => {
+  const before = [title("A"), { ...title("B"), op: "is" as const }];
+  const now = [title("B")];
+  const result = mergeFilters(before, indexed(before).slice(1), now);
+  expect(result.ambiguous).toBe(true);
+  expect(result.items).toEqual(indexed(now));
+});
+test("only edited multi filters merge unique membership, preserving untouched repetitions", () => {
+  const multi = (value: string[]): Filter => ({ key: "tags2", op: "all", value });
+  const before = [multi(["a", "b", "a"])];
+  const now = [multi(["a", "b", "a", "c", "c"])];
+  expect(mergeFilters(before, indexed(before), now).items).toEqual(indexed(now));
+  expect(mergeFilters(before, indexed([multi(["b", "a"])]), now).items).toEqual(indexed([multi(["b", "a", "c"])]));
+});
