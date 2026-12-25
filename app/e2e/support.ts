@@ -143,7 +143,7 @@ export class Stack {
       writeFileSync(this.chatScript, "[]");
       const chat = `python3 ${quoted(resolve("../crates/harness/fixtures/synthetic/tool.py"))} ${quoted(this.chatScript)}`;
       const fake = (name: string) => {
-        const path = join(this.home, name);
+        const path = join(fakeBin, name);
         const script = resolve(`../crates/harness/fixtures/${name}/fake-${name}.py`);
         writeFileSync(path, `#!/bin/sh\nexec python3 -I ${quoted(script)} "$@"\n`, { mode: 0o700 });
         return quoted(path);
