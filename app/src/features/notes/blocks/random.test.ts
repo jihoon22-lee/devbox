@@ -27,12 +27,42 @@ function dice(seed: number) {
   return { below, pick };
 }
 
-function randomNote(seed: number): string {
+/** A top-level block (depth 0) or a list item that was written into a note, by the numbers of its lines. */
+interface Written {
+  first: number;
+  last: number;
+  depth: number;
+  /** Whether it is one for everybody who reads the note. The others are left to what the commands make of them. */
+  sure: boolean;
+}
+type Kind = "text" | "heading" | "list" | "quote" | "table" | "code" | "indented" | "rule" | "html" | "footnote";
+
+/** Nothing goes on with these, whatever comes on the next line. */
+const CLOSED = /^(?:heading|code|rule)$/;
+/** Whether two blocks stay two, with a blank line between them or without one. */
+function parted(above: Kind, below: Kind, blank: boolean): boolean {
+  if (below === "indented") return blank ? !/^(?:list|footnote|indented)$/.test(above) : CLOSED.test(above);
+  const begins = /^(?:heading|code|quote|list)$/.test(below) && above !== "html" && above !== below;
+  return blank || CLOSED.test(above) || begins;
+}
+
+/** Right below a text a list begins only with a text behind a bullet or a 1. */
+const interrupts = (line = "") => /^[ \t]*(?:[-*]|1[.)]) +\S/.test(line);
+
+/** The column behind blanks. */
+const reach = (blanks: string) => [...blanks].reduce((at, char) => (char === "\t" ? at + 4 - (at % 4) : at + 1), 0);
+
+/** A note, and what stands in it. Nothing here asks the code that is tested. */
+function randomNote(seed: number): { note: string; written: Written[] } {
   const { below, pick } = dice(seed);
   const word = () =>
     pick(["가나", "문단 글", "**굵은** 글", "끝 `코드`", "[링크](https://e.com)", "😀 이모지"]) + below(100_000);
-  const list = (depth = 0, under = ""): string[] => {
+  // Whether a list may end earlier than it was written: code in it that has no end then holds the rest of the note.
+  let torn = false;
+  /** `from`: the number of its first line. `text`: the column that the text of the item it is in begins at. */
+  const list = (from: number, depth = 1, under = "", text = 0): { found: string[]; items: Written[] } => {
     const found: string[] = [];
+    const items: Written[] = [];
     // A list may stand up to two blanks further in than it has to.
     const lead = under + pick(["", "", "", " ", "  "]);
     let kind = pick(["-", "-", "*", "1.", "1.", "1)", "0.", "- [ ]"]);
@@ -41,45 +71,103 @@ function randomNote(seed: number): string {
     for (let i = 0, count = 1 + below(4); i < count; i++) {
       if (mixed && i) kind = pick(["-", "1.", "- [x]"]);
       const mark = kind.replace("1", String(start + i));
-      const inner = lead + (tab ? "\t" : " ".repeat(kind.startsWith("-") ? 2 : mark.length + 1));
-      found.push(`${lead}${mark} ${below(12) ? word() : ""}`);
+      const column = reach(lead) + (kind.startsWith("-") ? 1 : mark.length) + 1;
+      // A tab that ends in front of the text of the item is seldom written.
+      const tabbed = tab && (reach(`${lead}\t`) >= column || !below(4));
+      const inner = lead + (tabbed ? "\t" : " ".repeat(kind.startsWith("-") ? 2 : mark.length + 1));
+      const [first, own, more]: [number, string, Written[]] = [found.length, below(12) ? word() : "", []];
+      found.push(`${lead}${mark} ${own}`);
+      // Under an item without a text the editor's grammar and the daemon end the list at different lines.
+      if (!own && below(4)) {
+        items.push({ first: from + first, last: from + first, depth, sure: true });
+        continue;
+      }
       if (below(7) === 0) found.push(`${pick([inner, ""])}${word()}`);
       if (below(9) === 0) found.push(`${inner}${word()}  `, `${inner}${word()}`);
       if (below(9) === 0) found.push("", `${inner}${word()}`);
-      if (below(12) === 0)
-        found.push(`${inner}\`\`\``, `${inner}${word()}`, "", `${inner}  ${word()}`, `${inner}\`\`\``);
+      if (below(12) === 0) {
+        // The last blanks are a part of the code, those as far in as its text are not.
+        const blanks = pick(["", inner, `${inner}   `]);
+        found.push(`${inner}\`\`\``, `${inner}${word()}`, blanks, `${inner}  ${word()}`, `${inner}\`\`\``);
+      }
       if (below(14) === 0) found.push(`${inner}> ${word()}`, `${inner}> - ${word()}`);
       if (below(16) === 0) found.push(`${inner}| a | b |`, `${inner}|---|---|`, `${inner}| 1 | ${word()} |`);
-      if (depth < 3 && below(3) === 0) found.push(...list(depth + 1, inner));
+      if (depth < 4 && below(3) === 0) {
+        const nested = list(from + found.length, depth + 1, inner, column);
+        const begins = interrupts(nested.found[0]) || found.at(-1)?.endsWith("```");
+        if (!begins) {
+          for (const item of nested.items) item.sure = false;
+          torn ||= nested.found.some((line) => /^\S/.test(line));
+        }
+        found.push(...nested.found);
+        more.push(...nested.items);
+      }
+      // What is under it begins behind its mark, and less than four blanks further in.
+      const far = reach(inner) - column;
+      if (found.length > first + 1 && (!own || far < 0 || far > 3)) torn = true;
+      items.push({ first: from + first, last: from + found.length - 1, depth, sure: true }, ...more);
       if (below(9) === 0 && i < count - 1) found.push("");
     }
-    return found;
+    if (depth > 1 && reach(lead) - text > 3) torn = true;
+    return { found, items };
   };
-  const block = () =>
-    pick([
-      () => word(),
-      () => `${word()}  \n${word()}`,
-      () => `${"#".repeat(1 + below(3))} ${word()}`,
-      () => list().join("\n"),
-      () => list().join("\n"),
-      () => list().join("\n"),
-      () => `> ${word()}\n> ${word()}`,
-      () => `> [!NOTE] ${word()}\n> - ${word()}`,
-      () => `| a | b |\n|---|:-:|\n| 1 | ${word()} |`,
-      () => `\`\`\`js\n${word()}\n\n# 아님\n\`\`\``,
-      () => `    ${word()}\n\n      ${word()}`,
-      () => "```devbox-db\nid: a\n```",
-      () => "---",
-      () => `${word()}\n===`,
-      () => `<div>\n${word()}\n</div>`,
-      () => `<details>\n\n${word()}\n\n</details>`,
-      () => `[^${below(9)}]: ${word()}${pick(["", `\n\n    ${word()}`])}`,
-      () => `[${word()}]: https://e.com`,
+  const block = (from: number) =>
+    pick<() => { kind: Kind; found: string[]; items?: Written[] }>([
+      () => ({ kind: "text", found: [word()] }),
+      () => ({ kind: "text", found: [`${word()}  `, word()] }),
+      () => ({ kind: "heading", found: [`${"#".repeat(1 + below(3))} ${word()}`] }),
+      () => ({ kind: "list", ...list(from) }),
+      () => ({ kind: "list", ...list(from) }),
+      () => ({ kind: "list", ...list(from) }),
+      () => ({ kind: "quote", found: [`> ${word()}`, `> ${word()}`] }),
+      () => ({ kind: "quote", found: [`> [!NOTE] ${word()}`, `> - ${word()}`] }),
+      () => ({ kind: "table", found: ["| a | b |", "|---|:-:|", `| 1 | ${word()} |`] }),
+      () => ({ kind: "code", found: ["```js", word(), "", "# 아님", "```"] }),
+      () => ({ kind: "indented", found: [`    ${word()}`, "", `      ${word()}`] }),
+      () => ({ kind: "code", found: ["```devbox-db", "id: a", "```"] }),
+      () => ({ kind: "rule", found: ["---"] }),
+      // Its first line may go on with a text above it.
+      () => ({ kind: "text", found: [word(), "==="] }),
+      () => ({ kind: "html", found: ["<div>", word(), "</div>"] }),
+      () => ({
+        kind: "html",
+        found: ["<details>", "", word(), "", "</details>"],
+        items: [0, 2, 4].map((at) => ({ first: from + at, last: from + at, depth: 0, sure: true })),
+      }),
+      () => ({
+        kind: "footnote",
+        found: [`[^${below(9)}]: ${word()}`, ...pick([[], ["", `    ${word()}`]])],
+      }),
+      () => ({ kind: "text", found: [`[${word()}]: https://e.com`] }),
     ])();
-  let note = below(4) ? "" : `---\ntitle: ${word()}\ntags:\n  - a\n---\n${pick(["", "\n"])}`;
-  for (let i = 0, count = 2 + below(6); i < count; i++)
-    note += (i ? pick(["\n\n", "\n\n", "\n\n", "\n", "\n\n\n", "\n  \n"]) : "") + block();
-  return note + pick(["", "\n"]);
+  const all = below(4) ? [] : ["---", `title: ${word()}`, "tags:", "  - a", "---", ...pick([[], [""]])];
+  const written: Written[] = [];
+  // The blocks that the next one may still be a part of.
+  let open: { kind: Kind; found: string[]; items: Written[] }[] = [];
+  for (let i = 0, count = 2 + below(6); i < count; i++) {
+    const gap = i ? pick([[""], [""], [""], [], ["", ""], ["  "]]) : [];
+    all.push(...gap);
+    const from = all.length + 1;
+    const { kind, found, items } = block(from);
+    const one = { kind, found, items: items ?? [{ first: from, last: from + found.length - 1, depth: 0, sure: true }] };
+    all.push(...found);
+    written.push(...one.items);
+    // A list further in can be under the last item of the one above it.
+    const deep = kind === "list" && /^ {2}/.test(found[0] ?? "");
+    const begins = kind !== "list" || gap.length > 0 || interrupts(found[0]);
+    const apart = open.every(
+      (above) => begins && parted(above.kind, kind, !!gap.length) && !(deep && above.kind === "list"),
+    );
+    if (apart) open = [];
+    open.push(one);
+    if (!apart) for (const { items } of open) for (const item of items) item.sure = false;
+    // Raw HTML takes in the first line of the code right below it, and not the last one.
+    torn ||= !apart && open.some((above) => above.kind === "html");
+    if (torn) for (const item of one.items) item.sure = false;
+  }
+  // The first line across and the next one may be read as front matter.
+  if (all[0] === "---" && !all[1]?.startsWith("title")) for (const one of written) one.sure = false;
+  return { note: all.join("\n") + pick(["", "\n"]), written };
 }
 
 /** Every block of a note once. */
@@ -92,13 +180,15 @@ function blocks(state: EditorState): Unit[] {
   return [...found.values()];
 }
 
+const unlisted = (line: string) => line.replace(/^[ \t]*(?:(?:[-*+]|\d+[.)])(?=[ \t]|$))?[ \t]*/, "");
+
 /** The lines in order of the alphabet: as they are, and those of lists without what a list needs in front. */
 function linesOf(text: string, units: readonly Unit[]): string[] {
   let from = 0;
   const found: string[] = [];
   for (const line of text.split("\n")) {
     const listed = units.some((unit) => unit.item && unit.from <= from && from <= unit.to);
-    if (line.trim()) found.push(listed ? line.replace(/^[ \t]*(?:(?:[-*+]|\d+[.)])(?=[ \t]|$))?[ \t]*/, "") : line);
+    if (line.trim()) found.push(listed ? unlisted(line) : line);
     from += line.length + 1;
   }
   return found.sort();
@@ -158,8 +248,51 @@ const count = (name: string) => {
   tally[name] = (tally[name] ?? 0) + 1;
 };
 
+/** On each line of what was written the block that is found has the same lines and is as deep. */
+function found(state: EditorState, note: string, written: readonly Written[]) {
+  const { doc } = state;
+  const owners = new Map<number, Written>();
+  // What is in an item comes behind it.
+  for (const one of written) for (let line = one.first; line <= one.last; line++) owners.set(line, one);
+  for (const [number, { first, last, depth, sure }] of owners) {
+    if (!sure) continue;
+    const line = doc.line(number);
+    const unit = unitAt(state, line.from, 10_000);
+    const where = `line ${number} of ${JSON.stringify(note)}`;
+    if (!line.text.trim()) expect(unit, where).toBeNull();
+    else if (!unit || unit === "unread") throw new Error(`No block on ${where}`);
+    else {
+      let deep = 0;
+      for (let node = unit.item ? unit.node : null; node; node = node.parent) if (node.name === "ListItem") deep++;
+      const is = { first: doc.lineAt(unit.from).number, last: doc.lineAt(unit.to).number, depth: deep };
+      expect(is, where).toEqual({ first, last, depth });
+    }
+  }
+}
+
+/** The lines in their order, without what stands in front of an item. */
+const texts = (lines: readonly string[]) => lines.filter((line) => line.trim()).map(unlisted);
+
+/** A command has touched the lines that were written for the block, and no others. */
+function touched(name: string, note: string, now: string, { first, last }: Written, where: string) {
+  const all = note.split("\n");
+  const [above, own] = [texts(all.slice(0, first - 1)), texts(all.slice(first - 1, last))];
+  const [below, is] = [texts(all.slice(last)), texts(now.split("\n"))];
+  const rest = [...above, ...below];
+  if (name === "delete") expect(is, where).toEqual(rest);
+  else if (name === "copy") expect(is, where).toEqual([...above, ...own, ...own, ...below]);
+  else if (name === "deeper" || name === "back") expect(is, where).toEqual([...above, ...own, ...below]);
+  else if (name.startsWith("to ")) {
+    expect(is.slice(0, above.length), where).toEqual(above);
+    expect(is.slice(is.length - below.length), where).toEqual(below);
+  } else {
+    const places = Array.from({ length: rest.length + 1 }, (_, at) => rest.toSpliced(at, 0, ...own).join("\n"));
+    expect(places, where).toContain(is.join("\n"));
+  }
+}
+
 /** What a command has done to a note is what it should have, or nothing at all. */
-function check(note: string, picked: (count: number) => number) {
+function check(note: string, picked: (count: number) => number, written: readonly Written[] = []) {
   const state = open(note);
   const body = frontEnd(state.doc);
   const units = blocks(state);
@@ -180,11 +313,14 @@ function check(note: string, picked: (count: number) => number) {
         .filter((kind) => !/^h[^2]$/.test(kind))
         .map((kind): [string, Planned] => [`to ${kind}`, convert(state, unit, kind)]),
     ];
+    const { number } = state.doc.lineAt(unit.from);
+    const wrote = written.find(({ first, depth, sure }) => sure && first === number && !!depth === unit.item);
+    const [from, to] = wrote ? [state.doc.line(wrote.first).from, state.doc.line(wrote.last).to] : [unit.from, unit.to];
     // What is read up to the block and to its end tells which entries are its own.
-    const at = entries(note.slice(body, unit.from)).length;
-    const size = entries(note.slice(body, unit.to)).length - at;
+    const at = entries(note.slice(body, from)).length;
+    const size = entries(note.slice(body, to)).length - at;
     const mine = before.slice(at, at + size);
-    const own = linesOf(state.sliceDoc(unit.from, unit.to), [{ ...unit, from: 0, to: unit.to - unit.from }]);
+    const own = linesOf(note.slice(from, to), [{ ...unit, from: 0, to: to - from }]);
     for (const [name, planned] of commands) {
       if ("refused" in planned) {
         count(`${name}: ${planned.refused}`);
@@ -196,6 +332,7 @@ function check(note: string, picked: (count: number) => number) {
       after(state, planned);
       const next = open(state.update(planned.spec).newDoc.toString());
       const now = next.doc.toString();
+      if (wrote) touched(name, note, now, wrote, where);
       const read = entries(now.slice(body));
       const list = numbering(name, state, unit);
       const top = list?.want.length ? unitAt(next, list.from, 10_000) : null;
@@ -236,13 +373,29 @@ function check(note: string, picked: (count: number) => number) {
   }
 }
 
+test("the blocks that are found are those that were written", () => {
+  let [all, sure] = [0, 0];
+  // Many more notes than the commands are tried on: two kinds of blocks seldom stand right below each other.
+  for (let seed = 0; seed < Math.max(NOTES, 600); seed++) {
+    const { note, written } = randomNote(seed);
+    found(open(note), note, written);
+    all += written.length;
+    sure += written.filter((one) => one.sure).length;
+  }
+  tally.written = all;
+  tally.compared = sure;
+  expect(sure).toBeGreaterThan(0.4 * all);
+});
+
 test.each(awkward)("%s", (_, note) => {
   check(note, dice(1).below);
 });
 
 test.each(Array.from({ length: Math.ceil(NOTES / 10) }, (_, index) => index))("ten random notes: %i", (index) => {
-  for (let seed = index * 10; seed < Math.min(NOTES, index * 10 + 10); seed++)
-    check(randomNote(seed), dice(seed).below);
+  for (let seed = index * 10; seed < Math.min(NOTES, index * 10 + 10); seed++) {
+    const { note, written } = randomNote(seed);
+    check(note, dice(seed).below, written);
+  }
 });
 
 test("most of what is tried is done", () => {
