@@ -96,7 +96,7 @@
 | 프로젝트 | 시작 구성 `[launch]`: 서비스·터미널·worktree 없는 에이전트 작업·열 편집기를 한 번에 시작 | 단순화 | profiles/templates/Development Sessions를 하나로 |
 | 프로젝트 | 프로젝트 설정 파일 `.devbox/devbox.toml`(선택, Git 공유). 다른 `.devbox/` 파일(v0.9.0의 `project.json` 등)은 무시 | 신규 | 두 PC 간 공유 수단 |
 | 에이전트 | 작업 생성: 도구 프로필·위치·지시문 → tmux 세션 → 도구 실행 + 초기 지시문. 위치는 독립 폴더(작업마다 새 폴더)·고른 폴더·프로젝트 폴더·작업 폴더(worktree, 기준 브랜치 선택)이고, 프로젝트 없이도 시작한다. 준비(`[agent] copy`·`setup`)는 작업 폴더와 프로젝트 폴더에서만 한다. 제목은 비우면 지시문의 첫 줄(알려진 토큰은 가림)로 짓고 나중에 고칠 수 있다 | 유지·강화 | `agent_hub` |
-| 에이전트 | 대화로 하는 작업: 도구의 터미널 화면 대신 Devbox 화면에서 지시하고 답을 본다. 새 작업 창의 실행 방식이 [대화]·[터미널]을 가른다. 대화를 할 수 있는 도구는 [대화]가 처음 값이고, 프로필 명령에 적은 권한을 대화가 쓰지 못하면 [터미널]이다. 승인과 질문에 화면에서 답하고, 답변 중에는 다음 지시를 예약하고, 끝난 도구는 같은 대화로 다시 연다. 데몬이 다시 시작해도 도구와 답변은 이어진다. 지금 할 수 있는 도구는 Codex, Claude Code, OpenCode, Antigravity다 | 신규 | 1.1.0 |
+| 에이전트 | 대화로 하는 작업: 도구의 터미널 화면 대신 Devbox 화면에서 지시하고 답을 본다. 새 작업 창의 실행 방식이 [대화]·[터미널]을 가른다. 대화를 할 수 있는 도구는 [대화]가 처음 값이고, 프로필 명령에 적은 권한을 대화가 쓰지 못하면 [터미널]이다. 승인과 질문에 화면에서 답하고, 답변 중에는 다음 지시를 예약하고, 끝난 도구는 같은 대화로 다시 연다. 데몬이 다시 시작해도 도구와 답변은 이어진다. 지금 할 수 있는 도구는 Codex, Claude Code, Antigravity, OpenCode다 | 신규 | 1.1.0 |
 | 에이전트 | 폴더 보기: 작업이나 셸의 실제 폴더에서 파일과 Git 변경을 읽기 전용으로 본다. 등록하지 않은 폴더의 저장소 명령은 실행하지 않는다(§9.2). 고치려면 프로젝트로 등록 | 신규 | 1.1.0 |
 | 에이전트 | 목록: 긴급순(입력 대기 → 실패 → 검토 대기 → 실행 중 → 준비 중 → 닫힘). 행마다 hook 메시지 한 줄, 경과 시간, CPU·메모리, 토큰 합계, 변경 파일 수, 기준 대비 뒤처짐 | 강화 | `agent_resources`, `agent_usage` |
 | 에이전트 | 격자 보기: 여러 에이전트 터미널을 읽기 전용으로 동시에(분리 창 가능) | 신규 | |
@@ -843,7 +843,7 @@ Windows 작업(`target = "windows"`)의 사본 위치는 config.md에 `<root>\.d
 | `projects` | 프로젝트·worktree 목록, 탐색, clone, `.devbox/devbox.toml` 읽기·감시, 시작 구성 | `projects.list/add/clone/remove/launch` | `projects.changed` |
 | `git` | git CLI(porcelain v2): 상태·diff·hunk·commit·branch·stash·log·blame·remote·충돌·worktree·rebase·정리·gh PR | `git.status/diff/stage/commit/...` | `git.changed`(조회한 checkout의 Git 폴더를 500ms마다 확인. 5분 동안 쓰지 않은 감시는 마지막 `git.changed`를 내고 멈춘다. 128개를 넘으면 가장 오래 쓰지 않은 감시를 바꾼다) |
 | `terminal` | tmux 서버·세션 관리, PTY attach 스트림, 스크롤백 선채움, 격자용 읽기 전용 attach, 프로필, 셸의 실제 폴더 조회, 프로젝트 연결과 연 방법(직접·시작 구성) 기록 | `terminal.list/create/attach/resize/close/set_project/current_directory` | `terminal.changed`, 스트림 |
-| `harness` | 대화의 도구와 말하는 층: 호스트(`devbox agent-host`)와 그 소켓 통신, 도구에 상관없는 항목·요청·설정의 모델, 도구마다의 어댑터(Codex, Claude Code, Agent Client Protocol로 말하는 OpenCode와 Antigravity, 시험용 합성 도구). 작업·프로젝트·DB를 모르고 다른 `devbox-*` crate에 기대지 않는다 | — | — |
+| `harness` | 대화의 도구와 말하는 층: 호스트(`devbox agent-host`)와 그 소켓 통신, 도구에 상관없는 항목·요청·설정의 모델, 도구마다의 어댑터(Codex, Claude Code, Agent Client Protocol로 말하는 Antigravity와 OpenCode, 시험용 합성 도구). 작업·프로젝트·DB를 모르고 다른 `devbox-*` crate에 기대지 않는다 | — | — |
 | `agents` | 에이전트 작업 상태 기계(§9.2), 준비·hook·재개·기록 고정·기준 반영·정리, 자원·토큰, 도구 프로필·템플릿·포트. 대화의 저장·예약·승인·다시 열기 | `agents.start/create/set_title/list/send/resume/close/rebase/merge/pr/discard/cleanup`, 대화 `agents.capabilities/conversation/timeline/submit/queue/respond/interrupt/configure/compact/reopen` | `agents.changed`, `agents.attention`, `agents.timeline_changed` |
 | `folders` | 작업·셸의 실제 폴더를 읽기 전용으로 여는 보기(최대 64개, 데몬이 다시 시작하면 없어짐): 목록·내용·찾기·Git 변경. 화면이 보낸 경로는 받지 않고 색인·감시·LSP에 넣지 않는다 | `folders.open/tree/read/find/changes/patch` | — |
 | `runtime` | 작업·서비스·예약 정의(DB + toml 병합), `systemd-run` 실행, 실행 래퍼 보고, cron(DST), 놓친 예약, Windows 대상 동기화·실행, Docker 컨테이너. 실행 목록은 `runtime.overview`가 범위·필터를 데몬에서 적용해 커서로 나눠 주고, 지난 실행은 `runtime.runs`의 커서로 이어 읽는다(시작 시각 내림차순·실행 ID 오름차순, 최대 256건). 스키마 6은 이 조회의 열과 색인을 더한다 | `runtime.overview/list/runs/start/stop/restart/logs/containers` | `runtime.changed`, 로그 스트림 |
