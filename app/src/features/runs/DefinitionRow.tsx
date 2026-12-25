@@ -97,7 +97,13 @@ export const DefinitionName = memo(function DefinitionName({
           {name}
         </span>
       )}
-      <span title={next === undefined ? undefined : `다음 ${dayText(next)} = ${new Date(next).toISOString()} (UTC)`}>
+      <span
+        title={
+          next === undefined
+            ? undefined
+            : `다음 ${dayText(next, row.schedule?.cron)} = ${new Date(next).toISOString()} (UTC)`
+        }
+      >
         {line}
       </span>
       {row.definition.state === "known" && row.definition.needsApproval && (

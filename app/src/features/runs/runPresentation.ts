@@ -72,12 +72,14 @@ export function runPlace(
 }
 
 /** A clock time of this PC. */
-export function clockText(ms: number): string {
+export function clockText(ms: number, cron?: string): string {
   const date = new Date(ms);
-  return [date.getHours(), date.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":");
+  const parts = [date.getHours(), date.getMinutes()];
+  if (cron?.trim().split(/\s+/).length === 6) parts.push(date.getSeconds());
+  return parts.map((part) => String(part).padStart(2, "0")).join(":");
 }
 /** A day and a clock time of this PC. */
-export function dayText(ms: number): string {
+export function dayText(ms: number, cron?: string): string {
   const date = new Date(ms);
-  return `${date.getMonth() + 1}월 ${date.getDate()}일 ${clockText(ms)}`;
+  return `${date.getMonth() + 1}월 ${date.getDate()}일 ${clockText(ms, cron)}`;
 }

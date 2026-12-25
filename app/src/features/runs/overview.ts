@@ -154,7 +154,7 @@ export function scheduleLine(row: OverviewRow, owner?: string, reason?: Unavaila
       ? [last, "프로젝트 폴더가 답하지 않아 다음 실행을 확인하지 못했습니다."]
       : reason && reason !== "notReached"
         ? [last, "프로젝트를 읽지 못해 예약을 실행하지 않습니다."]
-        : [next === undefined ? "다음 없음" : `다음 ${dayText(next)}`, last];
+        : [next === undefined ? "다음 없음" : `다음 ${dayText(next, schedule.cron)}`, last];
   return [...head, ...tail].filter(Boolean).join(" · ");
 }
 

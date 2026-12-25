@@ -84,8 +84,16 @@ export function ScheduleReview({ id, onClose }: { id: string; onClose: () => voi
     if (error || (changed && digest)) close.current?.focus({ preventScroll: true });
   }, [error, changed, digest]);
 
+  const conflicts =
+    preview?.steps.flatMap((step) =>
+      step.kind === "schedule"
+        ? []
+        : step.secrets
+            .filter((name) => Object.hasOwn(step.env, name))
+            .map((name) => `${visible(step.id)} · ${visible(name)}`),
+    ) ?? [];
   const confirm = async () => {
-    if (!preview || sending) return;
+    if (!preview || sending || conflicts.length) return;
     setSending(true);
     setError(undefined);
     try {
@@ -120,7 +128,11 @@ export function ScheduleReview({ id, onClose }: { id: string; onClose: () => voi
             닫기
           </Button>
           {!gone && (
-            <Button variant="primary" disabled={!preview || sending} onClick={() => void confirm()}>
+            <Button
+              variant="primary"
+              disabled={!preview || sending || conflicts.length > 0}
+              onClick={() => void confirm()}
+            >
               예약 사용
             </Button>
           )}
@@ -136,6 +148,14 @@ export function ScheduleReview({ id, onClose }: { id: string; onClose: () => voi
         </Banner>
       )}
       {!preview && !error && <p role="status">예약 내용을 불러오는 중…</p>}
+      {preview?.folderChanged && (
+        <Banner tone="warn">경로는 같지만 실행 폴더가 바뀌었습니다. 새 폴더에서 실행해도 되는지 확인해 주세요.</Banner>
+      )}
+      {conflicts.length > 0 && (
+        <Banner tone="danger">
+          환경 변수와 비밀 참조가 겹칩니다. 작업을 수정해 한 곳에만 남겨 주세요: {conflicts.join(", ")}.
+        </Banner>
+      )}
       {preview && <Content preview={preview} upcoming={upcoming} />}
     </Dialog>
   );
@@ -184,7 +204,7 @@ function Content({
         <dd>
           {visible(schedule.cron)}
           {upcoming.length > 0 ? (
-            <Names names={upcoming.map((ms) => `다음 ${whenText(ms)}${clock}`)} />
+            <Names names={upcoming.map((ms) => `다음 ${whenText(ms, schedule.cron)}${clock}`)} />
           ) : (
             <p>{nextMs.length ? "여기 적은 시각이 모두 지났습니다." : "다음 없음"}</p>
           )}
@@ -276,7 +296,7 @@ function Names({ names }: { names: string[] }) {
 }
 
 /** With its year when that is not this one: a rare schedule runs years apart. */
-function whenText(ms: number): string {
+function whenText(ms: number, cron: string): string {
   const year = new Date(ms).getFullYear();
-  return year === new Date().getFullYear() ? dayText(ms) : `${year}년 ${dayText(ms)}`;
+  return year === new Date().getFullYear() ? dayText(ms, cron) : `${year}년 ${dayText(ms, cron)}`;
 }

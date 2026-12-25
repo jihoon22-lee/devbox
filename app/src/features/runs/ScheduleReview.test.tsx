@@ -396,6 +396,12 @@ const scheduleRow = (owner: RunOwner, schedule: Partial<NonNullable<OverviewRow[
 const nextMs = new Date(2026, 11, 25, 9, 0).getTime();
 
 test.each([
+  [
+    "every second",
+    { consent: "on", cron: "* * * * * *", nextMs: nextMs + 3000 },
+    "작업 build · 다음 12월 25일 09:00:03 · 최근 없음",
+    "미실행",
+  ],
   ["off", { consent: "off" }, "작업 build · 사용 안 함", "미실행"],
   [
     "on",
@@ -436,4 +442,23 @@ test("the schedule of a project keeps its approval and has nothing to confirm he
   await userEvent.click(list().getByRole("button", { name: "nightly 더 보기" }));
   expect(await screen.findByRole("menuitem", { name: "수정" })).toBeVisible();
   expect(screen.queryByRole("menuitem", { name: "예약 사용…" })).toBeNull();
+});
+
+test("review distinguishes three upcoming seconds for a six-field cron", async () => {
+  const preview = {
+    ...PREVIEW,
+    schedule: { ...PREVIEW.schedule, cron: "* * * * * *" },
+    nextMs: [1, 2, 3].map((s) => PREVIEW.nextMs[0]! + s * 1000),
+  };
+  const dialog = await openReview(scheduleWire(), preview);
+  for (const second of ["01", "02", "03"]) expect(dialog).toHaveTextContent(`09:00:${second}`);
+});
+
+test("review refuses a literal and secret sharing a name", async () => {
+  const preview = structuredClone(PREVIEW);
+  const step = preview.steps[0]!;
+  if (step.kind === "task") step.secrets = ["MODE"];
+  const dialog = await openReview(scheduleWire(), preview);
+  expect(use()).toBeDisabled();
+  expect(dialog).toHaveTextContent("MODE");
 });
