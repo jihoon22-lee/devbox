@@ -1,16 +1,18 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { RpcError } from "../../../rpc/client";
 import type { Field, NoteHit, RowMade, SeenValue } from "../../../rpc/gen/rpc";
 import { useRpcQuery } from "../../../rpc/query";
+import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button, Dialog } from "../../../ui";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
-import { noteKey, stem } from "../notePaths";
+import { stem } from "../notePaths";
 import s from "../notes.module.css";
 import { readAgain, settleNote } from "../rewrite";
 import { useNoteSearch } from "../useNoteSearch";
 import type { RowActionProps } from "./CreateRow";
 import { collision, failure, lookup, requestId, useCreation } from "./creation";
 import { creationId, validId } from "./ids";
+import { fileRevision } from "./rowEvidence";
 import type { LoadedGroup } from "./useDatabase";
 
 function label(field: Field | undefined, { value }: SeenValue) {
@@ -47,7 +49,9 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total, r
   const templates = useRpcQuery("notes.templates", {});
   const folder = templates.data?.folder;
   const [chosen, choose] = useState<NoteHit>();
-  const selected = useRef<Promise<string> | undefined>(undefined);
+  const selected = useRef<Promise<string | undefined>>(undefined);
+  const { qc } = useRpcSession();
+  const [refreshing, wait] = useState(false);
   const [id, setId] = useState("");
   const [seen, show] = useState<SeenValue[]>([]);
   const [snapshot, advance] = useState(0);
@@ -62,6 +66,8 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total, r
       await onMade(row, chosen?.title || stem(row.path), here);
     },
     (err) => {
+      if (err.code === "notes.state_changed" && (err.detail as { what?: string } | undefined)?.what === "row")
+        return changed();
       if (err.code === "notes.row_has_values") {
         advance((n) => n + 1);
         show((err.detail as { values: SeenValue[] }).values);
@@ -78,6 +84,16 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total, r
     },
     !!query || !!chosen,
   );
+  const { tell } = action;
+  const changed = useCallback(() => {
+    selected.current = undefined;
+    choose(undefined);
+    show([]);
+    setId("");
+    tell("노트가 바뀌었습니다. 목록에서 다시 골라 주세요.");
+    wait(true);
+    void qc.invalidateQueries({ queryKey: ["search.notes"] }).finally(() => wait(false));
+  }, [qc, tell]);
   const template = (path: string) => !!folder && path.startsWith(folder + "/");
   const loaded = useMemo(() => new Set(groups.flatMap((group) => group.rows.map((row) => row.path))), [groups]);
   const [other, setOther] = useState<Set<string>>(new Set());
@@ -104,7 +120,13 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total, r
     return () => controller.abort();
   }, [items, loaded, total, offline, templates.data, folder, client, database]);
   const known = (path: string) => loaded.has(path) || other.has(path);
+  const missing = chosen && !items?.some((hit) => hit.path === chosen.path && hit.title === chosen.title);
+  useEffect(() => {
+    if (missing && !action.locked) changed();
+  }, [missing, action.locked, changed]);
   const locked =
+    missing ||
+    refreshing ||
     action.needsReview ||
     !chosen ||
     !templates.data ||
@@ -117,12 +139,12 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total, r
     const { path } = chosen;
     let current = id;
     const revision = selected.current;
-    const send = async () =>
-      action.client.call(
-        "notes.row_attach",
-        { path, id: current, database, seen, rev: (await revision) ?? "" },
-        requestId(),
-      );
+    const send = async () => {
+      const rev = await revision;
+      if (!rev || selected.current !== revision || (await fileRevision(client, path)) !== rev)
+        throw new RpcError("notes.state_changed", { what: "row" });
+      return client.call("notes.row_attach", { path, id: current, database, seen, rev }, requestId());
+    };
     void action.run(
       async () => {
         await settleNote(path);
@@ -138,20 +160,27 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total, r
       },
       async () => {
         const answer = await lookup(action.client.call("notes.row", { at: { by: "path", path } }));
-        if (answer?.database !== database.id || answer.row?.path !== path || !answer.row.id) return null;
-        return { path, id: answer.row.id };
+        if (!answer?.row && !answer?.database && !answer?.problem) {
+          const rev = await revision;
+          if (rev && rev === (await fileRevision(client, path))) return null;
+          throw new RpcError("internal");
+        }
+        if (
+          answer?.database !== database.id ||
+          answer.problem ||
+          answer.row?.path !== path ||
+          answer.row.id !== current ||
+          answer.row.problem
+        )
+          throw new RpcError("internal");
+        return { path, id: current };
       },
     );
   };
   const select = (next?: NoteHit) => {
     if (action.locked) return;
     choose(next);
-    selected.current = next
-      ? client.call("documents.read", { key: noteKey(next.path) }).then(
-          (disk) => (disk.key.path === next.path ? (disk.rev?.hash ?? "") : ""),
-          () => "",
-        )
-      : undefined;
+    selected.current = next ? fileRevision(client, next.path) : undefined;
     setId(next ? creationId(next.title || stem(next.path), "row") : "");
     show([]);
     action.tell("");
@@ -196,7 +225,7 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total, r
               : template(item.path)
                 ? "템플릿은 행이 될 수 없습니다."
                 : undefined;
-            const disabled = !!reason || action.locked || !templates.data;
+            const disabled = refreshing || !!reason || action.locked || !templates.data;
             return (
               <li key={item.path}>
                 <Button

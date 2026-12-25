@@ -17,6 +17,7 @@ const second = { key: "status", value: "진행 중", raw: "진행 중" };
 beforeEach(() => {
   added.mockClear();
   wire = new NotesWire();
+  wire.docs.write({ root: "vault", path: "old.md" }, "original");
   wire.handlers[method] = () => made;
   wire.handlers["notes.templates"] = () => ({ items: [], folder: "서식" });
   wire.handlers["search.notes"] = () => ({
@@ -258,4 +259,81 @@ test("a valid multi value displays each name once before the length limit", asyn
   fireEvent.click(await show(1, true));
   const label = await screen.findByText(/상태 · \[doing/);
   expect(label.textContent).toBe("상태 · [doing, …] · 진행 중");
+});
+
+test.each(["pick", "values", "daemon"])(
+  "replacing the selected file after %s requires a fresh choice",
+  async (stage) => {
+    wire.handlers[method] = () => {
+      if (stage === "daemon") throw new RpcError("notes.state_changed", { what: "row" });
+      if (stage === "values" && wire.requests(method).length === 1)
+        throw new RpcError("notes.row_has_values", { values: [first] });
+      return made;
+    };
+    let submit = await show();
+    if (stage === "values") {
+      fireEvent.click(submit);
+      submit = await screen.findByRole("button", { name: "그대로 추가" });
+    }
+    if (stage !== "daemon") wire.docs.write({ root: "vault", path: "old.md" }, "other");
+    await act(async () => {
+      fireEvent.click(submit);
+    });
+    expect(added).not.toHaveBeenCalled();
+    expect(wire.requests(method)).toHaveLength(stage === "pick" ? 0 : 1);
+    expect(screen.getByRole("button", { name: "추가" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.queryByRole("group", { name: "이미 있는 값" })).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("다시 골라");
+  },
+);
+test.each(["wrong", "duplicate", "right"])(
+  "a lost attachment after a suffix checks the exact unique ID: %s",
+  async (kind) => {
+    wire.handlers[method] = () => {
+      if (wire.requests(method).length === 1)
+        throw new RpcError("notes.id_taken", { path: "taken.md", free: "점검-2" });
+      throw new RpcError("internal");
+    };
+    wire.handlers["notes.row"] = () => ({
+      database: "ops",
+      row: {
+        ...made,
+        id: kind === "wrong" ? "점검" : "점검-2",
+        problem: kind === "duplicate" ? { kind: "same_id", paths: ["old.md", "other.md"] } : null,
+      },
+    });
+    const add = await show();
+    await act(async () => {
+      fireEvent.click(add);
+    });
+    expect(wire.requests(method).map((p) => p.id)).toEqual(["점검", "점검-2"]);
+    if (kind === "right") expect(added).toHaveBeenCalledOnce();
+    else {
+      expect(added).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "다시 확인" })).toBeVisible();
+    }
+  },
+);
+
+test("changing the file while the first ID refusal is delayed revokes consent to the free ID", async () => {
+  let refuse!: () => void;
+  wire.handlers[method] = () =>
+    new Promise((_, reject) => {
+      refuse = () => reject(new RpcError("notes.id_taken", { path: "busy.md", free: "점검-2" }));
+    });
+  const add = await show();
+  fireEvent.click(add);
+  await waitFor(() => expect(refuse).toBeDefined());
+  wire.docs.write({ root: "vault", path: "old.md" }, "replacement");
+  await act(async () => refuse());
+  expect(wire.requests(method)).toHaveLength(1);
+  expect(await screen.findByRole("alert")).toHaveTextContent("다시 골라");
+  wire.handlers[method] = () => made;
+  await waitFor(() => expect(screen.getByRole("button", { name: /old.md/ })).toHaveAttribute("aria-disabled", "false"));
+  fireEvent.click(screen.getByRole("button", { name: /old.md/ }));
+  fireEvent.click(add);
+  await waitFor(() => expect(added).toHaveBeenCalledOnce());
+  const [first, second] = wire.requests(method);
+  expect(first?.rev).not.toBe(second?.rev);
+  expect(second?.seen).toEqual([]);
 });
