@@ -116,7 +116,7 @@ export function AgentDetail({
     !!task?.terminalId && sessions.items.some((session) => session.id === task.terminalId && session.alive);
   // What was read before says nothing of a task that is not there any more.
   if (detail.error && (!task || detail.error.code === "agents.not_found"))
-    return <MissingTask id={id} query={detail} />;
+    return <MissingTask popout={popout} id={id} query={detail} />;
   if (!task) return <EmptyState title="에이전트 작업을 불러오는 중…" />;
   // A conversation can still be read.
   if (task.closedHow === "archived" && !talk)
@@ -256,7 +256,7 @@ export function AgentDetail({
                 : undefined
             }
           >
-            <ChatTab task={task} focusRequest={focus} popout={popout} />
+            <ChatTab onMoved={showTerminal} task={task} focusRequest={focus} popout={popout} />
           </TaskFilesProvider>
         )}
         {tab === "terminal" && (

@@ -1,0 +1,207 @@
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { type CarryOn, type ChatConversation } from "../../../rpc/gen/rpc";
+import { useToasts } from "../../../ui";
+import { resetWorkbench } from "../../../workbench/store";
+import { forgetCheck } from "../chat/recordCheck";
+import { forgetWindow } from "../chat/submission";
+import { mountTab } from "../chat/test-tab";
+import { sizedList } from "../chat/testing";
+import { forgetChanges } from "../chat/useConfigure";
+import { draftOf, useDrafts } from "../detail/drafts";
+import type { AgentTask } from "../model";
+import { NewTaskDialog } from "../NewTaskDialog";
+import { rememberChoice } from "../start/choices";
+import { useStartDraft } from "../start/startDraft";
+import { chatReady, chatTask } from "../test-fixtures";
+import { useAgentsUi } from "../ui";
+
+beforeEach(() => {
+  sizedList({ width: 800, height: 600, row: 100 });
+  resetWorkbench();
+  forgetWindow();
+  forgetCheck("c");
+  forgetChanges();
+  useStartDraft.getState().clear();
+  useDrafts.setState({ text: {}, marks: {}, revisions: {}, added: {} });
+  localStorage.clear();
+});
+afterEach(() => {
+  cleanup();
+  useAgentsUi.getState().setCreating(false);
+});
+const permissions = [
+  { value: "read-only", label: "읽기만", note: "" },
+  { value: "full", label: "모두 허용", note: "" },
+];
+const ready = { state: "ready", alone: false } as const;
+const button = (name: string) => screen.getByRole("button", { name });
+async function past(carryOn: CarryOn = ready, chat: Partial<ChatConversation> = {}, over: Partial<AgentTask> = {}) {
+  const wire = await mountTab(
+    { tool: "codex", permissions, ...chat },
+    { ...chatTask("c", "closed"), profile: "codex", ...over },
+  );
+  expect(screen.queryByText("이어서 하기")).toBeNull();
+  await act(async () => wire.reply("agents.past", { carryOn, before: null, after: [], leaves: {} }));
+  return wire;
+}
+
+test.each<[CarryOn, string]>([
+  [ready, "이어서 하기"],
+  [{ state: "held", task: { id: "other", closed: false, title: "제목\u202e" } }, "그 작업으로 가기"],
+  [{ state: "no", reason: "running" }, "터미널에서 Codex가 아직 실행 중입니다. 그 프로그램을 끝낸 뒤 이어서 하세요."],
+])("carry_on_shows_one_thing", async (state, text) => {
+  await past(state);
+  await screen.findByText(text);
+  if (state.state === "held") expect(screen.getByText(/이미 이어서 하고 있습니다/)).toHaveTextContent("제목\\u{202e}");
+  if (state.state !== "ready") expect(screen.queryByText("이어서 하기")).toBeNull();
+  if (state.state !== "held") expect(screen.queryByText("그 작업으로 가기")).toBeNull();
+});
+
+async function open(chat: Partial<ChatConversation> = {}, over: Partial<AgentTask> = {}, alone = false) {
+  const wire = await past({ state: "ready", alone }, chat, over);
+  wire.capabilities = chatReady({ permissions, models: null });
+  fireEvent.click(await screen.findByRole("button", { name: "이어서 하기" }));
+  const created = vi.fn();
+  const closed = vi.fn();
+  wire.show(<NewTaskDialog open onCreated={created} onOpenChange={closed} />);
+  await waitFor(() => expect(wire.requests("agents.capabilities").length).toBeGreaterThan(0));
+  await screen.findByText("앞의 대화와 같은 도구와 폴더에서 이어집니다.");
+  return { wire, created, closed };
+}
+
+test.each(permissions)("a_permission_is_said_and_not_inherited", async ({ value, label }) => {
+  rememberChoice(undefined, "codex", { mode: "cli", model: "last", permission: "full" });
+  const saved = localStorage.getItem("devbox.startChoices");
+  const { wire } = await open({
+    chosen: { permission: value, model: "choice", effort: "high" },
+    reported: { model: "reported" },
+  });
+  expect(screen.getByText("앞의 대화에서는 " + label + "이었습니다.")).toBeVisible();
+  expect(screen.getByRole("button", { name: /권한 도구 설정대로/ })).toBeVisible();
+  expect(screen.queryByRole("combobox", { name: "도구" })).toBeNull();
+  fireEvent.click(button("시작"));
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  expect(wire.request("agents.start").params).toMatchObject({
+    profile: "codex",
+    mode: "chat",
+    settings: { model: "reported", effort: "high" },
+  });
+  expect(wire.request("agents.start").params).not.toHaveProperty("settings.permission");
+  await act(async () => wire.reply("agents.start", chatTask("new")));
+  expect(localStorage.getItem("devbox.startChoices")).toBe(saved);
+});
+
+test("a_held_conversation_keeps_the_typed_text", async () => {
+  const { wire, created, closed } = await open();
+  const input = screen.getByLabelText("지시문");
+  fireEvent.change(input, { target: { value: "이어 쓴 글" } });
+  fireEvent.click(button("시작"));
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  act(() => useDrafts.getState().set("other", "앞서 쓴 글"));
+  await act(async () =>
+    wire.deliver({
+      type: "response",
+      id: wire.request("agents.start").id,
+      error: { code: "agents.conversation_held", detail: { task: "other", title: "다른 작업" } },
+    }),
+  );
+  await waitFor(() => expect(created).toHaveBeenCalledWith("other"));
+  expect(closed).toHaveBeenCalledWith(false);
+  expect(draftOf("other").text).toBe("앞서 쓴 글\n\n이어 쓴 글");
+  expect(JSON.stringify(useToasts.getState())).toContain("다른 창에서 먼저 이어서 하고 있어 그 작업을 열었습니다.");
+});
+
+test("another window's newer start draft survives a late refusal", async () => {
+  const { wire } = await open();
+  const input = screen.getByLabelText("지시문");
+  fireEvent.change(input, { target: { value: "이 창의 초안" } });
+  fireEvent.click(button("시작"));
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  const written = useStartDraft.getState().draft!;
+  act(() => useStartDraft.getState().save({ ...written, prompt: "다른 창의 초안", sent: undefined }));
+  await act(async () => wire.fail("agents.start"));
+  await screen.findByText("다시 시도");
+  expect(input).toHaveValue("이 창의 초안");
+  expect(useStartDraft.getState().draft?.prompt).toBe("다른 창의 초안");
+});
+
+test("a saved draft asks before replacement and a missing profile has no substitute", async () => {
+  const wire = await past(ready, {}, { profile: "removed" });
+  useStartDraft.getState().save({
+    requestId: "old",
+    kind: "directory",
+    prompt: "쓰던 글",
+    path: "/old",
+    profile: "claude",
+    projectId: null,
+    title: "",
+    baseBranch: "",
+    branch: null,
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "이어서 하기" }));
+  wire.show(<NewTaskDialog open onCreated={vi.fn()} onOpenChange={vi.fn()} />);
+  expect(screen.getByText("쓰던 초안을 바꿀까요?")).toBeVisible();
+  expect(useStartDraft.getState().draft?.prompt).toBe("쓰던 글");
+  fireEvent.click(button("바꾸기"));
+  await screen.findByText("도구를 찾을 수 없습니다.");
+  expect(button("시작")).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(button("시작"));
+  expect(wire.requests("agents.start")).toHaveLength(0);
+});
+
+test("a daemon question also needs a fresh yes", async () => {
+  const { wire } = await open();
+  fireEvent.click(button("시작"));
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  await act(async () =>
+    wire.deliver({
+      type: "response",
+      id: wire.request("agents.start").id,
+      error: { code: "agents.confirm_alone", detail: {} },
+    }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "닫았습니다. 이어서 하기" }));
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(2));
+  expect(wire.request("agents.start", 1).params).toEqual({
+    ...(wire.request("agents.start").params as object),
+    target: { kind: "past", task: "c", alone: true },
+  });
+});
+
+test("a_moved_task_carries_on_as_a_conversation", async () => {
+  const { wire } = await open({}, { mode: "cli", wasChat: true });
+  fireEvent.click(button("시작"));
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  expect(wire.request("agents.start").params).toMatchObject({
+    mode: "chat",
+    target: { kind: "past", task: "c" },
+    title: null,
+  });
+  await act(async () =>
+    wire.deliver({
+      type: "response",
+      id: wire.request("agents.start").id,
+      error: { code: "agents.past_unavailable", detail: { reason: "folderGone" } },
+    }),
+  );
+  expect(await screen.findByText("이 대화의 폴더가 없어 이어서 할 수 없습니다.")).toBeVisible();
+});
+
+test("an_imported_talk_asks_once", async () => {
+  const { wire, closed } = await open({}, { imported: true }, true);
+  const input = screen.getByLabelText("지시문");
+  fireEvent.compositionStart(input);
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true, isComposing: true });
+  fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+  expect(closed).not.toHaveBeenCalled();
+  expect(screen.queryByText("다른 곳에서 이 대화를 닫았습니까?")).toBeNull();
+  fireEvent.compositionEnd(input);
+  fireEvent.click(button("시작"));
+  await screen.findByText("다른 곳에서 이 대화를 닫았습니까?");
+  fireEvent.click(button("취소"));
+  expect(wire.requests("agents.start")).toHaveLength(0);
+  fireEvent.click(button("시작"));
+  fireEvent.click(await screen.findByRole("button", { name: "닫았습니다. 이어서 하기" }));
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  expect(wire.request("agents.start").params).toMatchObject({ target: { kind: "past", task: "c", alone: true } });
+});

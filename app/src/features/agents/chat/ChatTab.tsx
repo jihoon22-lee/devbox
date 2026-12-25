@@ -32,10 +32,12 @@ function GoToFound({ feed }: { feed: Feed }): null {
 /** `whole`: a task that went on in a terminal is no conversation any more, and what it was can only be read. */
 export function ChatTab({
   task: whole,
+  onMoved,
   focusRequest,
   popout,
 }: {
   task: AgentTask;
+  onMoved?: () => void;
   focusRequest?: number;
   popout?: boolean;
 }): ReactNode {
@@ -73,7 +75,7 @@ export function ChatTab({
           <ToComposerContext.Provider value={toComposer}>
             {/* Whatever stands here gives way: the writing box under it is always in view. */}
             <div className={s.upper}>
-              <ChatHeader feed={feed} task={task} popout={popout} />
+              <ChatHeader onMoved={onMoved} feed={feed} task={task} popout={popout} />
               <RequestedLine feed={feed} />
               <GoToFound feed={feed} />
               <OpenedContext.Provider value={openedOf(task.id)}>

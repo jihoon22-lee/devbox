@@ -22,6 +22,7 @@ export function MoreFields({
   line,
   settings,
   missing,
+  sending,
 }: {
   draft: StartDraft;
   onChange: (patch: Partial<StartDraft>) => void;
@@ -35,10 +36,11 @@ export function MoreFields({
   settings?: ReactNode;
   /** One of them cannot be chosen any more. */
   missing: boolean;
+  sending?: boolean;
 }) {
   const uid = useId();
   const wrong = !!titleProblem || !!branch.problem || missing;
-  const [open, setOpen] = useState(wrong);
+  const [open, setOpen] = useState(wrong || !!draft.past);
   if (wrong && !open) setOpen(true);
   // Opened once per refusal, so the user can close it again.
   const [seen, setSeen] = useState(refusal);
@@ -56,7 +58,8 @@ export function MoreFields({
         <label htmlFor={`${uid}-title`}>제목</label>
         <input
           id={`${uid}-title`}
-          placeholder="비우면 지시문의 첫 줄"
+          placeholder={draft.past ? "비우면 앞의 대화 제목" : "비우면 지시문의 첫 줄"}
+          readOnly={!!draft.past && sending}
           value={draft.title}
           onChange={(event) => onChange({ title: event.target.value })}
           aria-invalid={titleProblem ? true : undefined}

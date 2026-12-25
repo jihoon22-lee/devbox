@@ -9,7 +9,9 @@ import { usePane } from "../../../workbench/pane";
 import { useOptionalProjectData } from "../../projects/ProjectData";
 import { useAgentSummary } from "../AgentData";
 import { PlaceSelect, ToolSelect } from "../AgentFilterBar";
+import { IMPORT } from "../limits";
 import { taskPlace, toolLabel } from "../model";
+import { ImportDialog } from "../past/ImportDialog";
 import { DeleteHistory } from "./DeleteHistory";
 import s from "./History.module.css";
 import { HistoryRow } from "./HistoryRow";
@@ -120,7 +122,8 @@ function Chosen({
   );
 }
 
-export function HistoryPage(): ReactNode {
+export function HistoryPage({ allowImport = IMPORT }: { allowImport?: boolean } = {}): ReactNode {
+  const [importing, setImporting] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const { key: paneKey, focusRequest, holdsFocus } = usePane();
   // In a pane only what the user just asked for brings the focus here: a tab seen again does not.
@@ -167,6 +170,18 @@ export function HistoryPage(): ReactNode {
           onCompositionStart={() => setComposing(true)}
           onCompositionEnd={() => setComposing(false)}
         />
+        {allowImport && (
+          <Button
+            size="sm"
+            onPointerDown={(event) => {
+              if (composing) event.preventDefault();
+            }}
+            onClick={() => !composing && setImporting(true)}
+          >
+            대화 가져오기
+          </Button>
+        )}
+        {allowImport && importing && <ImportDialog onClose={() => setImporting(false)} />}
         <ToolSelect
           value={ask.profile}
           profiles={profiles}

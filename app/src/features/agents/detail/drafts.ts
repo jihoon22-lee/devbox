@@ -196,6 +196,14 @@ function stored(): Stored | undefined {
 function filled<T>(all: Record<string, T>, text: Record<string, string>): Record<string, T> {
   return Object.fromEntries(Object.entries(all).filter(([id]) => text[id]));
 }
+
+/** A reply can arrive before the storage event of a newer edit. */
+export function latestDraft(id: string): string {
+  const here = draftOf(id).text;
+  const shared = stored()?.text[id];
+  if (!shared || shared === here || here.startsWith(shared)) return here;
+  return shared.startsWith(here) ? shared : appendLast(here, shared);
+}
 /** Changes what is stored of one draft and leaves the others as another window may have written them. */
 function store(id: string, { text, marks }: Drafts) {
   const others = stored() ?? { text, marks };
@@ -287,9 +295,8 @@ export const markSending = (key: string, on: boolean) =>
   useSending.setState(({ keys }) => ({ keys: { ...keys, [key]: on } }));
 
 /** Puts a text at the end of the draft: one that did not go or was taken back, or an answer that is quoted. */
-export function putLast(task: string, text: string): void {
+export function putLast(task: string, text: string, now = useDrafts.getState().text[task] ?? ""): void {
   const drafts = useDrafts.getState();
-  const now = drafts.text[task] ?? "";
   // A text on its way leaves the draft soon. The same words at its end are not this text.
   const apart = useSending.getState().keys[task] && now.trim();
   drafts.set(task, apart ? `${now.replace(/\n+$/, "")}\n\n${text}` : appendLast(now, text), true);

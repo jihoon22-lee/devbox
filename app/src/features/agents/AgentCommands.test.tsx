@@ -60,7 +60,7 @@ test("a popout forwards only global commands and shortcuts to the latest handler
   };
   for (const forward of [first, second]) {
     view.rerender(commands(forward));
-    expect(ids()).toEqual([...globals, "chat.stop", past]);
+    expect(ids()).toEqual([...globals, "chat.stop", past, "agents.import"]);
     for (const id of [...globals, past]) act(() => items().get(id)!.run());
     shortcuts();
     const sent = [{ newAgent: null }, "agents.nextWaiting"];
@@ -150,7 +150,7 @@ test("switching to a popout removes task commands atomically and returning resto
   const off = useCommands.subscribe(() => published.push(ids()));
   try {
     view.rerender(commands(forward));
-    const globals = ["agents.new", "agents.nextWaiting", "chat.stop", "agents.history"];
+    const globals = ["agents.new", "agents.nextWaiting", "chat.stop", "agents.history", "agents.import"];
     expect(published).toEqual([globals]);
     data.tasks = [{ ...task("a", "waiting"), title: "변경", profile: "codex" }, task("b", "closed")];
     data.profiles.data = { items: profiles };
@@ -183,7 +183,7 @@ test.each([500, 1000])("one task change publishes one complete list of %i and re
     data.tasks = [task("0", "running", 2), ...data.tasks.slice(1)];
     view.rerender(commands());
     expect(published).toHaveLength(1);
-    expect(published[0]).toBe(count + 34);
+    expect(published[0]).toBe(count + 35);
     expect(before.get("agents.open.0")?.label).toContain("다음 지시 대기");
     expect(items().get("agents.open.0")?.label).toContain("실행 중");
     for (const [id, command] of before) {
@@ -194,7 +194,7 @@ test.each([500, 1000])("one task change publishes one complete list of %i and re
     items().get("agents.open.1")?.run();
     expect(opened()).toBe("1");
     view.unmount();
-    expect(published).toEqual([count + 34, 30]);
+    expect(published).toEqual([count + 35, 30]);
   } finally {
     off();
   }
@@ -247,6 +247,7 @@ test("task order drives keyboard selection, keeping unrelated commands on either
     "agents.nextWaiting",
     "chat.stop",
     "agents.history",
+    "agents.import",
     "agents.open.c",
     "agents.open.a",
     "agents.open.d",
@@ -269,6 +270,7 @@ test("StrictMode keeps the last duplicate and never replaces or removes a newer 
     "agents.nextWaiting",
     "chat.stop",
     "agents.history",
+    "agents.import",
     "agents.open.a",
     "agents.open.b",
   ]);
@@ -344,7 +346,7 @@ test("a new task before the selected terminal action does not change what Enter 
   useCommands.getState().register({ id: "term.new", label: "새 터미널", run: create });
   useCommands.getState().register({ id: "term.popout", label: "터미널을 새 창으로", run: popout });
   const { select, selected } = palette();
-  for (let i = 0; i < 5; i++) select("ArrowDown");
+  for (let i = 0; i < 6; i++) select("ArrowDown");
   expect(selected()).toHaveTextContent("터미널을 새 창으로");
   data.tasks = [task("a")];
   view.rerender(commands());

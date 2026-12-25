@@ -3,14 +3,18 @@ import { type Command, createCommandGroup } from "../../shell/commands";
 import { type Binding, useKeymap } from "../../shell/keymap";
 import { activeSource, type StartSource } from "../../shell/startSource";
 import { useToasts } from "../../ui";
+import { composing } from "../../workbench/input";
 import { activePane } from "../../workbench/layout";
 import { openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
 import { useAgentData } from "./AgentData";
 import { askForRequest } from "./chat/requested";
 import { canStop, stopHere } from "./chat/stop";
+import { IMPORT } from "./limits";
 import { nextWaiting, stateLabel, type ToolProfile, toolLabel } from "./model";
 import { NewTaskDialog } from "./NewTaskDialog";
+import { ImportDialog } from "./past/ImportDialog";
+import { MoveNotices } from "./past/MoveNotices";
 import { agentCursor, useAgentsUi } from "./ui";
 
 interface TaskCommand {
@@ -27,7 +31,9 @@ const look = (id: string) => void openTarget({ kind: "agent", id }, { place: "pr
 
 export function AgentCommands({
   forward,
+  allowImport = IMPORT,
 }: {
+  allowImport?: boolean;
   forward?: (
     request: "agents.nextWaiting" | "agents.history" | { newAgent: StartSource | null } | { agent: string },
   ) => void;
@@ -100,6 +106,17 @@ export function AgentCommands({
     }),
     [forward],
   );
+  const [importing, setImporting] = useState(false);
+  const bring = useMemo<Command>(
+    () => ({
+      id: "agents.import",
+      label: "대화 가져오기",
+      run: () => {
+        if (!composing()) setImporting(true);
+      },
+    }),
+    [],
+  );
   const [group] = useState(createCommandGroup);
   const cache = useRef<TaskCommand[]>([]);
   const profiles = data.profiles.data?.items;
@@ -113,6 +130,7 @@ export function AgentCommands({
       run: binding.run,
     }));
     commands.push(past);
+    if (allowImport) commands.push(bring);
     let index = 0;
     for (const task of forward ? [] : data.tasks) {
       if (task.state === "closed") continue;
@@ -140,8 +158,14 @@ export function AgentCommands({
     }
     cache.current.length = index;
     group.replace(commands);
-  }, [bindings, past, data.tasks, profiles, group, forward]);
+  }, [bindings, past, allowImport, bring, data.tasks, profiles, group, forward]);
   // In a popout the started task belongs to the main window.
   const started = (id: string) => (forward ? forward({ agent: id }) : void openTarget({ kind: "agent", id }));
-  return <NewTaskDialog open={creating} onOpenChange={setCreating} onCreated={started} />;
+  return (
+    <>
+      <MoveNotices />
+      {allowImport && importing && <ImportDialog onClose={() => setImporting(false)} onOpen={started} />}
+      <NewTaskDialog open={creating} onOpenChange={setCreating} onCreated={started} />
+    </>
+  );
 }

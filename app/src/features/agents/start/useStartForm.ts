@@ -3,7 +3,7 @@ import { useRpcSession } from "../../../rpc/RpcProvider";
 import type { StartSource } from "../../../shell/startSource";
 import { scopeOf, useCurrentProject } from "../../projects/store";
 import type { AgentDraft } from "../ui";
-import { type StartDraft, useStartDraft } from "./startDraft";
+import { type StartDraft, sameWriting, useStartDraft } from "./startDraft";
 import { defaultPlace, placeWithoutShell, unknownFolder } from "./startPlace";
 
 export interface Opening {
@@ -57,7 +57,14 @@ export function useStartForm(opening: Opening, replacing: boolean) {
    * number (`of`) is dropped once the draft has another.
    */
   const record = (patch: Partial<StartDraft>, of?: string) => {
-    if (of === undefined || of === latest.current.requestId) set({ ...latest.current, ...patch }, true);
+    if (of !== undefined && of !== latest.current.requestId) return;
+    const before = latest.current;
+    const next = { ...before, ...patch };
+    if (before.past && stored.current && !sameWriting(before)) {
+      // The open form still owns its writing. A reply never owns a newer draft.
+      latest.current = next;
+      setDraft(next);
+    } else set(next, true);
   };
   /** A change of the form: what was sent is no longer what it holds, and a used number is left. */
   const update = (patch: Partial<StartDraft>) => {
@@ -66,12 +73,16 @@ export function useStartForm(opening: Opening, replacing: boolean) {
       setAsking(0);
       setProblem("");
     }
-    record({
-      sent: undefined,
-      sentSettings: undefined,
-      ...(latest.current.reused ? { requestId: crypto.randomUUID(), reused: false } : {}),
-      ...patch,
-    });
+    set(
+      {
+        ...latest.current,
+        sent: undefined,
+        sentSettings: undefined,
+        ...(latest.current.reused ? { requestId: crypto.randomUUID(), reused: false } : {}),
+        ...patch,
+      },
+      true,
+    );
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: [바꾸기] is the user's own change, stored once.
   useEffect(() => {
@@ -99,7 +110,7 @@ export function useStartForm(opening: Opening, replacing: boolean) {
   );
   /** Back to where a form without a draft would start. */
   const reset = () => {
-    useStartDraft.getState().clear();
+    if (!latest.current.past || sameWriting(latest.current)) useStartDraft.getState().clear();
     const next = firstDraft({ source: opening.source });
     set(next.draft, false);
     lookup.current++;

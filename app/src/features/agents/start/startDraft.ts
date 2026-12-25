@@ -8,6 +8,8 @@ import { choose, type KeptChoice, parseChoices, parseSettings } from "./choices"
 /** Everything the new task form holds. */
 export interface StartDraft {
   requestId: string;
+  /** alone means that we must ask, never that the user has agreed. */
+  past?: { task: string; title: string; alone?: boolean };
   kind: "managed" | "directory" | "project" | "worktree";
   /** The folder of a `directory` start. */
   path: string;
@@ -57,6 +59,19 @@ function parseStartDraft(value: unknown): StartDraft | undefined {
   if (![draft.mode, draft.sent].every((way) => [undefined, "cli", "chat"].includes(way as string | undefined))) return;
   // Choices of another shape count as none: what the user wrote is not lost with them.
   const read = { ...(value as StartDraft), note: isNote(draft.note) ? draft.note : undefined };
+  if (read.past !== undefined) {
+    const past = read.past;
+    if (
+      !past ||
+      typeof past.task !== "string" ||
+      typeof past.title !== "string" ||
+      (past.alone !== undefined && typeof past.alone !== "boolean") ||
+      read.kind !== "directory" ||
+      !read.profile ||
+      read.sent === "cli"
+    )
+      return;
+  }
   if (draft.chosen !== undefined) read.chosen = parseChoices(draft.chosen);
   if (draft.sentSettings !== undefined) read.sentSettings = parseSettings(draft.sentSettings);
   const { mode, modeFilled, profile } = read;
@@ -84,6 +99,22 @@ export const useStartDraft = create<{ draft?: StartDraft; save(draft: StartDraft
     },
   ),
 );
+
+/** A late answer must not replace another window's newer writing, even before its storage event. */
+export function sameWriting(sent: StartDraft): boolean {
+  const same = (other?: StartDraft) =>
+    other?.requestId === sent.requestId &&
+    other.prompt === sent.prompt &&
+    other.title === sent.title &&
+    other.profile === sent.profile;
+  if (!same(useStartDraft.getState().draft)) return false;
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    return !saved || same(parseStartDraft(JSON.parse(saved)?.state?.draft));
+  } catch {
+    return true;
+  }
+}
 
 // Another window (a note popout) writes the same key. Only the next opening reads it: an open form
 // holds its own copy.

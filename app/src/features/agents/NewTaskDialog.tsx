@@ -1,13 +1,18 @@
 import { useCallback, useId, useRef } from "react";
+import type { PastReason } from "../../rpc/gen/rpc";
 import { messageFor } from "../../rpc/messages";
 import { useRpcQuery } from "../../rpc/query";
 import { Button, Dialog, Select, TextArea } from "../../ui";
+import { composing } from "../../workbench/input";
 import { ProjectDataBoundary } from "../projects/ProjectData";
 import { usePreferences } from "../settings/preferences";
 import s from "./Agents.module.css";
 import { useBranchName } from "./BranchName";
+import { shown } from "./chat/unseen";
 import { useComposeKeys } from "./detail/useComposeKeys";
-import type { AgentTask } from "./model";
+import { FixedPlace } from "./past/CarryOn";
+import { pastText, toolName } from "./past/carryText";
+import { permissionName } from "./past/terminalRights";
 import { settingsLine } from "./start/chatMode";
 import { choose, type StartChoice } from "./start/choices";
 import { DraftChoice } from "./start/DraftChoice";
@@ -52,7 +57,7 @@ function NewTaskForm({
 }: Props & { opening: Opening; replacing: boolean }) {
   const uid = useId();
   const { draft, problem, update, record, reset } = useStartForm(opening, replacing);
-  const { kind, prompt, title } = draft;
+  const { kind, prompt, title, past } = draft;
   const rules = inProject(kind);
   const instruction = useRef<HTMLTextAreaElement>(null);
   const focusInstruction = useCallback(() => instruction.current?.focus(), []);
@@ -65,12 +70,19 @@ function NewTaskForm({
   };
   const badTitle = titleProblem(title);
   const branch = useBranchName(title, kind === "worktree", draft.branch, (next) => update({ branch: next }));
-  const started = (task: AgentTask) => {
-    onCreated(task.id);
+  const started = (id: string) => {
+    onCreated(id);
     onOpenChange(false);
   };
-  const start = useStart(draft, started, { record, valid: !badTitle && !branch.problem });
+  const start = useStart(draft, (task) => started(task.id), {
+    onHeld: started,
+    record,
+    valid: !badTitle && !branch.problem,
+  });
   const { projects, profiles, project, profile, way, refusal, sending } = start;
+  const ime = useRef(false);
+  const { chat: prior } = start.earlier;
+  const previous = prior?.chosen.permission && permissionName(prior, prior.chosen.permission);
   const options = profiles.data?.items ?? [];
   const prompts = useRpcQuery("projects.prompts", { id: project?.id ?? "" }, { enabled: rules && !!project });
   const keys = useComposeKeys(`${kind}:${draft.projectId}`, start.start);
@@ -103,12 +115,17 @@ function NewTaskForm({
   const error = refusal ?? queryError;
   const message = error && messageFor(error.code, error.detail);
   // Some codes have a title only.
-  const said = message && [message.title, message.action].filter(Boolean).join(" ");
+  const said =
+    refusal?.code === "agents.past_unavailable"
+      ? pastText((refusal.detail as { reason: PastReason }).reason, toolName(prior?.tool ?? profile?.id ?? ""))
+      : message && [message.title, message.action].filter(Boolean).join(" ");
   const folderRefused =
-    kind === "directory" && (refusal?.code === "agents.folder_invalid" || refusal?.code === "agents.folder_private");
+    !past &&
+    kind === "directory" &&
+    (refusal?.code === "agents.folder_invalid" || refusal?.code === "agents.folder_private");
   // [닫기], Esc and a click outside: ignored while the request is in flight, else they also drop a trust check.
   const close = (value: boolean) => {
-    if (!sending) {
+    if (!sending && !(past && (ime.current || composing()))) {
       start.cancel();
       onOpenChange(value);
     }
@@ -118,7 +135,7 @@ function NewTaskForm({
       <Dialog
         open={open}
         onOpenChange={close}
-        title="새 에이전트 작업"
+        title={past ? "이어서 하기" : "새 에이전트 작업"}
         width={560}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
@@ -127,8 +144,10 @@ function NewTaskForm({
         footer={
           <>
             <Button
-              disabled={sending || start.asking}
+              disabled={!past && (sending || start.asking)}
+              aria-disabled={(past && (sending || start.asking)) || undefined}
               onClick={() => {
+                if (sending || start.asking || ime.current) return;
                 start.cancel();
                 start.forget();
                 reset();
@@ -136,10 +155,21 @@ function NewTaskForm({
             >
               비우기
             </Button>
-            <Button disabled={sending} onClick={() => close(false)}>
+            <Button
+              disabled={!past && sending}
+              aria-disabled={(past && sending) || undefined}
+              onClick={() => close(false)}
+            >
               닫기
             </Button>
-            <Button variant="primary" disabled={!start.ready || start.pending || start.asking} onClick={keys.submit}>
+            <Button
+              variant="primary"
+              disabled={!past && (!start.ready || start.pending || start.asking)}
+              aria-disabled={(past && (!start.ready || start.pending || start.asking)) || undefined}
+              onClick={() => {
+                if (!past || (!ime.current && start.ready && !start.pending && !start.asking)) keys.submit();
+              }}
+            >
               {start.pending ? "시작 중…" : "시작"}
             </Button>
           </>
@@ -148,10 +178,17 @@ function NewTaskForm({
         <form
           className={s.form}
           // A browser submits a form with one text field on Enter. Only [시작] and the keys below start.
+          onCompositionStart={() => {
+            ime.current = true;
+          }}
+          onCompositionEnd={() => {
+            ime.current = false;
+          }}
           onSubmit={(event) => event.preventDefault()}
           onKeyDown={(event) => {
             if (
               event.key === "Enter" &&
+              !(past && ime.current) &&
               event.ctrlKey &&
               !event.defaultPrevented &&
               !event.nativeEvent.isComposing &&
@@ -166,53 +203,63 @@ function NewTaskForm({
             }
           }}
         >
-          <div className={s.tool}>
-            <div className={`${s.field} ${s.half}`}>
-              <label htmlFor={`${uid}-tool`}>도구</label>
-              <Select
-                id={`${uid}-tool`}
-                className={s.control}
-                label="도구"
-                value={profile?.id ?? ""}
-                onChange={(id) => {
-                  start.forget();
-                  // The way a task filled is that of its own tool.
-                  update({ profile: id, mode: undefined });
-                }}
+          {past ? (
+            <FixedPlace draft={draft} start={start} />
+          ) : (
+            <>
+              <div className={s.tool}>
+                <div className={`${s.field} ${s.half}`}>
+                  <label htmlFor={`${uid}-tool`}>도구</label>
+                  <Select
+                    id={`${uid}-tool`}
+                    className={s.control}
+                    label="도구"
+                    value={profile?.id ?? ""}
+                    onChange={(id) => {
+                      start.forget();
+                      // The way a task filled is that of its own tool.
+                      update({ profile: id, mode: undefined });
+                    }}
+                    disabled={sending}
+                    options={options.map((p) => ({ value: p.id, label: p.label }))}
+                  />
+                </div>
+                {profiles.data && (
+                  <PresetMenu
+                    profiles={options}
+                    values={profile && mode && { profile: profile.id, mode, settings: way.settings ?? {} }}
+                    disabled={sending}
+                    onPick={(preset) => pick({ ...EMPTY, ...preset.settings, mode: preset.mode }, preset.profile)}
+                  />
+                )}
+              </div>
+              {profile && (
+                <ModeField state={way} profile={profile} disabled={sending} onPick={(mode) => pick({ mode })} />
+              )}
+              {profiles.data?.items.length === 0 && (
+                <p>사용할 도구가 없습니다. 설정에서 에이전트 도구를 확인해 주세요.</p>
+              )}
+              <LocationField
+                draft={draft}
+                onChange={change}
                 disabled={sending}
-                options={options.map((p) => ({ value: p.id, label: p.label }))}
+                problem={problem}
+                refused={folderRefused ? (said ?? undefined) : undefined}
+                draftProject={opening.stored?.projectId ?? opening.filled?.projectId ?? null}
+                onFolderChosen={focusInstruction}
               />
-            </div>
-            {profiles.data && (
-              <PresetMenu
-                profiles={options}
-                values={profile && mode && { profile: profile.id, mode, settings: way.settings ?? {} }}
-                disabled={sending}
-                onPick={(preset) => pick({ ...EMPTY, ...preset.settings, mode: preset.mode }, preset.profile)}
-              />
-            )}
-          </div>
-          {profile && <ModeField state={way} profile={profile} disabled={sending} onPick={(mode) => pick({ mode })} />}
-          {profiles.data?.items.length === 0 && <p>사용할 도구가 없습니다. 설정에서 에이전트 도구를 확인해 주세요.</p>}
-          <LocationField
-            draft={draft}
-            onChange={change}
-            disabled={sending}
-            problem={problem}
-            refused={folderRefused ? (said ?? undefined) : undefined}
-            draftProject={opening.stored?.projectId ?? opening.filled?.projectId ?? null}
-            onFolderChosen={focusInstruction}
-          />
-          {rules && (
-            <TemplateButtons
-              templates={prompts.data?.items ?? []}
-              disabled={!project || sending}
-              title={title}
-              baseBranch={kind === "worktree" ? draft.baseBranch : ""}
-              branch={branch.send}
-              project={project?.name ?? ""}
-              onFill={(next) => update({ prompt: next, truncated: undefined, note: undefined })}
-            />
+              {rules && (
+                <TemplateButtons
+                  templates={prompts.data?.items ?? []}
+                  disabled={!project || sending}
+                  title={title}
+                  baseBranch={kind === "worktree" ? draft.baseBranch : ""}
+                  branch={branch.send}
+                  project={project?.name ?? ""}
+                  onFill={(next) => update({ prompt: next, truncated: undefined, note: undefined })}
+                />
+              )}
+            </>
           )}
           <NoteNotice draft={draft} onShowEnd={showEnd} />
           <div className={s.field}>
@@ -223,6 +270,7 @@ function NewTaskForm({
               id={`${uid}-prompt`}
               className={s.control}
               aria-describedby={`${uid}-prompt-help`}
+              readOnly={!!past && sending}
               value={prompt}
               onChange={(event) => update({ prompt: event.target.value })}
               maxRows={10}
@@ -254,13 +302,27 @@ function NewTaskForm({
                 />
               )
             }
+            sending={sending}
             missing={!!way.missing}
           />
+          {past && previous && <p>앞의 대화에서는 {previous}이었습니다.</p>}
           {(!profiles.data || (rules && !projects.data)) && !queryError && (
             <p role="status">프로젝트와 도구를 불러오는 중…</p>
           )}
           {start.notice && <p role="alert">{start.notice}</p>}
-          {!folderRefused && said && <p role="alert">{refusal?.code === "connection_lost" ? LOST : said}</p>}
+          {!folderRefused && said && (
+            <p role="alert">{refusal?.code === "connection_lost" ? LOST : past ? shown(said) : said}</p>
+          )}
+          {past && said && (
+            <Button
+              aria-disabled={sending || undefined}
+              onClick={() => {
+                if (!sending && !ime.current) profiles.error ? void profiles.refetch() : start.start();
+              }}
+            >
+              다시 시도
+            </Button>
+          )}
         </form>
       </Dialog>
       {start.dialogs}

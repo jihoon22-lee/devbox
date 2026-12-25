@@ -1,6 +1,7 @@
 import type { AgentsError } from "../../../rpc/gen/rpc";
 import { AskDialog } from "./AskDialog";
 import s from "./Chat.module.css";
+import { shown } from "./unseen";
 
 /** What would end with the tool, before it does. */
 export function StillRunningDialog({
@@ -31,7 +32,7 @@ export function StillRunningDialog({
       <ul className={s.text}>
         {detail.items.map((item, index) => (
           // By place: two of the same command are two lines, and the list is replaced as a whole.
-          <li key={index}>{item}</li>
+          <li key={index}>{shown(item)}</li>
         ))}
       </ul>
       {more > 0 && <p>외 {more}개</p>}

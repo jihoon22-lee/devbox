@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { AgentTask } from "../model";
+import { ToTerminal } from "../past/ToTerminal";
 import s from "./Chat.module.css";
 import { ContextMeter } from "./ContextMeter";
 import { FolderLine } from "./FolderLine";
@@ -10,7 +11,17 @@ import { useConfigure } from "./useConfigure";
 import { useConversation } from "./useFeed";
 
 /** What the tool of a conversation works with. */
-export function ChatHeader({ feed, task, popout }: { feed: Feed; task: AgentTask; popout?: boolean }): ReactNode {
+export function ChatHeader({
+  feed,
+  task,
+  popout,
+  onMoved,
+}: {
+  feed: Feed;
+  task: AgentTask;
+  popout?: boolean;
+  onMoved?: () => void;
+}): ReactNode {
   const known = useConversation(feed, () => true);
   const { refusal } = useConfigure(feed, task);
   if (!known) return null;
@@ -22,6 +33,7 @@ export function ChatHeader({ feed, task, popout }: { feed: Feed; task: AgentTask
           <SettingPicker feed={feed} task={task} setting="effort" />
           <SettingPicker feed={feed} task={task} setting="permission" />
         </div>
+        {task.state !== "closed" && <ToTerminal feed={feed} task={task} onMoved={onMoved} />}
         <ContextMeter feed={feed} task={task} />
         <FolderLine feed={feed} task={task} popout={popout} />
       </div>

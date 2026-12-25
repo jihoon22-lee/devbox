@@ -7,6 +7,8 @@ export const MASK_BYTES = 256 * 1024;
 /** Quotes beside one draft. Only the app counts them. */
 export const QUOTES = 20;
 
+export const IMPORT = true;
+
 /** Characters of what is looked for in past conversations. */
 export const SEARCH_CHARS = 200;
 /** Tasks of one request to delete, and of one question which of them were deleted. */

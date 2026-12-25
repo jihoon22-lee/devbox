@@ -9,6 +9,7 @@ import { openTarget } from "../../../workbench/open";
 import { DeleteMenu } from "../history/DeleteHistory";
 import { closedText, inOneLine } from "../history/historyText";
 import { type AgentTask, isChat } from "../model";
+import { CarryOn } from "../past/CarryOn";
 import s from "./Chat.module.css";
 
 function Linked({ label, task }: { label: string; task: TaskRef }) {
@@ -24,7 +25,7 @@ function Linked({ label, task }: { label: string; task: TaskRef }) {
 
 /** In the place of the writing box of a conversation that is over: when it ended, and what goes before and after it. */
 export function PastBar({ task }: { task: AgentTask }): ReactNode {
-  const { data, error, refetch } = useRpcQuery("agents.past", { id: task.id });
+  const { data, error, refetch, isFetching } = useRpcQuery("agents.past", { id: task.id });
   return (
     <div role="group" aria-label="지난 대화" className={s.past}>
       <p>{closedText(task.closedMs ?? task.updatedMs)}에 끝낸 대화입니다. 읽기만 할 수 있습니다.</p>
@@ -40,6 +41,7 @@ export function PastBar({ task }: { task: AgentTask }): ReactNode {
         <Linked key={after.id} label="이어서 한 작업" task={after} />
       ))}
       {data?.before && <Linked label="앞의 작업" task={data.before} />}
+      {data && !isFetching && !error && <CarryOn task={task} carryOn={data.carryOn} />}
       {/* The header of a task that ended in a terminal has it. */}
       {isChat(task) && <DeleteMenu task={task} />}
     </div>

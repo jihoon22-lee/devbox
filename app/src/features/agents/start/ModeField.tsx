@@ -9,6 +9,7 @@ import { Button } from "../../../ui";
 import s from "../Agents.module.css";
 import { AcpCommand } from "../chat/AcpCommand";
 import { PI_UNASKED } from "../chat/toolText";
+import { shown } from "../chat/unseen";
 import { blocksStart, firstMode, limitsRights, type Ready, rightsText } from "./chatMode";
 import {
   choiceOf,
@@ -37,9 +38,9 @@ export function useStartMode(selected: ToolProfile | undefined, draft: StartDraf
   const tool = profile ?? "";
   const place = placeOf(draft);
   // Read once for a place and a tool: a start in another window changes nothing in an open form.
-  const last = useMemo(() => lastChoice(place, tool), [place, tool]);
+  const last = useMemo(() => (draft.past ? {} : lastChoice(place, tool)), [place, tool, draft.past]);
   const kept = sent ? { ...draft.sentSettings, mode: sent } : choiceOf(draft, tool, support, last);
-  const mode = !sent && support?.state === "terminal" ? "cli" : (kept.mode ?? firstMode(support, failed));
+  const mode = draft.past ? "chat" : !sent && support?.state === "terminal" ? "cli" : (kept.mode ?? firstMode(support, failed));
   const choice: StartChoice = { ...kept, ...(mode && { mode }) };
   const settings = settingsOf(choice);
   // A terminal needs no answer of the tool's, and a conversation that was chosen here only for its values.
@@ -148,13 +149,15 @@ function Dropped({ support, profile }: { support: Ready; profile: ToolProfile })
   return (
     <>
       {!ignored && <p>명령에서 쓰이지 않는 선택지를 알아내지 못했습니다.</p>}
-      {!!ignored?.length && <p>명령의 {ignored.map((option) => option.name).join(", ")}은 대화에서 쓰이지 않습니다.</p>}
+      {!!ignored?.length && (
+        <p>명령의 {ignored.map((option) => shown(option.name)).join(", ")}은 대화에서 쓰이지 않습니다.</p>
+      )}
       {profile.hooks !== "pi" && rights && <p>{rights}</p>}
     </>
   );
 }
 
-function Answer({
+export function Answer({
   support,
   error,
   mode,
@@ -165,8 +168,8 @@ function Answer({
   mode?: AgentMode;
   profile: ToolProfile;
 }) {
-  const tool = profile.label;
-  if (error) return <p>{messageText(error.code, error.detail, error.diagnosticId)}</p>;
+  const tool = shown(profile.label);
+  if (error) return <p>{shown(messageText(error.code, error.detail, error.diagnosticId))}</p>;
   if (!support) return <p>도구를 확인하는 중…</p>;
   if (support.state === "ready")
     return (
@@ -178,7 +181,7 @@ function Answer({
   return (
     <>
       <p>{supportText(support, tool, "[다시 확인]을 누르세요")}</p>
-      {support.state === "failed" && <p className={s.said}>{support.message}</p>}
+      {support.state === "failed" && <p className={s.said}>{shown(support.message)}</p>}
     </>
   );
 }
@@ -187,13 +190,13 @@ function Answer({
 export function supportText(support: Exclude<ChatSupport, Ready>, tool: string, again: string): string {
   switch (support.state) {
     case "terminal":
-      return support.message;
+      return shown(support.message);
     case "unsupported":
       return `${tool}는 아직 터미널로만 시작할 수 있습니다.`;
     case "missing":
-      return messageText("agents.tool_missing", { command: support.command });
+      return messageText("agents.tool_missing", { command: shown(support.command) });
     case "old":
-      return `대화에는 ${tool} ${support.needs} 이상이 필요합니다.${support.version ? ` 지금은 ${support.version}입니다.` : ""}`;
+      return `대화에는 ${tool} ${shown(support.needs)} 이상이 필요합니다.${support.version ? ` 지금은 ${shown(support.version)}입니다.` : ""}`;
     case "signIn":
       return `${tool}에 로그인하지 않았습니다. 터미널에서 로그인한 뒤 ${again}.`;
     case "failed":

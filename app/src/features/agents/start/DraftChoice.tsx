@@ -19,7 +19,7 @@ export function DraftChoice({
     const { draft, source } = useAgentsUi.getState();
     return { filled: draft, source: source ?? null, stored: useStartDraft.getState().draft };
   });
-  const conflicts = !!asked.filled && !!asked.stored?.prompt.trim();
+  const conflicts = !!asked.filled && !!asked.stored && (!!asked.filled.past || !!asked.stored.prompt.trim());
   const [choice, setChoice] = useState<"keep" | "replace">();
   if (conflicts && !choice)
     return (

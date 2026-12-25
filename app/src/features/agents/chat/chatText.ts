@@ -146,6 +146,7 @@ export function statusText(
       case 6:
         return "Devbox가 이 대화의 도구와 통신하지 못합니다. 내용은 볼 수 있습니다. [재연결]하면 그 도구를 끝내고 이 대화를 이어서 엽니다.";
       case 7:
+        if (chat?.waitsTool) return "Codex가 대화를 놓아주기를 기다립니다";
         return at.preparing ? "준비 명령을 실행하는 중…" : "대화를 여는 중…";
       case 8:
         return "도구가 중단에 답하지 않습니다.";
