@@ -1,6 +1,6 @@
 /** The three views of a note, with the real daemon: a change of view moves nothing and writes nothing. */
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { EditorView } from "@codemirror/view";
 import type { Page } from "@playwright/test";
@@ -57,6 +57,10 @@ async function open(page: Page, stack: { gatewayUrl: string }, path: string) {
     `/notes?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom&path=${encodeURIComponent(path)}`,
   );
   await expect(editor(page)).toHaveAttribute("aria-readonly", "false", { timeout: 15_000 });
+  await installLook(page);
+}
+
+async function installLook(page: Page) {
   await page.evaluate(async (path) => {
     const { activeEditors } = (await import(/* @vite-ignore */ path)) as { activeEditors: Map<string, EditorView> };
     // New sizes are told right before a frame is painted, those of elements further in last.
@@ -281,8 +285,51 @@ test("one line break is a new line in every view and in the split", async ({ pag
   }
 });
 
-test("looking at a note in every view leaves its file as it is", async ({ page, stack }) => {
+/** Visit each replacement, including the ones at the start of the file with no preceding line. */
+async function arrows(page: Page, path: string) {
+  const content = editor(page);
+  const tables = content.locator(".cm-note-grid table");
+  if (path === "tables.md") await expect(tables.first()).toBeVisible();
+  for (const table of await tables.all()) {
+    const cells = table.getByRole("textbox");
+    await cells.first().focus();
+    await page.keyboard.press("Shift+F10");
+    const menu = page.getByRole("menu", { name: "표 메뉴" });
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    for (const cell of await cells.all()) {
+      await expect(cell).toBeFocused();
+      await page.keyboard.press("End");
+      await page.keyboard.press("ArrowRight");
+    }
+    await page.keyboard.press("Escape");
+  }
+  const positions = await page.evaluate(() => {
+    const view = look.view();
+    const blocks = view.contentDOM.querySelectorAll(
+      ".cm-note-picture,.cm-note-diagram,.cm-note-database,.cm-note-properties",
+    );
+    return Array.from(blocks, (block) => view.posAtDOM(block));
+  });
+  for (const at of positions) {
+    await page.evaluate((at) => {
+      const view = look.view();
+      view.focus();
+      view.dispatch({ selection: { anchor: Math.max(at - 1, 0) }, scrollIntoView: true });
+    }, at);
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowDown");
+  }
+}
+
+test("looking changes nothing", async ({ page, stack }) => {
   test.slow();
+  const external: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.protocol !== "data:" && url.hostname !== "127.0.0.1") external.push(url.origin);
+  });
   const awkward = resolve("../crates/notes/tests/fixtures/awkward");
   const notes = new Map<string, string | Buffer>(
     readdirSync(awkward)
@@ -298,16 +345,106 @@ test("looking at a note in every view leaves its file as it is", async ({ page, 
   });
   const files = [...notes].map(([path, text]) => write(stack, path, text));
   const before = files.map(print);
+  const data = join(stack.home, "data", "devbox", stack.instance);
+  const journals = join(data, "journals");
+  expect(existsSync(join(data, "devbox.db"))).toBe(true);
   await open(page, stack, "empty.md");
+  await page.setViewportSize({ width: 1280, height: 900 });
   for (const path of notes.keys()) {
     await go(page, path, "preview");
-    await choose(page, "편집");
     await expect(editor(page)).toHaveAttribute("aria-readonly", "false", { timeout: 15_000 });
-    await change(page, "원문", "읽기", "편집");
+    await expect(button(page, "편집")).toHaveAttribute("aria-pressed", "true");
+    const fold = editor(page).locator(".cm-note-fold");
+    if (path === "mixed.md" || path === "callouts.md") await expect(fold.first()).toBeAttached();
+    for (const control of await fold.all()) {
+      const expanded = await control.getAttribute("aria-expanded");
+      await control.click();
+      await expect(control).toHaveAttribute("aria-expanded", String(expanded !== "true"));
+      await control.click();
+      await expect(control).toHaveAttribute("aria-expanded", String(expanded === "true"));
+    }
+    await arrows(page, path);
+    if (path === "mixed.md") {
+      const line = editor(page).locator(".cm-line", { hasText: "한글 문단" });
+      await line.click();
+      await page.keyboard.press("ContextMenu");
+      const menu = page.getByRole("menu", { name: "블록 메뉴" });
+      await expect(menu).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(menu).toBeHidden();
+      await line.hover();
+      await page.getByTitle("블록 넣기").click();
+      const list = page.getByRole("listbox", { name: "넣을 블록" });
+      await expect(list).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(list).toBeHidden();
+    }
+    const outline = page.getByRole("navigation", { name: "목차" });
+    await expect(outline.getByRole("heading")).toHaveText(/^목차 \d+$/);
+    const last = outline.getByRole("button").last();
+    if (await last.count()) await last.click();
+    await page.getByRole("button", { name: "넓게 보기" }).click();
+    await editor(page).evaluate((el) => {
+      const pane = el.closest("article")!;
+      pane.style.width = "480px";
+      if (pane.clientWidth !== 480) throw new Error("Unexpected pane width");
+    });
+    await change(page, "원문");
+    await page.evaluate(() => {
+      const { scrollDOM } = look.view();
+      scrollDOM.scrollTop = scrollDOM.scrollHeight;
+    });
+    await change(page, "읽기");
+    await reading(page).evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await change(page, "편집");
+    await expect(page.getByRole("status", { name: "저장 상태" })).toHaveAttribute("data-state", "Clean");
+    expect(existsSync(journals) ? readdirSync(journals) : [], path).toEqual([]);
+    // Reload this path even when the tab was opened as a preview.
+    await page.evaluate((path) => {
+      const url = new URL(location.href);
+      url.searchParams.set("path", path);
+      history.replaceState(history.state, "", url);
+    }, path);
+    await page.reload();
+    await expect(
+      page.locator(`[data-pane-target*="${path}"]`).getByRole("textbox", { name: "노트 편집기" }),
+    ).toHaveAttribute("aria-readonly", "false", { timeout: 15_000 });
+    await installLook(page);
   }
-  // A change would be saved a second after it.
-  await page.waitForTimeout(1500);
   expect(files.map(print)).toEqual(before);
+  expect(existsSync(journals) ? readdirSync(journals) : []).toEqual([]);
+  expect(external).toEqual([]);
+});
+
+test("the size limit", async ({ page, stack }) => {
+  const limit = 2 * 1024 * 1024;
+  const text = "word ".repeat(200) + "\n\n";
+  const body = text.repeat(Math.ceil(limit / text.length)).slice(0, limit - 64);
+  const file = write(stack, "limit.md", body);
+  write(stack, "over.md", body + "x".repeat(65));
+  await open(page, stack, "limit.md");
+  await expect(button(page, "편집")).toHaveAttribute("aria-pressed", "true");
+  const status = page.getByRole("status", { name: "저장 상태" });
+  await editor(page).focus();
+  await page.keyboard.type("0123456789");
+  const ten = "0123456789" + body;
+  await expect(status).toContainText("저장됨", { timeout: 10_000 });
+  expect(readFileSync(file, "utf8") === ten).toBe(true);
+  const extra = "z".repeat(55);
+  await page.keyboard.insertText(extra);
+  await expect(status).toHaveText("저장 실패", { timeout: 10_000 });
+  await expect(page.getByText("문서가 허용 크기를 넘었습니다.", { exact: false })).toBeVisible();
+  expect((await held(page)).text === "0123456789" + extra + body).toBe(true);
+  expect(readFileSync(file, "utf8") === ten).toBe(true);
+  await page.keyboard.press("Backspace");
+  await expect(status).toContainText("저장됨", { timeout: 10_000 });
+  expect(readFileSync(file, "utf8") === "0123456789" + extra.slice(1) + body).toBe(true);
+  await go(page, "over.md");
+  await expect(page.getByText("노트가 2 MiB를 넘어 읽기 전용으로 엽니다.")).toBeVisible();
+  for (const mode of ["편집", "원문", "읽기"] as const) await expect(button(page, mode)).toBeDisabled();
+  await expect(editor(page)).toHaveAttribute("aria-readonly", "true");
 });
 
 test("a pressed box changes one letter of the file, with its byte order mark and line ends", async ({
