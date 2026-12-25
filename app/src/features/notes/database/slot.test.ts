@@ -56,3 +56,23 @@ test("unknown focus destinations wait one frame and keep listening after an inte
     outside.remove();
   }
 });
+
+test("the editor restores scroll after putting its detached widget into the document", async () => {
+  const slot = createSlot();
+  const read = document.body.appendChild(document.createElement("div"));
+  const editor = document.createElement("div");
+  const release = slot.claim(read, "read", vi.fn());
+  const connected: boolean[] = [];
+  slot.host.addEventListener("db-placed", () => connected.push(slot.host.isConnected));
+  const done = slot.claim(editor, "editor", vi.fn());
+  document.body.append(editor);
+  try {
+    await Promise.resolve();
+    expect(connected).toEqual([true]);
+  } finally {
+    done();
+    release();
+    editor.remove();
+    read.remove();
+  }
+});

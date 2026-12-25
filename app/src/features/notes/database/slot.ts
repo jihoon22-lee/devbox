@@ -30,7 +30,13 @@ export function createSlot(start?: () => void): DatabaseSlot {
     if (!owner) return;
     owner.told(false);
     owner.box.append(host);
-    host.dispatchEvent(new Event("db-placed"));
+    // CodeMirror claims the host while drawing a detached widget. Scroll offsets
+    // assigned before the widget gets a layout box are lost in Chromium.
+    const notify = () => {
+      if (owner === next && host.isConnected) host.dispatchEvent(new Event("db-placed"));
+    };
+    if (host.isConnected) notify();
+    else queueMicrotask(notify);
     if (!placed) {
       placed = true;
       start?.();

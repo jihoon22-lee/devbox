@@ -18,12 +18,22 @@ function idOf(source: string): string | null {
 const controls = "button,input,textarea,select,a[href],[tabindex],[contenteditable=true]";
 function stops(root: HTMLElement) {
   return Array.from(root.querySelectorAll<HTMLElement>(controls)).filter(
-    (el) => el.tabIndex >= 0 && !el.matches(":disabled") && !el.closest("[inert]") && el.getClientRects().length,
+    (el) =>
+      el.tabIndex >= 0 &&
+      !el.matches(":disabled") &&
+      !el.closest("[inert]") &&
+      el.getClientRects().length &&
+      getComputedStyle(el).visibility === "visible",
   );
 }
 
+// The host moves between wrappers. Returning to an input must not jump to the selected row.
+const inputs = new WeakMap<HTMLElement, HTMLElement>();
 function focus(dom: HTMLElement, reveal = true) {
+  const host = dom.querySelector<HTMLElement>("[data-database-host]");
+  const input = !reveal && host ? inputs.get(host) : undefined;
   const target =
+    (input && host?.contains(input) && !input.matches(":disabled") ? input : undefined) ??
     dom.querySelector<HTMLElement>('[role="gridcell"][aria-selected="true"]') ??
     dom.querySelector<HTMLElement>('[data-board-card] button[tabindex="0"]') ??
     dom.querySelector<HTMLElement>("[data-database-host] button") ??
@@ -123,6 +133,13 @@ function mount(view: EditorView, dom: HTMLElement) {
   });
   const resize = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => view.requestMeasure()) : undefined;
   resize?.observe(dom);
+  const rememberInput = on<FocusEvent>(view, dom, "focusin", (event) => {
+    const box = host?.database.host;
+    const target = event.target;
+    if (!box || !(target instanceof HTMLElement) || !box.contains(target)) return;
+    if (target.matches("input,textarea,select,[contenteditable=true]")) inputs.set(box, target);
+    else inputs.delete(box);
+  });
   bindFocus(
     view,
     dom,
@@ -136,6 +153,7 @@ function mount(view: EditorView, dom: HTMLElement) {
     if (!event.isComposing && event.keyCode !== 229 && !composing(view) && !heldSinceComposing(view)) run();
   }
   const off = [
+    rememberInput,
     // Focusing the notice must not collapse the search match that it opens.
     on(view, button, "focusin", (event) => event.stopPropagation()),
     on(view, button, "mousedown", (event) => event.preventDefault()),

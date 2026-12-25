@@ -159,7 +159,7 @@ test("keyboard focus on the source button preserves a reversed match", () => {
   }
 });
 
-function mounted() {
+function mounted(text = doc) {
   const database = createSlot();
   const source = vi.fn();
   const first = database.host.appendChild(document.createElement("button"));
@@ -174,8 +174,8 @@ function mounted() {
     say() {},
     menu() {},
   };
-  const state = EditorState.create({ doc, extensions: [language, history(), noteHost.of(host), editLayer] });
-  ensureSyntaxTree(state, doc.length, 5000);
+  const state = EditorState.create({ doc: text, extensions: [language, history(), noteHost.of(host), editLayer] });
+  ensureSyntaxTree(state, text.length, 5000);
   const view = new EditorView({ state: state.update({}).state, parent: document.body });
   return { view, first, source, database };
 }
@@ -268,5 +268,40 @@ test("a composition arriving without a preparatory key keeps its text outside ei
     const tr = make(at).update({ changes: { from: at, insert: "한" }, userEvent: "input.type.compose.start" });
     expect(tr.newDoc.toString()).toBe(doc.replace(db, at === from ? "한\n\n" + db : db + "\n\n한"));
     expect(tr.newSelection.main.head).toBe(tr.newDoc.toString().indexOf("한") + 1);
+  }
+});
+
+test("Tab past the last database skips a hidden splitter with layout boxes", () => {
+  const { view, first } = mounted(db);
+  const splitter = document.body.appendChild(document.createElement("div"));
+  splitter.tabIndex = 0;
+  splitter.style.visibility = "hidden";
+  const next = document.body.appendChild(document.createElement("button"));
+  next.getClientRects = splitter.getClientRects = () => [new DOMRect()] as unknown as DOMRectList;
+  try {
+    first.focus();
+    first.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(next);
+  } finally {
+    view.destroy();
+    splitter.remove();
+    next.remove();
+  }
+});
+test("returning to the database restores its held input before the offscreen selected cell", async () => {
+  const { view, database } = mounted();
+  const cell = database.host.appendChild(document.createElement("div"));
+  cell.tabIndex = 0;
+  cell.setAttribute("role", "gridcell");
+  cell.setAttribute("aria-selected", "true");
+  const input = database.host.appendChild(document.createElement("input"));
+  try {
+    input.focus();
+    await Promise.resolve();
+    view.focus();
+    await Promise.resolve();
+    expect(document.activeElement).toBe(input);
+  } finally {
+    view.destroy();
   }
 });
