@@ -40,7 +40,7 @@ impl RuntimeService {
                 let mut rows = query.query(rusqlite::params![owner.key(), id, worktree])?;
                 let mut candidates = Vec::new();
                 while let Some(row) = rows.next()? {
-                    let Some(run) = run_store::readable(row)? else {
+                    let Some(run) = run_store::decode(tx, row)? else {
                         return Ok(Err(RuntimeError::RunUnreadable { id: row.get("id")? }));
                     };
                     candidates.push(run);

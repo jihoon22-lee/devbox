@@ -143,9 +143,13 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_runtime::RuntimeSummary, _, _>(|s, _, p| async move {
             s.runs.summary(p).await
         })
-        .register::<devbox_runtime::RuntimeRuns, _, _>(
-            |s, _, p| async move { s.runs.runs(p).await },
-        )
+        .register::<devbox_runtime::RuntimeRuns, _, _>(|s, _, p| async move {
+            if crate::older_client::OLDER.try_with(|v| *v).unwrap_or(false) {
+                s.runs.project_runs(p).await
+            } else {
+                s.runs.runs(p).await
+            }
+        })
         .register::<devbox_runtime::RuntimeList, _, _>(
             |s, _, p| async move { s.runs.list(p).await },
         )

@@ -386,15 +386,15 @@ async fn every_run_query_uses_its_index() {
     .collect::<Vec<_>>();
     for after in [false, true] {
         queries.push((
-            run_index::list_sql(false, false, after),
+            run_index::list_sql(false, false, after, false),
             "runtime_runs_started",
         ));
         queries.push((
-            run_index::list_sql(true, false, after),
+            run_index::list_sql(true, false, after, false),
             "runtime_runs_owner",
         ));
         queries.push((
-            run_index::list_sql(true, true, after),
+            run_index::list_sql(true, true, after, false),
             "runtime_runs_definition (owner=? AND def_id=?",
         ));
     }
@@ -532,7 +532,7 @@ async fn schema_5_keeps_every_run_and_an_older_daemon_refuses() {
                 let mut valid = stored("good", "p", "task", 10);
                 valid.run.state = RunState::Running;
                 run_store::put(tx, &valid)?;
-                crate::schedule_store::establish(tx, "p", "nightly", "{}", 10, "stamp", false)?;
+                crate::schedule_store::establish(tx, &RunOwner::of(Some("p")), "nightly", "{}", 10, "stamp", false)?;
                 Ok(())
             })
             .await
@@ -542,9 +542,9 @@ async fn schema_5_keeps_every_run_and_an_older_daemon_refuses() {
                     run_store::reconcile_candidate_ids(tx, &Default::default())?,
                     ["good"]
                 );
-                assert!(crate::schedule_store::state(tx, "p", "nightly")?.is_some());
+                assert!(crate::schedule_store::state(tx, &RunOwner::of(Some("p")), "nightly")?.is_some());
                 assert_eq!(run_store::live_runs(tx)?.len(), 1);
-                assert!(run_store::problem_history(tx, "p")?.is_empty());
+                assert!(run_store::problem_history(tx, &RunOwner::of(Some("p")))?.is_empty());
                 Ok(())
             })
             .await
@@ -568,35 +568,5 @@ async fn schema_5_keeps_every_run_and_an_older_daemon_refuses() {
     }
 }
 
-#[tokio::test]
-async fn review_history_skips_consecutive_bad_rows_and_reports_a_scan_limit() {
-    let f = Fixture::new().await;
-    let mut row = stored("older", &f.project, "check", 1);
-    row.run.kind = RunKind::AgentTest;
-    row.run.agent_id = Some("agent".into());
-    put(&f.db, vec![row]).await;
-    let project = f.project.clone();
-    f.db.write(move |tx| {
-        for (id, body) in [
-            ("bad", "{"),
-            ("bad2", r#"{"run":{"kind":"agentTest","agentId":"agent"}}"#),
-            ("bad3", "{}"),
-        ] {
-            tx.execute(
-                "INSERT INTO runtime_runs VALUES(?1,?2,2,?3)",
-                (id, &project, body),
-            )?;
-        }
-        Ok(())
-    })
-    .await
-    .expect("rows");
-    for query in [json!({"limit":1}), json!({"limit":1,"agentId":"agent"})] {
-        assert_eq!(ids(&call(&f.runs, query).await.expect("page")), ["older"]);
-    }
-    let project = f.project.clone();
-    f.db.write(move |tx| {
-        tx.execute("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1024) INSERT INTO runtime_runs SELECT 'bad-'||i,?1,3,'{' FROM n",[project])
-    }).await.expect("bad rows");
-    assert!(call(&f.runs, json!({"limit":1})).await.is_err());
-}
+#[path = "run_history_tests.rs"]
+mod history;

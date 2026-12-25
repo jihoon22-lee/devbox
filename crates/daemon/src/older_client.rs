@@ -2,6 +2,10 @@
 //! It reads a whole list at once, so one item of a shape it does not know fails all of it.
 use serde_json::{Value, value::RawValue};
 
+// Queries run directly in the connection task. Limit the compatibility
+// selection to that request, including when other clients share this daemon.
+tokio::task_local!(pub(crate) static OLDER: bool);
+
 /// Differs from the daemon's version and precedes 1.1. An unreadable version counts as older.
 pub(crate) fn is_older(version: &str, daemon: &str) -> bool {
     if version == daemon {

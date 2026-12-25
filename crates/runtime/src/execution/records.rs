@@ -114,6 +114,13 @@ impl RuntimeService {
         })
     }
     pub async fn runs(&self, p: RunsQuery) -> R<RunsResult> {
+        self.list_runs(p, false).await
+    }
+    /// Old clients require a project on every row, before applying the limit.
+    pub async fn project_runs(&self, p: RunsQuery) -> R<RunsResult> {
+        self.list_runs(p, true).await
+    }
+    async fn list_runs(&self, p: RunsQuery, projects_only: bool) -> R<RunsResult> {
         let owner = crate::owner::requested(p.owner, p.project_id)?;
         if p.def_id.is_some() && owner.is_none() {
             return Err(RuntimeError::OwnerRequired.into());
@@ -148,7 +155,7 @@ impl RuntimeService {
                     definition: p.def_id.as_deref(),
                 };
                 Ok((
-                    run_index::page(tx, filters, after, limit, paged)?,
+                    run_index::page(tx, filters, after, limit, paged, projects_only)?,
                     devbox_core::current_rev(tx)?,
                 ))
             })

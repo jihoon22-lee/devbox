@@ -281,7 +281,7 @@ async fn one_personal_row_does_not_fail_what_projects_read() {
             ("mine", "personal".to_owned(), None),
             ("theirs", format!("project:{project}"), Some(&project)),
         ] {
-            let body = json!({"run": {"state": "running", "defId": "task", "unit": id}});
+            let body = json!({"run": {"id":id,"projectId":project,"state": "running", "defId": "task", "unit": id}});
             tx.execute(
                 "INSERT INTO runtime_runs(id,owner,project_id,started_ms,body) VALUES(?1,?2,?3,1,?4)",
                 rusqlite::params![id, owner, project, body.to_string()],
