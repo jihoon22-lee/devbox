@@ -1,11 +1,14 @@
-import { history, redo, undo } from "@codemirror/commands";
+import { history, redo, undo, undoDepth } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
 import { EditorState, StateEffect, Transaction } from "@codemirror/state";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
+import { codeColors } from "../../../../ui/code/theme";
 import { watchComposition } from "../../../documents/composition";
+import { layerSlot, withLayer } from "../../../documents/editorLayer";
 import { bringIn, fullText, outsideText, settled } from "../../../documents/outsideText";
 import { noteLanguage } from "../../markdown/language";
+import { editorPlace, keepPlace } from "../../viewPlace";
 import { blockKeys } from "../blockKeys";
 import { held, hold } from "../held";
 import { editLayer } from "../index";
@@ -92,6 +95,60 @@ function typeZ() {
   const value = current().textContent!;
   input(value.slice(0, at) + "z" + value.slice(at), at + 1);
 }
+
+test.each(["range", "offscreen", "cursor"] as const)("a source %s survives a view change at a cell", async (kind) => {
+  const doc = "before\n\n" + note;
+  const at = doc.indexOf("다") + 1;
+  const anchor = kind === "cursor" ? at : 1;
+  const head = kind === "offscreen" ? anchor : at;
+  const bare = EditorState.create({
+    doc,
+    selection: { anchor, head },
+    extensions: [history(), language, watchComposition, outsideText, held, layerSlot.of(codeColors)],
+  });
+  view = new EditorView({ parent: document.body, state: bare });
+  const place = kind === "offscreen" ? { pos: at, y: 0 } : editorPlace(view);
+  view.setState(withLayer(view.state, editLayer));
+  keepPlace(view, place);
+  await Promise.resolve();
+  if (kind === "cursor") {
+    expect(view.state.field(held)?.at).toBe(at);
+    return;
+  }
+  expect(view.state.field(held)).toBeNull();
+  view.setState(withLayer(view.state, undefined));
+  expect(view.state.selection.eq(bare.selection)).toBe(true);
+});
+
+test("a paste has its own history step between two keystrokes in the same cell", async () => {
+  const time = vi.spyOn(Date, "now").mockReturnValue(10000);
+  try {
+    await open("| A | B |\n|---|---|\n| C | D |", 0, 0);
+    input("Ax");
+    time.mockReturnValue(10010);
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", { value: { getData: () => "yz" } });
+    current().dispatchEvent(paste);
+    expect(text()).toContain("| Axyz | B |");
+    expect(undoDepth(view.state)).toBe(2);
+    time.mockReturnValue(10020);
+    input("Axyze");
+    for (const [run, value] of [
+      [undo, "Axyz"],
+      [undo, "Ax"],
+      [redo, "Axyz"],
+      [redo, "Axyze"],
+    ] as const) {
+      expect(run(view)).toBe(true);
+      await Promise.resolve();
+      expect(text()).toContain(`| ${value} | B |`);
+      expect(current().ariaLabel).toBe("머리글 1열");
+      expect(caretOf(current())).toBe(value.length);
+    }
+  } finally {
+    time.mockRestore();
+  }
+});
 
 test.each(["undo", "redo"])("typing after %s follows changes inside the table and the cell", async (way) => {
   const original = "| 가 | 나 |\n|---|---|\n| 다 | 라 |";

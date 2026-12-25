@@ -133,6 +133,9 @@ export function cellPlace(view: EditorView): SeenPlace | null {
 
 export function enterTableAt(view: EditorView, pos: number): boolean {
   const { state } = view;
+  // A saved scroll position can point into a grid even when the cursor is elsewhere.
+  const { main, ranges } = state.selection;
+  if (ranges.length !== 1 || !main.empty || main.head !== pos) return false;
   if (state.readOnly || state.field(held, false) === undefined || inSource(state) || composing(view)) return false;
   const unit = unitAt(state, pos);
   if (!unit || unit === "unread" || unit.kind !== "Table" || pos < unit.from || pos > unit.to) return false;

@@ -109,7 +109,12 @@ function input(view: EditorView, grid: Grid, box: HTMLElement, userEvent: string
   const before = state.field(held);
   if (before?.from !== from) return;
   const step = cellStep(point(grid.table, before, column), point(updated, { from, at }, column));
-  view.dispatch({ changes, effects: [hold.of({ from, at }), step], userEvent });
+  view.dispatch({
+    changes,
+    effects: [hold.of({ from, at }), step],
+    userEvent,
+    annotations: userEvent === "input.paste" ? isolateHistory.of("full") : undefined,
+  });
 }
 /** A whole row or column is one isolated history step. */
 export function editTable(view: EditorView, edit: TableEdit): boolean {
@@ -199,7 +204,7 @@ function listen(view: EditorView, grid: Grid) {
       const node = document.createTextNode(text);
       range.insertNode(node);
       selected.collapse(node, text.length);
-      input(view, grid, box, "input.type");
+      input(view, grid, box, "input.paste");
     }),
     on(view, dom, "focusout", (event) => {
       const box = event.target as HTMLElement;
