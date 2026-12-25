@@ -65,11 +65,10 @@ impl AgentsService {
             return Ok(None);
         };
         if workdir != task.workdir {
-            return Err(AgentsError::WorkFolderRequired {
-                tool: profile.label.clone(),
-            }
-            .into());
-        };
+            return Err(Fail::Internal(
+                "agent hooks folder: the task does not run in its work folder".into(),
+            ));
+        }
         let dir = antigravity::hooks_dir(workdir);
         let _hook_files = self.hook_files.lock().await;
         antigravity::write_hooks_dir(&dir, &self.devbox_bin, &task.id, fresh).map_err(|error| {

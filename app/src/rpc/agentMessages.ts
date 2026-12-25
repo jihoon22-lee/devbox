@@ -13,7 +13,6 @@ import {
   promptOption,
   shellQuote,
   toolMissing,
-  workFolderRequired,
 } from "./messageDetail";
 
 export const submoduleDiscardMessage = {
@@ -265,7 +264,6 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     action: "셸 환경과 실행 파일이 있는 폴더를 확인한 뒤 다시 시도해 주세요.",
   },
   "agents.tool_missing": toolMissing,
-  "agents.work_folder_required": workFolderRequired,
   "agents.hooks_folder_exists": hooksFolderExists,
   "agents.first_instruction_command": firstInstructionCommand,
   "agents.prompt_option": promptOption,

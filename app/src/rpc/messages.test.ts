@@ -34,16 +34,6 @@ test("agent errors use actual generated file details and terminal codes", () => 
   }
 });
 
-test("a tool that needs a work folder says so and where to turn one on", () => {
-  // The new task window: the choice of place is right there.
-  expect(messageFor("agents.work_folder_required", { tool: "Antigravity" })).toEqual({
-    title: "Antigravity 작업에는 작업 폴더가 필요합니다.",
-    action: "위치를 [작업 폴더]로 바꾸고 다시 시작하세요.",
-  });
-  // Without a name in the detail the sentence still reads.
-  expect(messageFor("agents.work_folder_required", {}).title).toBe("이 도구의 작업에는 작업 폴더가 필요합니다.");
-});
-
 test("a first instruction the tool would run as a command says why it is not sent and what to do", () => {
   expect(messageFor("agents.first_instruction_command", { tool: "Antigravity" })).toEqual({
     title:

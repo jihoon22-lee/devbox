@@ -471,12 +471,12 @@ async fn antigravity_opens_in_a_new_work_folder() {
     assert_eq!(names, ["kept"]);
 }
 
-/// Each takes 2.5 s to open, and has 4 s for it.
+/// Each takes 5 s to open and has 9 s for it, which both together do not fit into.
 #[tokio::test]
 async fn the_wait_for_a_turn_is_no_part_of_the_opening() {
     let mut acp = AcpChat::new(OPENCODE);
-    acp.set_up(json!({"delays":{"session/new":2.5}}));
-    let limit = ("DEVBOX_TEST_OPEN_MS".into(), "4000".into());
+    acp.set_up(json!({"delays":{"session/new":5}}));
+    let limit = ("DEVBOX_TEST_OPEN_MS".into(), "9000".into());
     acp.chat.daemon.extra_env.push(limit);
     acp.chat.daemon.launch();
     let client = acp.chat.daemon.client().await;

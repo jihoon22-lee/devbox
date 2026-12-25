@@ -3,6 +3,7 @@
 use super::{Actor, After, Watch, attach::AGAIN, end_host::gone};
 use crate::{
     chat::{
+        alone::LOOK,
         apply::{Change, apply},
         model::*,
         restore::Scopes,
@@ -35,9 +36,6 @@ fn apply_loss(
     Ok(())
 }
 
-/// Between two looks whether another conversation has opened the tool.
-const TURN: Duration = Duration::from_millis(100);
-
 impl Actor {
     /// Whether the tool may be started now, which takes the turn, also from another conversation
     /// if it is to be started `anyway`.
@@ -54,7 +52,7 @@ impl Actor {
 
     /// The generation is stored and its tool is started later, but no later than `until`.
     pub(super) fn watch_turn(&mut self, tool: String, until: Instant) {
-        let at = Instant::now() + TURN;
+        let at = Instant::now() + LOOK;
         self.watch = Some(Watch::Turn { at, until, tool });
     }
 

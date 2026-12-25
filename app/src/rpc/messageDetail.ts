@@ -38,16 +38,11 @@ export const toolMissing = (d: unknown) => ({
   title: `${command(d)} 명령을 찾을 수 없습니다.`,
   action: "설정 → 앱 진단 → 환경 점검에서 설치 방법을 확인하세요.",
 });
-/** The tool's label from a `work_folder_required` detail. */
+/** The tool's label from a detail that names it. */
 const toolLabel = (d: unknown) => {
   const value = field(d, "tool");
   return typeof value === "string" && value ? value : "이 도구";
 };
-/** A new task of a tool that keeps its connection beside the work folder, started without one. */
-export const workFolderRequired = (d: unknown) => ({
-  title: `${toolLabel(d)}${toolLabel(d) === "이 도구" ? "의" : ""} 작업에는 작업 폴더가 필요합니다.`,
-  action: "위치를 [작업 폴더]로 바꾸고 다시 시작하세요.",
-});
 /** A conversation asked of a tool that only runs in a terminal. */
 export const chatUnsupported = (d: unknown) => ({
   title: `${toolLabel(d)}는 대화로 시작할 수 없습니다`,

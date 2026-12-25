@@ -5,7 +5,8 @@ mod support;
 
 use devbox_cli::client::Client;
 use serde_json::{Value, json};
-use support::{acp::*, chat::*};
+use std::time::Duration;
+use support::{acp::*, chat::*, settings::*};
 
 async fn ask(client: &Client, profile: &str) -> Value {
     let params = json!({"profile":profile,"fresh":true});
@@ -110,6 +111,43 @@ async fn a_tool_is_asked_without_a_conversation() {
         assert_eq!(call(&client, "agents.capabilities", known).await, ready);
         assert_eq!(acp.starts().len(), 2);
     }
+}
+
+/// The check of OpenCode and a first opening start it in the same data folder, so neither begins
+/// while the other runs.
+#[tokio::test]
+async fn opencode_is_not_asked_while_it_is_first_opened() {
+    let acp = AcpChat::launched(OPENCODE, json!({"delays":{"session/new":3}}));
+    let client = acp.chat.daemon.client().await;
+    let first = start(&client, acp.asking("")).await;
+    until("it is being opened", || acp.got("session/new").len() == 1).await;
+    let waits = async {
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        assert_eq!(acp.starts().len(), 1);
+    };
+    let (ready, ()) = tokio::join!(ask(&client, OPENCODE.profile), waits);
+    assert_eq!(ready["state"], "ready", "{ready}");
+    assert_eq!(conversation(&client, &first).await["process"], "on");
+    assert_eq!(acp.starts().len(), 3);
+}
+
+#[tokio::test]
+async fn opencode_is_not_first_opened_while_it_is_asked() {
+    let acp = AcpChat::launched(OPENCODE, json!({"delays":{"initialize":3}}));
+    let client = acp.chat.daemon.client().await;
+    let opens = async {
+        until("it is asked", || acp.got("initialize").len() == 1).await;
+        // What starts from now on answers at once.
+        acp.set_up(json!({}));
+        let first = start(&client, acp.asking("")).await;
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        assert_eq!((acp.starts().len(), acp.chat.hosts().len()), (1, 0));
+        first
+    };
+    let (ready, first) = tokio::join!(ask(&client, OPENCODE.profile), opens);
+    assert_eq!(ready["state"], "ready", "{ready}");
+    conversation_when(&client, &first, |chat| chat["process"] == "on").await;
+    assert_eq!(acp.starts().len(), 3);
 }
 
 #[tokio::test]

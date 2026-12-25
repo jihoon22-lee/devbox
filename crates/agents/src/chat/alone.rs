@@ -1,7 +1,8 @@
 //! A tool that cannot be opened twice at once for the first time (`Tool::opens_alone`): its
-//! conversations take turns until the first of this daemon has opened or failed. A turn has an end,
-//! and so has the wait for one (`AgentsService::turn_limit`): what comes before the tool, like the
-//! commands that prepare its folder, can take any time.
+//! conversations take turns until the first of this daemon has opened or failed, and so does each
+//! check of what the tool can do. A turn has an end, and so has the wait for one
+//! (`AgentsService::turn_limit`): what comes before the tool, like the commands that prepare its
+//! folder, can take any time.
 
 use super::locked;
 use std::{
@@ -10,8 +11,11 @@ use std::{
 };
 use tokio::time::{Duration, Instant};
 
+/// Between two looks whether the tool may be started.
+pub(super) const LOOK: Duration = Duration::from_millis(100);
+
 enum First {
-    /// A conversation has the turn, but no longer than `until`.
+    /// Somebody has the turn, but no longer than `until`.
     Opening { by: Arc<()>, until: Instant },
     /// Nobody waits any more.
     Over,
@@ -22,7 +26,7 @@ enum First {
 pub(super) struct Firsts(Arc<Mutex<HashMap<String, First>>>);
 
 impl Firsts {
-    /// `None` while another conversation has the turn, unless it is taken over `anyway`. It is had
+    /// `None` while somebody else has the turn, unless it is taken over `anyway`. It is had
     /// for `limit`.
     pub(super) fn turn(&self, tool: &str, limit: Duration, anyway: bool) -> Option<Turn> {
         let now = Instant::now();
@@ -43,14 +47,25 @@ impl Firsts {
         })
     }
 
+    /// The turn as soon as it is free, and after `limit` in any case.
+    pub(super) async fn wait(&self, tool: &str, limit: Duration) -> Turn {
+        let until = Instant::now() + limit;
+        loop {
+            if let Some(turn) = self.turn(tool, limit, Instant::now() >= until) {
+                return turn;
+            }
+            tokio::time::sleep(LOOK).await;
+        }
+    }
+
     /// Whether the first opening of the tool is behind it, so that nobody waits any more.
     pub(super) fn over(&self, tool: &str) -> bool {
         matches!(locked(&self.0).get(tool), Some(First::Over))
     }
 }
 
-/// The conversation that has it may start its tool. Dropped before [`Turn::over`], as when the
-/// tool did not even start, it goes to the next one.
+/// Whoever has it may start the tool. Dropped before [`Turn::over`], as when the tool did not even
+/// start or was only checked, it goes to the next one.
 pub(super) struct Turn {
     firsts: Firsts,
     tool: String,
@@ -100,6 +115,24 @@ mod tests {
         assert!(all.iter().all(Option::is_some));
         drop(all);
         assert!(asks(&firsts, "a").is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_ends_with_the_turn_before_it_or_after_the_limit() {
+        for passed_on in [true, false] {
+            let firsts = Firsts::default();
+            let first = firsts.turn("a", LIMIT * 2, false).expect("the first turn");
+            let began = Instant::now();
+            let passes = async {
+                tokio::time::sleep(LIMIT / 2).await;
+                (!passed_on).then_some(first)
+            };
+            let (_second, _first) = tokio::join!(firsts.wait("a", LIMIT), passes);
+            let waited = if passed_on { LIMIT / 2 } else { LIMIT };
+            let more = began.elapsed().checked_sub(waited).expect("it waited");
+            assert!(more <= LOOK, "{passed_on} {more:?}");
+            assert!(asks(&firsts, "a").is_none(), "{passed_on}");
+        }
     }
 
     /// Whoever had it before gives back nothing that is another's by then, but its tool opens for

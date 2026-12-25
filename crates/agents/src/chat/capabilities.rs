@@ -248,6 +248,17 @@ impl AgentsService {
         if let Some(probed) = slot.answer(&key, since, fresh) {
             return Ok(probed);
         }
+        let tool = adapter::tool(family);
+        // It is started like for a first opening, and neither may begin while the other runs.
+        let _turn = if tool.opens_alone() {
+            let turn = self.chats.firsts.wait(&key.family, self.turn_limit());
+            tokio::select! {
+                turn = turn => Some(turn),
+                () = self.stop.cancelled() => return Err(stopping()),
+            }
+        } else {
+            None
+        };
         super::locked(&slot.told).answer = None;
         let started = Instant::now();
         let mut line = tool_line(profile, found, &[]);
@@ -266,7 +277,6 @@ impl AgentsService {
                 .any(|arg| arg.split('=').next() == Some("--settings"));
             line.tool = parsed.prefix.to_owned();
         }
-        let tool = adapter::tool(family);
         let (arguments, asking) = tool.probe(env!("CARGO_PKG_VERSION"));
         let folder = self.paths.data_dir.join("agent-probe");
         let limit = tool.probe_limit();
