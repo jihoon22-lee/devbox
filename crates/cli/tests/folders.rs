@@ -258,6 +258,10 @@ async fn an_unknown_view_is_not_found() {
         refused(&c, "folders.tree", tree_of(&unknown)).await,
         "folders.not_found"
     );
+    // Restart with an established task, outside the terminal launch and its child processes.
+    d.wait_for_terminal(&c, &task, "running", std::time::Duration::from_secs(10))
+        .await;
+    drop(c);
     d.restart();
     let c = d.client().await;
     assert_eq!(

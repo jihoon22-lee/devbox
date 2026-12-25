@@ -378,10 +378,21 @@ async fn an_opening_without_an_end() -> (AcpChat, Client, String) {
     (acp, client, first)
 }
 
+/// Start returns the reservation. Only a stored generation is waiting for its turn
+/// and can be closed while the task still says preparing.
+async fn waiting_for_first(acp: &AcpChat, client: &Client) -> String {
+    let id = start(client, acp.asking("two")).await;
+    conversation_when(client, &id, |chat| {
+        chat["generation"] == 1 && chat["process"] == "starting"
+    })
+    .await;
+    id
+}
+
 #[tokio::test]
 async fn a_conversation_that_waits_for_its_turn_can_be_ended() {
     let (acp, client, first) = an_opening_without_an_end().await;
-    let ended = start(&client, acp.asking("two")).await;
+    let ended = waiting_for_first(&acp, &client).await;
     let last = start(&client, acp.asking("three")).await;
     ends(&client, "agents.close", &ended, false).await;
     assert_eq!(get(&client, &ended).await["state"], "closed");
@@ -395,7 +406,7 @@ async fn a_conversation_that_waits_for_its_turn_can_be_ended() {
 #[tokio::test]
 async fn what_waited_for_its_turn_when_the_daemon_ended_is_sent_once() {
     let (mut acp, client, first) = an_opening_without_an_end().await;
-    let id = start(&client, acp.asking("two")).await;
+    let id = waiting_for_first(&acp, &client).await;
     drop(client);
     acp.chat.terminate(PATIENCE).await;
     acp.chat.relaunch();
