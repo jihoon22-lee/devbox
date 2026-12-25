@@ -311,10 +311,13 @@ pub(super) fn opened(record: &mut ChatRecord, at_ms: i64) {
 /// folder has then.
 pub(super) fn over(record: &mut ChatRecord) {
     record.asked = None;
-    record.folder_changed = false;
     record.folder_held = false;
-    let refused = |row: &PendingRow| row.shown.state == PendingState::Refused;
-    record.pending.retain(refused);
+    if record.blocked_reopen.is_none() {
+        record.folder_changed = false;
+        record
+            .pending
+            .retain(|row| row.shown.state == PendingState::Refused);
+    }
 }
 
 fn each_reopening(record: &mut ChatRecord, wait: impl Fn(&mut PendingRow)) {
@@ -475,6 +478,16 @@ pub(super) fn configure(
     change(&mut chat.record, key, value, now_ms());
     if back {
         unpick(&mut chat.record, key);
+    }
+    if chat.record.blocked_reopen.is_some()
+        && !chat.record.folder_changed
+        && !chat
+            .record
+            .pending
+            .iter()
+            .any(|row| waits(&chat.record, row, Applies::Reopen))
+    {
+        chat.record.blocked_reopen = None;
     }
     if reopens(tx, chat, key)? {
         let room = crate::delegation::again::room(tx, &chat.id)?;

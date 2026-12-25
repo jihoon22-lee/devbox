@@ -75,20 +75,20 @@ impl Actor {
     /// stored.
     pub(super) async fn way_for<T>(&mut self, mut ask: Ask<T>) -> Result<Ask<T>> {
         let yes = ask.ends.take();
-        let record = {
-            let (chat, _) = self.row().await?;
+        let (record, child) = {
+            let (chat, task) = self.row().await?;
             if chat.generation != ask.generation {
                 // Its own check refuses it, or answers what the same request stored before.
                 // Nobody is asked and nothing is opened for a window that saw another tool.
                 ask.sends = Sends::Nothing;
                 return Ok(ask);
             }
-            chat.record
+            (chat.record, task.delegated_by.is_some())
         };
         let opens = self.off().await && self.opens(ask.sends).await;
         if ask.sends == Sends::Settled {
             if opens {
-                return Ok(self.by_itself(ask).await);
+                return Ok(self.by_itself(ask, child).await);
             }
             ask.sends = Sends::Nothing;
             return Ok(ask);
@@ -121,10 +121,27 @@ impl Actor {
                 ask.ends = yes.filter(|_| ends);
             }
         }
-        if opens {
+        // A child clears the way only after its opening is admitted.
+        if opens && !child {
             self.clear_way(ReopenFor::Instruction).await?;
         }
-        if stopped {
+        if stopped && child && ask.sends == Sends::Waiting {
+            // Continue must see the state after consent. A refusal commits no
+            // part of that transition, including the question's alert.
+            let act = ask.act;
+            ask.act = Box::new(move |tx, chat, task, linked| {
+                let before = chat.record.clone();
+                settings::trusted(&mut chat.record);
+                chat.record.folder_changed = changed;
+                let result = act(tx, chat, task, linked);
+                if result.is_err() {
+                    chat.record = before;
+                } else {
+                    end_question(task);
+                }
+                result
+            });
+        } else if stopped {
             // It has its answer now. A stop for another reason is not lifted by that.
             ask = ask.and(move |_, chat, task| {
                 let trust = |why: &mut PauseReason| *why == PauseReason::Trust;
@@ -140,8 +157,9 @@ impl Actor {
 
     /// The daemon opens the tool by itself, so there is nobody to ask. The user's decision that
     /// led here is stored whatever becomes of the tool.
-    async fn by_itself<T>(&mut self, mut ask: Ask<T>) -> Ask<T> {
+    async fn by_itself<T>(&mut self, mut ask: Ask<T>, child: bool) -> Ask<T> {
         let way = match self.trusted(ask.trust.take(), false).await {
+            Ok(_) if child => Ok(()),
             Ok(_) => self.clear_way(ReopenFor::Instruction).await,
             Err(error) => Err(error),
         };

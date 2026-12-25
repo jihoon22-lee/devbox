@@ -60,11 +60,7 @@ pub fn pause(
 pub(super) fn end_empty_stop(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::Result<()> {
     use PauseReason::{Trust, User};
     let ends = !matches!(chat.record.paused, None | Some(Trust | User));
-    let reopening = matches!(
-        chat.record.paused,
-        Some(PauseReason::Seats | PauseReason::Folder)
-    ) && settings::setting(&chat.record) == Some(PendingSetting::Reopen);
-    if ends && !reopening && chats::unfinished(tx, &chat.id)?.is_empty() {
+    if ends && chats::unfinished(tx, &chat.id)?.is_empty() {
         chat.record.paused = None;
     }
     Ok(())
@@ -130,14 +126,19 @@ pub(super) fn chat_queue(tx: &Transaction<'_>, chat: &ChatRow) -> rusqlite::Resu
     let stored = chat.record.paused;
     // While a changed setting asks about the folder. An earlier stop is the user's to end as well.
     let asks = settings::asks_trust(&chat.record);
+    let blocked = chat.record.blocked_reopen;
+    let held = settings::held(&chat.record);
     Ok(ChatQueue {
-        paused: if settings::held(&chat.record) {
+        reopening: blocked.is_some() && !held && !unknown,
+        paused: if held {
             // The folder's question comes before the change that waits for it.
             stored
                 .filter(|reason| *reason == PauseReason::Trust)
                 .or(Some(PauseReason::Setting))
         } else if unknown {
             Some(PauseReason::Unknown)
+        } else if blocked.is_some() {
+            blocked
         } else if asks && matches!(stored, None | Some(PauseReason::Returned)) {
             Some(PauseReason::Trust)
         } else {
@@ -165,32 +166,21 @@ pub(super) fn decide(
     task: &AgentTask,
     held: bool,
 ) -> rusqlite::Result<Decided> {
-    let next = decide_over(tx, chat, task, held, settings::setting(&chat.record))?;
+    let setting = settings::setting(&chat.record);
+    let next = decide_over(tx, chat, task, held, setting)?;
     if !matches!(next, Decided::Open | Decided::Send(_) | Decided::Reopen) {
         return Ok(next);
     }
-    // A deferred setting must not cause another attempt on every write.
+    // The actor marks an opening in this write. A queued row never becomes direct.
     if chat.record.direct.is_none()
-        && matches!(
-            chat.record.paused,
-            Some(PauseReason::Seats | PauseReason::Folder)
-        )
+        && let Err(full) = again::room(tx, &chat.id)?
     {
-        return Ok(Decided::Nothing);
-    }
-    // A direct instruction was admitted by submit. Its seat lasts through opening.
-    if chat.record.direct.is_none() {
-        if let Err(full) = again::room(tx, &chat.id)? {
+        if setting == Some(PendingSetting::Reopen) {
+            chat.record.blocked_reopen = Some(full.pause());
+        } else {
             stop(&mut chat.record, full.pause());
-            return Ok(Decided::Nothing);
         }
-        if matches!(next, Decided::Open) && task.delegated_by.is_some() {
-            // Keep the same reservation busy until the next generation is stored.
-            chat.record.direct = chats::unfinished(tx, &chat.id)?
-                .into_iter()
-                .find(|row| row.state == InstructionState::Queued && row.stored.is_some())
-                .map(|row| row.id);
-        }
+        return Ok(Decided::Nothing);
     }
     Ok(next)
 }
@@ -220,7 +210,11 @@ fn decide_over(
     // What needs no body first: most writes end here while an answer streams. A changed setting
     // does not wait for reservations that are stopped.
     let stopped = record.paused.is_some() && record.direct.is_none() && setting.is_none();
-    if record.turn.is_some() || record.awaiting_turn.is_some() || stopped {
+    if record.turn.is_some()
+        || record.awaiting_turn.is_some()
+        || stopped
+        || record.blocked_reopen.is_some()
+    {
         return Ok(Decided::Nothing);
     }
     let sending = record.compacting.is_some() || chats::sending(tx, &chat.id)?;
@@ -347,13 +341,20 @@ pub(super) fn change(
             if task.state == AgentState::Failed {
                 return Err(AgentsError::ChatOff {}.into());
             }
-            let paused = chat.record.paused.take();
-            let next = decide_over(tx, chat, task, false, settings::setting(&chat.record))?;
-            if matches!(next, Decided::Open | Decided::Send(_) | Decided::Reopen)
-                && let Err(full) = again::room(tx, &chat.id)?
-            {
-                chat.record.paused = paused;
-                return Err(AgentsError::from(full).into());
+            let paused = chat.record.paused;
+            let blocked = chat.record.blocked_reopen.take();
+            if blocked.is_none() {
+                chat.record.paused = None;
+            }
+            if task.delegated_by.is_some() {
+                let next = decide_over(tx, chat, task, false, settings::setting(&chat.record))?;
+                if matches!(next, Decided::Open | Decided::Send(_) | Decided::Reopen)
+                    && let Err(full) = again::room(tx, &chat.id)?
+                {
+                    chat.record.paused = paused;
+                    chat.record.blocked_reopen = blocked;
+                    return Err(AgentsError::from(full).into());
+                }
             }
         }
         QueueChange::Settle {

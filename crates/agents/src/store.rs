@@ -98,7 +98,7 @@ CREATE TABLE agents_children (
   line TEXT NOT NULL REFERENCES agents_lines(line),
   state TEXT NOT NULL CHECK (state IN ('held','bound','returned')),
   task TEXT UNIQUE REFERENCES agents_tasks(id), request TEXT NOT NULL UNIQUE,
-  halt_ms INTEGER, body TEXT NOT NULL, PRIMARY KEY (parent, number)) WITHOUT ROWID;
+  halt_ms INTEGER, waking TEXT, body TEXT NOT NULL, PRIMARY KEY (parent, number)) WITHOUT ROWID;
 CREATE INDEX agents_children_line ON agents_children(line);
 CREATE TABLE agents_calls (
   parent TEXT NOT NULL REFERENCES agents_tasks(id), generation INTEGER NOT NULL, call TEXT NOT NULL,

@@ -66,14 +66,12 @@ impl Actor {
     /// it was, and the user has confirmed its end right now. That is looked at last, because the
     /// tool can begin something while the folder is read.
     pub(super) async fn open_for_setting(&mut self, ends: bool) {
-        let mut pending = Vec::new();
         // Continue may just have answered for this change. Check its digest again before
         // ending the old host. A successful check keeps it only for the last look.
         let answer = self.once.take();
         let raised = match self.trusted(answer, false).await {
             Ok(_) => match self.row().await {
-                Ok((chat, task)) => {
-                    pending = chat.record.pending;
+                Ok((_, task)) => {
                     if !ends && !self.svc.still_running(&task).await.none() {
                         return self.put_off().await;
                     }
@@ -92,17 +90,13 @@ impl Actor {
             Err(Fail::Domain(
                 error @ (AgentsError::SeatsFull { .. } | AgentsError::FolderShared { .. }),
             )) => {
-                // The old host may have ended while another child took this seat.
-                // Its end clears pending settings, but this one is still waiting.
                 self.wait_for_the_user(move |tx, chat, task| {
-                    chat.record.pending = pending;
                     let reason = if matches!(error, AgentsError::SeatsFull { .. }) {
                         PauseReason::Seats
                     } else {
                         PauseReason::Folder
                     };
-                    pause(tx, chat, reason).internal("pause instructions")?;
-                    stop(&mut chat.record, reason);
+                    chat.record.blocked_reopen = Some(reason);
                     apply(tx, chat, task, Vec::new())
                 })
                 .await;
@@ -147,6 +141,11 @@ impl Actor {
         + Send
         + 'static,
     ) {
+        if let Some(wake) = self.wake.take()
+            && let Err(error) = wake.cancel().await
+        {
+            self.log_failure(&error);
+        }
         // The next daemon goes on with it.
         if self.svc.stop.is_cancelled() {
             return;

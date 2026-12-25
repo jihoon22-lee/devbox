@@ -209,6 +209,7 @@ pub(super) fn submit(
     chats::put_instruction(tx, chat, &row)?;
     send_images::keep(tx, &p.content)?;
     if p.how == SubmitHow::Send {
+        chat.record.blocked_reopen = None;
         chat.record.direct = Some(row.id);
     }
     Ok(None)

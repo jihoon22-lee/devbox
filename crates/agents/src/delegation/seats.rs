@@ -289,6 +289,10 @@ pub(crate) fn give_back(
 }
 
 pub(crate) fn restore(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE agents_children SET waking=NULL WHERE waking IS NOT NULL",
+        [],
+    )?;
     let mut stmt = tx.prepare("SELECT DISTINCT parent FROM agents_children WHERE state='held'")?;
     let parents = stmt
         .query_map([], |r| r.get::<_, String>(0))?
@@ -312,6 +316,11 @@ pub(crate) fn busy(tx: &Transaction<'_>, task: &str) -> rusqlite::Result<bool> {
         task.state,
         AgentState::Preparing | AgentState::Running | AgentState::Waiting
     ) {
+        return Ok(true);
+    }
+    if task.delegated_by.is_some()
+        && tx.prepare_cached("SELECT 1 FROM agents_children WHERE task=?1 AND state='bound' AND waking IS NOT NULL")?.exists([&task.id])?
+    {
         return Ok(true);
     }
     let ReadChat::Found(chat) = chats::read(tx, &task.id)? else {

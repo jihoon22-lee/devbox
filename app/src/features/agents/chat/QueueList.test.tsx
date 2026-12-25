@@ -158,6 +158,17 @@ test.each<[PauseReason, string, boolean]>([
   expect(screen.queryByText(text) !== null).toBe(reason === "trust");
 });
 
+test.each(["seats", "folder"] as const)(
+  "Continue retries an opening blocked by %s without a reservation",
+  async (why) => {
+    const blocked = { ...queue([], why), reopening: true };
+    const chat = await list(blocked);
+    expect(screen.getByText(why === "seats" ? /맡긴 작업이 차서/ : /같은 폴더에서/)).toBeInTheDocument();
+    press("계속");
+    await chat.asked({ type: "resume" });
+  },
+);
+
 test("a failed task has nothing to resume, and a queue at rest shows nothing", async () => {
   await list(queue([row("q")], "ended"), chatTask("c", "failed"));
   expect(screen.queryByRole("button", { name: "계속" })).not.toBeInTheDocument();

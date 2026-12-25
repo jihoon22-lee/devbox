@@ -6,6 +6,7 @@ use super::{
     attach::runs,
     end_host::{Ended, gone},
     records::Answered,
+    wake::Wake,
 };
 use crate::{
     chat::{
@@ -22,7 +23,6 @@ use crate::{
         wire::SettingChange,
         write::ChatWrite,
     },
-    delegation::again,
     model::{AgentTask, AgentsError, Attention},
     past::free,
     service::{Result, now_ms},
@@ -62,7 +62,11 @@ fn unheld(tx: &Transaction<'_>, chat: &ChatRow) -> Result<()> {
 impl Actor {
     /// (1): a new generation with its folder and its new id, stored before anything starts. A
     /// reopening first closes what the generation before left open.
-    async fn raise(&mut self, why: Option<ReopenFor>) -> Result<(ChatRow, AgentTask)> {
+    pub(super) async fn raise(
+        &mut self,
+        why: Option<ReopenFor>,
+        ticket: Option<String>,
+    ) -> Result<(ChatRow, AgentTask)> {
         let (chat, task) = self.row().await?;
         let folder = work_folder(&task).await?;
         let fresh = uuid::Uuid::new_v4().hyphenated().to_string();
@@ -75,10 +79,12 @@ impl Actor {
             .chat_write(&self.id, chat.generation, move |tx, chat, task| {
                 // Another task may have come to it since the way was cleared.
                 unheld(tx, chat)?;
+                if let Some(ticket) = ticket {
+                    Wake::finish(tx, &chat.id, &ticket).internal("finish reopening")?;
+                } else if why.is_some() && task.delegated_by.is_some() {
+                    return Err(AgentsError::ChatOff {}.into());
+                }
                 if why.is_some() {
-                    again::room(tx, &chat.id)
-                        .internal("check delegated task")?
-                        .map_err(AgentsError::from)?;
                     let over = Change::Over {
                         at_ms: now_ms(),
                         asked: true,
@@ -98,6 +104,8 @@ impl Actor {
                     };
                     settings::change(&mut chat.record, key, value, now_ms());
                 }
+                chat.record.blocked_reopen = None;
+                chat.record.folder_changed = false;
                 raise_generation(chat, folder, fresh);
                 // Nothing is opened before that question is answered.
                 chat.record.paused.take_if(|why| *why == PauseReason::Trust);
@@ -159,7 +167,7 @@ impl Actor {
             let _ = reply.send(Ok(()));
             return;
         }
-        let (chat, task) = match self.raise(None).await {
+        let (chat, task) = match self.raise(None, None).await {
             Ok(raised) => raised,
             Err(error) => {
                 let _ = reply.send(Err(error));
@@ -237,28 +245,6 @@ impl Actor {
         }
     }
 
-    /// `stop_running`: the user was shown what the task still runs and confirmed that it ends.
-    /// Nobody was asked otherwise, and what earlier generations left goes on.
-    pub(super) async fn reopen_as(
-        &mut self,
-        why: ReopenFor,
-        stop_running: bool,
-    ) -> Result<(ChatRow, AgentTask)> {
-        let cleared = self.clear_way(why).await;
-        let stays = matches!(cleared, Err(Fail::Domain(AgentsError::OldProcess {})));
-        if !(stays && stop_running) {
-            cleared?;
-        }
-        if stop_running {
-            self.svc.end_processes(&self.id).await?;
-        }
-        // A host that took neither the request nor the signal was among them.
-        if stays {
-            self.clear_way(why).await?;
-        }
-        self.raise(Some(why)).await
-    }
-
     /// Every refusal but of what still runs, and whether a tool has to be ended first.
     /// `generation` is the one the user saw.
     async fn may_reopen(&mut self, generation: Option<u32>, why: ReopenFor) -> Result<bool> {
@@ -279,16 +265,6 @@ impl Actor {
         self.svc.chat_profile(&task, &chat.record.tool)?;
         let standing = self.standing(&chat, &task).await?;
         may_open(why, &standing, now_ms())?;
-        // Refuse before ending a live tool. Raise checks again in the write.
-        if task.delegated_by.is_some() && chat.record.process != ChatProcess::Off {
-            let id = self.id.clone();
-            self.svc
-                .db
-                .read(move |tx| again::room(tx, &id))
-                .await
-                .internal("check delegated task")?
-                .map_err(AgentsError::from)?;
-        }
         self.nobody_else(&chat).await?;
         work_folder(&task).await?;
         Ok(self.link.is_some() || chat.record.process != ChatProcess::Off)
@@ -459,6 +435,9 @@ impl Actor {
         let readable = rows.into_iter().filter(|row| row.stored.is_some());
         let mut queue: Vec<_> = readable.map(view).collect();
         let record = &chat.record;
+        if sends == Sends::Waiting && record.blocked_reopen.is_some() {
+            return true;
+        }
         let mut direct = record
             .direct
             .as_deref()
@@ -535,7 +514,7 @@ impl Actor {
             let _ = reply.send(answer);
             return;
         }
-        match self.raise(Some(ReopenFor::Instruction)).await {
+        match self.reopen_as(ReopenFor::Instruction, false).await {
             Ok((chat, task)) => {
                 let _ = reply.send(answer);
                 self.svc.at(Fault::ReopenStored).await;

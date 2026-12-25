@@ -4,6 +4,7 @@ use super::{
     Actor, BATCH, BATCH_BYTES, OPEN, Panicked, SAVE,
     end_host::tell,
     link::{Link, add_unsent, process_of},
+    wake::Wake,
 };
 use crate::{
     chat::{
@@ -107,6 +108,7 @@ struct Went {
     compact: bool,
     /// The tool is off, and an instruction needs it.
     open: bool,
+    wake: Option<Wake>,
     /// A setting needs the tool opened again.
     reopen: bool,
     /// The tool could not go on after a rest.
@@ -350,6 +352,7 @@ impl Actor {
         }
         let svc = self.svc.clone();
         let id = self.id.clone();
+        let runtime = tokio::runtime::Handle::current();
         let stored = self
             .svc
             .chat_write(&self.id, generation, move |tx, chat, task| {
@@ -428,6 +431,10 @@ impl Actor {
                         Decided::Nothing | Decided::Set | Decided::Reopen => {}
                     }
                 }
+                if (went.open || went.reopen) && task.delegated_by.is_some() {
+                    went.wake =
+                        Some(Wake::mark(tx, &svc, &id, runtime).internal("claim reopening")?);
+                }
                 let answer = answer
                     .map(|answer| answer(tx, chat))
                     .transpose()
@@ -473,6 +480,7 @@ impl Actor {
         if let Some(link) = self.link.as_ref().filter(|_| went.unrested) {
             self.svc.chats.never_rest(&link.named);
         }
+        self.wake = went.wake;
         self.open_wanted |= went.open;
         self.reopen_wanted = went.reopen.then_some(ends);
         self.stored().await;

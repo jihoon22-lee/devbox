@@ -19,6 +19,9 @@ mod setting;
 mod trust;
 #[cfg(test)]
 mod waits_tests;
+mod wake;
+#[cfg(test)]
+mod wake_tests;
 mod watch;
 
 pub(super) use attach::runs;
@@ -212,6 +215,7 @@ pub(super) struct Actor {
     admitted: Option<crate::command_path::ResolvedCommand>,
     /// An answer for the last look of this opening only. Never read back from storage.
     once: Option<super::wire::TrustAnswer>,
+    wake: Option<wake::Wake>,
     /// The last write found a setting that needs the tool opened again, and whether that write
     /// came with a yes to the end of what runs.
     reopen_wanted: Option<bool>,
@@ -238,6 +242,7 @@ impl Actor {
             open_wanted: false,
             admitted: None,
             once: None,
+            wake: None,
             reopen_wanted: None,
             staged: None,
             unstopped: false,

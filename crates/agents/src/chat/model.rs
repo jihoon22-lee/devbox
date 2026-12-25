@@ -249,6 +249,10 @@ pub enum QueueChange {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatQueue {
+    /// Continue retries a blocked opening even when no instruction waits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub reopening: bool,
     pub paused: Option<PauseReason>,
     /// The instruction that goes out before the reservations, also while they are stopped.
     pub direct: Option<String>,
@@ -332,6 +336,9 @@ pub struct ChatRecord {
     /// What this generation is opened with, corrected by `Tool::recall`. The tool's arguments,
     /// variables and `Tool::open` all use this one.
     pub open: Option<Open>,
+    /// A setting cannot reopen yet. The user's reservation pause is independent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked_reopen: Option<PauseReason>,
     pub paused: Option<PauseReason>,
     /// An instruction that goes out ahead of the reservations.
     pub direct: Option<String>,

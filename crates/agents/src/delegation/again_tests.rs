@@ -27,7 +27,7 @@ use devbox_harness::{
 use devbox_protocol::Fail;
 use rusqlite::StatementStatus;
 
-async fn family() -> Fixture {
+pub(super) async fn family() -> Fixture {
     let f = Fixture::new();
     f.svc.chats.connect(&f.svc);
     for id in ["p", "a", "b", "c"] {
@@ -88,7 +88,7 @@ async fn a_queue_without_a_seat_stops_and_says_why() {
     assert_eq!(send_next(&f, "a").await.as_deref(), Some("first"));
 }
 
-fn send(id: &str) -> SubmitInstruction {
+pub(super) fn send(id: &str) -> SubmitInstruction {
     SubmitInstruction {
         id: id.into(),
         generation: 1,
@@ -104,7 +104,7 @@ fn send(id: &str) -> SubmitInstruction {
     }
 }
 
-async fn submit(f: &Fixture, id: &str) -> Result<(), AgentsError> {
+pub(super) async fn submit(f: &Fixture, id: &str) -> Result<(), AgentsError> {
     let p = send(id);
     let paths = f.svc.paths.clone();
     f.write(id, move |tx, chat, task| {
@@ -119,7 +119,7 @@ async fn submit(f: &Fixture, id: &str) -> Result<(), AgentsError> {
     .await
 }
 
-async fn rest(f: &Fixture, id: &str) {
+pub(super) async fn rest(f: &Fixture, id: &str) {
     f.write(id, |_, chat, task| {
         task.state = AgentState::Idle;
         chat.record.turn = None;
@@ -235,7 +235,7 @@ async fn a_put_off_reopening_waits() {
     assert!(matches!(next().await, Decided::Nothing));
     let row = f.row("a").await;
     assert_eq!(row.record.pending[0].shown.state, PendingState::Waiting);
-    assert_eq!(row.record.paused, Some(PauseReason::Seats));
+    assert_eq!(queue(&f, "a").await.paused, Some(PauseReason::Seats));
     assert_eq!(row.generation, 1);
     rest(&f, "b").await;
     assert!(matches!(next().await, Decided::Nothing));
@@ -273,7 +273,7 @@ async fn other_tasks_never_ask() {
     }
 }
 
-async fn counts(f: &Fixture) -> (u32, usize) {
+pub(super) async fn counts(f: &Fixture) -> (u32, usize) {
     f.svc
         .db
         .read(|tx| {
@@ -369,6 +369,11 @@ async fn only_one_of_three_wakes_a_child() {
 async fn a_resting_child_waits_for_the_folder() {
     let f = family().await;
     rest(&f, "b").await;
+    editing(&f).await;
+    check_folder(f).await;
+}
+
+pub(super) async fn editing(f: &Fixture) {
     let folder = f.task("a").await.workdir;
     let pair = StoredPair::new(
         DelegationPair {
@@ -422,6 +427,9 @@ async fn a_resting_child_waits_for_the_folder() {
         Ok(())
     })
     .await;
+}
+
+async fn check_folder(f: Fixture) {
     let Err(AgentsError::FolderShared { task }) = submit(&f, "a").await else {
         panic!("an overlapping worker should block edits");
     };

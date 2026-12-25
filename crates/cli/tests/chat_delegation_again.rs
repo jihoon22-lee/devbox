@@ -93,6 +93,48 @@ async fn a_child_changes_its_permission_with_the_generation() {
 }
 
 #[tokio::test]
+async fn a_refused_reopen_does_not_stop_confirmed_background_work() {
+    let (mut chat, gate) = resting();
+    chat.write_script(on(
+        "instruct",
+        vec![
+            accepted(),
+            turn_started(),
+            json!({"spawn":["sleep","300"]}),
+            turn_ended(),
+            json!({"exit":0}),
+        ],
+    ));
+    let client = chat.daemon.client().await;
+    let target = json!({"kind":"directory","path":chat.folder,"projectId":null});
+    let p = start(&client, request(target.clone(), "parent", "parent")).await;
+    let a = chat.start(&client, "work").await;
+    task_when(&client, &a, |t| {
+        t["chat"]["process"] == "off" && t["chat"]["generation"] == 1
+    })
+    .await;
+    let server = chat.spawned()[0];
+    let b = start(&client, request(target.clone(), "busy", "one")).await;
+    let c = start(&client, request(target, "second", "two")).await;
+    for id in [&b, &c] {
+        conversation_when(&client, id, |r| !r["turn"].is_null()).await;
+    }
+    let client = chat.delegated(&p, &[&a, &b, &c]).await;
+    let yes = ending(&client, "agents.close", &a, true).await;
+    let request = json!({"id":a,"generation":1,"stopRunning":true,"confirmed":yes["confirmed"]});
+    assert!(support::hosts::alive(server));
+    assert_eq!(
+        refused(&client, "agents.reopen", request).await.0,
+        "agents.seats_full"
+    );
+    assert!(support::hosts::alive(server));
+    assert_eq!(get(&client, &a).await["chat"]["generation"], 1);
+    lift(&gate);
+    call(&client, "agents.close", yes).await;
+    support::hosts::gone(server).await;
+}
+
+#[tokio::test]
 async fn a_waiting_parent_is_not_put_to_sleep() {
     let (mut chat, gate) = resting();
     let client = chat.daemon.client().await;

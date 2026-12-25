@@ -45,9 +45,9 @@ export interface ChatStatus {
 export const reservedOf = ({ items, direct }: ChatQueue): QueuedInstruction[] =>
   items.filter((item) => item.state === "queued" && item.id !== direct);
 
-/** Whether that the queue is stopped means something: one waits in it, or a setting for the answer about the folder. */
+/** A setting can wait for consent or room even when there are no reservations. */
 export const holdsBack = (queue: ChatQueue): boolean =>
-  queue.paused === "trust" || (queue.paused !== null && reservedOf(queue).length > 0);
+  queue.paused === "trust" || (queue.paused !== null && (queue.reopening === true || reservedOf(queue).length > 0));
 
 /** Whether the queue has [계속]: nothing else has to be settled first. */
 export function resumable({ queue }: ChatConversation, failed: boolean): boolean {
