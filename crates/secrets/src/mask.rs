@@ -60,23 +60,39 @@ impl Known {
     /// Where stored values and known tokens are, in order, apart from each other and around whole
     /// escapes. A value is found as it is, in its `forms`, and with any of its letters written as
     /// JSON or a URL escapes them. A NUL, a colour code or another control character inside a value
-    /// hides it: the caller removes or refuses them first. The letters of a `[REDACTED]` that is
-    /// there already are not looked at.
+    /// hides it: the caller removes or refuses them first. Only matches wholly inside an existing marker are ignored.
     pub fn find(&self, text: &str) -> Vec<Range<usize>> {
         let blank = |out: &mut String, len| out.extend(std::iter::repeat_n('\0', len));
         // No value, no token and no edge of a key has a NUL in it: what is blank is never part of a
         // find.
         let mut rest = text.replace(MASK, &"\0".repeat(MASK.len()));
         // Without a cut escape the rest reads as before, so no value appears in it by the masking.
-        let escapes = Reading::whole(&rest);
+        let escapes = Reading::whole(text);
         let whole = |places: Vec<Range<usize>>| {
             joined(places.into_iter().map(|at| escapes.widened(at)).collect())
         };
         let mut new = patterns::private_keys(&rest);
         new.extend(patterns::tokens(&rest));
-        for reading in readings(&rest) {
-            let found = self.0.find(&reading.bytes).into_iter();
-            new.extend(joined(found.map(|at| reading.place(at)).collect()));
+        // A stored value can itself contain or straddle a literal marker. Check
+        // each original span before merging touching matches.
+        let markers: Vec<_> = text.match_indices(MASK).map(|(at, _)| at).collect();
+        for reading in readings(text) {
+            for at in self.0.find(&reading.bytes) {
+                let mut place = reading.place(at);
+                let before = markers.partition_point(|start| *start <= place.start);
+                if before > 0 && place.start < markers[before - 1] + MASK.len() {
+                    if place.end <= markers[before - 1] + MASK.len() {
+                        continue;
+                    }
+                    place.start = markers[before - 1];
+                }
+                // Do not leave a fragment of a marker to be matched again.
+                let end = markers.partition_point(|start| *start < place.end);
+                if end > 0 {
+                    place.end = place.end.max(markers[end - 1] + MASK.len());
+                }
+                new.push(place);
+            }
         }
         let mut found = Vec::new();
         // Beside a masked place a token can have edges it did not have before.

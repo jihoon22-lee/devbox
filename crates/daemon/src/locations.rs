@@ -2,7 +2,6 @@
 use super::state::Services;
 use devbox_observe::{FileLocation, LogSource, ObserveError, ResolveFileLocation};
 use devbox_protocol::Fail;
-use devbox_runtime::{ContainerInfo, ReadAge};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -86,42 +85,17 @@ async fn container_folder(s: &Services, source: &str) -> R<PathBuf> {
     let roots = super::observe::roots_or_none(s, "log location without projects")
         .await
         .ok_or(ObserveError::SourceUnavailable)?;
-    // The kept list first, then once more for a container it does not have, and for a name:
-    // a name can pass to another container while the list is kept, an ID cannot.
-    for age in [ReadAge::Recent, ReadAge::Now] {
-        let Ok(rows) = s.containers.read(age).await.containers(&roots) else {
-            continue;
-        };
-        if let Some(container) = find_container(&rows, source) {
-            if matches!(age, ReadAge::Recent) && container.name == source {
-                continue;
-            }
-            let id = container
-                .project_id
-                .as_deref()
-                .ok_or(ObserveError::SourceWithoutProject)?;
-            let root = roots.iter().find(|root| root.id == id);
-            return Ok(root.ok_or(ObserveError::SourceUnavailable)?.path.clone());
-        }
-    }
-    Err(ObserveError::SourceUnavailable.into())
-}
-
-/// A source is an ID picked from the list, or a name or an ID written by hand.
-fn find_container<'a>(rows: &'a [ContainerInfo], source: &str) -> Option<&'a ContainerInfo> {
-    let exact = rows
-        .iter()
-        .find(|row| row.name == source)
-        .or_else(|| rows.iter().find(|row| row.id == source));
-    // Only a long hex text is taken for a part of an ID: `db` may as well be a name. The list
-    // has 12 characters of an ID, so a full one begins with what is listed.
-    if exact.is_some() || source.len() < 12 || !source.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return exact;
-    }
-    let mut found = rows.iter().filter(|row| {
-        row.id.len() >= 12 && (source.starts_with(&row.id) || row.id.starts_with(source))
-    });
-    found.next().filter(|_| found.next().is_none())
+    let id = s
+        .containers
+        .log_project(source, &roots)
+        .await
+        .map_err(|_| ObserveError::SourceUnavailable)?
+        .ok_or(ObserveError::SourceWithoutProject)?;
+    roots
+        .into_iter()
+        .find(|root| root.id == id)
+        .map(|root| root.path)
+        .ok_or_else(|| ObserveError::SourceUnavailable.into())
 }
 
 fn location_path(base: &Path, windows: Option<&str>, text: &str) -> R<PathBuf> {
@@ -387,98 +361,54 @@ mod integration_tests {
         format!("{}/source.rs", project.path)
     }
     #[tokio::test]
+    async fn review_retained_line_refuses_replacement_and_unknown_owners() {
+        let home = tempfile::tempdir().expect("fixture");
+        let mut services = crate::build_services_for_test(home.path());
+        let b = project_with_source(&services, home.path(), "b").await;
+        fake_docker(&mut services, home.path(), "exec /bin/cat rows");
+        let prefix = "fedcba987654";
+        let prior = format!("{prefix}{}", "a".repeat(52));
+        let replacement = format!("{prefix}{}", "b".repeat(52));
+        rows(home.path(), &[(&replacement, "db", Some(&b))]);
+        for source in ["db", prefix, &prior] {
+            assert!(matches!(
+                open_from_container(&services, source).await,
+                Err(Fail::Domain(ObserveError::SourceUnavailable))
+            ));
+        }
+    }
+    #[tokio::test]
     async fn a_container_line_opens_a_file_of_its_own_project() {
         let home = tempfile::tempdir().expect("fixture result");
         let mut services = crate::build_services_for_test(home.path());
         let a = project_with_source(&services, home.path(), "a").await;
         let b = project_with_source(&services, home.path(), "b").await;
         fake_docker(&mut services, home.path(), "exec /bin/cat rows");
-        rows(home.path(), &[("0123456789ab", "web", Some(&b))]);
-        let opened = open_from_container(&services, "0123456789ab")
-            .await
-            .expect("the container's file");
-        assert_eq!(opened, source_of(&b));
-        // One that started after the kept read is found by reading again.
-        rows(home.path(), &[("ba9876543210", "later", Some(&a))]);
-        tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
-        let opened = open_from_container(&services, "later")
-            .await
-            .expect("a new container");
-        assert_eq!(opened, source_of(&a));
-    }
-    #[tokio::test]
-    async fn a_container_name_is_not_the_start_of_an_id() {
-        let home = tempfile::tempdir().expect("fixture result");
-        let mut services = crate::build_services_for_test(home.path());
-        let a = project_with_source(&services, home.path(), "a").await;
-        let b = project_with_source(&services, home.path(), "b").await;
-        // The other one comes first: the order of the list decides nothing.
-        let other = ("db0123456789", "other", Some(&a));
-        rows(home.path(), &[other, ("fedcba987654", "db", Some(&b))]);
-        fake_docker(&mut services, home.path(), "exec /bin/cat rows");
-        let opened = open_from_container(&services, "db")
-            .await
-            .expect("the container of that name");
-        assert_eq!(opened, source_of(&b));
-        let full = format!("fedcba987654{}", "0".repeat(52));
-        for id in ["fedcba987654", full.as_str()] {
-            let opened = open_from_container(&services, id)
+        let id = "b".repeat(64);
+        rows(home.path(), &[(&id, "web", Some(&b))]);
+        assert_eq!(
+            open_from_container(&services, &id)
                 .await
-                .expect("the container of that ID");
-            assert_eq!(opened, source_of(&b), "{id}");
-        }
-        rows(home.path(), &[other]);
-        fake_docker(&mut services, home.path(), "exec /bin/cat rows");
-        for text in ["db", "db012345678", "fedcba987654"] {
-            assert!(
-                matches!(
-                    open_from_container(&services, text).await,
-                    Err(Fail::Domain(ObserveError::SourceUnavailable))
-                ),
-                "{text}"
-            );
-        }
-    }
-    #[tokio::test]
-    async fn a_name_typed_by_hand_is_read_anew_and_comes_before_an_id() {
-        let home = tempfile::tempdir().expect("fixture result");
-        let mut services = crate::build_services_for_test(home.path());
-        let a = project_with_source(&services, home.path(), "a").await;
-        let b = project_with_source(&services, home.path(), "b").await;
-        fake_docker(&mut services, home.path(), "exec /bin/cat rows");
-        rows(home.path(), &[("0123456789ab", "web", Some(&b))]);
-        let opened = open_from_container(&services, "web").await.expect("first");
-        assert_eq!(opened, source_of(&b));
-        // The name passed to a container of another project within the kept read's time.
-        rows(home.path(), &[("ba9876543210", "web", Some(&a))]);
-        // `Now` accepts a read under two seconds old.
-        tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
-        let opened = open_from_container(&services, "web").await.expect("anew");
-        assert_eq!(opened, source_of(&a));
-
-        // One container is named like the ID of another: the name wins.
-        rows(
-            home.path(),
-            &[
-                ("fedcba987654", "other", Some(&a)),
-                ("111111111111", "fedcba987654", Some(&b)),
-            ],
+                .expect("original owner"),
+            source_of(&b)
         );
-        fake_docker(&mut services, home.path(), "exec /bin/cat rows");
-        let opened = open_from_container(&services, "fedcba987654")
-            .await
-            .expect("the container of that name");
-        assert_eq!(opened, source_of(&b));
+        // A replacement with that name (or even named like the ID) cannot own this line.
+        rows(home.path(), &[(&"a".repeat(64), &id, Some(&a))]);
+        assert!(matches!(
+            open_from_container(&services, &id).await,
+            Err(Fail::Domain(ObserveError::SourceUnavailable))
+        ));
     }
     #[tokio::test]
     async fn a_container_without_a_project_is_refused() {
         let home = tempfile::tempdir().expect("fixture result");
         let mut services = crate::build_services_for_test(home.path());
         project_with_source(&services, home.path(), "a").await;
-        rows(home.path(), &[("0123456789ab", "loose", None)]);
+        let id = "a".repeat(64);
+        rows(home.path(), &[(&id, "loose", None)]);
         fake_docker(&mut services, home.path(), "exec /bin/cat rows");
         assert!(matches!(
-            open_from_container(&services, "loose").await,
+            open_from_container(&services, &id).await,
             Err(Fail::Domain(ObserveError::SourceWithoutProject))
         ));
         // Not found out is not "belongs to none".
@@ -486,7 +416,7 @@ mod integration_tests {
             fake_docker(&mut services, home.path(), body);
             assert!(
                 matches!(
-                    open_from_container(&services, "loose").await,
+                    open_from_container(&services, &id).await,
                     Err(Fail::Domain(ObserveError::SourceUnavailable))
                 ),
                 "{body}"
@@ -499,7 +429,7 @@ mod integration_tests {
             .await
             .expect("owned fixture");
         assert!(matches!(
-            open_from_container(&services, "loose").await,
+            open_from_container(&services, &id).await,
             Err(Fail::Domain(ObserveError::SourceUnavailable))
         ));
     }

@@ -6,7 +6,7 @@ use std::{
     process::Stdio,
     task::{Context, Poll},
 };
-use tokio::io::{AsyncRead, AsyncWriteExt, ReadBuf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, ReadBuf};
 use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
 
@@ -85,6 +85,47 @@ pub(crate) struct ContainerOutput {
     heads: [Option<LogLine>; 2],
     closed: CancellationToken,
 }
+/// Pin a typed name or short ID before reading any lines. The lookup has no
+/// container side effects and its diagnostics are never part of a log.
+pub(crate) async fn pin(program: &Path, id: &str, cancel: &CancellationToken) -> R<LogSource> {
+    if id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(LogSource::Container { id: id.into() });
+    }
+    let unavailable = || devbox_protocol::Fail::Domain(ObserveError::SourceUnavailable);
+    let mut child = Command::new(program)
+        .args(["inspect", "--type", "container", "--format", "{{.Id}}", id])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| unavailable())?;
+    let mut out = child.stdout.take().expect("piped id").take(67);
+    let read = async {
+        let mut buf = Vec::new();
+        out.read_to_end(&mut buf).await.map_err(|_| unavailable())?;
+        let text = std::str::from_utf8(&buf).map_err(|_| unavailable())?;
+        let id = text.strip_suffix('\n').unwrap_or(text);
+        if id.len() != 64
+            || !id.bytes().all(|b| b.is_ascii_hexdigit())
+            || !child.wait().await.map_err(|_| unavailable())?.success()
+        {
+            return Err(unavailable());
+        }
+        Ok(LogSource::Container { id: id.into() })
+    };
+    let result = tokio::select! {
+        _=cancel.cancelled()=>Err(unavailable()),
+        _=tokio::time::sleep(std::time::Duration::from_secs(3))=>Err(unavailable()),
+        result=read=>result,
+    };
+    if result.is_err() {
+        stop(&mut child).await;
+    }
+    result
+}
+
 impl ContainerSource {
     pub(crate) fn open(
         program: &Path,
@@ -106,6 +147,7 @@ impl ContainerSource {
         }
         let mut child = command
             .arg(id)
+            .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -157,6 +199,18 @@ impl ContainerOutput {
             }
             match self.pipes[i].poll_line(cx) {
                 Poll::Ready(Ok(Some(bytes))) => {
+                    // Docker multiplexes container stderr and CLI diagnostics onto
+                    // the same pipe. Only framed --timestamps records are log data.
+                    if i == 1
+                        && !bytes
+                            .split(|b| *b == b' ')
+                            .next()
+                            .and_then(|ts| std::str::from_utf8(ts).ok())
+                            .is_some_and(|ts| chrono::DateTime::parse_from_rfc3339(ts).is_ok())
+                    {
+                        cx.waker().wake_by_ref();
+                        continue;
+                    }
                     self.heads[i] = Some(crate::logs::parse(
                         &self.source,
                         &bytes,
@@ -192,7 +246,18 @@ impl ContainerOutput {
 }
 
 async fn stop(child: &mut Child) {
-    // Only this docker logs process is ours; no container management commands.
+    // The direct child is the group leader. Once reaped its PID can be reused.
+    if let Some(pid) = child
+        .id()
+        .and_then(|id| i32::try_from(id).ok())
+        .filter(|id| *id > 0)
+    {
+        use nix::{
+            sys::signal::{Signal, killpg},
+            unistd::Pid,
+        };
+        let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
+    }
     let _ = child.start_kill();
     let _ = child.wait().await;
 }

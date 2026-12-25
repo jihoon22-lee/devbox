@@ -290,7 +290,7 @@ async fn container_reaps_closed_pipes_before_an_uncredited_batch_can_finish() {
         let target = source("closed");
         let row = |second: u8, text: &str| {
             let mut bytes = serde_json::to_vec(&LogLine {
-                src: target.source.clone(),
+                src: source(&format!("{:064x}", 6)).source,
                 ts: format!("2026-01-01T00:00:0{second}Z"),
                 stream: LogStream::Stdout,
                 text: text.into(),
@@ -410,4 +410,62 @@ async fn a_live_container_log_starts_with_its_last_200_lines() {
         assert_eq!(args, asked);
         service.shutdown().await;
     }
+}
+
+#[tokio::test]
+async fn review_stream_and_search_pin_the_container_id() {
+    let temp = tempfile::tempdir().expect("fixture");
+    let program = temp.path().join("docker");
+    let id = "f".repeat(64);
+    devbox_test_support::write_executable(
+        &program,
+        &format!(
+            r#"#!/bin/sh
+case "$1" in
+ inspect) echo {id} ;;
+ logs) for last do :; done
+        test "$last" = "{id}" || exit 1
+        echo '2026-01-01T00:00:01Z source.rs:2'
+        echo private-sentinel >&2 ;;
+esac"#
+        ),
+    );
+    let service = ObserveService::new(program);
+    let open = Open::new(4096);
+    let target = source("db");
+    let sources = vec![target.source.clone()];
+    service
+        .open(
+            open.ctx(),
+            OpenLogs {
+                sources: sources.clone(),
+                from: LogFrom::Tail(Tail::Tail),
+                filter: None,
+            },
+            vec![target.clone()],
+            vec![],
+        )
+        .await
+        .expect("open");
+    until(|| open.finished()).await;
+    let row: LogLine = serde_json::from_slice(&open.data()).expect("one pinned line");
+    assert_eq!(row.src, source(&id).source);
+    let page = service
+        .search(
+            ctx(),
+            SearchLogs {
+                sources,
+                query: String::new(),
+                regex: false,
+                before: None,
+                limit: 2,
+            },
+            vec![target],
+            vec![],
+        )
+        .await
+        .expect("search");
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].src, row.src);
+    service.shutdown().await;
 }

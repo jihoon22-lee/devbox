@@ -108,7 +108,38 @@ impl DockerContainers {
         params: &ContainerActionParams,
         cancel: CancellationToken,
     ) -> R<String> {
-        let filter = format!("id={}", params.id);
+        let row = self.checked_row(&params.id, cancel).await?;
+        // A crash loop moves between these two faster than a list is read again.
+        let looping = |state: &str| matches!(state, "running" | "restarting");
+        let shown = params.expect.state.as_str();
+        let same = row.state == shown
+            || (params.action != ContainerAction::Start && looping(shown) && looping(&row.state));
+        if !same {
+            return Err(ContainerError::Changed {
+                name: row.names,
+                state: row.state,
+            }
+            .into());
+        }
+        Ok(row.id)
+    }
+    /// Resolve a retained log line only against the full ID that produced it.
+    pub async fn log_project(&self, id: &str, roots: &[ProjectRoot]) -> R<Option<String>> {
+        if id.len() != 64 || !shown_id(id) {
+            return Err(ContainerError::InvalidId.into());
+        }
+        let cancel = CancellationToken::new();
+        let _guard = cancel.clone().drop_guard();
+        let docker = self.clone();
+        let id = id.to_owned();
+        let row = tokio::spawn(async move { docker.checked_row(&id, cancel).await })
+            .await
+            .internal("join container lookup")??;
+        Ok(devbox_core::project_root::compose_project(&row.labels, roots).map(str::to_owned))
+    }
+
+    async fn checked_row(&self, id: &str, cancel: CancellationToken) -> R<DockerRow> {
+        let filter = format!("id={id}");
         let args = [
             "ps",
             "-a",
@@ -127,30 +158,17 @@ impl DockerContainers {
             } => parse_rows(&stdout)?,
             _ => return Err(ContainerError::Unavailable.into()),
         };
-        // Whatever the filter let through, only the shown ID counts.
-        let mut found = rows
-            .into_iter()
-            .filter(|row| row.id.starts_with(&params.id));
-        let Some(row) = found.next() else {
-            return Err(ContainerError::Gone.into());
-        };
-        if found.next().is_some() {
+        let mut found = rows.into_iter();
+        let row = found.next().ok_or(ContainerError::Gone)?;
+        if found.next().is_some() || row.id.len() != 64 || !shown_id(&row.id) {
             return Err(ContainerError::InvalidId.into());
         }
-        // A crash loop moves between these two faster than a list is read again.
-        let looping = |state: &str| matches!(state, "running" | "restarting");
-        let shown = params.expect.state.as_str();
-        let same = row.state == shown
-            || (params.action != ContainerAction::Start && looping(shown) && looping(&row.state));
-        if !same {
-            return Err(ContainerError::Changed {
-                name: row.names,
-                state: row.state,
-            }
-            .into());
+        if !row.id.starts_with(id) {
+            return Err(ContainerError::Gone.into());
         }
-        Ok(row.id)
+        Ok(row)
     }
+
     pub(crate) async fn execute(
         &self,
         args: Vec<String>,
@@ -304,7 +322,10 @@ async fn run_cli(
     if cancel.is_cancelled() {
         return Err(ContainerError::Cancelled.into());
     }
-    let mut child = match tokio::process::Command::new(program)
+    let mut command = tokio::process::Command::new(program);
+    #[cfg(unix)]
+    command.process_group(0);
+    let mut child = match command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -331,12 +352,11 @@ async fn run_cli(
         _ = cancel.cancelled() => Err(ContainerError::Cancelled.into()),
         _ = tokio::time::sleep(timeout) => Err(ContainerError::Timeout.into()),
         result = async {
-            let (stdout, stderr) = tokio::try_join!(read_bounded(stdout, OUTPUT_LIMIT, &dedupe), read_bounded(stderr, STDERR_LIMIT, &dedupe))?;
+            let (stdout, _) = tokio::try_join!(read_bounded(stdout, OUTPUT_LIMIT, &dedupe), read_bounded(stderr, STDERR_LIMIT, &dedupe))?;
             let status = child.wait().await.internal("wait container CLI")?;
             if !status.success() {
-                let err = String::from_utf8_lossy(&stderr);
-                if should_warn(&dedupe, format!("exit:{:?}:{err}", status.code())) {
-                    tracing::warn!(status = ?status.code(), stderr = %err, "container CLI failed");
+                if should_warn(&dedupe, format!("exit:{:?}", status.code())) {
+                    tracing::warn!(status = ?status.code(), "container CLI failed");
                 }
             } else {
                 clear_warn(&dedupe);
@@ -345,7 +365,20 @@ async fn run_cli(
         } => result,
     };
     if result.is_err() {
-        let _ = child.kill().await;
+        // Signal only while the unreaped group leader still pins its PID.
+        #[cfg(unix)]
+        if let Some(pid) = child
+            .id()
+            .and_then(|id| i32::try_from(id).ok())
+            .filter(|id| *id > 0)
+        {
+            use nix::{
+                sys::signal::{Signal, killpg},
+                unistd::Pid,
+            };
+            let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
+        }
+        let _ = child.start_kill();
     }
     let _ = child.wait().await;
     result
@@ -358,11 +391,11 @@ mod warn_dedupe_tests {
     #[test]
     fn list_warn_dedupes_identical_errors_until_cleared_while_actions_always_warn() {
         let slot: WarnSlot = Some(Arc::default());
-        assert!(should_warn(&slot, "exit:Some(1):down".into()));
-        assert!(!should_warn(&slot, "exit:Some(1):down".into()));
-        assert!(should_warn(&slot, "exit:Some(1):perm".into()));
+        assert!(should_warn(&slot, "exit:Some(1)".into()));
+        assert!(!should_warn(&slot, "exit:Some(1)".into()));
+        assert!(should_warn(&slot, "exit:Some(2)".into()));
         clear_warn(&slot);
-        assert!(should_warn(&slot, "exit:Some(1):down".into()));
+        assert!(should_warn(&slot, "exit:Some(1)".into()));
         assert!(should_warn(&None, "action".into()));
         assert!(should_warn(&None, "action".into()));
     }

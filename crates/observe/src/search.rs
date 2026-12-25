@@ -181,14 +181,15 @@ pub(crate) async fn search(
     let mut snapshots = vec![];
     for source in sources {
         match &source.source {
-            LogSource::Container { .. } => {
-                let temp = ContainerSource::open(&docker, &source.source, false, false, 0)?
+            LogSource::Container { id } => {
+                let pinned = crate::container::pin(&docker, id, &cancel).await?;
+                let temp = ContainerSource::open(&docker, &pinned, false, false, 0)?
                     .snapshot(cancel.clone())
                     .await?;
                 for (i, file) in temp.iter().enumerate() {
                     inputs.push((
                         file.path().to_owned(),
-                        source.source.clone(),
+                        pinned.clone(),
                         if i == 0 {
                             LogStream::Stdout
                         } else {

@@ -70,6 +70,20 @@ impl ObserveService {
                 files.push((i, FileSource::open(source, &roots, &p.from).await?));
             }
         }
+        let mut sources = p.sources;
+        for source in &mut sources {
+            if let LogSource::Container { id } = source {
+                let docker = self.docker.clone();
+                let id = id.clone();
+                let cancel = ctx.cancel.child_token();
+                let _guard = cancel.clone().drop_guard();
+                *source = self
+                    .tasks
+                    .spawn(async move { crate::container::pin(&docker, &id, &cancel).await })
+                    .await
+                    .internal("join container lookup")??;
+            }
+        }
         let (send, mut events) = tokio::sync::mpsc::channel(1);
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
@@ -96,7 +110,7 @@ impl ObserveService {
                 LogFrom::Tail(_) => (true, 0),
                 LogFrom::Offset { offset } => (false, offset),
             };
-            let started: R<()> = p.sources.iter().enumerate().try_for_each(|(i, source)| {
+            let started: R<()> = sources.iter().enumerate().try_for_each(|(i, source)| {
                 if !matches!(source, LogSource::Container { .. })
                     || stop.is_cancelled() || closed.is_cancelled()
                 {
@@ -110,7 +124,7 @@ impl ObserveService {
             });
             let result = async {
                 started?;
-                let mut heads = vec![None; p.sources.len()];
+                let mut heads = vec![None; sources.len()];
                 let mut refresh = true;
                 let mut frames = LogFrames::new(&ends.tx);
                 let mut rows = 0;

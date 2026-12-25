@@ -158,7 +158,8 @@ async fn published_port_and_its_host_listener_take_the_container_project() {
         project_id: Some("app".into()),
     }])
     .expect("fixture value");
-    let rows = crate::docker_ports::merge(host, published).expect("merged");
+    let (rows, complete) = crate::docker_ports::merge(host, published).expect("merged");
+    assert!(complete);
     let rows: Vec<_> = rows.iter().filter(|r| r.port == port).collect();
     let published = rows
         .iter()

@@ -38,6 +38,12 @@ async fn the_port_list_says_why_container_ports_are_missing() {
         (Some("exec /bin/sleep 60"), TooSlow),
         (Some("exit 0"), Read),
         (Some("echo nonsense"), Unreadable),
+        (
+            Some(
+                r#"printf '{"ID":"abc","Names":"%0300d","Image":"i","State":"running","Status":"Up","Ports":"0.0.0.0:1-4096->1-4096/tcp"}\n' 0"#,
+            ),
+            Unreadable,
+        ),
         // The rows are readable, their port text is not: only the port list says so.
         (
             Some(

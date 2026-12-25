@@ -174,7 +174,16 @@ async fn port_rows(
             },
         ),
     };
-    let items = devbox_observe::docker_ports::merge(host?, published)?;
+    let (items, complete) = devbox_observe::docker_ports::merge(host?, published)?;
+    if !complete {
+        return Ok((
+            items,
+            ContainerPorts {
+                state: ContainerReadState::Unreadable,
+                read_ms: None,
+            },
+        ));
+    }
     Ok((items, ContainerPorts { state, read_ms }))
 }
 pub(super) async fn processes(s: Arc<Services>, p: ProcessesQuery) -> R<Vec<ProcessInfo>> {

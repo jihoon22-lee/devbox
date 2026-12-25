@@ -356,3 +356,14 @@ async fn a_store_that_cannot_be_read_gives_no_quote() {
     };
     assert_eq!(message, "mask a log quote");
 }
+
+#[tokio::test]
+async fn review_marker_inside_secret_in_title_and_body() {
+    let value = "left[REDACTED]right";
+    let store = store(&[value, "REDACTED"]).await;
+    let mut p = request(vec![line(web(), value)]);
+    p.titles[0].title = value.into();
+    let result = quote(&store.open, p).await.expect("quote");
+    assert_eq!(texts(&result), ["[REDACTED]"]);
+    assert!(result.text.starts_with("출처: [REDACTED]\n"));
+}

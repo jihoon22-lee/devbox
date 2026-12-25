@@ -11,69 +11,120 @@ pub struct PublishedPorts {
     pub ports: String,
     pub project_id: Option<String>,
 }
-/// One row per published host endpoint. `None` when a text cannot be read or there are too many.
+const PAGE_BYTES: usize = 768 * 1024;
+
+fn range(text: &str) -> Option<(u16, u16)> {
+    let number = |s: &str| {
+        if !s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        s.parse::<u16>().ok().filter(|n| *n > 0)
+    };
+    let (start, end) = text.split_once('-').unwrap_or((text, text));
+    let (first, last) = (number(start)?, number(end)?);
+    (first <= last).then_some((first, last))
+}
+
+/// One row per published host endpoint. Charge the entire range before copying its label.
 pub fn parse(containers: &[PublishedPorts]) -> Option<Vec<PortInfo>> {
     let mut result = vec![];
+    let mut remaining = PAGE_BYTES - 1;
     for container in containers {
+        if container.ports.trim().is_empty() {
+            continue;
+        }
+        let label = &container.name[..container.name.floor_char_boundary(256)];
         for mapping in container.ports.split(',').map(str::trim) {
-            // Exposed but unpublished container ports have no host endpoint.
-            let Some((host, target)) = mapping.split_once("->") else {
+            let (ports, proto) = mapping.rsplit_once('/')?;
+            if !matches!(proto, "tcp" | "udp" | "sctp") {
+                return None;
+            }
+            let Some((host, target)) = ports.split_once("->") else {
+                range(ports)?;
                 continue;
             };
             let (addr, port) = host.rsplit_once(':')?;
-            let addr = addr.trim_matches(['[', ']']);
-            addr.parse::<std::net::IpAddr>().ok()?;
-            let (_, proto) = target.rsplit_once('/')?;
-            if !matches!(proto, "tcp" | "udp") {
-                continue;
-            }
-            let (first, last) = match port.split_once('-') {
-                Some((a, b)) => (a.parse::<u16>().ok()?, b.parse::<u16>().ok()?),
-                None => {
-                    let port = port.parse::<u16>().ok()?;
-                    (port, port)
-                }
+            let addr = match addr.strip_prefix('[') {
+                Some(inner) => inner.strip_suffix(']')?,
+                None => addr,
             };
-            if first > last || u32::from(last) - u32::from(first) > 4096 {
+            addr.parse::<std::net::IpAddr>().ok()?;
+            let (first, last) = range(port)?;
+            let (from, to) = range(target)?;
+            if last - first != to - from {
                 return None;
             }
-            for port in first..=last {
-                result.push(PortInfo {
-                    port,
-                    proto: proto.into(),
-                    addr: addr.into(),
-                    pid: None,
-                    start_time_ms: None,
-                    process: None,
-                    run_id: None,
-                    container_id: Some(container.container_id.clone()),
-                    project_id: container.project_id.clone(),
-                    label: Some(container.name.clone()),
-                    published_by: None,
-                });
-                if result.len() > 4096 {
-                    return None;
-                }
+            if proto == "sctp" {
+                continue;
             }
+            let count = usize::from(last - first) + 1;
+            if result.len() + count > 4096
+                || container.container_id.len() > remaining
+                || container
+                    .project_id
+                    .as_ref()
+                    .is_some_and(|id| id.len() > remaining)
+            {
+                return None;
+            }
+            // The last port has the most digits. Include JSON escaping and a separator.
+            let row = PortInfo {
+                port: last,
+                proto: proto.into(),
+                addr: addr.into(),
+                pid: None,
+                start_time_ms: None,
+                process: None,
+                run_id: None,
+                container_id: Some(container.container_id.clone()),
+                project_id: container.project_id.clone(),
+                label: Some(label.into()),
+                published_by: None,
+            };
+            let bytes = serde_json::to_vec(&row).ok()?.len() + 1;
+            remaining = remaining.checked_sub(bytes.checked_mul(count)?)?;
+            result.extend((first..=last).map(|port| PortInfo {
+                port,
+                ..row.clone()
+            }));
         }
     }
     Some(result)
 }
-/// Host rows and published rows as one list, in its order and within the response limit.
-pub fn merge(mut host: Vec<PortInfo>, published: Vec<PortInfo>) -> R<Vec<PortInfo>> {
-    inherit_projects(&mut host, &published);
-    host.extend(published);
+
+fn fits(rows: &[PortInfo]) -> R<bool> {
+    let mut bytes = 1;
+    let mut buffer = Vec::new();
+    for row in rows {
+        buffer.clear();
+        serde_json::to_writer(&mut buffer, row).internal("measure port row")?;
+        bytes += buffer.len() + 1;
+        if bytes > PAGE_BYTES {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+/// The second value says whether the published endpoints fit beside the host listeners.
+pub fn merge(mut host: Vec<PortInfo>, published: Vec<PortInfo>) -> R<(Vec<PortInfo>, bool)> {
+    if !fits(&host)? {
+        return Err(ObserveError::LimitExceeded.into());
+    }
+    let mut complete = true;
+    if !published.is_empty() {
+        let mut combined = host.clone();
+        inherit_projects(&mut combined, &published);
+        combined.extend(published);
+        if fits(&combined)? {
+            host = combined;
+        } else {
+            complete = false;
+        }
+    }
     host.sort_by(|a, b| {
         (a.port, &a.addr, &a.container_id).cmp(&(b.port, &b.addr, &b.container_id))
     });
-    if serde_json::to_vec(&host)
-        .internal("measure ports response")?
-        .len()
-        > 768 * 1024
-    {
-        return Err(ObserveError::LimitExceeded.into());
-    }
-    Ok(host)
+    Ok((host, complete))
 }
 /// A host listener on a published endpoint names that container, and takes its project unless it
 /// has one.
@@ -98,6 +149,41 @@ fn inherit_projects(host: &mut [PortInfo], published: &[PortInfo]) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn review_ports_reject_malformed_and_allow_unpublished() {
+        for ports in ["", "80/tcp, 100-102/udp"] {
+            assert!(of(ports).expect("valid").is_empty());
+        }
+        for ports in [
+            "nonsense",
+            "0/tcp",
+            "90-89/udp",
+            "127.0.0.1:80->bad/tcp",
+            "127.0.0.1:80->80/what",
+            "127.0.0.1:80-81->80/tcp",
+        ] {
+            assert!(of(ports).is_none(), "{ports}");
+        }
+    }
+    #[test]
+    fn review_ports_bound_labels_and_charge_expansion() {
+        let mut row = PublishedPorts {
+            container_id: "a".into(),
+            name: "한".repeat(512),
+            ports: "0.0.0.0:1->1/tcp".into(),
+            project_id: None,
+        };
+        assert_eq!(
+            parse(std::slice::from_ref(&row)).expect("one")[0]
+                .label
+                .as_deref()
+                .expect("label")
+                .len(),
+            255
+        );
+        row.ports = "0.0.0.0:1-4096->1-4096/tcp".into();
+        assert!(parse(&[row]).is_none());
+    }
     fn published(project_id: Option<&str>) -> Vec<PortInfo> {
         parse(&[PublishedPorts {
             container_id: "0123456789ab".into(),
@@ -181,7 +267,7 @@ mod tests {
     fn a_host_port_names_the_container_that_published_it() {
         let mut run = host("::", 8080, None);
         (run.run_id, run.label) = (Some("run-1".into()), Some("web".into()));
-        let rows = merge(
+        let (rows, complete) = merge(
             vec![
                 host("0.0.0.0", 8080, None),
                 host("127.0.0.1", 8080, None),
@@ -194,6 +280,7 @@ mod tests {
             published(None),
         )
         .expect("fixture value");
+        assert!(complete);
         let hosts: Vec<_> = rows.iter().filter(|r| r.pid.is_some()).collect();
         let found = |addr: &str, proto: &str| {
             *hosts

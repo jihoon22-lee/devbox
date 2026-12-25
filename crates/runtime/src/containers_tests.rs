@@ -530,3 +530,6 @@ async fn a_refused_action_drops_the_kept_answer() {
     list().await.expect("listed again");
     assert_eq!(listings(), 2);
 }
+
+#[path = "container_safety_tests.rs"]
+mod safety;
