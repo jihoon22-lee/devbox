@@ -273,8 +273,8 @@ mod tests {
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
         stat.rsplit_once(") ")?.1.chars().next()
     }
-    /// Dead is enough here, as in the CLI: on a busy computer the child is still dying when the
-    /// short-lived runtime ends, and is reaped only after this process.
+    /// Dead is enough here. Only outside of Tokio, as in this test, the probe has a runtime of its
+    /// own, and a child that is still dying when that ends is reaped after this process alone.
     #[test]
     fn doctor_timeout_terminates_only_its_owned_child_group() {
         let pid = overtime();
