@@ -310,13 +310,48 @@ describe("the time in the head", () => {
     expect(time()).toBe("경과 1분");
   });
 
-  test("no clock runs when nothing runs or the window is hidden", async () => {
+  /** Tells how many clocks run of those that were started since. */
+  const counted = () => {
     const set = vi.spyOn(window, "setInterval");
     const clear = vi.spyOn(window, "clearInterval");
-    const clocks = () => {
+    return () => {
       const cleared = clear.mock.calls.map(([clock]) => clock as unknown);
       return set.mock.results.filter(({ value }) => !cleared.includes(value)).length;
     };
+  };
+  test("no clock runs in a head that a low pane has folded away", async () => {
+    const looks: (() => void)[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(look: () => void) {
+          looks.push(look);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const clocks = counted();
+    show("running", 1_000_000);
+    const fold = (away: boolean) =>
+      act(async () => {
+        screen.getByText(/^경과/).checkVisibility = () => !away;
+        for (const look of looks) look();
+      });
+    await fold(false);
+    expect(clocks()).toBe(1);
+    await fold(true);
+    expect(clocks()).toBe(0);
+    await pass(4000);
+    // Unfolded it is right at once.
+    await fold(false);
+    expect(time()).toBe("경과 4초");
+    expect(clocks()).toBe(1);
+    vi.unstubAllGlobals();
+  });
+
+  test("no clock runs when nothing runs or the window is hidden", async () => {
+    const clocks = counted();
     const chat = show("idle", 1_000_000);
     await pass(5000);
     expect(time()).toBe("경과 0초");

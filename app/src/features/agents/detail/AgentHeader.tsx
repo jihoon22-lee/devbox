@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Methods } from "../../../rpc/gen/rpc";
 import { useRpcQuery } from "../../../rpc/query";
 import { useVisibleClock } from "../../../shell/visibility";
@@ -12,11 +13,24 @@ import s from "./Detail.module.css";
 import { openAgentPr } from "./links";
 import { TitleEditor } from "./TitleEditor";
 
-/** The clock runs only while the tool works in a window that is seen. */
+/** The clock runs only while the tool works in a window that is seen, and not in a head that a low pane folds away. */
 function Elapsed({ task }: { task: AgentTask }) {
-  useVisibleClock(task.state === "preparing" || task.state === "running" ? 1000 : false);
+  const box = useRef<HTMLSpanElement>(null);
+  const [folded, setFolded] = useState(false);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const look = () => setFolded(el.checkVisibility?.() === false);
+    look();
+    // What is folded away has no size.
+    const sizes = new ResizeObserver(look);
+    sizes.observe(el);
+    return () => sizes.disconnect();
+  }, []);
+  const works = task.state === "preparing" || task.state === "running";
+  useVisibleClock(works && !folded ? 1000 : false);
   const end = task.closedMs ?? Date.now();
-  return <span>경과 {elapsed(Math.max(0, Math.floor((end - task.createdMs) / 1000)))}</span>;
+  return <span ref={box}>경과 {elapsed(Math.max(0, Math.floor((end - task.createdMs) / 1000)))}</span>;
 }
 
 export function AgentHeader({
