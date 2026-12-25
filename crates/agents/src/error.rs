@@ -56,8 +56,9 @@ domain_error! {
         WorkRunning { state: String, turn: bool, items: Vec<String>, total: u32, known: bool } = "agents.work_running",
         // The folder has settings files of the tool and the user has not decided about them.
         // `files` names them and `more` counts the rest; `without` is that the tool can be opened
-        // without them; `note` is a sentence of the tool's adapter.
-        FolderTrust { folder: String, files: Vec<String>, more: u32, digest: String, without: bool, note: Option<String>, acp: Option<Vec<String>> } = "agents.folder_trust",
+        // without them; `note` is a sentence of the tool's adapter. `acp` carries the registered
+        // command for the confirmation, with each argument separate.
+        FolderTrust { folder: String, files: Vec<String>, more: u32, digest: String, without: bool, note: Option<String>, acp: Option<Box<[String]>> } = "agents.folder_trust",
         // The value is not one that can be chosen now.
         SettingUnknown { key: devbox_harness::model::SettingKey } = "agents.setting_unknown",
         // Another change came between. `version` is the present one.

@@ -61,7 +61,7 @@ pub(crate) struct AskTrust {
     pub without: bool,
     pub note: Option<String>,
     /// The normalized words hashed by answered_for, only for the app confirmation.
-    pub acp: Option<Vec<String>>,
+    pub acp: Option<Box<[String]>>,
 }
 
 impl Trust {
@@ -366,7 +366,7 @@ impl AgentsService {
                 Some(TrustChoice::Without) => FolderSettings::Without,
                 None => {
                     let mut question = found.question(digest);
-                    question.acp = open.acp.map(<[String]>::to_vec);
+                    question.acp = open.acp.map(Box::from);
                     if let Some([program, ..]) = open.acp
                         && Path::new(program)
                             .file_name()
