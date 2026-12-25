@@ -235,7 +235,7 @@ impl AgentsService {
     /// `agents.past`. It starts no tool.
     pub async fn past(&self, p: GetAgent) -> Result<PastTask> {
         let task = self.earlier(&p.id).await?;
-        let look = self.look(&task).await?;
+        let look = self.look_back(&task).await?;
         let carry_on = match (look.carried, look.held) {
             (Err(reason), _) => CarryOn::No { reason },
             (Ok(_), Some(task)) => CarryOn::Held { task },
@@ -272,7 +272,7 @@ impl AgentsService {
         if start.chat.is_none() || start.profile_id != earlier.profile {
             return Err(AgentsError::InvalidInput.into());
         }
-        let carried = match self.look(&earlier).await?.carried {
+        let carried = match self.look_back(&earlier).await?.carried {
             Ok(carried) => carried,
             Err(reason) => {
                 tracing::info!(agent = %earlier.id, ?reason, "a conversation is not carried on");
@@ -305,7 +305,7 @@ impl AgentsService {
         found.internal("read a past task")?.map_err(Fail::Domain)
     }
 
-    async fn look(&self, task: &AgentTask) -> Result<Look> {
+    async fn look_back(&self, task: &AgentTask) -> Result<Look> {
         // A missing file does not show that a terminal reset was unused.
         // Never silently substitute a different conversation.
         let of = task.clone();

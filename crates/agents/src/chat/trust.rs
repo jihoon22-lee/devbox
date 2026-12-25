@@ -92,13 +92,13 @@ impl Trust {
 /// The only thing that says that a folder is still the same one. The number of a removed folder is
 /// given to the next one, and the number of its device may change with a restart.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct FolderId {
+pub(crate) struct FolderId {
     pub inode: u64,
     pub created: Option<SystemTime>,
 }
 
 impl FolderId {
-    pub(super) fn of(folder: &Path) -> io::Result<Self> {
+    pub(crate) fn of(folder: &Path) -> io::Result<Self> {
         let meta = fs::metadata(folder)?;
         Ok(Self {
             inode: meta.ino(),
@@ -122,6 +122,7 @@ impl fmt::Display for FolderId {
 
 /// `work` is where the tool is opened and `owner` the folder the answer is stored for; `command`
 /// is the profile's, and `permission` the one the tool would be opened with.
+#[derive(Clone, Copy)]
 pub(crate) struct ToOpen<'a> {
     pub family: Family,
     /// The id of the profile, and what it starts in place of `command`.
@@ -262,7 +263,7 @@ pub(super) use terminal_files::terminal_files;
 /// `file` as seen from the folder it is in, so that a work folder's file has the name of the
 /// project's. A folder within the owner keeps its own name in front: what one task was allowed
 /// does not count for the next one.
-fn name(file: &Path, work: &Path, owner: &Path) -> Option<String> {
+pub(crate) fn name(file: &Path, work: &Path, owner: &Path) -> Option<String> {
     let from = if work.starts_with(owner) { owner } else { work };
     let inside = file.strip_prefix(from).or(file.strip_prefix(owner));
     file.to_str()?;
@@ -317,6 +318,22 @@ pub(super) fn end_question(task: &mut AgentTask) {
 }
 
 impl AgentsService {
+    /// A request can carry the answer to just one of several questions. Use any
+    /// answer already kept before looking at the one that came with this request.
+    pub(crate) async fn trust_or_ask(
+        &self,
+        open: ToOpen<'_>,
+        answer: Option<&TrustAnswer>,
+    ) -> Result<Trust> {
+        let trust = self.folder_trust(open, None, false).await?;
+        match (&trust, answer) {
+            (Trust::Ask(question), Some(answer)) if question.digest == answer.digest => {
+                self.folder_trust(open, Some(answer.clone()), false).await
+            }
+            _ => Ok(trust),
+        }
+    }
+
     /// Whether the tool can be opened as `open` says. An `answer` counts when its digest is that
     /// of what is found now, and is stored only when the tool can be opened with it. `ask_again`
     /// passes over the stored one, and takes it back where the tool is only used or not.

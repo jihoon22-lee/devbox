@@ -39,6 +39,7 @@ domain_error! {
 }
 pub mod blame;
 pub mod branches;
+pub mod checked_out;
 pub mod cleanup;
 pub mod model;
 pub mod remote;

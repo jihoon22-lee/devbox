@@ -86,6 +86,30 @@ CREATE INDEX agents_images_chat ON agents_images(chat);
 CREATE TABLE agents_images_upkeep (one INTEGER PRIMARY KEY CHECK (one = 1), ran_ms INTEGER NOT NULL);
 CREATE TABLE agents_keep (one INTEGER PRIMARY KEY CHECK (one = 1), days INTEGER, ran_ms INTEGER NOT NULL, chosen_ms INTEGER NOT NULL);";
 
+/// Delegation, the shared count across continuations and each generation's calls.
+pub const MIGRATION_7: &str = "
+CREATE TABLE agents_lines (line TEXT PRIMARY KEY, used INTEGER NOT NULL CHECK (used >= 0)) WITHOUT ROWID;
+CREATE TABLE agents_delegation (
+  parent TEXT PRIMARY KEY REFERENCES agents_tasks(id), line TEXT NOT NULL REFERENCES agents_lines(line),
+  version INTEGER NOT NULL, enabled INTEGER NOT NULL CHECK (enabled IN (0,1)), body TEXT NOT NULL) WITHOUT ROWID;
+CREATE INDEX agents_delegation_line ON agents_delegation(line);
+CREATE TABLE agents_children (
+  parent TEXT NOT NULL REFERENCES agents_tasks(id), number INTEGER NOT NULL,
+  line TEXT NOT NULL REFERENCES agents_lines(line),
+  state TEXT NOT NULL CHECK (state IN ('held','bound','returned')),
+  task TEXT UNIQUE REFERENCES agents_tasks(id), request TEXT NOT NULL UNIQUE,
+  halt_ms INTEGER, body TEXT NOT NULL, PRIMARY KEY (parent, number)) WITHOUT ROWID;
+CREATE INDEX agents_children_line ON agents_children(line);
+CREATE TABLE agents_calls (
+  parent TEXT NOT NULL REFERENCES agents_tasks(id), generation INTEGER NOT NULL, call TEXT NOT NULL,
+  turn TEXT,
+  hash TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('asked','answered','told','over')),
+  body TEXT NOT NULL, PRIMARY KEY (parent, generation, call)) WITHOUT ROWID;
+CREATE TABLE agents_news (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, parent TEXT NOT NULL REFERENCES agents_tasks(id), number INTEGER NOT NULL,
+  what TEXT NOT NULL, mark TEXT NOT NULL, at_ms INTEGER NOT NULL, taken INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (parent, number, what, mark));";
+
 pub fn put(tx: &Transaction<'_>, task: &AgentTask) -> rusqlite::Result<()> {
     let body = serde_json::to_string(task)
         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;

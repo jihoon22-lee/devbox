@@ -1,0 +1,95 @@
+//! Targets the user has confirmed for one conversation.
+
+mod pairs;
+pub(crate) mod settings_hash;
+pub(crate) mod store;
+
+#[cfg(test)]
+mod pairs_tests;
+#[cfg(test)]
+mod settings_hash_tests;
+
+use crate::TaskRef;
+use devbox_harness::{model::ChosenSettings, rights::Rights};
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+use ts_rs::TS;
+
+pub const STARTS: u32 = 3;
+pub const RUNNING: u32 = 2;
+pub const PAIRS: usize = 8;
+pub const INSTRUCTION: usize = 32 * 1024;
+pub const RESULT: usize = 32 * 1024;
+pub const MAX_ASK: usize = 128 * 1024;
+pub const MAX_ASKS: usize = 8;
+pub const HOLD: Duration = Duration::from_secs(45);
+pub const CONNECT: Duration = Duration::from_secs(20);
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DelegationPair {
+    pub id: String,
+    pub name: String,
+    pub profile: String,
+    pub settings: ChosenSettings,
+    pub place: PairPlace,
+    pub shared: bool,
+    pub step: Rights,
+    pub cap: Rights,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PairPlace {
+    Project {
+        project_id: String,
+        base_branch: String,
+    },
+    Folder {
+        path: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PairChoice {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub id: Option<String>,
+    pub name: String,
+    pub profile: String,
+    pub settings: ChosenSettings,
+    pub place: PairPlace,
+    pub shared: bool,
+    pub confirm: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum Recheck {
+    Profile,
+    Folder,
+    Settings,
+    Project,
+    Permission,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RefusedStart {
+    pub name: String,
+    pub why: RefusedWhy,
+    pub at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum RefusedWhy {
+    Confirm { recheck: Recheck },
+    Permission {},
+    Shared { task: TaskRef },
+}

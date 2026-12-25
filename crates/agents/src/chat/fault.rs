@@ -114,7 +114,7 @@ impl AgentsService {
     }
 
     /// The limit on the opening values; a test may shorten it.
-    pub(super) fn opening_limit(&self) -> Duration {
+    pub(crate) fn opening_limit(&self) -> Duration {
         self.test_limit("DEVBOX_TEST_OPENING_MS").unwrap_or(OPENING)
     }
 

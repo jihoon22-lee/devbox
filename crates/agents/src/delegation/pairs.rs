@@ -1,0 +1,244 @@
+//! Look at the proposed target and compare the same facts before each use.
+
+use super::{
+    PairChoice, PairPlace, Recheck, Rights, settings_hash,
+    store::{Seen, SeenFile, StoredPair},
+};
+use crate::{
+    AgentsError, AgentsService, TrustAnswer,
+    chat::trust::{FolderId, ToOpen, Trust, name},
+    error::project_trust_failure,
+    profile,
+    service::Result,
+};
+use devbox_harness::{
+    adapter::{self, FolderSettings},
+    model::SettingKey,
+    rights::reach,
+};
+use devbox_protocol::{Fail, Internal};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use tokio::time::timeout;
+
+fn permission_error() -> Fail<AgentsError> {
+    AgentsError::SettingUnknown {
+        key: SettingKey::Permission,
+    }
+    .into()
+}
+
+async fn identity(folder: &Path) -> Option<String> {
+    let path = folder.to_owned();
+    tokio::task::spawn_blocking(move || FolderId::of(&path).ok().map(|id| id.to_string()))
+        .await
+        .ok()?
+}
+
+async fn contents(
+    folder: &Path,
+    base: Option<&str>,
+    settings: FolderSettings,
+    shown: Vec<PathBuf>,
+) -> Option<Vec<SeenFile>> {
+    if settings != FolderSettings::Use {
+        return Some(Vec::new());
+    }
+    let files = shown
+        .into_iter()
+        .map(|path| Some((name(&path, folder, folder)?, path)))
+        .collect::<Option<Vec<_>>>()?;
+    match base {
+        Some(branch) => settings_hash::at_branch(folder, branch, &files).await,
+        None => tokio::task::spawn_blocking(move || settings_hash::of_folder(&files))
+            .await
+            .ok()?,
+    }
+}
+
+impl AgentsService {
+    pub(crate) async fn look(
+        &self,
+        choice: &PairChoice,
+        trust: Option<&TrustAnswer>,
+    ) -> Result<(Rights, Seen)> {
+        self.inspect_pair(
+            &choice.profile,
+            &choice.place,
+            choice.settings.permission.as_deref(),
+            trust,
+            None,
+        )
+        .await
+        .map_err(|(_, error)| error)
+    }
+
+    pub(crate) async fn recheck(&self, stored: &StoredPair) -> Option<Recheck> {
+        let pair = &stored.pair;
+        self.inspect_pair(
+            &pair.profile,
+            &pair.place,
+            pair.settings.permission.as_deref(),
+            None,
+            Some(stored),
+        )
+        .await
+        .err()
+        .map(|(reason, _)| reason)
+    }
+
+    async fn inspect_pair(
+        &self,
+        id: &str,
+        place: &PairPlace,
+        permission: Option<&str>,
+        answer: Option<&TrustAnswer>,
+        stored: Option<&StoredPair>,
+    ) -> std::result::Result<(Rights, Seen), (Recheck, Fail<AgentsError>)> {
+        use Recheck::*;
+        let before = stored.map(|stored| &stored.seen);
+        let changed = |reason| (reason, AgentsError::InvalidInput.into());
+        let profile = profile::resolve(&self.profiles, id).ok_or_else(|| {
+            (
+                Profile,
+                AgentsError::ProfileNotFound { id: id.into() }.into(),
+            )
+        })?;
+        let family = profile::chat_family(&profile).ok_or_else(|| {
+            (
+                Profile,
+                AgentsError::ChatUnsupported {
+                    tool: profile.label.clone(),
+                }
+                .into(),
+            )
+        })?;
+        let program = self
+            .resolve_chat_tool(&profile)
+            .await
+            .map_err(|e| (Profile, e))?;
+        // The command includes environment assignments. Neither it nor the ACP arguments
+        // belong in a row. A label or a new version of the same tool changes nothing.
+        let encoded = serde_json::to_vec(&(
+            family,
+            program.map(|tool| tool.program),
+            &profile.command,
+            &profile.acp,
+            &profile.prompt_arg,
+        ))
+        .internal("encode the confirmed profile")
+        .map_err(|e| (Profile, e))?;
+        let hash = format!("{:x}", Sha256::digest(encoded));
+        if before.is_some_and(|old| old.profile != hash) {
+            return Err(changed(Profile));
+        }
+
+        let path = match place {
+            PairPlace::Folder { path } => path.clone(),
+            PairPlace::Project { project_id, .. } => {
+                self.projects
+                    .get(project_id)
+                    .await
+                    .map_err(|e| (Project, project_trust_failure(e)))?
+                    .ok_or_else(|| {
+                        (
+                            Project,
+                            AgentsError::ProjectNotFound {
+                                id: project_id.clone(),
+                            }
+                            .into(),
+                        )
+                    })?
+                    .path
+            }
+        };
+        let real = self.checked_folder(&path).await.map_err(|e| (Folder, e))?;
+        let folder = real.to_str().ok_or_else(|| changed(Folder))?;
+        let folder_id = timeout(self.opening_limit(), identity(&real))
+            .await
+            .ok()
+            .flatten()
+            .ok_or_else(|| changed(Folder))?;
+        if before.is_some_and(|old| old.folder != folder || old.folder_id != folder_id) {
+            return Err(changed(Folder));
+        }
+        let base = match place {
+            PairPlace::Folder { .. } => None,
+            PairPlace::Project {
+                project_id,
+                base_branch,
+            } => {
+                let snapshot = self
+                    .projects
+                    .setup_snapshot(project_id)
+                    .await
+                    .map_err(|e| (Project, project_trust_failure(e)))?;
+                if snapshot.canonical_path() != folder {
+                    return Err(changed(Project));
+                }
+                let heads = devbox_git::branches(&real)
+                    .await
+                    .map_err(|_| changed(Project))?;
+                if !heads.contains(base_branch) {
+                    return Err(changed(Project));
+                }
+                let commit = devbox_git::run::resolve(&real, base_branch)
+                    .await
+                    .map_err(|_| changed(Project))?;
+                Some(commit)
+            }
+        };
+
+        // Recheck settings before permission, even when the new files hide that permission.
+        let open = ToOpen {
+            family,
+            profile: id,
+            acp: profile.acp.as_deref(),
+            work: &real,
+            owner: &real,
+            command: &profile.command,
+            permission: if stored.is_some() { None } else { permission },
+        };
+        let trust = self
+            .trust_or_ask(open, answer)
+            .await
+            .map_err(|e| (Settings, e))?;
+        if matches!(trust, Trust::NotKept) {
+            return Err((Permission, permission_error()));
+        }
+        let used = trust.used().map_err(|e| (Settings, e.into()))?;
+        let settings = used.settings;
+        if before.is_some_and(|old| old.settings != settings) {
+            return Err(changed(Settings));
+        }
+        let offered = adapter::tool(family).permissions(settings, &used.shown, &profile.command);
+        let read = contents(&real, base.as_deref(), settings, used.shown);
+        let files = timeout(self.opening_limit(), read)
+            .await
+            .ok()
+            .flatten()
+            .ok_or_else(|| changed(Settings))?;
+        if before.is_some_and(|old| old.files != files) {
+            return Err(changed(Settings));
+        }
+
+        let step = permission
+            .filter(|value| offered.iter().any(|choice| choice.value == *value))
+            .and_then(|value| reach(family, value))
+            .map(|rights| rights.child)
+            .ok_or_else(|| (Permission, permission_error()))?;
+        if stored.is_some_and(|old| old.unknown() || old.pair.step != step || old.pair.cap < step) {
+            return Err((Permission, permission_error()));
+        }
+        Ok((
+            step,
+            Seen {
+                profile: hash,
+                folder: folder.into(),
+                folder_id,
+                settings,
+                files,
+            },
+        ))
+    }
+}

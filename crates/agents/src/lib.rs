@@ -1,6 +1,7 @@
 pub mod chat;
 mod close;
 pub mod command_path;
+pub mod delegation;
 mod error;
 mod history;
 pub mod hooks;
@@ -79,6 +80,11 @@ pub const MIGRATIONS: &[Migration] = &[
         domain: "agents",
         version: 6,
         sql: store::MIGRATION_6,
+    },
+    Migration {
+        domain: "agents",
+        version: 7,
+        sql: store::MIGRATION_7,
     },
 ];
 method!(pub AgentsPresets = "agents.presets", query, NoParams => AgentPresets, AgentsError);
