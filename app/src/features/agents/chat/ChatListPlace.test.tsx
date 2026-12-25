@@ -407,7 +407,7 @@ describe("sending", () => {
 
   test("sending_goes_to_the_end", async () => {
     const { log, answered } = await tab();
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: /보내기/ })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /^보내기/ })));
     expect(log.scrollTop).toBe(300);
     await answered("sending");
     expect(log.scrollTop).toBe(log.scrollHeight - VIEW);
@@ -449,7 +449,7 @@ describe("sending", () => {
     cleanup();
 
     const again = await tab();
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: /보내기/ })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /^보내기/ })));
     await again.answered("withdrawn");
     expect(again.log.scrollTop).toBe(300);
   });
