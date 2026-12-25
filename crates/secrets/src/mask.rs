@@ -124,7 +124,14 @@ impl Known {
     /// Whether `name` holds a stored value or a known token, or a value the way a branch that is
     /// made from a title has it.
     pub fn in_name(&self, name: &str) -> bool {
-        self.names.contains(name.as_bytes()) || !self.find(name).is_empty()
+        // A long name was cut, and a name that was taken got a number.
+        let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
+        let base = base.strip_suffix('-').unwrap_or(name);
+        let cut = |end: &str| self.names.begun(end.as_bytes()).len() >= MIN_PART;
+        self.names.contains(name.as_bytes())
+            || cut(name)
+            || cut(base)
+            || !self.find(name).is_empty()
     }
 
     /// `text` with `MASK` in each place of `find`. Masking the result again changes nothing.
@@ -191,6 +198,8 @@ fn matchers(values: &[Zeroizing<Vec<u8>>]) -> Option<Known> {
             names.push(dashed(line));
         }
     }
+    // One letter is left of some values, and most names have it.
+    names.retain(|name| name.len() >= MIN_PART);
     patterns.sort_unstable_by(|a, b| a.as_slice().cmp(b.as_slice()));
     patterns.dedup();
     Some(Known {

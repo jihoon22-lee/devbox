@@ -204,14 +204,26 @@ async fn a_value_cut_at_the_end_of_a_title_does_not_reach_the_note() {
 #[tokio::test]
 async fn a_branch_that_holds_a_stored_value_does_not_reach_the_note() {
     use crate::insert_note_tests::fixture;
-    use devbox_agents::plan::{branch_for, slug};
-    // The last one has nothing that a branch name could hold.
-    let (_home, s) = fixture(&["Owned_Value!9", "hunter2", "비밀번호"]).await;
+    use devbox_agents::plan::{MAX_SLUG_BYTES, branch_for, slug, unique_slug};
+    // Of the last two a branch name could hold nothing, or one letter.
+    let (_home, s) = fixture(&["Owned_Value!9", "hunter2", "비밀번호", "비밀 A!"]).await;
     let made = |title: &str| branch_for(&slug(title, 0)).expect("branch");
+    let crossing = "restart the test gateway with Owned_Value!9 now";
+    let cut = slug(crossing, 0);
+    assert!(
+        cut.len() == MAX_SLUG_BYTES && cut.ends_with("-owned-valu"),
+        "{cut}"
+    );
+    let numbered = unique_slug(&cut, &[cut.clone()].into()).expect("free name");
+    assert!(numbered.ends_with("-owned-va-2"), "{numbered}");
     let rows = [
         ("made", made("log in with Owned_Value!9 now")),
         ("given", "agent/try-hunter2".into()),
+        ("cut", made(crossing)),
+        ("numbered", branch_for(&numbered).expect("branch")),
         ("other", made("log in with another value")),
+        // Too little of a value to hide the name for.
+        ("little", "agent/log-in-with-owned-v-2".into()),
     ];
     let rows = rows.map(|(id, branch)| {
         let mut row = task(id, "a title", "idle", None);
@@ -226,7 +238,10 @@ async fn a_branch_that_holds_a_stored_value_does_not_reach_the_note() {
     for (id, branch) in [
         ("made", "[REDACTED]"),
         ("given", "[REDACTED]"),
+        ("cut", "[REDACTED]"),
+        ("numbered", "[REDACTED]"),
         ("other", "agent/log-in-with-another-value"),
+        ("little", "agent/log-in-with-owned-v-2"),
     ] {
         let line = text
             .lines()
