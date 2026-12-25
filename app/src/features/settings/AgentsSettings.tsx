@@ -6,6 +6,7 @@ import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { Button, StatusDot } from "../../ui";
 import { useCurrentProject } from "../projects/store";
 import { AgentCleanup } from "./AgentCleanup";
+import { HistoryKeep } from "./HistoryKeep";
 import { QueryResult } from "./QueryResult";
 import { StartPresets } from "./StartPresets";
 export function AgentsSettings() {
@@ -72,6 +73,7 @@ export function AgentsSettings() {
         </QueryResult>
       </section>
       <StartPresets />
+      <HistoryKeep />
       <section aria-label="도구와 상태 알림 점검">
         <h3>도구와 상태 알림 점검</h3>
         <QueryResult pending={doctor.isPending} error={doctor.error} retry={() => void doctor.refetch()}>

@@ -3,6 +3,7 @@ import { persist } from "zustand/middleware";
 import { safeStorage, stringMap } from "./storage";
 
 const key = (id: string, path: string) => JSON.stringify([id, path]);
+const taskOf = (entry: string) => (JSON.parse(entry) as [string, string])[0];
 export const useSeen = create<{
   entries: Record<string, string>;
   mark: (agentId: string, path: string, sig: string) => void;
@@ -46,3 +47,11 @@ export const useSeen = create<{
     },
   ),
 );
+
+export const seenTasks = (): string[] => Object.keys(useSeen.getState().entries).map(taskOf);
+/** Takes away the marks of these tasks, which name their files. Their records were deleted. */
+export function dropSeen(tasks: ReadonlySet<string>): void {
+  const all = Object.entries(useSeen.getState().entries);
+  const others = all.filter(([entry]) => !tasks.has(taskOf(entry)));
+  if (others.length < all.length) useSeen.setState({ entries: Object.fromEntries(others) });
+}

@@ -84,6 +84,12 @@ export function feedOf(client: RpcClient, id: string): Feed {
   return feed;
 }
 
+/** Lets go of the conversations of these tasks. Their records were deleted. */
+export function dropFeeds(client: RpcClient, ids: ReadonlySet<string>): void {
+  const feeds = windows.get(client);
+  for (const id of ids) feeds?.byId.get(id)?.drop();
+}
+
 function evict({ byId, used, left }: Feeds) {
   for (const oldest of left) {
     if (used.size + left.size <= KEPT) return;
@@ -98,6 +104,7 @@ class Held implements Feed {
   private readonly store: Store;
   private reader?: ReturnType<typeof follow>;
   private holders = 0;
+  private dropped = false;
   private readonly listeners = new Map<What, Set<() => void>>();
   /** What was last told. */
   private timeline: Timeline;
@@ -193,9 +200,17 @@ class Held implements Feed {
       this.store.timeline = around(this.store.timeline, this.store.at, AWAY);
       this.publish();
       this.feeds.used.delete(this);
+      if (this.dropped) return this.drop();
       this.feeds.left.add(this);
       evict(this.feeds);
     };
+  };
+  /** While it is drawn it stays the same one: another one would read again what is not there. */
+  drop = () => {
+    this.dropped = true;
+    if (this.holders) return;
+    this.feeds.left.delete(this);
+    if (this.feeds.byId.get(this.id) === this) this.feeds.byId.delete(this.id);
   };
 
   /** Tells those whose part changed, after every part is in place. */

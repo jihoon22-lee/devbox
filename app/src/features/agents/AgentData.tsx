@@ -3,6 +3,7 @@ import { createContext, type ReactNode, useContext, useEffect, useState } from "
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { usePageVisible } from "../../shell/visibility";
 import { forgetEnded } from "./chat/forgetEnded";
+import { useForget } from "./history/useForget";
 import {
   type AgentTask,
   attentionCount,
@@ -23,13 +24,6 @@ export const AGENT_KEYS = [
   ["agents.patch"],
   ["agents.usage"],
   ["agents.discard_check"],
-  ["agents.past"],
-];
-/** Of what is asked of a task, what a deleted record changes. */
-const DELETED_KEYS: QueryKey[] = [
-  ["agents.list", { includeClosedHours: 24 }],
-  ["agents.get"],
-  ["agents.deleted"],
   ["agents.past"],
 ];
 
@@ -86,7 +80,7 @@ function useSharedAgents() {
   const list = useRpcQuery("agents.list", { includeClosedHours: 24 });
   const profiles = useRpcQuery("agents.profiles", {});
   useTopicInvalidation("agents.changed", AGENT_KEYS);
-  useTopicInvalidation("agents.history_deleted", DELETED_KEYS);
+  useForget();
   const tasks = list.data?.items ?? [];
   const profileItems = profiles.data?.items ?? [];
   const ended = JSON.stringify(tasks.filter((task) => task.state === "closed").map((task) => task.id));

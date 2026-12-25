@@ -40,15 +40,20 @@ async function mount(over: Partial<ReturnType<typeof chatTask>> = {}) {
   return wire;
 }
 const bar = () => screen.getByRole("group", { name: "지난 대화" });
+const MENU = "더 보기";
+const names = () =>
+  within(bar())
+    .getAllByRole("button")
+    .map((button) => button.textContent?.trim());
 const shown = () => activePane(useWorkbench.getState().layout);
 
 test("says when it ended, before anything is read", async () => {
   const wire = await mount();
   expect(wire.request("agents.past").params).toEqual({ id: "c" });
   expect(bar()).toHaveTextContent("12월 23일 14:20에 끝낸 대화입니다. 읽기만 할 수 있습니다.");
-  expect(within(bar()).queryByRole("button")).toBeNull();
+  expect(names()).toEqual([MENU]);
   await act(async () => wire.reply("agents.past", linked()));
-  expect(within(bar()).queryByRole("button")).toBeNull();
+  expect(names()).toEqual([MENU]);
 });
 
 test("the tasks before and after it are named and gone to", async () => {
@@ -65,12 +70,13 @@ test("the tasks before and after it are named and gone to", async () => {
       }),
     ),
   );
-  const names = () =>
-    within(bar())
-      .getAllByRole("button")
-      .map((button) => button.textContent);
   await waitFor(() =>
-    expect(names()).toEqual(["이어서 한 작업: <b>둘째</b>", "이어서 한 작업: 첫째", "앞의 작업: 먼저 한 일\\u{202e}"]),
+    expect(names()).toEqual([
+      "이어서 한 작업: <b>둘째</b>",
+      "이어서 한 작업: 첫째",
+      "앞의 작업: 먼저 한 일\\u{202e}",
+      MENU,
+    ]),
   );
   fireEvent.click(within(bar()).getByRole("button", { name: "이어서 한 작업: 첫째" }));
   expect(shown()).toEqual({ kind: "agent", id: "d" });

@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { AgentHistoryEntry } from "../../../rpc/gen/rpc";
 import { messageFor } from "../../../rpc/messages";
 import { useRpcQuery } from "../../../rpc/query";
@@ -10,6 +10,7 @@ import { useOptionalProjectData } from "../../projects/ProjectData";
 import { useAgentSummary } from "../AgentData";
 import { PlaceSelect, ToolSelect } from "../AgentFilterBar";
 import { taskPlace, toolLabel } from "../model";
+import { DeleteHistory } from "./DeleteHistory";
 import s from "./History.module.css";
 import { HistoryRow } from "./HistoryRow";
 import { type HistoryAsk, useHistory } from "./useHistory";
@@ -55,6 +56,70 @@ function noteOf({ rows, filling, answered, error }: ReturnType<typeof useHistory
   return narrowed ? "맞는 지난 대화가 없습니다." : "끝낸 에이전트 작업이 여기에 모입니다.";
 }
 
+/** Chooses among the rows that were read, and deletes what is chosen. */
+function Chosen({
+  rows,
+  chosen,
+  onChoose,
+}: {
+  rows: AgentHistoryEntry[];
+  /** Of `rows`. */
+  chosen: AgentHistoryEntry[];
+  onChoose(next: (now: string[]) => string[]): void;
+}) {
+  const id = useId();
+  const [asked, setAsked] = useState<AgentHistoryEntry[]>();
+  const [gone, setGone] = useState(0);
+  const choose = (ids: string[]) => {
+    setGone(0);
+    onChoose(() => ids);
+  };
+  // Also without a row: what was just deleted is said here, and the focus is here.
+  if (!rows.length && !gone && !asked) return null;
+  const none = chosen.length ? {} : { "aria-disabled": true, "aria-describedby": `${id}-none` };
+  return (
+    <div role="group" aria-label="기록 선택" className={s.choose}>
+      <Button
+        size="sm"
+        aria-disabled={!rows.length || undefined}
+        onClick={() => rows.length && choose(rows.map(rowId))}
+      >
+        보이는 것 모두 고르기
+      </Button>
+      <Button size="sm" {...none} onClick={() => chosen.length && choose([])}>
+        선택 해제
+      </Button>
+      <Button
+        size="sm"
+        variant="danger"
+        {...none}
+        onClick={() => {
+          if (!chosen.length) return;
+          setGone(0);
+          setAsked(chosen);
+        }}
+      >
+        기록 지우기
+      </Button>
+      <span aria-live="polite">
+        {gone > 0 && <span>{gone}개의 기록을 지웠습니다.</span>}{" "}
+        {chosen.length ? <span>{chosen.length}개 선택</span> : <span id={`${id}-none`}>지울 기록을 선택하세요.</span>}
+      </span>
+      {asked && (
+        <DeleteHistory
+          items={asked}
+          onClose={() => setAsked(undefined)}
+          onDeleted={(ids) => {
+            const deleted = new Set(ids);
+            setGone((count) => count + ids.length);
+            onChoose((now) => now.filter((each) => !deleted.has(each)));
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 export function HistoryPage(): ReactNode {
   const input = useRef<HTMLInputElement>(null);
   const { key: paneKey, focusRequest, holdsFocus } = usePane();
@@ -83,6 +148,10 @@ export function HistoryPage(): ReactNode {
     [top, question],
   );
   const rowHeight = answered?.text ? FOUND_ROW : ROW;
+  // Kept for rows that are not read now, but only what is listed counts.
+  const [kept, setKept] = useKept<string[]>("history.chosen", []);
+  const marked = useMemo(() => new Set(kept), [kept]);
+  const chosen = useMemo(() => rows.filter((row) => marked.has(row.id)), [rows, marked]);
   const message = error && messageFor(error.code, error.detail);
   return (
     <div className={s.page}>
@@ -113,6 +182,7 @@ export function HistoryPage(): ReactNode {
       <p role="status" className={s.note}>
         {noteOf(history)}
       </p>
+      <Chosen rows={rows} chosen={chosen} onChoose={setKept} />
       {rows.length > 0 && (
         <div className={s.list} aria-busy={busy}>
           <VirtualList
@@ -131,6 +201,8 @@ export function HistoryPage(): ReactNode {
                   entry={entry}
                   place={taskPlace(entry, projects, home)}
                   tool={toolLabel(profiles, entry.profile)}
+                  chosen={marked.has(entry.id)}
+                  onChoose={(id, on) => setKept((now) => (on ? [...now, id] : now.filter((each) => each !== id)))}
                 />
                 {index === rows.length - 1 && <ReadOn more={more} onMore={history.loadMore} />}
               </>

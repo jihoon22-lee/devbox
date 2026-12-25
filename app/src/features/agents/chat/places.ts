@@ -1,4 +1,5 @@
 // Where each conversation was being read, also after the app was closed.
+import { omit } from "../detail/storage";
 
 /**
  * The first visible row, the first visible chunk of it if it has chunks, the distance from the top
@@ -13,6 +14,8 @@ export interface Place {
 }
 
 const KEEP = 100;
+/** The tasks whose records were deleted: the list that closes then has no place to save. */
+const deleted = new Set<string>();
 const keyOf = (popout: boolean) => (popout ? "devbox.chatPlaces.popout" : "devbox.chatPlaces");
 
 const isPlace = (value: unknown): value is Place => {
@@ -37,15 +40,32 @@ export function readPlace(task: string, popout: boolean): Place | undefined {
   return read(popout)[task];
 }
 
+function write(popout: boolean, places: Record<string, Place>): void {
+  try {
+    localStorage.setItem(keyOf(popout), JSON.stringify(places));
+  } catch {
+    // Without storage the conversation opens at its end.
+  }
+}
+
 /** `undefined`: the reader is at the end. Every popout is a window of its own, so only the own task is changed. */
 export function savePlace(task: string, popout: boolean, place: Place | undefined): void {
+  if (deleted.has(task)) return;
   const { [task]: before, ...others } = read(popout);
   if (!before && !place) return;
   const places = Object.entries(place ? { ...others, [task]: place } : others);
   places.sort(([, a], [, b]) => b.atMs - a.atMs);
-  try {
-    localStorage.setItem(keyOf(popout), JSON.stringify(Object.fromEntries(places.slice(0, KEEP))));
-  } catch {
-    // Without storage the conversation opens at its end.
+  write(popout, Object.fromEntries(places.slice(0, KEEP)));
+}
+
+/** The tasks a place is kept of. */
+export const placeTasks = (): string[] => [read(false), read(true)].flatMap((places) => Object.keys(places));
+
+/** Takes away the places of these tasks for good. Their records were deleted. */
+export function dropPlaces(tasks: ReadonlySet<string>): void {
+  for (const id of tasks) deleted.add(id);
+  for (const popout of [false, true]) {
+    const places = read(popout);
+    if (Object.keys(places).some((id) => tasks.has(id))) write(popout, omit(places, tasks));
   }
 }

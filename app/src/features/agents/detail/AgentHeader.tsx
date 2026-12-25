@@ -4,6 +4,7 @@ import { useRpcQuery } from "../../../rpc/query";
 import { useVisibleClock } from "../../../shell/visibility";
 import { Button } from "../../../ui";
 import { AgentStateMark } from "../AgentStateMark";
+import { DeleteMenu } from "../history/DeleteHistory";
 import type { AgentTask } from "../model";
 import { attentionNote, elapsed, failureLabel, isChat, ownerProject } from "../model";
 import { TokenMetrics } from "../TokenMetrics";
@@ -110,7 +111,9 @@ export function AgentHeader({
             <Button size="sm" onClick={() => openAgentPr(task.prUrl!)}>
               PR 열기
             </Button>
-          )}
+          )}{" "}
+          {/* A conversation has it under its rows. */}
+          {!isChat(task) && <DeleteMenu task={task} />}
         </p>
       )}
       {task.cleanupError && <CleanupNotice error={task.cleanupError} projectId={ownerProject(task)} popout={popout} />}

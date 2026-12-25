@@ -177,6 +177,25 @@ export function returns(task: string): (Back & { instruction: string })[] {
     .map(({ instruction, text, command }) => ({ instruction, text, command }));
 }
 
+/** The tasks a request or a text of is on its way. */
+export const submitTasks = (): string[] => {
+  const { sent, back } = read();
+  return [...sent, ...back].map((entry) => entry.task);
+};
+/** Takes away the requests and the texts of these tasks. Their records were deleted. */
+export function dropSubmits(tasks: ReadonlySet<string>): void {
+  const book = read();
+  for (const { task, requestId } of [...mine.values()]) {
+    if (!tasks.has(task)) continue;
+    mine.delete(requestId);
+    firstSent.delete(requestId);
+  }
+  for (const { task, instruction } of book.back) if (tasks.has(task)) asked.delete(instruction);
+  const others = (entry: { task: string }) => !tasks.has(entry.task);
+  const left = { sent: book.sent.filter(others), back: book.back.filter(others) };
+  if (left.sent.length + left.back.length < book.sent.length + book.back.length) write(left);
+}
+
 /**
  * The one way a text comes back into the draft: from the queue, or because it did not go. Only an empty draft can take
  * it as a command.

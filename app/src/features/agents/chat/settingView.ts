@@ -59,6 +59,7 @@ function ending(name: string): number {
   return code >= 0 && code < 11172 ? code % 28 : 0;
 }
 export const topic = (name: string) => `${name}${ending(name) ? "은" : "는"}`;
+export const subject = (name: string) => `${name}${ending(name) ? "이" : "가"}`;
 const object = (name: string) => `${name}${ending(name) ? "을" : "를"}`;
 const toward = (name: string) => (name === AS_SET ? name : `${name}${[0, 8].includes(ending(name)) ? "로" : "으로"}`);
 

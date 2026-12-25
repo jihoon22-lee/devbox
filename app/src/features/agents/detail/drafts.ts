@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { safeStorage, stringMap } from "./storage";
+import { omit, safeStorage, stringMap } from "./storage";
 
 /** Whether `draft` ends with `text` as words of their own, not with the end of a longer word. */
 export const endsIn = (draft: string, text: string) =>
@@ -212,6 +212,26 @@ export function storeEdit(task: string, edit: QueueEditing | undefined, closed?:
   const { edits = {}, ...others } = stored() ?? { text, marks };
   if (!edit && !sameEdit(edits[task], closed)) return;
   const state: Stored = { ...others, edits: edit ? { ...edits, [task]: edit } : without(edits, task) };
+  void kept.setItem(NAME, { state, version: 0 });
+}
+
+/** The tasks something is written for here or in the storage. */
+export function draftTasks(): string[] {
+  const { text, marks, edits = {} } = stored() ?? { text: {}, marks: {} };
+  return [useDrafts.getState().text, text, marks, edits].flatMap((all) => Object.keys(all));
+}
+/** Takes away all that was written for these tasks, also an edit. Their records were deleted. */
+export function dropDrafts(tasks: ReadonlySet<string>): void {
+  useDrafts.setState(({ text, marks, revisions, added }) => ({
+    text: omit(text, tasks),
+    marks: omit(marks, tasks),
+    revisions: omit(revisions, tasks),
+    added: omit(added, tasks),
+  }));
+  const saved = stored();
+  if (!saved) return;
+  const { text, marks, edits } = saved;
+  const state = { text: omit(text, tasks), marks: omit(marks, tasks), edits: edits && omit(edits, tasks) };
   void kept.setItem(NAME, { state, version: 0 });
 }
 

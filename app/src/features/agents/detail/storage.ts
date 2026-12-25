@@ -22,6 +22,9 @@ export const safeStorage = createJSONStorage(() => ({
     }
   },
 }));
+/** `all` without what is under these IDs. */
+export const omit = <T>(all: Record<string, T>, ids: ReadonlySet<string>): Record<string, T> =>
+  Object.fromEntries(Object.entries(all).filter(([id]) => !ids.has(id)));
 export function stringMap(value: unknown): Record<string, string> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   return Object.fromEntries(Object.entries(value).filter(([, item]) => typeof item === "string"));

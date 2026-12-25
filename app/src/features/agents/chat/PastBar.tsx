@@ -6,8 +6,9 @@ import { mainWindow } from "../../../shell/mainWindow";
 import { openMain } from "../../../shell/openMain";
 import { Button } from "../../../ui";
 import { openTarget } from "../../../workbench/open";
+import { DeleteMenu } from "../history/DeleteHistory";
 import { closedText, inOneLine } from "../history/historyText";
-import type { AgentTask } from "../model";
+import { type AgentTask, isChat } from "../model";
 import s from "./Chat.module.css";
 
 function Linked({ label, task }: { label: string; task: TaskRef }) {
@@ -39,6 +40,8 @@ export function PastBar({ task }: { task: AgentTask }): ReactNode {
         <Linked key={after.id} label="이어서 한 작업" task={after} />
       ))}
       {data?.before && <Linked label="앞의 작업" task={data.before} />}
+      {/* The header of a task that ended in a terminal has it. */}
+      {isChat(task) && <DeleteMenu task={task} />}
     </div>
   );
 }
