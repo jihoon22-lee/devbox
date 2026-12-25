@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import type { EditorView } from "@codemirror/view";
 import type { Page } from "@playwright/test";
 import { bigNote, PICTURE, typingPlace } from "./big-note";
+import { databaseVault } from "./database-vault";
 import { Ime } from "./ime";
 import { attachJson, percentile, RUNS, SETS, sampleSets, summarize, WAIT_MS, WARMUP } from "./measure";
 import { expect, test } from "./support";
@@ -244,6 +245,7 @@ test("time from a key to the screen that shows it, in a note", async ({ page, st
 
   const results: object[] = [];
   const viewsMeasured: object[] = [];
+  let fixture: ReturnType<typeof databaseVault>["fixture"] | undefined;
   const record = (more = {}) =>
     attachJson(info, "note-keys", {
       runsPerSet: RUNS,
@@ -251,97 +253,127 @@ test("time from a key to the screen that shows it, in a note", async ({ page, st
       busyLoad: BUSY,
       results,
       views: viewsMeasured,
+      ...(fixture && { environment: "WSL Chromium", fixture }),
       ...more,
     });
-  let views: (string | null)[] = process.env.DEVBOX_MEASURE_CELLS ? ["원문", "편집"] : [null];
-  for (const [index, bytes] of SIZES.entries()) {
-    // Exercise the new measurements alone on a busy machine, without the typing retries.
-    if (process.env.DEVBOX_MEASURE_NAVIGATION) break;
-    const ordinary = bigNote(bytes);
-    for (let view = 0; view < views.length; view++) {
-      for (const kind of KINDS) {
-        const cell = kind === "표의 칸";
-        if (cell && views[view] !== "편집") continue;
-        const onlyCells = process.env.DEVBOX_MEASURE_CELLS;
-        if (onlyCells && (!cell || index > 1 || (onlyCells !== "1" && onlyCells !== String(bytes / 1024)))) continue;
-        const row = "| 0 ".repeat(10) + "|\n";
-        const table = "\n\n" + row + "| - ".repeat(10) + "|\n" + row.repeat(200) + "\n";
-        const note = cell ? bigNote(bytes - table.length) + table : ordinary;
-        const at = cell ? note.length - 1 - row.length * 101 + 4 * 4 + 3 : typingPlace(note);
-        // A file of its own, so that no earlier typing takes from the room under the limit.
-        const name = `keys-${index}-${view}-${kind}.md`;
-        writeFileSync(join(vault, name), note);
-        await page.goto(`/notes?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom&path=${name}`);
-        await expect(page.getByText("데몬 연결됨")).toBeVisible();
-        const editor = page.getByRole("textbox", { name: "노트 편집기" });
-        await expect(editor).toHaveAttribute("aria-readonly", "false", { timeout: 60_000 });
-        const group = page.getByRole("group", { name: "노트 보기" });
-        if ((await group.count()) > 0) views = ["원문", "편집"];
-        const label = views[view] ?? null;
-        if (label) {
-          const button = group.getByRole("button", { name: label, exact: true });
-          await button.click();
-          await expect(button).toHaveAttribute("aria-pressed", "true");
+  const series = async (kind: Kind, at: number) => {
+    let typed = "";
+    const before = await written(page, at, 0);
+    typed += (await keys(kind, WARMUP)).text;
+    const sets = [];
+    for (let set = 0; set < SETS; set++) {
+      const discarded = [];
+      for (let attempt = 0; ; attempt++) {
+        const started = new Date().toISOString();
+        const loadBefore = loadavg()[0] as number;
+        const { times, text } = await keys(kind, RUNS);
+        const load = [loadBefore, loadavg()[0] as number];
+        typed += text;
+        const taken = {
+          started,
+          load,
+          p50: percentile(times, 0.5),
+          p95: percentile(times, 0.95),
+          samples: times,
+        };
+        const busy = load.some((value) => value >= BUSY);
+        if (busy && attempt < RETRIES) {
+          discarded.push(taken);
+          continue;
         }
-        await settle(page, cell ? note.length - table.length : at);
-        if (cell) {
-          const middle = page.getByRole("textbox", { name: "100행 5열", exact: true });
-          await middle.focus();
-          await page.keyboard.press("End");
-        }
-
-        let typed = "";
-        const before = await written(page, at, 0);
-        typed += (await keys(kind, WARMUP)).text;
-        const sets = [];
-        for (let set = 0; set < SETS; set++) {
-          const discarded = [];
-          for (let attempt = 0; ; attempt++) {
-            const started = new Date().toISOString();
-            const loadBefore = loadavg()[0] as number;
-            const { times, text } = await keys(kind, RUNS);
-            const load = [loadBefore, loadavg()[0] as number];
-            typed += text;
-            const taken = {
-              started,
-              load,
-              p50: percentile(times, 0.5),
-              p95: percentile(times, 0.95),
-              samples: times,
-            };
-            const busy = load.some((value) => value >= BUSY);
-            if (busy && attempt < RETRIES) {
-              discarded.push(taken);
-              continue;
-            }
-            sets.push({ ...taken, ...(busy && { invalid: "무효" }), discarded });
-            break;
-          }
-        }
-        // Every key measured reached the note, at the place chosen.
-        const after = await written(page, at, typed.length);
-        expect(after.text).toBe(typed);
-        expect(after.size).toBe(before.size + typed.length);
-
-        const valid = sets.filter((set) => !set.invalid);
-        results.push({
-          bytes,
-          view: label ?? "editor",
-          kind,
-          // Over the sets measured on a quiet enough machine; null when there was none.
-          medianP50: middle(valid.map((set) => set.p50)),
-          medianP95: middle(valid.map((set) => set.p95)),
-          // Over every set kept, the invalid ones too.
-          allSets: { medianP50: middle(sets.map((set) => set.p50)), medianP95: middle(sets.map((set) => set.p95)) },
-          invalidSets: sets.length - valid.length,
-          sets,
-        });
-        // Write as it goes: a run that stops late still leaves what it measured.
-        await record();
+        sets.push({ ...taken, ...(busy && { invalid: "무효" }), discarded });
+        break;
       }
     }
-  }
+    // Every key measured reached the note, at the place chosen.
+    const after = await written(page, at, typed.length);
+    expect(after.text).toBe(typed);
+    expect(after.size).toBe(before.size + typed.length);
+
+    const valid = sets.filter((set) => !set.invalid);
+    return {
+      kind,
+      // Over the sets measured on a quiet enough machine; null when there was none.
+      medianP50: middle(valid.map((set) => set.p50)),
+      medianP95: middle(valid.map((set) => set.p95)),
+      // Over every set kept, the invalid ones too.
+      allSets: { medianP50: middle(sets.map((set) => set.p50)), medianP95: middle(sets.map((set) => set.p95)) },
+      invalidSets: sets.length - valid.length,
+      sets,
+    };
+  };
+  let views: (string | null)[] = process.env.DEVBOX_MEASURE_CELLS ? ["원문", "편집"] : [null];
+  if (!process.env.DEVBOX_MEASURE_DATABASE && !process.env.DEVBOX_MEASURE_NAVIGATION)
+    for (const [index, bytes] of SIZES.entries()) {
+      const ordinary = bigNote(bytes);
+      for (let view = 0; view < views.length; view++) {
+        for (const kind of KINDS) {
+          const cell = kind === "표의 칸";
+          if (cell && views[view] !== "편집") continue;
+          const onlyCells = process.env.DEVBOX_MEASURE_CELLS;
+          if (onlyCells && (!cell || index > 1 || (onlyCells !== "1" && onlyCells !== String(bytes / 1024)))) continue;
+          const row = "| 0 ".repeat(10) + "|\n";
+          const table = "\n\n" + row + "| - ".repeat(10) + "|\n" + row.repeat(200) + "\n";
+          const note = cell ? bigNote(bytes - table.length) + table : ordinary;
+          const at = cell ? note.length - 1 - row.length * 101 + 4 * 4 + 3 : typingPlace(note);
+          // A file of its own, so that no earlier typing takes from the room under the limit.
+          const name = `keys-${index}-${view}-${kind}.md`;
+          writeFileSync(join(vault, name), note);
+          await page.goto(`/notes?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom&path=${name}`);
+          await expect(page.getByText("데몬 연결됨")).toBeVisible();
+          const editor = page.getByRole("textbox", { name: "노트 편집기" });
+          await expect(editor).toHaveAttribute("aria-readonly", "false", { timeout: 60_000 });
+          const group = page.getByRole("group", { name: "노트 보기" });
+          if ((await group.count()) > 0) views = ["원문", "편집"];
+          const label = views[view] ?? null;
+          if (label) {
+            const button = group.getByRole("button", { name: label, exact: true });
+            await button.click();
+            await expect(button).toHaveAttribute("aria-pressed", "true");
+          }
+          await settle(page, cell ? note.length - table.length : at);
+          if (cell) {
+            const middle = page.getByRole("textbox", { name: "100행 5열", exact: true });
+            await middle.focus();
+            await page.keyboard.press("End");
+          }
+
+          results.push({ bytes, view: label ?? "editor", ...(await series(kind, at)) });
+          // Write as it goes: a run that stops late still leaves what it measured.
+          await record();
+        }
+      }
+    }
   if (process.env.DEVBOX_MEASURE_CELLS) return;
+  if (!process.env.DEVBOX_MEASURE_NAVIGATION) {
+    await page.goto("about:blank");
+    await stack.stopDaemon();
+    const data = databaseVault(vault, 1000);
+    await stack.startDaemon();
+    await page.goto(`/notes?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom&path=${data.name}`);
+    await page.getByRole("group", { name: "노트 보기" }).getByRole("button", { name: "편집", exact: true }).click();
+    await expect(page.getByRole("textbox", { name: "노트 편집기" })).toHaveAttribute("aria-readonly", "false", {
+      timeout: WAIT_MS,
+    });
+    const grid = page.getByRole("grid", { name: "데이터베이스의 표" });
+    await expect(grid).toHaveAttribute("aria-rowcount", "1001", { timeout: 60_000 });
+    for (const input of ["latin", "hangul"] as const) {
+      await settle(page, data.at);
+      await expect(grid).toBeInViewport();
+      const { kind, ...stats } = await series(input, data.at);
+      results.push({
+        bytes: 32 * 1024,
+        view: "편집",
+        kind: "데이터베이스가 있는 페이지",
+        input: kind,
+        targetP95Ms: 50,
+        ...stats,
+      });
+      fixture = data.fixture;
+      await record();
+    }
+  }
+  if (process.env.DEVBOX_MEASURE_DATABASE) return;
   const open = async (name: string, text: string, at: number) => {
     writeFileSync(join(vault, name), text);
     await page.goto(`/notes?gateway=${encodeURIComponent(stack.gatewayUrl)}&renderer=dom&path=${name}`);
