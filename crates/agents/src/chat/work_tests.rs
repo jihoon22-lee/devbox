@@ -432,3 +432,40 @@ async fn the_tokens_of_a_conversation_are_those_its_tool_told() {
     let usage = f.svc.usage("a").await.expect("usage");
     assert_eq!((usage.tokens, usage.truncated), (Some(told), false));
 }
+
+#[tokio::test]
+async fn old_features_keep_current_static_rules_for_new_work() {
+    use super::apply_fixture::event;
+    use devbox_harness::adapter::{ChatWork, Event};
+    let f = Fixture::new();
+    f.running("a").await;
+    f.write("a", |_, chat, _| {
+        chat.record.tool = "claude".into();
+        chat.record.features = Some(
+            serde_json::from_str(r#"{"steer":false,"compact":true,"work":true,"slashText":false}"#)
+                .expect("old features"),
+        );
+        Ok(())
+    })
+    .await;
+    for subagent in [true, false] {
+        let work = ChatWork {
+            id: "t".into(),
+            command: "task".into(),
+            turn: None,
+            process: !subagent,
+            subagent,
+        };
+        f.apply("a", vec![event(Event::Work(Some(vec![work])))])
+            .await;
+        let shown = f
+            .svc
+            .conversation(crate::model::GetAgent { id: "a".into() })
+            .await
+            .expect("conversation");
+        let active = shown.work.expect("reported").iter().any(|w| w.subagent);
+        assert_eq!(shown.features.stops_subagents && active, subagent);
+        assert!(shown.features.slash_text);
+        assert!(!shown.features.steer);
+    }
+}

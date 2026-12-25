@@ -22,12 +22,18 @@ use rusqlite::{Connection, Transaction};
 
 /// What the tool can do: as it told itself, or else as known before it is asked.
 pub(super) fn features_of(record: &ChatRecord) -> ChatFeatures {
-    let known = || named_tool(&record.tool).map(|tool| tool.features());
-    // Of an unknown tool nothing is taken for harmless.
-    record.features.or_else(known).unwrap_or(ChatFeatures {
-        slash_text: true,
-        ..Default::default()
-    })
+    let known = named_tool(&record.tool)
+        .map(|tool| tool.features())
+        .unwrap_or(ChatFeatures {
+            slash_text: true,
+            ..Default::default()
+        });
+    // A saved probe can predate these rules. Only the negotiated capabilities come from it.
+    ChatFeatures {
+        slash_text: known.slash_text,
+        stops_subagents: known.stops_subagents,
+        ..record.features.unwrap_or(known)
+    }
 }
 
 fn applies(record: &ChatRecord, permissions: &[PermissionChoice]) -> ChatApplies {
