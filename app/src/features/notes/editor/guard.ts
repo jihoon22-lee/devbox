@@ -74,7 +74,7 @@ function leave(state: EditorState | null, error: unknown) {
 }
 
 /** Runs `run`; a throw leaves the edit view and answers `otherwise`. */
-function safely<T>(state: EditorState | null, run: () => T, otherwise: T): T {
+export function safely<T>(state: EditorState | null, run: () => T, otherwise: T): T {
   try {
     return run();
   } catch (error) {

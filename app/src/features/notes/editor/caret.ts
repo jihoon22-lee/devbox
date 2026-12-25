@@ -194,6 +194,11 @@ const enter: Command = (view) => {
   const { newDoc, newSelection } = made as Transaction;
   const { head } = newSelection.main;
   const lower = newDoc.lineAt(head);
+  // An empty item can lose a marker or an indentation level without splitting its line.
+  if (lower.number !== line.number + 1 || newDoc.lines !== state.doc.lines + 1) {
+    view.dispatch(made);
+    return true;
+  }
   const upper = newDoc.line(lower.number - 1);
   const below = newDoc.sliceString(lower.from, head).replace(/\[[ xX]\][ \t]+$/, "");
   const put = (made as Transaction).state.changes([

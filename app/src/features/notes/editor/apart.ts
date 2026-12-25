@@ -6,10 +6,11 @@ import { ensureSyntaxTree } from "@codemirror/language";
 import { type EditorState, type Extension, Prec, type Transaction } from "@codemirror/state";
 import type { Command, EditorView, PluginValue, ViewUpdate } from "@codemirror/view";
 import { whenQuiet } from "../../documents/composition";
+import { fromStore } from "../../documents/editorExtensions";
 import { noteParser, type SyntaxNode } from "../markdown/language";
 import { continueList, inCode } from "./caret";
 import { bodyStart, front } from "./front";
-import { keys, plugin, soon } from "./guard";
+import { keys, plugin, safely, soon } from "./guard";
 
 /** Typed to go on with the quote or the table above. */
 const JOINS = /^(?:>|\|)/;
@@ -84,6 +85,9 @@ class Begun implements PluginValue {
 
   update({ docChanged, selectionSet, changes, transactions, startState, state }: ViewUpdate) {
     if (!docChanged && !selectionSet) return;
+    // Composition edits always join the previous history entry, even an isolated outside change.
+    if (transactions.some((tr) => tr.annotation(fromStore) || tr.isUserEvent("undo") || tr.isUserEvent("redo")))
+      return this.destroy();
     const block = transactions.some((tr) => tr.isUserEvent("input.block"));
     const watch = this.text ?? this.last;
     if (watch && docChanged) {
@@ -130,7 +134,8 @@ class Begun implements PluginValue {
     // Also while a syllable is open: it is not on the line that changes, and nothing else is sent then.
     if (need.above !== null) this.part(need.above);
     this.unwait();
-    this.unwait = whenQuiet(view, () => soon(view, () => this.lookBelow()));
+    // Already outside the update. Finish before the queue advances to an outside change.
+    this.unwait = whenQuiet(view, () => safely(view.state, () => this.lookBelow(), undefined));
   }
 
   private lookBelow() {

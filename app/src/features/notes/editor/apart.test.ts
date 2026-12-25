@@ -1,11 +1,88 @@
 /** Where a blank line is missing around new text. That it is put in, and undone with the text, is in the browser's test. */
-import { undo } from "@codemirror/commands";
+import { redo, redoDepth, undo } from "@codemirror/commands";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { StateEffect } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
-import { expect, test } from "vitest";
+import { EditorState, StateEffect } from "@codemirror/state";
+import { EditorView, runScopeHandlers } from "@codemirror/view";
+import { expect, test, vi } from "vitest";
+import { documentExtensions } from "../../documents/editorExtensions";
+import { withLayer } from "../../documents/editorLayer";
+import { bringIn } from "../../documents/outsideText";
 import { inLine, open } from "../blocks/test-notes";
+import { noteLanguage } from "../markdown/language";
 import { apart, missing } from "./apart";
+import { editLayer } from "./index";
+
+const language = await noteLanguage();
+function note(marked: string) {
+  const state = EditorState.create({
+    doc: marked.replace("¦", ""),
+    selection: { anchor: marked.indexOf("¦") },
+    extensions: [documentExtensions({ edit() {}, save() {} }, false, "글"), language],
+  });
+  ensureSyntaxTree(state, state.doc.length, 5_000);
+  return new EditorView({ state: withLayer(state.update({}).state, editLayer), parent: document.body });
+}
+
+test.each([
+  ["Enter", "- [x] keep me\n- [ ] ¦ ", "- [x] keep me\n "],
+  ["Enter", "paragraph\n- [ ] ¦ ", "paragraph\n "],
+  ["Enter", "- [ ] ¦ ", " "],
+  ["Enter", "> keep\n> - [ ] ¦ ", "> keep\n>  "],
+  ["Enter", "1. keep\n2. [ ] ¦ ", "1. keep\n2. [ ] \n3. [ ]  "],
+  ["Enter", "1. keep\n2. ¦ ", "1. keep\n "],
+  ["Enter", "- parent\n  - [ ] ¦ ", "- parent\n-  "],
+  ["Enter", "keep\n> ¦ ", "keep\n>\n>  "],
+  ["Enter", "keep\n- [x] ¦task", "keep\n- [ ] \n- [x] task"],
+  ["Backspace", "keep\n- [ ] ¦ ", "keep\n-  "],
+  ["Backspace", "keep\n> ¦ ", "keep\n "],
+  ["Backspace", "keep\n1. [ ] ¦ ", "keep\n1.  "],
+  ["Backspace", "- parent\n  - [ ] ¦ ", "- parent\n  -  "],
+])("the previous line survives %s at %s", (key, marked, expected) => {
+  const view = note(marked);
+  try {
+    expect(runScopeHandlers(view, new KeyboardEvent("keydown", { key }), "editor")).toBe(true);
+    expect(view.state.doc.toString()).toBe(expected);
+    expect(undo(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe(marked.replace("¦", ""));
+  } finally {
+    view.destroy();
+  }
+});
+
+test("an outside change after composition keeps its own undo and redo", async () => {
+  vi.useFakeTimers();
+  const view = note("첫 문단\n¦\n---\n\n끝");
+  const composing = (type: string) => view.contentDOM.dispatchEvent(new CompositionEvent(type, { bubbles: true }));
+  const drain = async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+  try {
+    composing("compositionstart");
+    view.dispatch(view.state.replaceSelection("한"), { userEvent: "input.type.compose.start" });
+    await drain();
+    bringIn(view, view.state.doc.toString() + "!");
+    composing("compositionend");
+    vi.advanceTimersByTime(0);
+    await drain();
+    const apart = "첫 문단\n한\n\n---\n\n끝";
+    expect(view.state.doc.toString()).toBe(apart + "!");
+    expect(undo(view)).toBe(true);
+    await drain();
+    expect(view.state.doc.toString()).toBe(apart);
+    expect(redoDepth(view.state)).toBe(1);
+    expect(redo(view)).toBe(true);
+    await drain();
+    expect(view.state.doc.toString()).toBe(apart + "!");
+    undo(view);
+    undo(view);
+    await drain();
+    expect(view.state.doc.toString()).toBe("첫 문단\n\n---\n\n끝");
+  } finally {
+    view.destroy();
+    vi.useRealTimers();
+  }
+});
 
 /** The note with `+` where a blank line would go in; the cursor is behind the new text. */
 function parted(marked: string): string {
