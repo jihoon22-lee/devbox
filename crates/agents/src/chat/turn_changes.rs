@@ -1,15 +1,15 @@
 //! A turn is what one conversation's tool reported. Never consult the working folder.
 
-use super::model::StoredItem;
 use crate::{
     limits::PAGE_BYTES,
     model::AgentsError,
     service::{AgentsService, Result},
 };
-use devbox_harness::model::{ChatFile, ChatFileChange, ChatItemBody, ItemStatus};
+use devbox_harness::model::{ChatFileChange, ItemStatus};
 use devbox_protocol::{Fail, Internal};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use std::collections::HashMap;
 use ts_rs::TS;
 
@@ -53,47 +53,71 @@ pub struct TurnStep {
     pub left_out: u64,
 }
 
-// The generated column and its partial index cover only these two kinds.
-pub(super) const REPORTS: &str = "SELECT position,open,body FROM agents_items
-     WHERE chat=?1 AND turn=?2 AND kind IN ('files','command') ORDER BY position";
-
-fn size(value: &impl Serialize) -> rusqlite::Result<usize> {
-    serde_json::to_vec(value)
-        .map(|bytes| bytes.len())
-        .map_err(|_| rusqlite::Error::InvalidQuery)
+// Only materialize a difference after the paths and counts have their space.
+// The stored JSON is produced by the same serializer as the wire reply.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Report<'a> {
+    #[serde(default)]
+    at_ms: i64,
+    #[serde(borrow)]
+    item: Body<'a>,
 }
 
-/// Reserve room for every path and step before fitting the differences in arrival order.
-/// A repeated path may put a late step at the front of the grouped result.
+#[derive(Deserialize)]
+struct Body<'a> {
+    kind: &'a str,
+    #[serde(default)]
+    status: ItemStatus,
+    #[serde(default, borrow)]
+    files: Vec<File<'a>>,
+    #[serde(default)]
+    more: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct File<'a> {
+    path: String,
+    #[serde(default)]
+    change: ChatFileChange,
+    #[serde(default, borrow)]
+    diff: Option<&'a RawValue>,
+    #[serde(default)]
+    left_out: u64,
+}
+
+/// Keep a page at most, in global order even when paths repeat.
 #[derive(Default)]
 struct Differences {
     bytes: usize,
-    held: Vec<(usize, usize, String, usize)>,
+    held: Vec<(usize, usize, Box<RawValue>)>,
 }
 
 impl Differences {
-    fn add(&mut self, file: usize, step: usize, diff: String) -> rusqlite::Result<()> {
-        if diff.is_empty() || self.bytes > PAGE_BYTES {
-            return Ok(());
+    fn add(&mut self, file: usize, step: usize, diff: &RawValue) {
+        if self.bytes > PAGE_BYTES || diff.get() == "\"\"" {
+            return;
         }
-        // The empty string already has its two quotes in the reply.
-        let extra = size(&diff)? - 2;
-        self.bytes += extra;
+        // Two quotes are already included for every empty difference.
+        self.bytes += diff.get().len().saturating_sub(2);
         if self.bytes <= PAGE_BYTES {
-            self.held.push((file, step, diff, extra));
+            self.held.push((file, step, diff.to_owned()));
         }
-        Ok(())
     }
 
     fn fill(self, page: &mut TurnChanges) -> rusqlite::Result<()> {
-        let mut bytes = size(page)?;
+        let mut bytes = serde_json::to_vec(page)
+            .map_err(|_| rusqlite::Error::InvalidQuery)?
+            .len();
         page.cut = bytes + self.bytes > PAGE_BYTES;
-        for (file, step, diff, extra) in self.held {
-            bytes += extra;
+        for (file, step, diff) in self.held {
+            bytes += diff.get().len().saturating_sub(2);
             if bytes > PAGE_BYTES {
                 break;
             }
-            page.files[file].steps[step].diff = diff;
+            page.files[file].steps[step].diff =
+                serde_json::from_str(diff.get()).map_err(|_| rusqlite::Error::InvalidQuery)?;
         }
         Ok(())
     }
@@ -113,187 +137,143 @@ fn report(
     while let Some(row) = rows.next()? {
         let position: i64 = row.get(0)?;
         first.get_or_insert(position);
-        let stored: StoredItem = serde_json::from_str(&row.get::<_, String>(2)?)
+        let text = row
+            .get_ref(2)?
+            .as_str()
             .map_err(|_| rusqlite::Error::InvalidQuery)?;
-        page.started_ms.get_or_insert(stored.at_ms);
-        if row.get::<_, bool>(1)? {
+        let Report { at_ms, item } =
+            serde_json::from_str(text).map_err(|_| rusqlite::Error::InvalidQuery)?;
+        page.started_ms.get_or_insert(at_ms);
+        if row.get::<_, bool>(1)? || item.status != ItemStatus::Done {
             continue;
         }
-        match stored.item {
-            ChatItemBody::Command {
-                status: ItemStatus::Done,
-                ..
-            } => page.commands += 1,
-            ChatItemBody::Files {
-                status: ItemStatus::Done,
-                files,
-                more,
-            } => {
-                page.more = page.more.saturating_add(more);
-                for ChatFile {
+        if item.kind == "command" {
+            page.commands += 1;
+            continue;
+        }
+        if item.kind != "files" {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        page.more = page.more.saturating_add(item.more);
+        for File {
+            path,
+            change,
+            diff,
+            left_out,
+        } in item.files
+        {
+            let at = *by_path.entry(path.clone()).or_insert_with(|| {
+                let at = page.files.len();
+                page.files.push(TurnFile {
                     path,
-                    change,
-                    diff,
-                    left_out,
-                } in files
-                {
-                    let at = *by_path.entry(path.clone()).or_insert_with(|| {
-                        let at = page.files.len();
-                        page.files.push(TurnFile {
-                            path,
-                            steps: Vec::new(),
-                        });
-                        at
-                    });
-                    let steps = &mut page.files[at].steps;
-                    differences.add(at, steps.len(), diff)?;
-                    steps.push(TurnStep {
-                        position: position as u64,
-                        at_ms: stored.at_ms,
-                        change,
-                        diff: String::new(),
-                        left_out,
-                    });
-                }
+                    steps: Vec::new(),
+                });
+                at
+            });
+            let steps = &mut page.files[at].steps;
+            if let Some(diff) = diff {
+                differences.add(at, steps.len(), diff);
             }
-            _ => {}
+            steps.push(TurnStep {
+                position: position as u64,
+                at_ms,
+                change,
+                diff: String::new(),
+                left_out,
+            });
         }
     }
     Ok(first)
 }
 
-/// Each turn is visited at its first report only, even if later reports overlap other turns.
-fn neighbours(
-    tx: &Transaction<'_>,
-    id: &str,
-    at: i64,
-    page: &mut TurnChanges,
-) -> rusqlite::Result<()> {
-    let mut statement = tx.prepare_cached(
-        "SELECT turn,min(position) FROM agents_items INDEXED BY agents_items_turn
-         WHERE chat=?1 AND kind IN ('files','command') AND turn IS NOT NULL GROUP BY turn",
-    )?;
-    let mut rows = statement.query([id])?;
-    let (mut before, mut after) = (i64::MIN, i64::MAX);
-    while let Some(row) = rows.next()? {
-        let first = row.get(1)?;
-        if before < first && first < at {
-            before = first;
-            page.previous = row.get(0)?;
-        } else if at < first && first < after {
-            after = first;
-            page.next = row.get(0)?;
-        }
+const ACTIVE: &str = "SELECT json_extract(body,'$.turn.id') FROM agents_chats WHERE id=?1";
+const EXISTS: &str = "SELECT EXISTS(SELECT 1 FROM agents_tasks WHERE id=?1)";
+const LAST: &str = "SELECT turn FROM agents_items INDEXED BY agents_items_latest
+    WHERE chat=?1 AND turn IS NOT NULL ORDER BY position DESC LIMIT 1";
+const FIRST: &str = "SELECT position FROM agents_items INDEXED BY agents_items_any_turn
+    WHERE chat=?1 AND turn=?2 ORDER BY position LIMIT 1";
+const USER: &str =
+    "SELECT json_extract(body,'$.atMs') FROM agents_items INDEXED BY agents_items_any_turn
+    WHERE chat=?1 AND turn=?2 AND kind='user' ORDER BY position LIMIT 1";
+pub(super) const REPORTS: &str =
+    "SELECT position,open,body FROM agents_items INDEXED BY agents_items_turn
+    WHERE chat=?1 AND turn=?2 AND kind IN ('files','command') ORDER BY position";
+
+// Visit a turn only at its first report, even when different turns' reports interleave.
+const PREVIOUS: &str = "SELECT r.turn FROM agents_items r INDEXED BY agents_items_report_position
+    WHERE r.chat=?1 AND r.kind IN ('files','command') AND r.turn IS NOT NULL AND r.position<?2
+    AND NOT EXISTS (SELECT 1 FROM agents_items e INDEXED BY agents_items_turn
+        WHERE e.chat=?1 AND e.turn=r.turn AND e.kind IN ('files','command') AND e.position<r.position)
+    ORDER BY r.position DESC LIMIT 1";
+const NEXT: &str = "SELECT r.turn FROM agents_items r INDEXED BY agents_items_report_position
+    WHERE r.chat=?1 AND r.kind IN ('files','command') AND r.turn IS NOT NULL AND r.position>?2
+    AND NOT EXISTS (SELECT 1 FROM agents_items e INDEXED BY agents_items_turn
+        WHERE e.chat=?1 AND e.turn=r.turn AND e.kind IN ('files','command') AND e.position<r.position)
+    ORDER BY r.position LIMIT 1";
+
+#[cfg(test)]
+pub(super) fn steps(tx: &Transaction<'_>) -> rusqlite::Result<i32> {
+    use rusqlite::StatementStatus;
+    let mut steps = 0;
+    for sql in [ACTIVE, EXISTS, LAST, FIRST, USER, REPORTS, PREVIOUS, NEXT] {
+        steps += tx
+            .prepare_cached(sql)?
+            .reset_status(StatementStatus::VmStep);
     }
-    Ok(())
+    Ok(steps)
 }
 
-/// Several instructions can belong to a running turn. Walk back over its steering
-/// instructions to the first one, without parsing older turns' answers.
-fn instruction(
-    tx: &Transaction<'_>,
-    id: &str,
-    turn: &str,
-    bound: i64,
-) -> rusqlite::Result<Option<(i64, i64)>> {
-    let mut statement = tx.prepare_cached(
-        "SELECT position,json_extract(body,'$.atMs'),json_extract(body,'$.turn')
-         FROM agents_items WHERE chat=?1 AND position<=?2 AND kind='user'
-         ORDER BY position DESC",
-    )?;
-    let mut rows = statement.query(params![id, bound])?;
-    let mut start = None;
-    while let Some(row) = rows.next()? {
-        let Some(of) = row.get::<_, Option<String>>(2)? else {
-            continue;
-        };
-        if of == turn {
-            start = Some((row.get(0)?, row.get(1)?));
-        } else if start.is_some() {
-            break;
-        }
-    }
-    if start.is_some() {
-        return Ok(start);
-    }
-    // A tool can acknowledge the instruction after its first report.
-    tx.query_row(
-        "SELECT position,json_extract(body,'$.atMs') FROM agents_items
-         WHERE chat=?1 AND position>?2 AND kind='user' AND json_extract(body,'$.turn')=?3
-         ORDER BY position LIMIT 1",
-        params![id, bound, turn],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )
-    .optional()
-}
-
-fn read(
+pub(super) fn read(
     tx: &Transaction<'_>,
     request: GetTurnChanges,
 ) -> rusqlite::Result<std::result::Result<TurnChanges, AgentsError>> {
-    let id = &request.id;
+    let id = request.id.as_str();
     let active: Option<Option<String>> = tx
-        .query_row(
-            "SELECT json_extract(body,'$.turn.id') FROM agents_chats WHERE id=?1",
-            [id],
-            |row| row.get(0),
-        )
+        .prepare_cached(ACTIVE)?
+        .query_row([id], |row| row.get(0))
         .optional()?;
     let Some(active) = active else {
-        let exists: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM agents_tasks WHERE id=?1)",
-            [id],
-            |row| row.get(0),
-        )?;
+        let exists: bool = tx
+            .prepare_cached(EXISTS)?
+            .query_row([id], |row| row.get(0))?;
         return Ok(Err(if exists {
             AgentsError::NotChat {}
         } else {
             AgentsError::NotFound { id: request.id }
         }));
     };
-    let last: Option<(i64, String)> = tx
-        .query_row(
-            "SELECT position,json_extract(body,'$.turn') FROM agents_items
-         WHERE chat=?1 AND json_extract(body,'$.turn') IS NOT NULL ORDER BY position DESC LIMIT 1",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
+    let last: Option<String> = tx
+        .prepare_cached(LAST)?
+        .query_row([id], |row| row.get(0))
         .optional()?;
-    let Some((end, latest)) = last else {
-        return Ok(if request.turn.is_some() {
-            Err(AgentsError::InvalidInput)
-        } else {
-            Ok(TurnChanges::default())
-        });
+    let Some(turn) = request.turn.as_deref().or(last.as_deref()) else {
+        return Ok(Ok(TurnChanges::default()));
     };
-    let turn = request.turn.as_deref().unwrap_or(&latest);
+    let first: Option<i64> = tx
+        .prepare_cached(FIRST)?
+        .query_row([id, turn], |row| row.get(0))
+        .optional()?;
+    let Some(first) = first else {
+        return Ok(Err(AgentsError::InvalidInput));
+    };
     let mut page = TurnChanges {
         turn: Some(turn.into()),
-        running: turn == latest && active.as_deref() == Some(turn),
+        running: last.as_deref() == Some(turn) && active.as_deref() == Some(turn),
+        started_ms: tx
+            .prepare_cached(USER)?
+            .query_row([id, turn], |row| row.get(0))
+            .optional()?,
         ..Default::default()
     };
     let mut differences = Differences::default();
-    let first = report(tx, id, turn, &mut page, &mut differences)?;
-    let user = instruction(tx, id, turn, first.unwrap_or(end))?;
-    let at = if let Some((position, started)) = user {
-        page.started_ms = Some(started);
-        first.unwrap_or(position)
-    } else if let Some(first) = first {
-        first
-    } else if turn == latest {
-        end
-    } else {
-        let position = tx.query_row(
-            "SELECT position FROM agents_items WHERE chat=?1 AND json_extract(body,'$.turn')=?2 ORDER BY position LIMIT 1",
-            [id, turn],
-            |row| row.get(0),
-        ).optional()?;
-        let Some(position) = position else {
-            return Ok(Err(AgentsError::InvalidInput));
-        };
-        position
+    let at = report(tx, id, turn, &mut page, &mut differences)?.unwrap_or(first);
+    let neighbour = |sql| {
+        tx.prepare_cached(sql)?
+            .query_row(params![id, at], |row| row.get(0))
+            .optional()
     };
-    neighbours(tx, id, at, &mut page)?;
+    page.previous = neighbour(PREVIOUS)?;
+    page.next = neighbour(NEXT)?;
     differences.fill(&mut page)?;
     Ok(Ok(page))
 }

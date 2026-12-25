@@ -102,6 +102,7 @@ pub(super) fn load(
     for id in ids {
         let row = whole(tx, &chat.id, id)?;
         let data = row.and_then(|(image, sha256)| {
+            // Catch damage or replacement of Devbox's private copy before handing it to the tool.
             let bytes = files.verified(&image, &sha256)?;
             let data = if form == ImageForm::Bytes {
                 BASE64.encode(&bytes)

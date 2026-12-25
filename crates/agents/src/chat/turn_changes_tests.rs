@@ -184,7 +184,9 @@ async fn turns_are_walked_in_order() {
         ("b", user.clone(), false),
         ("b", user, false),
         ("b", command(), false),
+        ("z", files("late"), false),
         ("c", answer("no report"), false),
+        ("b", command(), false),
         ("d", files("d"), false),
         ("a", command(), false),
     ])
@@ -236,4 +238,75 @@ async fn the_last_turn_can_be_only_words() {
     assert!(page.running);
     assert_eq!(page.turn.as_deref(), Some("now"));
     assert_eq!(page.started_ms, None);
+}
+
+#[tokio::test]
+async fn unrelated_turns_do_not_add_query_work() {
+    let f = seeded(vec![]).await;
+    f.write("a", |tx, _, _| {
+        let measure = |n: i32| -> rusqlite::Result<Vec<i32>> {
+            tx.execute("DELETE FROM agents_items", [])?;
+            tx.execute("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?1)
+                INSERT INTO agents_items(chat,position,key,change,kind,open,body)
+                SELECT 'a',i,i,i,'command',0,json_object('turn','old'||i,'atMs',i,'item',
+                json_object('kind','command','status','done')) FROM n", [n])?;
+            let selected = [
+                ("chosen", "user"),
+                ("chosen", "files"),
+                ("bare", "command"),
+                ("words", "answer"),
+                ("last", "files"),
+            ];
+            for (i, (turn, kind)) in selected.into_iter().enumerate() {
+                tx.execute("INSERT INTO agents_items(chat,position,key,change,kind,open,body)
+                    VALUES('a',?1,?1,?1,?2,0,json_object('turn',?3,'atMs',?1,'item',json_object('kind',?2,'status','done')))",
+                    rusqlite::params![n + i as i32 + 1, kind, turn])?;
+            }
+            // Even the newest non-null turn can be far from the end.
+            tx.execute("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?1)
+                INSERT INTO agents_items(chat,position,key,change,kind,open,body)
+                SELECT 'a',?1+5+i,?1+5+i,?1+5+i,'answer',0,'{}' FROM n", [n])?;
+            let mut counts = Vec::new();
+            for turn in [Some("chosen"), Some("bare"), Some("words"), None, Some("missing")] {
+                let result = super::turn_changes::read(tx, get(turn))?;
+                assert_eq!(result.is_err(), turn == Some("missing"));
+                let count = super::turn_changes::steps(tx)?;
+                assert!(count > 0);
+                counts.push(count);
+            }
+            Ok(counts)
+        };
+        let before = measure(500)?;
+        let after = measure(5000)?;
+        println!("VM steps (chosen, bare, words, latest, missing): {before:?} -> {after:?}");
+        for (a, b) in before.into_iter().zip(after) {
+            assert!(b <= a + 10, "{a} -> {b}");
+        }
+        Ok(())
+    }).await;
+}
+
+#[tokio::test]
+async fn command_output_and_cut_differences_need_no_decoding() {
+    let mut large = files("first");
+    if let ChatItemBody::Files { files, .. } = &mut large.item {
+        files[0].diff = "a".repeat(PAGE_BYTES);
+    }
+    let f = seeded(vec![
+        ("t", command(), false),
+        ("t", large, false),
+        ("t", files("last"), false),
+    ])
+    .await;
+    f.write("a", |tx, _, _| {
+        // The shape of payloads that are never shown must not matter to this reader.
+        tx.execute("UPDATE agents_items SET body=json_set(body,'$.item.output',42) WHERE position=1", [])?;
+        tx.execute("UPDATE agents_items SET body=json_set(body,'$.item.files[0].diff',42) WHERE position=3", [])?;
+        Ok(())
+    }).await;
+    let page = read(&f, None).await;
+    assert_eq!(page.commands, 1);
+    assert!(page.cut);
+    assert_eq!(page.files[1].path, "last");
+    assert!(page.files[1].steps[0].diff.is_empty());
 }

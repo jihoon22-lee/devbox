@@ -113,16 +113,15 @@ fn the_sixth_schema_keeps_every_row() {
     assert_eq!(rows(&db), before);
     assert_eq!(turn_of(&db, "one", 1).as_deref(), Some("t1"));
     assert_eq!(turn_of(&db, "one", 2), None);
-    // An answer has a turn too, but its body is not parsed for it.
-    assert_eq!(turn_of(&db, "one", 3), None);
+    assert_eq!(turn_of(&db, "one", 3).as_deref(), Some("t3"));
     assert_eq!(turn_of(&db, "two", 100), None);
     assert_eq!(count(&db, AGENTS_VERSION), 6);
     assert_eq!(
         count(
             &db,
-            "SELECT count(*) FROM sqlite_master WHERE name IN ('agents_items_turn','agents_presets','agents_deleted','agents_deleted_project','agents_images','agents_images_chat','agents_images_upkeep','agents_keep')"
+            "SELECT count(*) FROM sqlite_master WHERE name IN ('agents_items_turn','agents_items_any_turn','agents_items_latest','agents_items_report_position','agents_presets','agents_deleted','agents_deleted_project','agents_images','agents_images_chat','agents_images_upkeep','agents_keep')"
         ),
-        8
+        11
     );
     assert_eq!(
         count(
@@ -174,4 +173,32 @@ fn a_turn_is_found_by_the_index() {
         plan.iter().any(|line| line.contains("agents_items_turn")),
         "{plan:?}"
     );
+}
+
+#[test]
+#[ignore = "measure the migration on 1,000 conversations"]
+fn measure_schema_six() {
+    let owned = OwnedDb {
+        root: tempfile::tempdir().expect("owned folder"),
+    };
+    owned.open(schema_five()).expect("schema 5");
+    let db = owned.connect();
+    db.execute_batch("
+        BEGIN;
+        WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000)
+        INSERT INTO agents_tasks(id,project_id,state,updated_ms,body,request_id,request_hash)
+        SELECT i,NULL,'closed',1,'{}',i,'hash' FROM n;
+        INSERT INTO agents_chats(id,generation,applied_seq,change,body)
+        SELECT id,1,0,30,'{}' FROM agents_tasks;
+        WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<30),
+        items AS (SELECT i, CASE i%5 WHEN 1 THEN 'user' WHEN 2 THEN 'command' WHEN 3 THEN 'files' ELSE 'answer' END AS kind FROM n)
+        INSERT INTO agents_items(chat,position,key,change,kind,open,body)
+        SELECT id,i,i,i,kind,0,json_object('turn','t'||((i-1)/5),'atMs',i,'item',
+          json_object('kind',kind,'text',printf('%01024d',i))) FROM agents_chats CROSS JOIN items;
+        COMMIT;").expect("large fixture");
+    drop(db);
+    let start = std::time::Instant::now();
+    let db = owned.upgrade();
+    println!("schema 6 upgrade including backup: {:?}", start.elapsed());
+    assert_eq!(count(&db, "SELECT count(*) FROM agents_items"), 30000);
 }
