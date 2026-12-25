@@ -345,7 +345,7 @@ test.each([
   expect(cut > 0).toBe(late);
 });
 
-test("a block behind what is parsed is drawn from its own text, and shows it to the cursor", () => {
+test("a block behind what is parsed is drawn from its own text, and keeps a database closed at the cursor", () => {
   const note = `${"글\n\n".repeat(400)}\`\`\`devbox-db\n하나\n\`\`\`\n\n끝`;
   let state = read(make(note));
   const from = note.indexOf("```");
@@ -367,7 +367,12 @@ test("a block behind what is parsed is drawn from its own text, and shows it to 
   expect(texts()).toEqual(["둘 하나"]);
   expect(drawnAt(state, from + 6)).toEqual({ from: from + 1, to: from + 22 });
   state = state.update({ selection: { anchor: from + 6 } }).state;
-  expect([texts(), drawnAt(state, from + 6)]).toEqual([[], null]);
+  expect([texts(), drawnAt(state, from + 6)]).toEqual([["둘 하나"], { from: from + 1, to: from + 22 }]);
+  for (const set of state.facet(EditorView.decorations))
+    if (typeof set !== "function")
+      set.between(from + 6, from + 6, (_a, _b, decoration) => {
+        if (decoration.spec.widget) expect(decoration.spec.widget.found).toBe(5);
+      });
 });
 
 test("nothing that is drawn asks for the text of a paragraph of several lines", () => {

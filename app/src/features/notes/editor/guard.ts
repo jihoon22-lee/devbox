@@ -31,9 +31,12 @@ import {
 import type { MenuItem } from "../../../ui";
 import { codeColors } from "../../../ui/code/theme";
 import { documentId, layerFailed, layerSlot } from "../../documents/editorLayer";
+import type { DatabaseSlot } from "../database/slot";
 import type { TextLink } from "./links";
 
 export interface NoteHost {
+  database: DatabaseSlot;
+  source(pos: number): void;
   docId(): string | undefined;
   render(markdown: string, signal?: AbortSignal): Promise<DocumentFragment>;
   copy(text: string): void;

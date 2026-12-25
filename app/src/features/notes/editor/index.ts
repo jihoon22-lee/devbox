@@ -3,6 +3,7 @@ import { apart } from "./apart";
 import { blockKeys } from "./blockKeys";
 import { blocks } from "./blocks";
 import { caret } from "./caret";
+import { closed } from "./closed";
 import { foldRules } from "./foldRules";
 import { guard } from "./guard";
 import { handles } from "./handles";
@@ -19,6 +20,7 @@ export const editLayer: Extension = [
   slash,
   foldRules,
   tableKeys,
+  closed,
   blockKeys,
   blocks,
   caret,

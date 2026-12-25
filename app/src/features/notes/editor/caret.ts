@@ -32,6 +32,7 @@ import {
 import type { Command, DecorationSet, EditorView } from "@codemirror/view";
 import { calloutOn } from "../markdown/callouts";
 import { frontEnd } from "../markdown/front";
+import { closedAt } from "./blocks";
 import { front } from "./front";
 import { filter, handlers, keys } from "./guard";
 import { drawing, leads } from "./marks";
@@ -302,9 +303,15 @@ const forward =
 const GOES_ON = /^(Paragraph|ATXHeading\d|SetextHeading\d|BulletList|OrderedList|Blockquote)$/;
 
 /** What the first letter of a note just opened needs around it, when it cannot go in where the cursor is. */
-function room(state: EditorState): { before: string; after: string } | null {
+function room(state: EditorState, composing = false): { before: string; after: string } | null {
   const at = cursor(state);
-  if (at === undefined || state.field(placed, false) !== false) return null;
+  if (at === undefined) return null;
+  if (at === 0 || composing) {
+    const closed = closedAt(state, at);
+    if (closed?.from === at) return { before: "", after: "\n\n" };
+    if (closed?.to === at) return { before: "\n\n", after: "" };
+  }
+  if (state.field(placed, false) !== false) return null;
   const line = state.doc.lineAt(at);
   // The note ends with the front matter's own last line.
   if (at > line.from && at === state.field(front, false)) return { before: "\n", after: "" };
@@ -326,8 +333,8 @@ const WRITES =
   /^(?:Key[A-Z]|Digit\d|Numpad\w+|Minus|Equal|Bracket(?:Left|Right)|Backslash|Semicolon|Quote|Backquote|Comma|Period|Slash|Intl\w+)$/;
 
 /** Makes the room, right before the letter. Once an input method has begun, nothing may change around it. */
-function makeRoom(view: EditorView): void {
-  const gap = room(view.state);
+function makeRoom(view: EditorView, composing = false): void {
+  const gap = room(view.state, composing);
   if (!gap) return;
   const at = view.state.selection.main.head;
   view.dispatch({
@@ -382,7 +389,7 @@ export const caret: Extension = [
   handlers({
     keydown(event, view) {
       const { keyCode, code, isComposing, ctrlKey, altKey, metaKey } = event;
-      if (keyCode === 229 && !isComposing && !ctrlKey && !altKey && !metaKey && WRITES.test(code)) makeRoom(view);
+      if (keyCode === 229 && !isComposing && !ctrlKey && !altKey && !metaKey && WRITES.test(code)) makeRoom(view, true);
     },
     beforeinput(event, view) {
       if (event.inputType === "insertText" && !event.isComposing) makeRoom(view);

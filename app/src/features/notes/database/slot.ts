@@ -120,7 +120,7 @@ export function useDatabaseSlot(path: string) {
       clearTimeout(timer);
     };
   }, [path, key, slot]);
-  return { slot: present === path ? slot : undefined, show: present === path && started === slot };
+  return { editor: slot, slot: present === path ? slot : undefined, show: present === path && started === slot };
 }
 
 export function placeDatabase(root: HTMLElement, blocks: ReadBlock[], slot: DatabaseSlot, besideEditor: boolean) {

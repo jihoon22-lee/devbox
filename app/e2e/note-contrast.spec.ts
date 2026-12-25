@@ -175,11 +175,18 @@ for (const theme of THEMES)
     await expectVisibleBox(page, boxes.nth(1), "a ticked box");
     const code = editor.locator(".cm-line", { hasText: "const text" });
     await code.hover();
-    for (const name of ["copy", "reason", "database"]) {
+    for (const name of ["copy", "reason"]) {
       const element = find(name === "reason" ? ".cm-note-diagram .cm-note-reason" : ".cm-note-" + name);
       await expect(element).toBeVisible();
       expectReadable(await look(element), name);
     }
+    const editing = find(".cm-note-database").getByRole("grid");
+    await expect(editing).toBeVisible();
+    expectReadable(await look(editing.getByRole("columnheader", { name: "제목" })), "database heading while editing");
+    expectReadable(
+      await look(editing.getByRole("gridcell", { selected: true }).getByRole("button")),
+      "selected title while editing",
+    );
     const block = (await painted(code, "::before")).color;
     const colours = await code
       .locator("span")

@@ -14,7 +14,7 @@ import { linkAt } from "./editor/links";
 import { NoteView } from "./NoteView";
 import { noteKey } from "./notePaths";
 import { NotesSession } from "./session";
-import { NotesWire } from "./test-wire";
+import { databasePage, NotesWire } from "./test-wire";
 
 Object.defineProperties(Range.prototype, {
   getClientRects: { configurable: true, value: () => [] },
@@ -153,6 +153,7 @@ async function visitBlocks(view: EditorView): Promise<boolean> {
 test.each(NOTES)("looking at %s writes nothing", async (name) => {
   const text = textOf(name);
   const wire = new NotesWire();
+  wire.handlers["notes.database_view"] = ({ view }) => databasePage("a.md", view);
   wire.docs.write(noteKey("a.md"), text);
   wire.handlers["notes.render"] = () => ({ html: '<span data-at="0"></span>\n<p>그린 글</p>', mermaid: [] });
   render(
@@ -179,6 +180,20 @@ test.each(NOTES)("looking at %s writes nothing", async (name) => {
   for (let round = 0; round < 3; round++) {
     choose("편집");
     if (!round) {
+      if (name === "database.md") {
+        const all = await screen.findByRole("tab", { name: "전체" });
+        act(() => all.focus());
+        fireEvent.keyDown(all, { key: "ArrowRight" });
+        await screen.findByText("행이 없습니다.");
+        const empty = screen.getByRole("tab", { name: "빈 보기", selected: true });
+        fireEvent.keyDown(empty, { key: "ArrowLeft" });
+        const table = await screen.findByRole("grid");
+        fireEvent.scroll(table, { target: { scrollTop: 200 } });
+        act(() => all.focus());
+        fireEvent.keyDown(all, { key: "Escape" });
+        expect(view.hasFocus).toBe(true);
+        expect(screen.getByText("이 페이지에 데이터베이스 블록이 둘 이상 있습니다.")).toBeInTheDocument();
+      }
       if (name === "tables.md") {
         const cells = [...view.dom.querySelectorAll<HTMLElement>(".cm-note-grid [role=textbox]")];
         expect(cells.length).toBeGreaterThan(0);

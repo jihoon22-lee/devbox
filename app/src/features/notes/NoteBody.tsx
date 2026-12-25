@@ -63,7 +63,7 @@ export function NoteBody({
   const docId = useDocuments((docs) => docs.find(noteKey(path))?.id);
   const screen = useNoteScreen(path, docId, wanted, failed);
   const { reading, rendering, reader } = screen;
-  const { slot, show } = useDatabaseSlot(path);
+  const { slot, show, editor } = useDatabaseSlot(path);
   const text = () => useDocuments.getState().find(noteKey(path))?.text ?? "";
   // While the reader is still on screen it would consume the editor's request.
   const pendingSource = useRef<{ path: string; at: number }>(undefined);
@@ -76,6 +76,9 @@ export function NoteBody({
   const source = (line: number) => {
     const doc = docId ? activeEditors.get(docId)?.state.doc : undefined;
     const at = doc?.line(Math.min(doc.lines, Math.max(1, line))).from ?? 0;
+    sourceAt(at);
+  };
+  const sourceAt = (at: number) => {
     if (screen.mode === "source") requestPlace(path, { at });
     else {
       pendingSource.current = { path, at };
@@ -117,6 +120,8 @@ export function NoteBody({
         <div ref={screen.area} className={s.views}>
           <div className={s.views} style={reading ? { display: "none" } : undefined}>
             <NoteEditor
+              database={editor}
+              onSource={sourceAt}
               path={path}
               candidates={candidates}
               hidden={reading}

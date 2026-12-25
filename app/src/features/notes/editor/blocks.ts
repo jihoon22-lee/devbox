@@ -49,11 +49,17 @@ export interface Seen {
 
 /** Draws one kind of block. Null for any other kind, and for a block that is to be seen as it is written. */
 export interface Drawer {
+  /** Replaces the source even with a cursor inside it. */
+  closed?(state: EditorState, seen: Seen): boolean;
+  enter?(view: EditorView, from: number, side: "above" | "below"): boolean;
   draw(state: EditorState, seen: Seen): readonly Range<Decoration>[] | null;
 }
 
 /** They are asked in order, and the first answer is taken. */
 export const drawers: readonly Drawer[] = [properties, callout, picture, diagram, database, code, table];
+
+// Carry the responsible drawer with a replacement even beyond the parsed prefix.
+const fixed = new WeakMap<Decoration, Drawer>();
 
 class Block implements Seen {
   private made?: string;
@@ -141,6 +147,9 @@ class Fresh {
     for (const drawer of drawers) {
       const found = drawer.draw(this.state, seen);
       if (!found) continue;
+      if (drawer.closed?.(this.state, seen)) {
+        for (const range of found) if (replaces(range)) fixed.set(range.value, drawer);
+      }
       this.drawn.push(...found);
       this.parts.push(part.range(from, to));
       return;
@@ -415,12 +424,15 @@ function update(value: Screen, tr: Transaction): Screen {
   /** A picture replaces one line. Its paragraph can start much earlier. */
   const opened = new Set<number>();
   if (known < ALL) {
-    readApart(fresh, state, carried, known, merged(changed));
-    for (const { from } of cursors)
-      if (from >= known)
-        whole.between(from, from, (from, to) => {
-          if (from >= known && entered(state, from, to)) opened.add(from);
+    // Retained closed widgets also need selection notices and focus updated.
+    for (const { from: pos } of [...cursors, ...former])
+      if (pos >= known)
+        whole.between(pos, pos, (from, to, value) => {
+          if (from < known) return;
+          if (fixed.has(value)) changed.push(at(pos));
+          else if (entered(state, from, to)) opened.add(from);
         });
+    readApart(fresh, state, carried, known, merged(changed));
   }
   const bounds = { filterFrom: ALL, filterTo: 0 };
   for (const { from, to } of [...fresh.cuts, ...[...opened].map(at)]) {
@@ -464,6 +476,19 @@ export function hiddenAt(state: EditorState, pos: number): Fold | undefined {
 export const foldsOver = (state: EditorState, at: number): Fold[] =>
   (state.field(screen, false)?.closed ?? []).filter((fold) => fold.at === at || (fold.from < at && at <= fold.to));
 
+export interface ClosedBlock extends Span {
+  drawer: Drawer;
+}
+export function closedAt(state: EditorState, pos: number): ClosedBlock | null {
+  let found: ClosedBlock | null = null;
+  if (pos < 0 || pos > state.doc.length) return null;
+  state.field(screen, false)?.whole.between(pos, pos, (from, to, value) => {
+    const drawer = fixed.get(value);
+    if (drawer) found = { from, to, drawer };
+  });
+  return found;
+}
+
 /** The block at `pos` that something else stands for now. */
 export function drawnAt(state: EditorState, pos: number): Span | null {
   let found: Span | null = null;
@@ -486,8 +511,11 @@ export function atEdge(view: EditorView, head: number, end: number, forward: boo
 /** Puts the cursor into the text of the drawn block at `pos`. CodeMirror goes over what something stands for. */
 export function enterAt(view: EditorView, pos: number, forward: boolean): boolean {
   const { state } = view;
-  const block = state.readOnly || pos < 0 || pos > state.doc.length ? null : drawnAt(state, pos);
+  const block = pos < 0 || pos > state.doc.length ? null : drawnAt(state, pos);
   if (!block) return false;
+  const closed = closedAt(state, pos);
+  if (closed) return closed.drawer.enter?.(view, closed.from, forward ? "above" : "below") ?? false;
+  if (state.readOnly) return false;
   if (syntaxTree(state).topNode.childAfter(block.from)?.name === "Table" && state.field(held, false) !== undefined) {
     view.dispatch(enterTable(block.from, { row: forward ? 0 : Infinity, column: 0 }));
     return true;

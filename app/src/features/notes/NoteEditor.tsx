@@ -8,6 +8,7 @@ import { usePane } from "../../workbench/pane";
 import { EDITABLE, EditorHost } from "../documents/EditorHost";
 import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
+import { createSlot, type DatabaseSlot } from "./database/slot";
 import { devboxHref } from "./devboxLinks";
 import { hiddenAt } from "./editor/blocks";
 import { folds } from "./editor/folds";
@@ -39,6 +40,8 @@ export function NoteEditor({
   place: placed,
   onLayerFailed,
   onFollow,
+  database,
+  onSource,
   onMenu,
   goTo,
   arrived: seen = true,
@@ -51,6 +54,8 @@ export function NoteEditor({
   /** Where the editor goes together with `layer`. */
   place?: StateEffect<unknown>;
   onLayerFailed?(error: unknown): void;
+  database?: DatabaseSlot;
+  onSource?(pos: number): void;
   /** A link of the text is opened that does not lead to the web. */
   onFollow?(link: NoteLink): void;
   /** The menu of a block is opened at a point of the screen. */
@@ -64,11 +69,13 @@ export function NoteEditor({
   const key = useMemo(() => noteKey(path), [path]);
   const current = useRef(path);
   const items = useRef(candidates);
+  const source = useRef(onSource);
   const followed = useRef(onFollow);
   const opened = useRef(onMenu);
   useLayoutEffect(() => {
     current.current = path;
     items.current = candidates;
+    source.current = onSource;
     followed.current = onFollow;
     opened.current = onMenu;
   });
@@ -114,6 +121,8 @@ export function NoteEditor({
       // Inactive tabs shed the edit layer. Keep the cell position in the document state.
       held,
       noteHost.of({
+        database: database ?? createSlot(),
+        source: (pos) => source.current?.(pos),
         docId: () => useDocuments.getState().find(noteKey(current.current))?.id,
         async render(text, signal) {
           const path = current.current;
@@ -185,7 +194,7 @@ export function NoteEditor({
         };
       }),
     ],
-    [client],
+    [client, database],
   );
   const first = useCallback((doc: Text) => (takeMade(path) ? doc.length : start(doc)), [path]);
   return (

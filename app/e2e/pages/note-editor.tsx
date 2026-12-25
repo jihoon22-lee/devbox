@@ -3,6 +3,7 @@ import { isolateHistory, undo } from "@codemirror/commands";
 import { forceParsing } from "@codemirror/language";
 import { type EditorState, type Extension, Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
+import { createSlot } from "../../src/features/notes/database/slot";
 import "../../src/ui/tokens.css";
 import "../../src/ui/global.css";
 import { createRoot } from "react-dom/client";
@@ -32,7 +33,7 @@ import { NoteBody } from "../../src/features/notes/NoteBody";
 import { useNoteMode } from "../../src/features/notes/noteMode";
 import { useNoteViews } from "../../src/features/notes/noteViews";
 import { pasteImage } from "../../src/features/notes/pasteImage";
-import { drawLines, NotesWire } from "../../src/features/notes/test-wire";
+import { databasePage, drawLines, NotesWire } from "../../src/features/notes/test-wire";
 import { ViewSwitch } from "../../src/features/notes/ViewSwitch";
 import { RpcProvider } from "../../src/rpc/RpcProvider";
 import { ToastHost } from "../../src/ui";
@@ -149,8 +150,13 @@ const image = () => {
   canvas.getContext("2d")?.fillRect(0, 0, 280, 120);
   return '<img alt="그림" src="' + canvas.toDataURL() + '">';
 };
+wire.handlers["notes.database_view"] = ({ view }) => databasePage(key.path, view);
 wire.handlers["notes.render"] = (params) =>
-  String(params.text).startsWith("![") ? { html: image(), mermaid: [] } : drawLines(params);
+  String(params.text).includes("~~~devbox-db")
+    ? { html: '<pre><code class="language-devbox-db"></code></pre>', mermaid: [] }
+    : String(params.text).startsWith("![")
+      ? { html: image(), mermaid: [] }
+      : drawLines(params);
 let copied = "";
 const daemon = wire.docs;
 const counts = { starts: 0, ends: 0, failed: 0 };
@@ -214,6 +220,8 @@ const extensions = [
   folds,
   held,
   noteHost.of({
+    database: createSlot(),
+    source() {},
     docId: () => useDocuments.getState().find(key)?.id,
     async render() {
       const template = document.createElement("template");
@@ -299,6 +307,17 @@ const noteEditor = {
         throw Error(message);
       },
     });
+  },
+  databaseInput() {
+    const host = editor().contentDOM.querySelector("[data-database-host]")!;
+    const input = document.createElement("input");
+    input.setAttribute("aria-label", "시험 입력");
+    host.append(input);
+  },
+  databaseHistory() {
+    return !editor().contentDOM.dispatchEvent(
+      new InputEvent("beforeinput", { inputType: "historyUndo", bubbles: true, cancelable: true }),
+    );
   },
   focus: () => editor().focus(),
   /** Another text in the same editor, not to be undone. `¦` is the cursor, two of them are a selection. */

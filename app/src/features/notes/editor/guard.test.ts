@@ -4,6 +4,7 @@ import { Decoration, EditorView, keymap, runScopeHandlers, showTooltip, WidgetTy
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { codeColors } from "../../../ui/code/theme";
 import { documentId, layerFailed, layerSlot } from "../../documents/editorLayer";
+import { createSlot } from "../database/slot";
 import {
   atoms,
   bubble,
@@ -55,6 +56,8 @@ afterEach(() => {
 function mount(extension: Extension, doc = "one\ntwo", id = "doc-1") {
   const told: unknown[] = [];
   const host = {
+    database: createSlot(),
+    source() {},
     render: async () => document.createDocumentFragment(),
     copy() {},
     docId: () => id,
@@ -427,6 +430,8 @@ test("leaves the document whose state failed, not the one the screen shows by th
         documentId.of(id),
         // What a screen answers: the note it is on.
         noteHost.of({
+          database: createSlot(),
+          source() {},
           render: async () => document.createDocumentFragment(),
           copy() {},
           docId: () => "doc-b",

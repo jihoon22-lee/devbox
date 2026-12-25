@@ -9,6 +9,7 @@ import { moveTo } from "../blocks/move";
 import { refusalText } from "../blocks/plan";
 import { inLine, lines } from "../blocks/test-notes";
 import { siblings, unitAt } from "../blocks/unit";
+import { createSlot } from "../database/slot";
 import { noteLanguage } from "../markdown/language";
 import { blocks } from "./blocks";
 import { foldAt, folding } from "./folds";
@@ -52,6 +53,8 @@ function mount(note: string, { readOnly = false, parsed = true } = {}) {
         language,
         keymap.of([{ key: "Tab", run: tab }, ...defaultKeymap]),
         noteHost.of({
+          database: createSlot(),
+          source() {},
           render: async () => document.createDocumentFragment(),
           copy() {},
           docId: () => docId,

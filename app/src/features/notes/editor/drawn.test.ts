@@ -69,7 +69,7 @@ test("only the middle line, with the picture below the source when entered", () 
   expect(widgets(opened)).toMatchObject([{ line: 2, replaces: false }]);
 });
 
-test("a database reads a JSON id only, opens as source, and mermaid takes no other words", () => {
+test("a database reads a JSON id only, stays drawn, and mermaid takes no other words", () => {
   const state = stateOf(
     '~~~devbox-db more\n{"id":"ops"}\n~~~\n~~~devbox-db\nid: ops\n~~~\n~~~mermaid more\nhello\n~~~',
   );
@@ -79,7 +79,7 @@ test("a database reads a JSON id only, opens as source, and mermaid takes no oth
     null,
     "Copy",
   ]);
-  expect(drawnAt(state.update({ selection: { anchor: 2 } }).state, 2)).toBeNull();
+  expect(drawnAt(state.update({ selection: { anchor: 2 } }).state, 2)).toEqual(drawnAt(state, 2));
 });
 
 test("a diagram keeps its element, waits for the last edit, and drops a late answer", async () => {

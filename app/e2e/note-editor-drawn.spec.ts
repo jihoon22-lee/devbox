@@ -155,3 +155,179 @@ test("identical diagrams keep their own labels and arrows after the first is fol
   await expect(copies).toHaveCount(1);
   await check();
 });
+
+test("a database stays drawn, takes focus from every side and hands keys back", async ({ editor: e }) => {
+  const { page } = e;
+  const original = "위\n" + database + "\n아래";
+  await e.open(original, { views: true });
+  const box = page.locator(".cm-note-database");
+  const grid = box.getByRole("grid");
+  const cell = grid.locator('[role="gridcell"][aria-selected="true"]');
+  const content = page.locator(".cm-content");
+  await expect(grid).toHaveAttribute("aria-rowcount", "201");
+  expect(await box.evaluate((node) => [node.tabIndex, getComputedStyle(node).display])).toEqual([-1, "flow-root"]);
+  for (const [key, above] of [
+    ["ArrowDown", true],
+    ["ArrowRight", true],
+    ["ArrowUp", false],
+    ["ArrowLeft", false],
+  ] as const) {
+    await call(e, "put", above ? "위¦\n" + database + "\n아래" : "위\n" + database + "\n¦아래");
+    await page.keyboard.press(key);
+    await expect(cell).toBeFocused();
+    expect(await call(e, "marked")).toBe("위\n¦" + database + "\n아래");
+    await page.keyboard.press("Escape");
+    await expect(content).toBeFocused();
+    expect(await call(e, "marked")).toBe("위\n" + database + "\n¦아래");
+  }
+  await box.getByRole("tab", { name: "전체" }).focus();
+  await page.keyboard.press("Shift+Tab");
+  expect(await call(e, "marked")).toBe("위¦\n" + database + "\n아래");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Tab");
+  expect(await call(e, "marked")).toBe("위\n" + database + "\n¦아래");
+  await page.keyboard.press("Backspace");
+  await expect(cell).toBeFocused();
+  expect((await e.read()).text).toBe(original);
+  for (const chord of ["Control+g", "F3", "Control+f"]) {
+    await page.keyboard.press(chord);
+    await expect(page.locator(".cm-search input").first()).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(cell).toBeFocused();
+  }
+  await page.keyboard.press("ArrowDown");
+  await expect(cell).toHaveText("노트 1");
+  const chosen = await cell.elementHandle();
+  await page.keyboard.press("Shift+Alt+ArrowDown");
+  expect((await e.read()).text).toBe(original);
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect(cell).toBeFocused();
+  expect(await chosen!.evaluate((node) => node === document.activeElement)).toBe(true);
+  // Moving the fence separates the two paragraphs and keeps a blank line on both sides.
+  const moved = "위\n\n아래\n\n" + database;
+  expect((await e.read()).text).toBe(moved);
+  await page.keyboard.press("Control+s");
+  await expect.poll(async () => (await e.read()).saved).toBe(moved);
+  await page.keyboard.press("Escape");
+  expect(await call(e, "marked")).toBe("위\n\n아래\n¦\n" + database);
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect(cell).toBeFocused();
+  expect((await e.read()).text).toBe("위\n\n" + database + "\n\n아래");
+  await page.keyboard.press("Control+Shift+KeyK");
+  await expect(grid).toHaveCount(0);
+  expect((await e.read()).text).not.toContain("devbox-db");
+});
+
+test("a database keeps the host, scroll and composition across redraws and view changes", async ({ editor: e }) => {
+  const { page, ime } = e;
+  const text = "위\n\n" + database + "\n아래\n" + "글\n\n".repeat(170);
+  await e.open(text, { views: true });
+  const box = page.locator(".cm-note-database");
+  const grid = box.getByRole("grid");
+  await expect(grid).toBeVisible();
+  const original = await grid.evaluateHandle((el) => el.closest("[data-database-host]")!);
+  await grid.evaluate((el) => {
+    el.scrollTop = 960;
+  });
+  await expect.poll(() => grid.evaluate((el) => el.scrollTop)).toBe(960);
+  const input = box.getByRole("textbox", { name: "시험 입력" });
+  await call(e, "databaseInput");
+  await input.focus();
+  await ime.type("한", { finish: false });
+  const pending = await e.read();
+  expect(pending.starts - pending.ends).toBe(1);
+  const scroller = page.locator(".cm-scroller");
+  const top = await scroller.evaluate((el) => el.scrollTop);
+  await scroller.evaluate((el) => {
+    el.scrollTop += 1000;
+  });
+  await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThanOrEqual(top + 999);
+  await scroller.evaluate((el, y) => {
+    el.scrollTop = y;
+  }, top);
+  await expect(input).toBeFocused();
+  const next = "바깥\n\n" + text;
+  await e.outside(next);
+  expect((await e.read()).text).toBe(text);
+  await ime.commit();
+  await expect.poll(async () => (await e.read()).text).toBe(next);
+  await expect(input).toHaveValue("한");
+  await expect(input).toBeFocused();
+  const done = await e.read();
+  expect(done.starts).toBe(done.ends);
+  expect(done.starts).toBe(pending.starts);
+  expect(await call(e, "databaseHistory")).toBe(true);
+  const choose = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  for (const name of ["읽기", "편집"]) {
+    await choose(name);
+    const shown = name === "읽기" ? page.getByLabel("읽기").getByRole("grid") : grid;
+    await expect(shown).toBeVisible();
+    expect(await shown.evaluate((node, host) => node.closest("[data-database-host]") === host, original)).toBe(true);
+    await expect.poll(() => shown.evaluate((el) => el.scrollTop)).toBe(960);
+  }
+  await expect(input).toHaveValue("한");
+  expect((await e.read()).failed).toBe(0);
+});
+
+test("a database resizes, stays usable when locked and shows matches only in source", async ({ editor: e }) => {
+  const { page } = e;
+  const before = "위\n";
+  const after = "\n아래";
+  await e.open(before + database + after, { views: true });
+  const box = page.locator(".cm-note-database");
+  const cell = box.getByRole("gridcell", { selected: true });
+  await expect(cell).toBeVisible();
+  await call(e, "lock", true);
+  await call(e, "focus");
+  await page.keyboard.press("ArrowDown");
+  await expect(cell).toBeFocused();
+  await page.keyboard.press("Alt+ArrowDown");
+  expect((await e.read()).text).toBe(before + database + after);
+  await box.getByRole("tab", { name: "빈 보기" }).click();
+  await expect(box.getByText("행이 없습니다.")).toBeVisible();
+  const below = page.locator(".cm-line", { hasText: "아래" });
+  await below.click({ position: { x: 1, y: 7 } });
+  expect(await call(e, "marked")).toBe(before + database + "\n¦아래");
+  await page.keyboard.press("ArrowUp");
+  await expect(box.getByRole("tab", { name: "전체" })).toBeFocused();
+  await call(e, "lock", false);
+  await box.getByRole("tab", { name: "전체" }).click();
+  await expect(cell).toBeVisible();
+  await box.click({ position: { x: 5, y: 2 } });
+  await expect(cell).toBeFocused();
+  await call(e, "put", "위¦\n" + database + after);
+  await page.keyboard.press("Shift+ArrowDown");
+  expect(await call(e, "marked")).toContain("¦\n" + database);
+  await call(e, "put", before + database.replace("ops", "¦ops¦") + after);
+  await expect(box).toHaveAttribute("data-found", "");
+  await expect(box.getByText("찾은 글이 정의 안에 있습니다.")).toBeVisible();
+  await expect(box).not.toContainText('{"id":"ops"}');
+  await box.getByRole("button", { name: "원문에서 보기" }).click();
+  await expect(page.getByRole("button", { name: "원문", exact: true })).toHaveAttribute("aria-pressed", "true");
+  expect(await call(e, "marked")).toContain("¦ops¦");
+});
+
+test("a database alone leaves by Tab in either direction or makes room after Escape", async ({ editor: e }) => {
+  const { page } = e;
+  await e.open(database, { views: true });
+  const box = page.locator(".cm-note-database");
+  const cell = box.getByRole("gridcell", { selected: true });
+  await expect(cell).toBeVisible();
+  await page.evaluate(() => {
+    const button = document.createElement("button");
+    button.textContent = "다음 요소";
+    document.body.append(button);
+  });
+  await cell.focus();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "다음 요소" })).toBeFocused();
+  await box.getByRole("tab", { name: "전체" }).focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("group", { name: "노트 보기" }).locator(":focus")).toHaveCount(1);
+  await cell.focus();
+  await page.keyboard.press("Escape");
+  expect(await call(e, "marked")).toBe("¦" + database);
+  await e.ime.type("한");
+  expect(await e.read()).toMatchObject({ text: "한\n\n" + database, starts: 1, ends: 1 });
+});
