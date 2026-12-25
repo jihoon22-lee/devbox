@@ -1,5 +1,5 @@
 /** The one slot an editor's optional extensions live in, and the net that keeps the text safe when they throw. */
-import { isolateHistory } from "@codemirror/commands";
+import { isolateHistory, redo, redoSelection, undo, undoSelection } from "@codemirror/commands";
 import {
   type Annotation,
   type AnnotationType,
@@ -43,8 +43,35 @@ function kept<T>(tr: Transaction, type: AnnotationType<T>): Annotation<T>[] {
   return value === undefined ? [] : [type.of(value)];
 }
 
+function historyCommand(tr: Transaction) {
+  switch (tr.annotation(Transaction.userEvent)) {
+    case "undo":
+      return undo;
+    case "redo":
+      return redo;
+    case "select.undo":
+      return undoSelection;
+    case "select.redo":
+      return redoSelection;
+    default:
+      return undefined;
+  }
+}
+
 /** The same change again, on another state, with the slot emptied last. */
 function again(state: EditorState, tr: Transaction): Transaction {
+  // Only the command can recreate CodeMirror's private history annotation on the layer-free state.
+  const command = historyCommand(tr);
+  if (command) {
+    let replayed: Transaction | undefined;
+    command({
+      state,
+      dispatch: (next) => {
+        replayed = next;
+      },
+    });
+    if (replayed) return replayed;
+  }
   const spec: TransactionSpec = {
     changes: tr.changes,
     selection: tr.selection,
@@ -95,7 +122,7 @@ export function updateSafely(
     const first = transactions[0];
     if (!first || first.startState !== start || bare(start, transactions)) throw error;
     // Nothing was touched yet, so the same change goes through without the extensions and a composition goes on.
-    if (view.state === start && transactions.length === 1) {
+    if (view.state === start && transactions.length === 1 && !historyCommand(first)) {
       view.update([again(start, first)]);
       report(failed, error);
       return "again";

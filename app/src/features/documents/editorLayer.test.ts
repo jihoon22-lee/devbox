@@ -1,4 +1,4 @@
-import { isolateHistory, undoDepth } from "@codemirror/commands";
+import { isolateHistory, redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
 import { Compartment, EditorState, type Extension, StateEffect, StateField, Transaction } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import { act, cleanup, render, screen } from "@testing-library/react";
@@ -6,7 +6,9 @@ import { createElement } from "react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { DocPolicy } from "../../rpc/gen/rpc";
 import { codeColors, codeLook, codeTheme } from "../../ui/code/theme";
+import { editLayer } from "../notes/editor";
 import { guard } from "../notes/editor/guard";
+import { noteLanguage } from "../notes/markdown/language";
 import { EditorHost } from "./EditorHost";
 import { documentExtensions, editing, editingSlot, fromStore } from "./editorExtensions";
 import { layerSlot, setStateSafely, updateSafely, withLayer } from "./editorLayer";
@@ -86,6 +88,73 @@ const insert = (state: EditorState, text: string) =>
   });
 
 describe("updateSafely", () => {
+  test.each([
+    ["undo", "state"],
+    ["undo", "drawing"],
+    ["redo", "state"],
+    ["redo", "drawing"],
+  ])("keeps %s in history when the layer fails during %s", async (event, phase) => {
+    const language = await noteLanguage();
+    let armed = false;
+    const fail = () => {
+      if (armed) throw new Error(phase);
+    };
+    const broken =
+      phase === "state"
+        ? StateField.define({
+            create: () => 0,
+            update(value, tr) {
+              if (tr.isUserEvent(event)) fail();
+              return value;
+            },
+          })
+        : EditorView.decorations.of(() => {
+            fail();
+            return Decoration.none;
+          });
+    const failed = vi.fn();
+    const state = EditorState.create({
+      doc: "text",
+      selection: { anchor: 4 },
+      extensions: [documentExtensions({ edit() {}, save() {} }, false, "글"), language],
+    });
+    const view = new EditorView({
+      state: withLayer(state, [editLayer, broken]),
+      dispatchTransactions: (trs, v) => {
+        updateSafely(v, trs, failed);
+      },
+    });
+    try {
+      view.dispatch(insert(view.state, "!"));
+      if (event === "redo") {
+        view.dispatch(insert(view.state, "?"));
+        undo(view);
+        undo(view);
+      }
+      armed = true;
+      expect((event === "undo" ? undo : redo)(view)).toBe(true);
+      expect(failed).toHaveBeenCalledExactlyOnceWith(new Error(phase));
+      const check = (typed: boolean) => {
+        expect(view.state.doc.toString()).toBe(typed ? "text!" : "text");
+        expect(undoDepth(view.state)).toBe(Number(typed));
+        expect(redoDepth(view.state)).toBe(Number(!typed) + Number(event === "redo"));
+      };
+      check(event === "redo");
+      if (event === "undo") redo(view);
+      check(true);
+      undo(view);
+      check(false);
+      expect(undo(view)).toBe(false);
+      redo(view);
+      check(true);
+      if (event === "redo") {
+        expect(redo(view)).toBe(true);
+        expect(view.state.doc.toString()).toBe("text!?");
+      }
+    } finally {
+      view.destroy();
+    }
+  });
   test("sends the same change again while nothing has been touched", () => {
     const { view, seen, slot } = mount("alpha", inState);
     const mark = StateEffect.define<number>();
