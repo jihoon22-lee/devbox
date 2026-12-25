@@ -3,7 +3,7 @@ import { useRpcSession } from "../../../rpc/RpcProvider";
 import type { AgentTask } from "../model";
 import s from "./Chat.module.css";
 import type { Feed } from "./feed";
-import { useList } from "./listHandle";
+import { type JumpTo, useList } from "./listHandle";
 import { PassingButton } from "./toComposer";
 import { useChatStatus } from "./useChatStatus";
 import { useConversation } from "./useFeed";
@@ -14,10 +14,15 @@ export function RequestLine({ task, feed }: { task: AgentTask; feed: Feed }): Re
   const { state } = useRpcSession();
   const requests = useConversation(feed, (now) => now.requests) ?? [];
   const list = useList();
-  const last = useRef(-1);
+  const last = useRef<{ position: number; to: JumpTo }>({ position: -1, to: "answers" });
   const show = () => {
-    last.current = requests.find((position) => position > last.current) ?? requests[0]!;
-    void list.jump(last.current, "box");
+    let { position, to } = last.current;
+    // One whose head was gone to, and whose answers are still out of view, comes before the next.
+    if (to === "answers" || !requests.includes(position) || list.sees(position) !== "head")
+      position = requests.find((each) => each > position) ?? requests[0]!;
+    to = list.sees(position) === "none" ? "box" : "answers";
+    last.current = { position, to };
+    void list.jump(position, to);
   };
   return (
     <div className={requests.length ? s.waiting : undefined}>

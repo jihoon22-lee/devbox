@@ -25,9 +25,18 @@ const steered = (id = "t1") => ({ type: "steer", turn: id });
 
 test("a text can wait, join the answer, or take its place, in this order", async () => {
   const chat = await mount({ state: answering });
-  expect(labels()).toEqual(["전송 예약 Ctrl+Enter"]);
+  // All are there before the first letter: none comes then and makes the box narrower.
+  expect(labels()).toEqual(["전송 예약 Ctrl+Enter", "지금 개입", "중단하고 보내기"]);
+  for (const each of [steer()!, instead()!]) {
+    expect(each).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(each);
+  }
+  await act(async () => {});
+  expect(chat.wire.requests("agents.submit")).toHaveLength(0);
+  expect(screen.queryByRole("dialog")).toBeNull();
   chat.type("이것도");
   expect(labels()).toEqual(["전송 예약 Ctrl+Enter", "지금 개입", "중단하고 보내기"]);
+  for (const each of [steer()!, instead()!]) expect(each).not.toHaveAttribute("aria-disabled");
   expect(steer()).toHaveAttribute("title", "지금 답변에 이 지시를 보탭니다.");
   fireEvent.click(steer()!);
   await chat.sent(1);
@@ -44,6 +53,49 @@ test("a text can wait, join the answer, or take its place, in this order", async
     expect(steer()).toBeNull();
     expect(instead()).toBeNull();
   }
+});
+
+describe("after a press the focus is in the writing box", () => {
+  test.each<[string, Props["state"]]>([
+    ["보내기", {}],
+    ["전송 예약", answering],
+    ["지금 개입", answering],
+  ])("[%s]", async (name, state) => {
+    const chat = await mount({ state });
+    chat.type("보낼 글");
+    const pressed = button(new RegExp(`^${name}`));
+    pressed.focus();
+    fireEvent.click(pressed);
+    expect(chat.box()).toHaveFocus();
+    await chat.sent(1);
+    await chat.answer();
+    expect(boxText()).toBe("");
+    expect(chat.box()).toHaveFocus();
+  });
+
+  test("a key leaves it there", async () => {
+    const chat = await mount();
+    chat.type("보낼 글");
+    chat.box().focus();
+    chat.press();
+    await chat.sent(1);
+    await chat.answer();
+    expect(chat.box()).toHaveFocus();
+  });
+});
+
+test("[보내기] says that it passes what waits", async () => {
+  const items = [row("a", { state: "queued" }), row("b", { state: "queued" }), row("u", { state: "unknown" })];
+  const chat = await mount({ state: { queue: { paused: "unknown", direct: null, items } } });
+  chat.type("새 글");
+  const words = "멈춰 있는 전송 예약 2개보다 먼저 보냅니다";
+  expect(button(/^보내기/)).toHaveAttribute("title", words);
+  expect(button(/^보내기/)).toHaveAccessibleDescription(words);
+  chat.show({ state: { queue: { paused: "unknown", direct: null, items: items.slice(2) } } });
+  expect(button(/^보내기/)).not.toHaveAttribute("title");
+  // [전송 예약] goes behind them.
+  chat.show({ state: { turn, queue: { paused: "user", direct: null, items } } });
+  expect(button(/^전송 예약/)).not.toHaveAttribute("title");
 });
 
 test("a_command_cannot_steer", async () => {

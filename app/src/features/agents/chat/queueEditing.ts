@@ -1,26 +1,22 @@
 import { create } from "zustand";
 import type { ChatContent, QueuedInstruction } from "../../../rpc/gen/rpc";
-import { useSending } from "../detail/drafts";
+import { type QueueEditing, storedEdits, storeEdit, useSending } from "../detail/drafts";
 import { contentKey, contentOf, contentText } from "./content";
 import type { Feed } from "./feed";
 
-/** A reserved instruction that is being edited. `original`: the `contentKey` it had as the edit began. */
-export interface QueueEditing {
-  instruction: string;
-  original: string;
-  text: string;
-  /** The command it was reserved as. */
-  command?: string;
-}
+export type { QueueEditing };
 
-/** One for each task, in this window's memory only: a hidden tab keeps what was written. */
+/** One for each task. Stored beside the drafts, so that what was written is there again after a reload. */
 export const useQueueEdits = create<{
   edits: Record<string, QueueEditing>;
   set(task: string, edit?: QueueEditing): void;
-}>()((set) => ({
-  edits: {},
-  set: (task, edit) =>
-    set(({ edits: { [task]: _, ...others } }) => ({ edits: edit ? { ...others, [task]: edit } : others })),
+}>()((set, get) => ({
+  edits: storedEdits(),
+  set: (task, edit) => {
+    const { [task]: before, ...others } = get().edits;
+    set({ edits: edit ? { ...others, [task]: edit } : others });
+    if (edit || before) storeEdit(task, edit, before?.instruction);
+  },
 }));
 
 /** Whether something was written that is nowhere else. */

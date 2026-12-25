@@ -76,6 +76,11 @@ export function Composer({
     pressed.current = run;
     editor.current?.submit();
   };
+  /** Of a button that sends: it goes grey, and the next thing to do is to write. */
+  const pressSend = (run: () => void) => {
+    press(run);
+    editor.current?.focus();
+  };
   const sendAs = (how: SendHow) => {
     if (compose.state === "open") send(how);
   };
@@ -93,7 +98,7 @@ export function Composer({
         className={detail.compose}
         onSubmit={(event) => {
           event.preventDefault();
-          press(sendNow);
+          pressSend(sendNow);
         }}
         onKeyDownCapture={(event) => {
           // Whether this key sends is for the editor to say. One that is held never does.
@@ -121,7 +126,7 @@ export function Composer({
           feed={feed}
           busy={busy}
           sending={sending}
-          onSteer={(turn) => press(() => sendAs({ steer: turn }))}
+          onSteer={(turn) => pressSend(() => sendAs({ steer: turn }))}
           onInstead={(turn) => press(() => setAsked({ task: id, turn }))}
         />
         {refusal && <p role="alert">{refusal}</p>}

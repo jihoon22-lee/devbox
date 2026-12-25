@@ -440,6 +440,45 @@ test.each(["in a pane", "in a window of its own"])("switching_tasks_keeps_the_ed
   expect(offered()).toEqual(["저장", "취소"]);
 });
 
+/** What a window that is loaded again reads. */
+const loaded = async () => {
+  vi.resetModules();
+  return (await import("./queueEditing")).useQueueEdits.getState().edits;
+};
+
+test("a_half_edited_instruction_is_there_after_a_reload", async () => {
+  await editing();
+  write("반쯤 고친 글");
+  const kept = await loaded();
+  expect(kept.c).toMatchObject({ instruction: "i", text: "반쯤 고친 글" });
+  // The page is gone, and with it all that it held.
+  cleanup();
+  useQueueEdits.setState({ edits: kept });
+  await mountTab(queue([row("i"), row("j")]));
+  expect(field()).toHaveValue("반쯤 고친 글");
+  // Nobody pressed [고치기] in this window.
+  expect(field()).not.toHaveFocus();
+  expect(offered()).toEqual(["저장", "취소"]);
+});
+
+test.each<[string, (chat: Awaited<ReturnType<typeof editing>>) => Promise<unknown>]>([
+  ["is saved", (chat) => chat.list([row("i", { content: text("고친 글"), version: 4 }), row("j")])],
+  ["is cancelled", async () => press("취소")],
+  [
+    "went out and its text is moved to the draft",
+    async (chat) => {
+      await chat.list([row("i", { state: "sending", version: 4 }), row("j")]);
+      press("초안으로 옮기기");
+    },
+  ],
+])("nothing of an edit is kept once it %s", async (_, end) => {
+  const chat = await editing();
+  write("고친 글");
+  await end(chat);
+  noField();
+  expect(await loaded()).toEqual({});
+});
+
 test("an_edit_does_not_take_the_focus_back", async () => {
   const chat = await editing();
   write("고친 글");

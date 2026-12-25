@@ -5,10 +5,10 @@ import type { TimelineItem } from "../../../rpc/gen/rpc";
 import { type Left, textLength } from "./EndButton";
 import type { Feed } from "./feed";
 import { atEnd, endTop, follows, type Scroll } from "./follow";
-import type { ListHandle } from "./listHandle";
+import type { JumpTo, ListHandle } from "./listHandle";
 import type { Place } from "./places";
 import { ReadingLine } from "./readingLine";
-import { insideOf, positionOf, rowAt } from "./rowPlace";
+import { answersIn, insideOf, positionOf, rowAt, topIn } from "./rowPlace";
 import type { SelectedRows } from "./useSelectedRows";
 
 type Virtual = Virtualizer<HTMLDivElement, HTMLDivElement>;
@@ -21,6 +21,10 @@ const SETTLE_MS = 300;
 const TEXT_MS = 5000;
 /** A place that stayed the same for so many frames is the real one. */
 const SAME = 2;
+/** So much of a row is its head. */
+const HEAD = 32;
+/** What [맨 아래로] takes at the bottom of the list. */
+const END = 48;
 
 const FIELDS = "input, textarea, select, [contenteditable]";
 /** What changes the height of a row when it is pressed. */
@@ -49,6 +53,8 @@ interface Aim extends Pick<Place, "position" | "chunk" | "offset"> {
   same: number;
   /** Of a jump to a box: what had the focus when it was asked for. */
   from?: Element | null;
+  /** Of a jump to the answers of a request. */
+  answers?: boolean;
   /** Of a jump. */
   landed?(): void;
   /** Of the way back to where the reader was. */
@@ -346,9 +352,18 @@ export class ListScroll implements ListHandle {
     });
   };
 
-  jump = async (position: number, to: "row" | "box") => {
+  sees = (position: number) => {
+    const item = this.at(position);
+    if (!item || !this.box || this.hidden) return "none";
+    const { scrollTop, clientHeight } = this.box;
+    const bottom = scrollTop + clientHeight;
+    if (item.start < scrollTop - 1 || item.start + HEAD > bottom) return "none";
+    return item.end > bottom + 1 ? "head" : "all";
+  };
+
+  jump = async (position: number, to: JumpTo) => {
     const turn = ++this.turn;
-    const from = to === "box" ? document.activeElement : undefined;
+    const from = to === "row" ? undefined : document.activeElement;
     const { following } = this;
     this.acts++;
     this.wanted = undefined;
@@ -366,7 +381,7 @@ export class ListScroll implements ListHandle {
       return false;
     }
     await new Promise<void>((landed) => {
-      this.aimAt({ position, offset: 0, hidden: false, from, landed });
+      this.aimAt({ position, offset: 0, hidden: false, from, answers: to === "answers", landed });
       this.draw();
     });
     return true;
@@ -447,7 +462,7 @@ export class ListScroll implements ListHandle {
     const inside = row ? insideOf(row, aim) : undefined;
     if (!item) return false;
     // The top of the row until it is drawn: its height is a guess, and a list far below it never draws it.
-    aim.top = item.start + (inside ?? 0);
+    aim.top = row && aim.answers ? this.toAnswers(row, item) : item.start + (inside ?? 0);
     this.move(aim.top);
     if (!row || inside === undefined) return false;
     if (!aim.near) {
@@ -458,13 +473,21 @@ export class ListScroll implements ListHandle {
       const { activeElement } = document;
       // The button that asked may be gone.
       if (activeElement === aim.from || activeElement === document.body) {
-        row.focus({ preventScroll: true });
+        ((aim.answers && answersIn(row)) || row).focus({ preventScroll: true });
         // A low pane may have scrolled the list itself away.
         this.box!.scrollIntoView?.({ block: "nearest" });
       }
       aim.from = undefined;
     }
     return true;
+  }
+
+  /** The shortest way to the answers of a card. The head of one that is higher than the list goes out of view. */
+  private toAnswers(row: HTMLElement, { start, end }: { start: number; end: number }) {
+    const { scrollTop, clientHeight } = this.box!;
+    const answers = answersIn(row);
+    const last = end - start > clientHeight && answers ? start + topIn(answers) : start;
+    return Math.min(Math.max(scrollTop, end + END - clientHeight), last);
   }
 
   /**

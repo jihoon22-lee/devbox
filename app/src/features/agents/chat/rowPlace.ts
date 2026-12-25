@@ -3,6 +3,9 @@ import type { Place } from "./places";
 
 export const rowAt = (box: HTMLElement, position: number) => box.querySelector<HTMLElement>(`[data-row="${position}"]`);
 
+/** The box of the buttons that answer a request. */
+export const answersIn = (row: HTMLElement) => row.querySelector<HTMLElement>("[data-answers]");
+
 export function positionOf(target: EventTarget | null): number | undefined {
   const row = target instanceof Element ? target.closest<HTMLElement>("[data-row]") : null;
   return row ? Number(row.dataset.row) : undefined;

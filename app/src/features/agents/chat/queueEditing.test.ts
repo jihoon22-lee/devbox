@@ -125,3 +125,56 @@ test("one edit for each task", () => {
   expect(useQueueEdits.getState().edits).toEqual({ b: second });
   set("b");
 });
+
+describe("an edit that is not finished", () => {
+  /** A window that is opened now, or loaded again, on the same storage. */
+  async function anew() {
+    vi.resetModules();
+    const [{ useQueueEdits: edits }, { useDrafts }] = await Promise.all([
+      import("./queueEditing"),
+      import("../detail/drafts"),
+    ]);
+    return { edits, drafts: useDrafts, held: () => edits.getState().edits };
+  }
+  beforeEach(() => localStorage.clear());
+
+  test("is there again after a reload, as the text of the writing box is", async () => {
+    const window = await anew();
+    window.drafts.getState().set("a", "초안");
+    window.edits.getState().set("a", edit);
+    window.edits.getState().set("b", editing("/review b", { command: "review" }));
+    window.drafts.getState().set("b", "다른 초안");
+    const next = await anew();
+    expect(next.held()).toEqual({ a: edit, b: editing("/review b", { command: "review" }) });
+    expect(next.drafts.getState().text).toEqual({ a: "초안", b: "다른 초안" });
+  });
+
+  test("leaves nothing behind once it is closed", async () => {
+    const window = await anew();
+    window.edits.getState().set("a", edit);
+    window.edits.getState().set("a");
+    expect((await anew()).held()).toEqual({});
+    expect(JSON.parse(localStorage.getItem("devbox.agentDrafts")!).state.edits).toEqual({});
+  });
+
+  test("of another window stays: only the one that is closed here goes", async () => {
+    const [here, there] = [await anew(), await anew()];
+    here.edits.getState().set("a", edit);
+    here.edits.getState().set("c", edit);
+    const second = editing("둘째", { instruction: "j" });
+    there.edits.getState().set("a", second);
+    here.edits.getState().set("a");
+    expect((await anew()).held()).toEqual({ a: second, c: edit });
+  });
+
+  test("that was not stored as one is left out", async () => {
+    const edits = { a: edit, b: null, c: { instruction: "i", text: "글" }, d: { ...edit, command: 5 }, e: "글" };
+    localStorage.setItem("devbox.agentDrafts", JSON.stringify({ state: { text: { a: "초안" }, edits }, version: 0 }));
+    const window = await anew();
+    const { command: _, ...plain } = { ...edit, command: undefined };
+    expect(window.held()).toEqual({ a: edit, d: plain });
+    expect(window.drafts.getState().text).toEqual({ a: "초안" });
+    localStorage.setItem("devbox.agentDrafts", "{");
+    expect((await anew()).held()).toEqual({});
+  });
+});

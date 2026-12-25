@@ -44,6 +44,19 @@ interface Drafts {
   text: Record<string, string>;
   marks: Record<string, Mark>;
 }
+/** A reserved instruction that is being edited. `original`: the `contentKey` it had as the edit began. */
+export interface QueueEditing {
+  instruction: string;
+  original: string;
+  text: string;
+  /** The command it was reserved as. */
+  command?: string;
+}
+/** What is written and not sent, as it is stored. */
+interface Stored extends Drafts {
+  /** One for each task, once there was one. */
+  edits?: Record<string, QueueEditing>;
+}
 /** What is behind `/name` at the start of a text, "" if nothing is. Nothing if the text starts with another word. */
 export function behindName(text: string, name: string): string | undefined {
   const rest = text.startsWith(`/${name}`) ? text.slice(name.length + 1) : undefined;
@@ -77,14 +90,25 @@ function markMap(value: unknown): Record<string, Mark> {
   }
   return marks;
 }
+function editMap(value: unknown): Record<string, QueueEditing> {
+  const edits: Record<string, QueueEditing> = {};
+  for (const [id, edit] of Object.entries((value ?? {}) as Record<string, Partial<QueueEditing> | null>)) {
+    const { instruction, original, text, command } = edit ?? {};
+    if (typeof instruction !== "string" || typeof original !== "string" || typeof text !== "string") continue;
+    edits[id] = { instruction, original, text, ...(typeof command === "string" && { command }) };
+  }
+  return edits;
+}
 /** Drafts stored before commands were marked have no `marks`. */
 function draftsIn(state: unknown): Drafts {
   const { text, marks } = (state ?? {}) as { text?: unknown; marks?: unknown };
   return { text: stringMap(text), marks: markMap(marks) };
 }
-function parsed(raw: string | null): Drafts | undefined {
+function parsed(raw: string | null): Stored | undefined {
   try {
-    return raw === null ? undefined : draftsIn((JSON.parse(raw) as { state?: unknown } | null)?.state);
+    if (raw === null) return undefined;
+    const state = (JSON.parse(raw) as { state?: { edits?: unknown } | null } | null)?.state;
+    return { ...draftsIn(state), edits: state?.edits ? editMap(state.edits) : undefined };
   } catch {
     return undefined;
   }
@@ -154,19 +178,32 @@ export const useDrafts = create<
   ),
 );
 
+/** Nothing if the storage holds nothing that can be read. */
+function stored(): Stored | undefined {
+  try {
+    return parsed(localStorage.getItem(NAME));
+  } catch {
+    return undefined;
+  }
+}
 /** Changes what is stored of one draft and leaves the others as another window may have written them. */
 function store(id: string, { text, marks }: Drafts) {
-  let raw: string | null = null;
-  try {
-    raw = localStorage.getItem(NAME);
-  } catch {
-    /* Storage may be unavailable. */
-  }
-  const stored = parsed(raw) ?? { text, marks };
-  const state: Drafts = {
-    text: { ...stored.text, [id]: text[id] ?? "" },
-    marks: withMark(stored.marks, id, marks[id]),
+  const others = stored() ?? { text, marks };
+  const state: Stored = {
+    ...others,
+    text: { ...others.text, [id]: text[id] ?? "" },
+    marks: withMark(others.marks, id, marks[id]),
   };
+  void kept.setItem(NAME, { state, version: 0 });
+}
+
+export const storedEdits = () => stored()?.edits ?? {};
+/** `closed`: the instruction whose edit has ended. Another one may be edited in another window. */
+export function storeEdit(task: string, edit: QueueEditing | undefined, closed?: string) {
+  const { text, marks } = useDrafts.getState();
+  const { edits = {}, ...others } = stored() ?? { text, marks };
+  if (!edit && edits[task]?.instruction !== closed) return;
+  const state: Stored = { ...others, edits: edit ? { ...edits, [task]: edit } : without(edits, task) };
   void kept.setItem(NAME, { state, version: 0 });
 }
 
