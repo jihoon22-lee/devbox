@@ -52,6 +52,7 @@ test("with no project registered, a port leads to the log of its container", asy
     .click();
   // Written before the pane opened.
   await expect(logLines(page).getByText("owned container line", { exact: true })).toBeVisible();
+  expect(stack.calls("docker")).toContain("logs --timestamps --follow --tail 200 " + WEB.id.padEnd(64, "0"));
 });
 
 test("a broken project file hides only that project's rows until it is fixed", async ({ page, stack }) => {

@@ -109,7 +109,10 @@ pub(crate) async fn pin(program: &Path, id: &str, cancel: &CancellationToken) ->
         let id = text.strip_suffix('\n').unwrap_or(text);
         if id.len() != 64
             || !id.bytes().all(|b| b.is_ascii_hexdigit())
-            || !child.wait().await.map_err(|_| unavailable())?.success()
+            || !wait_group(&mut child)
+                .await
+                .map_err(|_| unavailable())?
+                .success()
         {
             return Err(unavailable());
         }
@@ -174,7 +177,7 @@ impl ContainerSource {
         let closed = output.closed.clone();
         let reap = async move {
             tokio::select! {
-                _ = child.wait() => (),
+                _ = wait_group(&mut child) => (),
                 _ = closed.cancelled() => stop(&mut child).await,
             }
         };
@@ -245,7 +248,46 @@ impl ContainerOutput {
     }
 }
 
-async fn stop(child: &mut Child) {
+/// Observe exit without reaping. The group can still have helpers holding
+/// either pipe, and the unreaped leader prevents reuse of its process ID.
+async fn wait_group(child: &mut Child) -> std::io::Result<std::process::ExitStatus> {
+    use nix::{
+        sys::wait::{Id, WaitPidFlag, WaitStatus, waitid},
+        unistd::Pid,
+    };
+    use tokio::signal::unix::{SignalKind, signal};
+    let Some(pid) = child
+        .id()
+        .and_then(|id| i32::try_from(id).ok())
+        .filter(|pid| *pid > 0)
+    else {
+        return child.wait().await;
+    };
+    // Subscribe before the first check so an exit between checks is visible.
+    let mut changes = signal(SignalKind::child()).ok();
+    let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT | WaitPidFlag::WNOHANG;
+    loop {
+        match waitid(Id::Pid(Pid::from_raw(pid)), flags) {
+            Ok(WaitStatus::StillAlive) => (),
+            Ok(_) => {
+                kill_group(child);
+                break;
+            }
+            Err(nix::errno::Errno::EINTR) => continue,
+            Err(_) => break,
+        }
+        if let Some(stream) = &mut changes {
+            if stream.recv().await.is_none() {
+                changes = None;
+            }
+        } else {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+    child.wait().await
+}
+
+fn kill_group(child: &Child) {
     // The direct child is the group leader. Once reaped its PID can be reused.
     if let Some(pid) = child
         .id()
@@ -258,6 +300,9 @@ async fn stop(child: &mut Child) {
         };
         let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
     }
+}
+async fn stop(child: &mut Child) {
+    kill_group(child);
     let _ = child.start_kill();
     let _ = child.wait().await;
 }
@@ -277,9 +322,16 @@ impl ContainerSource {
                 tokio::fs::File::from_std(temp[1].reopen().internal("open container snapshot")?),
             ];
             let mut bytes = 0usize;
+            let exit = wait_group(&mut self.child);
+            tokio::pin!(exit);
+            let mut status = None;
             loop {
                 let line = tokio::select! {
                     _ = cancel.cancelled() => return Err(ObserveError::SourceUnavailable.into()),
+                    done = &mut exit, if status.is_none() => {
+                        status=Some(done.internal("wait container logs")?);
+                        continue;
+                    },
                     line = std::future::poll_fn(|cx| self.output.poll_next(cx)) => line?,
                 };
                 let Some(line) = line else {
@@ -301,9 +353,12 @@ impl ContainerSource {
                     .await
                     .internal("write container snapshot")?;
             }
-            let status = tokio::select! {
-                _ = cancel.cancelled() => return Err(ObserveError::SourceUnavailable.into()),
-                status = self.child.wait() => status.internal("wait container logs")?,
+            let status = match status {
+                Some(status) => status,
+                None => tokio::select! {
+                    _ = cancel.cancelled() => return Err(ObserveError::SourceUnavailable.into()),
+                    status = &mut exit => status.internal("wait container logs")?,
+                },
             };
             if !status.success() {
                 return Err(ObserveError::SourceUnavailable.into());

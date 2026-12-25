@@ -469,3 +469,48 @@ esac"#
     assert_eq!(page.items[0].src, row.src);
     service.shutdown().await;
 }
+
+#[tokio::test]
+async fn round2_live_helper_is_stopped_before_the_exited_wrapper_is_reaped() {
+    let dir = tempfile::tempdir().expect("fixture");
+    let program = dir.path().join("docker");
+    devbox_test_support::write_executable(
+        &program,
+        r#"#!/bin/sh
+cd -- "$(dirname "$0")" || exit 1
+/bin/sleep 12 &
+echo $! > helper
+echo $$ > wrapper
+echo '2026-01-01T00:00:00Z last line'
+"#,
+    );
+    let service = ObserveService::new(program);
+    let open = Open::new(4096);
+    let target = source(&"a".repeat(64));
+    service
+        .open(
+            open.ctx(),
+            OpenLogs {
+                sources: vec![target.source.clone()],
+                from: LogFrom::Tail(Tail::Tail),
+                filter: None,
+            },
+            vec![target],
+            vec![],
+        )
+        .await
+        .expect("open");
+    let pid = |name: &str| {
+        std::fs::read_to_string(dir.path().join(name))
+            .ok()?
+            .trim()
+            .parse::<NonZeroU32>()
+            .ok()
+    };
+    until(|| pid("wrapper").is_some_and(|p| !alive(p))).await;
+    let helper = pid("helper").expect("helper");
+    until(|| !alive(helper) && open.finished()).await;
+    let line: LogLine = serde_json::from_slice(&open.data()).expect("drained");
+    assert_eq!(line.text, "last line");
+    service.shutdown().await;
+}

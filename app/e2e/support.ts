@@ -42,13 +42,23 @@ while read -r answer; do send '{"hook_event_name":"Stop","last_assistant_message
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
 // The paths are written in: a run's command may see the fake `bin` without the fixture HOME.
-// `ps` lists the rows a test wrote, none by default. `logs` sends the lines of a container a test gave some,
-// and follows them when asked to. Nothing else exists.
+const fullContainerId = (id: string) => id.padEnd(64, "0");
+// ps lists short IDs. inspect resolves them or their names, and logs reads only a full ID.
 const fakeDocker = (home: string) => `#!/bin/sh
 printf '%s\\n' "$*" >> ${quote(join(home, "docker-calls"))}
 if [ "$1" = "ps" ]; then
   [ ! -f ${quote(join(home, "docker-rows"))} ] || cat ${quote(join(home, "docker-rows"))}
   exit 0
+fi
+if [ "$1" = "inspect" ]; then
+  for target do :; done
+  while read -r id name full; do
+    if [ "$target" = "$id" ] || [ "$target" = "$name" ]; then
+      printf '%s\\n' "$full"
+      exit 0
+    fi
+  done < ${quote(join(home, "docker-ids"))}
+  exit 1
 fi
 if [ "$1" = "logs" ]; then
   for id do :; done
@@ -235,10 +245,14 @@ export class Stack {
         Labels: composeProject ? `com.docker.compose.project=${composeProject}` : "",
       }),
     );
+    writeFileSync(
+      join(this.home, "docker-ids"),
+      list.map(({ id, name }) => [id, name, fullContainerId(id)].join(" ") + "\n").join(""),
+    );
     writeFileSync(join(this.home, "docker-rows"), rows.map((row) => `${row}\n`).join(""));
   }
   containerLog(id: string, text: string) {
-    appendFileSync(join(this.home, `docker-log-${id}`), `${new Date().toISOString()} ${text}\n`);
+    appendFileSync(join(this.home, `docker-log-${fullContainerId(id)}`), `${new Date().toISOString()} ${text}\n`);
   }
   async withRpc<T>(run: (client: import("../src/rpc/client").RpcClient) => Promise<T>) {
     const client = await connectFixtureRpc(
