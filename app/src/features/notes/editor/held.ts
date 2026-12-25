@@ -7,7 +7,7 @@ import { fromStore } from "../../documents/editorExtensions";
 import { layerSlot } from "../../documents/editorLayer";
 import { nestedCursor } from "../../documents/outsideText";
 import { field, on, plugin, soon } from "./guard";
-import { cellHistory, destination, restoredCell } from "./table/history";
+import { cellHistory, destination } from "./table/history";
 
 export interface Held {
   from: number;
@@ -24,7 +24,7 @@ function restored(tr: Transaction): Held | null {
   const { head, empty } = tr.newSelection.main;
   if (inSource(tr.startState) || !(tr.isUserEvent("undo") || tr.isUserEvent("redo"))) return null;
   const cell = destination(tr);
-  if (cell !== undefined) return cell && restoredCell(tr, cell);
+  if (cell !== undefined) return cell && cell.place;
   if (!empty) return null;
   const node = syntaxTree(tr.state).topNode.childAfter(head);
   if (node?.name !== "Table" || tr.newDoc.lineAt(node.from).from !== head) return null;

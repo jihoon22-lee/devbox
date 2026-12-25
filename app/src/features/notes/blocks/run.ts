@@ -7,8 +7,9 @@ import { foldsOver, hiddenAt } from "../editor/blocks";
 import { body, fence } from "../editor/drawn/code";
 import { foldAt, folding, setFold } from "../editor/folds";
 import { noteHost } from "../editor/guard";
-import { held as focused, hold } from "../editor/held";
+import { held as focused, heldElement, hold } from "../editor/held";
 import { cellStep, point } from "../editor/table/history";
+import { grids, indexOf } from "../editor/table/keys";
 import { cellAt, readTable } from "../editor/table/read";
 import type { SyntaxNode } from "../markdown/language";
 import { toggleTask } from "../taskBox";
@@ -106,7 +107,11 @@ export function runBlock(
   if (here?.from === unit.from && unit.kind === "Table") {
     const table = readTable(state.sliceDoc(unit.from, unit.to));
     if (typeof table !== "string") {
-      const before = point(table, here, cellAt(table, here.at - here.from).column ?? 0);
+      const dom = heldElement(view);
+      const box = dom && grids.get(dom)?.current;
+      // Several missing cells in a short row share the same source offset.
+      const column = box?.isConnected ? indexOf(box).column : cellAt(table, here.at - here.from).column;
+      const before = point(table, here, column ?? 0);
       effects.push(
         cellStep(
           before,

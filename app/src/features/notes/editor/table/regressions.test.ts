@@ -10,8 +10,9 @@ import { blockKeys } from "../blockKeys";
 import { held, hold } from "../held";
 import { editLayer } from "../index";
 import { editTable } from "./grid";
-import { cellStep } from "./history";
+import { cellStep, point } from "./history";
 import { caretOf, enterTable, putCaret, tableKeys } from "./keys";
+import { readTable } from "./read";
 
 const language = await noteLanguage();
 const note = "가 | 나\n--- | ---\n다 | 라";
@@ -85,6 +86,120 @@ test.each(["undo", "redo"])("typing after %s targets the first unframed cell", a
   input(current().textContent + "z");
   expect(text()).toBe(note.replace("다 | 라", way === "undo" ? "| 다z | 라 |" : "| 다xz | 라 |"));
 });
+
+function typeZ() {
+  const at = caretOf(current());
+  const value = current().textContent!;
+  input(value.slice(0, at) + "z" + value.slice(at), at + 1);
+}
+
+test.each(["undo", "redo"])("typing after %s follows changes inside the table and the cell", async (way) => {
+  const original = "| 가 | 나 |\n|---|---|\n| 다 | 라 |";
+  await open(original, 1, 1);
+  input("라x");
+  const outside = (from: number, insert: string) =>
+    view.dispatch({ changes: { from, insert }, annotations: Transaction.addToHistory.of(false) });
+  outside(text().indexOf("| 다"), "| 새 | 행 |\n");
+  outside(text().indexOf("라"), "앞");
+  const added = [" 열 |", "---|", " a |", " b |"];
+  view.dispatch({
+    changes: added.map((insert, i) => ({ from: view.state.doc.line(i + 1).from + 1, insert })),
+    annotations: Transaction.addToHistory.of(false),
+  });
+  undo(view);
+  await Promise.resolve();
+  if (way === "redo") {
+    outside(text().indexOf("앞"), "더");
+    redo(view);
+    await Promise.resolve();
+  }
+  expect(current().ariaLabel).toBe("2행 3열");
+  const expected = way === "redo" ? "더앞라x" : "앞라";
+  expect(caretOf(current())).toBe(expected.length);
+  typeZ();
+  expect(text()).toBe("| 열 | 가 | 나 |\n|---|---|---|\n| a | 새 | 행 |\n| b | 다 | " + expected + "z |");
+});
+
+test.each(["delete", "move", "duplicate"])("block %s history restores a missing third cell", async (action) => {
+  const header = "| 가 | 나 | 다 |\n|---|---|---|\n";
+  const row = action === "move" ? "| 1" : "| 1 |";
+  const table = header + row;
+  const note = table + "\n\n아래";
+  await open(note, 1, 2);
+  expect(current().ariaLabel).toBe("1행 3열");
+  if (action === "delete") key("K", { ctrlKey: true, shiftKey: true, keyCode: 75 });
+  else key("ArrowDown", { altKey: true, shiftKey: action === "duplicate" });
+  await Promise.resolve();
+  expect(text()).not.toBe(note);
+  undo(view);
+  await Promise.resolve();
+  expect(text()).toBe(note);
+  expect(current().ariaLabel).toBe("1행 3열");
+  if (action !== "delete") {
+    redo(view);
+    await Promise.resolve();
+    expect(current().ariaLabel).toBe("1행 3열");
+  }
+  typeZ();
+  const edited = header + "| 1 |  | z |";
+  expect(text()).toBe(
+    action === "move" ? "아래\n\n" + edited : (action === "duplicate" ? table + "\n\n" : "") + edited + "\n\n아래",
+  );
+});
+
+test.each(["column", "row", "moveRow", "moveColumn"] as const)(
+  "history resolves a changed %s before typing",
+  async (what) => {
+    const header = "| 가 | 나 | 다 |\n|---|---|---|\n";
+    // Identical surviving text does not mean a removed cell or row was moved.
+    const first = what === "column" || what === "moveColumn" ? "| 3 | 2 | 3 |" : "| 1 | 2 | 3 |";
+    const second = what === "row" ? first : "| 4 | 5 | 6 |";
+    await open(header + first + "\n" + second, 1, 2);
+    key("ArrowDown", { altKey: true, shiftKey: true });
+    await Promise.resolve();
+    const from = header.length;
+    const end = from + first.length;
+    const changes =
+      what === "row"
+        ? [{ from, to: end + 1 }]
+        : what === "moveRow"
+          ? [
+              { from, to: end + 1 },
+              { from: end + second.length + 1, insert: "\n" + first },
+            ]
+          : what === "moveColumn"
+            ? [
+                { from: from + 5, insert: " 3 |" },
+                { from: end - 4, to: end },
+              ]
+            : [{ from: end - 4, to: end }];
+    view.dispatch({ changes, annotations: Transaction.addToHistory.of(false) });
+    undo(view);
+    await Promise.resolve();
+    const name = { row: "머리글 1열", column: "1행 2열", moveRow: "2행 3열", moveColumn: "1행 2열" }[what];
+    expect(current().ariaLabel).toBe(name);
+    typeZ();
+    expect(current().textContent).toContain("z");
+    expect(text()).toContain({ row: "가z", column: "2z", moveRow: "3z", moveColumn: "3z" }[what]);
+  },
+);
+
+test("grouped typing keeps the last caret on redo after another row is added", async () => {
+  await open();
+  input("다x");
+  input("다xy");
+  const from = text().indexOf("| 다");
+  view.dispatch({ changes: { from, insert: "새 | 행\n" }, annotations: Transaction.addToHistory.of(false) });
+  undo(view);
+  await Promise.resolve();
+  expect(text()).toContain("새 | 행\n다 | 라");
+  redo(view);
+  await Promise.resolve();
+  expect(current().ariaLabel).toBe("2행 1열");
+  typeZ();
+  expect(text()).toContain("새 | 행\n| 다xyz | 라 |");
+});
+
 test("column history retains the row and caret after remapping", async () => {
   await open(note + "\n마 | 바");
   editTable(view, "columnRight");
@@ -141,7 +256,9 @@ test("a row restored ahead of the background parser keeps its cell and caret", (
   const from = prefix.length;
   const text = "| 가 | 나 |\n| --- | --- |\n| 다 | 라 |\n| 마 | 바 |";
   const at = from + text.indexOf("라") + 1;
-  const point = { from, row: 1, column: 1, caret: 1 };
+  const table = readTable(text);
+  if (typeof table === "string") throw Error(table);
+  const place = point(table, { from, at }, 1);
   let state = EditorState.create({
     doc: prefix + text,
     selection: { anchor: from },
@@ -149,7 +266,7 @@ test("a row restored ahead of the background parser keeps its cell and caret", (
   });
   state = state.update({
     changes: { from: from + text.indexOf("\n| 다"), to: from + text.indexOf("\n| 마") },
-    effects: [cellStep(point, point), hold.of({ from, at })],
+    effects: [cellStep(place, place), hold.of({ from, at })],
   }).state;
   let clock = 0;
   const now = vi.spyOn(Date, "now").mockImplementation(() => (clock += 30));

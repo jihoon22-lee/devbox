@@ -121,13 +121,13 @@ export function field<T>(spec: {
 }
 
 /** Effects stored in history must survive both grouping and edits outside history. */
-export function reversible<T>(reverse: (value: T) => T, map: (value: T, by: ChangeDesc) => T) {
+export function reversible<T>(reverse: (value: T, tr: Transaction) => T, map: (value: T, by: ChangeDesc) => T) {
   const effect = StateEffect.define<T>({ map: (value, by) => safely(null, () => map(value, by), undefined) });
   const history = invertedEffects.of((tr) =>
     safely(tr.startState, () => {
       if (!tr.docChanged) return [];
       const found = tr.effects.filter((e) => e.is(effect));
-      return found.reverse().map((e) => effect.of(reverse(e.value)));
+      return found.reverse().map((e) => effect.of(reverse(e.value, tr)));
     }, []),
   );
   return { effect, history };
