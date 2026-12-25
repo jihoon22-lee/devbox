@@ -151,3 +151,21 @@ async fn append_rechecks_vault_descriptor_scope_after_the_read() -> T {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_dangling_link_also_reserves_the_name_for_an_ordinary_new_note() -> T {
+    let n = fixture(&[]).await;
+    std::os::unix::fs::symlink("elsewhere", n.vault().join("Plan.md"))?;
+    let note = n
+        .svc
+        .create(CreateNote {
+            folder: String::new(),
+            title: "Plan".into(),
+            template: None,
+        })
+        .await
+        .expect("unused name");
+    assert_eq!(note.path, "Plan 2.md");
+    assert!(!n.vault().join("elsewhere").exists());
+    Ok(())
+}

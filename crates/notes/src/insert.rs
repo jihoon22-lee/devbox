@@ -3,11 +3,11 @@
 use crate::append_once::{AppendGuard, Intent, Settled, changed, digest, marker};
 use crate::ops::NewNote;
 use crate::response_append::Selection;
-use crate::response_journal::{Phase, Receipt};
+use crate::response_journal::{self, Phase, Receipt};
 use crate::service::docs_fail;
 use crate::vault::valid_note_path;
 use crate::*;
-use devbox_documents::{DiskRev, DocKind, DocumentsError, Expect};
+use devbox_documents::{DiskRev, DocKind, DocumentsError};
 use devbox_protocol::{Fail, Internal};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
@@ -25,6 +25,7 @@ pub(crate) struct InsertIntent {
 impl Intent for InsertIntent {
     const MARK: &'static str = "insert";
     const FOLDER: &'static str = "inserts";
+    const KEEP_RESULT: bool = true;
     fn operation_id(&self) -> &str {
         &self.operation_id
     }
@@ -155,8 +156,26 @@ impl NotesService {
     ) -> R<ResponseNoteAppended> {
         let op_lock = self.s.responses.op_lock(&intent.operation_id);
         let _lock = op_lock.lock_owned().await;
-        if let Settled::Done(done) = self.settled_locked(&intent).await? {
-            return Ok(done);
+        match self.settled_locked(&intent).await? {
+            Settled::Done(done) => return Ok(done),
+            Settled::New => {
+                let dir = self.insert_dir();
+                let id = intent.operation_id.clone();
+                let saved =
+                    tokio::task::spawn_blocking(move || response_journal::finished(&dir, &id))
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .ok_or(NotesError::AppendUncertain)?;
+                if let Some((digest, done)) = saved {
+                    return if digest == intent.digest {
+                        Ok(done)
+                    } else {
+                        Err(NotesError::AppendOperationMismatch.into())
+                    };
+                }
+            }
+            Settled::Pending => {}
         }
         crate::insert_text::check(&text)?;
         allowed.await?;
@@ -234,6 +253,7 @@ impl NotesService {
             if from == 1 {
                 self.admit(&receipt, &next).await?;
             }
+            let target = receipt.target.clone();
             let guard = AppendGuard::new(self.clone(), receipt);
             let withdrawn = guard.start_write().await?;
             #[cfg(test)]
@@ -241,7 +261,8 @@ impl NotesService {
                 hook().await;
             }
             let (docs, key) = (&self.s.docs, self.key(&path));
-            match docs.write_disk(&key, None, Expect::Absent, &next).await {
+            let vault = (target.root.as_path(), target.dev, target.ino);
+            match docs.create_selected_note(&key, vault, &next).await {
                 Ok(rev) => {
                     guard.retire_selections(Some(&rev));
                     guard.committed(rev.clone()).await?;

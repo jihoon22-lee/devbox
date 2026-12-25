@@ -143,7 +143,7 @@ impl NotesService {
     pub(crate) fn response_dir(&self) -> PathBuf {
         self.s.rename_dir.join(AppendResponseNote::FOLDER)
     }
-    async fn vault_identity(&self) -> R<(PathBuf, u64, u64)> {
+    pub(crate) async fn vault_identity(&self) -> R<(PathBuf, u64, u64)> {
         let vault = self.vault().to_path_buf();
         tokio::task::spawn_blocking(move || {
             let root = std::fs::canonicalize(&vault)

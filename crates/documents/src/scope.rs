@@ -215,6 +215,46 @@ impl WriteScope {
         }
         Err(ScopeError::OutOfScope)
     }
+    /// A new note uses the requested components verbatim. Pin the selected root before
+    /// creating any parents, and leave even a dangling last link to RENAME_NOREPLACE.
+    pub(crate) fn new_note(
+        &self,
+        key: &DocKey,
+        selected: (&Path, u64, u64),
+    ) -> Result<Resolved, ScopeError> {
+        validate(key)?;
+        let root = self.root(&key.root).ok_or(ScopeError::OutOfScope)?;
+        let abs = root.join(&key.path);
+        if root != selected.0
+            || is_internal(&key.path)
+            || self
+                .private
+                .iter()
+                .any(|p| abs.starts_with(p) || p.starts_with(&abs))
+        {
+            return Err(ScopeError::OutOfScope);
+        }
+        let fd = open_chain(root, &[], false)?;
+        let stat = rustix::fs::fstat(&fd).map_err(ScopeError::Io)?;
+        if (stat.st_dev, stat.st_ino) != (selected.1, selected.2) {
+            return Err(ScopeError::OutOfScope);
+        }
+        let mut parts: Vec<String> = key.path.split('/').map(str::to_owned).collect();
+        let name = parts.pop().ok_or(ScopeError::Invalid)?;
+        let dir = open_parents(fd, &parts, true).map_err(|error| match error {
+            // O_DIRECTORY | O_NOFOLLOW reports a linked parent as ENOTDIR.
+            ScopeError::Invalid => ScopeError::OutOfScope,
+            other => other,
+        })?;
+        Ok(Resolved {
+            key: key.clone(),
+            dir,
+            dir_path: abs.parent().ok_or(ScopeError::Invalid)?.into(),
+            name,
+            kind: None,
+        })
+    }
+
     /// Canonicalizes the existing part of the parent and picks the containing root.
     fn place(
         &self,
@@ -273,7 +313,11 @@ pub(crate) fn open_chain(
     parents: &[String],
     create: bool,
 ) -> Result<OwnedFd, ScopeError> {
-    let mut fd = openat(CWD, root, dir_flags(), Mode::empty()).map_err(opened)?;
+    let fd = openat(CWD, root, dir_flags(), Mode::empty()).map_err(opened)?;
+    open_parents(fd, parents, create)
+}
+
+fn open_parents(mut fd: OwnedFd, parents: &[String], create: bool) -> Result<OwnedFd, ScopeError> {
     for part in parents {
         fd = match openat(&fd, part.as_str(), dir_flags(), Mode::empty()) {
             Ok(next) => next,

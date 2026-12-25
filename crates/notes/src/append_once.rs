@@ -27,6 +27,8 @@ pub(crate) trait Intent:
     const MARK: &'static str;
     /// The receipts' folder under `<data>/notes-rename/`.
     const FOLDER: &'static str;
+    /// Keep the result after the full receipt expires.
+    const KEEP_RESULT: bool = false;
     fn operation_id(&self) -> &str;
     /// Whether the rest of the request is well formed. The operation ID is checked for every intent.
     fn valid(&self) -> bool;

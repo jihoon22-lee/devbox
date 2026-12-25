@@ -86,3 +86,58 @@ async fn a_new_note_that_cannot_be_made_leaves_nothing() {
     assert!(files(&n.vault()).is_empty());
     assert!(!receipts(&n).exists());
 }
+
+#[tokio::test]
+async fn review_a_late_dangling_link_takes_the_name_only() {
+    let mut n = fixture(&[("ops/keep.md", "old")]).await;
+    let raced = n.vault().join("ops/web.md");
+    before_first_write(&mut n, move || {
+        std::os::unix::fs::symlink("elsewhere", &raced).expect("occupied name");
+    });
+    let p = request(new_note("ops", "web"), TEXT);
+    let done = insert(&n, &p).await.expect("next free name");
+    assert!(!n.vault().join("ops/elsewhere").exists());
+    assert_eq!(done.path, "ops/web 2.md");
+    assert_eq!(receipt(&n, &p).expect("receipt").target.path, done.path);
+}
+
+#[tokio::test]
+async fn review_a_pruned_insert_can_only_answer_with_the_original_file() {
+    let mut n = fixture(&[]).await;
+    let p = request(new_note("ops", "web"), TEXT);
+    let first = insert(&n, &p).await.expect("first insert");
+    assert_eq!(
+        response_journal::prune_as::<InsertIntent>(&receipts(&n), 0, Duration::ZERO),
+        1
+    );
+    assert!(receipt(&n, &p).is_none());
+    n.restart();
+    let again = insert(&n, &p).await.expect("old result");
+    assert_eq!(again, first);
+    let mut other = p.clone();
+    other.text = "different".into();
+    assert_eq!(
+        domain(ask_again(&n, &other).await),
+        NotesError::AppendOperationMismatch
+    );
+    let proof = receipts(&n)
+        .join("finished")
+        .join(format!("{}.json", p.operation_id));
+    let saved = std::fs::read_to_string(&proof).expect("compact result");
+    assert!(!saved.contains("target") && !saved.contains("title") && !saved.contains("one line"));
+    std::fs::write(proof, "{").expect("torn result");
+    assert_eq!(domain(insert(&n, &p).await), NotesError::AppendUncertain);
+    assert_eq!(files(&n.vault()).len(), 1);
+}
+
+#[tokio::test]
+async fn a_link_replacing_a_parent_cannot_receive_a_new_note_or_its_folders() {
+    let mut n = fixture(&[("other/keep.md", "keep")]).await;
+    let linked = n.vault().join("ops");
+    before_first_write(&mut n, move || {
+        std::os::unix::fs::symlink("other", &linked).expect("replaced parent");
+    });
+    let p = request(new_note("ops/nested", "web"), TEXT);
+    assert!(insert(&n, &p).await.is_err());
+    assert!(!n.vault().join("other/nested").exists());
+}

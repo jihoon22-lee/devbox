@@ -11,7 +11,7 @@ use crate::service::{NotesService, VAULT, docs_fail, invalid};
 use crate::templates::{self, TemplateInput};
 use crate::vault::{self, MAX_TITLE_BYTES, hidden};
 use data_encoding::BASE64;
-use devbox_documents::{DiskRev, DocKind, DocumentsError, Expect, NOTE_LIMIT};
+use devbox_documents::{DiskRev, DocKind, DocumentsError, NOTE_LIMIT};
 use devbox_protocol::{Done, Fail, Internal};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -83,12 +83,16 @@ impl NotesService {
         let new = self
             .new_note(&p.folder, &p.title, p.template.as_deref())
             .await?;
+        let (root, dev, ino) = self
+            .vault_identity()
+            .await
+            .map_err(|_| NotesError::OutOfVault)?;
         for n in 1..=MAX_TRIES {
             let (path, text) = new.candidate(n)?;
             match self
                 .s
                 .docs
-                .write_disk(&self.key(&path), None, Expect::Absent, &text)
+                .create_selected_note(&self.key(&path), (&root, dev, ino), &text)
                 .await
             {
                 Ok(rev) => {

@@ -113,6 +113,39 @@ impl DocumentsService {
             .await
     }
 
+    /// Publish a complete new note in the selected vault, without resolving a link
+    /// in any component of its name or opening an entry which already occupies it.
+    pub async fn create_selected_note(
+        &self,
+        key: &DocKey,
+        vault: (&std::path::Path, u64, u64),
+        text: &str,
+    ) -> R<DiskRev> {
+        let _namespace = self.s.namespace.read().await;
+        self.check_text(text, DocKind::Note)?;
+        let scope = self.scope().await?;
+        let _guard = self.s.leases.lock(key).await;
+        let (s, key, text) = (self.s.clone(), key.clone(), text.to_owned());
+        let (root, dev, ino) = (vault.0.to_owned(), vault.1, vault.2);
+        blocking(move || {
+            let bytes = encode_checked(&text, crate::NOTE_LIMIT, None, None, s.max_wire)?;
+            let r = scope
+                .new_note(&key, (&root, dev, ino))
+                .map_err(crate::service::scope_fail)?;
+            sys::atomic_replace(
+                &r.dir,
+                &r.dir_path,
+                &r.name,
+                &bytes,
+                None,
+                &s.ledger,
+                &sys::Probe::default(),
+            )
+            .map_err(sys_fail)
+        })
+        .await
+    }
+
     /// Replace only the selected note, even if a different file has equal bytes.
     pub async fn write_selected_note(&self, key: &DocKey, base: DiskRev, text: &str) -> R<DiskRev> {
         self.write_disk_checked(

@@ -225,6 +225,50 @@ pub(crate) fn restore_retry<I: Intent>(
     write_bytes(&dir, &path, &serde_json::to_vec(&proof)?)
 }
 
+/// No title, template, source text or selection. The result holds the ID, actual
+/// path and revision so a retry can receive exactly its original answer.
+#[derive(Serialize, Deserialize)]
+struct Finished {
+    digest: String,
+    result: ResponseNoteAppended,
+}
+
+pub(crate) fn finished(dir: &Path, op: &str) -> io::Result<Option<(String, ResponseNoteAppended)>> {
+    let Some(bytes) = read_bytes(&file(&dir.join("finished"), op))? else {
+        return Ok(None);
+    };
+    let saved: Finished = serde_json::from_slice(&bytes)?;
+    if saved.result.operation_id != op {
+        return Err(io::Error::other("invalid insert result"));
+    }
+    Ok(Some((saved.digest, saved.result)))
+}
+
+/// Publish and sync the small proof before removing a full receipt. A reader
+/// checks the full receipt first, so it cannot miss both in the transition.
+fn retire<I: Intent>(dir: &Path, path: &Path) -> io::Result<()> {
+    if I::KEEP_RESULT {
+        let op = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| io::Error::other("invalid receipt name"))?;
+        let Some(receipt) = read_as::<I>(dir, op)? else {
+            return Ok(());
+        };
+        let Phase::Committed { result } = receipt.phase else {
+            return Err(io::Error::other("unsettled receipt"));
+        };
+        let saved = Finished {
+            digest: receipt.digest,
+            result,
+        };
+        let folder = dir.join("finished");
+        write_bytes(&folder, &file(&folder, op), &serde_json::to_vec(&saved)?)?;
+        std::fs::File::open(dir)?.sync_all()?;
+    }
+    std::fs::remove_file(path)
+}
+
 /// Removes stale orphan temp files and old/excess `Committed` receipts while
 /// preserving `Pending`/`Attempted` receipts needed for replay safety.
 pub(crate) fn prune(dir: &Path, max_keep: usize, max_age: Duration) -> usize {
@@ -317,7 +361,7 @@ fn prune_after_scan_as<I: Intent>(
             continue;
         }
         if age >= max_age {
-            if std::fs::remove_file(&path).is_ok() {
+            if retire::<I>(dir, &path).is_ok() {
                 removed += 1;
             }
         } else {
@@ -343,7 +387,7 @@ fn prune_after_scan_as<I: Intent>(
         committed.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
         let drop_count = committed.len() - max_keep;
         for (_, path) in committed.into_iter().take(drop_count) {
-            if std::fs::remove_file(&path).is_ok() {
+            if retire::<I>(dir, &path).is_ok() {
                 removed += 1;
             }
         }
