@@ -101,7 +101,7 @@ test("with no project, a personal task is added and run, and stays where it was 
   await expect(line(page, run.id, `started in ${tools}`)).toBeVisible();
   await expect(pane(page, run.id).getByRole("heading", { name: "where", exact: true })).toBeVisible();
   await expect(where).toBeVisible();
-  expect(await where.innerText()).toBe(said);
+  await expect.poll(() => where.innerText()).toBe(said);
   await expect(where.getByRole("button", { name: "where 로그", exact: true })).toHaveAttribute("aria-pressed", "true");
   expect((await stack.rpc("runtime.runs", { owner: PERSONAL, projectId: null, limit: 10 })).items).toHaveLength(1);
 });
