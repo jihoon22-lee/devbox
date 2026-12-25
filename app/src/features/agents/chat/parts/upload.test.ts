@@ -80,10 +80,12 @@ test("inline SVG in source is text but an SVG document is not", async () => {
   addFiles(wire.client, task, features, [
     new File([source], "icon.ts"),
     new File(['<?xml version="1.0"?><!-- hi --><svg/>'], "art"),
+    new File(["<!DOCTYPE svg [<!ELEMENT svg EMPTY>]><svg/>"], "art.svg"),
   ]);
   await waitFor(() => expect(uploadsOf("c").every((p) => p.state === "failed")).toBe(true));
   expect(uploadsOf("c")[0]?.text).toBe(source);
   expect(uploadsOf("c")[1]?.text).toBeUndefined();
+  expect(uploadsOf("c")[2]?.text).toBeUndefined();
 });
 
 test("an_upload_goes_on_where_the_daemon_is", async () => {

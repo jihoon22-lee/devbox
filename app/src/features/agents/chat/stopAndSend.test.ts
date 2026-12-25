@@ -4,6 +4,7 @@ import { ProjectWire } from "../../projects/test-wire";
 import { draftOf, useDrafts, useSending } from "../detail/drafts";
 import { conversation } from "../test-fixtures";
 import { feedOf } from "./feed";
+import { partsOf, useParts } from "./parts/parts";
 import { forgetMessage, lastRun, stopAndSend } from "./stopAndSend";
 import { forgetWindow, intoDraft, returned, returns, submission } from "./submission";
 import { row, turn } from "./test-composer";
@@ -16,6 +17,7 @@ const MAYBE = "앞의 지시를 보냈는지 확인하지 못했습니다. 이�
 
 beforeEach(() => {
   localStorage.clear();
+  useParts.setState({ parts: {} });
   useDrafts.setState({ text: { c: "대신 할 일" }, marks: {}, revisions: {}, added: {} });
   useSending.setState({ keys: {} });
   forgetWindow();
@@ -58,6 +60,46 @@ async function answering(over: Partial<ChatConversation> = {}) {
     });
   return { wire, view, feed, become, refuse, done, ended, stopped, submits, sent, accepted };
 }
+
+test.each(["storage", "conflict"])("a delayed interrupt keeps both drafts on %s", async (why) => {
+  useParts.getState().change("c", (now) => ({
+    ...now,
+    quotes: [{ id: "q", text: "인용", source: { kind: "file", path: "file" }, note: "", atMs: 1, masked: 0 }],
+  }));
+  const chat = await answering();
+  act(() => useDrafts.getState().set("c", "새로 쓴 글"));
+  await chat.stopped();
+  const original = Storage.prototype.setItem;
+  const writes = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (why === "storage" && key === "devbox.chatSubmits") throw new Error("quota");
+    original.call(this, key, value);
+  });
+  let release = () => {};
+  let other: Promise<unknown> | undefined;
+  try {
+    if (why === "conflict") {
+      vi.resetModules();
+      const otherWindow = await import("./submission");
+      other = otherWindow.post({ id: "c", missed: () => {} }, otherWindow.outgoing("c"), "queue", async () => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return undefined;
+      });
+    }
+    await chat.become({});
+    await chat.done;
+    expect(chat.submits()).toEqual([]);
+    expect(lastRun("c").sent).not.toBe(true);
+    expect(draftOf("c").text).toBe("새로 쓴 글\n\n대신 할 일");
+    expect(partsOf("c").quotes[0]?.id).toBe("q");
+    expect(lastRun("c").message).toContain(ADDED);
+  } finally {
+    writes.mockRestore();
+    release();
+    await other;
+  }
+});
 
 test("the answer is stopped, and once it is over the instruction goes, each once", async () => {
   const chat = await answering();

@@ -34,7 +34,12 @@ export async function fileKind(file: File): Promise<{ mime: string } | { text: s
     return;
   }
   // An SVG document may have an XML declaration, comments or a doctype before its root.
-  const root = text.trimStart().replace(/^(?:(?:<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE\s[^>]*>)\s*)+/i, "");
+  const root = text
+    .trimStart()
+    .replace(
+      /^(?:(?:<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE\s(?:[^>"'[]|"[^"]*"|'[^']*')*(?:\[(?:[^\]"']|"[^"]*"|'[^']*')*\]\s*)?>)\s*)+/i,
+      "",
+    );
   if (
     !text.trim() ||
     text.includes("\0") ||

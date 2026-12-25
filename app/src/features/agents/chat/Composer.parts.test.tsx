@@ -74,6 +74,11 @@ test.each([false, true])(
     expect(chat.params()).toMatchObject({ requestId: record.requestId, how: { type: "queue" } });
     release();
     await pending;
+    const changed = other.outgoing("c");
+    changed.content = { type: "text", text: "고친 글", images: ["one"] };
+    expect(other.checking("c", changed)).toBe(true);
+    await chat.refuse("agents.turn_running");
+    expect(other.checking("c", changed)).toBe(false);
   },
 );
 
@@ -100,40 +105,112 @@ test("a shared selection stays put if its request cannot be recorded", async () 
   await chat.sent(1);
 });
 
-test.each(["image", "quote"])("a changed retry waits for delivery of its %s in either window", async (kind) => {
-  if (kind === "image") ready();
-  else quote("first");
-  const chat = await mount({ state: { turn, features } });
-  chat.type("설명");
+const unsure = "앞에 보낸 지시가 닿았는지 확인하지 못했습니다. 다시 보내면 그림이나 인용이 두 번 갈 수 있습니다.";
+test.each(["image", "quote", "late arrival"])("a lost answer shows one warning after reconnect: %s", async (kind) => {
+  ready();
+  quote("first");
+  const wire = await mountTab({ features });
+  typeText("설명");
+  fireEvent.click(button(/^보내기/));
+  await waitFor(() => expect(wire.requests("agents.submit")).toHaveLength(1));
+  const original = wire.request("agents.submit").params as { requestId: string };
+  await act(async () => wire.close());
+  expect(Object.keys(localStorage).some((key) => key.startsWith("devbox.chatAttempt."))).toBe(false);
+  act(() =>
+    useParts
+      .getState()
+      .sent("c", kind === "image" ? { images: [], quotes: ["first"] } : { images: ["one"], quotes: [] }),
+  );
+  await act(async () => wire.connect());
+  await waitFor(() => expect(wire.requests("agents.conversation").length).toBeGreaterThan(1));
+  await act(async () => wire.reply("agents.conversation", conversation("c", { features })));
+  await waitFor(() => expect(wire.requests("agents.timeline").length).toBeGreaterThan(1));
+  expect(screen.queryByText(unsure)).toBeNull();
+  await act(async () => wire.reply("agents.timeline", timelinePage([], 1)));
+  if (wire.requests("agents.timeline").length > 2)
+    await act(async () => wire.reply("agents.timeline", timelinePage([], 1)));
+  expect(await screen.findByText(unsure)).toBeInTheDocument();
+  if (kind === "late arrival") {
+    await wire.become({
+      features,
+      queue: { items: [instruction(original.requestId, { state: "queued" })], paused: null, direct: null },
+    });
+    expect(screen.queryByText(unsure)).toBeNull();
+    expect(partsOf("c").quotes).toEqual([]);
+    return;
+  }
+  expect(button(/^보내기/)).not.toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(button(/^보내기/));
+  await waitFor(() => expect(wire.requests("agents.submit")).toHaveLength(2));
+  expect(wire.request("agents.submit", 1).params).not.toMatchObject({ requestId: original.requestId });
+  expect(screen.queryByText(unsure)).toBeNull();
+  await act(async () => wire.fail("agents.submit"));
+});
+
+test("a live attempt renews but a closed window stops blocking after 30 seconds", async () => {
+  ready();
+  const chat = await mount({ state: { features } });
+  chat.type("처음");
+  vi.resetModules();
+  const other = await import("./submission");
+  vi.useFakeTimers();
+  let release = () => {};
+  const pending = other.post({ id: "c", missed: () => {} }, other.outgoing("c"), "queue", async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return undefined;
+  });
+  try {
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: "devbox.chatSubmits" }));
+    });
+    chat.type("다음");
+    const send = () => button(/^보내기/);
+    expect(send()).toHaveAttribute("aria-disabled", "true");
+    const key = Object.keys(localStorage).find((k) => k.startsWith("devbox.chatAttempt."))!;
+    const startedMs = Date.now();
+    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ startedMs, renewedMs: startedMs + 10000 });
+    await act(async () => vi.advanceTimersByTimeAsync(30000));
+    expect(send()).toHaveAttribute("aria-disabled", "true");
+    other.forgetWindow();
+    await act(async () => vi.advanceTimersByTimeAsync(29999));
+    expect(send()).toHaveAttribute("aria-disabled", "true");
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(send()).not.toHaveAttribute("aria-disabled", "true");
+  } finally {
+    release();
+    await pending;
+    vi.useRealTimers();
+  }
+});
+
+test("an open confirmation does not renew a call", async () => {
+  ready();
+  fakeLayout();
+  const chat = await mount({ state: { features, process: "off" } });
+  chat.type("처음");
   chat.press();
   await chat.sent(1);
-  const first = chat.params();
-  await chat.lose();
-  act(() => quote("second"));
-  chat.press();
-  expect(chat.wire.requests("agents.submit")).toHaveLength(1);
-  expect(screen.getByText(/앞의 지시를 보냈는지 확인하는 중/)).toBeInTheDocument();
-  chat.view.unmount();
-  forgetWindow();
-  const other = await mount({ state: { features } });
-  other.press();
-  expect(other.wire.requests("agents.submit")).toHaveLength(0);
-  expect(button(/^보내기/)).toHaveAttribute("aria-disabled", "true");
-  other.become({
-    features,
-    queue: {
-      items: [instruction(first.requestId, { content: first.content, state: "queued" })],
-      paused: null,
-      direct: null,
-    },
-  });
-  expect(partsOf("c").images).toEqual([]);
-  expect(partsOf("c").quotes.map((q) => q.id)).toEqual(["second"]);
-  expect(other.text()).toBe("설명");
-  other.press();
-  await other.sent(1);
-  expect(other.params().requestId).not.toBe(first.requestId);
+  await act(async () =>
+    chat.wire.deliver({
+      type: "response",
+      id: chat.wire.request("agents.submit").id,
+      error: {
+        code: "agents.folder_trust",
+        detail: { folder: "/fixture/worktree", files: [".mcp.json"], more: 0, digest: "d", without: true, note: null },
+      },
+    }),
+  );
+  vi.resetModules();
+  const other = await import("./submission");
+  const changed = other.outgoing("c");
+  changed.content = { type: "text", text: "새 글", images: ["one"] };
+  expect(other.checking("c", changed)).toBe(false);
+  await act(async () => fireEvent.click(button(/^취소$/)));
 });
+
 test.each(["add", "remove"])("a deferred press ignores a selection change during composition: %s", async (kind) => {
   if (kind === "remove") ready();
   const chat = await mount({ state: { features } });

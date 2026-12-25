@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import type { ChatQueue } from "../../../rpc/gen/rpc";
 import { useRpc, useRpcSession } from "../../../rpc/RpcProvider";
 import { useKept } from "../../../workbench/kept";
@@ -9,9 +9,18 @@ import { useList } from "./listHandle";
 import { useParts } from "./parts/parts";
 import { canPost } from "./parts/status";
 import { forgetMessage, lastRun, stopAndSend, useStopAndSend } from "./stopAndSend";
-import { known, type Notice, outgoing, post, returned, unsentText } from "./submission";
+import {
+  known,
+  type Notice,
+  outgoing,
+  post,
+  returned,
+  subscribeSubmissions,
+  unknownRequests,
+  unsentText,
+} from "./submission";
 import { useAskFirst } from "./useAskFirst";
-import { useConversation, useDelivered } from "./useFeed";
+import { useConversation, useDelivered, useFates } from "./useFeed";
 
 /** Now, after the reservations, or into the answer that is being made. */
 export type SendHow = "send" | "queue" | { steer: string };
@@ -40,6 +49,20 @@ function useArrived(
       forgetMessage(task, requestId);
     }
   }, [task, queue, delivered, onItsWay, setNotice]);
+}
+
+function useUncertain(feed: Feed) {
+  const pending = useSyncExternalStore(subscribeSubmissions, () => unknownRequests(feed.id).join(","));
+  const ids = pending ? pending.split(",") : [];
+  const fates = useFates(feed, ids);
+  // On expiry in another window, start a fresh read before showing any warning.
+  useLayoutEffect(() => {
+    if (!pending) return;
+    for (const id of pending.split(",")) {
+      if (feed.gone(id) === "unsure") feed.missed(id);
+    }
+  }, [feed, pending]);
+  return fates.includes("unsure");
 }
 
 /**
@@ -73,6 +96,7 @@ export function useSend(
   const [sending, setSending] = useKept<SendHow | undefined>(`chat.sending:${id}`, undefined);
   const { message } = useStopAndSend(id);
   useArrived(id, queue, delivered, busy, setNotice);
+  const uncertain = useUncertain(feed);
   /** The task on screen, which may be another one by the time of an answer. */
   const shown = useRef(id);
   shown.current = id;
@@ -100,10 +124,10 @@ export function useSend(
     void (async () => {
       // Not as a mutation, which would repeat a lost request under its old ID and get the first answer once more: what
       // became of the instruction since would not be told. Its own number keeps it from going out twice.
-      const done = await post(feed, draft, how, (request) =>
+      const done = await post(feed, draft, how, (request, during) =>
         ask.run(
           "보내기",
-          (answers) => client.call("agents.submit", { id, generation, ...request, ...answers }),
+          (answers) => during(() => client.call("agents.submit", { id, generation, ...request, ...answers })),
           ownWorktree(task),
         ),
       );
@@ -120,7 +144,11 @@ export function useSend(
     stopFirst: (turn) => void stopFirst(turn),
     busy,
     sending,
-    refusal: notice ? unsentText(notice) : message,
+    refusal: uncertain
+      ? "앞에 보낸 지시가 닿았는지 확인하지 못했습니다. 다시 보내면 그림이나 인용이 두 번 갈 수 있습니다."
+      : notice
+        ? unsentText(notice)
+        : message,
     dialogs: ask.dialogs,
   };
 }

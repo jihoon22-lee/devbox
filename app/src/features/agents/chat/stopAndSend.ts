@@ -78,7 +78,7 @@ export async function stopAndSend(client: RpcClient, feed: Feed, turn: string): 
       if (done && "notice" in done) {
         const { notice } = done;
         last = { running: false, message: unsentText(notice), requestId: notice.requestId };
-      } else last = { running: false, sent: done?.how !== "queue" };
+      } else last = { running: false, sent: !!done && done.how !== "queue" };
     }
   } catch {
     // The stop was refused or its answer was lost.
