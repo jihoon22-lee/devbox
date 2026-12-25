@@ -1,6 +1,7 @@
 //! What the daemon tells a host to run. It goes through a file because it can hold secrets, and
 //! the host removes that file as soon as it has read it.
 
+use crate::delegate::ServerParent;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -22,6 +23,24 @@ pub struct StartFile {
     pub environment: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<crate::settings_hash::FolderCheck>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<AskStart>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AskStart {
+    pub socket: PathBuf,
+    pub program: PathBuf,
+    pub parent: ServerParent,
+    pub file: Option<AskFile>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AskFile {
+    pub path: PathBuf,
+    pub text: String,
 }
 
 /// How the tool is started.
@@ -78,6 +97,7 @@ mod tests {
             (program, r#"["/bin/goose",["$HOME"]]"#),
         ] {
             let start = StartFile {
+                ask: None,
                 check: None,
                 protocol: 1,
                 socket: "/s".into(),

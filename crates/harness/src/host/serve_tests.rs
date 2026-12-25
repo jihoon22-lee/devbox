@@ -15,6 +15,7 @@ async fn a_peer_of_another_user_gets_no_answer() {
     let socket = folder.path().join("host.sock");
     let listener = UnixListener::bind(&socket).expect("bind");
     let start = StartFile {
+        ask: None,
         check: None,
         protocol: PROTOCOL,
         socket: socket.clone(),
@@ -113,6 +114,7 @@ async fn after_setup(line: &str, outcome: Outcome) {
     let socket = dir.path().join("host.sock");
     let listener = UnixListener::bind(&socket).expect("bind");
     let start = StartFile {
+        ask: None,
         check: Some(crate::settings_hash::FolderCheck {
             family: crate::adapter::Family::Claude,
             command: launcher.display().to_string(),

@@ -95,6 +95,7 @@ impl Hosted {
         std::fs::create_dir(&folder).expect("tool folder");
         let task = format!("a{}", uuid::Uuid::new_v4().simple());
         let start = StartFile {
+            ask: None,
             check: None,
             protocol: PROTOCOL,
             socket: daemon.paths.agent_socket(&task, 1),

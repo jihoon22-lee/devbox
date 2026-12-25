@@ -177,17 +177,6 @@ impl AgentsService {
 }
 
 impl Actor {
-    /// Takes in what has arrived and stores it, at once unless it is added text alone.
-    pub(super) async fn records(&mut self, first: Option<Received>) {
-        if let Some(first) = first {
-            self.batch(first, BATCH).await;
-        } else if self.link.is_some() {
-            // The host and the tool stay.
-            self.release().await;
-            self.again();
-        }
-    }
-
     pub(super) async fn batch(&mut self, first: Received, limit: usize) -> usize {
         self.rest.used = Instant::now();
         let (mut bytes, mut count, mut next) = (0, 0, Some(first));
@@ -265,6 +254,10 @@ impl Actor {
                 link.urgent = true;
             }
             Entry::WriteFailed { .. } | Entry::End { .. } => link.urgent = true,
+            Entry::Asker { .. }
+            | Entry::Asked { .. }
+            | Entry::AskOver { .. }
+            | Entry::Told { .. } => {}
             Entry::Out | Entry::Err => {}
         }
         for input in inputs {

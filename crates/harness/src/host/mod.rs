@@ -2,9 +2,15 @@
 //!
 //! A delegated tool can require one last settings check after preparation.
 
+mod asks;
+#[cfg(test)]
+mod asks_tests;
 pub mod buffer;
 #[cfg(test)]
 mod buffer_tests;
+mod caller;
+#[cfg(test)]
+mod caller_tests;
 mod check;
 mod conn;
 mod serve;
@@ -90,8 +96,11 @@ fn listen_at(socket: &Path, uid: u32) -> io::Result<UnixListener> {
         _ => {}
     }
     let listener = UnixListener::bind(socket)?;
-    fs::set_permissions(socket, Permissions::from_mode(0o600))?;
-    listener.set_nonblocking(true)?;
+    fs::set_permissions(socket, Permissions::from_mode(0o600))
+        .and_then(|()| listener.set_nonblocking(true))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(socket);
+        })?;
     Ok(listener)
 }
 

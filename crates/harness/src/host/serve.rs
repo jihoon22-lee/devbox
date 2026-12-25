@@ -1,5 +1,6 @@
 //! One task owns everything a host knows: what was said, the writes and the one connection.
 
+use crate::host::asks::{self, Asks};
 use crate::host::buffer::{Buffer, MAX_BODIES};
 use crate::host::check::Pending;
 use crate::host::conn::{Conn, Greeting, refuse};
@@ -122,6 +123,7 @@ struct Host<'a> {
     generation: u32,
     buffer: Buffer,
     conn: Option<Conn>,
+    asks: Option<Asks>,
     writes: Writes,
     last_write: u64,
     phase: Phase,
@@ -135,6 +137,7 @@ struct Host<'a> {
 enum Event {
     Stop(Stop),
     Greeting(Greeting),
+    Ask(asks::Event),
     Written(Option<(u64, bool)>),
     Message(Option<(ToHost, Vec<u8>)>),
     Room(Option<mpsc::OwnedPermit<(FromHost, Vec<u8>)>>),
@@ -163,6 +166,7 @@ pub async fn serve(
         generation,
         buffer: Buffer::default(),
         conn: None,
+        asks: None,
         writes: Writes::default(),
         last_write: 0,
         phase: Phase::Preparing,
@@ -260,6 +264,7 @@ impl Host<'_> {
                     None => pending().await,
                 }
             } => Event::Room(permit),
+            event = asks::next(&mut self.asks), if !paused => Event::Ask(event),
             status = async {
                 match child {
                     Some(child) => child.wait().await.ok(),
@@ -285,6 +290,11 @@ impl Host<'_> {
         match event {
             Event::Stop(_) => {}
             Event::Greeting(greeting) => self.greet(greeting),
+            Event::Ask(event) => {
+                if let Some(asks) = &mut self.asks {
+                    asks.take(event, &mut self.buffer, now_ms());
+                }
+            }
             Event::Written(result) => {
                 if let Some(entry) = self.writes.done(result) {
                     self.push(entry, Vec::new());
@@ -379,13 +389,14 @@ impl Host<'_> {
     }
 
     fn begin_tool(&mut self) {
-        let (proc, stdin) = match tool::tool(self.start) {
+        let (proc, stdin, asks) = match asks::start_tool(self.start) {
             Ok(started) => started,
             Err(error) => {
                 self.push(Entry::Err, tool::start_failure(self.start, &error));
                 return self.finish(None, None);
             }
         };
+        self.asks = asks;
         self.phase = Phase::Running;
         self.push(
             Entry::Started {
@@ -434,6 +445,9 @@ impl Host<'_> {
 
     fn finish(&mut self, code: Option<i32>, signal: Option<i32>) {
         self.phase = Phase::Ended;
+        if let Some(asks) = self.asks.take() {
+            asks.finish(&mut self.buffer, now_ms());
+        }
         for entry in self.writes.settle() {
             self.push(entry, Vec::new());
         }
@@ -494,6 +508,11 @@ impl Host<'_> {
                 if self.end.is_none() && id > self.last_write {
                     self.last_write = id;
                     self.writes.accept(id, body);
+                }
+            }
+            ToHost::Answer { call, error } => {
+                if let Some(asks) = &mut self.asks {
+                    asks.answer(&call, error, body);
                 }
             }
             ToHost::Ack { seq } => self.buffer.ack(seq),

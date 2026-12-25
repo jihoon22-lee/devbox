@@ -1,5 +1,4 @@
-//! Opening a generation: the stored values, the values the tool is opened with, the start file
-//! and the host.
+//! Open a generation with its stored settings, launch file and host.
 
 mod guard;
 
@@ -482,6 +481,7 @@ impl AgentsService {
             None => None,
         };
         Ok(StartFile {
+            ask: None,
             check,
             protocol: PROTOCOL,
             socket: target.socket.clone(),

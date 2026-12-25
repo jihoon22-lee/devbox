@@ -47,7 +47,7 @@ use crate::{
 };
 use devbox_harness::{
     adapter::{self, ChatFeatures, Input},
-    client::{HostClient, HostTarget},
+    client::{HostClient, HostTarget, Received},
 };
 use devbox_protocol::{Fail, Internal};
 use hold::refuse;
@@ -544,6 +544,17 @@ impl Actor {
         }
         if link.urgent || link.save_at.is_some_and(|at| now >= at) {
             self.commit(true).await;
+        }
+    }
+
+    /// Takes in what has arrived and stores it, at once unless it is added text alone.
+    async fn records(&mut self, first: Option<Received>) {
+        if let Some(first) = first {
+            self.batch(first, BATCH).await;
+        } else if self.link.is_some() {
+            // The host and the tool stay.
+            self.release().await;
+            self.again();
         }
     }
 

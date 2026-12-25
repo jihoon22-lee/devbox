@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{Error, ErrorKind};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 pub const MAX_HEADER: usize = 64 * 1024;
 pub const MAX_BODY: usize = 16 * 1024 * 1024;
 
@@ -31,6 +31,11 @@ pub enum ToHost {
     },
     Ack {
         seq: u64,
+    },
+    /// The body is the answer text.
+    Answer {
+        call: String,
+        error: bool,
     },
     CloseInput,
     Terminate,
@@ -102,12 +107,43 @@ pub enum Entry {
         stream: Stream,
         bytes: u64,
     },
+    Asker {
+        state: AskerState,
+    },
+    /// The body is the JSON arguments. The call number lasts for this generation.
+    Asked {
+        call: String,
+        name: String,
+    },
+    AskOver {
+        call: String,
+    },
+    Told {
+        call: String,
+    },
     /// Neither a code nor a signal: the tool was not started or, after `Started`, the system could
     /// not say how it ended.
     End {
         code: Option<i32>,
         signal: Option<i32>,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskerRefusal {
+    Program,
+    Parent,
+    Input,
+    Version,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AskerState {
+    Came,
+    Left,
+    Refused { why: AskerRefusal },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

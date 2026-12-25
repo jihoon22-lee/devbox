@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::net::UnixStream;
-use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf, UCred};
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::timeout;
@@ -83,7 +83,11 @@ pub fn own_uid() -> u32 {
 
 /// Both ends ask this before they say anything.
 pub(crate) fn peer_is(stream: &UnixStream, uid: u32) -> bool {
-    stream.peer_cred().is_ok_and(|peer| peer.uid() == uid)
+    stream.peer_cred().is_ok_and(|peer| same_user(&peer, uid))
+}
+
+pub(crate) fn same_user(peer: &UCred, uid: u32) -> bool {
+    peer.uid() == uid
 }
 
 impl HostClient {

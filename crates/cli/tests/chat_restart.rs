@@ -235,6 +235,7 @@ async fn a_host_the_database_never_knew_is_ended() {
     chat.terminate(PATIENCE).await;
     let file = chat.daemon.paths.host_start_file(&id, 2);
     let later = StartFile {
+        ask: None,
         check: None,
         protocol: PROTOCOL,
         socket: chat.daemon.paths.agent_socket(&id, 2),

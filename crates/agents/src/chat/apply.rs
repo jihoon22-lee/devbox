@@ -85,6 +85,10 @@ impl Reached {
                 inputs.push(Input::Ended { code, signal });
                 inputs
             }
+            Entry::Asker { .. }
+            | Entry::Asked { .. }
+            | Entry::AskOver { .. }
+            | Entry::Told { .. } => vec![],
             Entry::Prep | Entry::PrepEnd { .. } => vec![],
         }
     }
@@ -413,6 +417,10 @@ impl<'a, 't> Applying<'a, 't> {
                 let code = NoticeCode::LineTooLong;
                 self.notice(at_ms, turn, NoticeLevel::Warning, code, "")?;
             }
+            Entry::Asker { .. }
+            | Entry::Asked { .. }
+            | Entry::AskOver { .. }
+            | Entry::Told { .. } => {}
             Entry::Out
             | Entry::Err
             | Entry::Started { .. }

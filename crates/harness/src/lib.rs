@@ -2,6 +2,7 @@
 //!
 //! This layer knows nothing about tasks, projects or storage.
 
+pub mod ask_wire;
 pub mod wire;
 #[cfg(test)]
 mod wire_tests;

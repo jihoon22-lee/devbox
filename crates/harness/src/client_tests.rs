@@ -206,9 +206,9 @@ async fn client_names_the_reason() {
 
     // An answer that is not about this task, this generation or this protocol.
     for (protocol, task, generation, expected) in [
-        (2, "a0123", 2, RefuseReason::Protocol),
-        (1, "a9999", 2, RefuseReason::Target),
-        (1, "a0123", 3, RefuseReason::Target),
+        (PROTOCOL + 1, "a0123", 2, RefuseReason::Protocol),
+        (PROTOCOL, "a9999", 2, RefuseReason::Target),
+        (PROTOCOL, "a0123", 3, RefuseReason::Target),
     ] {
         let reply = FromHost::Hello {
             protocol,
