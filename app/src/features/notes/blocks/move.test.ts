@@ -221,6 +221,7 @@ describe("what is not done", () => {
 
 /** What stands between the two is written anew by the daemon (`crates/notes/src/daily.rs`). */
 const [START, END] = ["<!-- devbox:summary:pc -->", "<!-- /devbox:summary -->"];
+const OTHER = START.replace("pc", "집");
 
 describe("the part of a daily note that Devbox writes", () => {
   const DAY = `## pc⏎${START}⏎### 오늘 한 일⏎- 09:00 요약⏎${END}⏎⏎메모⏎`;
@@ -232,6 +233,8 @@ describe("the part of a daily note that Devbox writes", () => {
     ["a copy of what is in it", at("### 오늘"), duplicate],
     ["a text of the same words", `${START}⏎메모⏎${END}⏎¦메모⏎`, up],
     ["from one such part into the other", `${START}⏎하나⏎${END}⏎${START}⏎¦둘⏎${END}⏎`, to("하나")],
+    // The daemon writes only the first one of a PC, so the text was safe in the second.
+    ["from the second one of a PC into an empty first", `${START}⏎${END}⏎${START}⏎¦둘⏎${END}⏎`, to(END)],
   ])("%s does not get into it", (_, marked, command) => {
     expect(run(marked, command)).toBe("summary");
   });
@@ -243,7 +246,7 @@ describe("the part of a daily note that Devbox writes", () => {
     ["its first line behind its last one", `¦${START}⏎${END}⏎`, down],
     ["its last line in front of its first one", at(END), to("## pc")],
     ["its last line behind another text", at(END), to()],
-    ["the first line of another PC in it", `${START}⏎${END}⏎¦${START.replace("pc", "집")}⏎가⏎${END}⏎`, up],
+    ["the first line of another PC in it", `${START}⏎${END}⏎¦${OTHER}⏎가⏎${END}⏎`, up],
   ])("it is not taken apart: %s", (_, marked, command) => {
     expect(run(marked, command)).toBe("summary");
   });
@@ -254,6 +257,12 @@ describe("the part of a daily note that Devbox writes", () => {
     ["out of it", `${START}⏎가⏎⏎¦나⏎${END}⏎`, down, `${START}⏎가⏎⏎${END}⏎¦나⏎`],
     ["over all of it", `¦메모⏎⏎${START}⏎가⏎${END}⏎`, to(), `${START}⏎가⏎${END}⏎⏎¦메모⏎`],
     ["with all of it", `\`\`\`⏎${START}⏎¦가⏎${END}⏎\`\`\`⏎끝⏎`, down, `끝⏎\`\`\`⏎${START}⏎¦가⏎${END}⏎\`\`\`⏎`],
+    [
+      "with all of it, over that of another PC",
+      `\`\`\`⏎${START}⏎¦가⏎${END}⏎\`\`\`⏎<div>⏎${OTHER}⏎나⏎${END}⏎</div>⏎`,
+      down,
+      `<div>⏎${OTHER}⏎나⏎${END}⏎</div>⏎⏎\`\`\`⏎${START}⏎¦가⏎${END}⏎\`\`\`⏎`,
+    ],
     ["deleting something in it", `${START}⏎- 가⏎- ¦나⏎${END}⏎`, remove, `${START}⏎- 가¦⏎${END}⏎`],
     ["deleting all of it", `\`\`\`⏎${START}⏎¦가⏎${END}⏎\`\`\`⏎⏎끝⏎`, remove, "¦끝⏎"],
     ["a first line without a last one", `${START}⏎가⏎⏎¦나⏎`, up, `${START}⏎¦나⏎⏎가⏎`],

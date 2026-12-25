@@ -45,11 +45,19 @@ function within(part: Part, other: Part): boolean {
   });
 }
 
+/** The parts of each PC together, in their order. */
+const byPc = (all: readonly Part[]) =>
+  all.toSorted((one, other) => Number(one.start > other.start) - Number(one.start < other.start));
+
 /** Whether these parts stay whole when blocks have changed places, and nothing has got into one of them. */
 export function keepsSummary(before: Text, after: Text): boolean {
   const text = before.toString();
   if (!text.includes(START)) return true;
   const [was, now] = [parts(text), parts(after.toString())];
-  const alone = now.starts > was.starts || now.ends > was.ends;
-  return !alone && now.whole.every((part) => was.whole.some((other) => within(part, other)));
+  if (now.starts > was.starts || now.ends > was.ends) return false;
+  if (now.whole.length !== was.whole.length)
+    return now.whole.every((part) => was.whole.some((other) => within(part, other)));
+  // The daemon writes the first one of a PC only: what was in the second must not get into it.
+  const others = byPc(was.whole);
+  return byPc(now.whole).every((part, index) => within(part, others[index] as Part));
 }
