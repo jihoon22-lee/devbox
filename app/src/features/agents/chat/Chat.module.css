@@ -90,6 +90,20 @@
   transform: translateX(-50%);
   box-shadow: var(--shadow-1);
 }
+/* While a request waits, give [맨 아래로] its own line outside the scrollable area.
+   An answer scrolled just into view can be anywhere along the bottom edge. */
+.upper:has(> .foot > .waiting) .items:has(> .end) {
+  box-sizing: content-box;
+  padding-bottom: var(--control-sm);
+}
+.upper:has(> .foot > .waiting) .end {
+  bottom: 0;
+  box-shadow: none;
+}
+/* Leave room for the focus ring and for rounding at fractional zoom. */
+.log [data-answers] button {
+  scroll-margin-block: var(--space-1);
+}
 /* Wider than its text on both sides, so that the frame of a focus covers no letter. */
 .row {
   position: relative;

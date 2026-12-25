@@ -1,7 +1,7 @@
 //! What each request puts on its card, and whether that is all of it.
 
 use super::{Reply, Shape, Slot};
-use crate::adapter::codex::items::whole;
+use crate::adapter::diff::whole;
 use crate::model::text::visible;
 use crate::model::{
     ChatAsk, ChatChoice, ChatField, ChatFile, ChatFileChange, ChatItemBody, FieldKind, FieldOption,

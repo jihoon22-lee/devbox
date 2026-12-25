@@ -245,7 +245,7 @@ function NewTaskForm({
           {profile && (
             <ModeField
               state={way}
-              tool={profile.label}
+              profile={profile}
               disabled={create.isPending}
               // With the tool: a change of project must not carry the choice to another one.
               onPick={(mode) => update({ mode, modeFilled: false, profile: profile.id })}

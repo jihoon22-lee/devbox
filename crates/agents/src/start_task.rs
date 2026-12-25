@@ -177,7 +177,7 @@ impl AgentsService {
         } else {
             (checked_out(repo).await?, None)
         };
-        self.start_trust(&start, &profile, repo).await?;
+        let once = self.start_trust(&start, &profile, repo).await?;
         let title = start.title(&profile);
         self.reserve(NewTask {
             id: new_id(),
@@ -197,6 +197,7 @@ impl AgentsService {
             prompt: start.prompt,
             request: Some(start.request),
             chat: start.chat,
+            once,
         })
         .await
     }
@@ -234,15 +235,15 @@ impl AgentsService {
             Some(path) => Some(self.checked_folder(path).await?),
             None => None,
         };
-        match &chosen {
+        let once = match &chosen {
             Some(folder) => self.start_trust(&start, &profile, folder).await?,
             // The one folder that may exist before a refusal, empty: its answer is stored for it.
             None if start.chat.is_some() => {
                 let root = self.work_root().await?;
-                self.start_trust(&start, &profile, &root).await?;
+                self.start_trust(&start, &profile, &root).await?
             }
-            None => {}
-        }
+            None => None,
+        };
         let id = new_id();
         let title = start.title(&profile);
         let location = if chosen.is_some() {
@@ -273,6 +274,7 @@ impl AgentsService {
                 prompt: start.prompt,
                 request: Some(start.request),
                 chat: start.chat,
+                once,
             })
             .await;
         // Not stored, or the request had a task already: nothing uses the folder. `remove_dir`
@@ -289,10 +291,15 @@ impl AgentsService {
     /// Refuses a conversation whose tool may not be opened with the settings files in `folder`,
     /// which stands for the task's own one while that does not exist. A command-line tool asks
     /// by itself.
-    async fn start_trust(&self, start: &Start, profile: &ToolProfile, folder: &Path) -> Result<()> {
+    async fn start_trust(
+        &self,
+        start: &Start,
+        profile: &ToolProfile,
+        folder: &Path,
+    ) -> Result<Option<TrustAnswer>> {
         let (Some(chosen), Some(family)) = (&start.chat, crate::profile::chat_family(profile))
         else {
-            return Ok(());
+            return Ok(None);
         };
         let open = ToOpen {
             family,
@@ -302,8 +309,7 @@ impl AgentsService {
             permission: chosen.permission.as_deref(),
         };
         let trust = self.folder_trust(open, start.trust.clone(), false).await?;
-        trust.used()?;
-        Ok(())
+        Ok(trust.used()?)
     }
 
     /// The task `request_id` already made, as it is now.

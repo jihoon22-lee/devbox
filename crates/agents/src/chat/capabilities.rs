@@ -1,7 +1,11 @@
 //! `agents.capabilities`, and what the daemon remembers of the tools it asked. A tool is asked
 //! without a conversation; one question runs at a time for one command and program file.
 
-use super::{launch::tool_line, probe, store as chats, wire::*};
+use super::{
+    launch::{CHAINED, ends_elsewhere, tool_line},
+    probe, store as chats,
+    wire::*,
+};
 use crate::{
     command_path::{ResolvedCommand, plain_words, program_of, version},
     model::AgentsError,
@@ -10,7 +14,7 @@ use crate::{
     service::{AgentsService, Result},
 };
 use devbox_harness::adapter::{
-    self, ChatFeatures, Family, FolderSettings, Probed, Support, SupportItem, Tool,
+    self, ChatFeatures, Family, FolderSettings, IgnoredOption, Probed, Support, SupportItem, Tool,
 };
 use devbox_protocol::{Fail, Internal};
 use std::{
@@ -103,6 +107,7 @@ fn features_with(tool: &dyn Tool, support: &[(SupportItem, Support)]) -> ChatFea
     let yes = |item| support.contains(&(item, Support::Yes));
     let known = tool.features();
     ChatFeatures {
+        stops_subagents: known.stops_subagents,
         steer: known.steer && yes(SupportItem::Steer),
         compact: known.compact && yes(SupportItem::Compact),
         work: known.work && yes(SupportItem::Work),
@@ -111,14 +116,37 @@ fn features_with(tool: &dyn Tool, support: &[(SupportItem, Support)]) -> ChatFea
 }
 
 /// Whether the word that starts the command is the tool itself. What runs behind a wrapper such
-/// as `env` or `npx` can change without the wrapper's file doing so.
+/// as `env` or `nice` can change without the wrapper's file doing so.
 fn starts_the_tool(family: Family, command: &str) -> bool {
     let name = program_of(command).and_then(|word| Path::new(word).file_name());
     match family {
         Family::Codex => name.is_some_and(|name| name == "codex"),
+        Family::Claude => name.is_some_and(|name| name == "claude"),
         // The scripted tool is run by an interpreter.
         Family::Synthetic => name.is_some_and(|name| name != "env"),
     }
+}
+
+/// What a conversation drops of the profile's command. `None` when it cannot be read as words.
+pub(super) fn ignored(family: Family, command: &str) -> Option<Vec<IgnoredOption>> {
+    let words = plain_words(command)?;
+    let name = tool_name(family);
+    let tool = |word: &String| word.rsplit('/').next() == Some(name.as_str());
+    let tool = words.iter().position(tool);
+    // Without the tool's own word those before the first option may name a personal script.
+    let option = words.iter().position(|word| word.starts_with('-'));
+    let option = option.unwrap_or(words.len());
+    // Behind an option that word may be a value, and the options before it the tool's.
+    let doubt = tool.is_some_and(|tool| option < tool);
+    let from = match tool {
+        Some(tool) if !doubt || family == Family::Claude => tool + 1,
+        _ => option,
+    };
+    let mut found = adapter::tool(family).ignored(&words[from..]);
+    if doubt && family == Family::Claude {
+        found.iter_mut().for_each(|option| option.rights = false);
+    }
+    Some(found)
 }
 
 async fn key_of(profile: &ToolProfile, family: Family, found: Option<ResolvedCommand>) -> Key {
@@ -153,6 +181,10 @@ impl AgentsService {
         let Some(family) = chat_family(&profile) else {
             return Ok(ChatSupport::Unsupported);
         };
+        if ends_elsewhere(family, &profile.command) {
+            let message = CHAINED.to_owned();
+            return Ok(ChatSupport::Terminal { message });
+        }
         // A tool installed or updated a moment ago is looked up again.
         if let (true, Some(program)) = (p.fresh, program_of(&profile.command)) {
             let path = std::env::var_os("PATH").unwrap_or_default();
@@ -195,8 +227,7 @@ impl AgentsService {
             permissions: tool.permissions(FolderSettings::NotAsked, &[], &profile.command),
             features: features_with(tool, &support),
             support,
-            ignored: plain_words(&profile.command)
-                .map(|words| tool.ignored(words.get(1..).unwrap_or_default())),
+            ignored: ignored(family, &profile.command),
         })
     }
 
@@ -220,22 +251,56 @@ impl AgentsService {
         }
         super::locked(&slot.told).answer = None;
         let started = Instant::now();
-        let line = tool_line(profile, found, &[]);
+        let mut line = tool_line(profile, found, &[]);
+        // No profile options before consent. Keep the actual program and its environment.
+        let mut deferred = false;
+        if family == Family::Claude {
+            let Some(parsed) = devbox_harness::profile::invocation(&profile.command, None) else {
+                return Ok(Probed::Failed {
+                    message: CHAINED.to_owned(),
+                });
+            };
+            deferred = parsed
+                .words
+                .iter()
+                .skip(1)
+                .any(|arg| arg.split('=').next() == Some("--settings"));
+            line.tool = parsed.prefix.to_owned();
+        }
         let tool = adapter::tool(family);
         let (arguments, asking) = tool.probe(env!("CARGO_PKG_VERSION"));
         let folder = self.paths.data_dir.join("agent-probe");
         let limit = tool.probe_limit();
         let stop = self.stop.cancelled();
         let mut probed = probe::run_until(&line, &arguments, &folder, asking, limit, stop).await;
-        let mut told_version = None;
-        if let (Probed::Ready { version: said, .. }, Some(program)) = (&mut probed, &key.program)
-            && said.is_none()
-        {
-            told_version = tokio::select! {
-                read = read_version(&program.found) => read,
-                () = self.stop.cancelled() => None,
+        if deferred && matches!(probed, Probed::SignIn) {
+            // The omitted settings may be the user's only source of credentials.
+            probed = Probed::Ready {
+                version: None,
+                models: None,
+                support: tool.support().to_vec(),
             };
-            said.clone_from(&told_version);
+        }
+        let mut told_version = None;
+        if let Some(program) = &key.program {
+            let read = async {
+                tokio::select! {
+                    read = read_version(&program.found) => read,
+                    () = self.stop.cancelled() => None,
+                }
+            };
+            match &mut probed {
+                Probed::Ready { version, .. } if version.is_none() => {
+                    told_version = read.await;
+                    version.clone_from(&told_version);
+                }
+                // One that is not too old would contradict what the tool did.
+                Probed::Old { version, needs } if version.is_empty() => {
+                    let lower = |read: &String| adapter::older(read, needs) == Some(true);
+                    *version = read.await.filter(lower).unwrap_or_default();
+                }
+                _ => {}
+            }
         }
         // What a stopping daemon gave up is not an answer of the tool.
         if self.stop.is_cancelled() {
@@ -354,6 +419,69 @@ async fn read_version(program: &Path) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn what_follows_the_tools_own_word_is_looked_at() {
+        const PROMPTS: &str = "--permission-prompt-tool";
+        use Family::{Claude, Codex};
+        let cases: [(Family, &str, Option<&[&str]>); 20] = [
+            (Claude, "claude hi", Some(&["hi"])),
+            (Claude, "/opt/claude 'fix it' --verbose", Some(&["fix it"])),
+            (Claude, "~/.local/bin/claude 'fix it'", Some(&["fix it"])),
+            (Claude, "'/opt/my tools/claude' hi", Some(&["hi"])),
+            (Claude, "/opt/claude@2/bin/claude hi", Some(&["hi"])),
+            (Claude, "env A=1 claude hi", Some(&["hi"])),
+            (Claude, "claude", Some(&[])),
+            (Claude, "npx claude", Some(&[])),
+            (Claude, "npx -y claude hi", Some(&["hi"])),
+            (Claude, "nice claude hi", Some(&["hi"])),
+            (Claude, "nice -n 5 claude --verbose", Some(&[])),
+            (
+                Claude,
+                "npx claude --permission-prompt-tool x",
+                Some(&[PROMPTS]),
+            ),
+            // No word is the tool's: those before the first option may name it.
+            (Claude, "npx @anthropic-ai/claude-code", Some(&[])),
+            (
+                Claude,
+                "npx @anthropic-ai/claude-code --permission-prompt-tool x",
+                Some(&[PROMPTS]),
+            ),
+            (Claude, "claude --settings \"$HOME/x.json\"", Some(&[])),
+            (Codex, "codex --sandbox x", Some(&["--sandbox"])),
+            (Codex, "npx codex --sandbox x", Some(&["--sandbox"])),
+            // The word may be the value of an option of the tool's.
+            (
+                Codex,
+                "npx @openai/codex@latest --sandbox read-only --cd ~/src/codex",
+                Some(&["--sandbox", "--cd"]),
+            ),
+            (
+                Codex,
+                "npx -y codex --sandbox x",
+                Some(&["-y", "--sandbox"]),
+            ),
+            (Codex, "codex && true", None),
+        ];
+        for (family, command, expected) in cases {
+            let found = ignored(family, command);
+            let names = found.as_ref().map(|found| {
+                let names = found.iter().map(|option| option.name.as_str());
+                names.collect::<Vec<_>>()
+            });
+            assert_eq!(names.as_deref(), expected, "{command}");
+        }
+
+        let rights = |command: &str| {
+            let found = ignored(Claude, command).expect("words");
+            found.iter().map(|option| option.rights).collect::<Vec<_>>()
+        };
+        let hidden = "npx @anthropic-ai/claude-code --dangerously-skip-permissions \
+                      --add-dir ~/src/claude --permission-prompt-tool x";
+        assert_eq!(rights(hidden), [false]);
+        assert_eq!(rights("nice claude --permission-prompt-tool x"), [true]);
+    }
+
     #[tokio::test]
     async fn only_the_tools_own_program_is_told() {
         let cases = [
@@ -363,6 +491,8 @@ mod tests {
             (Family::Codex, "env FOO=1 codex", false),
             (Family::Codex, "/usr/bin/env codex", false),
             (Family::Codex, "npx codex", false),
+            (Family::Claude, "claude --model opus", true),
+            (Family::Claude, "npx claude", false),
             (Family::Synthetic, "python3 tool.py", true),
             (Family::Synthetic, "env python3 tool.py", false),
         ];

@@ -2,16 +2,17 @@
 //! and the host.
 
 use super::{
-    apart,
+    apart, capabilities,
     fault::Fault,
     model::*,
     store::{self as chats, ChatRow, ReadChat},
     write::ChatWrite,
 };
 use crate::{
-    command_path::{ResolvedCommand, program_of, tool_path},
+    command_path::{ResolvedCommand, end_reaches, program_of, tool_path},
     model::{AgentTask, AgentsError},
     profile::ToolProfile,
+    reserve::tool_name,
     service::{AgentsService, Result, now_ms},
 };
 use devbox_core::{agent_scope::AgentScope, log::place_only};
@@ -45,9 +46,17 @@ const SOCKET_PATH: usize = 107;
 /// How much of what a host that did not start said is kept.
 const SAID: usize = 4 * 1024;
 
-/// The values the tool is opened with, from the stored ones alone. The chosen settings are those
-/// this generation opened with.
-pub(super) fn open_of(chat: &ChatRow, unsettled: Vec<String>) -> Open {
+/// The options the start window says a conversation drops. Not an instruction in the command:
+/// these are stored.
+fn ignored(family: Family, command: &str) -> Vec<String> {
+    let ignored = capabilities::ignored(family, command).unwrap_or_default();
+    let names = ignored.into_iter().map(|option| option.name);
+    names.filter(|name| name.starts_with('-')).collect()
+}
+
+/// The values the tool is opened with, from the stored ones and the command alone. The chosen
+/// settings are those this generation opened with.
+pub(super) fn open_of(chat: &ChatRow, unsettled: Vec<String>, ignored: Vec<String>) -> Open {
     let record = &chat.record;
     // Without a look nothing of the folder's settings is used.
     let trust = record.trust.clone().unwrap_or_default();
@@ -62,6 +71,7 @@ pub(super) fn open_of(chat: &ChatRow, unsettled: Vec<String>) -> Open {
         trust: trust.settings,
         shown: trust.shown,
         unsettled,
+        ignored,
         client: env!("CARGO_PKG_VERSION").to_owned(),
     }
 }
@@ -85,6 +95,15 @@ pub(super) fn place<'a>(folder: &'a Path, home: &'a Path, command: &'a str) -> P
 pub(super) struct ToolLine {
     pub tool: String,
     pub path: Option<String>,
+}
+
+/// Said of a command that [`ends_elsewhere`].
+pub(super) const CHAINED: &str =
+    "대화로 열려면 프로필의 명령에 설치한 도구의 실행 파일을 직접 지정하세요.";
+
+/// The command might run something else or start outside the checked folder.
+pub(crate) fn ends_elsewhere(family: Family, command: &str) -> bool {
+    !end_reaches(command, &tool_name(family))
 }
 
 /// `found` is the program the lookup gave for the profile's command.
@@ -212,9 +231,12 @@ pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String
     record.sent_write = 0;
     record.written = 0;
     record.process = ChatProcess::Starting;
-    record.failure = None;
+    let trust = record.trust.take();
+    let failure = record.failure.take();
+    let unshown = failure.is_some_and(|why| why.unshown());
+    record.unfound = trust.filter(|_| unshown || record.not_found);
+    record.not_found = false;
     record.open = None;
-    record.trust = None;
     record.awaiting_turn = None;
     record.tool_process = None;
     record.started = false;
@@ -280,6 +302,7 @@ impl AgentsService {
         &self,
         chat: &ChatRow,
         task: &AgentTask,
+        once: Option<super::wire::TrustAnswer>,
     ) -> std::result::Result<HostTarget, LaunchError> {
         let target = HostTarget {
             socket: self.paths.agent_socket(&task.id, chat.generation),
@@ -292,7 +315,7 @@ impl AgentsService {
             return Err(LaunchError::SocketTooLong);
         }
         let until = Instant::now() + self.opening_limit();
-        let start = self.opening(until, chat, task, &target).await?;
+        let start = self.opening(until, chat, task, &target, once).await?;
         let path = self.paths.host_start_file(&task.id, chat.generation);
         if let Err(error) = start::write(&path, &start) {
             tracing::error!(agent = %task.id, kind = ?error.kind(), "cannot write a start file");
@@ -331,15 +354,21 @@ impl AgentsService {
         chat: &ChatRow,
         task: &AgentTask,
         target: &HostTarget,
+        once: Option<super::wire::TrustAnswer>,
     ) -> std::result::Result<StartFile, LaunchError> {
         let (id, generation) = (task.id.as_str(), chat.generation);
         let (profile, family) = self
             .chat_profile(task)
             .map_err(|_| LaunchError::refused())?;
+        // The profile may have changed since the start was admitted.
+        if ends_elsewhere(family, &profile.command) {
+            let text = CHAINED.to_owned();
+            return Err(LaunchError::Refused { text });
+        }
         let tool = adapter::tool(family);
         // Nothing looks again after the preparation commands of a new work folder: they run with
         // all the rights of the user, so a settings file they write can do nothing more.
-        let chat = &self.last_look(chat, task).await?;
+        let chat = &self.last_look(chat, task, once).await?;
         let folder = PathBuf::from(&chat.record.folder);
         let home = self.paths.home.clone();
         let command = profile.command.clone();
@@ -354,7 +383,7 @@ impl AgentsService {
         let (open, problem) = recalled(
             until,
             tool,
-            open_of(chat, unsettled),
+            open_of(chat, unsettled, ignored(family, &command)),
             folder.clone(),
             home.clone(),
             command.clone(),

@@ -48,6 +48,7 @@ pub(crate) struct NewTask {
     pub request: Option<(String, String)>,
     /// The chosen values of a conversation. `None` for a command-line task.
     pub chat: Option<ChosenSettings>,
+    pub once: Option<crate::chat::wire::TrustAnswer>,
 }
 
 pub(crate) struct NewBranch {
@@ -59,6 +60,7 @@ pub(crate) struct NewBranch {
 pub(crate) fn tool_name(family: Family) -> String {
     match family {
         Family::Codex => "codex".into(),
+        Family::Claude => "claude".into(),
         Family::Synthetic => "synthetic".into(),
     }
 }
@@ -66,7 +68,7 @@ pub(crate) fn tool_name(family: Family) -> String {
 /// The tool that a stored [`tool_name`] stands for.
 pub(crate) fn named_tool(name: &str) -> Option<&'static dyn Tool> {
     // Every family there is.
-    let families = [Family::Codex, Family::Synthetic];
+    let families = [Family::Codex, Family::Claude, Family::Synthetic];
     let family = families.into_iter().find(|of| tool_name(*of) == name)?;
     Some(adapter::tool(family))
 }
@@ -117,6 +119,7 @@ impl AgentsService {
             prompt,
             request,
             chat,
+            once,
         } = new;
         // Where the task works, unless it gets a work folder.
         let directory = match (&folder, &project) {
@@ -308,8 +311,9 @@ impl AgentsService {
                     let _entered = handle.enter();
                     background.spawn(async move {
                         let project = project.as_ref().map(|(project, config)| (project, config));
-                        if let Err(error) =
-                            svc.prepare(&task, &profile, tool.as_ref(), project).await
+                        if let Err(error) = svc
+                            .prepare(&task, &profile, tool.as_ref(), project, once)
+                            .await
                         {
                             // A conversation's error can name the work folder: the code alone.
                             if task.mode == AgentMode::Chat {
@@ -341,7 +345,8 @@ mod tests {
     fn next(family: Option<Family>) -> Option<Family> {
         match family {
             None => Some(Family::Codex),
-            Some(Family::Codex) => Some(Family::Synthetic),
+            Some(Family::Codex) => Some(Family::Claude),
+            Some(Family::Claude) => Some(Family::Synthetic),
             Some(Family::Synthetic) => None,
         }
     }

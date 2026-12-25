@@ -72,6 +72,7 @@ fn listed(entries: &[(&str, &str, &str)]) -> Value {
 
 fn work(id: &str, command: &str, turn: &str) -> ChatWork {
     ChatWork {
+        subagent: false,
         id: id.into(),
         command: command.into(),
         turn: Some(turn.into()),

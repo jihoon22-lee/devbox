@@ -15,7 +15,7 @@ import s from "./Chat.module.css";
 import type { StatusAction } from "./chatStatus";
 import { statusText } from "./chatText";
 import type { Feed } from "./feed";
-import { offerStop } from "./stop";
+import { offerStop, stopHint } from "./stop";
 import { asRpcError } from "./submission";
 import { PassingButton } from "./toComposer";
 import { useAskFirst } from "./useAskFirst";
@@ -188,6 +188,7 @@ export function StatusLine({ task, feed, popout }: { task: AgentTask; feed: Feed
             key={action}
             size="sm"
             variant={primary === "status" && index === 0 ? "primary" : undefined}
+            title={action === "stop" ? stopHint(chat) : undefined}
             off={off(action)}
             onClick={() => void buttons[action].press()}
           >

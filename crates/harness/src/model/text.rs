@@ -2,9 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 
 /// Stands for what [`middle`] took out.
-pub(super) const MARK: &str = "\n…\n";
+pub(crate) const MARK: &str = "\n…\n";
 const MAX_ID: usize = 256;
 /// A string sequence still open after this many characters is taken to have no end.
 const MAX_SEQUENCE: u32 = 4096;
@@ -163,13 +164,56 @@ pub fn patch(text: &str) -> String {
     let own = ["@@", "--- ", "+++ ", "\\ No newline"];
     let mut lines = text
         .split_inclusive('\n')
-        .filter(|line| line.ends_with('\n') && !own.iter().any(|start| line.starts_with(start)));
-    let bare = lines.any(|line| !line.ends_with("\r\n"));
+        .filter(|line| !own.iter().any(|start| line.starts_with(start)));
+    let bare = lines.any(ends_bare);
+    endings(text, bare)
+}
+
+/// The texts before and after a change, as they are drawn. The CR of a CR LF is left out only
+/// when the old text has such line ends and neither text has a bare LF: one that is brought into a
+/// file is not hidden.
+pub fn patches(old: &str, new: &str) -> [String; 2] {
+    let bare = |text: &str| text.split_inclusive('\n').any(ends_bare);
+    let shown = !old.contains("\r\n") || bare(old) || bare(new);
+    [old, new].map(|text| endings(text, shown))
+}
+
+fn ends_bare(line: &str) -> bool {
+    line.ends_with('\n') && !line.ends_with("\r\n")
+}
+
+fn endings(text: &str, bare: bool) -> String {
     if bare {
         visible(text)
     } else {
         visible(&text.replace("\r\n", "\n"))
     }
+}
+
+/// A line of a tool with `\ufffd` for every surrogate escape that lacks its other half. One
+/// such escape makes `serde_json` refuse the whole string, so a command would read as empty.
+/// Any other line is returned as it is.
+pub fn mend_surrogates(line: &[u8]) -> Cow<'_, [u8]> {
+    let mut line = Cow::Borrowed(line);
+    let unit = |line: &[u8], at: usize| {
+        let hex = line.get(at..at + 6)?.strip_prefix(b"\\u")?;
+        u16::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()
+    };
+    let mut at = 0;
+    while let Some(next) = line[at..].iter().position(|byte| *byte == b'\\') {
+        at += next;
+        // Both characters of `\\` are passed over, so what follows it is no escape.
+        at += match unit(&line, at) {
+            Some(0xd800..=0xdbff) if matches!(unit(&line, at + 6), Some(0xdc00..=0xdfff)) => 12,
+            Some(0xd800..=0xdfff) => {
+                line.to_mut()[at..at + 6].copy_from_slice(b"\\ufffd");
+                6
+            }
+            _ => 2,
+        };
+        at = at.min(line.len());
+    }
+    line
 }
 
 /// Control and direction characters, and those drawn as nothing or as a blank.

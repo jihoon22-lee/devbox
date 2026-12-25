@@ -3,6 +3,7 @@
 use super::requests::shown_changes;
 use super::wire::{self, ToolCall};
 use super::{OpenItem, Session};
+use crate::adapter::diff::whole;
 use crate::adapter::{Event, ItemUpdate, Step};
 use crate::model::text::{Cleaner, clean, patch, short_id, visible};
 use crate::model::{
@@ -60,24 +61,6 @@ fn fields(questions: Vec<wire::Question>) -> Vec<ChatField> {
             }
         })
         .collect()
-}
-
-/// The diff of an added or removed file, from its content.
-pub(super) fn whole(content: &str, sign: char) -> String {
-    let lines = content.lines().count();
-    if lines == 0 {
-        return String::new();
-    }
-    let range = if sign == '+' {
-        format!("-0,0 +1,{lines}")
-    } else {
-        format!("-1,{lines} +0,0")
-    };
-    let body: String = content
-        .lines()
-        .map(|line| format!("{sign}{line}\n"))
-        .collect();
-    format!("@@ {range} @@\n{body}")
 }
 
 fn file(change: wire::Change) -> ChatFile {

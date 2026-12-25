@@ -16,6 +16,7 @@ pub const PATIENCE: Duration = Duration::from_secs(20);
 /// How long a tool that was asked to end has before it is killed.
 const END: Duration = Duration::from_secs(5);
 pub const BOTH: [Family; 2] = [Family::Synthetic, Family::Codex];
+pub const ALL: [Family; 3] = [Family::Synthetic, Family::Codex, Family::Claude];
 
 pub fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures")
@@ -37,11 +38,20 @@ impl Place {
             work: tempfile::tempdir().expect("work"),
         };
         std::fs::write(place.script(), r#"[{"on":"words"}]"#).expect("script");
+        if family == Family::Claude {
+            place.set_up(serde_json::json!({}));
+        }
         place
     }
 
     pub fn script(&self) -> PathBuf {
         self.home.path().join("script.json")
+    }
+
+    /// What Claude Code's fake knows beside the words.
+    pub fn set_up(&self, mut setup: Value) {
+        setup["words"] = Value::Bool(true);
+        std::fs::write(self.home.path().join("fake.json"), setup.to_string()).expect("setup");
     }
 
     pub fn folder(&self) -> PathBuf {
@@ -52,7 +62,7 @@ impl Place {
     pub fn record(&self) -> Vec<Value> {
         let name = match self.family {
             Family::Synthetic => "script.json.received.jsonl",
-            Family::Codex => "fake-received.jsonl",
+            Family::Codex | Family::Claude => "fake-received.jsonl",
         };
         std::fs::read_to_string(self.home.path().join(name))
             .expect("record")
@@ -106,6 +116,7 @@ impl Live {
             trust: FolderSettings::NotAsked,
             shown: Vec::new(),
             unsettled: Vec::new(),
+            ignored: Vec::new(),
             client: "0.0.0".into(),
         };
         let mut process = Process::new("python3");
@@ -119,6 +130,11 @@ impl Live {
                 .arg(fixtures().join("codex/fake-codex.py"))
                 .arg("app-server")
                 .env("CODEX_HOME", place.home.path()),
+            Family::Claude => process
+                .arg("-I")
+                .arg(fixtures().join("claude/fake-claude.py"))
+                .args(adapter_of.arguments(&open))
+                .env("CLAUDE_CONFIG_DIR", place.home.path()),
         };
         let mut child = process
             .current_dir(place.folder())

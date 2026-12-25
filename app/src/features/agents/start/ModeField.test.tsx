@@ -13,6 +13,8 @@ afterEach(() => useAgentsUi.getState().setCreating(false));
 const CHAT = "Devbox에서 지시하고 답을 봅니다.";
 const TERMINAL = "도구의 터미널 화면에서 직접 씁니다.";
 const RIGHTS = "대화에는 명령에 적은 권한이 아니라 Devbox가 정한 권한을 씁니다.";
+const KEPT = "명령에 적은 나머지 권한은 대화에서도 그대로 씁니다.";
+const UNREAD = "명령에서 쓰이지 않는 선택지를 알아내지 못했습니다.";
 
 test("while the tool is asked neither way is chosen and both can be", async () => {
   await openStart(null);
@@ -24,6 +26,7 @@ test("while the tool is asked neither way is chosen and both can be", async () =
 });
 
 test.each([
+  ["terminal", { state: "terminal", message: "폴더 확인 실패" }, "터미널", ["폴더 확인 실패"], false],
   ["ready", chatReady(), "대화", [CHAT], false],
   ["unsupported", { state: "unsupported" }, "터미널", ["Claude Code는 아직 터미널로만 시작할 수 있습니다."], false],
   [
@@ -61,7 +64,9 @@ test.each([
     await waitFor(() => expect(radio(way)).toBeChecked());
     for (const text of texts) expect(screen.getByText(text)).toBeInTheDocument();
     expect(startButton().hasAttribute("disabled")).toBe(blocks);
-    expect(radio("대화").hasAttribute("disabled")).toBe(support.state === "unsupported");
+    expect(radio("대화").hasAttribute("disabled")).toBe(
+      support.state === "unsupported" || support.state === "terminal",
+    );
     expect(screen.queryByRole("button", { name: "다시 확인" }) !== null).toBe(blocks);
     // A tool that is not ready is never exchanged for the terminal: the user chooses.
     if (blocks) {
@@ -71,31 +76,36 @@ test.each([
   },
 );
 
+const SANDBOX = { name: "--sandbox", rights: true };
+const SEARCH = { name: "--search", rights: false };
+const PROFILE = { name: "--profile", rights: false };
+
 test.each([
+  ["codex", "an option about rights", [SANDBOX], "터미널", "명령의 --sandbox은 대화에서 쓰이지 않습니다.", RIGHTS],
   [
-    "an option about rights",
-    [{ name: "--sandbox", rights: true }],
-    "터미널",
-    "명령의 --sandbox은 대화에서 쓰이지 않습니다.",
-    true,
-  ],
-  [
+    "codex",
     "other options",
-    [
-      { name: "--search", rights: false },
-      { name: "--profile", rights: false },
-    ],
+    [SEARCH, PROFILE],
     "대화",
     "명령의 --search, --profile은 대화에서 쓰이지 않습니다.",
-    false,
+    undefined,
   ],
-  ["a command that cannot be read", null, "터미널", "명령에서 쓰이지 않는 선택지를 알아내지 못했습니다.", true],
-] as const)("a_limited_command_starts_in_the_terminal: %s", async (_, ignored, way, text, rights) => {
-  await openStart(chatReady({ ignored: ignored && [...ignored] }));
+  ["codex", "a command that cannot be read", null, "터미널", UNREAD, RIGHTS],
+  // Claude Code goes on with what else the command says of rights: nothing is said that does not hold.
+  ["claude", "an option about rights", [SANDBOX], "터미널", "명령의 --sandbox은 대화에서 쓰이지 않습니다.", RIGHTS],
+  ["claude", "other options", [SEARCH], "대화", "명령의 --search은 대화에서 쓰이지 않습니다.", KEPT],
+  ["claude", "a command that cannot be read", null, "터미널", UNREAD, undefined],
+] as const)("a_limited_command_starts_in_the_terminal: %s, %s", async (profile, _, ignored, way, text, rights) => {
+  await openStart(chatReady({ ignored: ignored && [...ignored] }), { prompt: "p", profile });
   await waitFor(() => expect(radio(way)).toBeChecked());
   expect(screen.getByText(text)).toBeInTheDocument();
-  expect(screen.queryByText(RIGHTS) !== null).toBe(rights);
+  for (const said of [RIGHTS, KEPT]) expect(screen.queryByText(said) !== null).toBe(said === rights);
   expect(screen.getByText(way === "대화" ? CHAT : TERMINAL)).toBeInTheDocument();
+});
+
+test("a version the tool did not say is not told", async () => {
+  await openStart({ state: "old", version: "", needs: "2.1.357" });
+  expect(await screen.findByText("대화에는 Claude Code 2.1.357 이상이 필요합니다.")).toBeInTheDocument();
 });
 
 test("a question that fails chooses the terminal, says why and can be asked again", async () => {

@@ -37,6 +37,7 @@ pub(super) fn open_of(folder: &str) -> Open {
         trust: FolderSettings::NotAsked,
         shown: Vec::new(),
         unsettled: Vec::new(),
+        ignored: Vec::new(),
         client: "1.2.3".into(),
     }
 }
@@ -463,6 +464,7 @@ fn what_the_daemon_knows_of_codex_before_it_runs() {
     assert_eq!(
         codex.features(),
         ChatFeatures {
+            stops_subagents: false,
             steer: true,
             compact: true,
             slash_text: false,

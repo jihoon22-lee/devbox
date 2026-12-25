@@ -123,27 +123,19 @@ const incomplete: [string, ChatItemBody, whole: string][] = [
   [
     "command",
     { kind: "command", command: "ls", output: cutOutput, status: "done" },
-    "$ ls\n가운데 2KB를 줄였습니다\n앞\n…\n뒤",
+    "$ ls\n2KB를 줄였습니다\n앞\n…\n뒤",
   ],
-  [
-    "tool",
-    { kind: "tool", name: "x", input: "", output: cutOutput, status: "done" },
-    "x\n가운데 2KB를 줄였습니다\n앞\n…\n뒤",
-  ],
-  [
-    "preparation",
-    { kind: "preparation", output: cutOutput, status: "done" },
-    "준비 명령\n가운데 2KB를 줄였습니다\n앞\n…\n뒤",
-  ],
+  ["tool", { kind: "tool", name: "x", input: "", output: cutOutput, status: "done" }, "x\n2KB를 줄였습니다\n앞\n…\n뒤"],
+  ["preparation", { kind: "preparation", output: cutOutput, status: "done" }, "준비 명령\n2KB를 줄였습니다\n앞\n…\n뒤"],
   [
     "a change of which nothing is left",
     { kind: "files", files: [emptied, move], more: 0, status: "done" },
-    "수정 src/a.ts\n가운데 118KB를 줄였습니다\n이동 → c.ts b.ts",
+    "수정 src/a.ts\n118KB를 줄였습니다\n이동 → c.ts b.ts",
   ],
   [
     "request of a permission",
     cutRequest({ type: "permission", action: "files", subject: "src/a.ts", files: [emptied] }),
-    "파일을 바꾸려고 합니다\nsrc/a.ts\n수정 src/a.ts\n가운데 118KB를 줄였습니다\n답을 기다립니다\n내용을 모두 보일 수 없어 거절만 할 수 있습니다.",
+    "파일을 바꾸려고 합니다\nsrc/a.ts\n수정 src/a.ts\n118KB를 줄였습니다\n답을 기다립니다\n내용을 모두 보일 수 없어 거절만 할 수 있습니다.",
   ],
   [
     "request of an answer",

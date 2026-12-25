@@ -90,7 +90,7 @@ impl Actor {
 
     /// (2) to (4): the host of the raised generation and the connection to it.
     pub(super) async fn host(&mut self, chat: ChatRow, task: AgentTask) {
-        match self.svc.launch(&chat, &task).await {
+        match self.svc.launch(&chat, &task, self.once.take()).await {
             // A stopping daemon leaves the host for the next one.
             Ok(_) if self.svc.stop.is_cancelled() => {}
             Ok(target) => self.connect(target).await,

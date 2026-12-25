@@ -53,7 +53,10 @@ impl Actor {
     /// is asked first, and so with anything the tool left running: it was named to nobody. That
     /// is looked at last, because the tool can begin something while the folder is read.
     pub(super) async fn open_for_setting(&mut self) {
-        let raised = match self.trusted(None, false).await {
+        // Continue may just have answered for this change. Check its digest again before
+        // ending the old host. A successful check keeps it only for the last look.
+        let answer = self.once.take();
+        let raised = match self.trusted(answer, false).await {
             Ok(()) => match self.svc.get(&self.id).await {
                 Ok(task) if !self.svc.still_running(&task).await.none() => {
                     return self.put_off().await;

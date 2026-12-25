@@ -7,11 +7,13 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 mod agents;
 pub mod chat;
+pub mod claude;
 pub mod codex;
 pub mod hosts;
 pub mod private;
 pub mod runtime;
 pub mod settings;
+pub mod shown;
 pub mod trust;
 
 pub struct ChildGuard(pub Child);

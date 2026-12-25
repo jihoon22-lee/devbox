@@ -159,7 +159,9 @@ async fn a_launch_is_not_answered_before_the_arrival() {
     let mut actor = actor(&f);
     let _ = actor.arrive(None).await;
     let (reply, answered) = oneshot::channel();
-    actor.handle(ActorMessage::Launch { reply }).await;
+    actor
+        .handle(ActorMessage::Launch { reply, once: None })
+        .await;
     assert!(answered.await.expect("answer").is_err());
 }
 
@@ -308,6 +310,7 @@ async fn a_change_that_cannot_open_is_still_answered() {
     let (reply, answered) = oneshot::channel();
     actor
         .handle(ActorMessage::ReopenHeld {
+            trust: None,
             why: ReopenFor::Setting,
             stop_running: false,
             reply,

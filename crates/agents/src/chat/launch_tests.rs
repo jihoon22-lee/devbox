@@ -1,6 +1,6 @@
 use super::apply::{Change, apply};
 use super::apply_fixture::event;
-use super::launch::{CallError, call_tool, open_of, raise_generation, recalled};
+use super::launch::{CallError, call_tool, ends_elsewhere, open_of, raise_generation, recalled};
 use super::model::*;
 use super::test_fixture::Fixture;
 use super::write::ChatWrite;
@@ -157,6 +157,7 @@ async fn a_new_generation_has_no_work_and_no_stop_of_the_old_one() {
     f.chat("a", AgentState::Idle).await;
     f.write("a", |_, chat, _| {
         chat.record.work = Some(vec![ChatWork {
+            subagent: false,
             id: "w".into(),
             command: "sleep".into(),
             turn: None,
@@ -206,6 +207,84 @@ fn the_code_of_a_failed_preparation_names_no_folder() {
     assert_eq!(failure.code(), "agents.folder_invalid");
 }
 
+#[test]
+fn arguments_that_would_not_reach_the_tool_are_seen() {
+    let elsewhere = [
+        "claude --x && true",
+        "claude || true",
+        "claude; true",
+        "claude ;",
+        "claude | tee log",
+        "claude 2>&1 | tee log",
+        "claude |& tee log",
+        "claude &",
+        "claude 2>&1&",
+        "claude\ntrue",
+        "claude\n",
+        "claude # mine",
+        "claude #",
+        "claude && true # then claude",
+        // The end only names the tool's folder.
+        "claude; cd ~/src/claude",
+        "claude | tee ~/logs/claude",
+        "claude && \"$HOME/bin/other\"",
+        "{ claude; }",
+        "cd /x && codex",
+        "cd ~/src && claude --x",
+        "cd x && '/opt/my tools/claude'",
+        "cd x && $HOME/bin/claude",
+        "pushd dir; exec claude",
+        "popd && env claude",
+        "env -C dir claude",
+        "/usr/bin/env --chdir=dir claude",
+        "env --chd=dir claude",
+        "exec env -Cdir claude",
+        "npx --prefix dir claude",
+        "wrapper -D dir claude",
+        "claude --worktree other",
+        "claude -wother",
+        "claude --cwd=dir",
+        "claude --c\\d dir",
+        "claude $ARGS",
+        ". ~/.nvm/nvm.sh; exec claude",
+        "claude --x \"$(cat a; true)\" && true",
+        "claude `a; b`",
+        "claude --settings <(a | b)",
+        "claude 'open && true",
+        "claude 2>&1",
+        "claude &>log",
+        "claude >|log <&3",
+    ];
+    for command in elsewhere {
+        assert!(ends_elsewhere(Family::Claude, command), "{command:?}");
+    }
+    let reaching = [
+        "claude",
+        "env A=1 /opt/claude --x",
+        "my-wrapper --x",
+        "claude --append-system-prompt 'a && b; c | d & e # f\ng'",
+        "claude --append-system-prompt \"a && b; \\\"c | d & e # f\ng\"",
+        "claude a\\&b a#b \\; \\# c",
+        "claude --x \\\n --y",
+        "claude --add-dir=\"./$MORE\"",
+    ];
+    for command in reaching {
+        assert!(!ends_elsewhere(Family::Claude, command), "{command:?}");
+    }
+    for command in [
+        "codex && true",
+        "codex --cd ../dir",
+        "codex -Cdir",
+        "cd x && codex",
+    ] {
+        assert!(ends_elsewhere(Family::Codex, command), "{command}");
+    }
+    assert!(ends_elsewhere(Family::Synthetic, "cd dir; python3 tool.py"));
+    assert!(ends_elsewhere(Family::Codex, "true && codex"));
+    assert!(ends_elsewhere(Family::Synthetic, "python3 tool.py && true"));
+    assert!(!ends_elsewhere(Family::Synthetic, "python3 tool.py"));
+}
+
 /// How the generation before was opened says nothing about the files that are there now.
 #[tokio::test]
 async fn a_new_generation_forgets_how_the_last_one_was_opened() {
@@ -217,7 +296,7 @@ async fn a_new_generation_forgets_how_the_last_one_was_opened() {
                 settings: FolderSettings::Use,
                 shown: vec!["/owned/work/.codex/config.toml".into()],
             });
-            let before = open_of(chat, vec![]);
+            let before = open_of(chat, vec![], vec![]);
             raise_generation(chat, "/owned/work".into(), "f-2".into());
             Ok((before.trust, before.shown.len(), chat.record.trust.clone()))
         })

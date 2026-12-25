@@ -5,9 +5,16 @@
 //!
 //! `Command::Set` is given one at a time. It ends only with a `Reported` that
 //! `ReportedSettings::settles` it or with a `SettingRefused` of its key, and an adapter says
-//! `SettingRefused` only while a `Set` waits.
+//! `SettingRefused` only while a `Set` waits. After `Close` it may also end with the tool, and what
+//! was chosen stays chosen.
 
+mod checkout;
+#[cfg(test)]
+mod checkout_tests;
+pub mod claude;
 pub mod codex;
+mod diff;
+mod features;
 mod probe;
 pub mod synthetic;
 #[cfg(test)]
@@ -15,6 +22,7 @@ pub(crate) mod tests;
 mod writes;
 
 pub use crate::wire::Stream;
+pub use features::{ChatFeatures, ChatWork};
 pub use probe::*;
 pub use writes::*;
 
@@ -30,12 +38,14 @@ use ts_rs::TS;
 #[serde(rename_all = "camelCase")]
 pub enum Family {
     Codex,
+    Claude,
     Synthetic,
 }
 
 pub fn tool(family: Family) -> &'static dyn Tool {
     match family {
         Family::Codex => &codex::Codex,
+        Family::Claude => &claude::Claude,
         Family::Synthetic => &synthetic::Synthetic,
     }
 }
@@ -125,7 +135,8 @@ pub trait Tool: Sync {
         Duration::from_secs(10)
     }
     /// Options of the profile's command a conversation does not use, each name once. `words` are
-    /// those after the program.
+    /// those after the tool's own, or from the first option on when none is. With one about
+    /// `rights` the window says that no right of the command holds: only set it when that is so.
     fn ignored(&self, words: &[String]) -> Vec<IgnoredOption>;
 }
 
@@ -154,23 +165,13 @@ pub enum Support {
     Unknown,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(default, rename_all = "camelCase")]
-pub struct ChatFeatures {
-    pub steer: bool,
-    pub compact: bool,
-    /// The tool reads text that starts with "/" as a command.
-    pub slash_text: bool,
-    /// The tool tells which background work it has.
-    pub work: bool,
-}
-
 /// An option of the profile's command that a conversation does not use.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct IgnoredOption {
     pub name: String,
-    /// It is about approvals or the sandbox.
+    /// It is about approvals or the sandbox, and nothing the command says of these holds: the
+    /// start window tells the user so.
     pub rights: bool,
 }
 
@@ -180,7 +181,11 @@ pub struct TrustFiles {
     pub files: Vec<PathBuf>,
     /// The tool can be opened without them.
     pub without: bool,
-    /// One sentence the tool adds to the question. A text of ours, never one from the folder.
+    /// Command words whose paths could not be resolved. They are not files in the work folder.
+    pub unresolved: Vec<String>,
+    /// Only consent for this opening counts.
+    pub ask_each_time: bool,
+    /// The tool's own words for the question.
     pub note: Option<String>,
 }
 
@@ -232,6 +237,8 @@ pub struct Open {
     /// for each one it finds in the tool's history, or, if it cannot ask the tool, for each one
     /// [`Tool::recall`] left here.
     pub unsettled: Vec<String>,
+    /// The options of the profile's command that [`Tool::ignored`] named: they must not hold.
+    pub ignored: Vec<String>,
     /// Devbox's version.
     pub client: String,
 }
@@ -461,6 +468,10 @@ pub enum Event {
     AnswerFailed {
         request: String,
     },
+    CardStopFailed {
+        turn: String,
+        request: String,
+    },
     InterruptFailed {
         turn: String,
     },
@@ -468,9 +479,8 @@ pub enum Event {
     CompactFailed {
         message: String,
     },
-    /// The user's answer to a request changed this setting. `None` is the tool's own value. The
-    /// value now in use is told with `Reported` as well; `Chose` ends no waiting `Set`. What the
-    /// tool changed by itself is only `Reported`.
+    /// A user answer changed this setting. `None` means the tool's default. Only `Reported`
+    /// can settle a pending `Set` or tell what the tool changed by itself.
     Chose {
         key: SettingKey,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -569,18 +579,4 @@ pub struct TokenCount {
 pub struct ChatCommand {
     pub name: String,
     pub description: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatWork {
-    pub id: String,
-    pub command: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub turn: Option<String>,
-    /// It is a process as well and seen among them. False for work inside the tool: a subagent, a
-    /// timer, and when that is not known: shown twice is better than hidden.
-    #[serde(default)]
-    pub process: bool,
 }

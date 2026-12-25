@@ -33,9 +33,8 @@ const counted = (value: number) => value.toLocaleString("ko-KR");
 /** Only the first or the last lines of a text are there. */
 export const cutText = (which: "처음" | "마지막", shown: number, rest: number) =>
   `${which} ${counted(shown)}줄만 보입니다 · 나머지 ${counted(rest)}줄`;
-/** What the daemon took out of the middle of a text. `undefined`: nothing. */
-export const leftOutText = (bytes: number) =>
-  bytes > 0 ? `가운데 ${Math.ceil(bytes / 1024)}KB를 줄였습니다` : undefined;
+/** What is not there of a text. The daemon takes out the middle and a tool the end, so no place is named. */
+export const leftOutText = (bytes: number) => (bytes > 0 ? `${Math.ceil(bytes / 1024)}KB를 줄였습니다` : undefined);
 export const askerText = (asker: string) => `${asker}의 질문`;
 export const folderText = (folder: string) => `폴더: ${folder}`;
 /** An open request of which the card cannot show all. */

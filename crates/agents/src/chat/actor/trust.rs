@@ -49,9 +49,16 @@ impl Actor {
         let work = work_folder(&task).await?;
         let trust = self
             .svc
-            .task_trust(&task, Path::new(&work), permission, answer, ask_again)
+            .task_trust(
+                &task,
+                Path::new(&work),
+                permission,
+                answer,
+                ask_again,
+                false,
+            )
             .await?;
-        trust.used()?;
+        self.once = trust.used()?;
         Ok(())
     }
 

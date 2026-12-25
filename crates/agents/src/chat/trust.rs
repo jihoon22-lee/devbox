@@ -42,6 +42,7 @@ pub(crate) enum Trust {
     Ready {
         settings: FolderSettings,
         shown: Vec<PathBuf>,
+        once: Option<TrustAnswer>,
     },
     Ask(AskTrust),
     /// Opened like this, the tool would not keep the chosen permission.
@@ -61,9 +62,9 @@ pub(crate) struct AskTrust {
 
 impl Trust {
     /// How the tool may be opened, or what a request that would open it is refused with.
-    pub(crate) fn used(self) -> std::result::Result<UsedTrust, AgentsError> {
+    pub(crate) fn used(self) -> std::result::Result<Option<TrustAnswer>, AgentsError> {
         match self {
-            Trust::Ready { settings, shown } => Ok(UsedTrust { settings, shown }),
+            Trust::Ready { once, .. } => Ok(once),
             Trust::Ask(ask) => Err(AgentsError::FolderTrust {
                 folder: ask.folder,
                 files: ask.files,
@@ -170,8 +171,14 @@ impl Found {
     }
 
     fn digest(&self, tool: &str) -> Result<String> {
-        let shown = serde_json::to_vec(&(tool, &self.owner, &self.id, &self.names))
-            .internal("encode settings files")?;
+        let folder = (tool, &self.owner, &self.id, &self.names);
+        // Unresolved words have their own identity, independent of the prospective work folder.
+        let shown = if self.files.unresolved.is_empty() {
+            serde_json::to_vec(&folder)
+        } else {
+            serde_json::to_vec(&(folder, &self.files.unresolved))
+        }
+        .internal("encode settings files")?;
         Ok(format!("{:x}", Sha256::digest(shown)))
     }
 
@@ -186,10 +193,12 @@ impl Found {
     }
 
     fn question(self, digest: String) -> AskTrust {
+        let count = self.files.unresolved.len() + self.names.len();
+        let listed = self.files.unresolved.iter().chain(&self.names);
         AskTrust {
             folder: visible(&self.owner),
-            more: u32::try_from(self.names.len().saturating_sub(NAMED)).unwrap_or(u32::MAX),
-            files: self.names.iter().take(NAMED).map(|n| visible(n)).collect(),
+            more: u32::try_from(count.saturating_sub(NAMED)).unwrap_or(u32::MAX),
+            files: listed.take(NAMED).map(|n| visible(n)).collect(),
             digest,
             without: self.files.without,
             note: self.files.note,
@@ -254,11 +263,24 @@ impl AgentsService {
         answer: Option<TrustAnswer>,
         ask_again: bool,
     ) -> Result<Trust> {
+        let found = self
+            .settings_files(adapter::tool(open.family), &open)
+            .await?;
+        self.decide_trust(open, found, answer, ask_again).await
+    }
+
+    async fn decide_trust(
+        &self,
+        open: ToOpen<'_>,
+        found: Found,
+        answer: Option<TrustAnswer>,
+        ask_again: bool,
+    ) -> Result<Trust> {
         let tool = adapter::tool(open.family);
         let name = tool_name(open.family);
-        let found = self.settings_files(tool, &open).await?;
         let mut given = None;
-        let settings = if found.names.is_empty() {
+        let mut once = None;
+        let settings = if found.names.is_empty() && found.files.unresolved.is_empty() {
             FolderSettings::NotAsked
         } else {
             let digest = found.digest(&name)?;
@@ -268,10 +290,15 @@ impl AgentsService {
                     if answer.answer == TrustChoice::Without && !found.files.without {
                         return Err(AgentsError::InvalidInput.into());
                     }
-                    given = Some(answer.answer);
-                    given
+                    let choice = answer.answer;
+                    if found.files.ask_each_time {
+                        once = Some(answer);
+                    } else {
+                        given = Some(choice);
+                    }
+                    Some(choice)
                 }
-                None if ask_again => None,
+                None if ask_again || found.files.ask_each_time => None,
                 None => {
                     let (name, owner) = (name.clone(), found.owner.clone());
                     let stored = self
@@ -308,7 +335,11 @@ impl AgentsService {
                 .await
                 .internal("store a folder's answer")?;
         }
-        Ok(Trust::Ready { settings, shown })
+        Ok(Trust::Ready {
+            settings,
+            shown,
+            once,
+        })
     }
 
     async fn settings_files(&self, tool: &'static dyn Tool, open: &ToOpen<'_>) -> Result<Found> {
@@ -336,8 +367,16 @@ impl AgentsService {
         permission: Option<&str>,
         answer: Option<TrustAnswer>,
         ask_again: bool,
+        last: bool,
     ) -> Result<Trust> {
         let (profile, family) = self.chat_profile(task)?;
+        // A changed profile must not cost the user a running conversation.
+        if super::launch::ends_elsewhere(family, &profile.command) {
+            return Err(AgentsError::ChatUnsupported {
+                tool: profile.label,
+            }
+            .into());
+        }
         let owner = match task.location {
             TaskLocation::Managed => self.work_root().await?,
             TaskLocation::Worktree => {
@@ -358,7 +397,10 @@ impl AgentsService {
             command: &profile.command,
             permission,
         };
-        self.folder_trust(open, answer, ask_again).await
+        let found = self.settings_files(adapter::tool(family), &open).await?;
+        // A durable answer may have changed since admission. Only replay a one-time answer.
+        let answer = answer.filter(|_| !last || found.files.ask_each_time);
+        self.decide_trust(open, found, answer, ask_again).await
     }
 
     /// The last look, right before the tool is started: a branch, or the time since the question,
@@ -368,6 +410,7 @@ impl AgentsService {
         &self,
         chat: &ChatRow,
         task: &AgentTask,
+        once: Option<TrustAnswer>,
     ) -> std::result::Result<ChatRow, LaunchError> {
         let work = Path::new(&chat.record.folder);
         let permission = chat.record.opening.permission.as_deref();
@@ -381,9 +424,13 @@ impl AgentsService {
             tracing::error!(agent = %task.id, generation, kind, "the last look at a folder failed");
             LaunchError::refused()
         };
-        let trust = self.task_trust(task, work, permission, None, false).await;
+        let trust = self
+            .task_trust(task, work, permission, once, false, true)
+            .await;
         let why = match trust.map_err(failed)? {
-            Trust::Ready { settings, shown } => {
+            Trust::Ready {
+                settings, shown, ..
+            } => {
                 let stored = self
                     .chat_write(&task.id, chat.generation, move |_, chat, _| {
                         chat.record.trust = Some(UsedTrust { settings, shown });

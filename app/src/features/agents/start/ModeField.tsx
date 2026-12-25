@@ -1,13 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState } from "react";
 import type { RpcError } from "../../../rpc/client";
-import type { AgentMode, ChatSupport } from "../../../rpc/gen/rpc";
+import type { AgentMode, ChatSupport, ToolProfile } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
 import { useRpcQuery } from "../../../rpc/query";
 import { useRpc } from "../../../rpc/RpcProvider";
 import { Button } from "../../../ui";
 import s from "../Agents.module.css";
-import { blocksStart, firstMode, limitsRights } from "./chatMode";
+import { blocksStart, firstMode, type Ready, rightsText } from "./chatMode";
 import type { StartDraft } from "./startDraft";
 import { ToolFacts } from "./ToolFacts";
 
@@ -22,7 +22,7 @@ export function useStartMode(profile: string | undefined, draft: StartDraft) {
   const query = useRpcQuery("agents.capabilities", params, { enabled: !!profile, staleTime: 0 });
   const failed = query.isError;
   const support = failed ? undefined : query.data;
-  const mode = sent ?? picked ?? firstMode(support, failed);
+  const mode = sent ?? (support?.state === "terminal" ? "cli" : (picked ?? firstMode(support, failed)));
   // A terminal that was filled needs no answer of the tool's.
   const chosen = !!picked && !(draft.modeFilled && picked === "chat");
   return {
@@ -74,16 +74,15 @@ export function useHeldStart(
   return { held: !!held, hold: () => setHeld({ draft, profile }) };
 }
 
-type Ready = Extract<ChatSupport, { state: "ready" }>;
-
 /** The options of the profile's command that a conversation drops, above all those about rights. */
-function Dropped({ support }: { support: Ready }) {
+function Dropped({ support, profile }: { support: Ready; profile: ToolProfile }) {
   const { ignored } = support;
+  const rights = rightsText(support, profile.hooks);
   return (
     <>
       {!ignored && <p>명령에서 쓰이지 않는 선택지를 알아내지 못했습니다.</p>}
       {!!ignored?.length && <p>명령의 {ignored.map((option) => option.name).join(", ")}은 대화에서 쓰이지 않습니다.</p>}
-      {limitsRights(support) && <p>대화에는 명령에 적은 권한이 아니라 Devbox가 정한 권한을 씁니다.</p>}
+      {rights && <p>{rights}</p>}
     </>
   );
 }
@@ -92,13 +91,14 @@ function Answer({
   support,
   error,
   mode,
-  tool,
+  profile,
 }: {
   support?: ChatSupport;
   error: RpcError | null;
   mode?: AgentMode;
-  tool: string;
+  profile: ToolProfile;
 }) {
+  const tool = profile.label;
   if (error) return <p>{messageText(error.code, error.detail, error.diagnosticId)}</p>;
   if (!support) return <p>도구를 확인하는 중…</p>;
   switch (support.state) {
@@ -106,9 +106,11 @@ function Answer({
       return (
         <>
           <p>{mode === "chat" ? "Devbox에서 지시하고 답을 봅니다." : "도구의 터미널 화면에서 직접 씁니다."}</p>
-          <Dropped support={support} />
+          <Dropped support={support} profile={profile} />
         </>
       );
+    case "terminal":
+      return <p>{support.message}</p>;
     case "unsupported":
       return <p>{tool}는 아직 터미널로만 시작할 수 있습니다.</p>;
     case "missing":
@@ -116,7 +118,8 @@ function Answer({
     case "old":
       return (
         <p>
-          대화에는 {tool} {support.needs} 이상이 필요합니다. 지금은 {support.version}입니다.
+          대화에는 {tool} {support.needs} 이상이 필요합니다.
+          {support.version && ` 지금은 ${support.version}입니다.`}
         </p>
       );
     case "signIn":
@@ -134,18 +137,19 @@ function Answer({
 /** [실행 방식]: a conversation in Devbox or the tool's own terminal. */
 export function ModeField({
   state,
-  tool,
+  profile,
   disabled,
   onPick,
 }: {
   state: ReturnType<typeof useStartMode>;
-  tool: string;
+  profile: ToolProfile;
   disabled: boolean;
   onPick: (mode: AgentMode) => void;
 }) {
   const uid = useId();
   const { support, error, mode } = state;
-  const again = !!error || (!!support && support.state !== "ready" && support.state !== "unsupported");
+  const terminalOnly = support?.state === "unsupported" || support?.state === "terminal";
+  const again = !!error || (!!support && support.state !== "ready" && !terminalOnly);
   return (
     <fieldset className={s.places} disabled={disabled}>
       <legend>실행 방식</legend>
@@ -156,7 +160,7 @@ export function ModeField({
               type="radio"
               name={`${uid}-mode`}
               checked={mode === way}
-              disabled={way === "chat" && support?.state === "unsupported"}
+              disabled={way === "chat" && terminalOnly}
               onChange={() => onPick(way)}
             />
             {way === "chat" ? "대화" : "터미널"}
@@ -164,7 +168,7 @@ export function ModeField({
         ))}
       </div>
       <div className={s.muted} role="status">
-        <Answer support={support} error={error} mode={mode} tool={tool} />
+        <Answer support={support} error={error} mode={mode} profile={profile} />
       </div>
       {again && (
         <div>

@@ -525,8 +525,9 @@ impl AgentsService {
             let held = self
                 .hold_chat(&task, p.stop_running, p.confirmed.as_deref())
                 .await?;
+            let trust = p.trust.clone();
             if held.configure(p).await? {
-                held.reopen(ReopenFor::Setting).await?;
+                held.reopen(ReopenFor::Setting, trust).await?;
             }
         }
         self.conversation(GetAgent { id }).await

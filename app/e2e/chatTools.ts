@@ -18,7 +18,7 @@ export type Received =
   | { what: "instruct" | "steer"; text: string; command: boolean };
 
 export interface ChatTool {
-  name: "synthetic" | "codex";
+  name: "synthetic" | "codex" | "claude";
   /** As the start form names it. */
   profile: string;
   /** Whether it may take a text that begins with `/` for a command, so that the daemon does not send one. */
@@ -69,6 +69,8 @@ const CODEX_MODELS = MODELS.map(({ value, label, isDefault }) => ({
   defaultReasoningEffort: "medium",
   isDefault,
 }));
+/** This tool names a model by its value. The first one is its own. */
+const CLAUDE_MODELS = ["opus", "sonnet", REFUSES] as const;
 
 /** The lines a tool wrote down. The last one may still be on its way. */
 function linesOf<Line extends { folder?: string }>(path: string, folder: string | undefined): Line[] {
@@ -151,6 +153,74 @@ function codex({ line }: CodexLine): Received[] {
   return [];
 }
 
+interface ClaudeLine {
+  pid: number;
+  folder?: string;
+  start?: { args: string[] };
+  line?: {
+    type: string;
+    priority?: "later" | "next";
+    message?: { content: { text: string }[] };
+    request?: {
+      subtype: string;
+      hooks?: object | null;
+      model?: string;
+      mode?: string;
+      settings?: { effortLevel?: string | null };
+    };
+    response?: { response?: { behavior?: string } };
+  };
+}
+
+/** Of one conversation: this tool is told a setting on its command line, or with a line of its own. */
+function claude(lines: ClaudeLine[]): Received[] {
+  let held: Settings = {};
+  const told = (next: Partial<Record<SettingKey, string | null>>): Received[] =>
+    SETTINGS.filter((key) => key in next).flatMap((key) => {
+      const value = next[key] === "default" ? undefined : (next[key] ?? undefined);
+      if (value === held[key]) return [];
+      held = { ...held, [key]: value };
+      return [{ what: "setting", key }];
+    });
+  const openedWith = new Map<number, string[]>();
+  const option = (pid: number, name: string) =>
+    openedWith
+      .get(pid)
+      ?.find((word) => word.startsWith(`${name}=`))
+      ?.slice(name.length + 1);
+  return lines.flatMap(({ pid, start, line }): Received[] => {
+    if (start) openedWith.set(pid, start.args);
+    const request = line?.request;
+    // Only the first `initialize` of a process names hooks.
+    if (request?.hooks) {
+      const settings = {
+        model: option(pid, "--model"),
+        effort: option(pid, "--effort"),
+        permission: option(pid, "--permission-mode"),
+      };
+      return [...told(settings), { what: "open" }];
+    }
+    switch (request?.subtype) {
+      case "interrupt":
+        return [{ what: "interrupt" }];
+      case "set_model":
+        return told({ model: request.model });
+      case "set_permission_mode":
+        return told({ permission: request.mode });
+      case "apply_flag_settings":
+        // It carries other settings of the tool too.
+        return "effortLevel" in request.settings! ? told({ effort: request.settings.effortLevel }) : [];
+    }
+    if (line?.type === "control_response") return line.response?.response?.behavior ? [{ what: "answer" }] : [];
+    if (line?.type !== "user") return [];
+    const text = line.message!.content[0]!.text;
+    // Not an instruction: Devbox compacts the context with it.
+    if (text === "/compact") return [];
+    // A text that begins with `/` is never sent as one.
+    return [{ what: line.priority === "next" ? "steer" : "instruct", text, command: text.startsWith("/") }];
+  });
+}
+
 export const CHAT_TOOLS: ChatTool[] = [
   {
     name: "synthetic",
@@ -185,6 +255,25 @@ export const CHAT_TOOLS: ChatTool[] = [
       writeFileSync(join(stack.codexHome, "fake.json"), JSON.stringify({ skills: COMMANDS, models: CODEX_MODELS })),
     received: (stack, folder) =>
       linesOf<CodexLine>(join(stack.codexHome, "fake-received.jsonl"), folder).flatMap(codex),
+  },
+  {
+    name: "claude",
+    profile: "Claude Fake",
+    slashText: true,
+    settings: {
+      first: CLAUDE_MODELS[0],
+      second: CLAUDE_MODELS[1],
+      refused: REFUSES,
+      refusedBy: "setting",
+      narrow: "실행 전에 묻기",
+      wide: "파일 수정 허용",
+    },
+    prepare: (stack) =>
+      writeFileSync(
+        join(stack.claudeHome, "fake.json"),
+        JSON.stringify({ words: true, commands: COMMANDS, models: CLAUDE_MODELS }),
+      ),
+    received: (stack, folder) => claude(linesOf<ClaudeLine>(join(stack.claudeHome, "fake-received.jsonl"), folder)),
   },
 ];
 

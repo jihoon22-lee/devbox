@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { at, box, expectHit, expectReach, inside } from "./boxes";
-import { pressAllow } from "./chatScreen";
+import { pressAllow, toEnd } from "./chatScreen";
 import { startChat, useWords } from "./measure";
 import { expect, type Stack, showScale, test } from "./support";
 
@@ -118,6 +118,13 @@ test("a conversation keeps its parts in the smallest window and in half a pane",
       const [field, button] = [await box(composer), await box(send)];
       expect(button.y, "[전송 예약] under the composer").toBeGreaterThanOrEqual(field.y + field.height - 0.5);
       if (low) {
+        // Leave the end deliberately. The way back must not cover a button as it scrolls into view.
+        await list.press("Home");
+        const end = toEnd(page);
+        await expect(end).toBeVisible();
+        await expectHit(end, "[맨 아래로]");
+        const view = await box(list);
+        expect((await box(end)).y, "[맨 아래로] below the messages").toBeGreaterThanOrEqual(view.y + view.height - 0.5);
         // The list is lower than the card: it scrolls to what does not fit.
         for (const [lines, draft] of Object.entries({ "one line": "한 줄", "three lines": "한 줄\n두 줄\n세 줄" })) {
           await composer.fill(draft);
@@ -125,6 +132,10 @@ test("a conversation keeps its parts in the smallest window and in half a pane",
             await expectReach(card.getByRole("button", { name, exact: true }), `[${name}] over a draft of ${lines}`);
         }
         await composer.fill("");
+        // Scrolling to the answers can itself resume following. Leave the end again to test the way back.
+        await list.press("Home");
+        await end.click();
+        await expect(list).toHaveAttribute("data-following", "true");
       } else {
         const [words, ask] = [await box(chat.getByText(/^답을 기다리는 요청/)), await box(request)];
         expect(ask.y, "[요청 보기] under its words").toBeGreaterThanOrEqual(words.y + words.height - 0.5);
@@ -151,6 +162,7 @@ test("a conversation keeps its parts in the smallest window and in half a pane",
 
   await composer.focus();
   await page.keyboard.press("Shift+Tab");
+  await expect(request).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(answers).toBeFocused();
   await page.keyboard.press("Tab");

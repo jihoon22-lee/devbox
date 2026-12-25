@@ -77,6 +77,8 @@ test("the first row of a conversation can be the oldest request", async () => {
 });
 
 test("with the head of the card in view a press goes to its answers, and no button gets the focus", async () => {
+  // The last pixel of the card is in view. [맨 아래로] takes no room inside the list.
+  sized.view.height = 400;
   await mount([3]);
   const { scrollTop } = list();
   await press();

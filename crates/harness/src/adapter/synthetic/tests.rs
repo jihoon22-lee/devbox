@@ -22,6 +22,7 @@ pub(super) fn open(folder: &Path) -> Open {
         trust: FolderSettings::NotAsked,
         shown: Vec::new(),
         unsettled: Vec::new(),
+        ignored: Vec::new(),
         client: "0.0.0".into(),
     }
 }
@@ -321,6 +322,7 @@ fn every_event_comes_in_as_a_line() {
         ),
         (
             Event::Work(Some(vec![ChatWork {
+                subagent: false,
                 id: s("w"),
                 command: s("c"),
                 turn: None,
@@ -333,6 +335,7 @@ fn every_event_comes_in_as_a_line() {
         ),
         (
             Event::Work(Some(vec![ChatWork {
+                subagent: false,
                 id: s("w"),
                 command: s("c"),
                 turn: None,
@@ -346,6 +349,7 @@ fn every_event_comes_in_as_a_line() {
         (Event::Work(None), event("work", Value::Null)),
         (
             Event::Features(ChatFeatures {
+                stops_subagents: false,
                 steer: true,
                 compact: false,
                 slash_text: true,

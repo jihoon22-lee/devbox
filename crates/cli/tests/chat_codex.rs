@@ -12,26 +12,7 @@ use std::time::{Duration, Instant};
 use support::chat::*;
 use support::codex::*;
 use support::hosts::gone;
-
-/// The kind and the text of each item, oldest first.
-async fn said(client: &Client, id: &str) -> Vec<(String, String)> {
-    let part = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    let items = items(client, id).await;
-    items
-        .iter()
-        .map(|item| {
-            let body = &item["body"];
-            (part(&body["kind"]), part(&body["text"]))
-        })
-        .collect()
-}
-
-fn exchange(asked: &str, answered: &str) -> Vec<(String, String)> {
-    vec![
-        ("user".into(), asked.into()),
-        ("answer".into(), answered.into()),
-    ]
-}
+use support::shown::*;
 
 async fn accepted_by_codex(codex: &Codex) {
     codex
@@ -73,19 +54,6 @@ async fn a_codex_conversation_survives_a_daemon_restart() {
     })
     .await;
     assert_eq!(task["attention"]["seq"], 2, "{task}");
-}
-
-/// The open card of a request, once it is there.
-async fn card(client: &Client, id: &str) -> Value {
-    let open =
-        |item: &Value| item["body"]["kind"] == "request" && item["body"]["state"]["type"] == "open";
-    let items = items_when(client, id, |items| items.iter().any(open)).await;
-    items.into_iter().find(|item| open(item)).expect("card")
-}
-
-fn response(id: &str, card: &Value, choice: &str) -> Value {
-    json!({"id":id,"generation":1,"request":card["body"]["id"],"shown":card["shown"],
-        "answer":{"type":"choice","choice":choice}})
 }
 
 /// The replies Codex got to what it asked.

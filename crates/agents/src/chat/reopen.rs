@@ -107,6 +107,8 @@ impl AgentsService {
     pub async fn reopen(&self, p: ReopenChat) -> Result<AgentTask> {
         let (id, generation, why) = (p.id.clone(), p.generation, p.why());
         let (stop_running, confirmed) = (p.stop_running, p.confirmed.clone());
+        // The actor that did the first check can leave before the hold.
+        let trust = p.trust.clone();
         let opened = self
             .chats
             .ask(&id, |reply| ActorMessage::Reopen { request: p, reply })
@@ -126,7 +128,7 @@ impl AgentsService {
             }
             .into());
         }
-        held.reopen(why).await?;
+        held.reopen(why, trust).await?;
         self.get(&id).await
     }
 }
