@@ -21,7 +21,7 @@ use crate::{
 };
 use devbox_core::log::place_only;
 use devbox_harness::{
-    adapter::{self, Adapter, Input, Tool, Write},
+    adapter::{Adapter, Input, Tool, Write},
     client::{ConnectError, Hello, HostClient, HostTarget},
     wire::{ToHost, WireError},
 };
@@ -193,9 +193,7 @@ impl Actor {
             .as_ref()
             .ok()
             .and_then(|(_, hello)| process_of(hello.host_pid));
-        let family = crate::profile::resolve(&self.svc.profiles, &task.profile)
-            .and_then(|profile| crate::profile::chat_family(&profile));
-        let tool = family.map(adapter::tool);
+        let tool = crate::reserve::named_tool(&chat.record.tool);
         let loaded = match (tool, &chat.adapter) {
             (Some(tool), Some(saved)) => {
                 let _place = place_only();

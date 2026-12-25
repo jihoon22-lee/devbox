@@ -15,7 +15,7 @@ use crate::{
     service::{AgentsService, Result},
 };
 use devbox_harness::{
-    adapter::{self, Tool, TurnBy},
+    adapter::{Tool, TurnBy},
     client::own_uid,
 };
 use devbox_protocol::{Fail, Internal};
@@ -261,9 +261,7 @@ impl AgentsService {
         let (generation, sending) = (stored.generation, stored.sending);
         let readable = stored.record.is_some();
         let record = stored.record.unwrap_or_default();
-        let tool = crate::profile::resolve(&self.profiles, &task.profile)
-            .and_then(|profile| crate::profile::chat_family(&profile))
-            .map(adapter::tool);
+        let tool = crate::reserve::named_tool(&record.tool);
         let processes = self.processes(&task.id, generation).await;
         let on = record.process == ChatProcess::On;
         let told = !features_of(&record).work || record.work.is_some();

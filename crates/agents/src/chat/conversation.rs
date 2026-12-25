@@ -8,7 +8,7 @@ use super::{
     wire::{ChatApplies, ChatConversation, ChatTurn, PermissionLock},
 };
 use crate::{
-    model::{AgentsError, GetAgent},
+    model::{AgentTask, AgentsError, GetAgent},
     profile::ToolProfile,
     reserve::named_tool,
     service::{AgentsService, Result},
@@ -155,9 +155,22 @@ fn locked_by(offers: &Offers, permissions: &[PermissionChoice]) -> Option<Permis
 }
 
 impl AgentsService {
+    pub(super) fn chat_profile(
+        &self,
+        task: &AgentTask,
+        original: &str,
+    ) -> Result<(ToolProfile, Family)> {
+        let profile = crate::profile::resolve(&self.profiles, &task.profile).ok_or_else(|| {
+            AgentsError::ProfileNotFound {
+                id: task.profile.clone(),
+            }
+        })?;
+        matching(profile, original)
+    }
+
     pub async fn conversation(&self, p: GetAgent) -> Result<ChatConversation> {
         let task = self.get(&p.id).await?;
-        let offers = self.chat_profile(&task).ok();
+        let profile = crate::profile::resolve(&self.profiles, &task.profile);
         let read = move |tx: &Transaction<'_>| {
             let chat = match chats::read(tx, &p.id)? {
                 ReadChat::Found(chat) => *chat,
@@ -178,6 +191,7 @@ impl AgentsService {
                     return Ok(Some(view(chat, Around::default())));
                 }
             };
+            let offers = profile.and_then(|p| matching(p, &chat.record.tool).ok());
             let permissions = permissions(&offers, &chat.record);
             let around = Around {
                 queue: chat_queue(tx, &chat)?,
@@ -191,4 +205,29 @@ impl AgentsService {
         let read = self.db.read(read).await.internal("read conversation")?;
         read.ok_or_else(|| AgentsError::NotChat {}.into())
     }
+}
+
+/// Only the family recorded at admission can give this host instructions.
+fn matching(profile: ToolProfile, original: &str) -> Result<(ToolProfile, Family)> {
+    let family = crate::profile::chat_family(&profile);
+    if let Some(family) = family
+        && crate::reserve::tool_name(family) == original
+    {
+        return Ok((profile, family));
+    }
+    let label = |name: &str| match name {
+        "opencode" => "OpenCode".to_owned(),
+        "antigravity" => "Antigravity".to_owned(),
+        "claude" => "Claude Code".to_owned(),
+        "codex" => "Codex".to_owned(),
+        _ => name.to_owned(),
+    };
+    let current = family.map_or(profile.label, |family| {
+        label(&crate::reserve::tool_name(family))
+    });
+    Err(AgentsError::ChatToolChanged {
+        original: label(original),
+        current,
+    }
+    .into())
 }

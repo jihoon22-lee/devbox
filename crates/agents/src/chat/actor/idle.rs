@@ -111,10 +111,13 @@ impl Actor {
     }
 
     async fn may_rest(&mut self, running: &StillRunning, limit: Duration) -> Result<bool> {
-        let (ReadChat::Found(chat), _) = self.stored_chat().await? else {
+        let (ReadChat::Found(chat), task) = self.stored_chat().await? else {
             return Ok(false);
         };
-        if chat.record.process != ChatProcess::On || chat.record.failure.is_some() {
+        if chat.record.process != ChatProcess::On
+            || chat.record.failure.is_some()
+            || self.svc.chat_profile(&task, &chat.record.tool).is_err()
+        {
             return Ok(false);
         }
         let id = self.id.clone();

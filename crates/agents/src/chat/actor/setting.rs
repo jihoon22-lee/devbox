@@ -30,7 +30,10 @@ impl Actor {
         held: bool,
     ) -> Result<bool> {
         let (chat, task) = self.row().await?;
-        let offered = permissions(&self.svc.chat_profile(&task).ok(), &chat.record);
+        let offered = permissions(
+            &Some(self.svc.chat_profile(&task, &chat.record.tool)?),
+            &chat.record,
+        );
         let answer = request.trust.take();
         let permission = match &request.change {
             SettingChange::Set {

@@ -222,3 +222,59 @@ fn a_command_that_sets_the_same_variable_takes_the_choice_away() {
         assert_eq!(error.kind(), ErrorKind::InvalidInput, "{command}");
     }
 }
+
+#[test]
+fn redirected_files_are_checked_each_time() {
+    let (_keep, root) = root();
+    let folder = root.join("repo/sub");
+    fs::create_dir_all(&folder).expect("test fixture");
+    write(&root, "repo/.git/HEAD", "ref: refs/heads/main");
+    write(&root, "repo/sub/ignored", "{}");
+    let var = |name: &str| match name {
+        "OPENCODE_CONFIG" => Some("ignored".into()),
+        "OPENCODE_CONFIG_DIR" => Some("../custom".into()),
+        _ => None,
+    };
+    let place = Place {
+        folder: &folder,
+        home: &root,
+        var: &var,
+        command: "env OPENCODE_CONFIG='my file' opencode",
+    };
+    let scan = || trust_files(&place).expect("test fixture").files;
+    assert!(scan().is_empty());
+    write(&folder, "my file", "{}");
+    assert_eq!(scan(), [folder.join("my file")]);
+    write(&root, "repo/custom/plugin/x.js", "");
+    assert_eq!(
+        scan(),
+        [root.join("repo/custom/plugin/x.js"), folder.join("my file")]
+    );
+}
+
+#[test]
+fn redirects_follow_links_and_reject_an_uncertain_destination() {
+    let (_keep, root) = root();
+    write(&root, "repo/custom/opencode.json", "{}");
+    write(&root, "external/own.json", "{}");
+    symlink(root.join("repo/custom"), root.join("external/link")).expect("test fixture");
+    symlink("/proc/self/cwd", root.join("external/process")).expect("test fixture");
+    let scan = |command| {
+        trust_files(&Place {
+            folder: &root.join("repo"),
+            home: &root.join("external"),
+            command,
+            var: &no_variable,
+        })
+    };
+    let files = scan("OPENCODE_CONFIG_DIR=$HOME/link OPENCODE_CONFIG=$HOME/own.json opencode")
+        .expect("test fixture");
+    assert_eq!(files.files, [root.join("repo/custom/opencode.json")]);
+    assert!(!files.without);
+    assert_eq!(
+        scan("OPENCODE_CONFIG_DIR=$HOME/process opencode")
+            .expect_err("unsafe path")
+            .kind(),
+        ErrorKind::InvalidInput
+    );
+}

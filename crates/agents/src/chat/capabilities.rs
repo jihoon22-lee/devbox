@@ -184,6 +184,23 @@ impl AgentsService {
             let message = CHAINED.to_owned();
             return Ok(ChatSupport::Terminal { message });
         }
+        if family == Family::OpenCode {
+            let folder = self.paths.data_dir.join("agent-probe");
+            let home = self.paths.home.clone();
+            let command = profile.command.clone();
+            let until = tokio::time::Instant::now() + self.opening_limit();
+            let checked = super::launch::call_tool(until, move || {
+                let place = super::launch::place(&folder, &home, &command);
+                adapter::opencode::check_locations(&place)
+            })
+            .await;
+            if !matches!(checked, Ok(Ok(()))) {
+                return Ok(ChatSupport::Terminal {
+                    message: "OpenCode 설정 경로를 확인할 수 없어 터미널에서만 시작할 수 있습니다."
+                        .into(),
+                });
+            }
+        }
         // A tool installed or updated a moment ago is looked up again.
         if let (true, Some(program)) = (p.fresh, program_of(&profile.command)) {
             let path = std::env::var_os("PATH").unwrap_or_default();

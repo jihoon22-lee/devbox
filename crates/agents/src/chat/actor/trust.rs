@@ -53,12 +53,12 @@ impl Actor {
         answer: Option<TrustAnswer>,
         ask_again: bool,
     ) -> Result<UsedTrust> {
-        let (_, task) = self.row().await?;
+        let (chat, task) = self.row().await?;
         let work = work_folder(&task).await?;
         let trust = self
             .svc
             .task_trust(
-                &task,
+                (&task, &chat.record.tool),
                 Path::new(&work),
                 permission,
                 answer,

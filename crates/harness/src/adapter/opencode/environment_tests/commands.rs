@@ -243,3 +243,58 @@ fn content_for(root: &Path, command: &str, own: Option<&str>, trust: FolderSetti
     assert_eq!(variables[0].0, CONTENT, "{command}");
     serde_json::from_str(&variables[0].1).expect("JSON")
 }
+
+#[test]
+fn inherited_flags_leave_the_home_rule_out() {
+    let (_keep, root) = root();
+    write(&root, "home/opencode.json", RULED);
+    let folder = root.join("home/p");
+    fs::create_dir_all(&folder).expect("test fixture");
+    for flag in [
+        "OPENCODE_CONFIG_PROJECT_DISABLE",
+        "OPENCODE_DISABLE_PROJECT_CONFIG",
+    ] {
+        let place = Place {
+            folder: &folder,
+            home: &root.join("home"),
+            var: &|key| (key == flag).then(|| "1".into()),
+            command: "opencode",
+        };
+        let vars = environment_in(
+            &root.join("etc"),
+            &place,
+            &Open {
+                trust: FolderSettings::NotAsked,
+                ..Open::default()
+            },
+        )
+        .expect("test fixture");
+        assert!(vars.iter().any(|(key, _)| *key == CONTENT), "{flag}");
+    }
+}
+
+#[test]
+fn command_values_override_inherited_flags_and_the_new_name_wins() {
+    let (_keep, root) = root();
+    write(&root, "home/opencode.json", RULED);
+    let folder = root.join("home/p");
+    fs::create_dir_all(&folder).expect("test fixture");
+    let place = Place {
+        folder: &folder,
+        home: &root.join("home"),
+        var: &|name| name.contains("DISABLE").then(|| "1".into()),
+        command: "OPENCODE_CONFIG_PROJECT_DISABLE=0 opencode",
+    };
+    assert!(
+        environment_in(
+            &root.join("etc"),
+            &place,
+            &Open {
+                trust: FolderSettings::NotAsked,
+                ..Open::default()
+            }
+        )
+        .expect("test fixture")
+        .is_empty()
+    );
+}

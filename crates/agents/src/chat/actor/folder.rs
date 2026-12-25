@@ -35,12 +35,17 @@ impl Actor {
     /// Whether the open tool finds what it was opened with. What cannot be read is something
     /// else.
     async fn finds_the_same(&mut self, open: &Open) -> bool {
-        let Ok(task) = self.svc.get(&self.id).await else {
+        let Ok((chat, task)) = self.row().await else {
             return false;
         };
-        let looked = self
-            .svc
-            .task_trust(&task, &open.folder, None, None, false, false);
+        let looked = self.svc.task_trust(
+            (&task, &chat.record.tool),
+            &open.folder,
+            None,
+            None,
+            false,
+            false,
+        );
         let used = looked.await.and_then(|trust| Ok(trust.used()?));
         used.is_ok_and(|(used, _)| used.is_of(open))
     }
@@ -121,6 +126,8 @@ impl Actor {
     /// A compaction is a turn that nothing is stored of before it is written, so it is not held
     /// back but refused.
     pub(super) async fn compact(&mut self, request: CompactChat) -> Result<()> {
+        let (chat, task) = self.row().await?;
+        self.svc.chat_profile(&task, &chat.record.tool)?;
         let open = self.link.as_ref().filter(|link| {
             link.generation == request.generation && link.tool.reads_folder_again(&link.open)
         });

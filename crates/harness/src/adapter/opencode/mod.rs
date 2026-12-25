@@ -16,7 +16,7 @@ mod own_tests;
 mod trust_tests;
 
 pub use environment::environment;
-pub use trust::files as trust_files;
+pub use trust::{MOVED, check_locations, files as trust_files};
 
 use crate::adapter::acp::{
     self, Asked, AvailableCommand, Call, Child, ErrorReply, Holds, Initialized, NotTaken, Part,

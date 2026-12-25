@@ -182,8 +182,8 @@ fn split(command: &str) -> Option<Vec<Word>> {
 pub struct Invocation<'a> {
     /// The original command through its program, with quoting and assignments intact.
     pub prefix: &'a str,
-    /// Names assigned before the program, including assignments passed to env.
-    pub assignments: Vec<String>,
+    /// Literal assignments in order, including assignments passed to env.
+    pub assignments: Vec<(String, String)>,
     pub words: Vec<String>,
     pub unresolved: bool,
 }
@@ -192,9 +192,15 @@ pub struct Invocation<'a> {
 pub fn invocation<'a>(command: &'a str, home: Option<&Path>) -> Option<Invocation<'a>> {
     let mut words = split(command)?.into_iter().peekable();
     let mut assignments = Vec::new();
+    let mut assigned_home = home.map(Path::to_owned);
     while let Some(word) = words.next_if(|word| word.assignment) {
-        assignments.push(word.text.split_once('=')?.0.to_owned());
         word.check_assignment()?;
+        let expanded = word.expanded(assigned_home.as_deref())?;
+        let (key, value) = expanded.split_once('=')?;
+        if key == "HOME" && home.is_some() {
+            assigned_home = Some(value.into());
+        }
+        assignments.push((key.to_owned(), value.to_owned()));
     }
     loop {
         match words.peek()?.program()? {
@@ -204,7 +210,10 @@ pub fn invocation<'a>(command: &'a str, home: Option<&Path>) -> Option<Invocatio
                     words.next_if(|word| !word.text.starts_with('-') && word.text.contains('='))
                 {
                     word.check_assignment()?;
-                    assignments.push(word.text.split_once('=')?.0.to_owned());
+                    // Arguments to env are expanded before any assignments take effect.
+                    let expanded = word.expanded(home)?;
+                    let (key, value) = expanded.split_once('=')?;
+                    assignments.push((key.to_owned(), value.to_owned()));
                 }
             }
             "exec" | "command" => {

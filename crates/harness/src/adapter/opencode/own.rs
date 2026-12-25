@@ -186,25 +186,31 @@ pub(super) fn agent_files(folder: &Path) -> bool {
     })
 }
 
-/// The folder of the user's own settings, which every conversation reads.
-fn own_folder(place: &Place<'_>) -> PathBuf {
-    let var = |name: &str| (place.var)(name).filter(|value| !value.is_empty());
-    let folder = var("OPENCODE_CONFIG_DIR").map_or_else(
-        || {
-            var("XDG_CONFIG_HOME")
-                .map_or_else(|| place.home.join(".config"), PathBuf::from)
-                .join("opencode")
-        },
-        PathBuf::from,
-    );
-    // A relative path of a variable counts from where the tool is started.
-    place.folder.join(folder)
+/// The configuration directory and the optional settings file, as seen by the child.
+pub(super) fn locations(place: &Place<'_>) -> (PathBuf, Option<PathBuf>) {
+    let var = |name| {
+        super::command::effective(place, name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    let config = var("OPENCODE_CONFIG_DIR").unwrap_or_else(|| {
+        var("XDG_CONFIG_HOME")
+            .unwrap_or_else(|| {
+                let home = var("HOME").unwrap_or_else(|| place.home.to_owned());
+                home.join(".config")
+            })
+            .join("opencode")
+    });
+    (
+        place.folder.join(config),
+        var("OPENCODE_CONFIG").map(|path| place.folder.join(path)),
+    )
 }
 
 /// An agent file of the user's own settings is for one of [`AGENTS`], or cannot be looked at. What
 /// it forbids is not read.
 pub(super) fn built_in_files(place: &Place<'_>) -> bool {
-    let own = own_folder(place);
+    let (own, _) = locations(place);
     let mut folders = AGENT_FOLDERS.iter().map(|name| own.join(name));
     folders.any(|folder| for_built_in(&folder, 0).unwrap_or(true))
 }
@@ -266,8 +272,7 @@ fn for_built_in(folder: &Path, depth: usize) -> io::Result<bool> {
 /// reads them. `every` adds those below home although the project is left out, so that what they
 /// forbid is not lost with them.
 pub(super) fn files(place: &Place<'_>, open: &Open, every: bool) -> Vec<PathBuf> {
-    let config = own_folder(place);
-    let named = (place.var)("OPENCODE_CONFIG").filter(|value| !value.is_empty());
+    let (config, named) = locations(place);
     let mut project = Vec::new();
     if every || open.trust != FolderSettings::Without {
         for folder in below_home(place) {
@@ -288,10 +293,8 @@ pub(super) fn files(place: &Place<'_>, open: &Open, every: bool) -> Vec<PathBuf>
     SETTINGS
         .iter()
         .map(|name| config.join(name))
-        .chain(named.map(PathBuf::from))
+        .chain(named)
         .chain(project)
-        // A relative path of a variable counts from where the tool is started.
-        .map(|file| place.folder.join(file))
         .collect()
 }
 
@@ -301,7 +304,7 @@ pub(super) fn says_what_is_asked(system: &Path, place: &Place<'_>, open: &Open) 
         .and_then(|text| object(text.to_str()?))
         .is_some_and(|config| says(&config));
     // A command that leaves the project out drops the same files as `Without` does.
-    let left_out = super::command::start(place.command).project;
+    let left_out = super::command::project_disabled(place);
     let mut read = open.clone();
     if left_out {
         read.trust = FolderSettings::Without;

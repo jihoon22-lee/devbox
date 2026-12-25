@@ -333,3 +333,8 @@ test("uncertain tool lookup and damaged service records say what could not be ch
   expect(messageFor("runtime.run_unreadable", { id: "damaged" }).title).toContain("damaged");
   expect(messageFor("runtime.run_unreadable").title).not.toContain("undefined");
 });
+
+test("a changed profile names both tools and how to continue", () => {
+  const { title } = messageFor("agents.chat_tool_changed", { original: "Antigravity", current: "OpenCode" });
+  expect(title).toMatch(/Antigravity.*OpenCode.*프로필을 되돌리거나 새 작업/);
+});

@@ -3,10 +3,12 @@
 
 use super::command::start;
 use super::home;
+use crate::adapter::checkout::{Seen, repository_root, seen, through_proc};
 use crate::adapter::found::Found;
 use crate::adapter::{Place, TrustFiles};
 use std::fs;
 use std::io;
+use std::path::{Path, PathBuf};
 
 /// Of `.opencode`: what is directly in them is run, or changes what an agent may do.
 pub(super) const FOLDERS: [&str; 10] = [
@@ -40,17 +42,11 @@ pub fn files(place: &Place<'_>) -> io::Result<TrustFiles> {
             found.file(level.join(name))?;
         }
         let own = level.join(".opencode");
-        if !found.enter(&own)? {
-            continue;
-        }
-        for name in SETTINGS.into_iter().chain(["package.json"]) {
-            found.file(own.join(name))?;
-        }
-        for name in FOLDERS {
-            found.entries(&own.join(name))?;
-        }
+        directory(&mut found, &own)?;
     }
-    let note = note(place);
+    let redirected =
+        redirects(place, &mut found).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let note = redirected.then_some(MOVED).or_else(|| note(place));
     Ok(TrustFiles {
         unresolved: Vec::new(),
         ask_each_time: false,
@@ -58,4 +54,88 @@ pub fn files(place: &Place<'_>) -> io::Result<TrustFiles> {
         without: note.is_none(),
         note: note.map(str::to_owned),
     })
+}
+
+pub const MOVED: &str =
+    "OpenCode가 이 폴더의 설정을 직접 읽도록 지정되어 있어 설정을 빼고 시작할 수 없습니다.";
+
+fn directory(found: &mut Found, path: &Path) -> io::Result<()> {
+    if found.enter(path)? {
+        for name in SETTINGS.into_iter().chain(["package.json"]) {
+            found.file(path.join(name))?;
+        }
+        for name in FOLDERS {
+            found.entries(&path.join(name))?;
+        }
+    }
+    Ok(())
+}
+
+/// Follow existing components, including links into a checkout from outside it.
+/// Missing files may appear between turns. Dangling links and process-relative paths
+/// cannot be resolved on behalf of the child.
+fn resolved(path: &Path) -> io::Result<PathBuf> {
+    let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
+    if !path.is_absolute() || path.to_str().is_none() || through_proc(path)? {
+        return Err(invalid());
+    }
+    // Resolve the longest existing prefix. A missing suffix is still checked again
+    // on each scan, so a new file or symlink there cannot escape a later question.
+    for prefix in path.ancestors() {
+        match seen(prefix)? {
+            Seen::There => {
+                let mut resolved = fs::canonicalize(prefix)?;
+                for part in path
+                    .strip_prefix(prefix)
+                    .map_err(|_| invalid())?
+                    .components()
+                {
+                    match part {
+                        std::path::Component::ParentDir => {
+                            resolved.pop();
+                        }
+                        std::path::Component::Normal(name) => resolved.push(name),
+                        _ => return Err(invalid()),
+                    }
+                }
+                return Ok(resolved);
+            }
+            Seen::Unsure => return Err(invalid()),
+            Seen::Absent => {}
+        }
+    }
+    Err(invalid())
+}
+
+/// Before a probe, relative locations are based on its own working folder.
+pub fn check_locations(place: &Place<'_>) -> io::Result<()> {
+    let (config, named) = super::own::locations(place);
+    for path in [Some(config), named].into_iter().flatten() {
+        resolved(&path)?;
+    }
+    Ok(())
+}
+
+fn redirects(place: &Place<'_>, found: &mut Found) -> io::Result<bool> {
+    let (config, named) = super::own::locations(place);
+    let config = (config != place.home.join(".config/opencode")).then_some(config);
+    if config.is_none() && named.is_none() {
+        return Ok(false);
+    }
+    let root = repository_root(place.folder)?.unwrap_or(place.folder);
+    let mut redirected = false;
+    for (path, dir) in [(config, true), (named, false)] {
+        let Some(path) = path else { continue };
+        let path = resolved(&path)?;
+        if !path.starts_with(root) {
+            continue;
+        }
+        redirected = true;
+        if dir {
+            directory(found, &path)?;
+        } else {
+            found.file(path)?;
+        }
+    }
+    Ok(redirected)
 }

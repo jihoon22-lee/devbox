@@ -264,6 +264,7 @@ async fn stopped_for_trust(f: &Fixture) -> tempfile::TempDir {
     f.write("a", |_, chat, task| {
         chat.record.process = ChatProcess::Off;
         chat.record.paused = Some(PauseReason::Trust);
+        chat.record.tool = "synthetic".into();
         task.profile = "synth".into();
         task.location = TaskLocation::Directory;
         Ok(())
@@ -339,7 +340,8 @@ async fn a_stopping_daemon_still_starts_a_tool_that_has_opened_before() {
 async fn a_change_that_cannot_open_is_still_answered() {
     let f = Fixture::new();
     let _folder = conversation(&f).await;
-    f.write("a", |_, chat, _| {
+    f.write("a", |_, chat, task| {
+        task.profile = "synth".into();
         chat.record = running();
         changed(&mut chat.record, SettingKey::Permission, Some("wide"));
         Ok(())

@@ -233,6 +233,7 @@ impl Actor {
             let generation = chat.generation;
             return Err(AgentsError::ChatChanged { generation }.into());
         }
+        self.svc.chat_profile(&task, &chat.record.tool)?;
         let standing = self.standing(&chat, &task).await?;
         may_open(why, &standing, now_ms())?;
         work_folder(&task).await?;

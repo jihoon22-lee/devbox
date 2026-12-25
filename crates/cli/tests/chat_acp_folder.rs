@@ -417,3 +417,28 @@ async fn a_restart_does_not_send_what_was_held_back() {
     accepted_as(&acp.chat, "next").await;
     assert_eq!(acp.told(), ["hi", "next"]);
 }
+
+#[tokio::test]
+async fn redirected_settings_are_in_the_question_and_the_next_look() {
+    for present in [true, false] {
+        let mut acp = AcpChat::new(OPENCODE);
+        acp.profile("OPENCODE_CONFIG=local.json opencode");
+        acp.chat.daemon.launch();
+        let client = acp.chat.daemon.client().await;
+        let mut request = acp.request("hi");
+        request["profile"] = json!("other");
+        if present {
+            put(&acp.chat.folder, "local.json");
+            let question = asked(&client, "agents.start", request).await;
+            assert_eq!(question["files"], json!(["local.json"]));
+            assert_eq!(question["without"], false);
+            assert!(acp.starts().is_empty());
+        } else {
+            let id = start(&client, request).await;
+            state(&client, &id, "idle").await;
+            put(&acp.chat.folder, "local.json");
+            submit(&client, &id, "next", "send").await;
+            held_back(&acp, &client, &id, "next").await;
+        }
+    }
+}

@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     command_path::{ResolvedCommand, end_reaches, program_of, tool_path},
-    model::{AgentTask, AgentsError},
+    model::AgentTask,
     profile::ToolProfile,
     reserve::program_name,
     service::{AgentsService, Result, now_ms},
@@ -306,19 +306,6 @@ pub(super) fn take_back(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::R
 }
 
 impl AgentsService {
-    pub(super) fn chat_profile(&self, task: &AgentTask) -> Result<(ToolProfile, Family)> {
-        let profile = crate::profile::resolve(&self.profiles, &task.profile).ok_or_else(|| {
-            AgentsError::ProfileNotFound {
-                id: task.profile.clone(),
-            }
-        })?;
-        let family =
-            crate::profile::chat_family(&profile).ok_or_else(|| AgentsError::ChatUnsupported {
-                tool: profile.label.clone(),
-            })?;
-        Ok((profile, family))
-    }
-
     /// Works out the values of the opening, writes the start file and starts the host.
     pub(super) async fn launch(
         &self,
@@ -380,7 +367,7 @@ impl AgentsService {
     ) -> std::result::Result<StartFile, LaunchError> {
         let (id, generation) = (task.id.as_str(), chat.generation);
         let (profile, family) = self
-            .chat_profile(task)
+            .chat_profile(task, &chat.record.tool)
             .map_err(|_| LaunchError::refused())?;
         // The profile may have changed since the start was admitted.
         if ends_elsewhere(family, &profile.command) {

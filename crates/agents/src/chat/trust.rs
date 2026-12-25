@@ -328,7 +328,10 @@ impl AgentsService {
         // of its many callers one would forget it.
         if let Some(chosen) = open.permission {
             let offered = tool.permissions(settings, &shown, open.command);
-            if !offered.iter().any(|choice| choice.value == chosen) {
+            if open.family == Family::OpenCode
+                && found.files.note.as_deref() == Some(adapter::opencode::MOVED)
+                || !offered.iter().any(|choice| choice.value == chosen)
+            {
                 return Ok(Trust::NotKept);
             }
         }
@@ -357,6 +360,12 @@ impl AgentsService {
         let look = move || Found::look(tool, &work, &owner, &home, &command);
         let (folder, kind) = match call_tool(until, look).await {
             Ok(Ok(found)) => return Ok(found),
+            Ok(Err(unread))
+                if open.family == Family::OpenCode
+                    && unread.kind == io::ErrorKind::InvalidInput =>
+            {
+                return Err(AgentsError::ChatSettingsPath {}.into());
+            }
             Ok(Err(unread)) => (unread.folder, format!("{:?}", unread.kind)),
             Err(error) => (open.work.to_owned(), format!("{error:?}")),
         };
@@ -370,14 +379,14 @@ impl AgentsService {
     /// The same for the tool of a stored task that would be opened in `work`.
     pub(super) async fn task_trust(
         &self,
-        task: &AgentTask,
+        (task, original): (&AgentTask, &str),
         work: &Path,
         permission: Option<&str>,
         answer: Option<TrustAnswer>,
         ask_again: bool,
         last: bool,
     ) -> Result<Trust> {
-        let (profile, family) = self.chat_profile(task)?;
+        let (profile, family) = self.chat_profile(task, original)?;
         // A changed profile must not cost the user a running conversation.
         if super::launch::ends_elsewhere(family, &profile.command) {
             return Err(AgentsError::ChatUnsupported {
@@ -433,7 +442,14 @@ impl AgentsService {
             LaunchError::refused()
         };
         let trust = self
-            .task_trust(task, work, permission, once, false, true)
+            .task_trust(
+                (task, &chat.record.tool),
+                work,
+                permission,
+                once,
+                false,
+                true,
+            )
             .await;
         let why = match trust.map_err(failed)? {
             Trust::Ready {

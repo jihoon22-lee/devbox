@@ -286,3 +286,77 @@ async fn a_changed_command_cannot_move_the_conversation_or_run_a_launcher() {
         assert_eq!(conversation(&client, &id).await["generation"], 1);
     }
 }
+
+#[tokio::test]
+async fn a_changed_family_keeps_the_original_host_and_queue() {
+    let mut acp = AcpChat::new(ANTIGRAVITY);
+    acp.profile("agy");
+    acp.chat.daemon.launch();
+    let client = acp.chat.daemon.client().await;
+    let mut request = acp.request("hi");
+    request["profile"] = json!("other");
+    let id = start(&client, request).await;
+    state(&client, &id, "idle").await;
+    let hosts = acp.chat.hosts();
+    let rows = acp.chat.rows().await;
+    drop(client);
+    acp.chat.terminate(PATIENCE).await;
+    acp.tool = OPENCODE;
+    acp.profile("opencode");
+    let path = acp.chat.folder.join(ANTIGRAVITY.file);
+    std::fs::create_dir_all(path.parent().expect("test fixture")).expect("test fixture");
+    std::fs::write(path, "{}").expect("test fixture");
+    acp.chat.relaunch();
+    let client = acp.chat.daemon.client().await;
+    on_in(&client, &id, 1).await;
+    let change = configuration(&client, &id, set("model", json!("new")), json!({})).await;
+    for (method, params) in [
+        (
+            "agents.submit",
+            submission(&id, "more", text("more"), "send"),
+        ),
+        (
+            "agents.submit",
+            submission(&id, "later", text("later"), "queue"),
+        ),
+        ("agents.configure", change),
+        (
+            "agents.reopen",
+            json!({"id":id,"generation":1,"askAgain":true}),
+        ),
+    ] {
+        let (code, detail) = refused(&client, method, params).await;
+        assert_eq!(code, "agents.chat_tool_changed");
+        assert_eq!(
+            detail,
+            json!({"original":"Antigravity","current":"OpenCode"})
+        );
+    }
+    assert_eq!(acp.chat.rows().await, rows);
+    assert_eq!(acp.chat.hosts(), hosts);
+    assert_eq!(acp.got("session/prompt").len(), 1);
+    assert_eq!(conversation(&client, &id).await["permissions"], json!([]));
+}
+
+#[tokio::test]
+async fn an_ambiguous_config_is_terminal_only_before_the_probe() {
+    let mut acp = AcpChat::new(OPENCODE);
+    acp.profile("OPENCODE_CONFIG_DIR=/proc/self/cwd opencode");
+    acp.chat.daemon.launch();
+    let client = acp.chat.daemon.client().await;
+    let answer = ask(&client, "other").await;
+    assert_eq!(answer["state"], "terminal");
+    assert!(
+        answer["message"]
+            .as_str()
+            .expect("test fixture")
+            .contains("설정 경로")
+    );
+    let mut request = acp.request("hi");
+    request["profile"] = json!("other");
+    assert_eq!(
+        refused(&client, "agents.start", request).await.0,
+        "agents.chat_settings_path"
+    );
+    assert!(acp.starts().is_empty());
+}

@@ -115,14 +115,11 @@ struct Went {
 /// What may go out with a write.
 struct Out {
     steer: Option<Command>,
-    /// The task is being ended.
     held: bool,
-    /// What runs right before the first instruction of a generation.
     baseline: Option<Vec<(i32, u64)>>,
 }
 
 impl AgentsService {
-    /// Gives the adapter `steer`, or else what `next_step` names, within the write that stores it.
     fn send_next(
         &self,
         id: &str,
@@ -133,6 +130,9 @@ impl AgentsService {
         out: Out,
     ) -> rusqlite::Result<Went> {
         let mut went = Went::default();
+        if self.chat_profile(task, &chat.record.tool).is_err() {
+            return Ok(went);
+        }
         let command = match out.steer {
             Some(command) => command,
             None => match decide(tx, chat, task, out.held)? {

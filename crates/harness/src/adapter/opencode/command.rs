@@ -31,7 +31,7 @@ pub(super) fn start(command: &str) -> Start {
     let Some(line) = crate::profile::invocation(command, None) else {
         return Start::default();
     };
-    let sets = |name: &str| line.assignments.iter().any(|key| key == name);
+    let sets = |name: &str| line.assignments.iter().any(|(key, _)| key == name);
     Start {
         itself: line.words[0].rsplit('/').next() == Some("opencode")
             && !line.unresolved
@@ -39,4 +39,26 @@ pub(super) fn start(command: &str) -> Start {
         content: sets(CONTENT),
         project: sets(DISABLE_PROJECT) || sets(PROJECT_DISABLE),
     }
+}
+
+/// The command overrides what the child inherits, including an explicit empty value.
+pub(super) fn effective(
+    place: &crate::adapter::Place<'_>,
+    key: &str,
+) -> Option<std::ffi::OsString> {
+    let line = crate::profile::invocation(place.command, Some(place.home));
+    line.and_then(|line| {
+        line.assignments
+            .into_iter()
+            .rev()
+            .find(|(name, _)| name == key)
+    })
+    .map(|(_, value)| value.into())
+    .or_else(|| (place.var)(key))
+}
+
+pub(super) fn project_disabled(place: &crate::adapter::Place<'_>) -> bool {
+    effective(place, PROJECT_DISABLE)
+        .or_else(|| effective(place, DISABLE_PROJECT))
+        .is_some_and(|value| !matches!(value.to_str(), Some("0" | "false")))
 }

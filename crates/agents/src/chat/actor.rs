@@ -299,7 +299,9 @@ impl Actor {
     }
 
     async fn features(&mut self) -> Result<ChatFeatures> {
-        Ok(features_of(&self.row().await?.0.record))
+        let (chat, task) = self.row().await?;
+        self.svc.chat_profile(&task, &chat.record.tool)?;
+        Ok(features_of(&chat.record))
     }
 
     /// A task that closed while its conversation was held takes nothing any more. While a process
@@ -513,15 +515,13 @@ impl Actor {
                 return self.again();
             }
         };
-        let family = crate::profile::resolve(&self.svc.profiles, &task.profile)
-            .and_then(|profile| crate::profile::chat_family(&profile));
-        let (Some(family), Some(_)) = (family, &chat.record.open) else {
+        let tool = crate::reserve::named_tool(&chat.record.tool);
+        let (Some(tool), Some(_)) = (tool, &chat.record.open) else {
             // Nothing could speak to this host, so the start is taken back.
             return self
                 .start_failed(target.generation, LaunchError::NoAnswer)
                 .await;
         };
-        let tool = adapter::tool(family);
         self.go_on(connected, &hello, chat, &task, tool, None).await;
     }
 

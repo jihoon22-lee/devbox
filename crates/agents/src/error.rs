@@ -22,6 +22,8 @@ domain_error! {
         ChatTask {} = "agents.chat_task",
         // The profile cannot be started as a conversation. `tool` is its label.
         ChatUnsupported { tool: String } = "agents.chat_unsupported",
+        ChatSettingsPath {} = "agents.chat_settings_path",
+        ChatToolChanged { original: String, current: String } = "agents.chat_tool_changed",
         // The conversation was opened again since the window read it.
         ChatChanged { generation: u32 } = "agents.chat_changed",
         // The tool ended and is not connected.
