@@ -41,6 +41,8 @@ export interface Draft {
 }
 
 const NAME = "devbox.agentDrafts";
+/** The value last taken from or successfully written to the shared store. */
+const synchronized = new Map<string, string>();
 /** The drafts this window is composing (Korean input) in a text box right now. */
 export const composingDrafts = new Set<string>();
 
@@ -179,7 +181,12 @@ export const useDrafts = create<
       name: NAME,
       // Only `store` writes: all that this window holds would put back old texts of the other tasks.
       storage: { ...kept, setItem: () => {} },
-      merge: (saved, current) => ({ ...current, ...draftsIn(saved) }),
+      merge: (saved, current) => {
+        const drafts = draftsIn(saved);
+        synchronized.clear();
+        for (const [id, value] of Object.entries(drafts.text)) synchronized.set(id, value);
+        return { ...current, ...drafts };
+      },
     },
   ),
 );
@@ -200,8 +207,18 @@ function filled<T>(all: Record<string, T>, text: Record<string, string>): Record
 /** A reply can arrive before the storage event of a newer edit. */
 export function latestDraft(id: string): string {
   const here = draftOf(id).text;
-  const shared = stored()?.text[id];
-  if (!shared || shared === here || here.startsWith(shared)) return here;
+  let shared: string;
+  try {
+    const raw = localStorage.getItem(NAME);
+    const saved = parsed(raw);
+    if (raw !== null && !saved) return here;
+    shared = saved?.text[id] ?? "";
+  } catch {
+    return here;
+  }
+  const before = synchronized.get(id) ?? "";
+  if (here === before && !composingDrafts.has(id)) return shared;
+  if (!shared || shared === before || here.startsWith(shared)) return here;
   return shared.startsWith(here) ? shared : appendLast(here, shared);
 }
 /** Changes what is stored of one draft and leaves the others as another window may have written them. */
@@ -213,7 +230,12 @@ function store(id: string, { text, marks }: Drafts) {
     text: filled(texts, texts),
     marks: filled(withMark(others.marks, id, marks[id]), texts),
   };
-  void kept.setItem(NAME, { state, version: 0 });
+  try {
+    localStorage.setItem(NAME, JSON.stringify({ state, version: 0 }));
+    synchronized.set(id, state.text[id] ?? "");
+  } catch {
+    // The unsaved local revision still belongs to this window.
+  }
 }
 
 export const storedEdits = () => stored()?.edits ?? {};
@@ -233,6 +255,7 @@ export function draftTasks(): string[] {
 }
 /** Takes away all that was written for these tasks, also an edit. Their records were deleted. */
 export function dropDrafts(tasks: ReadonlySet<string>): void {
+  for (const id of tasks) synchronized.delete(id);
   useDrafts.setState(({ text, marks, revisions, added }) => ({
     text: omit(text, tasks),
     marks: omit(marks, tasks),
@@ -276,6 +299,7 @@ window.addEventListener("storage", (event) => {
     if (was === value && sameMark(before.marks[id], mark)) continue;
     const held = text[id] ?? "";
     if (held !== was || composingDrafts.has(id) || (held === value && sameMark(marks[id], mark))) continue;
+    synchronized.set(id, value);
     next.text[id] = value;
     next.marks = withMark(next.marks, id, mark);
     next.revisions[id] = (revisions[id] ?? 0) + 1;

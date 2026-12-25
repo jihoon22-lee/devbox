@@ -7,12 +7,14 @@ import { useParts, wasDeleted } from "../chat/parts/parts";
 import { codeOf, HIDDEN } from "../chat/unseen";
 import { latestDraft, useDrafts } from "../detail/drafts";
 import { instructionOf } from "../quotes/quote";
+import { moreWriting } from "./moveWriting";
 import s from "./Past.module.css";
 import { permissionName } from "./terminalRights";
 
 interface Notice {
   id: string;
   text: string;
+  extra: string;
   permission: string;
 }
 export const useMoves = create<{ notices: Notice[] }>(() => ({ notices: [] }));
@@ -28,8 +30,9 @@ export function receiveMove(
     : uncarriedPermission
       ? `${permissionName(chat, uncarriedPermission)} 권한을 터미널에 넘기지 못했습니다.`
       : "";
-  if (text || permission)
-    useMoves.setState(({ notices }) => ({ notices: [...notices, { id: task.id, text, permission }] }));
+  const extra = moreWriting(task.id).join("\n\n");
+  if (text || permission || extra)
+    useMoves.setState(({ notices }) => ({ notices: [...notices, { id: task.id, text, permission, extra }] }));
   if (wasDeleted(task.id)) return;
   useParts.getState().change(task.id, ({ quotes }) => {
     const before = latestDraft(task.id);
@@ -47,7 +50,7 @@ function MoveNotice({ notice }: { notice: Notice }) {
     if (busy) return;
     setBusy(true);
     try {
-      await navigator.clipboard.writeText(notice.text);
+      await navigator.clipboard.writeText([notice.text, notice.extra].filter(Boolean).join("\n\n"));
       close();
     } catch {
       setBusy(false);
@@ -57,10 +60,20 @@ function MoveNotice({ notice }: { notice: Notice }) {
   return (
     <section aria-label="터미널로 옮긴 결과">
       {notice.permission && <p>{notice.permission}</p>}
-      {notice.text && (
+      {(notice.text || notice.extra) && (
         <>
-          <p>취소한 전송 예약</p>
-          <pre>{notice.text.replace(HIDDEN, (char) => codeOf(char.codePointAt(0)!))}</pre>
+          {notice.text && (
+            <>
+              <p>취소한 전송 예약</p>
+              <pre>{notice.text.replace(HIDDEN, (char) => codeOf(char.codePointAt(0)!))}</pre>
+            </>
+          )}
+          {notice.extra && (
+            <>
+              <p>옮기는 동안 고쳤거나 전달을 확인하지 못한 글입니다. 다시 보내기 전에 확인하세요.</p>
+              <pre>{notice.extra.replace(HIDDEN, (char) => codeOf(char.codePointAt(0)!))}</pre>
+            </>
+          )}
           {failed && <p role="alert">글을 복사하지 못했습니다.</p>}
           <Button size="sm" aria-disabled={busy || undefined} onClick={() => void copy()}>
             {busy ? "복사하는 중…" : failed ? "다시 시도" : "복사"}

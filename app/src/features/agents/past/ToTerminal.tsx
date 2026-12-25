@@ -1,5 +1,5 @@
-import { useRef, useState } from "react";
-import type { ChatConversation, PastReason } from "../../../rpc/gen/rpc";
+import { useEffect, useRef, useState } from "react";
+import type { ChatConversation, PastReason, TerminalPlan } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
 import { useRpcMutation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
@@ -13,15 +13,16 @@ import { useEditLocked } from "../chat/queueEditing";
 import { asRpcError } from "../chat/submission";
 import { shown } from "../chat/unseen";
 import { useAskFirst } from "../chat/useAskFirst";
-import { useConversation, usePositions } from "../chat/useFeed";
+import { useConversation } from "../chat/useFeed";
 import { useAgentResult } from "../detail/data";
 import type { AgentTask } from "../model";
 import { useAgentsUi } from "../ui";
 import { pastText, toolName } from "./carryText";
 import { receiveMove } from "./MoveNotices";
+import { visitQueue, writingProblem } from "./moveWriting";
 import { terminalRights } from "./terminalRights";
 
-function blocked(chat: ChatConversation, used: boolean) {
+function blocked(chat: ChatConversation, plan?: TerminalPlan) {
   if (
     chat.turn ||
     chat.stopping !== null ||
@@ -32,8 +33,8 @@ function blocked(chat: ChatConversation, used: boolean) {
   )
     return "답변이 끝난 뒤에 옮길 수 있습니다.";
   if (chat.requests.length) return "떠 있는 요청에 답한 뒤에 옮길 수 있습니다.";
-  if (chat.queue.items.some((i) => i.state === "unknown")) return "지시가 전달됐는지 확인한 뒤에 옮길 수 있습니다.";
-  if (!used) return "첫 지시를 보낸 뒤에 옮길 수 있습니다.";
+  if (!plan) return "터미널 시작 명령을 확인하는 중…";
+  if (!plan.used) return "첫 지시를 보낸 뒤에 옮길 수 있습니다.";
 }
 
 function counts(chat: ChatConversation) {
@@ -49,7 +50,12 @@ function counts(chat: ChatConversation) {
 export function ToTerminal({ feed, task, onMoved }: { feed: Feed; task: AgentTask; onMoved?: () => void }) {
   const { key: paneKey } = usePane();
   const chat = useConversation(feed);
-  const positions = usePositions(feed);
+  const [plan, setPlan] = useState<TerminalPlan>();
+  const [planError, setPlanError] = useState("");
+  const [changed, setChanged] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [, refreshWriting] = useState(0);
+  const sequence = useRef(0);
   const edit = useEditLocked(task.id);
   const pending = useParts(({ parts }) => parts[task.id]?.pending.length);
   useParts(({ parts }) => parts[task.id]?.images.length);
@@ -57,15 +63,36 @@ export function ToTerminal({ feed, task, onMoved }: { feed: Feed; task: AgentTas
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
-  const { state } = useRpcSession();
+  const { state, client } = useRpcSession();
   const apply = useAgentResult();
   const move = useRpcMutation("agents.to_terminal");
   const ask = useAskFirst();
+  const load = async () => {
+    const mine = ++sequence.current;
+    setPlan(undefined);
+    setPlanError("");
+    try {
+      const next = await client.call("agents.terminal_plan", { id: task.id });
+      if (mine === sequence.current) setPlan(next);
+    } catch (cause) {
+      const error = asRpcError(cause);
+      if (mine === sequence.current) setPlanError(shown(messageText(error.code, error.detail, error.diagnosticId)));
+    }
+  };
+  useEffect(() => {
+    if (!menu && !open) return;
+    const changed = (event: StorageEvent) => {
+      if (!event.key || ["devbox.agentDrafts", "devbox.chatSubmits"].includes(event.key)) refreshWriting((n) => n + 1);
+    };
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, [menu, open]);
   if (!chat || chat.tool.startsWith("registered:")) return null;
 
-  const used = !!task.continues || feed.edges().older || positions.some((at) => feed.row(at)?.body.kind === "user");
+  const writing = menu || open ? writingProblem(chat) : undefined;
   const reason =
-    blocked(chat, used) ??
+    writing ??
+    (planError || blocked(chat, plan)) ??
     (pending
       ? "그림을 올린 뒤에 옮길 수 있습니다."
       : edit
@@ -75,9 +102,8 @@ export function ToTerminal({ feed, task, onMoved }: { feed: Feed; task: AgentTas
           : undefined);
   const { count, images } = counts(chat);
   const tool = toolName(chat.tool);
-  const rights = terminalRights(chat);
   const submit = async () => {
-    if (reason || sending.current || composing()) return;
+    if (reason || sending.current || composing() || !plan) return;
     const stayed = startedHere();
     sending.current = true;
     setBusy(true);
@@ -85,18 +111,27 @@ export function ToTerminal({ feed, task, onMoved }: { feed: Feed; task: AgentTas
     try {
       const result = await ask.run("터미널로 옮기기", (answers) => {
         const now = feed.conversation();
+        if (now && writingProblem(now)) {
+          refreshWriting((n) => n + 1);
+          return Promise.resolve(undefined);
+        }
         if (
           !now ||
           now.generation !== chat.generation ||
-          blocked(now, used) ||
-          rights !== terminalRights(now) ||
+          blocked(now, plan) ||
           count !== counts(now).count ||
           images !== counts(now).images
         ) {
           setFailure("대화가 바뀌었습니다. 다시 확인하세요.");
           return Promise.resolve(undefined);
         }
-        return move.mutateAsync({ id: task.id, generation: chat.generation, stopRunning: false, ...answers });
+        return move.mutateAsync({
+          id: task.id,
+          generation: plan.generation,
+          plan: plan.plan,
+          stopRunning: false,
+          ...answers,
+        });
       });
       if (!result) return;
       receiveMove(chat, result);
@@ -109,6 +144,11 @@ export function ToTerminal({ feed, task, onMoved }: { feed: Feed; task: AgentTas
       }
     } catch (cause) {
       const error = asRpcError(cause);
+      if (error.code === "agents.state_changed" || error.code === "agents.chat_changed") {
+        setChanged(true);
+        await load();
+        return;
+      }
       setFailure(
         error.code === "agents.past_unavailable"
           ? pastText((error.detail as { reason: PastReason }).reason, tool)
@@ -122,9 +162,22 @@ export function ToTerminal({ feed, task, onMoved }: { feed: Feed; task: AgentTas
   const close = () => {
     if (!sending.current && !composing()) setOpen(false);
   };
+  const go = () => {
+    if (!busy && !composing()) {
+      setOpen(false);
+      visitQueue(task.id);
+    }
+  };
   return (
     <>
       <Menu
+        onOpenChange={(value) => {
+          setMenu(value);
+          if (value) {
+            setChanged(false);
+            void load();
+          }
+        }}
         trigger={
           <Button
             size="sm"
@@ -149,6 +202,8 @@ export function ToTerminal({ feed, task, onMoved }: { feed: Feed; task: AgentTas
               }
             },
           },
+          ...(writing ? [{ label: "예약 목록으로 가기", afterClose: true, onSelect: go }] : []),
+          ...(planError ? [{ label: "다시 시도", stay: true, onSelect: () => void load() }] : []),
         ]}
       />
       {open && (
@@ -171,7 +226,25 @@ export function ToTerminal({ feed, task, onMoved }: { feed: Feed; task: AgentTas
             {tool}를 끝내고 같은 대화를 터미널에서 엽니다. 이 작업은 터미널 작업이 됩니다. 터미널에서는 모델과 권한이
             여기서 고른 것과 다를 수 있습니다.
           </p>
-          <p>{rights}</p>
+          {changed && <p role="alert">대화 설정이 바뀌었습니다. 다시 확인하세요.</p>}
+          {plan && (
+            <>
+              <p>{terminalRights(chat, plan)}</p>
+              {plan.rights.map((name) => (
+                <p key={name}>
+                  프로필의 명령에 든 <code>{shown(name)}</code>도 터미널에서 적용됩니다.
+                </p>
+              ))}
+              {!!plan.rights.length && <p>프로필의 선택지가 위 권한보다 우선할 수 있습니다.</p>}
+              {!plan.rightsKnown && <p>프로필의 명령이 어떤 권한을 주는지 모두 확인하지 못했습니다.</p>}
+            </>
+          )}
+          {planError && <Button onClick={() => void load()}>다시 시도</Button>}
+          {writing && (
+            <Button aria-disabled={busy || undefined} onClick={go}>
+              예약 목록으로 가기
+            </Button>
+          )}
           {chat.tool === "omp" && (
             <p>
               omp는 터미널에서 이 폴더의 omp 설정을 묻지 않고 쓰고, 따로 정해 두지 않았으면 명령도 묻지 않고 실행합니다.

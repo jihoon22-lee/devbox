@@ -38,8 +38,24 @@ afterEach(() => {
 });
 const move = "터미널로 옮기기";
 const button = (name: string) => screen.getByRole("button", { name });
-async function ask() {
+async function ask(
+  wire: Pick<import("../../projects/test-wire").ProjectWire, "requests" | "reply">,
+  chosenPermission?: string,
+) {
   fireEvent.keyDown(await screen.findByRole("button", { name: "대화 메뉴" }), { key: "Enter" });
+  await waitFor(() => expect(wire.requests("agents.terminal_plan")).toHaveLength(1));
+  await act(async () =>
+    wire.reply("agents.terminal_plan", {
+      used: true,
+      plan: "first",
+      generation: 1,
+      settingsVersion: 0,
+      rights: [],
+      rightsKnown: true,
+      chosenPermission,
+      uncarriedPermission: chosenPermission,
+    }),
+  );
   fireEvent.click(await screen.findByRole("menuitem", { name: /터미널에서 계속/ }));
   await screen.findByText("이 대화를 터미널로 옮길까요?");
 }
@@ -53,7 +69,7 @@ test("the shell is asked for focus and a failed copy keeps the returned words", 
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   await act(async () => void openTarget({ kind: "agent", id: "going" }));
   await screen.findByText("처음");
-  await ask();
+  await ask(wire);
   fireEvent.click(button(move));
   await waitFor(() => expect(wire.requests("agents.to_terminal")).toHaveLength(1));
   const moved = { ...task("going"), wasChat: true };
@@ -78,7 +94,7 @@ test("a late move leaves its words even after deletion", async () => {
     chosen: { permission: "ask" },
     permissions: [{ value: "ask", label: "실행 전에 묻기", note: "" }],
   });
-  await ask();
+  await ask(wire, "ask");
   expect(screen.getByRole("dialog")).toHaveTextContent("실행 전에 묻기");
   fireEvent.click(button(move));
   await waitFor(() => expect(wire.requests("agents.to_terminal")).toHaveLength(1));

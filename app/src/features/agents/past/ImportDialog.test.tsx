@@ -159,6 +159,33 @@ test.each(["antigravity", "codex", "opencode"])("antigravity_is_confirmed_before
   await waitFor(() => expect(onClose).toHaveBeenCalled());
 });
 
+test("the selected Antigravity row alone is read after a yes", async () => {
+  const { wire } = await mount("antigravity");
+  await find(wire, { ...page, alone: true, items: [entry, { ...entry, id: "chosen-exact" }] });
+  fireEvent.click(button(/chosen-e/));
+  fireEvent.click(button("가져오기"));
+  expect(wire.requests(read)).toHaveLength(0);
+  fireEvent.click(button("돌고 있지 않습니다. 가져오기"));
+  await waitFor(() => expect(wire.requests(read)).toHaveLength(1));
+  expect(wire.request(read).params).toMatchObject({ conversation: "chosen-exact", alone: true });
+});
+test("a sign-in refusal offers the retry named in its text", async () => {
+  const { wire } = await mount();
+  await find(wire);
+  change("대화 ID", "old");
+  fireEvent.click(button("가져오기"));
+  await waitFor(() => expect(wire.requests(read)).toHaveLength(1));
+  await act(async () =>
+    wire.deliver({
+      type: "response",
+      id: wire.request(read).id,
+      error: { code: "agents.import_refused", detail: { reason: "signIn" } },
+    }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent("[다시 확인]");
+  fireEvent.click(button("다시 확인"));
+  await waitFor(() => expect(wire.requests(read)).toHaveLength(2));
+});
 test.each(["claude", "codex", "opencode", "antigravity"])("the_loss_is_named_for_the_tool", (tool) => {
   render(<AloneDialog tool={tool} onAnswer={vi.fn()} />);
   expect(screen.getByRole("dialog")).toHaveTextContent(

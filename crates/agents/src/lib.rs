@@ -23,7 +23,7 @@ pub use actions::AgentTestSpec;
 pub use chat::idle::ConversationSettings;
 pub use chat::images::{AttachPiece, AttachState, AttachmentData, GetAttachment, ImageRefusal};
 pub use chat::model::*;
-pub use chat::to_terminal::{MovedToTerminal, ToTerminal};
+pub use chat::to_terminal::{MovedToTerminal, TerminalPlan, ToTerminal};
 pub use chat::turn_changes::{GetTurnChanges, TurnChanges, TurnFile, TurnStep};
 pub use chat::wire::*;
 pub use close::CloseAgent;
@@ -129,6 +129,7 @@ method!(pub AgentsConversation = "agents.conversation", query, GetAgent => ChatC
 method!(pub AgentsConfigure = "agents.configure", mutation, ConfigureChat => ChatConversation, AgentsError);
 method!(pub AgentsCompact = "agents.compact", mutation, CompactChat => devbox_protocol::Done, AgentsError);
 method!(pub AgentsCapabilities = "agents.capabilities", query, GetCapabilities => ChatSupport, AgentsError);
+method!(pub AgentsTerminalPlan = "agents.terminal_plan", query, GetAgent => TerminalPlan, AgentsError);
 method!(pub AgentsToTerminal = "agents.to_terminal", mutation, ToTerminal => MovedToTerminal, AgentsError);
 method!(pub AgentsAttach = "agents.attach", mutation, AttachPiece => AttachState, AgentsError);
 method!(pub AgentsAttachment = "agents.attachment", query, GetAttachment => AttachmentData, AgentsError);
@@ -188,6 +189,7 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsConfigure>();
     e.method::<AgentsCompact>();
     e.method::<AgentsCapabilities>();
+    e.method::<AgentsTerminalPlan>();
     e.method::<AgentsToTerminal>();
     e.method::<AgentsAttach>();
     e.method::<AgentsAttachment>();

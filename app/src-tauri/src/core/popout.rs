@@ -94,6 +94,13 @@ pub fn allows_popout_create(caller_label: &str, kind: &Kind) -> bool {
     false
 }
 
+/// Only the injected agent window may close itself.
+pub fn allows_agent_close(caller_label: &str) -> bool {
+    caller_label
+        .strip_prefix("popout-agent-")
+        .is_some_and(|id| !id.is_empty())
+}
+
 /// Restricts `open_external` and `open_file_location` to main and agent detail popouts.
 pub fn allows_external(caller_label: &str) -> bool {
     caller_label == "main" || caller_label.starts_with("popout-agent-")
@@ -198,6 +205,28 @@ mod tests {
         assert!(!allows_popout_title("main"));
         assert!(!allows_popout_title("capture"));
     }
+    #[test]
+    fn only_an_agent_popout_can_close_itself() {
+        assert!(allows_agent_close("popout-agent-1234"));
+        for label in [
+            "main",
+            "capture",
+            "popout-agents-grid-main",
+            "popout-code-1234",
+            "popout-terminal-1234",
+            "popout-note-1234",
+            "popout-agent-",
+        ] {
+            assert!(!allows_agent_close(label));
+        }
+        let source = include_str!("../platform/popout.rs")
+            .split_whitespace()
+            .collect::<String>();
+        assert!(source.contains("fnagent_popout_close(window:WebviewWindow)"));
+        assert!(source.contains("allows_agent_close(window.label())"));
+        assert!(source.contains("window.close()"));
+    }
+
     #[test]
     fn reused_popouts_never_enter_destructive_initialization() {
         let popout = include_str!("../platform/popout.rs");

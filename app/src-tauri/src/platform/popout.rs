@@ -1,8 +1,20 @@
 use crate::core::{
     connection::IpcError,
-    popout::{Kind, allows_popout_create, allows_popout_title, sanitize_popout_title},
+    popout::{
+        Kind, allows_agent_close, allows_popout_create, allows_popout_title, sanitize_popout_title,
+    },
 };
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+#[tauri::command]
+pub fn agent_popout_close(window: WebviewWindow) -> Result<(), IpcError> {
+    if !allows_agent_close(window.label()) {
+        return Err(IpcError::new("이 창에서는 작업 창을 닫을 수 없습니다"));
+    }
+    window
+        .close()
+        .map_err(|_| IpcError::new("작업 창을 닫지 못했습니다"))
+}
+
 #[tauri::command]
 pub fn popout_set_title(window: WebviewWindow, title: String) -> Result<(), IpcError> {
     if !allows_popout_title(window.label()) {

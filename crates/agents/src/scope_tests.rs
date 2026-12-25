@@ -169,6 +169,11 @@ fn a_move_waits_for_the_end_of_every_scope() {
         let result = svc
             .to_terminal(crate::chat::to_terminal::ToTerminal {
                 id: TASK.into(),
+                plan: svc
+                    .terminal_plan(crate::GetAgent { id: TASK.into() })
+                    .await
+                    .expect("terminal plan")
+                    .plan,
                 generation: 1,
                 stop_running: true,
                 confirmed: Some("1:".into()),

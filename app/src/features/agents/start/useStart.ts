@@ -28,6 +28,8 @@ function clearSent(sent: StartDraft) {
 }
 
 interface Form {
+  ownsDraft(): boolean;
+  source: ReturnType<typeof useStartForm>["source"];
   onHeld?(id: string): void;
   record: ReturnType<typeof useStartForm>["record"];
   /** Whether what was written in the form can be sent. */
@@ -38,7 +40,11 @@ interface Form {
  * The only way a new task starts. The tool, the way and the values it gives the form to show are the
  * ones it sends.
  */
-export function useStart(draft: StartDraft, onStarted: (task: AgentTask) => void, { record, valid, onHeld }: Form) {
+export function useStart(
+  draft: StartDraft,
+  onStarted: (task: AgentTask) => void,
+  { record, valid, onHeld, ownsDraft, source }: Form,
+) {
   const session = useRpcSession();
   const earlier = useEarlier(draft);
   const [confirm, setConfirm] = useState(false);
@@ -70,7 +76,11 @@ export function useStart(draft: StartDraft, onStarted: (task: AgentTask) => void
   const inFlight = useRef(false);
   // A request that may have arrived is sent again also when its project was removed since.
   const again = removed && !!draft.sent;
-  const placed = rules ? (!!project && !projects.isError) || again : kind !== "directory" || draft.path !== "";
+  const placed = draft.past
+    ? !!source.data && !source.error && source.data.profile === profile?.id
+    : rules
+      ? (!!project && !projects.isError) || again
+      : kind !== "directory" || draft.path !== "";
   const ready =
     !changedTool &&
     (!draft.past || !!earlier.chat) &&
@@ -84,8 +94,8 @@ export function useStart(draft: StartDraft, onStarted: (task: AgentTask) => void
     if (inFlight.current || !ready || !profile) return;
     const { mode, settings } = way;
     if (way.asking || !mode) return waiting.hold();
-    if (draft.past && composing()) return;
-    if (draft.past?.alone && !alone) return setConfirm(true);
+    if (draft.past && (composing() || !ownsDraft())) return;
+    if (draft.past && (draft.past.alone || source.data?.imported) && !alone) return setConfirm(true);
     inFlight.current = true;
     // What is sent is what is stored, so the same draft sends the same request again. A link to a
     // project the list no longer has is dropped, but not from a request that may have arrived.
@@ -116,7 +126,13 @@ export function useStart(draft: StartDraft, onStarted: (task: AgentTask) => void
       };
       const task = await ask.run(
         "시작",
-        (answers) => sendAs(record, mode, settings, () => create.mutateAsync({ ...request, ...answers })),
+        (answers) =>
+          sendAs(
+            (patch) => record(patch, sent.requestId),
+            mode,
+            settings,
+            () => create.mutateAsync({ ...request, ...answers }),
+          ),
         sent.kind === "worktree" ? {} : undefined,
       );
       if (!task) return;
@@ -170,6 +186,7 @@ export function useStart(draft: StartDraft, onStarted: (task: AgentTask) => void
   return {
     start,
     earlier,
+    source,
     changedTool,
     offline: session.state !== "ready",
     pending: create.isPending || waiting.held,

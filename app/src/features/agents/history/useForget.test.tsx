@@ -12,6 +12,7 @@ import { forgetWindow, outAs, returning, returns, submission } from "../chat/sub
 import { answerRows, openFeed, rpcWrapper } from "../chat/testing";
 import { draftOf, storedEdits, useDrafts } from "../detail/drafts";
 import { useSeen } from "../detail/seen";
+import { useStartDraft } from "../start/startDraft";
 import { task } from "../test-fixtures";
 import { renderAgents, settle } from "../test-panes";
 import { useAgentsUi } from "../ui";
@@ -67,6 +68,30 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+test("deletion while offline detaches a saved continuation without losing user text", async () => {
+  useStartDraft.getState().save({
+    kind: "directory",
+    requestId: "r",
+    title: "내 제목",
+    prompt: "내 지시",
+    past: { task: "offline" },
+    path: "",
+    projectId: null,
+    branch: null,
+    baseBranch: "",
+    profile: "codex",
+    chosen: { codex: { model: "source-model" } },
+  });
+  const { wire, asked } = mount();
+  await asked(1);
+  expect(wire.request("agents.deleted").params).toEqual({ ids: ["offline"] });
+  await act(async () => wire.reply("agents.deleted", { ids: ["offline"] }));
+  const draft = useStartDraft.getState().draft;
+  expect(draft).toMatchObject({ title: "내 제목", prompt: "내 지시", kind: "directory", path: "", profile: null });
+  expect(stored("devbox.startDraft")).not.toMatch(/offline|source-model|past/);
+  useStartDraft.getState().clear();
 });
 
 function mount() {

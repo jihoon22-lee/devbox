@@ -239,7 +239,7 @@ impl Place {
     }
 
     pub(super) async fn moves(&self, id: &str) -> Result<MovedToTerminal> {
-        self.f.svc.to_terminal(asked(id)).await
+        self.f.svc.to_terminal(asked(&self.f.svc, id).await?).await
     }
 
     pub(super) async fn binding(&self, id: &str) -> Binding {
@@ -366,13 +366,15 @@ impl Place {
     }
 }
 
-pub(super) fn asked(id: &str) -> ToTerminal {
-    ToTerminal {
+pub(super) async fn asked(svc: &crate::AgentsService, id: &str) -> Result<ToTerminal> {
+    let plan = svc.terminal_plan(GetAgent { id: id.into() }).await?.plan;
+    Ok(ToTerminal {
+        plan,
         id: id.into(),
         generation: 1,
         stop_running: false,
         confirmed: None,
-    }
+    })
 }
 
 pub(super) fn held(answer: AgentsError) -> (String, String) {

@@ -245,7 +245,10 @@ async fn a_move_ends_the_host_and_opens_one_terminal() {
     for (method, params) in [
         ("agents.submit", submission(&id, "x", text("x"), "queue")),
         ("agents.reopen", json!({"id":id,"generation":1})),
-        ("agents.to_terminal", to_terminal(&id)),
+        (
+            "agents.to_terminal",
+            json!({"id":id,"generation":1,"plan":"old","stopRunning":false}),
+        ),
     ] {
         let (code, _) = refused(&client, method, params).await;
         assert_eq!(code, "agents.not_chat", "{method}");
@@ -262,7 +265,12 @@ async fn a_move_ends_the_host_and_opens_one_terminal() {
     let id = start_with(&client, &own.request("하나"), "use").await;
     answers(&client, &id).await;
     let before = (stored(&own.chat, &id).await, own.chat.hosts(), own.tools());
-    let refusal = refused(&client, "agents.to_terminal", to_terminal(&id)).await;
+    let refusal = refused(
+        &client,
+        "agents.to_terminal",
+        to_terminal(&client, &id).await,
+    )
+    .await;
     let expected = ("agents.past_unavailable".into(), json!({"reason":"tool"}));
     assert_eq!(refusal, expected);
     let after = (stored(&own.chat, &id).await, own.chat.hosts(), own.tools());
@@ -306,7 +314,7 @@ async fn in_turn(chat: &Chat, id: &str, stops: bool) -> Value {
 /// The user has said yes to everything that may be asked, and the conversation stays as it is.
 async fn is_not_cut(chat: &Chat, client: &Client, id: &str, code: &str) {
     let before = (stored(chat, id).await, chat.hosts(), chat.tools());
-    let mut params = to_terminal(id);
+    let mut params = to_terminal(client, id).await;
     params["stopRunning"] = json!(true);
     params["confirmed"] = json!("anything");
     let refusal = refused(client, "agents.to_terminal", params).await;
@@ -360,16 +368,40 @@ async fn left_work_is_named_before_a_move_ends_it() {
     let client = chat.daemon.client().await;
     let id = answered(&client, chat.request("go")).await;
     let server = chat.spawned()[0];
-    let (code, left) = refused(&client, "agents.to_terminal", to_terminal(&id)).await;
+    let (code, left) = refused(
+        &client,
+        "agents.to_terminal",
+        to_terminal(&client, &id).await,
+    )
+    .await;
     assert_eq!(code, "agents.work_running");
     assert_eq!(left["items"], json!(["sleep 300"]));
+    assert!(support::hosts::alive(server) && !chat.hosts().is_empty());
+    // The work dialog was open while the other window changed settings, without a new generation.
+    let stale = confirmed(
+        &client,
+        "agents.to_terminal",
+        to_terminal(&client, &id).await,
+    )
+    .await;
+    let other = chat.daemon.client().await;
+    let model = support::settings::set("model", json!("m2"));
+    let changed = support::settings::configure(&other, &id, model, json!({})).await;
+    assert_eq!(changed["generation"], stale["generation"]);
+    let (code, _) = refused(&client, "agents.to_terminal", stale).await;
+    assert_eq!(code, "agents.state_changed");
     assert!(support::hosts::alive(server) && !chat.hosts().is_empty());
     // Two that wait go back to the user, in the order in which they would have gone.
     change(&client, &id, json!({"type":"pause"})).await;
     for words in ["two", "three"] {
         submit(&client, &id, words, "queue").await;
     }
-    let yes = confirmed(&client, "agents.to_terminal", to_terminal(&id)).await;
+    let yes = confirmed(
+        &client,
+        "agents.to_terminal",
+        to_terminal(&client, &id).await,
+    )
+    .await;
     let answer = call(&client, "agents.to_terminal", yes).await;
     assert_eq!(answer["withdrawn"], json!([text("two"), text("three")]));
     gone(server).await;

@@ -1,4 +1,4 @@
-import { useCallback, useId, useRef } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import type { PastReason } from "../../rpc/gen/rpc";
 import { messageFor } from "../../rpc/messages";
 import { useRpcQuery } from "../../rpc/query";
@@ -15,7 +15,7 @@ import { pastText, toolName } from "./past/carryText";
 import { permissionName } from "./past/terminalRights";
 import { settingsLine } from "./start/chatMode";
 import { choose, type StartChoice } from "./start/choices";
-import { DraftChoice } from "./start/DraftChoice";
+import { DraftChoice, DraftQuestion } from "./start/DraftChoice";
 import { LocationField } from "./start/LocationField";
 import { ModeField } from "./start/ModeField";
 import { MoreFields, titleProblem } from "./start/MoreFields";
@@ -56,7 +56,10 @@ function NewTaskForm({
   replacing,
 }: Props & { opening: Opening; replacing: boolean }) {
   const uid = useId();
-  const { draft, problem, update, record, reset } = useStartForm(opening, replacing);
+  const { draft, problem, update, record, reset, source, ownsDraft, conflict, resolve } = useStartForm(
+    opening,
+    replacing,
+  );
   const { kind, prompt, title, past } = draft;
   const rules = inProject(kind);
   const instruction = useRef<HTMLTextAreaElement>(null);
@@ -76,11 +79,14 @@ function NewTaskForm({
   };
   const start = useStart(draft, (task) => started(task.id), {
     onHeld: started,
+    source,
+    ownsDraft,
     record,
     valid: !badTitle && !branch.problem,
   });
   const { projects, profiles, project, profile, way, refusal, sending } = start;
   const ime = useRef(false);
+  const [writing, setWriting] = useState(false);
   const { chat: prior } = start.earlier;
   const previous = prior?.chosen.permission && permissionName(prior, prior.chosen.permission);
   const options = profiles.data?.items ?? [];
@@ -180,9 +186,11 @@ function NewTaskForm({
           // A browser submits a form with one text field on Enter. Only [시작] and the keys below start.
           onCompositionStart={() => {
             ime.current = true;
+            setWriting(true);
           }}
           onCompositionEnd={() => {
             ime.current = false;
+            setWriting(false);
           }}
           onSubmit={(event) => event.preventDefault()}
           onKeyDown={(event) => {
@@ -326,6 +334,13 @@ function NewTaskForm({
         </form>
       </Dialog>
       {start.dialogs}
+      {conflict && !writing && (
+        <DraftQuestion
+          onClose={() => resolve("cancel")}
+          keep={() => resolve("keep")}
+          replace={() => resolve("replace")}
+        />
+      )}
     </>
   );
 }

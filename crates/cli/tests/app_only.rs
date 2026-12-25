@@ -103,7 +103,7 @@ async fn only_the_app_searches_and_deletes_past_tasks() {
         "requestId":"r","profile":"pi","folder":"/","conversation":"c","projectId":null
     });
     let days = json!({"days":30});
-    let moves = json!({"id":"past","generation":1,"stopRunning":false});
+    let moves = json!({"id":"past","generation":1,"plan":"old","stopRunning":false});
     let set = json!({"days":30,"expect":null,"count":0});
     for kind in [ClientKind::Cli, ClientKind::Mcp] {
         let other = bounded(Client::connect(&d.socket, kind, &d.instance))
@@ -113,6 +113,7 @@ async fn only_the_app_searches_and_deletes_past_tasks() {
             ("agents.history", &words),
             ("agents.past", &one),
             ("agents.turn_changes", &one),
+            ("agents.terminal_plan", &one),
             ("agents.to_terminal", &moves),
             ("agents.import_candidates", &outside),
             ("agents.import_session", &take),

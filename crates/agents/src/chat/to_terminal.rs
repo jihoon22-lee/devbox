@@ -13,20 +13,21 @@ use crate::{
     actions::can_end,
     events::changed,
     limits::identity,
-    model::{AgentMode, AgentTask, AgentsError},
+    model::{AgentMode, AgentTask, AgentsError, GetAgent},
     past::{PastReason, cli_id, free},
     prepare::{private_dir, private_file},
-    profile::Hooks,
+    profile::{Hooks, ToolProfile},
     reserve::tool_name,
     service::{AgentsService, Result, now_ms},
     state::AgentState,
     store,
     tracker::Binding,
 };
-use devbox_harness::adapter::ChatContent;
+use devbox_harness::adapter::{ChatContent, Family};
 use devbox_protocol::{Fail, Internal};
 use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use ts_rs::TS;
 
@@ -42,6 +43,8 @@ pub struct ToTerminal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub confirmed: Option<String>,
+    // The exact terminal plan that the user confirmed.
+    pub plan: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -108,8 +111,187 @@ fn terminal_permission(record: &ChatRecord) -> Option<(&str, Vec<String>)> {
     Some((confirmed, args))
 }
 
+#[cfg(test)]
 pub(crate) fn permission_args(record: &ChatRecord) -> Option<Vec<String>> {
     terminal_permission(record).map(|(_, args)| args)
+}
+
+/// What will be appended to this profile's command, for both preview and launch.
+pub(crate) fn terminal_command(base: &str, record: &ChatRecord) -> (String, Option<String>) {
+    let mut command = base.to_owned();
+    let permission = terminal_permission(record).map(|(name, words)| {
+        for word in words {
+            command.push(' ');
+            command.push_str(&crate::plan::sh_quote(&word));
+        }
+        name.to_owned()
+    });
+    (command, permission)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalPlan {
+    pub generation: u32,
+    pub settings_version: u32,
+    pub used: bool,
+    pub plan: String,
+    pub rights: Vec<String>,
+    pub rights_known: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub chosen_permission: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub current_permission: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub current_detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub carried_permission: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub uncarried_permission: Option<String>,
+}
+
+/// A tool may keep options the conversation does not ignore. Report only the option
+/// names, including recognizable ones in a command the shell could rewrite.
+fn profile_rights(family: Family, command: &str) -> (Vec<String>, bool) {
+    let ignored = super::capabilities::ignored(family, command);
+    let mut names = Vec::new();
+    let mut add = |name: &str| {
+        let name = name.split(['=', ' ']).next().unwrap_or_default();
+        if name.starts_with('-') && !names.iter().any(|other| other == name) {
+            names.push(name.to_owned());
+        }
+    };
+    if let Some(options) = &ignored {
+        for option in options.iter().filter(|option| option.rights) {
+            add(&option.name);
+        }
+    }
+    let words = crate::command_path::plain_words(command).unwrap_or_else(|| {
+        command
+            .split_whitespace()
+            .map(|word| word.trim_matches(['\'', '"']).to_owned())
+            .collect()
+    });
+    for word in &words {
+        let name = word.split('=').next().unwrap_or_default();
+        if matches!(
+            name,
+            "--dangerously-skip-permissions"
+                | "--allow-dangerously-skip-permissions"
+                | "--permission-mode"
+                | "--permission-prompt-tool"
+                | "--allowedTools"
+                | "--disallowedTools"
+                | "--allowed-tools"
+                | "--disallowed-tools"
+                | "--tools"
+                | "--agent"
+                | "--add-dir"
+                | "--settings"
+                | "--sandbox"
+                | "--approval-mode"
+                | "--auto-approve"
+                | "--yolo"
+                | "--plan-yolo"
+                | "--dangerously-bypass-approvals-and-sandbox"
+                | "--ask-for-approval"
+                | "--full-auto"
+                | "--profile"
+                | "--config"
+        ) || family == Family::Antigravity && name == "--mode"
+        {
+            add(name);
+        } else if family == Family::Codex
+            && ["-s", "-a", "-c", "-p"]
+                .iter()
+                .any(|opt| name.starts_with(opt))
+        {
+            add(&name[..2]);
+        }
+    }
+    (names, ignored.is_some())
+}
+
+fn preview(chat: &ChatRow, profile: &ToolProfile, family: Family) -> Result<TerminalPlan> {
+    let record = &chat.record;
+    if tool_name(family, &profile.id) != record.tool {
+        return Err(AgentsError::PastUnavailable {
+            reason: PastReason::Tool,
+        }
+        .into());
+    }
+    let (command, carried_permission) = terminal_command(&profile.command, record);
+    let (rights, rights_known) = profile_rights(family, &profile.command);
+    let talk = record.conversation.as_ref();
+    let used = talk.is_some_and(|talk| talk.used);
+    let chosen_permission = record.chosen.permission.clone();
+    let uncarried_permission = chosen_permission
+        .clone()
+        .filter(|_| carried_permission.is_none());
+    let reported = record.reported.permission.as_ref();
+    let current_permission = reported
+        .and_then(|p| p.value.clone())
+        .or_else(|| record.carried.as_ref()?.permission.clone());
+    let current_detail = reported
+        .filter(|p| p.value.is_none())
+        .map(|p| p.detail.clone());
+    let generation = chat.generation;
+    let settings_version = record.settings_version;
+    let data = serde_json::to_vec(&(
+        &chat.id,
+        &profile.id,
+        &record.tool,
+        &profile.command,
+        command,
+        talk.map(|t| &t.id),
+        used,
+        generation,
+        settings_version,
+        &chosen_permission,
+        reported,
+        record.carried.as_ref().and_then(|s| s.permission.as_ref()),
+    ))
+    .internal("describe the terminal command")?;
+    let plan = format!("{:x}", Sha256::digest(data));
+    Ok(TerminalPlan {
+        generation,
+        settings_version,
+        used,
+        plan,
+        rights,
+        rights_known,
+        chosen_permission,
+        current_permission,
+        current_detail,
+        carried_permission,
+        uncarried_permission,
+    })
+}
+
+impl AgentsService {
+    /// Reading the plan never starts the tool. Even an unused conversation has an answer.
+    pub async fn terminal_plan(&self, p: GetAgent) -> Result<TerminalPlan> {
+        let task = self.get(&p.id).await?;
+        takes_input(&task)?;
+        let chat = self
+            .db
+            .read(move |tx| chats::read(tx, &p.id))
+            .await
+            .internal("read the terminal plan")?;
+        match chat {
+            ReadChat::Found(chat) => {
+                let (profile, family) = self.chat_profile(&task, &chat.record.tool)?;
+                preview(&chat, &profile, family)
+            }
+            ReadChat::Unreadable { .. } => Err(AgentsError::ChatUnreadable {}.into()),
+            ReadChat::Absent => Err(AgentsError::NotChat {}.into()),
+        }
+    }
 }
 
 /// A conversation that its terminal program can open.
@@ -314,9 +496,14 @@ impl AgentsService {
         // What the tool said until then is stored now, and no instruction goes out any more.
         let Movable { task, chat, .. } = self.at_rest(p).await?;
         let (profile, family) = self.chat_profile(&task, &chat.record.tool)?;
-        if tool_name(family, &profile.id) != chat.record.tool {
-            let reason = PastReason::Tool;
-            return Err(AgentsError::PastUnavailable { reason }.into());
+        let checked = preview(&chat, &profile, family)?;
+        if p.plan != checked.plan {
+            return Err(AgentsError::StateChanged {
+                head: checked.plan,
+                base: String::new(),
+                unmerged: 0,
+            }
+            .into());
         }
         if let Err(error) = self.quiesce(&task).await {
             return Err(match error {

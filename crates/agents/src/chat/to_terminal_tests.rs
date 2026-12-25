@@ -325,7 +325,11 @@ async fn a_crash_between_stop_and_launch_leaves_a_resumable_task() {
     let place = Place::new().await;
     for tool in TOOLS {
         place.chat(tool.id, &tool).await;
-        let left = place.f.svc.leave_chat(&asked(tool.id)).await;
+        let left = place
+            .f
+            .svc
+            .leave_chat(&asked(&place.f.svc, tool.id).await.expect("terminal plan"))
+            .await;
         has_ended(&left.expect("left").task);
     }
     // The daemon ends here, and another one takes the database.
@@ -363,7 +367,11 @@ async fn resume_after_loss(terminal: Option<String>) {
     let place = Place::new().await;
     let svc = &place.f.svc;
     place.chat("a", &CODEX).await;
-    let task = svc.leave_chat(&asked("a")).await.expect("moved").task;
+    let task = svc
+        .leave_chat(&asked(svc, "a").await.expect("terminal plan"))
+        .await
+        .expect("moved")
+        .task;
     let binding = place.binding("a").await;
     let phase = svc.phase_path(&task, binding.launch_id.as_deref().expect("launch"));
     std::fs::write(phase, "tool\n").expect("tool started");
@@ -478,7 +486,7 @@ async fn a_move_needs_a_conversation_that_the_terminal_can_open() {
             .svc
             .to_terminal(ToTerminal {
                 generation: 2,
-                ..asked("a")
+                ..asked(&place.f.svc, "a").await.expect("terminal plan")
             })
             .await,
     );

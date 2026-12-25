@@ -280,6 +280,8 @@ mod store_tests;
 #[cfg(test)]
 mod terminal_fixture;
 #[cfg(test)]
+mod terminal_plan_tests;
+#[cfg(test)]
 pub(crate) mod test_fixture;
 #[cfg(test)]
 mod timeline_tests;

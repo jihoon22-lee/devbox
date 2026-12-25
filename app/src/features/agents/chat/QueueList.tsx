@@ -8,6 +8,7 @@ import { Button } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
 import { useAgentResult } from "../detail/data";
 import { type AgentTask, ownWorktree } from "../model";
+import { useQueueVisit } from "../past/moveWriting";
 import s from "./Chat.module.css";
 import { holdsBack, reservedOf, resumable } from "./chatStatus";
 import { pausedText } from "./chatText";
@@ -116,6 +117,14 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
   const { ahead, behind } = useSplit(items, edited);
   const focused = useRef<string>(undefined);
   const { list, passed } = usePassedFocus();
+  const visit = useQueueVisit((state) => (state.request?.task === id ? state.request : undefined));
+  const section = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!visit) return;
+    useQueueVisit.setState({ request: undefined });
+    setOpened(true);
+    section.current?.focus();
+  }, [visit]);
 
   const off = busy !== undefined || ask.asking || state !== "ready";
   const generation = () => feed.conversation()?.generation ?? 0;
@@ -211,6 +220,8 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
           <OpenedContext.Provider value={openedOf(id)}>
             <section
               className={q.queue}
+              ref={section}
+              tabIndex={-1}
               data-queue
               aria-label="예약 목록"
               data-folded={(folds && !opened) || undefined}

@@ -9,7 +9,7 @@ import { choose, type KeptChoice, parseChoices, parseSettings } from "./choices"
 export interface StartDraft {
   requestId: string;
   /** alone means that we must ask, never that the user has agreed. */
-  past?: { task: string; title: string; alone?: boolean };
+  past?: { task: string; alone?: boolean };
   kind: "managed" | "directory" | "project" | "worktree";
   /** The folder of a `directory` start. */
   path: string;
@@ -64,13 +64,15 @@ function parseStartDraft(value: unknown): StartDraft | undefined {
     if (
       !past ||
       typeof past.task !== "string" ||
-      typeof past.title !== "string" ||
       (past.alone !== undefined && typeof past.alone !== "boolean") ||
       read.kind !== "directory" ||
       !read.profile ||
       read.sent === "cli"
     )
       return;
+    // Older forms copied the title and path of the source.
+    read.past = { task: past.task, alone: past.alone };
+    read.path = "";
   }
   if (draft.chosen !== undefined) read.chosen = parseChoices(draft.chosen);
   if (draft.sentSettings !== undefined) read.sentSettings = parseSettings(draft.sentSettings);
@@ -99,6 +101,40 @@ export const useStartDraft = create<{ draft?: StartDraft; save(draft: StartDraft
     },
   ),
 );
+
+/** A storage event may still be on the way. */
+export function readStart(): StartDraft | undefined {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? parseStartDraft(JSON.parse(raw)?.state?.draft) : undefined;
+  } catch {
+    return useStartDraft.getState().draft;
+  }
+}
+
+/** Leave only what was written by hand. The next start needs a new folder and request. */
+export function detached(draft: Pick<StartDraft, "title" | "prompt">): StartDraft {
+  return {
+    requestId: crypto.randomUUID(),
+    kind: "directory",
+    path: "",
+    projectId: null,
+    profile: null,
+    baseBranch: "",
+    branch: null,
+    title: draft.title,
+    prompt: draft.prompt,
+  };
+}
+
+export function forgetStart(ids: ReadonlySet<string>) {
+  const saved = readStart();
+  if (saved?.past && ids.has(saved.past.task)) useStartDraft.getState().save(detached(saved));
+  else {
+    const past = useStartDraft.getState().draft?.past;
+    if (past && ids.has(past.task)) void useStartDraft.persist.rehydrate();
+  }
+}
 
 /** A late answer must not replace another window's newer writing, even before its storage event. */
 export function sameWriting(sent: StartDraft): boolean {

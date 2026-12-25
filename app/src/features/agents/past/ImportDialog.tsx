@@ -191,7 +191,13 @@ export function ImportDialog({ onClose, onOpen = showTask }: { onClose(): void; 
                 aria-disabled={blocked || !conversation || undefined}
                 onClick={() => void take()}
               >
-                {busy ? "가져오는 중…" : failed ? "다시 시도" : "가져오기"}
+                {busy
+                  ? "가져오는 중…"
+                  : failed
+                    ? failed === importText("signIn", tool)
+                      ? "다시 확인"
+                      : "다시 시도"
+                    : "가져오기"}
               </Button>
             )}
           </>

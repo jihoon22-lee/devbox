@@ -1,9 +1,9 @@
-import type { ChatConversation } from "../../../rpc/gen/rpc";
+import type { ChatConversation, TerminalPlan } from "../../../rpc/gen/rpc";
 import { AS_SET } from "../chat/settingView";
 import { shown } from "../chat/unseen";
 
-// The order of each adapter's choices without folder settings or profile overrides.
-const commands = new Map([
+// Labels only. Only the daemon decides what a terminal command carries.
+const labels = new Map([
   [
     "codex",
     new Map([
@@ -31,7 +31,6 @@ const commands = new Map([
   ],
 ]);
 // A profile can lock the choices after one of them was used.
-const labels = new Map(commands);
 labels.set("opencode", new Map([["ask", "실행 전에 묻기"]]));
 labels.set(
   "antigravity",
@@ -47,30 +46,14 @@ export function permissionName(chat: ChatConversation, value?: string) {
     : shown(chat.permissions.find((p) => p.value === value)?.label ?? labels.get(chat.tool)?.get(value) ?? value);
 }
 
-/** As in chat/to_terminal.rs, a pending increase cannot establish a permission. */
-function commandRight(chat: ChatConversation) {
-  const carried = chat.carried?.permission;
-  const chosen = chat.chosen.permission ?? carried;
-  const confirmed = chat.reported.permission?.value ?? carried;
-  const choices = Array.from(commands.get(chat.tool)?.keys() ?? []);
-  if (
-    !confirmed ||
-    !chosen ||
-    (!choices.includes(confirmed) && !(chat.tool === "omp" && confirmed === "always-ask-cached"))
-  )
-    return;
-  return choices.includes(chosen) && choices.indexOf(chosen) < choices.indexOf(confirmed) ? chosen : confirmed;
-}
-export function terminalRights(chat: ChatConversation) {
-  const selected = permissionName(chat, chat.chosen.permission);
-  const level = commandRight(chat);
-  const command = level
-    ? `터미널 시작 명령에 넣을 권한은 ${permissionName(chat, level)}입니다.`
-    : "터미널 시작 명령에는 권한을 따로 넣지 않습니다.";
-  const current = chat.reported.permission;
-  const kept =
-    chat.tool === "codex"
-      ? ` Codex에는 대화의 권한이 남습니다. 현재 권한은 ${current && !current.value ? shown(current.detail) : permissionName(chat, current?.value ?? chat.carried?.permission)}입니다.`
-      : "";
+export function terminalRights(chat: ChatConversation, plan: TerminalPlan) {
+  const selected = permissionName(chat, plan.chosenPermission);
+  const command = plan.carriedPermission
+    ? `터미널 시작 명령에 넣을 권한은 ${permissionName(chat, plan.carriedPermission)}입니다.`
+    : plan.uncarriedPermission
+      ? `${permissionName(chat, plan.uncarriedPermission)} 권한을 터미널에 넘길 수 없습니다.`
+      : "터미널 시작 명령에는 권한을 따로 넣지 않습니다.";
+  const current = plan.currentDetail ? shown(plan.currentDetail) : permissionName(chat, plan.currentPermission);
+  const kept = chat.tool === "codex" ? ` Codex에는 대화의 권한이 남습니다. 현재 권한은 ${current}입니다.` : "";
   return `대화에서 고른 권한은 ${selected}입니다. ${command}${kept}`;
 }

@@ -14,6 +14,7 @@ import { draftTasks, dropDrafts } from "../detail/drafts";
 import { dropSeen, seenTasks } from "../detail/seen";
 import { omit } from "../detail/storage";
 import { ASKED_AT_ONCE } from "../limits";
+import { forgetStart, readStart, useStartDraft } from "../start/startDraft";
 import { useAgentsUi } from "../ui";
 
 /** Where this window asks. `gone`: the tasks its questions were already asked again for. */
@@ -24,6 +25,9 @@ const readAgain = (qc: QueryClient) => void invalidateIfNewer(qc, [...AGENT_KEYS
 /** Takes away all this window and its storage keep of deleted tasks, and reads the lists again. */
 export function forget(ids: string[]): void {
   const tasks = new Set(ids);
+  forgetStart(tasks);
+  const filled = useAgentsUi.getState().draft;
+  if (filled?.past && tasks.has(filled.past.task)) useAgentsUi.setState({ draft: undefined });
   dropDrafts(tasks);
   useParts.getState().forget(ids);
   useQueueEdits.setState(({ edits }) => ({ edits: omit(edits, tasks) }));
@@ -35,6 +39,7 @@ export function forget(ids: string[]): void {
   if (!session) return;
   const { client, qc, gone } = session;
   dropFeeds(client, tasks);
+  for (const id of tasks) qc.removeQueries({ queryKey: ["agents.conversation", { id }], exact: true });
   // The window that deletes hears it twice: from the answer and from the notice.
   if (ids.every((id) => gone.has(id))) return;
   for (const id of ids) gone.add(id);
@@ -49,7 +54,12 @@ async function askDeleted(own: NonNullable<typeof session>): Promise<void> {
   const { client } = own;
   const connection = client.welcomeCount;
   const deleted: string[] = [];
-  const kept = [...new Set([...draftTasks(), ...partTasks(), ...placeTasks(), ...submitTasks(), ...seenTasks()])];
+  const starts = [readStart(), useStartDraft.getState().draft, useAgentsUi.getState().draft].flatMap((d) =>
+    d?.past ? [d.past.task] : [],
+  );
+  const kept = [
+    ...new Set([...starts, ...draftTasks(), ...partTasks(), ...placeTasks(), ...submitTasks(), ...seenTasks()]),
+  ];
   try {
     for (let at = 0; at < kept.length; at += ASKED_AT_ONCE) {
       const { ids } = await client.call("agents.deleted", { ids: kept.slice(at, at + ASKED_AT_ONCE) });

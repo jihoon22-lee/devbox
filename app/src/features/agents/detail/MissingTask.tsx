@@ -1,4 +1,4 @@
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { invoke } from "@tauri-apps/api/core";
 import { type ReactNode, useState } from "react";
 import type { RpcError } from "../../../rpc/client";
 import { useRpcQuery } from "../../../rpc/query";
@@ -29,10 +29,7 @@ export function MissingTask({
         {failed && <p role="alert">창을 닫지 못했습니다.</p>}
         <Button
           onClick={() => {
-            if ("__TAURI_INTERNALS__" in window)
-              void getCurrentWindow()
-                .close()
-                .catch(() => setFailed(true));
+            if ("__TAURI_INTERNALS__" in window) void invoke("agent_popout_close").catch(() => setFailed(true));
             else window.close();
           }}
         >

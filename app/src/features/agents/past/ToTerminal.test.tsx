@@ -3,14 +3,15 @@ import { RpcError } from "../../../rpc/client";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { ProjectWire } from "../../projects/test-wire";
 import { useParts } from "../chat/parts/parts";
+import { useQueueEdits } from "../chat/queueEditing";
 import { forgetCheck } from "../chat/recordCheck";
-import { forgetWindow } from "../chat/submission";
+import { forgetWindow, returning } from "../chat/submission";
 import { row, turn } from "../chat/test-composer";
 import { fakeClock } from "../chat/test-layout";
 import { mountTab } from "../chat/test-tab";
 import { sizedList } from "../chat/testing";
 import { forgetChanges } from "../chat/useConfigure";
-import { draftOf, useDrafts } from "../detail/drafts";
+import { draftOf, latestDraft, storeEdit, useDrafts } from "../detail/drafts";
 import { MissingTask } from "../detail/MissingTask";
 import { task } from "../test-fixtures";
 import { useAgentsUi } from "../ui";
@@ -25,6 +26,7 @@ beforeEach(() => {
   localStorage.clear();
   useDrafts.setState({ text: {}, marks: {}, revisions: {}, added: {} });
   useParts.setState({ parts: {} });
+  useQueueEdits.setState({ edits: {} });
   useMoves.setState({ notices: [] });
 });
 afterEach(() => {
@@ -46,19 +48,89 @@ test("a deleted popout can be closed", async () => {
   fireEvent.click(button("닫기"));
   expect(close).toHaveBeenCalledOnce();
 });
+test("a native agent popout asks to close only itself", async () => {
+  const wire = new ProjectWire();
+  const invoke = vi.fn().mockResolvedValue(undefined);
+  render(
+    <RpcProvider client={wire.client}>
+      <MissingTask id="gone" popout query={{ error: new RpcError("agents.not_found"), refetch: vi.fn() }} />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("agents.deleted")).toHaveLength(1));
+  await act(async () => wire.reply("agents.deleted", { ids: ["gone"] }));
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke, metadata: { currentWindow: { label: "popout-agent-1234" } } });
+  try {
+    fireEvent.click(button("닫기"));
+    expect(invoke.mock.calls[0]?.[0]).toBe("agent_popout_close");
+    expect(invoke.mock.calls[0]?.[1] ?? {}).toEqual({});
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test.each(["", "줄임"])("a shortened shared draft wins before a late reply: %s", (shared) => {
+  useDrafts.getState().set("c", "줄임 전에 쓴 글");
+  localStorage.setItem("devbox.agentDrafts", JSON.stringify({ state: { text: { c: shared } }, version: 0 }));
+  expect(latestDraft("c")).toBe(shared);
+});
 const move = "터미널로 옮기기";
 const button = (name: string) => screen.getByRole("button", { name });
-async function item() {
+const plan = { generation: 1, settingsVersion: 0, used: true, rights: [], rightsKnown: true, plan: "first" };
+async function item(wire: ProjectWire, over: object = {}) {
   fireEvent.keyDown(button("대화 메뉴"), { key: "Enter" });
-  return screen.findByRole("menuitem", { name: /터미널에서 계속/ });
+  const option = await screen.findByRole("menuitem", { name: /터미널에서 계속/ });
+  await waitFor(() => expect(wire.requests("agents.terminal_plan")).toHaveLength(1));
+  await act(async () => wire.reply("agents.terminal_plan", { ...plan, ...over }));
+  return option;
 }
-async function ask() {
-  fireEvent.click(await item());
+async function ask(wire: ProjectWire, over: object = {}) {
+  fireEvent.click(await item(wire, over));
   await screen.findByText("이 대화를 터미널로 옮길까요?");
 }
+test("profile options are named even without a chosen level", async () => {
+  const wire = await mountTab({ tool: "codex" });
+  await ask(wire, { rights: ["--dangerously-bypass-approvals-and-sandbox"], currentPermission: "read-only" });
+  expect(screen.getByRole("dialog")).toHaveTextContent(
+    "프로필의 명령에 든 --dangerously-bypass-approvals-and-sandbox도 터미널에서 적용됩니다",
+  );
+});
+
+test("an unlisted return still has a way to the recovery question", async () => {
+  returning("c", "lost", "돌려받을 글");
+  forgetWindow();
+  const wire = await mountTab();
+  const option = await item(wire);
+  expect(option).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(screen.getByRole("menuitem", { name: "예약 목록으로 가기" }));
+  await waitFor(() => expect(screen.getByRole("region", { name: "예약 목록" })).toHaveFocus());
+});
+
+const edit = { instruction: "w", original: "처음", text: "다른 창에서 고친 글" };
+test("the press rereads another window's changed edit", async () => {
+  const wire = await mountTab();
+  await ask(wire);
+  storeEdit("c", edit);
+  fireEvent.click(button(move));
+  await screen.findByText("예약 목록으로 가기");
+  expect(wire.requests("agents.to_terminal")).toHaveLength(0);
+  fireEvent.click(button("예약 목록으로 가기"));
+  expect(await screen.findByDisplayValue(edit.text)).toBeVisible();
+});
+test("an edit and a recovery question arriving during a move stay in the window", async () => {
+  const wire = await mountTab();
+  await ask(wire);
+  fireEvent.click(button(move));
+  await waitFor(() => expect(wire.requests("agents.to_terminal")).toHaveLength(1));
+  wire.show(<MoveNotices />);
+  storeEdit("c", edit);
+  returning("c", "lost", "돌려받을 글");
+  await act(async () => wire.reply("agents.to_terminal", { task: task("c"), withdrawn: [] }));
+  expect(await screen.findByText(/다른 창에서 고친 글/)).toBeVisible();
+  expect(screen.getByText(/돌려받을 글/)).toBeVisible();
+});
 test("a_move_to_the_terminal_is_off_while_it_answers", async () => {
   const wire = await mountTab({ turn });
-  const choice = await item();
+  const choice = await item(wire);
   for (const next of [
     { turn },
     { stopping: 1 },
@@ -76,7 +148,7 @@ test("a_move_to_the_terminal_is_off_while_it_answers", async () => {
 test("a move waits for confirmation of what is still running", async () => {
   const wire = await mountTab();
   const clock = fakeClock();
-  await ask();
+  await ask(wire);
   fireEvent.click(button(move));
   await waitFor(() => expect(wire.requests("agents.to_terminal")).toHaveLength(1));
   await act(async () =>
@@ -96,13 +168,33 @@ test("a move waits for confirmation of what is still running", async () => {
   expect(wire.request("agents.to_terminal", 1).params).toEqual({
     id: "c",
     generation: 1,
+    plan: "first",
     confirmed: "running",
     stopRunning: true,
+  });
+  await act(async () =>
+    wire.deliver({
+      type: "response",
+      id: wire.request("agents.to_terminal", 1).id,
+      error: { code: "agents.state_changed", detail: {} },
+    }),
+  );
+  await waitFor(() => expect(wire.requests("agents.terminal_plan")).toHaveLength(2));
+  await act(async () => wire.reply("agents.terminal_plan", { ...plan, plan: "second", rights: ["--sandbox"] }));
+  await screen.findByText(/--sandbox/);
+  expect(wire.requests("agents.to_terminal")).toHaveLength(2);
+  fireEvent.click(button(move));
+  await waitFor(() => expect(wire.requests("agents.to_terminal")).toHaveLength(3));
+  expect(wire.request("agents.to_terminal", 2).params).toEqual({
+    id: "c",
+    generation: 1,
+    plan: "second",
+    stopRunning: false,
   });
 });
 
 test("the first instruction must be accepted", async () => {
-  await mountTab(
+  const wire = await mountTab(
     {},
     undefined,
     {
@@ -118,12 +210,12 @@ test("the first instruction must be accepted", async () => {
         },
       ],
       change: 1,
-      more: false,
+      more: true,
     },
     false,
     "아직 지시 없음",
   );
-  expect(await item()).toHaveTextContent("첫 지시를 보낸 뒤에 옮길 수 있습니다.");
+  expect(await item(wire, { used: false })).toHaveTextContent("첫 지시를 보낸 뒤에 옮길 수 있습니다.");
 });
 
 test("a_move_keeps_every_word", async () => {
@@ -148,7 +240,7 @@ test("a_move_keeps_every_word", async () => {
       { value: "full", label: "모두 허용", note: "" },
     ],
   });
-  await ask();
+  await ask(wire, { chosenPermission: "full", carriedPermission: "read-only" });
   const dialog = screen.getByRole("dialog");
   for (const text of [
     "전송 예약 2개",
@@ -160,7 +252,12 @@ test("a_move_keeps_every_word", async () => {
     expect(dialog).toHaveTextContent(text);
   fireEvent.click(button(move));
   await waitFor(() => expect(wire.requests("agents.to_terminal")).toHaveLength(1));
-  expect(wire.request("agents.to_terminal").params).toEqual({ id: "c", generation: 1, stopRunning: false });
+  expect(wire.request("agents.to_terminal").params).toEqual({
+    id: "c",
+    generation: 1,
+    plan: "first",
+    stopRunning: false,
+  });
   await act(async () => wire.fail("agents.to_terminal"));
   const retry = await screen.findByRole("button", { name: "다시 시도" });
   expect(localStorage.getItem("devbox.agentParts")).toBe(parts);
@@ -185,8 +282,8 @@ test("a_move_keeps_every_word", async () => {
 });
 
 test.each(["omp", "codex"])("the_way_back_says_to_close_the_terminal", async (tool) => {
-  await mountTab({ tool });
-  await ask();
+  const wire = await mountTab({ tool });
+  await ask(wire);
   const dialog = screen.getByRole("dialog");
   expect(dialog).toHaveTextContent(
     "를 닫고 이 작업을 끝낸 뒤 [이어서 하기]를 누르세요. 두 곳에서 함께 쓸 수 없습니다.",

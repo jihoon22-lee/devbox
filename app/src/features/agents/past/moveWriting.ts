@@ -1,0 +1,34 @@
+import { create } from "zustand";
+import type { ChatConversation } from "../../../rpc/gen/rpc";
+import { isEdited, useQueueEdits } from "../chat/queueEditing";
+import { returns } from "../chat/submission";
+import { storedEdits } from "../detail/drafts";
+
+export const useQueueVisit = create<{ request?: { task: string } }>(() => ({}));
+
+function changed(task: string) {
+  return [useQueueEdits.getState().edits[task], storedEdits()[task]].filter((edit) => !!edit && isEdited(edit));
+}
+
+/** Always reread at the press. A popout's storage event may be behind it. */
+export function writingProblem(chat: ChatConversation) {
+  if (chat.queue.items.some((i) => i.state === "unknown")) return "지시가 전달됐는지 확인한 뒤에 옮길 수 있습니다.";
+  if (returns(chat.id).some((entry) => !chat.queue.items.some((i) => i.id === entry.instruction)))
+    return "예약 목록에서 지시를 초안으로 옮길지 정한 뒤에 옮길 수 있습니다.";
+  if (changed(chat.id).length) return "전송 예약 수정을 마친 뒤에 옮길 수 있습니다.";
+}
+
+export function visitQueue(task: string) {
+  const remote = storedEdits()[task];
+  const here = useQueueEdits.getState().edits[task];
+  if (remote && isEdited(remote) && (!here || !isEdited(here))) {
+    useQueueEdits.setState(({ edits }) => ({ edits: { ...edits, [task]: remote } }));
+  }
+  useQueueVisit.setState({ request: { task } });
+}
+
+/** An edit or a recovery question can arrive between the last check and the reply. */
+export function moreWriting(task: string) {
+  const texts = changed(task).flatMap((edit) => (edit ? [edit.text] : []));
+  return [...new Set([...texts, ...returns(task).map((entry) => entry.text)])];
+}

@@ -43,9 +43,9 @@ export function CarryOn({ task, carryOn }: { task: AgentTask; carryOn: State }) 
     useAgentsUi.getState().setCreating(
       true,
       {
-        past: { task: task.id, title: task.title, alone: carryOn.alone || !!task.imported },
+        past: { task: task.id, alone: carryOn.alone || !!task.imported },
         kind: "directory",
-        path: task.workdir,
+        path: "",
         profile: task.profile,
         mode: "chat",
         prompt: "",
@@ -94,11 +94,27 @@ export function FixedPlace({ draft, start }: { draft: StartDraft; start: ReturnT
     earlier: { chat, read },
   } = start;
   const { support, error, checking } = way;
+  const source = start.source;
   return (
     <div>
-      <p>{inOneLine(draft.past!.title)}</p>
+      {source.error ? (
+        <p role="alert">
+          앞의 작업을 읽지 못했습니다.{" "}
+          <Button
+            aria-disabled={source.isFetching || undefined}
+            onClick={() => !source.isFetching && void source.refetch()}
+          >
+            다시 시도
+          </Button>
+        </p>
+      ) : source.data ? (
+        <p>{inOneLine(source.data.title)}</p>
+      ) : (
+        <p>앞의 작업을 확인하는 중…</p>
+      )}
       <p>
-        도구 {shown(profile?.label ?? draft.profile ?? "")} · 위치 {numbered(draft.path)}
+        도구 {shown(profile?.label ?? draft.profile ?? "")} · 위치{" "}
+        {source.data && !source.error && numbered(source.data.workdir)}
       </p>
       <p>앞의 대화와 같은 도구와 폴더에서 이어집니다.</p>
       {profiles.data && !profile && <p role="alert">도구를 찾을 수 없습니다.</p>}

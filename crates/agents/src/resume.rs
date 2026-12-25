@@ -1,5 +1,5 @@
 use crate::{
-    chat::to_terminal::{original_chat, permission_args},
+    chat::to_terminal::{original_chat, terminal_command},
     model::*,
     past::free,
     profile::chat_family,
@@ -146,23 +146,21 @@ impl AgentsService {
         if let Some((tool, session)) = talk.clone() {
             let own = task.id.clone();
             let moved = task.was_chat;
+            let base = profile.command.clone();
             let checked = self.db.read(move |tx| {
                 if let Err(held) = free(tx, &tool, &session, Some(&own))? {
                     return Ok(Err(held));
                 }
                 let args = if moved {
                     original_chat(tx, &own, &tool, &session)?
-                        .and_then(|chat| permission_args(&chat.record))
+                        .map(|chat| terminal_command(&base, &chat.record).0)
                 } else {
                     None
                 };
                 Ok(Ok(args))
             });
-            if let Some(args) = checked.await.internal("read who has the conversation")?? {
-                for word in args {
-                    tool_command.push(' ');
-                    tool_command.push_str(&crate::plan::sh_quote(&word));
-                }
+            if let Some(command) = checked.await.internal("read who has the conversation")?? {
+                tool_command = command;
             }
         }
         // Stored with the launch below. A number is never used twice: what is left of an earlier

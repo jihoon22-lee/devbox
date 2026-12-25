@@ -1,18 +1,21 @@
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { type CarryOn, type ChatConversation } from "../../../rpc/gen/rpc";
+import { RpcProvider } from "../../../rpc/RpcProvider";
 import { useToasts } from "../../../ui";
 import { resetWorkbench } from "../../../workbench/store";
+import { ProjectWire } from "../../projects/test-wire";
 import { forgetCheck } from "../chat/recordCheck";
 import { forgetWindow } from "../chat/submission";
 import { mountTab } from "../chat/test-tab";
 import { sizedList } from "../chat/testing";
 import { forgetChanges } from "../chat/useConfigure";
 import { draftOf, useDrafts } from "../detail/drafts";
+import { forget } from "../history/useForget";
 import type { AgentTask } from "../model";
 import { NewTaskDialog } from "../NewTaskDialog";
 import { rememberChoice } from "../start/choices";
 import { useStartDraft } from "../start/startDraft";
-import { chatReady, chatTask } from "../test-fixtures";
+import { chatReady, chatTask, conversation, profiles } from "../test-fixtures";
 import { useAgentsUi } from "../ui";
 
 beforeEach(() => {
@@ -65,6 +68,8 @@ async function open(chat: Partial<ChatConversation> = {}, over: Partial<AgentTas
   const closed = vi.fn();
   wire.show(<NewTaskDialog open onCreated={created} onOpenChange={closed} />);
   await waitFor(() => expect(wire.requests("agents.capabilities").length).toBeGreaterThan(0));
+  if (wire.requests("agents.get").length)
+    await act(async () => wire.reply("agents.get", { ...chatTask("c", "closed"), profile: "codex", ...over }));
   await screen.findByText("앞의 대화와 같은 도구와 폴더에서 이어집니다.");
   return { wire, created, closed };
 }
@@ -168,6 +173,42 @@ test("a daemon question also needs a fresh yes", async () => {
   });
 });
 
+test.each(["write", "start", "replace"] as const)(
+  "a new draft after an empty opening asks before %s",
+  async (action) => {
+    const { wire } = await open();
+    const input = screen.getByLabelText("지시문");
+    const newer = {
+      requestId: "other",
+      kind: "directory",
+      path: "/other",
+      projectId: null,
+      profile: "claude",
+      prompt: "다른 창에서 쓴 글",
+      title: "다른 제목",
+      baseBranch: "",
+      branch: null,
+    };
+    const raw = JSON.stringify({ state: { draft: newer }, version: 0 });
+    localStorage.setItem("devbox.startDraft", raw);
+    if (action === "write") fireEvent.change(input, { target: { value: "내가 쓴 글" } });
+    else fireEvent.click(button("시작"));
+    await screen.findByText("쓰던 초안을 바꿀까요?");
+    expect(wire.requests("agents.start")).toHaveLength(0);
+    expect(localStorage.getItem("devbox.startDraft")).toBe(raw);
+    if (action === "start") {
+      fireEvent.click(button("초안 열기"));
+      expect(screen.getByLabelText("지시문")).toHaveValue(newer.prompt);
+    } else {
+      fireEvent.click(button("바꾸기"));
+      expect(useStartDraft.getState().draft?.past?.task).toBe("c");
+      if (action === "write") expect(input).toHaveValue("내가 쓴 글");
+      fireEvent.click(button("시작"));
+      await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+    }
+  },
+);
+
 test("a_moved_task_carries_on_as_a_conversation", async () => {
   const { wire } = await open({}, { mode: "cli", wasChat: true });
   fireEvent.click(button("시작"));
@@ -185,6 +226,47 @@ test("a_moved_task_carries_on_as_a_conversation", async () => {
     }),
   );
   expect(await screen.findByText("이 대화의 폴더가 없어 이어서 할 수 없습니다.")).toBeVisible();
+});
+
+test("an open continuation forgets a deleted source but keeps my writing", async () => {
+  const wire = new ProjectWire();
+  wire.capabilities = chatReady({ models: null });
+  const id = "forgotten-id";
+  useAgentsUi.getState().setCreating(true, {
+    kind: "directory",
+    profile: "codex",
+    past: { task: id },
+    prompt: "",
+    chosen: { codex: { model: "source-model" } },
+  });
+  render(
+    <RpcProvider client={wire.client}>
+      <NewTaskDialog open onCreated={vi.fn()} onOpenChange={vi.fn()} />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("agents.get")).toHaveLength(1));
+  await act(async () => {
+    wire.reply("agents.get", {
+      ...chatTask(id, "closed"),
+      profile: "codex",
+      title: "지운 제목",
+      workdir: "/forgotten",
+    });
+    wire.reply("agents.conversation", conversation(id, { tool: "codex" }));
+    wire.reply("agents.profiles", { items: profiles });
+  });
+  await screen.findByText("지운 제목");
+  expect(screen.getByText("지운 제목")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("지시문"), { target: { value: "내 지시" } });
+  fireEvent.change(screen.getByLabelText("제목"), { target: { value: "내 제목" } });
+  expect(localStorage.getItem("devbox.startDraft")).not.toMatch(/지운 제목|\/forgotten/);
+  act(() => forget([id]));
+  await waitFor(() => expect(screen.queryByText("지운 제목")).toBeNull());
+  expect(screen.getByLabelText("지시문")).toHaveValue("내 지시");
+  expect(screen.getByLabelText("제목")).toHaveValue("내 제목");
+  expect(localStorage.getItem("devbox.startDraft")).not.toMatch(/source-model|past|forgotten|지운 제목/);
+  fireEvent.click(button("시작"));
+  expect(wire.requests("agents.start")).toHaveLength(0);
 });
 
 test("an_imported_talk_asks_once", async () => {

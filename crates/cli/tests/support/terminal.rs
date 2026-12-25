@@ -25,8 +25,9 @@ pub async fn answers(client: &Client, id: &str) {
 }
 
 /// The parameters of `agents.to_terminal` in the first generation.
-pub fn to_terminal(id: &str) -> Value {
-    json!({"id":id,"generation":1,"stopRunning":false})
+pub async fn to_terminal(client: &Client, id: &str) -> Value {
+    let plan = super::chat::call(client, "agents.terminal_plan", json!({"id":id})).await;
+    json!({"id":id,"generation":1,"plan":plan["plan"],"stopRunning":false})
 }
 
 /// The answer once it is known what the task runs. The daemon of most tests has no scopes: any
@@ -58,7 +59,7 @@ pub async fn once_known(client: &Client, method: &str, params: Value) -> Value {
 
 /// The answer to the move of `id`, whose terminal has opened.
 pub async fn moves(client: &Client, id: &str) -> Value {
-    let answer = once_known(client, "agents.to_terminal", to_terminal(id)).await;
+    let answer = once_known(client, "agents.to_terminal", to_terminal(client, id).await).await;
     let task = &answer["task"];
     assert_eq!(task["mode"], "cli", "{answer}");
     assert_eq!(task["wasChat"], true, "{answer}");
