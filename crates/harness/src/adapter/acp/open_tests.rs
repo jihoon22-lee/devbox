@@ -416,6 +416,7 @@ fn a_third_tool_opens_without_a_change() {
         steer: false,
         compact: true,
         slash_text: true,
+        stops_subagents: false,
         work: false,
     });
     for (open, method, conversation) in [

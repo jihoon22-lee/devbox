@@ -304,7 +304,7 @@ async fn what_locks_the_permission_is_told() {
         ),
         (
             OPENCODE,
-            "OPENCODE_CONFIG_CONTENT={} opencode",
+            "OPENCODE_CONFIG_CONTENT='{}' opencode",
             &[],
             json!("command"),
         ),

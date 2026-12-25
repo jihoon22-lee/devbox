@@ -1,6 +1,6 @@
 //! The variables OpenCode is started with.
 
-use super::command::{Start, overrides, start};
+use super::command::start;
 use super::denials::{self, AGENTS, Rules, is_denial};
 use super::home::{self, Dropped};
 use super::own::{self, Object, object, says_what_is_asked};
@@ -196,19 +196,18 @@ pub(super) fn environment_in(
     };
     // Any other value would look chosen while nothing is asked.
     if permission.is_some() && !ask
-        || disable && (overrides(place.command) || start != Start::Itself)
+        || disable && (start.overrides() || !start.itself)
         || open.trust == FolderSettings::Without && dropped.lost
         || ask && (open.trust == FolderSettings::Use || system_decides(system))
     {
         return Err(cannot_hold());
     }
-    let sets = place.command.contains(CONTENT);
+    let sets = start.content;
     // OpenCode may read files that are not looked at here, so only the policies are given: where
     // they arrive they ask without lifting a denial or an `ask` that was not read.
-    let elsewhere = start == Start::Unsure && !sets;
+    let elsewhere = !start.itself && !sets;
     // Without a rule anywhere OpenCode runs everything unasked, which nobody chose.
-    let nobody =
-        !ask && start == Start::Itself && !sets && !says_what_is_asked(system, place, open);
+    let nobody = !ask && start.itself && !sets && !says_what_is_asked(system, place, open);
     if !disable && !nobody && !elsewhere {
         return Ok(Vec::new());
     }

@@ -474,7 +474,7 @@ mod tests {
             (Antigravity, "agy --mode plan", Some(&["--mode"])),
             (Antigravity, "agy --sandbox --log-file x", Some(&[])),
             (Antigravity, "nice agy --mode plan", Some(&["--mode"])),
-            (Antigravity, "nice -n 5 agy", Some(&["-n"])),
+            (Antigravity, "nice -n 5 agy", Some(&[])),
             (
                 Antigravity,
                 "env A=1 ~/bin/agy --mode plan",

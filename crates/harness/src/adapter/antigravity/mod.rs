@@ -52,6 +52,17 @@ const CHOICES: [(&str, &str, &str); 3] = [
     ),
 ];
 
+fn skips(command: &str) -> bool {
+    crate::profile::invocation(command, None).is_some_and(|line| {
+        line.words[1..]
+            .iter()
+            .any(|word| match word.split_once('=') {
+                Some((name, value)) => name == SKIP && !matches!(value, "false" | "0"),
+                None => word == SKIP,
+            })
+    })
+}
+
 /// Empty when the command asks nothing, or the folder's settings may hold a hook: a hook can
 /// approve in the user's place and rewrite a command.
 pub fn permissions(
@@ -60,7 +71,7 @@ pub fn permissions(
     command: &str,
 ) -> Vec<PermissionChoice> {
     let hooks = trust == FolderSettings::Use && !shown.iter().all(|file| servers_only(file));
-    if hooks || command.contains(SKIP) {
+    if hooks || skips(command) {
         return Vec::new();
     }
     CHOICES
@@ -84,7 +95,7 @@ fn servers_only(file: &Path) -> bool {
 
 /// The tool says `default` when the command skips every question, so this has to remember it.
 pub fn recall(open: &mut Open, place: &Place<'_>) {
-    if place.command.contains(SKIP) {
+    if skips(place.command) {
         open.settings.permission = Some(SKIP.into());
     }
 }
@@ -160,6 +171,8 @@ impl Tool for Antigravity {
             steer: true,
             compact: true,
             slash_text: true,
+            // Cancellation ends commands and timers. No background subagents are reported.
+            stops_subagents: false,
             work: true,
         }
     }

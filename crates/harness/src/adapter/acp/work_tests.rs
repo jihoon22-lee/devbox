@@ -142,6 +142,10 @@ fn only_changes_are_told() {
     let mut talk = opened(&OpenCode);
     let told = status(&mut talk, "s1", "created");
     assert_eq!(works(&told), [list(&[("s1", "kid")])]);
+    assert!(
+        told.iter()
+            .any(|event| matches!(event, Event::Work(Some(work)) if work[0].subagent))
+    );
     assert_eq!(status(&mut talk, "s1", "running"), []);
     let told = titled(&mut talk, "s1", "another");
     assert_eq!(works(&told), [list(&[("s1", "another")])]);

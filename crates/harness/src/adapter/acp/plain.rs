@@ -18,6 +18,7 @@ macro_rules! plain {
                     steer: true,
                     compact: true,
                     slash_text: true,
+                    stops_subagents: false,
                     work: true,
                 }
             }
@@ -28,6 +29,8 @@ macro_rules! plain {
 
             fn trust_files(&self, _place: &Place<'_>) -> io::Result<TrustFiles> {
                 Ok(TrustFiles {
+                    unresolved: Vec::new(),
+                    ask_each_time: false,
                     files: Vec::new(),
                     without: false,
                     note: None,

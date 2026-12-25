@@ -59,6 +59,8 @@ pub fn files(place: &Place<'_>) -> io::Result<TrustFiles> {
     }
     let files = found.into_files();
     Ok(TrustFiles {
+        unresolved: Vec::new(),
+        ask_each_time: false,
         without: false,
         note: (!files.is_empty()).then(|| NOTE.to_owned()),
         files,

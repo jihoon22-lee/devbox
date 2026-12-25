@@ -66,10 +66,8 @@ pub fn permissions(trust: FolderSettings, command: &str) -> Vec<PermissionChoice
 }
 
 fn permissions_in(system: &Path, trust: FolderSettings, command: &str) -> Vec<PermissionChoice> {
-    if trust == FolderSettings::Use
-        || command::overrides(command)
-        || command::start(command) != command::Start::Itself
-        || system_decides(system)
+    let start = command::start(command);
+    if trust == FolderSettings::Use || start.overrides() || !start.itself || system_decides(system)
     {
         return Vec::new();
     }
@@ -112,6 +110,8 @@ impl Tool for OpenCode {
             steer: true,
             compact: true,
             slash_text: true,
+            // Stopping a user turn leaves children running. Only a tool turn needs a close.
+            stops_subagents: false,
             work: true,
         }
     }

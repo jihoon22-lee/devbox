@@ -174,6 +174,7 @@ fn the_list_of_commands_decides_about_compacting() {
             steer: steers,
             compact,
             slash_text: true,
+            stops_subagents: false,
             work: steers,
         })
     };

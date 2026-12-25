@@ -218,9 +218,48 @@ pub(crate) async fn agent_slugs(repo: &Path, worktree: bool) -> Result<HashSet<S
 
 #[test]
 fn ordinary_profiles_are_admitted_only_with_folder_independent_programs() {
-    use crate::profile::Hooks::{Claude, Codex, Synthetic};
+    use crate::profile::Hooks::{Antigravity, Claude, Codex, Opencode, Synthetic};
     let mut failed = Vec::new();
     for (hooks, command, allowed) in [
+        (Opencode, "opencode --log-level INFO --print-logs", true),
+        (Antigravity, "nice -n 5 agy --mode plan", true),
+        (Opencode, "~/bin/my-opencode --model x", true),
+        (Antigravity, "env FOO=1 ~/bin/my-agy --model x", true),
+        (Opencode, "${HOME}x/opencode", false),
+        (Opencode, "${HOME}/bin/opencode", true),
+        (Opencode, "npx opencode-ai", false),
+        (Opencode, "env -i opencode", false),
+        (Opencode, "env - opencode", false),
+        (Opencode, "env --ignore-environment opencode", false),
+        (Opencode, "/usr/bin/env -C /x -i opencode", false),
+        (Opencode, "env --chdir /x -i FOO=1 opencode", false),
+        (Opencode, "env -a name -i opencode", false),
+        (Opencode, "env -u HOME -i opencode", false),
+        (Opencode, "env -i HOME=$HOME PATH=$PATH opencode", false),
+        (
+            Opencode,
+            "FOO=1 env -i ~/.opencode/bin/opencode --port 0",
+            false,
+        ),
+        (Antigravity, "pnpm dlx agy", false),
+        (Opencode, "timeout 1h ./opencode", false),
+        (Antigravity, "env PATH=.:/bin agy", false),
+        (Opencode, "my-script /bin/n'px'", false),
+        (Antigravity, "my-script python3.13", false),
+        (Opencode, "opencode --d'ir'=../other", false),
+        (
+            Opencode,
+            "opencode --log-level INFO '../other place'",
+            false,
+        ),
+        (Opencode, "opencode other", false),
+        (Antigravity, "agy --cwd /other", false),
+        (Antigravity, "agy --workspace=./other", false),
+        (Antigravity, "agy --mode=plan ../other", false),
+        (Opencode, "opencode --log-level --print-logs other", false),
+        (Opencode, "opencode -- ../other", false),
+        (Antigravity, "agy --add-dir=/other", false),
+        (Antigravity, "agy --mode plan ../other", false),
         (Claude, "claude", true),
         (Claude, "/opt/bin/claude", true),
         (Claude, "'/opt/my tools/claude'", true),

@@ -242,3 +242,47 @@ async fn the_options_a_conversation_with_antigravity_drops_are_named() {
         assert_eq!(ready["ignored"], json!(dropped), "{command}");
     }
 }
+
+/// The same profile is checked before the probe, admission and stopping an existing host.
+#[tokio::test]
+async fn a_changed_command_cannot_move_the_conversation_or_run_a_launcher() {
+    for (tool, command) in [
+        (OPENCODE, "npx opencode-ai"),
+        (ANTIGRAVITY, "npx agy"),
+        (OPENCODE, "opencode --log-level INFO ../other"),
+        (ANTIGRAVITY, "agy --add-dir=../other"),
+    ] {
+        let mut acp = AcpChat::new(tool);
+        acp.profile(tool.program);
+        acp.chat
+            .fake("npx", "#!/bin/sh\ntouch \"$HOME/npx-ran\"\nexit 1\n");
+        acp.chat.daemon.launch();
+        let client = acp.chat.daemon.client().await;
+        let request = || {
+            let mut request = acp.request("hi");
+            request["profile"] = json!("other");
+            request
+        };
+        let id = start(&client, request()).await;
+        state(&client, &id, "idle").await;
+        let hosts = acp.chat.hosts();
+        let again = request();
+        drop(client);
+        acp.chat.terminate(PATIENCE).await;
+        acp.profile(command);
+        acp.chat.relaunch();
+        let client = acp.chat.daemon.client().await;
+        on_in(&client, &id, 1).await;
+        let answer = ask(&client, "other").await;
+        assert_eq!(answer["state"], "terminal", "{command}: {answer}");
+        let reopen = json!({"id":id,"generation":1,"askAgain":true});
+        for (method, params) in [("agents.start", again), ("agents.reopen", reopen)] {
+            let (code, _) = refused(&client, method, params).await;
+            assert_eq!(code, "agents.chat_unsupported", "{command}");
+        }
+        assert!(!acp.chat.daemon.home.path().join("npx-ran").exists());
+        assert_eq!(acp.starts().len(), 1);
+        assert_eq!(acp.chat.hosts(), hosts);
+        assert_eq!(conversation(&client, &id).await["generation"], 1);
+    }
+}

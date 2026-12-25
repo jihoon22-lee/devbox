@@ -213,13 +213,12 @@ export class Stack {
       const codex = fake("codex");
       const claude = fake("claude");
       const acp = quoted(resolve("../crates/harness/fixtures/acp/fake-acp.py"));
-      /** Unquoted: a command that Devbox cannot read as OpenCode itself leaves no permission to choose. */
       const script = (program: string, as: string, folder: string) => {
         mkdirSync(folder);
         const path = join(fakeBin, program);
         const call = `exec python3 -B ${acp} --as ${as} --dir ${quoted(folder)} "$@"`;
         writeFileSync(path, `#!/bin/sh\n${call}\n`, { mode: 0o700 });
-        return path;
+        return quoted(path);
       };
       const opencode = script("opencode", "opencode", this.opencodeHome);
       const antigravity = script("agy", "antigravity", this.antigravityHome);

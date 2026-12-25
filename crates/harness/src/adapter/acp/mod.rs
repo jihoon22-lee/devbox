@@ -352,8 +352,8 @@ impl Session {
                     && (self.asking() || self.tool_turn()))
                 && !(self.compacting() && self.state.turns.turn.is_some()),
             compact: self.state.compact.unwrap_or(known.compact),
-            slash_text: true,
             work: self.state.works,
+            ..known
         };
         if now != self.state.features.unwrap_or(known) {
             self.state.features = Some(now);

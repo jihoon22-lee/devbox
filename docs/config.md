@@ -138,8 +138,9 @@ idle_stop_minutes = 60
 - Codex의 대화에서는 명령의 `-c`·`--config`, `--enable`, `--disable`, `--approve-for-me`만 쓰인다. 다른 선택지는 무시되고 시작 창이 이름을 보여 준다. 모델과 권한은 대화에서 고른다.
 - Claude Code의 시작 전 확인에는 명령에 적은 선택지를 쓰지 않는다. `--settings` 파일에서 로그인 정보를 가져올 수 있으므로 이 선택지가 있으면 로그인 여부는 대화를 열 때 알린다. `--add-dir`의 경로에 공백이 있으면 따옴표로 감싼다. 경로를 확정하지 못하면 설정을 쓸지 열 때마다 묻는다.
 - Claude Code의 대화에서는 명령의 선택지를 거의 그대로 쓴다. `--allowedTools`, `--settings`, `--add-dir`도 그렇다. `--add-dir`로 더한 폴더의 스킬·명령·에이전트와 플러그인을 켜는 설정 파일, 작업 폴더에 있는 `--agents`의 파일은 폴더의 도구 설정과 함께 먼저 묻는다. `--dangerously-skip-permissions`는 대화에서 권한을 고를 때까지 걸린다. 쓰지 않는 것은 `--permission-prompt-tool`, `--permission-mode auto`, 명령에 적은 지시 글이고 시작 창이 이름을 보여 준다. 대화에서 고른 모델·추론·권한은 명령에 적은 것보다 앞선다.
-- Antigravity의 대화에서는 명령의 `--add-dir`, `--agent`, `--sandbox`, `--dangerously-skip-permissions`가 걸린다. `--model`, `--effort`, `--mode` 같은 다른 선택지는 무시되고 시작 창이 이름을 보여 준다. `--dangerously-skip-permissions`가 있으면 대화에서 권한을 고를 수 없다.
-- OpenCode의 대화에서는 명령에 `--log-level`과 `--print-logs`만 적을 수 있다. 다른 선택지가 있으면 도구가 시작되지 않고 까닭이 보인다. `opencode` 앞에는 `이름=값`만 둔다. `sudo`, `npx`, `docker exec`, 직접 만든 스크립트로 감싸거나 명령에서 OpenCode의 설정 위치(`OPENCODE_CONFIG` 등)를 바꾸면 [실행 전에 묻기]와 [설정 없이 시작]이 없다. Devbox가 정한 것이 도구에 닿는지 알 수 없어서다.
+- Antigravity와 OpenCode의 명령에 폴더 경로를 인자로 적거나 `--dir` 등으로 작업 폴더를 바꾸면 터미널로만 연다. Antigravity의 `--add-dir`도 마찬가지다.
+- Antigravity의 대화에서는 명령의 `--agent`, `--sandbox`, `--dangerously-skip-permissions`가 걸린다. `--model`, `--effort`, `--mode` 같은 다른 선택지는 무시되고 시작 창이 이름을 보여 준다. `--dangerously-skip-permissions`가 있으면 대화에서 권한을 고를 수 없다.
+- OpenCode의 대화에서는 명령에 `--log-level`과 `--print-logs`만 적을 수 있다. 다른 선택지가 있으면 도구가 시작되지 않고 까닭이 보인다. `opencode` 앞에는 환경 변수 대입, 선택지 없는 `env`, `exec`, `command`, `nice`(숫자 조정 가능)를 쓸 수 있다. 직접 만든 스크립트로 감싸거나 명령에서 OpenCode의 설정 위치(`OPENCODE_CONFIG` 등)를 바꾸면 [실행 전에 묻기]와 [설정 없이 시작]이 없다. Devbox가 정한 것이 도구에 닿는지 알 수 없어서다.
 - 대화를 시작할 때 도구에 물은 결과는 명령의 첫 단어가 도구 실행 파일(`codex`, `claude`, `agy`, `opencode`)이면 그 파일이 바뀔 때까지 기억한다. `env …`처럼 첫 낱말이 도구가 아니면 뒤의 실행 파일이 바뀐 것을 알 수 없어 5분만 기억하고, 버전을 따로 읽지 않는다. 그 전에 다시 확인하려면 [다시 확인]을 누른다.
 
 #### 지시문 인자

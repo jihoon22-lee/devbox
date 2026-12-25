@@ -1,8 +1,8 @@
 //! What the settings a conversation reads already say about asking.
 
+use super::CONTENT;
 use super::denials::AGENTS;
 use super::trust::{FOLDERS, SETTINGS};
-use super::{CONTENT, DISABLE_PROJECT, PROJECT_DISABLE};
 use crate::adapter::checkout::{Seen, seen};
 use crate::adapter::{FolderSettings, Open, Place};
 use serde_json::Value;
@@ -301,9 +301,7 @@ pub(super) fn says_what_is_asked(system: &Path, place: &Place<'_>, open: &Open) 
         .and_then(|text| object(text.to_str()?))
         .is_some_and(|config| says(&config));
     // A command that leaves the project out drops the same files as `Without` does.
-    let left_out = [DISABLE_PROJECT, PROJECT_DISABLE]
-        .iter()
-        .any(|name| place.command.contains(name));
+    let left_out = super::command::start(place.command).project;
     let mut read = open.clone();
     if left_out {
         read.trust = FolderSettings::Without;

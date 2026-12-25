@@ -64,7 +64,8 @@ impl Session {
     pub(super) fn tell_work(&self, step: &mut Step) {
         let work = &self.state.work;
         let listed = work.agents.iter().chain(&work.timers);
-        let listed = listed.map(|entry| ChatWork {
+        let listed = listed.enumerate().map(|(index, entry)| ChatWork {
+            subagent: index < work.agents.len(),
             id: entry.id.clone(),
             command: entry.command.clone(),
             turn: entry.turn.clone(),

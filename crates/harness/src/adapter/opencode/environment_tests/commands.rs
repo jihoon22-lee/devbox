@@ -1,7 +1,7 @@
 //! What the profile's command leaves of what Devbox could give.
 
 use super::super::environment::environment_in;
-use super::super::trust::{COMMAND, EMPTY, OWN_VARIABLE};
+use super::super::trust::{COMMAND, OWN_VARIABLE};
 use super::super::{ASK, permissions_in, trust_files};
 use super::{CONTENT, OWN, RULED, policies, root, run, write};
 use crate::adapter::{FolderSettings, Open, Place, TrustFiles};
@@ -93,10 +93,17 @@ fn opencode_itself_is_a_plain_command() {
     for command in [
         "opencode",
         " opencode ",
+        "FOO=\"a env -i opencode b\" opencode",
+        "FOO='1' opencode",
+        "open\"code\"",
+        "\"$HOME\"/bin/opencode",
+        "\"opencode\"",
+        "command opencode",
         "opencode --port 0",
+        "env NOTE=OPENCODE_CONFIG_CONTENT 'opencode'",
+        "nice -n 5 open'code'",
         "opencode --log-level \"INFO\"",
         "opencode HOME=/x --unset HOME -i",
-        "./opencode",
         "/usr/local/bin/opencode",
         "~/.opencode/bin/opencode",
         // Reading a variable moves nothing.
@@ -132,6 +139,9 @@ fn any_other_command_gets_only_the_policies_and_no_choice() {
         "export HOME=/other; $HOME/bin/opencode",
         "unset HOME; opencode",
         "env -u XDG_CONFIG_HOME opencode",
+        "env -i opencode",
+        "env - opencode",
+        "env --ignore-environment opencode",
         "env -uHOME opencode",
         "env --unset=OPENCODE_CONFIG_DIR opencode",
         // An option of `env`, whatever it is.
@@ -144,7 +154,6 @@ fn any_other_command_gets_only_the_policies_and_no_choice() {
         "sudo opencode",
         "sudo -u dev opencode",
         "exec -c opencode",
-        "command opencode",
         "docker exec box opencode",
         "npx opencode",
         "bash -lc opencode",
@@ -153,10 +162,8 @@ fn any_other_command_gets_only_the_policies_and_no_choice() {
         "/opt/opencode/run",
         "venv -i opencode",
         "",
-        // The program's name is not written out.
-        "\"opencode\"",
-        "\"$HOME\"/bin/opencode",
-        "open\"code\"",
+        // The program is not a literal folder-independent path.
+        "./opencode",
         "$OPENCODE",
         "$(which opencode)",
         "`which opencode`",
@@ -171,13 +178,12 @@ fn any_other_command_gets_only_the_policies_and_no_choice() {
         "opencode | tee log",
         "opencode \\",
         "FOO=\"a opencode b\" other",
-        "FOO='1' opencode",
         // `env` gets more words where what it reads has a space.
         "env FOO=$FOO opencode",
-        // Here our variables do arrive.
+        // Admission rejects these, including a command that empties the environment.
         "env -i true; opencode",
+        "export OPENCODE_CONFIG_CONTENT={}; opencode",
         "env FOO=1 sh -i -c opencode",
-        "FOO=\"a env -i opencode b\" opencode",
     ] {
         for trust in [FolderSettings::NotAsked, FolderSettings::Use] {
             assert_eq!(
@@ -210,14 +216,13 @@ fn a_command_that_sets_our_variables_promises_no_more_asking() {
             write(&root, OWN, RULED);
         }
         for (command, content) in [
-            ("OPENCODE_CONFIG_CONTENT={} opencode", true),
-            // What is quoted ends the look at the command.
+            ("OPENCODE_CONFIG_CONTENT='{}' opencode", true),
+            ("env OPENCODE_CONFIG_'CONTENT'=abc opencode", true),
             (
                 "OPENCODE_CONFIG_CONTENT='{\"model\": \"m\"}' opencode",
                 true,
             ),
-            ("export OPENCODE_CONFIG_CONTENT={}; opencode", true),
-            ("OPENCODE_CONFIG_CONTENT={} sudo -E opencode", true),
+            ("OPENCODE_CONFIG_CONTENT='{}' sudo -E opencode", true),
             ("OPENCODE_DISABLE_PROJECT_CONFIG=1 opencode", false),
             ("OPENCODE_CONFIG_PROJECT_DISABLE='1' opencode", false),
         ] {
@@ -228,31 +233,6 @@ fn a_command_that_sets_our_variables_promises_no_more_asking() {
                 assert_eq!(given, [], "{command}");
             }
         }
-        let emptied = told(&root, "env -i OPENCODE_CONFIG_CONTENT={} opencode");
-        assert_eq!(emptied.as_deref(), Some(EMPTY));
-    }
-}
-
-/// Nothing we give reaches OpenCode, so nothing is given, and the user is told.
-#[test]
-fn a_command_that_empties_the_environment_gets_nothing() {
-    let (_keep, root) = root();
-    for command in [
-        "env -i opencode",
-        "env - opencode",
-        "env --ignore-environment opencode",
-        "/usr/bin/env -C /x -i opencode",
-        "env --chdir /x -i FOO=1 opencode",
-        "env -a name -i opencode",
-        "env -u HOME -i opencode",
-        "env -i HOME=$HOME PATH=${PATH} opencode",
-        "FOO=1 env -i ~/.opencode/bin/opencode --port 0",
-    ] {
-        for trust in [FolderSettings::NotAsked, FolderSettings::Use] {
-            let given = run(&root, command, None, trust, None).expect("holds");
-            assert_eq!(given, [], "{command}");
-        }
-        assert_eq!(told(&root, command).as_deref(), Some(EMPTY), "{command}");
     }
 }
 

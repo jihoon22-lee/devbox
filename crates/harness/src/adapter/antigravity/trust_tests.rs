@@ -446,5 +446,15 @@ fn a_command_that_skips_every_question_is_remembered() {
         open.settings.permission
     };
     assert_eq!(recalled(&format!("agy {SKIP}")).as_deref(), Some(SKIP));
-    assert_eq!(recalled("agy").as_deref(), Some("plan"));
+    for command in [
+        "agy",
+        "agy --dangerously-skip-permissions=false",
+        "NOTE=--dangerously-skip-permissions agy",
+        "agy --agent=--dangerously-skip-permissions",
+    ] {
+        assert_eq!(recalled(command).as_deref(), Some("plan"), "{command}");
+    }
+    let split = "agy --dangerously-'skip'-permissions";
+    assert_eq!(recalled(split).as_deref(), Some(SKIP));
+    assert!(permissions(FolderSettings::NotAsked, &[], split).is_empty());
 }

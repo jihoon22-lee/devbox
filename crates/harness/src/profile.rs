@@ -94,7 +94,8 @@ impl Word {
 
     fn program(&self) -> Option<&str> {
         let text = self.text.as_str();
-        let relative = text.contains('/') && !text.starts_with('/') && !self.homes.contains(&0);
+        let under_home = self.homes.contains(&0) && text.starts_with("~/");
+        let relative = text.contains('/') && !text.starts_with('/') && !under_home;
         if self.variable
             || relative
             || text.starts_with('-')
@@ -181,6 +182,8 @@ fn split(command: &str) -> Option<Vec<Word>> {
 pub struct Invocation<'a> {
     /// The original command through its program, with quoting and assignments intact.
     pub prefix: &'a str,
+    /// Names assigned before the program, including assignments passed to env.
+    pub assignments: Vec<String>,
     pub words: Vec<String>,
     pub unresolved: bool,
 }
@@ -188,7 +191,9 @@ pub struct Invocation<'a> {
 /// Read past shell assignments, optionless env, exec, and nice with an optional adjustment.
 pub fn invocation<'a>(command: &'a str, home: Option<&Path>) -> Option<Invocation<'a>> {
     let mut words = split(command)?.into_iter().peekable();
+    let mut assignments = Vec::new();
     while let Some(word) = words.next_if(|word| word.assignment) {
+        assignments.push(word.text.split_once('=')?.0.to_owned());
         word.check_assignment()?;
     }
     loop {
@@ -199,6 +204,7 @@ pub fn invocation<'a>(command: &'a str, home: Option<&Path>) -> Option<Invocatio
                     words.next_if(|word| !word.text.starts_with('-') && word.text.contains('='))
                 {
                     word.check_assignment()?;
+                    assignments.push(word.text.split_once('=')?.0.to_owned());
                 }
             }
             "exec" | "command" => {
@@ -222,6 +228,7 @@ pub fn invocation<'a>(command: &'a str, home: Option<&Path>) -> Option<Invocatio
     }
     Some(Invocation {
         prefix: &command[..end],
+        assignments,
         words: result,
         unresolved,
     })
