@@ -19,7 +19,7 @@ export interface TaskFiles {
   review?(path: string): void;
   turn?(id: string): void;
   /** [파일] also for a registered project, so that the next selection returns to this task. */
-  quote?(path: string, line: number): void;
+  quote?(path: string, line: number, replaceId: string): void;
 }
 interface Ways extends TaskFiles {
   /** A path in an answer was pressed. It is looked at only now. */
@@ -75,7 +75,7 @@ export function TaskFilesProvider({
 }: {
   task: AgentTask;
   /** Shows the file in that tab of the task. */
-  show(tab: "files" | "changes", path: string, line?: number): void;
+  show(tab: "files" | "changes", path: string, line?: number, replaceId?: string): void;
   turn?(id: string): void;
   children: ReactNode;
 }): ReactNode {
@@ -127,7 +127,7 @@ export function TaskFilesProvider({
     };
     return {
       inside: within,
-      quote: (path, line) => latest.current("files", path, line),
+      quote: (path, line, replaceId) => latest.current("files", path, line, replaceId),
       open,
       turn: hasTurns ? (id) => selectTurn.current?.(id) : undefined,
       review: baseBranch === null ? undefined : (path) => latest.current("changes", path),

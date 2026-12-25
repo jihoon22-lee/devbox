@@ -8,8 +8,9 @@ import { useParts } from "../chat/parts/parts";
 import { useTaskFiles } from "../chat/taskFiles";
 import { shown } from "../chat/unseen";
 import type { AgentTask } from "../model";
-import { QuoteButton } from "./QuoteDialog";
-import { type Quote, type QuoteSource, relativePath, sourceText } from "./quote";
+import type { Reviewed } from "./checkQuotes";
+import { QuoteBody, QuoteButton } from "./QuoteDialog";
+import { type QuoteSource, relativePath, sourceText } from "./quote";
 
 type Readable = Extract<QuoteSource, { kind: "note" | "file" | "diff" }>;
 
@@ -20,42 +21,41 @@ export function ChangedQuotes({
   onSend,
 }: {
   task: AgentTask;
-  quotes: Quote[];
+  quotes: Reviewed[];
   onCancel(): void;
   onSend(): void;
 }) {
   const files = useTaskFiles();
-  const [again, show] = useState<Readable>();
-  const changed = quotes.filter((q) => q.changed);
+  const [again, show] = useState<{ source: Readable; id: string }>();
+  const changed = quotes.filter((q) => q.changed || q.redacted);
+  const first = changed.find((q) => q.changed);
   const cancel = () => {
     if (!composing()) onCancel();
   };
-  if (again) return <Current task={task} source={again} close={cancel} />;
+  if (again) return <Current task={task} source={again.source} replaceId={again.id} close={cancel} />;
   const choose = () => {
     if (composing()) return;
-    const first = changed[0];
     if (!first) return;
-    const { source } = first;
-    if (source.kind !== "file" && source.kind !== "diff" && source.kind !== "note") return;
-    let found = false;
+    let source: Readable | undefined;
     useParts.getState().change(task.id, (now) => ({
       ...now,
       quotes: now.quotes.map((q) => {
-        if (q.id !== first.id) return q.reselect ? { ...q, reselect: undefined } : q;
-        found = true;
-        return { ...q, changed: first.changed, reselect: true };
+        if (q.id !== first.id) return q;
+        if (q.source.kind === "file" || q.source.kind === "diff" || q.source.kind === "note") source = q.source;
+        return { ...q, changed: first.changed };
       }),
     }));
-    if (!found) return cancel();
+    if (!source) return cancel();
     if (source.kind !== "note" && source.task === task.id) {
       const path = relativePath(source);
       if (path && files.inside(path) === path && source.from) {
         cancel();
-        (files.quote ?? files.open)(path, source.from);
+        if (files.quote) files.quote(path, source.from, first.id);
+        else files.open(path, source.from);
         return;
       }
     }
-    show(source);
+    show({ source, id: first.id });
   };
   return (
     <Dialog
@@ -68,7 +68,7 @@ export function ChangedQuotes({
       footer={
         <>
           <Button onClick={cancel}>취소</Button>
-          <Button onClick={choose}>지금 내용으로 다시 고르기</Button>
+          {first && <Button onClick={choose}>지금 내용으로 다시 고르기</Button>}
           <Button
             onClick={() => {
               if (!composing()) onSend();
@@ -83,6 +83,7 @@ export function ChangedQuotes({
         {changed.map((q) => (
           <li key={q.id} data-changed={q.changed}>
             {sourceText(q.source)}
+            {q.redacted && <QuoteBody quote={q} />}
             {q.changed === "gone" && <span>지금 내용을 읽지 못했습니다</span>}
             {q.changed === "unknown" && <span>지금 내용과 견줄 수 없습니다</span>}
           </li>
@@ -93,7 +94,17 @@ export function ChangedQuotes({
 }
 
 /** A note or shell folder cannot be opened relative to the receiving task. Use the original view only. */
-function Current({ task, source, close }: { task: AgentTask; source: Readable; close(): void }) {
+function Current({
+  task,
+  source,
+  replaceId,
+  close,
+}: {
+  task: AgentTask;
+  source: Readable;
+  replaceId: string;
+  close(): void;
+}) {
   const path = source.kind === "note" ? source.path : relativePath(source);
   const view = source.kind !== "note" ? source.view : undefined;
   const file = useRpcQuery(
@@ -135,13 +146,15 @@ function Current({ task, source, close }: { task: AgentTask; source: Readable; c
           </div>
           {range && (
             <QuoteButton
+              key={`${range.from}-${range.to}`}
               task={task}
+              replaceId={replaceId}
               raw={range.text}
               onAdded={close}
               source={
                 source.kind === "note"
                   ? { kind: "note", root: source.root, path: source.path, from: range.from, to: range.to }
-                  : { kind: "file", view, path: source.path, from: range.from, to: range.to }
+                  : { kind: "file", view, path: path ?? source.path, from: range.from, to: range.to }
               }
             />
           )}

@@ -36,9 +36,7 @@ function QuoteRow({ task, quote, disabled }: { task: string; quote: Quote; disab
   return (
     <div className={s.item} data-quote={id} data-changed={quote.changed}>
       <strong>{sourceText(source)}</strong>
-      {quote.changed && (
-        <span>{quote.changed === "unknown" && !quote.reselect ? "지금 내용과 견줄 수 없습니다" : "바뀜"}</span>
-      )}
+      {quote.changed && <span>{quote.changed === "unknown" ? "지금 내용과 견줄 수 없습니다" : "바뀜"}</span>}
       <button type="button" aria-expanded={expanded} className={s.line} onClick={() => expand(!expanded)}>
         {shown(text.split("\n", 1)[0]!) || "전체 보기"}
       </button>

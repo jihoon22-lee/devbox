@@ -52,8 +52,6 @@ export interface Quote {
   note: string;
   /** A delayed send only clears the comment that went out. */
   edit?: string;
-  /** The user explicitly asked to replace this one by picking from its file. */
-  reselect?: boolean;
   atMs: number;
   /** `unknown`: the lines can change, but there is no safe comparison with the original. */
   changed?: "changed" | "gone" | "unknown";
@@ -88,16 +86,15 @@ export function canChange(source: QuoteSource): boolean {
 }
 
 /** The one text that is sent: what the user wrote, then each quote with what the user says about it. */
-export function instructionOf(text: string, quotes: Quote[], confirmed = false): string {
+export function instructionOf(text: string, quotes: Quote[], confirmed: boolean | "terminal" = false): string {
   if (!quotes.length) return text;
+  const status = (changed: Quote["changed"]) => {
+    if (!confirmed || !changed) return "";
+    if (confirmed === "terminal" && changed !== "changed") return " (인용한 때의 내용. 지금 내용과 견주지 못했음)";
+    return " (인용한 때의 내용. 지금은 바뀌었음)";
+  };
   const parts = quotes.map(({ source, text, note, changed }, at) =>
-    [
-      `[인용 ${at + 1}] ${sourceText(source)}${confirmed && changed ? " (인용한 때의 내용. 지금은 바뀌었음)" : ""}`,
-      fenced(text),
-      note.trim(),
-    ]
-      .filter(Boolean)
-      .join("\n"),
+    [`[인용 ${at + 1}] ${sourceText(source)}${status(changed)}`, fenced(text), note.trim()].filter(Boolean).join("\n"),
   );
   return [text.trimEnd(), ...parts].filter(Boolean).join("\n\n");
 }

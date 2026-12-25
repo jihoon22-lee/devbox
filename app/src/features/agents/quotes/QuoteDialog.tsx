@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MaskedText } from "../../../rpc/gen/rpc";
 import { useRpcQuery } from "../../../rpc/query";
 import { useRpc, useRpcSession } from "../../../rpc/RpcProvider";
@@ -21,6 +21,12 @@ export function QuoteDialog(props: Picked & { onClose(): void }): ReactNode {
   const { client, state } = useRpcSession();
   const list = useRpcQuery("agents.list", { includeClosedHours: 24 });
   const tasks = list.data?.items.filter((task) => task.state !== "closed") ?? [];
+  const counts = new Map<string, number>();
+  const labels = tasks.map((task) => {
+    const name = `${shown(task.title)} · ${shown(task.workdir)}`;
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+    return name;
+  });
   const [initial] = useState(() => {
     const { layout } = useWorkbench.getState();
     const current = layout.tabs.find((tab) => tab.id === layout.active);
@@ -35,12 +41,14 @@ export function QuoteDialog(props: Picked & { onClose(): void }): ReactNode {
   const { source, onClose } = props;
   const raw = "raw" in props ? props.raw : undefined;
   const masked = "masked" in props ? props.masked : undefined;
-  const key = JSON.stringify([version, source, raw, masked]);
+  const connection = client.welcomeCount;
+  const key = JSON.stringify([connection, version, source, raw, masked]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: key captures the complete selection by value.
   useEffect(() => {
+    setPreview(undefined);
     if (state !== "ready") return;
     let live = true;
-    void prepareQuote(client, masked ? { source, masked } : { source, raw: raw ?? "" }).then((result) => {
+    void prepareQuote(client, masked ? { source, masked } : { source, raw: raw ?? "" }, true).then((result) => {
       if (live) setPreview({ key, result });
     });
     return () => {
@@ -59,7 +67,8 @@ export function QuoteDialog(props: Picked & { onClose(): void }): ReactNode {
           ? "받을 작업을 고르세요."
           : "";
   const add = () => {
-    if (!target || !quote || why || composing()) return;
+    if (client.state !== "ready" || client.welcomeCount !== connection || !target || !quote || why || composing())
+      return;
     const answer = putQuote(target, quote);
     if (answer === "added") onClose();
     else tell(refused(answer));
@@ -102,9 +111,10 @@ export function QuoteDialog(props: Picked & { onClose(): void }): ReactNode {
           }}
         >
           <option value="">작업 선택</option>
-          {tasks.map((task) => (
+          {tasks.map((task, index) => (
             <option key={task.id} value={task.id}>
-              {shown(task.title)} · {shown(task.workdir)}
+              {labels[index]}
+              {counts.get(labels[index]!) !== 1 && " · " + shown(task.id)}
             </option>
           ))}
         </select>
@@ -134,6 +144,7 @@ export function QuoteButton({
   raw,
   onQuote,
   onAdded,
+  replaceId,
   stale,
 }: {
   task?: AgentTask;
@@ -141,6 +152,7 @@ export function QuoteButton({
   raw: string;
   onQuote?(): void;
   onAdded?(): void;
+  replaceId?: string;
   stale?: boolean;
 }) {
   const client = useRpc();
@@ -149,7 +161,7 @@ export function QuoteButton({
   const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState<QuoteAnswer>();
   const mounted = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
@@ -162,7 +174,12 @@ export function QuoteButton({
     const here = holdUser(key);
     setBusy(true);
     setAnswer(undefined);
-    const result = await addQuote(client, task, { source, raw });
+    const result = await addQuote(
+      client,
+      task,
+      { source, raw },
+      replaceId ? { id: replaceId, active: () => mounted.current } : undefined,
+    );
     setBusy(false);
     setAnswer(result);
     if (result === "added" && mounted.current) {

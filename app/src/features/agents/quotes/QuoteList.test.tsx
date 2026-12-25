@@ -1,7 +1,7 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { partsOf, useParts } from "../chat/parts/parts";
 import { forgetWindow } from "../chat/submission";
-import { button, mount } from "../chat/test-composer";
+import { answerMask, button, mount } from "../chat/test-composer";
 import { useDrafts, useSending } from "../detail/drafts";
 import { QUOTE_REFUSED } from "./addQuote";
 
@@ -21,6 +21,7 @@ test("a late acceptance keeps a comment edited meanwhile in another window", asy
   const chat = await mount();
   fireEvent.change(comment(), { target: { value: "보낼 의견" } });
   chat.press();
+  await answerMask(chat.wire);
   await chat.sent(1);
   const all = JSON.parse(localStorage.getItem("devbox.agentParts")!);
   const quote = all.c.quotes[0];

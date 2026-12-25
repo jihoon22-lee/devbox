@@ -1,9 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { RpcError } from "../../rpc/client";
 import type { ReadOnlyReason } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
+import { Button } from "../../ui";
 import { CodeView } from "../../ui/code/CodeView";
+import { composing } from "../../workbench/input";
 import { useKeptScroll } from "../../workbench/kept";
+import { usePane } from "../../workbench/pane";
 import type { AgentTask } from "../agents/model";
 import { QuoteButton } from "../agents/quotes/QuoteDialog";
 import { FolderProblem } from "./FolderProblem";
@@ -28,14 +31,33 @@ export function FolderFile({
   view: string;
   path: string;
   lost: (cause: RpcError) => void;
-  reveal?: { line: number; version: number };
+  reveal?: { line: number; version: number; replaceId?: string };
 }) {
+  const { active } = usePane();
+  const [ended, end] = useState<number>();
+  const replaceId = reveal?.version === ended ? undefined : reveal?.replaceId;
+  useEffect(() => {
+    if (!replaceId || !active) return;
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing && !composing()) end(reveal?.version);
+    };
+    document.addEventListener("keydown", cancel);
+    return () => document.removeEventListener("keydown", cancel);
+  }, [replaceId, active, reveal?.version]);
   const file = useRpcQuery("folders.read", { view, path }, { staleTime: 0 });
   const [range, select] = useState<{ from: number; to: number; text: string }>();
   const reason = file.data?.unreadable;
   const scrollRef = useKeptScroll(`file:${path}`);
   return (
     <>
+      {replaceId && (
+        <div>
+          지금 내용으로 다시 고르기{" "}
+          <Button size="sm" onClick={() => end(reveal?.version)}>
+            취소
+          </Button>
+        </div>
+      )}
       {file.isPending && (
         <p role="status" className={s.note}>
           파일 불러오는 중…
@@ -48,7 +70,9 @@ export function FolderFile({
           {range && (
             <div>
               <QuoteButton
-                key={JSON.stringify([view, path, range.from, range.to])}
+                key={JSON.stringify([view, path, range.from, range.to, replaceId])}
+                replaceId={replaceId}
+                onAdded={replaceId ? () => end(reveal?.version) : undefined}
                 task={task}
                 raw={range.text}
                 onQuote={onQuote}

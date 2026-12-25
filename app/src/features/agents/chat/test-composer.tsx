@@ -87,6 +87,12 @@ export async function mount(first: Props = {}, wire = new ProjectWire()) {
     },
   };
 }
+/** Answer one pending source check with the same text. */
+export async function answerMask(wire: ProjectWire, count = 1) {
+  await waitFor(() => expect(wire.requests("secrets.mask")).toHaveLength(count));
+  const { text } = wire.request("secrets.mask", -1).params as { text: string };
+  await act(async () => wire.reply("secrets.mask", { text, count: 0 }));
+}
 export const button = (name: RegExp) => screen.getByRole("button", { name });
 export const names = (...list: string[]) => ({ commands: list.map((name) => ({ name, description: "" })) });
 export const commandLine = () => screen.queryByText(/^명령으로 보냅니다/)?.textContent;

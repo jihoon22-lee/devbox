@@ -81,6 +81,7 @@ export function AgentDetail({
   const [focus, setFocus] = useState<number>();
   /** The last file a row of the conversation led to, and the tab that shows it. */
   const [asked, setAsked] = useState<{ tab: string; open: OpenRequest }>();
+  if (asked?.open.replaceId && tab !== "files") setAsked(undefined);
   // Asked for by the buttons that point to the terminal; a tab picked by hand carries no request.
   const [terminalFocus, setTerminalFocus] = useState<number>();
   // The pane's own request: the shell takes it if it is still wanted, and it outdates the buttons'.
@@ -154,9 +155,9 @@ export function AgentDetail({
     // Or the composer would take the focus each time the conversation's tab comes back.
     setFocus(undefined);
   };
-  const showFile = (next: "files" | "changes", path: string, line?: number) => {
+  const showFile = (next: "files" | "changes", path: string, line?: number, replaceId?: string) => {
     if (next === "changes") setReview(undefined);
-    setAsked({ tab: next, open: openRequest(path, line) });
+    setAsked({ tab: next, open: { ...openRequest(path, line), replaceId } });
     selectTab(next);
   };
   const pressResume = () => {

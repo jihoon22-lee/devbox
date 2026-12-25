@@ -63,6 +63,49 @@ const insert = async () => {
   await waitFor(() => expect(add).not.toHaveAttribute("aria-disabled", "true"));
   fireEvent.click(add);
 };
+test("the preview waits for a fresh mask after reconnect", async () => {
+  const wire = fixture();
+  const close = vi.fn();
+  render(
+    <RpcProvider client={wire.client}>
+      <QuoteDialog source={terminal} raw="first preview" onClose={close} />
+    </RpcProvider>,
+  );
+  await screen.findByText("first preview");
+  const add = button(/^초안에 넣기/);
+  await waitFor(() => expect(add).not.toHaveAttribute("aria-disabled", "true"));
+  delete wire.handlers["secrets.mask"];
+  await act(async () => wire.close());
+  await act(async () => wire.connect());
+  await waitFor(() => expect(wire.requests("secrets.mask")).toHaveLength(2));
+  expect(screen.queryByText("first preview")).toBeNull();
+  fireEvent.click(add);
+  expect(close).not.toHaveBeenCalled();
+  await act(async () =>
+    wire.deliver({ type: "response", id: wire.request("secrets.mask", 1).id, error: { code: "secrets_locked" } }),
+  );
+  expect(await screen.findByText(QUOTE_REFUSED.locked)).toBeVisible();
+  expect(add).toHaveAttribute("aria-disabled", "true");
+  expect(partsOf("c").quotes).toHaveLength(0);
+});
+test.each(["c", "d"])("duplicate task labels identify the destination %s", async (id) => {
+  panes(true);
+  const wire = fixture();
+  wire.handlers["agents.list"] = () => ({ items: [task, { ...task, id: "d" }] });
+  render(
+    <RpcProvider client={wire.client}>
+      <QuoteDialog source={terminal} raw="선택" onClose={vi.fn()} />
+    </RpcProvider>,
+  );
+  await screen.findAllByText(/작업 c.*fixture/);
+  const options = screen.getAllByRole("option").slice(1);
+  expect(options[0]?.textContent).not.toBe(options[1]?.textContent);
+  expect(options[1]?.textContent).toContain("d");
+  fireEvent.change(screen.getByLabelText("받을 작업"), { target: { value: id } });
+  await insert();
+  expect(partsOf(id).quotes).toHaveLength(1);
+  expect(partsOf(id === "c" ? "d" : "c").quotes).toHaveLength(0);
+});
 test("a_quote_goes_to_one_task", async () => {
   panes(true);
   useDrafts.getState().set("c", "그대로");
@@ -111,6 +154,39 @@ async function selectFile() {
   const editor = EditorView.findFromDOM(await screen.findByLabelText("f"))!;
   act(() => editor.dispatch({ selection: { anchor: 7, head: 10 } }));
 }
+test.each(["cancel", "escape", "close"])("the task picker alone owns a replacement until %s", async (way) => {
+  const wire = fixture();
+  const old = {
+    id: "old",
+    source: { kind: "file" as const, task: "c", path: "f", from: 1, to: 1 },
+    text: "was",
+    note: "의견",
+    changed: "changed" as const,
+    masked: 0,
+    atMs: 1,
+  };
+  useParts.getState().change("c", (now) => ({ ...now, quotes: [old] }));
+  const panel = render(
+    <RpcProvider client={wire.client}>
+      <FolderFile
+        task={task}
+        view="folder"
+        path="f"
+        lost={vi.fn()}
+        reveal={{ line: 1, version: 1, replaceId: old.id }}
+      />
+    </RpcProvider>,
+  );
+  await selectFile();
+  delete wire.handlers["secrets.mask"];
+  fireEvent.click(button(/^지시에 인용$/));
+  const { text } = wire.request("secrets.mask").params as { text: string };
+  if (way === "close") panel.unmount();
+  else if (way === "escape") fireEvent.keyDown(document, { key: "Escape" });
+  else fireEvent.click(button(/^취소$/));
+  await act(async () => wire.reply("secrets.mask", { text, count: 0 }));
+  expect(partsOf("c").quotes).toEqual([old]);
+});
 test("quotes_become_one_instruction", async () => {
   const wire = fixture();
   const panel = render(

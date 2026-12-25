@@ -1,13 +1,15 @@
 import { useState } from "react";
 import { create } from "zustand";
+import type { RpcClient } from "../../../rpc/client";
 import type { ChatConversation, MovedToTerminal } from "../../../rpc/gen/rpc";
 import { Button } from "../../../ui";
 import { contentText } from "../chat/content";
-import { useParts, wasDeleted } from "../chat/parts/parts";
+import { partsOf, storedParts, useParts, wasDeleted } from "../chat/parts/parts";
 import { dropUploads, uploadsOf } from "../chat/parts/upload";
 import { codeOf, HIDDEN } from "../chat/unseen";
 import { latestDraft, useDrafts } from "../detail/drafts";
-import { instructionOf } from "../quotes/quote";
+import { checkQuotes } from "../quotes/checkQuotes";
+import { canChange, instructionOf } from "../quotes/quote";
 import { moreWriting } from "./moveWriting";
 import s from "./Past.module.css";
 import { permissionName } from "./terminalRights";
@@ -23,7 +25,8 @@ interface Notice {
 export const useMoves = create<{ notices: Notice[] }>(() => ({ notices: [] }));
 
 /** The reply belongs to this window, even after its tab, or the task itself, went away. */
-export function receiveMove(
+export async function receiveMove(
+  client: RpcClient,
   chat: ChatConversation,
   { task, withdrawn, carriedPermission, uncarriedPermission }: MovedToTerminal,
 ) {
@@ -33,6 +36,9 @@ export function receiveMove(
     : uncarriedPermission
       ? `${permissionName(chat, uncarriedPermission)} 권한을 터미널에 넘기지 못했습니다.`
       : "";
+  const picked = (storedParts(task.id) ?? partsOf(task.id)).quotes;
+  const comparable = picked.filter((q) => canChange(q.source) && q.changed !== "changed" && q.hash);
+  const checked = comparable.length ? await checkQuotes(client, comparable) : [];
   const writing = moreWriting(task.id);
   const extra = writing.texts.join("\n\n");
   const missing = new Set([
@@ -44,7 +50,13 @@ export function receiveMove(
     useParts.getState().change(task.id, ({ quotes, images, pending }) => {
       for (const { id } of [...images, ...pending]) missing.add(id);
       const before = latestDraft(task.id);
-      const words = instructionOf([before, text].filter(Boolean).join("\n\n"), quotes);
+      const current = quotes.map((q) => {
+        if (!canChange(q.source) || q.changed === "changed") return q;
+        // A quote added during the read has no comparison. Keep the latest comment in either case.
+        const seen = checked.find((row) => row.id === q.id && row.hash === q.hash);
+        return { ...q, changed: seen ? seen.changed : ("unknown" as const) };
+      });
+      const words = instructionOf([before, text].filter(Boolean).join("\n\n"), current, "terminal");
       if (words !== before) useDrafts.getState().set(task.id, words, true);
       return { images: [], pending: [], quotes: [] };
     });

@@ -78,7 +78,6 @@ const isQuote = (value: unknown): value is Quote =>
   texts(value, "id", "text", "note", ...given(value, "hash", "edit")) &&
   numbers(value, "masked", "atMs") &&
   [undefined, "changed", "gone", "unknown"].includes(value.changed as Quote["changed"]) &&
-  (value.reselect === undefined || typeof value.reselect === "boolean") &&
   isSource(value.source);
 
 const listOf = <T>(value: unknown, is: (each: unknown) => each is T): T[] =>

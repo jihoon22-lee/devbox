@@ -152,7 +152,7 @@ export function ToTerminal({
         });
       });
       if (!result) return;
-      receiveMove(chat, result);
+      await receiveMove(client, chat, result);
       setOpen(false);
       if (wasDeleted(task.id)) return;
       apply(result.task);

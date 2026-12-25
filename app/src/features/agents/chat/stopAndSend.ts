@@ -4,7 +4,7 @@ import { markSending, useSending } from "../detail/drafts";
 import { contentKey } from "./content";
 import type { Feed } from "./feed";
 import { canPost, written } from "./parts/status";
-import { keep, outAs, outgoing, post, unsentText, withKept } from "./submission";
+import { keep, type Outgoing, outAs, outgoing, post, unsentText, withKept } from "./submission";
 
 /** How long the answer may take to end. */
 const WAIT_MS = 10_000;
@@ -61,6 +61,7 @@ export async function stopAndSend(
   feed: Feed,
   turn: string,
   draft = outgoing(feed.id),
+  recheck?: () => Promise<Outgoing | undefined>,
 ): Promise<void> {
   const task = feed.id;
   if (useSending.getState().keys[task]) return;
@@ -77,7 +78,10 @@ export async function stopAndSend(
   try {
     await client.call("agents.interrupt", { id: task, generation, what: { type: "turn", turn } });
     if (await over(feed, generation, turn)) {
-      const done = await post(feed, draft, "send", (request) =>
+      last = IDLE;
+      const checked = recheck ? await recheck() : draft;
+      if (!checked) return;
+      const done = await post(feed, checked, "send", (request) =>
         client.call("agents.submit", { id: task, generation, ...request }),
       );
       if (done && "notice" in done) {

@@ -4,6 +4,7 @@ import { useLayoutEffect, useState } from "react";
 export interface OpenRequest {
   path: string;
   line?: number;
+  replaceId?: string;
   /** Only grows in this window. */
   version: number;
 }

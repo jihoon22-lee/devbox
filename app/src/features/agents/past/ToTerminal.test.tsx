@@ -14,6 +14,8 @@ import { sizedList } from "../chat/testing";
 import { forgetChanges } from "../chat/useConfigure";
 import { draftOf, latestDraft, storeEdit, useDrafts } from "../detail/drafts";
 import { MissingTask } from "../detail/MissingTask";
+import { addQuote } from "../quotes/addQuote";
+import { hashOf } from "../quotes/quote";
 import { chatTask, conversation, task } from "../test-fixtures";
 import { useAgentsUi } from "../ui";
 import { pastText } from "./carryText";
@@ -267,6 +269,70 @@ test("pictures that arrive after confirmation are reported and quotes become tex
   expect(draftOf("c").text).toContain("가린 글");
   expect(draftOf("c").text).toContain("의견");
   expect(useParts.getState().parts.c).toBeUndefined();
+});
+test("a terminal move labels known and newly changed quotes and unreadable arrivals", async () => {
+  const wire = await mountTab();
+  const first = {
+    id: "a",
+    text: "옛 글",
+    atMs: 1,
+    masked: 0,
+    hash: await hashOf("옛 글"),
+    source: { kind: "file" as const, task: "c", path: "a", from: 1, to: 1 },
+    note: "의견",
+  };
+  useParts.getState().change("c", (now) => ({
+    ...now,
+    quotes: [
+      { ...first, changed: "changed" },
+      { ...first, id: "b", source: { ...first.source, path: "b" } },
+    ],
+  }));
+  await ask(wire);
+  fireEvent.click(button(move));
+  await waitFor(() => expect(wire.requests("agents.to_terminal")).toHaveLength(1));
+  await act(async () => wire.reply("agents.to_terminal", { task: task("c"), withdrawn: [] }));
+  await waitFor(() => expect(wire.requests("folders.open")).toHaveLength(1));
+  await act(async () => wire.reply("folders.open", { id: "v" }));
+  await waitFor(() => expect(wire.requests("folders.read").length).toBeGreaterThan(0));
+  act(() =>
+    useParts.getState().change("c", (now) => ({
+      ...now,
+      quotes: [...now.quotes, { ...first, id: "late", source: { ...first.source, path: "late" } }],
+    })),
+  );
+  await act(async () => {
+    for (const req of wire.requests("folders.read"))
+      wire.deliver({ type: "response", id: req.id, result: { text: "새 글" } });
+  });
+  await waitFor(() => expect(draftOf("c").text).toContain("late 1줄"));
+  const words = draftOf("c").text;
+  expect(words).toContain("a 1줄 (인용한 때의 내용. 지금은 바뀌었음)");
+  expect(words).toContain("b 1줄 (인용한 때의 내용. 지금은 바뀌었음)");
+  expect(words).toMatch(/late 1줄 .*견주지 못/);
+  expect(words.match(/의견/g)).toHaveLength(3);
+});
+test("a terminal move waits for a direct quote that has not finished masking", async () => {
+  const wire = await mountTab();
+  await ask(wire);
+  let pending!: ReturnType<typeof addQuote>;
+  act(() => {
+    pending = addQuote(wire.client, chatTask("c"), {
+      source: { kind: "terminal", title: "shell" },
+      raw: "기다리는 글",
+    });
+  });
+  await act(async () => {
+    fireEvent.click(button(move));
+  });
+  expect(wire.requests("agents.to_terminal")).toHaveLength(0);
+  expect(screen.getByRole("dialog")).toHaveTextContent("비밀");
+  const { text } = wire.request("secrets.mask").params as { text: string };
+  await act(async () => {
+    wire.reply("secrets.mask", { text, count: 0 });
+    await pending;
+  });
+  expect(button(move)).not.toHaveAttribute("aria-disabled", "true");
 });
 test("a_move_keeps_every_word", async () => {
   const items = [

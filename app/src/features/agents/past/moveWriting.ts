@@ -8,6 +8,7 @@ import { isEdited, useQueueEdits } from "../chat/queueEditing";
 import { returns } from "../chat/submission";
 import { activeAttempts } from "../chat/submitAttempts";
 import { storedEdits, useSending } from "../detail/drafts";
+import { usePendingQuotes } from "../quotes/addQuote";
 
 export const useQueueVisit = create<{ request?: { task: string } }>(() => ({}));
 
@@ -20,12 +21,13 @@ export function attachmentProblem(task: string) {
   const picks = uploadsOf(task);
   if (useSending.getState().keys[task] || activeAttempts().some((row) => row.task === task))
     return "지시를 보낸 뒤에 옮길 수 있습니다.";
-  if (picks.some((p) => p.quoting)) return "비밀을 확인한 뒤에 옮길 수 있습니다.";
+  if (usePendingQuotes.getState()[task] || picks.some((p) => p.quoting)) return "비밀을 확인한 뒤에 옮길 수 있습니다.";
   if (picks.some((p) => p.text !== undefined)) return "파일을 [글로 넣기]로 넣거나 빼고 옮기세요.";
   if (partsOf(task).pending.length) return "그림을 올린 뒤에 옮길 수 있습니다.";
   if (picks.length) return "파일을 다 읽거나 빼고 옮기세요.";
 }
 export function useAttachmentProblem(task: string, open: boolean) {
+  usePendingQuotes((state) => state[task]);
   const sending = useSending((state) => state.keys[task]);
   return useSyncExternalStore(subscribeParts, () => (open || sending ? attachmentProblem(task) : undefined));
 }

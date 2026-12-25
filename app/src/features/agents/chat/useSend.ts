@@ -5,12 +5,22 @@ import { useKept } from "../../../workbench/kept";
 import { markSending, takeSent, useSending } from "../detail/drafts";
 import { type AgentTask, ownWorktree } from "../model";
 import { useQuoteCheck } from "../quotes/useQuoteCheck";
+import { contentKey } from "./content";
 import type { Feed } from "./feed";
 import { useList } from "./listHandle";
 import { useParts } from "./parts/parts";
 import { forgetMessage, lastRun, stopAndSend, useStopAndSend } from "./stopAndSend";
-import { known, type Notice, post, returned, subscribeSubmissions, unknownRequests, unsentText } from "./submission";
-import { useAskFirst } from "./useAskFirst";
+import {
+  known,
+  type Notice,
+  type Outgoing,
+  post,
+  returned,
+  subscribeSubmissions,
+  unknownRequests,
+  unsentText,
+} from "./submission";
+import { type FirstAnswers, useAskFirst } from "./useAskFirst";
 import { useConversation, useDelivered, useFates } from "./useFeed";
 
 /** Now, after the reservations, or into the answer that is being made. */
@@ -99,33 +109,51 @@ export function useSend(
   };
   const review = useQuoteCheck(feed, uncertain);
   const stopFirst = (turn: string) =>
-    review.check({ stop: turn }, async (draft) => {
+    review.check({ stop: turn }, async (draft, _, recheck) => {
       begin();
-      await stopAndSend(client, feed, turn, draft);
+      await stopAndSend(client, feed, turn, draft, recheck);
       if (lastRun(id).sent && shown.current === id) list.toEnd();
     });
   const send = (how: SendHow) =>
-    review.check(how, (draft, generation) => {
+    review.check(how, async (draft, generation, recheck) => {
       markSending(id, true);
       setSending(how);
       begin();
-      void (async () => {
-        // Not as a mutation, which would repeat a lost request under its old ID and get the first answer once more: what
-        // became of the instruction since would not be told. Its own number keeps it from going out twice.
-        const done = await post(feed, draft, how, (request, during) =>
-          ask.run(
-            "보내기",
-            (answers) => during(() => client.call("agents.submit", { id, generation, ...request, ...answers })),
-            ownWorktree(task),
-          ),
-        );
+      try {
+        // Only a changed instruction needs a new request number. Keep the answers about this task.
+        let next: Outgoing | undefined = draft;
+        let confirmed: FirstAnswers = {};
+        while (next) {
+          const current: Outgoing = next;
+          next = undefined;
+          const done = await post(feed, current, how, (request, during) =>
+            ask.run(
+              "보내기",
+              async (answers) => {
+                if (recheck && (answers.stopRunning || answers.trust)) {
+                  const fresh = await recheck();
+                  if (!fresh) return;
+                  if (contentKey(fresh.content) !== contentKey(current.content)) {
+                    next = fresh;
+                    confirmed = { ...confirmed, ...answers };
+                    return;
+                  }
+                }
+                return during(() =>
+                  client.call("agents.submit", { id, generation, ...request, ...confirmed, ...answers }),
+                );
+              },
+              ownWorktree(task),
+            ),
+          );
+          if (!done) continue;
+          if ("notice" in done) return setNotice(done.notice);
+          if (done.how !== "queue" && shown.current === id) list.toEnd();
+        }
+      } finally {
         markSending(id, false);
         setSending(undefined);
-        if (!done) return;
-        if ("notice" in done) return setNotice(done.notice);
-        // Its row is at the end. One that waits in the queue has none yet.
-        if (done.how !== "queue" && shown.current === id) list.toEnd();
-      })();
+      }
     });
   return {
     send,
@@ -135,6 +163,6 @@ export function useSend(
     sending,
     uncertain,
     refusal: review.error ?? (notice ? unsentText(notice) : message),
-    dialogs: ask.dialogs,
+    dialogs: review.question ? null : ask.dialogs,
   };
 }

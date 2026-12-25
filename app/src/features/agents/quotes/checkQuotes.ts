@@ -1,4 +1,5 @@
 import type { RpcClient } from "../../../rpc/client";
+import { maskStored } from "./addQuote";
 import { canChange, hashOf, type Quote, type QuoteSource, relativePath } from "./quote";
 
 /** Both opening and reading count towards the same deadline. Reuse a single snapshot per file. */
@@ -71,4 +72,28 @@ export async function checkQuotes(client: RpcClient, quotes: Quote[]): Promise<Q
   clearTimeout(timer);
   controller.abort();
   return results;
+}
+
+export type Reviewed = Quote & { redacted?: boolean };
+
+/** An approval applies only to the displayed text and the ranges already accepted as old. */
+export async function reviewQuotes(client: RpcClient, originals: Quote[], approved?: Reviewed[]) {
+  const previous = approved ?? originals;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2000);
+  const masked = await Promise.all(previous.map((q) => maskStored(client, q, controller.signal))).finally(() => {
+    clearTimeout(timer);
+    controller.abort();
+  });
+  const remaining = originals.filter((_, i) => !approved?.[i]?.changed);
+  const fresh = await checkQuotes(client, remaining);
+  let ask = false;
+  const quotes = masked.map((q, i) => {
+    const accepted = approved?.[i];
+    const changed = accepted?.changed ?? fresh.find((row) => row.id === q.id)?.changed;
+    const hidden = q !== previous[i];
+    if (hidden || (changed && !accepted?.changed)) ask = true;
+    return { ...q, changed, redacted: hidden || accepted?.redacted };
+  });
+  return { quotes, ask };
 }

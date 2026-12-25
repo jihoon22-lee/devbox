@@ -13,7 +13,7 @@ import { feedOf } from "./feed";
 import { partsOf, useParts } from "./parts/parts";
 import { restore } from "./queueReturns";
 import { forgetWindow, intoDraft, returning } from "./submission";
-import { button, row as instruction, mount, turn } from "./test-composer";
+import { answerMask, button, row as instruction, mount, turn } from "./test-composer";
 import { fakeLayout } from "./test-layout";
 import { mountTab } from "./test-tab";
 import { composeText, requestRow, row, sizedList, timelinePage, typeText } from "./testing";
@@ -113,6 +113,7 @@ test.each(["image", "quote", "late arrival"])("a lost answer shows one warning a
   const wire = await mountTab({ features });
   typeText("설명");
   fireEvent.click(button(/^보내기/));
+  await answerMask(wire);
   await waitFor(() => expect(wire.requests("agents.submit")).toHaveLength(1));
   const original = wire.request("agents.submit").params as { requestId: string };
   await act(async () => wire.close());
@@ -142,6 +143,7 @@ test.each(["image", "quote", "late arrival"])("a lost answer shows one warning a
   }
   expect(button(/^보내기/)).not.toHaveAttribute("aria-disabled", "true");
   fireEvent.click(button(/^보내기/));
+  if (kind === "quote") await answerMask(wire, 2);
   await waitFor(() => expect(wire.requests("agents.submit")).toHaveLength(2));
   expect(wire.request("agents.submit", 1).params).not.toMatchObject({ requestId: original.requestId });
   expect(screen.queryByText(unsure)).toBeNull();
@@ -229,6 +231,7 @@ test.each(["add", "remove"])("a deferred press ignores a selection change during
   expect(chat.wire.requests("agents.submit")).toHaveLength(0);
   expect(chat.text()).toBe("한글");
   chat.press();
+  if (kind === "add") await answerMask(chat.wire);
   await chat.sent(1);
   expect(chat.params().content).toMatchObject({ text: expect.stringContaining("한글") });
 });
@@ -376,12 +379,14 @@ test("a_quote_added_meanwhile_is_sent_once", async () => {
   const chat = await mount();
   chat.type("처음");
   chat.press();
+  await answerMask(chat.wire);
   await chat.sent(1);
   expect(chat.params().content).toMatchObject({ text: expect.stringContaining("하나") });
   act(() => add("둘"));
   await chat.answer();
   chat.type("다음");
   chat.press();
+  await answerMask(chat.wire, 2);
   await chat.sent(2);
   expect(chat.params().content).toMatchObject({ text: expect.stringContaining("둘") });
   expect(chat.params().content).toMatchObject({ text: expect.not.stringContaining("하나") });
@@ -511,6 +516,7 @@ test("a_dropped_text_file_asks_first", async () => {
   expect(document.querySelector("[data-quote]")).toHaveTextContent("비밀 1곳을 가렸습니다");
   typeText("읽어");
   fireEvent.click(button(/^보내기/));
+  await answerMask(wire, 3);
   await waitFor(() => expect(wire.requests("agents.submit")).toHaveLength(1));
   expect(wire.request("agents.submit").params).toMatchObject({
     content: { text: expect.stringMatching(/ok.txt[\s\S]*REDACTED/) },

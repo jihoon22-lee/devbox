@@ -1,4 +1,5 @@
 // The one way a quote gets into a draft: masked by the daemon, or not at all.
+import { create } from "zustand";
 import { type RpcClient, RpcError } from "../../../rpc/client";
 import type { MaskedText } from "../../../rpc/gen/rpc";
 import { useParts, wasDeleted } from "../chat/parts/parts";
@@ -54,13 +55,18 @@ function separator(): string {
   return String.fromCharCode(...random.map((n) => 0xe000 + (n % 0x1900)));
 }
 
-async function quoteOf(client: RpcClient, from: Picked): Promise<Quote | "path" | "failed" | "tooLong"> {
+async function quoteOf(
+  client: RpcClient,
+  from: Picked,
+  preview: boolean,
+): Promise<Quote | "path" | "failed" | "tooLong"> {
   const source = sourceOf(from.source);
   const fields = ["title" in source ? source.title : source.path];
   if (source.kind === "note") fields.push(source.root);
   if (source.kind === "diff" && source.prefix) fields.push(source.prefix);
   const raw = "raw" in from ? from.raw : undefined;
   if (raw !== undefined) fields.push(raw);
+  else if (preview && "masked" in from) fields.push(from.masked.text);
   const boundary = separator();
   const request = fields.join(boundary);
   if (bytes(request) > MASK_BYTES) return "tooLong";
@@ -81,7 +87,7 @@ async function quoteOf(client: RpcClient, from: Picked): Promise<Quote | "path" 
   const quote: Quote = {
     id: crypto.randomUUID(),
     source,
-    text: "masked" in from ? from.masked.text : checked.at(-1)!,
+    text: !preview && "masked" in from ? from.masked.text : checked.at(-1)!,
     masked: answer.count + ("masked" in from ? from.masked.count : 0),
     note: "",
     atMs: Date.now(),
@@ -94,22 +100,58 @@ async function quoteOf(client: RpcClient, from: Picked): Promise<Quote | "path" 
   return quote;
 }
 
+/** Recheck just what will be sent. Never use a masked display path to reopen a file. */
+export async function maskStored(client: RpcClient, quote: Quote, signal: AbortSignal) {
+  const source = sourceOf(quote.source);
+  const label = "title" in source ? source.title : source.path;
+  const boundary = separator();
+  const result = await client.call("secrets.mask", { text: label + boundary + quote.text }, { signal });
+  const fields = result.text.split(boundary);
+  if (fields.length !== 2 || !fields[1]?.trim()) throw new Error("Invalid mask result");
+  if (fields[0] === label && fields[1] === quote.text) return quote;
+  if ("title" in source) source.title = fields[0]!;
+  else source.path = fields[0]!;
+  return { ...quote, source, text: fields[1], masked: quote.masked + result.count, hash: undefined };
+}
+
+export const usePendingQuotes = create<Record<string, number>>(() => ({}));
+type Replacement = { id: string; active(): boolean };
+
 /**
  * `masked`: a text the daemon has masked already. A task in a terminal gets the quote as text at the end of its draft.
  */
-export async function addQuote(client: RpcClient, task: AgentTask, from: Picked): Promise<QuoteAnswer> {
+export async function addQuote(
+  client: RpcClient,
+  task: AgentTask,
+  from: Picked,
+  replace?: Replacement,
+): Promise<QuoteAnswer> {
   if (task.state === "closed") return "closed";
-  const quote = await prepareQuote(client, from);
-  return typeof quote === "string" ? quote : putQuote(task, quote);
+  const pending = (by: number) =>
+    usePendingQuotes.setState((now) => {
+      const next = { ...now, [task.id]: (now[task.id] ?? 0) + by };
+      if (!next[task.id]) delete next[task.id];
+      return next;
+    }, true);
+  pending(1);
+  try {
+    const quote = await prepareQuote(client, from);
+    if (typeof quote === "string") return quote;
+    if (replace && !replace.active()) return "closed";
+    return putQuote(task, quote, replace?.id);
+  } finally {
+    pending(-1);
+  }
 }
 
 export async function prepareQuote(
   client: RpcClient,
   from: Picked,
+  preview = false,
 ): Promise<Quote | Exclude<QuoteAnswer, "closed" | "added" | "full">> {
   let quote: Quote;
   try {
-    const result = await quoteOf(client, from);
+    const result = await quoteOf(client, from, preview);
     if (typeof result === "string") return result;
     quote = result;
   } catch (error) {
@@ -119,7 +161,7 @@ export async function prepareQuote(
 }
 
 /** Insert exactly the masked selection that was previewed. */
-export function putQuote(task: AgentTask, quote: Quote): QuoteAnswer {
+export function putQuote(task: AgentTask, quote: Quote, replaceId?: string): QuoteAnswer {
   if (task.state === "closed") return "closed";
   // The draft and its quotes as they are now, not as they were when the text was picked.
   if (wasDeleted(task.id)) return "closed";
@@ -134,7 +176,8 @@ export function putQuote(task: AgentTask, quote: Quote): QuoteAnswer {
   // Nobody is asked for a task whose record was deleted meanwhile.
   let answer: QuoteAnswer = "closed";
   useParts.getState().change(task.id, (now) => {
-    const replace = now.quotes.find((q) => q.reselect && sameFile(q.source, quote.source));
+    const replace = now.quotes.find((q) => q.id === replaceId && sameFile(q.source, quote.source));
+    if (replaceId !== undefined && !replace) return now;
     const quotes = replace
       ? now.quotes.map((q) => (q === replace ? { ...quote, note: q.note } : q))
       : [...now.quotes, quote];

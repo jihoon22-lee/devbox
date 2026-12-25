@@ -191,12 +191,12 @@ function Body({
       return next;
     });
   const readBefore = useKeptRef(`scroll:file:${open?.path ?? ""}`, 0);
-  const [line, setLine] = useState<{ line: number; version: number }>();
-  const opening = useOpenRequest(name, tab === "files" ? open : undefined, ({ path, line, version }) => {
+  const [line, setLine] = useState<{ line: number; version: number; replaceId?: string }>();
+  const opening = useOpenRequest(name, tab === "files" ? open : undefined, ({ path, line, version, replaceId }) => {
     const folders = path.split("/").slice(0, -1);
     setExpanded((now) => new Set([...now, ...folders.map((_, at) => folders.slice(0, at + 1).join("/"))]));
     setFile(path);
-    setLine(line === undefined ? undefined : { line, version });
+    setLine(line === undefined ? undefined : { line, version, replaceId });
     // Or the file would go back to where it was read before, away from the line.
     if (line !== undefined) readBefore.current = 0;
   });
