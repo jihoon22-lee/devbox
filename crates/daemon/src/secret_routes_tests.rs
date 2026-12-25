@@ -216,3 +216,30 @@ async fn incomplete_sequences_lose_only_the_escape() {
     let plain = "색\t문자\n한글\n\t[3끝]0;title\n다음]미완성";
     assert_eq!(mask(&store, text).await, (plain.into(), 0));
 }
+
+#[tokio::test]
+async fn a_token_starts_on_the_next_visible_line() {
+    let store = store(&[]).await;
+    assert_eq!(
+        mask(&store, "status\nsk-abcdef\rghijkl").await,
+        (format!("status\n{MASK}"), 1)
+    );
+}
+
+#[tokio::test]
+async fn a_token_ends_at_the_visible_line_break() {
+    let store = store(&[]).await;
+    assert_eq!(
+        mask(&store, "ghp_abcdefghijkl\nresult: ok").await,
+        (format!("{MASK}\nresult: ok"), 1)
+    );
+}
+
+#[tokio::test]
+async fn a_value_inside_a_removed_title_still_counts() {
+    let store = store(&[SECRET]).await;
+    assert_eq!(
+        mask(&store, &format!("ok\x1b]0;{SECRET}\x07")).await,
+        (format!("ok{MASK}"), 1)
+    );
+}

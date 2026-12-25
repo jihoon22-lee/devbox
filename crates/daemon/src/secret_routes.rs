@@ -2,7 +2,7 @@ use super::state::Services;
 use devbox_protocol::{CommonError, Ctx, DispatchError, Fail, StreamOpened};
 use devbox_secrets::{
     MASK_BYTES, MaskText, MaskedText, SecretsError, SecretsService,
-    mask::{Known, MASK, decoded_chars},
+    mask::{Known, MASK, Search, decoded_chars},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -165,7 +165,7 @@ impl View {
     fn find(&self, known: &Known, found: &mut Vec<Range<usize>>) {
         found.extend(
             known
-                .find(&self.text)
+                .find_in(&self.text, Search::Stored)
                 .into_iter()
                 .map(|part| self.places[part.start].start..self.places[part.end - 1].end),
         );
@@ -186,7 +186,7 @@ fn unformatted(mut input: &[Letter], mut keep: impl FnMut(char, &Range<usize>)) 
 /// Search the original, the text without terminal formatting (a value may itself contain a
 /// control), and one reading that also joins across controls, including escaped ones.
 fn mask_plain(known: &Known, text: &str) -> MaskedText {
-    let mut found = known.find(text);
+    let mut found = known.find_in(text, Search::Stored);
     let mut visible = View::default();
     {
         let original: Vec<_> = text
@@ -210,16 +210,18 @@ fn mask_plain(known: &Known, text: &str) -> MaskedText {
     });
     joined.find(known, &mut found);
 
-    // Project the union into what is shown. Even disjoint matches can touch after cleanup.
+    // Even a value wholly inside removed formatting needs a marker at its former position.
+    for place in &mut found {
+        let start = visible.places.partition_point(|p| p.end <= place.start);
+        let end = visible.places.partition_point(|p| p.start < place.end);
+        *place = start..end;
+    }
+    // Tokens start and end at visible boundaries, including tabs and line breaks.
+    found.extend(known.find_in(&visible.text, Search::Tokens));
     found.sort_unstable_by_key(|place| place.start);
     let mut out = String::with_capacity(visible.text.len());
     let (mut from, mut count) = (0, 0);
-    for place in found {
-        let start = visible.places.partition_point(|p| p.end <= place.start);
-        let end = visible.places.partition_point(|p| p.start < place.end);
-        if start == end {
-            continue;
-        }
+    for Range { start, end } in found {
         if count == 0 || start > from {
             out.push_str(&visible.text[from..start]);
             out.push_str(MASK);

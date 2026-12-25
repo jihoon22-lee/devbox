@@ -50,6 +50,20 @@ test("a masked quote cannot be compared with the original", async () => {
   expect(kept()).not.toContain(await hashOf(raw));
 });
 
+test("a stored value in a removed terminal title leaves no hash in storage", async () => {
+  const { call, client } = daemon();
+  const raw = `ok\x1b]0;${SECRET}\x07`;
+  call.mockImplementationOnce(async (_, { text }) => ({
+    text: text.replace(raw, "ok[REDACTED]"),
+    count: 1,
+  }));
+  expect(await addQuote(client, chatTask("a"), { source: diff, raw })).toBe("added");
+  const stored = JSON.parse(localStorage.getItem("devbox.agentParts")!);
+  const quote = stored.a.quotes[0];
+  expect(quote).toMatchObject({ text: "ok[REDACTED]", masked: 1, changed: "unknown" });
+  expect(quote).not.toHaveProperty("hash");
+});
+
 test("only what can be read again has a hash", async () => {
   const { client } = daemon();
   const sources: [QuoteSource, boolean][] = [
