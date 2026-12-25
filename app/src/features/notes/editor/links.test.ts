@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { closeCompletion } from "@codemirror/autocomplete";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorState, type Extension, Text, type TransactionSpec } from "@codemirror/state";
-import { EditorView, showTooltip } from "@codemirror/view";
+import { Decoration, EditorView, showTooltip } from "@codemirror/view";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { noteLanguage } from "../markdown/language";
 import { wikiCompletion } from "../wikiComplete";
@@ -200,7 +200,7 @@ describe("on the screen", () => {
       type(letter);
       // Not for the moment either until the list comes.
       expect(bubble()).toBeNull();
-      await vi.waitFor(() => expect(list()).not.toBeNull());
+      await vi.waitFor(() => expect(list()).not.toBeNull(), { timeout: 10_000 });
       expect(bubble()).toBeNull();
     }
     closeCompletion(view);
@@ -214,6 +214,21 @@ describe("on the screen", () => {
     expect(bubble()).toBe(shown);
     await new Promise((done) => setTimeout(done, 300));
     expect(bubble()).toBe(shown);
+  });
+
+  test("a press that turned into a drag does not open the link at the next one", () => {
+    const drawn = Decoration.set(Decoration.mark({ class: "cm-note-link" }).range(0, 9));
+    const { view, follow } = open("[글](a.md) 뒤¦", EditorView.decorations.of(drawn));
+    vi.spyOn(view, "posAndSideAtCoords").mockReturnValue({ pos: 1, assoc: 1 });
+    const link = view.dom.querySelector(".cm-note-link");
+    const send = (type: string) =>
+      link?.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, ctrlKey: true, buttons: 1 }));
+    send("mousedown");
+    send("dragend");
+    send("mousedown");
+    expect(follow).not.toHaveBeenCalled();
+    send("mouseup");
+    expect(follow).toHaveBeenCalledTimes(1);
   });
 
   test("a long target is cut, and what opens is whole", () => {

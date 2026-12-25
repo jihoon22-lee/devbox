@@ -8,7 +8,7 @@ import { followable, type NoteLink } from "../linkTarget";
 import { frontEnd } from "../markdown/front";
 import type { SyntaxNode } from "../markdown/language";
 import { front } from "./front";
-import { bubble, field, handlers, noteHost, on } from "./guard";
+import { bubble, field, handlers, noteHost, on, whenReleased } from "./guard";
 import { asks } from "./marks";
 import { placed } from "./touch";
 
@@ -224,10 +224,10 @@ const presses = handlers({
     if (button !== 0 || detail > 1 || shiftKey || altKey || metaKey) return false;
     const pressed = (ctrlKey || view.state.readOnly) && under(view, event);
     if (!pressed) return false;
-    const off = on<MouseEvent>(view, window, "mouseup", (up) => {
-      off();
-      const released = under(view, up);
-      if (released?.from !== pressed.from || released.to !== pressed.to) return;
+    whenReleased(view, (up) => {
+      const released = up.type === "mouseup" && under(view, up);
+      if (!released) return;
+      if (released.from !== pressed.from || released.to !== pressed.to) return;
       // In a note that is only read a drag selects.
       if (ctrlKey || view.state.selection.main.empty) view.state.facet(noteHost)?.follow(released.link);
     });

@@ -14,7 +14,7 @@ import { frontEnd } from "../markdown/front";
 import type { SyntaxNode } from "../markdown/language";
 import { toggleTask } from "../taskBox";
 import { front } from "./front";
-import { later, on, plugin, SafeWidget } from "./guard";
+import { later, on, plugin, SafeWidget, whenReleased } from "./guard";
 import { isContainer, LineStarts, type Start } from "./listLines";
 import { placed, touches } from "./touch";
 
@@ -395,8 +395,7 @@ class Drawing implements PluginValue {
     if (this.held) return;
     this.held = true;
     const { view, decorations } = this;
-    const release = () => {
-      for (const off of ends) off();
+    whenReleased(view, () => {
       this.held = false;
       // After CodeMirror has taken the release in.
       later(view, () => {
@@ -404,15 +403,7 @@ class Drawing implements PluginValue {
         const selection = quiet(view) ? released(decorations) : undefined;
         view.dispatch({ selection, effects: refresh.of(null), userEvent: selection && "select.pointer" });
       });
-    };
-    const ends = [
-      on(view, window, "mouseup", release),
-      on(view, window, "dragend", release),
-      // Released where no event came from.
-      on<MouseEvent>(view, window, "mousemove", ({ buttons }) => {
-        if (!buttons) release();
-      }),
-    ];
+    });
   }
 }
 

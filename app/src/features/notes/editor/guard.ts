@@ -226,6 +226,24 @@ export function later(view: EditorView, run: () => void): void {
   setTimeout(() => safely(view.state, run, undefined));
 }
 
+/**
+ * Calls `run` once when the button that is down now is up again: with the release, with the end of the drag it
+ * became, or with the first move without a button when neither came.
+ */
+export function whenReleased(view: EditorView, run: (event: MouseEvent) => void): void {
+  const over = (event: MouseEvent) => {
+    for (const off of ends) off();
+    run(event);
+  };
+  const ends = [
+    on<MouseEvent>(view, window, "mouseup", over),
+    on<MouseEvent>(view, window, "dragend", over),
+    on<MouseEvent>(view, window, "mousemove", (event) => {
+      if (!event.buttons) over(event);
+    }),
+  ];
+}
+
 /** A tooltip's `create`. CodeMirror tells tooltips apart by this function, so make one for each target once. */
 export function bubble(draw: (view: EditorView) => TooltipView): (view: EditorView) => TooltipView {
   return (view) => {
