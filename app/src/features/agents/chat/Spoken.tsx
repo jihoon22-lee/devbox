@@ -13,7 +13,8 @@ export function Spoken({ children }: { children: ReactNode }): ReactNode {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   const say = useCallback((next: string) => {
-    setWords(next);
+    // Words that are there already are read again only when something changes: a space that nobody hears.
+    setWords((now) => (now === next ? `${next}\u00a0` : next));
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setWords(""), SAID_MS);
   }, []);

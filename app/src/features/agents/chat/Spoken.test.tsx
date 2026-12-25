@@ -33,6 +33,24 @@ test("a_copy_is_told_by_a_box_that_was_there_before", async () => {
   expect(writeText).toHaveBeenLastCalledWith("처음");
 });
 
+test("a second copy right after the first is told again", async () => {
+  render(
+    <Spoken>
+      <Copy text="x" />
+    </Spoken>,
+  );
+  const copy = screen.getByRole("button", { name: "복사" });
+  const box = screen.getByRole("status");
+  // A screen reader reads what changes, so the box may not hold the very same words.
+  let before = box.textContent;
+  for (let time = 0; time < 3; time++) {
+    await act(async () => fireEvent.click(copy));
+    expect(box).toHaveTextContent(/^복사했습니다$/);
+    expect(box.textContent).not.toBe(before);
+    before = box.textContent;
+  }
+});
+
 test("a copy that fails is told as well", async () => {
   writeText.mockRejectedValue(new Error("no"));
   render(
