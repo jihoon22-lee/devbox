@@ -7,6 +7,7 @@ import {
   type ActiveRow,
   type OwnerProject,
   ownerKey,
+  projectLabel,
   rowKey,
   rowNames,
   runLine,
@@ -61,8 +62,11 @@ export function OverviewSections({
   const expanded = useExpandedRows((state) => state.keys);
   const toggle = useExpandedRows((state) => state.toggle);
   const unread = new Map(data.unavailable.map((item) => [ownerKey(item.owner), item.reason.kind]));
-  const owner = (row: OverviewRow) =>
-    scope.kind === "all" ? (projects.find((item) => item.id === row.owner.id)?.name ?? row.owner.id) : undefined;
+  const owner = (row: OverviewRow) => {
+    const item = projects.find((item) => item.id === row.owner.id);
+    const name = item ? projectLabel(item, projects, home) : row.owner.id;
+    return scope.kind === "all" || (item && name !== item.name) ? name : undefined;
+  };
   // Only a project that was read can be said to have nothing registered.
   const sayEmpty = scope.kind === "project" && !filtered && !unread.has(`project:${scope.id}`);
   return GROUPS.map(([group, label]) => {

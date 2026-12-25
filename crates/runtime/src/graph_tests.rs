@@ -7,6 +7,7 @@ async fn graph_port_selection_preserves_explicit_hints_and_allocates_distinct_de
     f.runs
         .define(DefineRun {
             project_id: f.project.clone(),
+            expect: None,
             save_to: SaveTo::ThisPc,
             def: RunDef::Service(ServiceDef {
                 id: "second".into(),
@@ -43,6 +44,7 @@ async fn graph_port_selection_preserves_explicit_hints_and_allocates_distinct_de
     f.runs
         .define(DefineRun {
             project_id: f.project.clone(),
+            expect: None,
             save_to: SaveTo::ThisPc,
             def: RunDef::Service(ServiceDef {
                 id: "second".into(),
@@ -94,6 +96,7 @@ async fn graph_rejects_windows_command_templates_reserved_env_and_locked_secrets
         f.runs
             .define(DefineRun {
                 project_id: f.project.clone(),
+                expect: None,
                 save_to: SaveTo::ThisPc,
                 def: RunDef::Task(def),
             })
@@ -124,6 +127,7 @@ async fn graph_rejects_windows_command_templates_reserved_env_and_locked_secrets
     f.runs
         .define(DefineRun {
             project_id: f.project.clone(),
+            expect: None,
             save_to: SaveTo::ThisPc,
             def: RunDef::Task(TaskDef {
                 id: "win".into(),
@@ -175,6 +179,7 @@ async fn graph_preflights_the_complete_child_argv_before_any_dependency() {
         f.runs
             .define(DefineRun {
                 project_id: f.project.clone(),
+                expect: None,
                 save_to: SaveTo::ThisPc,
                 def: RunDef::Task(TaskDef {
                     id: "last".into(),
@@ -250,6 +255,7 @@ async fn graph_uses_the_agent_resolver_directory_and_port() {
         RuntimeService::new(f.db.clone(), f.hub.clone(), f.projects.clone()).with_execution(config);
     runs.define(DefineRun {
         project_id: f.project.clone(),
+        expect: None,
         save_to: SaveTo::ThisPc,
         def: RunDef::Task(TaskDef {
             id: "agent-task".into(),
@@ -296,6 +302,7 @@ async fn windows_runs_refuse_to_start_while_windows_config_is_invalid() {
     .with_execution(config);
     runs.define(DefineRun {
         project_id: owned.f.project.clone(),
+        expect: None,
         save_to: SaveTo::ThisPc,
         def: RunDef::Task(TaskDef {
             id: "win".into(),
@@ -332,6 +339,7 @@ async fn windows_service_preflights_the_distinct_listener_set() {
         f.runs
             .define(DefineRun {
                 project_id: f.project.clone(),
+                expect: None,
                 save_to: SaveTo::ThisPc,
                 def: RunDef::Service(ServiceDef {
                     id: "server".into(),

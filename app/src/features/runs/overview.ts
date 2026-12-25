@@ -30,6 +30,17 @@ export interface OwnerProject {
   path: string;
 }
 
+export function projectLabel(
+  project: OwnerProject,
+  projects: readonly OwnerProject[],
+  home?: string,
+  alwaysPath = false,
+) {
+  return alwaysPath || projects.some((other) => other.id !== project.id && other.name === project.name)
+    ? `${project.name}(${shortFolder(project.path, home)})`
+    : project.name;
+}
+
 export interface RowName {
   /** How its buttons call it. */
   label: string;
@@ -43,8 +54,7 @@ export function rowNames(
   projects: readonly OwnerProject[],
   home?: string,
 ): Map<string, RowName> {
-  const project = (row: OverviewRow) => projects.find((item) => item.id === row.owner.id);
-  const owner = (row: OverviewRow) => project(row)?.name ?? row.owner.id;
+  const byOwner = new Map(projects.map((project) => [project.id, project]));
   const byId = new Map<string, OverviewRow[]>();
   for (const row of rows) {
     const same = byId.get(row.id);
@@ -55,11 +65,10 @@ export function rowNames(
   for (const same of byId.values())
     for (const row of same) {
       let label = row.id;
-      if (same.some((other) => other.owner.id !== row.owner.id)) {
-        label += ` · ${owner(row)}`;
-        if (same.some((other) => other.owner.id !== row.owner.id && owner(other) === owner(row)))
-          label += `(${shortFolder(project(row)?.path ?? row.owner.id, home)})`;
-      }
+      const project = byOwner.get(row.owner.id);
+      const name = project ? projectLabel(project, projects, home) : row.owner.id;
+      if (same.some((other) => other.owner.id !== row.owner.id) || (project && name !== project.name))
+        label += ` · ${name}`;
       if (row.run && same.filter((other) => other.owner.id === row.owner.id).length > 1)
         label += ` ${processLabel(row.run.run)}`;
       names.set(rowKey(row), { label, repeated: same.length > 1 });

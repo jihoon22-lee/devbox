@@ -17,8 +17,15 @@ export const SYSTEM_MESSAGES: Messages<Domain> = {
     title: "시험용 스트림을 열 수 없습니다.",
     action: "시험 인스턴스의 연결 상태를 확인해 주세요.",
   },
+  "runtime.definition_exists": (detail) => ({
+    title:
+      typeof field(detail, "id") === "string"
+        ? `‘${field(detail, "id")}’ 정의가 이미 있습니다.`
+        : "같은 이름의 정의가 이미 있습니다.",
+    action: "다른 이름을 입력하거나 목록에서 기존 정의를 수정하세요.",
+  }),
   "runtime.definition_changed": {
-    title: "삭제하려던 실행 정의가 바뀌었습니다.",
+    title: "실행 정의가 바뀌었습니다.",
     action: "목록에서 현재 정의를 확인한 뒤 다시 시도해 주세요.",
   },
   "runtime.def_invalid": (detail) => {

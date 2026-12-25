@@ -52,6 +52,7 @@ impl Fixture {
                     depends_on: dependencies,
                     ..Default::default()
                 }),
+                expect: None,
                 save_to: SaveTo::Project,
             }))
             .await
@@ -131,6 +132,7 @@ async fn shutdown_pending(refresh: bool, service: bool) {
                 ready_timeout_sec: 600,
                 ..Default::default()
             }),
+            expect: None,
             save_to: SaveTo::Project,
         }))
         .await

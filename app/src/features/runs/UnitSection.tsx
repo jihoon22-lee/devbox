@@ -144,6 +144,7 @@ function UnitTable({ rows, projects }: { rows: UserUnitInfo[]; projects: readonl
                 <Button
                   variant="ghost"
                   size="sm"
+                  key={JSON.stringify([unit.name, unit.projectId])}
                   title={unit.name}
                   aria-label={unit.name}
                   onClick={() => openSystem("units")}

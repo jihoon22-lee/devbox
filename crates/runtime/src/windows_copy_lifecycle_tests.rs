@@ -444,6 +444,7 @@ async fn first_windows_copy_captures_inputs_created_after_graph_preparation_by_w
     ] {
         svc.define(DefineRun {
             project_id: o.f.project.clone(),
+            expect: None,
             save_to: SaveTo::ThisPc,
             def,
         })

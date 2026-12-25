@@ -26,7 +26,7 @@ export const LiveRunName = memo(function LiveRunName({
       <Button
         variant="ghost"
         size="sm"
-        title={row.id}
+        title={label}
         aria-label={`${label} 로그`}
         aria-pressed={pressed}
         {...(revealed ? { ref: bringIntoView, "aria-current": "true" as const } : {})}

@@ -291,6 +291,7 @@ async fn orphaned_api(f: &Fixture) -> StoredRun {
                 command: "true".into(),
                 ..Default::default()
             }),
+            expect: None,
             save_to: SaveTo::ThisPc,
         })
         .await

@@ -79,7 +79,8 @@ export const DefinitionName = memo(function DefinitionName({
         <Button
           variant="ghost"
           size="sm"
-          title={row.id}
+          key={runId}
+          title={label}
           aria-label={`${label} 로그`}
           aria-pressed={pressed}
           {...mark}
@@ -88,7 +89,11 @@ export const DefinitionName = memo(function DefinitionName({
           {name}
         </Button>
       ) : (
-        <span className={s.unstarted} title="아직 실행하지 않았습니다" {...mark}>
+        <span
+          className={s.unstarted}
+          title={label === row.id ? "아직 실행하지 않았습니다" : `${label} · 아직 실행하지 않았습니다`}
+          {...mark}
+        >
           {name}
         </span>
       )}
@@ -175,12 +180,14 @@ export const DefinitionActions = memo(function DefinitionActions({
       <Button
         size="sm"
         disabled={busy}
+        key={JSON.stringify([primary, row.owner.id, live ? run?.id : (row.schedule?.task ?? row.id)])}
         aria-label={`${label} ${primary}`}
         onClick={() => (live && run ? handlers.stop(run, true) : handlers.start(row))}
       >
         {primary}
       </Button>
       <Menu
+        key={JSON.stringify([run?.id, row.schedule?.task, row.schedule?.last?.runId])}
         trigger={
           <Button size="sm" variant="ghost" disabled={busy} aria-label={`${label} 더 보기`}>
             더 보기

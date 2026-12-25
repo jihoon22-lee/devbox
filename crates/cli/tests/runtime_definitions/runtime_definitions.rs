@@ -41,6 +41,7 @@ async fn runtime_definitions_round_trip_shadow_delete_and_restart() {
             .call::<RuntimeDefine>(&DefineRun {
                 project_id: project.clone(),
                 def: task("build", command),
+                expect: None,
                 save_to,
             })
             .await
@@ -110,6 +111,7 @@ async fn run_trust_preview_needs_no_agent_and_lists_approved_snapshot_inputs() {
         .call::<RuntimeDefine>(&DefineRun {
             project_id: project.clone(),
             def: task("local", "true"),
+            expect: None,
             save_to: SaveTo::ThisPc,
         })
         .await
@@ -130,6 +132,7 @@ async fn external_edit_emits_runtime_changed_and_stales_trust() {
         .call::<RuntimeDefine>(&DefineRun {
             project_id: project.clone(),
             def: task("build", "echo approved"),
+            expect: None,
             save_to: SaveTo::Project,
         })
         .await
@@ -168,6 +171,7 @@ async fn invalid_definitions_fail_without_files_and_rpc_retries_keep_the_same_id
         .call::<RuntimeDefine>(&DefineRun {
             project_id: project.clone(),
             def: task("bad", ""),
+            expect: None,
             save_to: SaveTo::Project,
         })
         .await

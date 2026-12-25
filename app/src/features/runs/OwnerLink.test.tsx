@@ -87,9 +87,9 @@ async function ports() {
     );
   };
   const next = async (runId: string) => {
-    const count = wire.requests("observe.port_list").length;
-    await waitFor(() => expect(wire.requests("observe.port_list").length).toBeGreaterThan(count), { timeout: 5000 });
-    await answer(runId, count);
+    // Returning to the table may already have triggered the second read.
+    await waitFor(() => expect(wire.requests("observe.port_list").length).toBeGreaterThan(1), { timeout: 5000 });
+    await answer(runId, 2);
   };
   await answer("run-a", 1);
   return { wire, next };
@@ -104,7 +104,9 @@ test("the press takes the owner of that moment, and a late run record does not m
   const late = wire.requests("runtime.get");
   expect(new Set(late.map((request) => (request.params as { runId: string }).runId))).toEqual(new Set(["run-a"]));
   act(() => openSystem("ports"));
+  const old = await name();
   await next("run-b");
+  await waitFor(() => expect(old).not.toBeInTheDocument());
   fireEvent.click(await name());
   expect(active()).toEqual({ kind: "run", id: "run-b" });
   await act(async () => {

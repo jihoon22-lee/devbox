@@ -55,6 +55,17 @@ pub struct DefineRun {
     pub project_id: String,
     pub def: RunDef,
     pub save_to: SaveTo,
+    // Older RPC callers that omit this keep their upsert semantics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expect: Option<DefineExpectation>,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum DefineExpectation {
+    Absent,
+    Existing(Box<Definition>),
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]
@@ -82,6 +93,7 @@ pub struct RuntimeChange {
 
 domain_error! {
     pub enum RuntimeError {
+        DefinitionExists { id: String } = "runtime.definition_exists",
         DefinitionChanged = "runtime.definition_changed",
         DefInvalid { id: String, reason: String } = "runtime.def_invalid",
         ProjectNotFound { id: String } = "runtime.project_not_found",

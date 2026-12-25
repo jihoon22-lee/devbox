@@ -20,7 +20,7 @@ import { ContainerSection, containerView, useContainers } from "./ContainerSecti
 import { DefineDialog } from "./DefineDialog";
 import type { RowHandlers } from "./DefinitionRow";
 import { OverviewSections } from "./OverviewSections";
-import { type ActiveRow, rowKey } from "./overview";
+import { type ActiveRow, projectLabel, rowKey } from "./overview";
 import { RunFilters } from "./RunFilters";
 import { RunSuggestions } from "./RunSuggestions";
 import s from "./RunsPage.module.css";
@@ -139,7 +139,11 @@ export function RunsRoute() {
   const [revealed, unmark] = useRevealed(scope, overview.data, overview.fetching);
   // Whether the user is still where the last start or restart was pressed.
   const stayed = useRef<() => boolean>(() => false);
-  const actions = useRunActions((run, previousId) => showRun(run, previousId, stayed.current()));
+  const ownerLabel = (id: string) => {
+    const item = projects.find((p) => p.id === id);
+    return item ? projectLabel(item, projects, home, true) : id;
+  };
+  const actions = useRunActions((run, previousId) => showRun(run, previousId, stayed.current()), ownerLabel);
 
   // One object for the life of the list, so that a row is drawn again only when it changes.
   const latest = useRef({ actions, rows: overview.data?.rows });
@@ -298,6 +302,7 @@ export function RunsRoute() {
       </div>
       {choosing && (
         <ChooseOwner
+          home={home}
           onPick={(owner) => {
             setChoosing(false);
             setAdding({ projectId: owner.id });
@@ -309,6 +314,7 @@ export function RunsRoute() {
         <DefineDialog
           key={adding.suggestion?.id ?? "new"}
           projectId={adding.projectId}
+          projectLabel={ownerLabel(adding.projectId)}
           suggestion={adding.suggestion}
           onClose={() => setAdding(undefined)}
           onSaved={() => {

@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { UserUnitInfo } from "../../rpc/gen/rpc";
 import { METHOD_INFO } from "../../rpc/gen/rpc";
@@ -10,6 +10,7 @@ import { RunsRoute } from "./RunsRoute";
 import { useRunFilters } from "./runFilterStore";
 import { useSystemView } from "./systemView";
 import { RunWire } from "./test-wire";
+import { UnitSection } from "./UnitSection";
 
 beforeEach(() => {
   resetWorkbench();
@@ -151,4 +152,23 @@ test("a failed read says what the system pane says, with [다시 시도]", async
   wire.units = { available: true, items: units, projectsUnavailable: false, truncated: false };
   await userEvent.click(within(found).getByRole("button", { name: "다시 시도" }));
   expect(await within(found).findByRole("button", { name: "app-web.service" })).toBeVisible();
+});
+
+test("a held service name cannot follow an owner replacement", async () => {
+  const page = (projectId: string) => (
+    <UnitSection
+      projects={[]}
+      read={{ retry: () => {} }}
+      view={{ unknown: false, rows: [unit("web.service", { projectId })] }}
+    />
+  );
+  const view = render(page("p"));
+  const user = userEvent.setup();
+  const before = screen.getByRole("button", { name: "web.service" });
+  before.focus();
+  await user.keyboard("[Space>]");
+  view.rerender(page("q"));
+  await user.keyboard("[/Space]");
+  expect(screen.getByRole("button", { name: "web.service" })).not.toBe(before);
+  expect(useSystemView.getState().view).toBe("ports");
 });

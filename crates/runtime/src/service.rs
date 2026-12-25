@@ -267,6 +267,35 @@ impl RuntimeService {
             .map_err(project_error)?;
         let mut file = state.config.definitions();
         let (mut local, _) = self.local(&p.project_id).await?;
+        // Check both stores under the same lock as publication, before replacing any entry.
+        if let Some(expect) = &p.expect {
+            let id = p.def.id();
+            let project = file.iter().find(|d| d.id() == id);
+            let pc = local.iter().find(|d| d.id() == id);
+            match expect {
+                DefineExpectation::Absent if project.is_some() || pc.is_some() => {
+                    return Err(RuntimeError::DefinitionExists { id: id.into() }.into());
+                }
+                DefineExpectation::Existing(original) => {
+                    let (source, current, destination_taken) = if let Some(found) = project {
+                        (
+                            DefinitionSource::ProjectFile,
+                            Some(found),
+                            p.save_to == SaveTo::ThisPc && pc.is_some(),
+                        )
+                    } else {
+                        (DefinitionSource::ThisPc, pc, false)
+                    };
+                    if destination_taken
+                        || source != original.source
+                        || current != Some(&original.def)
+                    {
+                        return Err(RuntimeError::DefinitionChanged.into());
+                    }
+                }
+                DefineExpectation::Absent => {}
+            }
+        }
         let target = if p.save_to == SaveTo::Project {
             &mut file
         } else {

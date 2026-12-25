@@ -36,6 +36,7 @@ async fn define(runs: &RuntimeService, project: &str, def: RunDef) {
     runs.define(DefineRun {
         project_id: project.into(),
         def,
+        expect: None,
         save_to: SaveTo::ThisPc,
     })
     .await

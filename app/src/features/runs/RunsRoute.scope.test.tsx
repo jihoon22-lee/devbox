@@ -345,3 +345,111 @@ test("a definition read that gets no answer is given up, and the next press read
   await userEvent.click(await screen.findByRole("menuitem", { name: "수정" }));
   expect(await screen.findByRole("heading", { name: "작업 수정" })).toBeVisible();
 });
+
+test.each(["pointer", "keyboard"])("held %s cannot turn a stop into a start", async (mode) => {
+  const wire = new RunWire();
+  await show(wire);
+  const user = userEvent.setup();
+  const stop = await list().findByRole("button", { name: "web 중지" });
+  stop.focus();
+  if (mode === "pointer") await user.pointer({ target: stop, keys: "[MouseLeft>]" });
+  else await user.keyboard("[Space>]");
+  wire.runs = [{ ...runFixture, state: "stopped" }];
+  act(() => wire.changed("2"));
+  const start = await list().findByRole("button", { name: "web 시작" });
+  if (mode === "pointer") await user.pointer({ target: start, keys: "[/MouseLeft]" });
+  else await user.keyboard("[/Space]");
+  expect(start).not.toBe(stop);
+  expect(wire.requests("runtime.start")).toHaveLength(0);
+  expect(wire.requests("runtime.stop")).toHaveLength(0);
+});
+test("an open menu and the log button retire with their run", async () => {
+  const wire = new RunWire();
+  await show(wire);
+  const log = await row("web");
+  await userEvent.click(list().getByRole("button", { name: "web 더 보기" }));
+  await screen.findByRole("menuitem", { name: "재시작" });
+  wire.runs = [{ ...runFixture, id: "next", restarts: 3 }];
+  act(() => wire.changed("2"));
+  await screen.findByText(/재시작 3회/);
+  expect(screen.queryByRole("menuitem", { name: "재시작" })).toBeNull();
+  expect(await row("web")).not.toBe(log);
+});
+function twoProjects(same = false) {
+  useCurrentProject.setState({ id: undefined, unlinked: false });
+  const wire = new RunWire();
+  wire.projects = projects.map((p) => ({ ...p, name: same ? "alpha" : p.name }));
+  wire.rows = projects.map(({ id }) => ({
+    owner: { kind: "project", id },
+    group: "service",
+    id: "web",
+    definition: { state: "known", source: "thisPc", needsApproval: false },
+    others: [],
+    otherCount: 0,
+  }));
+  wire.runs = [];
+  return wire;
+}
+test.each(["삭제", "수정"])("a delayed lookup loses to the latest %s choice", async (name) => {
+  const wire = twoProjects();
+  wire.holdList = true;
+  await show(wire);
+  for (const p of projects) {
+    await userEvent.click(await list().findByRole("button", { name: `web · ${p.name} 더 보기` }));
+    await userEvent.click(await screen.findByRole("menuitem", { name }));
+    await waitFor(() => expect(wire.request("runtime.list", -1).params).toMatchObject({ projectId: p.id }));
+  }
+  const result = { rev: "2", defs: wire.defs, shadowed: [], runs: [], nextCursor: null, trust: "not_required" };
+  act(() => wire.reply("runtime.list", result));
+  const dialog = await screen.findByRole("dialog");
+  act(() => wire.deliver({ type: "response", id: wire.request("runtime.list").id, result }));
+  expect(dialog).toHaveTextContent("family");
+  expect(dialog).toHaveTextContent("/fixture/family");
+  expect(dialog).not.toHaveTextContent("/fixture/devbox");
+});
+test("same-name owners show paths and removal forces a fresh choice", async () => {
+  const wire = twoProjects(true);
+  await show(wire);
+  await list().findByRole("button", { name: /family.*시작/ });
+  for (const p of projects) {
+    expect(list().getByText(new RegExp(p.path))).toBeVisible();
+    expect(list().getByTitle(new RegExp(p.path))).toBeVisible();
+  }
+  await userEvent.click(list().getByRole("button", { name: "작업 추가 ▾" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "직접 추가" }));
+  const select = await screen.findByRole("combobox", { name: "프로젝트" });
+  expect(select).toHaveTextContent("/fixture/family");
+  await userEvent.selectOptions(select, "b");
+  wire.rev = "2";
+  wire.projects = wire.projects!.slice(0, 1);
+  act(() => {
+    wire.close();
+    wire.connect();
+  });
+  await waitFor(() => expect(select).toHaveValue(""));
+  const next = screen.getByRole("button", { name: "계속" });
+  expect(next).toBeDisabled();
+  await userEvent.selectOptions(select, "a");
+  expect(next).toBeEnabled();
+});
+
+test("a held schedule start cannot follow a different task", async () => {
+  const wire = new RunWire();
+  const schedule = (task: string) =>
+    ({
+      source: "thisPc",
+      def: { kind: "schedule", id: "nightly", task, cron: "0 0 * * *", tz: null, missed: "skip" },
+    }) as const;
+  wire.defs = [schedule("old")];
+  await show(wire);
+  const user = userEvent.setup();
+  const before = await list().findByRole("button", { name: "nightly 시작" });
+  await user.pointer({ target: before, keys: "[MouseLeft>]" });
+  wire.defs = [schedule("new")];
+  act(() => wire.changed("2"));
+  await list().findByText(/작업 new/);
+  const after = list().getByRole("button", { name: "nightly 시작" });
+  await user.pointer({ target: after, keys: "[/MouseLeft]" });
+  expect(after).not.toBe(before);
+  expect(wire.requests("runtime.start")).toHaveLength(0);
+});

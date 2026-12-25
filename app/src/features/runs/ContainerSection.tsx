@@ -264,7 +264,7 @@ function ContainerTable({
           render: (row) => {
             const can = containerActions(row.state);
             return (
-              <div className={s.actions}>
+              <div key={row.state} className={s.actions}>
                 <Button
                   size="sm"
                   disabled={busy || !can.start}

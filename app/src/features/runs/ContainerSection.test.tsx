@@ -368,3 +368,31 @@ test("another type does not read containers", async () => {
   expect(wire.requests("runtime.containers")).toHaveLength(0);
   expect(wire.requests("observe.units")).toHaveLength(0);
 });
+
+test("a held container restart cannot adopt a changed expected state", async () => {
+  const scope = { kind: "all" } as const;
+  const action = vi.fn();
+  const page = (state: string) => {
+    const data = { available: true, items: [inState(state, { name: "web" })], projectsUnavailable: false };
+    return (
+      <ContainerSection
+        read={{ data, state: "read", retry: () => {} }}
+        view={containerView(data, scope, "", "")}
+        scope={scope}
+        filtered={false}
+        projects={[]}
+        busy={false}
+        onAction={action}
+      />
+    );
+  };
+  const view = render(page("running"));
+  const user = userEvent.setup();
+  const restart = () => screen.getByRole("button", { name: "web 재시작" });
+  const before = restart();
+  await user.pointer({ target: before, keys: "[MouseLeft>]" });
+  view.rerender(page("restarting"));
+  await user.pointer({ target: restart(), keys: "[/MouseLeft]" });
+  expect(restart()).not.toBe(before);
+  expect(action).not.toHaveBeenCalled();
+});

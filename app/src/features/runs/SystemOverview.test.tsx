@@ -261,3 +261,15 @@ test("ports overview links port rows with runId to their run panes without readi
   expect(wire.request("runtime.get").params).toEqual({ runId: "run-2" });
   resetWorkbench();
 });
+
+test("empty partial port data only describes the host", async () => {
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <SystemOverview view="ports" />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("observe.port_list")).toHaveLength(1));
+  await act(async () => wire.reply("observe.port_list", list([], { state: "tooSlow" })));
+  expect(await screen.findByText("호스트에 열린 포트가 없습니다.")).toBeVisible();
+});

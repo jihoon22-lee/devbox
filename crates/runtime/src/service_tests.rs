@@ -64,6 +64,7 @@ impl Fixture {
             .define(DefineRun {
                 project_id: self.project.clone(),
                 def: task(id, command),
+                expect: None,
                 save_to,
             })
             .await
@@ -179,6 +180,7 @@ async fn invalid_definition_has_no_database_or_file_side_effects() {
                 .define(DefineRun {
                     project_id: f.project.clone(),
                     def: task("bad", ""),
+                    expect: None,
                     save_to
                 })
                 .await
@@ -341,6 +343,7 @@ async fn concurrent_project_defines_are_serialized_and_same_id_is_updated_once()
     let define = |id: &str, command: &str| DefineRun {
         project_id: f.project.clone(),
         def: task(id, command),
+        expect: None,
         save_to: SaveTo::Project,
     };
     let (a, b) = tokio::join!(
@@ -450,6 +453,7 @@ async fn prepared_graph_preflights_every_dependency_before_execution() {
     f.runs
         .define(DefineRun {
             project_id: f.project.clone(),
+            expect: None,
             save_to: SaveTo::ThisPc,
             def: RunDef::Task(TaskDef {
                 id: "last".into(),

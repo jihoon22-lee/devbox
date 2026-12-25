@@ -16,6 +16,11 @@ export function useOwnerMenu() {
   });
 }
 
+/** Keep the keyboard on the table without offering a replacement target under a held key. */
+export const focusTableOnRemoval = (element: HTMLElement | null) => () => {
+  if (element?.contains(document.activeElement)) element.closest("table")?.focus();
+};
+
 /** The name of a row's run or container. It opens the ID the row shows, without reading anything first. */
 export function OwnerLink({
   owner: { kind, id, label },
@@ -31,6 +36,8 @@ export function OwnerLink({
   const key = targetKey(target);
   return (
     <Button
+      key={key}
+      ref={focusTableOnRemoval}
       size="sm"
       variant="ghost"
       aria-label={`${subject} · ${label} ${kind === "run" ? "실행" : "컨테이너"} 열기`}

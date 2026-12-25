@@ -51,7 +51,7 @@ export function SystemOverview({ view, projectId }: { view: ObservationView; pro
   const query = view === "system" ? system : view === "ports" ? ports : view === "units" ? units : processes;
   const unitsError = view === "units" && units.error ? unitsReadError(units.error) : undefined;
   return (
-    <section style={{ padding: "var(--space-4)", overflow: "auto" }} aria-label={observationLabels[view]}>
+    <section tabIndex={-1} style={{ padding: "var(--space-4)", overflow: "auto" }} aria-label={observationLabels[view]}>
       <h2>{observationLabels[view]}</h2>
       {actions.feedback}
       {view === "processes" && (
@@ -89,7 +89,9 @@ export function SystemOverview({ view, projectId }: { view: ObservationView; pro
             {ports.data.items.length ? (
               <PortsTable ports={ports.data.items} actions={actions} projectId={projectId} />
             ) : (
-              <p>열린 포트가 없습니다.</p>
+              <p>
+                {portsUnread[ports.data.containers.state] ? "호스트에 열린 포트가 없습니다." : "열린 포트가 없습니다."}
+              </p>
             )}
           </>
         ) : (

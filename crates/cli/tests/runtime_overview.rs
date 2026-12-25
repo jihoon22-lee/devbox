@@ -59,6 +59,7 @@ async fn a_command_line_client_reads_definitions_of_every_project() {
         bounded(client.call::<RuntimeDefine>(&DefineRun {
             project_id: project.clone(),
             def,
+            expect: None,
             save_to: SaveTo::ThisPc,
         }))
         .await

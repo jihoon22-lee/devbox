@@ -280,7 +280,7 @@ test("containers that could not be read are said at the end of the port title", 
   await waitFor(() => expect(wire.requests("observe.port_list")).toHaveLength(1));
   expect(wire.request("observe.port_list").params).toEqual({ containers: "recent" });
   await act(async () => wire.reply("observe.port_list", portList([{ port: 80 }], "tooSlow")));
-  expect(await screen.findByRole("button", { name: "포트 80" })).toHaveAttribute(
+  expect(await screen.findByRole("button", { name: "포트 80 · 컨테이너 제외" })).toHaveAttribute(
     "title",
     "포트 80 · Docker가 3초 안에 답하지 않아 컨테이너 포트가 빠져 있습니다.",
   );

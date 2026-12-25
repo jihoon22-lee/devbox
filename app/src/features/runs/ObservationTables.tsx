@@ -1,9 +1,13 @@
 import type { PortInfo, ProcessInfo } from "../../rpc/gen/rpc";
 import { openExternal } from "../../shell/external";
 import { Badge, Button, useToasts } from "../../ui";
-import { OwnerLink, useOwnerMenu } from "./OwnerLink";
+import { focusTableOnRemoval, OwnerLink, useOwnerMenu } from "./OwnerLink";
 import { type ProcessTarget, TerminateButton } from "./ProcessTermination";
 import { portOwner } from "./portOwner";
+
+const focusSectionOnRemoval = (table: HTMLTableElement | null) => () => {
+  if (table?.contains(document.activeElement)) table.closest("section")?.focus();
+};
 
 type Actions = { busy: boolean; request: (target: ProcessTarget) => void };
 /** Use loopback for wildcard bindings; only numeric host addresses from the port snapshot. */
@@ -26,7 +30,7 @@ export function PortsTable({ ports, actions, projectId }: { ports: PortInfo[]; a
   const ordered = [...ports].sort((a, b) => Number(mine(b)) - Number(mine(a)));
   return (
     <>
-      <table>
+      <table ref={focusSectionOnRemoval} tabIndex={-1}>
         <thead>
           <tr>
             <th>포트</th>
@@ -39,7 +43,7 @@ export function PortsTable({ ports, actions, projectId }: { ports: PortInfo[]; a
           </tr>
         </thead>
         <tbody>
-          {ordered.map((port, index) => {
+          {ordered.map((port) => {
             const url = portBrowserUrl(port);
             const owner = portOwner(port);
             const target =
@@ -47,7 +51,19 @@ export function PortsTable({ ports, actions, projectId }: { ports: PortInfo[]; a
                 ? { pid: port.pid, name: port.process ?? "이름 없음", startTimeMs: port.startTimeMs }
                 : undefined;
             return (
-              <tr key={`${port.proto}:${port.addr}:${port.port}:${port.pid}:${index}`}>
+              <tr
+                ref={focusTableOnRemoval}
+                key={JSON.stringify([
+                  port.proto,
+                  port.addr,
+                  port.port,
+                  port.pid,
+                  port.startTimeMs,
+                  port.runId,
+                  port.containerId,
+                  port.publishedBy,
+                ])}
+              >
                 <td>
                   {port.port}
                   {mine(port) && (
@@ -97,7 +113,7 @@ export function ProcessesTable({ processes, actions }: { processes: ProcessInfo[
   const menu = useOwnerMenu();
   return (
     <>
-      <table>
+      <table ref={focusSectionOnRemoval} tabIndex={-1}>
         <thead>
           <tr>
             <th>프로세스</th>
@@ -114,7 +130,7 @@ export function ProcessesTable({ processes, actions }: { processes: ProcessInfo[
           {processes.map((process) => {
             const owner = portOwner(process);
             return (
-              <tr key={`${process.pid}:${process.startTimeMs}`}>
+              <tr ref={focusTableOnRemoval} key={`${process.pid}:${process.startTimeMs}`}>
                 <td>{process.name}</td>
                 <td>{process.pid}</td>
                 <td>{process.cwd ?? "—"}</td>

@@ -281,6 +281,7 @@ mod integration_tests {
             .runs
             .define(devbox_runtime::DefineRun {
                 project_id: project.id,
+                expect: None,
                 save_to: devbox_runtime::SaveTo::ThisPc,
                 def: devbox_runtime::RunDef::Task(devbox_runtime::TaskDef {
                     id: "task".into(),

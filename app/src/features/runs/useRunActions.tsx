@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { RpcError } from "../../rpc/client";
 import type {
   ContainerActionParams,
@@ -26,6 +26,7 @@ const READ_MS = 5_000;
 /** A definition read at the press, with what a delete has to say about it. */
 interface Picked {
   owner: RunOwner;
+  label: string;
   definition: Definition;
   list: DefinitionList;
 }
@@ -34,6 +35,7 @@ interface Picked {
 export function useRunActions(
   /** A run that a start or a restart made, and the one it follows, read at the click. */
   onRun: (run: Run, previousId?: string) => void,
+  ownerLabel: (id: string) => string,
 ): {
   start(owner: RunOwner, id: string, previousId?: string): void;
   stop(run: Run, undoable?: boolean): void;
@@ -57,7 +59,14 @@ export function useRunActions(
   const [notice, setNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
   const active = useRef(false);
-  const reading = useRef(false);
+  const reading = useRef<AbortController>(undefined);
+  useEffect(
+    () => () => {
+      reading.current?.abort();
+      reading.current = undefined;
+    },
+    [],
+  );
   const [confirm, setConfirm] = useState<Run>();
   const [editing, setEditing] = useState<Picked>();
   const [deleting, setDeleting] = useState<Picked>();
@@ -100,27 +109,30 @@ export function useRunActions(
   };
   // Reads the definition for a dialog. The buttons stay enabled, so the focus stays on the row.
   const pick = async (owner: RunOwner, id: string, open: (picked: Picked) => void) => {
-    if (reading.current) return;
-    reading.current = true;
+    reading.current?.abort();
+    const label = ownerLabel(owner.id);
     setError(undefined);
     setNotice(undefined);
-    // Neither side bounds this read, and a folder that does not answer would hold the latch for good.
+    // Only the most recent choice may open a dialog or report an error.
     const abort = new AbortController();
+    reading.current = abort;
     const limit = setTimeout(() => abort.abort(), READ_MS);
     try {
       const list = await readRuntimeList(client, { projectId: owner.id, cursor: null }, abort.signal);
+      if (reading.current !== abort) return;
       const definition = list.defs.find((row) => row.def.id === id);
-      if (definition) open({ owner, definition, list });
+      if (definition) open({ owner, label, definition, list });
       else {
         setNotice("그사이 없어진 정의입니다. 목록을 다시 읽었습니다.");
         reload();
       }
     } catch (failure) {
+      if (reading.current !== abort) return;
       if (abort.signal.aborted) setNotice("폴더가 제때 답하지 않았습니다.");
       else fail(failure);
     } finally {
       clearTimeout(limit);
-      reading.current = false;
+      if (reading.current === abort) reading.current = undefined;
     }
   };
   const restartRun = (run: Run) =>
@@ -159,7 +171,7 @@ export function useRunActions(
       await refresh(owner.id);
       useToasts.getState().push({ tone: "info", title: `${definition.def.id} 정의 삭제됨` });
     });
-  const deleteBody = ({ definition, list }: Picked) => {
+  const deleteBody = ({ label, definition, list }: Picked) => {
     const id = definition.def.id;
     const sourceText =
       definition.source === "projectFile"
@@ -168,7 +180,7 @@ export function useRunActions(
     const dependents = list.defs
       .filter((row) => (row.def.kind === "schedule" ? row.def.task === id : row.def.dependsOn.includes(id)))
       .map((row) => row.def.id);
-    const parts = [sourceText];
+    const parts = [label, sourceText];
     if (dependents.length > 0) parts.push(`참조 중인 항목: ${dependents.join(", ")}.`);
     if (list.shadowed.some((row) => row.def.id === id))
       parts.push("삭제하면 가려져 있던 이 PC 정의가 다시 적용됩니다.");
@@ -263,6 +275,7 @@ export function useRunActions(
           <DefineDialog
             key={`${editing.owner.id}/${editing.definition.def.id}`}
             projectId={editing.owner.id}
+            projectLabel={editing.label}
             definition={editing.definition}
             onClose={() => setEditing(undefined)}
             onSaved={reload}

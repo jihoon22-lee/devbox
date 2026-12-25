@@ -10,12 +10,14 @@ import { buildChecked, type DefinitionForm, initialDefinitionForm, upsertDefinit
 
 export function DefineDialog({
   projectId,
+  projectLabel,
   definition,
   suggestion,
   onClose,
   onSaved,
 }: {
   projectId: string;
+  projectLabel?: string;
   definition?: Definition;
   suggestion?: Suggestion;
   onClose: () => void;
@@ -23,13 +25,14 @@ export function DefineDialog({
 }) {
   const formId = useId();
   const [form, setForm] = useState(() => initialDefinitionForm(definition, suggestion));
-  const [editing, setEditing] = useState(Boolean(definition));
+  const [original, setOriginal] = useState(definition);
+  const editing = !!original;
   const [identityLocked, setIdentityLocked] = useState(Boolean(definition));
   const [validation, setValidation] = useState("");
   const [savedNotice, setSavedNotice] = useState(false);
   const locked = useRef(false);
   const mutation = useRpcMutation("runtime.define");
-  // Never from the cache: `runtime.define` replaces a definition of the same ID.
+  // Give early feedback on duplicates. The daemon checks again under the project lock.
   const list = useRpcQuery("runtime.list", { projectId, cursor: null }, { staleTime: 0 });
   const unchecked = !editing && !(list.isFetchedAfterMount && list.isSuccess);
   const qc = useQueryClient();
@@ -45,7 +48,7 @@ export function DefineDialog({
     if (locked.current || unchecked) return;
     let def: ReturnType<typeof buildChecked>;
     try {
-      def = buildChecked(form, suggestion, editing, defs);
+      def = buildChecked(form, editing, [...defs, ...(list.data?.shadowed ?? [])]);
     } catch (error) {
       setValidation(error instanceof Error ? error.message : "입력을 확인하세요.");
       return;
@@ -53,11 +56,11 @@ export function DefineDialog({
     locked.current = true;
     setIdentityLocked(true);
     mutation.mutate(
-      { projectId, def, saveTo: form.saveTo },
+      { projectId, def, saveTo: form.saveTo, expect: original ? { existing: original } : "absent" },
       {
         onSuccess: async (saved) => {
           // Mutation success commits identity even if the following list refresh fails.
-          setEditing(true);
+          setOriginal(saved.definition);
           setForm((current) => ({ ...current, id: saved.definition.def.id }));
           setSavedNotice(true);
           await qc.cancelQueries({ queryKey });
@@ -95,6 +98,7 @@ export function DefineDialog({
       }}
       description="작업·서비스·예약의 실행 설정을 저장합니다."
     >
+      {projectLabel && <p>{projectLabel}</p>}
       {suggestion && (
         <p>
           자동 감지 제안: {suggestion.id} · {suggestion.from}

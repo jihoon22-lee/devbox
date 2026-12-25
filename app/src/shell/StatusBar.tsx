@@ -82,7 +82,12 @@ export function StatusBar() {
         실행 {summary.isError ? "조회 실패" : (summary.data?.active ?? "—")}
       </button>
       <button type="button" style={actionStyle} title={portTitle || undefined} onClick={() => openSystem("ports")}>
-        포트 {ports.isError ? "조회 실패" : ports.data ? portText.shown || "없음" : "—"}
+        포트{" "}
+        {ports.isError
+          ? "조회 실패"
+          : ports.data
+            ? (portText.shown || (unread ? "호스트에 없음" : "없음")) + (unread ? " · 컨테이너 제외" : "")
+            : "—"}
       </button>
       <button type="button" className={s.memory} style={actionStyle} onClick={() => openSystem("system")}>
         WSL {system.isError ? "조회 실패" : system.data ? memoryLabel(system.data) : "—"}

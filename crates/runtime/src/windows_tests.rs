@@ -244,6 +244,7 @@ async fn this_pc_only_windows_run_ignores_stale_project_trust() {
     f.runs
         .define(DefineRun {
             project_id: f.project.clone(),
+            expect: None,
             save_to: SaveTo::ThisPc,
             def: RunDef::Task(TaskDef {
                 id: "win".into(),
@@ -305,6 +306,7 @@ async fn windows_run_with_project_dependency_requires_current_snapshot_before_sy
     f.runs
         .define(DefineRun {
             project_id: f.project.clone(),
+            expect: None,
             save_to: SaveTo::ThisPc,
             def: RunDef::Task(TaskDef {
                 id: "win".into(),
@@ -368,6 +370,7 @@ async fn windows_cwd_must_remain_under_its_resolved_source() {
     f.runs
         .define(DefineRun {
             project_id: f.project.clone(),
+            expect: None,
             save_to: SaveTo::ThisPc,
             def: RunDef::Task(TaskDef {
                 id: "win".into(),
@@ -454,6 +457,7 @@ async fn windows_selected_worktree_preview_matches_the_prepared_execution_direct
     f.runs
         .define(DefineRun {
             project_id: f.project.clone(),
+            expect: None,
             save_to: SaveTo::ThisPc,
             def: def.clone(),
         })

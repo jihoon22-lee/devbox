@@ -304,8 +304,11 @@ test("definition delete blocks live services, explains source/dependents/shadowi
   ];
   wire.shadowed = [{ ...serviceDefinition, source: "thisPc" }];
   act(() => wire.changed("2"));
+  await screen.findByRole("button", { name: "web 시작" });
+  expect(screen.queryByRole("menuitem", { name: "삭제" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "web 더 보기" }));
   const del = await screen.findByRole("menuitem", { name: "삭제" });
-  await waitFor(() => expect(del).not.toHaveAttribute("data-disabled"));
+  expect(del).not.toHaveAttribute("data-disabled");
   await userEvent.click(del);
   const dialog = await screen.findByRole("dialog", { name: "서비스 정의 삭제" });
   expect(dialog).toHaveTextContent(".devbox/devbox.toml");
@@ -338,7 +341,7 @@ test("a rejected stale deletion refreshes the definitions and requires a new con
       error: { code: "runtime.definition_changed" },
     }),
   );
-  expect(await screen.findByText(/삭제하려던 실행 정의가 바뀌었습니다/)).toBeVisible();
+  expect(await screen.findByText(/실행 정의가 바뀌었습니다/)).toBeVisible();
   expect(wire.requests("runtime.undefine")).toHaveLength(1);
   await userEvent.click(await screen.findByRole("button", { name: "web 더 보기" }));
   await userEvent.click(await screen.findByRole("menuitem", { name: "삭제" }));
@@ -524,7 +527,10 @@ test("one changed run among 600 rows draws one row again", async () => {
   );
   const wire = everything(rows);
   show(wire);
-  await screen.findByRole("button", { name: "service-599 로그" }, { timeout: 30_000 });
+  // Avoid computing the accessible names of every button in this render-count test.
+  await waitFor(() => expect(document.querySelector('button[aria-label="service-599 로그"]')).toBeInTheDocument(), {
+    timeout: 30_000,
+  });
   await waitFor(() => expect(screen.getAllByText(/^alpha · /)).toHaveLength(600));
   // The ports and project names have arrived.
   await screen.findByText(/포트 8123/);
