@@ -11,7 +11,7 @@ import { agentTaskKeys } from "../AgentData";
 import { wasDeleted } from "../chat/parts/parts";
 import { useAskFirst } from "../chat/useAskFirst";
 import { latestDraft, putLast } from "../detail/drafts";
-import { useReceiver } from "../handover/ConfirmReceiver";
+import { terminalTakesPrompt, useReceiver } from "../handover/ConfirmReceiver";
 import { rememberProfile } from "../lastProfile";
 import type { AgentTask } from "../model";
 import { AloneDialog } from "../past/AloneDialog";
@@ -62,9 +62,11 @@ export function useStart(
   const target = `${kind}:${draft.projectId}`;
   const trust = useProjectTrust(target);
   const ask = useAskFirst();
-  const way = useStartMode(profile, draft);
+  const terminalUnavailable = !!(draft.handover && profile && !draft.sent && !terminalTakesPrompt(profile, draft.kind));
+  const way = useStartMode(profile, draft, terminalUnavailable);
   const projectId = !rules && !draft.sent && removed ? null : draft.projectId;
-  const receiver = useReceiver({ ...draft, projectId }, profile, project, way, update);
+  const refreshing = session.restoring || profiles.isFetching;
+  const receiver = useReceiver({ ...draft, projectId }, profile, project, way, update, refreshing);
   const mounted = useRef(true);
   const current = useRef(target);
   current.current = target;
@@ -83,7 +85,13 @@ export function useStart(
       ? (!!project && !projects.isError) || again
       : kind !== "directory" || draft.path !== "";
   const ready =
-    (!draft.handover || (receiver.agreed && !receiver.tooLong && !way.asking && !receiver.checking)) &&
+    (!draft.handover ||
+      (receiver.agreed &&
+        !refreshing &&
+        !!draft.prompt.trim() &&
+        !receiver.tooLong &&
+        !way.asking &&
+        !receiver.checking)) &&
     !changedTool &&
     (!draft.past || !!earlier.chat) &&
     session.state === "ready" &&
@@ -113,7 +121,13 @@ export function useStart(
       if (rules && project) {
         const id = sent.projectId!;
         const worktree = sent.kind === "worktree";
-        if (!(await trust.ensure({ id, operation: "create", agentId: null, worktrees: [], worktree }))) return;
+        if (
+          !(await trust.ensure(
+            { id, operation: "create", agentId: null, worktrees: [], worktree },
+            sent.handover ? receiver.acceptPath : undefined,
+          ))
+        )
+          return;
         if (!mounted.current || current.current !== target || !isRegisteredProject(qc, id)) return;
       }
       const targetOfStart = startTarget(sent);
@@ -193,6 +207,7 @@ export function useStart(
     earlier,
     source,
     receiver,
+    terminalUnavailable,
     changedTool,
     offline: session.state !== "ready",
     pending: create.isPending || waiting.held,

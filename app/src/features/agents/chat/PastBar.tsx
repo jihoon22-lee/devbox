@@ -46,17 +46,15 @@ export function PastBar({ task, handover = HANDOVER }: { task: AgentTask; handov
       ))}
       {data?.before && <Linked label="앞의 작업" task={data.before} />}
       {data && !isFetching && !error && <CarryOn task={task} carryOn={data.carryOn} />}
-      {handover && isChat(task) && (
-        <>
-          <Button
-            variant={data?.carryOn.state === "no" ? "primary" : "secondary"}
-            onClick={() => !composing() && setOpen(true)}
-          >
-            {HANDOVER_TITLE}
-          </Button>
-          {open && <HandoverDialog key={task.id} task={task} onClose={() => setOpen(false)} />}
-        </>
+      {handover && isChat(task) && data && !isFetching && !error && data.carryOn.state !== "held" && (
+        <Button
+          variant={data.carryOn.state === "no" ? "primary" : "secondary"}
+          onClick={() => !composing() && setOpen(true)}
+        >
+          {HANDOVER_TITLE}
+        </Button>
       )}
+      {open && handover && isChat(task) && <HandoverDialog key={task.id} task={task} onClose={() => setOpen(false)} />}
       {/* The header of a task that ended in a terminal has it. */}
       {isChat(task) && <DeleteMenu task={task} />}
     </div>

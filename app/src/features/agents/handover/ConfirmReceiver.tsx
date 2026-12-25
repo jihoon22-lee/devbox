@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { RpcError } from "../../../rpc/client";
-import type { Project, ToolProfile } from "../../../rpc/gen/rpc";
-import { useRpc } from "../../../rpc/RpcProvider";
+import type { AgentMode, AgentProfiles, Project, ProjectList, ToolProfile } from "../../../rpc/gen/rpc";
+import { useRpcSession } from "../../../rpc/RpcProvider";
 import { composing } from "../../../workbench/input";
+import { PROJECT_KEYS } from "../../projects/ProjectData";
 import s from "../Agents.module.css";
 import { numbered, shown } from "../chat/unseen";
 import { INPUT_BYTES } from "../limits";
@@ -16,22 +17,61 @@ export function maskFailure(error: unknown) {
   return error instanceof RpcError && error.code === "secrets_locked" ? QUOTE_REFUSED.locked : QUOTE_REFUSED.failed;
 }
 
+export function terminalTakesPrompt(profile: ToolProfile, kind: StartDraft["kind"]) {
+  switch (profile.hooks) {
+    case "omp":
+    case "none":
+      return profile.promptArg != null;
+    case "antigravity":
+      return kind === "worktree";
+    case "synthetic":
+      return false;
+    default:
+      return true;
+  }
+}
+
+// The app has no shell option parser. Never display assignments or arguments as a program.
+function program(profile: ToolProfile, mode: AgentMode) {
+  if (mode === "chat" && profile.acp?.[0]) return shown(profile.acp[0]);
+  const word = profile.command.trimStart().split(/\s+/, 1)[0];
+  return word && /^[a-zA-Z0-9_./+~][a-zA-Z0-9_./+~-]*$/.test(word) ? word : "실행 프로그램 확인 안 됨";
+}
+
+// Shell substitution drops final line feeds. Pi and Antigravity have their own paste conventions.
+function asDelivered(text: string, profile: ToolProfile | undefined, mode?: AgentMode) {
+  if (mode !== "cli") return text;
+  if (profile?.hooks === "antigravity") {
+    const pasted = text.replace(/^\s*\n/, "").trimEnd();
+    return pasted.endsWith("\\") ? pasted + " " : pasted;
+  }
+  const clean = text.replace(/\n+$/, "");
+  return profile?.hooks === "pi" && clean.startsWith("@") ? " " + clean : clean;
+}
+
 export function useReceiver(
   draft: StartDraft,
   profile: ToolProfile | undefined,
   project: Project | undefined,
   way: ReturnType<typeof useStartMode>,
   update: (patch: Partial<StartDraft>) => void,
+  refreshing: boolean,
 ) {
-  const client = useRpc();
+  const session = useRpcSession();
+  const { client, qc } = session;
+  const [resolved, setResolved] = useState<{ project: Project; path: string }>();
+  const projectPath =
+    resolved && resolved.project.id === project?.id && resolved.project.path === project.path
+      ? resolved.path
+      : project?.path;
   const { mode, settings, support } = way;
-  const folder =
-    draft.kind === "directory" ? draft.path : draft.kind === "managed" ? "독립 폴더" : (project?.path ?? "");
+  const folder = draft.kind === "directory" ? draft.path : draft.kind === "managed" ? "독립 폴더" : (projectPath ?? "");
   const line = draft.handover && mode === "chat" ? settingsLine(settings ?? {}, support) : "";
   const key =
     draft.handover &&
     JSON.stringify([
       receiverKey(draft, { mode, ...settings }, folder),
+      draft.requestId,
       profile?.command,
       profile?.acp,
       profile?.promptArg,
@@ -50,25 +90,51 @@ export function useReceiver(
     };
   }, [yes]);
   const agreed = !!key && key === yes?.key;
-  const matches = () => agreed && approved.current === yes && !composing();
+  const matches = () => {
+    if (!agreed || approved.current !== yes || composing() || client.state !== "ready" || session.restoring)
+      return false;
+    // A cache write can precede the next render. Structural sharing preserves unchanged profiles.
+    const list = qc.getQueryState<AgentProfiles>(["agents.profiles", {}]);
+    if (
+      list?.fetchStatus !== "idle" ||
+      list.status !== "success" ||
+      list.data?.items.find((p) => p.id === draft.profile) !== profile
+    )
+      return false;
+    if (project && (draft.kind === "project" || draft.kind === "worktree")) {
+      const projects = qc.getQueryData<ProjectList>(PROJECT_KEYS[0]);
+      if (projects?.items.find((p) => p.id === project.id)?.path !== project.path) return false;
+    }
+    return true;
+  };
+  const acceptPath = (path: string) => {
+    if (!matches() || !project) return false;
+    if (folder === path) return true;
+    setResolved({ project, path });
+    setMessage("프로젝트 경로가 바뀌었습니다. 위치를 다시 확인하세요.");
+    return false;
+  };
   const [checking, setChecking] = useState(false);
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
-  const masked = useRef(draft.prompt);
-  // A handover enters the form already masked. An edit must pass the same check before it can be stored or sent.
+  // A lost reply is retried verbatim. Even an unchanged new request needs today's secret store.
   const check = async () => {
     if (!matches()) return false;
-    if (masked.current === draft.prompt) return true;
+    if (draft.sent) return true;
     setChecking(true);
     setMessage("");
     setFailed(false);
     try {
       const answer = await client.call("secrets.mask", { text: draft.prompt });
       if (!matches()) return false;
-      masked.current = visibleText(answer.text);
-      if (masked.current === draft.prompt) return true;
-      update({ prompt: masked.current });
-      setMessage("비밀 " + answer.count + "곳을 가렸습니다. 글을 다시 확인하세요.");
+      const prompt = asDelivered(visibleText(answer.text), profile, mode);
+      if (prompt === draft.prompt) return true;
+      update({ prompt });
+      setMessage(
+        answer.count
+          ? "비밀 " + answer.count + "곳을 가렸습니다. 글을 다시 확인하세요."
+          : "도구가 받을 글을 다시 확인하세요.",
+      );
     } catch (error) {
       if (matches()) {
         setFailed(true);
@@ -83,7 +149,8 @@ export function useReceiver(
   const summary =
     key && profile && mode
       ? [
-          "받는 도구 " + shown(profile.label),
+          "받는 도구 " + shown(profile.label) + " (" + shown(profile.id) + ")",
+          "실행 프로그램 " + program(profile, mode),
           mode === "chat" ? "대화" : "터미널",
           line,
           "위치 " +
@@ -97,6 +164,10 @@ export function useReceiver(
   return {
     agreed,
     matches,
+    acceptPath,
+    refreshing,
+    missing: !profile,
+    empty: !draft.prompt.trim(),
     checking,
     check,
     message,
@@ -117,7 +188,7 @@ export function ConfirmReceiver({
   offline: boolean;
 }) {
   const { summary, agreed, message, tooLong, checking } = receiver;
-  const blocked = disabled || !summary || tooLong;
+  const blocked = disabled || !summary || tooLong || receiver.refreshing;
   return (
     <div className={s.field}>
       <p className={s.said}>{summary}</p>
@@ -132,6 +203,12 @@ export function ConfirmReceiver({
         />
         이 도구와 위치에 위의 글 전체를 보냅니다
       </label>
+      {receiver.refreshing ? (
+        <p role="status">도구 목록을 확인하는 중…</p>
+      ) : (
+        receiver.missing && <p role="alert">도구를 찾을 수 없습니다.</p>
+      )}
+      {receiver.empty && <p role="status">지시문을 입력하세요.</p>}
       {offline && <p role="status">연결된 뒤에 보낼 수 있습니다.</p>}
       {tooLong && <p role="alert">지시문은 64 KiB까지 보낼 수 있습니다.</p>}
       {checking && <p role="status">비밀이 있는지 확인하는 중…</p>}

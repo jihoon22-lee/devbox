@@ -9,12 +9,15 @@ import type { AgentTask } from "../model";
 import { useAgentsUi } from "../ui";
 import { maskFailure } from "./ConfirmReceiver";
 import { collect, type HandoverFacts } from "./collect";
-import { bytes, handoverText, limited, visibleText } from "./compose";
+import { ANSWER_BYTES, bytes, handoverText, limited, visibleText } from "./compose";
+import { maskHandover } from "./maskHandover";
 
 export const HANDOVER_TITLE = "다른 도구로 인계";
 
 export function HandoverDialog({ task, onClose }: { task: AgentTask; onClose: () => void }) {
   const client = useRpc();
+  const past = useRpcQuery("agents.past", { id: task.id });
+  const folder = past.isError ? undefined : past.data?.leaves.folder;
   const profiles = useRpcQuery("agents.profiles", {});
   const [facts, setFacts] = useState<HandoverFacts>();
   const [reading, setReading] = useState(true);
@@ -52,10 +55,10 @@ export function HandoverDialog({ task, onClose }: { task: AgentTask; onClose: ()
   };
   const tools = profiles.data?.items;
   const profile = tools?.find((tool) => tool.id !== source.profile) ?? tools?.[0];
-  const disabled = !facts || reading || waiting || !profile || profiles.isError;
-  const goalText = goal ?? limited(facts?.goal ?? "", 8192);
-  const leftText = left ?? limited(facts?.left ?? "", 8192);
-  const text = facts ? handoverText({ ...facts, goal: goalText }, chosen, leftText) : "";
+  const disabled = !facts || past.isPending || past.isFetching || reading || waiting || !profile || profiles.isError;
+  const goalText = goal ?? facts?.goal ?? "";
+  const leftText = left ?? facts?.left ?? "";
+  const text = facts ? handoverText({ ...facts, goal: goalText }, chosen, leftText).trimEnd() : "";
   const next = async () => {
     if (disabled || busy.current || ime.current || composing()) return;
     const mine = current.current;
@@ -63,9 +66,16 @@ export function HandoverDialog({ task, onClose }: { task: AgentTask; onClose: ()
     setWaiting(true);
     setError("");
     try {
-      const answer = await client.call("secrets.mask", { text });
+      if (!facts) return;
+      const answer = await maskHandover(
+        client,
+        { ...facts, goal: goalText },
+        chosen,
+        leftText,
+        () => mine === current.current,
+      );
       if (mine !== current.current || ime.current || composing()) return;
-      const prompt = visibleText(answer.text);
+      const prompt = visibleText(answer.text).trimEnd();
       if (bytes(prompt) > INPUT_BYTES) {
         setError("지시문은 64 KiB까지 보낼 수 있습니다.");
         return;
@@ -76,8 +86,8 @@ export function HandoverDialog({ task, onClose }: { task: AgentTask; onClose: ()
         {
           handover: { from: source.id },
           profile: profile.id,
-          kind: source.workdir ? "directory" : "managed",
-          path: source.workdir || "",
+          kind: folder === null ? "managed" : "directory",
+          path: folder ?? "",
           prompt,
         },
         null,
@@ -116,6 +126,20 @@ export function HandoverDialog({ task, onClose }: { task: AgentTask; onClose: ()
       >
         <p>대화 전체, 명령의 출력과 로그, 환경 변수, 그림, 권한과 위임은 넣지 않습니다.</p>
         {(reading || profiles.isLoading) && <p role="status">대화를 읽는 중…</p>}
+        {past.isFetching && <p role="status">폴더를 확인하는 중…</p>}
+        {past.isError && (
+          <p role="alert">
+            폴더를 확인하지 못했습니다. 다음 단계에서 위치를 선택하세요.{" "}
+            <Button
+              aria-disabled={past.isFetching || waiting || undefined}
+              onClick={() => {
+                if (!waiting && !past.isFetching && !ime.current && !composing()) void past.refetch();
+              }}
+            >
+              다시 시도
+            </Button>
+          </p>
+        )}
         {facts && (
           <>
             <label className={s.field}>
@@ -142,7 +166,7 @@ export function HandoverDialog({ task, onClose }: { task: AgentTask; onClose: ()
                       setChosen(event.target.checked ? [...chosen, position] : chosen.filter((at) => at !== position));
                     }}
                   />
-                  <span className={s.said}>{visibleText(limited(text, 4096))}</span>
+                  <span className={s.said}>{visibleText(limited(text, ANSWER_BYTES))}</span>
                 </label>
               ))}
             </fieldset>

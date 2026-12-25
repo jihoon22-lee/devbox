@@ -9,6 +9,7 @@ import {
   acceptStoredStart,
   detached,
   forgetStart,
+  onStartDetached,
   readStart,
   type StartDraft,
   sameStart,
@@ -124,6 +125,9 @@ export function useStartForm(opening: Opening, replacing: boolean) {
     if (choice === "cancel") return;
     if (choice === "keep") {
       if (saved) {
+        lookup.current++;
+        setAsking(0);
+        setProblem("");
         acceptStoredStart();
         base.current = saved;
         set(saved, false);
@@ -138,12 +142,21 @@ export function useStartForm(opening: Opening, replacing: boolean) {
     base.current = saved;
     if (!latest.current.handover) set(latest.current, true);
   };
+  useLayoutEffect(
+    () =>
+      onStartDetached((before, after) => {
+        if (sameStart(base.current, before)) base.current = after;
+      }),
+    [],
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: The new draft belongs to the user even if its source was deleted elsewhere.
   useLayoutEffect(() => {
     if (!id || !gone || latest.current.past?.task !== id) return;
     forgetStart(new Set([id]));
-    if (base.current?.past?.task === id) base.current = readStart();
-    setConflict(undefined);
+    lookup.current++;
+    setAsking(0);
+    const saved = readStart();
+    setConflict(sameStart(saved, base.current) ? undefined : saved);
     set(detached(latest.current), false);
     setProblem("앞의 작업을 찾을 수 없습니다. 폴더를 다시 선택하세요.");
   }, [id, gone]);
@@ -159,7 +172,7 @@ export function useStartForm(opening: Opening, replacing: boolean) {
       if (mine !== lookup.current) return;
       lookup.current++;
       setAsking(0);
-      set({ ...latest.current, kind, path }, stored.current);
+      set({ ...latest.current, kind, path }, stored.current && ownsDraft());
       setProblem(problem ?? "");
     });
   }, [asking, state === "ready"]);

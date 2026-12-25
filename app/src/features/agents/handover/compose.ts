@@ -9,6 +9,9 @@ const encoder = new TextEncoder();
 export const bytes = (text: string) => encoder.encode(text).length;
 const CUT = "(뒤를 줄임)";
 const K = 1024;
+export const NOTE_BYTES = 8 * K;
+export const ANSWER_BYTES = 4 * K;
+export const CHECK_NAME_BYTES = 512;
 
 export const visibleText = (text: string) => text.replace(HIDDEN, (c) => codeOf(c.codePointAt(0)!));
 
@@ -26,7 +29,7 @@ function decisions({ answers }: HandoverFacts, chosen: number[]) {
   for (const answer of answers) {
     if (!chosen.includes(answer.position)) continue;
     if (remaining < bytes(CUT)) break;
-    const part = limited(answer.text, Math.min(4 * K, remaining));
+    const part = limited(answer.text, Math.min(ANSWER_BYTES, remaining));
     parts.push(part);
     remaining -= bytes(part) + 2;
   }
@@ -41,7 +44,11 @@ function checksText({ checks }: HandoverFacts) {
     .slice(0, 20)
     .map(
       ({ name, result, atMs }) =>
-        limited(numbered(name), 512) + " · " + RESULT[result] + " · " + new Date(atMs).toLocaleString("ko-KR"),
+        limited(numbered(name), CHECK_NAME_BYTES) +
+        " · " +
+        RESULT[result] +
+        " · " +
+        new Date(atMs).toLocaleString("ko-KR"),
     )
     .join("\n");
 }
@@ -66,7 +73,7 @@ function fileList({ files, filesFrom, earlierTurns, omittedFiles = 0 }: Handover
 }
 
 export function handoverText(facts: HandoverFacts, chosen: number[], left: string): string {
-  const note = (text: string) => (text.trim() ? limited(text, 8 * K) : "(적지 않음)");
+  const note = (text: string) => (text.trim() ? limited(text, NOTE_BYTES) : "(적지 않음)");
   const before = "목표\n" + note(facts.goal) + "\n\n결정\n" + decisions(facts, chosen) + "\n\n변경 파일\n";
   const after = "\n\n검증 결과\n" + checksText(facts) + "\n\n남은 문제\n" + note(left);
   return before + fileList(facts, INPUT_BYTES - bytes(before) - bytes(after)) + after;

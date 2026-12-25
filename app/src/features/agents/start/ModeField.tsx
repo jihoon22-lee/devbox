@@ -24,8 +24,8 @@ import {
 import type { StartDraft } from "./startDraft";
 import { ToolFacts } from "./ToolFacts";
 
-/** How the chosen tool is run: what it answered about conversations, and the way that follows from it. */
-export function useStartMode(selected: ToolProfile | undefined, draft: StartDraft) {
+/** How the chosen tool is run: what it answered about conversations, and the way and values that follow from it. */
+export function useStartMode(selected: ToolProfile | undefined, draft: StartDraft, terminalUnavailable = false) {
   const profile = selected?.id;
   // A request on its way to the daemon stays as it was, whatever the tool answers now.
   const sent = draft.profile === profile ? draft.sent : undefined;
@@ -40,7 +40,9 @@ export function useStartMode(selected: ToolProfile | undefined, draft: StartDraf
   // Read once for a place and a tool: a start in another window changes nothing in an open form.
   const last = useMemo(() => (draft.past ? {} : lastChoice(place, tool)), [place, tool, draft.past]);
   const kept = sent ? { ...draft.sentSettings, mode: sent } : choiceOf(draft, tool, support, last);
-  const mode = draft.past ? "chat" : !sent && support?.state === "terminal" ? "cli" : (kept.mode ?? firstMode(support, failed));
+  const wanted = draft.handover && !sent ? chosenMode(draft, tool) : kept.mode;
+  const first = draft.handover && support?.state === "ready" ? "chat" : firstMode(support, failed);
+  const mode = draft.past ? "chat" : !sent && support?.state === "terminal" ? "cli" : (wanted ?? first);
   const choice: StartChoice = { ...kept, ...(mode && { mode }) };
   const settings = settingsOf(choice);
   // A terminal needs no answer of the tool's, and a conversation that was chosen here only for its values.
@@ -72,7 +74,7 @@ export function useStartMode(selected: ToolProfile | undefined, draft: StartDraf
     settings,
     /** The chosen value the tool does not list any more. */
     missing,
-    blocked: !!missing || (!sent && !!mode && blocksStart(mode, support)),
+    blocked: (mode === "cli" && terminalUnavailable) || !!missing || (!sent && !!mode && blocksStart(mode, support)),
     /** A start without a choice of the user's waits for the answer. */
     asking: !mode || (!sent && !chosen && query.isFetching) || (pi && (query.isFetching || seen !== answer)),
     checking: query.isFetching,
@@ -210,7 +212,9 @@ export function ModeField({
   profile,
   disabled,
   onPick,
+  terminalUnavailable,
 }: {
+  terminalUnavailable?: boolean;
   state: Omit<ReturnType<typeof useStartMode>, "choice" | "settings" | "missing" | "warns">;
   profile: ToolProfile;
   disabled: boolean;
@@ -231,7 +235,10 @@ export function ModeField({
               name={`${uid}-mode`}
               checked={mode === way}
               disabled={way === "chat" && terminalOnly}
-              onChange={() => onPick(way)}
+              aria-disabled={(way === "cli" && terminalUnavailable) || undefined}
+              onChange={() => {
+                if (way !== "cli" || !terminalUnavailable) onPick(way);
+              }}
             />
             {way === "chat" ? "대화" : "터미널"}
           </label>
@@ -248,7 +255,12 @@ export function ModeField({
         {profile.hooks === "omp" && mode === "cli" && profile.promptArg == null && (
           <p>지시문은 omp에 보내지 않습니다. 시작한 뒤 첫 지시를 터미널에 직접 입력하세요.</p>
         )}
-        <Answer support={support} error={error} mode={mode} profile={profile} />
+        {terminalUnavailable && <p>이 도구는 터미널에서 첫 지시를 받지 않습니다</p>}
+        {terminalUnavailable && support?.state === "unsupported" ? (
+          <p>이 도구로 인계할 수 없습니다. 다른 도구를 고르세요.</p>
+        ) : (
+          <Answer support={support} error={error} mode={mode} profile={profile} />
+        )}
       </div>
       {again && (
         <div>

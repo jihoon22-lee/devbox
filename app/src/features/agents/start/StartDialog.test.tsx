@@ -163,6 +163,19 @@ test("an unanswered or failed shell lookup blocks the start until a place is pic
   expect(startButton()).toBeEnabled();
 });
 
+test("a late terminal folder cannot overwrite another window's handover", async () => {
+  const { wire, view } = await open({ source: { kind: "terminal", id: "t1" } });
+  await waitFor(() => expect(wire.requests("terminal.current_directory")).toHaveLength(1));
+  fireEvent.change(prompt(), { target: { value: "내 글" } });
+  const newer = { ...stored(), requestId: "other", profile: "codex", handover: { from: "c" }, prompt: "다른 창" };
+  localStorage.setItem(STORAGE, JSON.stringify({ state: { draft: newer }, version: 0 }));
+  await act(async () => wire.reply("terminal.current_directory", { path: "/late" }));
+  expect(stored()).toEqual(newer);
+  await screen.findByText("쓰던 초안을 바꿀까요?");
+  fireEvent.click(screen.getByText("초안 열기"));
+  expect(prompt()).toHaveValue("다른 창");
+  view.unmount();
+});
 test("a late answer about the shell does not undo a place the user picked", async () => {
   const { wire } = await open({ source: { kind: "terminal", id: "t1" } });
   await waitFor(() => expect(wire.requests("terminal.current_directory")).toHaveLength(1));

@@ -28,19 +28,24 @@ afterEach(() => {
 });
 const name = "다른 도구로 인계";
 const button = (name: string) => screen.getByRole("button", { name });
-async function open(closed = true) {
+async function open(closed = true, folder: string | null | false = "/fixture/worktree", answer = "<b>응답</b>\u202e") {
   const wire = await mountTab({}, chatTask("c", closed ? "closed" : "idle"));
-  if (closed) fireEvent.click(button(name));
-  else {
+  const past = { carryOn: { state: "ready", alone: false }, before: null, after: [], leaves: { folder } };
+  if (closed) {
+    await act(async () => wire.reply("agents.past", past));
+    fireEvent.click(await screen.findByRole("button", { name }));
+  } else {
     await wire.become({ tool: "registered:mine" });
     fireEvent.keyDown(button("대화 메뉴"), { key: "Enter" });
     fireEvent.click(await screen.findByRole("menuitem", { name }));
   }
   await waitFor(() => expect(wire.requests("agents.timeline")).toHaveLength(2));
   await act(async () => {
+    if (!closed && wire.requests("agents.past").length)
+      folder === false ? wire.fail("agents.past") : wire.reply("agents.past", past);
     wire.reply("agents.timeline", {
       ...history,
-      items: [...history.items, { position: 2, body: { kind: "answer", text: "<b>응답</b>\u202e" } }],
+      items: [...history.items, { position: 2, body: { kind: "answer", text: answer } }],
     });
     wire.reply("agents.changes", { files: [] });
     wire.reply("runtime.runs", { items: [] });
@@ -49,6 +54,52 @@ async function open(closed = true) {
   return wire;
 }
 
+async function masked(wire: Awaited<ReturnType<typeof open>>, secret = "none") {
+  const original = wire.send.bind(wire);
+  const texts: string[] = [];
+  wire.send = (frame) => {
+    original(frame);
+    const request = wire.sent.at(-1)!;
+    if (request.method !== "secrets.mask") return;
+    const { text } = request.params as { text: string };
+    texts.push(text);
+    queueMicrotask(() =>
+      wire.deliver({
+        type: "response",
+        id: request.id,
+        result: { text: text.replaceAll(secret, "[가림]"), count: Number(text.includes(secret)) },
+      }),
+    );
+  };
+  fireEvent.click(button("다음"));
+  await waitFor(() => expect(useAgentsUi.getState().creating).toBe(true));
+  return texts;
+}
+test.each(["goal", "answer", "left"])(
+  "a stored secret across the %s cut is masked before truncation",
+  async (field) => {
+    const secret = "fixture-private-token-at-the-edge";
+    const text = "a".repeat((field === "answer" ? 4096 : 8192) - 20) + secret + "b".repeat(6000);
+    const wire = await open(true, null, text);
+    if (field === "answer") fireEvent.click(screen.getByRole("checkbox"));
+    else fireEvent.change(screen.getByLabelText(field === "goal" ? "목표" : "남은 문제"), { target: { value: text } });
+    const texts = await masked(wire, secret);
+    expect(texts.some((part) => part.includes(secret))).toBe(true);
+    expect(texts.at(-1)).not.toContain("fixture-private");
+    expect(useAgentsUi.getState().draft?.prompt).not.toContain("fixture-private");
+  },
+);
+test("a removed folder yields a managed folder", async () => {
+  const wire = await open(true, null);
+  await masked(wire);
+  expect(useAgentsUi.getState().draft).toMatchObject({ kind: "managed", path: "" });
+});
+test("a failed folder check asks for a choice", async () => {
+  const wire = await open(false, false);
+  await screen.findByText(/폴더를 확인하지 못했습니다/);
+  await masked(wire);
+  expect(useAgentsUi.getState().draft).toMatchObject({ kind: "directory", path: "" });
+});
 test("a_locked_store_stops_it", async () => {
   const wire = await open();
   fireEvent.click(button("다음"));
@@ -74,16 +125,15 @@ test("an open conversation stays open and only masked text reaches the other too
   fireEvent.click(button("다음"));
   expect(wire.requests("secrets.mask")).toHaveLength(0);
   fireEvent.compositionEnd(left);
-  fireEvent.click(button("다음"));
-  await waitFor(() => expect(wire.requests("secrets.mask")).toHaveLength(1));
-  const { text } = wire.request("secrets.mask").params as { text: string };
   expect(answer.parentElement).toHaveTextContent("<b>응답</b>\\u{202e}");
+  const texts = await masked(wire, "응답");
+  const text = texts.join("\n");
   expect(text).toContain("<b>응답</b>\u202e");
   expect(text).toContain("한");
-  await act(async () => wire.reply("secrets.mask", { text: "가린 글", count: 1 }));
+
   await waitFor(() =>
     expect(useAgentsUi.getState().draft).toMatchObject({
-      prompt: "가린 글",
+      prompt: expect.stringContaining("[가림]"),
       profile: "codex",
       kind: "directory",
       path: "/fixture/worktree",

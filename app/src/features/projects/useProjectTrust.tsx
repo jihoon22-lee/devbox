@@ -27,9 +27,15 @@ export function useProjectTrust(target: string) {
   const mounted = useRef(true);
   const identity = `${target}:${generation}:${state}`;
   const previous = useRef(identity);
-  const request = useRef<{ context: TrustContext; stamp: number; resolve: (approved: boolean) => void } | undefined>(
-    undefined,
-  );
+  const request = useRef<
+    | {
+        context: TrustContext;
+        stamp: number;
+        resolve: (approved: boolean) => void;
+        acceptPath?: (path: string) => boolean;
+      }
+    | undefined
+  >(undefined);
   if (previous.current !== identity) {
     previous.current = identity;
     version.current++;
@@ -69,6 +75,7 @@ export function useProjectTrust(target: string) {
     try {
       const value = await client.call("projects.trust_preview", context);
       if (!live(stamp)) return;
+      if (request.current?.acceptPath && !request.current.acceptPath(value.canonicalPath)) return finish(false);
       working.current = false;
       setPending(false);
       if (!changed && (!value.requiresApproval || value.approved)) finish(true);
@@ -94,12 +101,12 @@ export function useProjectTrust(target: string) {
       }
     }
   };
-  const ensure = (context: TrustContext): Promise<boolean> => {
+  const ensure = (context: TrustContext, acceptPath?: (path: string) => boolean): Promise<boolean> => {
     finish(false);
     const frozen = { ...context, worktrees: [...context.worktrees] };
     const stamp = version.current;
     return new Promise((resolve) => {
-      request.current = { context: frozen, stamp, resolve };
+      request.current = { context: frozen, stamp, resolve, acceptPath };
       void load(frozen, stamp);
     });
   };

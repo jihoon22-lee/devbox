@@ -301,3 +301,22 @@ test("an_imported_talk_asks_once", async () => {
   await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
   expect(wire.request("agents.start").params).toMatchObject({ target: { kind: "past", task: "c", alone: true } });
 });
+
+test("detachment cannot adopt another window's newer revision", async () => {
+  await open();
+  fireEvent.change(screen.getByLabelText("지시문"), { target: { value: "내 글" } });
+  const newer = {
+    ...useStartDraft.getState().draft!,
+    past: undefined,
+    requestId: "newer",
+    prompt: "새 글",
+    handover: { from: "other" },
+  };
+  const raw = JSON.stringify({ state: { draft: newer }, version: 0 });
+  localStorage.setItem("devbox.startDraft", raw);
+  act(() => forget(["c"]));
+  expect(await screen.findByText("쓰던 초안을 바꿀까요?")).toBeVisible();
+  fireEvent.click(button("초안 열기"));
+  expect(screen.getByLabelText("지시문")).toHaveValue("새 글");
+  expect(localStorage.getItem("devbox.startDraft")).toBe(raw);
+});

@@ -84,7 +84,7 @@ export function MoreFields({
               onChange={(event) => onChange({ baseBranch: event.target.value })}
             />
           </div>
-          <BranchNameField branch={branch} />
+          <BranchNameField branch={branch} readOnly={!!draft.handover && sending} />
         </>
       )}
     </details>

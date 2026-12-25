@@ -175,13 +175,24 @@ export function detached(draft: Pick<StartDraft, "title" | "prompt">): StartDraf
   };
 }
 
+// An open form follows only the exact revision detached here, never an intervening writer.
+type Detachment = (before: StartDraft, after: StartDraft) => void;
+const detachments = new Set<Detachment>();
+export function onStartDetached(listener: Detachment) {
+  detachments.add(listener);
+  return () => {
+    detachments.delete(listener);
+  };
+}
+
 export function forgetStart(ids: ReadonlySet<string>) {
   const saved = readStart();
   const local = unsaved?.stored;
   if (unsaved && local?.past && ids.has(local.past.task)) unsaved.stored = detached(local);
   if (saved?.past && ids.has(saved.past.task)) {
     if (!unsaved || sameStart(saved, unsaved.base)) {
-      saveStart(unsaved ? unsaved.stored : detached(saved), saved);
+      const next = unsaved ? unsaved.stored : detached(saved);
+      if (saveStart(next, saved) && next) for (const listener of detachments) listener(saved, next);
       return;
     }
     // Another window's draft must lose its own reference without replacing our local revision.

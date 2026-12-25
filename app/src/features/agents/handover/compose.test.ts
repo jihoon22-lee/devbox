@@ -2,6 +2,7 @@ import type { RpcClient } from "../../../rpc/client";
 import { chatTask } from "../test-fixtures";
 import { collect, type HandoverFacts } from "./collect";
 import { handoverText } from "./compose";
+import { maskHandover } from "./maskHandover";
 
 const text = (facts: HandoverFacts) => handoverText(facts, [2], facts.left);
 const task = { ...chatTask("c"), prompt: "" };
@@ -93,6 +94,25 @@ test("ten pages and thirty turns, newest first, leave a note for earlier turns",
   expect(text(facts)).toContain("도구가 알린 것");
   expect(text(facts)).toContain("앞의 회차");
   expect(text(facts)).not.toContain("전체 내용");
+});
+test("the combined decision limit is applied after individual secrets are masked", async () => {
+  const secret = "the-private-value-crosses-the-total-budget";
+  const answers = Array.from({ length: 6 }, (_, position) => ({ position, text: "a".repeat(4096) }));
+  answers[5]!.text = "b".repeat(4050) + secret;
+  const client = mock((_, { text }) => ({
+    text: String(text).replace(secret, "[가림]"),
+    count: Number(String(text).includes(secret)),
+  }));
+  const result = await maskHandover(
+    client,
+    { answers, goal: "", files: [], filesFrom: "git", checks: [], left: "" },
+    answers.map((a) => a.position),
+    "",
+    () => true,
+  );
+  expect(result.text).toContain("[가림]");
+  expect(result.text).not.toContain("the-private");
+  expect(result.count).toBe(1);
 });
 test("the five parts fit in 64 KiB without a split character", () => {
   const long = "한😀".repeat(3000);

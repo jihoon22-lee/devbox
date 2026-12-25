@@ -147,13 +147,7 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
         }}
         footer={
           handover ? (
-            <HandoverButtons
-              start={start}
-              cancel={() => close(false)}
-              send={() => {
-                if (!ime.current) keys.submit();
-              }}
-            />
+            <HandoverButtons start={start} cancel={() => close(false)} send={() => !ime.current && keys.submit()} />
           ) : (
             <>
               <Button
@@ -250,7 +244,13 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
                 )}
               </div>
               {profile && (
-                <ModeField state={way} profile={profile} disabled={sending} onPick={(mode) => pick({ mode })} />
+                <ModeField
+                  state={way}
+                  terminalUnavailable={start.terminalUnavailable}
+                  profile={profile}
+                  disabled={sending}
+                  onPick={(mode) => pick({ mode })}
+                />
               )}
               {profiles.data?.items.length === 0 && (
                 <p>사용할 도구가 없습니다. 설정에서 에이전트 도구를 확인해 주세요.</p>
@@ -322,14 +322,11 @@ function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
             missing={!!way.missing}
           />
           {handover && (
-            <>
-              {profiles.data && !profile && <p role="alert">도구를 찾을 수 없습니다.</p>}
-              <ConfirmReceiver
-                receiver={start.receiver}
-                disabled={sending || start.asking || way.asking}
-                offline={start.offline}
-              />
-            </>
+            <ConfirmReceiver
+              receiver={start.receiver}
+              disabled={sending || start.asking || way.asking || way.blocked || !prompt.trim()}
+              offline={start.offline}
+            />
           )}
           {past && previous && <p>앞의 대화에서는 {previous}이었습니다.</p>}
           {(!profiles.data || (rules && !projects.data)) && !queryError && (

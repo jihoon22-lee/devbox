@@ -51,11 +51,22 @@ test("says when it ended, before anything is read", async () => {
   const wire = await mount();
   expect(wire.request("agents.past").params).toEqual({ id: "c" });
   expect(bar()).toHaveTextContent("12월 23일 14:20에 끝낸 대화입니다. 읽기만 할 수 있습니다.");
-  expect(names()).toEqual(["다른 도구로 인계", MENU]);
+  expect(names()).toEqual([MENU]);
   await act(async () => wire.reply("agents.past", linked()));
   await waitFor(() => expect(names()).toEqual(["이어서 하기", "다른 도구로 인계", MENU]));
 });
 
+test("a held conversation has only its holder and no handover", async () => {
+  const wire = await mount();
+  await act(async () =>
+    wire.reply(
+      "agents.past",
+      linked({ carryOn: { state: "held", task: { id: "other", closed: false, title: "다른 작업" } } }),
+    ),
+  );
+  await screen.findByText("그 작업으로 가기");
+  expect(names()).toEqual(["그 작업으로 가기", MENU]);
+});
 test("the tasks before and after it are named and gone to", async () => {
   const wire = await mount();
   await act(async () =>
