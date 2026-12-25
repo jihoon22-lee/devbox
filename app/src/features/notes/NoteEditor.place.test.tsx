@@ -7,6 +7,7 @@ import { ToastHost, useToasts } from "../../ui";
 import { memoryJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { useOpenDocument } from "../documents/useOpenDocument";
+import { noteHost } from "./editor/guard";
 import { placed } from "./editor/touch";
 import { noteLanguage } from "./markdown/language";
 import { NoteEditor } from "./NoteEditor";
@@ -38,14 +39,14 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const show = (path = "a.md") =>
-  render(
-    <RpcProvider client={wire.client}>
-      <NotesSession journal={memoryJournal()} windowId="main" />
-      <Open path={path} />
-      <ToastHost />
-    </RpcProvider>,
-  );
+const Session = ({ path }: { path: string }) => (
+  <RpcProvider client={wire.client}>
+    <NotesSession journal={memoryJournal()} windowId="main" />
+    <Open path={path} />
+    <ToastHost />
+  </RpcProvider>
+);
+const show = (path = "a.md") => render(<Session path={path} />);
 
 test("a place asked before the note shows is gone to when its text is there, and only once", async () => {
   requestPlace("a.md", { heading: "둘째" });
@@ -84,6 +85,18 @@ test("the cursor of a note begins at its text, and at the end of a note just mad
   made.unmount();
   // Once: when the note is opened again it is a note like any other.
   expect(takeMade("new.md")).toBe(false);
+});
+
+test("the button of a notice is for the note it was said of", async () => {
+  wire.docs.write(noteKey("b.md"), "# 다른 노트\n");
+  useNoteViews.setState({ modes: {} });
+  const { rerender } = show();
+  const content = await screen.findByRole("textbox", { name: "노트 편집기" });
+  act(() => EditorView.findFromDOM(content)?.state.facet(noteHost)?.say("하지 않았습니다.", true));
+  rerender(<Session path="b.md" />);
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "노트 편집기" })).toHaveTextContent("다른 노트"));
+  act(() => screen.getByRole("button", { name: "원문으로 보기" }).click());
+  expect(useNoteViews.getState().modes).toEqual({ "a.md": "source" });
 });
 
 test("a note is read with the rules of notes", async () => {

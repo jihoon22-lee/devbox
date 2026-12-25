@@ -5,6 +5,7 @@ import type { SyntaxNode } from "../markdown/language";
 import { counts, type Edit, edited, markOf, numbered, numberedFrom, remarked } from "./items";
 import { type Carried, checked, firstOf, held, type Planned, type Refusal } from "./plan";
 import { alike, replaced, type Shape, shape } from "./shape";
+import { keepsSummary } from "./summary";
 import { around, inside, siblings, span, type Unit } from "./unit";
 
 const refuse = (refused: Refusal): Planned => ({ refused });
@@ -40,6 +41,14 @@ const reads =
     const wanted = want(shape(before), from);
     return !!wanted && alike(wanted, shape(after));
   };
+
+/** The change when it is right, and when what Devbox writes into the note itself stays as it is. */
+const relaid: typeof checked = (state, ...change) => {
+  const planned = checked(state, ...change);
+  if ("refused" in planned) return planned;
+  const after = state.changes(planned.spec.changes).apply(state.doc);
+  return keepsSummary(state.doc, after) ? planned : refuse("summary");
+};
 
 /** Changes places with the block above or below. What is between the two stays, and so do the numbers. */
 export function move(state: EditorState, unit: Unit, dir: -1 | 1): Planned {
@@ -85,7 +94,7 @@ export function move(state: EditorState, unit: Unit, dir: -1 | 1): Planned {
       return rest && replaced(rest, lower.from - from, unit.item, (shape) => [shape, ...own]);
     });
     const carried: Carried = { from: other.from, to: other.to, at: (pos) => start + moved.at(pos) };
-    return checked(state, set, "move.block", right, held(state, set, carried));
+    return relaid(state, set, "move.block", right, held(state, set, carried));
   };
   const tries = [swap(gap, "", "")];
   if (!unit.item) {
@@ -158,7 +167,7 @@ export function moveTo(state: EditorState, unit: Unit, before: Unit | null): Pla
       return here ?? want;
     });
     const carried: Carried = { from: unit.from, to: unit.to, at: (pos) => start + moved.at(pos) };
-    const planned = checked(state, set, "move.block", right, held(state, set, carried));
+    const planned = relaid(state, set, "move.block", right, held(state, set, carried));
     return "refused" in planned ? planned : { ...planned, at: start };
   };
   const cuts: ChangeSpec[] = [next ? { from: unit.from, to: next.from } : { from: prev?.to ?? unit.from, to: unit.to }];
@@ -188,7 +197,7 @@ export function duplicate(state: EditorState, unit: Unit): Planned {
   const number = Number(mark?.number) + 1;
   const copy = edited(doc, unit, mark ? remarked(doc, unit, numbered(mark, number)) : []);
   const start = unit.to + gap.length;
-  const planned = checked(
+  const planned = relaid(
     state,
     [{ from: unit.to, insert: gap + copy.text }, ...(mark ? numberedFrom(doc, all.slice(at + 1), number + 1) : [])],
     "input.block.duplicate",
@@ -214,7 +223,7 @@ export function remove(state: EditorState, unit: Unit): Planned {
     let above = doc.lineAt(unit.from);
     do above = doc.line(above.number - 1);
     while (!above.text.trim());
-    return checked(state, { from: above.to, to: unit.to }, "delete.block", right, { anchor: above.to });
+    return relaid(state, { from: above.to, to: unit.to }, "delete.block", right, { anchor: above.to });
   }
 
   const [prev, next] = [all[at - 1], all[at + 1]];
@@ -229,7 +238,7 @@ export function remove(state: EditorState, unit: Unit): Planned {
     cuts.map((cut) => () => {
       const set = state.changes([cut, ...closed]);
       const anchor = next ? set.mapPos(textStart(state, next.from), 1) : set.mapPos(prev?.to ?? unit.from, -1);
-      return checked(state, set, "delete.block", right, { anchor });
+      return relaid(state, set, "delete.block", right, { anchor });
     }),
   );
 }

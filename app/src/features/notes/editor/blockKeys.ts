@@ -6,7 +6,7 @@ import { composing, heldSinceComposing } from "../../documents/composition";
 import { level } from "../blocks/level";
 import { duplicate, move, remove } from "../blocks/move";
 import type { Planned } from "../blocks/plan";
-import { blockItems, boxOf, refused, runBlock, selected } from "../blocks/run";
+import { blockItems, boxOf, ends, refused, runBlock, selected } from "../blocks/run";
 import { type Unit, unitAt } from "../blocks/unit";
 import { frontEnd } from "../markdown/front";
 import type { SyntaxNode } from "../markdown/language";
@@ -32,7 +32,8 @@ const leveled =
     const { state } = view;
     const { from, to } = state.selection.main;
     const one = selected(state);
-    const units = one === "many" ? [unitAt(state, from), unitAt(state, to)] : [one];
+    const { first, last } = ends(state);
+    const units = one === "many" ? [unitAt(state, first.from), unitAt(state, last.from)] : [one];
     const item = units.some((unit) => unit === "unread" || unit?.item);
     if (!item || (inCode(state, from) && inCode(state, to))) return false;
     return runBlock(view, (state, unit) => level(state, unit, dir));

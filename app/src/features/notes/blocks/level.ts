@@ -78,5 +78,5 @@ export function level(state: EditorState, unit: Unit, dir: 1 | -1): Planned {
         own.map(([depth, list, text], index) => [depth + dir, index ? list : /^\d/.test(mark) ? "1" : "-", text]),
       ),
     );
-  return checked(state, set, "move.block.level", right, held(state, set));
+  return checked(state, set, "move.block.level", right, held(state, set), unit.from);
 }

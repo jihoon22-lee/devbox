@@ -80,10 +80,13 @@ export function hung(doc: Text, unit: Unit, lead: string, text: string): Edit[] 
     const { from, to, text } = doc.lineAt(at);
     at = to + 1;
     const blanks = blanksOf(text);
-    if (blanks.length === text.length) continue;
-    const column = Math.min(width(blanks), code.get(from) ?? Number.POSITIVE_INFINITY);
+    const edge = code.get(from) ?? Number.POSITIVE_INFINITY;
+    const blank = blanks.length === text.length;
+    // In code they are a part of the text where they reach over its edge, before or after.
+    if (blank && width(blanks) <= Math.min(edge, edge + stands - stood + wider)) continue;
+    const column = Math.min(width(blanks), edge);
     // A line that is less far in goes on with the text above it wherever it stands.
-    const wanted = Math.max(0, column - stood + stands + (column >= under ? wider : 0));
+    const wanted = Math.max(0, column - stood + stands + (blank || column >= under ? wider : 0));
     if (wanted === column) continue;
     // The blanks of the code itself stay as they are. Other lines keep their tabs where these reach as far.
     const own = code.has(from) ? dedented(blanks, column) : "";

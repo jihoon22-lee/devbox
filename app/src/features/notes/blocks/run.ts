@@ -1,5 +1,5 @@
 /** Runs a command on the block that is selected, or on the one a handle or a menu was opened for. */
-import type { EditorState } from "@codemirror/state";
+import type { EditorState, Line } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { MenuItem } from "../../../ui";
 import { composing, heldSinceComposing } from "../../documents/composition";
@@ -27,9 +27,8 @@ export const seenNow = (state: EditorState, { from, to }: Unit): SeenBlock => ({
 /** What the user can do about it in the source view. */
 const TO_SOURCE: ReadonlySet<Refusal> = new Set(["openFence", "sameLine", "many", "differs"]);
 
-/** The one block with all that is selected. Blank lines around it, and the line after three clicks, do not count. */
-export function selected(state: EditorState): Unit | null | "unread" | "many" {
-  const { doc, selection } = state;
+/** The first and the last line that are selected. Blank lines around, and the line after three clicks, do not count. */
+export function ends({ doc, selection }: EditorState): { first: Line; last: Line } {
   const from = Math.min(...selection.ranges.map((range) => range.from));
   const to = Math.max(...selection.ranges.map((range) => range.to));
   let first = doc.lineAt(from);
@@ -37,6 +36,12 @@ export function selected(state: EditorState): Unit | null | "unread" | "many" {
   if (to > from && to === last.from) last = doc.line(last.number - 1);
   while (first.number < last.number && !first.text.trim()) first = doc.line(first.number + 1);
   while (first.number < last.number && !last.text.trim()) last = doc.line(last.number - 1);
+  return { first, last };
+}
+
+/** The one block with all that is selected. */
+export function selected(state: EditorState): Unit | null | "unread" | "many" {
+  const { first, last } = ends(state);
   const unit = unitAt(state, first.from);
   return unit && unit !== "unread" && last.from > unit.to ? "many" : unit;
 }

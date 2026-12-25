@@ -215,6 +215,11 @@ test("on many items or in a note that is only read the keys for the level do not
   expect(read.say).not.toHaveBeenCalled();
   expect(many.sent).not.toHaveBeenCalled();
   expect(many.say.mock.calls).toEqual(levelKeys.map(() => [refusalText.many, true]));
+  // The blank lines at both ends are no items, and those between them are.
+  const wide = mount("글⏎¦⏎- 가⏎- 나⏎⏎¦⏎끝⏎");
+  for (const key of levelKeys) expect(press(wide.view, key), key).toBe(true);
+  expect(wide.sent).not.toHaveBeenCalled();
+  expect(wide.say.mock.calls).toEqual(levelKeys.map(() => [refusalText.many, true]));
 });
 
 test.each([

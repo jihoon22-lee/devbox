@@ -107,9 +107,11 @@ export function NoteEditor({
           const over = () => said.current !== undefined && dismiss(said.current);
           // A key that is held down says it many times.
           over();
+          // The editor may show another note when the button is pressed.
+          const at = current.current;
           const run = () => {
             over();
-            useNoteViews.getState().choose(current.current, "source");
+            useNoteViews.getState().choose(at, "source");
           };
           said.current = push({ tone: "warn", title, action: toSource ? { label: "원문으로 보기", run } : undefined });
         },

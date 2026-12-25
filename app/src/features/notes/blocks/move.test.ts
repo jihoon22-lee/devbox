@@ -51,6 +51,7 @@ describe("moving", () => {
     ["a loose item keeps its second paragraph", "- ¦가⏎⏎  둘째⏎⏎- 나⏎", down, "- 나⏎⏎- ¦가⏎⏎  둘째⏎"],
     ["from its second paragraph", "- 가⏎⏎  둘¦째⏎⏎- 나⏎", down, "- 나⏎⏎- 가⏎⏎  둘¦째⏎"],
     ["tabs and blanks in one list", "- 가⏎⇥- ¦나⏎    - 다⏎- 라⏎", down, "- 가⏎    - 다⏎⇥- ¦나⏎- 라⏎"],
+    ["an item without a text to the top, below a blank line", "- 가⏎⏎  - 나⏎  - ¦⏎", up, "- 가⏎⏎  - ¦⏎  - 나⏎"],
     ["a task keeps its box", "- [ ] 하나⏎- [x] ¦둘⏎", up, "- [x] ¦둘⏎- [ ] 하나⏎"],
     [
       "from the code in an item",
@@ -153,6 +154,11 @@ describe("deleting", () => {
     ["below the front matter", "---⏎title: 가⏎---⏎본문¦⏎⏎끝⏎", "---⏎title: 가⏎---⏎¦끝⏎"],
     ["all below the front matter", "---⏎title: 가⏎---⏎본문¦⏎", "---⏎title: 가⏎---⏎¦⏎"],
     ["a database", "```devbox-db⏎i¦d: a⏎```⏎⏎글⏎", "¦글⏎"],
+    [
+      "code with blanks on a line of its own, under a number that gets narrower",
+      `1. ¦가⏎${[2, 3, 4, 5, 6, 7, 8, 9].map((n) => `${n}. 글⏎`).join("")}10. 나⏎    \`\`\`⏎    a⏎      ⏎    \`\`\`⏎`,
+      `1. ¦글⏎${[2, 3, 4, 5, 6, 7, 8].map((n) => `${n}. 글⏎`).join("")}9. 나⏎   \`\`\`⏎   a⏎     ⏎   \`\`\`⏎`,
+    ],
   ])("%s", (_, marked, want) => {
     expect(run(marked, remove)).toBe(want);
   });
@@ -194,6 +200,9 @@ describe("what is not done", () => {
     ["nor when the block above it goes", "가¦⏎⏎---⏎⏎나⏎⏎---⏎⏎다⏎", remove, "frontMade"],
     ["an item on the line of its parent", "- - 가⏎  - ¦나⏎", up, "sameLine"],
     ["text that would go on in a list", "- 가⏎- 나¦⏎글⏎", up, "- 나¦⏎글⏎- 가⏎"],
+    // To the daemon and to GitHub `- ` right below a text underlines it.
+    ["an item without a text to the top of its list", "- 가⏎  - 나⏎  - ¦⏎", up, "differs"],
+    ["or what stands above it", "- 가⏎  - ¦나⏎  - ⏎", remove, "differs"],
   ])("%s", (_, marked, command, want) => {
     expect(run(marked, command)).toBe(want);
   });
@@ -207,6 +216,53 @@ describe("what is not done", () => {
     const unit = blockIn(state);
     for (const command of [up, down, to(), duplicate, remove])
       expect(command(unread, unit), String(command)).toEqual({ refused: "unread" });
+  });
+});
+
+/** What stands between the two is written anew by the daemon (`crates/notes/src/daily.rs`). */
+const [START, END] = ["<!-- devbox:summary:pc -->", "<!-- /devbox:summary -->"];
+
+describe("the part of a daily note that Devbox writes", () => {
+  const DAY = `## pc⏎${START}⏎### 오늘 한 일⏎- 09:00 요약⏎${END}⏎⏎메모⏎`;
+  const at = (text: string) => DAY.replace(text, `¦${text}`);
+  test.each<[string, string, Command]>([
+    ["a text from below it", at("메모"), up],
+    ["the heading above it", at("## pc"), down],
+    ["a text from afar", at("메모"), to("### 오늘")],
+    ["a copy of what is in it", at("### 오늘"), duplicate],
+    ["a text of the same words", `${START}⏎메모⏎${END}⏎¦메모⏎`, up],
+    ["from one such part into the other", `${START}⏎하나⏎${END}⏎${START}⏎¦둘⏎${END}⏎`, to("하나")],
+  ])("%s does not get into it", (_, marked, command) => {
+    expect(run(marked, command)).toBe("summary");
+  });
+
+  test.each<[string, string, Command]>([
+    ["deleting its first line", at(START), remove],
+    ["deleting its last line", at(END), remove],
+    ["another first line", at(START), duplicate],
+    ["its first line behind its last one", `¦${START}⏎${END}⏎`, down],
+    ["its last line in front of its first one", at(END), to("## pc")],
+    ["its last line behind another text", at(END), to()],
+    ["the first line of another PC in it", `${START}⏎${END}⏎¦${START.replace("pc", "집")}⏎가⏎${END}⏎`, up],
+  ])("it is not taken apart: %s", (_, marked, command) => {
+    expect(run(marked, command)).toBe("summary");
+  });
+
+  test.each<[string, string, Command, string]>([
+    ["within it", `${START}⏎1. 가⏎2. ¦나⏎${END}⏎`, up, `${START}⏎1. ¦나⏎2. 가⏎${END}⏎`],
+    ["within it, with new blank lines", `${START}⏎가⏎# ¦나⏎다⏎${END}⏎`, up, `${START}⏎⏎# ¦나⏎⏎가⏎⏎다⏎${END}⏎`],
+    ["out of it", `${START}⏎가⏎⏎¦나⏎${END}⏎`, down, `${START}⏎가⏎⏎${END}⏎¦나⏎`],
+    ["over all of it", `¦메모⏎⏎${START}⏎가⏎${END}⏎`, to(), `${START}⏎가⏎${END}⏎⏎¦메모⏎`],
+    ["with all of it", `\`\`\`⏎${START}⏎¦가⏎${END}⏎\`\`\`⏎끝⏎`, down, `끝⏎\`\`\`⏎${START}⏎¦가⏎${END}⏎\`\`\`⏎`],
+    ["deleting something in it", `${START}⏎- 가⏎- ¦나⏎${END}⏎`, remove, `${START}⏎- 가¦⏎${END}⏎`],
+    ["deleting all of it", `\`\`\`⏎${START}⏎¦가⏎${END}⏎\`\`\`⏎⏎끝⏎`, remove, "¦끝⏎"],
+    ["a first line without a last one", `${START}⏎가⏎⏎¦나⏎`, up, `${START}⏎¦나⏎⏎가⏎`],
+    ["one that is indented", ` ${START}⏎가⏎${END}⏎¦나⏎`, up, ` ${START}⏎가⏎⏎¦나⏎⏎${END}⏎`],
+    // These two lines only tell that something has been written already. Nothing behind them is replaced.
+    ["below an inserted text", "<!-- devbox:insert:a:b -->⏎가⏎⏎¦나⏎", up, "<!-- devbox:insert:a:b -->⏎¦나⏎⏎가⏎"],
+    ["over the line itself", "<!-- devbox:api-response:a:b -->⏎¦가⏎", up, "¦가⏎<!-- devbox:api-response:a:b -->⏎"],
+  ])("goes on as anywhere: %s", (_, marked, command, want) => {
+    expect(run(marked, command)).toBe(want);
   });
 });
 

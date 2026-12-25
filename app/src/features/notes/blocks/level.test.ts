@@ -15,6 +15,7 @@ describe("deeper", () => {
     ["in a list that is indented", "  1. 가⏎  2. ¦나⏎  3. 다⏎", "  1. 가⏎     1. ¦나⏎  2. 다⏎"],
     ["an item that Enter has just made", "- 가⏎- ¦⏎", "- 가⏎  - ¦⏎"],
     ["and one with a number", "1. 가⏎2. ¦⏎", "1. 가⏎   1. ¦⏎"],
+    ["and one over others", "- 가⏎- ¦⏎  - 나⏎", "- 가⏎  - ¦⏎    - 나⏎"],
     ["with the next number", "1. 가⏎   1. 하나⏎2. 나¦⏎3. 다⏎", "1. 가⏎   1. 하나⏎   2. 나¦⏎2. 다⏎"],
     ["under a wide number", "10. 가⏎11. 나¦⏎", "10. 가⏎    1. 나¦⏎"],
     ["numbers that do not count stay", "1. 가⏎1. 나¦⏎1. 다⏎", "1. 가⏎   1. 나¦⏎1. 다⏎"],
@@ -29,6 +30,21 @@ describe("deeper", () => {
     ["a second paragraph", "- 가⏎- 나⏎⏎  둘¦째⏎- 다⏎", "- 가⏎  - 나⏎⏎    둘¦째⏎- 다⏎"],
     ["a line that is not indented", "- 가⏎- 나⏎게으¦른⏎", "- 가⏎  - 나⏎  게으¦른⏎"],
     ["code", "- 가⏎- ¦나⏎  ```js⏎  a⏎⇥b⏎⏎    c⏎  ```⏎", "- 가⏎  - ¦나⏎    ```js⏎    a⏎      b⏎⏎      c⏎    ```⏎"],
+    [
+      "code with blanks on a line of its own",
+      "- 가⏎- ¦나⏎  ```⏎  a⏎      ⏎  b⏎  ```⏎",
+      "- 가⏎  - ¦나⏎    ```⏎    a⏎        ⏎    b⏎    ```⏎",
+    ],
+    [
+      "blanks in code that are no part of it stay",
+      "- 가⏎- ¦나⏎  ```⏎  a⏎  ⏎  b⏎  ```⏎",
+      "- 가⏎  - ¦나⏎    ```⏎    a⏎  ⏎    b⏎    ```⏎",
+    ],
+    [
+      "in the part of a daily note that Devbox writes",
+      "<!-- devbox:summary:pc -->⏎- 가⏎- ¦나⏎<!-- /devbox:summary -->⏎",
+      "<!-- devbox:summary:pc -->⏎- 가⏎  - ¦나⏎<!-- /devbox:summary -->⏎",
+    ],
     ["tabs and blanks in one list", "- 가⏎  - 안⏎- ¦나⏎⇥- 다⏎    - 라⏎", "- 가⏎  - 안⏎  - ¦나⏎      - 다⏎      - 라⏎"],
     ["what hangs under a number that gets narrower", "9. 가⏎10. ¦나⏎    - 안⏎", "9. 가⏎   1. ¦나⏎      - 안⏎"],
     ["under an item on the line of another one", "- - 가⏎  - ¦나⏎", "- - 가⏎    - ¦나⏎"],
@@ -56,12 +72,25 @@ describe("back", () => {
     ["with what is under it", "- 가⏎  - ¦나⏎    - 안⏎- 다⏎", "- 가⏎- ¦나⏎  - 안⏎- 다⏎"],
     ["those behind go on with its own numbers", "- 가⏎  1. ¦나⏎     1. 안⏎  2. 다⏎", "- 가⏎- ¦나⏎  1. 안⏎  2. 다⏎"],
     ["those behind go as far as its text", "9. 가⏎   - ¦나⏎   - 다⏎", "9. 가⏎10. ¦나⏎    - 다⏎"],
-    ["over one without a text", "- 가⏎  - ¦나⏎  - ⏎", "- 가⏎- ¦나⏎  - ⏎"],
+    // To the daemon and to GitHub the last line would underline the one above it.
+    ["over one without a text", "- 가⏎  - ¦나⏎  - ⏎", "differs"],
+    ["one without a text", "- 가⏎  - 나⏎    - ¦⏎", "- 가⏎  - 나⏎  - ¦⏎"],
     ["with tabs", "- 가⏎⇥- ¦나⏎⇥⇥- 안⏎⇥- 다⏎", "- 가⏎- ¦나⏎⇥- 안⏎⇥- 다⏎"],
     ["one level at a time", "- 가⏎  - 나⏎    1. ¦하나⏎    2. 둘⏎", "- 가⏎  - 나⏎  - ¦하나⏎    1. 둘⏎"],
     ["numbers that do not count stay", "1. 가⏎   - ¦나⏎1. 다⏎", "1. 가⏎1. ¦나⏎1. 다⏎"],
     ["in a list that is indented", "  - 가⏎    - ¦나⏎", "  - 가⏎  - ¦나⏎"],
     ["an item at the top", "- 가⏎- ¦나⏎", "still"],
+    [
+      "with code that has blanks on a line of its own",
+      "- 가⏎  - ¦나⏎    ```⏎    a⏎        ⏎    b⏎    ```⏎",
+      "- 가⏎- ¦나⏎  ```⏎  a⏎      ⏎  b⏎  ```⏎",
+    ],
+    // As many blanks as before would be more than the code begins behind.
+    [
+      "with as many of them as the code is indented",
+      "- 가⏎  - ¦나⏎    ```⏎    a⏎    ⏎    b⏎    ```⏎",
+      "- 가⏎- ¦나⏎  ```⏎  a⏎  ⏎  b⏎  ```⏎",
+    ],
     ["with code", "- 가⏎  - ¦나⏎    ```⏎    a⏎      b⏎    ```⏎", "- 가⏎- ¦나⏎  ```⏎  a⏎    b⏎  ```⏎"],
   ])("%s", (_, marked, want) => {
     expect(run(marked, -1)).toBe(want);

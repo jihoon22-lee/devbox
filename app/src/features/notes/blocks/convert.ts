@@ -28,6 +28,8 @@ const ITEMS: BlockKind[] = ["bullet", "number", "task"];
 const PLAIN: BlockKind[] = ["text", ...HEADINGS, ...ITEMS, "quote", "callout"];
 
 const BOX = /^\[[ xX]\](?:[ \t]+|$)/;
+/** The box of a task. With nothing behind it `[ ]` is the text of an item that has no box. */
+const boxOf = (now: BlockKind, text: string) => (now === "task" && BOX.exec(text)?.[0]) || "";
 const QUOTE = /^[ \t]*>[ \t]?/;
 
 /** Whether there is nothing but pictures in a text. */
@@ -96,7 +98,7 @@ function renumbered(state: EditorState, unit: Unit, mark: string, all: Unit[], a
 }
 
 /** An item becomes one of another kind, and keeps what is under it. */
-function asItem(state: EditorState, unit: Unit, to: BlockKind): Planned {
+function asItem(state: EditorState, unit: Unit, now: BlockKind, to: BlockKind): Planned {
   const { doc } = state;
   const own = markOf(doc, unit);
   if (!own) return { refused: "differs" };
@@ -106,7 +108,7 @@ function asItem(state: EditorState, unit: Unit, to: BlockKind): Planned {
   const line = doc.lineAt(unit.from);
   const end = own.lead.length + own.text.length;
   const text = gapEnd(line.text, end);
-  const box = BOX.exec(line.text.slice(text))?.[0] ?? "";
+  const box = boxOf(now, line.text.slice(text));
   const edits = [...remarked(doc, unit, mark), ...renumbered(state, unit, mark, all, near.after)];
   const [from, put] = [line.from + text, text > end ? "[ ] " : " [ ] "];
   if (to === "task" ? !box : box) edits.push({ from, to: from + box.length, insert: to === "task" ? put : "" });
@@ -116,7 +118,8 @@ function asItem(state: EditorState, unit: Unit, to: BlockKind): Planned {
       entriesWith(before, unit.from - start, true, ([first, ...under]) => {
         const [depth = 0, , blocks = "[]"] = first ?? [];
         const [text = ["Paragraph", ""], ...others] = JSON.parse(blocks) as Shape[];
-        const words = typeof text[1] === "string" ? text[1].replace(BOX, "") : "";
+        const full = typeof text[1] === "string" ? text[1] : "";
+        const words = full.slice(boxOf(now, full).length);
         // Only text can have a box in front of it.
         if (!/^(?:Paragraph|Task)$/.test(text[0])) others.unshift(text);
         else if (to === "task") others.unshift(["Task", bareLines(`[ ] ${words}`)]);
@@ -138,7 +141,7 @@ function stripped(line: string, now: BlockKind, unit: Unit): { open: number; end
   if (unit.item) {
     const mark = /^[ \t]*(?:[-*+]|\d+[.)])/.exec(line)?.[0].length ?? 0;
     const text = gapEnd(line, mark);
-    return { open: text + (BOX.exec(line.slice(text))?.[0].length ?? 0), end: line.length };
+    return { open: text + boxOf(now, line.slice(text)).length, end: line.length };
   }
   const open = /^[ \t]*#+[ \t]*/.exec(line)?.[0].length ?? 0;
   const end = open + titleOf(line.trimStart()).length;
@@ -211,7 +214,7 @@ export function convert(state: EditorState, unit: Unit, to: BlockKind): Planned 
   const able = choices(state, unit);
   if (able?.now === to) return { refused: "still" };
   if (!able?.to.includes(to)) return { refused: "differs" };
-  return unit.item && ITEMS.includes(to) ? asItem(state, unit, to) : asText(state, unit, able.now, to);
+  return unit.item && ITEMS.includes(to) ? asItem(state, unit, able.now, to) : asText(state, unit, able.now, to);
 }
 
 /** The kinds a block can be changed to, in the order of the menu. */

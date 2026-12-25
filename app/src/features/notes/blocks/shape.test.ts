@@ -47,10 +47,26 @@ test.each([
   ["1. [ ] 가⏎   2. 나", 1],
   ["1. - 가⏎   2) 나", 0],
   ["글⏎2. 나", 0],
-  // Right below text it is none until it has a text. Tab makes one, and the text comes next.
-  ["- 글⏎  - ", 0],
+  // Below a text a mark without one underlines it, or is a part of it.
+  ["- 글⏎  - ", 1],
+  ["- 글⏎  -⏎    나", 1],
+  ["- 글⏎  * ⏎  - 나", 1],
+  ["- [ ] 글⏎  -⏎  - 나", 1],
+  ["1. 글⏎   1. ⏎   2. 나", 1],
+  // At the top level it does so for the editor too.
+  ["글⏎- ", 0],
+  ["- 글⏎⏎  - ⏎  - 나", 0],
+  ["- 글⏎  - 나⏎  - ", 0],
+  ["- > 글⏎  - ⏎  - 나", 0],
+  ["- 글⏎  - [ ]", 0],
+  ["- 글⏎  - - ", 0],
 ])("%s has %i", (text, count) => {
   expect(clashes(lines(text))).toBe(count);
+});
+
+test("but for one item without a text", () => {
+  const text = lines("- 글⏎  - ⏎- 글⏎  - ");
+  expect([-1, 4, 13].map((at) => clashes(text, at))).toEqual([2, 1, 1]);
 });
 
 const paragraph = (text: string): Shape => ["Paragraph", text];

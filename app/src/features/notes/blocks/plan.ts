@@ -11,6 +11,7 @@ export type Refusal =
   | "openFence"
   | "sameLine"
   | "database"
+  | "summary"
   | "many"
   | "changed"
   | "unread"
@@ -26,6 +27,7 @@ export const refusalText: Record<Exclude<Refusal, "still">, string> = {
   openFence: "닫히지 않은 코드 블록이 있어 바꾸지 않았습니다.",
   sameLine: "한 줄에 함께 있는 항목은 나눌 수 없습니다.",
   database: "데이터베이스는 복제할 수 없습니다.",
+  summary: "Devbox가 다시 쓰는 ‘오늘 한 일’ 안에는 블록을 넣지 않고, 그 경계도 바꾸지 않습니다.",
   many: "블록 하나에서만 할 수 있습니다. 선택을 줄여 주세요.",
   changed: "블록의 글이 바뀌었습니다. 다시 선택해 주세요.",
   unread: "노트를 아직 읽는 중입니다. 잠시 뒤 다시 해 주세요.",
@@ -58,6 +60,7 @@ function places(state: EditorState, set: ChangeSet): { from: number; to: number 
 /**
  * The change as one step to undo, when the note reads as it should then: `right` compares each part of the
  * note that is changed, with two blocks on either side, before and after. `from` is where the part begins.
+ * `typed`: where an item begins that may come right below a text while it has none itself, as that is typed next.
  */
 export function checked(
   state: EditorState,
@@ -65,6 +68,7 @@ export function checked(
   userEvent: string,
   right: (before: string, after: string, from: number) => boolean,
   selection?: { anchor: number; head?: number },
+  typed?: number,
 ): Planned {
   const { doc } = state;
   const set = state.changes(changes);
@@ -77,8 +81,10 @@ export function checked(
   if (parts === "unread") return { refused: "unread" };
   for (const { from, to } of parts) {
     const before = doc.sliceString(from, to);
-    const now = after.sliceString(set.mapPos(from, -1), set.mapPos(to, 1));
-    if (!right(before, now, from) || clashes(now) > clashes(before)) return { refused: "differs" };
+    const start = set.mapPos(from, -1);
+    const now = after.sliceString(start, set.mapPos(to, 1));
+    const spared = typed === undefined ? undefined : set.mapPos(typed, -1) - start;
+    if (!right(before, now, from) || clashes(now, spared) > clashes(before)) return { refused: "differs" };
   }
   return {
     spec: {

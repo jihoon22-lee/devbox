@@ -28,6 +28,7 @@ function parsed(text: string) {
 }
 
 const lineStart = (text: string, at: number) => (at ? text.lastIndexOf("\n", at - 1) + 1 : 0);
+const lineEnd = (text: string, at: number) => (text.indexOf("\n", at) + 1 || text.length + 1) - 1;
 /** Whether the line above that of `at` is blank, in a quote but for its marks. */
 function isApart(text: string, at: number): boolean {
   const end = lineStart(text, at) - 1;
@@ -144,19 +145,27 @@ export function replaced(shape: Shape, at: number, item: boolean, by: (own: Shap
   return null;
 }
 
+/** Whether a text right above a list goes on in it: over a number other than 1, and over a mark without a text. */
+function goesOn(text: string, kind: string, from: number, spared: number): boolean {
+  if (!kind.endsWith("List")) return false;
+  const first = bare(text.slice(from, lineEnd(text, from)));
+  // An empty `-` even underlines it.
+  if (/^(?:[-*+]|\d+[.)])$/.test(first)) return lineStart(text, from) !== spared;
+  return /^\d/.test(first) && !/^1[.)]/.test(first);
+}
+
 /**
  * How many blocks follow another one without a blank line that are blocks of their own to the editor and more
- * of the former one to the daemon and to GitHub.
+ * of the former one to the daemon and to GitHub. An item without a text whose line begins at `spared` is none.
  */
-export function clashes(text: string): number {
+export function clashes(text: string, spared = -1): number {
   let count = 0;
   const look = (blocks: readonly Pick<Unit, "kind" | "from" | "to" | "node">[]) => {
     for (const [index, { kind, from, node }] of blocks.entries()) {
       const above = blocks[index - 1];
       if (above && !isApart(text, from)) {
         if (kind === "Table" && /List$|^(?:Blockquote|Footnote)$/.test(above.kind)) count++;
-        const later = kind === "OrderedList" && !/^ *1[.)]/.test(text.slice(from, from + 8));
-        if (later && /^(?:Paragraph|Task|LinkReference)$/.test(above.kind)) count++;
+        if (goesOn(text, kind, from, spared) && /^(?:Paragraph|Task|LinkReference)$/.test(above.kind)) count++;
       }
       if (node) look(inside(node).map((node) => ({ kind: node.name, from: node.from, to: node.to, node })));
     }
