@@ -1,11 +1,14 @@
+import { isolateHistory } from "@codemirror/commands";
 import { Decoration, type EditorView } from "@codemirror/view";
 import { composing } from "../../../documents/composition";
+import type { SyntaxNode } from "../../markdown/language";
 import type { Drawer } from "../blocks";
-import { on, SafeWidget, soon } from "../guard";
+import { noteHost, on, SafeWidget, soon } from "../guard";
 import { bindFocus, held, heldElement, hold, remember, unbindFocus } from "../held";
 import { entered } from "../touch";
-import { cellChange } from "./edit";
-import { backTo, caretOf, type Grid, grids, indexOf, listenKeys, offsetOf, putCaret, target } from "./keys";
+import { cellChange, type TableEdit, tableChange } from "./edit";
+import { backTo, caretOf, enterTable, type Grid, grids, indexOf, listenKeys, offsetOf, putCaret, target } from "./keys";
+import { menuButton } from "./menu";
 import { cellAt, readTable, shown, type TableText, written } from "./read";
 
 const reasons = {
@@ -34,15 +37,15 @@ function textOf(table: TableText, row: number, column: number) {
   const cell = table.rows[row]?.cells[column];
   return cell ? shown(table.text.slice(cell.from, cell.to)) : "";
 }
-function setText(box: HTMLElement, text: string, active: boolean) {
+function setText(box: HTMLElement, text: string, active: boolean, mapped?: number) {
   const old = box.textContent ?? "";
   if ((active ? old.trim() : old) === text) return;
-  const caret = active ? caretOf(box) : 0;
+  const caret = active ? (mapped ?? caretOf(box)) : 0;
   box.textContent = text;
   if (active) putCaret(box, Math.min(caret, text.length));
 }
 
-function paint(grid: Grid, table: TableText, locked: boolean, all: boolean) {
+function paint(grid: Grid, table: TableText, locked: boolean, all: boolean, offset: number | null = null) {
   const { element, table: before } = grid;
   const every = all || before.columns !== table.columns || before.align.some((a, i) => table.align[i] !== a);
   while (element.rows.length > table.rows.length) element.deleteRow(-1);
@@ -73,11 +76,15 @@ function paint(grid: Grid, table: TableText, locked: boolean, all: boolean) {
       else box.removeAttribute("tabindex");
       const mode = locked ? "false" : "plaintext-only";
       if (box.getAttribute("contenteditable") !== mode) box.setAttribute("contenteditable", mode);
-      setText(box, text, box === document.activeElement);
+      const active = box === document.activeElement;
+      const mapped = active && offset !== null ? cellAt(table, offset).caret : undefined;
+      setText(box, text, active, mapped);
     }
   }
   grid.table = table;
   grid.locked = locked;
+  if (grid.button && locked) grid.button.remove();
+  else if (grid.button && !grid.button.parentNode) grid.dom.append(grid.button);
 }
 function input(view: EditorView, grid: Grid, box: HTMLElement, userEvent: string) {
   const { state } = view;
@@ -99,6 +106,47 @@ function input(view: EditorView, grid: Grid, box: HTMLElement, userEvent: string
   const at = from + Math.min(cell.to, cell.from + written(prefix).length);
   view.dispatch({ changes, effects: hold.of({ from, at }), userEvent });
 }
+/** A whole row or column is one isolated history step. */
+export function editTable(view: EditorView, edit: TableEdit): boolean {
+  const { state } = view;
+  const place = state.field(held, false);
+  const dom = heldElement(view);
+  const grid = dom && grids.get(dom);
+  if (!place || !grid?.current || state.readOnly || composing(view)) return false;
+  const { from, at } = place;
+  const { table } = grid;
+  if (state.sliceDoc(from, from + table.text.length) !== table.text) return false;
+  const position = cellAt(table, at - from);
+  const current = indexOf(grid.current).column;
+  const column =
+    position.column === null || current >= table.rows[position.row]!.cells.length ? current : position.column;
+  const plan = tableChange(table, edit, position.row, column);
+  if (!plan) return false;
+  const changes = state.changes(
+    plan.changes.map((c) => ({ ...c, from: from + c.from, to: c.to === undefined ? undefined : c.to + from })),
+  );
+  const doc = changes.apply(state.doc);
+  const next = readTable(doc.sliceString(from, from + table.text.length + changes.newLength - changes.length));
+  const spec = { changes, userEvent: "input.table", annotations: isolateHistory.of("full") };
+  if (typeof next === "string") {
+    const line = doc.line(doc.lineAt(from).number + plan.row + (plan.row ? 1 : 0));
+    const anchor = Math.min(line.from + 2, line.to);
+    state.facet(noteHost)?.say(reasons[next]);
+    view.focus();
+    view.dispatch({ ...spec, selection: { anchor }, scrollIntoView: true });
+  } else {
+    const goal = enterTable(from, plan);
+    const line = next.rows[plan.row]!;
+    const offset = line.cells[plan.column]?.to ?? line.to;
+    view.dispatch({
+      ...goal,
+      ...spec,
+      effects: [hold.of({ from, at: from + offset }), ...[goal.effects ?? []].flat().filter((e) => !e.is(hold))],
+    });
+  }
+  return true;
+}
+
 const ends = new WeakMap<HTMLElement, (() => void)[]>();
 function listen(view: EditorView, grid: Grid) {
   const { dom } = grid;
@@ -115,7 +163,8 @@ function listen(view: EditorView, grid: Grid) {
     () => backTo(view, grid),
   );
   ends.set(dom, [
-    ...listenKeys(view, grid),
+    ...listenKeys(view, grid, () => editTable(view, "rowBelow")),
+    ...menuButton(view, grid),
     on(view, dom, "compositionstart", () => {
       first = true;
     }),
@@ -151,7 +200,7 @@ function listen(view: EditorView, grid: Grid) {
     on<MouseEvent>(view, dom, "mousedown", (event) => {
       if (event.button !== 0 || view.state.readOnly || composing(view)) return;
       const clicked = event.target as HTMLElement;
-      if (clicked.closest('[role="textbox"]')) return;
+      if (clicked.closest('button,[role="textbox"]')) return;
       const tr = Array.from(grid.element.rows).find((row) => row.getBoundingClientRect().bottom >= event.clientY);
       if (!tr) return;
       const td = clicked.closest("td,th") as HTMLTableCellElement | null;
@@ -202,7 +251,7 @@ class Cells extends SafeWidget {
     if (!grid) return false;
     const changed = grid.locked;
     const active = dom.contains(document.activeElement);
-    paint(grid, this.table, this.locked, changed !== this.locked);
+    paint(grid, this.table, this.locked, changed !== this.locked, this.offset);
     if (this.offset !== null) {
       remember(view, dom);
       const { row, column } = cellAt(this.table, this.offset);
@@ -231,13 +280,16 @@ class Cells extends SafeWidget {
   }
 }
 
+export function attached(node: SyntaxNode, start: number): boolean {
+  const before = node.prevSibling;
+  return !!before && /^(BulletList|OrderedList|Blockquote)$/.test(before.name) && before.to + 1 === start;
+}
+
 export const table: Drawer = {
   draw(state, seen) {
     if (seen.name !== "Table") return null;
     const { node, from, to, text } = seen;
-    const before = node.prevSibling;
-    const attached = before && /^(BulletList|OrderedList|Blockquote)$/.test(before.name) && before.to + 1 === node.from;
-    const parsed = attached ? "attached" : readTable(text);
+    const parsed = attached(node, seen.shift) ? "attached" : readTable(text);
     if (typeof parsed === "string")
       return [Decoration.widget({ block: true, side: -1, widget: new Reason(parsed) }).range(from)];
     if (entered(state, from, to)) return null;

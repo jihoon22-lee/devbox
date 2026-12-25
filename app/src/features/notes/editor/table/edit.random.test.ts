@@ -1,7 +1,7 @@
 import { EditorState } from "@codemirror/state";
 import { expect, test } from "vitest";
 import { noteParser } from "../../markdown/language";
-import { cellChange } from "./edit";
+import { cellChange, tableChange } from "./edit";
 import { readTable, shown, written } from "./read";
 
 test("400 edits keep one table, the other cells and every byte on undo", () => {
@@ -32,6 +32,32 @@ test("400 edits keep one table, the other cells and every byte on undo", () => {
     expect(root.firstChild?.to).toBe(after.length);
     const read = readTable(after);
     if (typeof read === "string") throw Error(read);
+    for (const edit of ["rowAbove", "rowBelow", "columnLeft", "columnRight", "removeRow", "removeColumn"] as const) {
+      const change = tableChange(table, edit, 1, column)!;
+      const tr = EditorState.create({ doc: note }).update({ changes: change.changes });
+      const source = tr.newDoc.toString();
+      const root = noteParser.parse(source).topNode;
+      expect(root.firstChild?.name).toBe("Table");
+      expect(root.firstChild?.to).toBe(source.length);
+      const result = readTable(source);
+      if (typeof result === "string") throw Error(result);
+      const expected = cells.map((row) => row.slice());
+      if (edit === "removeRow") expected.splice(1, 1);
+      else if (edit === "rowAbove" || edit === "rowBelow")
+        expected.splice(edit === "rowAbove" ? 1 : 2, 0, Array(columns).fill(""));
+      else
+        for (const row of expected) {
+          if (edit === "removeColumn") {
+            row.splice(column, 1);
+            if (!row.length) row.push("");
+          } else {
+            const at = edit === "columnLeft" ? column : column + 1;
+            if (at <= row.length) row.splice(at, 0, "");
+          }
+        }
+      expect(result.rows.map((r) => r.cells.map((c) => shown(source.slice(c.from, c.to))))).toEqual(expected);
+      expect(tr.changes.invert(tr.startState.doc).apply(tr.newDoc).toString()).toBe(note);
+    }
     const expected = cells[row]!;
     while (expected.length <= column) expected.push("");
     expected[column] = next;

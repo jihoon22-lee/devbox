@@ -190,6 +190,13 @@ test.each(NOTES)("looking at %s writes nothing", async (name) => {
         fireEvent.click(screen.getByRole("button", { name: "에이전트 작업 만들기" }));
         expect(useAgentsUi.getState().draft).toMatchObject({ prompt: text, note: { whole: true } });
         useAgentsUi.getState().setCreating(false);
+        const button = last.closest(".cm-note-grid")!.querySelector("button")!;
+        fireEvent.pointerMove(button, { pointerId: 1 });
+        fireEvent.mouseDown(button);
+        fireEvent.click(button);
+        const tableMenu = await screen.findByRole("menu", { name: "표 메뉴" });
+        fireEvent.keyDown(tableMenu, { key: "Escape" });
+        await waitFor(() => expect(tableMenu).not.toBeInTheDocument());
         act(() => view.focus());
       }
       visitLines(view);

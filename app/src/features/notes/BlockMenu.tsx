@@ -21,7 +21,7 @@ export function whyNoBlockMenu(path: string): string | undefined {
 
 export interface BlockMenuRef {
   /** `at`: a point of the screen. */
-  open(at: { x: number; y: number }, items: MenuItem[]): void;
+  open(at: { x: number; y: number }, items: MenuItem[], label?: string): void;
 }
 
 /** The menu of a block of the note `path`. Its handle, the menu key and the palette open the same one. */
@@ -34,8 +34,12 @@ export function BlockMenu({
   path: string;
   view(): EditorView | undefined;
 }) {
-  const [menu, setMenu] = useState({ open: false, at: { x: 0, y: 0 }, items: [] as MenuItem[] });
-  useImperativeHandle(ref, () => ({ open: (at, items) => setMenu({ open: true, at, items }) }), []);
+  const [menu, setMenu] = useState({ open: false, at: { x: 0, y: 0 }, items: [] as MenuItem[], label: "블록 메뉴" });
+  useImperativeHandle(
+    ref,
+    () => ({ open: (at, items, label = "블록 메뉴") => setMenu({ open: true, at, items, label }) }),
+    [],
+  );
   const editor = useRef(view);
   useEffect(() => {
     editor.current = view;
@@ -53,7 +57,7 @@ export function BlockMenu({
   // Always mounted: the menu must see the key that opens it to start on its first item.
   return (
     <Menu
-      label="블록 메뉴"
+      label={menu.label}
       open={menu.open}
       at={menu.at}
       items={menu.items}

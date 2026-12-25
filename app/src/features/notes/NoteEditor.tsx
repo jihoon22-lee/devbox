@@ -12,6 +12,7 @@ import { devboxHref } from "./devboxLinks";
 import { hiddenAt } from "./editor/blocks";
 import { folds } from "./editor/folds";
 import { noteHost } from "./editor/guard";
+import { held } from "./editor/held";
 import { start } from "./editor/touch";
 import type { NoteLink } from "./linkTarget";
 import { noteLanguage } from "./markdown/language";
@@ -53,7 +54,7 @@ export function NoteEditor({
   /** A link of the text is opened that does not lead to the web. */
   onFollow?(link: NoteLink): void;
   /** The menu of a block is opened at a point of the screen. */
-  onMenu?(at: { x: number; y: number }, items: MenuItem[]): void;
+  onMenu?(at: { x: number; y: number }, items: MenuItem[], label?: string): void;
   /** Goes to a place of the text in the view that stands before the editor. */
   goTo?(at: number): void;
   /** Whether what is on the screen can go to a place yet. */
@@ -110,6 +111,8 @@ export function NoteEditor({
     () => [
       // Here, so that the source view does not unfold the note.
       folds,
+      // Inactive tabs shed the edit layer. Keep the cell position in the document state.
+      held,
       noteHost.of({
         docId: () => useDocuments.getState().find(noteKey(current.current))?.id,
         async render(text, signal) {
@@ -136,7 +139,7 @@ export function NoteEditor({
           if (link.kind === "web") void openExternal(link.href);
           else followed.current?.(link.kind === "devbox" ? { kind: "md", href: devboxHref(link.link) } : link);
         },
-        menu: (at, items) => opened.current?.(at, items),
+        menu: (at, items, label) => opened.current?.(at, items, label),
         say(title, toSource) {
           const { push, dismiss } = useToasts.getState();
           const over = () => said.current !== undefined && dismiss(said.current);

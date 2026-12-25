@@ -40,7 +40,7 @@ export interface NoteHost {
   /** One notice at a time. `toSource`: with a button to the source view, for what can be done there. */
   say(text: string, toSource?: boolean): void;
   /** Opens the menu of a block at a point of the screen. The focus comes back to the editor. */
-  menu(at: { x: number; y: number }, items: MenuItem[]): void;
+  menu(at: { x: number; y: number }, items: MenuItem[], label?: string): void;
 }
 
 export const noteHost = Facet.define<NoteHost, NoteHost | undefined>({ combine: (values) => values[0] });

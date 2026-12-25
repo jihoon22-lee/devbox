@@ -46,6 +46,19 @@ test("the held position follows an input and edits ahead, undo and redo", async 
     view.destroy();
   }
 });
+test("a different drawn block cannot keep a vanished cell's focus", async () => {
+  const view = make(table);
+  try {
+    view.dispatch(enterTable(0, { row: 1, column: 1 }));
+    await Promise.resolve();
+    view.dispatch({ changes: { from: 0, to: table.length, insert: "![그림](a.png)" } });
+    await Promise.resolve();
+    expect(view.state.field(held)).toBeNull();
+    expect(view.state.selection.main.head).toBe(view.state.doc.length);
+  } finally {
+    view.destroy();
+  }
+});
 test.each(["- 위", "> 위"])("a table attached to %s stays source even at its cursor", (prefix) => {
   const view = make(prefix + "\n" + table);
   try {

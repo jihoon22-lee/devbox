@@ -1,7 +1,9 @@
 import { syntaxTree } from "@codemirror/language";
 import { type Extension, StateEffect, type Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
+import { codeColors } from "../../../ui/code/theme";
 import { composing } from "../../documents/composition";
+import { layerSlot } from "../../documents/editorLayer";
 import { field, on, plugin, soon } from "./guard";
 
 export interface Held {
@@ -10,10 +12,14 @@ export interface Held {
 }
 export const hold = StateEffect.define<Held | null>();
 
+export function inSource(state: Transaction["startState"]) {
+  return layerSlot.get(state) === codeColors;
+}
+
 /** History restores the editor's selection, but not the browser's selection in a cell. */
 function restored(tr: Transaction): Held | null {
   const { head, empty } = tr.newSelection.main;
-  if (!empty || !(tr.isUserEvent("undo") || tr.isUserEvent("redo"))) return null;
+  if (!empty || inSource(tr.startState) || !(tr.isUserEvent("undo") || tr.isUserEvent("redo"))) return null;
   const node = syntaxTree(tr.state).topNode.childAfter(head);
   if (node?.name !== "Table" || tr.newDoc.lineAt(node.from).from !== head) return null;
   let at = head;
@@ -72,13 +78,16 @@ export function remember(view: EditorView, dom: HTMLElement) {
 export const holding: Extension = [
   held,
   plugin((view) => {
-    const off = on(view, view.contentDOM, "focus", () => {
+    // A state swap may leave the content DOM focused without a new focus event.
+    const restore = () => {
       const dom = heldElement(view);
       if (dom)
         soon(view, () => {
           if (view.hasFocus && dom === heldElement(view) && !composing(view)) backs.get(dom)?.();
         });
-    });
+    };
+    const off = on(view, view.contentDOM, "focus", restore);
+    soon(view, restore);
     return {
       update({ state }) {
         if (!state.field(held, false)) active.delete(view);

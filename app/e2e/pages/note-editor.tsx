@@ -23,6 +23,7 @@ import {
   plugin,
   SafeWidget,
 } from "../../src/features/notes/editor/guard";
+import { held } from "../../src/features/notes/editor/held";
 import { editLayer } from "../../src/features/notes/editor/index";
 import type { TextLink } from "../../src/features/notes/editor/links";
 import { placed, start } from "../../src/features/notes/editor/touch";
@@ -210,6 +211,7 @@ let transactions = 0;
 const extensions = [
   placed,
   folds,
+  held,
   noteHost.of({
     docId: () => useDocuments.getState().find(key)?.id,
     async render() {
@@ -359,7 +361,18 @@ const noteEditor = {
   },
   showNote: () => show(key),
   showOther: () => show(other),
-  closePane: () => show(undefined),
+  closePane() {
+    // The composition watcher sends the last end after the editor has left the document.
+    const { contentDOM } = editor();
+    contentDOM.addEventListener(
+      "compositionend",
+      () => {
+        if (!contentDOM.isConnected) counts.ends++;
+      },
+      { once: true },
+    );
+    return show(undefined);
+  },
   read() {
     // After `closePane` only the store and the disk are left.
     const view = shownEditor();

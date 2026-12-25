@@ -102,7 +102,10 @@ for (const theme of THEMES)
     }
     const header = find(".cm-note-grid th").first();
     expectReadable(await look(header), "the table header");
-    expectReadable(await look(find(".cm-note-reason").first()), "why a table stays source");
+    expectReadable(
+      await look(find(".cm-note-reason").filter({ hasText: "머리글보다 칸이 많은" })),
+      "why a table stays source",
+    );
     const td = find(".cm-note-grid td").first();
     const box = td.locator("[role=textbox]");
     const bg = backdrop((await look(td)).layers);
@@ -110,6 +113,16 @@ for (const theme of THEMES)
     await box.focus();
     expectVisibleMark(await box.evaluate((node) => getComputedStyle(node).outlineColor), bg, bg, "focused cell");
     await page.keyboard.press("Escape");
+    await box.hover();
+    const tableButton = find(".cm-note-table-menu");
+    await expect(tableButton).toBeVisible();
+    expectReadable(await look(tableButton), "the table menu button");
+    await tableButton.click();
+    const tableMenu = page.getByRole("menu", { name: "표 메뉴" });
+    await expect(tableMenu).toBeVisible();
+    for (const item of await tableMenu.getByRole("menuitem").all()) expectReadable(await look(item), "a table command");
+    await page.keyboard.press("Escape");
+    await expect(tableMenu).toBeHidden();
     const properties = find(".cm-note-properties");
     await expect(properties).toHaveText("속성tags [하나, 둘]");
     for (const [name, element] of [
@@ -162,7 +175,7 @@ for (const theme of THEMES)
     const code = editor.locator(".cm-line", { hasText: "const text" });
     await code.hover();
     for (const name of ["copy", "reason", "database"]) {
-      const element = find(".cm-note-" + name);
+      const element = find(name === "reason" ? ".cm-note-diagram .cm-note-reason" : ".cm-note-" + name);
       await expect(element).toBeVisible();
       expectReadable(await look(element), name);
     }

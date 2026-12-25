@@ -182,7 +182,8 @@ test("time from a key to the screen that shows it, in a note", async ({ page, st
       for (const kind of KINDS) {
         const cell = kind === "표의 칸";
         if (cell && views[view] !== "편집") continue;
-        if (process.env.DEVBOX_MEASURE_CELLS && (!cell || index > 1)) continue;
+        const onlyCells = process.env.DEVBOX_MEASURE_CELLS;
+        if (onlyCells && (!cell || index > 1 || (onlyCells !== "1" && onlyCells !== String(bytes / 1024)))) continue;
         const row = "| 0 ".repeat(10) + "|\n";
         const table = "\n\n" + row + "| - ".repeat(10) + "|\n" + row.repeat(200) + "\n";
         const note = cell ? bigNote(bytes - table.length) + table : ordinary;

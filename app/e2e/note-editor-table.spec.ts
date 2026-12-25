@@ -5,6 +5,73 @@ const note = "위\n\n" + table + "\n\n아래";
 const cell = (e: EditorPage, name: string) => e.page.getByRole("textbox", { name, exact: true });
 const focused = (e: EditorPage, name: string) => expect(cell(e, name)).toBeFocused();
 
+test("table menu edits are one undo and keep focus in the grid", async ({ editor: e }) => {
+  await e.open(note, { views: true });
+  test.slow();
+  const menu = e.page.getByRole("menu", { name: "표 메뉴" });
+  for (const [label, rows, goal] of [
+    ["위에 행 추가", "| 가 | 나 |\n| --- | --- |\n|  |  |\n| 다 | 라 |\n| 마 | 바 |", "1행 1열"],
+    ["아래에 행 추가", "| 가 | 나 |\n| --- | --- |\n| 다 | 라 |\n|  |  |\n| 마 | 바 |", "2행 1열"],
+    ["왼쪽에 열 추가", "| 가 |  | 나 |\n| --- |---| --- |\n| 다 |  | 라 |\n| 마 |  | 바 |", "1행 2열"],
+    ["오른쪽에 열 추가", "| 가 | 나 |  |\n| --- | --- |---|\n| 다 | 라 |  |\n| 마 | 바 |  |", "1행 3열"],
+    ["행 삭제", "| 가 | 나 |\n| --- | --- |\n| 마 | 바 |", "1행 2열"],
+    ["열 삭제", "| 가 |\n| --- |\n| 다 |\n| 마 |", "1행 1열"],
+  ] as const) {
+    await cell(e, "1행 2열").focus();
+    await press(e, "Shift+F10");
+    await menu.getByRole("menuitem", { name: label, exact: true }).click();
+    await focused(e, goal);
+    await expect.poll(async () => (await e.read()).text).toBe(note.replace(table, rows));
+    await press(e, "Control+z");
+    expect((await e.read()).text).toBe(note);
+    await expect(e.page.locator("table [role=textbox]:focus")).toHaveCount(1);
+  }
+});
+test("menu key and button return to the same cell, and locked tables have neither", async ({ editor: e }) => {
+  await e.open(note, { views: true });
+  const menu = e.page.getByRole("menu", { name: "표 메뉴" });
+  const button = e.page.getByRole("button", { name: "표 메뉴" });
+  await cell(e, "1행 2열").focus();
+  for (const open of [() => press(e, "ContextMenu"), () => button.click()]) {
+    await open();
+    await expect(menu).toBeVisible();
+    await press(e, "Escape");
+    await focused(e, "1행 2열");
+  }
+  expect((await e.read()).text).toBe(note);
+  await call(e, "lock", true);
+  await expect(button).toHaveCount(0);
+  await press(e, "Shift+F10");
+  await expect(menu).toHaveCount(0);
+});
+test("last Tab adds a row and can be undone and redone", async ({ editor: e }) => {
+  await e.open(note);
+  await cell(e, "2행 2열").focus();
+  await press(e, "Tab");
+  await focused(e, "3행 1열");
+  const after = note.replace(table, table + "\n|  |  |");
+  expect((await e.read()).text).toBe(after);
+  await press(e, "Control+z");
+  expect((await e.read()).text).toBe(note);
+  await expect(e.page.locator("table [role=textbox]:focus")).toHaveCount(1);
+  await press(e, "Control+y");
+  expect((await e.read()).text).toBe(after);
+  await expect(e.page.locator("table [role=textbox]:focus")).toHaveCount(1);
+});
+test("the 201st row opens as source with the reason and the cursor", async ({ editor: e }) => {
+  const full = "| 가 | 나 |\n|---|---|" + "\n| 1 | 2 |".repeat(200);
+  await e.open(full, { views: true });
+  await cell(e, "200행 2열").focus();
+  await press(e, "Tab");
+  const reason = "표가 커서 원문으로 보입니다(200행, 2,000칸까지).";
+  await expect(e.page.getByRole("status").filter({ hasText: reason })).toBeVisible();
+  expect(await call(e, "marked")).toBe(full + "\n| ¦ |  |");
+  await expect(e.page.locator(".cm-content")).toBeFocused();
+  // The reason is above the virtualized part of the source.
+  await press(e, "Control+Home");
+  await expect(e.page.locator(".cm-note-reason")).toHaveText(reason);
+});
+
 async function press(e: EditorPage, keys: string) {
   for (const key of keys.split(" ")) await e.page.keyboard.press(key);
 }
@@ -18,7 +85,7 @@ test("enter and leave at every edge without writing", async ({ editor: e }) => {
     ["\n¦\n아래", "ArrowLeft", "2행 2열", "ArrowRight"],
   ] as const) {
     const marked = note.replace(from.replace("¦", ""), from);
-    await call(e, "put", marked);
+    if ((await call(e, "marked")) !== marked) await call(e, "put", marked);
     await press(e, key);
     await focused(e, box);
     await press(e, exit);
@@ -56,10 +123,21 @@ test("Ctrl+A selects one cell then the whole source, vertical arrows cross wrapp
   const long = note.replace("다", text);
   await e.open(long);
   await cell(e, "1행 1열").focus();
-  await press(e, "Control+Home ArrowDown");
+  const offset = () =>
+    cell(e, "1행 1열").evaluate((box) => {
+      const sel = document.getSelection()!;
+      return box.contains(sel.focusNode) ? sel.focusOffset : -1;
+    });
+  await press(e, "Control+Home");
+  expect(await offset()).toBe(0);
+  await press(e, "ArrowDown");
   await focused(e, "1행 1열");
-  await press(e, "Control+End ArrowUp");
+  expect(await offset()).toBeGreaterThan(0);
+  await press(e, "Control+End");
+  expect(await offset()).toBe(text.length);
+  await press(e, "ArrowUp");
   await focused(e, "1행 1열");
+  expect(await offset()).toBeLessThan(text.length);
   await press(e, "Control+a");
   expect(await e.page.evaluate(() => getSelection()?.toString())).toBe(text);
   await press(e, "Control+a");
@@ -110,6 +188,7 @@ test("the Tab that ends composition cannot write the last syllable twice, even w
   expect(read.starts).toBe(read.ends);
 });
 test("edits near the table keep the same grid and move the caret with the letter", async ({ editor: e }) => {
+  test.slow();
   await e.open(note);
   for (const [old, put] of [
     ["위", "윗글"],
@@ -186,7 +265,8 @@ test("deletions at both ends enter the table without joining surrounding text", 
 test("saving, finding, moving a block, switching notes and undo across text and cell", async ({ editor: e }) => {
   await e.open(note);
   await call(e, "put", "위¦" + note.slice(1));
-  await press(e, "x");
+  await press(e, "x Control+s");
+  await expect.poll(async () => (await e.read()).saved).toBe("위x" + note.slice(1));
   await cell(e, "1행 2열").focus();
   const saves = await call(e, "saves");
   await press(e, "End y Control+s");
@@ -198,7 +278,9 @@ test("saving, finding, moving a block, switching notes and undo across text and 
   await press(e, "Control+z");
   expect((await e.read()).text).toBe(note);
   await expect(e.page.locator(".cm-content")).toBeFocused();
-  await press(e, "Control+y Control+Shift+z");
+  await press(e, "Control+y");
+  expect((await e.read()).text).toBe("위x" + note.slice(1));
+  await press(e, "Control+Shift+KeyZ");
   expect((await e.read()).text).toBe(after);
   await cell(e, "1행 2열").focus();
   await press(e, "Control+f");

@@ -30,7 +30,7 @@ import { front } from "./front";
 import { atoms, drawn, field, keys } from "./guard";
 import { held } from "./held";
 import { asks } from "./marks";
-import { table } from "./table/grid";
+import { attached, table } from "./table/grid";
 import { enterTable } from "./table/keys";
 import { entered, placed } from "./touch";
 
@@ -400,6 +400,13 @@ function update(value: Screen, tr: Transaction): Screen {
     const from = tr.docChanged ? (back ??= changes.invertedDesc).mapPos(node.from, 1) : node.from;
     if (from < value.body || from >= value.known) return false;
     const old = value.tree?.topNode.childAfter(from);
+    // A table's text may be identical while a list or quote now ends immediately above it.
+    if (
+      node.name === "Table" &&
+      old &&
+      attached(old, startState.doc.lineAt(old.from).from) !== attached(node, state.doc.lineAt(node.from).from)
+    )
+      return false;
     return old?.from === from && old.name === node.name && old.to - old.from === node.to - node.from;
   });
 

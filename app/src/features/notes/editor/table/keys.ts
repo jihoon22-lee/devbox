@@ -6,7 +6,7 @@ import { unitAt } from "../../blocks/unit";
 import type { SeenPlace } from "../../viewPlace";
 import { atEdge, drawnAt } from "../blocks";
 import { filter, handlers, keys, listener, on, soon } from "../guard";
-import { held, heldElement, hold, holding } from "../held";
+import { held, heldElement, hold, holding, inSource } from "../held";
 import { cellAt, readTable, type TableText, written } from "./read";
 
 interface Goal {
@@ -27,6 +27,7 @@ export interface Grid {
   table: TableText;
   /** The source has no distinct offsets for several missing cells at the end of a short row. */
   current?: HTMLElement;
+  button?: HTMLButtonElement;
 }
 export const grids = new WeakMap<HTMLElement, Grid>();
 export function indexOf(box: HTMLElement) {
@@ -103,7 +104,7 @@ export function cellPlace(view: EditorView): SeenPlace | null {
 
 export function enterTableAt(view: EditorView, pos: number): boolean {
   const { state } = view;
-  if (state.readOnly || state.field(held, false) === undefined || composing(view)) return false;
+  if (state.readOnly || state.field(held, false) === undefined || inSource(state) || composing(view)) return false;
   const unit = unitAt(state, pos);
   if (!unit || unit === "unread" || unit.kind !== "Table" || pos < unit.from || pos > unit.to) return false;
   const table = readTable(state.sliceDoc(unit.from, unit.to));
@@ -131,10 +132,14 @@ function leave(view: EditorView, grid: Grid, forward: boolean, key: string) {
 
 function vertical(view: EditorView, grid: Grid, box: HTMLElement, delta: number) {
   const sel = document.getSelection();
-  const rect = sel?.rangeCount ? sel.getRangeAt(0).getBoundingClientRect() : null;
+  const caret = sel?.rangeCount ? sel.getRangeAt(0).getBoundingClientRect() : null;
   const edge = document.createRange();
   edge.selectNodeContents(box);
-  const line = delta > 0 ? Array.from(edge.getClientRects()).at(-1) : edge.getClientRects()[0];
+  const lines = Array.from(edge.getClientRects());
+  const line = delta > 0 ? lines.at(-1) : lines[0];
+  // Ctrl+Home and Ctrl+End can collapse on the editable element, without a text rectangle.
+  const at = caretOf(box);
+  const rect = at === 0 ? lines[0] : at === box.textContent?.length ? lines.at(-1) : caret;
   if (rect?.height && line && (delta > 0 ? rect.bottom < line.top : rect.top > line.bottom)) return false;
   const { row, column } = indexOf(box);
   if (row + delta < 0 || row + delta >= grid.table.rows.length) leave(view, grid, delta > 0, "Arrow");
@@ -142,19 +147,31 @@ function vertical(view: EditorView, grid: Grid, box: HTMLElement, delta: number)
     const next = target(grid, row + delta, column);
     edge.selectNodeContents(next);
     const line = delta > 0 ? edge.getClientRects()[0] : Array.from(edge.getClientRects()).at(-1);
-    const range = line && rect && document.caretRangeFromPoint?.(rect.left, (line.top + line.bottom) / 2);
+    const range =
+      line &&
+      rect &&
+      document.caretRangeFromPoint?.(
+        at && at === box.textContent?.length ? rect.right : rect.left,
+        (line.top + line.bottom) / 2,
+      );
     const point = range && next.contains(range.startContainer) ? range : null;
-    focus(next, Math.min(caretOf(box), next.textContent!.length));
+    focus(next, Math.min(at, next.textContent!.length));
     if (point) sel?.collapse(point.startContainer, point.startOffset);
   }
   return true;
 }
-function pressed(view: EditorView, grid: Grid, event: KeyboardEvent) {
+function pressed(view: EditorView, grid: Grid, event: KeyboardEvent, add: () => void) {
   const box = event.target as HTMLElement;
   const { key, ctrlKey, metaKey, altKey, shiftKey } = event;
   if (composing(view) || event.isComposing || event.keyCode === 229) return;
   const mod = ctrlKey || metaKey;
   const sel = document.getSelection();
+  // Chromium can put the selection in the enclosing editor at these two boundaries.
+  if (mod && !shiftKey && !altKey && (key === "Home" || key === "End")) {
+    event.preventDefault();
+    putCaret(box, key === "Home" ? 0 : box.textContent!.length);
+    return;
+  }
   if (mod && key.toLowerCase() === "a") {
     event.preventDefault();
     if (box.textContent && sel?.toString() !== box.textContent) sel?.selectAllChildren(box);
@@ -165,13 +182,7 @@ function pressed(view: EditorView, grid: Grid, event: KeyboardEvent) {
     return;
   }
   if (mod || altKey || key === "F3" || key === "ContextMenu" || key === "F10") {
-    if (
-      (mod && /^(z|y|s|f|g|k)$/i.test(key)) ||
-      (altKey && /^Arrow(Up|Down)$/.test(key)) ||
-      key === "F3" ||
-      key === "ContextMenu" ||
-      (shiftKey && key === "F10")
-    ) {
+    if ((mod && /^(z|y|s|f|g|k)$/i.test(key)) || (altKey && /^Arrow(Up|Down)$/.test(key)) || key === "F3") {
       event.preventDefault();
       runScopeHandlers(view, event, "editor");
     }
@@ -196,14 +207,15 @@ function pressed(view: EditorView, grid: Grid, event: KeyboardEvent) {
   event.preventDefault();
   if (key === "Tab" && heldSinceComposing(view)) return;
   const index = row * columns + column + (forward ? 1 : -1);
+  if (key === "Tab" && index === rows.length * columns) return add();
   if (index < 0 || index >= rows.length * columns) return leave(view, grid, forward, key);
   const next = target(grid, Math.floor(index / columns), index % columns);
   focus(next, forward ? 0 : next.textContent!.length);
 }
 
-export function listenKeys(view: EditorView, grid: Grid) {
+export function listenKeys(view: EditorView, grid: Grid, add: () => void) {
   return [
-    on<KeyboardEvent>(view, grid.dom, "keydown", (event) => pressed(view, grid, event)),
+    on<KeyboardEvent>(view, grid.dom, "keydown", (event) => pressed(view, grid, event, add)),
     on<InputEvent>(view, grid.dom, "beforeinput", (event) => {
       if (event.inputType === "historyUndo" || event.inputType === "historyRedo") {
         event.preventDefault();
@@ -263,6 +275,8 @@ const protect = filter((tr) => {
 export const tableKeys: Extension = [
   holding,
   protect,
+  // The stock history map supplies Shift+Ctrl+Z only on Linux.
+  keys([{ key: "Ctrl-Shift-z", run: (view) => !!heldElement(view) && redo(view) }]),
   Prec.high(
     keys(
       ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp"].map((key, i) => ({ key, run: step(i % 2 === 0, i >= 2) })),
@@ -293,7 +307,7 @@ export const tableKeys: Extension = [
       }
       const dom = heldElement(view);
       const grid = dom && grids.get(dom);
-      if (!drawnAt(view.state, place.from)) {
+      if (!drawnAt(view.state, place.from) || (!grid && before && tableAt(startState, before.from))) {
         view.focus();
         view.dispatch({ selection: { anchor: place.at }, userEvent: "select" });
       } else if (

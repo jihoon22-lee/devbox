@@ -101,7 +101,7 @@ export function NoteBody({
               place={screen.place}
               onLayerFailed={onLayerFailed}
               onFollow={follow}
-              onMenu={(at, items) => blockMenu.current?.open(at, items)}
+              onMenu={(at, items, label) => blockMenu.current?.open(at, items, label)}
               goTo={reading ? goTo : undefined}
               arrived={!reading || !!rendering.drawing}
             />
