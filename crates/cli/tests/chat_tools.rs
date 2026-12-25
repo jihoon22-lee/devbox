@@ -42,6 +42,14 @@ const OWN: &str = include_str!("chat_registered.rs");
 /// 10. What still runs is named before the end, and nothing is left after it.
 #[rustfmt::skip]
 const TABLE: [(Tool, [Cell; 10]); 7] = [
+    (Tool::Codex, [
+        Runs,
+        In(CODEX, "a_folder_cannot_widen_the_permission"),
+        Runs, Runs, Runs, Runs,
+        In(CODEX, "a_codex_conversation_survives_a_daemon_restart"),
+        In(CODEX, "a_killed_codex_opens_the_same_thread"),
+        Runs, Runs,
+    ]),
     (Tool::Claude, [
         Runs,
         In(CLAUDE, "a_folder_is_asked_about_before_claude_starts"),
@@ -51,15 +59,7 @@ const TABLE: [(Tool, [Cell; 10]); 7] = [
         Runs,
         In(CLAUDE, "work_left_behind_is_named_before_the_end"),
     ]),
-    (Tool::Codex, [
-        Runs,
-        In(CODEX, "a_folder_cannot_widen_the_permission"),
-        Runs, Runs, Runs, Runs,
-        In(CODEX, "a_codex_conversation_survives_a_daemon_restart"),
-        In(CODEX, "a_killed_codex_opens_the_same_thread"),
-        Runs, Runs,
-    ]),
-    (Tool::OpenCode, [
+    (Tool::Antigravity, [
         Runs,
         In(ACP_FOLDER, "nothing_starts_before_the_folder_is_answered_for"),
         Runs, Runs, Runs, Runs, Runs,
@@ -67,7 +67,7 @@ const TABLE: [(Tool, [Cell; 10]); 7] = [
         Runs,
         In(ACP, "work_left_behind_is_named_before_the_end"),
     ]),
-    (Tool::Antigravity, [
+    (Tool::OpenCode, [
         Runs,
         In(ACP_FOLDER, "nothing_starts_before_the_folder_is_answered_for"),
         Runs, Runs, Runs, Runs, Runs,

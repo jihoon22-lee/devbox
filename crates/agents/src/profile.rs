@@ -97,11 +97,11 @@ pub fn builtin() -> Vec<ToolProfile> {
         acp: None,
     };
     vec![
-        profile("claude", "Claude Code", "claude", Hooks::Claude),
         profile("codex", "Codex", "codex", Hooks::Codex),
+        profile("claude", "Claude Code", "claude", Hooks::Claude),
+        profile("antigravity", "Antigravity", "agy", Hooks::Antigravity),
         profile("opencode", "opencode", "opencode", Hooks::Opencode),
         profile("pi", "pi", "pi", Hooks::Pi),
-        profile("antigravity", "Antigravity", "agy", Hooks::Antigravity),
         profile("omp", "omp", "omp", Hooks::Omp),
     ]
 }
@@ -354,7 +354,7 @@ mod tests {
         assert_eq!(problems[1].1, "entry 2 (id \"custom\"): duplicate id");
     }
     #[test]
-    fn builtin_profiles_are_claude_codex_opencode_pi_antigravity_omp_in_order() {
+    fn builtin_profiles_follow_the_conversation_tool_order() {
         let builtin = builtin();
         let order: Vec<_> = builtin
             .iter()
@@ -363,11 +363,11 @@ mod tests {
         assert_eq!(
             order,
             [
-                ("claude", "Claude Code", "claude", Hooks::Claude),
                 ("codex", "Codex", "codex", Hooks::Codex),
+                ("claude", "Claude Code", "claude", Hooks::Claude),
+                ("antigravity", "Antigravity", "agy", Hooks::Antigravity),
                 ("opencode", "opencode", "opencode", Hooks::Opencode),
                 ("pi", "pi", "pi", Hooks::Pi),
-                ("antigravity", "Antigravity", "agy", Hooks::Antigravity),
                 ("omp", "omp", "omp", Hooks::Omp),
             ]
         );
