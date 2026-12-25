@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { forceParsing } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterAll, afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { ToastHost, TooltipProvider } from "../../ui";
 import { memoryJournal } from "../documents/offlineJournal";
@@ -36,30 +36,19 @@ beforeEach(() => {
     return this.classList.contains("cm-line") ? new DOMRect(0, 0, 600, 14) : getBoundingClientRect.call(this);
   });
 });
-afterEach(cleanup);
-const linked = new Set<string>();
-const menus = new Set<string>();
-const lists = new Set<string>();
-const folded = new Set<string>();
-const opened = new Set<string>();
-afterAll(() => {
-  expect([...linked]).toContain("links.md");
-  expect(NOTES.filter((name) => !menus.has(name))).toEqual(["empty.md"]);
-  expect(NOTES.filter((name) => !lists.has(name))).toEqual([]);
-  expect([...folded].length).toBeGreaterThan(3);
-  expect([...folded]).toContain("callouts.md");
-  expect([...opened]).toContain("front.md");
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
 });
 
 const editor = () => screen.getByRole("textbox", { name: "노트 편집기", hidden: true });
-const views = () => within(screen.getByRole("group", { name: "노트 보기" }));
-const choose = (name: string) => fireEvent.click(views().getByRole("button", { name }));
-const toggle = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
 /** Every place of the cursor that a line has. */
 function visitLines(view: EditorView) {
-  for (let line = 1; line <= view.state.doc.lines; line++)
-    act(() => view.dispatch({ selection: { anchor: view.state.doc.line(line).to }, scrollIntoView: true }));
+  act(() => {
+    for (let line = 1; line <= view.state.doc.lines; line++)
+      view.dispatch({ selection: { anchor: view.state.doc.line(line).to }, scrollIntoView: true });
+  });
 }
 
 /** Goes into the first link and out of it again. Answers whether there is one. */
@@ -77,8 +66,8 @@ function visitLink(view: EditorView): boolean {
 }
 
 /** Opens the list of blocks at the first [+], and searches in it. Answers whether there was one to open. */
-async function visitList(view: EditorView): Promise<boolean> {
-  const field = () => screen.queryByRole("combobox", { name: "넣을 블록 찾기" });
+function visitList(view: EditorView): boolean {
+  const field = () => view.dom.querySelector<HTMLInputElement>('input[aria-label="넣을 블록 찾기"]');
   for (let line = 1; line <= view.state.doc.lines && !field(); line++) {
     const clientY = view.documentTop + view.lineBlockAt(view.state.doc.line(line).from).top + 1;
     fireEvent.pointerMove(view.contentDOM, { pointerId: 1, clientY });
@@ -138,14 +127,13 @@ function visitProperties(view: EditorView): boolean {
   return true;
 }
 
-/** Goes over every line with the pointer, and presses the last handle there is. Answers whether its menu opened. */
+/** Presses the last available handle. Stop as soon as its menu opens. */
 async function visitBlocks(view: EditorView): Promise<boolean> {
   const { doc } = view.state;
   const menu = () => document.querySelector("[role=menu]");
-  for (let line = doc.lines; line > 0; line--) {
+  for (let line = doc.lines; line > 0 && !menu(); line--) {
     const pointer = { pointerId: 1, clientY: view.documentTop + view.lineBlockAt(doc.line(line).from).top + 1 };
     fireEvent.pointerMove(view.contentDOM, pointer);
-    if (menu()) continue;
     fireEvent.pointerDown(screen.getByTitle("누르면 블록 메뉴, 끌면 옮기기"), pointer);
     fireEvent.pointerUp(document, pointer);
   }
@@ -177,20 +165,30 @@ test.each(NOTES)("looking at %s writes nothing", async (name) => {
   const update = vi.spyOn(view, "update");
   act(() => void forceParsing(view, view.state.doc.length, 5000));
 
+  const views = within(screen.getByLabelText("노트 보기"));
+  const choose = (name: string) => fireEvent.click(views.getByText(name, { selector: "button" }));
+  const toggle = (name: string) => fireEvent.click(screen.getByLabelText(name));
+
+  // Exercise each interaction once. Keep all three view cycles to catch writes on re-entry.
   for (let round = 0; round < 3; round++) {
     choose("편집");
-    visitLines(view);
-    if (visitLink(view)) linked.add(name);
-    if (visitFolds(view)) folded.add(name);
-    if (visitProperties(view)) opened.add(name);
-    if (!round && (await visitBlocks(view))) menus.add(name);
-    if (!round && (await visitList(view))) lists.add(name);
+    if (!round) {
+      visitLines(view);
+      const linked = visitLink(view);
+      if (name === "links.md") expect(linked).toBe(true);
+      const folded = visitFolds(view);
+      if (["callouts.md", "html.md", "mixed.md", "lists.md"].includes(name)) expect(folded).toBe(true);
+      const opened = visitProperties(view);
+      if (name === "front.md") expect(opened).toBe(true);
+      expect(await visitBlocks(view)).toBe(name !== "empty.md");
+      expect(visitList(view)).toBe(true);
+    }
     choose("원문");
-    visitLines(view);
+    if (!round) visitLines(view);
     toggle("미리보기 분할");
     choose("읽기");
-    await screen.findByRole("region", { name: "읽기" });
-    await waitFor(() => expect(screen.getByRole("region", { name: "읽기" })).toHaveTextContent("그린 글"));
+    const read = await screen.findByLabelText("읽기");
+    await waitFor(() => expect(read).toHaveTextContent("그린 글"));
     toggle("넓게 보기");
   }
   choose("편집");

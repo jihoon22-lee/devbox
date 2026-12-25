@@ -1,5 +1,5 @@
 import { defaultKeymap, history } from "@codemirror/commands";
-import { ensureSyntaxTree } from "@codemirror/language";
+import { forceParsing } from "@codemirror/language";
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
@@ -46,7 +46,8 @@ function mount(marked: string, more: Extension = [], first: Extension = language
     }),
   });
   views.push(view);
-  ensureSyntaxTree(view.state, view.state.doc.length, 5000);
+  // Publish the completed tree to the view before foldAt reads it.
+  forceParsing(view, view.state.doc.length, 5000);
   const read = () => {
     const { doc, selection } = view.state;
     const { from, to, empty } = selection.main;
