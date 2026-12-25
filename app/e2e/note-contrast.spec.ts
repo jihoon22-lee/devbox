@@ -388,4 +388,9 @@ for (const theme of THEMES)
     const refusal = read.getByText(/그 창에서 저장한 뒤/);
     await expect(refusal).toBeVisible();
     expectReadable(await look(refusal), "kept request");
+    await showTheme(page, `${at("/notes", stack.gatewayUrl)}&path=row.md`, theme);
+    const propertiesPanel = page.getByRole("region", { name: "행 속성" });
+    await expect(propertiesPanel).toBeVisible({ timeout: 15000 });
+    expectReadable(await look(propertiesPanel.getByText("상태", { exact: true })), "row property name");
+    expectReadable(await look(propertiesPanel.getByRole("button", { name: /상태.*진행 중/ })), "row property value");
   });

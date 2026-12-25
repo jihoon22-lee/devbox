@@ -309,7 +309,7 @@ function room(state: EditorState, composing = false): { before: string; after: s
   if (at === 0 || composing) {
     const closed = closedAt(state, at);
     if (closed?.from === at) return { before: "", after: "\n\n" };
-    if (closed?.to === at) return { before: "\n\n", after: "" };
+    if (closed?.to === at) return { before: at === state.field(front, false) ? "\n" : "\n\n", after: "" };
   }
   if (state.field(placed, false) !== false) return null;
   const line = state.doc.lineAt(at);

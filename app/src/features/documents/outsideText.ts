@@ -6,12 +6,14 @@ import { isolateHistory } from "@codemirror/commands";
 import { diff } from "@codemirror/merge";
 import {
   ChangeSet,
+  EditorSelection,
   type EditorState,
   type Extension,
   Facet,
   StateEffect,
   StateField,
-  type Text,
+  Text,
+  Transaction,
   type TransactionSpec,
 } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
@@ -24,12 +26,19 @@ export const nestedCursor = Facet.define<{ from: number; at: number } | null, { 
   combine: (values) => values[0] ?? null,
 });
 
+export const frontApart = Facet.define<(from: Text, to: Text) => readonly [from: number, to: number] | null>();
+
 const hold = StateEffect.define<ChangeSet | null>();
 /** The changes not put in yet, for the text the editor has now. */
 const held = StateField.define<ChangeSet | null>({
   create: () => null,
   update(value, tr) {
     for (const effect of tr.effects) if (effect.is(hold)) return effect.value;
+    // A new row header precedes even a first syllable typed at offset zero.
+    if (value && tr.docChanged && tr.changes.touchesRange(0) && tr.startState.facet(frontApart).length) {
+      const pair = parts(tr.startState, tr.startState.doc, value.apply(tr.startState.doc));
+      if (pair && pair[0] === 0 && pair[1] > 0) return value.map(tr.changes, true);
+    }
     // At one place the user's text comes first: text put in behind the cursor must not split the word.
     return value && tr.docChanged ? value.map(tr.changes) : value;
   },
@@ -174,6 +183,30 @@ export function fullText(state: EditorState): string {
   return (heldChanges(state)?.apply(state.doc) ?? state.doc).toString();
 }
 
+function parts(state: EditorState, from: Text, to: Text) {
+  for (const split of state.facet(frontApart)) {
+    const pair = split(from, to);
+    if (pair) return pair;
+  }
+  return null;
+}
+
+/** Compare each side separately so a repeated body word is never mistaken for part of a property. */
+function splitChanges(state: EditorState, from: Text, to: Text, open: number) {
+  const pair = parts(state, from, to);
+  if (!pair) return null;
+  const [a, b] = pair;
+  const before = aligned(from.sliceString(0, a), to.sliceString(0, b), open <= a ? open : 0);
+  const body = aligned(from.sliceString(a), to.sliceString(b), Math.max(0, open - a));
+  if (!before || !body) return undefined;
+  const prefix = ChangeSet.of(before, from.length);
+  const rest = ChangeSet.of(
+    body.map(({ from, to, insert }) => ({ from: from + b, to: to + b, insert })),
+    prefix.newLength,
+  );
+  return { prefix, rest, a, b };
+}
+
 /** What is held and what leads on from there to `text`. */
 function changesTo(state: EditorState, text: string, composed = false, edits?: readonly TextEdit[]) {
   const waiting = heldChanges(state);
@@ -184,6 +217,11 @@ function changesTo(state: EditorState, text: string, composed = false, edits?: r
   const head = state.facet(nestedCursor)?.at ?? state.selection.main.head;
   const open = composed ? (waiting?.mapPos(head) ?? head) : 0;
   let more = exact(base, next, open, edits);
+  if (!more && state.facet(frontApart).length) {
+    const split = splitChanges(state, base, Text.of(next.split("\n")), open);
+    if (split === undefined) return undefined;
+    if (split) more = split.prefix.compose(split.rest);
+  }
   if (!more) {
     const ranges = aligned(now, next, open);
     if (!ranges) return undefined;
@@ -212,10 +250,38 @@ function putIn(state: EditorState, changes: ChangeSet): TransactionSpec {
   };
 }
 
+/** A single view update with a non-undoable prefix and a normal body history step. */
+function transactions(state: EditorState, changes: ChangeSet) {
+  const open = state.facet(nestedCursor)?.at ?? state.selection.main.head;
+  const split = state.facet(frontApart).length
+    ? splitChanges(state, state.doc, changes.apply(state.doc), heldChanges(state) ? open : 0)
+    : null;
+  if (!split || split.prefix.empty) return [state.update(putIn(state, changes))];
+  const { prefix, rest, a, b } = split;
+  const first = putIn(state, prefix);
+  // Inserting the first front matter at the very first cursor shifts the body with it.
+  if (!first.selection && state.selection.ranges.some((r) => r.from === a)) {
+    first.selection = EditorSelection.create(
+      state.selection.ranges.map((r) => {
+        const mapped = r.map(prefix);
+        const move = (old: number, next: number) => (old === a ? b : next);
+        return EditorSelection.range(move(r.anchor, mapped.anchor), move(r.head, mapped.head));
+      }),
+      state.selection.mainIndex,
+    );
+  }
+  const front = state.update({
+    ...first,
+    annotations: [fromStore.of(true), isolateHistory.of("full"), Transaction.addToHistory.of(false)],
+  });
+  const body = front.state.update(putIn(front.state, rest));
+  return [front, body];
+}
+
 /** Makes the text of a state that is not on screen `text`. */
-export function takeOutside(state: EditorState, text: string): TransactionSpec | null {
+export function takeOutside(state: EditorState, text: string) {
   const changes = changesTo(state, text);
-  return changes ? putIn(state, changes) : null;
+  return changes ? transactions(state, changes) : null;
 }
 
 /** Brings the new text of the store into the editor. During a composition it is held. */
@@ -231,7 +297,7 @@ export function bringIn(view: EditorView, text: string, edits?: readonly TextEdi
     return;
   }
   if (!changes) return;
-  if (now) view.dispatch(putIn(view.state, changes));
+  if (now) view.dispatch(transactions(view.state, changes));
   else if (changes !== heldChanges(view.state)) {
     // First: when the edit view fails on the change, the dispatch may throw what the screen's callback threw.
     whenQuiet(view, () => flushOutside(view));
@@ -242,11 +308,11 @@ export function bringIn(view: EditorView, text: string, edits?: readonly TextEdi
 /** Puts in what is held, now. */
 export function flushOutside(view: EditorView): void {
   const changes = heldChanges(view.state);
-  if (changes) view.dispatch(putIn(view.state, changes));
+  if (changes) view.dispatch(transactions(view.state, changes));
 }
 
 /** The state with what is held put in: for a state that leaves the screen. */
 export function settled(state: EditorState): EditorState {
   const changes = heldChanges(state);
-  return changes ? state.update(putIn(state, changes)).state : state;
+  return changes ? transactions(state, changes).at(-1)!.state : state;
 }

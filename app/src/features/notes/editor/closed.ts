@@ -1,8 +1,17 @@
-import { type Extension, Prec, StateEffect, type Transaction } from "@codemirror/state";
+import {
+  type ChangeSpec,
+  EditorSelection,
+  type Extension,
+  Prec,
+  StateEffect,
+  Text,
+  Transaction,
+} from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { composing, whenQuiet } from "../../documents/composition";
 import { fromStore } from "../../documents/editorExtensions";
 import { closedAt, enterAt } from "./blocks";
+import { rowNote, setRowNote } from "./drawn/properties";
 import { front } from "./front";
 import { filter, handlers, keys, listener, soon, whenReleased } from "./guard";
 import { held } from "./held";
@@ -63,7 +72,65 @@ function across(forward: boolean) {
   };
 }
 
+/** In a row, select and edit the body only. The source layer has no such filter. */
+const rowBody = filter((tr) => {
+  const state = tr.startState;
+  const effect = tr.effects.find((e) => e.is(setRowNote));
+  if (!(effect ? effect.value : state.field(rowNote, false)) || tr.annotation(fromStore)) return tr;
+  const at = state.field(front, false);
+  if (!at) return tr;
+  const needsLine = at === state.doc.length && state.doc.lineAt(at).from < at;
+  let shift = 0;
+  let changes = tr.changes;
+  if (tr.docChanged) {
+    const keep: ChangeSpec[] = [];
+    let clipped = false;
+    tr.changes.iterChanges((from, to, _c, _d, insert) => {
+      if (from < at) {
+        clipped = true;
+        if (to <= at) return;
+      }
+      if (needsLine && insert.length && !insert.sliceString(0, 1).startsWith("\n")) {
+        insert = Text.of(["", ""]).append(insert);
+        clipped = true;
+        shift = 1;
+      }
+      keep.push({ from: Math.max(from, at), to, insert });
+    }, true);
+    if (clipped) {
+      changes = state.changes(keep);
+      shift += at - tr.changes.mapPos(at, -1);
+    }
+  }
+  const floor = at + (needsLine && !changes.empty ? 1 : 0);
+  const length = changes.newLength;
+  const move = (n: number) => Math.min(length, Math.max(floor, n + shift));
+  const before = tr.newSelection;
+  if (changes === tr.changes && before.ranges.every((r) => r.from >= floor)) return tr;
+  const selection = EditorSelection.create(
+    before.ranges.map((r) => EditorSelection.range(move(r.anchor), move(r.head))),
+    before.mainIndex,
+  );
+  if (changes === tr.changes) return [tr, { selection, sequential: true }];
+  return { changes, selection, scrollIntoView: tr.scrollIntoView, userEvent: tr.annotation(Transaction.userEvent) };
+});
+
+// CodeMirror copies the entire current line for an empty selection. With
+// no body line yet that would put the closing fence on the clipboard.
+function onlyProperties(event: ClipboardEvent, view: EditorView) {
+  const { state } = view;
+  if (
+    !state.field(rowNote, false) ||
+    state.field(front, false) !== state.doc.length ||
+    !state.doc.lineAt(state.doc.length).length
+  )
+    return false;
+  event.preventDefault();
+  return true;
+}
+
 export const closed: Extension = [
+  rowNote,
   filter((tr) => {
     if (!tr.docChanged || tr.annotation(fromStore) || !["input", "delete", "move"].some((kind) => tr.isUserEvent(kind)))
       return tr;
@@ -93,6 +160,7 @@ export const closed: Extension = [
     }
     return { effects: refused.of(at) };
   }),
+  rowBody,
   listener(({ view, transactions, state }) => {
     for (const tr of transactions)
       for (const effect of tr.effects)
@@ -112,6 +180,8 @@ export const closed: Extension = [
     ]),
   ),
   handlers({
+    copy: onlyProperties,
+    cut: onlyProperties,
     beforeinput(event, view) {
       const place = view.state.field(held, false);
       if (event.inputType.startsWith("history") && place && closedAt(view.state, place.from)) {

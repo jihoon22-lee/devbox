@@ -1,8 +1,11 @@
 /** The front matter as one line: its names and values. It is not read as YAML. */
+import { StateEffect } from "@codemirror/state";
 import { Decoration, type EditorView } from "@codemirror/view";
 import { whenQuiet } from "../../../documents/composition";
+import { frontApart } from "../../../documents/outsideText";
+import { frontEnd } from "../../markdown/front";
 import type { Drawer } from "../blocks";
-import { on, SafeWidget } from "../guard";
+import { field, on, SafeWidget } from "../guard";
 import { entered } from "../touch";
 
 /** So much of the front matter is read. The line shows less. */
@@ -61,9 +64,55 @@ class Properties extends SafeWidget {
   }
 }
 
+/** Only the daemon decides if the candidate is a row. */
+export function maybeRow(front: string) {
+  return /^(?:devbox-row|"devbox-row"|'devbox-row')[ \t]*:/m.test(front);
+}
+
+export function otherProperties(front: string, hidden: ReadonlySet<string>) {
+  return properties(front)
+    .filter(([key]) => !hidden.has(key.replace(/^(['"])(.*)\1$/, "$2")))
+    .map(([key, value]) => (value ? key + " " + value : key))
+    .join(" · ");
+}
+
+export const setRowNote = StateEffect.define<boolean>();
+export const rowNote = field<boolean>({
+  create: () => false,
+  update(value, tr) {
+    for (const effect of tr.effects) if (effect.is(setRowNote)) return effect.value;
+    return value;
+  },
+  empty: false,
+  moved: (value) => value,
+  provide: () =>
+    frontApart.of((from, to) => {
+      const a = frontEnd(from),
+        b = frontEnd(to);
+      return maybeRow(from.sliceString(0, a)) || maybeRow(to.sliceString(0, b)) ? [a, b] : null;
+    }),
+});
+
+class HiddenProperties extends SafeWidget {
+  override readonly block = true;
+  same() {
+    return true;
+  }
+  draw() {
+    const box = document.createElement("div");
+    box.style.height = "0";
+    box.style.overflow = "hidden";
+    box.setAttribute("aria-hidden", "true");
+    return box;
+  }
+}
+
 export const front: Drawer = {
+  closed: (state) => !!state.field(rowNote, false),
   draw(state, seen) {
     const { name, from, to } = seen;
+    if (name === "FrontMatter" && state.field(rowNote, false))
+      return [Decoration.replace({ widget: new HiddenProperties(), block: true }).range(from, to)];
     // With no line behind it nobody could type below it.
     if (name !== "FrontMatter" || to === state.doc.length || entered(state, from, to)) return null;
     const text = properties(seen.text).map(([name, value]) => (value ? `${name} ${value}` : name));

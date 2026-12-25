@@ -40,11 +40,13 @@ useDocuments.subscribe(({ docs }, previous) => {
     // Only the changed buffer needs a CodeMirror transaction. Serializing every
     // inactive document here would make each keystroke scale with all open text.
     if (activeEditors.has(id) || doc.text === previous.docs[id]?.text) continue;
-    const spec = takeOutside(state, doc.text);
-    if (!spec) continue;
-    const change = state.update(spec);
-    editorStates.set(id, change.state);
-    const scroll = editorScrolls.get(id)?.map(change.changes);
+    const updates = takeOutside(state, doc.text);
+    if (!updates) continue;
+    let scroll = editorScrolls.get(id);
+    for (const change of updates) {
+      editorStates.set(id, change.state);
+      scroll = scroll?.map(change.changes);
+    }
     if (scroll) editorScrolls.set(id, scroll);
   }
 });

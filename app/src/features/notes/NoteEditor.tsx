@@ -5,12 +5,14 @@ import { useRpcSession } from "../../rpc/RpcProvider";
 import { openExternal } from "../../shell/external";
 import { type MenuItem, useToasts } from "../../ui";
 import { usePane } from "../../workbench/pane";
+import { whenQuiet } from "../documents/composition";
 import { EDITABLE, EditorHost } from "../documents/EditorHost";
 import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
 import { createSlot, type DatabaseSlot } from "./database/slot";
 import { devboxHref } from "./devboxLinks";
 import { hiddenAt } from "./editor/blocks";
+import { rowNote, setRowNote } from "./editor/drawn/properties";
 import { folds } from "./editor/folds";
 import { noteHost } from "./editor/guard";
 import { held } from "./editor/held";
@@ -41,6 +43,7 @@ export function NoteEditor({
   onLayerFailed,
   onFollow,
   database,
+  isRow = false,
   onSource,
   onMenu,
   goTo,
@@ -54,6 +57,7 @@ export function NoteEditor({
   /** Where the editor goes together with `layer`. */
   place?: StateEffect<unknown>;
   onLayerFailed?(error: unknown): void;
+  isRow?: boolean;
   database?: DatabaseSlot;
   onSource?(pos: number): void;
   /** A link of the text is opened that does not lead to the web. */
@@ -85,6 +89,16 @@ export function NoteEditor({
   useEffect(() => {
     if (view && !hidden && focusRequest !== undefined && holdsFocus()) view.focus();
   }, [view, hidden, focusRequest, holdsFocus]);
+  useLayoutEffect(() => {
+    if (!view) return;
+    return whenQuiet(view, () => {
+      const doc = useDocuments.getState().find(key);
+      // Returning from source can leave a selection in the hidden prefix.
+      const current = view.state.field(rowNote, false);
+      if (doc && activeEditors.get(doc.id) === view && current !== undefined && (current !== isRow || (layer && isRow)))
+        view.dispatch({ effects: setRowNote.of(isRow) });
+    });
+  }, [view, key, isRow, layer]);
   const place = usePlaces((state) => state.places[path]);
   const named = !!place && "heading" in place;
   const outline = useOutline(path, named);
@@ -120,6 +134,7 @@ export function NoteEditor({
       folds,
       // Inactive tabs shed the edit layer. Keep the cell position in the document state.
       held,
+      rowNote,
       noteHost.of({
         database: database ?? createSlot(),
         source: (pos) => source.current?.(pos),

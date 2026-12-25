@@ -7,8 +7,12 @@ import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
 import { BlockMenu, type BlockMenuRef } from "./BlockMenu";
 import { DatabaseBlock } from "./database/DatabaseBlock";
+import { RowPanel } from "./database/RowPanel";
+import rowStyles from "./database/rowPanel.module.css";
 import { useDatabaseSlot } from "./database/slot";
+import { noteFront, useRow } from "./database/useRow";
 import { editLayer } from "./editor";
+import { maybeRow } from "./editor/drawn/properties";
 import { NoteEditor } from "./NoteEditor";
 import { noteKey } from "./notePaths";
 import { requestPlace } from "./notePlace";
@@ -61,27 +65,39 @@ export function NoteBody({
   const narrow = useNarrow(box, 640);
   const wide = useNoteViews((views) => views.wide);
   const docId = useDocuments((docs) => docs.find(noteKey(path))?.id);
+  const front = useDocuments((store) => noteFront(store.find(noteKey(path))?.text ?? ""));
+  const { row, reload } = useRow(path, maybeRow(front));
   const screen = useNoteScreen(path, docId, wanted, failed);
   const { reading, rendering, reader } = screen;
   const { slot, show, editor } = useDatabaseSlot(path, screen.docId);
   const text = () => useDocuments.getState().find(noteKey(path))?.text ?? "";
   // While the reader is still on screen it would consume the editor's request.
-  const pendingSource = useRef<{ path: string; at: number }>(undefined);
+  const pendingSource = useRef<{ path: string; at: number; focus?: boolean }>(undefined);
   useLayoutEffect(() => {
     const pending = pendingSource.current;
     if (!pending) return;
-    if (pending.path === path && screen.mode === "source") requestPlace(path, { at: pending.at });
+    if (pending.path === path && screen.mode === "source") {
+      const view = docId && activeEditors.get(docId);
+      if (pending.focus && view) {
+        view.focus();
+        view.dispatch({
+          selection: { anchor: Math.min(pending.at, view.state.doc.length) },
+          userEvent: "select.place",
+        });
+      }
+      requestPlace(path, { at: pending.at });
+    }
     if (pending.path !== path || screen.mode === "source") pendingSource.current = undefined;
-  }, [path, screen.mode]);
-  const source = (line: number) => {
+  }, [path, screen.mode, docId]);
+  const source = (line: number, focus = false) => {
     const doc = docId ? activeEditors.get(docId)?.state.doc : undefined;
     const at = doc?.line(Math.min(doc.lines, Math.max(1, line))).from ?? 0;
-    sourceAt(at);
+    sourceAt(at, focus);
   };
-  const sourceAt = (at: number) => {
+  const sourceAt = (at: number, focus = false) => {
     if (screen.mode === "source") requestPlace(path, { at });
     else {
-      pendingSource.current = { path, at };
+      pendingSource.current = { path, at, focus };
       useNoteViews.getState().choose(path, "source");
     }
   };
@@ -117,36 +133,49 @@ export function NoteBody({
       data-narrow={narrow || undefined}
     >
       <SplitPane dir="row" ratio={split ? ratio : 1} min={split ? 0.15 : 0} onRatio={onRatio} label="미리보기 너비">
-        <div ref={screen.area} className={s.views}>
-          <div className={s.views} style={reading ? { display: "none" } : undefined}>
-            <NoteEditor
-              database={editor}
-              onSource={sourceAt}
-              path={path}
-              candidates={candidates}
-              hidden={reading}
-              layer={screen.mode === "edit" ? editLayer : undefined}
-              place={screen.place}
-              onLayerFailed={onLayerFailed}
-              onFollow={follow}
-              onMenu={(at, items, label) => blockMenu.current?.open(at, items, label)}
-              goTo={reading ? goTo : undefined}
-              arrived={!reading || !!rendering.drawing}
-            />
-          </div>
-          {reading && (
-            <ReadView
-              key={screen.docId}
-              ref={reader}
-              database={slot}
-              path={path}
-              rendering={rendering}
-              kept={screen.kept}
-              staying={wanted === "read"}
+        <div ref={screen.area} className={rowStyles.noteColumn}>
+          {screen.mode !== "source" && row?.row && (
+            <RowPanel
+              key={path}
+              answer={row}
+              front={front}
+              reload={reload}
               onOpen={onOpen}
-              onOpenTarget={onOpenTarget}
+              onSource={(line) => source(line, true)}
             />
           )}
+          <div className={rowStyles.bodyArea}>
+            <div className={s.views} style={reading ? { display: "none" } : undefined}>
+              <NoteEditor
+                isRow={!!row?.row}
+                database={editor}
+                onSource={sourceAt}
+                path={path}
+                candidates={candidates}
+                hidden={reading}
+                layer={screen.mode === "edit" ? editLayer : undefined}
+                place={screen.place}
+                onLayerFailed={onLayerFailed}
+                onFollow={follow}
+                onMenu={(at, items, label) => blockMenu.current?.open(at, items, label)}
+                goTo={reading ? goTo : undefined}
+                arrived={!reading || !!rendering.drawing}
+              />
+            </div>
+            {reading && (
+              <ReadView
+                key={screen.docId}
+                ref={reader}
+                database={slot}
+                path={path}
+                rendering={rendering}
+                kept={screen.kept}
+                staying={wanted === "read"}
+                onOpen={onOpen}
+                onOpenTarget={onOpenTarget}
+              />
+            )}
+          </div>
         </div>
         {/* Its own for each note: a popout must not keep showing the former one. */}
         {split ? (

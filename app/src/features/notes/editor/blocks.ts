@@ -24,7 +24,7 @@ import { code } from "./drawn/code";
 import { DatabaseBox, database, databaseRange } from "./drawn/database";
 import { diagram } from "./drawn/diagram";
 import { picture } from "./drawn/picture";
-import { front as properties } from "./drawn/properties";
+import { front as properties, rowNote } from "./drawn/properties";
 import { type Fold, foldOf, folds, holds, setFold } from "./folds";
 import { front } from "./front";
 import { atoms, drawn, field, keys } from "./guard";
@@ -377,7 +377,8 @@ function update(value: Screen, tr: Transaction): Screen {
   // for it with the release.
   if (tr.isUserEvent("select.pointer") && !tr.docChanged && !asks(tr)) return value;
   const { state, startState, changes } = tr;
-  if (state.readOnly !== startState.readOnly) return create(state);
+  if (state.readOnly !== startState.readOnly || state.field(rowNote, false) !== startState.field(rowNote, false))
+    return create(state);
   const made = basis(state);
   const { known, body, selection } = made;
   const set = tr.effects.filter((effect) => effect.is(setFold));
