@@ -192,3 +192,28 @@ test.each(["select", "status", "multi"] as const)("%s cancels and Shift+Tab comm
   key("Tab", true);
   expect(second.save).toHaveBeenCalledExactlyOnceWith(type === "multi" ? ["done", "todo"] : "todo", "previous");
 });
+
+test.each(["Tab", "Enter", "click"])("a single replacement requires an explicit clear with %s", (how) => {
+  const save = vi.fn(),
+    unchanged = vi.fn();
+  render(
+    <CellEditor
+      field={{ type: "status", key: "state", name: "상태", options }}
+      replacement
+      cell={undefined}
+      label="상태"
+      onSave={save}
+      onUnchanged={unchanged}
+      onCancel={vi.fn()}
+      onInvalid={vi.fn()}
+    />,
+  );
+  if (how === "click") {
+    fireEvent.click(screen.getByRole("option", { name: "값 없음" }));
+    expect(save).toHaveBeenCalledExactlyOnceWith(null, "stay");
+  } else {
+    key(how);
+    expect(save).not.toHaveBeenCalled();
+    expect(unchanged).toHaveBeenCalledWith(how === "Tab" ? "next" : "stay");
+  }
+});

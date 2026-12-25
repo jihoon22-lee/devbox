@@ -47,6 +47,7 @@ export function OptionList({ label, field, value, at, onChoose, onClose, editor 
   const watch = useRef<ReturnType<typeof watchKeys>>(undefined);
   const done = useRef(false);
   const draft = useRef(initial);
+  const navigated = useRef(false);
   const actions = useRef({ editor, onChoose, onClose });
   useLayoutEffect(() => {
     actions.current = { editor, onChoose, onClose };
@@ -57,7 +58,8 @@ export function OptionList({ label, field, value, at, onChoose, onClose, editor 
       done.current = true;
       const { editor, onChoose, onClose } = actions.current;
       if (kind === "cancel") onClose();
-      else if (multi && editor?.onUnchanged && draft.current === initial) editor.onUnchanged(kind);
+      else if (editor?.onUnchanged && (multi ? draft.current === initial : !navigated.current && choice == null))
+        editor.onUnchanged(kind);
       else if (editor) editor.onSave(multi ? (draft.current.length ? draft.current : null) : (choice ?? null), kind);
       else onChoose(choice ?? null);
     },
@@ -65,6 +67,7 @@ export function OptionList({ label, field, value, at, onChoose, onClose, editor 
   );
   function choose(item: string | null) {
     if (!multi) {
+      navigated.current = true;
       finish("stay", item);
       return;
     }
@@ -138,6 +141,7 @@ export function OptionList({ label, field, value, at, onChoose, onClose, editor 
         }
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
+          navigated.current = true;
           pick(items[(index + items.length + (event.key === "ArrowDown" ? 1 : -1)) % items.length]!.value);
         }
       }}
