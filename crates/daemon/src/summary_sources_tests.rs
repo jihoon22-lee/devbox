@@ -200,3 +200,38 @@ async fn a_value_cut_at_the_end_of_a_title_does_not_reach_the_note() {
         assert!(!text.contains("password owned"), "{text}");
     }
 }
+
+#[tokio::test]
+async fn a_branch_that_holds_a_stored_value_does_not_reach_the_note() {
+    use crate::insert_note_tests::fixture;
+    use devbox_agents::plan::{branch_for, slug};
+    // The last one has nothing that a branch name could hold.
+    let (_home, s) = fixture(&["Owned_Value!9", "hunter2", "비밀번호"]).await;
+    let made = |title: &str| branch_for(&slug(title, 0)).expect("branch");
+    let rows = [
+        ("made", made("log in with Owned_Value!9 now")),
+        ("given", "agent/try-hunter2".into()),
+        ("other", made("log in with another value")),
+    ];
+    let rows = rows.map(|(id, branch)| {
+        let mut row = task(id, "a title", "idle", None);
+        row.branch = Some(branch);
+        row
+    });
+    put(&s, rows.into()).await;
+    let ask = devbox_notes::InsertSummary { date: None };
+    let inserted = crate::summary::insert_at(s.clone(), ask, chrono::Local::now()).await;
+    let file = s.notes.vault().join(inserted.expect("insert").path);
+    let text = std::fs::read_to_string(&file).expect("daily note");
+    for (id, branch) in [
+        ("made", "[REDACTED]"),
+        ("given", "[REDACTED]"),
+        ("other", "agent/log-in-with-another-value"),
+    ] {
+        let line = text
+            .lines()
+            .find(|line| line.contains(&format!("task/{id})")));
+        let line = line.expect("line of the task");
+        assert!(line.ends_with(&format!(" ({branch})")), "{line}");
+    }
+}

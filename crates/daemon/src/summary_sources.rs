@@ -111,8 +111,8 @@ impl Live {
             .items)
     }
     /// A title comes from an instruction or a user: stored values in it are masked as in a text
-    /// that goes into a note.
-    async fn mask_titles(&self, titles: Vec<&mut String>) -> R<()> {
+    /// that goes into a note. A branch, which is made from a title, is masked whole.
+    async fn mask_names(&self, titles: Vec<&mut String>, branches: Vec<&mut String>) -> R<()> {
         if titles.is_empty() {
             return Ok(());
         }
@@ -123,6 +123,11 @@ impl Live {
                 (masked.text, masked.count)
             };
             *title = devbox_notes::masked_label(title, &mut mask).0;
+        }
+        for branch in branches {
+            if known.in_name(branch) {
+                *branch = devbox_secrets::mask::MASK.into();
+            }
         }
         Ok(())
     }
@@ -148,8 +153,8 @@ impl SummarySources for Live {
                 })
             })
             .collect();
-        self.mask_titles(tasks.iter_mut().map(|t| &mut t.title).collect())
-            .await?;
+        let titles = tasks.iter_mut().map(|t| &mut t.title).collect();
+        self.mask_names(titles, Vec::new()).await?;
         Ok(tasks)
     }
     async fn open_tasks(&self) -> R<Vec<OpenTask>> {
@@ -178,7 +183,9 @@ impl SummarySources for Live {
                 updated_ms: t.updated_ms,
             })
             .collect();
-        self.mask_titles(tasks.iter_mut().map(|t| &mut t.title).collect())
+        let names = tasks.iter_mut().map(|t| (&mut t.title, &mut t.branch));
+        let (titles, branches): (Vec<_>, Vec<_>) = names.unzip();
+        self.mask_names(titles, branches.into_iter().flatten().collect())
             .await?;
         Ok(tasks)
     }

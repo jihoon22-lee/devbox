@@ -3,7 +3,7 @@
 pub use crate::redact::MASK;
 use crate::{
     R, SecretsService,
-    escapes::{Reading, readings},
+    escapes::{Reading, closed, readings},
     patterns,
     redact::Matcher,
 };
@@ -28,14 +28,18 @@ pub struct Masked {
 
 /// The stored values of one moment, ready to be searched for in many texts. Holds them in the clear,
 /// so it lives no longer than the request it is for.
-pub struct Known(Matcher);
+pub struct Known {
+    values: Matcher,
+    /// The values as a name made from a text has them: see `dashed`.
+    names: Matcher,
+}
 
 impl SecretsService {
     /// `Locked` or `KeyMismatch` when there are stored values that cannot be read: a text never
     /// passes as searched when it was not.
     pub async fn known(&self) -> R<Known> {
         let values = self.stored_values().await?;
-        blocking(move || matcher(&values).map(Known)).await
+        blocking(move || matchers(&values)).await
     }
 
     /// `Known::find` in the values stored now.
@@ -80,7 +84,7 @@ impl Known {
         // each original span before merging touching matches.
         let markers: Vec<_> = text.match_indices(MASK).map(|(at, _)| at).collect();
         for reading in readings(text) {
-            let found = self.0.find(&reading.bytes).into_iter();
+            let found = self.values.find(&reading.bytes).into_iter();
             for at in found.chain(self.cut_value(&reading.bytes)) {
                 let mut place = reading.place(at);
                 let before = markers.partition_point(|start| *start <= place.start);
@@ -111,7 +115,16 @@ impl Known {
 
     fn cut_value(&self, text: &[u8]) -> Option<Range<usize>> {
         let kept = text.strip_suffix(CUT.encode_utf8(&mut [0; 4]).as_bytes())?;
-        Some(self.0.begun(kept)).filter(|part| part.len() >= MIN_PART)
+        // The cut may have left an escape open, or the value itself has what looks like one there.
+        let begun = [kept, closed(kept)].map(|text| self.values.begun(text));
+        let long = begun.into_iter().filter(|part| part.len() >= MIN_PART);
+        Some(long.map(|part| part.start).min()?..kept.len())
+    }
+
+    /// Whether `name` holds a stored value or a known token, or a value the way a branch that is
+    /// made from a title has it.
+    pub fn in_name(&self, name: &str) -> bool {
+        self.names.contains(name.as_bytes()) || !self.find(name).is_empty()
     }
 
     /// `text` with `MASK` in each place of `find`. Masking the result again changes nothing.
@@ -152,14 +165,16 @@ pub fn forms(value: &[u8]) -> Vec<Zeroizing<Vec<u8>>> {
 
 /// `None` when the values cannot be searched for. Every pattern is whole UTF-8, so a find never
 /// begins or ends inside a character.
-fn matcher(values: &[Zeroizing<Vec<u8>>]) -> Option<Matcher> {
+fn matchers(values: &[Zeroizing<Vec<u8>>]) -> Option<Known> {
     if values.iter().map(|value| value.len()).sum::<usize>() > MAX_VALUES {
         return None;
     }
     let mut patterns = Vec::new();
+    let mut names = Vec::new();
     for value in values {
         let text = std::str::from_utf8(value).ok()?;
         patterns.extend(forms(value));
+        names.push(dashed(text));
         if !text.contains(LINE_BREAKS) {
             continue;
         }
@@ -173,11 +188,31 @@ fn matcher(values: &[Zeroizing<Vec<u8>>]) -> Option<Matcher> {
         let lines = text.split(LINE_BREAKS).map(str::trim);
         for line in lines.filter(|line| line.len() >= MIN_PART) {
             patterns.extend(forms(line.as_bytes()));
+            names.push(dashed(line));
         }
     }
     patterns.sort_unstable_by(|a, b| a.as_slice().cmp(b.as_slice()));
     patterns.dedup();
-    Matcher::compile(&patterns)
+    Some(Known {
+        values: Matcher::compile(&patterns)?,
+        names: Matcher::compile(&names)?,
+    })
+}
+
+/// `text` as devbox makes a branch name of a title: its ASCII letters and digits in lower case, and
+/// one dash for what is between them. In a buffer that never regrows.
+fn dashed(text: &str) -> Zeroizing<String> {
+    let mut out = Zeroizing::new(String::with_capacity(text.len()));
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() {
+            out.push(byte.to_ascii_lowercase().into());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let end = out.trim_end_matches('-').len();
+    out.truncate(end);
+    out
 }
 
 /// `text` with `to` for each line break, in a buffer that never regrows.

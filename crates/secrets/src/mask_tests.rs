@@ -184,6 +184,32 @@ async fn a_value_cut_in_its_middle_is_masked_before_the_sign_of_the_cut() {
 }
 
 #[tokio::test]
+async fn a_value_cut_inside_an_escape_is_masked_up_to_the_sign_of_the_cut() {
+    let store = store(&["pass \"word\"/한🔑 end"]).await;
+    let known = store.open.known().await.expect("stored values");
+    // Letter by letter, as three writers escape the value.
+    for letters in [
+        r#"p a s s \u0020 \" w o r d \" \/ \ud55c \ud83d\udd11 \u0020 e \u006e d"#,
+        "p a %73 s %20 %22 w o r d %22 %2F %ED%95%9C %F0%9F%94%91 %20 e %6e d",
+        r#"p \u0061 s %73 + \" w %6F r d %22 \/ 한 \uD83D\uDD11 + e n %64"#,
+    ] {
+        let letters: Vec<&str> = letters.split(' ').collect();
+        let written = letters.concat();
+        // The first eight are one byte each: as much as is worth hiding.
+        let enough = letters[..8].concat().len();
+        for (at, _) in written.char_indices().chain([(written.len(), ' ')]) {
+            let text = format!("log in with {}…", &written[..at]);
+            let expected = match at >= enough {
+                true => format!("log in with {MASK}…"),
+                false => text.clone(),
+            };
+            assert_eq!(known.mask(&text).text, expected, "{text}");
+            assert_eq!(known.mask(&expected).text, expected, "{text}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn an_ordinary_cut_text_stays_as_it_is() {
     let store = store(&["owned stored value", "hunter2"]).await;
     for text in [

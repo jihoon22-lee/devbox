@@ -102,6 +102,21 @@ impl Reading {
     }
 }
 
+/// The bytes of a reading without the escape that a cut left open at their end.
+pub(crate) fn closed(bytes: &[u8]) -> &[u8] {
+    let open = |at: &usize| match &bytes[*at..] {
+        [b'\\'] => true,
+        [b'\\', b'u', digits @ ..] => digits.len() < 4 && hex(digits).is_some(),
+        [b'%', digits @ ..] => digits.len() < 2 && hex(digits).is_some(),
+        _ => false,
+    };
+    let end = (bytes.len().saturating_sub(5)..bytes.len()).find(open);
+    let bytes = &bytes[..end.unwrap_or(bytes.len())];
+    // The first half of a pair of surrogates was read as this.
+    let half = "\u{fffd}".as_bytes();
+    bytes.strip_suffix(half).unwrap_or(bytes)
+}
+
 /// Writes what the JSON escape at the start of `text` stands for and answers its length. Half of a
 /// pair of surrogates stands for U+FFFD.
 fn json(text: &[u8], out: &mut Vec<u8>) -> Option<usize> {
