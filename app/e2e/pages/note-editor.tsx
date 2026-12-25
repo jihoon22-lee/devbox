@@ -1,5 +1,5 @@
 /** The editor alone over a fake documents daemon, for the browser tests in `editor-page.ts`. Not in the product. */
-import { isolateHistory, undo } from "@codemirror/commands";
+import { isolateHistory, redoDepth, undo, undoDepth } from "@codemirror/commands";
 import { forceParsing } from "@codemirror/language";
 import { type EditorState, type Extension, Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
@@ -308,6 +308,7 @@ const noteEditor = {
       },
     });
   },
+  storedText: () => useDocuments.getState().find(key)?.text,
   databaseInput() {
     const host = editor().contentDOM.querySelector("[data-database-host]")!;
     const input = document.createElement("input");
@@ -315,9 +316,26 @@ const noteEditor = {
     host.append(input);
   },
   databaseHistory() {
-    return !editor().contentDOM.dispatchEvent(
-      new InputEvent("beforeinput", { inputType: "historyUndo", bubbles: true, cancelable: true }),
-    );
+    const view = editor();
+    const snapshot = () => ({
+      text: view.state.doc.toString(),
+      selection: view.state.selection.toJSON(),
+      undo: undoDepth(view.state),
+      redo: redoDepth(view.state),
+    });
+    const before = snapshot();
+    const steps = ["historyUndo", "historyRedo"].map((inputType) => {
+      const cancelled = !view.contentDOM.dispatchEvent(
+        new InputEvent("beforeinput", { inputType, bubbles: true, cancelable: true }),
+      );
+      return { cancelled, after: snapshot() };
+    });
+    return { before, steps };
+  },
+  reverseMatch() {
+    const view = editor();
+    const { from, to } = view.state.selection.main;
+    view.dispatch({ selection: { anchor: to, head: from }, userEvent: "select.search" });
   },
   focus: () => editor().focus(),
   /** Another text in the same editor, not to be undone. `¦` is the cursor, two of them are a selection. */

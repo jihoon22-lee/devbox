@@ -63,7 +63,7 @@ export function NoteBody({
   const docId = useDocuments((docs) => docs.find(noteKey(path))?.id);
   const screen = useNoteScreen(path, docId, wanted, failed);
   const { reading, rendering, reader } = screen;
-  const { slot, show, editor } = useDatabaseSlot(path);
+  const { slot, show, editor } = useDatabaseSlot(path, screen.docId);
   const text = () => useDocuments.getState().find(noteKey(path))?.text ?? "";
   // While the reader is still on screen it would consume the editor's request.
   const pendingSource = useRef<{ path: string; at: number }>(undefined);

@@ -87,19 +87,21 @@ export function afterHostFocus(host: HTMLElement | undefined, ready: () => void)
 // The cheap fence check runs after the same quiet interval as the outline.
 // The renderer decides which fences really are top-level blocks.
 const fence = /^ {0,3}(?:`{3,}|~{3,})[ \t]*devbox-db(?:\s|$)/m;
-export function useDatabaseSlot(path: string) {
+export function useDatabaseSlot(path: string, docId: string | undefined) {
   const [started, setStarted] = useState<DatabaseSlot>();
-  const [present, setPresent] = useState<string>();
-  const { slot, key } = useMemo(() => {
+  const [present, setPresent] = useState<DatabaseSlot>();
+  // A rename rekeys the query while the same editor retains its widget.
+  const { slot } = useMemo(() => {
     const current = createSlot(() => setStarted(current));
-    return { slot: current, key: noteKey(path) };
-  }, [path]);
+    return { slot: current, docId };
+  }, [docId]);
   useEffect(() => {
-    const text = () => useDocuments.getState().find(key)?.text;
+    const key = noteKey(path);
+    const text = () => (docId ? useDocuments.getState().docs[docId]?.text : useDocuments.getState().find(key)?.text);
     let last = text();
     let cancel: (() => void) | undefined;
     const check = () => {
-      if (last && fence.test(last)) setPresent(path);
+      if (last && fence.test(last)) setPresent(slot);
       else cancel = afterHostFocus(slot.host, () => setPresent(undefined));
     };
     check();
@@ -119,8 +121,8 @@ export function useDatabaseSlot(path: string) {
       off();
       clearTimeout(timer);
     };
-  }, [path, key, slot]);
-  return { editor: slot, slot: present === path ? slot : undefined, show: present === path && started === slot };
+  }, [path, slot, docId]);
+  return { editor: slot, slot: present === slot ? slot : undefined, show: present === slot && started === slot };
 }
 
 export function placeDatabase(root: HTMLElement, blocks: ReadBlock[], slot: DatabaseSlot, besideEditor: boolean) {

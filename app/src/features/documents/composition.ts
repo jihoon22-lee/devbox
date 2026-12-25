@@ -91,6 +91,16 @@ function drop(watch: Watch) {
   for (const { dropped } of watch.waiting.splice(0)) dropped?.();
 }
 
+/** A database input can still edit another file while its parent note is locked. */
+function locked(view: EditorView, at: Node) {
+  if (!view.contentDOM.contains(at)) return false;
+  const surface = (at instanceof Element ? at : at.parentElement)?.closest("input,textarea,[contenteditable]");
+  if (surface instanceof HTMLInputElement || surface instanceof HTMLTextAreaElement)
+    return surface.disabled || surface.readOnly;
+  if (surface && surface !== view.contentDOM) return surface.getAttribute("contenteditable") === "false";
+  return !view.state.facet(EditorView.editable);
+}
+
 /** On `view.dom` and before the others: CodeMirror's own handlers are not called for keys of a composition. */
 export const watchComposition: Extension = [
   identity,
@@ -136,7 +146,7 @@ export const watchComposition: Extension = [
         // Later, because the editor draws after this, and may take the element composed in out of the page.
         queueMicrotask(() => {
           const { at } = watch;
-          if (at && !view.state.facet(EditorView.editable) && view.contentDOM.contains(at)) lose(view, watch);
+          if (at && locked(view, at)) lose(view, watch);
           // No end comes for an element that is gone.
           else if (watch.waiting.length && quiet(view)) startBeat(view, watch);
         });

@@ -29,7 +29,15 @@ function broken(tr: Transaction) {
       if (!block || at !== undefined) continue;
       const { from, to } = block;
       // Closed front matter belongs to the note even when all visible text goes.
-      if (start <= from && end >= to && !(from === 0 && state.field(front, false))) continue;
+      if (start <= from && end >= to && !(from === 0 && state.field(front, false))) {
+        // Character deletion expands to the entire atomic range at an edge.
+        if (
+          (tr.isUserEvent("delete.forward") || tr.isUserEvent("delete.backward")) &&
+          state.selection.ranges.some((r) => r.empty && r.head >= from && r.head <= to)
+        )
+          at = from;
+        continue;
+      }
       const a = changes.mapPos(from, 1),
         b = changes.mapPos(to, -1);
       if (
@@ -65,13 +73,17 @@ export const closed: Extension = [
     // its own line instead of dropping an already started syllable.
     if (tr.isUserEvent("input.type.compose")) {
       const block = closedAt(tr.startState, at);
-      if (block) {
-        const after = tr.startState.selection.main.head === block.to;
-        const pos = after ? block.to : block.from;
-        const parts: string[] = [];
-        tr.changes.iterChanges((_a, _b, _c, _d, text) => parts.push(text.toString()));
-        const text = parts.join("");
-        if (text)
+      const { main, ranges } = tr.startState.selection;
+      const pos = main.head;
+      if (block && ranges.length === 1 && main.empty && (pos === block.from || pos === block.to)) {
+        const after = pos === block.to;
+        let count = 0,
+          text = "";
+        tr.changes.iterChanges((from, to, _c, _d, inserted) => {
+          count++;
+          if (from === pos && to === pos) text = inserted.toString();
+        }, true);
+        if (count === 1 && text)
           return {
             changes: { from: pos, insert: after ? "\n\n" + text : text + "\n\n" },
             selection: { anchor: pos + text.length + (after ? 2 : 0) },
@@ -87,7 +99,7 @@ export const closed: Extension = [
         if (effect.is(refused)) {
           soon(view, () =>
             whenQuiet(view, () => {
-              if (view.state === state && view.dom.isConnected)
+              if (view.state.doc === state.doc && view.state.selection.eq(state.selection) && view.dom.isConnected)
                 enterAt(view, effect.value, state.selection.main.head <= effect.value);
             }),
           );

@@ -1,4 +1,4 @@
-import { undo } from "@codemirror/commands";
+import { undo, undoDepth } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -13,8 +13,12 @@ import { noteKey } from "./notePaths";
 import { requestPlace } from "./notePlace";
 import { useNoteViews } from "./noteViews";
 import { NotesSession } from "./session";
-import { drawLines, NotesWire } from "./test-wire";
+import { databasePage, drawLines, NotesWire } from "./test-wire";
 
+// The preview imports libraries that probe canvas. This fixture measures only DOM boxes.
+vi.hoisted(() => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+});
 Object.defineProperties(Range.prototype, {
   getClientRects: { configurable: true, value: () => [] },
   getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
@@ -39,6 +43,7 @@ let waiting: {
 }[];
 
 beforeEach(() => {
+  vi.spyOn(window, "scrollBy").mockImplementation(() => {});
   localStorage.clear();
   useNoteViews.setState({ modes: {}, failed: {}, last: "read", wide: false });
   useToasts.setState({ items: [] });
@@ -100,6 +105,32 @@ async function open() {
   await waitFor(() => expect(editor()).toHaveAttribute("aria-readonly", "false"));
   return view;
 }
+test("renaming an open database transfers the query and keeps its host and undo history", async () => {
+  useNoteViews.setState({ last: "edit" });
+  wire.docs.write(noteKey("a.md"), '글\n~~~devbox-db\n{"id":"ops"}\n~~~');
+  wire.handlers["notes.database_view"] = ({ at, view }) => databasePage((at as { path: string }).path, view);
+  const result = await open();
+  await screen.findByRole("grid");
+  const view = viewOf();
+  act(() => view.dispatch({ changes: { from: 0, insert: "앞" }, userEvent: "input.type" }));
+  const before = view.state;
+  const original = editor().querySelector("[data-database-host]");
+  const to = noteKey("sub/a.md");
+  await act(async () => {
+    await useDocuments.getState().settled();
+    wire.docs.move(noteKey("a.md"), to);
+    wire.emit("documents.moved", { from: noteKey("a.md"), to });
+    await useDocuments.getState().settled();
+    result.rerender(screenOf(to.path));
+  });
+  await waitFor(() => expect(wire.requests("notes.database_view").at(-1)).toMatchObject({ at: { path: to.path } }));
+  await screen.findByRole("grid");
+  expect(editor().querySelectorAll("[data-database-host]")).toHaveLength(1);
+  expect(editor().querySelector("[data-database-host]")).toBe(original);
+  expect(viewOf().state.doc).toBe(before.doc);
+  expect(undoDepth(viewOf().state)).toBe(undoDepth(before));
+});
+
 async function openDrawn() {
   const view = await open();
   await within(page()).findByRole("heading", { name: "처음" });

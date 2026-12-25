@@ -1,3 +1,4 @@
+import type { EditorState } from "@codemirror/state";
 import { Decoration, type EditorView, runScopeHandlers } from "@codemirror/view";
 import { composing, heldSinceComposing } from "../../../documents/composition";
 import { closedAt, type Drawer } from "../blocks";
@@ -21,14 +22,16 @@ function stops(root: HTMLElement) {
   );
 }
 
-function focus(dom: HTMLElement) {
+function focus(dom: HTMLElement, reveal = true) {
   const target =
     dom.querySelector<HTMLElement>('[role="gridcell"][aria-selected="true"]') ??
+    dom.querySelector<HTMLElement>('[data-board-card] button[tabindex="0"]') ??
     dom.querySelector<HTMLElement>("[data-database-host] button") ??
     dom.querySelector<HTMLElement>(".cm-note-definition:not([hidden]) button") ??
     dom;
   target.focus({ preventScroll: true });
-  target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  // Returning from the reader must not scroll back to the selected row.
+  if (reveal) target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
 }
 
 function forward(view: EditorView, event: KeyboardEvent) {
@@ -60,8 +63,9 @@ function exit(view: EditorView, dom: HTMLElement, event: KeyboardEvent) {
   const before = from > 0 ? from - 1 : undefined;
   let anchor = after ?? before ?? from;
   if (key === "Tab") {
-    const inside = stops(dom);
-    if (event.target !== dom && event.target !== (shiftKey ? inside[0] : inside.at(-1))) return;
+    const target = event.target as HTMLElement;
+    const direction = shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+    if (target !== dom && stops(dom).some((el) => target.compareDocumentPosition(el) & direction)) return;
     const line = shiftKey ? before : after;
     if (line === undefined) {
       const outside = stops(document.body).filter(
@@ -126,12 +130,14 @@ function mount(view: EditorView, dom: HTMLElement) {
       const from = view.posAtDOM(dom);
       return { from, at: from };
     },
-    () => focus(dom),
+    () => focus(dom, false),
   );
   function key(event: KeyboardEvent, run: () => void) {
     if (!event.isComposing && event.keyCode !== 229 && !composing(view) && !heldSinceComposing(view)) run();
   }
   const off = [
+    // Focusing the notice must not collapse the search match that it opens.
+    on(view, button, "focusin", (event) => event.stopPropagation()),
     on(view, button, "mousedown", (event) => event.preventDefault()),
     on(view, button, "click", () => host?.source(view.posAtDOM(dom) + (found ?? 0))),
     on<KeyboardEvent>(view, dom, "keydown", (event) => key(event, () => forward(view, event)), true),
@@ -193,7 +199,8 @@ export class DatabaseBox extends SafeWidget {
     if (this.focused) {
       remember(view, dom);
       soon(view, () => {
-        if (dom === heldElement(view) && document.activeElement === document.body && !composing(view)) focus(dom);
+        if (dom === heldElement(view) && document.activeElement === document.body && !composing(view))
+          focus(dom, false);
       });
     }
     return true;
@@ -216,6 +223,13 @@ function at(view: EditorView, from: number) {
     (el) => view.posAtDOM(el) === from,
   );
 }
+export function databaseRange(state: EditorState, from: number, to: number, source: string, id: string | null) {
+  const focused = state.field(held, false)?.from === from;
+  const pos = state.selection.ranges.flatMap((r) => [r.head, r.anchor]).find((at) => from < at && at < to);
+  const widget = new DatabaseBox(id, source, focused, pos === undefined ? undefined : pos - from);
+  return Decoration.replace({ block: true, widget }).range(from, to);
+}
+
 export const database: Drawer = {
   closed: () => true,
   enter(view, from) {
@@ -235,9 +249,6 @@ export const database: Drawer = {
     const { name, from, to } = seen;
     if (name !== "FencedCode" || fence(seen) !== "database") return null;
     const source = body(seen.text);
-    const focused = state.field(held, false)?.from === from;
-    const pos = state.selection.ranges.flatMap((r) => [r.head, r.anchor]).find((at) => from < at && at < to);
-    const widget = new DatabaseBox(idOf(source), source, focused, pos === undefined ? undefined : pos - from);
-    return [Decoration.replace({ block: true, widget }).range(from, to)];
+    return [databaseRange(state, from, to, source, idOf(source))];
   },
 };

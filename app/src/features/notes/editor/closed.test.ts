@@ -1,12 +1,12 @@
-import { deleteCharBackward, history, undo } from "@codemirror/commands";
+import { deleteCharBackward, deleteCharForward, history, undo, undoDepth } from "@codemirror/commands";
 import { ensureSyntaxTree } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
+import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { expect, test, vi } from "vitest";
 import { fromStore } from "../../documents/editorExtensions";
 import { createSlot } from "../database/slot";
 import { noteLanguage } from "../markdown/language";
-import { drawnAt } from "./blocks";
+import { drawnAt, enterAt } from "./blocks";
 import { noteHost } from "./guard";
 import { held } from "./held";
 import { editLayer } from "./index";
@@ -19,7 +19,11 @@ const doc = above + "\n" + db + "\n" + below;
 const from = above.length + 1,
   to = from + db.length;
 function make(head: number, anchor = head) {
-  const state = EditorState.create({ doc, selection: { anchor, head }, extensions: [language, history(), editLayer] });
+  const state = EditorState.create({
+    doc,
+    selection: { anchor, head },
+    extensions: [language, history(), EditorState.allowMultipleSelections.of(true), editLayer],
+  });
   ensureSyntaxTree(state, doc.length, 5000);
   return state.update({}).state;
 }
@@ -79,6 +83,82 @@ test("store changes and undo may replace part of the definition", () => {
     expect(tr.newDoc.toString()).toBe(doc.replace("ops", "new"));
   }
 });
+test("composition recovery never moves a replacement or combines multiple insertions", () => {
+  const id = doc.indexOf("ops");
+  for (const [start, end] of [
+    [id, id + 3],
+    [0, id],
+    [id, id],
+    [from, from + 1],
+    [to - 1, to],
+  ] as const) {
+    const tr = make(end, start).update({
+      changes: { from: start, to: end, insert: "한" },
+      userEvent: "input.type.compose.start",
+    });
+    expect.soft(tr.newDoc.toString()).toBe(doc);
+    expect.soft(undoDepth(tr.state)).toBe(0);
+  }
+  const selection = EditorSelection.create([EditorSelection.cursor(0), EditorSelection.cursor(to)]);
+  for (const state of [make(to), make(to).update({ selection }).state]) {
+    const tr = state.update({
+      changes: [
+        { from: 0, insert: "앞" },
+        { from: to, insert: "한" },
+      ],
+      userEvent: "input.type.compose.start",
+    });
+    expect.soft(tr.newDoc.toString()).toBe(doc);
+    expect.soft(undoDepth(tr.state)).toBe(0);
+  }
+});
+
+test("Delete and Backspace on an edge cannot erase an unselected database", () => {
+  const { view } = mounted();
+  try {
+    for (const [anchor, remove] of [
+      [0, deleteCharForward],
+      [db.length, deleteCharBackward],
+    ] as const) {
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: db }, selection: { anchor } });
+      remove(view);
+      expect.soft(view.state.doc.toString()).toBe(db);
+    }
+  } finally {
+    view.destroy();
+  }
+});
+
+test("Shift+Tab from a programmatically focused first tab goes above the block", () => {
+  const { view, first, database } = mounted();
+  try {
+    first.tabIndex = -1;
+    const next = database.host.appendChild(document.createElement("button"));
+    next.getClientRects = () => [new DOMRect()] as unknown as DOMRectList;
+    first.focus();
+    first.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }));
+    expect(view.state.selection.main.head).toBe(from - 1);
+    expect(view.state.field(held)).toBeNull();
+  } finally {
+    view.destroy();
+  }
+});
+
+test("keyboard focus on the source button preserves a reversed match", () => {
+  const { view, source } = mounted();
+  try {
+    view.dispatch({ selection: { anchor: from + 18, head: from + 15 }, userEvent: "select.search" });
+    const button = view.contentDOM.querySelector<HTMLButtonElement>(".cm-note-definition button")!;
+    button.focus();
+    expect.soft(view.state.selection.main.head).toBe(from + 15);
+    expect.soft(button.parentElement!.hidden).toBe(false);
+    button.click();
+    expect(source).toHaveBeenCalledWith(from + 15);
+  } finally {
+    view.destroy();
+  }
+});
+
 function mounted() {
   const database = createSlot();
   const source = vi.fn();
@@ -94,10 +174,41 @@ function mounted() {
     say() {},
     menu() {},
   };
-  const state = EditorState.create({ doc, extensions: [language, noteHost.of(host), editLayer] });
-  const view = new EditorView({ state, parent: document.body });
+  const state = EditorState.create({ doc, extensions: [language, history(), noteHost.of(host), editLayer] });
+  ensureSyntaxTree(state, doc.length, 5000);
+  const view = new EditorView({ state: state.update({}).state, parent: document.body });
   return { view, first, source, database };
 }
+
+test("entering a board focuses the selected card ahead of the view tabs", () => {
+  const { view, database } = mounted();
+  try {
+    const card = database.host.appendChild(document.createElement("div"));
+    card.dataset.boardCard = "";
+    const chosen = card.appendChild(document.createElement("button"));
+    chosen.tabIndex = 0;
+    expect(enterAt(view, from, true)).toBe(true);
+    expect(document.activeElement).toBe(chosen);
+  } finally {
+    view.destroy();
+  }
+});
+
+test("restoring focus to a held database leaves its inner scroll where the reader put it", async () => {
+  const { view, first } = mounted();
+  try {
+    first.focus();
+    await Promise.resolve();
+    const reveal = vi.fn();
+    first.scrollIntoView = reveal;
+    view.focus();
+    await Promise.resolve();
+    expect(document.activeElement).toBe(first);
+    expect(reveal).not.toHaveBeenCalled();
+  } finally {
+    view.destroy();
+  }
+});
 
 test("a held definition moves as a block without duplicating or replacing its host", async () => {
   const { view, first, database } = mounted();

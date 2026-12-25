@@ -21,7 +21,7 @@ import { span } from "../blocks/unit";
 import { noteParser, type SyntaxNode } from "../markdown/language";
 import { callout } from "./drawn/callout";
 import { code } from "./drawn/code";
-import { database } from "./drawn/database";
+import { DatabaseBox, database, databaseRange } from "./drawn/database";
 import { diagram } from "./drawn/diagram";
 import { picture } from "./drawn/picture";
 import { front as properties } from "./drawn/properties";
@@ -424,15 +424,25 @@ function update(value: Screen, tr: Transaction): Screen {
   /** A picture replaces one line. Its paragraph can start much earlier. */
   const opened = new Set<number>();
   if (known < ALL) {
-    // Retained closed widgets also need selection notices and focus updated.
+    readApart(fresh, state, carried, known, merged(changed));
+    // Reuse the parsed body, even when the definition exceeds APART.
+    const retained = new Set<number>();
     for (const { from: pos } of [...cursors, ...former])
       if (pos >= known)
         whole.between(pos, pos, (from, to, value) => {
           if (from < known) return;
-          if (fixed.has(value)) changed.push(at(pos));
-          else if (entered(state, from, to)) opened.add(from);
+          const widget = value.spec.widget;
+          if (widget instanceof DatabaseBox) {
+            if (retained.has(from) || fresh.has(from)) return;
+            retained.add(from);
+            const range = databaseRange(state, from, to, widget.source, widget.id);
+            fixed.set(range.value, database);
+            fresh.drawn.push(range);
+            fresh.parts.push(part.range(from, to));
+          } else if (!fixed.has(value) && entered(state, from, to)) opened.add(from);
         });
-    readApart(fresh, state, carried, known, merged(changed));
+    for (const from of retained) fresh.cuts.push({ from, to: from + 1 });
+    if (retained.size) fresh.cuts.sort((a, b) => a.from - b.from);
   }
   const bounds = { filterFrom: ALL, filterTo: 0 };
   for (const { from, to } of [...fresh.cuts, ...[...opened].map(at)]) {

@@ -104,6 +104,27 @@ test("a field that is taken away while it is composed in holds nothing up", asyn
   expect(run).toHaveBeenCalledTimes(1);
 });
 
+test("a locked outer document leaves composition in an editable widget alone", async () => {
+  class Input extends WidgetType {
+    toDOM() {
+      return document.createElement("input");
+    }
+  }
+  const widget = EditorView.decorations.of(Decoration.set(Decoration.widget({ widget: new Input() }).range(0)));
+  view.setState(state([watchComposition, widget, EditorView.editable.of(false)]));
+  const run = vi.fn();
+  at("compositionstart", cell());
+  whenQuiet(view, run);
+  view.dispatch({});
+  await Promise.resolve();
+  vi.runAllTimers();
+  expect(composing(view)).toBe(true);
+  expect(run).not.toHaveBeenCalled();
+  at("compositionend", cell());
+  vi.runAllTimers();
+  expect(run).toHaveBeenCalledOnce();
+});
+
 test("a field that CodeMirror takes away while it is composed in holds nothing up", async () => {
   class Cell extends WidgetType {
     toDOM() {

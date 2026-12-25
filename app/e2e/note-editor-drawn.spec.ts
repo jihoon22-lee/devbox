@@ -172,6 +172,16 @@ test("a database stays drawn, takes focus from every side and hands keys back", 
   const content = page.locator(".cm-content");
   await expect(grid).toHaveAttribute("aria-rowcount", "201");
   expect(await box.evaluate((node) => [node.tabIndex, getComputedStyle(node).display])).toEqual([-1, "flow-root"]);
+  await call(e, "focus");
+  await page.keyboard.press("x");
+  await page.keyboard.press("ArrowDown");
+  await expect(cell).toBeFocused();
+  const { before, steps } = await call(e, "databaseHistory");
+  expect(before.undo).toBeGreaterThan(0);
+  for (const step of steps) expect(step).toEqual({ cancelled: true, after: before });
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+z");
+  expect((await e.read()).text).toBe(original);
   for (const [key, above] of [
     ["ArrowDown", true],
     ["ArrowRight", true],
@@ -238,6 +248,7 @@ test("a database keeps the host, scroll and composition across redraws and view 
   });
   await expect.poll(() => grid.evaluate((el) => el.scrollTop)).toBe(960);
   const input = box.getByRole("textbox", { name: "시험 입력" });
+  await call(e, "lock", true);
   await call(e, "databaseInput");
   await input.focus();
   await ime.type("한", { finish: false });
@@ -255,7 +266,8 @@ test("a database keeps the host, scroll and composition across redraws and view 
   await expect(input).toBeFocused();
   const next = "바깥\n\n" + text;
   await e.outside(next);
-  expect((await e.read()).text).toBe(text);
+  await expect.poll(() => call(e, "storedText")).toBe(next);
+  expect(await e.read()).toMatchObject({ text, starts: 1, ends: 0 });
   await ime.commit();
   await expect.poll(async () => (await e.read()).text).toBe(next);
   await expect(input).toHaveValue("한");
@@ -263,7 +275,7 @@ test("a database keeps the host, scroll and composition across redraws and view 
   const done = await e.read();
   expect(done.starts).toBe(done.ends);
   expect(done.starts).toBe(pending.starts);
-  expect(await call(e, "databaseHistory")).toBe(true);
+  expect(done.ends).toBe(1);
   const choose = (name: string) => page.getByRole("button", { name, exact: true }).click();
   for (const name of ["읽기", "편집"]) {
     await choose(name);
@@ -297,6 +309,8 @@ test("a database resizes, stays usable when locked and shows matches only in sou
   expect(await call(e, "marked")).toBe(before + database + "\n¦아래");
   await page.keyboard.press("ArrowUp");
   await expect(box.getByRole("tab", { name: "전체" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  expect(await call(e, "marked")).toBe("위¦\n" + database + after);
   await call(e, "lock", false);
   await box.getByRole("tab", { name: "전체" }).click();
   await expect(cell).toBeVisible();
@@ -309,7 +323,10 @@ test("a database resizes, stays usable when locked and shows matches only in sou
   await expect(box).toHaveAttribute("data-found", "");
   await expect(box.getByText("찾은 글이 정의 안에 있습니다.")).toBeVisible();
   await expect(box).not.toContainText('{"id":"ops"}');
-  await box.getByRole("button", { name: "원문에서 보기" }).click();
+  await call(e, "reverseMatch");
+  await page.keyboard.press("Tab");
+  await expect(box.getByRole("button", { name: "원문에서 보기" })).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: "원문", exact: true })).toHaveAttribute("aria-pressed", "true");
   expect(await call(e, "marked")).toContain("¦ops¦");
 });
