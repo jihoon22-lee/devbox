@@ -18,8 +18,8 @@ export type TextLink = NoteLink | { kind: "web"; href: string } | { kind: "devbo
 interface Written {
   from: number;
   to: number;
-  /** The text that stands for it. */
-  text: string;
+  /** What the screen shows for it, when that is what is written: other texts have marks in them that are hidden. */
+  text?: string;
   href?: string;
   /** Without `href`: the name of a reference definition that gives it. */
   label?: string;
@@ -48,22 +48,23 @@ const read = (state: EditorState, node: SyntaxNode): Written | undefined => {
   if (name === "WikiLink") {
     const label = state.sliceDoc(from + 2, to - 2);
     const [wiki = "", alias] = label.split(/\|(.*)/s, 2);
-    return { from, to, text: alias?.trim() || wiki, label, wiki };
+    return { from, to, text: alias?.trim() ? undefined : wiki, label, wiki };
   }
   const slice = (part: SyntaxNode) => state.sliceDoc(part.from, part.to);
   if (name === "URL" && isBare(node)) {
     const href = slice(node);
-    return /^https?:/i.test(href) ? { from, to, text: href, href } : undefined;
+    // With a hidden mark in it, what follows up to the next blank looks like a part of the address.
+    const goesOn = /^\S*[\\*_~`[]/.test(state.sliceDoc(to, to + 300));
+    return /^https?:/i.test(href) ? { from, to, text: goesOn ? undefined : href, href } : undefined;
   }
   const [opening, closing] = node.getChildren("LinkMark");
   if (name !== "Link" || !opening || !closing) return undefined;
-  const text = state.sliceDoc(opening.to, closing.from);
   const url = addressOf(node);
-  if (url) return { from, to, text, href: plain(slice(url)) };
+  if (url) return { from, to, href: plain(slice(url)) };
   const reference = node.getChild("LinkLabel");
-  const label = (reference && slice(reference).slice(1, -1).trim()) || text;
+  const label = (reference && slice(reference).slice(1, -1).trim()) || state.sliceDoc(opening.to, closing.from);
   // `[^1]` is a footnote.
-  return label.startsWith("^") ? undefined : { from, to, text, label };
+  return label.startsWith("^") ? undefined : { from, to, label };
 };
 
 /**
@@ -86,7 +87,7 @@ function written(state: EditorState, pos: number, side: -1 | 1): Written | undef
 
 const nameOf = (label: string) => label.trim().replace(/\s+/g, " ").toLowerCase();
 
-/** What the note defines `label` to be (`[label]: …`). Goes through the whole note, so never at each key. */
+/** What the note defines `label` to be (`[label]: …`). Goes through the whole note: only for a move or a press. */
 function defined(state: EditorState, label: string): string | undefined {
   const wanted = nameOf(label);
   let from = 0;
@@ -108,9 +109,25 @@ function defined(state: EditorState, label: string): string | undefined {
 
 const openable = (link: NoteLink) => (followable(link) ? link : null);
 
+/** The name of the host, with what stands in front of it and its port. */
+const AUTHORITY = /^https?:\/\/([^/?#]*)/i;
+/** The web address `href`. When the browser goes to another host than it looks like, as the browser reads it. */
+function web(href: string): TextLink | null {
+  let url: URL;
+  try {
+    url = new URL(href);
+  } catch {
+    return null;
+  }
+  // Compared at its place: the path may name the host as well. A `\` is a `/` for the browser, and characters
+  // that are not seen can turn the others around.
+  const looks = `@${AUTHORITY.exec(href)?.[1]}`.endsWith(`@${url.host}`) && !/[\\\p{C}]/u.test(href);
+  return { kind: "web", href: looks ? href : url.href };
+}
+
 /** Where an address leads; null when it is nothing that can be opened. */
 function address(href: string): TextLink | null {
-  if (/^https?:\/\//i.test(href)) return { kind: "web", href };
+  if (AUTHORITY.test(href)) return web(href);
   const devbox = readDevboxLink(href);
   return devbox ? { kind: "devbox", link: devbox } : openable({ kind: "md", href });
 }
@@ -126,8 +143,7 @@ interface Found {
   from: number;
   to: number;
   link: TextLink;
-  /** The text that stands for it. */
-  text: string;
+  text?: string;
 }
 /** The link that `pos` touches, first the one on its `side`. */
 export function linkAt(state: EditorState, pos: number, side: -1 | 1 = -1): Found | null {
@@ -140,6 +156,13 @@ const SHOWN = 120;
 function shown(link: TextLink): string {
   if (link.kind === "wiki") return link.target.trim();
   return link.kind === "devbox" ? devboxHref(link.link) : link.href;
+}
+/** What the bubble says. Where a web address goes is at the end of its host, so that is not what is cut. */
+function said(link: TextLink): string {
+  const text = shown(link);
+  if (text.length <= SHOWN) return text;
+  const [host = ""] = (link.kind === "web" && AUTHORITY.exec(text)) || [];
+  return host.length < SHOWN ? `${text.slice(0, SHOWN - 1)}…` : `…${host.slice(2 - SHOWN)}…`;
 }
 /** The same for two links that lead to the same. */
 const leadsTo = (link: TextLink | null) => (link ? `${link.kind} ${shown(link)}` : "");
@@ -154,8 +177,7 @@ function draw(view: EditorView, link: TextLink): TooltipView {
   const dom = document.createElement("div");
   dom.className = "cm-note-bubble";
   const target = document.createElement("span");
-  const text = shown(link);
-  target.textContent = text.length > SHOWN ? `${text.slice(0, SHOWN - 1)}…` : text;
+  target.textContent = said(link);
   const open = document.createElement("button");
   open.type = "button";
   open.textContent = "열기";
@@ -230,8 +252,8 @@ function pointing(
   return { text, leads, label, tip: { pos, above: false, create: bubble((view) => draw(view, link)) } };
 }
 
-/** `typed`: the text has changed, so this runs at each key and must not go through the whole note. */
-function opening(state: EditorState, before: Opening, typed: boolean): Opening {
+/** `search`: the cursor has moved. A key or a new tree comes often and must not go through the whole note. */
+function opening(state: EditorState, before: Opening, search: boolean): Opening {
   const { main, ranges } = state.selection;
   const cursor = ranges.length === 1 && main.empty && state.field(placed, false) !== false;
   const found = cursor && written(state, main.head, -1);
@@ -241,7 +263,7 @@ function opening(state: EditorState, before: Opening, typed: boolean): Opening {
   const tip = before.tip && before.tip.pos !== pos ? { ...before.tip, pos } : before.tip;
   if (text === before.text) return before.tip === tip ? before : { ...before, tip };
   // The next move of the cursor looks for the definition.
-  if (href === undefined && wiki === undefined && typed)
+  if (href === undefined && wiki === undefined && !search)
     return tip && before.label === label ? { ...before, text, tip } : NONE;
   // Whether a wiki link has a definition is asked when it is pressed.
   const link = target(state, wiki === undefined ? found : { ...found, label: undefined });
@@ -249,12 +271,12 @@ function opening(state: EditorState, before: Opening, typed: boolean): Opening {
 }
 
 const bubbles = field<Opening>({
-  create: (state) => opening(state, NONE, false),
+  create: (state) => opening(state, NONE, true),
   update(value, tr) {
     if (tr.isUserEvent("input.type.compose")) return HELD;
     const parsed = syntaxTree(tr.state) !== syntaxTree(tr.startState);
     const same = !tr.docChanged && !tr.selection && !asks(tr) && (!parsed || value === HELD);
-    let now = same ? value : opening(tr.state, value, tr.docChanged);
+    let now = same ? value : opening(tr.state, value, !tr.docChanged && (!!tr.selection || asks(tr)));
     for (const effect of tr.effects) {
       if (!effect.is(resolved)) continue;
       const found = written(tr.state, tr.newSelection.main.head, -1);
@@ -283,7 +305,7 @@ function under(view: EditorView, event: MouseEvent): (Found & { at: number }) | 
 
 /** Whether the screen says where the link leads: its own text, or the bubble under it. */
 function told(view: EditorView, { link, text, to }: Found): boolean {
-  if (text.trim() === shown(link)) return true;
+  if (text?.trim() === shown(link)) return true;
   const { leads, tip, covered } = view.state.field(bubbles);
   return !!tip && tip.pos === to && !covered && leads === leadsTo(link) && view.dom.contains(view.root.activeElement);
 }

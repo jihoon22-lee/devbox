@@ -124,6 +124,29 @@ test.each<[string, string, unknown]>([
   ["the mark of a footnote", "글[^1¦]\n\n[^1]: https://e.com", null],
   ["a reference without a definition", "배열[0¦][1]", null],
   ["words in brackets", "[중¦요] 공지", null],
+  // Written as the browser reads it, when that is not what it looks like.
+  ...(
+    [
+      ["https://bank.co\\\\.kr/a", "https://bank.co/.kr/a"],
+      ["https://e.com/a\\b", "https://e.com/a/b"],
+      ["https://e.com/a", "https://e.com/a"],
+      ["https://a.kr@e.com/a", "https://a.kr@e.com/a"],
+      ["https://한글.kr/a", "https://xn--bj0bj06e.kr/a"],
+      ["https://e&#173;vil.com/evil.com", "https://evil.com/evil.com"],
+      ["https:///e.com/a", "https://e.com/a"],
+      ["https://a.kr\u202e@e.com/a", "https://a.kr%E2%80%AE@e.com/a"],
+    ] as const
+  ).map(([href, opens]): [string, string, unknown] => [
+    `the web address ${href}`,
+    `[글¦](${href})`,
+    [`[글](${href})`, { kind: "web", href: opens }],
+  ]),
+  ["a web address that is none", "[글¦](https://e.com:99999/)", null],
+  [
+    "one in angle brackets with a backslash",
+    "<https://bank.co\\.k¦r/a>",
+    ["https://bank.co\\.kr/a", { kind: "web", href: "https://bank.co/.kr/a" }],
+  ],
   ["another file", "[글¦](a.pdf)", null],
   ["another scheme", "[글¦](mailto:a@e.md)", null],
   ["a wiki link of code", "`[[노¦트]]`", null],
@@ -178,6 +201,24 @@ describe("the bubble", () => {
     expect(tip(after(moved, { changes: { from: 2, insert: "씨" } }))?.create).toBe(tip(moved)?.create);
     expect(lines).not.toHaveBeenCalled();
     lines.mockRestore();
+  });
+
+  test("a new tree alone does not look for a definition; the next move of the cursor does", () => {
+    const before = "글\n\n".repeat(4000);
+    const doc = `${before}[글][a]\n\n[a]: b.md`;
+    const at = before.length + 2;
+    const early = EditorState.create({ doc, extensions: [language, placed, links] });
+    const there = after(early, { selection: { anchor: at } });
+    expect(tip(there)).toBeNull();
+    ensureSyntaxTree(there, doc.length, 5000);
+    const lines = vi.spyOn(Text.prototype, "iterLines");
+    const read = after(there, {});
+    expect(linkAt(read, at)).not.toBeNull();
+    lines.mockClear();
+    expect(tip(after(there, {}))).toBeNull();
+    expect(lines).not.toHaveBeenCalled();
+    lines.mockRestore();
+    expect(tip(after(read, { selection: { anchor: at + 1 } }))).not.toBeNull();
   });
 
   test("goes while a word is composed and comes back when that is over", () => {
@@ -297,6 +338,19 @@ describe("on the screen", () => {
   test.each<[string, number, string, TextLink]>([
     ["[글](a.md) 뒤", 9, "a.md", { kind: "md", href: "a.md" }],
     ["[https://e.com](https://e.org) 뒤", 30, "https://e.org", { kind: "web", href: "https://e.org" }],
+    // What the text of a link looks like is not how it is written: its marks are hidden.
+    ["[https://e.com](https://e.com) 뒤", 30, "https://e.com", { kind: "web", href: "https://e.com" }],
+    [
+      "[https://bank.co\\.kr/a](https://bank.co\\\\.kr/a) 뒤",
+      47,
+      "https://bank.co/.kr/a",
+      { kind: "web", href: "https://bank.co/.kr/a" },
+    ],
+    // The backslash is hidden, so the rest looks like a part of the address.
+    ["https://bank.co\\.kr/a 뒤", 15, "https://bank.co", { kind: "web", href: "https://bank.co" }],
+    ["https://bank.co.**kr** 뒤", 15, "https://bank.co", { kind: "web", href: "https://bank.co" }],
+    ["https://bank.co[.kr](a.md) 뒤", 15, "https://bank.co", { kind: "web", href: "https://bank.co" }],
+    ["https://e.com/a\\b 뒤", 17, "https://e.com/a/b", { kind: "web", href: "https://e.com/a/b" }],
     ["[[노트|이름]] 뒤", 9, "노트", { kind: "wiki", target: "노트" }],
     ["[[1]] 뒤\n\n[1]: a.md", 5, "a.md", { kind: "md", href: "a.md" }],
   ])("a press with Ctrl on %s shows where it leads, and the next one opens it", (note, length, says, link) => {
@@ -353,6 +407,14 @@ describe("on the screen", () => {
     expect(text?.endsWith("…")).toBe(true);
     button?.click();
     expect(follow).toHaveBeenCalledWith({ kind: "web", href });
+  });
+
+  test("where a web address goes is never what is cut", () => {
+    const long = "a".repeat(200);
+    const { text } = open(`[글¦](https://bank.kr-${long}@evil.com/${long})`);
+    expect(text).toHaveLength(120);
+    expect(text).toMatch(/^…a+@evil\.com…$/);
+    expect(open(`[글¦](https://e.com/${long}@evil.com)`).text).toMatch(/^https:\/\/e\.com\/a+…$/);
   });
 
   test("the target is text, never markup", () => {

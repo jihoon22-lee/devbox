@@ -115,8 +115,8 @@ const html = text("html");
 const HEADING = /^(ATX|Setext)Heading([1-6])$/;
 const HTML_BLOCK = /^(HTMLBlock|CommentBlock|ProcessingInstructionBlock)$/;
 const HTML_INLINE = /^(HTMLTag|Comment|ProcessingInstruction)$/;
-/** The lines the app itself writes into notes, which say nothing to who reads them. */
-const APP_LINE = /^\s*<!-- \/?devbox:(insert|api-response|summary)\b(?:(?!-->).)*-->\s*$/;
+/** The lines the app itself writes into notes, which say nothing to who reads them. `--!>` ends a comment too. */
+const APP_LINE = /^\s*<!-- \/?devbox:(insert|api-response|summary)\b(?:(?!--!?>).)*-->\s*$/;
 /** A character that is seen when it stands alone. The marks inside a link's text may be hidden themselves. */
 const SEEN = /[^\s\p{C}\p{Default_Ignorable_Code_Point}\u2800*_~`\\[\]]/u;
 const CALLOUT = /^>[ \t]*\[![^\]\s]+\]/;

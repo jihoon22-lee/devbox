@@ -135,6 +135,11 @@ test.each([
     "글¦\n\n<!-- devbox:insert a --> 비밀번호는 1234 <!-- b -->\n\n<!-- devbox:insert a --> 글 <!-- /devbox:insert -->",
     "글\n\n<!-- devbox:insert a --> 비밀번호는 1234 <!-- b -->\n\n<!-- devbox:insert a --> 글 <!-- /devbox:insert -->",
   ],
+  [
+    "a comment that ended before",
+    "글¦\n\n<!-- devbox:insert a --!> 비밀번호는 1234 -->",
+    "글\n\n<!-- devbox:insert a --!> 비밀번호는 1234 -->",
+  ],
   ["front matter", "---\n# a: **1**\n---\n# 제목", "---\n# a: **1**\n---\n제목"],
 ])("%s", (_, marked, text) => {
   expect(seen(marked)).toBe(text);
