@@ -1,5 +1,5 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { LogSource } from "../../rpc/gen/rpc";
 import { useTopicInvalidation } from "../../rpc/query";
 import { RpcProvider } from "../../rpc/RpcProvider";
@@ -8,7 +8,7 @@ import { resetWorkbench } from "../../workbench/store";
 import { renderSection } from "../../workbench/test-area";
 import { ProjectWire } from "../projects/test-wire";
 import { LogSources } from "./LogSources";
-import { RunWire, runFixture } from "./test-wire";
+import { RunWire, runFixture, serviceDefinition } from "./test-wire";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -34,6 +34,7 @@ const newer = { ...runFixture, id: "new-run", defId: "worker" };
 
 async function setup(projectId?: string, shared = true) {
   const wire = new RunWire();
+  wire.runs = [];
   wire.history = [runFixture];
   const onAdd = vi.fn();
   let qc!: QueryClient;
@@ -268,4 +269,128 @@ test("a form opened before the eighth source is added still respects the limit",
   fireEvent.submit(submit().form!);
   expect(onAdd).not.toHaveBeenCalled();
   expect(submit()).toBeDisabled();
+});
+
+const live = { ...runFixture, id: "old-live", defId: "server", startedMs: 0 };
+const recent = Array.from({ length: 30 }, (_, i) => ({
+  ...runFixture,
+  id: `done-${i}`,
+  defId: "job",
+  state: "exited" as const,
+  startedMs: 1000 - i,
+}));
+const offered = () =>
+  within(screen.getByLabelText("실행 선택"))
+    .getAllByRole<HTMLOptionElement>("option")
+    .map((option) => option.value)
+    .filter(Boolean);
+
+test("실행 중인 것이 먼저이고 그 정의의 다른 실행도 고르며 예약 행은 없다", async () => {
+  const wire = new RunWire();
+  // One service row with its second live run in `others`, and a schedule row without a run.
+  wire.defs = [
+    { source: "thisPc", def: { ...serviceDefinition.def, id: "server" } as typeof serviceDefinition.def },
+    {
+      source: "thisPc",
+      def: { kind: "schedule", id: "nightly", task: "job", cron: "0 0 * * *", tz: null, missed: "skip" },
+    },
+  ];
+  wire.runs = [live, { ...live, id: "other-live" }];
+  wire.history = Array.from({ length: 200 }, (_, i) => ({ ...recent[0]!, id: `done-${i}`, startedMs: 1000 - i }));
+  const onAdd = vi.fn();
+  render(
+    <RpcProvider client={wire.client}>
+      <LogSources sources={[]} onAdd={onAdd} onRemove={vi.fn()} />
+    </RpcProvider>,
+  );
+  await advance(5000);
+  expect(wire.requests("runtime.overview")).toHaveLength(0);
+  expect(wire.requests("runtime.runs")).toHaveLength(0);
+  toggle();
+  await advance();
+  expect(wire.request("runtime.overview").params).toEqual({
+    scope: { kind: "all" },
+    text: null,
+    kinds: [],
+    states: ["live"],
+    cursor: null,
+  });
+  expect(offered().slice(0, 3)).toEqual(["old-live", "other-live", "done-0"]);
+  expect(offered()).toHaveLength(32);
+  change("실행 선택", "old-live");
+  fireEvent.click(submit());
+  expect(onAdd).toHaveBeenCalledExactlyOnceWith({ kind: "run", runId: "old-live" });
+});
+
+test("전체에서는 프로젝트 이름을 함께 적는다", async () => {
+  const wire = new RunWire();
+  wire.projects = [{ id: "p", name: "gamma", path: "/fixture/p", favorite: false, addedMs: 1 }];
+  wire.history = [runFixture];
+  render(
+    <RpcProvider client={wire.client}>
+      <LogSources sources={[]} onAdd={vi.fn()} onRemove={vi.fn()} />
+    </RpcProvider>,
+  );
+  await advance();
+  toggle();
+  await advance();
+  expect(offered()).toEqual([runFixture.id]);
+  expect(screen.getByRole("option", { name: /^gamma · web · / })).toBeVisible();
+});
+
+test.each([
+  ["runtime.overview", "실행 중인 것을 읽지 못했습니다.", "최근 실행을 읽지 못했습니다."],
+  ["runtime.runs", "최근 실행을 읽지 못했습니다.", "실행 중인 것을 읽지 못했습니다."],
+])("%s 만 실패해도 나머지는 고를 수 있다", async (method, shown, hidden) => {
+  const wire = new RunWire();
+  wire.runs = [live];
+  wire.history = recent;
+  wire.holdOverview = true;
+  if (method === "runtime.runs") wire.historyFails = true;
+  render(
+    <RpcProvider client={wire.client}>
+      <LogSources sources={[]} onAdd={vi.fn()} onRemove={vi.fn()} />
+    </RpcProvider>,
+  );
+  await advance();
+  toggle();
+  await advance();
+  expect(screen.queryByText("실행 중인 것을 읽지 못했습니다.")).toBeNull();
+  if (method === "runtime.overview") act(() => wire.reject(method, "internal"));
+  else
+    act(() =>
+      wire.reply(
+        "runtime.overview",
+        wire.overview({ scope: { kind: "all" }, text: null, kinds: [], states: ["live"], cursor: null }),
+      ),
+    );
+  await advance();
+  expect(screen.getByText(shown)).toBeVisible();
+  expect(screen.queryByText(hidden)).toBeNull();
+  expect(offered()[0]).toBe(method === "runtime.overview" ? "done-0" : "old-live");
+  expect(screen.getByLabelText("소스 경로 또는 ID")).toBeEnabled();
+});
+
+test("숨긴 창에서는 고르기가 열려 있어도 읽지 않고 다시 보이면 한 번 읽는다", async () => {
+  let hidden = false;
+  vi.spyOn(document, "visibilityState", "get").mockImplementation(() => (hidden ? "hidden" : "visible"));
+  const show = async (value: boolean) => {
+    await act(async () => {
+      hidden = !value;
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await advance();
+  };
+  const { wire } = await setup("p");
+  await advance(5000);
+  const reads = () => ["runtime.runs", "runtime.overview"].map((method) => wire.requests(method).length);
+  const before = reads();
+  await show(false);
+  act(() => wire.changed("2"));
+  await advance(5000);
+  expect(reads()).toEqual(before);
+  await show(true);
+  await advance(5000);
+  expect(reads()).toEqual(before.map((count) => count + 1));
+  vi.restoreAllMocks();
 });

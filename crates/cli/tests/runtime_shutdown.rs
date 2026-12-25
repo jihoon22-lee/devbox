@@ -52,6 +52,7 @@ impl Fixture {
                     depends_on: dependencies,
                     ..Default::default()
                 }),
+                expect: None,
                 save_to: SaveTo::Project,
             }))
             .await
@@ -64,6 +65,7 @@ impl Fixture {
             project_id: Some(self.project.clone()),
             agent_id: None,
             limit: 100,
+            ..Default::default()
         }))
         .await
         .expect("fixture result")
@@ -130,6 +132,7 @@ async fn shutdown_pending(refresh: bool, service: bool) {
                 ready_timeout_sec: 600,
                 ..Default::default()
             }),
+            expect: None,
             save_to: SaveTo::Project,
         }))
         .await

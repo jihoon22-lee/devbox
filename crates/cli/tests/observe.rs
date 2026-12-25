@@ -11,6 +11,10 @@ use devbox_protocol::{
 use std::{sync::Arc, time::Duration};
 use support::bounded;
 
+const NOW: PortListQuery = PortListQuery {
+    containers: ContainerFreshness::Now,
+};
+
 struct Fixture {
     daemon: support::TestDaemon,
     client: Client,
@@ -32,8 +36,9 @@ impl Fixture {
                 "#!/bin/sh\nprintf '%s' \"$$\" > \"$0.pid\"\nexec /bin/sleep 60\n",
             );
         }
-        Arc::get_mut(&mut services).expect("fixture value").observe =
-            Arc::new(ObserveService::new(docker));
+        let fixture = Arc::get_mut(&mut services).expect("fixture value");
+        fixture.containers = devbox_runtime::DockerContainers::new(docker.clone());
+        fixture.observe = Arc::new(ObserveService::new(docker));
         let listener = tokio::net::UnixListener::bind(&daemon.socket).expect("fixture result");
         let cancel = tokio_util::sync::CancellationToken::new();
         let task = tokio::spawn(daemon::server::serve(listener, services, cancel.clone()));
@@ -64,9 +69,10 @@ async fn typed_observe_routes_report_owned_listener_process_system_and_guard_kil
     let f = Fixture::start().await;
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("fixture result");
     let port = listener.local_addr().expect("fixture result").port();
-    let rows = bounded(f.client.call::<ObservePorts>(&ObserveQuery {}))
+    let rows = bounded(f.client.call::<ObservePortList>(&NOW))
         .await
-        .expect("fixture result");
+        .expect("fixture result")
+        .items;
     let owned = rows
         .iter()
         .find(|p| p.port == port && p.pid == Some(std::process::id()))
@@ -165,7 +171,7 @@ async fn production_readiness_rejects_unrelated_listener_and_accepts_its_owner()
 #[tokio::test]
 async fn unavailable_docker_does_not_block_other_rpc_and_is_reaped() {
     let f = Fixture::with_slow_docker(true).await;
-    let query = f.client.call::<ObservePorts>(&ObserveQuery {});
+    let query = f.client.call::<ObservePortList>(&NOW);
     tokio::pin!(query);
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("fixture result");
     let port = listener.local_addr().expect("fixture result").port();
@@ -187,10 +193,11 @@ async fn unavailable_docker_does_not_block_other_rpc_and_is_reaped() {
     .await
     .expect("fixture result")
     .expect("fixture result");
-    let rows = tokio::time::timeout(Duration::from_secs(3), &mut query)
+    let rows = tokio::time::timeout(Duration::from_secs(5), &mut query)
         .await
         .expect("fixture result")
-        .expect("fixture result");
+        .expect("fixture result")
+        .items;
     assert!(rows.iter().any(|p| p.port == port));
     let pid = std::fs::read_to_string(marker).expect("fixture result");
     assert!(

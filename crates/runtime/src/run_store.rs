@@ -1,4 +1,4 @@
-use crate::{RestartPolicy, Run};
+use crate::{RestartPolicy, Run, run_index};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
@@ -29,7 +29,7 @@ pub(crate) struct StoredRun {
     pub start_limit_notified: bool,
 }
 
-fn decode(text: String) -> rusqlite::Result<StoredRun> {
+pub(crate) fn decode(text: String) -> rusqlite::Result<StoredRun> {
     let mut stored: StoredRun = serde_json::from_str(&text).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
     })?;
@@ -43,29 +43,6 @@ pub(crate) fn get(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<Option<Sto
         decode(r.get(0)?)
     })
     .optional()
-}
-pub(crate) fn list(
-    tx: &Transaction<'_>,
-    project: Option<&str>,
-    agent_id: Option<&str>,
-    limit: u32,
-) -> rusqlite::Result<Vec<StoredRun>> {
-    // The badge asks for one agent in one project. An optional-OR predicate forces
-    // SQLite to scan and sort every project instead of using runtime_runs_project.
-    let scope = if project.is_some() {
-        "project_id=?1"
-    } else {
-        "?1 IS NULL"
-    };
-    let query = format!(
-        "SELECT body FROM runtime_runs \
-         WHERE {scope} \
-           AND (?2 IS NULL OR (json_extract(body,'$.run.kind')='agentTest' AND COALESCE(json_extract(body,'$.run.agentId'), json_extract(body,'$.worktree'))=?2)) \
-         ORDER BY started_ms DESC,id LIMIT ?3"
-    );
-    tx.prepare(&query)?
-        .query_map(params![project, agent_id, limit], |r| decode(r.get(0)?))?
-        .collect()
 }
 pub(crate) fn put(tx: &Transaction<'_>, value: &StoredRun) -> rusqlite::Result<()> {
     let body = serde_json::to_string(value)
@@ -83,12 +60,34 @@ pub(crate) fn put(tx: &Transaction<'_>, value: &StoredRun) -> rusqlite::Result<(
     Ok(())
 }
 
+/// Isolate a bad body from its neighbours. Never log a decode error: it may quote the body.
+pub(crate) fn readable(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<StoredRun>> {
+    let id: String = row.get("id")?;
+    let run = row
+        .get("body")
+        .and_then(decode)
+        .ok()
+        .filter(|s| s.run.id == id);
+    if run.is_none() {
+        unreadable(&id);
+    }
+    Ok(run)
+}
+fn unreadable(id: &str) {
+    tracing::warn!(run_id = id, unreadable = 1, "unreadable run record skipped");
+}
+
 pub(crate) fn problem_history(
     tx: &Transaction<'_>,
     project: &str,
 ) -> rusqlite::Result<Vec<StoredRun>> {
-    tx.prepare("SELECT body FROM runtime_runs WHERE project_id=?1 AND json_extract(body,'$.run.state') NOT IN ('starting','running','restarting') ORDER BY started_ms DESC,id LIMIT 129")?
-        .query_map([project],|r|decode(r.get(0)?))?.collect()
+    tx.prepare(
+        "SELECT id,body FROM runtime_runs WHERE project_id=?1 AND live=0 ORDER BY started_ms DESC,id",
+    )?
+    .query_map([project],readable)?
+    .filter_map(Result::transpose)
+    .take(129)
+    .collect()
 }
 
 /// Live service runs of the whole project, or of one definition identity
@@ -100,8 +99,9 @@ pub(crate) fn live_services(
     identity: Option<(Option<&str>, &str)>,
 ) -> rusqlite::Result<Vec<StoredRun>> {
     let (worktree, definition) = identity.unzip();
-    tx.prepare("SELECT body FROM runtime_runs WHERE project_id=?1 AND (?2 IS NULL OR (json_extract(body,'$.run.defId')=?2 AND json_extract(body,'$.worktree') IS ?3)) AND json_extract(body,'$.run.kind')='service' AND json_extract(body,'$.run.state') IN ('starting','running','restarting') ORDER BY json_extract(body,'$.run.ready') DESC,started_ms DESC,id")?
-        .query_map(params![project, definition, worktree.flatten()], |r| decode(r.get(0)?))?
+    tx.prepare(run_index::LIVE_SERVICES)?
+        .query_map(params![project, definition, worktree.flatten()], readable)?
+        .filter_map(Result::transpose)
         .collect()
 }
 
@@ -111,24 +111,49 @@ pub(crate) fn representative(
     project: &str,
     definition: &str,
 ) -> rusqlite::Result<Option<StoredRun>> {
-    tx.query_row("SELECT body FROM runtime_runs WHERE project_id=?1 AND json_extract(body,'$.run.defId')=?2 AND json_extract(body,'$.run.kind')!='agentTest' ORDER BY (json_extract(body,'$.run.state') IN ('starting','running','restarting')) DESC,started_ms DESC,id LIMIT 1",
-        params![project, definition], |row| decode(row.get(0)?)).optional()
+    match find(tx, run_index::REPRESENTATIVE_LIVE, project, definition)? {
+        Some(run) => Ok(Some(run)),
+        None => newest(tx, project, definition),
+    }
+}
+
+/// The newest run of one definition, live or not.
+pub(crate) fn newest(
+    tx: &Transaction<'_>,
+    project: &str,
+    definition: &str,
+) -> rusqlite::Result<Option<StoredRun>> {
+    find(tx, run_index::REPRESENTATIVE_NEWEST, project, definition)
+}
+
+fn find(
+    tx: &Transaction<'_>,
+    query: &str,
+    project: &str,
+    definition: &str,
+) -> rusqlite::Result<Option<StoredRun>> {
+    tx.prepare_cached(query)?
+        .query_map(params![project, definition], readable)?
+        .find_map(Result::transpose)
+        .transpose()
+}
+
+/// Every live run of every project, newest first.
+pub(crate) fn live_runs(tx: &Transaction<'_>) -> rusqlite::Result<Vec<StoredRun>> {
+    tx.prepare(run_index::LIVE_RUNS)?
+        .query_map([], readable)?
+        .filter_map(Result::transpose)
+        .collect()
 }
 
 pub(crate) fn has_live_services(tx: &Transaction<'_>) -> rusqlite::Result<bool> {
-    tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE json_extract(body,'$.run.kind')='service' AND json_extract(body,'$.run.state') IN ('starting','running','restarting'))",
-        [],
-        |row| row.get(0),
-    )
+    tx.query_row(run_index::HAS_LIVE_SERVICES, [], |row| row.get(0))
 }
 
 pub(crate) fn live_service_ids(tx: &Transaction<'_>) -> rusqlite::Result<Vec<String>> {
-    tx.prepare(
-        "SELECT id FROM runtime_runs WHERE json_extract(body,'$.run.kind')='service' AND json_extract(body,'$.run.state') IN ('starting','running','restarting') ORDER BY started_ms DESC,id",
-    )?
-    .query_map([], |row| row.get(0))?
-    .collect()
+    tx.prepare(run_index::LIVE_SERVICE_IDS)?
+        .query_map([], |row| row.get(0))?
+        .collect()
 }
 
 pub(crate) fn has_any(tx: &Transaction<'_>) -> rusqlite::Result<bool> {
@@ -143,24 +168,29 @@ pub(crate) fn reconcile_candidate_ids(
     loaded_units: &std::collections::HashSet<String>,
 ) -> rusqlite::Result<Vec<String>> {
     let mut stmt = tx.prepare(
-        "SELECT id, json_extract(body,'$.run.state'), json_extract(body,'$.run.unit') FROM runtime_runs ORDER BY started_ms DESC,id",
+        "SELECT id,live,CASE WHEN json_valid(body) THEN json_extract(body,'$.run.unit') END FROM runtime_runs ORDER BY started_ms DESC,id",
     )?;
-    let rows = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, Option<String>>(1)?,
-            row.get::<_, Option<String>>(2)?,
-        ))
-    })?;
+    let mut rows = stmt.query([])?;
     let mut ids = Vec::new();
-    for row in rows {
-        let (id, state, unit) = row?;
-        let live = matches!(
-            state.as_deref(),
-            Some("starting" | "running" | "restarting")
-        );
-        if live || unit.as_deref().is_some_and(|u| loaded_units.contains(u)) {
-            ids.push(id);
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let (Ok(live), Ok(unit)) = (row.get::<_, bool>(1), row.get::<_, String>(2)) else {
+            unreadable(&id);
+            continue;
+        };
+        if live || loaded_units.contains(&unit) {
+            // Decode candidates only, not the entire history. A structurally
+            // incomplete JSON object must not reach reconcile_one either.
+            if tx
+                .query_row(
+                    "SELECT id,body FROM runtime_runs WHERE id=?1",
+                    [&id],
+                    readable,
+                )?
+                .is_some()
+            {
+                ids.push(id);
+            }
         }
     }
     Ok(ids)

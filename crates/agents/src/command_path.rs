@@ -23,14 +23,14 @@ use std::{
 use tokio::{process::Command, time::Instant};
 
 /// The interactive shell gets this long, and at most this much of its output is read.
-const SHELL_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const SHELL_TIMEOUT: Duration = Duration::from_secs(5);
 const OUTPUT_LIMIT: usize = 64 * 1024;
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long [`LookupCache::resolve`] reuses a lookup the shell answered, found or not. Each
 /// environment check looks again with [`LookupCache::refresh`], and a lookup the shell did not
 /// answer is never kept.
 const CACHE_FOR: Duration = Duration::from_secs(5 * 60);
-const MARKER: u8 = 0x1e;
+pub(crate) const MARKER: u8 = 0x1e;
 /// The program name stays `$1`; it is never part of the script.
 const SCRIPT: &str = r#"printf "\036%s\036" "$(command -v -- "$1")""#;
 /// Shell keywords and builtins: a command starting with one is shell syntax, not a program.
@@ -156,11 +156,22 @@ pub trait ShellProbe: Send + Sync {
     /// The shell's answer for `command -v -- <program>`. Nothing else of what the shell prints
     /// leaves the probe.
     fn command_v<'a>(&'a self, program: &'a str) -> BoxFuture<'a, ShellAnswer>;
+
+    /// [`ShellProbe::command_v`] for each of `programs`, in their order.
+    fn command_v_all<'a>(&'a self, programs: &'a [&'a str]) -> BoxFuture<'a, Vec<ShellAnswer>> {
+        Box::pin(futures::future::join_all(
+            programs.iter().map(|program| self.command_v(program)),
+        ))
+    }
 }
 
 impl<T: ShellProbe + ?Sized> ShellProbe for Arc<T> {
     fn command_v<'a>(&'a self, program: &'a str) -> BoxFuture<'a, ShellAnswer> {
         (**self).command_v(program)
+    }
+
+    fn command_v_all<'a>(&'a self, programs: &'a [&'a str]) -> BoxFuture<'a, Vec<ShellAnswer>> {
+        (**self).command_v_all(programs)
     }
 }
 
@@ -174,6 +185,12 @@ impl ShellProbe for InteractiveShell {
     fn command_v<'a>(&'a self, program: &'a str) -> BoxFuture<'a, ShellAnswer> {
         Box::pin(ask(probe_command(program)))
     }
+
+    /// One shell for all of them, with the same limits.
+    fn command_v_all<'a>(&'a self, programs: &'a [&'a str]) -> BoxFuture<'a, Vec<ShellAnswer>> {
+        let command = crate::shell_lookup::probe_command(programs);
+        Box::pin(crate::shell_lookup::ask(command, programs.len()))
+    }
 }
 
 /// The probe's command: an interactive (`-i`) login (`-l`) shell, like the ones the user's
@@ -185,19 +202,22 @@ fn probe_command(program: &str) -> Command {
     command
 }
 
-/// Runs the probe's command and reads its answer. Whatever environment the command has, it gets
-/// `MOTD_SHOWN` too, so a login shell leaves Ubuntu's once-a-day notice alone.
-async fn ask(mut command: Command) -> ShellAnswer {
+/// Runs the probe's command and reads its answer.
+async fn ask(command: Command) -> ShellAnswer {
+    answer(probe_output(command).await)
+}
+
+/// The stdout of a probe's command, `None` without a usable one. Whatever environment the command
+/// has, it gets `MOTD_SHOWN` too, so a login shell leaves Ubuntu's once-a-day notice alone.
+pub(crate) async fn probe_output(mut command: Command) -> Option<Vec<u8>> {
     // `/etc/profile.d/update-motd.sh` runs `update-motd` and touches `~/.motd_shown` in an
     // interactive shell unless `MOTD_SHOWN` is set: a lookup must not write to the user's home or
     // use up the notice their next terminal would show.
     command.env("MOTD_SHOWN", "devbox-probe");
     // The exit status says nothing here: the markers are the answer.
-    answer(
-        crate::bounded::run(command, SHELL_TIMEOUT, OUTPUT_LIMIT)
-            .await
-            .map(|(_, stdout)| stdout),
-    )
+    crate::bounded::run(command, SHELL_TIMEOUT, OUTPUT_LIMIT)
+        .await
+        .map(|(_, stdout)| stdout)
 }
 
 /// The answer in the shell's stdout: the value between its last two markers, passed on only
@@ -213,12 +233,16 @@ fn answer(stdout: Option<Vec<u8>>) -> ShellAnswer {
     let Some(start) = stdout[..end].iter().rposition(|&b| b == MARKER) else {
         return ShellAnswer::NoAnswer;
     };
-    let path = std::str::from_utf8(&stdout[start + 1..end])
+    ShellAnswer::Answered(named_path(&stdout[start + 1..end]))
+}
+
+/// The text between two markers, when it is an absolute path.
+pub(crate) fn named_path(value: &[u8]) -> Option<PathBuf> {
+    std::str::from_utf8(value)
         .ok()
         .filter(|text| !text.chars().any(char::is_control))
         .map(PathBuf::from)
-        .filter(|path| path.is_absolute());
-    ShellAnswer::Answered(path)
+        .filter(|path| path.is_absolute())
 }
 
 /// The program a profile command starts, when it can be found the way a shell would: a plain
@@ -286,105 +310,95 @@ impl LookupCache {
         service_path: &OsStr,
         probe: &impl ShellProbe,
     ) -> Option<ResolvedCommand> {
-        match self.cached(&(program.to_owned(), service_path.to_owned())) {
-            Some(found) => found,
-            None => self.refresh(program, service_path, probe).await,
-        }
+        self.for_start(program, service_path, probe)
+            .await
+            .ok()
+            .flatten()
     }
 
-    /// [`LookupCache::resolve`] without the cache read: looks again and, when the shell answered,
-    /// keeps the result for the next [`LookupCache::resolve`] with the same `service_path`. The
-    /// environment check looks this way, so a CLI installed since the last lookup is used by the
-    /// next task start. Without an answer the kept result stays as it was; the service `PATH`'s
-    /// result is only returned.
+    pub(crate) async fn for_start(
+        &self,
+        program: &str,
+        service_path: &OsStr,
+        probe: &impl ShellProbe,
+    ) -> Result<Option<ResolvedCommand>, crate::shell_lookup::Unseen> {
+        if let Some(found) = self
+            .cached(&(program.to_owned(), service_path.to_owned()))
+            .await
+        {
+            return Ok(found);
+        }
+        self.lookup(program, service_path, probe).await
+    }
+
+    /// Refresh through the same lookup as the doctor. Keep a usable cached
+    /// answer if the interactive shell cannot reply.
     pub async fn refresh(
         &self,
         program: &str,
         service_path: &OsStr,
         probe: &impl ShellProbe,
     ) -> Option<ResolvedCommand> {
-        let lookup = find(program, service_path, probe).await;
-        if lookup.keep {
-            self.remember(
-                (program.to_owned(), service_path.to_owned()),
-                lookup.found.clone(),
-            );
-        }
-        lookup.found
+        self.lookup(program, service_path, probe)
+            .await
+            .ok()
+            .flatten()
     }
 }
 
-/// The first executable `program` in the absolute folders of `path`, as a shell finds it.
+/// The first executable in the absolute folders of the service PATH.
 pub fn search_path(program: &str, path: &OsStr) -> Option<PathBuf> {
     if program.is_empty() || program.contains('/') {
         return None;
     }
     std::env::split_paths(path)
         .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(program))
-        .find(|candidate| executable(candidate))
+        .find_map(|dir| usable(&dir.join(program)).ok().flatten())
 }
 
-/// One lookup's result, and whether it may be kept.
-struct Lookup {
-    found: Option<ResolvedCommand>,
-    /// `false` when the interactive shell gave no answer and the service `PATH` stood in for it:
-    /// that result is for this lookup only.
-    keep: bool,
-}
-
-async fn find(program: &str, service_path: &OsStr, probe: &impl ShellProbe) -> Lookup {
-    let found = |program, source| ResolvedCommand {
+fn found(program: PathBuf, source: CommandSource) -> ResolvedCommand {
+    ResolvedCommand {
         program,
         source,
         version: None,
-    };
-    if program.is_empty() || program.chars().any(char::is_control) {
-        return Lookup {
-            found: None,
-            keep: true,
-        };
     }
-    if program.contains('/') {
-        return Lookup {
-            found: usable(Path::new(program)).map(|path| found(path, CommandSource::ServicePath)),
-            keep: true,
-        };
-    }
-    let answer = tokio::time::timeout(SHELL_TIMEOUT, probe.command_v(program))
-        .await
-        .unwrap_or(ShellAnswer::NoAnswer);
-    let (shell, keep) = match answer {
-        ShellAnswer::Answered(path) => (path.and_then(|path| usable(&path)), true),
-        ShellAnswer::NoAnswer => (None, false),
-    };
-    let found = match shell {
+}
+
+/// What gets started: the interactive shell's answer, else what the service `PATH` has.
+pub(crate) fn preferred(
+    shell: Option<PathBuf>,
+    service: impl FnOnce() -> Option<PathBuf>,
+) -> Option<ResolvedCommand> {
+    match shell {
         Some(path) => Some(found(path, CommandSource::InteractiveShell)),
-        None => {
-            search_path(program, service_path).map(|path| found(path, CommandSource::ServicePath))
+        None => service().map(|path| found(path, CommandSource::ServicePath)),
+    }
+}
+
+pub(crate) fn usable(path: &Path) -> std::io::Result<Option<PathBuf>> {
+    if !path.is_absolute()
+        || path
+            .to_str()
+            .is_none_or(|text| text.chars().any(char::is_control))
+    {
+        return Ok(None);
+    }
+    Ok(executable(path)?.then(|| path.to_path_buf()))
+}
+
+fn executable(path: &Path) -> std::io::Result<bool> {
+    use std::io::ErrorKind;
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => (),
+        Ok(_) => return Ok(false),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(false);
         }
-    };
-    Lookup { found, keep }
-}
-
-fn usable(path: &Path) -> Option<PathBuf> {
-    let text = path.to_str()?;
-    (path.is_absolute() && !text.chars().any(char::is_control) && executable(path))
-        .then(|| path.to_path_buf())
-}
-
-fn executable(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|meta| meta.is_file()) && runnable(path)
-}
-
-#[cfg(unix)]
-fn runnable(path: &Path) -> bool {
-    nix::unistd::access(path, nix::unistd::AccessFlags::X_OK).is_ok()
-}
-
-#[cfg(not(unix))]
-fn runnable(_: &Path) -> bool {
-    true
+        Err(error) => return Err(error),
+    }
+    #[cfg(unix)]
+    nix::unistd::access(path, nix::unistd::AccessFlags::X_OK)?;
+    Ok(true)
 }
 
 /// Folders that hold many unrelated programs. One of them first on `PATH` would change which
@@ -470,7 +484,7 @@ fn version_token(text: &str) -> Option<String> {
     })
 }
 
-type Key = (String, OsString);
+pub(crate) type Key = (String, OsString);
 
 struct Entry {
     at: Instant,
@@ -495,20 +509,25 @@ impl LookupCache {
         }
     }
 
-    fn cached(&self, key: &Key) -> Option<Option<ResolvedCommand>> {
-        let now = self.now();
-        let entries = self.entries.lock().ok()?;
-        let entry = entries.get(key)?;
-        // A file removed since is looked up again instead of being started.
-        let current = entry
-            .found
-            .as_ref()
-            .is_none_or(|found| executable(&found.program));
-        (now.saturating_duration_since(entry.at) < CACHE_FOR && current)
-            .then(|| entry.found.clone())
+    pub(crate) async fn cached(&self, key: &Key) -> Option<Option<ResolvedCommand>> {
+        // Never hold the shared cache lock across a filesystem call.
+        let found = {
+            let entries = self.entries.lock().ok()?;
+            let entry = entries.get(key)?;
+            if self.now().saturating_duration_since(entry.at) >= CACHE_FOR {
+                return None;
+            }
+            entry.found.clone()
+        };
+        if let Some(command) = &found {
+            crate::shell_lookup::check_file(command.program.clone())
+                .await
+                .ok()??;
+        }
+        Some(found)
     }
 
-    fn remember(&self, key: Key, found: Option<ResolvedCommand>) {
+    pub(crate) fn remember(&self, key: Key, found: Option<ResolvedCommand>) {
         let now = self.now();
         if let Ok(mut entries) = self.entries.lock() {
             entries.retain(|_, entry| now.saturating_duration_since(entry.at) < CACHE_FOR);

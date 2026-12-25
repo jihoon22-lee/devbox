@@ -14,7 +14,9 @@ async fn runtime_containers_typed_rpc_fake_path_and_actions() {
         r##"#!/bin/sh
 cd -- "${0%/*}" || exit 91
 printf '%s\n' "$@" > args
+printf '%s\n' "$*" >> calls
 [ ! -e failed ] || { echo private-diagnostic >&2; exit 1; }
+case "$*" in 'ps -a --no-trunc --filter id='*) exec /bin/cat target ;; esac
 if [ "$1" = ps ]; then
   [ ! -e rows ] || exec /bin/cat rows
   printf '%s\n' '{"ID":"abc","Names":"owned","Image":"fake","State":"running","Status":"Up","Ports":"","Labels":"com.docker.compose.project=owned"}'
@@ -62,6 +64,19 @@ fi
         ),
     )
     .expect("fixture result");
+    // A successful answer serves the callers of the next two seconds.
+    std::fs::remove_file(bin.join("calls")).expect("fixture result");
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+    for _ in 0..2 {
+        client
+            .call::<RuntimeContainers>(&ContainersQuery {})
+            .await
+            .expect("fixture result");
+    }
+    assert_eq!(
+        std::fs::read_to_string(bin.join("calls")).expect("fixture result"),
+        "ps -a --format json\n"
+    );
     let result = client
         .call::<RuntimeContainers>(&ContainersQuery {})
         .await
@@ -72,26 +87,78 @@ fi
     );
     assert_eq!(result.items[1].project_id, None);
     std::fs::remove_file(bin.join("rows")).expect("fixture result");
+    let full = "0123456789ab".repeat(5) + "0123";
+    let target = |state: &str| {
+        std::fs::write(
+            bin.join("target"),
+            format!(
+                "{{\"ID\":\"{full}\",\"Names\":\"owned\",\"Image\":\"fake\",\"State\":\"{state}\",\"Status\":\"-\",\"Ports\":\"\",\"Labels\":\"\"}}\n"
+            ),
+        )
+        .expect("fixture result");
+    };
+    let request = |id: &str, action| ContainerActionParams {
+        id: id.into(),
+        action,
+        expect: ContainerExpectation {
+            state: "running".into(),
+        },
+    };
+    let shown = &full[..12];
+    target("running");
     for action in [
         ContainerAction::Start,
         ContainerAction::Stop,
         ContainerAction::Restart,
     ] {
+        std::fs::remove_file(bin.join("calls")).expect("fixture result");
         let result = client
-            .call::<RuntimeContainerAction>(&ContainerActionParams {
-                id: "abc".into(),
-                action,
-            })
+            .call::<RuntimeContainerAction>(&request(shown, action))
             .await
             .expect("fixture result");
         assert_eq!(result.action, action);
+        assert_eq!(result.id, shown);
+        let verb = format!("{action:?}").to_lowercase();
+        assert_eq!(
+            std::fs::read_to_string(bin.join("calls")).expect("fixture result"),
+            format!("ps -a --no-trunc --filter id={shown} --format json\n{verb} {full}\n")
+        );
         assert_eq!(result.undo.is_some(), action == ContainerAction::Stop);
         if let Some(undo) = result.undo {
             assert_eq!(undo.action, ContainerAction::Start);
+            assert_eq!(
+                (undo.id.as_str(), undo.expect.state.as_str()),
+                (full.as_str(), "exited")
+            );
         }
     }
-    assert!(
-        matches!(client.call::<RuntimeContainerAction>(&ContainerActionParams { id: "--help".into(), action: ContainerAction::Start }).await.expect_err("expected failure"), ClientError::Rpc { code, .. } if code == "runtime.container_invalid_id")
+    let refused = |id: &str, action| {
+        let params = request(id, action);
+        let client = &client;
+        async move {
+            match client
+                .call::<RuntimeContainerAction>(&params)
+                .await
+                .expect_err("expected failure")
+            {
+                ClientError::Rpc { code, .. } => code,
+                other => panic!("expected a refusal: {other:?}"),
+            }
+        }
+    };
+    assert_eq!(
+        refused("--help", ContainerAction::Start).await,
+        "runtime.container_invalid_id"
+    );
+    target("exited");
+    assert_eq!(
+        refused(shown, ContainerAction::Stop).await,
+        "runtime.container_changed"
+    );
+    std::fs::write(bin.join("target"), "").expect("fixture result");
+    assert_eq!(
+        refused(shown, ContainerAction::Stop).await,
+        "runtime.container_gone"
     );
     std::fs::write(bin.join("failed"), "").expect("fixture result");
     assert!(
@@ -101,7 +168,9 @@ fi
             .expect("fixture result")
             .available
     );
-    assert!(
-        matches!(client.call::<RuntimeContainerAction>(&ContainerActionParams { id: "abc".into(), action: ContainerAction::Start }).await.expect_err("expected failure"), ClientError::Rpc { code, .. } if code == "runtime.container_failed")
+    // The check before the action fails first: nothing is done.
+    assert_eq!(
+        refused(shown, ContainerAction::Start).await,
+        "runtime.container_unavailable"
     );
 }

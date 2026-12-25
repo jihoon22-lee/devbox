@@ -45,31 +45,33 @@ class A8Proc:
         return folder
 
 
-def a8_phase(name, children=3, first=0.4, rate=1000.0, step=0.1, bridges=1, per=None, reads=0.02, early=0.02):
+def a8_phase(name, children=0, rate=1000.0, step=0.1, bridges=1, per=None, reads=0.02):
     kind, command, seconds = {p[0]: p[1:] for p in a8_decision.PLAN}[name]
-    shown = command and kind == 'visible'
+    if per is None:
+        # A shown window reads every 3 s; a hidden one only has its event stream.
+        per = [rate * 3 if k % 3 == 0 else 0 for k in range(int(seconds))] if kind == 'visible' and rate >= 1000 else [rate] * int(seconds)
     return {'phase': name, 'kind': kind, 'seconds': seconds, 'children': children, 'childTimes': [], 'childArgs': [],
-            'firstChildSeconds': first if shown else None, 'bridgeBytes': rate * seconds, 'bridgeRate': rate,
-            'bridgePerSecond': per if per is not None else [rate] * int(seconds), 'bridges': bridges, 'reaped': {'cminflt': 7, 'cticks': 1},
+            'bridgeBytes': rate * seconds, 'bridgeRate': rate,
+            'bridgePerSecond': per, 'bridges': bridges, 'reaped': {'cminflt': 7, 'cticks': 1},
             'samples': int(seconds * 10), 'maxStepSeconds': step, 'childReads': int(seconds * 50), 'maxChildGapSeconds': reads,
-            'firstReadGapSeconds': early if shown else None, 'bridgeReconnects': 0}
+            'bridgeReconnects': 0}
 
 
-def a8_frozen(name, children=0, first=None, **change):
+def a8_frozen(name, **change):
     """A shown phase of a window that does not poll: its bridge as quiet as a hidden phase's."""
-    return a8_phase(name, children, first=first, rate=40.0, **change)
+    return a8_phase(name, rate=40.0, **change)
 
 
 def a8_ctx(**phases):
-    good = {'V0': a8_phase('V0', 4), 'H1': a8_phase('H1', 0, rate=40.0), 'S1': a8_phase('S1'), 'M1': a8_phase('M1', 0, rate=40.0),
+    good = {'V0': a8_phase('V0'), 'H1': a8_phase('H1', rate=40.0), 'S1': a8_phase('S1'), 'M1': a8_phase('M1', rate=40.0),
             'R1': a8_phase('R1')}
     for name, value in phases.items():
         if value is None:
             good.pop(name)
         else:
             good[name] = value
-    return {'a2': 'PASS', 'ready': None, 'steps': [{'phase': p[0], 'problem': None} for p in a8_decision.PLAN], 'phases': good, 'dockerSeen': True,
-            'dockerPath': '/usr/bin/docker', 'daemonChanged': None}
+    return {'a2': 'PASS', 'ready': None, 'steps': [{'phase': p[0], 'problem': None} for p in a8_decision.PLAN], 'phases': good,
+            'daemonChanged': None}
 
 
 def a8_ready(pid=31, hwnd=777, **change):
@@ -182,8 +184,9 @@ class A8Process:
 
 
 class A8Samples:
-    """What the Sampler would have read from the world, built when it finishes: a sample every 0.1 s; a poll (one `docker`
-    child living 0.3 s, and 3000 bridge bytes) 0.3 s after the polls start and every 3 s after; 20 bytes of events per sample."""
+    """What the Sampler would have read from the world, built when it finishes: a sample every 0.1 s; a poll (3000 bridge
+    bytes) 0.3 s after the polls start and every 3 s after, with one `docker` child living 0.3 s when the last one is 30 s
+    old; 20 bytes of events per sample."""
 
     def __init__(self, world, daemon, proc=None, clock=None):
         self.world, self.clock, self.rows, self.children, self.bridges, self.scans = world, clock, [], {}, {}, []
@@ -194,7 +197,7 @@ class A8Samples:
         return self
 
     def finish(self):
-        t, due, pid, was = self.began, None, 6000, False
+        t, due, pid, was, child = self.began, None, 6000, False, None
         bridge = {'pid': 900, 'start': 1, 'first': self.began, 'last': self.began, 'gone': None, 'base': 0, 'total': 0}
         while t < self.clock.now:
             polling = self.world.polling_at(t)
@@ -202,9 +205,10 @@ class A8Samples:
                 due = t + 0.3
             was, moved = polling, 20
             if polling and t >= due:
-                pid += 1
-                self.children[(pid, pid)] = {'pid': pid, 'start': pid, 'first': t, 'last': t + 0.3, 'comm': 'docker', 'docker': True,
-                                             'args': ['ps', '--format', 'json']}
+                if child is None or t - child >= 30.0:
+                    pid, child = pid + 1, t
+                    self.children[(pid, pid)] = {'pid': pid, 'start': pid, 'first': t, 'last': t + 0.3, 'comm': 'docker', 'docker': True,
+                                                 'args': ['ps', '--format', 'json']}
                 moved, due = moved + 3000, due + 3.0
             alive = sum(1 for c in self.children.values() if c['first'] <= t <= c['last'])
             self.rows.append([t, alive, moved, 100 + pid, 0])

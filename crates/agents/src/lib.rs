@@ -8,6 +8,7 @@ pub mod plan;
 pub mod plugin_event;
 pub mod profile;
 pub mod service;
+pub mod shell_lookup;
 pub mod start;
 mod start_task;
 pub mod state;

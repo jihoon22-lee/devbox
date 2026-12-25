@@ -1,22 +1,35 @@
 //! Agent CLI checks: the executable a task runs, which shell found it and its version.
 use super::checks::check;
-use super::{AgentCommand, AgentTool, Probed};
-use devbox_protocol::system::{Check, Status};
+use super::{AgentCommand, AgentTool, Probed, ToolLookup};
+use devbox_protocol::system::{Check, Status, ToolPlace};
 
 const MISSING_FIX: &str = "설치했다면 셸 환경 다시 읽기";
 
-pub(super) fn tool_check(agent: AgentTool, found: Probed<Option<AgentCommand>>) -> Check {
+pub(super) fn tool_check(
+    agent: AgentTool,
+    found: Probed<Option<AgentCommand>>,
+    lookup: &Probed<ToolLookup>,
+) -> Check {
     let id = format!("tool.{}", agent.binary());
     let tool = agent.binary();
     let command = match found {
         Ok(Some(command)) => command,
         Ok(None) => {
-            return check(
-                &id,
-                Status::Warn,
-                format!("{tool}: 로그인 셸과 대화형 셸 모두에서 찾지 못했습니다"),
-                Some(MISSING_FIX),
+            // A shell that did not answer does not say the CLI is absent.
+            let unanswered = matches!(
+                lookup,
+                Ok(ToolLookup {
+                    login: ToolPlace::Missing,
+                    interactive: ToolPlace::NoAnswer,
+                    ..
+                })
             );
+            let message = if unanswered {
+                format!("{tool}: 대화형 셸이 시한을 초과했거나 답하지 않아 확인하지 못했습니다")
+            } else {
+                format!("{tool}: 로그인 셸과 대화형 셸 모두에서 찾지 못했습니다")
+            };
+            return check(&id, Status::Warn, message, Some(MISSING_FIX));
         }
         Err(issue) => return super::extended::unknown(&id, issue, MISSING_FIX),
     };
@@ -50,7 +63,7 @@ pub(super) fn tool_check(agent: AgentTool, found: Probed<Option<AgentCommand>>) 
 }
 
 /// Compares dotted numbers part by part, so `1.10.0` is newer than `1.3.0`.
-fn older(version: &str, minimum: &str) -> bool {
+pub(super) fn older(version: &str, minimum: &str) -> bool {
     let parts = |text: &str| -> Option<Vec<u64>> {
         text.split('.').map(|part| part.parse().ok()).collect()
     };

@@ -261,6 +261,10 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     title: "프로젝트 명령 실행 승인이 필요합니다.",
     action: "명령 내용을 다시 확인하고 승인한 뒤 실행해 주세요.",
   },
+  "agents.tool_unavailable": {
+    title: "에이전트 도구의 실행 파일을 확인하지 못했습니다.",
+    action: "셸 환경과 실행 파일이 있는 폴더를 확인한 뒤 다시 시도해 주세요.",
+  },
   "agents.tool_missing": toolMissing,
   "agents.work_folder_required": workFolderRequired,
   "agents.hooks_folder_exists": hooksFolderExists,

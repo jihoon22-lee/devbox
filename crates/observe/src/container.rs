@@ -6,7 +6,7 @@ use std::{
     process::Stdio,
     task::{Context, Poll},
 };
-use tokio::io::{AsyncRead, AsyncWriteExt, ReadBuf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, ReadBuf};
 use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
 
@@ -71,6 +71,9 @@ impl Pipe {
         Poll::Pending
     }
 }
+/// What a log opened at its tail starts with, before it follows.
+const TAIL_LINES: &str = "200";
+
 pub(crate) struct ContainerSource {
     child: Child,
     output: ContainerOutput,
@@ -82,6 +85,50 @@ pub(crate) struct ContainerOutput {
     heads: [Option<LogLine>; 2],
     closed: CancellationToken,
 }
+/// Pin a typed name or short ID before reading any lines. The lookup has no
+/// container side effects and its diagnostics are never part of a log.
+pub(crate) async fn pin(program: &Path, id: &str, cancel: &CancellationToken) -> R<LogSource> {
+    if id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(LogSource::Container { id: id.into() });
+    }
+    let unavailable = || devbox_protocol::Fail::Domain(ObserveError::SourceUnavailable);
+    let mut child = Command::new(program)
+        .args(["inspect", "--type", "container", "--format", "{{.Id}}", id])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| unavailable())?;
+    let mut out = child.stdout.take().expect("piped id").take(67);
+    let read = async {
+        let mut buf = Vec::new();
+        out.read_to_end(&mut buf).await.map_err(|_| unavailable())?;
+        let text = std::str::from_utf8(&buf).map_err(|_| unavailable())?;
+        let id = text.strip_suffix('\n').unwrap_or(text);
+        if id.len() != 64
+            || !id.bytes().all(|b| b.is_ascii_hexdigit())
+            || !wait_group(&mut child)
+                .await
+                .map_err(|_| unavailable())?
+                .success()
+        {
+            return Err(unavailable());
+        }
+        Ok(LogSource::Container { id: id.into() })
+    };
+    let result = tokio::select! {
+        _=cancel.cancelled()=>Err(unavailable()),
+        _=tokio::time::sleep(std::time::Duration::from_secs(3))=>Err(unavailable()),
+        result=read=>result,
+    };
+    if result.is_err() {
+        stop(&mut child).await;
+    }
+    result
+}
+
 impl ContainerSource {
     pub(crate) fn open(
         program: &Path,
@@ -99,10 +146,11 @@ impl ContainerSource {
             command.arg("--follow");
         }
         if tail {
-            command.args(["--tail", "0"]);
+            command.args(["--tail", TAIL_LINES]);
         }
         let mut child = command
             .arg(id)
+            .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -129,7 +177,7 @@ impl ContainerSource {
         let closed = output.closed.clone();
         let reap = async move {
             tokio::select! {
-                _ = child.wait() => (),
+                _ = wait_group(&mut child) => (),
                 _ = closed.cancelled() => stop(&mut child).await,
             }
         };
@@ -154,6 +202,18 @@ impl ContainerOutput {
             }
             match self.pipes[i].poll_line(cx) {
                 Poll::Ready(Ok(Some(bytes))) => {
+                    // Docker multiplexes container stderr and CLI diagnostics onto
+                    // the same pipe. Only framed --timestamps records are log data.
+                    if i == 1
+                        && !bytes
+                            .split(|b| *b == b' ')
+                            .next()
+                            .and_then(|ts| std::str::from_utf8(ts).ok())
+                            .is_some_and(|ts| chrono::DateTime::parse_from_rfc3339(ts).is_ok())
+                    {
+                        cx.waker().wake_by_ref();
+                        continue;
+                    }
                     self.heads[i] = Some(crate::logs::parse(
                         &self.source,
                         &bytes,
@@ -188,8 +248,61 @@ impl ContainerOutput {
     }
 }
 
+/// Observe exit without reaping. The group can still have helpers holding
+/// either pipe, and the unreaped leader prevents reuse of its process ID.
+async fn wait_group(child: &mut Child) -> std::io::Result<std::process::ExitStatus> {
+    use nix::{
+        sys::wait::{Id, WaitPidFlag, WaitStatus, waitid},
+        unistd::Pid,
+    };
+    use tokio::signal::unix::{SignalKind, signal};
+    let Some(pid) = child
+        .id()
+        .and_then(|id| i32::try_from(id).ok())
+        .filter(|pid| *pid > 0)
+    else {
+        return child.wait().await;
+    };
+    // Subscribe before the first check so an exit between checks is visible.
+    let mut changes = signal(SignalKind::child()).ok();
+    let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT | WaitPidFlag::WNOHANG;
+    loop {
+        match waitid(Id::Pid(Pid::from_raw(pid)), flags) {
+            Ok(WaitStatus::StillAlive) => (),
+            Ok(_) => {
+                kill_group(child);
+                break;
+            }
+            Err(nix::errno::Errno::EINTR) => continue,
+            Err(_) => break,
+        }
+        if let Some(stream) = &mut changes {
+            if stream.recv().await.is_none() {
+                changes = None;
+            }
+        } else {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+    child.wait().await
+}
+
+fn kill_group(child: &Child) {
+    // The direct child is the group leader. Once reaped its PID can be reused.
+    if let Some(pid) = child
+        .id()
+        .and_then(|id| i32::try_from(id).ok())
+        .filter(|id| *id > 0)
+    {
+        use nix::{
+            sys::signal::{Signal, killpg},
+            unistd::Pid,
+        };
+        let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
+    }
+}
 async fn stop(child: &mut Child) {
-    // Only this docker logs process is ours; no container management commands.
+    kill_group(child);
     let _ = child.start_kill();
     let _ = child.wait().await;
 }
@@ -209,9 +322,16 @@ impl ContainerSource {
                 tokio::fs::File::from_std(temp[1].reopen().internal("open container snapshot")?),
             ];
             let mut bytes = 0usize;
+            let exit = wait_group(&mut self.child);
+            tokio::pin!(exit);
+            let mut status = None;
             loop {
                 let line = tokio::select! {
                     _ = cancel.cancelled() => return Err(ObserveError::SourceUnavailable.into()),
+                    done = &mut exit, if status.is_none() => {
+                        status=Some(done.internal("wait container logs")?);
+                        continue;
+                    },
                     line = std::future::poll_fn(|cx| self.output.poll_next(cx)) => line?,
                 };
                 let Some(line) = line else {
@@ -233,9 +353,12 @@ impl ContainerSource {
                     .await
                     .internal("write container snapshot")?;
             }
-            let status = tokio::select! {
-                _ = cancel.cancelled() => return Err(ObserveError::SourceUnavailable.into()),
-                status = self.child.wait() => status.internal("wait container logs")?,
+            let status = match status {
+                Some(status) => status,
+                None => tokio::select! {
+                    _ = cancel.cancelled() => return Err(ObserveError::SourceUnavailable.into()),
+                    status = &mut exit => status.internal("wait container logs")?,
+                },
             };
             if !status.success() {
                 return Err(ObserveError::SourceUnavailable.into());

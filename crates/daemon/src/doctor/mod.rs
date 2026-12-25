@@ -1,9 +1,12 @@
 mod agent_cli;
 mod environment;
+pub(crate) mod gate;
 mod os;
 mod runner;
+use devbox_agents::command_path::{InteractiveShell, LookupCache, ShellProbe};
 use devbox_protocol::system::{DoctorReport, Status};
 pub use devbox_tools::doctor::{Probe, Scope, checks, checks_for};
+use std::sync::Arc;
 
 pub struct OsProbe {
     pub env_file: std::path::PathBuf,
@@ -11,19 +14,26 @@ pub struct OsProbe {
     /// Set over the process environment for tool lookups and the commands this check starts.
     /// Empty for the daemon and the app's start-up check, whose own environment is the answer.
     vars: Vec<(String, String)>,
-    /// This check's look at the agent CLIs, made once, on first use.
-    agents: std::sync::OnceLock<
-        devbox_tools::doctor::Probed<Vec<Option<devbox_tools::doctor::AgentCommand>>>,
-    >,
+    /// The interactive shell asked about tools, and the cache its answers refresh.
+    shell: Arc<dyn ShellProbe>,
+    lookups: Arc<LookupCache>,
+    /// This check's look at the tools, made once, on first use.
+    look: std::sync::OnceLock<devbox_tools::doctor::Probed<agent_cli::Look>>,
+    /// The programs a check of chosen rows looks for; unset for all of them.
+    wanted: std::sync::OnceLock<Vec<&'static str>>,
 }
 impl OsProbe {
-    /// A probe for one check: each check looks at the agent CLIs afresh.
+    /// A probe for one check: each check looks at the tools afresh.
     pub fn new(env_file: std::path::PathBuf, hook_binary: std::path::PathBuf) -> Self {
         Self {
             env_file,
             hook_binary,
             vars: Vec::new(),
-            agents: std::sync::OnceLock::new(),
+            shell: Arc::new(InteractiveShell),
+            // The shared cache is the one the daemon's task starts read.
+            lookups: LookupCache::shared(),
+            look: std::sync::OnceLock::new(),
+            wanted: std::sync::OnceLock::new(),
         }
     }
     /// A hand-run check looks in the environment selected for it.
@@ -92,9 +102,13 @@ pub async fn run_for_paths(
 }
 
 #[cfg(test)]
+mod tool_rows_tests;
+
+#[cfg(test)]
 mod scope_tests {
     /// Startup scopes leave the agent CLI rows out.
-    /// 환경 점검, 에이전트 settings and support bundles read these two routes, which keep them.
+    /// 환경 점검, 에이전트 settings and support bundles read these two routes, which keep them:
+    /// both go through the gate, whose full check makes every row.
     #[test]
     fn the_rpc_doctor_and_the_support_bundle_keep_the_agent_rows() {
         for source in [
@@ -102,10 +116,17 @@ mod scope_tests {
             include_str!("../tools_routes.rs"),
         ] {
             let flat = source.split_whitespace().collect::<String>();
-            assert!(flat.contains("crate::doctor::checks(&probe)"));
+            assert!(flat.contains(".doctor.check("));
+            assert!(!flat.contains("OsProbe"));
             assert!(!flat.contains("checks_for"));
             assert!(!flat.contains("Scope::Startup"));
         }
+        let gate = include_str!("gate.rs")
+            .split_whitespace()
+            .collect::<String>();
+        assert!(gate.contains("None=>crate::doctor::checks(probe)"));
+        assert!(!gate.contains("checks_for"));
+        assert!(!gate.contains("Scope::Startup"));
     }
 }
 

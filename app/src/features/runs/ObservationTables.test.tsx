@@ -1,4 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { PortInfo } from "../../rpc/gen/rpc";
 import { PortsTable, portBrowserUrl } from "./ObservationTables";
 
@@ -53,4 +54,20 @@ test("browser rejects non-TCP, invalid ports and non-IP addresses", () => {
   for (const port of [0, -1, 65536, 1.5])
     expect(portBrowserUrl({ proto: "tcp", addr: "127.0.0.1", port })).toBeUndefined();
   expect(portBrowserUrl({ proto: "udp", addr: "127.0.0.1", port: 8080 })).toBeUndefined();
+});
+
+test("port focus follows socket identity and never transfers to a new owner", async () => {
+  const a = { ...port(3000, null), runId: "first", pid: 222, startTimeMs: 5 };
+  const page = (ports: PortInfo[]) => <PortsTable ports={ports} actions={actions} />;
+  const view = render(page([a]));
+  const owner = screen.getByText("first");
+  owner.focus();
+  view.rerender(page([port(2000, null), a]));
+  expect(owner).toHaveFocus();
+  const user = userEvent.setup();
+  await user.pointer({ target: owner, keys: "[MouseLeft>]" });
+  view.rerender(page([{ ...a, runId: "second" }]));
+  await user.pointer({ target: screen.getByText("second"), keys: "[/MouseLeft]" });
+  expect(owner).not.toBeInTheDocument();
+  expect(screen.getByRole("table")).toHaveFocus();
 });

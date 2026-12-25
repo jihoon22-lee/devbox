@@ -1,4 +1,9 @@
+use devbox_protocol::system::ToolPlace;
+
 pub trait Probe {
+    /// A check of chosen rows names the programs it will ask about, before asking, so that
+    /// nothing else is looked for.
+    fn look_only(&self, _programs: &[&str]) {}
     fn pid1(&self) -> Probed<String>;
     fn user_manager_available(&self) -> Probed<bool>;
     fn linger(&self) -> Probed<String>;
@@ -16,6 +21,11 @@ pub trait Probe {
     /// Windows' `.wslconfig`, `Ok(None)` when there is none. `Missing` means its reader (Windows'
     /// `powershell.exe`) is not in the checked `PATH`.
     fn wsl_config(&self) -> Probed<Option<String>> {
+        Err(ProbeIssue::Unavailable)
+    }
+    /// Where `program` is for the daemon (`path`) and for the interactive shell, and the version
+    /// of the one Devbox runs. `Err` when it could not be looked for.
+    fn tool_lookup(&self, _program: &str, _path: &str) -> Probed<ToolLookup> {
         Err(ProbeIssue::Unavailable)
     }
     fn rust_versions(&self) -> Probed<RustVersions> {
@@ -108,7 +118,16 @@ pub struct RustVersions {
 #[derive(Debug, Clone)]
 pub struct DockerProbe {
     pub version: Option<String>,
-    pub responsive: bool,
+    /// Whether `docker info` answered. An error keeps the version already read.
+    pub responsive: Probed<bool>,
+}
+#[derive(Debug, Clone)]
+pub struct ToolLookup {
+    pub cached: bool,
+    pub login: ToolPlace,
+    pub interactive: ToolPlace,
+    /// Asked for agent CLIs, `git`, `gh` and `node` only.
+    pub version: Option<String>,
 }
 #[derive(Debug, Clone)]
 pub struct AgentAuth {

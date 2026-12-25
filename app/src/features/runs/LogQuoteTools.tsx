@@ -1,0 +1,72 @@
+import { useRef, useState } from "react";
+import type { LogLine } from "../../rpc/gen/rpc";
+import { mainWindow } from "../../shell/mainWindow";
+import { Button } from "../../ui";
+import { sendToTransforms } from "../tools/transforms/handoff";
+import { shownText } from "./LogBody";
+import { capLines, type PickedLog, useLogSelection } from "./logSelection";
+import type { LogRow } from "./logState";
+import { QuoteDialog } from "./QuoteDialog";
+
+/** What a log list needs to pick lines, send them to the transforms and quote them in a conversation. */
+export function useLogQuote(rows: readonly LogRow[], projectId?: string) {
+  const selection = useLogSelection(rows);
+  const visible = useRef<{ start: number; end: number } | null>(null);
+  const [quoting, setQuoting] = useState<PickedLog | null>(null);
+  // A popout would write every task's draft from its own old copy.
+  const available = mainWindow();
+  const menuPick = useRef<PickedLog | null>(null);
+  const host = useRef<HTMLDivElement | null>(null);
+  const quote = () => {
+    const range = visible.current;
+    const shown = range ? rows.slice(range.start, range.end + 1) : [];
+    const native = host.current ? selection.native(host.current) : [];
+    const picked =
+      selection.picked() ?? capLines(native.length ? native : shown.filter((row): row is LogLine => !("gap" in row)));
+    if (picked.lines.length) setQuoting(picked);
+  };
+  return {
+    selection,
+    host,
+    visible,
+    getSelection: (element: HTMLElement) => {
+      const lines = selection.all();
+      const native = selection.native(element);
+      menuPick.current = lines.length ? capLines(lines) : native.length ? capLines(native) : null;
+      // Over several lines a browser selection goes wrong: the virtual list removes rows and reuses them.
+      if (native.length && (!lines.length || (lines.length === 1 && lines[0] === native[0] && native.length === 1))) {
+        const browser = window.getSelection();
+        if (browser && element.contains(browser.anchorNode) && element.contains(browser.focusNode)) {
+          const text = browser.toString();
+          if (text) return text;
+        }
+      }
+      return lines.map(shownText).join("\n");
+    },
+    items: [
+      { label: "변환 도구로 보내기", onSelect: (text: string) => void sendToTransforms(text, "log") },
+      ...(available
+        ? [
+            {
+              label: "대화에 인용",
+              onSelect: () => {
+                const picked = menuPick.current;
+                if (picked?.lines.length) setQuoting(picked);
+              },
+            },
+          ]
+        : []),
+    ],
+    button: available && (
+      <Button
+        size="sm"
+        title="선택한 줄을 인용합니다. 선택하지 않았으면 보이는 줄입니다."
+        disabled={!rows.some((row) => !("gap" in row))}
+        onClick={quote}
+      >
+        대화에 인용
+      </Button>
+    ),
+    dialog: quoting && <QuoteDialog picked={quoting} projectId={projectId} onClose={() => setQuoting(null)} />,
+  };
+}

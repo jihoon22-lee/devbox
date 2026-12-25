@@ -1,5 +1,7 @@
 pub mod crypto;
+mod escapes;
 pub mod keystore;
+pub mod mask;
 mod model;
 pub mod patterns;
 pub mod redact;
@@ -28,6 +30,8 @@ pub fn export<X: Exporter>(x: &mut X) {
 pub type R<T> = Result<T, devbox_protocol::Fail<SecretsError>>;
 #[cfg(test)]
 mod crypto_tests;
+#[cfg(test)]
+mod mask_tests;
 #[cfg(test)]
 mod store_tests;
 

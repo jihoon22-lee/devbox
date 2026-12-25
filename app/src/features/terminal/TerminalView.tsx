@@ -23,6 +23,9 @@ import { terminalTheme } from "./theme";
 
 const FONT = '"Cascadia Mono", "D2Coding", monospace';
 const UNSENT = "조합 중인 글자를 보내지 못했습니다. 입력 내용을 다시 확인해 주세요";
+const TRANSFORM_ITEMS = [
+  { label: "변환 도구로 보내기", onSelect: (text: string) => void sendToTransforms(text, "terminal") },
+];
 export interface TerminalViewProps {
   id: string;
   readOnly?: boolean;
@@ -265,7 +268,7 @@ export function TerminalView({
       dataKeyscope="terminal"
       label="터미널 선택 작업"
       getSelection={() => (termRef.current?.hasSelection() ? termRef.current.getSelection() : "")}
-      onSend={(text) => void sendToTransforms(text, "terminal")}
+      items={TRANSFORM_ITEMS}
     >
       <div
         className={s.viewport}

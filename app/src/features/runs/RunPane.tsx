@@ -3,6 +3,7 @@ import type { LogSource } from "../../rpc/gen/rpc";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
 import { useStartSource } from "../../shell/startSource";
+import { usePageVisible } from "../../shell/visibility";
 import { Button, EmptyState, useToasts } from "../../ui";
 import { useKept } from "../../workbench/kept";
 import { findPane, retarget } from "../../workbench/layout";
@@ -12,42 +13,48 @@ import { useWorkbench } from "../../workbench/store";
 import { targetKey } from "../../workbench/target";
 import { useProjectList } from "../projects/ProjectData";
 import { ProjectError } from "../projects/ProjectError";
-import { useCurrentProject } from "../projects/store";
+import { scopeOf, useCurrentProject } from "../projects/store";
 import { openFile } from "../source/openFile";
 import { LogView } from "./LogView";
 import { type LogEditorTarget, useLogLocationOpener } from "./openLogLocation";
-import { usePinnedLogSources } from "./pinnedSources";
+import { type PinOwner, scopeOwner, usePinnedLogSources } from "./pinnedSources";
 import { RunDetailHeader } from "./RunDetailHeader";
 import s from "./RunsPage.module.css";
 
-/** What a pane of a run and of a container share: where file locations open, and pinning to the bottom panel. */
-export function useLogActions(projectId: string | undefined) {
+/**
+ * What a pane of a run and of a container share: where file locations open, and pinning to the bottom
+ * panel. `owner` is whose list a pin goes to; `null` while that could not be read.
+ */
+export function useLogActions(owner: PinOwner | null | undefined) {
   const client = useRpc();
   const [editor, setEditor] = useKept<LogEditorTarget>("editor", "devbox");
-  const openLocation = useLogLocationOpener(client, projectId ?? "", editor, (key, { line, column = 1 }) => {
+  const openLocation = useLogLocationOpener(client, editor, (key, { line, column = 1 }) => {
     openFile(key, { location: { line, column } });
   });
   const projects = useProjectList();
   const pin = (sources: LogSource[]) => {
-    if (!projectId) return;
-    usePinnedLogSources.getState().set(projectId, sources);
-    // The bottom panel shows the current project's: say where these went when it shows another.
-    if (useCurrentProject.getState().id === projectId) return;
-    const name = projects.data?.items.find((project) => project.id === projectId)?.name ?? projectId;
-    useToasts.getState().push({ tone: "info", title: `${name}의 하단 로그에 고정했습니다` });
+    const toast = (title: string) => useToasts.getState().push({ tone: "info", title });
+    if (!owner) return toast("이 컨테이너가 어느 프로젝트의 것인지 아직 알 수 없습니다.");
+    usePinnedLogSources.getState().set(owner, sources);
+    // The bottom panel shows the list of its scope: say where these went when that is another one.
+    if (scopeOwner(scopeOf(useCurrentProject.getState())) === owner) return;
+    if (owner === "personal") return toast("전체·미연결의 하단 로그에 고정했습니다");
+    const id = owner.slice("project:".length);
+    toast(`${projects.data?.items.find((project) => project.id === id)?.name ?? id}의 하단 로그에 고정했습니다`);
   };
   return {
     editor,
     setEditor,
-    openLocation: projectId ? openLocation : undefined,
-    pin: projectId ? pin : undefined,
+    openLocation,
+    pin: owner === undefined ? undefined : pin,
     openAgent: (agentId: string) => void openTarget({ kind: "agent", id: agentId }, { place: "preview" }),
   };
 }
 
 export function RunPane({ id }: { id: string }) {
   const { key: paneKey, active } = usePane();
-  const detail = useRpcQuery("runtime.get", { runId: id });
+  const visible = usePageVisible();
+  const detail = useRpcQuery("runtime.get", { runId: id }, { enabled: visible });
   const missing = detail.error?.code === "runtime.run_not_found";
   const run = !missing && detail.data?.run.id === id ? detail.data.run : undefined;
   // A retarget keeps the pane's head while the other run of the same definition loads.
@@ -56,7 +63,7 @@ export function RunPane({ id }: { id: string }) {
     setOrigin({ projectId: run.projectId, defId: run.defId });
   const projectId = origin?.projectId;
   useTopicInvalidation("runtime.changed", [["runtime.get", { runId: id }]]);
-  const log = useLogActions(projectId);
+  const log = useLogActions(projectId === undefined ? undefined : `project:${projectId}`);
   const [shown, setShown] = useState<LogSource[]>([]);
   // Only this run's log alone has a single folder; the ID keeps the last run's report from counting.
   const [only, ...others] = shown;

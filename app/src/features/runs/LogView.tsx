@@ -1,28 +1,36 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { RpcError } from "../../rpc/client";
 import type { LogFilter, LogLine, LogSource, LogStream, SearchCursor } from "../../rpc/gen/rpc";
+import { messageFor } from "../../rpc/messages";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Banner, Button } from "../../ui";
 import { VirtualList } from "../../ui/VirtualList";
 import { useKeptRef } from "../../workbench/kept";
-import { sendToTransforms } from "../tools/transforms/handoff";
 import { SelectionMenu } from "../tools/transforms/SelectionMenu";
 import { LogBody, type LogLocation } from "./LogBody";
+import { useLogQuote } from "./LogQuoteTools";
 import { LogSources } from "./LogSources";
 import s from "./LogView.module.css";
 import { useLogColors } from "./logColors";
 import { type KeptLog, logKey, useKeptLog, useLogState } from "./logState";
-import { followState, retainLogLines, sourceKey } from "./model";
+import { followState, LOG_GAP, retainLogLines, sourceKey } from "./model";
 import { useLogLines } from "./useLogLines";
 
 export interface LogViewProps {
   sources: LogSource[];
   fill?: boolean;
+  paused?: boolean;
   extraTools?: ReactNode;
   projectId?: string;
   onPinSources?: (sources: LogSource[]) => void;
   /** The sources now shown; the reader can add to and remove from the ones given. */
   onSourcesChange?: (sources: LogSource[]) => void;
   onOpenLocation?: (location: LogLocation) => void | Promise<void>;
+}
+/** Why a file location did not open: the daemon's title, when it was the daemon that refused. */
+function openFailure(error: unknown): string {
+  const failed = "파일 위치를 열지 못했습니다.";
+  return error instanceof RpcError ? `${failed} ${messageFor(error.code, error.detail).title}` : failed;
 }
 interface SearchWindow {
   lines: LogLine[];
@@ -37,6 +45,7 @@ export function LogView({ sources, ...options }: LogViewProps) {
 function LogSession({
   sources: initialSources,
   fill = false,
+  paused,
   extraTools,
   projectId,
   onOpenLocation,
@@ -49,7 +58,7 @@ function LogSession({
   useEffect(() => onSourcesChange?.(sources), [sources, onSourcesChange]);
   const [retry, setRetry] = useState(0);
   const kept = useKeptRef<KeptLog | undefined>("log-lines", undefined);
-  const live = useLogLines(sources, filter, retry, kept);
+  const live = useLogLines(sources, filter, retry, kept, paused);
   const [search, setSearch] = useState<SearchWindow | null>(null);
   const place = useKeptLog(
     kept,
@@ -143,15 +152,16 @@ function LogSession({
     ? (location: LogLocation) => {
         const own = ++locationRequest.current;
         try {
-          void Promise.resolve(onOpenLocation(location)).catch(() => {
-            if (locationRequest.current === own) setError("파일 위치를 열지 못했습니다.");
+          void Promise.resolve(onOpenLocation(location)).catch((reason) => {
+            if (locationRequest.current === own) setError(openFailure(reason));
           });
-        } catch {
-          if (locationRequest.current === own) setError("파일 위치를 열지 못했습니다.");
+        } catch (reason) {
+          if (locationRequest.current === own) setError(openFailure(reason));
         }
       }
     : undefined;
   const lines = search?.lines ?? live.lines;
+  const quote = useLogQuote(lines, projectId);
   const count = lines.reduce((total, row) => total + ("gap" in row ? 0 : 1), 0);
   const tools = (
     <>
@@ -179,6 +189,7 @@ function LogSession({
             ...(stream ? { streams: [stream] } : {}),
           };
           setSearch(null);
+          quote.selection.clear();
           patch({ filter: next, follow: true });
         }}
       >
@@ -216,12 +227,19 @@ function LogSession({
       <Button size="sm" aria-pressed={!colors} onClick={toggle}>
         출력 색상 끄기
       </Button>
+      {quote.button}
     </>
   );
   return (
     <section className={fill ? `${s.view} ${s.fill}` : s.view} aria-label="실행 로그">
       {!fill && tools}
-      <div className={s.interior} data-has-lines={lines.length > 0} inert={fill && toolsOpen}>
+      <div
+        ref={quote.host}
+        className={s.interior}
+        data-has-lines={lines.length > 0}
+        inert={fill && toolsOpen}
+        onKeyDown={(event) => event.key === "Escape" && quote.selection.clear()}
+      >
         <div
           className={s.feedback}
           role={fill ? "region" : undefined}
@@ -273,13 +291,8 @@ function LogSession({
         <SelectionMenu
           label="로그 선택 작업"
           className={s.selection}
-          getSelection={(element) => {
-            const selection = window.getSelection();
-            if (!selection || !element.contains(selection.anchorNode) || !element.contains(selection.focusNode))
-              return "";
-            return selection.toString();
-          }}
-          onSend={(text) => void sendToTransforms(text, "log")}
+          getSelection={quote.getSelection}
+          items={quote.items}
         >
           <VirtualList
             key={search?.anchor ?? "live"}
@@ -288,17 +301,25 @@ function LogSession({
             label="로그 줄"
             startAt={search ? undefined : place.startAt}
             onTopChange={place.onTopChange}
+            visible={quote.visible}
             onAtBottomChange={(atBottom) => patch({ follow: followState(follow, { type: "userScrolled", atBottom }) })}
             renderItem={(line) =>
               "gap" in line ? (
-                <div className={`${s.row} ${s.gap}`}>탭이 숨어 있던 동안의 줄은 빠졌습니다</div>
+                <div className={`${s.row} ${s.gap}`}>{LOG_GAP}</div>
               ) : (
-                <LogBody line={line} colors={colors} onOpenLocation={openLocation} />
+                <LogBody
+                  line={line}
+                  colors={colors}
+                  onOpenLocation={openLocation}
+                  picked={quote.selection.isPicked(line)}
+                  handlers={quote.selection.handlers(line)}
+                />
               )
             }
           />
         </SelectionMenu>
       </div>
+      {quote.dialog}
       <div className={s.footer}>
         {fill && (
           <Button size="sm" aria-expanded={toolsOpen} onClick={() => patch({ toolsOpen: !toolsOpen })}>

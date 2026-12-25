@@ -1,13 +1,29 @@
-import { hashKey, type QueryClient, type QueryKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  hashKey,
+  partialMatchKey,
+  type QueryClient,
+  type QueryKey,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { usePageVisible } from "../shell/visibility";
 import { readAgentList } from "./agentPages";
 import { type RpcClient, RpcError } from "./client";
 import { METHOD_INFO, type Methods, type Topics } from "./gen/rpc";
+import { type Pacer, pacer } from "./paced";
 import { readProblemPages } from "./problemPages";
 import { useRpc, useRpcSession } from "./RpcProvider";
-import { invalidateIfNewer, shareByRevision, shareRuntimeList, shareTerminalLive } from "./revisions";
-import { readRuntimeList } from "./runtimePages";
+import {
+  compareRev,
+  invalidateIfNewer,
+  revOf,
+  shareByRevision,
+  shareRuntimeList,
+  shareTerminalLive,
+} from "./revisions";
+import { readOverview, readRuntimeList } from "./runtimePages";
 import { readTerminalList } from "./terminalPages";
 
 export { compareRev, invalidateIfNewer, setIfNewer } from "./revisions";
@@ -67,8 +83,13 @@ export function useRpcQuery<M extends QueryMethod>(
     refetchIntervalInBackground: opts.refetchIntervalInBackground,
     ...(opts.refetchOnWindowFocus === undefined ? {} : { refetchOnWindowFocus: opts.refetchOnWindowFocus }),
     meta: { generation },
+    // An overview's `readMs` and `unavailable` change while its revision stays.
     structuralSharing:
-      method === "terminal.list" ? shareTerminalLive : method === "runtime.list" ? shareRuntimeList : shareByRevision,
+      method === "terminal.list"
+        ? shareTerminalLive
+        : method === "runtime.list" || method === "runtime.overview"
+          ? shareRuntimeList
+          : shareByRevision,
     queryFn: ({ signal }) =>
       method === "agents.list"
         ? (readAgentList(client, params as Methods["agents.list"]["params"], signal) as Promise<Methods[M]["result"]>)
@@ -80,11 +101,15 @@ export function useRpcQuery<M extends QueryMethod>(
             ? (readRuntimeList(client, params as Methods["runtime.list"]["params"], signal) as Promise<
                 Methods[M]["result"]
               >)
-            : method === "observe.problems"
-              ? (readProblemPages(client, params as Methods["observe.problems"]["params"], signal) as Promise<
+            : method === "runtime.overview"
+              ? (readOverview(client, params as Methods["runtime.overview"]["params"], signal) as Promise<
                   Methods[M]["result"]
                 >)
-              : client.call(method, params, { signal }),
+              : method === "observe.problems"
+                ? (readProblemPages(client, params as Methods["observe.problems"]["params"], signal) as Promise<
+                    Methods[M]["result"]
+                  >)
+                : client.call(method, params, { signal }),
   });
 }
 export function useRpcMutation<M extends MutationMethod>(method: M) {
@@ -171,30 +196,122 @@ export function confirmPolicy(method: keyof Methods) {
   return METHOD_INFO[method].confirm;
 }
 
+type PacedKey = { key: QueryKey; hash: string; pacer: Pacer; holders: number };
+const pacedKeys = new WeakMap<QueryClient, Map<string, PacedKey>>();
+
+/** One pacer for each key, shared by every subscription that gives it. */
+function holdPacedKey(qc: QueryClient, key: QueryKey): PacedKey {
+  const held = pacedKeys.get(qc) ?? new Map<string, PacedKey>();
+  pacedKeys.set(qc, held);
+  const hash = hashKey(key);
+  let entry = held.get(hash);
+  if (!entry) {
+    const filters = { queryKey: key, type: "active" as const };
+    let urgent = false;
+    const inner = pacer(async () => {
+      const immediately = urgent;
+      urgent = false;
+      // refetchQueries joins a read that is already running (a first read, an interval), and
+      // that one began before this change: ask for one more after it.
+      const joined = qc.isFetching(filters) > 0;
+      // A read that ends clears the mark of a change it did not see, and a key that stops reading
+      // before then is left out of the refetch below: mark it again, so that it reads when enabled.
+      void qc.invalidateQueries({ queryKey: key, refetchType: "none" });
+      await qc.refetchQueries(filters, { cancelRefetch: false });
+      if (joined) immediately ? inner.now() : inner.changed();
+    });
+    const shared: Pacer = {
+      changed: inner.changed,
+      now: () => {
+        urgent = true;
+        inner.now();
+      },
+      stop: inner.stop,
+    };
+    entry = { key, hash, pacer: shared, holders: 0 };
+    held.set(hash, entry);
+  }
+  entry.holders++;
+  return entry;
+}
+
+function releasePacedKey(qc: QueryClient, entry: PacedKey) {
+  if (--entry.holders) return;
+  entry.pacer.stop();
+  pacedKeys.get(qc)?.delete(entry.hash);
+}
+
+/** `rev` is null when changes may have been missed. */
+function readPaced(qc: QueryClient, entries: Iterable<PacedKey>, rev: string | null) {
+  for (const { key, pacer } of new Set(entries)) {
+    const older =
+      rev === null ||
+      qc
+        .getQueryCache()
+        .findAll({ queryKey: key })
+        .some((query) => {
+          const cached = revOf(query.state.data);
+          return cached === undefined || compareRev(cached, rev) < 0;
+        });
+    if (!older) continue;
+    // A query that is not reading now stays stale until it does; nothing is cancelled.
+    void qc.invalidateQueries({ queryKey: key, refetchType: "none" });
+    if (rev === null) pacer.now();
+    else pacer.changed();
+  }
+}
+
+/** The pacers of the paced keys under `prefix`, for reading again without an event. */
+export function pacersOf(qc: QueryClient, prefix: QueryKey): readonly Pacer[] {
+  return [...(pacedKeys.get(qc)?.values() ?? [])]
+    .filter((entry) => partialMatchKey(entry.key, prefix))
+    .map((entry) => entry.pacer);
+}
+
+type Member = { keys: readonly QueryKey[]; paced: readonly PacedKey[] };
 type SharedTopic = {
   client: RpcClient;
   topic: keyof Topics;
-  members: Set<{ keys: readonly QueryKey[] }>;
+  members: Set<Member>;
   acknowledged?: number;
   unsubscribe?: () => void;
 };
 const subscriptions = new WeakMap<QueryClient, Set<SharedTopic>>();
 
-export function useTopicInvalidation<T extends keyof Topics>(topic: T, keys: readonly QueryKey[]) {
+/** `paced` keys are only marked stale, then read again by their `Pacer`: at most once a second, never cancelled. */
+export function useTopicInvalidation<T extends keyof Topics>(
+  topic: T,
+  keys: readonly QueryKey[],
+  options: { paced?: boolean } = {},
+) {
   const session = useRpcSession();
   const qc = useQueryClient();
   const keyHash = hashKey(keys);
+  const paced = options.paced ?? false;
   // biome-ignore lint/correctness/useExhaustiveDependencies: Match React Query key identity, including reordered fields. The session has a live restoring getter.
   useEffect(() => {
     const { client } = session;
+    const member: Member = paced ? { keys: [], paced: keys.map((key) => holdPacedKey(qc, key)) } : { keys, paced: [] };
+    const release = () => {
+      for (const entry of member.paced) releasePacedKey(qc, entry);
+    };
     if (topic !== "runtime.changed" && topic !== "observe.problems.changed" && topic !== "notes.changed") {
-      return client.subscribe(
+      const off = client.subscribe(
         topic,
-        (rev) => void invalidateIfNewer(qc, keys, rev),
+        (rev) => {
+          void invalidateIfNewer(qc, member.keys, rev);
+          readPaced(qc, member.paced, rev);
+        },
         () => {
-          if (!session.restoring) void invalidateIfNewer(qc, keys, null);
+          if (session.restoring) return;
+          void invalidateIfNewer(qc, member.keys, null);
+          readPaced(qc, member.paced, null);
         },
       );
+      return () => {
+        off();
+        release();
+      };
     }
 
     // Keep the server queue alive until the last observer leaves. A second
@@ -203,9 +320,10 @@ export function useTopicInvalidation<T extends keyof Topics>(topic: T, keys: rea
     const current = [...topics].find((entry) => entry.client === client && entry.topic === topic);
     const shared: SharedTopic = current ?? { client, topic, members: new Set() };
     const allKeys = () => [...shared.members].flatMap((member) => member.keys);
-    const member = { keys };
-    const covered =
-      current && current.acknowledged === client.welcomeCount && client.state === "ready" ? allKeys() : undefined;
+    const allPaced = () => [...shared.members].flatMap((member) => member.paced);
+    const registered = current && current.acknowledged === client.welcomeCount && client.state === "ready";
+    const covered = registered ? allKeys() : undefined;
+    const coveredPaced = registered ? new Set(allPaced()) : undefined;
     shared.members.add(member);
     if (!current) {
       topics.add(shared);
@@ -219,16 +337,25 @@ export function useTopicInvalidation<T extends keyof Topics>(topic: T, keys: rea
           const repeated = shared.acknowledged === client.welcomeCount && rev === lastRev;
           lastRev = rev;
           void invalidateIfNewer(qc, live, rev, repeated ? live : []);
+          readPaced(qc, allPaced(), rev);
         },
         () => {
           shared.acknowledged = client.welcomeCount;
           lastRev = undefined;
-          if (!session.restoring) void invalidateIfNewer(qc, allKeys(), null);
+          if (session.restoring) return;
+          void invalidateIfNewer(qc, allKeys(), null);
+          readPaced(qc, allPaced(), null);
         },
         { resyncOnSubscribe: true },
       );
     } else if (covered && !session.restoring) {
-      void invalidateIfNewer(qc, keys, null, covered);
+      void invalidateIfNewer(qc, member.keys, null, covered);
+      // A fetch under way for a key that joins began under this registration (a key that is left
+      // cancels its own), so later changes arrive as events and one more read would be the same.
+      const unread = member.paced.filter(
+        (entry) => !coveredPaced?.has(entry) && !qc.isFetching({ queryKey: entry.key, type: "active" }),
+      );
+      readPaced(qc, unread, null);
     }
     return () => {
       shared.members.delete(member);
@@ -236,6 +363,7 @@ export function useTopicInvalidation<T extends keyof Topics>(topic: T, keys: rea
         topics.delete(shared);
         shared.unsubscribe?.();
       }
+      release();
     };
-  }, [session.client, qc, topic, keyHash]);
+  }, [session.client, qc, topic, keyHash, paced]);
 }

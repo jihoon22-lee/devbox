@@ -93,8 +93,11 @@ impl<S: Send + Sync + 'static> Router<S> {
                 let text = zeroize::Zeroizing::new(String::from(text));
                 let params: M::Params = serde_json::from_str(&text).map_err(|e| {
                     DispatchError::common(CommonError::InvalidParams {
+                        // The text of a serde error can repeat the value it refuses.
                         reason: if M::NAME.starts_with("secrets.") {
                             "invalid secret request".into()
+                        } else if M::NAME == "logs.quote" {
+                            "invalid quote request".into()
                         } else {
                             e.to_string()
                         },

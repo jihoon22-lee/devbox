@@ -58,7 +58,7 @@ Rust의 `method!`·`topic!` 선언과 도메인 오류에서 TS 계약을 생성
 
 ### 요청 주체와 처리 범위
 
-- `crates/daemon/src/server.rs`의 요청 분기에서 앱용 사용자 응답과 부모 도구의 위임 호출을 구분한다. 작업을 시작하거나 다시 열거나 끝내고(`agents.start`·`agents.reopen`·`agents.import_session`·`agents.close`), 지시를 보내거나 멈추고(`agents.submit`·`agents.queue`·`agents.interrupt`), 응답과 설정을 바꾸고(`agents.respond`·`agents.set_delegation`·`agents.configure`·`agents.compact`), 대화를 읽고(`agents.timeline`·`agents.conversation`·`agents.capabilities`), 기록을 지우는(`agents.history_delete`) 메서드와 `folders.*`는 앱 채널에서만 허용한다. 대화의 글을 싣는 `agents.timeline_changed`도 앱 채널만 구독한다. 지금의 데몬은 따로 막지 않은 메서드를 모두 받으므로 이 목록을 코드에 적고, 새 메서드를 더할 때마다 어느 쪽인지 정한다. 검사는 첫 앱 전용 메서드가 생기는 PR03에서 만든다. 데몬은 미결 요청, 권한의 현재 버전과 실행 세대를 다시 확인한다.
+- `crates/daemon/src/server.rs`의 요청 분기에서 앱용 사용자 응답과 부모 도구의 위임 호출을 구분한다. 작업을 시작하거나 다시 열거나 끝내고(`agents.start`·`agents.reopen`·`agents.import_session`·`agents.close`), 지시를 보내거나 멈추고(`agents.submit`·`agents.queue`·`agents.interrupt`), 응답과 설정을 바꾸고(`agents.respond`·`agents.set_delegation`·`agents.configure`·`agents.compact`), 대화를 읽고(`agents.timeline`·`agents.conversation`·`agents.capabilities`), 기록을 지우는(`agents.history_delete`) 메서드, `folders.*`와 `logs.quote`는 앱 채널에서만 허용한다. 대화의 글을 싣는 `agents.timeline_changed`도 앱 채널만 구독한다. 지금의 데몬은 따로 막지 않은 메서드를 모두 받으므로 이 목록을 코드에 적고, 새 메서드를 더할 때마다 어느 쪽인지 정한다. 검사는 첫 앱 전용 메서드가 생기는 PR03에서 만든다. 데몬은 미결 요청, 권한의 현재 버전과 실행 세대를 다시 확인한다.
 - 앱 채널은 Windows 앱의 화면 연결(`ClientKind::App`의 0이 아닌 채널)이다. 브라우저 화면은 `ClientKind::Dev`로, E2E의 보조 연결은 `ClientKind::Test`로 접속한다. `Dev`는 `dev`와 `test-*` 인스턴스에서, `Test`는 `test-*`에서만 앱으로 본다. `prod`와 `accept`에서는 둘 다 앱으로 보지 않는다.
 - 기존 일반 CLI와 MCP는 이 메서드들을 직접 호출할 수 없다. 위임 도구는 [대화에 연결된 별도 경로](06-agent-orchestration.md)에서 허용한 자식 동작만 호출하고, 자식은 데몬 안에서 시작한다. 기존 `agents.send`는 CLI 방식의 대상만 받으며 새 통합 대화와 읽기 전용으로 가져온 이력에 입력을 전달하지 않는다. 기존 `agents.resume`은 그대로 받되 CLI 방식의 대상만 재개한다. 통합 대화를 다시 여는 `agents.reopen`은 앱 채널에서만 허용하고, [폴더 신뢰](04-agent-runtime.md)의 답을 함께 받을 수 있게 한다.
 - 화면 표시와 별개로 잘못된 채널, 권한 철회 직전의 요청, 다른 작업 ID에 대한 응답을 데몬 시험에서 직접 거절하는지 본다. 이 검사는 앱의 동작 구분을 위한 것으로 같은 OS 계정에서 실행하는 임의 프로그램에 대한 격리를 보장하지 않는다.
@@ -68,7 +68,7 @@ Rust의 `method!`·`topic!` 선언과 도메인 오류에서 TS 계약을 생성
 1. PR02에서 기존 셸의 선택적 프로젝트 ID를 재사용한다. `terminal` 스키마 1을 2로 올려 셸의 출처(직접 열기, 시작 구성)를 더한다. 이미 있던 셸은 출처를 모르는 것으로 둔다.
 2. PR03에서 `agents` 스키마 3을 4로 올린다. 프로젝트 ID가 없는 행과 기준 브랜치가 없는 본문을 허용한다. 기존 작업 및 `agents_runtime`, `agents_closed_reviews` 외래 키·인덱스·ID를 보존한다. 이전 본문은 기존 CLI 방식으로 읽는다.
 3. PR04에서 창의 기존 레이아웃을 별도 버전 키로 읽어 검증한 후 새 형식으로 저장한다. 기존 키와 초안을 보관한다.
-4. PR05 이후 상세 이력·전송 상태·대화 설정·위임 관계는 도메인의 후속 마이그레이션으로 분리한다. 기존 작업 목록에 대화 전문을 넣지 않는다. 지난 대화의 보관 기간은 이 PC의 `devbox.db`에 둔다. PR10의 지난 대화 검색 색인은 기록에서 다시 만들 수 있게 `index.db`에 둔다. PR13에서 `runtime` 5의 프로젝트 정의·실행·예약을 보존하며 개인 소유를 추가한다.
+4. PR05 이후 상세 이력·전송 상태·대화 설정·위임 관계는 도메인의 후속 마이그레이션으로 분리한다. 기존 작업 목록에 대화 전문을 넣지 않는다. 지난 대화의 보관 기간은 이 PC의 `devbox.db`에 둔다. PR10의 지난 대화 검색 색인은 기록에서 다시 만들 수 있게 `index.db`에 둔다. PR12에서 `runtime`을 6으로 올려 실행 조회용 열과 색인을 더한다. PR13에서 `runtime` 6의 프로젝트 정의·실행·예약을 보존하며 개인 소유를 추가한다.
 5. PR15에서 문서 속성 색인을 새로 만든다. 기존 보관함에 자동으로 헤더를 삽입하지 않는다. 재구축에 실패하면 원문과 복구 저널을 남긴다.
 6. `crates/core/src/db.rs`의 기존 버전 검사와 이전 전 백업을 사용한다. 중단 후 재시행, 미지원 구버전의 쓰기 전 거절, 외래 키 검사와 원본 대조를 합성 자료로 검증한다. 이전 단계별 시험은 서로 다른 소유 인스턴스로 분리한다.
 7. 복구 시 새로 생긴 기록과 보관함을 먼저 보존한다. 이전 실행 파일과 변환 전 백업의 사본을 격리 위치에서 확인하고, 원래 데이터의 교체는 별도 확인 후 수행한다. [릴리스 계획](12-acceptance-release.md)을 따른다.

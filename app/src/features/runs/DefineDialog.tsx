@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useId, useRef, useState } from "react";
 import type { DefineResult, Definition, DefinitionList, Suggestion } from "../../rpc/gen/rpc";
-import { messageFor } from "../../rpc/messages";
+import { messageFor, messageText } from "../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { Banner, Button, Dialog, ErrorState, TextArea } from "../../ui";
 import { KeyValueEditor } from "../../ui/KeyValueEditor";
@@ -10,12 +10,14 @@ import { buildChecked, type DefinitionForm, initialDefinitionForm, upsertDefinit
 
 export function DefineDialog({
   projectId,
+  projectLabel,
   definition,
   suggestion,
   onClose,
   onSaved,
 }: {
   projectId: string;
+  projectLabel?: string;
   definition?: Definition;
   suggestion?: Suggestion;
   onClose: () => void;
@@ -23,13 +25,16 @@ export function DefineDialog({
 }) {
   const formId = useId();
   const [form, setForm] = useState(() => initialDefinitionForm(definition, suggestion));
-  const [editing, setEditing] = useState(Boolean(definition));
+  const [original, setOriginal] = useState(definition);
+  const editing = !!original;
   const [identityLocked, setIdentityLocked] = useState(Boolean(definition));
   const [validation, setValidation] = useState("");
   const [savedNotice, setSavedNotice] = useState(false);
   const locked = useRef(false);
   const mutation = useRpcMutation("runtime.define");
-  const list = useRpcQuery("runtime.list", { projectId, cursor: null });
+  // Give early feedback on duplicates. The daemon checks again under the project lock.
+  const list = useRpcQuery("runtime.list", { projectId, cursor: null }, { staleTime: 0 });
+  const unchecked = !editing && !(list.isFetchedAfterMount && list.isSuccess);
   const qc = useQueryClient();
   const defs = list.data?.defs ?? []; // read in render: the dialog re-renders when the list arrives
   const queryKey = ["runtime.list", { projectId, cursor: null }];
@@ -40,10 +45,10 @@ export function DefineDialog({
     setForm((current) => ({ ...current, [key]: value }));
   };
   const save = () => {
-    if (locked.current) return;
+    if (locked.current || unchecked) return;
     let def: ReturnType<typeof buildChecked>;
     try {
-      def = buildChecked(form, suggestion, editing, defs);
+      def = buildChecked(form, editing, [...defs, ...(list.data?.shadowed ?? [])]);
     } catch (error) {
       setValidation(error instanceof Error ? error.message : "입력을 확인하세요.");
       return;
@@ -51,11 +56,11 @@ export function DefineDialog({
     locked.current = true;
     setIdentityLocked(true);
     mutation.mutate(
-      { projectId, def, saveTo: form.saveTo },
+      { projectId, def, saveTo: form.saveTo, expect: original ? { existing: original } : "absent" },
       {
         onSuccess: async (saved) => {
           // Mutation success commits identity even if the following list refresh fails.
-          setEditing(true);
+          setOriginal(saved.definition);
           setForm((current) => ({ ...current, id: saved.definition.def.id }));
           setSavedNotice(true);
           await qc.cancelQueries({ queryKey });
@@ -83,7 +88,7 @@ export function DefineDialog({
           <Button disabled={mutation.isPending} onClick={onClose}>
             닫기
           </Button>
-          <Button variant="primary" form={formId} type="submit" disabled={mutation.isPending}>
+          <Button variant="primary" form={formId} type="submit" disabled={mutation.isPending || unchecked}>
             {mutation.isPending ? "저장 중…" : "저장"}
           </Button>
         </>
@@ -93,6 +98,7 @@ export function DefineDialog({
       }}
       description="작업·서비스·예약의 실행 설정을 저장합니다."
     >
+      {projectLabel && <p>{projectLabel}</p>}
       {suggestion && (
         <p>
           자동 감지 제안: {suggestion.id} · {suggestion.from}
@@ -104,7 +110,20 @@ export function DefineDialog({
         defs.some(({ def, source }) => def.id === form.id && source === "projectFile") && (
           <Banner tone="info">같은 이름의 프로젝트 파일 정의가 우선합니다. 이 PC 정의는 저장되어 있습니다.</Banner>
         )}
-      {list.error && (
+      {unchecked && !list.error && <p role="status">실행 목록을 불러오는 중…</p>}
+      {list.error && unchecked && (
+        <Banner
+          tone="danger"
+          actions={
+            <Button onClick={() => void list.refetch()} disabled={list.isFetching}>
+              다시 시도
+            </Button>
+          }
+        >
+          실행 목록을 불러오지 못했습니다. {messageText(list.error.code, list.error.detail, list.error.diagnosticId)}
+        </Banner>
+      )}
+      {list.error && !unchecked && (
         <Banner
           tone="danger"
           actions={

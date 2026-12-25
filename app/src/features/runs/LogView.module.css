@@ -45,6 +45,20 @@
   padding-inline: var(--space-2);
   font: 12px / 24px var(--font-mono, monospace);
 }
+.row[data-picked] {
+  background: var(--selection);
+}
+@media (forced-colors: active) {
+  .row[data-picked] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  .row[data-picked] * {
+    color: inherit !important;
+    background: transparent !important;
+  }
+}
 .time {
   color: var(--fg-muted);
   width: 25ch;
@@ -87,6 +101,19 @@
 }
 .truncated {
   color: var(--fg-muted);
+}
+.quote {
+  max-height: 40vh;
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-2);
+  background: var(--bg-0);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font: 12px / 18px var(--font-mono, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .selection {

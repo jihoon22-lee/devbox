@@ -68,11 +68,10 @@ class A8Run(unittest.TestCase):
         self.assertAlmostEqual(steps['M1']['observe'][0], steps['M1']['answered'] + a8_decision.SETTLE, places=3)
         self.assertLessEqual(steps['R1']['observe'][1], a8_window.CASE_SECONDS)
         phases = row['phases']
-        self.assertGreaterEqual(phases['V0']['children'], 2)
+        self.assertEqual(phases['V0']['children'], 1)  # the containers are read every 30 s, not at each poll
         self.assertEqual((phases['H1']['children'], phases['M1']['children']), (0, 0))
-        self.assertTrue(0.25 <= phases['S1']['firstChildSeconds'] <= 0.45, phases['S1']['firstChildSeconds'])  # the poll on show
-        self.assertLessEqual(phases['S1']['firstReadGapSeconds'], 0.03)
-        self.assertEqual(phases['S1']['childArgs'], ['ps --format json'])
+        self.assertGreater(phases['S1']['bridgePerSecond'][0], 3000)  # the poll on show
+        self.assertEqual(phases['V0']['childArgs'], ['ps --format json'])
         self.assertLessEqual(row['bridgeShares']['H1'], 0.25)
         self.assertEqual(row['samples']['columns'], ['t', 'dockerAlive', 'bridgeBytes', 'daemonCminflt', 'daemonCticks'])
         self.assertEqual((row['childIntervalSeconds'], row['childReads']['errors']), (0.02, 0))

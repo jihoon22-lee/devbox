@@ -24,6 +24,7 @@ impl RuntimeService {
         let value = value.clone();
         let project = value.run.project_id.clone();
         let hub = self.hub.clone();
+        let area = self.area_rev.clone();
         let notification = value
             .schedule
             .clone()
@@ -51,13 +52,7 @@ impl RuntimeService {
                             Some(run.id),
                         );
                     }
-                    hub.publish::<RuntimeChanged>(
-                        rev,
-                        &RuntimeChange {
-                            rev: rev.to_string(),
-                            project_id: project,
-                        },
-                    );
+                    crate::service::publish_changed(&hub, &area, &project, rev);
                 },
             )
             .await
@@ -115,20 +110,57 @@ impl RuntimeService {
         })
     }
     pub async fn runs(&self, p: RunsQuery) -> R<RunsResult> {
+        if p.def_id.is_some() && p.project_id.is_none() {
+            return Err(RuntimeError::OwnerRequired.into());
+        }
         let limit = p.limit.clamp(1, 256);
-        let (items, rev) = self
+        let filter = run_index::Filters {
+            project: p.project_id.as_deref(),
+            agent: p.agent_id.as_deref(),
+            definition: p.def_id.as_deref(),
+        }
+        .key();
+        let paged = p.cursor.is_some();
+        let after = match p.cursor {
+            None | Some(RunsCursor::Newest) => None,
+            Some(RunsCursor::After {
+                started_ms,
+                id,
+                filter: of,
+            }) => {
+                if of != filter || id.is_empty() || id.len() > 128 || id.contains('\0') {
+                    return Err(RuntimeError::InvalidCursor.into());
+                }
+                Some((started_ms, id))
+            }
+        };
+        let (page, rev) = self
             .db
             .read(move |tx| {
+                let filters = run_index::Filters {
+                    project: p.project_id.as_deref(),
+                    agent: p.agent_id.as_deref(),
+                    definition: p.def_id.as_deref(),
+                };
                 Ok((
-                    run_store::list(tx, p.project_id.as_deref(), p.agent_id.as_deref(), limit)?,
+                    run_index::page(tx, filters, after, limit, paged)?,
                     devbox_core::current_rev(tx)?,
                 ))
             })
             .await
             .internal("list executions")?;
+        // The callers already display a read failure and keep their prior list.
+        let (items, next) = page
+            .ok_or_else(|| Fail::Internal("incomplete run history: scan limit reached".into()))?;
+        let next_cursor = next.map(|(started_ms, id)| RunsCursor::After {
+            started_ms,
+            id,
+            filter,
+        });
         Ok(RunsResult {
             rev: rev.to_string(),
-            items: items.into_iter().map(|s| s.run).collect(),
+            items,
+            next_cursor,
         })
     }
 }

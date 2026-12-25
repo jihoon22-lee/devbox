@@ -267,13 +267,20 @@ mod tests {
             .trim()
             .parse()
             .expect("pid number");
+        // Outside a Tokio runtime nothing is left to reap the killed child: a zombie has ended too.
+        let ended = || match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Ok(stat) => stat
+                .rsplit_once(") ")
+                .is_some_and(|(_, state)| state.starts_with('Z')),
+            Err(_) => true,
+        };
         for _ in 0..100 {
-            if !Path::new(&format!("/proc/{pid}")).exists() {
+            if ended() {
                 return;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        panic!("owned probe child was not reaped");
+        panic!("owned probe child is still running");
     }
     #[test]
     fn doctor_probe_limits_output_and_discards_status_output() {

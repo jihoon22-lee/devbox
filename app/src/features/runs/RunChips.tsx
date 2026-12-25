@@ -4,6 +4,7 @@ import { openExternal } from "../../shell/external";
 import { useVisibleClock } from "../../shell/visibility";
 import { Button, useToasts } from "../../ui";
 import s from "./RunsPage.module.css";
+import { usePortList } from "./systemMetrics";
 
 function Elapsed({ startedMs, endedMs }: { startedMs: number; endedMs: number | null }) {
   const now = useVisibleClock(endedMs === null ? 1000 : false);
@@ -16,7 +17,7 @@ function Elapsed({ startedMs, endedMs }: { startedMs: number; endedMs: number | 
 }
 
 export function RunChips({ run }: { run: Run }) {
-  const ports = useRpcQuery("observe.ports", {}, { refetchInterval: 3000 });
+  const ports = usePortList();
   const processes = useRpcQuery(
     "observe.processes",
     { projectId: run.projectId },
@@ -27,7 +28,7 @@ export function RunChips({ run }: { run: Run }) {
   const memory = owned.reduce((sum, process) => sum + process.rssBytes, 0);
   const numbers = [
     ...new Set([
-      ...(ports.data?.filter((port) => port.runId === run.id).map((port) => port.port) ?? []),
+      ...(ports.data?.items.filter((port) => port.runId === run.id).map((port) => port.port) ?? []),
       ...(run.windows && run.ready && run.port ? [run.port] : []),
     ]),
   ];

@@ -21,6 +21,8 @@ const mock = vi.hoisted(() => ({
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mock.invoke }));
 vi.mock("../../terminal/popout", () => ({ openPopout: mock.popout }));
+// These rows belong to no tool card: nothing here asks the daemon past the two hooks below.
+vi.mock("../../../rpc/RpcProvider", () => ({ useRpc: () => ({ call: vi.fn() }) }));
 vi.mock("../../../rpc/query", () => ({
   useRpcQuery: (method: string) => {
     const unanswered = mock.unanswered?.method === method ? mock.unanswered.state : null;

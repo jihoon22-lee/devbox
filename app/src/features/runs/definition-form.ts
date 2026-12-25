@@ -34,23 +34,9 @@ export interface DefinitionForm {
   missed: MissedPolicy;
   saveTo: SaveTo;
 }
-/** The dialog still holds the untouched suggestion id of a definition the list already has. */
-export const staleSuggestion = (
-  form: DefinitionForm,
-  suggestion: Suggestion | undefined,
-  editing: boolean,
-  defs: Definition[],
-) => !editing && suggestion?.id === form.id && defs.some(({ def }) => def.id === form.id);
-
-/** `buildDefinition`, but not for a suggestion's untouched id that the list already has. */
-export function buildChecked(
-  form: DefinitionForm,
-  suggestion: Suggestion | undefined,
-  editing: boolean,
-  defs: Definition[],
-) {
-  if (staleSuggestion(form, suggestion, editing, defs))
-    throw new Error("같은 이름(식별자)의 작업이 이미 있습니다. 이름을 바꾸거나 목록에서 그 작업을 수정하세요.");
+export function buildChecked(form: DefinitionForm, editing: boolean, defs: Definition[]) {
+  if (!editing && defs.some(({ def }) => def.id === form.id))
+    throw new Error(`‘${form.id}’ 정의가 이미 있습니다. 다른 이름을 입력하거나 목록에서 기존 정의를 수정하세요.`);
   return buildDefinition(form);
 }
 

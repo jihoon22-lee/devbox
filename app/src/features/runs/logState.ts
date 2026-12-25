@@ -99,7 +99,19 @@ export function useKeptLog(
     const before = latest.current;
     latest.current = view;
     leave.current = resume;
-    if (!before.held || view.held || view.follow || !view.replaces || !view.rows.length) return;
+    if (view.follow || view.searching || !view.rows.length || before.key !== view.key) return;
+    if (!view.replaces) {
+      // Tail reads keep row identity. When the head leaves, keep the same
+      // visible row, or the oldest remaining one if that row also left.
+      if (!top.current || before.rows[top.current] === view.rows[top.current]) return;
+      const index = Math.max(0, view.rows.indexOf(before.rows[top.current]!));
+      if (index !== top.current) {
+        top.current = index;
+        setStartAt({ index });
+      }
+      return;
+    }
+    if (!before.held || view.held) return;
     // From the row that was at the top downwards, the first one the new read has.
     let index = 0;
     for (let at = top.current; at < before.rows.length; at++) {

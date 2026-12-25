@@ -173,3 +173,23 @@ async fn create_lookup_does_not_hold_the_reservation_lock() {
         [other.id.as_str()]
     );
 }
+
+#[tokio::test]
+async fn round2_indeterminate_tool_is_not_missing_at_preparation() {
+    let f = Fixture::new().await;
+    let path = f.svc.paths.home.join("loop");
+    std::os::unix::fs::symlink(&path, &path).expect("fixture loop");
+    let profile = crate::profile::ToolProfile {
+        id: "uncertain".into(),
+        label: "Test".into(),
+        command: path.display().to_string(),
+        hooks: crate::profile::Hooks::None,
+        waiting_patterns: vec![],
+        prompt_arg: None,
+    };
+    let result = f.svc.resolve_tool(&profile).await;
+    let Err(Fail::Domain(error)) = result else {
+        panic!("indeterminate command: {result:?}")
+    };
+    assert_eq!(error.to_string(), "agents.tool_unavailable");
+}

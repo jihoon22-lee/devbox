@@ -134,7 +134,12 @@ test("existing task preserves its settings when changing save source", async () 
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "저장 위치" }), "project");
   await userEvent.click(screen.getByRole("button", { name: "저장" }));
   await waitFor(() => expect(wire.requests("runtime.define")).toHaveLength(1));
-  expect(wire.request("runtime.define").params).toEqual({ projectId: "project-1", def, saveTo: "project" });
+  expect(wire.request("runtime.define").params).toEqual({
+    projectId: "project-1",
+    def,
+    saveTo: "project",
+    expect: { existing: { source: "thisPc", def } },
+  });
 });
 
 function TrustProbe() {
@@ -186,11 +191,11 @@ const listWith = (id: string): DefinitionList => ({
     },
   ],
 });
-async function openSuggestion(existing: string) {
+async function openSuggestion(existing: string, manual = false) {
   const wire = new ProjectWire();
   render(
     <RpcProvider client={wire.client}>
-      <DefineDialog projectId="project-1" suggestion={suggestion} onClose={() => {}} />
+      <DefineDialog projectId="project-1" suggestion={manual ? undefined : suggestion} onClose={() => {}} />
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.requests("runtime.list")).toHaveLength(1));
@@ -202,7 +207,7 @@ test("a stale suggestion cannot replace an existing definition", async () => {
   const wire = await openSuggestion("test");
   await userEvent.click(screen.getByRole("button", { name: "저장" }));
   expect(
-    await screen.findByText("같은 이름(식별자)의 작업이 이미 있습니다. 이름을 바꾸거나 목록에서 그 작업을 수정하세요."),
+    await screen.findByText("‘test’ 정의가 이미 있습니다. 다른 이름을 입력하거나 목록에서 기존 정의를 수정하세요."),
   ).toBeVisible();
   expect(wire.requests("runtime.define")).toHaveLength(0);
   const name = screen.getByRole("textbox", { name: "작업 이름 (식별자)" });
@@ -228,4 +233,76 @@ test("failed creation unlocks id and kind fields so the user can fix and retry",
     expect(screen.getByRole("textbox", { name: "작업 이름 (식별자)" })).not.toHaveAttribute("readonly"),
   );
   expect(screen.getByRole("combobox", { name: "종류" })).not.toBeDisabled();
+});
+
+test("a new definition is not saved before the list is read, or after reading it failed", async () => {
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <DefineDialog projectId="project-1" suggestion={suggestion} onClose={() => {}} />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("runtime.list")).toHaveLength(1));
+  await userEvent.click(screen.getByRole("button", { name: "저장" }));
+  expect(screen.getByRole("status")).toHaveTextContent("실행 목록을 불러오는 중…");
+  await act(async () => wire.fail("runtime.list"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("실행 목록을 불러오지 못했습니다.");
+  await userEvent.click(screen.getByRole("button", { name: "저장" }));
+  expect(wire.requests("runtime.define")).toHaveLength(0);
+  await userEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+  await waitFor(() => expect(wire.requests("runtime.list")).toHaveLength(2));
+  await act(async () => wire.reply("runtime.list", listWith("test")));
+  await userEvent.click(screen.getByRole("button", { name: "저장" }));
+  expect(await screen.findByText(/‘test’ 정의가 이미 있습니다/)).toBeVisible();
+  expect(wire.requests("runtime.define")).toHaveLength(0);
+});
+
+test("a list read before the dialog opened does not let a new definition be saved", async () => {
+  const wire = new ProjectWire();
+  const page = (open: boolean) => (
+    <RpcProvider client={wire.client}>
+      <TrustProbe />
+      {open && <DefineDialog projectId="project-1" suggestion={suggestion} onClose={() => {}} />}
+    </RpcProvider>
+  );
+  const view = render(page(false));
+  await waitFor(() => expect(wire.requests("runtime.list")).toHaveLength(1));
+  await act(async () => wire.reply("runtime.list", emptyList));
+  view.rerender(page(true));
+  await waitFor(() => expect(wire.requests("runtime.list")).toHaveLength(2));
+  await userEvent.click(screen.getByRole("button", { name: "저장" }));
+  expect(wire.requests("runtime.define")).toHaveLength(0);
+  await act(async () => wire.reply("runtime.list", listWith("other")));
+  await userEvent.click(screen.getByRole("button", { name: "저장" }));
+  await waitFor(() => expect(wire.requests("runtime.define")).toHaveLength(1));
+});
+
+test.each([true, false])("a creation cannot replace another definition, manual %s", async (manual) => {
+  const wire = await openSuggestion("build", manual);
+  if (manual) await userEvent.type(screen.getByRole("textbox", { name: "명령" }), "new command");
+  const name = screen.getByRole("textbox", { name: "작업 이름 (식별자)" });
+  await userEvent.clear(name);
+  await userEvent.type(name, "build");
+  await userEvent.click(screen.getByRole("button", { name: "저장" }));
+  expect(wire.requests("runtime.define")).toHaveLength(0);
+  expect(screen.getByRole("alert")).toHaveTextContent("build");
+});
+test("a manual create stays editable when another writer has saved that id", async () => {
+  const wire = await openDialog();
+  const name = screen.getByRole("textbox", { name: "작업 이름 (식별자)" });
+  await userEvent.clear(name);
+  await userEvent.type(name, "build");
+  await userEvent.click(screen.getByRole("button", { name: "저장" }));
+  const req = wire.request("runtime.define");
+  expect(req.params).toMatchObject({ expect: "absent" });
+  await act(async () =>
+    wire.deliver({
+      type: "response",
+      id: req.id,
+      error: { code: "runtime.definition_exists", detail: { id: "build" } },
+    }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent("build");
+  expect(name).not.toHaveAttribute("readonly");
+  expect(screen.getByRole("textbox", { name: "명령" })).toHaveValue("echo hello");
 });

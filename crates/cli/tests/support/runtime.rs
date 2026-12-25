@@ -257,6 +257,7 @@ impl RuntimeFixture {
         bounded(client.call::<RuntimeDefine>(&DefineRun {
             project_id: project.into(),
             def,
+            expect: None,
             save_to,
         }))
         .await
@@ -282,6 +283,7 @@ impl RuntimeFixture {
             project_id: Some(project.into()),
             agent_id: None,
             limit: 100,
+            ..Default::default()
         }))
         .await
         .expect("fixture runs")

@@ -24,6 +24,8 @@ impl ObserveService {
         let timeout = std::time::Duration::from_secs(3);
         crate::units::snapshot(&self.systemctl, timeout, &unit_dir, &projects).await
     }
+    /// The host listeners only. Containers are merged in by the caller, so that a slow Docker
+    /// never holds a host query slot.
     pub async fn ports(&self, projects: Vec<ProjectRoot>, runs: Vec<UnitRun>) -> R<Vec<PortInfo>> {
         let permit = self
             .host_slots
@@ -35,26 +37,11 @@ impl ObserveService {
         let work = tokio::task::spawn_blocking(move || {
             (
                 crate::ports::ports_snapshot(&proc, &projects, &runs),
-                projects,
                 permit,
             )
         });
-        let (rows, projects, _permit) = work.await.internal("read host ports")?;
-        let mut rows = rows?;
-        let published = crate::docker_ports::snapshot(&self.docker, &projects).await;
-        crate::docker_ports::inherit_projects(&mut rows, &published);
-        rows.extend(published);
-        rows.sort_by(|a, b| {
-            (a.port, &a.addr, &a.container_id).cmp(&(b.port, &b.addr, &b.container_id))
-        });
-        if serde_json::to_vec(&rows)
-            .internal("measure ports response")?
-            .len()
-            > 768 * 1024
-        {
-            return Err(ObserveError::LimitExceeded.into());
-        }
-        Ok(rows)
+        let (rows, _permit) = work.await.internal("read host ports")?;
+        rows
     }
     pub async fn processes(
         &self,

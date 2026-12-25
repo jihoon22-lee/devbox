@@ -65,7 +65,7 @@ async fn transient_paths_preserve_percent_spaces_quotes_and_instance_identity() 
         )
         .with_execution(config),
     );
-    runs.define(DefineRun { project_id: project.clone(), save_to: SaveTo::ThisPc, def: RunDef::Task(TaskDef {
+    runs.define(DefineRun { project_id: project.clone(), expect: None, save_to: SaveTo::ThisPc, def: RunDef::Task(TaskDef {
         id: "identity".into(), command: "printf '%s\\n' \"$HOME\" \"$XDG_CONFIG_HOME\" \"$XDG_DATA_HOME\" \"$XDG_STATE_HOME\" \"$XDG_RUNTIME_DIR\" \"$DEVBOX_INSTANCE\" \"$LITERAL\"; pwd".into(), env: [("LITERAL".into(), "%h space \"quote\"".into())].into(), ..Default::default()
     }) }).await.expect("define");
     let started = runs
@@ -115,6 +115,7 @@ async fn transient_paths_preserve_percent_spaces_quotes_and_instance_identity() 
             project_id: Some(project.clone()),
             agent_id: None,
             limit: 100,
+            ..Default::default()
         })
         .await
         .expect("runs")
@@ -123,6 +124,7 @@ async fn transient_paths_preserve_percent_spaces_quotes_and_instance_identity() 
     assert_eq!(run.state, RunState::Exited);
     runs.define(DefineRun {
         project_id: project.clone(),
+        expect: None,
         save_to: SaveTo::ThisPc,
         def: RunDef::Service(ServiceDef {
             id: "fallback".into(),

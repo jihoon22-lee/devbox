@@ -86,6 +86,7 @@ impl Server {
                         project_id: args.project_id,
                         agent_id: None,
                         limit: 100,
+                        ..Default::default()
                     })
                     .await
                 {

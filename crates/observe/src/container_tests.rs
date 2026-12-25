@@ -290,7 +290,7 @@ async fn container_reaps_closed_pipes_before_an_uncredited_batch_can_finish() {
         let target = source("closed");
         let row = |second: u8, text: &str| {
             let mut bytes = serde_json::to_vec(&LogLine {
-                src: target.source.clone(),
+                src: source(&format!("{:064x}", 6)).source,
                 ts: format!("2026-01-01T00:00:0{second}Z"),
                 stream: LogStream::Stdout,
                 text: text.into(),
@@ -374,5 +374,143 @@ async fn container_reaps_natural_exit_while_first_row_waits_for_credit() {
     open.credit.add(4096);
     until(|| open.finished()).await;
     assert_eq!(open.data().iter().filter(|&&b| b == b'\n').count(), 6);
+    service.shutdown().await;
+}
+
+/// A log opened at its tail starts with the last lines; one read from an offset is not cut.
+#[tokio::test]
+async fn a_live_container_log_starts_with_its_last_200_lines() {
+    for (from, asked) in [
+        (
+            LogFrom::Tail(Tail::Tail),
+            "logs --timestamps --follow --tail 200",
+        ),
+        (LogFrom::Offset { offset: 0 }, "logs --timestamps --follow"),
+    ] {
+        let temp = tempfile::tempdir().expect("fixture result");
+        let service = ObserveService::new(docker(temp.path()));
+        let open = Open::new(256 * 1024);
+        let target = source("args");
+        service
+            .open(
+                open.ctx(),
+                OpenLogs {
+                    sources: vec![target.source.clone()],
+                    from,
+                    filter: None,
+                },
+                vec![target],
+                vec![],
+            )
+            .await
+            .expect("fixture result");
+        until(|| open.finished()).await;
+        let args =
+            std::fs::read_to_string(temp.path().join("args")).expect("fake Docker arguments");
+        assert_eq!(args, asked);
+        service.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn review_stream_and_search_pin_the_container_id() {
+    let temp = tempfile::tempdir().expect("fixture");
+    let program = temp.path().join("docker");
+    let id = "f".repeat(64);
+    devbox_test_support::write_executable(
+        &program,
+        &format!(
+            r#"#!/bin/sh
+case "$1" in
+ inspect) echo {id} ;;
+ logs) for last do :; done
+        test "$last" = "{id}" || exit 1
+        echo '2026-01-01T00:00:01Z source.rs:2'
+        echo private-sentinel >&2 ;;
+esac"#
+        ),
+    );
+    let service = ObserveService::new(program);
+    let open = Open::new(4096);
+    let target = source("db");
+    let sources = vec![target.source.clone()];
+    service
+        .open(
+            open.ctx(),
+            OpenLogs {
+                sources: sources.clone(),
+                from: LogFrom::Tail(Tail::Tail),
+                filter: None,
+            },
+            vec![target.clone()],
+            vec![],
+        )
+        .await
+        .expect("open");
+    until(|| open.finished()).await;
+    let row: LogLine = serde_json::from_slice(&open.data()).expect("one pinned line");
+    assert_eq!(row.src, source(&id).source);
+    let page = service
+        .search(
+            ctx(),
+            SearchLogs {
+                sources,
+                query: String::new(),
+                regex: false,
+                before: None,
+                limit: 2,
+            },
+            vec![target],
+            vec![],
+        )
+        .await
+        .expect("search");
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].src, row.src);
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn round2_live_helper_is_stopped_before_the_exited_wrapper_is_reaped() {
+    let dir = tempfile::tempdir().expect("fixture");
+    let program = dir.path().join("docker");
+    devbox_test_support::write_executable(
+        &program,
+        r#"#!/bin/sh
+cd -- "$(dirname "$0")" || exit 1
+/bin/sleep 12 &
+echo $! > helper
+echo $$ > wrapper
+echo '2026-01-01T00:00:00Z last line'
+"#,
+    );
+    let service = ObserveService::new(program);
+    let open = Open::new(4096);
+    let target = source(&"a".repeat(64));
+    service
+        .open(
+            open.ctx(),
+            OpenLogs {
+                sources: vec![target.source.clone()],
+                from: LogFrom::Tail(Tail::Tail),
+                filter: None,
+            },
+            vec![target],
+            vec![],
+        )
+        .await
+        .expect("open");
+    let pid = |name: &str| {
+        std::fs::read_to_string(dir.path().join(name))
+            .ok()?
+            .trim()
+            .parse::<NonZeroU32>()
+            .ok()
+    };
+    until(|| pid("wrapper").is_some_and(|p| !alive(p))).await;
+    let helper = pid("helper").expect("helper");
+    until(|| !alive(helper) && open.finished()).await;
+    let line: LogLine = serde_json::from_slice(&open.data()).expect("drained");
+    assert_eq!(line.text, "last line");
     service.shutdown().await;
 }

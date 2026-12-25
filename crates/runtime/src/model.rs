@@ -55,6 +55,17 @@ pub struct DefineRun {
     pub project_id: String,
     pub def: RunDef,
     pub save_to: SaveTo,
+    // Older RPC callers that omit this keep their upsert semantics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expect: Option<DefineExpectation>,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum DefineExpectation {
+    Absent,
+    Existing(Box<Definition>),
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]
@@ -82,6 +93,7 @@ pub struct RuntimeChange {
 
 domain_error! {
     pub enum RuntimeError {
+        DefinitionExists { id: String } = "runtime.definition_exists",
         DefinitionChanged = "runtime.definition_changed",
         DefInvalid { id: String, reason: String } = "runtime.def_invalid",
         ProjectNotFound { id: String } = "runtime.project_not_found",
@@ -89,12 +101,14 @@ domain_error! {
         ProjectConfigChanged { id: String } = "projects.trust_preview_stale",
         ProjectConfigInvalid { message: String } = "runtime.project_config_invalid",
         RunNotFound { id: String } = "runtime.run_not_found",
+        RunUnreadable { id: String } = "runtime.run_unreadable",
         NotReady { id: String } = "runtime.not_ready",
         DependencyFailed { id: String } = "runtime.dependency_failed",
         DetectParse { file: String, message: String } = "runtime.detect_parse",
         DetectLimit { subject: String, limit: u32 } = "runtime.detect_limit",
         DetectIo { file: String, message: String } = "runtime.detect_io",
         InvalidCursor = "runtime.invalid_cursor",
+        OwnerRequired = "runtime.owner_required",
         WindowsCopyBusy = "runtime.windows_copy_busy",
         WindowsCopyUnavailable = "runtime.windows_copy_unavailable",
         SecretsLocked = "secrets_locked",

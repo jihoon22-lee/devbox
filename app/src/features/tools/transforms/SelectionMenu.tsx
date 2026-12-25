@@ -4,21 +4,20 @@ import s from "./SelectionMenu.module.css";
 export function SelectionMenu({
   children,
   getSelection,
-  onSend,
+  items,
   label,
   className,
   dataKeyscope,
 }: {
   children: ReactNode;
   getSelection: (element: HTMLElement) => string;
-  onSend: (text: string) => void;
+  items: { label: string; onSelect: (text: string) => void }[];
   label: string;
   className?: string;
   dataKeyscope?: string;
 }) {
   const [selection, setSelection] = useState<{ text: string; x: number; y: number } | null>(null);
   const host = useRef<HTMLDivElement>(null);
-  const item = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
   const close = (restore: boolean) => {
@@ -27,7 +26,7 @@ export function SelectionMenu({
   };
   useEffect(() => {
     if (!selection) return;
-    item.current?.focus();
+    menu.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
     const dismiss = (event: PointerEvent) => {
       if (!menu.current?.contains(event.target as Node)) setSelection(null);
     };
@@ -39,6 +38,12 @@ export function SelectionMenu({
       window.removeEventListener("blur", blur);
     };
   }, [selection]);
+  const move = (key: string) => {
+    const buttons = [...(menu.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])];
+    const at = buttons.indexOf(document.activeElement as HTMLElement);
+    const next = key === "Home" ? 0 : key === "End" ? -1 : at + (key === "ArrowDown" ? 1 : -1);
+    buttons.at(next % buttons.length)?.focus();
+  };
   const open = (event: { preventDefault(): void; stopPropagation(): void }, x: number, y: number) => {
     const text = host.current ? getSelection(host.current) : "";
     if (!text) return;
@@ -49,7 +54,7 @@ export function SelectionMenu({
     setSelection({
       text,
       x: Math.max(0, Math.min(x / scale, window.innerWidth / scale - 220)),
-      y: Math.max(0, Math.min(y / scale, window.innerHeight / scale - 48)),
+      y: Math.max(0, Math.min(y / scale, window.innerHeight / scale - 8 - items.length * 40)),
     });
   };
   return (
@@ -70,7 +75,7 @@ export function SelectionMenu({
           } else if (event.key === "Tab") close(false);
           else if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
             event.preventDefault();
-            item.current?.focus();
+            move(event.key);
           }
         } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
           const rect = event.currentTarget.getBoundingClientRect();
@@ -87,18 +92,20 @@ export function SelectionMenu({
           className={s.menu}
           style={{ left: selection.x, top: selection.y }}
         >
-          <button
-            ref={item}
-            role="menuitem"
-            type="button"
-            onClick={() => {
-              const text = selection.text;
-              close(true);
-              onSend(text);
-            }}
-          >
-            변환 도구로 보내기
-          </button>
+          {items.map((item) => (
+            <button
+              key={item.label}
+              role="menuitem"
+              type="button"
+              onClick={() => {
+                const text = selection.text;
+                close(true);
+                item.onSelect(text);
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
       )}
     </div>

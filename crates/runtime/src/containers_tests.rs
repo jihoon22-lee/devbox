@@ -121,16 +121,48 @@ fn fake(dir: &std::path::Path, body: &str) -> DockerContainers {
     );
     DockerContainers::new(path)
 }
-fn request(action: ContainerAction) -> ContainerActionParams {
+const ID: &str = "0123456789ab0123456789ab0123456789ab0123456789ab0123456789ab0123";
+const SHORT: &str = "0123456789ab";
+fn expecting(id: &str, action: ContainerAction, state: &str) -> ContainerActionParams {
     ContainerActionParams {
-        id: "owned-web_1.0".into(),
+        id: id.into(),
         action,
+        expect: ContainerExpectation {
+            state: state.into(),
+        },
     }
+}
+fn request(action: ContainerAction) -> ContainerActionParams {
+    expecting(SHORT, action, "running")
+}
+fn full_row(state: &str) -> String {
+    ROW.replace(r#""ID":"abc""#, &format!(r#""ID":"{ID}""#))
+        .replace("owned-web", "app-web-1")
+        .replace(r#""State":"running""#, &format!(r#""State":"{state}""#))
+}
+/// A fake that answers the check before an action with `now` and records every call.
+fn actor(dir: &std::path::Path, state: &str) -> DockerContainers {
+    let adapter = fake(
+        dir,
+        r#"printf '%s\n' "$*" >> calls
+case "$*" in 'ps -a --no-trunc '*) exec /bin/cat now ;; esac"#,
+    );
+    std::fs::write(dir.join("now"), full_row(state)).expect("fixture row");
+    adapter
+}
+/// The calls after the check: the actions that reached Docker.
+fn acted(dir: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join("calls"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| !line.starts_with("ps "))
+        .map(str::to_owned)
+        .collect()
 }
 #[tokio::test]
 async fn containers_fake_argv_actions_and_stop_undo() {
     let dir = tempfile::tempdir().expect("fixture result");
-    let adapter = fake(dir.path(), "exit 0");
+    let adapter = actor(dir.path(), "running");
     for action in [
         ContainerAction::Start,
         ContainerAction::Stop,
@@ -140,15 +172,21 @@ async fn containers_fake_argv_actions_and_stop_undo() {
             .action(request(action), CancellationToken::new())
             .await
             .expect("fixture result");
+        assert_eq!(result.id, SHORT);
         assert_eq!(
             std::fs::read_to_string(dir.path().join("args")).expect("fixture result"),
-            format!("{}\nowned-web_1.0\n", container_args("", action)[0])
+            format!("{}\n{ID}\n", container_args("", action)[0])
         );
         assert_eq!(
             result.undo,
-            (action == ContainerAction::Stop).then(|| request(ContainerAction::Start))
+            (action == ContainerAction::Stop).then(|| expecting(
+                ID,
+                ContainerAction::Start,
+                "exited"
+            ))
         );
     }
+    let adapter = fake(dir.path(), "exit 0");
     let result = adapter
         .list(&[], CancellationToken::new())
         .await
@@ -197,7 +235,7 @@ async fn containers_fake_ndjson_unavailable_and_failure() {
         .expect_err("expected failure");
     assert!(matches!(
         error,
-        devbox_protocol::Fail::Domain(ContainerError::Failed)
+        devbox_protocol::Fail::Domain(ContainerError::Unavailable)
     ));
 }
 #[tokio::test]
@@ -207,10 +245,7 @@ async fn containers_invalid_id_never_spawns() {
     for id in ["", "-q", "--help", "a b", "a;echo", "a/b", "한글"] {
         let error = adapter
             .action(
-                ContainerActionParams {
-                    id: id.into(),
-                    action: ContainerAction::Start,
-                },
+                expecting(id, ContainerAction::Start, "running"),
                 CancellationToken::new(),
             )
             .await
@@ -283,6 +318,23 @@ async fn containers_timeouts_kill_and_reap_owned_child() {
     ));
     reaped(pid(dir.path()).await).await;
     std::fs::remove_file(dir.path().join("pid")).expect("fixture result");
+    // The check before an action has the listing's limit: nothing is done when it passes.
+    assert!(matches!(
+        adapter
+            .action(request(ContainerAction::Stop), CancellationToken::new())
+            .await,
+        Err(devbox_protocol::Fail::Domain(ContainerError::Timeout))
+    ));
+    reaped(pid(dir.path()).await).await;
+    std::fs::remove_file(dir.path().join("pid")).expect("fixture result");
+    let mut adapter = fake(
+        dir.path(),
+        &format!(
+            "case \"$1\" in ps) printf '%s\\n' '{}' ;; *) echo $$ > pid; exec /bin/sleep 60 ;; esac",
+            full_row("running")
+        ),
+    );
+    adapter.action_timeout = std::time::Duration::from_millis(100);
     assert!(matches!(
         adapter
             .action(request(ContainerAction::Stop), CancellationToken::new())
@@ -332,3 +384,152 @@ async fn containers_output_limit_kills_and_reaps_owned_child() {
         reaped(pid(dir.path()).await).await;
     }
 }
+
+async fn refusal(adapter: &DockerContainers, params: ContainerActionParams) -> ContainerError {
+    match adapter.action(params, CancellationToken::new()).await {
+        Err(devbox_protocol::Fail::Domain(error)) => error,
+        other => panic!("expected a refusal: {other:?}"),
+    }
+}
+#[tokio::test]
+async fn a_container_recreated_under_the_same_name_is_refused() {
+    let dir = tempfile::tempdir().expect("fixture result");
+    let adapter = actor(dir.path(), "running");
+    // Same name, another ID: the filter answers nothing that starts with the shown one.
+    std::fs::write(
+        dir.path().join("now"),
+        full_row("running").replace(ID, &"f".repeat(64)),
+    )
+    .expect("fixture row");
+    assert_eq!(
+        refusal(&adapter, request(ContainerAction::Stop)).await,
+        ContainerError::Gone
+    );
+    std::fs::write(dir.path().join("now"), "").expect("fixture row");
+    assert_eq!(
+        refusal(&adapter, request(ContainerAction::Stop)).await,
+        ContainerError::Gone
+    );
+    let twin = full_row("running").replace(ID, &format!("{SHORT}{}", "f".repeat(52)));
+    std::fs::write(
+        dir.path().join("now"),
+        format!("{}\n{twin}\n", full_row("running")),
+    )
+    .expect("fixture rows");
+    assert_eq!(
+        refusal(&adapter, request(ContainerAction::Stop)).await,
+        ContainerError::InvalidId
+    );
+    assert_eq!(acted(dir.path()), Vec::<String>::new());
+}
+#[tokio::test]
+async fn a_container_in_another_state_is_refused_with_its_present_state() {
+    let dir = tempfile::tempdir().expect("fixture result");
+    let adapter = actor(dir.path(), "paused");
+    assert_eq!(
+        refusal(&adapter, request(ContainerAction::Stop)).await,
+        ContainerError::Changed {
+            name: "app-web-1".into(),
+            state: "paused".into()
+        }
+    );
+    assert_eq!(acted(dir.path()), Vec::<String>::new());
+}
+#[tokio::test]
+async fn a_crashing_container_is_stopped_while_it_restarts() {
+    for (shown, now) in [("running", "restarting"), ("restarting", "running")] {
+        let dir = tempfile::tempdir().expect("fixture result");
+        let adapter = actor(dir.path(), now);
+        for action in [ContainerAction::Stop, ContainerAction::Restart] {
+            adapter
+                .action(expecting(SHORT, action, shown), CancellationToken::new())
+                .await
+                .expect("the same crash loop");
+        }
+        assert_eq!(
+            acted(dir.path()),
+            [format!("stop {ID}"), format!("restart {ID}")]
+        );
+    }
+    let dir = tempfile::tempdir().expect("fixture result");
+    let adapter = actor(dir.path(), "restarting");
+    for shown in ["exited", "running"] {
+        assert!(matches!(
+            refusal(&adapter, expecting(SHORT, ContainerAction::Start, shown)).await,
+            ContainerError::Changed { .. }
+        ));
+    }
+    assert_eq!(acted(dir.path()), Vec::<String>::new());
+}
+#[tokio::test]
+async fn an_action_uses_the_full_id_it_checked() {
+    let dir = tempfile::tempdir().expect("fixture result");
+    let adapter = actor(dir.path(), "running");
+    adapter
+        .action(request(ContainerAction::Stop), CancellationToken::new())
+        .await
+        .expect("stopped");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("calls")).expect("calls"),
+        format!("ps -a --no-trunc --filter id={SHORT} --format json\nstop {ID}\n")
+    );
+}
+#[tokio::test]
+async fn a_name_is_not_a_target() {
+    let dir = tempfile::tempdir().expect("fixture result");
+    let adapter = actor(dir.path(), "running");
+    for id in ["app-web-1", "owned-web_1.0", "0123456789a", &"a".repeat(65)] {
+        assert_eq!(
+            refusal(&adapter, expecting(id, ContainerAction::Stop, "running")).await,
+            ContainerError::InvalidId,
+            "{id}"
+        );
+    }
+    assert!(!dir.path().join("args").exists(), "Docker is not called");
+}
+#[tokio::test]
+async fn undo_starts_only_the_container_it_stopped() {
+    let dir = tempfile::tempdir().expect("fixture result");
+    let adapter = actor(dir.path(), "running");
+    let undo = adapter
+        .action(request(ContainerAction::Stop), CancellationToken::new())
+        .await
+        .expect("stopped")
+        .undo
+        .expect("undo");
+    assert_eq!(undo, expecting(ID, ContainerAction::Start, "exited"));
+    // Removed on stop (`--rm`): there is nothing to start again.
+    std::fs::write(dir.path().join("now"), "").expect("fixture row");
+    assert_eq!(refusal(&adapter, undo.clone()).await, ContainerError::Gone);
+    std::fs::write(dir.path().join("now"), full_row("exited")).expect("fixture row");
+    adapter
+        .action(undo, CancellationToken::new())
+        .await
+        .expect("started");
+    assert_eq!(
+        acted(dir.path()),
+        [format!("stop {ID}"), format!("start {ID}")]
+    );
+}
+#[tokio::test]
+async fn a_refused_action_drops_the_kept_answer() {
+    let dir = tempfile::tempdir().expect("fixture result");
+    let adapter = actor(dir.path(), "paused");
+    let list = || adapter.list(&[], CancellationToken::new());
+    let listings = || {
+        std::fs::read_to_string(dir.path().join("calls"))
+            .expect("calls")
+            .lines()
+            .filter(|line| *line == "ps -a --format json")
+            .count()
+    };
+    list().await.expect("listed");
+    list().await.expect("kept");
+    assert_eq!(listings(), 1);
+    refusal(&adapter, request(ContainerAction::Stop)).await;
+    list().await.expect("listed again");
+    assert_eq!(listings(), 2);
+}
+
+#[path = "container_safety_tests.rs"]
+mod safety;

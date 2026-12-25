@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { RpcProvider } from "../../../rpc/RpcProvider";
+import { openFileLocation } from "../../../shell/fileLocation";
 import { TooltipProvider } from "../../../ui";
 import { PaneContext } from "../../../workbench/pane";
 import { ProjectWire } from "../../projects/test-wire";
@@ -10,8 +11,16 @@ import { RunTab, useAgentRuns } from "./RunTab";
 
 vi.mock("../../terminal/TerminalView", () => ({ TerminalView: () => <div>터미널</div> }));
 vi.mock("../../runs/LogView", () => ({
-  LogView: ({ sources }: { sources: unknown }) => <div>실행 로그 {JSON.stringify(sources)}</div>,
+  LogView: ({ sources, onOpenLocation }: { sources: unknown; onOpenLocation: (location: unknown) => void }) => (
+    <div>
+      실행 로그 {JSON.stringify(sources)}
+      <button type="button" onClick={() => onOpenLocation({ path: "x.ts", line: 1 })}>
+        위치 열기
+      </button>
+    </div>
+  ),
 }));
+vi.mock("../../../shell/fileLocation", () => ({ openFileLocation: vi.fn().mockResolvedValue(undefined) }));
 beforeEach(() => useAgentRuns.setState({ runs: {} }));
 async function setup(state: ReturnType<typeof task>["state"] = "running") {
   const wire = new ProjectWire({ trustNotRequired: true });
@@ -39,6 +48,14 @@ test("agent test displays runtime logs and its runtime result", async () => {
   await setup();
   expect(screen.getByText(/실행 로그/)).toBeVisible();
   expect(screen.getByText(/실행 ID run-1 · 종료 코드 1/)).toBeVisible();
+});
+test("of two clicked log locations only the last may open", async () => {
+  await setup();
+  const button = screen.getByRole("button", { name: "위치 열기" });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  const current = vi.mocked(openFileLocation).mock.calls.map((call) => call[3]?.());
+  expect(current).toEqual([false, true]);
 });
 test("explicit failure button reads masked server logs and prevents duplicate clicks", async () => {
   const { wire } = await setup();

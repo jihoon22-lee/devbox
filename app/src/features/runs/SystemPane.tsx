@@ -1,4 +1,3 @@
-import { openTarget } from "../../workbench/open";
 import { useCurrentProject } from "../projects/store";
 import { ObservationNavigation } from "./ObservationNavigation";
 import s from "./RunsPage.module.css";
@@ -13,12 +12,7 @@ export function SystemPane() {
     <div className={s.page}>
       <ObservationNavigation />
       <div className={s.view}>
-        <SystemOverview
-          key={`${view}:${projectId}`}
-          view={view}
-          projectId={projectId}
-          onOpenRun={(runId) => void openTarget({ kind: "run", id: runId })}
-        />
+        <SystemOverview key={`${view}:${projectId}`} view={view} projectId={projectId} />
       </div>
     </div>
   );

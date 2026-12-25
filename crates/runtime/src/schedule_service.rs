@@ -1,4 +1,8 @@
-use crate::{schedule_model::ScheduleClaim, service::project_error, *};
+use crate::{
+    schedule_model::ScheduleClaim,
+    service::{project_error, publish_changed},
+    *,
+};
 use chrono::{DateTime, Local, Utc};
 use devbox_core::{
     CoreError,
@@ -62,6 +66,19 @@ pub(crate) fn next(def: &ScheduleDef, after: i64) -> R<Option<i64>> {
             }
             .into()
         })
+}
+/// The next time a schedule shows: after its cursor, when the scheduler keeps
+/// one for this very definition.
+pub(crate) fn upcoming(
+    def: &ScheduleDef,
+    encoded: &str,
+    state: Option<schedule_store::State>,
+    now: i64,
+) -> R<Option<i64>> {
+    let cursor = state
+        .filter(|s| s.definition == encoded)
+        .map_or(now, |s| s.cursor.max(now));
+    next(def, cursor)
 }
 pub(crate) fn timestamp(ms: i64) -> String {
     DateTime::<Utc>::from_timestamp_millis(ms)
@@ -168,14 +185,11 @@ impl RuntimeService {
                     .await
                     .internal("read schedule status")?;
                 let now = Utc::now().timestamp_millis();
-                let cursor = state
-                    .filter(|s| s.definition == encoded)
-                    .map_or(now, |s| s.cursor.max(now));
                 items.push(ScheduleStatus {
                     id: def.id.clone(),
                     cron: def.cron.clone(),
-                    next: next(&def, cursor)?.map(timestamp),
-                    last: last.map(|(at, result)| ScheduleLast {
+                    next: upcoming(&def, &encoded, state, now)?.map(timestamp),
+                    last: last.map(|(at, result, _)| ScheduleLast {
                         at: timestamp(at),
                         result,
                     }),
@@ -212,6 +226,7 @@ impl RuntimeService {
         let event_claim = claim.clone();
         let event_run = run.clone();
         let hub = self.hub.clone();
+        let area = self.area_rev.clone();
         self.db
             .write_checked_with_commit(
                 move |tx| {
@@ -227,13 +242,7 @@ impl RuntimeService {
                         schedule_alert(&hub, rev, &event_claim, outcome, event_run);
                     }
                     if *changed {
-                        hub.publish::<RuntimeChanged>(
-                            rev,
-                            &RuntimeChange {
-                                rev: rev.to_string(),
-                                project_id: event_claim.project_id,
-                            },
-                        );
+                        publish_changed(&hub, &area, &event_claim.project_id, rev);
                     }
                 },
             )

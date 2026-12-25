@@ -70,7 +70,7 @@ export type AgentTest = { runId: string, };
 export type AgentUsage = { tokens: Tokens | null, truncated: boolean, };
 export type AgentsAttention = { id: string, state: AgentState, message: string, atMs?: number, seq?: number, title?: string, profile?: string, projectId?: string, request?: number, };
 export type AgentsChanged = { rev: string, id: string, };
-export type AgentsError = { "code": "agents.title_invalid" } | { "code": "agents.title_changed", "detail": { title: string, } } | { "code": "agents.request_reused", "detail": { title: string, } } | { "code": "agents.slug_exhausted" } | { "code": "agents.folder_invalid", "detail": { path: string, } } | { "code": "agents.folder_private", "detail": { path: string, } } | { "code": "agents.not_found", "detail": { id: string, } } | { "code": "agents.not_chat", "detail": Record<symbol, never> } | { "code": "agents.chat_unreadable", "detail": Record<symbol, never> } | { "code": "agents.chat_task", "detail": Record<symbol, never> } | { "code": "agents.chat_unsupported", "detail": { tool: string, } } | { "code": "agents.chat_changed", "detail": { generation: number, } } | { "code": "agents.chat_off", "detail": Record<symbol, never> } | { "code": "agents.chat_open", "detail": Record<symbol, never> } | { "code": "agents.old_process", "detail": Record<symbol, never> } | { "code": "agents.turn_running", "detail": Record<symbol, never> } | { "code": "agents.turn_over", "detail": Record<symbol, never> } | { "code": "agents.steer_unavailable", "detail": Record<symbol, never> } | { "code": "agents.instruction_reused", "detail": Record<symbol, never> } | { "code": "agents.instruction_changed", "detail": Record<symbol, never> } | { "code": "agents.text_may_be_command", "detail": Record<symbol, never> } | { "code": "agents.command_unknown", "detail": { name: string, } } | { "code": "agents.request_closed", "detail": Record<symbol, never> } | { "code": "agents.request_changed", "detail": Record<symbol, never> } | { "code": "agents.answer_invalid", "detail": { field: string, } } | { "code": "agents.work_running", "detail": { state: string, turn: boolean, items: Array<string>, total: number, known: boolean, } } | { "code": "agents.folder_trust", "detail": { folder: string, files: Array<string>, more: number, digest: string, without: boolean, note: string | null, } } | { "code": "agents.setting_unknown", "detail": { key: SettingKey, } } | { "code": "agents.settings_changed", "detail": { version: number, } } | { "code": "agents.setting_widens", "detail": Record<symbol, never> } | { "code": "agents.compact_unavailable", "detail": Record<symbol, never> } | { "code": "agents.project_not_found", "detail": { id: string, } } | { "code": "agents.profile_not_found", "detail": { id: string, } } | { "code": "agents.bad_state", "detail": { state: string, } } | { "code": "agents.worktree_dirty", "detail": { files: Array<string>, } } | { "code": "agents.worktree_changes_hidden" } | { "code": "agents.base_dirty", "detail": { files: Array<string>, } } | { "code": "agents.base_not_checked_out", "detail": { branch: string, } } | { "code": "agents.conflict", "detail": { files: Array<string>, } } | { "code": "agents.unmerged_commits", "detail": { count: number, } } | { "code": "agents.gh_missing" } | { "code": "agents.not_repo" } | { "code": "agents.not_in_project" } | { "code": "agents.no_base_branch" } | { "code": "agents.state_changed", "detail": { head: string, base: string, unmerged: number, } } | { "code": "agents.operation_in_progress" } | { "code": "agents.unsafe_worktree" } | { "code": "agents.folder_in_use", "detail": { users: Array<FolderUser>, total: number, } } | { "code": "agents.folder_use_unknown" } | { "code": "agents.branch_exists", "detail": { branch: string, } } | { "code": "agents.worktree_add_partial", "detail": { branch: string, path: string, path_exists: boolean, branch_exists: boolean | null, worktree_registered: boolean | null, } } | { "code": "agents.invalid_input" } | { "code": "agents.session_missing" } | { "code": "agents.session_metadata", "detail": { diagnostic: Diagnostic, } } | { "code": "agents.input_too_large", "detail": { limit_bytes: number, } } | { "code": "agents.control_characters" } | { "code": "agents.pr_title_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.squash_message_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.teardown_command_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.teardown_command_invalid" } | { "code": "agents.teardown_failed", "detail": { index: number, exit_code: number | null, } } | { "code": "agents.worktree_has_submodules", "detail": { path: string, } } | { "code": "agents.delivery_unknown" } | { "code": "agents.awaiting_input" } | { "code": "agents.tool_starting" } | { "code": "agents.claude_conversation_unavailable" } | { "code": "agents.resume_unavailable" } | { "code": "agents.review_unavailable" } | { "code": "agents.tool_running" } | { "code": "agents.close_unavailable" } | { "code": "agents.discard_snapshot_unavailable", "detail": { reason: string, } } | { "code": "agents.list_changed" } | { "code": "agents.project_trust_required", "detail": { id: string, } } | { "code": "agents.tool_missing", "detail": { command: string, } } | { "code": "agents.work_folder_required", "detail": { tool: string, } } | { "code": "agents.hooks_folder_exists", "detail": { path: string, } } | { "code": "agents.first_instruction_command", "detail": { tool: string, } } | { "code": "agents.prompt_option", "detail": { tool: string, } } | { "code": "agents.copy_failed", "detail": { path: string | null, reason: string, } } | { "code": "agents.pane_capture_unavailable" } | { "code": "agents.exit_command_blocked", "detail": { command: string, } };
+export type AgentsError = { "code": "agents.title_invalid" } | { "code": "agents.title_changed", "detail": { title: string, } } | { "code": "agents.request_reused", "detail": { title: string, } } | { "code": "agents.slug_exhausted" } | { "code": "agents.folder_invalid", "detail": { path: string, } } | { "code": "agents.folder_private", "detail": { path: string, } } | { "code": "agents.not_found", "detail": { id: string, } } | { "code": "agents.not_chat", "detail": Record<symbol, never> } | { "code": "agents.chat_unreadable", "detail": Record<symbol, never> } | { "code": "agents.chat_task", "detail": Record<symbol, never> } | { "code": "agents.chat_unsupported", "detail": { tool: string, } } | { "code": "agents.chat_changed", "detail": { generation: number, } } | { "code": "agents.chat_off", "detail": Record<symbol, never> } | { "code": "agents.chat_open", "detail": Record<symbol, never> } | { "code": "agents.old_process", "detail": Record<symbol, never> } | { "code": "agents.turn_running", "detail": Record<symbol, never> } | { "code": "agents.turn_over", "detail": Record<symbol, never> } | { "code": "agents.steer_unavailable", "detail": Record<symbol, never> } | { "code": "agents.instruction_reused", "detail": Record<symbol, never> } | { "code": "agents.instruction_changed", "detail": Record<symbol, never> } | { "code": "agents.text_may_be_command", "detail": Record<symbol, never> } | { "code": "agents.command_unknown", "detail": { name: string, } } | { "code": "agents.request_closed", "detail": Record<symbol, never> } | { "code": "agents.request_changed", "detail": Record<symbol, never> } | { "code": "agents.answer_invalid", "detail": { field: string, } } | { "code": "agents.work_running", "detail": { state: string, turn: boolean, items: Array<string>, total: number, known: boolean, } } | { "code": "agents.folder_trust", "detail": { folder: string, files: Array<string>, more: number, digest: string, without: boolean, note: string | null, } } | { "code": "agents.setting_unknown", "detail": { key: SettingKey, } } | { "code": "agents.settings_changed", "detail": { version: number, } } | { "code": "agents.setting_widens", "detail": Record<symbol, never> } | { "code": "agents.compact_unavailable", "detail": Record<symbol, never> } | { "code": "agents.project_not_found", "detail": { id: string, } } | { "code": "agents.profile_not_found", "detail": { id: string, } } | { "code": "agents.bad_state", "detail": { state: string, } } | { "code": "agents.worktree_dirty", "detail": { files: Array<string>, } } | { "code": "agents.worktree_changes_hidden" } | { "code": "agents.base_dirty", "detail": { files: Array<string>, } } | { "code": "agents.base_not_checked_out", "detail": { branch: string, } } | { "code": "agents.conflict", "detail": { files: Array<string>, } } | { "code": "agents.unmerged_commits", "detail": { count: number, } } | { "code": "agents.gh_missing" } | { "code": "agents.not_repo" } | { "code": "agents.not_in_project" } | { "code": "agents.no_base_branch" } | { "code": "agents.state_changed", "detail": { head: string, base: string, unmerged: number, } } | { "code": "agents.operation_in_progress" } | { "code": "agents.unsafe_worktree" } | { "code": "agents.folder_in_use", "detail": { users: Array<FolderUser>, total: number, } } | { "code": "agents.folder_use_unknown" } | { "code": "agents.branch_exists", "detail": { branch: string, } } | { "code": "agents.worktree_add_partial", "detail": { branch: string, path: string, path_exists: boolean, branch_exists: boolean | null, worktree_registered: boolean | null, } } | { "code": "agents.invalid_input" } | { "code": "agents.session_missing" } | { "code": "agents.session_metadata", "detail": { diagnostic: Diagnostic, } } | { "code": "agents.input_too_large", "detail": { limit_bytes: number, } } | { "code": "agents.control_characters" } | { "code": "agents.pr_title_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.squash_message_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.teardown_command_too_long", "detail": { limit_bytes: number, } } | { "code": "agents.teardown_command_invalid" } | { "code": "agents.teardown_failed", "detail": { index: number, exit_code: number | null, } } | { "code": "agents.worktree_has_submodules", "detail": { path: string, } } | { "code": "agents.delivery_unknown" } | { "code": "agents.awaiting_input" } | { "code": "agents.tool_starting" } | { "code": "agents.claude_conversation_unavailable" } | { "code": "agents.resume_unavailable" } | { "code": "agents.review_unavailable" } | { "code": "agents.tool_running" } | { "code": "agents.close_unavailable" } | { "code": "agents.discard_snapshot_unavailable", "detail": { reason: string, } } | { "code": "agents.list_changed" } | { "code": "agents.project_trust_required", "detail": { id: string, } } | { "code": "agents.tool_unavailable" } | { "code": "agents.tool_missing", "detail": { command: string, } } | { "code": "agents.work_folder_required", "detail": { tool: string, } } | { "code": "agents.hooks_folder_exists", "detail": { path: string, } } | { "code": "agents.first_instruction_command", "detail": { tool: string, } } | { "code": "agents.prompt_option", "detail": { tool: string, } } | { "code": "agents.copy_failed", "detail": { path: string | null, reason: string, } } | { "code": "agents.pane_capture_unavailable" } | { "code": "agents.exit_command_blocked", "detail": { command: string, } };
 export type AgentsList = { rev: string, items: Array<AgentTask>, nextAfterId?: string, };
 export type ApiError = { "code": "api.invalid_header", "detail": { index: number, field: string, reason: string, } } | { "code": "api.invalid_cookie", "detail": { index: number, reason: string, } } | { "code": "api.invalid_url", "detail": { reason: string, } } | { "code": "api.invalid_method" } | { "code": "api.invalid_body", "detail": { reason: string, } } | { "code": "api.invalid_input", "detail": { field: string, reason: string, } } | { "code": "api.variable_missing", "detail": { names: Array<string>, } } | { "code": "api.secret_missing", "detail": { names: Array<string>, } } | { "code": "secrets_locked" } | { "code": "secrets.key_mismatch" } | { "code": "api.file_missing", "detail": { part: number, } } | { "code": "api.too_large", "detail": { limit: number, } } | { "code": "api.redaction_failed", "detail": { reason: string, } } | { "code": "api.tls_invalid", "detail": { reason: string, } } | { "code": "api.oauth_failed", "detail": { stage: string, } } | { "code": "api.network", "detail": { kind: string, } } | { "code": "api.stream_unsupported" } | { "code": "api.stream_rejected", "detail": { status: number, reason: string, } } | { "code": "api.too_many_streams", "detail": { limit: number, } } | { "code": "api.history_not_found" } | { "code": "api.response_export_failed", "detail": { reason: string, } } | { "code": "api.collection_path_invalid" } | { "code": "api.collection_conflict", "detail": { digest: string | null, } } | { "code": "api.collection_too_large", "detail": { limit: number, } } | { "code": "api.collection_not_found" } | { "code": "api.storage_sensitive_body" } | { "code": "api.project_not_found" } | { "code": "api.grpc", "detail": { reason: string, } } | { "code": "api.review_required" } | { "code": "api.mcp", "detail": { reason: string, } };
 export type AppMs = { app: string, ms: number, };
@@ -316,7 +316,11 @@ process: boolean,
  * True only for work known to be a background subagent.
  */
 subagent?: boolean, };
-export type Check = { id: string, status: Status, message: string, fix: string | null, };
+export type Check = { id: string, status: Status, message: string, fix: string | null, 
+/**
+ * Where a `tool.*` row's tool is, from the full check only.
+ */
+tool?: ToolCheck, };
 export type CheckRef = { id: string, };
 export type ChosenSettings = { model?: string, effort?: string, permission?: string, };
 export type ClaimDocument = { key: DocKey, policy: DocPolicy, windowId: string, };
@@ -399,14 +403,27 @@ export type ConflictLabels = { base: string, ours: string, theirs: string, rebas
 export type ConflictPreview = { base: string | null, ours: string | null, theirs: string | null, merged: string | null, labels: ConflictLabels, token: ConflictToken, textSupported: boolean, };
 export type ConflictToken = { target: SourceTarget, path: string, worktreeHash: string, stageOids: [string | null, string | null, string | null], identity: string, };
 export type ContainerAction = "start" | "stop" | "restart";
-export type ContainerActionParams = { id: string, action: ContainerAction, };
+export type ContainerActionParams = { id: string, action: ContainerAction, expect: ContainerExpectation, };
 export type ContainerActionResult = { id: string, action: ContainerAction, undo: ContainerActionParams | null, };
-export type ContainerError = { "code": "runtime.container_invalid_id" } | { "code": "runtime.container_unavailable" } | { "code": "runtime.container_failed" } | { "code": "runtime.container_timeout" } | { "code": "runtime.container_output_limit" } | { "code": "runtime.container_invalid_output" } | { "code": "runtime.container_cancelled" };
+export type ContainerError = { "code": "runtime.container_invalid_id" } | { "code": "runtime.container_unavailable" } | { "code": "runtime.container_failed" } | { "code": "runtime.container_timeout" } | { "code": "runtime.container_output_limit" } | { "code": "runtime.container_invalid_output" } | { "code": "runtime.container_cancelled" } | { "code": "runtime.container_gone" } | { "code": "runtime.container_changed", "detail": { name: string, state: string, } };
+export type ContainerExpectation = { 
+/**
+ * Docker's own state word.
+ */
+state: string, };
+export type ContainerFreshness = "recent" | "now";
 export type ContainerInfo = { id: string, name: string, image: string, state: string, status: string, ports: string, composeProject?: string, 
 /**
  * The registered project whose folder holds the container's Compose working directory.
  */
 projectId?: string, };
+export type ContainerPorts = { state: ContainerReadState, 
+/**
+ * When Docker last answered with its containers. Absent when it never did, or when the
+ * port text of this answer cannot be read.
+ */
+readMs?: number, };
+export type ContainerReadState = "read" | "notInstalled" | "notAnswering" | "tooSlow" | "unreadable";
 export type ContainerUnavailableReason = "cliMissing" | "daemonUnavailable";
 export type ContainersQuery = Record<symbol, never>;
 export type ContainersResult = { available: boolean, 
@@ -482,13 +499,15 @@ export type DayQuery = {
 date: string, };
 export type DayTotal = { date: string, totalMs: number, };
 export type DebugError = { "code": "debug.unsupported" };
+export type DefineExpectation = "absent" | { "existing": Definition };
 export type DefineResult = { rev: string, definition: Definition, };
-export type DefineRun = { projectId: string, def: RunDef, saveTo: SaveTo, };
+export type DefineRun = { projectId: string, def: RunDef, saveTo: SaveTo, expect?: DefineExpectation, };
 export type Definition = { source: DefinitionSource, def: RunDef, };
 export type DefinitionCursor = { id: string, shadowed: boolean, };
 export type DefinitionKind = "task" | "service";
 export type DefinitionList = { rev: string, defs: Array<Definition>, shadowed: Array<Definition>, runs: Array<Run>, trust: TrustPreviewStatus, nextCursor: DefinitionCursor | null, };
 export type DefinitionSource = "projectFile" | "thisPc";
+export type DefinitionState = { "state": "known", source: DefinitionSource, needsApproval: boolean, } | { "state": "gone" } | { "state": "unknown" };
 export type DeleteFile = { root: CollectionRoot, path: string, digest: string, };
 export type DeleteSourceFile = { key: DocKey, expect: DiskRev, };
 export type Dependency = { ecosystem: Ecosystem, name: string, versions: Array<DependencyVersion>, direct: boolean, };
@@ -524,6 +543,7 @@ export type DiskRev = { hash: string, size: number, mtimeNs: string, ino: string
 export type DocKey = { root: string, path: string, };
 export type DocKind = "note" | "code";
 export type DocPolicy = { kind: DocKind, };
+export type DoctorQuery = { only?: Array<string>, };
 export type DoctorReport = { checks: Array<Check>, };
 export type DocumentChanged = { key: DocKey, rev: DiskRev | null, };
 export type DocumentMoved = { from: DocKey, to: DocKey, };
@@ -791,6 +811,19 @@ export type LockKind = "pnpm" | "npm" | "yarn" | "cargo" | "go" | "poetry" | "uv
 export type LogFilter = { text?: string, regex?: string, streams?: Array<LogStream>, };
 export type LogFrom = Tail | { offset: number, };
 export type LogLine = { src: LogSource, ts: string, stream: LogStream, text: string, };
+export type LogQuote = { text: string, 
+/**
+ * The lines in `text`.
+ */
+lines: number, 
+/**
+ * `skipped` and the lines left out here because the text would be too long.
+ */
+omitted: number, 
+/**
+ * The masked places in `text`.
+ */
+masked: number, };
 export type LogSource = { "kind": "run", runId: string, } | { "kind": "file", path: string, } | { "kind": "container", id: string, };
 export type LogStream = "stdout" | "stderr" | "system";
 export type LspError = { "code": "lsp.invalid_input" } | { "code": "lsp.project_not_found" } | { "code": "lsp.missing_server" } | { "code": "lsp.failed" } | { "code": "lsp.limit_exceeded" } | { "code": "lsp.lease_lost" } | { "code": "lsp.outside_project" } | { "code": "lsp.protocol" } | { "code": "lsp.stream_unavailable" } | { "code": "lsp.install_unavailable" };
@@ -844,12 +877,54 @@ title: string | null,
  */
 lastInputMs: number, };
 export type ObservationKind = "foreground" | "input" | "idle" | "pause";
-export type ObserveError = { "code": "observe.invalid_input" } | { "code": "observe.state_changed" } | { "code": "observe.permission_denied" } | { "code": "observe.project_not_found" } | { "code": "observe.invalid_regex" } | { "code": "observe.file_outside_roots" } | { "code": "observe.source_unavailable" } | { "code": "observe.run_not_found" } | { "code": "observe.invalid_cursor" } | { "code": "observe.limit_exceeded" } | { "code": "observe.stream_unsupported" };
+export type ObserveError = { "code": "observe.invalid_input" } | { "code": "observe.state_changed" } | { "code": "observe.permission_denied" } | { "code": "observe.project_not_found" } | { "code": "observe.source_without_project" } | { "code": "observe.invalid_regex" } | { "code": "observe.file_outside_roots" } | { "code": "observe.source_unavailable" } | { "code": "observe.run_not_found" } | { "code": "observe.invalid_cursor" } | { "code": "observe.limit_exceeded" } | { "code": "observe.stream_unsupported" } | { "code": "secrets_locked" } | { "code": "secrets.key_mismatch" };
 export type ObserveQuery = Record<symbol, never>;
 export type OpenFailure = { "type": "signIn" } | { "type": "gone" } | { "type": "inUse" } | { "type": "otherConversation" } | { "type": "otherSettings" } | { "type": "folderFiles", files: Array<string>, } | { "type": "tooOld", version: string, } | { "type": "tool", message: string, };
 export type OpenLogs = { sources: Array<LogSource>, from: LogFrom, filter?: LogFilter, };
 export type OpenLsp = { projectId: string, language: Language, };
 export type OpenSourceEditor = { key: DocKey, editor: SourceEditor, };
+export type Overview = { 
+/**
+ * The revision and the time at which reading began.
+ */
+rev: string, readMs: number, rows: Array<OverviewRow>, 
+/**
+ * The same on every page.
+ */
+unavailable: Array<UnavailableOwner>, nextCursor?: OverviewCursor, };
+export type OverviewCursor = { snapshot: string, offset: number, };
+export type OverviewGroup = "service" | "task" | "schedule" | "noDefinition";
+export type OverviewQuery = { scope: OverviewScope, 
+/**
+ * Part of a definition ID, in either case.
+ */
+text: string | null, 
+/**
+ * Empty selects every group.
+ */
+kinds: Array<OverviewGroup>, 
+/**
+ * Empty selects every state.
+ */
+states: Array<OverviewState>, cursor: OverviewCursor | null, };
+export type OverviewRow = { owner: RunOwner, group: OverviewGroup, 
+/**
+ * The definition ID; without a definition, the one the run recorded.
+ */
+id: string, definition: DefinitionState, run?: OverviewRun, 
+/**
+ * The other live runs, newest first, up to 20.
+ */
+others: Array<OverviewRun>, otherCount: number, schedule?: OverviewSchedule, };
+export type OverviewRun = { run: Run, 
+/**
+ * Absent when it is not known: Windows runs and old records.
+ */
+folder?: RunFolder, };
+export type OverviewSchedule = { task: string, cron: string, nextMs?: number, last?: OverviewScheduleLast, };
+export type OverviewScheduleLast = { atMs: number, result: ScheduleOutcome, runId?: string, };
+export type OverviewScope = { "kind": "all" } | { "kind": "unlinked" } | { "kind": "project", id: string, };
+export type OverviewState = "live" | "failed" | "other";
 export type Pair = { name: string, value: string, };
 export type Part = { "kind": "text", name: string, value: string, contentType: string | null, } | { "kind": "file", name: string, path: string, fileName: string | null, contentType: string | null, };
 export type PauseReason = "user" | "interrupted" | "failed" | "restarted" | "ended" | "replaced" | "returned" | "unknown" | "trust" | "setting";
@@ -860,7 +935,17 @@ export type PermissionAction = "command" | "files" | "access" | "tool";
 export type PermissionChoice = { value: string, label: string, note: string, };
 export type PingParams = Record<symbol, never>;
 export type Pong = { daemonId: string, version: string, uptimeMs: number, };
-export type PortInfo = { port: number, proto: string, addr: string, pid: number | null, process: string | null, startTimeMs: number | null, runId: string | null, containerId: string | null, projectId: string | null, };
+export type PortInfo = { port: number, proto: string, addr: string, pid: number | null, process: string | null, startTimeMs: number | null, runId: string | null, containerId: string | null, projectId: string | null, 
+/**
+ * The definition ID of a run, or the name of a container.
+ */
+label?: string, 
+/**
+ * Host rows only: the container that published this address, port and protocol.
+ */
+publishedBy?: string, };
+export type PortList = { items: Array<PortInfo>, projectsUnavailable: boolean, containers: ContainerPorts, };
+export type PortListQuery = { containers: ContainerFreshness, };
 export type PrAgent = { id: string, title: string | null, body: string | null, expect: ReviewExpect & { baseOid: string }, 
 /**
  * The user confirmed ending what still runs (`agents.work_running`).
@@ -898,7 +983,11 @@ export type ProblemsCursor = { rev: string, offset: number, };
 export type ProblemsQuery = { projectId: string, limit?: number, cursor?: ProblemsCursor, };
 export type ProblemsResult = { rev: string, items: Array<Problem>, nextCursor: ProblemsCursor | null, truncated: boolean, };
 export type ProcessExpectation = { startTimeMs: number, };
-export type ProcessInfo = { pid: number, name: string, uid: number, cwd: string | null, startTimeMs: number, cpuPercent: number, rssBytes: number, unit: string | null, runId: string | null, projectId: string | null, };
+export type ProcessInfo = { pid: number, name: string, uid: number, cwd: string | null, startTimeMs: number, cpuPercent: number, rssBytes: number, unit: string | null, runId: string | null, projectId: string | null, 
+/**
+ * The definition ID of the run.
+ */
+label?: string, };
 export type ProcessesQuery = { projectId: string | null, };
 export type Project = { id: string, name: string, path: string, favorite: boolean, addedMs: number, gitWarnings?: Array<GitConfigWarning>, };
 export type ProjectAgentCounts = { open: number, attention: number, };
@@ -919,6 +1008,25 @@ export type PromptList = { items: Array<ProjectPrompt>, };
 export type PublicKeyStatus = { locked: boolean, keyMismatch: boolean, };
 export type QueueChange = { "type": "edit", instruction: string, version: number, content: ChatContent, } | { "type": "remove", instruction: string, version: number, } | { "type": "pause" } | { "type": "resume" } | { "type": "settle", instruction: string, delivered: boolean, };
 export type QueuedInstruction = { id: string, content: ChatContent, state: InstructionState, reason: string | null, version: number, atMs: number, };
+export type QuoteLine = { source: LogSource, 
+/**
+ * The time as the screen shows it.
+ */
+at: string, stream: LogStream, text: string, };
+export type QuoteLogs = { 
+/**
+ * As on the screen: at most 200 lines and 256 KiB of text.
+ */
+lines: Array<QuoteLine>, 
+/**
+ * One for each source of the lines, at most 8.
+ */
+titles: Array<QuoteTitle>, 
+/**
+ * How many lines the app left out in front for those limits.
+ */
+skipped: number, };
+export type QuoteTitle = { source: LogSource, title: string, };
 export type RangeActivity = { rev: string, days: Array<DayTotal>, apps: Array<AppMs>, projects: Array<ProjectMs>, };
 export type RangeQuery = { 
 /**
@@ -1011,7 +1119,7 @@ export type RequestOrigin = { root: CollectionRoot, path: string, };
 export type RequestSnapshot = { method: string, url: string, query: Array<Pair>, headers: Array<HeaderRow>, cookies: Array<HeaderRow>, body: Body, auth: Auth, tls: TlsOptions, timeoutMs: number, followRedirects: boolean, };
 export type RequestState = { "type": "open" } | { "type": "answering", answer: ChatAnswer, } | { "type": "answered", answer: ChatAnswer, } | { "type": "gone" };
 export type ResizeStream = { streamId: number, cols: number, rows: number, };
-export type ResolveFileLocation = { projectId: string, source: LogSource, path: string, line: number, column: number | null, };
+export type ResolveFileLocation = { source: LogSource, path: string, line: number, column: number | null, };
 export type ResolveLink = { 
 /**
  * `[[target]]` text (`#heading`, `|alias` allowed) or a Markdown link destination.
@@ -1065,16 +1173,31 @@ export type RunDetail = { rev: string, run: Run,
  * The absolute folder a Linux run started in; absent for Windows runs and old records.
  */
 cwd?: string, };
+export type RunFolder = { "kind": "project", path: string, } | { "kind": "agent", id: string, } | { "kind": "outside" };
 export type RunId = { runId: string, };
 export type RunKind = "task" | "service" | "scheduled" | "agentTest";
+export type RunOwner = { "kind": "project", id: string, };
 export type RunState = "starting" | "running" | "restarting" | "exited" | "failed" | "stopped";
 export type RunSummary = { rev: string, active: number, activeServices: number, };
 export type RunSummaryQuery = Record<symbol, never>;
 export type RunTarget = "linux" | "windows";
-export type RunsQuery = { projectId: string | null, agentId?: string, limit: number, };
-export type RunsResult = { rev: string, items: Array<Run>, };
+export type RunsCursor = { "at": "newest" } | { "at": "after", startedMs: number, id: string, filter: string, };
+export type RunsQuery = { projectId: string | null, agentId?: string, limit: number, 
+/**
+ * Runs of one definition; its ID is unique only within `project_id`.
+ */
+defId?: string, 
+/**
+ * Without one the call answers a single unpaged list.
+ */
+cursor?: RunsCursor, };
+export type RunsResult = { rev: string, items: Array<Run>, 
+/**
+ * Present only when a cursor was sent and older rows remain.
+ */
+nextCursor?: RunsCursor, };
 export type RuntimeChange = { rev: string, projectId: string, };
-export type RuntimeError = { "code": "runtime.definition_changed" } | { "code": "runtime.def_invalid", "detail": { id: string, reason: string, } } | { "code": "runtime.project_not_found", "detail": { id: string, } } | { "code": "projects.trust_required", "detail": { id: string, } } | { "code": "projects.trust_preview_stale", "detail": { id: string, } } | { "code": "runtime.project_config_invalid", "detail": { message: string, } } | { "code": "runtime.run_not_found", "detail": { id: string, } } | { "code": "runtime.not_ready", "detail": { id: string, } } | { "code": "runtime.dependency_failed", "detail": { id: string, } } | { "code": "runtime.detect_parse", "detail": { file: string, message: string, } } | { "code": "runtime.detect_limit", "detail": { subject: string, limit: number, } } | { "code": "runtime.detect_io", "detail": { file: string, message: string, } } | { "code": "runtime.invalid_cursor" } | { "code": "runtime.windows_copy_busy" } | { "code": "runtime.windows_copy_unavailable" } | { "code": "secrets_locked" } | { "code": "secrets.key_mismatch" } | { "code": "runtime.secret_missing", "detail": { names: Array<string>, } } | { "code": "windows.config_invalid", "detail": { message: string, } } | { "code": "windows.observer_unavailable" };
+export type RuntimeError = { "code": "runtime.definition_exists", "detail": { id: string, } } | { "code": "runtime.definition_changed" } | { "code": "runtime.def_invalid", "detail": { id: string, reason: string, } } | { "code": "runtime.project_not_found", "detail": { id: string, } } | { "code": "projects.trust_required", "detail": { id: string, } } | { "code": "projects.trust_preview_stale", "detail": { id: string, } } | { "code": "runtime.project_config_invalid", "detail": { message: string, } } | { "code": "runtime.run_not_found", "detail": { id: string, } } | { "code": "runtime.run_unreadable", "detail": { id: string, } } | { "code": "runtime.not_ready", "detail": { id: string, } } | { "code": "runtime.dependency_failed", "detail": { id: string, } } | { "code": "runtime.detect_parse", "detail": { file: string, message: string, } } | { "code": "runtime.detect_limit", "detail": { subject: string, limit: number, } } | { "code": "runtime.detect_io", "detail": { file: string, message: string, } } | { "code": "runtime.invalid_cursor" } | { "code": "runtime.owner_required" } | { "code": "runtime.windows_copy_busy" } | { "code": "runtime.windows_copy_unavailable" } | { "code": "secrets_locked" } | { "code": "secrets.key_mismatch" } | { "code": "runtime.secret_missing", "detail": { names: Array<string>, } } | { "code": "windows.config_invalid", "detail": { message: string, } } | { "code": "windows.observer_unavailable" };
 export type SaveDocument = { leaseId: string, seq: number, baseRev: DiskRev | null, expect: Expect, text: string, };
 export type SaveSearch = { name: string, query: SearchQuery, };
 export type SaveTo = "project" | "thisPc";
@@ -1185,6 +1308,7 @@ export type SettingChange = { "type": "set", key: SettingKey,
  */
 value: string | null, } | { "type": "cancel", key: SettingKey, };
 export type SettingKey = "model" | "effort" | "permission";
+export type SignIn = "file" | "noFile" | "signedIn" | "signedOut" | "notChecked";
 export type SourceBranch = { name: string, oid: string, current: boolean, remote: boolean, upstream: string | null, };
 export type SourceCursor = { source: LogSource, identity: string, stream: LogStream, offset: number, };
 export type SourceEditor = "code" | "cursor" | "zed";
@@ -1255,7 +1379,7 @@ export type SummaryProjects = Record<symbol, never>;
 export type Support = "yes" | "no" | "unknown";
 export type SupportBundle = { path: string, sizeBytes: number, logsOmitted?: string, };
 export type SupportItem = "approval" | "question" | "interrupt" | "steer" | "resume" | "history" | "commands" | "context" | "compact" | "work" | "delegation";
-export type SystemError = { "code": "system.unavailable" } | { "code": "system.env_refresh_failed" };
+export type SystemError = { "code": "system.unavailable" } | { "code": "system.env_refresh_failed" } | { "code": "daemon_restarting" };
 export type SystemInfo = { memoryTotalBytes: number, memoryAvailableBytes: number, swapTotalBytes: number, swapUsedBytes: number, cpuPressure: Pressure | null, memoryPressure: Pressure | null, ioPressure: Pressure | null, homeFilesystem: FilesystemInfo | null, };
 export type TagCount = { tag: string, count: number, };
 export type Tags = { rev: string, items: Array<TagCount>, truncated: boolean, };
@@ -1318,15 +1442,43 @@ export type TokenCount = {
  */
 input: number, output: number, cacheRead: number, cacheWrite: number, };
 export type Tokens = { input: number, output: number, cacheRead: number, cacheWrite: number, };
+export type ToolCheck = { result: ToolResult, 
+/**
+ * Only with [`ToolResult::Unknown`].
+ */
+reason?: UnknownReason, 
+/**
+ * The daemon's `PATH`, which setup or a shell environment reload saved from the login shell.
+ */
+login: ToolPlace, 
+/**
+ * What the interactive shell (`bash -lic`) answered.
+ */
+interactive: ToolPlace, 
+/**
+ * Which of the two Devbox starts this tool from.
+ */
+runs?: ToolShell, version?: string, 
+/**
+ * The version an old tool has to reach.
+ */
+needs?: string, 
+/**
+ * Only for tools whose sign-in can be checked.
+ */
+signIn?: SignIn, };
+export type ToolPlace = { "state": "found", path: string, } | { "state": "missing" } | { "state": "noAnswer" } | { "state": "notAsked" };
 export type ToolProfile = { id: string, label: string, command: string, hooks: Hooks, waitingPatterns: Array<string>, 
 /**
  * How a `hooks = "none"` profile gets the task's prompt as an argument (see `prompt_arg`).
  * Without it the prompt is not passed.
  */
 promptArg: string | null, };
+export type ToolResult = "ok" | "old" | "missing" | "unknown" | "problem";
+export type ToolShell = "login" | "interactive";
 export type ToolsDiagnosticsInfo = { logDir: string, };
 export type ToolsEmpty = Record<symbol, never>;
-export type ToolsError = { "code": "tools.invalid_input" } | { "code": "tools.support_failed" } | { "code": "tools.support_too_large" };
+export type ToolsError = { "code": "tools.invalid_input" } | { "code": "tools.support_failed" } | { "code": "tools.support_too_large" } | { "code": "daemon_restarting" };
 export type Trashed = { trashPath: string, };
 export type TreeItem = { 
 /**
@@ -1350,6 +1502,12 @@ export type TrustPreview = { status: TrustPreviewStatus, projectId: string, proj
 export type TrustPreviewParams = { id: string, operation: TrustOperation, agentId: string | null, worktrees: Array<string>, worktree: boolean | null, };
 export type TrustPreviewStatus = "not_required" | "approval_required" | "approved";
 export type TurnBy = "user" | "tool";
+export type UnavailableOwner = { owner: RunOwner, reason: UnavailableReason, 
+/**
+ * When the definitions shown for it were read.
+ */
+lastReadMs?: number, };
+export type UnavailableReason = { "kind": "folder" } | { "kind": "config" } | { "kind": "failed" } | { "kind": "definition", id: string, reason: string, } | { "kind": "timeout" } | { "kind": "notReached" };
 export type UndefineRun = { projectId: string, id: string, expected?: Definition, };
 export type UnitsResult = { available: boolean, 
 /**
@@ -1361,6 +1519,7 @@ projectsUnavailable: boolean, reason?: UnitsUnavailableReason, items: Array<User
  */
 truncated: boolean, };
 export type UnitsUnavailableReason = "cliMissing" | "managerUnavailable";
+export type UnknownReason = "shellNoAnswer" | "versionNoAnswer" | "notChecked";
 export type Upstream = { remote: string, destinationRef: string, };
 export type UsedFolder = { path: string, users: Array<FolderUser>, total: number, };
 export type UserUnitInfo = { name: string, description: string, loadState: string, activeState: string, subState: string, kind: UserUnitKind, 
@@ -1532,6 +1691,7 @@ export interface Methods {
   "git.unstage": { kind: "mutation"; confirm: "reversible"; params: GitFileChange; result: Done; error: SourceGitError };
   "git.worktrees": { kind: "query"; confirm: "none"; params: GitTargetQuery; result: Array<SourceWorktree>; error: SourceGitError };
   "logs.open": { kind: "stream"; confirm: "none"; params: OpenLogs; result: StreamOpened; error: ObserveError };
+  "logs.quote": { kind: "query"; confirm: "none"; params: QuoteLogs; result: LogQuote; error: ObserveError };
   "logs.search": { kind: "query"; confirm: "none"; params: SearchLogs; result: SearchResult; error: ObserveError };
   "lsp.install": { kind: "mutation"; confirm: "none"; params: InstallLsp; result: Installed; error: LspError };
   "lsp.open": { kind: "stream"; confirm: "none"; params: OpenLsp; result: StreamOpened; error: LspError };
@@ -1557,7 +1717,7 @@ export interface Methods {
   "notes.templates": { kind: "query"; confirm: "none"; params: NoParams; result: Templates; error: NotesError };
   "notes.tree": { kind: "query"; confirm: "none"; params: TreeParams; result: NoteTree; error: NotesError };
   "observe.kill": { kind: "mutation"; confirm: "always"; params: KillProcess; result: KillResult; error: ObserveError };
-  "observe.ports": { kind: "query"; confirm: "none"; params: ObserveQuery; result: Array<PortInfo>; error: ObserveError };
+  "observe.port_list": { kind: "query"; confirm: "none"; params: PortListQuery; result: PortList; error: ObserveError };
   "observe.problems": { kind: "query"; confirm: "none"; params: ProblemsQuery; result: ProblemsResult; error: ObserveError };
   "observe.processes": { kind: "query"; confirm: "none"; params: ProcessesQuery; result: Array<ProcessInfo>; error: ObserveError };
   "observe.resolve_location": { kind: "query"; confirm: "none"; params: ResolveFileLocation; result: FileLocation; error: ObserveError };
@@ -1584,6 +1744,7 @@ export interface Methods {
   "runtime.exited": { kind: "mutation"; confirm: "always"; params: Exited; result: Done; error: RuntimeError };
   "runtime.get": { kind: "query"; confirm: "none"; params: RunId; result: RunDetail; error: RuntimeError };
   "runtime.list": { kind: "query"; confirm: "none"; params: ListRuns; result: DefinitionList; error: RuntimeError };
+  "runtime.overview": { kind: "query"; confirm: "none"; params: OverviewQuery; result: Overview; error: RuntimeError };
   "runtime.pending_schedule_notices": { kind: "query"; confirm: "none"; params: PendingScheduleNoticesQuery; result: PendingScheduleNotices; error: RuntimeError };
   "runtime.restart": { kind: "mutation"; confirm: "none"; params: RunId; result: Run; error: RuntimeError };
   "runtime.runs": { kind: "query"; confirm: "none"; params: RunsQuery; result: RunsResult; error: RuntimeError };
@@ -1604,7 +1765,7 @@ export interface Methods {
   "secrets.reset": { kind: "mutation"; confirm: "always"; params: Empty; result: Done; error: SecretsError };
   "secrets.set": { kind: "mutation"; confirm: "none"; params: SetSecret; result: Done; error: SecretsError };
   "secrets.status": { kind: "query"; confirm: "none"; params: Empty; result: PublicKeyStatus; error: SecretsError };
-  "system.doctor": { kind: "query"; confirm: "none"; params: PingParams; result: DoctorReport; error: SystemError };
+  "system.doctor": { kind: "query"; confirm: "none"; params: DoctorQuery; result: DoctorReport; error: SystemError };
   "system.info": { kind: "query"; confirm: "none"; params: PingParams; result: DaemonInfo; error: SystemError };
   "system.performance": { kind: "query"; confirm: "none"; params: PingParams; result: DaemonPerformance; error: SystemError };
   "system.ping": { kind: "query"; confirm: "none"; params: PingParams; result: Pong; error: SystemError };
@@ -1773,6 +1934,7 @@ export const METHOD_INFO = {
   "git.unstage": { kind: "mutation", confirm: "reversible" },
   "git.worktrees": { kind: "query", confirm: "none" },
   "logs.open": { kind: "stream", confirm: "none" },
+  "logs.quote": { kind: "query", confirm: "none" },
   "logs.search": { kind: "query", confirm: "none" },
   "lsp.install": { kind: "mutation", confirm: "none" },
   "lsp.open": { kind: "stream", confirm: "none" },
@@ -1798,7 +1960,7 @@ export const METHOD_INFO = {
   "notes.templates": { kind: "query", confirm: "none" },
   "notes.tree": { kind: "query", confirm: "none" },
   "observe.kill": { kind: "mutation", confirm: "always" },
-  "observe.ports": { kind: "query", confirm: "none" },
+  "observe.port_list": { kind: "query", confirm: "none" },
   "observe.problems": { kind: "query", confirm: "none" },
   "observe.processes": { kind: "query", confirm: "none" },
   "observe.resolve_location": { kind: "query", confirm: "none" },
@@ -1825,6 +1987,7 @@ export const METHOD_INFO = {
   "runtime.exited": { kind: "mutation", confirm: "always" },
   "runtime.get": { kind: "query", confirm: "none" },
   "runtime.list": { kind: "query", confirm: "none" },
+  "runtime.overview": { kind: "query", confirm: "none" },
   "runtime.pending_schedule_notices": { kind: "query", confirm: "none" },
   "runtime.restart": { kind: "mutation", confirm: "none" },
   "runtime.runs": { kind: "query", confirm: "none" },
@@ -1951,6 +2114,7 @@ export const RPC_ERROR_CODES = [
   "agents.tool_missing",
   "agents.tool_running",
   "agents.tool_starting",
+  "agents.tool_unavailable",
   "agents.turn_over",
   "agents.turn_running",
   "agents.unmerged_commits",
@@ -2088,6 +2252,7 @@ export const RPC_ERROR_CODES = [
   "observe.project_not_found",
   "observe.run_not_found",
   "observe.source_unavailable",
+  "observe.source_without_project",
   "observe.state_changed",
   "observe.stream_unsupported",
   "projects.activity_aliases_changed",
@@ -2112,7 +2277,9 @@ export const RPC_ERROR_CODES = [
   "projects.trust_required",
   "projects.unsafe_prompt_path",
   "runtime.container_cancelled",
+  "runtime.container_changed",
   "runtime.container_failed",
+  "runtime.container_gone",
   "runtime.container_invalid_id",
   "runtime.container_invalid_output",
   "runtime.container_output_limit",
@@ -2120,15 +2287,18 @@ export const RPC_ERROR_CODES = [
   "runtime.container_unavailable",
   "runtime.def_invalid",
   "runtime.definition_changed",
+  "runtime.definition_exists",
   "runtime.dependency_failed",
   "runtime.detect_io",
   "runtime.detect_limit",
   "runtime.detect_parse",
   "runtime.invalid_cursor",
   "runtime.not_ready",
+  "runtime.owner_required",
   "runtime.project_config_invalid",
   "runtime.project_not_found",
   "runtime.run_not_found",
+  "runtime.run_unreadable",
   "runtime.secret_missing",
   "runtime.windows_copy_busy",
   "runtime.windows_copy_unavailable",

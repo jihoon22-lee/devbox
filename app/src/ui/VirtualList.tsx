@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
 import s from "./VirtualList.module.css";
 
 export function VirtualList<T>({
@@ -11,6 +11,7 @@ export function VirtualList<T>({
   rowHeight = 24,
   startAt,
   onTopChange,
+  visible,
 }: {
   items: T[];
   renderItem: (item: T, index: number) => ReactNode;
@@ -22,6 +23,8 @@ export function VirtualList<T>({
   startAt?: { index: number };
   /** Called when a scroll changes the row at the top. */
   onTopChange?: (index: number) => void;
+  /** Kept at the first and last row on screen now, without the ones drawn ahead. */
+  visible?: RefObject<{ start: number; end: number } | null>;
 }) {
   const parent = useRef<HTMLDivElement>(null);
   const virtual = useVirtualizer({
@@ -38,6 +41,10 @@ export function VirtualList<T>({
   useLayoutEffect(() => {
     if (startAt && !follow && items.length) virtual.scrollToIndex(startAt.index, { align: "start" });
   }, [startAt]);
+  useLayoutEffect(() => {
+    const range = virtual.range;
+    if (visible) visible.current = range && { start: range.startIndex, end: range.endIndex };
+  });
   const top = useRef(-1);
   return (
     <div

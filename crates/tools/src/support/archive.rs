@@ -3,6 +3,7 @@ use super::{
     redact::{Redactor, Values},
 };
 use crate::{R, ToolsError};
+use devbox_protocol::system::ToolPlace;
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
@@ -45,6 +46,16 @@ pub(super) fn build(mut input: BundleInput, values: Option<Values>) -> R<Support
             .as_deref()
             .map(|text| redact.text(text))
             .transpose()?;
+        if let Some(tool) = &mut check.tool {
+            for place in [&mut tool.login, &mut tool.interactive] {
+                if let ToolPlace::Found { path } = place {
+                    *path = redact.text(path)?;
+                }
+            }
+            for text in [&mut tool.version, &mut tool.needs].into_iter().flatten() {
+                *text = redact.text(text)?;
+            }
+        }
     }
     entries.insert(
         "doctor.json".into(),

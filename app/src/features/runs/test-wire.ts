@@ -4,9 +4,16 @@ import type {
   ContainerUnavailableReason,
   Definition,
   DefinitionList,
+  Overview,
+  OverviewQuery,
+  OverviewRow,
   Run,
+  RunsQuery,
+  RunsResult,
   ScheduleStatus,
   Suggestion,
+  UnavailableOwner,
+  UnitsResult,
 } from "../../rpc/gen/rpc";
 import { ProjectWire } from "../projects/test-wire";
 export const serviceDefinition: Definition = {
@@ -44,6 +51,8 @@ export const runFixture: Run = {
   port: 8123,
   attemptId: "attempt-1",
 };
+const live = (run: Run) => ["starting", "running", "restarting"].includes(run.state);
+
 export class RunWire extends ProjectWire {
   rev = "1";
   defs = [serviceDefinition];
@@ -55,15 +64,34 @@ export class RunWire extends ProjectWire {
   cwd?: string;
   /** `logs.open` waits for the test to answer it. */
   holdLogs = false;
-  /** What `runtime.runs` returns: the project's latest runs of every definition. */
+  /** What `runtime.runs` returns, newest first; `defId` narrows it, `cursor` pages it. */
   history: Run[] = [];
   schedules: ScheduleStatus[] = [];
   /** Set to say that Docker cannot be asked. */
   dockerMissing?: ContainerUnavailableReason;
   historyFails = false;
+  /** `runtime.containers` fails with this code. */
+  containersError?: string;
+  units: UnitsResult = { available: true, items: [], projectsUnavailable: false, truncated: false };
+  /** `observe.units` fails with this code. */
+  unitsError?: string;
   trust: DefinitionList["trust"] = "not_required";
   suggestions: Suggestion[] = [];
   projectsUnavailable = false;
+  /** `runtime.overview` waits for the test to answer it. */
+  holdOverview = false;
+  unavailable: UnavailableOwner[] = [];
+  readMs = 1;
+  /** `runtime.list` gets no answer. */
+  holdList = false;
+  /** The overview's rows instead of those made from `defs` and `runs`. */
+  rows?: OverviewRow[];
+  /** `observe.port_list` waits for the test to answer it. */
+  holdPorts = false;
+  /** The listening ports instead of the one of `run-1`. */
+  ports?: { port: number; runId: string }[];
+  /** Answers `projects.list` by itself. */
+  projects?: { id: string; name: string; path: string; favorite: boolean; addedMs: number }[];
   containers: ContainerInfo[] = [
     {
       id: "a".repeat(64),
@@ -80,7 +108,16 @@ export class RunWire extends ProjectWire {
     const request = JSON.parse(new TextDecoder().decode(decodeFrame(frame).body));
     let result: unknown;
     switch (request.method) {
+      case "runtime.overview":
+        if (this.holdOverview) return;
+        result = this.overview(request.params);
+        break;
+      case "projects.list":
+        if (!this.projects) return;
+        result = { rev: this.rev, items: this.projects };
+        break;
       case "runtime.list":
+        if (this.holdList) return;
         result = {
           rev: this.rev,
           defs: this.defs,
@@ -101,9 +138,22 @@ export class RunWire extends ProjectWire {
           queueMicrotask(() => this.deliver({ type: "response", id: request.id, error: { code: "internal" } }));
           return;
         }
-        result = { rev: this.rev, items: this.history };
+        result = this.page(request.params);
+        break;
+      case "observe.units":
+        if (this.unitsError) {
+          const error = { code: this.unitsError };
+          queueMicrotask(() => this.deliver({ type: "response", id: request.id, error }));
+          return;
+        }
+        result = this.units;
         break;
       case "runtime.containers":
+        if (this.containersError) {
+          const error = { code: this.containersError };
+          queueMicrotask(() => this.deliver({ type: "response", id: request.id, error }));
+          return;
+        }
         result = this.dockerMissing
           ? { available: false, reason: this.dockerMissing, items: [], projectsUnavailable: false }
           : { available: true, items: this.containers, projectsUnavailable: this.projectsUnavailable };
@@ -111,8 +161,9 @@ export class RunWire extends ProjectWire {
       case "runtime.schedules":
         result = { items: this.schedules };
         break;
-      case "observe.ports":
-        result = [
+      case "observe.port_list": {
+        if (this.holdPorts) return;
+        const items = this.ports?.map((port) => ({ ...port, proto: "tcp", addr: "127.0.0.1" })) ?? [
           {
             port: 8123,
             proto: "tcp",
@@ -125,7 +176,9 @@ export class RunWire extends ProjectWire {
             projectId: "p",
           },
         ];
+        result = { items, projectsUnavailable: false, containers: { state: "read", readMs: 1 } };
         break;
+      }
       case "observe.processes":
         result = [
           {
@@ -150,6 +203,83 @@ export class RunWire extends ProjectWire {
         return;
     }
     queueMicrotask(() => this.deliver({ type: "response", id: request.id, result }));
+  }
+  /** The daemon's keyset page: only a call with a cursor gets one back. */
+  page({ defId, limit, cursor }: RunsQuery): RunsResult {
+    let rows = this.history.filter((run) => !defId || run.defId === defId);
+    if (cursor?.at === "after")
+      rows = rows.filter(
+        (run) => run.startedMs < cursor.startedMs || (run.startedMs === cursor.startedMs && run.id < cursor.id),
+      );
+    const items = rows.slice(0, limit);
+    const last = items.at(-1);
+    return cursor && last && rows.length > items.length
+      ? {
+          rev: this.rev,
+          items,
+          nextCursor: { at: "after", startedMs: last.startedMs, id: last.id, filter: defId ?? "" },
+        }
+      : { rev: this.rev, items };
+  }
+  /** What the daemon builds from the same definitions and runs, for the one project `p` or the scope's. */
+  overview(query: OverviewQuery): Overview {
+    const owner = { kind: "project" as const, id: query.scope.kind === "project" ? query.scope.id : "p" };
+    const view = (run: Run) => ({ run });
+    const needsApproval = (row: Definition, seen = new Set<string>()): boolean => {
+      if (this.trust !== "approval_required" || seen.has(row.def.id)) return false;
+      seen.add(row.def.id);
+      if (row.source === "projectFile") return true;
+      const ids = row.def.kind === "schedule" ? [row.def.task] : row.def.dependsOn;
+      return ids.some((id) => {
+        const next = this.defs.find((d) => d.def.id === id);
+        return !!next && needsApproval(next, seen);
+      });
+    };
+    const rows: OverviewRow[] = this.defs.map((row) => {
+      const base = {
+        owner,
+        group: row.def.kind,
+        id: row.def.id,
+        definition: { state: "known" as const, source: row.source, needsApproval: needsApproval(row) },
+      };
+      if (row.def.kind === "schedule") {
+        const status = this.schedules.find((item) => item.id === row.def.id);
+        const schedule = {
+          task: row.def.task,
+          cron: row.def.cron,
+          ...(status?.next ? { nextMs: Date.parse(status.next) } : {}),
+          ...(status?.last ? { last: { atMs: Date.parse(status.last.at), result: status.last.result } } : {}),
+        };
+        return { ...base, others: [], otherCount: 0, schedule };
+      }
+      const mine = this.runs.filter((run) => run.defId === row.def.id);
+      const [first, ...rest] = mine.filter(live);
+      const run = first ?? mine[0];
+      return { ...base, ...(run ? { run: view(run) } : {}), others: rest.map(view), otherCount: rest.length };
+    });
+    for (const run of this.runs)
+      if (!this.defs.some((row) => row.def.id === run.defId))
+        rows.push({
+          owner,
+          group: "noDefinition",
+          id: run.defId,
+          definition: { state: "gone" },
+          run: view(run),
+          others: [],
+          otherCount: 0,
+        });
+    const order = ["service", "task", "schedule", "noDefinition"];
+    const text = query.text?.toLowerCase();
+    return {
+      rev: this.rev,
+      readMs: this.readMs,
+      unavailable: this.unavailable,
+      rows: (query.scope.kind === "unlinked" ? [] : (this.rows ?? rows))
+        .filter((row) => !text || row.id.toLowerCase().includes(text))
+        .filter((row) => !query.kinds.length || query.kinds.includes(row.group))
+        .filter((row) => !query.states.length || query.states.includes(row.run && live(row.run.run) ? "live" : "other"))
+        .sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group)),
+    };
   }
   changed(rev: string) {
     this.rev = rev;

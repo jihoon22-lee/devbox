@@ -19,7 +19,7 @@ test("shell registers terminal logs and problems; changing tabs and folding clea
   window.history.replaceState({}, "", "/notes");
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   useCurrentProject.setState({ id: "p" });
-  usePinnedLogSources.setState({ byProject: { p: [{ kind: "run", runId: "r" }] } });
+  usePinnedLogSources.setState({ byOwner: { "project:p": [{ kind: "run", runId: "r" }] } });
   useLayout.setState({ bottomOpen: true });
   const wire = new ProjectWire();
   const view = render(
@@ -61,18 +61,22 @@ test("status navigation renders port and system details and returns to runs with
   await waitFor(() => expect(wire.requests("runtime.summary")).toHaveLength(1));
   await act(async () => {
     wire.reply("runtime.summary", { rev: "1", active: 205 });
-    wire.reply("observe.ports", [
-      {
-        port: 8080,
-        proto: "tcp",
-        addr: "127.0.0.1",
-        process: "owned",
-        pid: 123,
-        runId: null,
-        projectId: null,
-        containerId: null,
-      },
-    ]);
+    wire.reply("observe.port_list", {
+      projectsUnavailable: false,
+      containers: { state: "read" },
+      items: [
+        {
+          port: 8080,
+          proto: "tcp",
+          addr: "127.0.0.1",
+          process: "owned",
+          pid: 123,
+          runId: null,
+          projectId: null,
+          containerId: null,
+        },
+      ],
+    });
     wire.reply("observe.system", {
       memoryTotalBytes: 20 * 1024 ** 3,
       memoryAvailableBytes: 10 * 1024 ** 3,

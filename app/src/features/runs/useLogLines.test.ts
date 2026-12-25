@@ -2,6 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import type { ClientState } from "../../rpc/client";
 import type { ClientStream, StreamHandlers } from "../../rpc/client-streams";
 import type { OpenLogs } from "../../rpc/gen/rpc";
+import { type KeptLog, logKey, useKeptLog } from "./logState";
 import { LiveLogBuffer } from "./model";
 import { useLogLines } from "./useLogLines";
 
@@ -179,4 +180,128 @@ test("cancels pending publication and closes each stream on replacement and unmo
   expect(opened.end).toHaveBeenCalledTimes(1);
   expect(vi.getTimerCount()).toBe(0);
   expect(ack).toHaveBeenCalledTimes(15);
+});
+
+test("a container read that starts again does not show the kept lines twice", () => {
+  const container = { kind: "container", id: "web" } as const;
+  const at = (second: number, text: string) =>
+    ({ src: container, ts: `2026-12-20T00:00:0${second}.000000000Z`, stream: "stdout", text }) as const;
+  const kept = {
+    current: { key: logKey([container], {}), rows: [at(1, "one"), at(2, "two")], top: 0 },
+  };
+  const { result } = renderHook(() => useLogLines([container], {}, 0, kept));
+  const { onData } = handlers();
+  // The read starts with the container's last lines: two that are kept, one more at the same moment, one later.
+  const sent = [at(1, "one"), at(2, "two"), at(2, "two more"), at(3, "three")];
+  act(() => onData(new TextEncoder().encode(sent.map((line) => `${JSON.stringify(line)}\n`).join("")), vi.fn()));
+  // Nothing is missing between them, so no gap is shown.
+  expect(result.current.lines).toEqual([at(1, "one"), at(2, "two"), at(2, "two more"), at(3, "three")]);
+});
+
+test("a container read that does not reach a kept line shows that lines are missing", () => {
+  const container = { kind: "container", id: "web" } as const;
+  const at = (second: number, text: string) =>
+    ({ src: container, ts: `2026-12-20T00:00:0${second}.000000000Z`, stream: "stdout", text }) as const;
+  const kept = { current: { key: logKey([container], {}), rows: [at(1, "one")], top: 0 } };
+  const { result } = renderHook(() => useLogLines([container], {}, 0, kept));
+  act(() => handlers().onData(new TextEncoder().encode(`${JSON.stringify(at(3, "three"))}\n`), vi.fn()));
+  expect(result.current.lines).toEqual([at(1, "one"), { gap: true }, at(3, "three")]);
+});
+
+test.each([false, true])(
+  "container replay preserves unseen older stderr and duplicate counts, overlap %s",
+  (overlap) => {
+    const src = { kind: "container", id: "test" } as const;
+    const old = { ...row("same"), src, stream: "stdout", ts: "T2" } as const;
+    const earlier = { ...old, stream: "stderr", ts: "T1" } as const;
+    const kept = { current: { key: logKey([src], {}), rows: [old, old], top: 0 } };
+    const { result } = renderHook(() => useLogLines([src], {}, 0, kept));
+    const send = (lines: unknown[]) =>
+      act(() => {
+        handlers().onData(new TextEncoder().encode(lines.map((l) => JSON.stringify(l) + "\n").join("")), vi.fn());
+        vi.advanceTimersByTime(20);
+      });
+    const later = { ...old, ts: "T3" };
+    send(overlap ? [earlier, old, old, old, later] : [earlier, later]);
+    const expected = overlap ? [old, old, earlier, old, later] : [old, old, { gap: true }, earlier, later];
+    expect(result.current.lines).toEqual(expected);
+    send([old, earlier]);
+    expect(result.current.lines).toEqual([...expected, old, earlier]);
+  },
+);
+
+test("suspension keeps the displayed position until replay catches up", async () => {
+  const { result, rerender } = renderHook((paused: boolean) => useLogLines([source], {}, 0, undefined, paused), {
+    initialProps: false,
+  });
+  const opened = await session.client.openStream.mock.results[0]!.value;
+  act(() => handlers().onData(frame("before"), vi.fn()));
+  rerender(true);
+  expect(opened.end).toHaveBeenCalledOnce();
+  act(() => handlers().onData(frame("hidden"), vi.fn()));
+  expect(result.current.lines).toEqual([row("before")]);
+  rerender(false);
+  act(() => handlers(1).onData(frame("older"), vi.fn()));
+  expect(result.current.lines).toEqual([row("before")]);
+  act(() => handlers(1).onData(frame("before"), vi.fn()));
+  expect(result.current.lines).toEqual([row("older"), row("before")]);
+  expect(session.client.openStream).toHaveBeenCalledTimes(2);
+});
+
+test("round2 repeated file resumes share one text budget, preserving the reader's row", () => {
+  const src = { kind: "file", path: "/logs/owned" } as const;
+  const key = logKey([src], {});
+  const kept: { current: KeptLog | undefined } = { current: undefined };
+  const { result, rerender } = renderHook(
+    (paused: boolean) => {
+      const live = useLogLines([src], {}, 0, kept, paused);
+      const place = useKeptLog(
+        kept,
+        { key, rows: live.lines, held: !!live.held, follow: false, searching: false, replaces: false },
+        () => {},
+      );
+      return { lines: live.lines, place };
+    },
+    { initialProps: false },
+  );
+  const send = (at: number, texts: string[]) =>
+    act(() => {
+      const data = texts.map((text) => JSON.stringify({ ...row(text), src }) + "\n").join("");
+      handlers(at).onData(new TextEncoder().encode(data), vi.fn());
+    });
+  send(0, ["x".repeat(3 * 1024 * 1024), "second", "reading"]);
+  result.current.place.onTopChange(2);
+  for (let i = 1; i <= 4; i++) {
+    rerender(true);
+    rerender(false);
+    send(i, [String(i).repeat(3 * 1024 * 1024)]);
+    const rows = result.current.lines;
+    expect(rows.reduce((sum, r) => sum + ("gap" in r ? 0 : r.text.length), 0)).toBeLessThanOrEqual(4 * 1024 * 1024);
+    expect("gap" in rows.at(-1)!).toBe(false);
+    if (i === 1) {
+      expect(result.current.place.startAt?.index).toBe(1);
+      expect(rows[1]).toMatchObject({ text: "reading" });
+    }
+  }
+});
+
+test("round2 the gap itself and new rows count against the row cap", () => {
+  const src = { kind: "file", path: "/logs/owned" } as const;
+  const { result, rerender } = renderHook((paused: boolean) => useLogLines([src], {}, 0, undefined, paused), {
+    initialProps: false,
+  });
+  const bytes = (text: string) => JSON.stringify({ ...row(text), src }) + "\n";
+  act(() =>
+    handlers().onData(
+      new TextEncoder().encode(Array.from({ length: 10000 }, (_, i) => bytes(String(i))).join("")),
+      vi.fn(),
+    ),
+  );
+  rerender(true);
+  expect(result.current.lines).toHaveLength(10000);
+  expect(result.current.lines[0]).toMatchObject({ text: "1" });
+  rerender(false);
+  act(() => handlers(1).onData(new TextEncoder().encode(bytes("new")), vi.fn()));
+  expect(result.current.lines).toHaveLength(10000);
+  expect(result.current.lines[0]).toMatchObject({ text: "2" });
 });

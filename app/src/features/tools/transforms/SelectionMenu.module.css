@@ -1,5 +1,7 @@
 .menu {
   position: fixed;
+  display: flex;
+  flex-direction: column;
   z-index: var(--z-popover);
   padding: var(--space-1);
   background: var(--bg-1);

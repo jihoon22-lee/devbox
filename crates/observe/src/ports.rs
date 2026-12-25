@@ -234,6 +234,8 @@ pub(crate) fn ports_snapshot(
             run_id: run.map(|r| r.run_id.clone()),
             container_id: None,
             project_id,
+            label: run.map(|r| r.def_id.clone()),
+            published_by: None,
         });
     }
     Ok(result)

@@ -1,22 +1,31 @@
+import type { ContainerPorts } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
 import { usePageVisible } from "../../shell/visibility";
 import { Button, ErrorState } from "../../ui";
+import { portsUnread } from "./dockerText";
 import { type ObservationView, observationLabels } from "./ObservationNavigation";
 import { PortsTable, ProcessesTable } from "./ObservationTables";
 import { useProcessTermination } from "./ProcessTermination";
-import { gigabytes, memoryLabel, useSystemMetrics } from "./systemMetrics";
-import { UserUnits } from "./UserUnits";
+import { clockText } from "./runPresentation";
+import { gigabytes, memoryLabel, useFreshPorts, usePortList, useSystemMetrics } from "./systemMetrics";
+import { UserUnits, unitsReadError } from "./UserUnits";
 
-export function SystemOverview({
-  view,
-  projectId,
-  onOpenRun,
-}: {
-  view: ObservationView;
-  projectId?: string;
-  onOpenRun?: (runId: string) => void;
-}) {
-  const { system, ports } = useSystemMetrics(view);
+/** Why container ports are missing, and when the containers were last read if Docker ever answered. */
+function PortsUnread({ containers: { state, readMs } }: { containers: ContainerPorts }) {
+  const why = portsUnread[state];
+  if (!why) return null;
+  return (
+    <>
+      <p>{why}</p>
+      {readMs !== undefined && <p>컨테이너를 마지막으로 읽은 시각은 {clockText(readMs)}입니다.</p>}
+    </>
+  );
+}
+
+export function SystemOverview({ view, projectId }: { view: ObservationView; projectId?: string }) {
+  const { system } = useSystemMetrics(view);
+  useFreshPorts(view === "ports");
+  const ports = usePortList(view === "ports");
   const visible = usePageVisible();
   const processes = useRpcQuery(
     "observe.processes",
@@ -40,10 +49,9 @@ export function SystemOverview({
   );
   const actions = useProcessTermination();
   const query = view === "system" ? system : view === "ports" ? ports : view === "units" ? units : processes;
-  // The code's central message is shared by every observation; here its cause is the user manager.
-  const managerSilent = view === "units" && units.error?.code === "observe.source_unavailable";
+  const unitsError = view === "units" && units.error ? unitsReadError(units.error) : undefined;
   return (
-    <section style={{ padding: "var(--space-4)", overflow: "auto" }} aria-label={observationLabels[view]}>
+    <section tabIndex={-1} style={{ padding: "var(--space-4)", overflow: "auto" }} aria-label={observationLabels[view]}>
       <h2>{observationLabels[view]}</h2>
       {actions.feedback}
       {view === "processes" && (
@@ -54,31 +62,42 @@ export function SystemOverview({
         </p>
       )}
       {view === "ports" && projectId && <p>현재 프로젝트 관련 포트를 먼저 표시합니다.</p>}
-      {query.isError ? (
+      {query.isError && (
         <ErrorState
           title={
-            view === "system"
+            unitsError?.title ??
+            (view === "system"
               ? "WSL 리소스를 불러오지 못했습니다"
               : view === "ports"
                 ? "포트를 불러오지 못했습니다"
-                : managerSilent
-                  ? "systemd 사용자 관리자가 제때 답하지 않았거나 답을 읽지 못해 사용자 서비스를 불러오지 못했습니다"
-                  : view === "units"
-                    ? "사용자 서비스를 불러오지 못했습니다"
-                    : "프로세스를 불러오지 못했습니다"
+                : "프로세스를 불러오지 못했습니다")
           }
           action={
             <>
-              {managerSilent && (
-                <span>
-                  다시 시도하고, 계속되면 터미널에서 <code>systemctl --user status</code>를 확인하세요.
-                </span>
-              )}
+              {unitsError?.next}
               <Button onClick={() => void query.refetch()}>다시 시도</Button>
             </>
           }
         />
-      ) : query.isPending ? (
+      )}
+      {view === "ports" ? (
+        // A re-read that failed says so above and keeps what was read.
+        ports.data ? (
+          <>
+            <PortsUnread containers={ports.data.containers} />
+            {ports.data.projectsUnavailable && <p>프로젝트 목록을 읽지 못해 소속을 표시할 수 없습니다.</p>}
+            {ports.data.items.length ? (
+              <PortsTable ports={ports.data.items} actions={actions} projectId={projectId} />
+            ) : (
+              <p>
+                {portsUnread[ports.data.containers.state] ? "호스트에 열린 포트가 없습니다." : "열린 포트가 없습니다."}
+              </p>
+            )}
+          </>
+        ) : (
+          ports.isPending && <p role="status">불러오는 중…</p>
+        )
+      ) : query.isError ? null : query.isPending ? (
         <p role="status">불러오는 중…</p>
       ) : view === "system" && system.data ? (
         <dl>
@@ -103,21 +122,10 @@ export function SystemOverview({
         </dl>
       ) : view === "units" ? (
         units.data && <UserUnits result={units.data} projectId={projectId} />
-      ) : view === "processes" ? (
-        processes.data?.length ? (
-          <ProcessesTable processes={processes.data} actions={actions} />
-        ) : (
-          <p>프로세스가 없습니다.</p>
-        )
-      ) : ports.data?.length ? (
-        <PortsTable
-          ports={ports.data}
-          actions={actions}
-          projectId={projectId}
-          onOpenRun={onOpenRun && ((port) => port.runId && onOpenRun(port.runId))}
-        />
+      ) : processes.data?.length ? (
+        <ProcessesTable processes={processes.data} actions={actions} />
       ) : (
-        <p>열린 포트가 없습니다.</p>
+        <p>프로세스가 없습니다.</p>
       )}
     </section>
   );

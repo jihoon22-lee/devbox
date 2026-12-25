@@ -389,7 +389,7 @@ async fn a_start_without_an_answer_uses_the_service_path_once() {
     assert_eq!(shell.asked(), 1);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_check_without_an_answer_keeps_the_cached_interactive_path() {
     let root = tempfile::tempdir().expect("owned fixture");
     let cache = LookupCache::stopped();
@@ -401,12 +401,13 @@ async fn a_check_without_an_answer_keeps_the_cached_interactive_path() {
     let shell = Shell::answers(Some(&interactive));
     let kept = cache.resolve("fixture-cli", &path, &shell).await;
     assert_eq!(kept, found(&interactive, CommandSource::InteractiveShell));
-    // The check's shell times out: its row shows this run's service PATH lookup...
+    // Both the check and the next start use the same kept CLI.
+    assert_ne!(login, interactive);
     assert_eq!(
         cache
             .refresh("fixture-cli", &path, &Late(interactive.clone()))
             .await,
-        found(&login, CommandSource::ServicePath)
+        kept
     );
     // ...and the next start still runs the interactive shell's CLI, without asking again.
     assert_eq!(cache.resolve("fixture-cli", &path, &shell).await, kept);

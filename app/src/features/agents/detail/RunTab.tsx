@@ -4,11 +4,11 @@ import { RpcError } from "../../../rpc/client";
 import { localizedError, messageText } from "../../../rpc/messages";
 import { useRpcMutation, useRpcQuery, useTopicInvalidation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
-import { openFileLocation } from "../../../shell/fileLocation";
 import { Button, EmptyState, Tooltip } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
 import { useProjectTrust } from "../../projects/useProjectTrust";
 import { LogView } from "../../runs/LogView";
+import { useLogLocationOpener } from "../../runs/openLogLocation";
 import { resultLabel } from "../../runs/runPresentation";
 import { type AgentTask, isChat, ownerProject } from "../model";
 import s from "./Detail.module.css";
@@ -47,6 +47,7 @@ export function RunTab({
   // Kept by the pane, so that the same log is not sent twice after a look at another tab.
   const [sent, setSent] = useKept<string | null>("run.sent", null);
   const { client, state } = useRpcSession();
+  const openLocation = useLogLocationOpener(client, "vscode");
   // Tests are the project's: without one there is nothing to read or run.
   const owner = ownerProject(task);
   const listed = { projectId: owner ?? "", agentId: task.id, limit: 20 };
@@ -190,11 +191,7 @@ export function RunTab({
           )}
           {feedback && <p role="status">{feedback}</p>}
           <div className={s.runLogs}>
-            <LogView
-              sources={[{ kind: "run", runId: id }]}
-              projectId={owner}
-              onOpenLocation={(location) => openFileLocation(client, owner ?? "", location)}
-            />
+            <LogView sources={[{ kind: "run", runId: id }]} projectId={owner} onOpenLocation={openLocation} />
           </div>
         </>
       ) : (

@@ -29,6 +29,17 @@ async function openMinimumLogs(page: Page, stack: Stack, path?: string) {
   return panel.getByRole("tabpanel", { name: "로그" });
 }
 
+async function panelHeight(page: Page, height: number) {
+  const separator = page.getByRole("region", { name: "하단 패널" }).getByRole("separator");
+  const box = (await separator.boundingBox())!;
+  const now = Number(await separator.getAttribute("aria-valuenow"));
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - (height - now));
+  await page.mouse.up();
+  await expect(separator).toHaveAttribute("aria-valuenow", String(height));
+}
+
 async function expectFooterFits(tab: Locator) {
   const tools = tab.getByRole("button", { name: "로그 도구" });
   const bounds = await tools.evaluate((button) => {
@@ -104,4 +115,45 @@ test("minimum log panel keeps search results and live lines inside their list", 
       .map((el) => el.getAttribute("role")),
   );
   expect(scrollable).toEqual(["log"]);
+
+  // Picking needs real layout: drag over two rows, then quote them from the menu.
+  await panelHeight(page, 320);
+  const rows = list.locator("[data-source]");
+  await list.focus();
+  await page.keyboard.press("End");
+  const [first, second] = [rows.filter({ hasText: "new line" }).nth(-2), rows.filter({ hasText: "new line" }).nth(-1)];
+  const from = (await first.boundingBox())!;
+  const to = (await second.boundingBox())!;
+  await page.mouse.move(from.x + 200, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 220, to.y + to.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await expect(list.locator("[data-picked]")).toHaveCount(2);
+  await second.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "대화에 인용" }).click();
+  const dialog = page.getByRole("dialog", { name: "대화에 인용" });
+  await expect(dialog.getByText("줄 2개 · 가린 곳 0개")).toBeVisible();
+  await expect(dialog.getByTestId("quote-text")).toContainText("출처: " + path);
+  await dialog.getByRole("button", { name: "닫기", exact: true }).click();
+
+  // One jump past the last row, without an event on the rows between.
+  await list.focus();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("End");
+  const third = (await rows.nth(-3).boundingBox())!;
+  const bounds = (await list.boundingBox())!;
+  await page.mouse.move(third.x + 200, third.y + third.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(third.x + 220, bounds.y + bounds.height + 30);
+  await page.mouse.up();
+  await expect(list.locator("[data-picked]")).toHaveCount(3);
+
+  // A press that does not move picks nothing while the followed log goes on.
+  const still = (await rows.nth(-3).boundingBox())!;
+  await page.mouse.move(still.x + 200, still.y + still.height / 2);
+  await page.mouse.down();
+  appendFileSync(path, "later line\n".repeat(3));
+  await expect(tab.getByText("따라가는 중 · 304줄")).toBeVisible();
+  await page.mouse.up();
+  await expect(list.locator("[data-picked]")).toHaveCount(0);
 });

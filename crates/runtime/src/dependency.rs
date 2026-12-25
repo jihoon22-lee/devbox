@@ -34,10 +34,22 @@ impl RuntimeService {
         let id = def.id().to_owned();
         self.db
             .read(move |tx| {
-                run_store::live_services(tx, &project, Some((worktree.as_deref(), &id)))
+                // This exact identity may already be working. An unreadable
+                // candidate is safe to omit only in a display query.
+                let mut query = tx.prepare(run_index::LIVE_SERVICES)?;
+                let mut rows = query.query(rusqlite::params![project, id, worktree])?;
+                let mut candidates = Vec::new();
+                while let Some(row) = rows.next()? {
+                    let Some(run) = run_store::readable(row)? else {
+                        return Ok(Err(RuntimeError::RunUnreadable { id: row.get("id")? }));
+                    };
+                    candidates.push(run);
+                }
+                Ok(Ok(candidates))
             })
             .await
-            .internal("read running dependency")
+            .internal("read running dependency")?
+            .map_err(Into::into)
     }
 
     /// The first reusable run that is still live once reconciled. The caller

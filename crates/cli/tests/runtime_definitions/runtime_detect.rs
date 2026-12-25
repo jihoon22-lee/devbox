@@ -38,6 +38,7 @@ async fn runtime_detect_query_suggestions_define_round_trip_and_typed_error() {
                 command: suggestion.command.clone(),
                 ..Default::default()
             }),
+            expect: None,
             save_to: SaveTo::ThisPc,
         })
         .await

@@ -95,7 +95,7 @@ Each item is a lesson of the 1.0.0 acceptance.
 - **PowerShell helpers are pure ASCII.** `validate.py` fails on a non-ASCII byte in a `.ps1` without a UTF-8 BOM.
 - **The app's own update, and foreign files.** The new `update` flow and the cases UP1, UP2 and A7 (§7).
 - **Polling follows the window (A8, #678).** In `fresh` right after A2, A8 hides, shows, minimizes and restores the owned
-  main window and checks that the app's display polls stop and come back with it. See "The owned window (A8)" under the
+  main window and checks that the app's display polls stop and come back with it, judged by the accept bridge's bytes. See "The owned window (A8)" under the
   rules and the status rules in §4. Not yet run live.
 - **Start phases.** The app logs `start-phase run=<id> phase=<name> elapsed_ms=<n>` for each step of its start, on the
   clock of first-data-painted. A2 keeps them as `startPhases` in `sc2-candidate.json` and its measurement; C1 keeps
@@ -281,7 +281,10 @@ only after an independent review of these files.
     the second process ends. It is recorded (`purpose: second-launch`) either way. A8 never stops it; teardown's exact
     stop does.
   - The signals are WSL `/proc` reads only. The `docker` children of the daemon that A2's instance proof holds (its PID,
-    unit InvocationID and binary) are read every 20 ms, because a `docker ps` lived 30–40 ms on this PC. The read and
+    unit InvocationID and binary) are read every 20 ms, because a `docker ps` lived 30–40 ms on this PC. The daemon
+    reads the containers only every 30 s, so these children judge the hidden phases only (none allowed); a shown phase
+    is judged by the bridge bytes: at least two active seconds two apart in S1 and R1, and three in V0, the reference.
+    The read and
     written bytes of the accept bridges (`devbox bridge` on that binary with `DEVBOX_INSTANCE=accept`) are read every
     100 ms; a bridge found later (a reconnect) counts from that read.
   - How the window is left (`windowLeft`):
@@ -326,7 +329,7 @@ only after an independent review of these files.
 | `w1_windows.py` | W1 Windows exec rows: control files, the W1-F console watcher, the W1-H probe sampler and the exact holder stop. |
 | `a4_windows_service.py` | A4 Windows service readiness. |
 | `g1_live_member.py`, `g2_probe_timing.py` | G1 and G2 interop gates. The driver runs them in the `fresh` flow. |
-| `a8_window.py` | A8: the `/proc` sampler (the daemon's `docker` children, the accept bridge bytes), the window agent's commands, the run. |
+| `a8_window.py` | A8: the `/proc` sampler (the accept bridge bytes, the daemon's `docker` children), the window agent's commands, the run. |
 | `a8_decision.py` | A8's phases, thresholds and decision. Pure. |
 | `native-observe.ps1` | Read-only: preflight, prod fingerprint, identity, residue, `console-windows`, `console-watch`. |
 | `native-lifecycle.ps1` | Install from the owned stage, upgrade, launch, stop, uninstall with the 30 s registration poll; `update-begin`, `update-observe`, `update-adopt` and `-Foreign` for the update flow. |

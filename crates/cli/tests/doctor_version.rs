@@ -173,12 +173,10 @@ fn the_startup_doctor_asks_no_shell_and_starts_no_agent_cli() {
         .map(str::to_owned)
         .collect();
     seen.sort();
+    // One shell is asked about every tool; the other reads the API key names.
     assert_eq!(
         seen,
-        [
-            "agy", "bash", "bash", "bash", "bash", "bash", "bash", "claude", "codex", "opencode",
-            "pi"
-        ]
+        ["agy", "bash", "bash", "claude", "codex", "opencode", "pi"]
     );
     // Agent rows never fail, so leaving them out cannot change whether a launch goes on.
     assert_eq!(startup_ok, full_ok);

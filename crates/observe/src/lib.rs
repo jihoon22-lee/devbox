@@ -1,6 +1,7 @@
 //! Bounded log observation. Execution/container management remains in its own domain.
 mod container;
-mod docker_ports;
+pub mod docker_ports;
+pub use docker_ports::PublishedPorts;
 mod host;
 mod host_model;
 mod host_service;
@@ -39,7 +40,8 @@ pub use unit_model::*;
 method!(pub ResolveLocation = "observe.resolve_location", query, ResolveFileLocation => FileLocation, ObserveError);
 method!(pub LogsOpen = "logs.open", stream, OpenLogs => devbox_protocol::StreamOpened, ObserveError);
 method!(pub LogsSearch = "logs.search", query, SearchLogs => SearchResult, ObserveError);
-method!(pub ObservePorts = "observe.ports", query, ObserveQuery => Vec<PortInfo>, ObserveError);
+method!(pub LogsQuote = "logs.quote", query, QuoteLogs => LogQuote, ObserveError);
+method!(pub ObservePortList = "observe.port_list", query, PortListQuery => PortList, ObserveError);
 method!(pub ObserveProcesses = "observe.processes", query, ProcessesQuery => Vec<ProcessInfo>, ObserveError);
 method!(pub ObserveKill = "observe.kill", mutation(always), KillProcess => KillResult, ObserveError);
 method!(pub ObserveSystem = "observe.system", query, ObserveQuery => SystemInfo, ObserveError);
@@ -50,13 +52,14 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<ObserveProblems>();
     x.method::<ResolveLocation>();
     x.topic::<ObserveProblemsChanged>();
-    x.method::<ObservePorts>();
+    x.method::<ObservePortList>();
     x.method::<ObserveProcesses>();
     x.method::<ObserveKill>();
     x.method::<ObserveSystem>();
     x.method::<ObserveUnits>();
     x.method::<LogsOpen>();
     x.method::<LogsSearch>();
+    x.method::<LogsQuote>();
 }
 pub(crate) type R<T> = Result<T, devbox_protocol::Fail<ObserveError>>;
 pub(crate) const MAX_LINE: usize = 3 * 1024 * 1024 + 128;

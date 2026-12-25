@@ -5,7 +5,7 @@ use std::time::Instant;
 
 pub struct Services {
     pub(super) windows: Arc<super::windows_broker::WindowsBroker>,
-    pub(super) runtime: super::system::Runtime,
+    pub(super) doctor: Arc<super::doctor::gate::DoctorGate>,
     pub(super) startup: super::startup::Startup,
     pub(super) observe_warnings: super::observe::WarnDedupe,
     pub version: &'static str,

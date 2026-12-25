@@ -15,6 +15,9 @@ static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
 static PRIVATE_KEY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"-----BEGIN [A-Z ]*PRIVATE KEY-----").expect("constant key pattern")
 });
+static PRIVATE_KEY_END: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"-----END [A-Z ]*PRIVATE KEY-----").expect("constant key pattern")
+});
 // A JWT is a whole run of the token alphabet, not a part of a longer one; the dots that may end
 // a sentence behind it are not part of it. The app uses the same
 // grammar without an unanchored backtracking JWT regex.
@@ -24,7 +27,7 @@ static JWT: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Where the tokens are, except private keys.
-fn tokens(text: &str) -> impl Iterator<Item = Range<usize>> {
+pub(crate) fn tokens(text: &str) -> impl Iterator<Item = Range<usize>> {
     let prefixed = PREFIX
         .captures_iter(text)
         .filter_map(|found| Some(found.name("secret")?.range()));
@@ -37,6 +40,30 @@ fn tokens(text: &str) -> impl Iterator<Item = Range<usize>> {
         Some(token.range())
     });
     prefixed.chain(jwts)
+}
+
+/// Each private key from its first line to its last. Of a text that is a part of a log either may be
+/// missing: a key without an end goes on to the end of the text, and an end without a beginning
+/// hides everything since the key before it.
+pub(crate) fn private_keys(text: &str) -> Vec<Range<usize>> {
+    let begins = PRIVATE_KEY.find_iter(text).map(|at| (at.range(), true));
+    let ends = PRIVATE_KEY_END
+        .find_iter(text)
+        .map(|at| (at.range(), false));
+    let mut edges: Vec<_> = begins.chain(ends).collect();
+    edges.sort_by_key(|(at, _)| at.start);
+    let mut keys = Vec::new();
+    let (mut open, mut done) = (None, 0);
+    for (at, begins) in edges {
+        if begins {
+            open.get_or_insert(at.start);
+        } else {
+            keys.push(open.take().unwrap_or(done)..at.end);
+            done = at.end;
+        }
+    }
+    keys.extend(open.map(|start| start..text.len()));
+    keys
 }
 
 pub fn contains_known_token(text: &str) -> bool {

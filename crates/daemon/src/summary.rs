@@ -459,6 +459,7 @@ impl SummarySources for Live {
                 project_id: None,
                 agent_id: None,
                 limit: 256,
+                ..Default::default()
             })
             .await
             .map_err(|_| Fail::Internal("list runs".into()))?;

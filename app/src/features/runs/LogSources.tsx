@@ -1,15 +1,35 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import type { ContainerInfo, ContainersResult, LogSource, Run, RunsResult } from "../../rpc/gen/rpc";
+import type {
+  ContainerInfo,
+  ContainersResult,
+  LogSource,
+  Overview,
+  OverviewQuery,
+  Run,
+  RunsResult,
+} from "../../rpc/gen/rpc";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
+import { usePageVisible } from "../../shell/visibility";
 import { Button } from "../../ui";
 import { useKept } from "../../workbench/kept";
+import { useProjectList } from "../projects/ProjectData";
 import s from "./LogView.module.css";
 import { sourceKey } from "./model";
 import { runStateLabel } from "./runPresentation";
 
 function sourceLabel(item: Run | ContainerInfo) {
   return "defId" in item ? `${item.defId} (${item.id.slice(0, 8)})` : `컨테이너: ${item.name}`;
+}
+
+/** The live runs of the overview, then the latest 30; a schedule's runs are in its task's row. */
+function runChoices(overview: Overview | undefined, recent: RunsResult | undefined): Run[] {
+  const live = (overview?.rows ?? [])
+    .filter((row) => row.group !== "schedule")
+    .flatMap((row) => [...(row.run ? [row.run] : []), ...row.others])
+    .map((item) => item.run);
+  const ids = new Set(live.map((run) => run.id));
+  return [...live, ...(recent?.items ?? []).filter((run) => !ids.has(run.id))];
 }
 
 export function LogSources({
@@ -32,14 +52,31 @@ export function LogSources({
   const qc = useQueryClient();
   const runKey = ["runtime.runs", { projectId: projectId ?? null, limit: 30 }] as const;
   const containerKey = ["runtime.containers", {}] as const;
-  const runs = useRpcQuery(...runKey, { enabled: adding && kind === "run" });
+  const overviewQuery: OverviewQuery = {
+    scope: projectId ? { kind: "project", id: projectId } : { kind: "all" },
+    text: null,
+    kinds: [],
+    states: ["live"],
+    cursor: null,
+  };
+  const overviewKey = ["runtime.overview", overviewQuery] as const;
+  // An open form in a hidden window reads nothing.
+  const visible = usePageVisible(adding);
+  const choosingRun = visible && adding && kind === "run";
+  const runs = useRpcQuery(...runKey, { enabled: choosingRun });
   useTopicInvalidation("runtime.changed", [runKey]);
+  const overview = useRpcQuery(...overviewKey, { enabled: choosingRun });
+  useTopicInvalidation("runtime.changed", [overviewKey], { paced: true });
+  const projects = useProjectList(choosingRun && !projectId);
   const containers = useRpcQuery(...containerKey, {
     enabled: adding && kind === "container",
     // The run list may be another section's: the choice reads on its own.
     refetchInterval: 5000,
   });
-  const runItems = runs.data?.items ?? [];
+  const runItems = runChoices(overview.data, runs.data);
+  // Over every project, a definition ID alone does not say whose run it is.
+  const owner = (run: Run) =>
+    projectId ? "" : `${projects.data?.items.find((item) => item.id === run.projectId)?.name ?? run.projectId} · `;
   const containerItems = containers.data?.items ?? [];
   const labelFor = (source: LogSource) => {
     const key = sourceKey(source);
@@ -99,7 +136,9 @@ export function LogSources({
             // React Query may have committed a replacement list before the next render.
             const match =
               kind === "run"
-                ? qc.getQueryData<RunsResult>(runKey)?.items.find((item) => item.id === trimmed)
+                ? runChoices(qc.getQueryData<Overview>(overviewKey), qc.getQueryData<RunsResult>(runKey)).find(
+                    (item) => item.id === trimmed,
+                  )
                 : kind === "container"
                   ? qc.getQueryData<ContainersResult>(containerKey)?.items.find((item) => item.id === trimmed)
                   : undefined;
@@ -138,6 +177,7 @@ export function LogSources({
               <option value="">직접 입력…</option>
               {runItems.map((run) => (
                 <option key={run.id} value={run.id}>
+                  {owner(run)}
                   {run.defId} · {runStateLabel[run.state]} · {run.id.slice(0, 8)}
                 </option>
               ))}
@@ -164,6 +204,8 @@ export function LogSources({
           <Button type="submit" size="sm" disabled={!canAdd}>
             추가
           </Button>
+          {kind === "run" && overview.isError && <p role="status">실행 중인 것을 읽지 못했습니다.</p>}
+          {kind === "run" && runs.isError && <p role="status">최근 실행을 읽지 못했습니다.</p>}
         </form>
       )}
     </div>

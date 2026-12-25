@@ -34,9 +34,9 @@ test("renders a source file link and opens the original run location in the chos
   await waitFor(() =>
     expect(openFileLocation).toHaveBeenCalledWith(
       wire.client,
-      "p",
       { path: "src/x.rs", line: 10, column: 4, source: { kind: "run", runId: "run-1" } },
       "cursor",
+      expect.any(Function),
     ),
   );
 });
@@ -103,7 +103,7 @@ test("project changes cancel old pages and ignore late responses while file open
   vi.mocked(openFileLocation).mockRejectedValueOnce(new Error("unavailable"));
   fireEvent.click(await screen.findByRole("link", { name: "other.rs:10:4" }));
   expect(await screen.findByText("파일을 열지 못했습니다. 원본 파일과 외부 편집기 설치를 확인하세요.")).toBeVisible();
-  expect(vi.mocked(openFileLocation).mock.calls.at(-1)?.[1]).toBe("other");
+  expect(vi.mocked(openFileLocation).mock.calls.at(-1)?.[1]).toMatchObject({ path: "other.rs" });
 });
 test("changed topic invalidates the complete snapshot and unmount removes its subscription", async () => {
   const { wire, view } = await setup();
@@ -180,7 +180,6 @@ test("lsp_problem_opens_the_project_file_in_each_editor", async () => {
     await waitFor(() =>
       expect(openFileLocation).toHaveBeenLastCalledWith(
         wire.client,
-        "p",
         {
           path: "/home/u/proj/src/lib.rs",
           line: 10,
@@ -188,6 +187,7 @@ test("lsp_problem_opens_the_project_file_in_each_editor", async () => {
           source: { kind: "file", path: "/home/u/proj/src/lib.rs" },
         },
         editor,
+        expect.any(Function),
       ),
     );
   }
@@ -318,4 +318,19 @@ test("lsp problem hides raw English JS Error messages behind generic Korean text
   fireEvent.click(screen.getByRole("link", { name: lspLink }));
   expect(await screen.findByText("파일을 열지 못했습니다. 원본 파일과 외부 편집기 설치를 확인하세요.")).toBeVisible();
   expect(screen.queryByText(/ENOENT/)).toBeNull();
+});
+
+test.each([
+  ["a run problem", problem],
+  ["a language server problem", lsp],
+])("of two clicks on %s only the last may open an external editor", async (_, item) => {
+  const { wire } = await setup();
+  await act(async () =>
+    wire.reply("observe.problems", { rev: "1", items: [item], nextCursor: null, truncated: false }),
+  );
+  const link = await screen.findByRole("link", { name: `${item.file}:10:4` });
+  fireEvent.click(link);
+  fireEvent.click(link);
+  const current = vi.mocked(openFileLocation).mock.calls.map((call) => call[3]?.());
+  expect(current).toEqual([false, true]);
 });

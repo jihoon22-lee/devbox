@@ -16,7 +16,7 @@ test("problem locations use the resolved file's registered project and then vali
       return { key: (params as { key: unknown }).key, kind: "file", rev: {}, readOnly: null };
     throw Error(method);
   });
-  const result = await resolveSourceLocation({ call } as never, "selected", {
+  const result = await resolveSourceLocation({ call } as never, {
     path: "src/가😀.rs",
     line: 10,
     column: 4,
@@ -32,7 +32,7 @@ test("a similarly prefixed unregistered directory cannot become a project file",
       : { items: [{ id: "p", path: "/owned/project" }] },
   );
   await expect(
-    resolveSourceLocation({ call } as never, "p", { path: "x", line: 1, source: { kind: "run", runId: "r" } }),
+    resolveSourceLocation({ call } as never, { path: "x", line: 1, source: { kind: "run", runId: "r" } }),
   ).rejects.toThrow();
   expect(call).not.toHaveBeenCalledWith("files.stat", expect.anything());
 });

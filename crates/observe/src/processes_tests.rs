@@ -212,11 +212,13 @@ fn selected_project_keeps_unit_owned_processes_even_inside_another_project() {
                     unit: "devbox-run-selected.service".into(),
                     run_id: "selected-run".into(),
                     project_id: "selected".into(),
+                    def_id: "web".into(),
                 },
                 UnitRun {
                     unit: "devbox-run-other.service".into(),
                     run_id: "other-run".into(),
                     project_id: "other".into(),
+                    def_id: "api".into(),
                 },
             ],
             Some("selected"),
@@ -236,4 +238,7 @@ fn selected_project_keeps_unit_owned_processes_even_inside_another_project() {
             .iter()
             .all(|row| row.project_id.as_deref() == Some("selected"))
     );
+    assert_eq!(rows[0].label.as_deref(), Some("web"));
+    let unknown = serde_json::to_value(&rows[2]).expect("wire");
+    assert!(unknown.get("label").is_none());
 }

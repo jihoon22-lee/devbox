@@ -1,13 +1,23 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import type { LogSource } from "../../rpc/gen/rpc";
+import type { Scope } from "../projects/store";
 import { sourceKey } from "./model";
 
+/** Each project keeps its own list; all and unlinked share `personal`. */
+export type PinOwner = "personal" | `project:${string}`;
+export const scopeOwner = (scope: Scope): PinOwner => (scope.kind === "project" ? `project:${scope.id}` : "personal");
+
+type ByOwner = Partial<Record<PinOwner, LogSource[]>>;
 interface PinnedSources {
-  byProject: Record<string, LogSource[]>;
-  set(projectId: string, sources: LogSource[]): void;
-  clear(projectId: string): void;
+  byOwner: ByOwner;
+  set(owner: PinOwner, sources: LogSource[]): void;
+  clear(owner: PinOwner): void;
 }
+const KEY = "devbox.pinnedLogSources.v2";
+/** Lists by project ID, from before there were owners. */
+const OLD_KEY = "devbox.pinnedLogSources";
+const isOwner = (owner: string): owner is PinOwner => owner === "personal" || owner.startsWith("project:");
 function readSources(value: unknown): LogSource[] {
   if (!Array.isArray(value)) return [];
   const sources = new Map<string, LogSource>();
@@ -27,10 +37,37 @@ function readSources(value: unknown): LogSource[] {
   }
   return [...sources.values()];
 }
-const storage = createJSONStorage<{ byProject: Record<string, LogSource[]> }>(() => ({
+/** The valid lists of a saved value; `owner` says whose each key is. */
+function readLists(value: unknown, owner: (key: string) => string): ByOwner {
+  const lists: ByOwner = {};
+  if (!value || typeof value !== "object") return lists;
+  for (const [key, list] of Object.entries(value)) {
+    const name = owner(key);
+    const sources = readSources(list);
+    if (isOwner(name) && sources.length) lists[name] = sources;
+  }
+  return lists;
+}
+
+/** The old lists as the new saved text. The old key goes only once the new one is written. */
+function moveOldPins(): string | null {
+  const old = localStorage.getItem(OLD_KEY);
+  if (old === null) return null;
+  const byOwner = readLists(JSON.parse(old)?.state?.byProject, (id) => `project:${id}`);
+  const moved = JSON.stringify({ state: { byOwner }, version: 0 });
+  try {
+    localStorage.setItem(KEY, moved);
+    localStorage.removeItem(OLD_KEY);
+  } catch {
+    /* Moved again next time. */
+  }
+  return moved;
+}
+
+const storage = createJSONStorage<{ byOwner: ByOwner }>(() => ({
   getItem: (key) => {
     try {
-      return localStorage.getItem(key);
+      return localStorage.getItem(key) ?? moveOldPins();
     } catch {
       return null;
     }
@@ -54,54 +91,30 @@ export function createPinnedLogSourcesStore() {
   return create<PinnedSources>()(
     persist(
       (set) => ({
-        byProject: {},
-        set: (projectId, sources) =>
+        byOwner: {},
+        set: (owner, sources) =>
           set((state) => {
             const next = readSources(sources);
-            const byProject = { ...state.byProject };
-            if (next.length)
-              Object.defineProperty(byProject, projectId, {
-                value: next,
-                enumerable: true,
-                configurable: true,
-                writable: true,
-              });
-            else delete byProject[projectId];
-            return { byProject };
+            const byOwner = { ...state.byOwner };
+            if (next.length) byOwner[owner] = next;
+            else delete byOwner[owner];
+            return { byOwner };
           }),
-        clear: (projectId) =>
+        clear: (owner) =>
           set((state) => {
-            const byProject = { ...state.byProject };
-            delete byProject[projectId];
-            return { byProject };
+            const byOwner = { ...state.byOwner };
+            delete byOwner[owner];
+            return { byOwner };
           }),
       }),
       {
-        name: "devbox.pinnedLogSources",
+        name: KEY,
         storage,
-        partialize: ({ byProject }) => ({ byProject }),
-        merge: (saved, current) => {
-          const byProject: Record<string, LogSource[]> = {};
-          if (
-            saved &&
-            typeof saved === "object" &&
-            "byProject" in saved &&
-            saved.byProject &&
-            typeof saved.byProject === "object"
-          ) {
-            for (const [project, value] of Object.entries(saved.byProject)) {
-              const sources = readSources(value);
-              if (sources.length)
-                Object.defineProperty(byProject, project, {
-                  value: sources,
-                  enumerable: true,
-                  configurable: true,
-                  writable: true,
-                });
-            }
-          }
-          return { ...current, byProject };
-        },
+        partialize: ({ byOwner }) => ({ byOwner }),
+        merge: (saved, current) => ({
+          ...current,
+          byOwner: readLists((saved as { byOwner?: unknown } | undefined)?.byOwner, (owner) => owner),
+        }),
       },
     ),
   );

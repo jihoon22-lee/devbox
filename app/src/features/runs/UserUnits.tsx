@@ -1,18 +1,19 @@
-import type { UnitsResult, UserUnitInfo } from "../../rpc/gen/rpc";
+import type { ReactNode } from "react";
+import type { RpcError } from "../../rpc/client";
+import type { UnitsResult, UnitsUnavailableReason, UserUnitInfo } from "../../rpc/gen/rpc";
 import { Badge, Banner } from "../../ui";
 
-/** The run-state wording for systemd's states, with systemd's own words beside it. */
-export function unitStateLabel({
-  loadState,
-  activeState,
-  subState,
-}: Pick<UserUnitInfo, "loadState" | "activeState" | "subState">): string {
+type UnitState = Pick<UserUnitInfo, "loadState" | "activeState" | "subState">;
+
+/** The run-state word for systemd's states, and systemd's own words. No word: only the latter say it. */
+function stateParts({ loadState, activeState, subState }: UnitState): [word: string | undefined, systemd: string] {
+  const states = `${activeState}/${subState}`;
   // A mask is the user's own decision; only `error` and `bad-setting` say the file is broken.
-  if (loadState === "masked") return "막아 둠 (masked)";
-  if (loadState === "error" || loadState === "bad-setting") return `unit 파일 오류 (${loadState})`;
-  if (loadState === "not-found") return "unit 파일 없음 (not-found)";
-  if (loadState !== "loaded") return `${loadState} (${activeState}/${subState})`;
-  const label =
+  if (loadState === "masked") return ["막아 둠", "masked"];
+  if (loadState === "error" || loadState === "bad-setting") return ["unit 파일 오류", loadState];
+  if (loadState === "not-found") return ["unit 파일 없음", "not-found"];
+  if (loadState !== "loaded") return [loadState, states];
+  const word =
     activeState === "failed"
       ? "실패"
       : activeState === "inactive"
@@ -26,8 +27,47 @@ export function unitStateLabel({
             : activeState === "active"
               ? ({ running: "실행 중", waiting: "대기 중", exited: "종료" }[subState] ?? "켜짐")
               : undefined;
-  return label ? `${label} (${activeState}/${subState})` : `${activeState}/${subState}`;
+  return [word, states];
 }
+
+export const unitStateWord = (unit: UnitState) => stateParts(unit)[0];
+
+export function unitStateLabel(unit: UnitState): string {
+  const [word, systemd] = stateParts(unit);
+  return word ? `${word} (${systemd})` : systemd;
+}
+
+/** What a failed read of the units says, and what to do next when its cause is known. */
+export function unitsReadError(error: RpcError): { title: string; next?: ReactNode } {
+  // The code's central message is shared by every observation; here its cause is the user manager.
+  if (error.code !== "observe.source_unavailable") return { title: "사용자 서비스를 불러오지 못했습니다" };
+  return {
+    title: "systemd 사용자 관리자가 제때 답하지 않았거나 답을 읽지 못해 사용자 서비스를 불러오지 못했습니다",
+    next: (
+      <span>
+        다시 시도하고, 계속되면 터미널에서 <code>systemctl --user status</code>를 확인하세요.
+      </span>
+    ),
+  };
+}
+
+export function UnitsUnavailable({ reason }: { reason?: UnitsUnavailableReason }) {
+  return (
+    <Banner tone="info">
+      {reason === "cliMissing" ? (
+        <>
+          <code>systemctl</code>을 찾지 못해 사용자 서비스를 볼 수 없습니다. WSL 배포판에서 systemd를 켰는지 확인하세요.
+        </>
+      ) : (
+        <>
+          systemd 사용자 관리자에 연결하지 못해 사용자 서비스를 볼 수 없습니다. 터미널에서{" "}
+          <code>systemctl --user status</code>가 되는지 확인하세요.
+        </>
+      )}
+    </Banner>
+  );
+}
+
 function nextRun(unit: UserUnitInfo) {
   const at = unit.nextElapseMs === undefined ? undefined : new Date(unit.nextElapseMs);
   if (!at || Number.isNaN(at.getTime())) return "—";
@@ -35,22 +75,7 @@ function nextRun(unit: UserUnitInfo) {
 }
 /** Read-only: the user's own systemd user units. Nothing here acts on a unit. */
 export function UserUnits({ result, projectId }: { result: UnitsResult; projectId?: string }) {
-  if (!result.available)
-    return (
-      <Banner tone="info">
-        {result.reason === "cliMissing" ? (
-          <>
-            <code>systemctl</code>을 찾지 못해 사용자 서비스를 볼 수 없습니다. WSL 배포판에서 systemd를 켰는지
-            확인하세요.
-          </>
-        ) : (
-          <>
-            systemd 사용자 관리자에 연결하지 못해 사용자 서비스를 볼 수 없습니다. 터미널에서{" "}
-            <code>systemctl --user status</code>가 되는지 확인하세요.
-          </>
-        )}
-      </Banner>
-    );
+  if (!result.available) return <UnitsUnavailable reason={result.reason} />;
   const groupByProject = projectId !== undefined && !result.projectsUnavailable;
   const mine = (unit: UserUnitInfo) => groupByProject && unit.projectId === projectId;
   // The current project's units first; the listing's order is kept inside each group.

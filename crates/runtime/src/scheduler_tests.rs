@@ -98,6 +98,7 @@ async fn define_schedule(f: &Fixture, cron: &str, missed: MissedPolicy) {
     f.runs
         .define(DefineRun {
             project_id: f.project.clone(),
+            expect: None,
             save_to: SaveTo::ThisPc,
             def: RunDef::Schedule(ScheduleDef {
                 id: "daily".into(),
@@ -384,6 +385,7 @@ async fn scheduler_slow_graph_does_not_block_other_schedule_or_shutdown() {
     h.f.runs
         .define(DefineRun {
             project_id: h.f.project.clone(),
+            expect: None,
             save_to: SaveTo::ThisPc,
             def: RunDef::Schedule(ScheduleDef {
                 id: "second".into(),

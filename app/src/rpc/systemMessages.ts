@@ -17,8 +17,15 @@ export const SYSTEM_MESSAGES: Messages<Domain> = {
     title: "시험용 스트림을 열 수 없습니다.",
     action: "시험 인스턴스의 연결 상태를 확인해 주세요.",
   },
+  "runtime.definition_exists": (detail) => ({
+    title:
+      typeof field(detail, "id") === "string"
+        ? `‘${field(detail, "id")}’ 정의가 이미 있습니다.`
+        : "같은 이름의 정의가 이미 있습니다.",
+    action: "다른 이름을 입력하거나 목록에서 기존 정의를 수정하세요.",
+  }),
   "runtime.definition_changed": {
-    title: "삭제하려던 실행 정의가 바뀌었습니다.",
+    title: "실행 정의가 바뀌었습니다.",
     action: "목록에서 현재 정의를 확인한 뒤 다시 시도해 주세요.",
   },
   "runtime.def_invalid": (detail) => {
@@ -48,6 +55,13 @@ export const SYSTEM_MESSAGES: Messages<Domain> = {
     title: "프로젝트 실행 설정을 읽거나 저장할 수 없습니다.",
     action: ".devbox/devbox.toml의 내용과 쓰기 권한을 확인해 주세요.",
   },
+  "runtime.run_unreadable": (detail) => ({
+    title:
+      typeof field(detail, "id") === "string"
+        ? "실행 기록 " + field(detail, "id") + "을(를) 읽지 못했습니다."
+        : "서비스 실행 기록을 읽지 못했습니다.",
+    action: "서비스가 중복으로 시작되지 않도록 중단했습니다. 실행 상태를 확인해 주세요.",
+  }),
   "runtime.run_not_found": { title: "실행을 찾을 수 없습니다.", action: "실행 목록을 새로고침해 주세요." },
   // The detail names the service that missed its ready deadline, not one of its dependencies.
   "runtime.not_ready": (detail) => {
@@ -99,6 +113,14 @@ export const SYSTEM_MESSAGES: Messages<Domain> = {
     title: "Docker를 사용할 수 없습니다.",
     action: "Docker 설치와 실행 상태를 확인해 주세요.",
   },
+  "runtime.container_gone": {
+    title: "누른 컨테이너가 없어졌습니다.",
+    action: "새로 읽은 목록에서 다시 선택해 주세요.",
+  },
+  "runtime.container_changed": (detail) => ({
+    title: `‘${String(field(detail, "name") ?? "")}’ 컨테이너의 상태가 그사이 바뀌었습니다.`,
+    action: "새로 읽은 목록에서 지금 상태를 확인하고 다시 눌러 주세요.",
+  }),
   "runtime.container_failed": {
     title: "컨테이너 작업에 실패했습니다.",
     action: "Docker 상태를 확인하고 다시 시도해 주세요.",
@@ -117,6 +139,10 @@ export const SYSTEM_MESSAGES: Messages<Domain> = {
     action: "목록을 새로고침하여 상태를 확인해 주세요.",
   },
   "runtime.invalid_cursor": { title: "실행 목록 위치가 올바르지 않습니다.", action: "목록을 새로고침해 주세요." },
+  "runtime.owner_required": {
+    title: "어느 프로젝트의 작업인지 정해야 합니다.",
+    action: "프로젝트를 선택한 뒤 다시 시도해 주세요.",
+  },
   "system.env_refresh_failed": {
     title: "셸 환경을 다시 읽지 못했습니다.",
     action: "로그인 셸 설정과 환경 파일 위치를 확인한 뒤 다시 시도해 주세요.",
@@ -125,6 +151,10 @@ export const SYSTEM_MESSAGES: Messages<Domain> = {
   "observe.state_changed": { title: "프로세스가 바뀌었습니다.", action: "목록을 새로 고친 뒤 다시 확인해 주세요." },
   "observe.permission_denied": { title: "이 프로세스를 종료할 권한이 없습니다." },
   "observe.project_not_found": { title: "관찰할 프로젝트를 찾을 수 없습니다." },
+  "observe.source_without_project": {
+    title: "이 컨테이너가 어느 프로젝트의 것인지 알 수 없습니다.",
+    action: "파일 위치는 등록된 프로젝트의 컨테이너 로그에서만 열 수 있습니다.",
+  },
   "observe.invalid_regex": { title: "로그 검색 정규식이 올바르지 않습니다." },
   "observe.file_outside_roots": { title: "등록한 프로젝트·노트 폴더·/var/log 안의 파일만 읽을 수 있습니다." },
   "observe.source_unavailable": {

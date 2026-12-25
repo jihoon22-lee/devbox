@@ -15,6 +15,7 @@ async fn scheduler_retargeted_schedule_starts_a_new_trust_notice() {
     h.f.runs
         .define(DefineRun {
             project_id: h.f.project.clone(),
+            expect: None,
             save_to: SaveTo::ThisPc,
             def: RunDef::Schedule(ScheduleDef {
                 id: "daily".into(),
@@ -392,6 +393,7 @@ async fn scheduler_notices_cover_project_dependencies_and_survive_a_cron_only_ed
     h.f.runs
         .define(DefineRun {
             project_id: h.f.project.clone(),
+            expect: None,
             save_to: SaveTo::ThisPc,
             def: RunDef::Task(TaskDef {
                 id: "task".into(),

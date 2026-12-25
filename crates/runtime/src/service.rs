@@ -6,11 +6,14 @@ use devbox_projects::{
 };
 use devbox_protocol::{Done, Fail, Internal};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{
+    Arc, Mutex, Weak,
+    atomic::{AtomicU64, Ordering},
+};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 pub(crate) const PAGE_BYTES: usize = 768 * 1024;
-const PAGE_ROWS: usize = 256;
+pub(crate) const PAGE_ROWS: usize = 256;
 
 pub struct RuntimeService {
     pub(crate) db: Db,
@@ -28,6 +31,10 @@ pub struct RuntimeService {
     pub(crate) stopping: tokio_util::sync::CancellationToken,
     /// When each Windows copy attempt was last probed; held attempts are probed less often.
     pub(crate) probe_cadence: crate::windows_probe_cadence::ProbeCadence,
+    /// Counts this domain's changes; the database revision is shared by all.
+    pub(crate) area_rev: Arc<AtomicU64>,
+    pub(crate) reads: crate::overview_read::Reads,
+    pub(crate) pages: crate::overview::Pages,
 }
 
 impl RuntimeService {
@@ -48,6 +55,9 @@ impl RuntimeService {
             copy_tasks: tokio_util::task::TaskTracker::new(),
             stopping: tokio_util::sync::CancellationToken::new(),
             probe_cadence: Default::default(),
+            area_rev: Arc::default(),
+            reads: Default::default(),
+            pages: Default::default(),
         }
     }
 
@@ -67,13 +77,7 @@ impl RuntimeService {
     }
 
     pub(crate) fn changed(&self, project_id: &str, rev: u64) {
-        self.hub.publish::<RuntimeChanged>(
-            rev,
-            &RuntimeChange {
-                rev: rev.to_string(),
-                project_id: project_id.into(),
-            },
-        );
+        publish_changed(&self.hub, &self.area_rev, project_id, rev);
     }
 
     pub(crate) async fn local(&self, id: &str) -> R<(Vec<RunDef>, u64)> {
@@ -263,6 +267,35 @@ impl RuntimeService {
             .map_err(project_error)?;
         let mut file = state.config.definitions();
         let (mut local, _) = self.local(&p.project_id).await?;
+        // Check both stores under the same lock as publication, before replacing any entry.
+        if let Some(expect) = &p.expect {
+            let id = p.def.id();
+            let project = file.iter().find(|d| d.id() == id);
+            let pc = local.iter().find(|d| d.id() == id);
+            match expect {
+                DefineExpectation::Absent if project.is_some() || pc.is_some() => {
+                    return Err(RuntimeError::DefinitionExists { id: id.into() }.into());
+                }
+                DefineExpectation::Existing(original) => {
+                    let (source, current, destination_taken) = if let Some(found) = project {
+                        (
+                            DefinitionSource::ProjectFile,
+                            Some(found),
+                            p.save_to == SaveTo::ThisPc && pc.is_some(),
+                        )
+                    } else {
+                        (DefinitionSource::ThisPc, pc, false)
+                    };
+                    if destination_taken
+                        || source != original.source
+                        || current != Some(&original.def)
+                    {
+                        return Err(RuntimeError::DefinitionChanged.into());
+                    }
+                }
+                DefineExpectation::Absent => {}
+            }
+        }
         let target = if p.save_to == SaveTo::Project {
             &mut file
         } else {
@@ -303,6 +336,7 @@ impl RuntimeService {
                 let project = p.project_id.clone();
                 let def = p.def.clone();
                 let hub = self.hub.clone();
+                let area = self.area_rev.clone();
                 let event_project = project.clone();
                 let (_, rev) = self
                     .db
@@ -311,7 +345,7 @@ impl RuntimeService {
                             store::define(tx, &project, &def)?;
                             Ok(Ok::<_, RuntimeError>(()))
                         },
-                        move |_, rev| publish(&hub, &event_project, rev),
+                        move |_, rev| publish_changed(&hub, &area, &event_project, rev),
                     )
                     .await
                     .internal("save local execution definition")??;
@@ -396,6 +430,7 @@ impl RuntimeService {
         } else {
             let project = p.project_id.clone();
             let hub = self.hub.clone();
+            let area = self.area_rev.clone();
             let event_project = project.clone();
             let (_, rev) = self
                 .db
@@ -404,7 +439,7 @@ impl RuntimeService {
                         store::undefine(tx, &project, &p.id)?;
                         Ok(Ok::<_, RuntimeError>(()))
                     },
-                    move |_, rev| publish(&hub, &event_project, rev),
+                    move |_, rev| publish_changed(&hub, &area, &event_project, rev),
                 )
                 .await
                 .internal("delete local execution definition")??;
@@ -418,7 +453,7 @@ impl RuntimeService {
     }
 }
 
-fn json_bytes<T: serde::Serialize>(value: &T) -> R<usize> {
+pub(crate) fn json_bytes<T: serde::Serialize>(value: &T) -> R<usize> {
     Ok(serde_json::to_vec(value)
         .internal("measure execution list")?
         .len())
@@ -428,7 +463,9 @@ fn page_bytes(page: &DefinitionList) -> R<usize> {
     json_bytes(page)
 }
 
-fn publish(hub: &Hub, project_id: &str, rev: u64) {
+/// The only place that publishes `runtime.changed`.
+pub(crate) fn publish_changed(hub: &Hub, area: &AtomicU64, project_id: &str, rev: u64) {
+    area.fetch_add(1, Ordering::SeqCst);
     hub.publish::<RuntimeChanged>(
         rev,
         &RuntimeChange {

@@ -293,104 +293,96 @@ class A8Window(unittest.TestCase):
         world.drop.add('restore')
         self.assertEqual(agent.ask('restore', 5)[1]['event'], 'expired')
 
-    def test_decision_passes_on_every_signal_path(self):
-        self.assertEqual(a8_decision.decide(a8_ctx())[:2], ('PASS', None))
+    def test_bridge_threshold_uses_the_unrounded_share(self):
+        for name, expected in [('H1', [a8_decision.LEAK]), ('S1', [])]:
+            row = a8_phase(name, rate=250.4, per=[300, 0, 300, 0, 300, 0, 300, 0])
+            _, kinds, shares = a8_decision.judge({name: row}, 1000)
+            self.assertEqual(kinds, expected)
+            self.assertEqual(shares[name], 0.25)
+
+    def test_bridge_rate_survives_summarize_before_comparison(self):
+        step = {'phase': 'H1', 'kind': 'hidden', 'observe': (0, 25)}
+        row = a8_decision.summarize(step, [(1, 0, 6251, 0, 0)], [], [])
+        self.assertEqual(a8_decision.judge({'H1': row}, 1000)[1], [a8_decision.LEAK])
+
+    def test_decision_passes_on_the_bridge_bytes_with_no_docker_child_at_all(self):
         status, reason, details = a8_decision.decide(a8_ctx())
-        self.assertEqual((details['mode'], details['failKinds'], details['bridgeShares']['H1']), ('docker', [], 0.04))
-        # The bridge did not work: the hidden phases are decided from the children only, and the reason says so.
-        quiet = a8_ctx(V0=a8_phase('V0', 4, rate=0.0, bridges=0))
-        self.assertEqual(a8_decision.decide(quiet)[0], 'PASS')
-        self.assertIn('decided from the `docker` children only', a8_decision.decide(quiet)[1])
-        # No docker child at any time: the bridge bytes decide, and the reason says so.
-        bridge = a8_ctx(**{name: a8_phase(name, 0, first=None, rate=40.0 if name in ('H1', 'M1') else 1000.0) for name in ('V0', 'H1', 'S1', 'M1', 'R1')})
-        bridge.update(dockerSeen=False, dockerPath=None)
-        status, reason, details = a8_decision.decide(bridge)
-        self.assertEqual((status, details['mode']), ('PASS', 'bridge'))
-        self.assertIn('Decided from the bridge bytes only', reason)
-        self.assertIn('on the daemon PATH: none', reason)
+        self.assertEqual((status, reason), ('PASS', None))
+        self.assertEqual((details['mode'], details['failKinds'], details['bridgeShares']['H1']), ('bridge', [], 0.04))
+        # A shown phase may have the one child of the 30 s read, or none.
+        self.assertEqual(a8_decision.decide(a8_ctx(V0=a8_phase('V0', 1), R1=a8_phase('R1', 1)))[0], 'PASS')
+
+    def test_a_window_that_reads_once_and_stands_still_does_not_pass(self):
+        for name in ('S1', 'R1'):
+            burst = a8_phase(name, per=[10700, 0, 0, 0, 0, 0, 0, 0], rate=1337.5)
+            status, reason, details = a8_decision.decide(a8_ctx(**{name: burst}))
+            self.assertEqual((status, details['failKinds']), ('FAIL', [a8_decision.FROZEN]), name)
+            self.assertIn('1 active second at least 2 s apart in %s (needs >= 2)' % name, reason)
+            # One read cut in two by a second border is still one read.
+            cut = a8_phase(name, per=[5300, 5400, 0, 0, 0, 0, 0, 0], rate=1337.5)
+            self.assertEqual(a8_decision.decide(a8_ctx(**{name: cut}))[0], 'FAIL', name)
+
+    def test_a_v0_that_does_not_poll_is_no_reference(self):
+        # The app's start alone: loads in the first seconds, then nothing. No judgment, and never a PASS.
+        loads = a8_phase('V0', per=[30000, 20000, 9000, 0, 0, 0, 0, 0, 0, 0, 0, 0], rate=4916.0)
+        for ctx in (a8_ctx(V0=loads), a8_ctx(V0=loads, S1=a8_frozen('S1'), R1=a8_frozen('R1'))):
+            status, reason, details = a8_decision.decide(ctx)
+            self.assertEqual((status, details['notRunKind'], details['mode'], details['failKinds']), ('NOT_RUN', 'no-signal', None, []))
+            self.assertIn('V0 did not poll: 2 active seconds at least 2 s apart (needs >= 3)', reason)
+
+    def test_reads_that_fall_unluckily_on_second_borders_still_pass(self):
+        def reads(name, at):
+            # A read every 3 s from `at`, each cut in half by the next second border.
+            seconds = {p[0]: p[3] for p in a8_decision.PLAN}[name]
+            per = [0] * int(seconds)
+            for start in range(at, int(seconds), 3):
+                per[start] += 5300
+                if start + 1 < len(per):
+                    per[start + 1] += 5400
+            return a8_phase(name, per=per, rate=sum(per) / seconds)
+        for at in (0, 1, 2):
+            status, reason, _ = a8_decision.decide(a8_ctx(V0=reads('V0', at), S1=reads('S1', at), R1=reads('R1', at)))
+            self.assertEqual((status, reason), ('PASS', None), at)
 
     def test_decision_names_the_two_failures_apart(self):
-        # A visible phase without polls is the frozen-data failure, named by phase.
-        for name, phase in (('V0', a8_frozen('V0', 1)), ('S1', a8_frozen('S1', 3, first=4.2)), ('R1', a8_frozen('R1', 1, first=0.3)),
-                            ('S1', a8_frozen('S1', 0))):
-            status, reason, details = a8_decision.decide(a8_ctx(**{name: phase}))
+        # A shown phase as quiet as a hidden one is the frozen-data failure, named by phase.
+        for name in ('S1', 'R1'):
+            status, reason, details = a8_decision.decide(a8_ctx(**{name: a8_frozen(name)}))
             self.assertEqual((status, details['failKinds'], details['notRunKind']), ('FAIL', [a8_decision.FROZEN], None), name)
-            self.assertIn('Visible window did not poll in %s (frozen data)' % name, reason)
+            self.assertIn('Visible window did not poll in %s (frozen data): bridge 40 B/s, 4%% of V0 (needs more than 25%%)' % name, reason)
+            self.assertIn('reaped children worth 7 minor faults', reason)
             self.assertNotIn('#678', reason)
-        self.assertIn('first `docker` child 4.2 s after the second start (needs <= 3 s)', a8_decision.decide(a8_ctx(S1=a8_frozen('S1', 3, first=4.2)))[1])
-        self.assertIn('no `docker` child after the second start', a8_decision.decide(a8_ctx(S1=a8_frozen('S1', 0)))[1])
-        self.assertIn('reaped children worth 7 minor faults', a8_decision.decide(a8_ctx(V0=a8_frozen('V0', 1)))[1])
-        # A hidden phase with polls is #678 not fixed: by a child after the settle, or by the bridge bytes alone.
+        # Bytes that come only after 3 s are not the poll on show.
+        late = a8_ctx(R1=a8_phase('R1', per=[0, 0, 0, 0, 0, 0, 4000, 4000]))
+        self.assertIn('no second above 25% of V0 within 3 s of SC_RESTORE', a8_decision.decide(late)[1])
+        # A hidden phase with polls is #678 not fixed: by one child after the settle, or by the bridge bytes alone.
         for name, phase, words in (('H1', a8_phase('H1', 1, rate=40.0), '1 `docker` children after the 2 s settle (needs 0)'),
-                                   ('M1', a8_phase('M1', 0, rate=600.0), 'bridge 600 B/s, 60% of V0 (needs <= 25%)')):
+                                   ('M1', a8_phase('M1', rate=600.0), 'bridge 600 B/s, 60% of V0 (needs <= 25%)')):
             status, reason, details = a8_decision.decide(a8_ctx(**{name: phase}))
             self.assertEqual((status, details['failKinds']), ('FAIL', [a8_decision.LEAK]), name)
             self.assertIn('Hidden window still polled in %s (#678 not fixed): %s' % (name, words), reason)
-        both = a8_decision.decide(a8_ctx(H1=a8_phase('H1', 2, rate=40.0), R1=a8_frozen('R1', 0)))
+        both = a8_decision.decide(a8_ctx(H1=a8_phase('H1', 2, rate=40.0), R1=a8_frozen('R1')))
         self.assertEqual((both[0], both[2]['failKinds']), ('FAIL', [a8_decision.LEAK, a8_decision.FROZEN]))
-        # A V0 that never polled, with docker working elsewhere, is not "docker missing"; and its quiet bridge is no reference
-        # for the hidden phases, which are judged by their children only.
-        frozen = a8_decision.decide(a8_ctx(V0=a8_frozen('V0', 0)))
-        self.assertEqual((frozen[0], frozen[2]['mode'], frozen[2]['failKinds'], frozen[2]['bridgeShares'].get('H1')),
-                         ('FAIL', 'docker', [a8_decision.FROZEN], None))
-        self.assertIn("V0's bridge bytes are then no reference for the hidden phases", frozen[1])
-        # Bridge-only: a shown phase that stays as quiet as a hidden one did not poll.
-        bridge = a8_ctx(**{name: a8_phase(name, 0, first=None, rate=40.0 if name in ('H1', 'M1', 'R1') else 1000.0) for name in ('V0', 'H1', 'S1', 'M1', 'R1')})
-        bridge.update(dockerSeen=False)
-        status, reason, details = a8_decision.decide(bridge)
-        self.assertEqual((status, details['failKinds']), ('FAIL', [a8_decision.FROZEN]))
-        self.assertIn('Visible window did not poll in R1', reason)
-        late = dict(bridge, phases=dict(bridge['phases'], R1=a8_phase('R1', 0, first=None, per=[0, 0, 0, 0, 0, 0, 4000, 4000])))
-        self.assertIn('no second above 25% of V0 within 3 s of SC_RESTORE', a8_decision.decide(late)[1])
-
-    def test_decision_tells_a_sampling_miss_from_frozen_data(self):
-        # Too few children, but the bridge carried the polls: the child reads missed them (NOT_RUN sampling-miss), not FAIL.
-        for name, phase in (('S1', a8_phase('S1', 1, first=3.4)), ('R1', a8_phase('R1', 0, first=None)), ('V0', a8_phase('V0', 1))):
-            status, reason, details = a8_decision.decide(a8_ctx(**{name: phase}))
-            self.assertEqual((status, details['notRunKind'], details['failKinds']), ('NOT_RUN', 'sampling-miss', []), name)
-            self.assertTrue(reason.startswith('sampling-miss in %s: ' % name), reason)
-        self.assertIn('but its bridge carried the polls (1000 B/s, 100% of V0, from second 0 after the second start)',
-                      a8_decision.decide(a8_ctx(S1=a8_phase('S1', 1, first=3.4)))[1])
-        self.assertIn('but every hidden phase moved at most 25% of its bridge bytes', a8_decision.decide(a8_ctx(V0=a8_phase('V0', 1)))[1])
-        # A V0 without a single child is not excused by its bytes (A2's start-up loads): FAIL, frozen.
-        status, _, details = a8_decision.decide(a8_ctx(V0=a8_phase('V0', 0)))
-        self.assertEqual((status, details['failKinds']), ('FAIL', [a8_decision.FROZEN]))
-        # A bridge that comes up late, or stays as quiet as a hidden phase, does not excuse the shortfall.
-        for phase in (a8_phase('R1', 1, first=None, per=[40, 40, 40, 4000, 4000, 4000, 4000, 4000]), a8_frozen('R1', 1)):
-            self.assertEqual(a8_decision.decide(a8_ctx(R1=phase))[2]['failKinds'], [a8_decision.FROZEN])
-        # The first child late, with the reads leaving more than 30 ms in the 3 s after the action: NOT_RUN sampling-gap.
-        status, reason, details = a8_decision.decide(a8_ctx(R1=a8_frozen('R1', 2, first=3.2, early=0.045)))
-        self.assertEqual((status, details['notRunKind']), ('NOT_RUN', 'sampling-gap'))
-        self.assertIn('the child reads left 0.045 s without a read within 3 s of SC_RESTORE (more than 0.03 s)', reason)
-        self.assertEqual(a8_decision.decide(a8_ctx(R1=a8_frozen('R1', 1, early=0.045)))[2]['notRunKind'], 'sampling-gap')  # one child short
-        # No gap over 30 ms, or two children short: FAIL.
-        self.assertEqual(a8_decision.decide(a8_ctx(R1=a8_frozen('R1', 2, first=3.2, early=0.03)))[0], 'FAIL')
-        self.assertEqual(a8_decision.decide(a8_ctx(R1=a8_frozen('R1', 0, early=0.2)))[0], 'FAIL')
-        # A FAIL elsewhere stays a FAIL, and says what was not judged.
-        status, reason, details = a8_decision.decide(a8_ctx(H1=a8_phase('H1', 1, rate=40.0), S1=a8_phase('S1', 1, first=3.4)))
-        self.assertEqual((status, details['failKinds']), ('FAIL', [a8_decision.LEAK]))
-        self.assertIn('; sampling-miss in S1: ', reason)
 
     def test_decision_not_run_and_fail_without_a_judgment(self):
         self.assertEqual(a8_decision.decide(dict(a8_ctx(), a2='FAIL'))[:2], ('NOT_RUN', 'A8 needs A2 (the owned launch that painted first data); A2 is FAIL'))
         self.assertEqual(a8_decision.decide(dict(a8_ctx(), ready='the main window is not visible'))[:2], ('NOT_RUN', 'Precondition: the main window is not visible'))
-        neither = a8_ctx(V0=a8_phase('V0', 0, rate=0.0, bridges=0))
-        neither.update(dockerSeen=False, dockerPath=None)
+        neither = a8_ctx(V0=a8_phase('V0', rate=0.0, bridges=0))
         status, reason, _ = a8_decision.decide(neither)
         self.assertEqual(status, 'NOT_RUN')
-        self.assertIn('Neither signal worked', reason)
+        self.assertIn('V0 did not poll', reason)
         changed = dict(a8_ctx(), daemonChanged=31.5)
         self.assertEqual(a8_decision.decide(changed)[0], 'NOT_RUN')
         self.assertIn('The accept daemon changed during A8 (31.5 s', a8_decision.decide(changed)[1])
-        gap = a8_ctx(H1=a8_phase('H1', 0, rate=40.0, step=0.8))
+        gap = a8_ctx(H1=a8_phase('H1', rate=40.0, step=0.8))
         self.assertEqual(a8_decision.decide(gap)[0], 'NOT_RUN')
         self.assertIn('0.8 s without a sample in H1', a8_decision.decide(gap)[1])
         # A gap in the child reads could hide a whole `docker` child: no judgment, though the phase looks fine or frozen.
-        for phase in (a8_phase('M1', 0, rate=40.0, reads=0.3), a8_phase('R1', 0, first=None, reads=0.3)):
+        for phase in (a8_phase('M1', rate=40.0, reads=0.3), a8_phase('R1', reads=0.3)):
             status, reason, _ = a8_decision.decide(a8_ctx(**{phase['phase']: phase}))
             self.assertEqual(status, 'NOT_RUN')
             self.assertIn('The WSL child reads left 0.3 s without a read in %s (more than 0.2 s)' % phase['phase'], reason)
-        self.assertEqual(a8_decision.decide(a8_ctx(M1=a8_phase('M1', 0, rate=40.0, reads=0.2)))[0], 'PASS')
+        self.assertEqual(a8_decision.decide(a8_ctx(M1=a8_phase('M1', rate=40.0, reads=0.2)))[0], 'PASS')
 
         def stopped(phase, kind, why, left=None, **phases):
             ctx = dict(a8_ctx(**phases), left=left)

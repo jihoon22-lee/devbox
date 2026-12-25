@@ -1,5 +1,5 @@
 import { type RpcClient, RpcError } from "./client";
-import type { Methods } from "./gen/rpc";
+import type { Methods, Overview, OverviewQuery } from "./gen/rpc";
 
 /** The UI publishes all definition pages only at one revision, like agent lists. */
 export async function readRuntimeList(
@@ -29,6 +29,30 @@ export async function readRuntimeList(
       for (const run of page.runs) runs.set(run.id, run);
     }
     if (!drift) return { ...first, defs, shadowed, runs: [...runs.values()], nextCursor: null };
+  }
+  throw new RpcError("runtime.invalid_cursor");
+}
+
+/** All pages of the run overview as one answer. An expired cursor starts again from the first page. */
+export async function readOverview(client: RpcClient, query: OverviewQuery, signal: AbortSignal): Promise<Overview> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const first = await client.call("runtime.overview", { ...query, cursor: null }, { signal });
+      const rows = [...first.rows];
+      const cursors = new Set<string>();
+      let cursor = first.nextCursor;
+      while (cursor) {
+        const key = JSON.stringify(cursor);
+        if (cursors.has(key)) throw new RpcError("runtime.invalid_cursor");
+        cursors.add(key);
+        const page = await client.call("runtime.overview", { ...query, cursor }, { signal });
+        rows.push(...page.rows);
+        cursor = page.nextCursor;
+      }
+      return { ...first, rows, nextCursor: undefined };
+    } catch (error) {
+      if (!(error instanceof RpcError && error.code === "runtime.invalid_cursor")) throw error;
+    }
   }
   throw new RpcError("runtime.invalid_cursor");
 }
