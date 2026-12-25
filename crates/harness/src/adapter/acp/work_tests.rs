@@ -364,7 +364,7 @@ fn a_timer_outlives_a_turn_that_was_refused_or_failed() {
         let events = talk.reply(json!({"stopReason": reason})).events;
         if way == "cancelled" {
             assert!(events.contains(&closed(ItemStatus::Stopped)), "{events:?}");
-            assert_eq!(works(&events), [list(&[]); 0]);
+            assert!(works(&events).is_empty(), "{way}");
         } else {
             assert!(events.contains(&closed(ItemStatus::Done)), "{way}");
             assert_eq!(works(&events), [list(&[("t0", "schedule: 5 a")])], "{way}");

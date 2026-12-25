@@ -149,7 +149,9 @@ async fn what_steers_a_turn_is_held_back_too() {
         let acp = AcpChat::launched(tool, json!({}));
         let client = acp.chat.daemon.client().await;
         let id = start(&client, acp.request("slow: 4")).await;
-        turn_open(&acp.chat).await;
+        // The turn is open before the tool has said that it took the instruction.
+        let taken = |rows: &[String]| rows[0].ends_with(":accepted");
+        acp.chat.rows_when(taken).await;
         put(&acp.chat.folder, tool.file);
         let read = conversation(&client, &id).await;
         let turn = read["turn"]["id"].as_str().expect("turn");
