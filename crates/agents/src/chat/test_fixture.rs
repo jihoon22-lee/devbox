@@ -240,3 +240,22 @@ pub(crate) fn answer(text: &str) -> StoredItem {
         questions: vec![],
     })
 }
+
+/// The drop of the fixture does it, so it does when a test fails too.
+#[tokio::test]
+async fn a_fixture_ends_its_tmux_server() {
+    let f = Fixture::new();
+    let tmux = f.svc.terminal.tmux().clone();
+    // Neither of the two starts a server.
+    let answers = |asked: &[&str]| {
+        let mut command = std::process::Command::new("tmux");
+        command.args(["-L", tmux.socket()]).args(asked);
+        command.env_remove("TMUX").env_remove("TMUX_TMPDIR");
+        command.output().expect("tmux").status.success()
+    };
+    tmux.start_direct().await.expect("owned server");
+    assert!(answers(&["show-options", "-g"]));
+    drop(f);
+    let left = answers(&["kill-server"]);
+    assert!(!left, "{} was left", tmux.socket());
+}
