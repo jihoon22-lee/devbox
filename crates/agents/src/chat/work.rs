@@ -179,6 +179,13 @@ impl AgentsService {
             })
     }
 
+    /// All processes of a task that is in a terminal, `None` when there can be more.
+    pub(crate) async fn terminal_processes(&self, id: &str) -> Option<Vec<Proc>> {
+        // A terminal has no generation that would tell them apart.
+        let read = self.processes(id, 0).await.ok()?;
+        (!read.hidden).then_some(read.all)
+    }
+
     async fn in_scopes(&self, id: &str, generation: u32) -> Result<Processes> {
         let (mut present, mut before) = (Vec::new(), Vec::new());
         for scope in self.task_scopes(id).await? {

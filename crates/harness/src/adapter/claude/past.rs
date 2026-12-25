@@ -3,7 +3,7 @@
 
 use super::config_folder;
 use crate::adapter::checkout::{is_file, present};
-use crate::adapter::{Open, Place};
+use crate::adapter::{Conversation, Kept, Open, Place};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -25,7 +25,20 @@ pub fn recall(open: &mut Open, place: &Place<'_>) -> io::Result<()> {
     result
 }
 
-/// Looks in every project folder: the tool finds a conversation by its id from any folder.
+/// What [`crate::adapter::Tool::kept`] means.
+pub fn kept(conversation: &Conversation, place: &Place<'_>) -> Kept {
+    let mut file = None;
+    let looked = histories(&conversation.id, place, |found| {
+        file.get_or_insert_with(|| found.to_owned());
+        Ok(())
+    });
+    match (file, looked) {
+        (Some(file), _) => Kept::Yes(Some(file)),
+        (None, Ok(())) => Kept::Gone,
+        (None, Err(_)) => Kept::Unknown,
+    }
+}
+
 fn look(
     open: &mut Open,
     place: &Place<'_>,
@@ -35,8 +48,25 @@ fn look(
     let Some(conversation) = &mut open.conversation else {
         return Ok(());
     };
+    let Conversation { id, used } = conversation;
+    histories(id, place, |file| {
+        *used = true;
+        if wanted.is_empty() {
+            return Ok(());
+        }
+        read(file, wanted, MAX_READ, MAX_LINE, found)
+    })
+}
+
+/// Gives every history of the conversation `id` to `each`. Looks in every project folder: the
+/// tool finds a conversation by its id from any folder.
+fn histories(
+    id: &str,
+    place: &Place<'_>,
+    mut each: impl FnMut(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     let invalid = |what| io::Error::new(ErrorKind::InvalidInput, what);
-    if !is_uuid(&conversation.id) {
+    if !is_uuid(id) {
         return Err(invalid("the conversation id is not a UUID"));
     }
     let Some(config) = config_folder(place) else {
@@ -45,7 +75,7 @@ fn look(
     let Some(projects) = present(fs::read_dir(config.join("projects")))? else {
         return Ok(());
     };
-    let name = format!("{}.jsonl", conversation.id);
+    let name = format!("{id}.jsonl");
     let mut folders = 0;
     for project in projects {
         let project = project?.path();
@@ -58,10 +88,7 @@ fn look(
         }
         let file = project.join(&name);
         if is_file(&file)? {
-            conversation.used = true;
-            if !wanted.is_empty() {
-                read(&file, wanted, MAX_READ, MAX_LINE, found)?;
-            }
+            each(&file)?;
         }
     }
     Ok(())

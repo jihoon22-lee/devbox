@@ -81,6 +81,7 @@ impl AgentsService {
             request: None,
             chat: None,
             once: None,
+            carried: None,
         })
         .await
     }

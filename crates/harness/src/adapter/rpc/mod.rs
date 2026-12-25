@@ -22,7 +22,8 @@ pub(in crate::adapter) mod replay;
 #[cfg(test)]
 mod tests;
 
-use crate::adapter::{ChatContent, Event, Open, OpenFailure, Step};
+use crate::adapter::checkout::{Seen, seen};
+use crate::adapter::{ChatContent, Conversation, Event, Kept, Open, OpenFailure, Step};
 use crate::model::text::{clean, cut_end, visible};
 use pipe::{Pipe, Why};
 use serde::{Deserialize, Serialize};
@@ -139,5 +140,17 @@ impl Record {
             });
         }
         Ok(Some(record))
+    }
+
+    /// What [`crate::adapter::Tool::kept`] means.
+    pub fn kept(conversation: &Conversation) -> Kept {
+        let Ok(record) = serde_json::from_str::<Record>(&conversation.id) else {
+            return Kept::Unknown;
+        };
+        match seen(&record.file) {
+            Ok(Seen::There) => Kept::Yes(Some(record.file)),
+            Ok(Seen::Absent) => Kept::Gone,
+            Ok(Seen::Unsure) | Err(_) => Kept::Unknown,
+        }
     }
 }

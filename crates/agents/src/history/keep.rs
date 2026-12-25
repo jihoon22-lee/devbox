@@ -290,7 +290,7 @@ impl AgentsService {
 
     /// The branches of a project as whole refs, none if there is no such project anymore. `None`
     /// without a certain answer: Git leaves a damaged branch out and only warns.
-    async fn branches(&self, project: &str) -> Option<HashSet<String>> {
+    pub(crate) async fn branches(&self, project: &str) -> Option<HashSet<String>> {
         let Some(project) = self.projects.get(project).await.ok()? else {
             return Some(HashSet::new());
         };

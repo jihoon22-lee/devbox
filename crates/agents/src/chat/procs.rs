@@ -2,6 +2,7 @@
 //! the `cgroup.procs` of the task's scopes.
 
 use super::model::{ChatProcess, ChatRecord};
+use crate::{state::AgentEvent, tool_lifecycle::Phase};
 use devbox_harness::{adapter::Helper, model::text::visible};
 use devbox_secrets::patterns::mask_known_tokens;
 use nix::errno::Errno;
@@ -251,6 +252,53 @@ pub(crate) fn work<'p>(procs: &'p [Proc], own: &Own<'_>) -> Vec<&'p Proc> {
         matches!(below, Below::Work) || (!own_one && !own.baseline.contains(&proc.id()))
     };
     procs.iter().filter(|proc| is_work(proc)).collect()
+}
+
+/// Whether `proc` is a server that the terminal program of Codex or OpenCode starts and leaves
+/// behind. The `codex app-server` of a conversation has no more words and is none.
+fn is_left_server(proc: &Proc) -> bool {
+    let words: Vec<&str> = proc.command.split(' ').collect();
+    // Behind the interpreter that runs a script.
+    (0..2).any(|at| {
+        let Some((program, rest)) = words.get(at..).and_then(|words| words.split_first()) else {
+            return false;
+        };
+        match (program.rsplit('/').next(), rest) {
+            (Some("codex"), ["app-server", "daemon", ..]) => true,
+            (Some("codex"), ["app-server", rest @ ..]) => rest
+                .windows(2)
+                .any(|pair| pair[0] == "--listen" && pair[1].starts_with("unix")),
+            (Some("opencode"), ["serve", rest @ ..]) => rest.contains(&"--service"),
+            _ => false,
+        }
+    })
+}
+
+/// The processes of a terminal without the servers that its tool leaves behind.
+pub(crate) fn without_servers<'p>(procs: &'p [Proc], helpers: &[Helper]) -> Vec<&'p Proc> {
+    let own = Own {
+        // No process is the host or the tool of a conversation: there is none any more.
+        instance: "",
+        task: "",
+        tool: None,
+        baseline: &[],
+        helpers,
+    };
+    let mut left = work(procs, &own);
+    left.retain(|proc| !is_left_server(proc));
+    left
+}
+
+/// Whether the program in the terminal of a task still runs. `phase` is what the launch has said
+/// of itself: the shell around the tool says when that has ended. `procs` is `None` when not all
+/// of them could be read, and what is not known counts as running.
+pub(crate) fn terminal_runs(
+    phase: Option<&Phase>,
+    procs: Option<&[Proc]>,
+    helpers: &[Helper],
+) -> bool {
+    !matches!(phase, Some(Phase::Ended(AgentEvent::Exited { .. })))
+        && procs.is_none_or(|procs| !without_servers(procs, helpers).is_empty())
 }
 
 /// What the tool had started before the first instruction. As long as the open tool was given none

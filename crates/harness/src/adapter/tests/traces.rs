@@ -1,6 +1,7 @@
 //! That the contract check catches a broken promise.
 
 mod settings;
+mod waits;
 
 use super::{Broken, check_contract};
 use crate::adapter::*;

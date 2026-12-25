@@ -5,6 +5,7 @@ mod error;
 mod history;
 pub mod hooks;
 pub mod model;
+mod past;
 pub mod plan;
 pub mod plugin_event;
 mod presets;
@@ -36,6 +37,7 @@ pub use in_use::{FolderUser, FolderUserKind, UsedFolder};
 pub use lifecycle::KnownTasks;
 pub use limits::{contains_command_line, input as validate_input};
 pub use model::*;
+pub use past::{CarryOn, PastLeaves, PastReason, PastTask, TaskRef};
 pub use presets::{AgentPreset, AgentPresets, DeletePreset, NoParams, SavePreset};
 pub use service::{AgentRuntime, AgentsService};
 pub use start_task::{StartAgentTask, StartTarget};
@@ -82,6 +84,7 @@ method!(pub AgentsHistoryKeep = "agents.history_keep", query, GetKeep => History
 method!(pub AgentsHistoryKeepSet = "agents.history_keep_set", mutation(always), SetKeep => HistoryKeep, AgentsError);
 method!(pub AgentsCreate = "agents.create", mutation, CreateAgentTask => AgentTask, AgentsError);
 method!(pub AgentsStart = "agents.start", mutation, StartAgentTask => AgentTask, AgentsError);
+method!(pub AgentsPast = "agents.past", query, GetAgent => PastTask, AgentsError);
 method!(pub AgentsListMethod = "agents.list", query, ListAgents => AgentsList, AgentsError);
 method!(pub AgentsGet = "agents.get", query, GetAgent => AgentTask, AgentsError);
 method!(pub AgentsProfiles = "agents.profiles", query, devbox_protocol::system::PingParams => AgentProfiles, AgentsError);
@@ -136,6 +139,7 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsHistoryKeepSet>();
     e.method::<AgentsCreate>();
     e.method::<AgentsStart>();
+    e.method::<AgentsPast>();
     e.method::<AgentsListMethod>();
     e.method::<AgentsGet>();
     e.method::<AgentsProfiles>();
@@ -229,5 +233,7 @@ mod watch;
 
 mod run_worktree;
 
+#[cfg(test)]
+mod past_tests;
 #[cfg(test)]
 mod schema_tests;

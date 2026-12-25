@@ -225,6 +225,7 @@ async fn a_late_start_does_not_bring_it_back() {
         chat: None,
         trust: None,
         request: ("req-1".into(), hash.clone()),
+        carried: None,
     };
     refused(f.svc.start_in_folder(start(), None, None).await);
     let new = NewTask {
@@ -241,6 +242,7 @@ async fn a_late_start_does_not_bring_it_back() {
         prompt: "처음".into(),
         request: Some(start().request),
         chat: None,
+        carried: None,
     };
     refused(f.svc.reserve(new).await);
     assert_eq!(task_count(&f).await, 0);

@@ -357,6 +357,12 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     action: "그 작업은 목록에서 여세요. 지금 내용으로 따로 시작하려면 내용을 고친 뒤 [시작]을 누르세요.",
   }),
   "agents.task_deleted": { title: "기록을 지운 작업입니다", action: "새 작업으로 시작하세요." },
+  "agents.past_unavailable": { title: "이 대화는 이어서 할 수 없습니다", action: "새 작업으로 시작하세요." },
+  "agents.conversation_held": { title: "이미 이어서 하고 있는 작업이 있습니다", action: "그 작업으로 가세요." },
+  "agents.confirm_alone": {
+    title: "다른 곳에서 이 대화를 닫았는지 확인해 주세요",
+    action: "닫은 것을 확인하고 다시 이어서 하세요.",
+  },
   "agents.folder_invalid": (d) => ({
     title: `폴더를 열 수 없습니다: ${field(d, "path")}`,
     action: "WSL 안에 있고 열 권한이 있는 폴더인지 확인해 주세요.",

@@ -179,6 +179,18 @@ pub struct AgentTask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub chat: Option<ChatSummary>,
+    /// The task whose conversation this one carries on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub continues: Option<String>,
+    /// The task was a conversation and moved to a terminal. What was said before is still stored.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub was_chat: bool,
+    /// The conversation began outside of Devbox. A task that carries it on has this too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub imported: bool,
     /// Where the task works.
     // No default: a record the upgrade missed is a read error, not a guess. Kept last, so a
     // record written again keeps the key where the upgrade put it.

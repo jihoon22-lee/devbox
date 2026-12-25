@@ -42,6 +42,7 @@ pub(super) fn open_of(folder: &str) -> Open {
         program: String::new(),
         unsure: false,
         pi_home: None,
+        from_terminal: false,
     }
 }
 

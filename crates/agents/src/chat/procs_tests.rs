@@ -4,7 +4,11 @@ use super::{
     model::{ChatProcess, ChatRecord},
     procs::*,
 };
-use devbox_harness::{adapter::Helper, client::own_uid};
+use crate::{state::AgentEvent, tool_lifecycle::Phase};
+use devbox_harness::{
+    adapter::{self, Family, Helper},
+    client::own_uid,
+};
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
@@ -344,4 +348,85 @@ fn review_shared_services_are_work_even_before_the_first_prompt() {
         own.baseline = baseline(&record, &now);
         assert_eq!(left(&procs, &own), [31, 32, 33]);
     }
+}
+
+#[test]
+fn only_the_process_says_that_the_terminal_runs() {
+    let exited = Phase::Ended(AgentEvent::Exited { code: 0 });
+    let failed = Phase::Ended(AgentEvent::SetupFailed { code: 0 });
+    let codex = ("codex", "codex");
+    let listens = ("codex", "/home/a/bin/codex app-server --listen unix");
+    let daemon = ("codex", "node /usr/bin/codex app-server daemon pid-up");
+    let serves = ("opencode", "opencode serve --service");
+    let omp = ("omp daemon", "omp daemon");
+    // The phase, the tool, what is left of its terminal, and whether that counts as running.
+    type Row<'a> = (&'a Phase, Family, &'a [(&'a str, &'a str)], bool);
+    let table: [Row<'_>; 14] = [
+        (&Phase::Tool, Family::Codex, &[codex], true),
+        (&Phase::Tool, Family::Codex, &[codex, listens, daemon], true),
+        (&Phase::Tool, Family::Codex, &[listens, daemon], false),
+        (&Phase::Tool, Family::OpenCode, &[serves], false),
+        (&Phase::Tool, Family::Omp, &[omp], false),
+        (&Phase::Tool, Family::Codex, &[], false),
+        // What a conversation is held with.
+        (
+            &Phase::Tool,
+            Family::Codex,
+            &[("codex", "codex app-server")],
+            true,
+        ),
+        (
+            &Phase::Tool,
+            Family::Codex,
+            &[("codex", "codex app-server --listen stdio")],
+            true,
+        ),
+        (
+            &Phase::Tool,
+            Family::OpenCode,
+            &[("opencode", "opencode serve")],
+            true,
+        ),
+        // Its words alone are not the tool's server.
+        (
+            &Phase::Tool,
+            Family::Codex,
+            &[("sh", "sh -c codex app-server daemon")],
+            true,
+        ),
+        // Words the tool has printed are nobody's sign: they came from a program that is there.
+        (
+            &Phase::Tool,
+            Family::Claude,
+            &[("claude", "claude 끝났습니다")],
+            true,
+        ),
+        (&exited, Family::Claude, &[("sleep", "sleep 60")], false),
+        (&failed, Family::Claude, &[("sleep", "sleep 60")], true),
+        (
+            &Phase::Starting,
+            Family::Claude,
+            &[("bash", "bash start.sh")],
+            true,
+        ),
+    ];
+    for (phase, family, left, runs) in table {
+        let tree = Tree::new();
+        let pids: Vec<i32> = (10..).take(left.len()).collect();
+        for (pid, (name, command)) in pids.iter().zip(left) {
+            tree.process(*pid, 1, name, command);
+        }
+        tree.holds("", &pids);
+        let procs = tree.read();
+        let helpers = adapter::tool(family).helpers();
+        let answer = terminal_runs(Some(phase), Some(&procs), helpers);
+        assert_eq!(answer, runs, "{phase:?} {left:?}");
+    }
+    assert!(terminal_runs(Some(&Phase::Tool), None, &[]), "not read");
+    assert!(terminal_runs(None, None, &[]));
+    assert!(!terminal_runs(None, Some(&[]), &[]), "nothing is there");
+    assert!(
+        !terminal_runs(Some(&exited), None, &[]),
+        "it said so itself"
+    );
 }

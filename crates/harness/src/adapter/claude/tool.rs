@@ -2,8 +2,8 @@
 
 use super::{Claude, Session, State, VERSION, open, past, probe, trust};
 use crate::adapter::{
-    Adapter, ChatFeatures, FolderSettings, IgnoredOption, Open, Place, Probe, Saved, Support,
-    SupportItem, Tool, TrustFiles,
+    Adapter, ChatFeatures, Conversation, FolderSettings, IgnoredOption, Kept, Open, Place, Probe,
+    Saved, Support, SupportItem, Tool, TrustFiles,
 };
 use crate::model::{Applies, PermissionChoice, SettingKey};
 use std::io;
@@ -59,6 +59,10 @@ impl Tool for Claude {
 
     fn recall(&self, open: &mut Open, place: &Place<'_>) -> io::Result<()> {
         past::recall(open, place)
+    }
+
+    fn kept(&self, conversation: &Conversation, place: &Place<'_>) -> Kept {
+        past::kept(conversation, place)
     }
 
     fn arguments(&self, open: &Open) -> Vec<String> {

@@ -27,6 +27,7 @@ pub(super) fn open(folder: &Path) -> Open {
         program: String::new(),
         unsure: false,
         pi_home: None,
+        from_terminal: false,
     }
 }
 
@@ -173,6 +174,7 @@ fn every_event_comes_in_as_a_line() {
                 json!({"conversation": "c", "version": "1", "replaced": true}),
             ),
         ),
+        (Event::OpenWaits, json!({"type": "openWaits"})),
         (
             Event::Reported(ReportedSettings {
                 model: Some(s("m")),
@@ -435,6 +437,9 @@ fn every_event_comes_in_as_a_line() {
         assert_eq!(step.events, vec![expected.clone()], "{line}");
         assert_eq!(serde_json::to_value(&expected).expect("write"), sent);
     }
+    // As the tool writes an event that has no value.
+    let line = br#"{"event":{"type":"openWaits","value":null}}"#;
+    assert_eq!(adapter.step(out(line)).events, [Event::OpenWaits]);
 }
 
 #[test]

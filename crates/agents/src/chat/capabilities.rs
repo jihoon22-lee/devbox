@@ -400,6 +400,19 @@ impl AgentsService {
         (features, version)
     }
 
+    /// Whether a tool that the user registered has said lately that it opens no conversation again.
+    /// It is not asked here, and what the other tools do is known without asking.
+    pub(crate) async fn reopens_nothing(&self, profile: &ToolProfile) -> bool {
+        let key = key_of(profile, Family::Registered, None).await;
+        let slot = super::locked(&self.chats.probes.slots).get(&key).cloned();
+        slot.is_some_and(|slot| match &super::locked(&slot.told).answer {
+            Some((Probed::Ready { support, .. }, at)) => {
+                at.elapsed() < UNTOLD_FOR && support.contains(&(SupportItem::Resume, Support::No))
+            }
+            _ => false,
+        })
+    }
+
     /// The version for an opening that named none: the remembered one. Without one it is read
     /// now and stored when it is there.
     pub(super) fn unnamed_version(&self, task: &str, generation: u32) -> Option<String> {

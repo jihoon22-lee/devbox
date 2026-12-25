@@ -391,6 +391,7 @@ async fn a_task_too_large_to_store_takes_its_folder_away() {
         prompt: "x".repeat(crate::limits::TASK_BYTES),
         profile_id: "claude".into(),
         request: ("req-1".into(), "hash".into()),
+        carried: None,
     };
     let refused = f.svc.start_in_folder(large, None, None).await;
     assert!(

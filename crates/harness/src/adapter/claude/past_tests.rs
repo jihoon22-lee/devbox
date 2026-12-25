@@ -1,6 +1,7 @@
+use super::Claude;
 use super::config_folder;
 use super::past::{read, recall};
-use crate::adapter::{Conversation, Open, Place};
+use crate::adapter::{Conversation, Kept, Open, Place, Tool};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
@@ -90,6 +91,38 @@ fn a_history_file_means_the_conversation_was_used() {
     assert!(!used_after(false, None));
     write(&history(&home.join(".claude"), "p"), "");
     assert!(used_after(false, None));
+}
+
+#[test]
+fn a_record_is_gone_only_after_every_folder_was_looked_at() {
+    let (_keep, home, config) = folders();
+    let kept = |id: &str| {
+        let var = |name: &str| (name == "CLAUDE_CONFIG_DIR").then(|| config.as_os_str().to_owned());
+        let place = Place {
+            folder: &home.join("work"),
+            home: &home,
+            var: &var,
+            command: "claude",
+        };
+        let conversation = Conversation {
+            id: id.into(),
+            used: true,
+        };
+        Claude.kept(&conversation, &place)
+    };
+    assert_eq!(kept(ID), Kept::Gone, "no history at all");
+    fs::create_dir_all(history(&config, "one")).expect("folder");
+    assert_eq!(kept(ID), Kept::Gone);
+    let file = history(&config, "two");
+    // Not JSON: nothing of it is read.
+    write(&file, "{");
+    assert_eq!(kept(ID), Kept::Yes(Some(file.clone())));
+    assert_eq!(kept("../x"), Kept::Unknown);
+    fs::remove_file(&file).expect("owned file");
+    let projects = config.join("projects");
+    fs::remove_dir_all(&projects).expect("owned folder");
+    std::os::unix::fs::symlink(&projects, &projects).expect("link");
+    assert_eq!(kept(ID), Kept::Unknown, "not readable");
 }
 
 #[test]

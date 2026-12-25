@@ -5,6 +5,7 @@ use crate::{
     chat::{trust::ToOpen, wire::TrustAnswer},
     create::{base_branch, new_id},
     model::*,
+    past::Carried,
     profile::ToolProfile,
     reserve::{NewBranch, NewTask},
     service::{AgentsService, Result},
@@ -41,6 +42,14 @@ pub enum StartTarget {
         path: String,
         project_id: Option<String>,
     },
+    /// The conversation of an ended task, in its folder and with its profile. The mode is `chat`.
+    Past {
+        task: String,
+        /// The user has said that no other program has the conversation open.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        alone: bool,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -67,10 +76,14 @@ pub struct StartAgentTask {
     pub trust: Option<TrustAnswer>,
 }
 
-/// What makes two requests the same one: everything but the ID and the answer to a question about
-/// the folder, as received.
+/// What makes two requests the same one: everything but the ID and the answers to a question about
+/// the folder or the conversation, as received.
 pub(crate) fn content_hash(p: &StartAgentTask) -> Result<String> {
-    let before = (&p.target, &p.title, &p.profile, &p.prompt);
+    let mut target = p.target.clone();
+    if let StartTarget::Past { alone, .. } = &mut target {
+        *alone = false;
+    }
+    let before = (&target, &p.title, &p.profile, &p.prompt);
     // A request without a mode and settings hashes as it did before they existed.
     let content = if p.mode == AgentMode::Cli && p.settings.is_none() {
         serde_json::to_vec(&before)
@@ -106,6 +119,7 @@ impl AgentsService {
             prompt: p.prompt,
             profile_id: p.profile,
             request: (p.request_id, hash),
+            carried: None,
         };
         match p.target {
             StartTarget::Project { project_id } => {
@@ -125,11 +139,23 @@ impl AgentsService {
             StartTarget::Directory { path, project_id } => {
                 self.start_in_folder(start, Some(path), project_id).await
             }
+            StartTarget::Past { task, alone } => {
+                let (request_id, hash) = start.request.clone();
+                match self.start_past(start, &task, alone).await {
+                    // The same request may have made its task during the look, and that one may
+                    // have changed what was seen.
+                    Err(refused) => {
+                        let made = self.requested(&request_id, &hash).await?;
+                        made.ok_or(refused)
+                    }
+                    started => started,
+                }
+            }
         }
     }
 
     /// In the project's folder, or in a new work folder when `worktree` names its base and branch.
-    async fn start_in_project(
+    pub(crate) async fn start_in_project(
         self: &Arc<Self>,
         start: Start,
         project_id: String,
@@ -178,7 +204,7 @@ impl AgentsService {
         } else {
             (checked_out(repo).await?, None)
         };
-        let once = self.start_trust(&start, &profile, repo).await?;
+        let once = self.start_trust(&start, &profile, repo, repo).await?;
         let title = start.title(&profile);
         self.reserve(NewTask {
             id: new_id(),
@@ -199,6 +225,7 @@ impl AgentsService {
             request: Some(start.request),
             chat: start.chat,
             once,
+            carried: start.carried,
         })
         .await
     }
@@ -237,18 +264,24 @@ impl AgentsService {
             Some(path) => Some(self.checked_folder(path).await?),
             None => None,
         };
+        // The folder that Devbox made for the task whose conversation goes on.
+        let managed = start.carried.as_ref().is_some_and(|from| from.managed);
         let once = match &chosen {
-            Some(folder) => self.start_trust(&start, &profile, folder).await?,
+            Some(folder) if managed => {
+                let root = self.work_root().await?;
+                self.start_trust(&start, &profile, folder, &root).await?
+            }
+            Some(folder) => self.start_trust(&start, &profile, folder, folder).await?,
             // The one folder that may exist before a refusal, empty: its answer is stored for it.
             None if start.chat.is_some() => {
                 let root = self.work_root().await?;
-                self.start_trust(&start, &profile, &root).await?
+                self.start_trust(&start, &profile, &root, &root).await?
             }
             None => None,
         };
         let id = new_id();
         let title = start.title(&profile);
-        let location = if chosen.is_some() {
+        let location = if chosen.is_some() && !managed {
             TaskLocation::Directory
         } else {
             TaskLocation::Managed
@@ -277,6 +310,7 @@ impl AgentsService {
                 request: Some(start.request),
                 chat: start.chat,
                 once,
+                carried: start.carried,
             })
             .await;
         // Not stored, or the request had a task already: nothing uses the folder. `remove_dir`
@@ -291,13 +325,14 @@ impl AgentsService {
     }
 
     /// Refuses a conversation whose tool may not be opened with the settings files in `folder`,
-    /// which stands for the task's own one while that does not exist. A command-line tool asks
-    /// by itself.
+    /// which stands for the task's own one while that does not exist. The answer is kept for
+    /// `owner`. A command-line tool asks by itself.
     async fn start_trust(
         &self,
         start: &Start,
         profile: &ToolProfile,
         folder: &Path,
+        owner: &Path,
     ) -> Result<Option<TrustAnswer>> {
         let (Some(chosen), Some(family)) = (&start.chat, crate::profile::chat_family(profile))
         else {
@@ -308,7 +343,7 @@ impl AgentsService {
             profile: &profile.id,
             acp: profile.acp.as_deref(),
             work: folder,
-            owner: folder,
+            owner,
             command: &profile.command,
             permission: chosen.permission.as_deref(),
         };
@@ -339,6 +374,8 @@ pub(crate) struct Start {
     pub trust: Option<TrustAnswer>,
     /// The request ID and the hash of what it asked for.
     pub request: (String, String),
+    /// The conversation of an earlier task, to go on with.
+    pub carried: Option<Carried>,
 }
 
 impl Start {

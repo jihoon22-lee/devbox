@@ -15,6 +15,13 @@ domain_error! {
         RequestReused { title: String } = "agents.request_reused",
         // The record of the task that the request ID made was deleted.
         TaskDeleted {} = "agents.task_deleted",
+        // The conversation of an ended task cannot be carried on in a new one.
+        PastUnavailable { reason: crate::past::PastReason } = "agents.past_unavailable",
+        // `task` is open and has the conversation. `title` is that task's now.
+        ConversationHeld { task: String, title: String } = "agents.conversation_held",
+        // The conversation began outside of Devbox, so the user has to say that no other program
+        // has it open.
+        ConfirmAlone {} = "agents.confirm_alone",
         SlugExhausted = "agents.slug_exhausted",
         // The folder cannot be opened and entered. `path` is as it was given.
         FolderInvalid { path: String } = "agents.folder_invalid",

@@ -14,7 +14,6 @@ use super::{
 use crate::{
     command_path::{ResolvedCommand, end_reaches},
     model::AgentTask,
-    profile::ToolProfile,
     reserve::program_name,
     service::{AgentsService, Result, now_ms},
 };
@@ -80,6 +79,7 @@ pub(super) fn open_of(chat: &ChatRow, unsettled: Vec<String>, ignored: Vec<Strin
         program: String::new(),
         unsure: false,
         pi_home: None,
+        from_terminal: record.from_terminal,
     }
 }
 
@@ -89,7 +89,7 @@ fn variable(name: &str) -> Option<OsString> {
 }
 
 /// `folder` is always the work folder.
-pub(super) fn place<'a>(folder: &'a Path, home: &'a Path, command: &'a str) -> Place<'a> {
+pub(crate) fn place<'a>(folder: &'a Path, home: &'a Path, command: &'a str) -> Place<'a> {
     Place {
         folder,
         home,
@@ -121,14 +121,14 @@ pub(super) fn ends_elsewhere(family: Family, command: &str) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum CallError {
+pub(crate) enum CallError {
     Panicked,
     Late,
 }
 
 /// One blocking call of an adapter, on a thread of its own: a read that never returns must not
 /// keep the daemon from ending.
-pub(super) async fn call_tool<T: Send + 'static>(
+pub(crate) async fn call_tool<T: Send + 'static>(
     until: Instant,
     call: impl FnOnce() -> T + Send + 'static,
 ) -> std::result::Result<T, CallError> {
@@ -251,6 +251,7 @@ pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String
     record.features = None;
     record.models = None;
     record.context = None;
+    record.waits_tool = false;
     record.clear_stop();
 }
 

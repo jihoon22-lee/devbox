@@ -36,8 +36,9 @@ use super::rpc::settings::Settings;
 use super::rpc::talk::Talk;
 use super::rpc::{self, Complaint};
 use super::{
-    Adapter, ChatFeatures, Command, Event, FolderSettings, IgnoredOption, Input, Open, Place,
-    Probe, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles, WriteKind,
+    Adapter, ChatFeatures, Command, Conversation, Event, FolderSettings, IgnoredOption, Input,
+    Kept, Open, Place, Probe, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool,
+    TrustFiles, WriteKind,
 };
 use crate::model::{Applies, PermissionChoice, SettingKey};
 use recover::Held;
@@ -164,6 +165,10 @@ impl Tool for Pi {
 
     fn ignored(&self, words: &[String]) -> Vec<IgnoredOption> {
         probe::ignored(words, &OVERRIDDEN)
+    }
+
+    fn kept(&self, conversation: &Conversation, _place: &Place<'_>) -> Kept {
+        rpc::Record::kept(conversation)
     }
 
     fn open(&self, open: Open) -> Box<dyn Adapter> {

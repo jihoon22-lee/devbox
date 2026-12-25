@@ -16,6 +16,8 @@ mod reopen;
 mod retry_tests;
 mod setting;
 mod trust;
+#[cfg(test)]
+mod waits_tests;
 mod watch;
 
 pub(super) use attach::runs;
@@ -62,6 +64,8 @@ const PUBLISH: Duration = Duration::from_millis(50);
 const NOTICE_BYTES: usize = 32 * 1024;
 /// How long a tool has to open after it started.
 const OPEN: Duration = Duration::from_secs(90);
+/// The same from the moment on when it waits for another program: the adapter asks for 90 seconds.
+const OPEN_WAITING: Duration = Duration::from_secs(180);
 /// How long an ending tool has before its generation is taken back.
 const END: Duration = Duration::from_secs(10);
 

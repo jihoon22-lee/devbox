@@ -370,6 +370,11 @@ pub struct ChatRecord {
     pub idle_stopped: bool,
     /// The user was told that it could not be opened again after that. Cleared with it.
     pub idle_stop_told: bool,
+    /// The tool's own terminal program had this conversation before the task did, and the tool has
+    /// not opened it here yet ([`Open::from_terminal`]).
+    pub from_terminal: bool,
+    /// The tool that is opening waits until another program lets go of the conversation.
+    pub waits_tool: bool,
 }
 
 impl ChatRecord {

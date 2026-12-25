@@ -231,6 +231,9 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_agents::AgentsHistory, _, _>(|s, _, p| async move {
             s.agents.history(p).await
         })
+        .register::<devbox_agents::AgentsPast, _, _>(
+            |s, _, p| async move { s.agents.past(p).await },
+        )
         .register::<devbox_agents::AgentsHistoryDelete, _, _>(|s, _, p| async move {
             s.agents.delete_history(p).await
         })

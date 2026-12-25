@@ -137,6 +137,7 @@ impl Live {
             program: String::new(),
             unsure: false,
             pi_home: None,
+            from_terminal: false,
             client: "0.0.0".into(),
         };
         let mut process = Process::new("python3");

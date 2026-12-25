@@ -8,14 +8,14 @@ mod pipe;
 mod probe;
 mod settings;
 
-use super::Complaint;
 use super::fail::{self, reason};
 use super::grown::Grown;
 use super::handed::Handed;
 use super::pipe::{After, Pipe, Why};
 use super::settings::Settings;
 use super::wire::{self, Line};
-use crate::adapter::{FailReason, Step};
+use super::{Complaint, Record};
+use crate::adapter::{Conversation, FailReason, Family, Kept, Place, Step, tool};
 use crate::model::SettingKey;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -290,4 +290,41 @@ fn a_saved_piece_without_a_later_field_still_loads() {
         Some("high".into()),
     );
     loads_without_any_field(&settings);
+}
+
+#[test]
+fn the_file_of_a_record_says_whether_it_is_kept() {
+    let folder = tempfile::tempdir().expect("folder");
+    let file = folder.path().join("session.jsonl");
+    let record = Record {
+        id: "s".into(),
+        file: file.clone(),
+        folder: "/w".into(),
+    };
+    let named = serde_json::to_string(&record).expect("a record");
+    let place = Place {
+        folder: folder.path(),
+        home: folder.path(),
+        var: &|_| None,
+        command: "",
+    };
+    let kept = |family, id: &str| {
+        let conversation = Conversation {
+            id: id.into(),
+            used: true,
+        };
+        tool(family).kept(&conversation, &place)
+    };
+    for family in [Family::Pi, Family::Omp] {
+        assert_eq!(kept(family, &named), Kept::Gone, "{family:?}");
+        // Not JSON: nothing of it is read.
+        std::fs::write(&file, "{").expect("owned file");
+        assert_eq!(kept(family, &named), Kept::Yes(Some(file.clone())));
+        std::fs::remove_file(&file).expect("owned file");
+        assert_eq!(kept(family, "s"), Kept::Unknown, "{family:?}");
+        // A link that leads nowhere from here may lead somewhere for the tool.
+        std::os::unix::fs::symlink("nowhere", &file).expect("link");
+        assert_eq!(kept(family, &named), Kept::Unknown, "{family:?}");
+        std::fs::remove_file(&file).expect("owned link");
+    }
 }

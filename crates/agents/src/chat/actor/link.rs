@@ -1,6 +1,6 @@
 //! What the actor holds for one connection to a host, and what goes into its next write.
 
-use super::{NOTICE_BYTES, PUBLISH, Panicked, SAVE, end_host::Connection};
+use super::{NOTICE_BYTES, OPEN_WAITING, PUBLISH, Panicked, SAVE, end_host::Connection};
 use crate::{
     AgentsTimelineChangedTopic,
     chat::{
@@ -198,6 +198,7 @@ impl AgentsService {
             }
             match &event {
                 Event::Opened { .. } => link.open_until = None,
+                Event::OpenWaits => link.open_until = Some(Instant::now() + OPEN_WAITING),
                 Event::OpenFailed(why) => {
                     if matches!(
                         why,

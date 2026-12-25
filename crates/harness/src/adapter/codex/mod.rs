@@ -314,6 +314,12 @@ struct State {
     /// The conversation asked for was not there, and a new one was made.
     #[serde(default)]
     replaced: bool,
+    /// The Codex of the terminal still has the thread, which is asked for again at the next wake.
+    #[serde(default)]
+    held: bool,
+    /// How often it was asked for again.
+    #[serde(default)]
+    asked_again: u8,
 }
 
 impl State {
@@ -355,6 +361,8 @@ impl State {
             compacts: 0,
             compact_behind: false,
             replaced: false,
+            held: false,
+            asked_again: 0,
         }
     }
 }
@@ -485,13 +493,14 @@ impl Adapter for Session {
             Input::TooLong {
                 stream: Stream::Out,
             } => self.too_long(&mut step),
-            Input::TooLong { .. } | Input::Wake => {}
+            Input::Wake => self.resume_again(&mut step),
+            Input::TooLong { .. } => {}
         }
         step
     }
 
     fn wake(&self) -> Option<Duration> {
-        None
+        self.waits_for_thread().then_some(recover::ASK_AGAIN)
     }
 
     fn save(&self) -> Saved {

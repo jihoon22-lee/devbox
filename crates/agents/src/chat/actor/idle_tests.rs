@@ -45,6 +45,14 @@ pub(super) struct Host {
     says: mpsc::UnboundedSender<(FromHost, Vec<u8>)>,
 }
 
+impl Host {
+    /// Its tool says one event, as record `seq`.
+    pub(super) fn say(&self, seq: u64, kind: &str, value: &str) {
+        let line = (entry(seq, Entry::Out), said(kind, value));
+        assert!(self.says.send(line).is_ok());
+    }
+}
+
 /// Behind anything a test lets the tool say.
 const LAST: u64 = 9;
 

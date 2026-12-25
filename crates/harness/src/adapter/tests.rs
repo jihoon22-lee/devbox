@@ -142,6 +142,7 @@ pub(crate) struct Contract {
     closed: bool,
     /// `Some(true)` after `Opened`, `Some(false)` after `OpenFailed`.
     opened: Option<bool>,
+    waited: bool,
     turn: Option<String>,
     tool_turn: bool,
     ended_turns: Vec<String>,
@@ -321,6 +322,13 @@ impl Contract {
                     "Opened or OpenFailed comes exactly once",
                 )?;
                 self.opened = Some(matches!(event, Event::Opened { .. }));
+            }
+            Event::OpenWaits => {
+                hold(
+                    self.opened.is_none() && !self.waited,
+                    "OpenWaits comes at most once, before Opened or OpenFailed",
+                )?;
+                self.waited = true;
             }
             Event::TurnStarted { turn, by, quiet } => {
                 hold(self.turn.is_none(), "one turn is open at a time")?;

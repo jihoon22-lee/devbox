@@ -7,6 +7,7 @@ use crate::{
     },
     command_path::ResolvedCommand,
     model::*,
+    past::Carried,
     profile::ToolProfile,
     service::{AgentsService, Result, changed, now_ms},
     state::AgentState,
@@ -49,6 +50,8 @@ pub(crate) struct NewTask {
     /// The chosen values of a conversation. `None` for a command-line task.
     pub chat: Option<ChosenSettings>,
     pub once: Option<crate::chat::wire::TrustAnswer>,
+    /// The conversation of an earlier task, to go on with.
+    pub carried: Option<Carried>,
 }
 
 pub(crate) struct NewBranch {
@@ -58,7 +61,7 @@ pub(crate) struct NewBranch {
 
 /// In front of the id of its profile: the name of a tool the user registered. No name of a known
 /// tool starts like this, so a profile called `claude` shares nothing with Claude.
-const REGISTERED: &str = "registered:";
+pub(crate) const REGISTERED: &str = "registered:";
 
 /// How a tool is named in the store. Only one the user registered goes by its profile.
 pub(crate) fn tool_name(family: Family, profile: &str) -> String {
@@ -153,6 +156,7 @@ impl AgentsService {
             request,
             chat,
             once,
+            carried,
         } = new;
         // Where the task works, unless it gets a work folder.
         let directory = match (&folder, &project) {
@@ -166,7 +170,7 @@ impl AgentsService {
         // pi starts the session devbox names, so the task has it before anything is launched.
         let cli = chat.is_none();
         // What a conversation is stored with: its preparation commands are fixed now.
-        let record = chat.map(|chosen| ChatRecord {
+        let mut record = chat.map(|chosen| ChatRecord {
             tool: crate::profile::chat_family(&profile)
                 .map(|family| tool_name(family, &profile.id))
                 .unwrap_or_default(),
@@ -175,6 +179,10 @@ impl AgentsService {
             prepare: project
                 .as_ref()
                 .map_or_else(Vec::new, |(_, config)| config.setup().to_vec()),
+            conversation: carried.as_ref().map(|from| from.conversation.clone()),
+            reported: carried
+                .as_ref()
+                .map_or_else(Default::default, |from| from.reported.clone()),
             ..Default::default()
         });
         let session_id = (cli && profile.hooks == crate::profile::Hooks::Pi)
@@ -194,6 +202,12 @@ impl AgentsService {
                         match crate::start_task::same_request(found, hash) {
                             Ok(None) => {}
                             Ok(Some(task)) => return Ok(Ok(Reserved::Earlier(Box::new(task)))),
+                            Err(e) => return Ok(Err(e)),
+                        }
+                    }
+                    if let (Some(from), Some(record)) = (&carried, &mut record) {
+                        match from.take_over(tx)? {
+                            Ok(from_terminal) => record.from_terminal = from_terminal,
                             Err(e) => return Ok(Err(e)),
                         }
                     }
@@ -306,6 +320,9 @@ impl AgentsService {
                             waiting,
                             unknown: false,
                         }),
+                        continues: carried.as_ref().map(|from| from.task.clone()),
+                        was_chat: false,
+                        imported: carried.as_ref().is_some_and(|from| from.imported),
                         location,
                     };
                     if let Err(error) = crate::limits::serialized(&task, crate::limits::TASK_BYTES)

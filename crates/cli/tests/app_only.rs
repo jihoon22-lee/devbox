@@ -97,6 +97,7 @@ async fn only_the_app_searches_and_deletes_past_tasks() {
     let d = fixture();
     let words = json!({"text":"past"});
     let ids = json!({"ids":["past"]});
+    let one = json!({"id":"past"});
     let days = json!({"days":30});
     for kind in [ClientKind::Cli, ClientKind::Mcp] {
         let other = bounded(Client::connect(&d.socket, kind, &d.instance))
@@ -104,6 +105,7 @@ async fn only_the_app_searches_and_deletes_past_tasks() {
             .expect("fixture client");
         for (method, params) in [
             ("agents.history", &words),
+            ("agents.past", &one),
             ("agents.history_delete", &ids),
             ("agents.deleted", &ids),
             ("agents.history_keep", &days),
@@ -126,6 +128,14 @@ async fn only_the_app_searches_and_deletes_past_tasks() {
     };
     let page: Value = serde_json::from_str(page.get()).expect("page");
     assert_eq!(page["items"], json!([]));
+    let reply = renderer(&d, "agents.past", one).await;
+    let ServerMessage::Response {
+        error: Some(error), ..
+    } = &reply
+    else {
+        panic!("{reply:?}");
+    };
+    assert_eq!(error.code, "agents.not_found");
     let reply = renderer(&d, "agents.history_delete", ids).await;
     let ServerMessage::Response {
         result: Some(answer),

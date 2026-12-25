@@ -135,6 +135,18 @@ impl Tool for Synthetic {
             .collect())
     }
 
+    /// The terminal goes by the same ID.
+    fn cli_id(&self, conversation: &Conversation) -> Option<String> {
+        Some(conversation.id.clone())
+    }
+
+    fn from_cli(&self, session: &str, stored: &Conversation) -> Option<Conversation> {
+        Some(Conversation {
+            id: session.into(),
+            used: stored.used,
+        })
+    }
+
     fn start_apart(&self, trust: FolderSettings) -> bool {
         trust == FolderSettings::Without
     }
