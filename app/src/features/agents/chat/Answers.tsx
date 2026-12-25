@@ -32,6 +32,8 @@ interface Props {
   body: Request;
   /** What is still to be done before anything can be allowed. */
   hold?: string;
+  /** Whether all that is asked was in view. Asked by a press that allows: `hold` may be a frame late. */
+  seen?(): boolean;
 }
 
 /** What became of a request, and while it is open the buttons that answer it. Keyed by what the card shows. */
@@ -65,7 +67,7 @@ function Fields({ body }: { body: Request }) {
   );
 }
 
-function Buttons({ item, body, hold, shown, card }: Props & { shown: string; card: CardAnswering }) {
+function Buttons({ item, body, hold, seen, shown, card }: Props & { shown: string; card: CardAnswering }) {
   const { locked, off, stopping } = card;
   const { id, answers } = body;
   const yes = allowed(body, shown);
@@ -85,7 +87,10 @@ function Buttons({ item, body, hold, shown, card }: Props & { shown: string; car
 
   const press = (answer: ChatAnswer, allows: boolean) => {
     if (off) return;
-    if (allows && (!yes || hold || stopping || !still.stood(answer.type === "choice" ? answer.choice : "send"))) return;
+    if (allows) {
+      if (!yes || hold || stopping || seen?.() === false) return;
+      if (!still.stood(answer.type === "choice" ? answer.choice : "send")) return;
+    }
     card.answer({ request: id, shown }, answer);
   };
   const button = (choice: ChatChoice) => {

@@ -451,3 +451,116 @@ describe("a_half_filled_question_is_kept", () => {
     expect(screen.getByRole("textbox", { name: "이름" })).toBeRequired();
   });
 });
+
+describe("what is asked scrolls in a low pane", () => {
+  const LOOK = "끝까지 내려 본 뒤 허용할 수 있습니다.";
+  const said = () => screen.queryByText(LOOK);
+  let tell: (() => void)[] = [];
+  beforeEach(() => {
+    tell = [];
+    const Sizes = window.ResizeObserver;
+    window.ResizeObserver = class extends Sizes {
+      constructor(private readonly changed: ResizeObserverCallback) {
+        super(changed);
+      }
+      override observe(element: Element) {
+        super.observe(element);
+        if (element.closest("[data-asked]")) tell.push(() => this.changed([], this));
+      }
+    };
+  });
+  /** Of a command that is `content` high in a box of `height`. */
+  async function low(height: number, content: number) {
+    const chat = await mount([card(1)]);
+    const area = log().querySelector<HTMLElement>("[data-asked]")!;
+    let [top, held, all] = [0, height, content];
+    area.style.overflowY = "auto";
+    Object.defineProperties(area, {
+      clientHeight: { get: () => held },
+      scrollHeight: { get: () => Math.max(held, all) },
+      scrollTop: { get: () => Math.min(top, Math.max(0, all - held)) },
+    });
+    const sized = async (next: number, of = all) => {
+      [held, all] = [next, of];
+      await act(async () => {
+        for (const each of tell) each();
+      });
+    };
+    const scroll = async (to: number) => {
+      top = to;
+      await act(async () => fireEvent.scroll(area));
+    };
+    await sized(height);
+    await later(600);
+    return { ...chat, area, sized, scroll, hide: (next: number) => void (held = next) };
+  }
+
+  test("nothing can be allowed before the end of it was in view, and everything refused", async () => {
+    const chat = await low(60, 300);
+    expect(said()).toBeInTheDocument();
+    expectOff(allow());
+    await press(allow());
+    await chat.scroll(200);
+    await later(600);
+    expectOff(allow());
+    await press(allow());
+    expect(chat.sent()).toHaveLength(0);
+    await press(button("거절"));
+    expect(chat.sent()).toHaveLength(1);
+  });
+
+  test("the end was in view: it can be allowed, also after the reader went back up", async () => {
+    const chat = await low(60, 300);
+    await chat.scroll(239.5);
+    expect(said()).not.toBeInTheDocument();
+    // The buttons are new to the user again.
+    expectOff(allow());
+    await later(600);
+    await chat.scroll(0);
+    await waitFor(() => expectOn(allow()), { timeout: 3000 });
+    await press(allow());
+    expect(chat.sent()).toHaveLength(1);
+  });
+
+  test("it begins again when more of it is hidden", async () => {
+    const chat = await low(60, 300);
+    await chat.scroll(240);
+    await chat.scroll(0);
+    // A higher pane hides less.
+    await chat.sized(100);
+    expect(said()).not.toBeInTheDocument();
+    await chat.sized(60);
+    expect(said()).toBeInTheDocument();
+    await chat.scroll(240);
+    await chat.scroll(0);
+    await chat.sized(60, 400);
+    expect(said()).toBeInTheDocument();
+    await later(600);
+    await press(allow());
+    expect(chat.sent()).toHaveLength(0);
+  });
+
+  test("the press looks for itself: nothing has told of the size yet", async () => {
+    const chat = await low(300, 300);
+    expect(said()).not.toBeInTheDocument();
+    await waitFor(() => expectOn(allow()), { timeout: 3000 });
+    chat.hide(60);
+    await press(allow());
+    expect(chat.sent()).toHaveLength(0);
+    expect(said()).toBeInTheDocument();
+  });
+
+  test("the keyboard reaches it before the answers, only while it scrolls", async () => {
+    const chat = await low(300, 300);
+    expect(chat.area).not.toHaveAttribute("tabindex");
+    await chat.sized(60);
+    expect(chat.area).toHaveAttribute("tabindex", "0");
+    expect(chat.area.compareDocumentPosition(allow())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    chat.area.focus();
+    // These go to its own ends, not to those of the conversation.
+    for (const key of ["Home", "End"]) expect(fireEvent.keyDown(chat.area, { key })).toBe(true);
+    await chat.sized(300);
+    expect(chat.area).not.toHaveAttribute("tabindex");
+    expect(box(1)).toHaveFocus();
+  });
+});

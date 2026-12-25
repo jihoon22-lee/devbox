@@ -209,6 +209,8 @@ test("in the smallest window at 150% a command and its answers are in view toget
     await inside(button, list, `[${name}]`);
     await expectHit(button, `[${name}]`);
   }
+  // Nothing of it is hidden, so nothing has to be done first.
+  await expect(card.getByRole("button", { name: "이번만 허용", exact: true })).not.toHaveAttribute("aria-disabled");
   await inside(composer, chat, "composer");
 
   // The reservations are one line until it is pressed.
@@ -228,15 +230,28 @@ test("in the smallest window at 150% a command and its answers are in view toget
   const allow = longCard.getByRole("button", { name: "이번만 허용", exact: true });
   await expect(allow).toBeVisible();
   await inside(longCard, longList, "the whole card");
-  const command = longCard.getByText(/^echo abcdefghi/);
-  const scrolls = await command.evaluate((node) => {
-    const box = node.parentElement!;
-    return { more: box.scrollHeight - box.clientHeight, height: box.clientHeight };
-  });
+  const command = longCard.locator("[data-asked]");
+  const scrolls = await command.evaluate((node) => ({
+    more: node.scrollHeight - node.clientHeight,
+    height: node.clientHeight,
+  }));
   expect(scrolls.more, "more of the command").toBeGreaterThan(0);
   expect(scrolls.height, "lines of it in view").toBeGreaterThan(32);
   await inside(allow, longList, "[이번만 허용] of a long command");
+  // Nothing is allowed that was not in view: its end comes first.
+  const held = longCard.getByText("끝까지 내려 본 뒤 허용할 수 있습니다.");
+  await expect(held).toBeVisible();
+  await expect(allow).toHaveAttribute("aria-disabled", "true");
+  await longCard.locator("[data-answers]").focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(command).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(() => command.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+  await expect(allow).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("End");
+  await expect(held).toBeHidden();
   await expect(allow).not.toHaveAttribute("aria-disabled");
+  await inside(allow, longList, "[이번만 허용] after the end of the command");
   await allow.click();
   await expect(longCard.getByText("허용함")).toBeVisible();
 });

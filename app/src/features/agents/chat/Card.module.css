@@ -27,8 +27,9 @@
 .answers:last-child {
   margin-bottom: 0;
 }
-/* Where [요청 보기] leads to. */
-[data-answers]:focus {
+/* Where [요청 보기] leads to, and what the keys scroll. */
+[data-answers]:focus,
+.asked:focus {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
   box-shadow: none;
