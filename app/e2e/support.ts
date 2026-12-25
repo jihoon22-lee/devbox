@@ -241,8 +241,8 @@ export class Stack {
           `[[agents.profiles]]\nid="chat"\nlabel="Chat Fake"\ncommand=${JSON.stringify(chat)}\nhooks="synthetic"\n` +
           `[[agents.profiles]]\nid="codex-fake"\nlabel="Codex Fake"\ncommand=${JSON.stringify(codex)}\nhooks="codex"\n` +
           `[[agents.profiles]]\nid="claude-fake"\nlabel="Claude Fake"\ncommand=${JSON.stringify(claude)}\nhooks="claude"\n` +
-          `[[agents.profiles]]\nid="opencode-fake"\nlabel="OpenCode Fake"\ncommand=${JSON.stringify(opencode)}\nhooks="opencode"\n` +
           `[[agents.profiles]]\nid="antigravity-fake"\nlabel="Antigravity Fake"\ncommand=${JSON.stringify(antigravity)}\nhooks="antigravity"\n` +
+          `[[agents.profiles]]\nid="opencode-fake"\nlabel="OpenCode Fake"\ncommand=${JSON.stringify(opencode)}\nhooks="opencode"\n` +
           `[[agents.profiles]]\nid="pi-fake"\nlabel="Pi Fake"\ncommand=${JSON.stringify(pi)}\nhooks="pi"\n` +
           `[[agents.profiles]]\nid="omp-fake"\nlabel="Omp Fake"\ncommand=${JSON.stringify(omp)}\nhooks="omp"\n`,
       );

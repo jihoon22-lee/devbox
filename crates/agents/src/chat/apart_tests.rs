@@ -1,4 +1,4 @@
-use super::apart::{ELSEWHERE, MISPLACED, line, misplaced, ready};
+use super::apart::{MISPLACED, line, misplaced, ready};
 use devbox_harness::adapter::Family;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 
@@ -139,11 +139,12 @@ fn a_command_that_names_the_folder_it_starts_in_is_seen() {
     }
 }
 
-/// Pi would run what stands in the other folder with the answer for the first one, and omp would
-/// load the `.env` of it. Claude Code opens like that: so it was decided.
+/// No shell profile may move to another folder after the trust question.
 #[test]
 fn a_command_that_starts_the_tool_somewhere_else_is_seen() {
-    let of = |family, command: &str, name: &str| misplaced(family, &command.replace("TOOL", name));
+    let of = |family, command: &str, name: &str| {
+        super::launch::unusable(family, &command.replace("TOOL", name))
+    };
     let moving = [
         "cd sub && TOOL",
         "cd ./x && TOOL",
@@ -166,18 +167,8 @@ fn a_command_that_starts_the_tool_somewhere_else_is_seen() {
         "env --argv0 x -C sub TOOL",
         "env --uns X -C sub TOOL",
     ];
-    for command in moving {
-        assert_eq!(of(Family::Pi, command, "pi"), Some(ELSEWHERE), "{command}");
-        assert_eq!(
-            of(Family::Omp, command, "omp"),
-            Some(ELSEWHERE),
-            "{command}"
-        );
-        assert_eq!(of(Family::Claude, command, "claude"), None, "{command}");
-    }
-    let staying = [
-        "TOOL",
-        "A=cd TOOL --append-system-prompt cd",
+    // The old folder check alone passed these, but they are not simple tool invocations.
+    let uncertain = [
         "env -u cd TOOL",
         "env -uC TOOL -C",
         "env --unset=C TOOL",
@@ -187,8 +178,26 @@ fn a_command_that_starts_the_tool_somewhere_else_is_seen() {
         "make -C /srv/app && TOOL",
         "zoxide add cd; TOOL",
     ];
-    for command in staying {
-        assert_eq!(of(Family::Pi, command, "pi"), None, "{command}");
-        assert_eq!(of(Family::Omp, command, "omp"), None, "{command}");
+    for (family, program) in [
+        (Family::Codex, "codex"),
+        (Family::Claude, "claude"),
+        (Family::Antigravity, "agy"),
+        (Family::OpenCode, "opencode"),
+        (Family::Pi, "pi"),
+        (Family::Omp, "omp"),
+    ] {
+        for command in moving.into_iter().chain(uncertain) {
+            assert!(
+                of(family, command, program).is_some(),
+                "{family:?} {command}"
+            );
+        }
+        for command in [
+            "TOOL",
+            "A=cd TOOL --append-system-prompt cd",
+            "env A=1 TOOL",
+        ] {
+            assert_eq!(of(family, command, program), None, "{family:?} {command}");
+        }
     }
 }

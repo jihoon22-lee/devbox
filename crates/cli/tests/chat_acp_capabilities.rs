@@ -228,7 +228,7 @@ async fn the_options_a_conversation_with_antigravity_drops_are_named() {
         // This one counts in a conversation as well.
         ("agy --sandbox --mode plan", vec![named("--mode", false)]),
         (
-            "nice agy --model gemini-4-carbon --effort low",
+            "env agy --model gemini-4-carbon --effort low",
             vec![named("--model", false), named("--effort", false)],
         ),
     ];

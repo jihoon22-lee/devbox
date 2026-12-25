@@ -124,20 +124,50 @@ async fn a_tool_that_is_not_ready_says_why() {
         assert_eq!(broken, json!({"state":"failed","message":said}));
         assert!(!rpc.chat.log().contains(said));
 
-        // What loses against the words of a conversation is named, and the rest goes through.
+        // The ignored options are still named, even though the probe omits profile options.
         rpc.set_up(json!({}));
         let ready = ask(&client, "other").await;
         assert_eq!(ready["state"], "ready", "{ready}");
         let dropped = json!([{"name":"--mode","rights":false}]);
         assert_eq!(ready["ignored"], dropped, "{tool:?}");
         let last = rpc.starts().pop().expect("a start");
-        assert_eq!(last["args"][2], "--verbose", "{last}");
+        assert!(
+            !last["args"]
+                .as_array()
+                .expect("args")
+                .contains(&json!("--verbose")),
+            "{last}"
+        );
 
         let program = rpc.chat.daemon.home.path().join("bin").join(tool.profile);
         std::fs::remove_file(program).expect("remove the tool");
         let missing = json!({"state":"missing","command":tool.profile});
         assert_eq!(answer(&rpc, &client, json!({})).await, missing);
         assert_eq!(rpc.tools(), Vec::<i32>::new());
+    }
+}
+
+#[tokio::test]
+async fn a_probe_never_loads_a_settings_file_or_extension_from_the_profile() {
+    for tool in BOTH {
+        let mut rpc = RpcChat::new(tool);
+        let file = rpc.chat.folder.join("chosen.json");
+        put(&rpc.chat.folder, "chosen.json");
+        rpc.profile(&format!(
+            "{} --settings '{}' --extension /w/mine.ts",
+            tool.profile,
+            file.display()
+        ));
+        rpc.chat.daemon.launch();
+        let client = rpc.chat.daemon.client().await;
+        let ready = ask(&client, "other").await;
+        assert_eq!(ready["state"], "ready", "{ready}");
+        let starts = rpc.starts();
+        assert_eq!(starts.len(), 1);
+        let args = starts[0]["args"].to_string();
+        for omitted in ["--settings", "chosen.json", "--extension", "mine.ts"] {
+            assert!(!args.contains(omitted), "{tool:?} {args}");
+        }
     }
 }
 
@@ -152,7 +182,7 @@ async fn a_command_that_leans_on_the_folder_is_refused_before_a_start() {
         let client = rpc.chat.daemon.client().await;
         let answer = ask(&client, "other").await;
         if tool == OMP {
-            assert_eq!(answer, json!({"state":"failed","message":said}));
+            assert_eq!(answer, json!({"state":"terminal","message":said}));
         } else {
             assert_eq!(answer["state"], "ready", "{answer}");
         }
@@ -163,7 +193,8 @@ async fn a_command_that_leans_on_the_folder_is_refused_before_a_start() {
 /// The user would be asked about one folder, and Pi would run what stands in another one.
 #[tokio::test]
 async fn a_command_that_starts_pi_somewhere_else_is_refused_before_a_start() {
-    let said = "이 명령은 도구를 다른 폴더에서 시작해서 대화에는 쓸 수 없습니다. 설정에서 폴더를 옮기는 부분(cd 등)을 빼고, 대화할 폴더는 시작할 때 고르세요.";
+    let said =
+        "대화로 열려면 프로필의 명령에 설치한 도구의 실행 파일을 직접 지정하세요.";
     let mut rpc = RpcChat::new(PI);
     let elsewhere = rpc.chat.folder.join("sub");
     put(&elsewhere, PI.file);
@@ -171,7 +202,7 @@ async fn a_command_that_starts_pi_somewhere_else_is_refused_before_a_start() {
     rpc.chat.daemon.launch();
     let client = rpc.chat.daemon.client().await;
     let answer = ask(&client, "other").await;
-    assert_eq!(answer, json!({"state":"failed","message":said}));
+    assert_eq!(answer, json!({"state":"terminal","message":said}));
     let mut request = rpc.request("hi");
     request["profile"] = json!("other");
     let (code, _) = refused(&client, "agents.start", request).await;

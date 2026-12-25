@@ -1,10 +1,7 @@
 //! The empty folder of Devbox a tool is started in when it would read files of the work folder
 //! without being asked.
 
-use crate::{
-    command_path::{end_reaches, leans_on_folder},
-    reserve::program_name,
-};
+use crate::command_path::leans_on_folder;
 use devbox_harness::adapter::{self, Family, FolderSettings};
 use std::{
     fs,
@@ -14,7 +11,6 @@ use std::{
 };
 
 pub(super) const MISPLACED: &str = "이 명령은 시작한 폴더에 따라 달라져서 omp 대화에는 쓸 수 없습니다. 설정에서 전체 경로로 적어 주세요.";
-pub(super) const ELSEWHERE: &str = "이 명령은 도구를 다른 폴더에서 시작해서 대화에는 쓸 수 없습니다. 설정에서 폴더를 옮기는 부분(cd 등)을 빼고, 대화할 폴더는 시작할 때 고르세요.";
 
 /// Why the tool would not find with `command` what the conversation is about, as the sentence for
 /// the screen.
@@ -23,11 +19,6 @@ pub(super) fn misplaced(family: Family, command: &str) -> Option<&'static str> {
     let tool = adapter::tool(family);
     let apart = [Use, Without, NotAsked].map(|trust| tool.start_apart(trust));
     let apart = apart.contains(&true);
-    // Pi works where it is started and takes no other word for it: the user would be asked about
-    // the settings of one folder, and Pi would run those of another.
-    if (apart || family == Family::Pi) && !end_reaches(command, &program_name(family)) {
-        return Some(ELSEWHERE);
-    }
     // In the empty folder the command would name something else than in the work folder.
     (apart && leans_on_folder(command)).then_some(MISPLACED)
 }

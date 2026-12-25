@@ -101,7 +101,7 @@ idle_stop_minutes = 60
 
 ### 에이전트 도구 프로필
 
-기본 도구 6종(`claude`·`codex`·`opencode`·`pi`·`antigravity`·`omp`)은 설정 없이 쓸 수 있다. `antigravity`는 Antigravity CLI이고 명령은 `agy`다. `omp`는 Oh My Pi다. `[[agents.profiles]]`로 도구를 더하거나 기본 도구를 바꾼다.
+기본 도구 6종(`codex`·`claude`·`antigravity`·`opencode`·`pi`·`omp`)은 설정 없이 쓸 수 있다. `antigravity`는 Antigravity CLI이고 명령은 `agy`다. `omp`는 Oh My Pi다. `[[agents.profiles]]`로 도구를 더하거나 기본 도구를 바꾼다.
 
 | 키 | 필수 | 뜻 |
 |---|---|---|
@@ -115,11 +115,11 @@ idle_stop_minutes = 60
 
 | `hooks` | 실행할 때 붙이는 것 | 지시문 | 재개 |
 |---|---|---|---|
-| `claude` | `--settings <devbox hook 설정 파일>` | `-- "<지시문>"` | `--resume <id>` |
 | `codex` | `-c notify=[…devbox agent event --from codex]` | `-- "<지시문>"` | `resume <id>` |
+| `claude` | `--settings <devbox hook 설정 파일>` | `-- "<지시문>"` | `--resume <id>` |
+| `antigravity` | `--add-dir <작업 폴더>.agy-hooks`(devbox가 만든 hook 폴더) | 인자로 넘기지 않는다. agy가 빈 입력창을 보이면 devbox가 한 번 보낸다(아래 "Antigravity") | `--conversation <id>` |
 | `opencode` | `OPENCODE_CONFIG_CONTENT`로 devbox 플러그인. `opencode --help`에 `--standalone`이 있으면(2.x) 그것도 | `--prompt="<지시문>"` | `-s <id>`. id가 없으면 지시 없이 새 대화를 연다 |
 | `pi` | `-e <devbox 확장>` | `--session-id <id> -- "<지시문>"` | `--session-id <id>` |
-| `antigravity` | `--add-dir <작업 폴더>.agy-hooks`(devbox가 만든 hook 폴더) | 인자로 넘기지 않는다. agy가 빈 입력창을 보이면 devbox가 한 번 보낸다(아래 "Antigravity") | `--conversation <id>` |
 | `omp` | 없음. 터미널 작업의 상태를 듣지 않는다 | `none`과 같다 | `none`과 같다 |
 | `none` | 없음 | 인자로 넘기지 않는다. `promptArg`가 있으면 그 형식으로 넘긴다 | 없음(명령을 다시 실행한다. `promptArg`가 있어도 지시문은 다시 넘기지 않는다) |
 
@@ -135,17 +135,17 @@ idle_stop_minutes = 60
 - 기본 도구와 같은 `id`를 쓰면 그 도구의 `label`·`command`·`hooks`는 이 프로필 값을 쓴다. 기본 대기 화면 패턴은 `id`가 아니라 이 프로필의 `hooks`를 따른다. Codex를 감싼 명령을 `hooks = "none"`으로 돌리면 Codex 기본 패턴이 붙지 않으므로, 필요한 패턴을 `waitingPatterns`에 직접 적는다.
 - `id`가 `pi`가 아니고 `hooks = "pi"`인 프로필도 pi 확장이 준비됐다고 알릴 때까지 보내기를 미룬다(도구 시작 뒤 최대 30초). pi 폴더 신뢰 화면 패턴도 함께 붙는다.
 - 대화를 할 수 있는 가장 낮은 버전은 Codex 0.180.0, Claude Code 2.1.357, Antigravity 1.6.3, OpenCode 2.6.3, Pi 1.10.0, omp 19.8.0이다. 더 낮으면 시작 창이 필요한 버전을 보인다. 지금 버전은 도구가 알려 주었을 때만 보인다.
-- 대화에서는 작업 폴더를 바꾸는 명령(`cd`, `env -C`, `--worktree` 등)과 상대 경로로 실행하는 프로그램(`./claude`, `bin/claude` 등)을 쓸 수 없다. 명령에서 `PATH`를 정하면 각 항목은 절대 경로, `$PATH`·`${PATH}` 또는 `~`·`$HOME`·`${HOME}` 아래의 경로여야 한다. 빈 항목도 허용하지 않는다. 환경 변수 대입, 선택지 없는 `env`, `exec`, `command`, `nice` 또는 `nice -n 5`를 앞에 붙일 수 있다.
+- 기본 도구의 대화에서는 작업 폴더를 바꾸는 명령(`cd`, `env -C`, `--worktree` 등)과 상대 경로로 실행하는 프로그램(`./claude`, `bin/claude` 등)을 쓸 수 없다. 명령에서 `PATH`를 정하면 각 항목은 절대 경로, `$PATH`·`${PATH}` 또는 `~`·`$HOME`·`${HOME}` 아래의 경로여야 한다. 빈 항목도 허용하지 않는다. 환경 변수 대입, 선택지 없는 `env`, `exec`, `command`, `nice` 또는 `nice -n 5`를 앞에 붙일 수 있다.
 - `npx`, `npm`, `pnpm`, `pnpx`, `yarn`, `bunx`, `bun`, `deno`, `uvx`, `uv`, `pipx`로 시작하거나 `timeout`이나 셸 등으로 다른 프로그램을 실행하는 명령은 터미널로만 연다. 대화로 열려면 프로필의 `command`에 설치한 도구의 실행 파일을 직접 지정한다. `~/bin/my-claude --model opus`처럼 직접 만든 스크립트도 쓸 수 있다. 스크립트의 인자에 `PATH`·`HOME` 대입이나 도구·셸·다른 실행 프로그램 이름이 있으면 터미널로만 연다. Devbox는 스크립트 안에서 하는 일은 알 수 없다.
 - Codex의 대화에서는 명령의 `-c`·`--config`, `--enable`, `--disable`, `--approve-for-me`만 쓰인다. 다른 선택지는 무시되고 시작 창이 이름을 보여 준다. 모델과 권한은 대화에서 고른다.
-- Claude Code의 시작 전 확인에는 명령에 적은 선택지를 쓰지 않는다. `--settings` 파일에서 로그인 정보를 가져올 수 있으므로 이 선택지가 있으면 로그인 여부는 대화를 열 때 알린다. `--add-dir`의 경로에 공백이 있으면 따옴표로 감싼다. 경로를 확정하지 못하면 설정을 쓸지 열 때마다 묻는다.
+- Claude Code, Pi, omp의 시작 전 확인에는 설정 파일이나 확장을 미리 읽지 않도록 명령에 적은 선택지를 쓰지 않는다. `--settings` 파일에서 로그인 정보를 가져올 수 있으므로 이 선택지가 있으면 로그인 여부는 대화를 열 때 알린다. `--add-dir`의 경로에 공백이 있으면 따옴표로 감싼다. 경로를 확정하지 못하면 설정을 쓸지 열 때마다 묻는다.
 - Claude Code의 대화에서는 명령의 선택지를 거의 그대로 쓴다. `--allowedTools`, `--settings`, `--add-dir`도 그렇다. `--add-dir`로 더한 폴더의 스킬·명령·에이전트와 플러그인을 켜는 설정 파일, 작업 폴더에 있는 `--agents`의 파일은 폴더의 도구 설정과 함께 먼저 묻는다. `--dangerously-skip-permissions`는 대화에서 권한을 고를 때까지 걸린다. 쓰지 않는 것은 `--permission-prompt-tool`, `--permission-mode auto`, 명령에 적은 지시 글이고 시작 창이 이름을 보여 준다. 대화에서 고른 모델·추론·권한은 명령에 적은 것보다 앞선다.
 - Antigravity와 OpenCode의 명령에 폴더 경로를 인자로 적거나 `--dir` 등으로 작업 폴더를 바꾸면 터미널로만 연다. Antigravity의 `--add-dir`도 마찬가지다.
 - Antigravity의 대화에서는 명령의 `--agent`, `--sandbox`, `--dangerously-skip-permissions`가 걸린다. `--model`, `--effort`, `--mode` 같은 다른 선택지는 무시되고 시작 창이 이름을 보여 준다. `--dangerously-skip-permissions`가 있으면 대화에서 권한을 고를 수 없다.
 - OpenCode의 대화에서는 명령에 `--log-level`과 `--print-logs`만 적을 수 있다. 다른 선택지가 있으면 도구가 시작되지 않고 까닭이 보인다. `opencode` 앞에는 환경 변수 대입, 선택지 없는 `env`, `exec`, `command`, `nice`(숫자 조정 가능)를 쓸 수 있다. 직접 만든 스크립트로 감싸거나 명령에서 OpenCode의 설정 위치(`OPENCODE_CONFIG` 등)를 바꾸면 [실행 전에 묻기]와 [설정 없이 시작]이 없다. Devbox가 정한 것이 도구에 닿는지 알 수 없어서다.
 - Pi의 대화에서는 명령의 선택지를 거의 그대로 쓴다. 쓰지 않는 것은 `--mode`, `--print`, `--approve`, `--no-approve`이고 시작 창이 이름을 보여 준다. 폴더의 설정을 쓸지는 시작할 때 묻는다. `--no-session`이 있으면 끝난 대화를 다시 열 수 없다.
-- omp의 대화에서도 명령의 선택지를 거의 그대로 쓴다. 쓰지 않는 것은 `--mode`, `--print`, `--cwd`이고 시작 창이 이름을 보여 준다. `--approval-mode`는 대화에서 권한을 고를 때까지 걸린다. `--yolo`나 `--auto-approve`가 있으면 권한은 [묻지 않고 실행]뿐이다. `--no-session`이 있으면 끝난 대화를 다시 열 수 없다.
-- Pi와 omp의 명령에 폴더를 옮기는 부분(`cd`, `pushd`, `env -C`)이 있으면 대화를 시작할 수 없다. 그 부분을 빼고, 대화할 폴더는 시작할 때 고른다. omp는 `./omp`나 `bin/omp`처럼 시작한 폴더에 따라 달라지는 명령도 쓸 수 없다. 전체 경로로 적는다. 터미널로는 둘 다 시작한다.
+- omp의 대화에서도 명령의 선택지를 거의 그대로 쓴다. 쓰지 않는 것은 `--mode`, `--print`이고 시작 창이 이름을 보여 준다. `--approval-mode`는 대화에서 권한을 고를 때까지 걸린다. `--yolo`나 `--auto-approve`가 있으면 권한은 [묻지 않고 실행]뿐이다. `--no-session`이 있으면 끝난 대화를 다시 열 수 없다.
+- omp는 `./omp`나 `bin/omp`처럼 시작한 폴더에 따라 달라지는 명령도 쓸 수 없다. 전체 경로로 적는다. 터미널로는 상대 경로도 쓸 수 있다.
 - omp의 명령에서 `OMP_DAEMON_DIR`이나 `OMP_DAEMON_TCP`를 정하면 대화를 할 수 있는지 확인할 때도 그 daemon을 쓴다.
 - 대화를 시작할 때 도구에 물은 결과는 명령의 첫 단어가 도구 실행 파일(`codex`, `claude`, `agy`, `opencode`, `pi`, `omp`)이면 그 파일이 바뀔 때까지 기억한다. `env …`처럼 첫 낱말이 도구가 아니면 뒤의 실행 파일이 바뀐 것을 알 수 없어 5분만 기억하고, 버전을 따로 읽지 않는다. 그 전에 다시 확인하려면 [다시 확인]을 누른다.
 
