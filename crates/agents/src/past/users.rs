@@ -9,8 +9,11 @@ use crate::{
 };
 use devbox_core::log::place_only;
 use devbox_harness::adapter::{Conversation, Tool};
-use rusqlite::{OptionalExtension, Params, Row, Transaction};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use rusqlite::{OptionalExtension, Params, Row, Transaction, params};
+use std::{
+    collections::HashSet,
+    panic::{AssertUnwindSafe, catch_unwind},
+};
 
 /// What the tool named `tool` says about stored text. One that stumbles over it says nothing.
 pub(super) fn asked<T>(tool: &str, ask: impl FnOnce(&dyn Tool) -> Option<T>) -> Option<T> {
@@ -45,7 +48,37 @@ fn task_ref(row: &Row<'_>) -> rusqlite::Result<TaskRef> {
     })
 }
 
+/// A conversation of a tool, and the names it goes by: that of the store, and that of the tool's
+/// terminal program.
+struct Talk<'a> {
+    tool: &'a str,
+    names: Vec<String>,
+}
+
+impl<'a> Talk<'a> {
+    fn new(tool: &'a str, id: &str) -> Self {
+        let names = [Some(id.to_owned()), cli_id(tool, id)];
+        Self {
+            tool,
+            names: names.into_iter().flatten().collect(),
+        }
+    }
+
+    fn goes_by(&self, id: &str) -> bool {
+        self.names.iter().any(|name| name == id)
+    }
+
+    /// What the rows of every task that has it hold somewhere: the terminal's name is a part of
+    /// the one in the store. `None` when JSON would write it in another way.
+    fn mark(&self) -> Option<&str> {
+        let as_it_is = |byte| byte >= b' ' && byte != b'"' && byte != b'\\';
+        let name = self.names.last()?;
+        (!name.is_empty() && name.bytes().all(as_it_is)).then_some(name)
+    }
+}
+
 /// What a task says about its conversation.
+#[derive(Clone)]
 struct User {
     task: TaskRef,
     in_terminal: bool,
@@ -55,56 +88,75 @@ struct User {
     conversation: Option<String>,
     /// The kind of the failure its tool could not open it for.
     failure: Option<String>,
+    /// The row of its conversation is no JSON, so that nobody knows which one it has.
+    torn: bool,
+    continues: Option<String>,
+    profile: Option<String>,
 }
 
 impl User {
-    /// Whether it has the conversation of `tool` that goes by `names`.
-    fn has(&self, tool: &str, names: &[String]) -> bool {
-        let same_tool = match &self.tool {
-            Some(of) => of == tool,
+    fn of_tool(&self, talk: &Talk<'_>) -> bool {
+        match &self.tool {
+            Some(of) => of == talk.tool,
             // Its row does not name the tool. The IDs of the known ones are never the same;
             // nobody knows what those of a registered one look like.
-            None => !tool.starts_with(REGISTERED),
+            None => !talk.tool.starts_with(REGISTERED),
+        }
+    }
+
+    fn stored(&self, talk: &Talk<'_>) -> bool {
+        let called = |id: &String| {
+            talk.goes_by(id) || cli_id(talk.tool, id).is_some_and(|id| talk.goes_by(&id))
         };
-        let named = |id: &String| names.contains(id);
-        same_tool
-            && match (&self.session, &self.conversation) {
+        self.conversation.as_ref().is_some_and(called)
+    }
+
+    fn has(&self, talk: &Talk<'_>) -> bool {
+        self.of_tool(talk)
+            && match &self.session {
                 // The program there may have gone on to another conversation.
-                (Some(session), _) if self.in_terminal => named(session),
-                (_, Some(id)) => named(id) || cli_id(tool, id).as_ref().is_some_and(named),
-                (_, None) => false,
+                Some(session) if self.in_terminal => talk.goes_by(session),
+                _ => self.stored(talk),
             }
+    }
+
+    /// The same, or it had it before its terminal went on to another one.
+    fn had(&self, talk: &Talk<'_>) -> bool {
+        self.has(talk) || self.of_tool(talk) && self.stored(talk)
+    }
+
+    /// Whether its conversation may be any.
+    fn hides_it(&self) -> bool {
+        self.torn && !(self.in_terminal && self.session.is_some())
     }
 }
 
-/// The first of the tasks that `ids` lists which has the conversation and is `wanted`. Each one is
-/// read when its turn comes: the row of a conversation can be long.
+/// The first of the tasks that `ids` lists which is `wanted`. Each one is read when its turn
+/// comes: the row of a conversation can be long. One without the `mark` is not even parsed.
 fn first(
     tx: &Transaction<'_>,
-    (tool, id): (&str, &str),
     ids: &str,
     params: impl Params,
-    wanted: fn(&User) -> bool,
-) -> rusqlite::Result<Option<TaskRef>> {
-    let names: Vec<String> = [Some(id.to_owned()), cli_id(tool, id)]
-        .into_iter()
-        .flatten()
-        .collect();
+    mark: Option<&str>,
+    mut wanted: impl FnMut(&User) -> bool,
+) -> rusqlite::Result<Option<User>> {
     let ids: Vec<String> = tx
         .prepare_cached(ids)?
         .query_map(params, |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let mut read = tx.prepare_cached(&format!(
-        "SELECT {},{},{},{},{},{} FROM agents_tasks t LEFT JOIN agents_chats c ON c.id=t.id WHERE t.id=?1",
+        "SELECT {},{},{},{},{},{},c.id IS NOT NULL AND NOT json_valid(c.body),{},{} FROM agents_tasks t LEFT JOIN agents_chats c ON c.id=t.id WHERE t.id=?1 AND (?2 IS NULL OR instr(t.body,?2)>0 OR instr(c.body,?2)>0)",
         named(),
         at("t.body", "mode"),
         at("t.body", "sessionId"),
         at("c.body", "tool"),
         at("c.body", "conversation.id"),
         at("c.body", "failure.why.type"),
+        at("t.body", "continues"),
+        at("t.body", "profile"),
     ))?;
     for id in ids {
-        let user = read.query_row([id], |row| {
+        let user = read.query_row(params![id, mark], |row| {
             Ok(User {
                 task: task_ref(row)?,
                 in_terminal: row.get::<_, Option<String>>(3)?.as_deref() != Some("chat"),
@@ -112,10 +164,13 @@ fn first(
                 tool: row.get(5)?,
                 conversation: row.get(6)?,
                 failure: row.get(7)?,
+                torn: row.get(8)?,
+                continues: row.get(9)?,
+                profile: row.get(10)?,
             })
-        })?;
-        if wanted(&user) && user.has(tool, &names) {
-            return Ok(Some(user.task));
+        });
+        if let Some(user) = user.optional()?.filter(&mut wanted) {
+            return Ok(Some(user));
         }
     }
     Ok(None)
@@ -130,8 +185,54 @@ pub(crate) fn holder(
     id: &str,
     except: Option<&str>,
 ) -> rusqlite::Result<Option<TaskRef>> {
+    let talk = Talk::new(tool, id);
     let open = "SELECT id FROM agents_tasks WHERE state!='closed' AND id IS NOT ?1 ORDER BY rowid";
-    first(tx, (tool, id), open, [except], |_| true)
+    let mut hidden = Vec::new();
+    let found = first(tx, open, [except], None, |user| {
+        if user.hides_it() {
+            hidden.push(user.clone());
+        }
+        user.has(&talk)
+    })?;
+    if let Some(user) = found {
+        return Ok(Some(user.task));
+    }
+    // One of these may have it, and something speaks for that.
+    for user in &hidden {
+        if goes_on_with(tx, user, &talk)? {
+            return Ok(Some(user.task.clone()));
+        }
+    }
+    // Who asks for itself has the conversation already, and a tool in common says nothing then.
+    if hidden.is_empty() || except.is_some() {
+        return Ok(None);
+    }
+    let mut alike = None;
+    let closed = "SELECT id FROM agents_tasks WHERE state='closed'";
+    first(tx, closed, [], None, |past| {
+        let same = |user: &&User| user.profile.is_some() && user.profile == past.profile;
+        alike = hidden.iter().find(same);
+        alike.is_some() && past.had(&talk)
+    })
+    .map(|past| past.and(alike).map(|user| user.task.clone()))
+}
+
+/// Whether the task that `user` carries on had the conversation. One in between may be as
+/// unreadable as `user` itself.
+fn goes_on_with(tx: &Transaction<'_>, user: &User, talk: &Talk<'_>) -> rusqlite::Result<bool> {
+    let mut seen = HashSet::new();
+    let mut next = user.continues.clone();
+    while let Some(id) = next.take_if(|id| seen.insert(id.clone())) {
+        let named = "SELECT id FROM agents_tasks WHERE id=?1";
+        let Some(before) = first(tx, named, [id], None, |_| true)? else {
+            break;
+        };
+        if before.had(talk) {
+            return Ok(true);
+        }
+        next = before.continues.filter(|_| before.torn);
+    }
+    Ok(false)
 }
 
 /// Of the closed tasks that had the conversation, the one that closed last.
@@ -140,10 +241,12 @@ pub(crate) fn last_user(
     tool: &str,
     id: &str,
 ) -> rusqlite::Result<Option<AgentTask>> {
+    let talk = Talk::new(tool, id);
+    // There can be thousands, and this is asked in a write. It ends at the newest that has it.
     let closed =
         "SELECT id FROM agents_tasks WHERE state='closed' ORDER BY closed_ms DESC,rowid DESC";
-    match first(tx, (tool, id), closed, [], |_| true)? {
-        Some(task) => store::get(tx, &task.id),
+    match first(tx, closed, [], talk.mark(), |user| user.has(&talk))? {
+        Some(user) => store::get(tx, &user.task.id),
         None => Ok(None),
     }
 }
@@ -151,8 +254,9 @@ pub(crate) fn last_user(
 /// Whether the tool did not find the conversation when a task was to open it.
 pub(super) fn is_lost(tx: &Transaction<'_>, tool: &str, id: &str) -> rusqlite::Result<bool> {
     let some = "SELECT id FROM agents_chats WHERE instr(body,'\"gone\"')>0";
-    let lost = first(tx, (tool, id), some, [], |user| {
-        user.failure.as_deref() == Some("gone")
+    let talk = Talk::new(tool, id);
+    let lost = first(tx, some, [], None, |user| {
+        user.failure.as_deref() == Some("gone") && user.has(&talk)
     });
     Ok(lost?.is_some())
 }

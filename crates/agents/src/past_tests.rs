@@ -17,7 +17,7 @@ use devbox_harness::adapter::{Conversation, OpenFailure, rpc::Record};
 use std::process::{Child, Command, Stdio};
 
 /// A task that ended at `at`, or one that is open.
-fn talk(id: &str, at: Option<i64>) -> AgentTask {
+pub(crate) fn talk(id: &str, at: Option<i64>) -> AgentTask {
     let state = at.map_or(AgentState::Idle, |_| AgentState::Closed);
     AgentTask {
         title: format!("제목 {id}"),
@@ -27,7 +27,7 @@ fn talk(id: &str, at: Option<i64>) -> AgentTask {
 }
 
 /// The same after it moved to a terminal, whose program now has the conversation `session`.
-fn moved(id: &str, at: Option<i64>, session: &str) -> AgentTask {
+pub(crate) fn moved(id: &str, at: Option<i64>, session: &str) -> AgentTask {
     AgentTask {
         mode: AgentMode::Cli,
         was_chat: true,
@@ -36,7 +36,7 @@ fn moved(id: &str, at: Option<i64>, session: &str) -> AgentTask {
     }
 }
 
-fn had(tool: &str, conversation: &str) -> Option<ChatRecord> {
+pub(crate) fn had(tool: &str, conversation: &str) -> Option<ChatRecord> {
     Some(ChatRecord {
         tool: tool.into(),
         process: ChatProcess::Off,
@@ -48,7 +48,7 @@ fn had(tool: &str, conversation: &str) -> Option<ChatRecord> {
     })
 }
 
-async fn put(f: &Fixture, task: AgentTask, record: Option<ChatRecord>) {
+pub(crate) async fn put(f: &Fixture, task: AgentTask, record: Option<ChatRecord>) {
     let written = f.svc.db.write(move |tx| {
         store::put(tx, &task)?;
         store::put_binding(tx, &task.id, &Binding::new(0))?;
@@ -114,6 +114,54 @@ async fn one_open_task_has_a_conversation() {
         let found = found.expect("read").map(|task| task.id);
         assert_eq!(found.as_deref(), expected, "{tool} {id}");
     }
+    // Its row is no JSON: whether it has the conversation of a past task is not known, and what
+    // speaks for it counts.
+    let torn = |id: &str, profile: &str, continues: Option<&str>| AgentTask {
+        profile: profile.into(),
+        continues: continues.map(str::to_owned),
+        ..talk(id, None)
+    };
+    let past = |id: &str, profile: &str| AgentTask {
+        profile: profile.into(),
+        ..talk(id, Some(2))
+    };
+    put(&f, past("first", "a"), had("synthetic", "first")).await;
+    let between = AgentTask {
+        continues: Some("first".into()),
+        ..past("between", "b")
+    };
+    put(&f, between, had("synthetic", "nobody knows")).await;
+    let goes_on = torn("goes on", "c", Some("between"));
+    put(&f, goes_on, had("synthetic", "nobody knows")).await;
+    put(&f, past("alike", "d"), had("claude", "alike")).await;
+    put(&f, past("else", "e"), had("claude", "else")).await;
+    let same_tool = torn("same tool", "d", None);
+    put(&f, same_tool, had("claude", "nobody knows")).await;
+    // In a terminal the task itself says which one it has.
+    let typing = AgentTask {
+        profile: "e".into(),
+        ..moved("typing", None, "typed there")
+    };
+    put(&f, typing, had("claude", "nobody knows")).await;
+    let sql =
+        "UPDATE agents_chats SET body='{' WHERE id IN ('between','goes on','same tool','typing')";
+    let written = f.svc.db.write(move |tx| tx.execute_batch(sql)).await;
+    written.expect("owned write");
+    let asked = [
+        ("synthetic", "first", None, Some("goes on")),
+        ("synthetic", "first", Some("mine"), Some("goes on")),
+        ("synthetic", "first", Some("goes on"), None),
+        ("claude", "alike", None, Some("same tool")),
+        // The tool in common alone does not keep a task from its own conversation.
+        ("claude", "alike", Some("mine"), None),
+        ("claude", "else", None, None),
+        ("synthetic", "done", None, None),
+    ];
+    for (tool, id, except, expected) in asked {
+        let read = f.svc.db.read(move |tx| holder(tx, tool, id, except)).await;
+        let found = read.expect("read").map(|task| task.id);
+        assert_eq!(found.as_deref(), expected, "{tool} {id} {except:?}");
+    }
     let one = async |except: &'static str| {
         let read = f
             .svc
@@ -145,6 +193,13 @@ async fn the_last_to_close_used_it_last() {
     put(&f, talk("other", Some(30)), had("codex", "one")).await;
     put(&f, moved("away", Some(40), "two"), had("synthetic", "one")).await;
     assert_eq!(last().await.as_deref(), Some("b"));
+
+    // Whatever its name looks like in the row.
+    let named = r#"a "name" \ 이름"#;
+    put(&f, talk("named", Some(50)), had("synthetic", named)).await;
+    let read = f.svc.db.read(move |tx| last_user(tx, "synthetic", named));
+    let found = read.await.expect("read").map(|task| task.id);
+    assert_eq!(found.as_deref(), Some("named"));
 }
 
 #[tokio::test]

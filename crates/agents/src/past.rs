@@ -1,6 +1,8 @@
 //! Going on with the conversation of a past task. The tool has it under an ID, and one program at
 //! a time writes it: a new task takes it over only when no task that is open has it.
 
+#[cfg(test)]
+mod take_over_tests;
 mod users;
 
 pub(crate) use users::{holder, last_user};
@@ -127,7 +129,8 @@ pub(crate) struct Carried {
 
 impl Carried {
     /// In the write that stores the new task: nobody else has the conversation. The answer is
-    /// whether a terminal had it last ([`ChatRecord::from_terminal`]).
+    /// whether a terminal had it last and no tool has opened it here since
+    /// ([`ChatRecord::from_terminal`]).
     pub(crate) fn take_over(
         &self,
         tx: &Transaction<'_>,
@@ -139,13 +142,22 @@ impl Carried {
         if let Some(TaskRef { id, title, .. }) = holder(tx, tool, id, None)? {
             return Ok(Err(AgentsError::ConversationHeld { task: id, title }));
         }
-        let last = last_user(tx, tool, id)?.filter(|last| last.was_chat);
+        let last = last_user(tx, tool, id)?;
+        // What the terminal left may still have it, also when a task that waited for that ended.
+        let waited = match &last {
+            Some(last) if !last.was_chat => match chats::read(tx, &last.id)? {
+                ReadChat::Found(chat) => chat.record.from_terminal,
+                ReadChat::Absent | ReadChat::Unreadable { .. } => false,
+            },
+            _ => false,
+        };
+        let terminal = last.filter(|last| last.was_chat).map(|last| last.id);
         // One that ended since then: nobody looked whether its program still runs.
-        if last.as_ref().map(|last| &last.id) != self.terminal.as_ref() {
+        if terminal != self.terminal {
             let reason = PastReason::Running;
             return Ok(Err(AgentsError::PastUnavailable { reason }));
         }
-        Ok(Ok(last.is_some()))
+        Ok(Ok(waited || terminal.is_some()))
     }
 }
 
