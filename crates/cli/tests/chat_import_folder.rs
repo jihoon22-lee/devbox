@@ -192,9 +192,20 @@ async fn the_other_tools_are_not_started() {
         asked("p0", &claude.chat),
     )
     .await;
-    assert_eq!(listed, json!({"state":"byId"}));
+    // A terminal-only command cannot be asked even for the by-ID route.
+    assert_eq!(listed, json!({"state":"no","reason":"failed"}));
     let mut request = one("p0", &claude.chat);
     request["conversation"] = json!("11111111-2222-4333-8444-555555555555");
+    let (_, detail) = refused(&client, "agents.import_session", request.clone()).await;
+    assert_eq!(detail, json!({"reason":"failed"}));
+    let listed = call(
+        &client,
+        "agents.import_candidates",
+        asked("claude", &claude.chat),
+    )
+    .await;
+    assert_eq!(listed, json!({"state":"byId"}));
+    request["profile"] = json!("claude");
     let (_, detail) = refused(&client, "agents.import_session", request).await;
     assert_eq!(detail, json!({"reason":"notFound"}));
     assert_eq!(claude.received(), Vec::<Value>::new());
@@ -210,12 +221,14 @@ async fn the_other_tools_are_not_started() {
         write(&rpc.chat.folder, file);
         rpc.chat.daemon.launch();
         let client = rpc.chat.daemon.client().await;
-        let ask = asked("other", &rpc.chat);
-        let listed = call(&client, "agents.import_candidates", ask).await;
-        assert_eq!(listed, changes, "{tool:?}");
-        let request = one("other", &rpc.chat);
-        let (_, detail) = refused(&client, "agents.import_session", request).await;
-        assert_eq!(detail, json!({"reason":"changes"}), "{tool:?}");
+        for (profile, reason) in [("other", "failed"), (tool.profile, "changes")] {
+            let ask = asked(profile, &rpc.chat);
+            let listed = call(&client, "agents.import_candidates", ask).await;
+            assert_eq!(listed, json!({"state":"no","reason":reason}), "{tool:?}");
+            let request = one(profile, &rpc.chat);
+            let (_, detail) = refused(&client, "agents.import_session", request).await;
+            assert_eq!(detail, json!({"reason":reason}), "{tool:?}");
+        }
         assert_eq!(rpc.received(), Vec::<Value>::new(), "{tool:?}");
     }
 
