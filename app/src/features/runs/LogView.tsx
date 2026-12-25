@@ -13,7 +13,7 @@ import { LogSources } from "./LogSources";
 import s from "./LogView.module.css";
 import { useLogColors } from "./logColors";
 import { type KeptLog, logKey, useKeptLog, useLogState } from "./logState";
-import { followState, retainLogLines, sourceKey } from "./model";
+import { followState, LOG_GAP, retainLogLines, sourceKey } from "./model";
 import { useLogLines } from "./useLogLines";
 
 export interface LogViewProps {
@@ -305,7 +305,7 @@ function LogSession({
             onAtBottomChange={(atBottom) => patch({ follow: followState(follow, { type: "userScrolled", atBottom }) })}
             renderItem={(line) =>
               "gap" in line ? (
-                <div className={`${s.row} ${s.gap}`}>탭이 숨어 있던 동안의 줄은 빠졌습니다</div>
+                <div className={`${s.row} ${s.gap}`}>{LOG_GAP}</div>
               ) : (
                 <LogBody
                   line={line}

@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import type { LogLine, LogSource } from "../../rpc/gen/rpc";
+import type { LogRow } from "./logState";
 
 export interface AnsiSpan {
   text: string;
@@ -171,7 +172,9 @@ function isSource(value: unknown): value is LogSource {
 const MAX_RECORD_LENGTH = 20 * 1024 * 1024;
 const MAX_LOG_LINES = 10_000;
 const MAX_LOG_LENGTH = 4 * 1024 * 1024;
-const logLength = (line: LogLine) => line.text.length + line.ts.length + sourceKey(line.src).length;
+export const LOG_GAP = "탭이 숨어 있던 동안의 줄은 빠졌습니다";
+const logLength = (line: LogRow) =>
+  "gap" in line ? LOG_GAP.length : line.text.length + line.ts.length + sourceKey(line.src).length;
 
 /** NDJSON records may span many transport frames, including a split UTF-8 character. */
 export class LogDecoder {
@@ -224,14 +227,20 @@ export class LogDecoder {
 }
 
 /** Each row enters and leaves the ring at most once. Only published views copy the retained references. */
-export class LiveLogBuffer {
-  constructor(private accept?: (line: LogLine) => boolean) {}
+export class LiveLogBuffer<Gap extends { gap: true } = never> {
+  constructor(
+    private accept?: (line: LogLine) => boolean,
+    kept: (LogLine | Gap)[] = [],
+    private onEvict?: (row: LogLine | Gap) => void,
+  ) {
+    for (const line of kept) this.add(line);
+  }
   private decoder = new LogDecoder();
-  private rows: ({ line: LogLine; length: number } | undefined)[] = [];
+  private rows: ({ line: LogLine | Gap; length: number } | undefined)[] = [];
   private head = 0;
   private count = 0;
   private length = 0;
-  private published?: LogLine[];
+  private published?: (LogLine | Gap)[];
 
   push(bytes: Uint8Array): boolean {
     return this.decoder.read(bytes, this.append) > 0;
@@ -240,10 +249,13 @@ export class LiveLogBuffer {
     this.decoder.finish();
   }
   private append = (line: LogLine) => {
-    if (this.accept && !this.accept(line)) return;
+    if (!this.accept || this.accept(line)) this.add(line);
+  };
+  private add(line: LogLine | Gap) {
     this.published = undefined;
     const length = logLength(line);
     while (this.count && (this.count === MAX_LOG_LINES || this.length + length > MAX_LOG_LENGTH)) {
+      this.onEvict?.(this.rows[this.head]!.line);
       this.length -= this.rows[this.head]!.length;
       this.rows[this.head] = undefined;
       this.head = (this.head + 1) % MAX_LOG_LINES;
@@ -253,10 +265,19 @@ export class LiveLogBuffer {
     this.rows[(this.head + this.count) % MAX_LOG_LINES] = { line, length };
     this.count++;
     this.length += length;
-  };
-  snapshot(): LogLine[] {
+  }
+  /** A confirmed replay can close the last gap, once per subscription. */
+  removeGap(gap: Gap) {
+    const rows = this.snapshot();
+    if (!rows.includes(gap)) return;
+    this.rows = [];
+    this.head = this.count = this.length = 0;
+    this.published = undefined;
+    for (const line of rows) if (line !== gap) this.add(line);
+  }
+  snapshot(): (LogLine | Gap)[] {
     if (!this.published) {
-      const lines = new Array<LogLine>(this.count);
+      const lines = new Array<LogLine | Gap>(this.count);
       for (let i = 0; i < this.count; i++) lines[i] = this.rows[(this.head + i) % MAX_LOG_LINES]!.line;
       this.published = lines;
     }
@@ -264,7 +285,7 @@ export class LiveLogBuffer {
   }
 }
 /** Keep chronological order. Only the live stream discards older rows. */
-export function retainLogLines(earlier: LogLine[], later: LogLine[], keep: "newest" | "oldest" = "newest"): LogLine[] {
+export function retainLogLines<T extends LogRow>(earlier: T[], later: T[], keep: "newest" | "oldest" = "newest"): T[] {
   const all = [...earlier, ...later];
   let length = 0;
   let count = 0;

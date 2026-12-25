@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import type { ClientState } from "../../rpc/client";
 import type { ClientStream, StreamHandlers } from "../../rpc/client-streams";
 import type { OpenLogs } from "../../rpc/gen/rpc";
-import { logKey } from "./logState";
+import { type KeptLog, logKey, useKeptLog } from "./logState";
 import { LiveLogBuffer } from "./model";
 import { useLogLines } from "./useLogLines";
 
@@ -246,4 +246,62 @@ test("suspension keeps the displayed position until replay catches up", async ()
   act(() => handlers(1).onData(frame("before"), vi.fn()));
   expect(result.current.lines).toEqual([row("older"), row("before")]);
   expect(session.client.openStream).toHaveBeenCalledTimes(2);
+});
+
+test("round2 repeated file resumes share one text budget, preserving the reader's row", () => {
+  const src = { kind: "file", path: "/logs/owned" } as const;
+  const key = logKey([src], {});
+  const kept: { current: KeptLog | undefined } = { current: undefined };
+  const { result, rerender } = renderHook(
+    (paused: boolean) => {
+      const live = useLogLines([src], {}, 0, kept, paused);
+      const place = useKeptLog(
+        kept,
+        { key, rows: live.lines, held: !!live.held, follow: false, searching: false, replaces: false },
+        () => {},
+      );
+      return { lines: live.lines, place };
+    },
+    { initialProps: false },
+  );
+  const send = (at: number, texts: string[]) =>
+    act(() => {
+      const data = texts.map((text) => JSON.stringify({ ...row(text), src }) + "\n").join("");
+      handlers(at).onData(new TextEncoder().encode(data), vi.fn());
+    });
+  send(0, ["x".repeat(3 * 1024 * 1024), "second", "reading"]);
+  result.current.place.onTopChange(2);
+  for (let i = 1; i <= 4; i++) {
+    rerender(true);
+    rerender(false);
+    send(i, [String(i).repeat(3 * 1024 * 1024)]);
+    const rows = result.current.lines;
+    expect(rows.reduce((sum, r) => sum + ("gap" in r ? 0 : r.text.length), 0)).toBeLessThanOrEqual(4 * 1024 * 1024);
+    expect("gap" in rows.at(-1)!).toBe(false);
+    if (i === 1) {
+      expect(result.current.place.startAt?.index).toBe(1);
+      expect(rows[1]).toMatchObject({ text: "reading" });
+    }
+  }
+});
+
+test("round2 the gap itself and new rows count against the row cap", () => {
+  const src = { kind: "file", path: "/logs/owned" } as const;
+  const { result, rerender } = renderHook((paused: boolean) => useLogLines([src], {}, 0, undefined, paused), {
+    initialProps: false,
+  });
+  const bytes = (text: string) => JSON.stringify({ ...row(text), src }) + "\n";
+  act(() =>
+    handlers().onData(
+      new TextEncoder().encode(Array.from({ length: 10000 }, (_, i) => bytes(String(i))).join("")),
+      vi.fn(),
+    ),
+  );
+  rerender(true);
+  expect(result.current.lines).toHaveLength(10000);
+  expect(result.current.lines[0]).toMatchObject({ text: "1" });
+  rerender(false);
+  act(() => handlers(1).onData(new TextEncoder().encode(bytes("new")), vi.fn()));
+  expect(result.current.lines).toHaveLength(10000);
+  expect(result.current.lines[0]).toMatchObject({ text: "2" });
 });
