@@ -381,11 +381,23 @@ test("looking changes nothing", async ({ page, stack }) => {
   expect(notes.size).toBe(17);
   notes.set("빈 줄.md", "\n\n\n");
   notes.set("앞부분.md", "---\ntags: [하나]\n---");
+  const template = readFileSync(resolve("../crates/notes/tests/fixtures/default-definition.txt"), "utf8");
+  const definition = "점검 목록.md";
+  notes.set(definition, "~~~devbox-db\n" + template.replace('"ops"', '"quiet"') + "~~~\n");
+  const title = (index: number) => "검토 " + String(index).padStart(2, "0");
+  const rows = Array.from({ length: 48 }, (_, index) =>
+    write(
+      stack,
+      title(index) + ".md",
+      `---\ntitle: ${title(index)}\ndevbox-row: quiet/r${index}\nstatus: doing\n---\n본문\n`,
+    ),
+  );
   const print = (file: string) => ({
     hash: createHash("sha256").update(readFileSync(file)).digest("hex"),
     mtime: statSync(file, { bigint: true }).mtimeNs,
   });
   const files = [...notes].map(([path, text]) => write(stack, path, text));
+  files.push(...rows);
   const before = files.map(print);
   const data = join(stack.home, "data", "devbox", stack.instance);
   const journals = join(data, "journals");
@@ -440,6 +452,40 @@ test("looking changes nothing", async ({ page, stack }) => {
     ).toHaveAttribute("aria-readonly", "false", { timeout: 15_000 });
     await installLook(page);
   }
+  const db = page.locator('[data-pane-target*="점검 목록.md"]');
+  const grid = db.getByRole("grid");
+  await expect(grid).toBeVisible();
+  await grid.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(grid.getByRole("button", { name: title(47) })).toBeInViewport();
+  const cancel = async (name: string, close = "취소") => {
+    await db.getByRole("button", { name, exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: close, exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  };
+  await cancel("새 행");
+  await cancel("기존 노트 추가…");
+  await cancel("속성…", "닫기");
+  await db.getByRole("button", { name: "전체 메뉴" }).click();
+  await page.getByRole("menuitem", { name: "보기 설정…" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "취소" }).click();
+  await db.getByRole("tab", { name: "상태별", exact: true }).click();
+  const board = db.getByRole("region", { name: "데이터베이스의 보드" });
+  await board.getByRole("button", { name: title(0), exact: true }).hover();
+  await page.mouse.down();
+  await page.mouse.move(2, 2, { steps: 5 });
+  await page.mouse.up();
+  await expect(board.getByRole("group", { name: "진행 중 48" })).toBeVisible();
+  await db.getByRole("tab", { name: "전체", exact: true }).click();
+  await go(page, title(0) + ".md", "preview");
+  const panel = page.getByRole("region", { name: "행 속성" });
+  await expect(panel).toBeVisible();
+  await panel.getByRole("button", { name: "행 속성", exact: true }).click();
+  await panel.getByRole("button", { name: /행 속성/ }).click();
+  await change(page, "원문", "읽기", "편집");
+  // A change would be saved a second after it.
+  await page.waitForTimeout(1500);
   expect(files.map(print)).toEqual(before);
   expect(existsSync(journals) ? readdirSync(journals) : []).toEqual([]);
   expect(external).toEqual([]);
