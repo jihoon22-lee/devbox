@@ -49,6 +49,70 @@ async fn goes_on(f: &Fixture, id: &str) {
     assert_eq!(send_next(f, id).await, Some(later), "{id}");
 }
 
+/// Made-up OpenCode lines: the prompt ends before the reply to the steer arrives.
+#[tokio::test]
+async fn a_steering_reply_after_its_turn_leaves_the_next_instruction_free() {
+    use devbox_harness::adapter::{
+        Adapter, ChatContent, Command, Input, Open, Step, Stream, Tool, opencode::OpenCode,
+    };
+    use serde_json::{Value, json};
+
+    fn reply(tool: &mut dyn Adapter, step: Step, result: Value) -> Step {
+        let request: Value = serde_json::from_slice(&step.writes[0].bytes).expect("request");
+        let line = json!({"id": request["id"], "result": result}).to_string();
+        tool.step(Input::Line {
+            stream: Stream::Out,
+            bytes: line.as_bytes(),
+        })
+    }
+
+    let f = Fixture::new();
+    f.running("a").await;
+    let mut adapter = OpenCode.open(Open {
+        generation: 1,
+        folder: "/w".into(),
+        ..Default::default()
+    });
+    let tool = adapter.as_mut();
+    let init = tool.step(Input::Started);
+    tool.step(Input::Wrote(init.writes[0].id));
+    let ready = json!({"protocolVersion": 1, "agentInfo": {"version": "9.0.0"},
+                       "_meta": {"steering": {"supported": true}}});
+    let new = reply(tool, init, ready);
+    tool.step(Input::Wrote(new.writes[0].id));
+    reply(tool, new, json!({"sessionId": "n1"}));
+
+    let text = |s: &str| ChatContent::Text { text: s.into() };
+    asked(&f, "a", "first", SubmitHow::Send).await;
+    let first = send_next(&f, "a").await.expect("first");
+    let prompt = tool.step(Input::Do(Command::Instruct {
+        id: first,
+        content: text("first"),
+        settings: Default::default(),
+    }));
+    let wrote = tool.step(Input::Wrote(prompt.writes[0].id));
+    f.apply("a", wrote.events.into_iter().map(event).collect())
+        .await;
+    let turn = f.row("a").await.record.turn.expect("turn").id;
+    asked(&f, "a", "more", SubmitHow::Steer { turn: turn.clone() }).await;
+    let steer = tool.step(Input::Do(Command::Steer {
+        id: "more".into(),
+        turn,
+        content: text("more"),
+    }));
+    tool.step(Input::Wrote(steer.writes[0].id));
+    for (step, result) in [
+        (prompt, json!({"stopReason": "end_turn"})),
+        (steer, json!({"outcome": "injected"})),
+    ] {
+        let events = reply(tool, step, result).events;
+        f.apply("a", events.into_iter().map(event).collect()).await;
+    }
+    assert_eq!(f.row("a").await.record.awaiting_turn, None);
+    assert!(queue(&f, "a").await.items.is_empty());
+    goes_on(&f, "a").await;
+}
+
 #[tokio::test]
 async fn a_corrected_instruction_leaves_no_stop_behind() {
     let f = Fixture::new();

@@ -76,6 +76,10 @@ impl Talk {
         step
     }
 
+    pub(super) fn check_complete(&self) {
+        self.contract.finish().expect("a complete trace");
+    }
+
     pub(super) fn saved(&self) -> String {
         self.session.save().state
     }

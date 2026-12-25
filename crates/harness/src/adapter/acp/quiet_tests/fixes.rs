@@ -388,8 +388,17 @@ fn a_steering_reply_after_its_turn_is_told_as_unread() {
         let id = prompts(&talk)[0].clone();
         reply(&mut talk, &id);
         let result = json!({"outcome": "injected"});
-        let events = talk.line(&json!({"id": steered, "result": result})).events;
+        let step = talk.line(&json!({"id": steered, "result": result}));
+        talk.check_complete();
+        assert!(step.writes.is_empty());
+        let events = step.events;
         assert_eq!(events[0], accepted("s1"));
+        assert_eq!(
+            events[1],
+            Event::Finished {
+                instruction: "s1".into()
+            }
+        );
         let said = notices(&events);
         // With missing lines nobody knows.
         assert_eq!(said.len(), usize::from(!lost), "{said:?}");

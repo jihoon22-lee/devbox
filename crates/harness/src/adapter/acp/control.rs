@@ -145,7 +145,13 @@ impl Session {
         match reply {
             Ok(result) => match wire::outcome(result).as_deref() {
                 Some("injected") => {
-                    step.events.push(Event::Accepted { instruction });
+                    step.events.push(Event::Accepted {
+                        instruction: instruction.clone(),
+                    });
+                    // Between turns, Accepted alone would make the actor wait for a new turn.
+                    if self.state.turns.turn.is_none() {
+                        step.events.push(Event::Finished { instruction });
+                    }
                     // A reply that comes after its turn says nothing of a later one.
                     if self.state.turns.turn.as_ref() == Some(&turn) {
                         self.taken();
