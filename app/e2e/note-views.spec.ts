@@ -323,6 +323,45 @@ async function arrows(page: Page, path: string) {
   }
 }
 
+/** Prefer a complete block outside properties, unclosed fences and generated summaries. */
+async function menus(page: Page, path: string) {
+  const samples: Record<string, string> = {
+    "bom-no-newline.md": "마지막 줄바꿈",
+    "callouts.md": "접는 안내",
+    "crlf.md": "첫 줄",
+    "database.md": "항목",
+    "fence-open.md": "문단",
+    "fences.md": "문단",
+    "front-open.md": "본문",
+    "front.md": "다음 문단",
+    "html.md": "2026-12-01",
+    "images.md": "원격2",
+    "links.md": "그리고",
+    "lists.md": "아홉",
+    "mixed-eol.md": "첫 줄",
+    "mixed.md": "한글 문단",
+    "rules.md": "둘째 밑줄 제목",
+    "tables.md": "목록 안",
+  };
+  const text = samples[path];
+  if (path === "앞부분.md") return;
+  const line = editor(page).locator(".cm-line", { hasText: text }).first();
+  if (text) {
+    await line.hover();
+    await page.getByTitle("누르면 블록 메뉴, 끌면 옮기기").click();
+    const menu = page.getByRole("menu", { name: "블록 메뉴" });
+    await expect(menu).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+  }
+  await line.hover();
+  await page.getByTitle("블록 넣기").click();
+  const list = page.getByRole("listbox", { name: "넣을 블록" });
+  await expect(list).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+}
+
 test("looking changes nothing", async ({ page, stack }) => {
   test.slow();
   const external: string[] = [];
@@ -354,31 +393,20 @@ test("looking changes nothing", async ({ page, stack }) => {
     await go(page, path, "preview");
     await expect(editor(page)).toHaveAttribute("aria-readonly", "false", { timeout: 15_000 });
     await expect(button(page, "편집")).toHaveAttribute("aria-pressed", "true");
-    const fold = editor(page).locator(".cm-note-fold");
-    if (path === "mixed.md" || path === "callouts.md") await expect(fold.first()).toBeAttached();
-    for (const control of await fold.all()) {
+    const lines = editor(page).locator(".cm-line:has(.cm-note-fold)");
+    if (path === "mixed.md" || path === "callouts.md") await expect(lines.first()).toBeAttached();
+    for (const line of await lines.all()) {
+      const control = line.locator(".cm-note-fold");
       const expanded = await control.getAttribute("aria-expanded");
+      await line.hover();
       await control.click();
       await expect(control).toHaveAttribute("aria-expanded", String(expanded !== "true"));
+      await line.hover();
       await control.click();
       await expect(control).toHaveAttribute("aria-expanded", String(expanded === "true"));
     }
     await arrows(page, path);
-    if (path === "mixed.md") {
-      const line = editor(page).locator(".cm-line", { hasText: "한글 문단" });
-      await line.click();
-      await page.keyboard.press("ContextMenu");
-      const menu = page.getByRole("menu", { name: "블록 메뉴" });
-      await expect(menu).toBeVisible();
-      await page.keyboard.press("Escape");
-      await expect(menu).toBeHidden();
-      await line.hover();
-      await page.getByTitle("블록 넣기").click();
-      const list = page.getByRole("listbox", { name: "넣을 블록" });
-      await expect(list).toBeVisible();
-      await page.keyboard.press("Escape");
-      await expect(list).toBeHidden();
-    }
+    await menus(page, path);
     const outline = page.getByRole("navigation", { name: "목차" });
     await expect(outline.getByRole("heading")).toHaveText(/^목차 \d+$/);
     const last = outline.getByRole("button").last();

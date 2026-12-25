@@ -120,6 +120,7 @@ test("a page grows from a failure to its answer", async ({ page, stack }) => {
   await page.getByRole("menuitem", { name: "인용", exact: true }).click();
   await callout.click();
   await expect(line("대기 37개")).toBeVisible();
+  await line("진단 기록").hover();
   await callout.click();
   await expect(callout).toHaveAttribute("aria-expanded", "false");
   const saved = note.getByRole("status", { name: "저장 상태" });
