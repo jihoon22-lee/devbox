@@ -21,7 +21,6 @@ afterEach(() => {
   window.name = "";
 });
 
-const closedMs = new Date(new Date().getFullYear(), 11, 23, 14, 20).getTime();
 const linked = (over: Partial<PastTask> = {}): PastTask => ({
   carryOn: { state: "ready", alone: false },
   before: null,
@@ -30,6 +29,7 @@ const linked = (over: Partial<PastTask> = {}): PastTask => ({
   ...over,
 });
 async function mount(over: Partial<ReturnType<typeof chatTask>> = {}) {
+  const closedMs = new Date(new Date().getFullYear(), 11, 23, 14, 20).getTime();
   const wire = new ProjectWire();
   render(
     <RpcProvider client={wire.client}>
