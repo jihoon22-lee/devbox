@@ -54,6 +54,36 @@ export function createSlot(start?: () => void): DatabaseSlot {
   };
 }
 
+/** A pointer transfer can leave the body active between focusout and focusin. */
+export function afterHostFocus(host: HTMLElement | undefined, ready: () => void): () => void {
+  if (!host?.contains(document.activeElement)) {
+    ready();
+    return () => {};
+  }
+  const node = host;
+  let frame: number | undefined;
+  function stop() {
+    node.removeEventListener("focusout", leave);
+    if (frame !== undefined) cancelAnimationFrame(frame);
+  }
+  function finish() {
+    stop();
+    ready();
+  }
+  function leave(event: FocusEvent) {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    if (event.relatedTarget instanceof Node) {
+      if (!node.contains(event.relatedTarget)) finish();
+      return;
+    }
+    frame = requestAnimationFrame(() => {
+      if (!node.contains(document.activeElement)) finish();
+    });
+  }
+  node.addEventListener("focusout", leave);
+  return stop;
+}
+
 // The cheap fence check runs after the same quiet interval as the outline.
 // The renderer decides which fences really are top-level blocks.
 const fence = /^ {0,3}(?:`{3,}|~{3,})[ \t]*devbox-db(?:\s|$)/m;
@@ -67,33 +97,25 @@ export function useDatabaseSlot(path: string) {
   useEffect(() => {
     const text = () => useDocuments.getState().find(key)?.text;
     let last = text();
+    let cancel: (() => void) | undefined;
     const check = () => {
-      const hasFence = !!last && fence.test(last);
-      if (!hasFence && slot.host.contains(document.activeElement)) {
-        slot.host.addEventListener("focusout", leave, { once: true });
-        return;
-      }
-      setPresent(hasFence ? path : undefined);
+      if (last && fence.test(last)) setPresent(path);
+      else cancel = afterHostFocus(slot.host, () => setPresent(undefined));
     };
-    const leave = () =>
-      queueMicrotask(() => {
-        if (live) check();
-      });
-    let live = true;
     check();
     let timer: ReturnType<typeof setTimeout>;
     const off = useDocuments.subscribe(() => {
       const now = text();
       if (last === now) return;
       const first = last === undefined;
+      cancel?.();
       last = now;
       clearTimeout(timer);
       if (first) check();
       else timer = setTimeout(check, 300);
     });
     return () => {
-      live = false;
-      slot.host.removeEventListener("focusout", leave);
+      cancel?.();
       off();
       clearTimeout(timer);
     };

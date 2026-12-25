@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { type RpcClient, RpcError } from "../../../rpc/client";
-import type { DatabaseView, Row, RowGroup, ViewParams } from "../../../rpc/gen/rpc";
+import type { DatabaseView, Row, RowGroup, View, ViewParams } from "../../../rpc/gen/rpc";
 import { useTopicInvalidation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 
@@ -24,6 +24,11 @@ interface Pages extends LoadedGroup {
 interface Snapshot extends Loaded {
   groups: Pages[];
 }
+// A redirect carries no rows. It can never be mistaken for a page of the requested view.
+type Reply = Snapshot | { fallback: View };
+function matches(data: Reply, view: string | undefined): data is Snapshot {
+  return "answer" in data && (view === undefined || data.answer.view === null || data.answer.view === view);
+}
 const method = "notes.database_view";
 function first({ option, count, rows, nextCursor }: RowGroup): Pages {
   return { option, count, rows, cursor: nextCursor, more: !!nextCursor, pages: 1 };
@@ -35,7 +40,7 @@ async function read(
   signal: AbortSignal,
   old?: Snapshot,
   extra?: string | null,
-): Promise<Snapshot> {
+): Promise<Reply> {
   const ask = (cursor: string | null) => client.call(method, { ...params, cursor }, { signal });
   const depth = new Map(old?.groups.map((g) => [g.option, g.pages + (g.option === extra ? 1 : 0)]));
   for (let attempt = 1; ; attempt++) {
@@ -43,6 +48,11 @@ async function read(
       // A next-page request can start with the cached prefix. A refresh builds a new snapshot off screen.
       const previous = attempt === 1 && extra !== undefined ? old : undefined;
       const answer = previous?.answer ?? (await ask(null));
+      if (params.view !== null && answer.view !== null && params.view !== answer.view) {
+        const fallback = answer.definition?.views.find((item) => item.id === answer.view);
+        if (!fallback) throw new RpcError("internal");
+        return { fallback };
+      }
       const groups = previous?.groups.slice() ?? answer.groups.map(first);
       for (const [index, group] of groups.entries()) {
         const wanted = old?.answer.view === answer.view ? (depth.get(group.option) ?? 1) : 1;
@@ -71,6 +81,7 @@ async function read(
 export function useDatabase(
   path: string,
   view: string | undefined,
+  onFallback?: (view: View) => void,
 ): {
   loaded?: Loaded;
   error: RpcError | null;
@@ -79,11 +90,13 @@ export function useDatabase(
   reload(): Promise<Loaded | null>;
 } {
   const { client, state, qc, generation } = useRpcSession();
-  const params: ViewParams = { at: { by: "path", path }, view: view ?? null, cursor: null };
-  const key = [method, params];
+  const key = useMemo(
+    () => [method, { at: { by: "path", path }, view: view ?? null, cursor: null }] as const,
+    [path, view],
+  );
   const extra = useRef<string | null | undefined>(undefined);
   const ready = state === "ready";
-  const query = useQuery<Snapshot, RpcError>({
+  const query = useQuery<Reply, RpcError>({
     queryKey: key,
     enabled: ready,
     networkMode: "always",
@@ -92,9 +105,24 @@ export function useDatabase(
     queryFn: ({ signal }) => {
       const option = extra.current;
       extra.current = undefined;
-      return read(client, params, signal, qc.getQueryData<Snapshot>(key), option);
+      const cached = qc.getQueryData<Reply>(key);
+      return read(client, key[1], signal, cached && matches(cached, view) ? cached : undefined, option);
     },
   });
+  const { data, isFetching, isSuccess, isFetchedAfterMount, refetch } = query;
+  const loaded = data && matches(data, view) ? data : undefined;
+  useLayoutEffect(() => {
+    if (!ready || !isSuccess || isFetching || !data || loaded) return;
+    const current = qc.getQueryState(key);
+    if (current?.data !== data || current.fetchStatus !== "idle" || current.isInvalidated) return;
+    if (!isFetchedAfterMount || !("fallback" in data)) {
+      // Another observer may have left a redirect just before this selection.
+      void refetch({ cancelRefetch: false });
+      return;
+    }
+    qc.removeQueries({ queryKey: key, exact: true });
+    onFallback?.(data.fallback);
+  }, [ready, isSuccess, isFetching, data, loaded, qc, key, isFetchedAfterMount, refetch, onFallback]);
   useTopicInvalidation("notes.changed", [[method], ["notes.row"]], (event) => event.databases);
   // A fence may have only just been saved, before the index knows this is a database.
   useTopicInvalidation("notes.changed", [key], (event) => {
@@ -102,11 +130,11 @@ export function useDatabase(
     return !event.databases && error instanceof RpcError && error.code === "notes.not_found";
   });
   return {
-    loaded: query.data,
+    loaded,
     error: query.error,
     loading: query.isFetching,
     more(option) {
-      if (!ready || qc.isFetching({ queryKey: key }) || !query.data?.groups.some((g) => g.option === option && g.more))
+      if (!ready || qc.isFetching({ queryKey: key }) || !loaded?.groups.some((g) => g.option === option && g.more))
         return;
       extra.current = option;
       void query.refetch({ cancelRefetch: false });
@@ -114,7 +142,7 @@ export function useDatabase(
     async reload() {
       if (!ready) return null;
       const answer = await query.refetch();
-      return answer.isSuccess ? answer.data : null;
+      return answer.isSuccess && matches(answer.data, view) ? answer.data : null;
     },
   };
 }

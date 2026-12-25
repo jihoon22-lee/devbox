@@ -100,12 +100,22 @@ test("a failed refresh keeps the previous rows", async () => {
   await waitFor(() => expect(result.current.error?.code).toBe("internal"));
   expect(ids()).toEqual(["A", "B", "C"]);
 });
-test("late replies belong to their page and view", async () => {
+test.each(["path", "view"])("late replies cannot replace another %s", async (dimension) => {
   const { wire, ids, rerender } = await loaded();
   const late = pending();
-  wire.handlers[method] = ({ view }) => (view === "new" ? page("new") : late.promise);
+  const path = dimension === "path" ? "other.md" : "ops.md";
+  const view = dimension === "view" ? "new" : undefined;
+  const fresh = page("new");
+  fresh.path = path;
+  if (view) {
+    fresh.view = view;
+    fresh.definition!.views[0]!.id = view;
+  }
+  wire.handlers[method] = ({ at, view: asked }) =>
+    (at as { path: string }).path === path && asked === (view ?? null) ? fresh : late.promise;
   await change(wire, true);
-  rerender({ path: "other.md", view: "new" });
+  await waitFor(() => expect(wire.requests(method)).toHaveLength(1));
+  rerender({ path, view });
   await waitFor(() => expect(ids()).toEqual(["new"]));
   await act(async () => late.resolve(page("old")));
   expect(ids()).toEqual(["new"]);

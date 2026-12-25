@@ -124,3 +124,61 @@ test("a new placement restores both scroll offsets and composition keys leave th
   host.dispatchEvent(new Event("db-placed"));
   expect([box.scrollTop, box.scrollLeft]).toEqual([256, 100]);
 });
+
+function partial(items: Row[], more: () => void) {
+  return (
+    <TableView
+      view="all"
+      fields={fields}
+      groups={[{ option: null, rows: items, count: 257, more: true }]}
+      onOpen={open}
+      more={more}
+    />
+  );
+}
+test.each([0, 1])("a row sorted to a later page keeps column %i, Enter never opens its substitute", (column) => {
+  const more = vi.fn();
+  const { rerender } = render(partial(rows.slice(0, 256), more));
+  enter();
+  if (column) key("ArrowRight");
+  const newPage = rows.slice(1, 257);
+  rerender(partial(newPage, more));
+  expect(screen.getByRole("grid")).toHaveFocus();
+  key("Enter");
+  expect(open).not.toHaveBeenCalled();
+  expect(more).toHaveBeenCalledWith(null);
+  rerender(grid([...newPage, rows[0]!]));
+  selected(256, column);
+  key("Home");
+  key("Enter");
+  expect(open).toHaveBeenCalledExactlyOnceWith("0.md");
+});
+test("a user can explicitly leave the unresolved selection", () => {
+  const { rerender } = render(partial(rows.slice(0, 256), vi.fn()));
+  enter();
+  const next = rows.slice(1, 257);
+  rerender(partial(next, vi.fn()));
+  act(() => screen.getByRole("button", { name: "행 2" }).focus());
+  rerender(grid([...next, rows[0]!]));
+  key("ArrowRight");
+  key("Home");
+  key("Enter");
+  expect(open).toHaveBeenCalledExactlyOnceWith("2.md");
+});
+test("removing the focused URL button returns focus to the cell, without taking it from elsewhere", () => {
+  const before = grid([rows[0]!]);
+  const after = grid([{ ...rows[0]!, cells: {} }]);
+  const { rerender } = render(before);
+  act(() => screen.getByRole("button", { name: "열기" }).focus());
+  rerender(after);
+  selected(0, 2);
+  rerender(before);
+  const other = document.body.appendChild(document.createElement("button"));
+  act(() => {
+    screen.getByRole("button", { name: "열기" }).focus();
+    other.focus();
+  });
+  rerender(after);
+  expect(other).toHaveFocus();
+  other.remove();
+});

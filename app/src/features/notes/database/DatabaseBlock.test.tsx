@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { RpcError } from "../../../rpc/client";
 import { RpcProvider } from "../../../rpc/RpcProvider";
+import { useToasts } from "../../../ui";
 import { RenderedPreview } from "../RenderedPreview";
 import { NotesWire } from "../test-wire";
 import { DatabaseBlock } from "./DatabaseBlock";
@@ -34,13 +35,54 @@ test("only the first direct fence gets the host and drawing waits for focus to l
   rerender(preview("new"));
   expect(input).toHaveFocus();
   expect(screen.getByText("old")).toBeInTheDocument();
-  await act(async () => input.blur());
-  expect(screen.getByText("new")).toBeInTheDocument();
+  const next = slot.host.appendChild(document.createElement("button"));
+  next.textContent = "next";
+  await act(async () => next.focus());
+  expect(next).toHaveFocus();
+  expect(screen.getByText("old")).toBeInTheDocument();
+  next.blur();
+  expect(await screen.findByText("new")).toBeInTheDocument();
   expect(slot.host).toContainElement(input);
   rerender(preview("edit", true));
   expect(screen.getByText("데이터베이스는 편집 화면에 보입니다.")).toBeVisible();
   expect(slot.host.isConnected).toBe(false);
 });
+test("a deferred drawing cannot toggle the task now at an old offset", async () => {
+  const slot = createSlot();
+  const toggle = vi.fn(() => true);
+  const preview = (first: string, second: string, locked?: string) => (
+    <RenderedPreview
+      database={slot}
+      locked={locked}
+      onTask={toggle}
+      result={{
+        html:
+          code +
+          `<ul><li><span data-task="2:0"></span>${first}</li><li><span data-task="10:0"></span>${second}</li></ul>`,
+        mermaid: [],
+      }}
+    />
+  );
+  const { rerender } = render(preview("one", "two"));
+  const old = screen.getByRole("checkbox", { name: "one" });
+  const button = slot.host.appendChild(document.createElement("button"));
+  button.focus();
+  rerender(preview("one", "two", ""));
+  expect(old).toBeDisabled();
+  rerender(preview("two", "one"));
+  expect(button).toHaveFocus();
+  fireEvent.click(old);
+  expect(toggle).not.toHaveBeenCalled();
+  expect(old).toBeDisabled();
+  expect(old).not.toBeChecked();
+  button.blur();
+  await waitFor(() => expect(old).not.toBeInTheDocument());
+  const fresh = screen.getByRole("checkbox", { name: "one" });
+  expect(fresh).toBeEnabled();
+  fireEvent.click(fresh);
+  expect(toggle).toHaveBeenCalledExactlyOnceWith(10, true);
+});
+
 const show = (wire: NotesWire) => {
   const source = vi.fn(),
     open = vi.fn();
@@ -99,6 +141,7 @@ test("the selected view, filtered count and partial answers follow the daemon", 
     { id: "all", name: "전체", filters: [], columns: [] },
     { id: "mine", name: "내 일", filters: [{}], columns: [] },
   ];
+  const push = vi.spyOn(useToasts.getState(), "push");
   let missing = false;
   wire.handlers["notes.database_view"] = ({ view }) => ({
     view: missing ? "all" : (view ?? "all"),
@@ -121,4 +164,49 @@ test("the selected view, filtered count and partial answers follow the daemon", 
   act(() => wire.emit("notes.changed", { rev: "2", paths: [], databases: true }));
   await waitFor(() => expect(wire.requests("notes.database_view").at(-1)?.view).toBe("all"));
   expect(await screen.findByRole("tab", { selected: true })).toHaveTextContent("전체");
+  missing = false;
+  act(() => wire.emit("notes.changed", { rev: "3", paths: [], databases: true }, "3"));
+  const restored = await screen.findByRole("tab", { name: "내 일" });
+  const answer = wire.handlers["notes.database_view"]!;
+  let finish!: () => void;
+  wire.handlers["notes.database_view"] = (params) =>
+    new Promise((resolve) => {
+      finish = () => resolve(answer(params));
+    });
+  fireEvent.click(restored);
+  await waitFor(() => expect(finish).toBeDefined());
+  expect(screen.queryByText("0개")).toBeNull();
+  expect(screen.getByRole("tab", { selected: true })).toHaveTextContent("내 일");
+  await act(async () => finish());
+  expect(await screen.findByText("40개 중 0개")).toBeVisible();
+  expect(push).toHaveBeenCalledTimes(1);
+  push.mockRestore();
+});
+
+test("the tab strip stays focused through a cold selection and a failed read", async () => {
+  const wire = new NotesWire();
+  let fail!: () => void;
+  const tabs = [
+    { id: "a", name: "첫째", filters: [], columns: [] },
+    { id: "b", name: "둘째", filters: [], columns: [] },
+  ];
+  wire.handlers["notes.database_view"] = ({ view }) =>
+    view === "b"
+      ? new Promise((_, reject) => {
+          fail = () => reject(new RpcError("internal"));
+        })
+      : { view: "a", definition: { views: tabs }, total: 0, count: 0, groups: [] };
+  show(wire);
+  const a = await screen.findByRole("tab", { name: "첫째" });
+  const b = screen.getByRole("tab", { name: "둘째" });
+  a.focus();
+  fireEvent.keyDown(a, { key: "ArrowRight" });
+  expect(b).toHaveFocus();
+  expect(screen.queryByText("행이 없습니다.")).toBeNull();
+  await act(async () => fail());
+  await screen.findByRole("alert");
+  expect(b).toHaveFocus();
+  fireEvent.keyDown(b, { key: "ArrowLeft" });
+  expect(a).toHaveFocus();
+  expect(await screen.findByText("행이 없습니다.")).toBeVisible();
 });

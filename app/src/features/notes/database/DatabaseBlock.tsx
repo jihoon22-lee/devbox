@@ -1,5 +1,5 @@
-import { Component, type ReactNode, useEffect } from "react";
-import type { Incomplete } from "../../../rpc/gen/rpc";
+import { Component, type ReactNode, useLayoutEffect, useState } from "react";
+import type { Incomplete, View } from "../../../rpc/gen/rpc";
 import { messageFor } from "../../../rpc/messages";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button, useToasts } from "../../../ui";
@@ -38,22 +38,28 @@ function Warnings({ incomplete }: { incomplete: Incomplete }) {
 
 function Database(props: Props) {
   const [chosen, choose] = useKept<string | undefined>("db-view", undefined);
-  const { loaded, error, loading, more, reload } = useDatabase(props.path, chosen);
+  const { loaded, error, loading, more, reload } = useDatabase(props.path, chosen, (fallback) => {
+    useToasts.getState().push({ tone: "warn", title: `고른 보기가 없어져 ‘${visible(fallback.name)}’를 보입니다.` });
+    choose(fallback.id);
+  });
   const { state } = useRpcSession();
   const answer = loaded?.answer;
   const view = answer?.definition?.views.find((view) => view.id === answer.view);
-  useEffect(() => {
-    if (chosen !== undefined && view && view.id !== chosen) {
-      useToasts.getState().push({ tone: "warn", title: `고른 보기가 없어져 ‘${visible(view.name)}’를 보입니다.` });
-      choose(view.id);
-    }
-  }, [view, chosen, choose]);
+  // Only the tabs survive a cold read. Rows and counts belong to their own answers.
+  const [previous, setPrevious] = useState<View[]>([]);
+  const views = answer?.definition?.views;
+  useLayoutEffect(() => {
+    if (views) setPrevious(views);
+  }, [views]);
   if (error?.code === "notes.not_found") return <div>노트가 저장되면 데이터베이스가 보입니다.</div>;
   const showError = error && state === "ready" && error.code !== "connection_lost";
   const fields = answer?.definition?.fields ?? [];
   const columns = view?.columns.flatMap((key) => fields.filter((field) => field.key === key)) ?? [];
   return (
     <div className={s.block} aria-busy={loading}>
+      {(view || (!answer && previous.length > 0)) && (
+        <ViewTabs views={views ?? previous} active={view?.id ?? chosen} answer={answer} onSelect={choose} />
+      )}
       {showError && (
         <div role="alert">
           {loaded && <div>최신 내용을 읽지 못했습니다. 앞서 읽은 값을 보입니다.</div>}
@@ -81,25 +87,22 @@ function Database(props: Props) {
         answer &&
         loaded &&
         (view ? (
-          <>
-            <ViewTabs answer={answer} view={view} onSelect={choose} />
-            {answer.total === 0 ? (
-              <div>행이 없습니다.</div>
-            ) : answer.count === 0 ? (
-              <div>필터에 맞는 행이 없습니다. 전체 {answer.total}개.</div>
-            ) : (
-              <TableView
-                key={view.id}
-                view={view.id}
-                fields={columns}
-                groups={loaded.groups}
-                more={(option) => {
-                  if (!error && !loading) more(option);
-                }}
-                onOpen={props.onOpen}
-              />
-            )}
-          </>
+          answer.total === 0 ? (
+            <div>행이 없습니다.</div>
+          ) : answer.count === 0 ? (
+            <div>필터에 맞는 행이 없습니다. 전체 {answer.total}개.</div>
+          ) : (
+            <TableView
+              key={view.id}
+              view={view.id}
+              fields={columns}
+              groups={loaded.groups}
+              more={(option) => {
+                if (!error && !loading) more(option);
+              }}
+              onOpen={props.onOpen}
+            />
+          )
         ) : (
           <div>보기가 없습니다.</div>
         ))

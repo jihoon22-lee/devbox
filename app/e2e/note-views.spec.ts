@@ -595,3 +595,44 @@ test("a database follows the files in the reading view without writing them", as
   await expect(reading(page)).toContainText("본문 b");
   expect(hashes()).toEqual(before);
 });
+
+test("a pointer transfer inside a database keeps the pending drawing until focus leaves", async ({ page, stack }) => {
+  const definition = readFileSync(resolve("../crates/notes/tests/fixtures/default-definition.txt"), "utf8");
+  const source = (task: string) => `- [ ] ${task}\n\n~~~devbox-db\n${definition}~~~\n`;
+  write(stack, "보기.md", source("앞의 일"));
+  await open(page, stack, "보기.md");
+  await choose(page, "읽기");
+  const read = reading(page);
+  const preview = read.locator("[data-preview]");
+  const first = read.getByRole("tab", { name: "전체" });
+  const second = read.getByRole("tab", { name: "상태별" });
+  await first.click();
+  await expect(first).toBeFocused();
+  const old = read.getByRole("checkbox", { name: "앞의 일" });
+  await expect(old).toBeEnabled();
+  const changes = await preview.evaluateHandle((root) => {
+    const state = { count: 0 };
+    const observer = new MutationObserver((records) => {
+      for (const record of records)
+        if ([...record.addedNodes].some((node) => node instanceof HTMLUListElement)) state.count++;
+    });
+    observer.observe(root, { childList: true });
+    return { state, observer };
+  });
+  write(stack, "보기.md", source("바뀐 일"));
+  await expect(preview).toHaveAttribute("aria-busy", "true");
+  await expect(old).toBeDisabled();
+  await second.click();
+  await expect(second).toBeFocused();
+  await expect(second).toHaveAttribute("aria-selected", "true");
+  await expect(old).toBeDisabled();
+  await read.focus();
+  await expect(read.getByRole("checkbox", { name: "바뀐 일" })).toBeEnabled();
+  await frames(page);
+  expect(
+    await changes.evaluate(({ state, observer }) => {
+      observer.disconnect();
+      return state.count;
+    }),
+  ).toBe(1);
+});

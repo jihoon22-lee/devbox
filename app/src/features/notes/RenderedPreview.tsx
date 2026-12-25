@@ -2,7 +2,7 @@ import { type KeyboardEvent, type MouseEvent, type Ref, useLayoutEffect, useRef 
 import type { RenderedNote } from "../../rpc/gen/rpc";
 import { openExternal } from "../../shell/external";
 import c from "./callouts.module.css";
-import { type DatabaseSlot, placeDatabase } from "./database/slot";
+import { afterHostFocus, type DatabaseSlot, placeDatabase } from "./database/slot";
 import { drawDiagram } from "./diagram";
 import { dressCallouts, foldCallout } from "./dressCallouts";
 import type { NoteLink } from "./linkTarget";
@@ -79,25 +79,26 @@ export function RenderedPreview({
     },
     [],
   );
+  const installed = useRef<RenderedNote | undefined>(undefined);
   const off = locked !== undefined || !onTask;
   const setBoxes = useRef(() => {});
   useLayoutEffect(() => {
     setBoxes.current = () => {
       for (const box of host.current?.querySelectorAll<HTMLInputElement>("input[data-task]") ?? []) {
         if (box.closest("[data-database-host]")) continue;
-        box.disabled = off;
+        box.disabled = off || installed.current !== result;
         box.title = locked ?? "";
       }
     };
     setBoxes.current();
-  }, [off, locked]);
+  }, [off, locked, result]);
   useLayoutEffect(() => {
     const el = host.current;
     if (!el) return;
     let live = true;
     const draw = () => {
-      if (!live || el.querySelector("[data-database-host]")?.contains(document.activeElement)) return;
-      el.removeEventListener("focusout", leave);
+      el.removeAttribute("aria-busy");
+      installed.current = undefined;
       release.current?.();
       release.current = undefined;
       if (!result) {
@@ -108,18 +109,18 @@ export function RenderedPreview({
       const blocks = liftMarks(content);
       if (callouts) dressCallouts(content);
       el.replaceChildren(content);
+      installed.current = result;
       if (database) release.current = placeDatabase(el, blocks, database, besideEditor);
       drawn.current?.(blocks);
       setBoxes.current();
       void drawMermaid(el, result.mermaid, () => live);
     };
-    // focusout precedes focusin. A move to another cell must leave this drawing intact.
-    const leave = () => queueMicrotask(draw);
-    el.addEventListener("focusout", leave);
-    draw();
+    const placed = el.querySelector<HTMLElement>("[data-database-host]");
+    if (placed?.contains(document.activeElement) && installed.current !== result) el.setAttribute("aria-busy", "true");
+    const cancel = afterHostFocus(placed ?? undefined, draw);
     return () => {
       live = false;
-      el.removeEventListener("focusout", leave);
+      cancel();
     };
   }, [result, callouts, database, besideEditor]);
   const follow = (link: Element) => {
@@ -141,7 +142,14 @@ export function RenderedPreview({
     const box = event.target as HTMLInputElement;
     if (box.closest("[data-database-host]")) return;
     if (box.matches("input[data-task]")) {
-      if (!onTask?.(Number(box.dataset.task), box.checked)) event.preventDefault();
+      if (
+        off ||
+        !result ||
+        installed.current !== result ||
+        !host.current?.contains(box) ||
+        !onTask?.(Number(box.dataset.task), box.checked)
+      )
+        event.preventDefault();
       return;
     }
     const button = (event.target as Element).closest?.<HTMLElement>("[data-callout-title] > button");

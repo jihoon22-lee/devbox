@@ -39,7 +39,7 @@ export function TableView({ view, fields, groups, more, onOpen }: Props) {
   const count = groups.reduce((sum, g) => sum + g.count, 0);
   const columns = useMemo(() => [undefined, ...fields], [fields]);
   const [picked, pick] = useState<Selection>();
-  const focus = useRef(false);
+  const focus = useRef<HTMLElement | null>(null);
   const end = useRef(false);
   const found = picked ? rows.findIndex((row) => rowKey(row) === picked.id) : -1;
   const index = found < 0 ? Math.min(picked?.index ?? 0, rows.length - 1) : found;
@@ -47,7 +47,9 @@ export function TableView({ view, fields, groups, more, onOpen }: Props) {
     0,
     columns.findIndex((field) => (field?.key ?? "title") === picked?.key),
   );
-  const current = rows[index];
+  // The previous position is not a substitute while the ID could be on a later page.
+  const unresolved = !!picked && found < 0 && groups.some((group) => group.more);
+  const current = unresolved ? undefined : rows[index];
   const id = current && rowKey(current);
   const key = columns[col]?.key ?? "title";
   // Remember the last actual place as well as the identity, even before the first key press.
@@ -76,7 +78,7 @@ export function TableView({ view, fields, groups, more, onOpen }: Props) {
     let through = 0;
     for (const group of groups) {
       through += group.rows.length;
-      if (group.more && (end.current || last >= through - 20)) {
+      if (group.more && (unresolved || end.current || last >= through - 20)) {
         more(group.option);
         return;
       }
@@ -86,7 +88,7 @@ export function TableView({ view, fields, groups, more, onOpen }: Props) {
       const final = rows.length - 1;
       pick({ id: rowKey(rows[final]!), index: final, key: columns.at(-1)?.key ?? "title" });
     }
-  }, [groups, rows, last, more, columns]);
+  }, [groups, rows, last, more, columns, unresolved]);
 
   useLayoutEffect(() => {
     const box = root.current!;
@@ -99,12 +101,20 @@ export function TableView({ view, fields, groups, more, onOpen }: Props) {
     host?.addEventListener("db-placed", restore);
     return () => host?.removeEventListener("db-placed", restore);
   }, [saved]);
-  // Keep the focused row mounted, even when its new place is outside the previous window.
+  // A refreshed cell can lose its focused button without changing either coordinate.
+  useLayoutEffect(() => {
+    const box = root.current!;
+    if (!focus.current) return;
+    const active = document.activeElement;
+    if (active !== document.body && !box.contains(active)) return;
+    if (active === document.body && focus.current.isConnected) return;
+    const target = unresolved ? box : box.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (target && !target.contains(active)) target.focus({ preventScroll: true });
+  });
   useLayoutEffect(() => {
     const box = root.current!;
     const cell = box.querySelector<HTMLElement>('[aria-selected="true"]');
     if (id === undefined || !focus.current || !cell) return;
-    if (!cell.contains(document.activeElement)) cell.focus({ preventScroll: true });
     const top = index * HEIGHT;
     if (top < box.scrollTop) box.scrollTop = top;
     else if (top + 2 * HEIGHT > box.scrollTop + box.clientHeight) box.scrollTop = top + 2 * HEIGHT - box.clientHeight;
@@ -119,9 +129,13 @@ export function TableView({ view, fields, groups, more, onOpen }: Props) {
       !event.currentTarget.contains(event.target as Node) ||
       event.nativeEvent.isComposing ||
       event.keyCode === 229 ||
-      !current
+      !rows.length
     )
       return;
+    if (unresolved && event.key === "Enter") {
+      event.preventDefault();
+      return;
+    }
     const page = Math.max(1, Math.floor(event.currentTarget.clientHeight / HEIGHT) - 1);
     let i = index,
       c = col;
@@ -183,13 +197,21 @@ export function TableView({ view, fields, groups, more, onOpen }: Props) {
       aria-rowcount={count + 1}
       aria-colcount={columns.length}
       className={s.grid}
+      tabIndex={unresolved ? 0 : undefined}
       onKeyDown={move}
-      onFocus={() => {
-        focus.current = true;
+      onFocus={(e) => {
+        focus.current = e.target;
       }}
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) {
-          focus.current = false;
+        const box = e.currentTarget;
+        const leave = () => {
+          if (box.contains(document.activeElement)) return;
+          focus.current = null;
+          end.current = false;
+        };
+        if (!e.relatedTarget) queueMicrotask(leave);
+        else if (!box.contains(e.relatedTarget)) {
+          focus.current = null;
           end.current = false;
         }
       }}
@@ -222,7 +244,7 @@ export function TableView({ view, fields, groups, more, onOpen }: Props) {
               style={{ top: item.start, gridTemplateColumns: tracks }}
             >
               {columns.map((field, n) => {
-                const selected = item.index === index && n === col;
+                const selected = !unresolved && item.index === index && n === col;
                 const name = field?.key ?? "title";
                 return (
                   <div
