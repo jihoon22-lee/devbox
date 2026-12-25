@@ -11,6 +11,7 @@ pub mod chat;
 pub mod claude;
 pub mod codex;
 pub mod hosts;
+pub mod outside;
 pub mod private;
 pub mod rpc;
 pub mod runtime;

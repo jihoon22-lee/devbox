@@ -4,6 +4,7 @@ use super::requests::shown_changes;
 use super::wire::{self, ToolCall};
 use super::{OpenItem, Session};
 use crate::adapter::diff::whole;
+use crate::adapter::importing::over;
 use crate::adapter::{Event, ItemUpdate, Step};
 use crate::model::text::{Cleaner, clean, patch, short_id, visible};
 use crate::model::{
@@ -178,6 +179,21 @@ fn body(kind: &str, item: &RawValue, completed: bool) -> Option<(ChatItemBody, C
         _ => ChatItemBody::Hidden { name: kind.into() },
     };
     Some((body, cleaner))
+}
+
+/// An item of a thread that is only read. An instruction of ours is one here too: this
+/// conversation has no other sign of it.
+pub(super) fn past(raw: &RawValue) -> Option<ChatItemBody> {
+    let head: wire::ItemHead = wire::read(raw)?;
+    if head.kind == "userMessage" {
+        let said: wire::UserMessage = wire::read(raw)?;
+        return Some(ChatItemBody::User {
+            text: clean(&texts(&said.content)),
+            instruction: None,
+        });
+    }
+    let (body, _) = body(&head.kind, raw, true)?;
+    Some(over(body))
 }
 
 impl Session {

@@ -4,6 +4,7 @@ pub mod command_path;
 mod error;
 mod history;
 pub mod hooks;
+mod import;
 pub mod model;
 mod past;
 pub mod plan;
@@ -32,6 +33,10 @@ pub use history::{
     DeleteHistory, DeletedHistory, DeletedIds, GetDeleted, GetHistory, GetKeep, HistoryEntry,
     HistoryFound, HistoryKeep, HistoryPage, HistoryPart, HistoryPlace, KeptHistory, KeptReason,
     SetKeep,
+};
+pub use import::{
+    GetImportCandidates, ImportCandidate, ImportCandidates, ImportRefusal, ImportSession,
+    ImportedSession,
 };
 pub use in_use::{FolderUser, FolderUserKind, UsedFolder};
 pub use lifecycle::KnownTasks;
@@ -85,6 +90,8 @@ method!(pub AgentsHistoryKeepSet = "agents.history_keep_set", mutation(always), 
 method!(pub AgentsCreate = "agents.create", mutation, CreateAgentTask => AgentTask, AgentsError);
 method!(pub AgentsStart = "agents.start", mutation, StartAgentTask => AgentTask, AgentsError);
 method!(pub AgentsPast = "agents.past", query, GetAgent => PastTask, AgentsError);
+method!(pub AgentsImportCandidates = "agents.import_candidates", query, GetImportCandidates => ImportCandidates, AgentsError);
+method!(pub AgentsImportSession = "agents.import_session", mutation, ImportSession => ImportedSession, AgentsError);
 method!(pub AgentsListMethod = "agents.list", query, ListAgents => AgentsList, AgentsError);
 method!(pub AgentsGet = "agents.get", query, GetAgent => AgentTask, AgentsError);
 method!(pub AgentsProfiles = "agents.profiles", query, devbox_protocol::system::PingParams => AgentProfiles, AgentsError);
@@ -142,6 +149,8 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsCreate>();
     e.method::<AgentsStart>();
     e.method::<AgentsPast>();
+    e.method::<AgentsImportCandidates>();
+    e.method::<AgentsImportSession>();
     e.method::<AgentsListMethod>();
     e.method::<AgentsGet>();
     e.method::<AgentsProfiles>();

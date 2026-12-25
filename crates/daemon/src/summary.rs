@@ -176,6 +176,7 @@ fn how(how: Option<CloseHow>) -> &'static str {
         Some(CloseHow::Discarded) => "폐기",
         Some(CloseHow::Archived) => "목록에서 정리",
         Some(CloseHow::Ended) => "끝냄",
+        Some(CloseHow::Imported) => "가져옴",
         None => "닫힘",
     }
 }
@@ -242,7 +243,8 @@ pub(super) async fn compose(src: &impl SummarySources, day: &Day, now_ms: i64) -
         .closed_tasks(hours)
         .await?
         .into_iter()
-        .filter(|t| day.contains(t.closed_ms))
+        // An imported conversation was no work here, whenever it was held.
+        .filter(|t| day.contains(t.closed_ms) && t.how != Some(CloseHow::Imported))
         .collect();
     tasks.sort_by_key(|t| t.closed_ms);
     let mut open_tasks: Vec<OpenTask> = if day.contains(now_ms) {

@@ -248,6 +248,8 @@ mod launch_tests;
 #[cfg(test)]
 mod next_tests;
 #[cfg(test)]
+mod probe_past_tests;
+#[cfg(test)]
 mod probe_tests;
 #[cfg(test)]
 mod procs_tests;

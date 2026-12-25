@@ -352,7 +352,11 @@ impl AgentsService {
     }
 
     /// The task `request_id` already made, as it is now.
-    async fn requested(&self, request_id: &str, hash: &str) -> Result<Option<AgentTask>> {
+    pub(crate) async fn requested(
+        &self,
+        request_id: &str,
+        hash: &str,
+    ) -> Result<Option<AgentTask>> {
         let id = request_id.to_owned();
         let found = self
             .db

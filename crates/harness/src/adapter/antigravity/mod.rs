@@ -9,12 +9,13 @@ mod trust_tests;
 pub use trust::files as trust_files;
 
 use crate::adapter::acp::{
-    self, Asked, Call, ErrorReply, Holds, Initialized, NotTaken, Part, Probing, Remark, Session,
-    SessionReply, listed_model,
+    self, Asked, Call, ErrorReply, Holds, Initialized, Lists, NotTaken, Part, Probing, Reading,
+    Remark, Session, SessionReply, listed_model,
 };
 use crate::adapter::{
     Adapter, ChatFeatures, Conversation, FailReason, FolderSettings, IgnoredOption, ImageForm,
-    Open, Place, Probe, Saved, Support, SupportItem, Tool, TrustFiles, same_id, same_talk,
+    Importing, Open, PastAsk, PastReader, Place, Probe, Saved, Support, SupportItem, Tool,
+    TrustFiles, same_id, same_talk,
 };
 use crate::model::{Applies, ChatModel, PermissionChoice, ReportedPermission, SettingKey};
 use serde_json::value::RawValue;
@@ -240,6 +241,17 @@ impl Tool for Antigravity {
     fn probe(&self, client: &str) -> (Vec<String>, Box<dyn Probe>) {
         let arguments = self.arguments(&Open::default());
         (arguments, Box::new(Probing::new(&Antigravity, client)))
+    }
+
+    /// Loading a conversation marks what another program does in it as stopped.
+    fn importing(&self) -> Importing {
+        Importing::List { alone: true }
+    }
+
+    fn read_past(&self, ask: PastAsk) -> Option<(Vec<String>, Box<dyn PastReader>)> {
+        let arguments = self.arguments(&Open::default());
+        let reading = Reading::new(&Antigravity, ask, Lists::All);
+        Some((arguments, Box::new(reading)))
     }
 
     fn ignored(&self, words: &[String]) -> Vec<IgnoredOption> {

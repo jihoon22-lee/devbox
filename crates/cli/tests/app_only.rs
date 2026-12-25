@@ -98,6 +98,10 @@ async fn only_the_app_searches_and_deletes_past_tasks() {
     let words = json!({"text":"past"});
     let ids = json!({"ids":["past"]});
     let one = json!({"id":"past"});
+    let outside = json!({"profile":"pi","folder":"/"});
+    let take = json!({
+        "requestId":"r","profile":"pi","folder":"/","conversation":"c","projectId":null
+    });
     let days = json!({"days":30});
     let moves = json!({"id":"past","generation":1,"stopRunning":false});
     let set = json!({"days":30,"expect":null,"count":0});
@@ -110,6 +114,8 @@ async fn only_the_app_searches_and_deletes_past_tasks() {
             ("agents.past", &one),
             ("agents.turn_changes", &one),
             ("agents.to_terminal", &moves),
+            ("agents.import_candidates", &outside),
+            ("agents.import_session", &take),
             ("agents.history_delete", &ids),
             ("agents.deleted", &ids),
             ("agents.history_keep", &days),
@@ -140,6 +146,23 @@ async fn only_the_app_searches_and_deletes_past_tasks() {
         panic!("{reply:?}");
     };
     assert_eq!(error.code, "agents.not_found");
+    let reply = renderer(&d, "agents.import_candidates", outside).await;
+    let ServerMessage::Response {
+        result: Some(no), ..
+    } = &reply
+    else {
+        panic!("{reply:?}");
+    };
+    let no: Value = serde_json::from_str(no.get()).expect("answer");
+    assert_eq!(no, json!({"state":"no","reason":"changes"}));
+    let reply = renderer(&d, "agents.import_session", take).await;
+    let ServerMessage::Response {
+        error: Some(error), ..
+    } = &reply
+    else {
+        panic!("{reply:?}");
+    };
+    assert_eq!(error.code, "agents.import_refused");
     let reply = renderer(&d, "agents.history_delete", ids).await;
     let ServerMessage::Response {
         result: Some(answer),

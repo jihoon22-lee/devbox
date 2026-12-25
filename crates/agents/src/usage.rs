@@ -243,10 +243,7 @@ pub(crate) fn safe_file(path: &Path) -> bool {
         .all(|p| std::fs::symlink_metadata(p).is_ok_and(|m| !m.file_type().is_symlink()))
 }
 fn claude_project_dir(home: &Path, cwd: &str) -> PathBuf {
-    let name: String = cwd
-        .chars()
-        .map(|b| if b.is_ascii_alphanumeric() { b } else { '-' })
-        .collect();
+    let name = devbox_harness::adapter::claude::past::project_name(cwd);
     home.join(".claude/projects").join(name)
 }
 // The CLI's directory escaping has changed across versions. Probe only the

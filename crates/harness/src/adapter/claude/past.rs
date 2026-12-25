@@ -3,9 +3,10 @@
 
 use super::config_folder;
 use crate::adapter::checkout::{is_file, present};
-use crate::adapter::{Conversation, Kept, Open, Place};
+use crate::adapter::{Conversation, Kept, Open, PastRefusal, Place};
 use serde::Deserialize;
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -36,6 +37,35 @@ pub fn kept(conversation: &Conversation, place: &Place<'_>) -> Kept {
         (Some(file), _) => Kept::Yes(Some(file)),
         (None, Ok(())) => Kept::Gone,
         (None, Err(_)) => Kept::Unknown,
+    }
+}
+
+/// The name of the folder in which Claude Code keeps the histories of the work folder `folder`,
+/// a real path. `/a-b` and `/a/b` have the same one.
+pub fn project_name(folder: &str) -> String {
+    folder
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+/// Whether the conversation `id` was held in the folder of `place`: the tool itself would open it
+/// in any other. Only looks where its history is.
+pub fn linked(id: &str, place: &Place<'_>) -> Result<(), PastRefusal> {
+    let name = place.folder.to_str().map(project_name);
+    let name = name.ok_or(PastRefusal::Failed)?;
+    let (mut found, mut here) = (false, false);
+    let looked = histories(id, place, |file| {
+        found = true;
+        let project = file.parent().and_then(Path::file_name);
+        here |= project == Some(OsStr::new(&name));
+        Ok(())
+    });
+    match looked {
+        _ if here => Ok(()),
+        Err(_) => Err(PastRefusal::Failed),
+        Ok(()) if found => Err(PastRefusal::OtherFolder),
+        Ok(()) => Err(PastRefusal::NotFound),
     }
 }
 
@@ -94,7 +124,8 @@ fn histories(
     Ok(())
 }
 
-fn is_uuid(id: &str) -> bool {
+/// Whether this is a whole ID.
+pub fn is_uuid(id: &str) -> bool {
     id.len() == 36
         && id.bytes().enumerate().all(|(at, byte)| match at {
             8 | 13 | 18 | 23 => byte == b'-',

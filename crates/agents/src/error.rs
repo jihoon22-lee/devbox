@@ -22,6 +22,8 @@ domain_error! {
         // The conversation began outside of Devbox, so the user has to say that no other program
         // has it open.
         ConfirmAlone {} = "agents.confirm_alone",
+        // A conversation that began outside of Devbox is not taken over.
+        ImportRefused { reason: crate::import::ImportRefusal } = "agents.import_refused",
         SlugExhausted = "agents.slug_exhausted",
         // The folder cannot be opened and entered. `path` is as it was given.
         FolderInvalid { path: String } = "agents.folder_invalid",

@@ -1,12 +1,14 @@
 //! Asks one installed tool what it can do. Nothing the tool writes is logged, and nothing of its
 //! process group is left. What it started in a session of its own ends by itself: the daemon of
 //! omp about three seconds later, apart from the one of the user's conversations.
+//!
+//! The conversations of a tool are read the same way, with the limits of [`READ`].
 
 use super::command::{ToolLine, with};
 use crate::bounded::{self, Group};
 use devbox_core::log::place_only;
 use devbox_harness::{
-    adapter::{Probe, ProbeInput, ProbeStep, Probed},
+    adapter::{PastFound, PastReader, PastRefusal, PastStep, Probe, ProbeInput, ProbeStep, Probed},
     client::own_uid,
     host,
     model::text::clean,
@@ -17,6 +19,7 @@ use std::{
     io::ErrorKind,
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::Path,
+    pin::Pin,
     process::Stdio,
     sync::{Arc, Mutex},
     time::Duration,
@@ -39,6 +42,20 @@ const FILES_OUTPUT: usize = 64 * 1024;
 const MAX_FILE: u64 = 8 * 1024 * 1024;
 const MAX_OUTPUT: usize = 1024 * 1024;
 
+/// What reading conversations may take. Beyond it nothing of them is taken over.
+pub(super) struct ReadLimits {
+    pub(super) time: Duration,
+    /// Of everything the tool writes.
+    pub(super) bytes: usize,
+    pub(super) line: usize,
+}
+
+pub(super) const READ: ReadLimits = ReadLimits {
+    time: Duration::from_secs(30),
+    bytes: 32 * 1024 * 1024,
+    line: 16 * 1024 * 1024,
+};
+
 /// One probe within `limit`. `line` is the profile's tool without our arguments, since what a
 /// probe runs a second time takes others than the `arguments` of the first. `folder` is Devbox's
 /// own one for this and is made when it is not there.
@@ -53,12 +70,6 @@ pub(super) async fn run_until(
 ) -> Probed {
     let mut stop = std::pin::pin!(stop);
     let deadline = Instant::now() + limit;
-    // A stop that came already starts nothing.
-    tokio::select! {
-        biased;
-        () = &mut stop => return failed(String::new()),
-        () = std::future::ready(()) => {}
-    }
     let Ok(cwd) = prepare(folder) else {
         return failed(String::new());
     };
@@ -68,8 +79,7 @@ pub(super) async fn run_until(
         // The probe's daemon can outlive the tool. Its address stays outside the temporary cwd.
         variables: probe.variables(folder),
     };
-    let tool = Running::start(shell.command(arguments));
-    let Some(mut tool) = tool else {
+    let Some(mut tool) = shell.begin(arguments, Line::default(), stop.as_mut()).await else {
         return failed(String::new());
     };
     let probed = tokio::select! {
@@ -78,6 +88,29 @@ pub(super) async fn run_until(
     };
     tool.end().await;
     probed
+}
+
+/// Reads conversations of a tool. What goes wrong here says nothing about them: `Failed`.
+pub(super) async fn read_past(
+    shell: Shell<'_>,
+    arguments: &[String],
+    mut reader: Box<dyn PastReader>,
+    limits: ReadLimits,
+    stop: impl Future<Output = ()>,
+) -> Result<PastFound, PastRefusal> {
+    let mut stop = std::pin::pin!(stop);
+    let deadline = Instant::now() + limits.time;
+    let cwd = prepare(shell.folder).map_err(|_| PastRefusal::Failed)?;
+    let shell = Shell { folder: cwd.path(), ..shell };
+    let output = Line::limited(limits.line, limits.bytes);
+    let tool = shell.begin(arguments, output, stop.as_mut()).await;
+    let mut tool = tool.ok_or(PastRefusal::Failed)?;
+    let read = tokio::select! {
+        read = tool.read(reader.as_mut(), deadline) => read,
+        () = &mut stop => Err(PastRefusal::Failed),
+    };
+    tool.end().await;
+    read
 }
 
 #[cfg(test)]
@@ -187,7 +220,22 @@ pub(super) struct Shell<'a> {
     pub(super) variables: Vec<(&'static str, OsString)>,
 }
 
-impl Shell<'_> {
+impl<'a> Shell<'a> {
+    pub(super) fn of(
+        line: &'a ToolLine,
+        folder: &'a Path,
+        variables: Vec<(&'static str, String)>,
+    ) -> Self {
+        let variables = variables.into_iter();
+        Self {
+            line,
+            folder,
+            variables: variables
+                .map(|(name, value)| (name, value.into()))
+                .collect(),
+        }
+    }
+
     pub(super) fn command(&self, arguments: &[String]) -> Command {
         let mut command = host::command(&with(&self.line.tool, arguments));
         command.current_dir(self.folder);
@@ -199,6 +247,21 @@ impl Shell<'_> {
             command.env("PATH", path);
         }
         command
+    }
+
+    /// The first process of a probe. A `stop` that came already starts nothing.
+    async fn begin(
+        &self,
+        arguments: &[String],
+        output: Line,
+        stop: Pin<&mut impl Future<Output = ()>>,
+    ) -> Option<Running> {
+        tokio::select! {
+            biased;
+            () = stop => return None,
+            () = std::future::ready(()) => {}
+        }
+        Running::start(self.command(arguments), output)
     }
 
     /// Runs the command with the path of a new folder as its last argument and reads the files
@@ -300,7 +363,7 @@ struct Running {
 }
 
 impl Running {
-    fn start(mut command: Command) -> Option<Self> {
+    fn start(mut command: Command, output: Line) -> Option<Self> {
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -328,7 +391,7 @@ impl Running {
             group,
             stdin,
             stdout,
-            line: Line::default(),
+            line: output,
             complaint,
             complaining,
             exited: false,
@@ -379,6 +442,41 @@ impl Running {
         }
     }
 
+    async fn read(
+        &mut self,
+        reader: &mut dyn PastReader,
+        deadline: Instant,
+    ) -> Result<PastFound, PastRefusal> {
+        let step_of = |reader: &mut dyn PastReader, input: ProbeInput<'_>| {
+            // As for a probe: a panic's text could quote a conversation.
+            let _place = place_only();
+            reader.step(input)
+        };
+        let mut step = step_of(reader, ProbeInput::Started);
+        loop {
+            let lines = match step {
+                PastStep::Done(read) => return read,
+                PastStep::Write(lines) => lines,
+            };
+            let next = async {
+                self.write(lines).await;
+                self.next_line().await
+            };
+            let line = match timeout_at(deadline, next).await {
+                Ok(line) if Instant::now() < deadline => line,
+                _ => return Err(PastRefusal::Failed),
+            };
+            step = match line {
+                Some(line) => step_of(reader, ProbeInput::Line(&line)),
+                None if self.line.over => return Err(PastRefusal::Failed),
+                None => match step_of(reader, ProbeInput::Ended { stderr: "" }) {
+                    PastStep::Done(read) => return read,
+                    PastStep::Write(_) => return Err(PastRefusal::Failed),
+                },
+            };
+        }
+    }
+
     /// A tool that no longer reads shows it by ending, so a failed write says nothing.
     async fn write(&mut self, lines: Vec<String>) {
         let Some(stdin) = &mut self.stdin else {
@@ -396,7 +494,7 @@ impl Running {
             tokio::select! {
                 biased;
                 line = self.line.read(&mut self.stdout) => {
-                    if line.is_some() {
+                    if line.is_some() || self.line.over {
                         return line;
                     }
                     let _ = self.child.wait().await;
@@ -447,16 +545,40 @@ impl Running {
 }
 
 /// A line of the standard output as far as it was read.
-#[derive(Default)]
 struct Line {
     bytes: Vec<u8>,
     /// Over the limit: the whole of it is dropped.
     long: bool,
+    max: usize,
+    /// How much may still come, for an output that is either read whole or not at all.
+    left: Option<usize>,
+    /// More came than may.
+    over: bool,
+}
+
+impl Default for Line {
+    fn default() -> Self {
+        Self {
+            bytes: Vec::new(),
+            long: false,
+            max: MAX_LINE,
+            left: None,
+            over: false,
+        }
+    }
 }
 
 impl Line {
-    /// The next line without its line feed, `None` at the end. Nothing is lost when the call is
-    /// given up.
+    fn limited(max: usize, all: usize) -> Self {
+        Self {
+            max,
+            left: Some(all),
+            ..Self::default()
+        }
+    }
+
+    /// The next line without its line feed, `None` at the end and once it is `over`. Nothing is
+    /// lost when the call is given up.
     async fn read(&mut self, from: &mut (impl AsyncBufRead + Unpin)) -> Option<Vec<u8>> {
         loop {
             let buffer = from.fill_buf().await.ok()?;
@@ -468,13 +590,20 @@ impl Line {
             let part = &buffer[..end.unwrap_or(buffer.len())];
             if !self.long {
                 self.bytes.extend_from_slice(part);
-                if self.bytes.len() > MAX_LINE {
+                if self.bytes.len() > self.max {
                     self.long = true;
                     self.bytes = Vec::new();
                 }
             }
             let used = end.map_or(buffer.len(), |end| end + 1);
             from.consume(used);
+            if let Some(left) = &mut self.left {
+                self.over |= self.long || *left < used;
+                *left = left.saturating_sub(used);
+                if self.over {
+                    return None;
+                }
+            }
             if end.is_some() && !std::mem::take(&mut self.long) {
                 return Some(std::mem::take(&mut self.bytes));
             }

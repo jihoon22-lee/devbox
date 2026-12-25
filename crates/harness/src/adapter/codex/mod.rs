@@ -4,6 +4,7 @@ mod config;
 mod incoming;
 mod items;
 mod open;
+mod past;
 mod probe;
 mod recover;
 mod requests;
@@ -15,6 +16,8 @@ mod work;
 
 #[cfg(test)]
 mod open_tests;
+#[cfg(test)]
+mod past_tests;
 #[cfg(test)]
 mod probe_tests;
 #[cfg(test)]
@@ -30,8 +33,8 @@ mod turn_tests;
 
 use super::{
     Adapter, ChatFeatures, Command, Conversation, Event, FolderSettings, IgnoredOption, ImageForm,
-    Input, Open, OpenFailure, Place, Probe, ProcessStep, Saved, Step, Stream, Support, SupportItem,
-    Tool, TrustFiles, WriteKind, Writes, same_id, same_talk,
+    Importing, Input, Open, OpenFailure, PastAsk, PastReader, Place, Probe, ProcessStep, Saved,
+    Step, Stream, Support, SupportItem, Tool, TrustFiles, WriteKind, Writes, same_id, same_talk,
 };
 use crate::model::text::{Cleaner, clean, cut_end};
 use crate::model::{Applies, PermissionChoice, SettingKey};
@@ -86,6 +89,15 @@ impl Tool for Codex {
     fn probe(&self, client: &str) -> (Vec<String>, Box<dyn Probe>) {
         let probing = probe::Probing::new(client);
         (vec!["app-server".into()], Box::new(probing))
+    }
+
+    fn importing(&self) -> Importing {
+        Importing::List { alone: false }
+    }
+
+    fn read_past(&self, ask: PastAsk) -> Option<(Vec<String>, Box<dyn PastReader>)> {
+        let reading = past::Reading::new(ask);
+        Some((vec!["app-server".into()], Box::new(reading)))
     }
 
     fn ignored(&self, words: &[String]) -> Vec<IgnoredOption> {

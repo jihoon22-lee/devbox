@@ -20,6 +20,7 @@ mod event;
 mod family;
 mod features;
 mod found;
+mod importing;
 pub mod omp;
 pub mod opencode;
 mod opening;
@@ -36,6 +37,7 @@ pub use crate::wire::Stream;
 pub use event::*;
 pub use family::*;
 pub use features::{ChatFeatures, ChatWork};
+pub use importing::*;
 pub use opening::*;
 pub use probe::*;
 pub use writes::*;
@@ -177,6 +179,17 @@ pub trait Tool: Sync {
     /// `session`.
     #[allow(clippy::wrong_self_convention)] // It makes no tool: the counterpart of `cli_id`.
     fn from_cli(&self, _session: &str, _stored: &Conversation) -> Option<Conversation> {
+        None
+    }
+    /// How a conversation that was made outside Devbox is taken in.
+    fn importing(&self) -> Importing {
+        Importing::Changes
+    }
+    /// The arguments to append to the profile's command, and what reads the conversations through
+    /// it. `None` unless [`Tool::importing`] is `List`. The tool may run what the settings files of
+    /// the folder name, as when it is opened there: it is started with [`Tool::environment`] and
+    /// without them, or not at all.
+    fn read_past(&self, _ask: PastAsk) -> Option<(Vec<String>, Box<dyn PastReader>)> {
         None
     }
 }

@@ -2,8 +2,8 @@
 
 use super::{Claude, Session, State, VERSION, open, past, probe, trust};
 use crate::adapter::{
-    Adapter, ChatFeatures, Conversation, FolderSettings, IgnoredOption, ImageForm, Kept, Open,
-    Place, Probe, Saved, Support, SupportItem, Tool, TrustFiles, same_id, same_talk,
+    Adapter, ChatFeatures, Conversation, FolderSettings, IgnoredOption, ImageForm, Importing, Kept,
+    Open, Place, Probe, Saved, Support, SupportItem, Tool, TrustFiles, same_id, same_talk,
 };
 use crate::model::{Applies, PermissionChoice, SettingKey};
 use std::io;
@@ -81,6 +81,11 @@ impl Tool for Claude {
 
     fn from_cli(&self, session: &str, stored: &Conversation) -> Option<Conversation> {
         same_talk(session, stored)
+    }
+
+    /// Its histories have no list that a program can ask for.
+    fn importing(&self) -> Importing {
+        Importing::ById
     }
 
     fn arguments(&self, open: &Open) -> Vec<String> {

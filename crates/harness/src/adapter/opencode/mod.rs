@@ -19,14 +19,14 @@ pub use environment::environment;
 pub use trust::{MOVED, check_locations, files as trust_files};
 
 use crate::adapter::acp::{
-    self, Asked, AvailableCommand, Call, Child, ErrorReply, Holds, Initialized, NotTaken, Part,
-    Probing, Remark, Retry, SIGN_IN, Session, Steering, listed_model,
+    self, Asked, AvailableCommand, Call, Child, ErrorReply, Holds, Initialized, Lists, NotTaken,
+    Part, Probing, Reading, Remark, Retry, SIGN_IN, Session, Steering, listed_model,
 };
 use crate::adapter::checkout::{Seen, seen};
 use crate::adapter::{
     Adapter, ChatFeatures, Conversation, FailReason, FolderSettings, Helper, IgnoredOption,
-    ImageForm, Open, Place, Probe, Saved, Support, SupportItem, Tool, TrustFiles, same_id,
-    same_talk,
+    ImageForm, Importing, Open, PastAsk, PastReader, Place, Probe, Saved, Support, SupportItem,
+    Tool, TrustFiles, same_id, same_talk,
 };
 use crate::model::{Applies, ChatModel, PermissionChoice, ReportedPermission, SettingKey};
 use serde_json::value::RawValue;
@@ -204,6 +204,16 @@ impl Tool for OpenCode {
     fn probe(&self, client: &str) -> (Vec<String>, Box<dyn Probe>) {
         let arguments = self.arguments(&Open::default());
         (arguments, Box::new(Probing::new(&OpenCode, client)))
+    }
+
+    fn importing(&self) -> Importing {
+        Importing::List { alone: false }
+    }
+
+    fn read_past(&self, ask: PastAsk) -> Option<(Vec<String>, Box<dyn PastReader>)> {
+        let arguments = self.arguments(&Open::default());
+        let reading = Reading::new(&OpenCode, ask, Lists::Folder);
+        Some((arguments, Box::new(reading)))
     }
 
     /// The first start in an empty data folder took 4 to 14 seconds.

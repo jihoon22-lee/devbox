@@ -206,6 +206,8 @@ pub enum NoticeCode {
     /// Idle conversations of this tool are no longer ended, because one could not be opened
     /// again.
     IdleStopOff,
+    /// Only the end of a conversation that was made outside Devbox was taken over.
+    ImportCut,
 }
 
 impl ChatItemBody {

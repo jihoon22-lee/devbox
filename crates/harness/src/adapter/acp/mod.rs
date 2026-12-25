@@ -10,9 +10,11 @@ mod json;
 mod open;
 mod options;
 mod part;
+mod past;
 mod probe;
 mod quiet;
 mod requests;
+mod retold;
 mod settings;
 mod turn;
 mod wire;
@@ -30,6 +32,8 @@ mod form_tests;
 mod items_tests;
 #[cfg(test)]
 mod open_tests;
+#[cfg(test)]
+mod past_tests;
 #[cfg(test)]
 mod plain;
 #[cfg(test)]
@@ -54,6 +58,7 @@ pub(in crate::adapter) use part::{
     Asked, Call, Change, Child, Holds, News, NotTaken, Part, Remark, Reopening, Retry, Steering,
     StepState,
 };
+pub(in crate::adapter) use past::{Lists, Reading};
 pub(in crate::adapter) use probe::{Probing, listed_model};
 pub(in crate::adapter) use wire::{
     AvailableCommand, ErrorReply, Initialized, SIGN_IN, SessionReply,

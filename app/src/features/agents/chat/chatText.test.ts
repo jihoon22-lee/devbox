@@ -39,6 +39,7 @@ test.each<[NoticeCode, string]>([
   ["interruptFailed", "중단하지 못했습니다"],
   ["compactFailed", "문맥을 압축하지 못했습니다: 글"],
   ["idleStopOff", "이 도구의 대화를 다시 열지 못해, 쉬는 대화의 도구를 자동으로 끝내지 않습니다"],
+  ["importCut", "대화가 길어 앞부분은 가져오지 않았습니다"],
 ])("notice %s is worded", (code, text) => {
   expect(noticeText({ kind: "notice", level: "info", code, text: "글" })).toBe(text);
 });

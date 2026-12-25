@@ -17,14 +17,14 @@ use tempfile::TempDir;
 const PLENTY: Duration = Duration::from_secs(30);
 
 /// An owned tool, the folder it is asked in and the arguments it is first asked with.
-struct Owned {
-    dir: TempDir,
-    line: ToolLine,
+pub(super) struct Owned {
+    pub(super) dir: TempDir,
+    pub(super) line: ToolLine,
 }
 
 impl Owned {
     /// `body` finds its own folder as `$here`.
-    fn script(body: &str) -> Self {
+    pub(super) fn script(body: &str) -> Self {
         let dir = tempfile::tempdir().expect("owned folder");
         let program = dir.path().join("tool");
         let here = sh_quote(&dir.path().display().to_string());
@@ -40,7 +40,7 @@ impl Owned {
         }
     }
 
-    fn folder(&self) -> PathBuf {
+    pub(super) fn folder(&self) -> PathBuf {
         self.dir.path().join("agent-probe")
     }
 
@@ -48,7 +48,7 @@ impl Owned {
         run(&self.line, &[], &self.folder(), Box::new(probe), limit).await
     }
 
-    fn read(&self, name: &str) -> String {
+    pub(super) fn read(&self, name: &str) -> String {
         std::fs::read_to_string(self.dir.path().join(name)).expect(name)
     }
 }
@@ -86,7 +86,7 @@ fn alive(pid: &str) -> bool {
         .is_ok_and(|stat| !stat.rsplit(')').next().unwrap_or("").starts_with(" Z"))
 }
 
-async fn gone(pid: &str, within: Duration) {
+pub(super) async fn gone(pid: &str, within: Duration) {
     pid.trim().parse::<u32>().expect("a process number");
     let until = Instant::now() + within;
     while alive(pid) {

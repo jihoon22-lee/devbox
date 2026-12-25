@@ -166,6 +166,18 @@ pub(super) enum Content {
     Other(String),
 }
 
+impl Content {
+    /// Of an update.
+    pub(super) fn read(update: &Fields) -> Option<Self> {
+        let content: Fields = field(update, "content")?;
+        let name: String = field(&content, "type").unwrap_or_default();
+        Some(match name.as_str() {
+            "text" => Self::Text(field(&content, "text")?),
+            _ => Self::Other(name),
+        })
+    }
+}
+
 pub(in crate::adapter) struct AvailableCommand {
     pub name: String,
     pub description: String,
@@ -179,16 +191,10 @@ pub(super) fn update_of(raw: &RawValue) -> Option<Update> {
 fn update(mut fields: Fields) -> Option<Update> {
     let kind: String = field(&fields, "sessionUpdate")?;
     let chunk = |voice| {
-        let content: Fields = field(&fields, "content")?;
-        let name: String = field(&content, "type").unwrap_or_default();
-        let content = match name.as_str() {
-            "text" => Content::Text(field(&content, "text")?),
-            _ => Content::Other(name),
-        };
         Some(Update::Chunk {
             voice,
             message: field(&fields, "messageId"),
-            content,
+            content: Content::read(&fields)?,
         })
     };
     match kind.as_str() {

@@ -18,7 +18,7 @@ use crate::{
     service::{AgentsService, Result},
 };
 use devbox_harness::{
-    adapter::{self, Family, FolderSettings, OpenFailure, Tool, TrustFiles},
+    adapter::{self, Family, FolderSettings, Open, OpenFailure, Tool, TrustFiles},
     model::{SettingKey, text::visible},
 };
 use devbox_protocol::{Fail, Internal};
@@ -424,6 +424,42 @@ impl AgentsService {
             shown,
             once,
         })
+    }
+
+    /// The variables of a tool that is started for `open.work` while nobody is asked about its
+    /// settings files: they are left out, as after the answer `Without`. `None`: there are such
+    /// files and the tool cannot surely be kept from them, so it must not be started. An answer
+    /// of the user is about conversations that are opened there, and does not count.
+    pub(super) async fn without_folder(
+        &self,
+        open: ToOpen<'_>,
+    ) -> Result<Option<Vec<(&'static str, String)>>> {
+        let tool = adapter::tool(open.family);
+        let found = self.settings_files(tool, &open).await?.files;
+        let trust = if found.without {
+            FolderSettings::Without
+        } else if found.files.is_empty() && !found.asks {
+            FolderSettings::NotAsked
+        } else {
+            return Ok(None);
+        };
+        let (work, home) = (open.work.to_owned(), self.paths.home.clone());
+        let command = open.command.to_owned();
+        let make = move || {
+            let open = Open {
+                folder: work.clone(),
+                trust,
+                ..Open::default()
+            };
+            tool.environment(&place(&work, &home, &command), &open)
+        };
+        let kind = match call_tool(Instant::now() + self.opening_limit(), make).await {
+            Ok(Ok(variables)) => return Ok(Some(variables)),
+            Ok(Err(error)) => format!("{:?}", error.kind()),
+            Err(error) => format!("{error:?}"),
+        };
+        tracing::warn!(kind, "no variables for a tool that is only read");
+        Ok(None)
     }
 
     async fn settings_files(&self, tool: &'static dyn Tool, open: &ToOpen<'_>) -> Result<Found> {

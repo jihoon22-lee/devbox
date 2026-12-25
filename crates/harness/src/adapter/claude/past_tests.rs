@@ -1,7 +1,7 @@
 use super::Claude;
 use super::config_folder;
-use super::past::{read, recall};
-use crate::adapter::{Conversation, Kept, Open, Place, Tool};
+use super::past::{linked, project_name, read, recall};
+use crate::adapter::{Conversation, Importing, Kept, Open, PastRefusal, Place, Tool};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
@@ -123,6 +123,59 @@ fn a_record_is_gone_only_after_every_folder_was_looked_at() {
     fs::remove_dir_all(&projects).expect("owned folder");
     std::os::unix::fs::symlink(&projects, &projects).expect("link");
     assert_eq!(kept(ID), Kept::Unknown, "not readable");
+}
+
+#[test]
+fn a_folder_is_named_by_its_letters_and_digits() {
+    for (folder, name) in [
+        (
+            "/home/u/projects/app-agents/x",
+            "-home-u-projects-app-agents-x",
+        ),
+        ("/home/u/.dot/\u{ac00}\u{ac01}_1", "-home-u--dot----1"),
+        // These two cannot be told apart.
+        ("/a-b", "-a-b"),
+        ("/a/b", "-a-b"),
+    ] {
+        assert_eq!(project_name(folder), name);
+    }
+}
+
+#[test]
+fn a_conversation_is_linked_in_its_own_folder_alone() {
+    assert_eq!(Claude.importing(), Importing::ById);
+    let (_keep, home, config) = folders();
+    let linked = |id: &str, folder: &str| {
+        let var = |name: &str| (name == "CLAUDE_CONFIG_DIR").then(|| config.as_os_str().to_owned());
+        let place = Place {
+            folder: Path::new(folder),
+            home: &home,
+            var: &var,
+            command: "claude",
+        };
+        linked(id, &place)
+    };
+    assert_eq!(
+        linked(ID, "/w/.a"),
+        Err(PastRefusal::NotFound),
+        "no history at all"
+    );
+    // The one that is found first is of another folder.
+    for name in ["-other", "-w--a", "-zz"] {
+        write(&history(&config, name), "{");
+    }
+    assert_eq!(linked(ID, "/w/.a"), Ok(()));
+    assert_eq!(linked(ID, "/w/a"), Err(PastRefusal::OtherFolder));
+    assert_eq!(linked(FIRST, "/w/.a"), Err(PastRefusal::NotFound));
+    assert_eq!(linked(&ID[..8], "/w/.a"), Err(PastRefusal::Failed));
+    let projects = config.join("projects");
+    fs::remove_dir_all(&projects).expect("owned folder");
+    std::os::unix::fs::symlink(&projects, &projects).expect("link");
+    assert_eq!(
+        linked(ID, "/w/.a"),
+        Err(PastRefusal::Failed),
+        "not readable"
+    );
 }
 
 #[test]
