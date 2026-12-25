@@ -21,13 +21,13 @@ import signal
 import threading
 import time
 
-from fake_talk import Command, Declined, Failed, Run, Stopped, Talk, new_id, words
+from fake_talk import Command, Declined, Failed, Kept, Run, Stopped, Talk, new_id, words
 
 COMPACTING = 0.5  # seconds: long enough to be stopped
 EXITED = "The Antigravity process serving this session exited unexpectedly"
 
 
-class OpenCodeTalk(Talk):
+class OpenCodeTalk(Kept):
     ALLOW = [
         ("once", "allow_once", "Allow once"),
         ("always", "allow_always", "Always allow"),
@@ -129,7 +129,7 @@ class OpenCodeTalk(Talk):
         """A call up to where it would ask."""
         self.counted()
         places = [{"path": path} for path in places]
-        call = {"toolCallId": f"call_{self.count}_0", "kind": kind, "title": title, "locations": places,
+        call = {"toolCallId": new_id("call"), "kind": kind, "title": title, "locations": places,
                 "rawInput": given}
         shown = {"locations": [], "rawInput": {}} if first is None else {"locations": places, "rawInput": first}
         self.update("tool_call", **{**call, **shown, "name": name, "title": name, "status": "pending"})
@@ -318,7 +318,7 @@ class OpenCodeTalk(Talk):
         self.begin(Run("the subagent was stopped"))
 
 
-class AntigravityTalk(Talk):
+class AntigravityTalk(Kept):
     SIZE = 1048576
     QUESTION = ("Which one?", ["bun", "npm"])
     asked = 1  # the first request of the process is number 2
@@ -340,11 +340,11 @@ class AntigravityTalk(Talk):
             said = f"Can't add this prompt to session {self.id}: {said}, then send this prompt again"
             self.fake.error(request, -32603, said)
             return
-        self.keep(text)
         run.more.append(text)
         # The earlier prompt is over at once, and the work goes on for this one. So never more than one of them is open.
         # Not recorded: two prompts in a run of the tool.
         self.reply(run, "end_turn")
+        self.keep(text)
         run.prompt = request
 
     def cancel(self):
@@ -369,11 +369,11 @@ class AntigravityTalk(Talk):
             self.lasting.remove(lasts)
             if short:
                 about = {name: call[name] for name in ("toolCallId", "name", "title")}
-                self.fake.update(self.id, "tool_call_update", {**about, "status": "failed"})
+                self.update("tool_call_update", **{**about, "status": "failed"})
             if command:
                 command.kill()
             end = self.killed() if command else {"status": "completed"}
-            self.fake.update(self.id, "tool_call_update", {**call, **end})
+            self.update("tool_call_update", **{**call, **end})
 
     def killed(self):
         said = "Command was terminated by signal or canceled.\n\nNo output from the command."
@@ -497,7 +497,7 @@ class AntigravityTalk(Talk):
                 if lasts in self.lasting:
                     self.lasting.remove(lasts)
                     over = self.ran(running, f"Duration: {running.seconds}s\n")
-                    self.fake.update(self.id, "tool_call_update", {**call, **over})
+                    self.update("tool_call_update", **{**call, **over})
                     self.ended(running)
 
             running = Command(self.fake, command, self.folder, ended)

@@ -11,6 +11,11 @@ The text of an instruction picks what a run does: "run: <command>", "patch: <fil
 "slow: <seconds>", "fail: <400|500>", "retry: <text that waits behind it>", "compact",
 "/hello"; anything else is echoed.
 With `"words": true` in fake.json the words are those of the screen tests (see fake_words.py).
+
+`past` in fake.json are {"id", "folder", "title", "items"} each: conversations that are found by their
+ID in their folder, with {"user"} and {"answer"} items. A process that opens a conversation another one
+has open leaves a line in overlap.log. `pi --session-id <id>` without a mode is the program of the user:
+it answers every line once, until `exit` or the end of the input.
 """
 
 import json
@@ -25,7 +30,7 @@ import uuid
 
 # The fixtures folder holds no compiled files.
 sys.dont_write_bytecode = True
-from fake_words import Aborted, Words, block, placed  # noqa: E402
+from fake_words import Aborted, Kept, Words, block, placed  # noqa: E402
 
 VERSION = "1.10.0"
 LEVELS = ["off", "minimal", "low", "medium", "high"]
@@ -55,7 +60,7 @@ UNKNOWN = {**model_of("unknown", "unknown"), "api": "unknown", "reasoning": Fals
 
 class Arguments:
     def __init__(self, args):
-        self.session_id = self.session = self.model = self.thinking = None
+        self.session_id = self.session = self.model = self.thinking = self.mode = None
         self.keep = True
         given = iter(args)
         other = False
@@ -69,7 +74,7 @@ class Arguments:
             elif arg == "--thinking":
                 self.thinking = next(given, None)
             elif arg == "--mode":
-                next(given, None)
+                self.mode = next(given, None)
             elif arg in ("--continue", "--resume"):
                 other = True
             elif arg == "--no-session":
@@ -79,7 +84,7 @@ class Arguments:
             sys.exit(1)
 
 
-class Fake:
+class Fake(Kept):
     def __init__(self, home, script, args):
         self.home, self.script = home, script
         # Of the output and of what the commands and the run both change.
@@ -109,10 +114,15 @@ class Fake:
         folder = os.path.join(self.home, "sessions")
         self.id = args.session_id or str(uuid.uuid4())
         self.file = args.session or os.path.join(folder, f"{self.id}.jsonl")
+        alone = not args.keep or self.hold()  # before it is read, or what the other one still writes is lost
         if os.path.exists(self.file):
             with open(self.file, encoding="utf-8") as file:
                 head, *self.messages = [json.loads(line) for line in file]
             self.id = head["id"]
+        elif there := self.past(os.path.basename(self.file)):
+            self.id, self.messages = there
+        if not alone:
+            self.overlap()
         if not args.keep:
             self.file = None
 
@@ -488,7 +498,8 @@ def serve():
     if "dies" in script:
         sys.stderr.write(script["dies"] + "\n")
         sys.exit(1)
-    fake = Scripted(home, script, Arguments(args))
+    given = Arguments(args)
+    fake = Scripted(home, script, given)
     received = open(os.path.join(home, "fake-received.jsonl"), "a", encoding="utf-8")
 
     def keep(entry):
@@ -497,6 +508,9 @@ def serve():
 
     fake.keep = keep
     keep({"args": args, "cwd": os.getcwd(), "env": sorted(os.environ)})
+    if given.mode is None and given.session_id:
+        keep({"terminal": args})
+        return fake.terminal()
     for request in fake.script.get("openDialogs", []):
         fake.dialog(**request)
         # As the recorded tool: a question without a time is not waited for.
@@ -508,8 +522,10 @@ def serve():
     def work():
         while True:
             fake.take(lines.get())
+            lines.task_done()
 
     threading.Thread(target=work, daemon=True).start()
+    stopping = False
     try:
         for raw in sys.stdin:
             try:
@@ -520,10 +536,14 @@ def serve():
                 sys.exit(1)
             keep(line)
             if line.get("type") == "extension_ui_response":
+                if stopping:  # it was written after the stop, and must not overtake it
+                    lines.join()
+                    stopping = False
                 waiting = fake.answers.get(line.get("id"))
                 if waiting:
                     waiting.put(line)
             else:
+                stopping = stopping or line.get("type") == "abort"
                 lines.put(line)
     finally:
         fake.close()

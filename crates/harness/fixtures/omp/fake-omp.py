@@ -17,9 +17,13 @@ What a run does with tools is in `fake_omp_tools.py`.
 
 No command runs longer than 30 seconds. When its input closes it ends the commands it runs,
 but not a service, and exits with 0; on SIGTERM it leaves them all and exits with 143.
+
+`past` in fake.json are {"id", "folder", "title", "items"} each: conversations that are found by their
+ID in their folder, with {"user"} and {"answer"} items. A process that finds a conversation open in
+another one leaves a line in overlap.log. `omp --resume <id>` without a mode is the program of the user:
+it answers every line once, until `exit` or the end of the input.
 """
 
-import fcntl
 import json
 import os
 import queue
@@ -32,7 +36,7 @@ import uuid
 # The fixtures folder holds no compiled files.
 sys.dont_write_bytecode = True
 from fake_omp_tools import LIMIT, Aborted, Tools, block, stamp  # noqa: E402
-from fake_words import Words, placed  # noqa: E402
+from fake_words import Kept, Words, placed  # noqa: E402
 
 VERSION = "omp/19.8.0"
 EFFORTS = ["minimal", "low", "medium", "high", "xhigh"]
@@ -83,7 +87,7 @@ def fail_start(message):
     sys.exit(1)
 
 
-class Fake(Tools):
+class Fake(Kept, Tools):
     def __init__(self, home, script, args):
         self.home, self.script = home, script
         # Guards the output and everything below; notified when a run has to look again.
@@ -109,7 +113,16 @@ class Fake(Tools):
     def load(self, args):
         folder = os.path.join(self.home, "sessions", os.getcwd().replace("/", "-"))
         resume = args.get("--resume")
+        had = os.listdir(folder) if os.path.isdir(folder) else []
         if resume is not None:
+            # Devbox names the file, and the user the ID.
+            named = [name for name in had if name.endswith(f"_{resume}.jsonl")]
+            if named and "--mode" not in args:
+                resume = os.path.join(folder, named[0])
+            elif not os.path.isfile(resume) and (there := self.past(os.path.basename(resume))):
+                self.id, self.messages = there
+                self.file = resume if "/" in resume else os.path.join(folder, f"{stamp()}_{self.id}.jsonl")
+                return
             if not os.path.isfile(resume):
                 fail_start(f'Error: Session "{resume}" not found.\n')
             self.file = resume
@@ -118,24 +131,9 @@ class Fake(Tools):
             self.id = head["id"]
             return
         self.id = args.get("--session-id") or str(uuid.uuid4())
-        had = os.listdir(folder) if os.path.isdir(folder) else []
         if any(name.endswith(f"_{self.id}.jsonl") for name in had):
             fail_start(f'Error: Session "{self.id}" already exists.\n')
         self.file = os.path.join(folder, f"{stamp()}_{self.id}.jsonl")
-
-    def hold(self):
-        """One process writes a conversation. A second one goes on in a new one, and says this."""
-        os.makedirs(os.path.dirname(self.file), exist_ok=True)
-        self.writing = open(f"{self.file}.lock", "w", encoding="utf-8")
-        try:
-            fcntl.flock(self.writing, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return None
-        except BlockingIOError:
-            other, self.id = self.file, str(uuid.uuid4())
-            self.file = os.path.join(os.path.dirname(other), f"{stamp()}_{self.id}.jsonl")
-            return (f"Session {other} is open for writing in another omp process, so this "
-                    f"session now saves to {self.file} instead of mixing its entries into "
-                    "that file.")
 
     def remember(self, message):
         self.messages.append(message)
@@ -498,6 +496,11 @@ def serve():
         fail_start(NO_MODEL)
     fake = Scripted(home, script, given)
     fake.record = keep
+    if "--mode" not in given and "--resume" in given:
+        keep({"terminal": args})
+        if fake.held:
+            print(fake.held, file=sys.stderr)
+        return fake.terminal()
     if given.get("--mode") == "rpc-ui":
         fake.event("ready", protocolVersion=1, supportedProtocolVersions=[1, 2],
                    maxFrameBytes=1048576, maxReassembledFrameBytes=67108864,
@@ -516,8 +519,10 @@ def serve():
         fake.event("available_commands_update", commands=fake.commands())
         while True:
             fake.take(lines.get())
+            lines.task_done()
 
     threading.Thread(target=work, daemon=True).start()
+    stopping = False
     try:
         for raw in sys.stdin:
             try:
@@ -528,8 +533,12 @@ def serve():
                 sys.exit(1)
             keep(line)
             if line.get("type") == "extension_ui_response":
+                if stopping:  # it was written after the stop, and must not overtake it
+                    lines.join()
+                    stopping = False
                 fake.answered(line)
             else:
+                stopping = stopping or line.get("type") == "abort_and_restore_queue"
                 lines.put(line)
     finally:
         fake.close()

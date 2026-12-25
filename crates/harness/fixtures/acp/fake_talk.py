@@ -16,8 +16,8 @@ def new_id(prefix=None):
     return f"{prefix}_{uuid.uuid4().hex[:26]}" if prefix else str(uuid.uuid4())
 
 
-def now():
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+def now(seconds=None):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seconds))
 
 
 def words(*texts):
@@ -112,6 +112,7 @@ class Talk:
                 if self.run is None:
                     return
                 self.answer(self.run)
+                self.over("done")
                 self.run = self.queue.pop(0) if self.queue else None
                 for seconds, text in self.after:
                     self.wake(seconds, text)
@@ -139,6 +140,9 @@ class Talk:
         texts = self.fake.folder.conversations()[self.id]["texts"]
         self.fake.folder.keep(self.id, texts=[*texts, text])
         return not texts
+
+    def over(self, state):
+        """A turn has ended, before anyone hears of it."""
 
     def close(self):
         """Not recorded with a prompt that is open: it is over, and never as if it had been done."""
@@ -177,7 +181,7 @@ class Talk:
         self.until(lambda: False, seconds)
 
     def update(self, kind, /, **fields):
-        if not self.run.silent:
+        if not (self.run and self.run.silent):
             self.fake.update(self.id, kind, fields)
 
     def request(self, id, method, **params):
@@ -257,3 +261,64 @@ class Talk:
             return path, None
         with open(path, encoding="utf-8") as file:
             return path, file.read()
+
+
+class Kept(Talk):
+    """The talk of a tool that tells an old conversation again. The record has its turns, {"state", "items"} each, and
+    an item is {"user"}, {"answer"} or the {"call"} as it is by now. It is written when the user says something, where a
+    run waits after a call has changed, and at the end of a turn: not while an answer grows."""
+
+    def __init__(self, fake, id, folder):
+        self.turns = fake.folder.conversations()[id].get("turns", [])
+        self.turn, self.unwritten = None, False  # the open one, and whether a call has changed since
+        self.calls = {}  # those of this process, by their id
+        super().__init__(fake, id, folder)
+
+    def write(self):
+        self.unwritten = False
+        self.fake.folder.keep(self.id, turns=self.turns)
+
+    def note(self, item):
+        if self.turn is None:
+            self.turn = {"state": "running", "items": []}
+            self.turns.append(self.turn)
+        self.turn["items"].append(item)
+
+    def keep(self, text):
+        first = super().keep(text)
+        self.note({"user": text})
+        self.write()
+        return first
+
+    def over(self, state):
+        if self.turn:
+            self.turn["state"], self.turn = state, None
+            self.write()
+
+    def update(self, kind, /, **fields):
+        if kind == "agent_message_chunk":
+            last, text = self.turn["items"][-1] if self.turn else {}, fields["content"]["text"]
+            if last.get("of") == fields["messageId"]:
+                last["answer"] += text
+            else:  # what sets it apart from the text before it is not a part of it
+                self.note({"answer": text.removeprefix("\n\n"), "of": fields["messageId"]})
+        elif kind in ("tool_call", "tool_call_update"):
+            self.note_call(fields)
+        super().update(kind, **fields)
+
+    def note_call(self, fields):
+        call = self.calls.get(fields["toolCallId"])
+        if call is None:
+            call = self.calls[fields["toolCallId"]] = {}
+            self.note({"call": call})
+        call.update(fields)
+        self.unwritten = True
+
+    def until(self, ready, seconds=None):
+        if self.unwritten:
+            self.write()
+        super().until(ready, seconds)
+
+    def request(self, id, method, **params):
+        self.write()
+        return super().request(id, method, **params)

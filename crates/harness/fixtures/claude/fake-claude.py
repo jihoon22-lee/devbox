@@ -2,12 +2,16 @@
 """A scripted Claude Code 2.1.357 for tests: `claude -p` over stream-json, without a model.
 
     fake-claude.py -p --input-format stream-json ... (--session-id=ID | --resume=ID)
+    fake-claude.py [OPTIONS] --resume ID     the program of the user: it answers every line once
     fake-claude.py --version
 
 $CLAUDE_CONFIG_DIR (or ~/.claude) holds fake.json, read at the start, which changes what happens, and
 fake-received.jsonl, which gets how the fake was started and every line it received.
 The text of an instruction says what the "model" does (see WORDS); any other text is answered with itself.
 With `"words": true` in fake.json the words are those of the screen tests (see fake_words.py).
+`past` in fake.json are {"id", "folder", "title", "items"} each: conversations that --resume finds in their folder,
+with {"user"} and {"answer"} items. A process that opens a conversation another one has open leaves a line in
+overlap.log.
 """
 
 import json
@@ -21,7 +25,7 @@ import time
 sys.dont_write_bytecode = True  # the folder is a part of the repository
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))  # also under `-I`
 from fake_model import BY_USER, Model, Turn, kill, new_id, now  # noqa: E402
-from fake_words import Words  # noqa: E402
+from fake_words import Kept, Words, pictures  # noqa: E402
 
 VERSION = "2.1.357"
 MODES = ("acceptEdits", "auto", "bypassPermissions", "default", "dontAsk", "plan")
@@ -41,7 +45,7 @@ def options(arguments):
     return found
 
 
-class Fake(Model):
+class Fake(Kept, Model):
     """One lock for everything: what answers a control message comes out before the turn goes on."""
 
     def __init__(self, home, given):
@@ -113,10 +117,12 @@ class Fake(Model):
         elif kind == "control_response":
             self.answered(message["response"])
         elif kind == "user":
-            text = "\n".join(part.get("text", "") for part in message["message"]["content"])
+            content = message["message"]["content"]
+            text = "\n".join(part.get("text", "") for part in content if part["type"] != "image")
+            given = {"uuid": message["uuid"], "text": text, "pictures": pictures(content)}
             with self.changed:
                 self.lifecycle(message["uuid"], "queued")
-                self.queue.append({"uuid": message["uuid"], "text": text, "later": message.get("priority") == "later"})
+                self.queue.append({**given, "later": message.get("priority") == "later"})
                 self.changed.notify_all()
 
     # Control messages: a handler gives the fields of the answer, and may leave lines for after it
@@ -263,7 +269,7 @@ class Fake(Model):
 
     def serve(self):
         """What goes to the standard error output, if anything."""
-        there = os.path.exists(self.history)
+        there = self.begin()
         if "--resume" in self.given and not there:
             words = f"No conversation found with session ID: {self.session}"
             self.say("result", subtype="error_during_execution", is_error=True, num_turns=0, errors=[words],
@@ -271,6 +277,7 @@ class Fake(Model):
             return words
         if "--resume" not in self.given and there:
             return f"Error: Session ID {self.session} is already in use."
+        self.hold()
         worker = threading.Thread(target=self.work, daemon=True)
         worker.start()
         for line in sys.stdin.buffer:
@@ -296,9 +303,12 @@ def run():
     fake.log(start={"args": sys.argv[1:], "cwd": os.getcwd(), "env": sorted(os.environ)})
     signal.signal(signal.SIGTERM, fake.on_term)
     words = fake.script.get("startError")
-    if "-p" not in given or any(given.get(f"--{way}-format") != "stream-json" for way in ("input", "output")):
+    if "-p" not in given and isinstance(given.get("--resume"), str):
+        words = words or fake.terminal()
+    elif "-p" not in given or any(given.get(f"--{way}-format") != "stream-json" for way in ("input", "output")):
         words = "Error: the fake only speaks -p with stream-json"
-    words = words or fake.serve()
+    else:
+        words = words or fake.serve()
     if words:
         print(words, file=sys.stderr, flush=True)
     return 1 if words or fake.failed else 0

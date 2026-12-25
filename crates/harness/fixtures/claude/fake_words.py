@@ -1,21 +1,29 @@
 """The words of the screen tests, which every fake tool knows (see `../codex/codex_words.py`), in the lines of
 fake-claude.py. Used with `"words": true` in fake.json; the words of `Model.play` are others.
 
-    run: <command>, patch: <file>, ask, slow: <seconds>, fail: <text>, compact, many: <n>, stay: <seconds>, say: <file>
+    run: <command>, patch: <file>, edit: <file>, images, ask, slow: <seconds>, fail: <text>, compact,
+    many: <n>, stay: <seconds>, say: <file>
 
-Anything else is only answered. A turn that was not stopped or failed ends with the answer `echo: <instruction>`.
+`edit` adds a line without asking, `images` tells of the pictures of the instruction. Anything else is only answered.
+A turn that was not stopped or failed ends with the answer `echo: <instruction>`.
 `commands` in fake.json are {"name", "description"} each and stand for the tool's own.
 What is not as with the other fakes is so with Claude Code: every question has to be answered and has something to
 pick, so `ask` asks one; what is sent into an answer comes after it as a turn of its own; the model `refused` is
 refused when it is set and not when an instruction names it.
+
+`Kept` is there without the words: a conversation of `past` in fake.json, one process at a time, and the terminal.
 """
 
+import base64
+import fcntl
+import hashlib
 import json
 import os
 import subprocess
+import sys
 import time
 
-from fake_model import BY_RULE, BY_USER, Failed
+from fake_model import BY_RULE, BY_USER, Failed, new_id
 
 SAY_CHUNK = 64 * 1024  # what `say:` sends at once
 REFUSED = "이 모델을 쓸 수 없습니다"
@@ -37,6 +45,56 @@ def pieces(text, size):
 
 def filled(text):
     return text.replace("$now", str(time.time_ns() // 1_000_000))
+
+
+def pictures(content):
+    """The bytes of each picture among the parts of an instruction."""
+    return [base64.b64decode(part["source"]["data"]) for part in content if part["type"] == "image"]
+
+
+class Kept:
+    """The history of a conversation, whoever writes it."""
+
+    def begin(self):
+        """Whether the conversation is there. A past one of this folder is once it is asked for by its ID: it is in
+        no list."""
+        if os.path.exists(self.history):
+            return True
+        for talk in self.script.get("past", []):
+            if "--resume" in self.given and (talk["id"], talk["folder"]) == (self.session, os.getcwd()):
+                for item in talk["items"]:
+                    self.heard("user" if "user" in item else "assistant", item.get("user", item.get("answer", "")))
+                return True
+        return False
+
+    def heard(self, role, text):
+        self.keep(role, new_id(), message={"role": role, "content": [{"type": "text", "text": text}]})
+
+    def hold(self):
+        """Keeps the conversation while this process runs. One that another has open is opened all the same, as the
+        tool does, and `overlap.log` says so."""
+        os.makedirs(os.path.join(self.home, "fake-held"), exist_ok=True)
+        self.held = open(os.path.join(self.home, "fake-held", self.session), "w")
+        try:
+            fcntl.flock(self.held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            with open(os.path.join(self.home, "overlap.log"), "a", encoding="utf-8") as file:
+                file.write(json.dumps({"id": self.session, "argv": sys.argv}) + "\n")
+
+    def terminal(self):
+        """The program of the user: every line is answered once, until `exit` or the end of the input."""
+        self.log(terminal=sys.argv[1:])
+        if not self.begin():
+            return f"No conversation found with session ID: {self.session}"
+        self.hold()
+        for line in sys.stdin:
+            line = line.rstrip("\n")
+            self.log(typed=line)
+            if line == "exit":
+                break
+            self.heard("user", line)
+            self.heard("assistant", f"echo: {line}")
+            print(f"echo: {line}", flush=True)
 
 
 class Words:
@@ -73,7 +131,7 @@ class Words:
         if not self.words:
             return super().play(turn, text)
         verb, colon, rest = text.partition(": ")
-        if colon or text in ("ask", "compact"):
+        if colon or text in ("ask", "compact", "images"):
             word = getattr(self, f"word_{verb}", None)
             if word:
                 word(turn, rest)
@@ -87,31 +145,48 @@ class Words:
         self.execute(turn, self.call(turn, "Bash", given), given)
         self.absorb(turn)
 
-    def word_patch(self, turn, name):
-        path = os.path.join(os.getcwd(), os.path.basename(name))
+    def word_images(self, turn, _):
+        told = [f"그림 {number}: {len(data)} {hashlib.sha256(data).hexdigest()[:12]}"
+                for number, data in enumerate(turn.given["pictures"], 1)]
+        self.answer(turn, "\n".join(told) or "그림 없음")
+
+    def changed_file(self, path, line):
+        """One more line at the end of a file: the tool, what it is given and what it tells, and what it adds."""
         held = None
         if os.path.exists(path):
             with open(path, encoding="utf-8") as file:
                 held = file.read()
         if held is None:
-            tool, given = "Write", {"file_path": path, "content": "patched\n"}
-            told = {"type": "create", "filePath": path, "content": "patched\n", "structuredPatch": [],
-                    "originalFile": None}
-        else:
-            last = (held.splitlines(keepends=True) or [""])[-1]
-            lines = len(held.splitlines())
-            tool = "Edit"
-            given = {"file_path": path, "old_string": last, "new_string": f"{last}patched\n", "replace_all": False}
-            hunk = {"oldStart": lines, "oldLines": 1, "newStart": lines, "newLines": 2,
-                    "lines": [f" {last.rstrip()}", "+patched"]}
-            told = {"filePath": path, "originalFile": held, "structuredPatch": [hunk]}
+            line += "\n"
+            told = {"type": "create", "filePath": path, "content": line, "structuredPatch": [], "originalFile": None}
+            return "Write", {"file_path": path, "content": line}, told, line
+        last = (held.splitlines(keepends=True) or [""])[-1]
+        lines = len(held.splitlines())
+        more = ("\n" if last and not last.endswith("\n") else "") + line + "\n"
+        given = {"file_path": path, "old_string": last, "new_string": last + more, "replace_all": False}
+        hunk = {"oldStart": lines, "oldLines": 1, "newStart": lines, "newLines": 2,
+                "lines": [f" {last.rstrip()}", f"+{line}"]}
+        return "Edit", given, {"filePath": path, "originalFile": held, "structuredPatch": [hunk]}, more
+
+    def write_more(self, call, path, more, told, by):
+        with open(path, "a", encoding="utf-8") as file:
+            file.write(more)
+        self.done(call, f"The file {path} has been updated successfully.", told, permission_decision=by)
+
+    def word_patch(self, turn, name):
+        path = os.path.join(os.getcwd(), os.path.basename(name))
+        tool, given, told, more = self.changed_file(path, "patched")
         call = self.call(turn, tool, given)
         wider = {"type": "setMode", "mode": "acceptEdits", "destination": "session"}
         if self.ask(turn, call, tool, given, description=os.path.basename(path), permission_suggestions=[wider]):
-            with open(path, "a", encoding="utf-8") as file:
-                file.write("patched\n")
-            self.done(call, f"The file {path} has been updated successfully.", told, permission_decision=BY_USER)
+            self.write_more(call, path, more, told, BY_USER)
         self.absorb(turn)
+
+    def word_edit(self, turn, name):
+        """As after a rule that allows it."""
+        path = os.path.join(os.getcwd(), name)
+        tool, given, told, more = self.changed_file(path, "edited")
+        self.write_more(self.call(turn, tool, given), path, more, told, BY_RULE)
 
     def word_ask(self, turn, _):
         given = {"questions": [COLOUR]}

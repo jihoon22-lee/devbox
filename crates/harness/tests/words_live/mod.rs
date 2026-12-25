@@ -1,7 +1,9 @@
 //! One fake tool as a real process behind its own adapter.
 
 mod acp;
+mod programs;
 mod rpc;
+mod talks;
 
 use devbox_harness::adapter::*;
 use devbox_harness::model::*;
@@ -9,7 +11,7 @@ use serde_json::Value;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command as Process, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command as Process, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
@@ -59,8 +61,15 @@ impl Place {
         self.home.path().join("script.json")
     }
 
-    /// What the fakes that read `fake.json` for them know beside the words.
+    /// What the tool knows beside the words. The synthetic one reads it in its script, the
+    /// others in `fake.json`.
     pub fn set_up(&self, mut setup: Value) {
+        if self.family == Family::Synthetic {
+            setup["on"] = "words".into();
+            let script = Value::Array(vec![setup]).to_string();
+            std::fs::write(self.script(), script).expect("script");
+            return;
+        }
         setup["words"] = Value::Bool(true);
         std::fs::write(self.home.path().join("fake.json"), setup.to_string()).expect("setup");
     }
@@ -85,6 +94,47 @@ impl Place {
     }
 }
 
+/// The fake of this tool as a command, without what it is started for.
+pub fn program(place: &Place) -> Process {
+    let (flag, script, home) = match place.family {
+        Family::Synthetic => {
+            let mut process = Process::new("python3");
+            process
+                .arg(fixtures().join("synthetic/tool.py"))
+                .arg(place.script());
+            return process;
+        }
+        Family::OpenCode | Family::Antigravity => return acp::program(place),
+        Family::Codex => ("-I", "codex/fake-codex.py", "CODEX_HOME"),
+        Family::Claude => ("-I", "claude/fake-claude.py", "CLAUDE_CONFIG_DIR"),
+        Family::Pi => ("-B", "pi/fake-pi.py", "PI_CODING_AGENT_DIR"),
+        Family::Omp => ("-B", "omp/fake-omp.py", "PI_CODING_AGENT_DIR"),
+        Family::Registered => unreachable!("it speaks no words"),
+    };
+    let mut process = Process::new("python3");
+    process
+        .arg(flag)
+        .arg(fixtures().join(script))
+        .env(home, place.home.path());
+    process
+}
+
+/// The lines a tool says, as they come.
+fn lines_of(stdout: ChildStdout) -> Receiver<String> {
+    let (send, lines) = channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if send.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    lines
+}
+
+/// Changes a line of the adapter before the tool gets it.
+type Change = Box<dyn Fn(&mut Value)>;
+
 pub struct Live {
     pub adapter: Box<dyn Adapter>,
     pub child: Child,
@@ -93,6 +143,7 @@ pub struct Live {
     pub lines: Receiver<String>,
     pub events: VecDeque<Event>,
     pub sent: u32,
+    pub change: Option<Change>,
     /// Whether it ends what it started at the end of its input, and leaves it on a signal.
     by_input: bool,
 }
@@ -140,51 +191,22 @@ impl Live {
             from_terminal: false,
             client: "0.0.0".into(),
         };
-        let mut process = Process::new("python3");
-        match place.family {
-            Family::Synthetic => process
-                .arg(fixtures().join("synthetic/tool.py"))
-                .arg(place.script())
-                .args(adapter_of.arguments(&open)),
-            Family::Codex => process
-                .arg("-I")
-                .arg(fixtures().join("codex/fake-codex.py"))
-                .arg("app-server")
-                .env("CODEX_HOME", place.home.path()),
-            Family::Claude => process
-                .arg("-I")
-                .arg(fixtures().join("claude/fake-claude.py"))
-                .args(adapter_of.arguments(&open))
-                .env("CLAUDE_CONFIG_DIR", place.home.path()),
-            Family::OpenCode | Family::Antigravity => {
-                process = acp::process(place, adapter_of, &mut open);
-                &mut process
-            }
-            Family::Pi | Family::Omp => process
-                .arg("-B")
-                .arg(fixtures().join(match place.family {
-                    Family::Pi => "pi/fake-pi.py",
-                    _ => "omp/fake-omp.py",
-                }))
-                .args(adapter_of.arguments(&open))
-                .env("PI_CODING_AGENT_DIR", place.home.path()),
-            Family::Registered => unreachable!("it speaks no words"),
-        };
+        let mut process = program(place);
+        if matches!(place.family, Family::OpenCode | Family::Antigravity) {
+            acp::prepare(&mut process, place, adapter_of, &mut open);
+        }
+        if place.family == Family::Codex {
+            process.arg("app-server");
+        } else {
+            process.args(adapter_of.arguments(&open));
+        }
         let mut child = process
             .current_dir(place.folder())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .expect("python3");
-        let stdout = BufReader::new(child.stdout.take().expect("stdout"));
-        let (send, lines) = channel();
-        std::thread::spawn(move || {
-            for line in stdout.lines().map_while(Result::ok) {
-                if send.send(line).is_err() {
-                    break;
-                }
-            }
-        });
+        let lines = lines_of(child.stdout.take().expect("stdout"));
         let mut live = Self {
             adapter: adapter_of.open(open),
             stdin: child.stdin.take(),
@@ -192,6 +214,7 @@ impl Live {
             lines,
             events: VecDeque::new(),
             sent: 0,
+            change: None,
             by_input: matches!(place.family, Family::Pi | Family::Omp),
         };
         live.step(Input::Started);
@@ -203,8 +226,14 @@ impl Live {
         while let Some(step) = queue.pop_front() {
             self.events.extend(step.events);
             for write in step.writes {
+                let mut bytes = write.bytes;
+                if let Some(change) = &self.change {
+                    let mut line = serde_json::from_slice(&bytes).expect("a line of JSON");
+                    change(&mut line);
+                    bytes = format!("{line}\n").into_bytes();
+                }
                 let stdin = self.stdin.as_mut().expect("stdin");
-                stdin.write_all(&write.bytes).expect("write");
+                stdin.write_all(&bytes).expect("write");
                 queue.push_back(self.adapter.step(Input::Wrote(write.id)));
             }
         }

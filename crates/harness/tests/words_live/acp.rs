@@ -11,20 +11,37 @@ use std::process::Command as Process;
 
 const TOOLS: [Family; 2] = [Family::OpenCode, Family::Antigravity];
 
+/// Which tool the fake is to be, and whose folder is its home.
+fn as_tool(place: &Place) -> [String; 4] {
+    let tool = match place.family {
+        Family::OpenCode => "opencode",
+        _ => "antigravity",
+    };
+    let home = place.home.path().to_str().expect("a path");
+    ["--as", tool, "--dir", home].map(String::from)
+}
+
 /// The fake through a link with the name of the tool, by which its adapter knows OpenCode. Its
 /// home is the folder of the fake, so that nothing falls back to the real one.
-pub fn process(place: &Place, tool: &dyn Tool, open: &mut Open) -> Process {
-    let (name, words) = match place.family {
-        Family::OpenCode => ("opencode", "opencode"),
-        _ => ("agy", "antigravity"),
-    };
+pub fn program(place: &Place) -> Process {
     let home = place.home.path();
-    let program = home.join(name);
+    let program = home.join(match place.family {
+        Family::OpenCode => "opencode",
+        _ => "agy",
+    });
     if !program.exists() {
         symlink(fixtures().join("acp/fake-acp.py"), &program).expect("a link");
     }
-    let words = ["--as", words, "--dir", home.to_str().expect("a path")];
-    let command = format!("{} {}", program.display(), words.join(" "));
+    let mut process = Process::new(program);
+    process.args(as_tool(place)).env("HOME", home);
+    process
+}
+
+/// What Devbox reads and sets before a conversation is opened.
+pub fn prepare(process: &mut Process, place: &Place, tool: &dyn Tool, open: &mut Open) {
+    let home = place.home.path();
+    let program = process.get_program().to_string_lossy();
+    let command = format!("{program} {}", as_tool(place).join(" "));
     let folder = open.folder.clone();
     let var = |name: &str| (name == "HOME").then(|| home.into());
     let place = adapter::Place {
@@ -34,13 +51,7 @@ pub fn process(place: &Place, tool: &dyn Tool, open: &mut Open) -> Process {
         command: &command,
     };
     tool.recall(open, &place).expect("recall");
-    let mut process = Process::new(program);
-    process
-        .args(words)
-        .args(tool.arguments(open))
-        .env("HOME", home)
-        .envs(tool.environment(&place, open).expect("the variables"));
-    process
+    process.envs(tool.environment(&place, open).expect("the variables"));
 }
 
 /// What the synthetic tool does for a word, in the way of this one.
