@@ -10,17 +10,8 @@ import { sameValue } from "./cellInput";
 import s from "./database.module.css";
 import { IssueMenu } from "./IssueMenu";
 import { useNewTitle } from "./newTitle";
-import {
-  beginRow,
-  cellKey,
-  changeFor,
-  changeValue,
-  forgetConfirmed,
-  keepInvalid,
-  type RowEvidence,
-  useRowChanges,
-  watchRow,
-} from "./rowChanges";
+import { cellKey, changeFor, changeValue, forgetConfirmed, keepInvalid, useRowChanges } from "./rowChanges";
+import { beginRow, type RowEvidence, watchRow } from "./rowEvidence";
 import { rowReason, shortTitle } from "./texts";
 import { type LoadedGroup, rowKey } from "./useDatabase";
 
@@ -292,9 +283,7 @@ export function TableView({ view, fields, groups, more, onOpen, edit }: Props) {
                     edit={edit}
                     session={session?.index === item.index && session.key === name ? session : undefined}
                     begin={(mode, active, cell) => {
-                      const evidence =
-                        active.evidence ??
-                        (row.id === null ? beginRow(active.client, active.database.id, row.path) : undefined);
+                      const evidence = active.evidence ?? beginRow(active.database.id, row);
                       setSession({ index: item.index, key: name, mode, cell, edit: { ...active, evidence } });
                     }}
                     select={() => {
@@ -374,7 +363,7 @@ function GridCell({
   const issue = !!(row.problem || cell?.issue);
   const change = active && {
     database: active.database,
-    evidence: active.evidence,
+    evidence: active.evidence ?? beginRow(active.database.id, row),
     view,
     path: row.path,
     row: row.id,

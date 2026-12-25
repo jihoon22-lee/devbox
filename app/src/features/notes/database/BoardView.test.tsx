@@ -557,3 +557,25 @@ test.each(["value", "option", "other field"])(
     }
   },
 );
+
+test.each(["drag", "list"])("anonymous %s never moves a replacement after refresh", async (way) => {
+  const key = { root: "vault" as const, path: "점검.md" };
+  const original = { ...row("점검"), id: null, rev: wire.docs.write(key, "original").hash };
+  groups[0] = group("doing", original, row("나"));
+  await show();
+  if (way === "drag") start();
+  else {
+    fireEvent.keyDown(card("점검"), { key: "ContextMenu" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "다른 열로 이동…" }));
+    await screen.findByRole("listbox");
+  }
+  groups[0] = group("doing", { ...original, rev: wire.docs.write(key, "replacement").hash });
+  refresh();
+  await screen.findByRole("group", { name: "진행 중 1" });
+  await act(async () => {
+    if (way === "drag") fireEvent.pointerUp(window, at(300));
+    else fireEvent.click(screen.getByRole("option", { name: "완료" }));
+  });
+  expect(writes()).toHaveLength(0);
+  expect(Object.values(useRowChanges.getState().changes)[0]).toMatchObject({ state: "unsure", value: "done" });
+});

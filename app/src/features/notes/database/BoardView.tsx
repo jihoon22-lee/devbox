@@ -18,6 +18,7 @@ import { BoardCard, CardText, cellOf, titleOf } from "./BoardCard";
 import s from "./database.module.css";
 import { OptionList } from "./OptionList";
 import { changeValue, useRowChanges, valueName } from "./rowChanges";
+import { beginRow, type RowEvidence, watchRow } from "./rowEvidence";
 import { type LoadedGroup, rowKey } from "./useDatabase";
 
 const WIDTH = 264;
@@ -35,6 +36,7 @@ interface Props {
 }
 type Option = string | null;
 interface Held {
+  evidence?: RowEvidence;
   database: ShownDatabase;
   row: Row;
   from: Option;
@@ -130,6 +132,7 @@ function useBoardDrag(groups: LoadedGroup[], offline: boolean, move: (held: Held
     const box = root.current!;
     stop.current?.();
     // Capture retargets a plain click to the board. Keep the button until a drag starts.
+    const release = held.evidence && watchRow(held.evidence);
     active.current = held.row;
     click.current = event.currentTarget;
     event.currentTarget.focus({ preventScroll: true });
@@ -170,6 +173,7 @@ function useBoardDrag(groups: LoadedGroup[], offline: boolean, move: (held: Held
         if (to !== undefined && to !== held.from) move(held, to);
       },
       end() {
+        release?.();
         cancelAnimationFrame(frame);
         stop.current = undefined;
         active.current = undefined;
@@ -189,6 +193,7 @@ export function BoardView({ failed, view, database, field, fields, groups, more,
   const offline = state !== "ready" || closing;
   const [picked, pick] = useState<Selection>();
   const [list, show] = useState<Held & { at: DOMRect }>();
+  useLayoutEffect(() => list?.evidence && watchRow(list.evidence), [list]);
   const focus = useRef(false);
   const [goal, aim] = useState<Goal>();
   if (list && (offline || !present(groups, list.row, field))) show(undefined);
@@ -208,7 +213,7 @@ export function BoardView({ failed, view, database, field, fields, groups, more,
     (current.id !== picked?.id || col !== picked.col || index !== picked.index || current.path !== picked.path)
   )
     pick(current);
-  function move({ row, database: shown }: Held, value: Option) {
+  function move({ row, database: shown, evidence }: Held, value: Option) {
     const was = cellOf(row, field)?.value ?? null;
     if (was === value || offline || !present(groups, row)) return;
     if (value !== null && !field.options?.some((option) => option.value === value)) return;
@@ -217,7 +222,7 @@ export function BoardView({ failed, view, database, field, fields, groups, more,
     aim(request);
     void changeValue(
       client,
-      { database: shown, view, path: row.path, row: row.id, title: row.title, field, was, value },
+      { database: shown, evidence, view, path: row.path, row: row.id, title: row.title, field, was, value },
       (answer) => {
         aim((previous) =>
           previous !== request
@@ -382,7 +387,7 @@ export function BoardView({ failed, view, database, field, fields, groups, more,
                 </div>
                 {indices.map((i) => {
                   const row = rows[i]!;
-                  const held = { database, row, from: option };
+                  const hold = () => ({ database, row, from: option, evidence: beginRow(database.id, row) });
                   return (
                     <BoardCard
                       key={rowKey(row)}
@@ -398,10 +403,10 @@ export function BoardView({ failed, view, database, field, fields, groups, more,
                         if (c !== col || i !== index) aim(undefined);
                         pick(selected(row, c, i));
                       }}
-                      onPress={(event) => press(event, held)}
+                      onPress={(event) => press(event, hold())}
                       onOpen={() => onOpen(row.path)}
-                      onMove={(at) => show({ ...held, at })}
-                      onFix={(value) => move(held, value)}
+                      onMove={(at) => show({ ...hold(), at })}
+                      onFix={(value) => move(hold(), value)}
                     />
                   );
                 })}

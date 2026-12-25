@@ -4,16 +4,8 @@ import { useRpcSession } from "../../../rpc/RpcProvider";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
 import { CellEditor } from "./CellEditor";
 import { IssueMenu } from "./IssueMenu";
-import {
-  beginRow,
-  changeValue,
-  keepInvalid,
-  type PendingChange,
-  type RowEvidence,
-  useRowChanges,
-  valueName,
-  watchRow,
-} from "./rowChanges";
+import { changeValue, keepInvalid, type PendingChange, useRowChanges, valueName } from "./rowChanges";
+import { beginRow, type RowEvidence, watchRow } from "./rowEvidence";
 
 interface Props {
   field: Field;
@@ -42,7 +34,15 @@ export function RowValue({ field, row, database, pending, reload, onSource, hold
   const was = cell?.value ?? null;
   const label = visible(field.name);
   const blocked = !!pending || frozen || state !== "ready";
-  const original = { database, row: row.id, path: row.path, title: row.title, field, was, evidence };
+  const original = {
+    database,
+    row: row.id,
+    path: row.path,
+    title: row.title,
+    field,
+    was,
+    evidence: evidence ?? beginRow(database.id, row),
+  };
   function finish(move: Move = "stay") {
     const self = button.current;
     const buttons = Array.from(self?.closest("dl")?.querySelectorAll<HTMLElement>("[data-row-value]") ?? []);
@@ -67,7 +67,7 @@ export function RowValue({ field, row, database, pending, reload, onSource, hold
     hold(true);
     open({
       mode: cell?.issue ? "issue" : "edit",
-      evidence: row.id === null ? beginRow(client, database.id, row.path) : undefined,
+      evidence: beginRow(database.id, row),
     });
   }
   const sending = pending?.state === "sending" || pending?.state === "checking";

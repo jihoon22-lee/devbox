@@ -5,6 +5,7 @@ import { TableView } from "./TableView";
 import { rowKey } from "./useDatabase";
 
 const rows: Row[] = Array.from({ length: 1000 }, (_, i) => ({
+  rev: null,
   id: String(i),
   title: "행 " + i,
   path: i + ".md",

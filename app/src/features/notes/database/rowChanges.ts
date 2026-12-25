@@ -1,24 +1,14 @@
 import { useLayoutEffect } from "react";
 import { create } from "zustand";
 import { type RpcClient, RpcError } from "../../../rpc/client";
-import type {
-  CellValue,
-  DiskRev,
-  Field,
-  Filter,
-  Row,
-  RowOfNote,
-  RowUpdated,
-  ShownDatabase,
-} from "../../../rpc/gen/rpc";
+import type { CellValue, Field, Filter, Row, RowOfNote, RowUpdated, ShownDatabase } from "../../../rpc/gen/rpc";
 import { messageFor } from "../../../rpc/messages";
 import { useToasts } from "../../../ui";
-import { sameRev } from "../../documents/machine";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
-import { noteKey } from "../notePaths";
 import { readAgain, settleNote } from "../rewrite";
 import { sameValue } from "./cellInput";
 import { checkOnce, once } from "./once";
+import { fileRevision, followSaves, openRows, type RowEvidence } from "./rowEvidence";
 
 export interface PendingChange {
   database: ShownDatabase;
@@ -272,42 +262,16 @@ function filterText(field: Field, left: Filter) {
   return name + ": " + label + suffix[left.op];
 }
 
-// notes.row.rev belongs to the whole index. Keep only the file revision, never its text.
-async function revision(client: RpcClient, path: string): Promise<DiskRev | undefined> {
-  const key = noteKey(path);
-  try {
-    const disk = await client.call("documents.read", { key });
-    if (disk.key.root === key.root && disk.key.path === path && disk.text !== null) return disk.rev ?? undefined;
-  } catch {
-    // An unavailable baseline cannot authorize a retry.
-  }
-}
-export interface RowEvidence {
-  database: string;
-  path: string;
-  revision: Promise<DiskRev | undefined>;
-  assigned?: string;
-}
-const openRows = new Set<RowEvidence>();
-export function beginRow(client: RpcClient, database: string, path: string): RowEvidence {
-  return { database, path, revision: revision(client, path) };
-}
-export function watchRow(evidence: RowEvidence) {
-  openRows.add(evidence);
-  return () => {
-    openRows.delete(evidence);
-  };
-}
-
-async function handOff(original: RowEvidence, id: string) {
-  const before = await original.revision;
+followSaves(() => Object.values(changes()));
+function handOff(original: RowEvidence, id: string) {
+  const before = original.revision;
   if (!before) return;
   const drafts = new Set(openRows);
   for (const item of Object.values(changes())) {
     if (item.row === null && item.evidence && item.state !== "unsure") drafts.add(item.evidence);
   }
   for (const draft of drafts) {
-    if (draft.path === original.path && draft.database === original.database && sameRev(before, await draft.revision))
+    if (draft.path === original.path && draft.database === original.database && before === draft.revision)
       draft.assigned = id;
   }
   for (const [key, item] of Object.entries(changes())) {
@@ -348,7 +312,7 @@ async function saved(key: string, change: Change, answer: RowUpdated, reread: Re
     }
   };
   const fresh = await read();
-  if (change.row === null && answer.path === change.path && change.evidence) await handOff(change.evidence, answer.row);
+  if (change.row === null && answer.path === change.path && change.evidence) handOff(change.evidence, answer.row);
   clear(key);
   const push = useToasts.getState().push;
   if (!fresh)
@@ -394,7 +358,10 @@ async function run(
   const unverified = () => put(key, { ...change, state: "unsure", needsRead: true, text: moved });
   const offline = () => put(key, { ...change, state: "refused", text: "데몬에 연결되면 바꿀 수 있습니다." });
   if (signal.aborted) return mode === "check" ? uncertain() : offline();
-  if (change.row === null && (mode === "send" || mode === "retry")) await settleNote(path);
+  if (change.row === null && (mode === "send" || mode === "retry")) {
+    if (!change.evidence?.revision) return unverified();
+    await settleNote(path);
+  }
   // An unresolved first ID cannot be borrowed from the occupant of this path.
   if (
     mode === "send" &&
@@ -413,6 +380,7 @@ async function run(
     try {
       const answer = await lookup(client, change);
       if (!sameRow(change, answer)) return unverified();
+      if (change.row === null && (!answer.row.rev || answer.row.rev !== change.evidence?.revision)) return unverified();
       path = answer.row.path;
       change.path = path;
       const { definition, page } = answer;
@@ -440,13 +408,9 @@ async function run(
   // Check the original file after any row lookup, immediately before sending.
   if (change.row === null && mode !== "check") {
     const evidence = change.evidence;
-    if (!evidence && mode !== "send") return unverified();
-    if (evidence && (evidence.path !== path || evidence.database !== change.database.id)) return unverified();
-    const before = await evidence?.revision;
-    const current = beginRow(client, change.database.id, path);
-    const latest = await current.revision;
-    if (!latest || (evidence && !sameRev(before, latest))) return unverified();
-    change.evidence ??= current;
+    if (!evidence?.revision || evidence.path !== path || evidence.database !== change.database.id) return unverified();
+    const latest = await fileRevision(client, path);
+    if (!latest || evidence.revision !== latest) return unverified();
   }
   if (mode === "read") return put(key, { ...change, state: "refused", text: "다시 읽었습니다." });
   if (mode === "retry" || (change.row === null && mode === "send")) put(key, { ...change, state: "sending" });
@@ -461,8 +425,13 @@ async function run(
     if (!canRetry(item, answer.definition.fields)) throw new RpcError("internal");
     change.path = answer.row.path;
     if (!answer.row.id) {
-      const before = await change.evidence?.revision;
-      if (before && matches({ ...change, value: was }, answer.row) && sameRev(before, await revision(client, path)))
+      const before = change.evidence?.revision;
+      if (
+        before &&
+        matches({ ...change, value: was }, answer.row) &&
+        before === answer.row.rev &&
+        before === (await fileRevision(client, path))
+      )
         return null;
       throw new RpcError("internal");
     }
@@ -476,7 +445,7 @@ async function run(
       return await client.call("notes.row_update", {
         path,
         row: change.row,
-        rev: change.row === null ? ((await change.evidence?.revision)?.hash ?? null) : null,
+        rev: change.row === null ? (change.evidence?.revision ?? null) : null,
         database: change.database,
         view: view ?? null,
         change: item.newId ? { kind: "new_id" } : { kind: "set", key: field.key, was, value },
@@ -533,8 +502,6 @@ export async function changeValue(client: RpcClient, change: Change, reread: Rer
     return;
   // Keep an older occupant's notice reachable even when its path has been reused.
   const key = unusedKey(change.path, change.field.key);
-  if (change.row === null && !change.evidence && queues.has(change.path))
-    change = { ...change, evidence: beginRow(client, change.database.id, change.path) };
   // A connection can drop after an editor opens. Keep that draft for an explicit retry.
   if (client.state !== "ready") {
     put(key, { ...change, state: "refused", text: "데몬에 연결되면 바꿀 수 있습니다." });

@@ -9,6 +9,7 @@ import { RpcProvider } from "../../../rpc/RpcProvider";
 import { TooltipProvider } from "../../../ui";
 import { keyId, memoryJournal } from "../../documents/offlineJournal";
 import { useDocuments } from "../../documents/store";
+import { revOf } from "../../documents/test-daemon";
 import { NoteView } from "../NoteView";
 import { noteKey } from "../notePaths";
 import { useNoteViews } from "../noteViews";
@@ -499,6 +500,9 @@ test("a renamed row keeps its invalid draft and its replacement never inherits i
   });
   wire.handlers["notes.row_update"] = () => ({ path: "moved.md", row: "a", value: "2026-12-31", left: null });
   rerender(ui("a", "moved.md"));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "다시 고치기" })).toHaveAttribute("aria-disabled", "false"),
+  );
   fireEvent.click(screen.getByRole("button", { name: "다시 고치기" }));
   const date = screen.getByPlaceholderText("2026-12-24");
   fireEvent.change(date, { target: { value: "2026-12-31" } });
@@ -523,3 +527,26 @@ test("untouched multi repair in header moves backwards without clearing", async 
   });
   expect(writes()).toHaveLength(0);
 });
+
+test.each(["before", "during"])(
+  "our anonymous body save %s committing advances the captured revision",
+  async (when) => {
+    const body = note.replace("ops/a", "ops");
+    answer.row!.id = null;
+    answer.row!.rev = revOf(body).hash;
+    wire.handlers["notes.row_update"] = () => ({ path, row: "a", value: "done", left: null });
+    await open(body);
+    const area = await ready();
+    type("가");
+    fireEvent.click(within(area).getByRole("button", { name: /상태.*진행 중/ }));
+    const done = await screen.findByRole("option", { name: "완료" });
+    if (when === "before")
+      await act(async () => {
+        docs().save(key);
+        await docs().settled();
+      });
+    fireEvent.click(done);
+    await waitFor(() => expect(writes()[0]).toMatchObject({ row: null, rev: revOf(body + "가").hash }));
+    expect(disk()).toBe(body + "가");
+  },
+);

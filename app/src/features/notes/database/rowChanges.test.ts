@@ -3,6 +3,7 @@ import type { Field } from "../../../rpc/gen/rpc";
 import { useToasts } from "../../../ui";
 import { memoryJournal } from "../../documents/offlineJournal";
 import { useDocuments } from "../../documents/store";
+import { revOf } from "../../documents/test-daemon";
 import { noteKey } from "../notePaths";
 import { NotesWire } from "../test-wire";
 import { once } from "./once";
@@ -25,8 +26,18 @@ const field: Field = {
   ],
 };
 const database = { path: "ops.md", id: "ops", fieldsRev: "1" };
-const change = { database, view: "work", path: "a.md", row: null, title: "점검", field, was: "doing", value: "done" };
-const known = { ...change, row: "new" };
+const change = {
+  evidence: { path: "a.md", database: "ops", revision: "" },
+  database,
+  view: "work",
+  path: "a.md",
+  row: null,
+  title: "점검",
+  field,
+  was: "doing",
+  value: "done",
+};
+const known = { ...change, evidence: undefined, row: "new" };
 const updated = { path: change.path, row: "new", value: "done", left: null };
 const read = (value: string | string[] | null, fields = [field]) => ({
   database: "ops",
@@ -46,7 +57,11 @@ beforeEach(async () => {
   wire = new NotesWire();
   wire.client.start();
   await Promise.resolve();
-  wire.docs.write(noteKey(change.path), "original");
+  change.evidence = {
+    database: "ops",
+    path: change.path,
+    revision: wire.docs.write(noteKey(change.path), "original").hash,
+  };
   wire.handlers["notes.row_update"] = () => updated;
   wire.handlers["notes.row"] = () => read("doing");
 });
@@ -61,7 +76,7 @@ afterEach(() => {
 
 test("one press saves the latest typing, writes once and reads the open note before refreshing the list", async () => {
   const note = noteKey(change.path);
-  wire.docs.write(note, "old");
+  change.evidence.revision = wire.docs.write(note, "old").hash;
   off = docs().connect(wire.client, { journal: memoryJournal(), windowId: "main" });
   docs().open(note, { kind: "note" });
   await docs().settled();
@@ -242,7 +257,7 @@ test("a failure to save the body never holds the row operation longer than two s
   vi.useFakeTimers();
   try {
     const note = noteKey(change.path);
-    wire.docs.write(note, "old");
+    change.evidence.revision = wire.docs.write(note, "old").hash;
     off = docs().connect(wire.client, { journal: memoryJournal(), windowId: "main" });
     docs().open(note, { kind: "note" });
     await docs().settled();
@@ -326,10 +341,13 @@ test.each(["busy", "override", "changed body", "missing revision"])(
     const note = noteKey(change.path);
     const current = scenario === "override" ? null : "doing";
     const document = "---\ndevbox-row: ops\n" + (current ? "state: doing\n" : "") + "---\n원본";
-    if (scenario !== "missing revision") wire.docs.write(note, document);
+    if (scenario !== "missing revision") change.evidence.revision = wire.docs.write(note, document).hash;
     else wire.docs.files.clear();
     const unassigned = read(current);
-    wire.handlers["notes.row"] = () => ({ ...unassigned, row: { ...unassigned.row, id: null } });
+    wire.handlers["notes.row"] = () => ({
+      ...unassigned,
+      row: { ...unassigned.row, id: null, rev: revOf(document).hash },
+    });
     wire.handlers["notes.row_update"] = () => {
       throw scenario === "override"
         ? new RpcError("notes.state_changed", { what: "value", current: null })
@@ -412,13 +430,13 @@ test("an absent first write on an unchanged anonymous row permits explicit retry
   const file = noteKey(change.path);
   const rev = wire.docs.write(file, "same");
   const record = read("doing");
-  wire.handlers["notes.row"] = () => ({ ...record, row: { ...record.row, id: null, rev } });
+  wire.handlers["notes.row"] = () => ({ ...record, row: { ...record.row, id: null, rev: rev.hash } });
   wire.handlers["notes.row_update"] = () => {
     throw new RpcError("internal");
   };
   await changeValue(
     wire.client,
-    { ...change, evidence: { database: "ops", path: change.path, revision: Promise.resolve(rev) } },
+    { ...change, evidence: { database: "ops", path: change.path, revision: rev.hash } },
     refresh,
   );
   expect(first()?.state).toBe("refused");
@@ -427,4 +445,10 @@ test("an absent first write on an unchanged anonymous row permits explicit retry
   await retryChange(wire.client, key(), refresh);
   expect(writes()).toHaveLength(2);
   expect(first()).toBeUndefined();
+});
+
+test("a missing gesture proof cannot be replaced by the occupant on disk", async () => {
+  await changeValue(wire.client, { ...change, evidence: undefined }, refresh);
+  expect(writes()).toHaveLength(0);
+  expect(first()).toMatchObject({ state: "unsure", value: "done" });
 });

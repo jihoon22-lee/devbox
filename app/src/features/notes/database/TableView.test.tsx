@@ -53,7 +53,7 @@ async function editable(type: Field["type"] = "text", problem: Row["problem"] = 
         ]
       : undefined,
   };
-  const a = {
+  let a = {
     ...rows[0]!,
     id: anonymous ? null : "0",
     problem,
@@ -61,7 +61,7 @@ async function editable(type: Field["type"] = "text", problem: Row["problem"] = 
   };
   const b = { ...rows[1]!, cells: type === "checkbox" && !cell ? a.cells : {} };
   const shown = anonymous ? [field, { ...field, key: "other", name: "다른 값" }] : [field];
-  if (anonymous) wire.docs.write({ root: "vault", path: a.path }, "A");
+  if (anonymous) a.rev = wire.docs.write({ root: "vault", path: a.path }, "A").hash;
   wire.handlers["notes.row"] = () => ({
     database: "ops",
     row: a,
@@ -96,8 +96,9 @@ async function editable(type: Field["type"] = "text", problem: Row["problem"] = 
     wire,
     ui,
     writes: () => wire.requests("notes.row_update"),
-    async refresh(remove: boolean) {
-      items = remove ? [b] : [b, a];
+    async refresh(remove: boolean, replacement?: string) {
+      if (replacement) a = { ...a, rev: replacement };
+      items = replacement ? [a, b] : remove ? [b] : [b, a];
       const count = wire.requests("notes.database_view").length;
       await act(async () => wire.emit("notes.changed", { rev: "2", databases: true, paths: [] }));
       await waitFor(() => expect(wire.requests("notes.database_view").length).toBeGreaterThan(count));
@@ -262,18 +263,22 @@ const typeInCell = (value: string) => fireEvent.change(screen.getByRole("textbox
 test.each([false, true])(
   "the invalid line cannot follow a replacement at the old path, ID assigned %s",
   async (assigned) => {
-    const { wire, writes } = await editable("number", null, undefined, true);
+    const { wire, writes, refresh } = await editable("number", null, undefined, true);
     key("Enter");
     typeInCell("12a");
     fireEvent.blur(screen.getByRole("textbox"));
     const context = screen.queryByText(/행 0 · 값/);
-    wire.docs.write({ root: "vault", path: "0.md" }, "B");
+    const replacement = wire.docs.write({ root: "vault", path: "0.md" }, "B");
     if (assigned) {
+      // The second gesture must see the new occupant. The invalid first draft still belongs to A.
+      await refresh(false, replacement.hash);
       key("ArrowRight");
       key("Enter");
       typeInCell("19");
       key("Enter");
-      await waitFor(() => expect(writes()).toHaveLength(1));
+      await waitFor(() =>
+        expect(writes()[0]).toMatchObject({ rev: replacement.hash, change: { key: "other", value: "19" } }),
+      );
       await waitFor(() => expect(screen.queryByText("저장하는 중")).toBeNull());
     }
     fireEvent.click(screen.getByText("다시 고치기"));
@@ -469,4 +474,12 @@ test.each(["Tab", "Enter"])("untouched multi repair in grid ignores %s", async (
   fireEvent.click(screen.getByRole("button", { name: "다른 값으로 고치기" }));
   await act(async () => key(press));
   expect(writes()).toHaveLength(0);
+});
+
+test.each(["Delete", " "])("immediate anonymous %s keeps the originally displayed revision", async (press) => {
+  const { wire, writes } = await editable("checkbox", null, undefined, true);
+  wire.docs.write({ root: "vault", path: "0.md" }, "B");
+  await act(async () => key(press));
+  expect(writes()).toHaveLength(0);
+  expect(Object.values(useRowChanges.getState().changes)[0]).toMatchObject({ state: "unsure" });
 });
