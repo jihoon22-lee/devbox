@@ -54,7 +54,13 @@ fn unknown_keys_survive_every_change() {
     // `groupBy` is nothing a table has, so it stays like any other thing.
     step(
         "set a view",
-        DatabaseChange::SetView { view },
+        DatabaseChange::SetView {
+            view,
+            origins: Some(ViewOrigins {
+                filters: vec![Some(2), None, Some(0)],
+                sort: vec![Some(1), Some(0)],
+            }),
+        },
         &[
             (r#""name": "표""#, r#""name": "새 표""#),
             (r#"["s", "due"]"#, r#"["due"]"#),
@@ -155,4 +161,89 @@ fn unknown_keys_survive_every_change() {
         &[(&format!(" }},\n{added}\n"), " }\n")],
     );
     assert!(text.contains(r#""groupBy": "due""#) && text.contains(r#""later": { "a": 1 }"#));
+}
+
+#[tokio::test]
+async fn changing_one_of_two_similar_filters_keeps_both_annotations() -> T {
+    let start = page(UNKNOWN);
+    let n = fixture(&[("db.md", &start)]).await;
+    let shown = read(&start);
+    let mut view = shown.views[0].clone();
+    view.filters[1].value = Some(CellValue::Text("b".into()));
+    let wanted = DatabaseChange::SetView {
+        view,
+        origins: None,
+    };
+    let update = request(&shown, wanted);
+    send(&n, update.clone()).await.expect("edit");
+    let expected = start.replace(r#""value": "a", "n": 1"#, r#""value": "b", "n": 1"#);
+    assert_eq!(n.read("db.md"), expected);
+    send(&n, update).await.expect("repeated request");
+    assert_eq!(n.read("db.md"), expected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn view_origins_survive_reorder_value_change_and_operator_change() -> T {
+    let start = page(UNKNOWN);
+    let n = fixture(&[("db.md", &start)]).await;
+    let shown = read(&start);
+    let mut view = shown.views[0].clone();
+    view.filters[1].value = Some(CellValue::Text("b".into()));
+    view.filters[2].op = Op::Empty;
+    view.filters[2].value = None;
+    view.filters.swap(1, 2);
+    view.sort.swap(0, 1);
+    view.sort[1].key = "s".into();
+    let origins = ViewOrigins {
+        filters: vec![Some(0), Some(2), Some(1)],
+        sort: vec![Some(1), Some(0)],
+    };
+    for invalid in [None, Some(99), Some(0)] {
+        let mut bad = origins.clone();
+        if let Some(index) = invalid {
+            bad.filters[1] = Some(index);
+        } else {
+            bad.filters.pop();
+        }
+        let result = send(
+            &n,
+            request(
+                &shown,
+                DatabaseChange::SetView {
+                    view: view.clone(),
+                    origins: Some(bad),
+                },
+            ),
+        )
+        .await;
+        assert_eq!(domain(result), NotesError::InvalidInput);
+        assert_eq!(n.read("db.md"), start);
+    }
+    let update = request(
+        &shown,
+        DatabaseChange::SetView {
+            view,
+            origins: Some(origins),
+        },
+    );
+    send(&n, update.clone()).await.expect("edit");
+    let expected = replaced(
+        &start,
+        "move and edit",
+        &[
+            (
+                r#"{ "key": "s", "op": "is", "value": "a", "n": 1 }, { "key": "s", "op": "is", "value": "b", "n": 2 }"#,
+                r#"{ "key": "s", "op": "empty", "n": 2 }, { "key": "s", "op": "is", "value": "b", "n": 1 }"#,
+            ),
+            (
+                r#"{ "key": "due", "dir": "desc", "x": {} }, { "key": "title", "dir": "asc", "y": 2 }"#,
+                r#"{ "key": "title", "dir": "asc", "y": 2 }, { "key": "s", "dir": "desc", "x": {} }"#,
+            ),
+        ],
+    );
+    assert_eq!(n.read("db.md"), expected);
+    send(&n, update).await.expect("repeat");
+    assert_eq!(n.read("db.md"), expected);
+    Ok(())
 }

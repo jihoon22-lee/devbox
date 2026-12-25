@@ -26,14 +26,23 @@ export function Move<T>({ items, index, onChange }: { items: T[]; index: number;
   );
 }
 
-export function SortRows({ fields, sort, onChange }: { fields: Field[]; sort: Sort[]; onChange(sort: Sort[]): void }) {
+export type DraftSort = Sort & { origin?: number };
+export function SortRows({
+  fields,
+  sort,
+  onChange,
+}: {
+  fields: Field[];
+  sort: DraftSort[];
+  onChange(sort: DraftSort[]): void;
+}) {
   const choices = fieldOptions([title, ...fields]);
   return (
     <fieldset>
       <legend>정렬</legend>
       {sort.map((row, i) => {
         const label = "정렬 " + (i + 1);
-        const update = (value: Sort) => onChange(sort.map((old, n) => (n === i ? value : old)));
+        const update = (value: DraftSort) => onChange(sort.map((old, n) => (n === i ? value : old)));
         return (
           <div className={s.setting} key={label}>
             <Select

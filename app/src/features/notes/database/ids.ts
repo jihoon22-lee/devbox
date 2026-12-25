@@ -32,7 +32,8 @@ export function freeId(
     const suffix = "-" + i;
     id = stem.slice(0, 64 - suffix.length).join("") + suffix;
   }
-  return id;
+  // A suffix on "devbox" starts the reserved property prefix.
+  return fallback === "field" && !validKey(id) ? freeId("field", fallback, taken) : id;
 }
 
 export function validId(id: string) {

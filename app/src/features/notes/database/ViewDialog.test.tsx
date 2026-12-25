@@ -23,7 +23,12 @@ beforeEach(() => {
   wire.handlers["notes.database_update"] = () => ({ definition });
   close.mockReset();
 });
-afterEach(cleanup);
+const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+afterEach(() => {
+  cleanup();
+  if (scroll) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", scroll);
+  else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+});
 async function show(filters: Filter[] = [], add = false) {
   render(
     <RpcProvider client={wire.client}>
@@ -83,6 +88,7 @@ test("every field has its own operators and typed values, even when hidden", asy
       rev: "a",
       change: {
         kind: "set_view",
+        origins: { filters: filters.map((_, i) => i), sort: [null] },
         view: {
           ...view,
           columns: ["date", "text"],

@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
-import type { Choice, DatabaseChange, Field, FieldType } from "../../../rpc/gen/rpc";
+import type { Choice, DatabaseChange, Field, FieldType, View } from "../../../rpc/gen/rpc";
 import { Button, ConfirmDialog, Select } from "../../../ui";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
 import s from "./database.module.css";
 import { type Settings, useDefinitionChange, validName } from "./definitionChange";
-import { displayInput } from "./FilterRows";
+import { type DraftChoice as Draft, mergeChoices } from "./definitionMerge";
+import { Preview } from "./FilterRows";
 import { freeId, proposeId, validKey } from "./ids";
 import { Move } from "./SortRows";
 import { SettingsDialog } from "./ViewDialog";
@@ -19,7 +20,6 @@ export const fieldNames: Record<FieldType, string> = {
   status: "상태",
   multi: "다중 선택",
 };
-type Draft = { id: number; name: string; value?: string };
 
 function choices(list: Draft[], original: Choice[]): Choice[] {
   // A deleted value may still be present in row notes. Do not reuse it within the edit.
@@ -31,19 +31,38 @@ function choices(list: Draft[], original: Choice[]): Choice[] {
   });
 }
 
-function Options({ list, onChange }: { list: Draft[]; onChange(list: Draft[]): void }) {
+function Options({
+  list,
+  onChange,
+  views,
+  field,
+}: {
+  list: Draft[];
+  onChange(list: Draft[]): void;
+  views: View[];
+  field?: Field;
+}) {
   const [removing, ask] = useState<Draft>();
-  const next = useRef(list.length);
+  const next = useRef(Math.min(0, ...list.map((c) => c.id)) - 1);
+  const value = removing?.value;
+  const affected = value
+    ? views.filter((view) =>
+        view.filters.some(
+          (f) => f.key === field?.key && (Array.isArray(f.value) ? f.value.includes(value) : f.value === value),
+        ),
+      )
+    : [];
   return (
     <fieldset>
       <legend>선택지</legend>
       {list.map((item, i) => (
-        <div className={s.setting} key={item.id}>
+        <div className={s.setting} key={item.value ?? item.id}>
           <input
             aria-label={"선택지 " + (i + 1) + " 이름"}
-            value={displayInput(item.name)}
+            value={item.name}
             onChange={(e) => onChange(list.map((old) => (old === item ? { ...old, name: e.target.value } : old)))}
           />
+          <Preview value={item.name} />
           {item.value && <code>{visible(item.value)}</code>}
           <Move items={list} index={i} onChange={onChange} />
           <Button size="sm" onClick={() => ask(item)}>
@@ -54,7 +73,7 @@ function Options({ list, onChange }: { list: Draft[]; onChange(list: Draft[]): v
       <Button
         size="sm"
         disabled={list.length >= 200}
-        onClick={() => onChange([...list, { id: next.current++, name: "" }])}
+        onClick={() => onChange([...list, { id: next.current--, name: "" }])}
       >
         선택지 추가
       </Button>
@@ -71,6 +90,7 @@ function Options({ list, onChange }: { list: Draft[]; onChange(list: Draft[]): v
           }}
         >
           {visible(removing.name)}
+          {affected.length > 0 && <p>필터가 바뀌는 보기: {affected.map((v) => visible(v.name)).join(", ")}</p>}
         </ConfirmDialog>
       )}
     </fieldset>
@@ -84,6 +104,8 @@ export function FieldForm(props: Settings & { active: string | null; field?: Fie
   const [type, choose] = useState<FieldType>(field?.type ?? "text");
   const [name, rename] = useState(field?.name ?? "");
   const [custom, setKey] = useState<string>();
+  const [base, updateBase] = useState(props.definition);
+  const [removed, remember] = useState<string[]>([]);
   const [list, edit] = useState<Draft[]>(() => field?.options?.map((c, id) => ({ ...c, id })) ?? []);
   const taken = new Set(props.definition.fields.map((f) => f.key));
   const key = field?.key ?? custom ?? (name ? freeId(proposeId(name, true), "field", taken) : "");
@@ -91,8 +113,25 @@ export function FieldForm(props: Settings & { active: string | null; field?: Fie
   const current = fields.find((f) => f.key === key);
   const available = current?.options ?? [];
   const original = field?.options ?? [];
-  const added = available.filter((c) => !original.some((o) => o.value === c.value));
-  const result = [...choices(list, [...original, ...added]), ...added];
+  if (base !== request.definition) {
+    const prior = base.fields.find((f) => f.key === key);
+    updateBase(request.definition);
+    if (field && prior && current) {
+      if (name === prior.name) rename(current.name);
+      if (options) {
+        const before = prior.options ?? [];
+        const gone = list.filter(
+          (c) =>
+            c.value &&
+            before.some((o) => o.value === c.value && o.name !== c.name) &&
+            !available.some((o) => o.value === c.value),
+        );
+        remember((old) => [...old, ...gone.map((c) => c.name)]);
+        edit(mergeChoices(before, list, available));
+      }
+    }
+  }
+  const result = choices(list, [...original, ...available]);
   function problem() {
     if (field && (!current || current.type !== type)) return "이 속성이 없어졌습니다.";
     if (!field && active !== null && !views.some((v) => v.id === active)) return "이 보기가 없어졌습니다.";
@@ -117,9 +156,12 @@ export function FieldForm(props: Settings & { active: string | null; field?: Fie
         </div>
       )}
       {!options && (
-        <label>
-          이름 <input value={displayInput(name)} onChange={(e) => rename(e.target.value)} />
-        </label>
+        <>
+          <label>
+            이름 <input value={name} onChange={(e) => rename(e.target.value)} />
+          </label>
+          <Preview value={name} />
+        </>
       )}
       {!field && (
         <>
@@ -133,13 +175,14 @@ export function FieldForm(props: Settings & { active: string | null; field?: Fie
             />
           </div>
           <label>
-            키 <input value={displayInput(key)} onChange={(e) => setKey(e.target.value)} />
+            키 <input value={key} onChange={(e) => setKey(e.target.value)} />
           </label>
+          <Preview value={key} />
         </>
       )}
-      {withOptions && <Options list={list} onChange={edit} />}
-      {added.length > 0 && options && (
-        <p>새로 생긴 선택지도 남습니다: {added.map((c) => visible(c.name)).join(", ")}</p>
+      {withOptions && <Options list={list} onChange={edit} views={views} field={field} />}
+      {removed.length > 0 && (
+        <p>다른 곳에서 지운 선택지의 이름은 적용하지 않습니다: {removed.map(visible).join(", ")}</p>
       )}
     </SettingsDialog>
   );

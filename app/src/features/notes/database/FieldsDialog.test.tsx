@@ -50,7 +50,12 @@ beforeEach(async () => {
   );
   await waitFor(() => expect(wire.client.state).toBe("ready"));
 });
-afterEach(cleanup);
+const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+afterEach(() => {
+  cleanup();
+  if (scroll) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", scroll);
+  else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+});
 const button = (name: string) => screen.getByRole("button", { name });
 const edit = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
 test("suggest a key until overridden, reject reserved or taken keys and show the new field here", async () => {

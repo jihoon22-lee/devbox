@@ -182,6 +182,7 @@ async fn each_change_writes_the_listed_definition() -> T {
     n.write("db.md", page(&compact));
     let shown = read(&page(&compact));
     let same = DatabaseChange::SetView {
+        origins: None,
         view: shown.views[1].clone(),
     };
     for there in [same, remove_field("title"), remove_view("gone")] {
@@ -205,10 +206,14 @@ async fn the_second_window_changes_nothing() -> T {
     let mut board = shown.views[1].clone();
     board.name = "판".into();
     for late in [
-        DatabaseChange::SetView { view: board },
+        DatabaseChange::SetView {
+            view: board,
+            origins: None,
+        },
         rename("due", "마감"),
         // What it changes is gone, and that is the reason it hears.
         DatabaseChange::SetView {
+            origins: None,
             view: shown.views[0].clone(),
         },
         DatabaseChange::AddField {
@@ -479,7 +484,10 @@ async fn limits_and_names_are_checked_before_writing() -> T {
     let grouped = send(&n, request(&shown, remove_field("status"))).await;
     let views = vec!["상태별".to_owned()];
     assert_eq!(domain(grouped), NotesError::FieldInUse { views });
-    let set = |view: View| DatabaseChange::SetView { view };
+    let set = |view: View| DatabaseChange::SetView {
+        view,
+        origins: None,
+    };
     let board = shown.views[1].clone();
     for wanted in [
         // Another type, no such view, a board without a group and a table with one.

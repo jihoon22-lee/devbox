@@ -17,7 +17,6 @@ use crate::{NotesError, R, vault};
 /// members an item is the same one.
 type Lists<'a> = &'a [(&'a str, &'a [&'a str])];
 
-const IN_VIEW: Lists = &[("filters", &["key", "op", "value"]), ("sort", &["key"])];
 const IN_FIELD: Lists = &[("options", &["value"])];
 
 impl NotesService {
@@ -106,13 +105,30 @@ pub(crate) fn change(json: &Json, change: &DatabaseChange) -> R<Option<Json>> {
                 items(&mut new, "views", |views| views.push(wanted));
             }
         }
-        DatabaseChange::SetView { view } => {
+        DatabaseChange::SetView { view, origins } => {
             let mut old = views.iter();
             let at = old.position(|old| old.id == view.id && old.r#type == view.r#type);
             let at = at.ok_or(NotesError::InvalidInput)?;
-            let wanted = written_view(view)?;
+            // A repeated request refers to the indices before the first edit.
+            if views[at] == *view {
+                return Ok(None);
+            }
+            let Some(Json::List(previous)) = json.member("views") else {
+                return Err(NotesError::InvalidInput.into());
+            };
+            let mut wanted = written_view(view)?;
+            for name in ["filters", "sort"] {
+                let positions = origins.as_ref().map(|o| {
+                    if name == "filters" {
+                        o.filters.as_slice()
+                    } else {
+                        o.sort.as_slice()
+                    }
+                });
+                preserve_lines(&previous[at], &mut wanted, name, positions)?;
+            }
             items(&mut new, "views", |views| {
-                lay(&mut views[at], wanted, IN_VIEW);
+                lay(&mut views[at], wanted, &[]);
             });
         }
         DatabaseChange::RemoveView { id } => {
@@ -245,6 +261,90 @@ fn narrow(filter: &mut Json, kept: impl Fn(&Json) -> bool) -> bool {
         None => {}
     }
     left
+}
+
+/// A view has no persistent IDs for individual filters or sorts. Compare indices only
+/// within the revision checked by edit(). Never transfer a handwritten member twice.
+fn preserve_lines(
+    old: &Json,
+    wanted: &mut Json,
+    name: &str,
+    positions: Option<&[Option<u32>]>,
+) -> R<()> {
+    let before = match old.member(name) {
+        Some(Json::List(rows)) => rows.as_slice(),
+        _ => &[],
+    };
+    let Some(Json::List(rows)) = wanted.member(name) else {
+        return Err(NotesError::InvalidInput.into());
+    };
+    let legacy;
+    let indices = if let Some(positions) = positions {
+        if positions.len() != rows.len() {
+            return Err(NotesError::InvalidInput.into());
+        }
+        positions
+    } else {
+        // Older clients did not name the lines. With handwritten members, only
+        // accept unchanged lines or a single same-key edit in place.
+        let known: &[&str] = if name == "filters" {
+            &["key", "op", "value"]
+        } else {
+            &["key", "dir"]
+        };
+        let annotated = before.iter().any(|line| {
+            let Json::Object(members) = line else {
+                return false;
+            };
+            members.iter().any(|(k, _)| !known.contains(&k.as_str()))
+        });
+        if !annotated {
+            return Ok(());
+        }
+        let changed = before
+            .iter()
+            .zip(rows)
+            .filter(|(a, b)| known.iter().any(|k| a.member(k) != b.member(k)))
+            .count();
+        if before.len() != rows.len()
+            || changed > 1
+            || before
+                .iter()
+                .zip(rows)
+                .any(|(a, b)| a.member("key") != b.member("key"))
+        {
+            return Err(NotesError::InvalidInput.into());
+        }
+        legacy = (0..rows.len())
+            .map(|i| u32::try_from(i).ok())
+            .collect::<Vec<_>>();
+        &legacy
+    };
+    let mut used = std::collections::HashSet::new();
+    let mut result = Vec::with_capacity(rows.len());
+    for (row, origin) in rows.iter().zip(indices) {
+        let Some(index) = origin else {
+            result.push(row.clone());
+            continue;
+        };
+        if !used.insert(*index) {
+            return Err(NotesError::InvalidInput.into());
+        }
+        let mut source = before
+            .get(*index as usize)
+            .ok_or(NotesError::InvalidInput)?
+            .clone();
+        if name == "filters"
+            && row.member("value").is_none()
+            && let Json::Object(members) = &mut source
+        {
+            members.retain(|(key, _)| key != "value");
+        }
+        lay(&mut source, row.clone(), &[]);
+        result.push(source);
+    }
+    items(wanted, name, |rows| *rows = result);
+    Ok(())
 }
 
 /// Writes the members of `wanted` over those of `old`, whose other members stay. So do

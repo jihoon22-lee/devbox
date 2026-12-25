@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { type KeyboardEvent, useCallback, useRef, useState } from "react";
 import { type RpcClient, RpcError } from "../../../rpc/client";
 import type { Choice, DatabaseChange, DatabaseDefinition, FieldType, Op, View } from "../../../rpc/gen/rpc";
 import { messageFor } from "../../../rpc/messages";
@@ -6,6 +6,7 @@ import { useRpcSession } from "../../../rpc/RpcProvider";
 import { watchKeys } from "../../documents/composition";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
 import { readAgain, settleNote } from "../rewrite";
+import { differences, overlaps } from "./definitionMerge";
 import { checkOnce, once } from "./once";
 import { unsaved, unsure } from "./rowChanges";
 
@@ -26,6 +27,26 @@ async function read(client: RpcClient, at: At) {
   return answer.definition;
 }
 
+async function connected<T>(client: RpcClient, work: (signal: AbortSignal) => Promise<T>) {
+  const controller = new AbortController();
+  const off = client.onState((state) => {
+    if (state !== "ready") controller.abort();
+  });
+  try {
+    return await work(controller.signal);
+  } finally {
+    off();
+  }
+}
+
+export function freshPress(event: KeyboardEvent<HTMLButtonElement>) {
+  if (
+    (event.key === "Enter" || event.key === " ") &&
+    (event.repeat || event.nativeEvent.isComposing || event.keyCode === 229)
+  )
+    event.preventDefault();
+}
+
 async function attempt(
   client: RpcClient,
   at: At,
@@ -37,11 +58,15 @@ async function attempt(
     const d = await read(client, at);
     return wanted(d) ? d : null;
   };
-  const send = async () => {
+  const send = async (signal: AbortSignal) => {
     await settleNote(at.path);
+    if (signal.aborted) throw new RpcError("connection_lost");
     return (await client.call("notes.database_update", { ...at, change })).definition;
   };
-  const answer = checkOnly ? await checkOnce(client, check) : await once(client, send, check);
+  // Stop waiting for reconnect, keeping an uncertain result for read-only verification.
+  const answer = await connected(client, (signal) =>
+    checkOnly ? checkOnce(client, check, signal) : once(client, () => send(signal), check, signal),
+  );
   if ("done" in answer) {
     readAgain(at.path);
     return { ok: true, definition: answer.done };
@@ -145,7 +170,10 @@ export interface Settings {
 // The opening revision belongs to this dialog. Only an explicit refusal can advance it.
 export function useDefinitionChange(props: Settings) {
   const { client, state } = useRpcSession();
+  const [overlap, noteOverlap] = useState<string[]>([]);
+  const [changes, describe] = useState<string[]>([]);
   const [definition, replace] = useState(props.definition);
+  const [refusals, count] = useState(0);
   const [text, explain] = useState("");
   const [busy, wait] = useState(false);
   const [verify, keep] = useState<DatabaseChange>();
@@ -173,15 +201,24 @@ export function useDefinitionChange(props: Settings) {
           props.onClose(change);
           return;
         }
+        count((value) => value + 1);
         keep(result.text === unsure ? change : undefined);
         if (!result.changed) {
           explain(result.text);
           return;
         }
       }
-      const latest = await checkOnce(client, () => read(client, at));
+      const latest = await connected(client, (signal) => checkOnce(client, () => read(client, at), signal));
       needRead(!("done" in latest));
-      if ("done" in latest) replace(latest.done);
+      if ("done" in latest) {
+        const changes = differences(definition, latest.done, (row) => {
+          const kind = latest.done.fields.find((f) => f.key === row.key)?.type ?? "title";
+          return opsFor[kind].find((o) => o.op === row.op)?.name ?? "조건";
+        });
+        if (change) noteOverlap(overlaps(definition, latest.done, change));
+        describe(changes.length ? changes : ["정의에서 이 창에 표시하지 않는 내용이 바뀌었습니다."]);
+        replace(latest.done);
+      }
       explain("done" in latest ? changedText : "최신 내용을 읽지 못했습니다.");
     } finally {
       sending.current = false;
@@ -202,6 +239,9 @@ export function useDefinitionChange(props: Settings) {
   }, []);
   return {
     definition,
+    refusals,
+    changes,
+    overlap,
     busy,
     offline,
     text,

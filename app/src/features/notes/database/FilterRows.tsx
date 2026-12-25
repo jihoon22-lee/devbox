@@ -6,7 +6,7 @@ import s from "./database.module.css";
 import { opsFor } from "./definitionChange";
 import { fieldOptions, title } from "./SortRows";
 
-export type DraftFilter = Omit<Filter, "op"> & { op: Op | "" };
+export type DraftFilter = Omit<Filter, "op"> & { op: Op | ""; origin?: number };
 const needsValue = (op: DraftFilter["op"]) => op !== "" && op !== "empty" && op !== "filled";
 function problem(field: Field | undefined, { op, value }: DraftFilter) {
   if (!field) return "이 속성이 없어졌습니다.";
@@ -20,17 +20,19 @@ function problem(field: Field | undefined, { op, value }: DraftFilter) {
   }
 }
 const target = (fields: Field[], key: string) => (key === "title" ? title : fields.find((f) => f.key === key));
-export function validFilters(fields: Field[], filters: DraftFilter[]): filters is Filter[] {
+export function validFilters(fields: Field[], filters: DraftFilter[]): filters is (Filter & { origin?: number })[] {
   return filters.every((row) => !problem(target(fields, row.key), row));
 }
 
 function FilterValue({
   field,
+  original,
   row,
   label,
   change,
 }: {
   field: Field;
+  original?: Field;
   row: DraftFilter;
   label: string;
   change(value: CellValue): void;
@@ -38,9 +40,18 @@ function FilterValue({
   const { op, value } = row;
   const list = Array.isArray(value) ? value : [];
   const single = typeof value === "string" ? value : "";
+  const stale = (v: string) => !field.options?.some((o) => o.value === v);
+  const missing = (v: string) =>
+    visible(original?.options?.find((o) => o.value === v)?.name ?? v) + " (" + visible(v) + ") · 없어진 선택지";
   if (field.type === "multi")
     return (
       <div className={s.setting}>
+        {list.filter(stale).map((v) => (
+          <label key={v}>
+            <input type="checkbox" checked onChange={() => change(list.filter((x) => x !== v))} />
+            {missing(v)}
+          </label>
+        ))}
         {field.options?.map(({ name, value }) => (
           <label key={value}>
             <input
@@ -55,21 +66,29 @@ function FilterValue({
     );
   if (field.options)
     return (
-      <Select
-        label={label + " 값"}
-        value={single}
-        options={field.options.map((o) => ({ value: o.value, label: visible(o.name) }))}
-        onChange={change}
-      />
+      <>
+        {single && stale(single) && (
+          <>
+            <span>{missing(single)}</span>
+            <Button size="sm" onClick={() => change("")}>
+              선택 해제
+            </Button>
+          </>
+        )}
+        <Select
+          label={label + " 값"}
+          value={single}
+          options={field.options.map((o) => ({ value: o.value, label: visible(o.name) }))}
+          onChange={change}
+        />
+      </>
     );
   if (field.type === "text" || field.type === "url")
     return (
-      <textarea
-        rows={1}
-        aria-label={label + " 값"}
-        value={displayInput(single)}
-        onChange={(e) => change(e.target.value)}
-      />
+      <>
+        <textarea rows={1} aria-label={label + " 값"} value={single} onChange={(e) => change(e.target.value)} />
+        <Preview value={single} />
+      </>
     );
   const date = field.type === "date";
   const input = (part: string, v: string, set: (v: string) => void) => (
@@ -91,16 +110,19 @@ function FilterValue({
   );
 }
 
-export function displayInput(value: string) {
-  return /[\p{Cf}\p{Cc}\u2028\u2029]/u.test(value.replace(/[\n\t]/g, "")) ? visible(value) : value;
+export function Preview({ value }: { value: string }) {
+  const safe = visible(value);
+  return safe === value ? null : <small dir="ltr">{safe}</small>;
 }
 
 export function FilterRows({
   fields,
+  original,
   filters,
   onChange,
 }: {
   fields: Field[];
+  original: Field[];
   filters: DraftFilter[];
   onChange(filters: DraftFilter[]): void;
 }) {
@@ -111,7 +133,9 @@ export function FilterRows({
       {filters.map((row, i) => {
         const label = "필터 " + (i + 1);
         const field = target(fields, row.key);
-        const update = (value: DraftFilter) => onChange(filters.map((old, n) => (n === i ? value : old)));
+        const previous = target(original, row.key);
+        const update = (value: DraftFilter) =>
+          onChange(filters.map((old, n) => (n === i ? { ...value, origin: row.origin } : old)));
         const why = problem(field, row);
         const check = field?.type === "checkbox";
         const ops = field ? opsFor[field.type] : [];
@@ -122,6 +146,22 @@ export function FilterRows({
         const condition = check && row.op === "is" ? String(row.value) : row.op;
         return (
           <div className={s.setting} key={label}>
+            {!field && (
+              <div>
+                <strong>{visible(previous?.name ?? row.key)}</strong> · {visible(row.key)} ·{" "}
+                {opsFor[previous?.type ?? "text"].find((o) => o.op === row.op)?.name}
+                {row.value !== undefined && (
+                  <>
+                    <textarea
+                      aria-label={label + " 이전 값"}
+                      readOnly
+                      value={Array.isArray(row.value) ? row.value.join(", ") : row.value}
+                    />
+                    <Preview value={Array.isArray(row.value) ? row.value.join(", ") : row.value} />
+                  </>
+                )}
+              </div>
+            )}
             <Select
               label={label + " 속성"}
               value={row.key}
@@ -139,7 +179,13 @@ export function FilterRows({
               }}
             />
             {field && needsValue(row.op) && !check && (
-              <FilterValue field={field} row={row} label={label} change={(value) => update({ ...row, value })} />
+              <FilterValue
+                original={previous}
+                field={field}
+                row={row}
+                label={label}
+                change={(value) => update({ ...row, value })}
+              />
             )}
             <Button size="sm" onClick={() => onChange(filters.filter((_, n) => n !== i))}>
               필터 삭제

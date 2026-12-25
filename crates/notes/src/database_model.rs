@@ -223,6 +223,15 @@ pub struct UpdateDatabase {
     pub change: DatabaseChange,
 }
 
+/// Positions in the view at the supplied revision, one for each outgoing item.
+/// A new item has no position. These indices never appear in the note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ViewOrigins {
+    pub filters: Vec<Option<u32>>,
+    pub sort: Vec<Option<u32>>,
+}
+
 /// The type and the key of a field, the value of a choice, and the ID and the type of a
 /// view never change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -233,6 +242,9 @@ pub enum DatabaseChange {
     },
     SetView {
         view: View,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        origins: Option<ViewOrigins>,
     },
     RemoveView {
         id: String,
