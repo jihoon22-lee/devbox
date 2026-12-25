@@ -81,6 +81,8 @@ fn open_requests(c: &Connection, id: &str) -> rusqlite::Result<Vec<u64>> {
 /// What is read beside the conversation's own row.
 #[derive(Default)]
 struct Around {
+    delegates: bool,
+    delegated_by: Option<crate::TaskRef>,
     queue: ChatQueue,
     sending: Option<i64>,
     requests: Vec<u64>,
@@ -91,6 +93,8 @@ struct Around {
 fn view(chat: ChatRow, around: Around) -> ChatConversation {
     let record = chat.record;
     ChatConversation {
+        delegates: around.delegates,
+        delegated_by: around.delegated_by,
         id: chat.id,
         generation: chat.generation,
         head: record.head,
@@ -128,11 +132,11 @@ fn view(chat: ChatRow, around: Around) -> ChatConversation {
 }
 
 /// The profile of a task and its tool, unless either is gone.
-pub(super) type Offers = Option<(ToolProfile, Family)>;
+pub(crate) type Offers = Option<(ToolProfile, Family)>;
 
 /// The permissions that can be chosen: those that the present command of the profile and the
 /// folder's settings this generation was opened with leave.
-pub(super) fn permissions(offers: &Offers, record: &ChatRecord) -> Vec<PermissionChoice> {
+pub(crate) fn permissions(offers: &Offers, record: &ChatRecord) -> Vec<PermissionChoice> {
     let Some((profile, family)) = offers else {
         return Vec::new();
     };
@@ -173,6 +177,18 @@ impl AgentsService {
         let task = self.get(&p.id).await?;
         let profile = crate::profile::resolve(&self.profiles, &task.profile);
         let read = move |tx: &Transaction<'_>| {
+            let around = Around {
+                delegates: tx
+                    .prepare("SELECT 1 FROM agents_delegation WHERE parent=?1")?
+                    .exists([&p.id])?,
+                delegated_by: task
+                    .delegated_by
+                    .as_deref()
+                    .map(|id| crate::past::users::named_task(tx, id))
+                    .transpose()?
+                    .flatten(),
+                ..Default::default()
+            };
             let chat = match chats::read(tx, &p.id)? {
                 ReadChat::Found(chat) => *chat,
                 ReadChat::Absent => return Ok(None),
@@ -189,7 +205,7 @@ impl AgentsService {
                         record,
                         adapter: None,
                     };
-                    return Ok(Some(view(chat, Around::default())));
+                    return Ok(Some(view(chat, around)));
                 }
             };
             let offers = profile.and_then(|p| matching(p, &chat.record.tool).ok());
@@ -200,6 +216,7 @@ impl AgentsService {
                 requests: open_requests(tx, &chat.id)?,
                 locked_by: locked_by(&offers, &permissions),
                 permissions,
+                ..around
             };
             Ok(Some(view(chat, around)))
         };

@@ -79,6 +79,9 @@ pub struct StartAgentTask {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub settings: Option<ChosenSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub delegation: Option<Vec<crate::delegation::PairChoice>>,
     /// The answer to `agents.folder_trust`, when this request may open the tool.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -101,7 +104,13 @@ pub(crate) fn content_hash(p: &StartAgentTask) -> Result<String> {
     }
     let before = (&target, &p.title, &p.profile, &p.prompt);
     // A request without a mode and settings hashes as it did before they existed.
-    let content = if p.handover {
+    let content = if let Some(pairs) = &p.delegation {
+        if p.handover {
+            serde_json::to_vec(&(before, p.mode, &p.settings, pairs, "handover"))
+        } else {
+            serde_json::to_vec(&(before, p.mode, &p.settings, pairs))
+        }
+    } else if p.handover {
         serde_json::to_vec(&(before, p.mode, &p.settings, "handover"))
     } else if p.mode == AgentMode::Cli && p.settings.is_none() {
         serde_json::to_vec(&before)
@@ -165,6 +174,7 @@ impl AgentsService {
             Some(title) => Some(crate::plan::checked_title(title)?.to_owned()),
             None => None,
         };
+        let delegation = self.initial_delegation(&p).await?;
         let chat = match p.mode {
             AgentMode::Chat => Some(p.settings.unwrap_or_default()),
             AgentMode::Cli if p.settings.is_some() => return Err(AgentsError::InvalidInput.into()),
@@ -172,6 +182,7 @@ impl AgentsService {
         };
         let start = Start {
             handover: p.handover,
+            delegation,
             chat,
             trust: p.trust,
             title: given_title,
@@ -310,6 +321,7 @@ impl AgentsService {
             chat: start.chat,
             once,
             carried: start.carried,
+            delegation: start.delegation,
         })
         .await
     }
@@ -393,7 +405,9 @@ impl AgentsService {
         let (folder, made) = match chosen {
             Some(folder) => (folder, None),
             None => {
-                let folder = self.task_folder(&title, &id).await?;
+                let folder = self
+                    .task_folder(&title, &id, start.delegation.as_ref())
+                    .await?;
                 (folder.clone(), Some(folder))
             }
         };
@@ -416,6 +430,7 @@ impl AgentsService {
                 chat: start.chat,
                 once,
                 carried: start.carried,
+                delegation: start.delegation,
             })
             .await;
         // Not stored, or the request had a task already: nothing uses the folder. `remove_dir`
@@ -455,6 +470,9 @@ impl AgentsService {
         // A second window may already have answered the same question.
         // An explicit choice still has to match the digest and take effect.
         let trust = match &start.trust {
+            answer if start.delegation.is_some() => {
+                self.trust_or_ask(open, answer.as_ref()).await?
+            }
             Some(answer) => self.folder_trust(open, Some(answer.clone()), false).await?,
             None => self.trust_or_ask(open, None).await?,
         };
@@ -480,6 +498,7 @@ impl AgentsService {
 /// What every target starts with.
 pub(crate) struct Start {
     pub handover: bool,
+    pub delegation: Option<crate::delegation::store::Stored>,
     /// The title the request gave.
     pub title: Option<String>,
     pub prompt: String,

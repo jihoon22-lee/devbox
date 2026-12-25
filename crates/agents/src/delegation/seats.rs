@@ -82,10 +82,17 @@ pub(crate) fn may(tx: &Transaction<'_>, from: &Caller) -> rusqlite::Result<Resul
     if !delegation(tx, id)?.is_some_and(|row| row.enabled) {
         return Ok(Err(No::Off));
     }
-    if tx
-        .prepare("SELECT 1 FROM agents_children WHERE task=?1")?
-        .exists([id])?
+    let Some(task) = store::get(tx, id)? else {
+        return Ok(Err(No::Off));
+    };
+    if task.imported
+        || task.state == AgentState::Closed
+        || task.mode != AgentMode::Chat
+        || task.was_chat
     {
+        return Ok(Err(No::Off));
+    }
+    if super::is_child(tx, &task)? {
         return Ok(Err(No::Child));
     }
     let ReadChat::Found(chat) = chats::read(tx, id)? else {
@@ -103,9 +110,6 @@ pub(crate) fn may(tx: &Transaction<'_>, from: &Caller) -> rusqlite::Result<Resul
     if chat.generation != from.generation
         || from.turn.is_empty()
         || record.turn.as_ref().is_none_or(|turn| turn.id != from.turn)
-        || store::get(tx, id)?.is_none_or(|task| {
-            task.state == AgentState::Closed || task.mode != AgentMode::Chat || task.was_chat
-        })
         || !tx
             .prepare(
                 "SELECT 1 FROM agents_calls WHERE parent=?1 AND generation=?2
@@ -133,10 +137,13 @@ pub(crate) fn target(
 }
 
 fn allowed(chat: &ChatRow, target: &StoredPair) -> bool {
-    let record = &chat.record;
-    let Some(family) = named_family(&record.tool) else {
-        return false;
-    };
+    !target.unknown()
+        && parent_step(&chat.record)
+            .is_some_and(|step| target.pair.step <= step.min(target.pair.cap))
+}
+
+pub(super) fn parent_step(record: &crate::ChatRecord) -> Option<Rights> {
+    let family = named_family(&record.tool)?;
     let step = |mode: &str| reach(family, mode).map(|r| r.parent);
     let reported = record
         .reported
@@ -145,10 +152,7 @@ fn allowed(chat: &ChatRow, target: &StoredPair) -> bool {
         .and_then(|p| p.value.as_deref())
         .and_then(step);
     let chosen = record.chosen.permission.as_deref().and_then(step);
-    !target.unknown()
-        && reported
-            .zip(chosen)
-            .is_some_and(|(a, b)| target.pair.step <= a.min(b).min(target.pair.cap))
+    Some(reported?.min(chosen?))
 }
 
 pub(crate) fn hold(

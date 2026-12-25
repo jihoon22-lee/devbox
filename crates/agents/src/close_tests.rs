@@ -397,6 +397,7 @@ async fn ended_launch(f: &Fixture, log: &Path, link: Option<String>) -> AgentTas
             trust: None,
             handover: false,
             confirm_folder_settings: false,
+            delegation: None,
         })
         .await
         .expect("start");

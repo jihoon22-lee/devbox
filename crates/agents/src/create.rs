@@ -65,6 +65,7 @@ impl AgentsService {
         self.reserve(NewTask {
             handover: false,
             seat: None,
+            delegation: None,
             id: new_id(),
             location: if p.worktree {
                 TaskLocation::Worktree

@@ -285,6 +285,7 @@ pub(super) fn replay(name: &str, play: &Play<'_>) -> Replay {
         unsure: false,
         pi_home: None,
         from_terminal: false,
+        delegate: None,
     };
     let ahead = lines
         .iter()

@@ -262,6 +262,7 @@ impl Live {
             unsure: false,
             pi_home: None,
             from_terminal: false,
+            delegate: None,
             client: "0.0.0".into(),
         };
         let mut process = program(place);

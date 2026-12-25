@@ -2,6 +2,7 @@ pub mod chat;
 mod close;
 pub mod command_path;
 pub mod delegation;
+pub use delegation::settings::*;
 mod error;
 mod history;
 pub mod hooks;
@@ -98,6 +99,9 @@ method!(pub AgentsHistoryKeepSet = "agents.history_keep_set", mutation(always), 
 method!(pub AgentsCreate = "agents.create", mutation, CreateAgentTask => AgentTask, AgentsError);
 method!(pub AgentsStarted = "agents.started", query, StartAgentTask => Option<StartedTask>, AgentsError);
 method!(pub AgentsHandoverChanges = "agents.handover_changes", query, GetAgent => Option<Vec<HandoverFile>>, AgentsError);
+method!(pub AgentsDelegation = "agents.delegation", query, GetAgent => Delegation, AgentsError);
+method!(pub AgentsSetDelegation = "agents.set_delegation", mutation, SetDelegation => Delegation, AgentsError);
+method!(pub AgentsFolderWorkers = "agents.folder_workers", query, GetFolderWorkers => Vec<TaskRef>, AgentsError);
 method!(pub AgentsStart = "agents.start", mutation, StartAgentTask => AgentTask, AgentsError);
 method!(pub AgentsPast = "agents.past", query, GetAgent => PastTask, AgentsError);
 method!(pub AgentsImportCandidates = "agents.import_candidates", query, GetImportCandidates => ImportCandidates, AgentsError);
@@ -162,6 +166,9 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsStarted>();
     e.method::<AgentsHandoverChanges>();
     e.method::<AgentsStart>();
+    e.method::<AgentsDelegation>();
+    e.method::<AgentsSetDelegation>();
+    e.method::<AgentsFolderWorkers>();
     e.method::<AgentsPast>();
     e.method::<AgentsImportCandidates>();
     e.method::<AgentsImportSession>();

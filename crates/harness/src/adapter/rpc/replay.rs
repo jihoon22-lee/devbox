@@ -165,6 +165,7 @@ pub(in crate::adapter) fn default_open(family: Family, name: &str, from: usize) 
         unsure: false,
         pi_home: None,
         from_terminal: false,
+        delegate: None,
     };
     let mut held = (state["messageCount"].as_u64().unwrap_or(0) > 0)
         .then(|| (text(&state["sessionId"]), text(&state["sessionFile"])));

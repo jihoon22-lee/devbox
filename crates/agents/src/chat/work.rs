@@ -364,7 +364,7 @@ impl AgentsService {
     /// Whether the user has `confirmed` that what still runs ends with the tool. Without that it
     /// is refused with what runs. During a turn nobody is asked: nothing ends before it is over,
     /// and what runs then is looked at then.
-    pub(super) async fn may_end(&self, task: &AgentTask, confirmed: Option<&str>) -> Result<bool> {
+    pub(crate) async fn may_end(&self, task: &AgentTask, confirmed: Option<&str>) -> Result<bool> {
         let left = self.still_running(task).await;
         if left.turn || left.none() {
             return Ok(false);

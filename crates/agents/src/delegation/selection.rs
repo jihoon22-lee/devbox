@@ -1,0 +1,217 @@
+//! Confirm new targets outside the write. A rename retains the original
+//! confirmation and its cap, even when the parent has changed its permission.
+use super::{
+    DelegationPair, PAIRS, PairChoice, PairPlace, Recheck,
+    settings::PairProblem,
+    store::{DelegationRow, Stored, StoredPair},
+};
+use crate::{
+    AgentMode, AgentsError, AgentsService, ChatSupport, GetCapabilities, StartAgentTask,
+    StartTarget, TrustAnswer, profile, service::Result,
+};
+use devbox_harness::{
+    adapter,
+    delegate::DelegateWay,
+    rights::{self, Rights},
+};
+use devbox_protocol::Fail;
+use std::{path::Path, sync::Arc};
+
+fn invalid(name: &str, why: PairProblem) -> AgentsError {
+    AgentsError::PairInvalid {
+        name: name.into(),
+        why,
+    }
+}
+
+fn problem(name: &str, (reason, error): (Recheck, Fail<AgentsError>)) -> Fail<AgentsError> {
+    if matches!(error, Fail::Domain(AgentsError::FolderTrust { .. })) {
+        return error;
+    }
+    let why = match reason {
+        Recheck::Profile => PairProblem::Profile,
+        Recheck::Project => PairProblem::Project,
+        Recheck::Folder => PairProblem::Changed,
+        Recheck::Settings => PairProblem::Settings,
+        Recheck::Permission => PairProblem::Permission,
+    };
+    invalid(name, why).into()
+}
+
+impl Stored {
+    pub(crate) fn check_shared(&self, parent: &Path) -> std::result::Result<(), AgentsError> {
+        self.pairs
+            .iter()
+            .try_for_each(|target| shared(target, parent))
+    }
+}
+
+fn shared(target: &StoredPair, parent: &Path) -> std::result::Result<(), AgentsError> {
+    let pair = &target.pair;
+    let path = Path::new(&target.seen.folder);
+    if matches!(pair.place, PairPlace::Folder { .. })
+        && pair.step > Rights::Reads
+        && !pair.shared
+        && (path.starts_with(parent) || parent.starts_with(path))
+    {
+        return Err(invalid(&pair.name, PairProblem::Shared));
+    }
+    Ok(())
+}
+
+impl AgentsService {
+    pub(super) async fn prepare_targets(
+        &self,
+        choices: &[PairChoice],
+        old: Option<&DelegationRow>,
+        cap: Rights,
+        parent: Option<&Path>,
+        trust: Option<&TrustAnswer>,
+    ) -> Result<Stored> {
+        if choices.len() > PAIRS {
+            return Err(AgentsError::InvalidInput.into());
+        }
+        let mut next = old.map_or(1, |row| row.stored.next);
+        let mut pairs = Vec::<StoredPair>::new();
+        for choice in choices {
+            let name = &choice.name;
+            if name.trim().is_empty()
+                || name.chars().count() > 60
+                || name
+                    .chars()
+                    .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+            {
+                return Err(AgentsError::InvalidInput.into());
+            }
+            let changed = || invalid(name, PairProblem::Changed);
+            let prior = match &choice.id {
+                Some(id) => Some(
+                    old.and_then(|row| row.stored.pairs.iter().find(|t| t.pair.id == *id))
+                        .ok_or_else(changed)?,
+                ),
+                None => None,
+            };
+            if pairs.iter().any(|t| Some(&t.pair.id) == choice.id.as_ref()) {
+                return Err(AgentsError::InvalidInput.into());
+            }
+            if !choice.confirm {
+                let mut kept = prior.ok_or_else(changed)?.clone();
+                if kept.pair.profile != choice.profile
+                    || kept.pair.settings != choice.settings
+                    || kept.pair.place != choice.place
+                    || kept.pair.shared != choice.shared
+                {
+                    return Err(changed().into());
+                }
+                kept.pair.name = name.clone();
+                pairs.push(kept);
+                continue;
+            }
+            let plain = crate::chat::settings::plain;
+            if !plain(choice.settings.model.as_deref()) || !plain(choice.settings.effort.as_deref())
+            {
+                return Err(AgentsError::InvalidInput.into());
+            }
+            let (step, seen) = self
+                .look(choice, trust)
+                .await
+                .map_err(|error| problem(name, error))?;
+            if step > cap {
+                return Err(invalid(name, PairProblem::Wider).into());
+            }
+            let id = match prior {
+                Some(saved) => saved.pair.id.clone(),
+                None => {
+                    let id = format!("t{next}");
+                    next = next.checked_add(1).ok_or(AgentsError::InvalidInput)?;
+                    id
+                }
+            };
+            let pair = DelegationPair {
+                id,
+                name: name.clone(),
+                profile: choice.profile.clone(),
+                settings: choice.settings.clone(),
+                place: choice.place.clone(),
+                shared: choice.shared,
+                step,
+                cap,
+            };
+            let target = StoredPair::new(pair, seen);
+            if let Some(parent) = parent {
+                shared(&target, parent)?;
+            }
+            pairs.push(target);
+        }
+        Ok(Stored {
+            next,
+            pairs,
+            refused: None,
+        })
+    }
+
+    /// A new parent has no reported permission yet. Probe through the same
+    /// cache as the app before reserving any task or work folder.
+    pub(crate) async fn initial_delegation(
+        self: &Arc<Self>,
+        p: &StartAgentTask,
+    ) -> Result<Option<Stored>> {
+        let Some(choices) = p.delegation.as_deref() else {
+            return Ok(None);
+        };
+        let permission = p
+            .settings
+            .as_ref()
+            .filter(|_| p.mode == AgentMode::Chat)
+            .and_then(|s| s.permission.as_deref())
+            .ok_or(AgentsError::DelegationStep {})?;
+        let profile = profile::resolve(&self.profiles, &p.profile).ok_or_else(|| {
+            AgentsError::ProfileNotFound {
+                id: p.profile.clone(),
+            }
+        })?;
+        let unavailable = || AgentsError::DelegationUnavailable {
+            tool: profile.label.clone(),
+        };
+        let family = profile::chat_family(&profile).ok_or_else(unavailable)?;
+        if !self.delegation_available || adapter::tool(family).delegates() == DelegateWay::No {
+            return Err(unavailable().into());
+        }
+        if let StartTarget::Past { task, .. } = &p.target {
+            let earlier = self.get(task).await?;
+            if earlier.imported {
+                return Err(unavailable().into());
+            }
+            if earlier.delegated_by.is_some() {
+                return Err(AgentsError::DelegationChild {}.into());
+            }
+        }
+        let support = self
+            .capabilities(GetCapabilities {
+                profile: p.profile.clone(),
+                fresh: false,
+            })
+            .await?;
+        let ChatSupport::Ready {
+            version,
+            permissions,
+            ..
+        } = support
+        else {
+            return Err(unavailable().into());
+        };
+        if !super::supported(family, version.as_deref(), self.delegation_available) {
+            return Err(unavailable().into());
+        }
+        if choices.is_empty() {
+            return Err(AgentsError::DelegationEmpty {}.into());
+        }
+        let step = rights::reach(family, permission)
+            .filter(|_| permissions.iter().any(|choice| choice.value == permission))
+            .ok_or(AgentsError::DelegationStep {})?
+            .parent;
+        self.prepare_targets(choices, None, step, None, p.trust.as_ref())
+            .await
+            .map(Some)
+    }
+}

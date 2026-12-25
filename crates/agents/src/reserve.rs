@@ -33,6 +33,7 @@ use std::{
 /// A task that passed its start's checks.
 pub(crate) struct NewTask {
     pub handover: bool,
+    pub delegation: Option<crate::delegation::store::Stored>,
     pub seat: Option<(Seat, Seen)>,
     /// `new_id`, chosen by the caller.
     pub id: String,
@@ -204,6 +205,7 @@ impl AgentsService {
     pub(crate) async fn reserve_task(self: &Arc<Self>, new: NewTask) -> Result<Reservation> {
         let NewTask {
             handover,
+            delegation,
             seat,
             id,
             location,
@@ -401,7 +403,15 @@ impl AgentsService {
                             Fail::Internal(_) => AgentsError::InvalidInput,
                         })));
                     }
+                    if let Some(stored) = &delegation
+                        && let Err(error) = stored.check_shared(Path::new(&task.workdir))
+                    {
+                        return Ok(Err(Refused::Task(error)));
+                    }
                     store::put(tx, &task)?;
+                    if let Some(stored) = &delegation {
+                        crate::delegation::settings::new_line(tx, &task.id, stored)?;
+                    }
                     // The child foreign key is immediate. A refusal rolls back this put too.
                     if let Some((seat, seen)) = &seat
                         && let Err(no) = seats::bind(tx, seat, seen, &mut task)?

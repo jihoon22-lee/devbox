@@ -123,6 +123,14 @@ fn features_with(tool: &dyn Tool, support: &[(SupportItem, Support)]) -> ChatFea
     }
 }
 
+/// The options the start window says a conversation drops. Not an instruction in the command:
+/// these are stored.
+pub(super) fn ignored_names(family: Family, command: &str) -> Vec<String> {
+    let ignored = ignored(family, command).unwrap_or_default();
+    let names = ignored.into_iter().map(|option| option.name);
+    names.filter(|name| name.starts_with('-')).collect()
+}
+
 /// Whether the word that starts the command is the tool itself. What runs behind a wrapper such
 /// as `env` or `nice` can change without the wrapper's file doing so.
 fn starts_the_tool(family: Family, command: &str) -> bool {
@@ -235,7 +243,7 @@ impl AgentsService {
         // What a panic said could quote the tool, so it is not logged.
         let gone = |_| Fail::Internal("ask a tool: the question was not answered".into());
         let probed = asked.await.map_err(gone)??;
-        let (told_name, version, models, support) = match probed {
+        let (told_name, version, models, mut support) = match probed {
             Probed::Ready {
                 name,
                 version,
@@ -249,12 +257,21 @@ impl AgentsService {
         let tool = adapter::tool(family);
         let name = tool_name(family, &profile.id);
         let worked = self.db.read(move |c| chats::worked(c, &name)).await;
+        let permissions = tool.permissions(FolderSettings::NotAsked, &[], &profile.command);
+        let steps = self.delegation_support(
+            &profile,
+            family,
+            version.as_deref(),
+            &mut support,
+            &permissions,
+        );
         Ok(ChatSupport::Ready {
             name: told_name,
             version,
             worked: worked.internal("read the version that worked")?,
             models,
-            permissions: tool.permissions(FolderSettings::NotAsked, &[], &profile.command),
+            permissions,
+            steps,
             features: features_with(tool, &support),
             support,
             ignored: ignored(family, &profile.command),

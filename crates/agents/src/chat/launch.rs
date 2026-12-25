@@ -49,14 +49,6 @@ const SOCKET_PATH: usize = 107;
 /// How much of what a host that did not start said is kept.
 const SAID: usize = 4 * 1024;
 
-/// The options the start window says a conversation drops. Not an instruction in the command:
-/// these are stored.
-fn ignored(family: Family, command: &str) -> Vec<String> {
-    let ignored = capabilities::ignored(family, command).unwrap_or_default();
-    let names = ignored.into_iter().map(|option| option.name);
-    names.filter(|name| name.starts_with('-')).collect()
-}
-
 /// The values the tool is opened with, from the stored ones and the command alone. The chosen
 /// settings are those this generation opened with.
 pub(super) fn open_of(chat: &ChatRow, unsettled: Vec<String>, ignored: Vec<String>) -> Open {
@@ -81,6 +73,7 @@ pub(super) fn open_of(chat: &ChatRow, unsettled: Vec<String>, ignored: Vec<Strin
         unsure: false,
         pi_home: None,
         from_terminal: record.from_terminal,
+        delegate: None,
     }
 }
 
@@ -402,10 +395,14 @@ impl AgentsService {
             .unconfirmed(id)
             .await
             .map_err(|_| LaunchError::refused())?;
-        let (open, problem) = recalled(
+        let (mut open, problem) = recalled(
             until,
             tool,
-            open_of(chat, unsettled, ignored(family, &command)),
+            open_of(
+                chat,
+                unsettled,
+                capabilities::ignored_names(family, &command),
+            ),
             folder.clone(),
             home.clone(),
             command.clone(),
@@ -422,7 +419,8 @@ impl AgentsService {
                 text: reason.into(),
             });
         }
-        let kept = open.clone();
+        let mut kept = open.clone();
+        let delegate = self.for_opening(family, id, generation);
         // Looked up once: a login shell that gives no answer is not asked twice.
         let found = match admitted {
             Some(tool) => Ok(Some(tool)),
@@ -436,17 +434,20 @@ impl AgentsService {
             self.chats.probes.guarded(id, &version);
         }
         let stored = self
-            .chat_write(id, generation, move |_, chat, _| {
+            .chat_write(id, generation, move |tx, chat, task| {
+                let attached = delegate(tx, task).internal("read delegation for opening")?;
+                kept.delegate = attached.clone();
                 opened_with(&mut chat.record, kept);
                 chat.record.features = features;
                 // Until the tool says its own.
                 chat.record.version = version;
-                Ok(())
+                Ok(attached)
             })
             .await;
-        if !matches!(stored, Ok(ChatWrite::Done(()))) {
+        let Ok(ChatWrite::Done(attached)) = stored else {
             return Err(LaunchError::refused());
-        }
+        };
+        open.delegate = attached;
         let asked = {
             let (open, folder, command) = (open.clone(), folder.clone(), command.clone());
             call_tool(until, move || {

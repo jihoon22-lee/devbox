@@ -49,7 +49,7 @@ fn behind_prefix(program: &str, path: Option<&str>, wrapper: Option<&Path>) -> O
 
 /// Only the family's own executable can be judged by its known arguments.
 /// A differently named launcher may supply additional grants, even with no arguments.
-fn own_arguments(family: Family, words: &[String]) -> Option<&[String]> {
+pub(super) fn own_arguments(family: Family, words: &[String]) -> Option<&[String]> {
     let (program, arguments) = words.split_first()?;
     (Path::new(program).file_name()? == program_name(family).as_str()).then_some(arguments)
 }

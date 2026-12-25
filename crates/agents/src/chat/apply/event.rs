@@ -145,6 +145,14 @@ impl Applying<'_, '_> {
         if record.process == ChatProcess::Off {
             return Ok(());
         }
+        let warning =
+            crate::delegation::opening::opened(self.tx, self.chat, &id, version.as_deref())?;
+        let record = &mut self.chat.record;
+        let unused = record
+            .open
+            .as_ref()
+            .is_some_and(|open| open.delegate.is_some())
+            && record.conversation.as_ref().is_some_and(|old| !old.used);
         // What `Tool::recall` found for this opening counts too.
         let recalled = record
             .open
@@ -165,8 +173,13 @@ impl Applying<'_, '_> {
         self.lists_work();
         if replaced {
             queue::pause(self.tx, self.chat, PauseReason::Replaced)?;
-            let code = NoticeCode::NewConversation;
-            self.notice(at_ms, None, NoticeLevel::Info, code, "")?;
+            if !unused && warning.is_none() {
+                let code = NoticeCode::NewConversation;
+                self.notice(at_ms, None, NoticeLevel::Info, code, "")?;
+            }
+        }
+        if let Some((code, text)) = warning {
+            self.notice(at_ms, None, NoticeLevel::Warning, code, text)?;
         }
         Ok(())
     }

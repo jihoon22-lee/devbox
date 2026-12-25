@@ -12,7 +12,7 @@ pub mod apply;
 mod capabilities;
 mod command;
 mod compact;
-mod conversation;
+pub(crate) mod conversation;
 pub mod fault;
 pub(crate) mod gate;
 pub mod idle;

@@ -80,6 +80,13 @@ fn fixed(command: &str) -> bool {
 pub struct Synthetic;
 
 impl Tool for Synthetic {
+    fn delegates(&self) -> crate::delegate::DelegateWay {
+        crate::delegate::DelegateWay::Server {
+            parent: crate::delegate::ServerParent::Tool,
+            again: true,
+        }
+    }
+
     fn support(&self) -> &'static [(SupportItem, Support)] {
         &SUPPORT
     }

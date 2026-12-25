@@ -15,6 +15,7 @@ pub mod host;
 pub mod model;
 
 pub mod adapter;
+pub mod delegate;
 
 pub mod launcher;
 /// Profile words shared by the daemon and adapters.

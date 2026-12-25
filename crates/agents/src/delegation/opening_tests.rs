@@ -1,0 +1,304 @@
+use super::*;
+use crate::{
+    AgentMode, ChatSupport, GetCapabilities, ReopenChat, StartAgentTask, StartTarget,
+    chat::apply::{Change, apply},
+};
+use devbox_harness::{
+    adapter::{Conversation, Event, Open, Support, SupportItem},
+    model::ChosenSettings,
+};
+use std::{path::Path, time::Duration};
+
+fn probe(f: &Fixture, version: Option<&str>) {
+    let path = f.svc.paths.home.join("fixture-bin/synthetic");
+    let message = serde_json::json!({"probed":{"type":"ready","version":version,"support":[]}});
+    devbox_test_support::write_executable(
+        &path,
+        &format!("#!/bin/sh\nprintf '%s\\n' '{message}'\n"),
+    );
+}
+
+fn start(dir: &Path, pairs: Vec<PairChoice>) -> StartAgentTask {
+    StartAgentTask {
+        request_id: "start".into(),
+        profile: "synth".into(),
+        mode: AgentMode::Chat,
+        target: StartTarget::Directory {
+            path: dir.display().to_string(),
+            project_id: None,
+        },
+        settings: Some(ChosenSettings {
+            permission: Some("narrow".into()),
+            ..Default::default()
+        }),
+        delegation: Some(pairs),
+        title: None,
+        prompt: "test".into(),
+        trust: None,
+    }
+}
+
+fn questions(dir: &Path) -> Vec<PairChoice> {
+    write(dir, ".synthetic/config.json", "{}");
+    write(dir, ".claude/settings.json", "{}");
+    write(dir, ".codex/config.toml", "");
+    vec![
+        choice(dir, "claude", "default"),
+        choice(dir, "codex", "read-only"),
+    ]
+}
+
+fn answer(error: AgentsError, asked: &mut Vec<String>) -> TrustAnswer {
+    let AgentsError::FolderTrust { digest, .. } = error else {
+        panic!("{error:?}")
+    };
+    assert!(!asked.contains(&digest));
+    asked.push(digest.clone());
+    TrustAnswer {
+        digest,
+        answer: TrustChoice::Use,
+    }
+}
+
+async fn count(f: &Fixture) -> u32 {
+    f.svc
+        .db
+        .read(|tx| tx.query_row("SELECT COUNT(*) FROM agents_tasks", [], |row| row.get(0)))
+        .await
+        .expect("count")
+}
+
+#[tokio::test]
+async fn a_parent_and_two_targets_ask_three_times() {
+    let f = Fixture::new();
+    f.svc.chats.connect(&f.svc);
+    probe(&f, Some("1.0.0"));
+    let dir = f.svc.paths.home.join("start");
+    let mut p = start(&dir, questions(&dir));
+    let mut asked = vec![];
+    for _ in 0..3 {
+        let error = f.svc.start(p.clone()).await.expect_err("question");
+        let Fail::Domain(error) = error else {
+            panic!("{error:?}")
+        };
+        p.trust = Some(answer(error, &mut asked));
+        assert_eq!(count(&f).await, 0);
+    }
+    let task = f.svc.start(p).await.expect("started");
+    assert_eq!(count(&f).await, 1);
+    let saved = f
+        .svc
+        .delegation(GetAgent { id: task.id })
+        .await
+        .expect("enabled");
+    assert!(saved.enabled);
+    assert_eq!(saved.pairs.len(), 2);
+
+    let (f, dir) = parent("narrow").await;
+    let mut edit = request(questions(&dir));
+    asked.clear();
+    for _ in 0..2 {
+        edit.trust = Some(answer(refused(&f, edit.clone()).await, &mut asked));
+        assert_eq!(read(&f).await.version, 0);
+    }
+    assert!(f.svc.set_delegation(edit).await.expect("enabled").enabled);
+}
+
+async fn switch(f: &Fixture, dir: &Path, used: bool) {
+    let p = request(vec![choice(dir, "claude", "default")]);
+    f.svc.set_delegation(p).await.expect("enabled");
+    f.write("p", move |_, chat, _| {
+        chat.record.conversation = Some(Conversation {
+            id: "original".into(),
+            used,
+        });
+        Ok(())
+    })
+    .await;
+}
+
+async fn reopen(f: &Fixture, generation: u32) -> Open {
+    f.svc
+        .reopen(ReopenChat {
+            id: "p".into(),
+            generation,
+            stop_running: false,
+            confirmed: None,
+            trust: None,
+            ask_again: false,
+        })
+        .await
+        .expect("reopen");
+    // There is no host binary in this fixture. Its failure leaves the opening in the row.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let chat = f.row("p").await;
+            if chat.generation > generation && chat.record.process == ChatProcess::Off {
+                return chat.record.open.expect("recorded opening");
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("opened")
+}
+
+#[tokio::test]
+async fn the_same_conversation_keeps_it() {
+    let (f, dir) = parent("narrow").await;
+    switch(&f, &dir, true).await;
+    let first = reopen(&f, 1).await.delegate.expect("first");
+    let next = reopen(&f, 2).await.delegate.expect("second");
+    assert!(next.server.starts_with("devbox_delegate_"));
+    assert_eq!(next.server.len(), "devbox_delegate_".len() + 8);
+    assert_ne!(first.server, next.server);
+    assert_eq!(
+        next.arguments[1],
+        f.svc.paths.agent_ask_socket("p", 3).display().to_string()
+    );
+    assert!(read(&f).await.enabled);
+}
+
+async fn opened(f: &Fixture, id: &'static str, version: &'static str) -> Vec<String> {
+    let attach = f.svc.for_opening(Family::Synthetic, "p", 1);
+    f.write("p", move |tx, chat, task| {
+        chat.record.process = ChatProcess::Starting;
+        chat.record.open = Some(Open {
+            delegate: attach(tx, task)?,
+            ..Default::default()
+        });
+        let event = Event::Opened {
+            conversation: id.into(),
+            version: Some(version.into()),
+            replaced: id != "original",
+        };
+        apply(tx, chat, task, vec![Change::Event { at_ms: 2, event }]).expect("opened");
+        Ok(())
+    })
+    .await;
+    f.svc
+        .db
+        .read(|tx| {
+            let mut q = tx.prepare("SELECT body FROM agents_items WHERE chat='p'")?;
+            q.query_map([], |r| r.get(0))?.collect()
+        })
+        .await
+        .expect("items")
+}
+
+#[tokio::test]
+async fn a_new_conversation_switches_it_off() {
+    let (f, dir) = parent("narrow").await;
+    switch(&f, &dir, true).await;
+    let notices = opened(&f, "new", "1.0.0").await;
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("delegationOff"));
+    assert!(!read(&f).await.enabled);
+}
+
+#[tokio::test]
+async fn an_unused_conversation_may_be_replaced() {
+    let (f, dir) = parent("narrow").await;
+    switch(&f, &dir, false).await;
+    assert!(opened(&f, "new", "1.0.0").await.is_empty());
+    assert!(read(&f).await.enabled);
+}
+
+#[tokio::test]
+async fn an_unconfirmed_version_has_no_delegation() {
+    for version in [Some("0.9.9"), Some("dev"), None] {
+        let (f, dir) = parent("narrow").await;
+        probe(&f, version);
+        f.write("p", move |_, chat, _| {
+            chat.record.version = version.map(String::from);
+            Ok(())
+        })
+        .await;
+        let pairs = vec![choice(&dir, "claude", "default")];
+        assert!(matches!(
+            refused(&f, request(pairs.clone())).await,
+            AgentsError::DelegationUnavailable { .. }
+        ));
+        let error = f
+            .svc
+            .start(start(&dir, pairs))
+            .await
+            .expect_err("unconfirmed");
+        assert!(
+            matches!(
+                error,
+                Fail::Domain(AgentsError::DelegationUnavailable { .. })
+            ),
+            "{error:?}"
+        );
+        let support = f
+            .svc
+            .capabilities(GetCapabilities {
+                profile: "synth".into(),
+                fresh: false,
+            })
+            .await
+            .expect("support");
+        let ChatSupport::Ready { support, .. } = support else {
+            panic!("{support:?}")
+        };
+        assert!(support.contains(&(SupportItem::Delegation, Support::Unknown)));
+    }
+    let (f, dir) = parent("narrow").await;
+    probe(&f, Some("1.0.0"));
+    let support = f
+        .svc
+        .capabilities(GetCapabilities {
+            profile: "synth".into(),
+            fresh: false,
+        })
+        .await
+        .expect("support");
+    let ChatSupport::Ready { support, steps, .. } = support else {
+        panic!("{support:?}")
+    };
+    assert!(support.contains(&(SupportItem::Delegation, Support::Yes)));
+    assert_eq!(
+        steps[0],
+        PermissionSteps {
+            value: "narrow".into(),
+            parent: Rights::Reads,
+            child: Rights::Reads
+        }
+    );
+    switch(&f, &dir, true).await;
+    let notices = opened(&f, "original", "0.9.9").await;
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("delegationVersion"));
+    assert!(!read(&f).await.enabled);
+}
+
+#[tokio::test]
+async fn off_returns_only_held_seats_and_on_reuses_the_opening() {
+    let (f, dir) = parent("narrow").await;
+    switch(&f, &dir, true).await;
+    assert!(opened(&f, "original", "1.0.0").await.is_empty());
+    f.write("p", |tx, chat, _| {
+        chat.record.turn = Some(turn());
+        tx.execute_batch(
+            "UPDATE agents_lines SET used=2;
+            INSERT INTO agents_children(parent,number,line,state,request,body)
+            SELECT 'p',1,line,'held','one','{}' FROM agents_lines;",
+        )?;
+        Ok(())
+    })
+    .await;
+    let mut p = request(vec![]);
+    p.enabled = false;
+    p.version = 1;
+    let off = f.svc.set_delegation(p).await.expect("off");
+    assert_eq!(off.used, 1);
+    assert!(!off.enabled);
+    denied(&f.svc, "p").await;
+    let mut p = request(vec![choice(&dir, "claude", "default")]);
+    p.version = 2;
+    let on = f.svc.set_delegation(p).await.expect("on");
+    assert_eq!(on.used, 1);
+    assert!(on.enabled);
+    assert_eq!(f.row("p").await.generation, 1);
+}

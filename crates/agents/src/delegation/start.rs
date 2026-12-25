@@ -48,6 +48,9 @@ impl AgentsService {
         pair: &str,
         instruction: &str,
     ) -> Result<std::result::Result<Started, No>> {
+        if !self.delegation_available {
+            return Ok(Err(No::Off));
+        }
         let prompt = match framed(instruction) {
             Ok(text) => text,
             Err(no) => return Ok(Err(no)),
@@ -84,6 +87,7 @@ impl AgentsService {
         let seat = match held {
             ChatWrite::Done(Ok(seat)) => seat,
             ChatWrite::Done(Err(no)) => return Ok(Err(no)),
+            ChatWrite::Over => return Ok(Err(No::Off)),
             _ => return Ok(Err(No::NoTurn)),
         };
         self.at(Fault::SeatHeld).await;
@@ -183,8 +187,11 @@ impl AgentsService {
             profile: pair.profile,
             prompt,
             mode: AgentMode::Chat,
+            handover: false,
+            confirm_folder_settings: false,
             settings: Some(pair.settings),
             trust: None,
+            delegation: None,
         };
         let hash = content_hash(&request)?;
         let start = Start {
@@ -192,7 +199,9 @@ impl AgentsService {
             prompt: request.prompt,
             profile_id: request.profile,
             chat: request.settings,
+            handover: false,
             trust: None,
+            delegation: None,
             request: (request.request_id, hash),
             carried: None,
         };

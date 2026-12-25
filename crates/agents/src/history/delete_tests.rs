@@ -191,6 +191,7 @@ fn request(id: &str, prompt: &str) -> StartAgentTask {
         trust: None,
         handover: false,
         confirm_folder_settings: false,
+        delegation: None,
     }
 }
 
@@ -230,6 +231,7 @@ async fn a_late_start_does_not_bring_it_back() {
         profile_id: "claude".into(),
         chat: None,
         trust: None,
+        delegation: None,
         request: ("req-1".into(), hash.clone()),
         carried: None,
     };
@@ -237,6 +239,7 @@ async fn a_late_start_does_not_bring_it_back() {
     let new = NewTask {
         handover: false,
         seat: None,
+        delegation: None,
         id: new_id(),
         location: TaskLocation::Directory,
         project: None,

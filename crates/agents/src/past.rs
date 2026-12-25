@@ -3,7 +3,7 @@
 
 #[cfg(test)]
 mod take_over_tests;
-mod users;
+pub(crate) mod users;
 
 pub(crate) use users::{cli_id, free, holder, last_user, mentioned};
 

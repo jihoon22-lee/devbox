@@ -1,8 +1,11 @@
 //! Targets the user has confirmed for one conversation.
 
 pub(crate) mod again;
+pub(crate) mod opening;
 pub(crate) mod pairs;
 pub(crate) mod seats;
+mod selection;
+pub(crate) mod settings;
 pub(crate) mod settings_hash;
 pub(crate) mod start;
 pub(crate) mod store;
@@ -14,12 +17,24 @@ mod pairs_tests;
 mod seats_tests;
 #[cfg(test)]
 mod settings_hash_tests;
+#[cfg(test)]
+mod settings_tests;
 
 use crate::TaskRef;
 use devbox_harness::{model::ChosenSettings, rights::Rights};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use ts_rs::TS;
+
+use opening::supported;
+pub const AVAILABLE: bool = true;
+
+fn is_child(tx: &rusqlite::Transaction<'_>, task: &crate::AgentTask) -> rusqlite::Result<bool> {
+    Ok(task.delegated_by.is_some()
+        || tx
+            .prepare("SELECT 1 FROM agents_children WHERE task=?1")?
+            .exists([&task.id])?)
+}
 
 pub const STARTS: u32 = 3;
 pub const RUNNING: u32 = 2;

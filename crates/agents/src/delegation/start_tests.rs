@@ -33,6 +33,7 @@ async fn a_second_windows_explicit_answer_wins() {
                 prompt: "test".into(),
                 mode: AgentMode::Chat,
                 settings: Some(target.settings.clone()),
+                delegation: None,
                 trust: Some(TrustAnswer {
                     digest: digest.clone(),
                     answer,

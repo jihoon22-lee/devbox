@@ -34,6 +34,12 @@ domain_error! {
         NotChat {} = "agents.not_chat",
         // The conversation is stored in a shape this version cannot read.
         ChatUnreadable {} = "agents.chat_unreadable",
+        DelegationUnavailable { tool: String } = "agents.delegation_unavailable",
+        DelegationChanged { version: u32 } = "agents.delegation_changed",
+        DelegationEmpty {} = "agents.delegation_empty",
+        DelegationChild {} = "agents.delegation_child",
+        DelegationStep {} = "agents.delegation_step",
+        PairInvalid { name: String, why: crate::PairProblem } = "agents.pair_invalid",
         // A command-line action was asked of a conversation.
         ChatTask {} = "agents.chat_task",
         // The profile cannot be started as a conversation. `tool` is its label.
