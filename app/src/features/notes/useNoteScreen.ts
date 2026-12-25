@@ -6,6 +6,7 @@ import { usePane } from "../../workbench/pane";
 import { whenQuiet } from "../documents/composition";
 import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
+import { cellPlace } from "./editor/table/keys";
 import type { NoteMode } from "./noteViews";
 import type { Reader } from "./ReadView";
 import { useRendering } from "./useRendering";
@@ -71,6 +72,7 @@ export function useNoteScreen(path: string, docId: string | undefined, wanted: N
     let now = true;
     const cancel = whenQuiet(view, () => {
       const place = leave();
+      if (cellPlace(view)) view.dispatch({ selection: { anchor: place.pos }, userEvent: "select.place" });
       // At once: the next composition must not begin before the change is on the screen.
       if (now) turn(place);
       else flushSync(() => turn(place));

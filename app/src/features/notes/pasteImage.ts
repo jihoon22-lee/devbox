@@ -4,6 +4,7 @@ import { RpcError } from "../../rpc/client";
 import type { Attached, AttachImage } from "../../rpc/gen/rpc";
 import { messageText } from "../../rpc/messages";
 import { whenQuiet } from "../documents/composition";
+import { held } from "./editor/held";
 import { placed } from "./editor/touch";
 import { linkChange } from "./subPage";
 
@@ -73,7 +74,7 @@ export async function pasteImage(view: EditorView, file: Blob & { name?: string 
     view.dispatch({
       changes,
       // Behind the image when it went in at the cursor. Else the cursor stays where it is.
-      selection: { anchor: changes.mapPos(state.selection.main.to, 1) },
+      selection: state.field(held, false) ? undefined : { anchor: changes.mapPos(state.selection.main.to, 1) },
       // Told apart from pasted text, which needs room in front of some blocks.
       userEvent: "input.paste.picture",
     });

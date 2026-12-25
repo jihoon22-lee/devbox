@@ -28,7 +28,10 @@ import { front as properties } from "./drawn/properties";
 import { type Fold, foldOf, folds, holds, setFold } from "./folds";
 import { front } from "./front";
 import { atoms, drawn, field, keys } from "./guard";
+import { held } from "./held";
 import { asks } from "./marks";
+import { table } from "./table/grid";
+import { enterTable } from "./table/keys";
 import { entered, placed } from "./touch";
 
 /**
@@ -50,7 +53,7 @@ export interface Drawer {
 }
 
 /** They are asked in order, and the first answer is taken. */
-export const drawers: readonly Drawer[] = [properties, callout, picture, diagram, database, code];
+export const drawers: readonly Drawer[] = [properties, callout, picture, diagram, database, code, table];
 
 class Block implements Seen {
   private made?: string;
@@ -373,7 +376,9 @@ function update(value: Screen, tr: Transaction): Screen {
     ? tr.isUserEvent("select.search")
     : !tr.docChanged && !set.length && value.search && selection.eq(value.selection);
   const checkFolds = tr.docChanged || !!set.length || made.tree !== value.tree;
-  const same = !checkFolds && made.search === value.search && selection.eq(value.selection);
+  const focus = state.field(held, false),
+    prior = startState.field(held, false);
+  const same = focus === prior && !checkFolds && made.search === value.search && selection.eq(value.selection);
   if (same && state.field(placed) === startState.field(placed, false)) return value;
 
   const changed: Span[] = [];
@@ -382,6 +387,8 @@ function update(value: Screen, tr: Transaction): Screen {
   const cursors = selection.ranges.flatMap(({ from, to }) => [at(from), at(to)]);
   const former = value.selection.ranges.flatMap(({ from, to }) => [at(changes.mapPos(from)), at(changes.mapPos(to))]);
   const spans = [...changed, ...cursors, ...former, ...set.map((effect) => at(effect.value.at))];
+  if (focus) spans.push(at(focus.from));
+  if (prior) spans.push(at(changes.mapPos(prior.from, 1)));
   const was = value.known === ALL ? ALL : changes.mapPos(value.known, -1);
   if (was < known) spans.push({ from: was, to: Math.min(known, state.doc.length) });
   const end = changes.mapPos(value.body, -1);
@@ -474,6 +481,10 @@ export function enterAt(view: EditorView, pos: number, forward: boolean): boolea
   const { state } = view;
   const block = state.readOnly || pos < 0 || pos > state.doc.length ? null : drawnAt(state, pos);
   if (!block) return false;
+  if (syntaxTree(state).topNode.childAfter(block.from)?.name === "Table" && state.field(held, false) !== undefined) {
+    view.dispatch(enterTable(block.from, { row: forward ? 0 : Infinity, column: 0 }));
+    return true;
+  }
   const anchor = forward ? block.from : state.doc.lineAt(block.to).from;
   view.dispatch({ selection: { anchor }, scrollIntoView: true, userEvent: "select" });
   return true;

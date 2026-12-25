@@ -2,6 +2,7 @@
 import { ChangeSet, type StateEffect, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { outsideChanges } from "../documents/outsideText";
+import { cellPlace, enterTableAt } from "./editor/table/keys";
 import type { ReadBlock } from "./readMarks";
 
 /** The top of the letter at `pos` is `y` screen pixels below the top of the view; negative when above it. */
@@ -51,6 +52,8 @@ function topIn(view: EditorView, pos: number): number {
 
 /** The cursor when its line is seen whole, else the first line that begins in view. */
 export function editorPlace(view: EditorView): SeenPlace {
+  const cell = cellPlace(view);
+  if (cell) return cell;
   const { doc, selection } = view.state;
   const { head } = selection.main;
   const box = view.scrollDOM.getBoundingClientRect();
@@ -77,7 +80,7 @@ export function placeEffect({ pos, y }: SeenPlace): StateEffect<unknown> {
 
 /** The editor was just put at `place`. */
 export function keepPlace(view: EditorView, place: SeenPlace): void {
-  if (!view.scrollDOM.clientHeight) return;
+  if (enterTableAt(view, place.pos) || !view.scrollDOM.clientHeight) return;
   const { doc, selection } = view.state;
   inEditor.set(view, { place, seen: topIn(view, place.pos), doc, head: selection.main.head });
 }

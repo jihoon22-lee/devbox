@@ -4,6 +4,7 @@ import { calloutOn } from "../markdown/callouts";
 import { frontEnd } from "../markdown/front";
 import { noteParser } from "../markdown/language";
 import { field } from "./guard";
+import { held } from "./held";
 
 /** The column of `text[at]`; a tab goes to the next fourth one. */
 export function columnOf(text: string, at: number): number {
@@ -70,5 +71,5 @@ export function cursorIn(state: EditorState, from: number, to: number): boolean 
 
 /** When a drawn block opens as its source. */
 export function entered(state: EditorState, from: number, to: number): boolean {
-  return !state.readOnly && cursorIn(state, from, to);
+  return state.field(held, false)?.from !== from && !state.readOnly && cursorIn(state, from, to);
 }

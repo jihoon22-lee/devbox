@@ -7,6 +7,7 @@ import { foldsOver, hiddenAt } from "../editor/blocks";
 import { body, fence } from "../editor/drawn/code";
 import { foldAt, folding, setFold } from "../editor/folds";
 import { noteHost } from "../editor/guard";
+import { held as focused, hold } from "../editor/held";
 import type { SyntaxNode } from "../markdown/language";
 import { toggleTask } from "../taskBox";
 import { type BlockKind, convert, kindsFor } from "./convert";
@@ -92,7 +93,14 @@ export function runBlock(
   const set = state.changes(spec.changes);
   const at = planned.at ?? set.mapPos(unit.from, 1);
   const effects = shown(state, spec, unit, at);
-  if (!seen) {
+  const here = state.field(focused, false);
+  if (here?.from === unit.from && (spec.userEvent?.startsWith("move") || spec.userEvent === "input.block.duplicate")) {
+    const from = spec.selection ? at : unit.from;
+    effects.push(hold.of({ from, at: from + here.at - unit.from }));
+    view.dispatch({ ...spec, selection: { anchor: from }, effects });
+    return true;
+  }
+  if (!seen || here?.from === unit.from) {
     view.dispatch({ ...spec, effects });
     return true;
   }

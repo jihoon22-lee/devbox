@@ -25,6 +25,23 @@ export const look: Extension = Prec.high(
     },
     ".cm-line": { position: "relative", padding: "0" },
 
+    ".cm-note-grid": { padding: "5px 0", cursor: "default", whiteSpace: "normal" },
+    ".cm-note-grid > div": { overflowX: "auto" },
+    ".cm-note-grid table": { borderCollapse: "collapse", color: "var(--fg)" },
+    ".cm-note-grid th, .cm-note-grid td": { padding: 0, border: "1px solid var(--fg-muted)", verticalAlign: "top" },
+    ".cm-note-grid th": { backgroundColor: "var(--bg-1)", fontWeight: "600" },
+    ".cm-note-grid [role=textbox]": {
+      caretColor: "var(--accent)",
+      minWidth: "8ch",
+      maxWidth: "34ch",
+      minHeight: "30px",
+      lineHeight: "22px",
+      padding: "4px 8px",
+      overflowWrap: "anywhere",
+      whiteSpace: "pre-wrap",
+      cursor: "text",
+    },
+    ".cm-note-grid [role=textbox]:focus": { outline: "2px solid var(--accent)", outlineOffset: "-2px" },
     ".cm-note-picture, .cm-note-diagram": { minHeight: "1.6em", whiteSpace: "normal", cursor: "pointer" },
     ".cm-note-diagram pre": { ...code, margin: "0", whiteSpace: "pre-wrap", overflowWrap: "anywhere" },
     ".cm-note-picture button": {

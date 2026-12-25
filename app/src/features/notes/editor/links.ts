@@ -9,6 +9,7 @@ import { frontEnd } from "../markdown/front";
 import type { SyntaxNode } from "../markdown/language";
 import { front } from "./front";
 import { bubble, field, handlers, noteHost, on, whenReleased } from "./guard";
+import { held } from "./held";
 import { addressOf, asks, isBare } from "./marks";
 import { placed } from "./touch";
 
@@ -273,6 +274,7 @@ function opening(state: EditorState, before: Opening, search: boolean): Opening 
 const bubbles = field<Opening>({
   create: (state) => opening(state, NONE, true),
   update(value, tr) {
+    if (tr.state.field(held, false)) return NONE;
     if (tr.isUserEvent("input.type.compose")) return HELD;
     const parsed = syntaxTree(tr.state) !== syntaxTree(tr.startState);
     const same = !tr.docChanged && !tr.selection && !asks(tr) && (!parsed || value === HELD);

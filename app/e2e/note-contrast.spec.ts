@@ -31,6 +31,14 @@ tags: [하나, 둘]
 ##### 다섯째
 ###### 여섯째
 
+| 머리 | 둘 |
+| --- | --- |
+| 첫째 칸 | 값 |
+
+| 한 칸 |
+| --- |
+| 긴 | 행 |
+
 앞 **굵은** \`한 줄\` [이름](https://example.com/a) 뒤
 
 > 인용한 글
@@ -92,6 +100,16 @@ for (const theme of THEMES)
       expectReadable(await look(heading), `heading ${index + 1}`);
       expect(await sizeOf(heading)).toBe(size);
     }
+    const header = find(".cm-note-grid th").first();
+    expectReadable(await look(header), "the table header");
+    expectReadable(await look(find(".cm-note-reason").first()), "why a table stays source");
+    const td = find(".cm-note-grid td").first();
+    const box = td.locator("[role=textbox]");
+    const bg = backdrop((await look(td)).layers);
+    expectVisibleMark((await look(td)).border, bg, bg, "cell border");
+    await box.focus();
+    expectVisibleMark(await box.evaluate((node) => getComputedStyle(node).outlineColor), bg, bg, "focused cell");
+    await page.keyboard.press("Escape");
     const properties = find(".cm-note-properties");
     await expect(properties).toHaveText("속성tags [하나, 둘]");
     for (const [name, element] of [

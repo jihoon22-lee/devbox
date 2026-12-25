@@ -13,7 +13,7 @@ test.skip(!process.env.DEVBOX_MEASURE, "측정할 때만 실행한다");
 
 // The last one stays 1 KiB under what the app opens for editing.
 const SIZES = [32 * 1024, 256 * 1024, 2 * 1024 * 1024 - 1024];
-const KINDS = ["latin", "hangul"] as const;
+const KINDS = ["latin", "hangul", "표의 칸"] as const;
 type Kind = (typeof KINDS)[number];
 const BUSY = 6;
 const RETRIES = 3;
@@ -43,7 +43,8 @@ function watchKeys() {
   addEventListener(
     "keydown",
     (event) => {
-      if (window.noteKeys.kind === "latin" && event.key.length === 1) started(event.timeStamp);
+      if ((window.noteKeys.kind === "latin" || window.noteKeys.kind === "표의 칸") && event.key.length === 1)
+        started(event.timeStamp);
     },
     true,
   );
@@ -149,7 +150,7 @@ test("time from a key to the screen that shows it, in a note", async ({ page, st
     await page.evaluate((kind) => {
       window.noteKeys = { kind, starts: [], ends: [] };
     }, kind);
-    if (kind === "latin") {
+    if (kind !== "hangul") {
       for (let n = 0; n < count; n++) {
         const key = latin[typedLatin++ % latin.length] as string;
         await page.keyboard.press(key);
@@ -174,12 +175,18 @@ test("time from a key to the screen that shows it, in a note", async ({ page, st
   };
 
   const results = [];
-  let views: (string | null)[] = [null];
+  let views: (string | null)[] = process.env.DEVBOX_MEASURE_CELLS ? ["원문", "편집"] : [null];
   for (const [index, bytes] of SIZES.entries()) {
-    const note = bigNote(bytes);
-    const at = typingPlace(note);
+    const ordinary = bigNote(bytes);
     for (let view = 0; view < views.length; view++) {
       for (const kind of KINDS) {
+        const cell = kind === "표의 칸";
+        if (cell && views[view] !== "편집") continue;
+        if (process.env.DEVBOX_MEASURE_CELLS && (!cell || index > 1)) continue;
+        const row = "| 0 ".repeat(10) + "|\n";
+        const table = "\n\n" + row + "| - ".repeat(10) + "|\n" + row.repeat(200) + "\n";
+        const note = cell ? bigNote(bytes - table.length) + table : ordinary;
+        const at = cell ? note.length - 1 - row.length * 101 + 4 * 4 + 3 : typingPlace(note);
         // A file of its own, so that no earlier typing takes from the room under the limit.
         const name = `keys-${index}-${view}-${kind}.md`;
         writeFileSync(join(vault, name), note);
@@ -195,7 +202,12 @@ test("time from a key to the screen that shows it, in a note", async ({ page, st
           await button.click();
           await expect(button).toHaveAttribute("aria-pressed", "true");
         }
-        await settle(page, at);
+        await settle(page, cell ? note.length - table.length : at);
+        if (cell) {
+          const middle = page.getByRole("textbox", { name: "100행 5열", exact: true });
+          await middle.focus();
+          await page.keyboard.press("End");
+        }
 
         let typed = "";
         const before = await written(page, at, 0);

@@ -11,6 +11,7 @@ import { look } from "./look";
 import { marks } from "./marks";
 import { near } from "./near";
 import { slash } from "./slash";
+import { tableKeys } from "./table/keys";
 
 /** All of the edit view, first the one that wins. Fold keys precede those of the hidden blocks. */
 export const editLayer: Extension = [
@@ -18,6 +19,7 @@ export const editLayer: Extension = [
   slash,
   foldRules,
   blockKeys,
+  tableKeys,
   blocks,
   caret,
   apart,

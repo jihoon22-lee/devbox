@@ -15,6 +15,7 @@ import type { SyntaxNode } from "../markdown/language";
 import { textStart } from "./caret";
 import { bodyStart, front } from "./front";
 import { bubble, field, handlers, keys, later, on } from "./guard";
+import { enterTable } from "./table/keys";
 
 interface Menu {
   spot: Spot;
@@ -182,10 +183,11 @@ function pick(view: EditorView, id: string | undefined) {
     leave(view);
     return void refused(view, "differs");
   }
+  const table = entry.id === "table" && placed.top ? enterTable(placed.start, { row: 0, column: 0 }) : null;
   view.dispatch({
     changes: placed.changes,
-    selection: { anchor: placed.cursor },
-    effects: close.of(false),
+    selection: table?.selection ?? { anchor: placed.cursor },
+    effects: [close.of(false), ...[table?.effects ?? []].flat()],
     userEvent: "input.block",
     annotations: isolateHistory.of("full"),
     scrollIntoView: true,

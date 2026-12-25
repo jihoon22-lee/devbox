@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { ToastHost, TooltipProvider } from "../../ui";
+import { useAgentsUi } from "../agents/ui";
 import { memoryJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { drawnAt, hiddenFolds } from "./editor/blocks";
@@ -178,6 +179,19 @@ test.each(NOTES)("looking at %s writes nothing", async (name) => {
   for (let round = 0; round < 3; round++) {
     choose("편집");
     if (!round) {
+      if (name === "tables.md") {
+        const cells = [...view.dom.querySelectorAll<HTMLElement>(".cm-note-grid [role=textbox]")];
+        expect(cells.length).toBeGreaterThan(0);
+        for (const cell of cells) act(() => cell.focus());
+        // 표의 칸 안에서 고른 글은 세지 않는다.
+        const last = cells.at(-1)!;
+        document.getSelection()?.selectAllChildren(last);
+        expect(document.getSelection()?.toString()).not.toBe("");
+        fireEvent.click(screen.getByRole("button", { name: "에이전트 작업 만들기" }));
+        expect(useAgentsUi.getState().draft).toMatchObject({ prompt: text, note: { whole: true } });
+        useAgentsUi.getState().setCreating(false);
+        act(() => view.focus());
+      }
       visitLines(view);
       if (name === "images.md" || name === "fences.md") {
         const element = view.dom.querySelector(name === "images.md" ? ".cm-note-picture" : ".cm-note-diagram")!;

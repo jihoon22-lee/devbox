@@ -7,6 +7,7 @@ import "../../src/ui/tokens.css";
 import "../../src/ui/global.css";
 import { createRoot } from "react-dom/client";
 import { EditorHost } from "../../src/features/documents/EditorHost";
+import { editing, editingSlot } from "../../src/features/documents/editorExtensions";
 import { layerSlot } from "../../src/features/documents/editorLayer";
 import { activeEditors } from "../../src/features/documents/editorStates";
 import { keyId, memoryJournal } from "../../src/features/documents/offlineJournal";
@@ -29,6 +30,7 @@ import { noteLanguage } from "../../src/features/notes/markdown/language";
 import { NoteBody } from "../../src/features/notes/NoteBody";
 import { useNoteMode } from "../../src/features/notes/noteMode";
 import { useNoteViews } from "../../src/features/notes/noteViews";
+import { pasteImage } from "../../src/features/notes/pasteImage";
 import { drawLines, NotesWire } from "../../src/features/notes/test-wire";
 import { ViewSwitch } from "../../src/features/notes/ViewSwitch";
 import { RpcProvider } from "../../src/rpc/RpcProvider";
@@ -282,6 +284,19 @@ const noteEditor = {
     Object.assign(counts, { starts: 0, ends: 0, failed: 0 });
   },
   copied: () => copied,
+  saves: () => daemon.count("documents.save"),
+  lock(locked: boolean) {
+    editor().dispatch({ effects: editingSlot.reconfigure(editing(locked, "노트 편집기")) });
+  },
+  async upload() {
+    await pasteImage(editor(), new Blob(["test"], { type: "image/png" }), {
+      notePath: key.path,
+      attach: async () => ({ path: "test.png", markdown: "![test](test.png)" }),
+      onError(message) {
+        throw Error(message);
+      },
+    });
+  },
   focus: () => editor().focus(),
   /** Another text in the same editor, not to be undone. `¦` is the cursor, two of them are a selection. */
   async put(marked: string) {

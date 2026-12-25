@@ -1,3 +1,5 @@
+mod table;
+
 use crate::fixture::*;
 use crate::links::parse_wikilinks;
 use crate::reading::{is_devbox_link, render_reading};
