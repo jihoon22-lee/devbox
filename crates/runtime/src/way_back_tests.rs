@@ -58,6 +58,14 @@ impl Install {
         drop(open(self.dir(), &migrations(&MIGRATIONS[..5])).expect("1.0.5 opens it"));
         self.closed();
     }
+    /// 1.0.5 opens no updated file, and says so.
+    fn refused_by_old(&self) {
+        let error = open(self.dir(), &migrations(&MIGRATIONS[..5]))
+            .err()
+            .expect("1.0.5 refuses it")
+            .to_string();
+        assert!(error.contains("newer than supported"), "{error}");
+    }
     fn write(&self, sql: &str) {
         let connection = Connection::open(self.file("db")).expect("database");
         assert_ne!(connection.execute(sql, []).expect("work"), 0);
@@ -82,8 +90,7 @@ async fn the_moved_backup_is_1_0_5_again_and_the_next_update_makes_a_new_one() {
     let it = Install::load().await;
     it.run_new();
     it.write(PERSONAL);
-    let refused = open(it.dir(), &migrations(&MIGRATIONS[..5]));
-    assert!(refused.is_err(), "1.0.5 opens no updated file");
+    it.refused_by_old();
 
     it.put_aside(&["db", "db-wal", "db-shm"]);
     fs::rename(it.backup(), it.file("db")).expect("the backup moves into place");
@@ -125,6 +132,11 @@ async fn a_backup_left_in_its_place_is_not_made_again() {
 async fn a_log_left_behind_is_read_into_the_restored_file() {
     let it = Install::load().await;
     let running = open(it.dir(), &migrations(MIGRATIONS)).expect("1.1.0 runs");
+    // Writes every page into the log. One that has only some of them gives a mixture with the
+    // pages of the restored file, and what 1.0.5 then says depends on which ones they are.
+    let database = Connection::open(it.file("db")).expect("database");
+    database.execute_batch("VACUUM").expect("a whole log");
+    drop(database);
     let log = fs::read(it.file("db-wal")).expect("the log of a running daemon");
     drop(running);
     it.closed();
@@ -132,11 +144,7 @@ async fn a_log_left_behind_is_read_into_the_restored_file() {
     it.put_aside(&["db", "db-shm"]);
     fs::rename(it.backup(), it.file("db")).expect("the backup moves into place");
     fs::write(it.file("db-wal"), log).expect("the log of a killed daemon");
-    let refused = open(it.dir(), &migrations(&MIGRATIONS[..5]));
-    assert!(
-        refused.is_err(),
-        "the restored file is an updated one again"
-    );
+    it.refused_by_old();
 
     it.put_aside(&["db-wal", "db-shm"]);
     it.run_old();
