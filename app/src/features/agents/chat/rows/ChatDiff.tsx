@@ -1,7 +1,7 @@
-import { type CSSProperties, type ReactNode, useMemo } from "react";
+import { type CSSProperties, type ReactNode, useMemo, useState } from "react";
 import type { ChatFile } from "../../../../rpc/gen/rpc";
 import { DiffView } from "../../../../ui";
-import { type DiffFile, groupsOf, parseUnifiedDiff } from "../../../../ui/diff";
+import { type DiffFile, type DiffRange, groupsOf, parseUnifiedDiff } from "../../../../ui/diff";
 import s from "../Chat.module.css";
 import { cutText } from "../chatText";
 import { useOpened } from "../opened";
@@ -39,17 +39,36 @@ function cut(file: DiffFile, limit: number): DiffFile {
 
 const KIND: Record<string, string> = { "+": "add", "-": "del", "@": "meta", "\\": "meta" };
 
-/** The change as characters, with the colours of its lines. */
-function Raw({ lines }: { lines: string[] }) {
+interface Selection {
+  onSelectLines?: (range: DiffRange | { text: string }) => void;
+  /** Show hidden characters without rewriting the text sent for masking. */
+  showText?: (line: string) => string;
+}
+/** A difference without reliable line numbers. A range must not cross an omission. */
+function Raw({ lines, showText, onSelectLines, cut }: { lines: string[]; cut: boolean } & Selection) {
+  const [anchor, setAnchor] = useState<number>();
+  const select = (at: number, shift: boolean) => {
+    const start = shift && !cut && anchor !== undefined ? anchor : at;
+    setAnchor(start);
+    onSelectLines?.({ text: lines.slice(Math.min(start, at), Math.max(start, at) + 1).join("\n") });
+  };
   return (
     <div className={s.raw} aria-label="파일 변경 내용">
-      {groupsOf(lines).map((group, at) => (
+      {groupsOf(lines.map((line, index) => ({ line, index }))).map((group, at) => (
         <div key={at} data-group style={{ "--lines": group.length } as CSSProperties}>
-          {group.map((line, index) => (
-            <div key={index} data-kind={KIND[line.charAt(0)] ?? "ctx"}>
-              {line || " "}
-            </div>
-          ))}
+          {group.map(({ line, index }) => {
+            const text = (showText?.(line) ?? line) || " ";
+            const kind = KIND[line.charAt(0)] ?? "ctx";
+            return onSelectLines ? (
+              <button type="button" key={index} data-kind={kind} onClick={(event) => select(index, event.shiftKey)}>
+                {text}
+              </button>
+            ) : (
+              <div key={index} data-kind={kind}>
+                {text}
+              </div>
+            );
+          })}
         </div>
       ))}
     </div>
@@ -69,7 +88,9 @@ export function ChatDiff({
   lines,
   wrap,
   omission,
-}: {
+  showText,
+  onSelectLines,
+}: Selection & {
   file: ChatFile;
   keep: string;
   /** How many lines are drawn. Without it: 40, and [모두 보기]. */
@@ -91,9 +112,21 @@ export function ChatDiff({
       {total > 0 && (
         <div className={s.diff} data-long={limit > SHOWN || undefined} data-wrap={wrap || undefined}>
           {view ? (
-            <DiffView file={cut(view, limit)} maxLines={limit} wrap={wrap} />
+            <DiffView
+              showText={showText}
+              onSelectLines={onSelectLines}
+              file={cut(view, limit)}
+              maxLines={limit}
+              wrap={wrap}
+            />
           ) : (
-            <Raw lines={raw.slice(0, limit)} />
+            <Raw
+              key={diff}
+              lines={raw.slice(0, limit)}
+              cut={leftOut > 0}
+              showText={showText}
+              onSelectLines={onSelectLines}
+            />
           )}
         </div>
       )}

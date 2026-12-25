@@ -6,6 +6,7 @@ import { ProjectWire } from "../../projects/test-wire";
 import { feedOf } from "../chat/feed";
 import { openedOf } from "../chat/opened";
 import { type DraftParts, useParts } from "../chat/parts/parts";
+import { addFiles, uploadsOf } from "../chat/parts/upload";
 import { readPlace, savePlace } from "../chat/places";
 import { useQueueEdits } from "../chat/queueEditing";
 import { forgetWindow, outAs, returning, returns, submission } from "../chat/submission";
@@ -13,7 +14,7 @@ import { answerRows, openFeed, rpcWrapper } from "../chat/testing";
 import { draftOf, storedEdits, useDrafts } from "../detail/drafts";
 import { useSeen } from "../detail/seen";
 import { useStartDraft } from "../start/startDraft";
-import { task } from "../test-fixtures";
+import { chatTask, conversation, task } from "../test-fixtures";
 import { renderAgents, settle } from "../test-panes";
 import { useAgentsUi } from "../ui";
 import { forget, useForget } from "./useForget";
@@ -166,6 +167,22 @@ test("drafts_go_with_the_record", async () => {
   await act(async () => wire.reply("agents.deleted", { ids: ["gone-2"] }));
   expectGone("gone-2");
   expectKept("stays");
+});
+
+test("deletion finds even a task with only an uninserted file and drops that file", async () => {
+  const id = "pending-text";
+  const { wire, asked } = mount();
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
+  const file = new File(["본문"], "file.txt");
+  for (const task of [id, "elsewhere"]) addFiles(wire.client, chatTask(task), conversation(task).features, [file]);
+  await waitFor(() => expect(uploadsOf(id)[0]?.text).toBe("본문"));
+  await act(async () => wire.close());
+  await act(async () => wire.connect());
+  await asked(1);
+  expect(wire.request("agents.deleted", -1).params).toMatchObject({ ids: expect.arrayContaining([id, "elsewhere"]) });
+  await act(async () => wire.reply("agents.deleted", { ids: [id] }));
+  expect(uploadsOf(id)).toEqual([]);
+  expect(uploadsOf("elsewhere")).toHaveLength(1);
 });
 
 test.each(["notice", "restart"])("quotes_go_with_the_record (%s)", async (way) => {

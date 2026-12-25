@@ -3,6 +3,7 @@ import type { TurnChanges as Page, TurnStep } from "../../../rpc/gen/rpc";
 import { localizedError } from "../../../rpc/messages";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button } from "../../../ui";
+import type { DiffRange } from "../../../ui/diff";
 import { changeText } from "../chat/chatText";
 import { OpenedContext, openedOf } from "../chat/opened";
 import { ChatDiff } from "../chat/rows/ChatDiff";
@@ -10,10 +11,22 @@ import { changed } from "../chat/rows/summary";
 import { useTaskFiles } from "../chat/taskFiles";
 import { numbered } from "../chat/unseen";
 import { useFeed } from "../chat/useFeed";
+import type { AgentTask } from "../model";
+import { QuoteButton } from "../quotes/QuoteDialog";
 import s from "./Detail.module.css";
+import { turnQuote } from "./quote";
 import { commandsText, diffText, missingText, moreText } from "./turnText";
 
-function Step({ path, step }: { path: string; step: TurnStep }) {
+interface Origin {
+  task?: AgentTask;
+  turn?: string;
+  onQuote?(): void;
+}
+function Step({ path, step, task, turn, onQuote }: { path: string; step: TurnStep } & Origin) {
+  const [selection, pick] = useState<{ diff: string; range: DiffRange | { text: string } }>();
+  const range = selection?.diff === step.diff ? selection.range : undefined;
+  const canQuote = task !== undefined && task.state !== "closed" && turn !== undefined;
+
   const files = useTaskFiles();
   const { change, position, atMs, leftOut } = step;
   const current = files.inside(change.type === "move" ? change.to : path);
@@ -24,7 +37,7 @@ function Step({ path, step }: { path: string; step: TurnStep }) {
       : current === undefined
         ? "작업 폴더 안의 파일인지 확인할 수 없습니다."
         : undefined;
-  const file = { ...step, path, diff: diffText(step.diff) };
+  const file = { ...step, path };
   const counts = step.diff && changed([file]);
   const omission = leftOut > 0 ? <p>{missingText(leftOut)}</p> : undefined;
   return (
@@ -36,6 +49,20 @@ function Step({ path, step }: { path: string; step: TurnStep }) {
           <span>
             +{counts.added} −{counts.removed}
           </span>
+        )}
+        {canQuote && range && (
+          <QuoteButton
+            task={task}
+            onQuote={onQuote}
+            {...turnQuote(
+              {
+                task: task.id,
+                turn,
+                path: change.type === "move" && "side" in range && range.side === "new" ? change.to : path,
+              },
+              range,
+            )}
+          />
         )}
         {!step.diff && (
           <>
@@ -54,7 +81,13 @@ function Step({ path, step }: { path: string; step: TurnStep }) {
         )}
       </div>
       {step.diff ? (
-        <ChatDiff file={file} keep={`turn:${position}:${path}`} omission={omission} />
+        <ChatDiff
+          file={file}
+          keep={`turn:${position}:${path}`}
+          omission={omission}
+          showText={diffText}
+          onSelectLines={canQuote ? (range) => pick({ diff: step.diff, range }) : undefined}
+        />
       ) : (
         <>
           {omission}
@@ -129,14 +162,13 @@ function useTurn(id: string, turn?: string) {
   return { page, error, waiting, retry: () => retry.current?.() };
 }
 
-interface Props {
+interface Props extends Origin {
   id: string;
-  turn?: string;
   visit(turn: string): void;
   all(): void;
 }
 
-export function TurnChanges({ id, turn, visit, all }: Props) {
+export function TurnChanges({ id, turn, visit, all, task, onQuote }: Props) {
   const { page, error, waiting, retry } = useTurn(id, turn);
   const stale = waiting || !!error;
   return (
@@ -186,7 +218,14 @@ export function TurnChanges({ id, turn, visit, all }: Props) {
             <section key={path}>
               <h3>{numbered(path)}</h3>
               {steps.map((step, index) => (
-                <Step key={`${step.position}:${index}`} path={path} step={step} />
+                <Step
+                  key={`${page.turn}:${step.position}:${index}`}
+                  path={path}
+                  step={step}
+                  task={!stale && task?.id === id ? task : undefined}
+                  turn={page.turn ?? undefined}
+                  onQuote={onQuote}
+                />
               ))}
             </section>
           ))}

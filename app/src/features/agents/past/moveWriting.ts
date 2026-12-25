@@ -1,13 +1,33 @@
+import { useSyncExternalStore } from "react";
 import { create } from "zustand";
 import type { ChatConversation } from "../../../rpc/gen/rpc";
+import { partsOf } from "../chat/parts/parts";
+import { subscribeParts } from "../chat/parts/status";
+import { uploadsOf } from "../chat/parts/upload";
 import { isEdited, useQueueEdits } from "../chat/queueEditing";
 import { returns } from "../chat/submission";
-import { storedEdits } from "../detail/drafts";
+import { activeAttempts } from "../chat/submitAttempts";
+import { storedEdits, useSending } from "../detail/drafts";
 
 export const useQueueVisit = create<{ request?: { task: string } }>(() => ({}));
 
 function changed(task: string) {
   return [useQueueEdits.getState().edits[task], storedEdits()[task]].filter((edit) => !!edit && isEdited(edit));
+}
+
+/** Picks not yet inserted have no masked text to carry across. */
+export function attachmentProblem(task: string) {
+  const picks = uploadsOf(task);
+  if (useSending.getState().keys[task] || activeAttempts().some((row) => row.task === task))
+    return "지시를 보낸 뒤에 옮길 수 있습니다.";
+  if (picks.some((p) => p.quoting)) return "비밀을 확인한 뒤에 옮길 수 있습니다.";
+  if (picks.some((p) => p.text !== undefined)) return "파일을 [글로 넣기]로 넣거나 빼고 옮기세요.";
+  if (partsOf(task).pending.length) return "그림을 올린 뒤에 옮길 수 있습니다.";
+  if (picks.length) return "파일을 다 읽거나 빼고 옮기세요.";
+}
+export function useAttachmentProblem(task: string, open: boolean) {
+  const sending = useSending((state) => state.keys[task]);
+  return useSyncExternalStore(subscribeParts, () => (open || sending ? attachmentProblem(task) : undefined));
 }
 
 /** Always reread at the press. A popout's storage event may be behind it. */
@@ -29,6 +49,11 @@ export function visitQueue(task: string) {
 
 /** An edit or a recovery question can arrive between the last check and the reply. */
 export function moreWriting(task: string) {
-  const texts = changed(task).flatMap((edit) => (edit ? [edit.text] : []));
-  return [...new Set([...texts, ...returns(task).map((entry) => entry.text)])];
+  const edits = changed(task);
+  const texts = edits.flatMap((edit) => (edit ? [edit.text] : []));
+  const back = returns(task);
+  return {
+    texts: [...new Set([...texts, ...back.map((entry) => entry.text)])],
+    images: [...edits, ...back].flatMap((entry) => entry?.images ?? []),
+  };
 }

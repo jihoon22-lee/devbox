@@ -349,6 +349,17 @@
   overflow-wrap: anywhere;
   padding: var(--space-3);
 }
+.turnChanges button[data-kind] {
+  display: block;
+  width: 100%;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
 .turnChanges h3 {
   margin-bottom: var(--space-2);
   font-size: var(--text-sm);

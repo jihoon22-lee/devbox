@@ -4,7 +4,7 @@ import { Button, useToasts } from "../../../ui";
 import { answerParcel, sendToNote } from "../../notes/sendToNote";
 import { AskedContext, askedBy } from "./CardButton";
 import s from "./Chat.module.css";
-import { rowName } from "./chatText";
+import { pictureAdvice, rowName } from "./chatText";
 import { rowText } from "./copy";
 import type { Feed } from "./feed";
 import { ItemView, isBlank } from "./ItemView";
@@ -28,7 +28,8 @@ function PictureWarning({ feed, turn, tool }: { feed: Feed; turn: string | null;
   const kind = useConversation(feed, (chat) => chat.tool);
   return images && kind && kind !== "claude" ? (
     <p className={s.note}>
-      그림 때문이라면 그림이 {shown(tool)}의 기록에 남아 다음 지시도 거절될 수 있습니다. 그때는 새 대화로 이어 가세요.
+      그림 때문이라면 그림이 {shown(tool)}의 기록에 남아 다음 지시도 거절될 수 있습니다.{" "}
+      {pictureAdvice("그때는 새 대화로 이어 가세요.")}
     </p>
   ) : null;
 }

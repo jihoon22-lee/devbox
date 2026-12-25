@@ -4,6 +4,7 @@ import { watchInput } from "../../../workbench/input";
 import { openTarget } from "../../../workbench/open";
 import { resetWorkbench } from "../../../workbench/store";
 import { feedOf } from "../chat/feed";
+import { partsOf, useParts } from "../chat/parts/parts";
 import { mountTab } from "../chat/test-tab";
 import { answerRows, row, sizedList, timelinePage, wired } from "../chat/testing";
 import { chatTask, conversation, task } from "../test-fixtures";
@@ -33,6 +34,7 @@ const step = { ...file, position: 2, atMs: 2000 };
 beforeEach(() => {
   resetWorkbench();
   localStorage.clear();
+  useParts.setState({ parts: {} });
   useAgentsUi.setState({ detailTabs: {} });
   sizedList({ width: 800, height: 400, row: 40 });
 });
@@ -48,6 +50,33 @@ async function mount(each = chatTask("c") as ReturnType<typeof task>) {
   await screen.findByRole("article", { name: "에이전트 작업 상세" });
   return wire;
 }
+
+test.each([true, false])("quote the displayed turn with only its reported numbers: %s", async (numbered) => {
+  const wire = await mount();
+  const diff = numbered ? "@@ -7 +8,2 @@\n-before\n+secret\n+after" : "-before\n+secret";
+  wire.handlers["secrets.mask"] = ({ text }) => ({ text: String(text).replace("secret", "[REDACTED]"), count: 1 });
+  await userEvent.click(tab("변경"));
+  await userEvent.click(button("이번 회차"));
+  await act(async () => wire.reply(rpc, { ...turn, files: [{ path: file.path, steps: [{ ...step, diff }] }] }));
+  await screen.findByText(numbered ? "secret" : "+secret");
+  if (numbered) {
+    fireEvent.click(button("변경 후 8줄"));
+    fireEvent.click(button("변경 후 9줄"), { shiftKey: true });
+  } else fireEvent.click(button("+secret"));
+  fireEvent.click(button("지시에 인용"));
+  await waitFor(() => expect(partsOf("c").quotes).toHaveLength(1));
+  const [quote] = partsOf("c").quotes;
+  expect(quote?.source).toEqual({
+    kind: "turn",
+    task: "c",
+    turn: "last",
+    path: file.path,
+    ...(numbered ? { side: "new", from: 8, to: 9 } : {}),
+  });
+  expect(quote?.text).toBe(numbered ? "[REDACTED]\nafter" : "+[REDACTED]");
+  expect(localStorage.getItem("devbox.agentParts")).not.toContain("secret");
+  expect(wire.requests("agents.submit")).toHaveLength(0);
+});
 
 test("전체 변경 comes first and a file row opens its own turn across tab changes", async () => {
   const wire = await mount();

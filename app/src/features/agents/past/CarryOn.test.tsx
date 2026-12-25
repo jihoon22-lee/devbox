@@ -4,6 +4,8 @@ import { RpcProvider } from "../../../rpc/RpcProvider";
 import { useToasts } from "../../../ui";
 import { resetWorkbench } from "../../../workbench/store";
 import { ProjectWire } from "../../projects/test-wire";
+import { partsOf, useParts } from "../chat/parts/parts";
+import { addFiles, uploadsOf } from "../chat/parts/upload";
 import { forgetCheck } from "../chat/recordCheck";
 import { forgetWindow } from "../chat/submission";
 import { mountTab } from "../chat/test-tab";
@@ -22,6 +24,7 @@ beforeEach(() => {
   sizedList({ width: 800, height: 600, row: 100 });
   resetWorkbench();
   forgetWindow();
+  useParts.setState({ parts: {} });
   forgetCheck("c");
   forgetChanges();
   useStartDraft.getState().clear();
@@ -103,6 +106,14 @@ test("a_held_conversation_keeps_the_typed_text", async () => {
   fireEvent.click(button("시작"));
   await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
   act(() => useDrafts.getState().set("other", "앞서 쓴 글"));
+  useParts.getState().change("other", (now) => ({
+    ...now,
+    images: [{ id: "one", name: "a", mime: "image/png", size: 1 }],
+    quotes: [{ id: "q", atMs: 1, source: { kind: "file", path: "f" }, text: "인용", masked: 0, note: "의견" }],
+  }));
+  const before = partsOf("other");
+  addFiles(wire.client, chatTask("other"), conversation("other").features, [new File(["대기"], "a.txt")]);
+  await waitFor(() => expect(uploadsOf("other")[0]?.text).toBe("대기"));
   await act(async () =>
     wire.deliver({
       type: "response",
@@ -113,6 +124,9 @@ test("a_held_conversation_keeps_the_typed_text", async () => {
   await waitFor(() => expect(created).toHaveBeenCalledWith("other"));
   expect(closed).toHaveBeenCalledWith(false);
   expect(draftOf("other").text).toBe("앞서 쓴 글\n\n이어 쓴 글");
+  expect(partsOf("other")).toEqual(before);
+  expect(uploadsOf("other")[0]?.text).toBe("대기");
+  expect(partsOf("c").quotes).toHaveLength(0);
   expect(JSON.stringify(useToasts.getState())).toContain("다른 창에서 먼저 이어서 하고 있어 그 작업을 열었습니다.");
 });
 

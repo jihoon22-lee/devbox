@@ -4,6 +4,7 @@ import type { ChatConversation, MovedToTerminal } from "../../../rpc/gen/rpc";
 import { Button } from "../../../ui";
 import { contentText } from "../chat/content";
 import { useParts, wasDeleted } from "../chat/parts/parts";
+import { dropUploads, uploadsOf } from "../chat/parts/upload";
 import { codeOf, HIDDEN } from "../chat/unseen";
 import { latestDraft, useDrafts } from "../detail/drafts";
 import { instructionOf } from "../quotes/quote";
@@ -16,6 +17,8 @@ interface Notice {
   text: string;
   extra: string;
   permission: string;
+  images: number;
+  files: number;
 }
 export const useMoves = create<{ notices: Notice[] }>(() => ({ notices: [] }));
 
@@ -30,16 +33,28 @@ export function receiveMove(
     : uncarriedPermission
       ? `${permissionName(chat, uncarriedPermission)} 권한을 터미널에 넘기지 못했습니다.`
       : "";
-  const extra = moreWriting(task.id).join("\n\n");
-  if (text || permission || extra)
-    useMoves.setState(({ notices }) => ({ notices: [...notices, { id: task.id, text, permission, extra }] }));
-  if (wasDeleted(task.id)) return;
-  useParts.getState().change(task.id, ({ quotes }) => {
-    const before = latestDraft(task.id);
-    const words = instructionOf([before, text].filter(Boolean).join("\n\n"), quotes);
-    if (words !== before) useDrafts.getState().set(task.id, words, true);
-    return { images: [], pending: [], quotes: [] };
-  });
+  const writing = moreWriting(task.id);
+  const extra = writing.texts.join("\n\n");
+  const missing = new Set([
+    ...writing.images,
+    ...withdrawn.flatMap((row) => (row.type === "text" ? (row.images ?? []) : [])),
+  ]);
+  // The user may have picked more files while the move was awaiting its reply.
+  if (!wasDeleted(task.id))
+    useParts.getState().change(task.id, ({ quotes, images, pending }) => {
+      for (const { id } of [...images, ...pending]) missing.add(id);
+      const before = latestDraft(task.id);
+      const words = instructionOf([before, text].filter(Boolean).join("\n\n"), quotes);
+      if (words !== before) useDrafts.getState().set(task.id, words, true);
+      return { images: [], pending: [], quotes: [] };
+    });
+  const files = uploadsOf(task.id).filter((row) => !missing.has(row.image)).length;
+  dropUploads([task.id]);
+  const images = missing.size;
+  if (text || permission || extra || images || files)
+    useMoves.setState(({ notices }) => ({
+      notices: [...notices, { id: task.id, text, permission, extra, images, files }],
+    }));
 }
 
 function MoveNotice({ notice }: { notice: Notice }) {
@@ -60,6 +75,8 @@ function MoveNotice({ notice }: { notice: Notice }) {
   return (
     <section aria-label="터미널로 옮긴 결과">
       {notice.permission && <p>{notice.permission}</p>}
+      {notice.images > 0 && <p>그림 {notice.images}개는 터미널로 옮기지 못했습니다.</p>}
+      {notice.files > 0 && <p>아직 넣지 않은 파일 {notice.files}개는 터미널로 옮기지 못했습니다.</p>}
       {(notice.text || notice.extra) && (
         <>
           {notice.text && (

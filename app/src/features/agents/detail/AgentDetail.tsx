@@ -270,7 +270,7 @@ export function AgentDetail({
         )}
         {tab === "files" && folderView("files")}
         {tab === "changes" && (
-          <ReviewTab task={task} choice={review} choose={setReview} show={showFile}>
+          <ReviewTab task={task} choice={review} choose={setReview} show={showFile} onQuote={instruct}>
             {task.baseBranch === null ? (
               folderView("changes")
             ) : (

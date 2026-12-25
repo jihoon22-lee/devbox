@@ -5,6 +5,7 @@ import { refuseFileDrops } from "../../../shell/fileDrop";
 import { resetWorkbench } from "../../../workbench/store";
 import { ProjectWire } from "../../projects/test-wire";
 import { useDrafts, useSending } from "../detail/drafts";
+import * as limits from "../limits";
 import { chatTask, conversation } from "../test-fixtures";
 import { renderAgents } from "../test-panes";
 import { ChatTab } from "./ChatTab";
@@ -423,7 +424,9 @@ test("a_file_is_taken_only_by_the_conversation", async () => {
     end();
   }
 });
-test("a_failed_picture_says_that_it_stays", async () => {
+test.each([true, false])("a_failed_picture_says_that_it_stays, handover %s", async (handover) => {
+  const flags: { readonly HANDOVER: boolean } = limits;
+  vi.spyOn(flags, "HANDOVER", "get").mockReturnValue(handover);
   const notice = { kind: "notice" as const, code: "turnFailed" as const, level: "error" as const, text: "" };
   const wire = await mountTab(
     { features, tool: "codex" },
@@ -439,6 +442,13 @@ test("a_failed_picture_says_that_it_stays", async () => {
     ),
   );
   expect(screen.getAllByText(/그림이 Codex의 기록에 남아/)).toHaveLength(1);
+  expect(
+    screen
+      .getByText(/그림이 Codex의 기록에 남아/)
+      .textContent?.endsWith(
+        handover ? "그때는 [다른 도구로 인계]로 새 대화를 시작하세요." : "그때는 새 대화로 이어 가세요.",
+      ),
+  ).toBe(true);
   await wire.become({ tool: "claude" });
   expect(screen.queryByText(/그림 때문이라면/)).toBeNull();
 });

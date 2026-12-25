@@ -4,10 +4,12 @@ import { type DiffFile, type DiffRange, groupsOf, selectDiffRange } from "./diff
 export function DiffView({
   file,
   onSelectLines,
+  showText,
   maxLines = 5000,
   wrap,
 }: {
   file: DiffFile;
+  showText?: (text: string) => string;
   onSelectLines?: (range: DiffRange) => void;
   maxLines?: number;
   /** Breaks long lines instead of scrolling them sideways. */
@@ -40,7 +42,7 @@ export function DiffView({
         return (
           rows.length > 0 && (
             <div key={`${hi}:${hunk.header}`}>
-              <div className={s.header}>{hunk.header}</div>
+              <div className={s.header}>{showText?.(hunk.header) ?? hunk.header}</div>
               {groupsOf(rows).map((group, gi) => (
                 <div key={gi} data-group style={{ "--lines": group.length } as CSSProperties}>
                   {group.map((line, i) => (
@@ -63,7 +65,7 @@ export function DiffView({
                         ),
                       )}
                       <span className={s.marker}>{line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "}</span>
-                      <code>{line.text}</code>
+                      <code>{showText?.(line.text) ?? line.text}</code>
                     </div>
                   ))}
                 </div>

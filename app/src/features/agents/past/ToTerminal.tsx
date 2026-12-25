@@ -20,7 +20,7 @@ import type { AgentTask } from "../model";
 import { useAgentsUi } from "../ui";
 import { pastText, toolName } from "./carryText";
 import { receiveMove } from "./MoveNotices";
-import { visitQueue, writingProblem } from "./moveWriting";
+import { attachmentProblem, useAttachmentProblem, visitQueue, writingProblem } from "./moveWriting";
 import { terminalRights } from "./terminalRights";
 
 function blocked(chat: ChatConversation, plan?: TerminalPlan) {
@@ -68,9 +68,9 @@ export function ToTerminal({
   const [, refreshWriting] = useState(0);
   const sequence = useRef(0);
   const edit = useEditLocked(task.id);
-  const pending = useParts(({ parts }) => parts[task.id]?.pending.length);
-  useParts(({ parts }) => parts[task.id]?.images.length);
+  const shownImages = useParts(({ parts }) => parts[task.id]?.images);
   const [open, setOpen] = useState(false);
+  const attachment = useAttachmentProblem(task.id, menu || open);
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
@@ -107,13 +107,12 @@ export function ToTerminal({
   const reason =
     writing ??
     (planError || blocked(chat, plan)) ??
-    (pending
-      ? "그림을 올린 뒤에 옮길 수 있습니다."
-      : edit
-        ? "전송 예약 수정을 마친 뒤에 옮길 수 있습니다."
-        : state !== "ready"
-          ? "연결된 뒤에 옮길 수 있습니다."
-          : undefined);
+    attachment ??
+    (edit
+      ? "전송 예약 수정을 마친 뒤에 옮길 수 있습니다."
+      : state !== "ready"
+        ? "연결된 뒤에 옮길 수 있습니다."
+        : undefined);
   const { count, images } = counts(chat);
   const tool = toolName(chat.tool);
   const submit = async () => {
@@ -125,6 +124,9 @@ export function ToTerminal({
     try {
       const result = await ask.run("터미널로 옮기기", (answers) => {
         const now = feed.conversation();
+        // The other window's updated selection may precede its storage event.
+        useParts.getState().change(task.id, (parts) => parts);
+        if (attachmentProblem(task.id)) return Promise.resolve(undefined);
         if (now && writingProblem(now)) {
           refreshWriting((n) => n + 1);
           return Promise.resolve(undefined);
@@ -134,7 +136,9 @@ export function ToTerminal({
           now.generation !== chat.generation ||
           blocked(now, plan) ||
           count !== counts(now).count ||
-          images !== counts(now).images
+          images !== counts(now).images ||
+          JSON.stringify(shownImages?.map((row) => row.id) ?? []) !==
+            JSON.stringify(partsOf(task.id).images.map((row) => row.id))
         ) {
           setFailure("대화가 바뀌었습니다. 다시 확인하세요.");
           return Promise.resolve(undefined);

@@ -3,6 +3,7 @@ import { RpcError } from "../../../rpc/client";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { ProjectWire } from "../../projects/test-wire";
 import { useParts } from "../chat/parts/parts";
+import { addFiles, uploadsOf } from "../chat/parts/upload";
 import { useQueueEdits } from "../chat/queueEditing";
 import { forgetCheck } from "../chat/recordCheck";
 import { forgetWindow, returning } from "../chat/submission";
@@ -13,7 +14,7 @@ import { sizedList } from "../chat/testing";
 import { forgetChanges } from "../chat/useConfigure";
 import { draftOf, latestDraft, storeEdit, useDrafts } from "../detail/drafts";
 import { MissingTask } from "../detail/MissingTask";
-import { task } from "../test-fixtures";
+import { chatTask, conversation, task } from "../test-fixtures";
 import { useAgentsUi } from "../ui";
 import { pastText } from "./carryText";
 import { MoveNotices, useMoves } from "./MoveNotices";
@@ -218,6 +219,55 @@ test("the first instruction must be accepted", async () => {
   expect(await item(wire, { used: false })).toHaveTextContent("첫 지시를 보낸 뒤에 옮길 수 있습니다.");
 });
 
+test("a move waits for an attached text to be inserted or removed", async () => {
+  const wire = await mountTab();
+  await ask(wire);
+  act(() =>
+    addFiles(wire.client, chatTask("c"), conversation("c").features, [new File(["not masked yet"], "one.txt")]),
+  );
+  await waitFor(() => expect(uploadsOf("c")[0]?.text).toBe("not masked yet"));
+  await act(async () => {
+    fireEvent.click(button(move));
+  });
+  expect(wire.requests("agents.to_terminal")).toHaveLength(0);
+  expect(button(move)).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getByRole("dialog")).toHaveTextContent("글로 넣기");
+  expect(draftOf("c").text).toBe("");
+  expect(uploadsOf("c")).toHaveLength(1);
+});
+test.each(["pending", "images"])("a move rereads shared %s before the storage event", async (field) => {
+  const wire = await mountTab();
+  await ask(wire);
+  const image = { id: "late", name: "late.png", mime: "image/png", size: 3 };
+  localStorage.setItem(
+    "devbox.agentParts",
+    JSON.stringify({ c: { images: [], pending: [], quotes: [], [field]: [image] } }),
+  );
+  await act(async () => {
+    fireEvent.click(button(move));
+  });
+  expect(wire.requests("agents.to_terminal")).toHaveLength(0);
+  expect(await screen.findByText(field === "pending" ? /그림을 올린 뒤/ : /작성칸의 그림 1개/)).toBeVisible();
+});
+test("pictures that arrive after confirmation are reported and quotes become text", async () => {
+  const wire = await mountTab();
+  await ask(wire);
+  fireEvent.click(button(move));
+  await waitFor(() => expect(wire.requests("agents.to_terminal")).toHaveLength(1));
+  wire.show(<MoveNotices />);
+  act(() =>
+    useParts.getState().change("c", (now) => ({
+      ...now,
+      images: [{ id: "late", name: "one", mime: "image/png", size: 1 }],
+      quotes: [{ id: "q", atMs: 1, text: "가린 글", masked: 1, source: { kind: "file", path: "a" }, note: "의견" }],
+    })),
+  );
+  await act(async () => wire.reply("agents.to_terminal", { task: task("c"), withdrawn: [] }));
+  expect(screen.getByRole("region", { name: "터미널로 옮긴 결과" })).toHaveTextContent(/그림 1개/);
+  expect(draftOf("c").text).toContain("가린 글");
+  expect(draftOf("c").text).toContain("의견");
+  expect(useParts.getState().parts.c).toBeUndefined();
+});
 test("a_move_keeps_every_word", async () => {
   const items = [
     row("q", { state: "queued", content: { type: "text", text: "예약", images: ["a"] } }),

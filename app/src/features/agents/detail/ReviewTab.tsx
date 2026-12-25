@@ -14,8 +14,10 @@ export function ReviewTab({
   choose,
   show,
   children,
+  onQuote,
 }: ComponentProps<typeof TaskFilesProvider> & {
   choice?: Review;
+  onQuote?(): void;
   choose(next?: Review): void;
 }): ReactNode {
   if (!isChat(task)) return children;
@@ -32,7 +34,15 @@ export function ReviewTab({
       </div>
       {choice ? (
         <TaskFilesProvider task={task} show={show}>
-          <TurnChanges key={task.id} id={task.id} turn={choice.turn} visit={(turn) => choose({ turn })} all={all} />
+          <TurnChanges
+            key={task.id}
+            id={task.id}
+            task={task}
+            onQuote={onQuote}
+            turn={choice.turn}
+            visit={(turn) => choose({ turn })}
+            all={all}
+          />
         </TaskFilesProvider>
       ) : (
         <div className={s.content}>{children}</div>
