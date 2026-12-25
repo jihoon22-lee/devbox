@@ -434,7 +434,7 @@ impl AgentsService {
             .internal("read a folder's answer")
     }
 
-    /// The same tool, owner, folder identity and names that went into the approved digest.
+    /// Use the same coverage check as a chat start. A removed file needs no new approval.
     /// A reader never asks for or saves a new answer.
     async fn approved_read(
         &self,
@@ -449,10 +449,7 @@ impl AgentsService {
         }
         let name = open.answered_for()?;
         let answer = self.stored_answer(&name, found).await?;
-        let approved = answer
-            .filter(|answer| answer.files == found.names)
-            .and_then(|answer| found.stored(answer))
-            == Some(TrustChoice::Use);
+        let approved = answer.and_then(|answer| found.stored(answer)) == Some(TrustChoice::Use);
         Ok(approved.then_some(FolderSettings::Use))
     }
 

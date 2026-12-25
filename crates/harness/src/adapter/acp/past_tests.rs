@@ -544,3 +544,42 @@ fn only_unreadable_history_counts() {
     assert_eq!(items.len(), 3);
     assert!(matches!(&items[2].body,ChatItemBody::Notice{text,..} if text.contains('3')));
 }
+
+#[test]
+fn only_unapplied_results_in_the_chosen_session_count() {
+    for family in BOTH {
+        let mut read = Read::one(family);
+        read.loading();
+        let say = |text| json!({"sessionUpdate":"user_message_chunk","content":words(text)});
+        let finish = |id: &str| {
+            json!({"sessionUpdate":"tool_call_update","toolCallId":id,
+            "status":"completed","content":[{"type":"content","content":words("done")}]})
+        };
+        read.told(ID, say("첫째"));
+        read.told("other", finish("unrelated"));
+        read.told(ID, finish("missing"));
+        read.told(
+            ID,
+            json!({"sessionUpdate":"tool_call","toolCallId":"late","name":"shell",
+            "kind":"execute","status":"in_progress","rawInput":{"command":"ls"}}),
+        );
+        read.told(ID, say("둘째"));
+        read.told(ID, finish("late"));
+        read.told(
+            ID,
+            json!({"sessionUpdate":"tool_call","toolCallId":"normal","status":"pending"}),
+        );
+        read.told(ID, finish("normal"));
+        let items = one(read.answer(json!({})));
+        let notices: Vec<_> = items
+            .iter()
+            .filter_map(|item| match &item.body {
+                ChatItemBody::Notice { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(notices, ["2"], "{family:?}");
+        assert_eq!(items[0].body, user("첫째"));
+        assert!(items.iter().any(|item| item.body == user("둘째")));
+    }
+}

@@ -254,6 +254,35 @@ impl Tool for Antigravity {
         Some((arguments, Box::new(reading)))
     }
 
+    fn action_words(&self) -> &'static [&'static str] {
+        &[
+            "-p",
+            "--print",
+            "--prompt",
+            "-i",
+            "--prompt-interactive",
+            "acp",
+            "agents",
+            "agent",
+            "agentview",
+            "changelog",
+            "conversations",
+            "help",
+            "install",
+            "login",
+            "logout",
+            "mcp",
+            "mic-serve",
+            "models",
+            "plugin",
+            "plugins",
+            "remote-control",
+            "server",
+            "update",
+            "usage",
+        ]
+    }
+
     fn ignored(&self, words: &[String]) -> Vec<IgnoredOption> {
         ignored(words)
     }

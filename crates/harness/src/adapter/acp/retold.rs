@@ -58,7 +58,14 @@ impl Retold {
                         }
                     }
                 }
-                self.take(|session, step| session.update(step, update));
+                // Live updates for an unknown or already closed call are ignored. A replay
+                // must account for the result that could not be attached to a row.
+                let result = matches!(&update, Update::Call(call)
+                    if !call.new && matches!(call.status.as_deref(),Some("completed" | "failed")));
+                let applied = self.take(|session, step| session.update(step, update));
+                if result && !applied {
+                    self.unreadable += 1;
+                }
             }
             // The live reader skips user messages. Here they belong to the history.
             Some(Message::Other) => self.other(line),
@@ -118,13 +125,15 @@ impl Retold {
         });
     }
 
-    /// Takes over what one step says of the items.
-    fn take(&mut self, step: impl FnOnce(&mut Session, &mut Step)) {
+    /// Returns whether the step supplied a new or replacement item.
+    fn take(&mut self, step: impl FnOnce(&mut Session, &mut Step)) -> bool {
+        let mut applied = false;
         let mut told = Step::default();
         step(&mut self.session, &mut told);
         for event in told.events {
             match event {
                 Event::Item(item) => {
+                    applied = true;
                     if let Some(&place) = self.places.get(&item.key) {
                         self.items[place].body = item.body;
                         continue;
@@ -149,6 +158,7 @@ impl Retold {
                 _ => {}
             }
         }
+        applied
     }
 
     /// The oldest first.

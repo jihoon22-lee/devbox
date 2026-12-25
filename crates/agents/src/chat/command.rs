@@ -2,7 +2,7 @@
 //! registered it, as a program with arguments that no shell reads.
 
 use crate::{
-    command_path::{ResolvedCommand, program_of, plain_words, tool_arguments, tool_path},
+    command_path::{ResolvedCommand, plain_words, program_of, tool_path},
     plan::sh_quote,
     profile::ToolProfile,
     reserve::program_name,
@@ -113,14 +113,15 @@ pub(super) fn prepare_probe(
     Some(private || omitted || options)
 }
 
-/// A chat may have a wrapper or an unfamiliar option. A prompt or subcommand
-/// would consume the protocol arguments instead of starting the conversation.
+/// Admission has already checked the program and prefixes. An action would consume the protocol arguments.
 pub(super) fn action(family: Family, command: &str) -> bool {
     if matches!(family, Family::Synthetic | Family::Registered) {
         return false;
     }
-    let program = program_name(family);
-    tool_arguments(command, &program).any(|args| !options(family, &args, false))
+    let actions = devbox_harness::adapter::tool(family).action_words();
+    devbox_harness::profile::invocation(command, None).is_none_or(|line| {
+        line.words[1..].iter().any(|word| actions.contains(&word.as_str()))
+    })
 }
 
 /// Reading requires a known program and known options, even when a chat could open.
@@ -136,10 +137,10 @@ pub(super) fn reader(family: Family, command: &str) -> bool {
         || ((program.starts_with('/') || program.starts_with("~/"))
             && program.rsplit('/').next() == Some(name.as_str())
             && !program.contains('='));
-    direct && options(family, args, true)
+    direct && reader_options(family, args)
 }
 
-fn options(family: Family, args: &[String], reading: bool) -> bool {
+fn reader_options(family: Family, args: &[String]) -> bool {
     use Family::*;
     let mut args = args.iter().map(String::as_str);
     while let Some(word) = args.next() {
@@ -166,52 +167,8 @@ fn options(family: Family, args: &[String], reading: bool) -> bool {
                     return false;
                 }
             }
-            _ if !reading && name.starts_with('-') => {
-                if inline.is_none() && chat_value(family, name) {
-                    args.next();
-                }
-            }
             _ => return false,
         }
     }
     true
-}
-
-/// A separate word after these options belongs to the option.
-fn chat_value(family: Family, name: &str) -> bool {
-    use Family::*;
-    matches!(
-        (family, name),
-        (
-            Codex,
-            "-c" | "--config"
-                | "-m"
-                | "-s"
-                | "-a"
-                | "-C"
-                | "--cd"
-                | "--profile"
-                | "-p"
-                | "--enable"
-                | "--disable"
-                | "--add-dir"
-        ) | (
-            Claude,
-            "--settings"
-                | "--plugin-dir"
-                | "--mcp-config"
-                | "--add-dir"
-                | "--agent"
-                | "--permission-prompt-tool"
-        ) | (
-            OpenCode,
-            "-m" | "--model" | "--agent" | "--port" | "--hostname"
-        ) | (
-            Antigravity,
-            "--add-dir" | "--agent" | "--log-file" | "--ide-mcp-port"
-        ) | (
-            Pi | Omp,
-            "--extension" | "-e" | "--provider" | "--thinking" | "--session-dir" | "--tools"
-        )
-    )
 }

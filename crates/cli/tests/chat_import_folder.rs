@@ -58,6 +58,12 @@ async fn unsuppressed_settings_need_the_stored_answer_for_this_folder() {
         let talk = json!({"id":"one","title":"하나","folder":folder,"items":[{"user":"물음"}]});
         acp.set_up(json!({"past":[talk]}));
         write(folder, tool.file);
+        let removed = if tool == ANTIGRAVITY {
+            ".agent/hooks.json"
+        } else {
+            ".opencode/opencode.json"
+        };
+        write(folder, removed);
         acp.chat.daemon.launch();
         let client = acp.chat.daemon.client().await;
         let no = json!({"state":"no","reason":"folderSettings"});
@@ -77,6 +83,7 @@ async fn unsuppressed_settings_need_the_stored_answer_for_this_folder() {
         let id = support::trust::start_with(&client, &start_request, "use").await;
         support::settings::on_in(&client, &id, 1).await;
         ends(&client, "agents.close", &id, false).await;
+        std::fs::remove_file(folder.join(removed)).expect("owned file");
         let list = call(&client, "agents.import_candidates", asked("p0", &acp.chat)).await;
         // The chat that stored the answer is newer than the outside conversation.
         let items = list["items"].as_array().expect("listed");
@@ -235,7 +242,7 @@ async fn a_profile_action_is_never_run_for_a_conversation() {
         "opencode",
         &[
             "opencode run",
-            "opencode hello",
+            "opencode session",
             "env ACCOUNT=x opencode run",
             "nice opencode run",
             "true && opencode run",
@@ -332,6 +339,7 @@ async fn a_reader_accepts_account_assignments_but_not_wrappers_or_unknown_option
         "env ACCOUNT=mine opencode",
         r#"ACCOUNT="$HOME/account" opencode"#,
         "env ACCOUNT=${HOME}/mine opencode",
+        "opencode hello",
         "opencode --unknown",
         "nice opencode",
         "true && opencode",

@@ -41,10 +41,6 @@ fn changes_folder(program: &str, word: &str) -> bool {
     false
 }
 
-pub(crate) fn tool_arguments(command: &str, program: &str) -> impl Iterator<Item = Vec<String>> {
-    plain_words(command).into_iter().filter(move |words| words[0].rsplit('/').next() == Some(program)).map(|words| words[1..].to_vec())
-}
-
 /// A script can have its own name. A second program or lookup assignment in its
 /// arguments makes the launch ambiguous. A trailing '*' denotes an interpreter family.
 fn nested(word: &str) -> bool {

@@ -168,6 +168,19 @@ impl Tool for Pi {
         (arguments.map(Into::into).into(), Box::new(probing))
     }
 
+    fn action_words(&self) -> &'static [&'static str] {
+        &[
+            "install",
+            "remove",
+            "uninstall",
+            "update",
+            "list",
+            "config",
+            "auth",
+            "mcp",
+        ]
+    }
+
     fn ignored(&self, words: &[String]) -> Vec<IgnoredOption> {
         probe::ignored(words, &OVERRIDDEN)
     }

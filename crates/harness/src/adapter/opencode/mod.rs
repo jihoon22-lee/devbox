@@ -221,6 +221,32 @@ impl Tool for OpenCode {
         Duration::from_secs(30)
     }
 
+    fn action_words(&self) -> &'static [&'static str] {
+        &[
+            "-p",
+            "--prompt",
+            "upgrade",
+            "update",
+            "uninstall",
+            "acp",
+            "api",
+            "debug",
+            "auth",
+            "mcp",
+            "plugin",
+            "models",
+            "stats",
+            "mini",
+            "run",
+            "session",
+            "service",
+            "reload",
+            "machine",
+            "pair",
+            "serve",
+        ]
+    }
+
     /// There are none: an option `acp` does not know ends the tool with its name.
     fn ignored(&self, _words: &[String]) -> Vec<IgnoredOption> {
         Vec::new()

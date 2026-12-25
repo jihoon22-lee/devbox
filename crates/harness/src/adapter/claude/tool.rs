@@ -39,6 +39,35 @@ impl Tool for Claude {
         Duration::from_secs(20)
     }
 
+    fn action_words(&self) -> &'static [&'static str] {
+        &[
+            "-p",
+            "--print",
+            "accept-program",
+            "agents",
+            "attach",
+            "auth",
+            "auto-mode",
+            "doctor",
+            "gateway",
+            "import",
+            "install",
+            "logs",
+            "mcp",
+            "plugin",
+            "plugins",
+            "purge",
+            "respawn",
+            "rm",
+            "setup-token",
+            "stop",
+            "kill",
+            "ultrareview",
+            "update",
+            "upgrade",
+        ]
+    }
+
     fn ignored(&self, words: &[String]) -> Vec<IgnoredOption> {
         probe::ignored(words)
     }

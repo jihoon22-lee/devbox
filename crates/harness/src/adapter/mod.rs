@@ -155,6 +155,10 @@ pub trait Tool: Sync {
     fn probe_limit(&self) -> Duration {
         Duration::from_secs(10)
     }
+    /// Standalone words that would run an action instead of opening the protocol.
+    fn action_words(&self) -> &'static [&'static str] {
+        &[]
+    }
     /// Options of the profile's command a conversation does not use, each name once. `words` are
     /// those after the tool's own, or from the first option on when none is. With one about
     /// `rights` the window says that no right of the command holds: only set it when that is so.
@@ -188,7 +192,7 @@ pub trait Tool: Sync {
     /// The arguments to append to the profile's command, and what reads the conversations through
     /// it. `None` unless [`Tool::importing`] is `List`. The tool may run what the settings files of
     /// the folder name, as when it is opened there: it is started with [`Tool::environment`] and
-    /// without them, or not at all.
+    /// with folder settings suppressed or covered by a stored approval.
     fn read_past(&self, _ask: PastAsk) -> Option<(Vec<String>, Box<dyn PastReader>)> {
         None
     }

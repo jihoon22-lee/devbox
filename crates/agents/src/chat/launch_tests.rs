@@ -378,23 +378,33 @@ async fn a_new_generation_forgets_how_the_last_one_was_opened() {
 }
 
 #[test]
-fn capabilities_and_import_refuse_actions_and_free_words() {
+fn capabilities_and_chat_refuse_known_actions() {
     for (family, command) in [
-        (Family::OpenCode, "opencode run"),
+        (Family::Codex, "other codex"),
         (Family::OpenCode, "opencode 'do something'"),
+        (Family::Codex, "npx @openai/codex@latest --profile=exec"),
+        (Family::OpenCode, "opencode run"),
+        (Family::OpenCode, "npx opencode-ai@latest run"),
         (Family::OpenCode, "nice opencode run"),
         (Family::OpenCode, "true && opencode run"),
         (Family::OpenCode, "opencode --unknown run"),
         (Family::Codex, "env ACCOUNT=x codex exec"),
         (Family::Codex, "CODEX_HOME=$HOME/one codex exec"),
         (Family::Codex, "codex exec"),
-        (Family::Codex, "codex --model model prompt"),
-        (Family::Codex, "codex --model"),
-        (Family::Codex, "codex --"),
+        (Family::Codex, "npx @openai/codex@latest exec"),
+        (Family::Codex, "npx -y @openai/codex@0.180.0 --model x e"),
+        (Family::Codex, "npx codex@latest review"),
+        (Family::Codex, "codex --model resume"),
+        (Family::Codex, "codex apply"),
         (Family::Claude, "claude -p"),
-        (Family::Antigravity, "agy --prompt=x"),
-        (Family::Pi, "pi prompt"),
-        (Family::Omp, "omp run"),
+        (
+            Family::Claude,
+            "npx @anthropic-ai/claude-code@latest --print",
+        ),
+        (Family::Claude, "npx @anthropic-ai/claude-code mcp"),
+        (Family::Antigravity, "agy conversations"),
+        (Family::Pi, "pi update"),
+        (Family::Omp, "omp commit"),
     ] {
         assert!(unusable(family, command).is_some(), "{command}");
     }
@@ -403,10 +413,14 @@ fn capabilities_and_import_refuse_actions_and_free_words() {
 #[test]
 fn capabilities_and_chat_keep_account_profiles_and_options() {
     for (family, command) in [
+        (Family::Claude, "claude --allowedTools Read"),
+        (Family::Omp, "omp --approval-mode always-ask-cached"),
         (Family::OpenCode, "opencode --unknown"),
+        (Family::Codex, "exec codex --unfamiliar its-value"),
+        (Family::Codex, "codex --model model prompt"),
+        (Family::Pi, "pi prompt"),
         (Family::Codex, "VAR=x codex"),
         (Family::Codex, "env VAR=x codex"),
-        (Family::Codex, "other codex"),
         (Family::Codex, "nice codex --model x"),
         (Family::Codex, "codex --config model=x"),
         (Family::Antigravity, "nice agy --mode plan"),

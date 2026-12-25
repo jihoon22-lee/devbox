@@ -100,6 +100,38 @@ impl Tool for Codex {
         Some((vec!["app-server".into()], Box::new(reading)))
     }
 
+    fn action_words(&self) -> &'static [&'static str] {
+        &[
+            "agents",
+            "exec",
+            "e",
+            "review",
+            "login",
+            "logout",
+            "mcp",
+            "plugin",
+            "app-server",
+            "remote-control",
+            "completion",
+            "update",
+            "doctor",
+            "sandbox",
+            "debug",
+            "resume",
+            "queue",
+            "archive",
+            "delete",
+            "migrate-rollouts",
+            "migrate-nfs-db",
+            "unarchive",
+            "fork",
+            "apply",
+            "exec-server",
+            "features",
+            "help",
+        ]
+    }
+
     fn ignored(&self, words: &[String]) -> Vec<IgnoredOption> {
         probe::ignored(words)
     }
