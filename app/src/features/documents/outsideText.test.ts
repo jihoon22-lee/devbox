@@ -145,6 +145,14 @@ describe("outsideChanges", () => {
     expect(edits.some((e) => e.from < open && e.to >= open)).toBe(false);
     expect(applied(from, to, open)).toBe(to);
   });
+
+  test("neighbouring lines distinguish the second open syllable between two renamed links", () => {
+    const from = "[[Old]]\n" + "abc\n".repeat(4100) + "가\n\n둘째\n가\n[[Old]]";
+    const to = from.replaceAll("Old", "New");
+    const open = from.lastIndexOf("가") + 1;
+    expect(outsideChanges(from, to, open).some((c) => c.from < open && c.to >= open)).toBe(false);
+    expect(applied(from, to, open)).toBe(to);
+  });
 });
 
 describe("text held during a composition", () => {
@@ -334,7 +342,13 @@ describe("in the editor of the documents", () => {
     }
     await docs().settled();
   }
-  const editor = () => EditorView.findFromDOM(screen.getByRole("textbox", { name: "문서 편집기" })) as EditorView;
+  // The host swaps states in the same view. Resolve its accessible name once per mount, not at every random step.
+  let mounted: EditorView | undefined;
+  const editor = () => {
+    if (!mounted?.dom.isConnected)
+      mounted = EditorView.findFromDOM(screen.getByRole("textbox", { name: "문서 편집기" })) as EditorView;
+    return mounted;
+  };
   const pass = (ms: number) =>
     act(async () => {
       await vi.advanceTimersByTimeAsync(ms);

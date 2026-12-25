@@ -149,9 +149,9 @@ export function EditorHost({
       restoring.current = false;
     };
     created.scrollDOM.addEventListener("scroll", scrolled);
-    const off = useDocuments.getState().registerEditor((target, text) => {
+    const off = useDocuments.getState().registerEditor((target, text, edits) => {
       // Inactive states track store text through the session-level state pool.
-      if (target === active.current) bringIn(created, text);
+      if (target === active.current) bringIn(created, text, edits);
     });
     return () => {
       off();

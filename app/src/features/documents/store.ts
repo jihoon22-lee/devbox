@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { RpcClient } from "../../rpc/client";
-import type { DocKey, DocPolicy } from "../../rpc/gen/rpc";
+import type { DocKey, DocPolicy, TextEdit } from "../../rpc/gen/rpc";
 import { deletedEdit, pendingJournal } from "./drafts";
 import {
   browserTimers,
@@ -16,6 +16,7 @@ import { indexedDbJournal, keyId, type OfflineJournal } from "./offlineJournal";
 import { windowId } from "./windowId";
 
 export type DocumentsClient = Pick<RpcClient, "state" | "call" | "subscribe" | "onState">;
+type ApplyText = (id: string, text: string, edits?: readonly TextEdit[]) => void;
 export interface DocumentsDeps {
   journal?: OfflineJournal;
   windowId?: string;
@@ -118,7 +119,7 @@ export interface DocumentsStore {
   dispatch(id: string, event: DocEvent): void;
   edit(key: DocKey, text: string): void;
   /** An edit that did not come from the editor (a daemon rewrite): the buffer and the editor both change. */
-  replace(key: DocKey, text: string): void;
+  replace(key: DocKey, text: string, edits?: readonly TextEdit[]): void;
   save(key: DocKey): void;
   close(key: DocKey, choice?: CloseChoice): void;
   resolve(key: DocKey, choice: "mine" | "disk" | "merged", text?: string): void;
@@ -126,7 +127,7 @@ export interface DocumentsStore {
   discard(key: DocKey): void;
   take(key: DocKey): void;
   /** An editor that owns per-document `EditorState`s receives undoable text replacements here. */
-  registerEditor(apply: (id: string, text: string) => void): () => void;
+  registerEditor(apply: ApplyText): () => void;
   /** Actual save ACK, carrying the exact submitted sequence and text. */
   subscribeSaved(listener: (ack: SavedDocument) => void): () => void;
   /** Resolves once no effect is running (tests and shutdown). */
@@ -148,7 +149,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
   // Rolling back a window close must not revive a handoff from before it started.
   let closeRound = 0;
   const savedListeners = new Set<(ack: SavedDocument) => void>();
-  const editors = new Set<(id: string, text: string) => void>();
+  const editors = new Set<ApplyText>();
   const releasing = new Map<string, { leaseId: string }>();
 
   const unlocked = (id: string) => {
@@ -566,12 +567,12 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
     find: (key) => findIn(get().docs, key),
     dispatch,
     edit: (key, text) => byKey(key, { type: "edit", text }),
-    replace(key, text) {
+    replace(key, text, edits) {
       const doc = findIn(get().docs, key);
       if (!doc) return;
       dispatch(doc.id, { type: "edit", text, rewrite: true });
       if (get().docs[doc.id]?.text !== text) return;
-      for (const apply of editors) apply(doc.id, text);
+      for (const apply of editors) apply(doc.id, text, edits);
     },
     save: (key) => byKey(key, { type: "save" }),
     close: (key, choice) => byKey(key, { type: "close", choice }),

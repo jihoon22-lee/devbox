@@ -11,9 +11,11 @@ import {
   Facet,
   StateEffect,
   StateField,
+  type Text,
   type TransactionSpec,
 } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
+import type { TextEdit } from "../../rpc/gen/rpc";
 import { quiet, whenQuiet } from "./composition";
 import { fromStore } from "./editorExtensions";
 
@@ -68,26 +70,79 @@ function differences(from: string, to: string, at = 0): { from: number; to: numb
   }));
 }
 
-/**
- * The difference of two texts as changes that lie apart. `open` is the place behind a syllable that is
- * composed: a change that took it away and put the same one in again would double it with the next key.
- */
-export function outsideChanges(from: string, to: string, open = 0) {
+/** Find the same complete line in both notes. A rewrite may touch one neighbour but not the other. */
+function anchor(from: string, to: string, open: number) {
+  const unique = (text: string, part: string) => {
+    const first = text.indexOf(part);
+    return first < 0 || text.indexOf(part, first + 1) >= 0 ? -1 : first;
+  };
+  const left = Math.max(0, from.lastIndexOf("\n", open - 1));
+  const right = toLineEnd(from, open);
+  const check = (start: number, end: number) => {
+    if (end - start > 4096) return null;
+    const part = from.slice(start, end);
+    const match = unique(to, part);
+    if (match < 0 || unique(from, part) !== start) return null;
+    if (start === 0 && match && from[0] !== "\n" && to[match - 1] !== "\n") return null;
+    if (
+      end === from.length &&
+      from[end - 1] !== "\n" &&
+      match + part.length < to.length &&
+      to[match + part.length] !== "\n"
+    )
+      return null;
+    return { start, end, match };
+  };
+  let start = left;
+  let stop = right;
+  let found = check(left, right);
+  for (let depth = 0; !found && depth < 8; depth++) {
+    if (start === 0 && stop === from.length) break;
+    start = Math.max(0, from.lastIndexOf("\n", start - 1));
+    stop = toLineEnd(from, stop);
+    found = check(start, right) ?? check(left, stop) ?? check(start, stop);
+  }
+  return found;
+}
+
+function toLineEnd(text: string, at: number) {
+  const end = text.indexOf("\n", at);
+  return end < 0 ? text.length : end + 1;
+}
+
+/** A coarse replacement cannot map an interior caret. Split around verified unchanged text. */
+function aroundComposition(
+  from: string,
+  to: string,
+  open: number,
+  change: { from: number; to: number; insert: string },
+) {
+  const found = anchor(from, to, open);
+  if (found) {
+    const { start, end, match } = found;
+    return [
+      ...differences(from.slice(0, start), to.slice(0, match)),
+      ...differences(from.slice(end), to.slice(match + end - start), end),
+    ];
+  }
+  // Even if every line repeats, both edits can be confined to the two boundary lines.
+  // Prove it by comparing the entire intervening run, without searching for a match in it.
+  const a = toLineEnd(from, change.from);
+  const b = from.lastIndexOf("\n", change.to - 1);
+  const c = toLineEnd(to, change.from);
+  const d = to.lastIndexOf("\n", change.from + change.insert.length - 1);
+  if (a < open && open <= b && from.slice(a, b) === to.slice(c, d))
+    return [...differences(from.slice(0, a), to.slice(0, c)), ...differences(from.slice(b), to.slice(d), b)];
+  return null;
+}
+
+/** A change that took away the composed syllable and put it back would double it with the next key. */
+function aligned(from: string, to: string, open: number) {
   const changes = differences(from, to);
   const syllable = from.charAt(open - 1);
-  if (/[\uD800-\uDFFF]/.test(syllable) || !changes.some((c) => c.from < open && open <= c.to)) return changes;
-  // A coarse change maps every position to its start. Keep an unchanged, unambiguous line in place.
-  if (changes.some((c) => c.to - c.from > MAX_SPAN || c.insert.length > MAX_SPAN)) {
-    const start = from.lastIndexOf("\n", open - 1) + 1;
-    const end = from.indexOf("\n", open);
-    const line = from.slice(start, end < 0 ? from.length : end);
-    const match = to.indexOf(line);
-    if (line && match >= 0 && match === to.lastIndexOf(line))
-      return [
-        ...differences(from.slice(0, start), to.slice(0, match)),
-        ...differences(from.slice(start + line.length), to.slice(match + line.length), start + line.length),
-      ];
-  }
+  const over = changes.find((c) => c.from < open && open <= c.to);
+  if (!over || /[\uD800-\uDFFF]/.test(syllable)) return changes;
+  if (over.to - over.from > MAX_SPAN || over.insert.length > MAX_SPAN) return aroundComposition(from, to, open, over);
   // The nearest one like it in its line stays, and the texts on both sides of it are compared by themselves.
   const near = ChangeSet.of(changes, from.length).mapPos(open);
   const [at] = [to.lastIndexOf(syllable, near - 1), to.indexOf(syllable, near)]
@@ -100,21 +155,46 @@ export function outsideChanges(from: string, to: string, open = 0) {
   ];
 }
 
+export function outsideChanges(from: string, to: string, open = 0) {
+  return aligned(from, to, open) ?? differences(from, to);
+}
+
+/** Repeated text may have several equivalent diffs. Prefer the daemon's actual UTF-16 edits. */
+function exact(from: Text, to: string, open: number, edits?: readonly TextEdit[]) {
+  if (!edits || edits.some((e) => e.toUtf16 > from.length || (e.fromUtf16 < open && open <= e.toUtf16))) return null;
+  const changes = ChangeSet.of(
+    edits.map(({ fromUtf16, toUtf16, text }) => ({ from: fromUtf16, to: toUtf16, insert: sameLines(text) })),
+    from.length,
+  );
+  return changes.apply(from).toString() === to ? changes : null;
+}
+
 /** The text for the store: the editor's, with what is held put in. */
 export function fullText(state: EditorState): string {
   return (heldChanges(state)?.apply(state.doc) ?? state.doc).toString();
 }
 
 /** What is held and what leads on from there to `text`. */
-function changesTo(state: EditorState, text: string, composed = false): ChangeSet | null {
+function changesTo(state: EditorState, text: string, composed = false, edits?: readonly TextEdit[]) {
   const waiting = heldChanges(state);
-  const now = fullText(state);
+  const base = waiting?.apply(state.doc) ?? state.doc;
+  const now = base.toString();
   const next = sameLines(text);
   if (now === next) return waiting;
   const head = state.facet(nestedCursor)?.at ?? state.selection.main.head;
   const open = composed ? (waiting?.mapPos(head) ?? head) : 0;
-  const more = ChangeSet.of(outsideChanges(now, next, open), now.length);
+  let more = exact(base, next, open, edits);
+  if (!more) {
+    const ranges = aligned(now, next, open);
+    if (!ranges) return undefined;
+    more = ChangeSet.of(ranges, now.length);
+  }
   return waiting ? waiting.compose(more) : more;
+}
+
+/** An ambiguous rewrite must wait before the store accepts it and starts a save. */
+export function needsQuiet(view: EditorView, text: string, edits: readonly TextEdit[]): boolean {
+  return !quiet(view) && changesTo(view.state, text, true, edits) === undefined;
 }
 
 /** One step for the undo, which the user's typing before and after does not join. No filter may alter it. */
@@ -135,13 +215,21 @@ function putIn(state: EditorState, changes: ChangeSet): TransactionSpec {
 /** Makes the text of a state that is not on screen `text`. */
 export function takeOutside(state: EditorState, text: string): TransactionSpec | null {
   const changes = changesTo(state, text);
-  return changes && putIn(state, changes);
+  return changes ? putIn(state, changes) : null;
 }
 
 /** Brings the new text of the store into the editor. During a composition it is held. */
-export function bringIn(view: EditorView, text: string): void {
+export function bringIn(view: EditorView, text: string, edits?: readonly TextEdit[]): void {
   const now = quiet(view);
-  const changes = changesTo(view.state, text, !now);
+  const changes = changesTo(view.state, text, !now, edits);
+  if (changes === undefined) {
+    // No correspondence: never map the next jamo into an unrelated replacement.
+    const base = fullText(view.state);
+    whenQuiet(view, () => {
+      if (fullText(view.state) === base) bringIn(view, text, edits);
+    });
+    return;
+  }
   if (!changes) return;
   if (now) view.dispatch(putIn(view.state, changes));
   else if (changes !== heldChanges(view.state)) {
