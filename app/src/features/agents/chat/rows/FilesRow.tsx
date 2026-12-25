@@ -57,14 +57,20 @@ function Ways({ file: { path, change } }: { file: ChatFile }) {
   );
 }
 
-function FileFold({ file, status, keep }: { file: ChatFile; status: ItemStatus; keep: string }) {
+interface FileProps {
+  file: ChatFile;
+  status: ItemStatus;
+  awaits: boolean;
+  keep: string;
+}
+function FileFold({ file, status, awaits, keep }: FileProps) {
   return (
     <Fold
       keep={keep}
       head={
         <>
           <Change change={file.change} /> <ShortPath path={file.path} /> <Counts files={[file]} />{" "}
-          <Status status={status} />
+          <Status status={status} awaits={awaits} />
         </>
       }
     >
@@ -82,15 +88,18 @@ function FileFold({ file, status, keep }: { file: ChatFile; status: ItemStatus; 
 export function FilesRow({
   item,
   body: { files, more, status },
+  awaits,
 }: {
   item: TimelineItem;
   body: Extract<ChatItemBody, { kind: "files" }>;
+  awaits: boolean;
 }): ReactNode {
   const keep = `${item.position}:files`;
   // The tool may name another file while it works: what is being read stays open under the line of all.
   const [reading] = useOpened(`${keep}:0`, false);
   const [first] = files;
-  if (first && files.length + more === 1) return <FileFold file={first} status={status} keep={`${keep}:0`} />;
+  if (first && files.length + more === 1)
+    return <FileFold file={first} status={status} awaits={awaits} keep={`${keep}:0`} />;
   return (
     <Fold
       keep={keep}
@@ -99,14 +108,14 @@ export function FilesRow({
         <>
           <span className={s.main}>파일 {files.length + more}개</span> {first && <ShortPath path={first.path} />}{" "}
           {/* The lines of the files that were left out are not known. */}
-          {more === 0 && <Counts files={files} />} <Status status={status} />
+          {more === 0 && <Counts files={files} />} <Status status={status} awaits={awaits} />
         </>
       }
     >
       {() => (
         <>
           {files.map((file, index) => (
-            <FileFold key={index} file={file} status={status} keep={`${keep}:${index}`} />
+            <FileFold key={index} file={file} status={status} awaits={awaits} keep={`${keep}:${index}`} />
           ))}
           {more > 0 && <p className={s.note}>외 {more}개</p>}
         </>

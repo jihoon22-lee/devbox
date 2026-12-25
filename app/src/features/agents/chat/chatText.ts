@@ -13,6 +13,7 @@ import type {
 } from "../../../rpc/gen/rpc";
 import { failureLabel } from "../model";
 import type { ChatStatus } from "./chatStatus";
+import { towardValue } from "./settingView";
 
 /** Code units of an open text that are drawn. */
 export const TAIL = 64 * 1024;
@@ -149,10 +150,6 @@ export function statusText(
         return stuck ? "도구가 압축을 시작했다는 표시가 없습니다." : "문맥을 압축하는 중…";
       case 14:
         return stuck ? "도구가 지시를 받았다는 표시가 없습니다." : "지시를 보내는 중…";
-      case 16: {
-        const { key, message } = setting("refused")!;
-        return `${SETTING[key]}을 바꾸지 못했습니다${message ? `: ${message}` : ""}`;
-      }
       case 17:
         return `${SETTING[setting("confirm")!.key]}을 바꾸려면 도구를 다시 열어야 합니다. 실행 중인 작업이 있어 기다립니다.`;
       case 18:
@@ -167,6 +164,14 @@ export function statusText(
   };
   if (row === 5 && chat?.failure) return failureText(chat.failure, at.tool, at.popout);
   if (row === 5) return { title: failureLabel(at.reason, true) };
+  if (row === 16 && chat) {
+    const { key, value, message } = setting("refused")!;
+    return {
+      title: `${SETTING[key]}을 ${towardValue(chat, key, value)} 바꾸지 못했습니다${message ? `: ${message}` : ""}`,
+      // The daemon sends nothing until then.
+      next: "보내려면 다른 값을 고르거나 [변경 취소]를 누르세요.",
+    };
+  }
   if (row === 4)
     return {
       title: failureLabel(at.reason, true),
@@ -181,7 +186,7 @@ export function statusText(
 const NOTICE: Record<Exclude<NoticeCode, "tool">, string> = {
   newConversation: "도구에 이전 대화가 없어 새 대화로 시작했습니다",
   startedByTool: "도구가 스스로 시작함",
-  toolEnded: "도구가 답변 중에 종료되었습니다",
+  toolEnded: "답변 중에 도구가 종료되었습니다",
   outputLost: "Devbox가 꺼져 있는 동안의 출력 일부를 저장하지 못했습니다",
   lineTooLong: "너무 긴 출력 한 줄을 건너뛰었습니다",
   unknownRequest: "도구가 보낸 요청을 지원하지 않아 거절했습니다",
@@ -205,16 +210,16 @@ export function noticeText(body: Extract<ChatItemBody, { kind: "notice" }>): str
 }
 
 const PAUSED: Record<PauseReason, string> = {
-  user: "예약을 멈췄습니다",
-  interrupted: "중단해서 예약을 멈췄습니다",
-  failed: "답변이 실패해 예약을 멈췄습니다",
-  restarted: "Devbox가 다시 시작되어 예약을 멈췄습니다",
-  ended: "도구가 종료되어 예약을 멈췄습니다",
-  replaced: "새 대화로 바뀌어 예약을 멈췄습니다",
-  returned: "보내지 못한 지시가 있어 예약을 멈췄습니다",
-  unknown: "전달을 확인하지 못한 지시가 있어 예약을 멈췄습니다",
+  user: "보낼 지시를 멈췄습니다",
+  interrupted: "중단해서 보낼 지시를 멈췄습니다",
+  failed: "답변이 실패해 보낼 지시를 멈췄습니다",
+  restarted: "Devbox가 다시 시작되어 보낼 지시를 멈췄습니다",
+  ended: "도구가 종료되어 보낼 지시를 멈췄습니다",
+  replaced: "새 대화로 바뀌어 보낼 지시를 멈췄습니다",
+  returned: "보내지 못한 지시가 있어 보낼 지시를 멈췄습니다",
+  unknown: "전달을 확인하지 못한 지시가 있어 보낼 지시를 멈췄습니다",
   trust: "폴더의 도구 설정을 확인해야 이어 갑니다",
-  setting: "바꾼 설정이 적용되지 않아 예약을 멈췄습니다",
+  setting: "바꾼 설정이 적용되지 않아 보낼 지시를 멈췄습니다",
 };
 
 export function pausedText(reason: PauseReason): string {

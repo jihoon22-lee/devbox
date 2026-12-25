@@ -1,5 +1,6 @@
-import type { ChatConversation, PendingState } from "../../../rpc/gen/rpc";
+import type { ChatConversation, ChatQueue, PendingState, QueuedInstruction } from "../../../rpc/gen/rpc";
 import { startAgain } from "./chatText";
+import { toolText } from "./toolText";
 
 /** How long a tool may give no sign before the screen says so, and how long it may take to stop. */
 const QUIET_MS = 30_000;
@@ -27,16 +28,25 @@ export interface ChatStatus {
     /** `locked`: a text can be written and not sent. */
     state: "none" | "locked" | "open";
     how: "send" | "queue";
-    /** The turn an instruction can be added to, and the one that can be stopped to send it instead. */
+    /** The turn an instruction can be added to, and the one that can be stopped to send it instead, once one is written. */
     steer?: string;
     instead?: string;
   };
-  primary: "status" | "request" | "queue" | "compose" | null;
+  /** `queue`: going on with it. `check`: looking for an instruction whose delivery is not confirmed. */
+  primary: "status" | "request" | "queue" | "check" | "compose" | null;
 }
+
+/** Those that wait for their turn: not the one that goes out first by itself. */
+export const reservedOf = ({ items, direct }: ChatQueue): QueuedInstruction[] =>
+  items.filter((item) => item.state === "queued" && item.id !== direct);
+
+/** Whether that the queue is stopped means something: one waits in it, or a setting for the answer about the folder. */
+export const holdsBack = (queue: ChatQueue): boolean =>
+  queue.paused === "trust" || (queue.paused !== null && reservedOf(queue).length > 0);
 
 /** Whether the queue has [계속]: nothing else has to be settled first. */
 export function resumable({ queue }: ChatConversation, failed: boolean): boolean {
-  return queue.paused !== null && queue.paused !== "unknown" && queue.paused !== "setting" && !failed;
+  return holdsBack(queue) && queue.paused !== "unknown" && queue.paused !== "setting" && !failed;
 }
 
 /**
@@ -83,8 +93,8 @@ export function chatStatus({ closed, failed, read, chat, now, text, command }: S
     }
     if (compacting !== null) return open(10, ["stop"]);
     const joins = {
-      steer: text && !command && chat.features.steer ? turn.id : undefined,
-      instead: text ? turn.id : undefined,
+      steer: !command && chat.features.steer ? turn.id : undefined,
+      instead: turn.id,
     };
     return requests.length ? open(11, ["stop"], "request", joins) : open(12, ["stop"], next, joins);
   }
@@ -99,5 +109,8 @@ export function chatStatus({ closed, failed, read, chat, now, text, command }: S
   if (setting("asked").some((pending) => quiet(pending.atMs))) return open(19, ["reopen"], "status");
   // The daemon takes no second one while an instruction waits to go first.
   const how = queue.direct === null ? "send" : "queue";
-  return open(chat.pending.length ? 20 : process === "off" ? 21 : 22, [], next, { how });
+  if (chat.pending.length) return open(20, [], next, { how });
+  // Only a tool that rests can be opened again to look into its record.
+  const unsure = queue.items.some((item) => item.state === "unknown") && toolText(chat.tool).history;
+  return open(process === "off" ? 21 : 22, [], unsure ? "check" : next, { how });
 }

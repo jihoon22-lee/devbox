@@ -47,7 +47,16 @@ const STATUS: Record<Exclude<ItemStatus, "done">, string> = {
 };
 
 /** How it went. What went well takes the least room, and is still said to a screen reader. */
-export function Status({ status, exitCode }: { status: ItemStatus; exitCode?: number }): ReactNode {
+export function Status({
+  status,
+  exitCode,
+  awaits,
+}: {
+  status: ItemStatus;
+  exitCode?: number;
+  /** Nothing of it runs before the user has allowed it. */
+  awaits?: boolean;
+}): ReactNode {
   return (
     <>
       <span className={s.state}>
@@ -56,6 +65,8 @@ export function Status({ status, exitCode }: { status: ItemStatus; exitCode?: nu
             <span aria-hidden="true">✓</span>
             <span className={s.spoken}>완료</span>
           </>
+        ) : awaits ? (
+          "허락을 기다리는 중"
         ) : (
           STATUS[status]
         )}

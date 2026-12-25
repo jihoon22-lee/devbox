@@ -29,7 +29,7 @@ const setting = (state: ChatPending["state"], atMs = Date.now()): Partial<ChatCo
   pending: [{ key: "model", value: "m", state, message: null, atMs }],
 });
 const paused = (reason: "trust" | "user"): Partial<ChatConversation> => ({
-  queue: { paused: reason, direct: null, items: [] },
+  queue: { paused: reason, direct: null, items: reason === "user" ? [instruction("w", { state: "queued" })] : [] },
 });
 const failed = chatTask("c", "failed");
 const primaries = () =>
@@ -251,7 +251,7 @@ test.each(["the stop", "the instruction"])("a_stop_and_a_queued_instruction_cros
   // It is still there, in the queue alone, and goes only when the user says so.
   expect(boxText()).toBe("");
   expect(within(screen.getByRole("region", { name: "예약 목록" })).getByText("기다릴 글")).toBeInTheDocument();
-  expect(screen.getByText("중단해서 예약을 멈췄습니다")).toBeInTheDocument();
+  expect(screen.getByText("중단해서 보낼 지시를 멈췄습니다")).toBeInTheDocument();
   expect(primaries()).toEqual(["계속"]);
   expect(changes(wire)).toEqual(["agents.submit"]);
 });

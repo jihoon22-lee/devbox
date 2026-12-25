@@ -4,6 +4,7 @@ import { Button, Kbd } from "../../../ui";
 import { usePreferences } from "../../settings/preferences";
 import { useDrafts } from "../detail/drafts";
 import type { AgentTask } from "../model";
+import { reservedOf } from "./chatStatus";
 import type { Feed } from "./feed";
 import { useStopAndSend } from "./stopAndSend";
 import { PassingButton } from "./toComposer";
@@ -41,6 +42,7 @@ export function SendButtons({
   const { state } = useRpcSession();
   const enterSends = usePreferences((preferences) => preferences.enterSends);
   const { steer, instead } = compose;
+  const held = useConversation(feed, ({ queue }) => (queue.paused === null ? 0 : reservedOf(queue).length)) ?? 0;
   const off = busy || state !== "ready";
   const variant = primary === "compose" ? "primary" : undefined;
   if (running)
@@ -51,7 +53,12 @@ export function SendButtons({
     );
   return (
     <>
-      <Button type="submit" variant={variant} disabled={off || compose.state !== "open" || !written}>
+      <Button
+        type="submit"
+        variant={variant}
+        disabled={off || compose.state !== "open" || !written}
+        title={compose.how === "send" && held ? `멈춰 있는 전송 예약 ${held}개보다 먼저 보냅니다` : undefined}
+      >
         {sending === "send" ? (
           "보내는 중…"
         ) : sending === "queue" ? (
@@ -62,13 +69,14 @@ export function SendButtons({
           </>
         )}
       </Button>
+      {/* There before anything is written: buttons that come with the first letter would make the box narrower. */}
       {steer !== undefined && (
-        <PassingButton off={off} title={toolText(tool).steer} onClick={() => onSteer(steer)}>
+        <PassingButton off={off || !written} title={toolText(tool).steer} onClick={() => onSteer(steer)}>
           {typeof sending === "object" ? "개입하는 중…" : "지금 개입"}
         </PassingButton>
       )}
       {instead !== undefined && (
-        <PassingButton off={off} onClick={() => onInstead(instead)}>
+        <PassingButton off={off || !written} onClick={() => onInstead(instead)}>
           중단하고 보내기
         </PassingButton>
       )}

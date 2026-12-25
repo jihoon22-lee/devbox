@@ -10,7 +10,7 @@ import { ItemView, isBlank } from "./ItemView";
 import { Copy } from "./markdown/CodeBlock";
 import { RefuseOnly, RequestCard } from "./RequestCard";
 import { RowBoundary } from "./RowBoundary";
-import { useIsLastAnswer, useRow } from "./useFeed";
+import { useAwaits, useIsLastAnswer, useRow } from "./useFeed";
 
 /** What the rows of one list have in common. */
 export const RowsContext = createContext({ workdir: "", tool: "" });
@@ -32,6 +32,7 @@ export const ChatRow = memo(
   function ChatRow({ feed, position, height }: { feed: Feed; position: number; height?: number }): ReactNode {
     const item = useRow(feed, position);
     const asks = useIsLastAnswer(feed, position);
+    const awaits = useAwaits(feed, position);
     const { workdir, tool } = useContext(RowsContext);
     const id = useId();
     if (!item) return null;
@@ -43,6 +44,7 @@ export const ChatRow = memo(
         hidden={isBlank(item)}
         data-row={position}
         data-user={item.body.kind === "user" || undefined}
+        data-card={item.body.kind === "request" ? (item.open ? "waiting" : "over") : undefined}
         aria-label={rowName(item.body, tool)}
         aria-describedby={item.body.kind === "request" ? askedBy(id) : undefined}
         tabIndex={-1}
@@ -54,7 +56,7 @@ export const ChatRow = memo(
               {item.body.kind === "request" ? (
                 <RequestCard feed={feed} item={item} body={item.body} />
               ) : (
-                <ItemView item={item} workdir={workdir} asks={asks} height={height} />
+                <ItemView item={item} workdir={workdir} asks={asks} awaits={awaits} height={height} />
               )}
             </RowBoundary>
           </AskedContext.Provider>

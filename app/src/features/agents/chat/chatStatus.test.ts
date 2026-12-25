@@ -13,8 +13,10 @@ const pending = (state: PendingState, seconds = 1): ChatPending => ({
   atMs: ago(seconds),
 });
 const steering = { steer: true, compact: false, slashText: false, work: false };
-const paused = (reason: PauseReason): Partial<ChatConversation> => ({
-  queue: { paused: reason, direct: null, items: [] },
+const reserved = row("q", { state: "queued" });
+const unsure = row("u", { state: "unknown" });
+const paused = (reason: PauseReason, items = [reserved]): Partial<ChatConversation> => ({
+  queue: { paused: reason, direct: null, items },
 });
 const at = (chat?: Partial<ChatConversation>, over: Partial<StatusInput> = {}): StatusInput => ({
   closed: false,
@@ -99,7 +101,11 @@ test.each<[string, StatusInput, ChatStatus]>([
     at({ turn, requests: [3], features: steering }, { text: true }),
     { row: 11, actions: ["stop"], compose: { ...queue, steer: "t1", instead: "t1" }, primary: "request" },
   ],
-  ["a turn", at({ turn }), { row: 12, actions: ["stop"], compose: queue, primary: "compose" }],
+  [
+    "a turn, and nothing written yet",
+    at({ turn, features: steering }),
+    { row: 12, actions: ["stop"], compose: { ...queue, steer: "t1", instead: "t1" }, primary: "compose" },
+  ],
   [
     "a turn, and a text to add",
     at({ turn, features: steering }, { text: true }),
@@ -186,9 +192,19 @@ test.each<[string, StatusInput, ChatStatus]>([
     { row: 22, actions: [], compose: send, primary: "compose" },
   ],
   [
-    "an instruction whose delivery is unknown",
-    at(paused("unknown")),
-    { row: 22, actions: [], compose: send, primary: "compose" },
+    "an instruction whose delivery is unknown, whatever is written",
+    at(paused("unknown", [reserved, unsure]), { text: true }),
+    { row: 22, actions: [], compose: send, primary: "check" },
+  ],
+  [
+    "the same, and the tool is off",
+    at({ process: "off", ...paused("unknown", [unsure]) }),
+    { row: 21, actions: [], compose: send, primary: "check" },
+  ],
+  [
+    "the same during an answer: its record cannot be looked at",
+    at({ turn, ...paused("unknown", [unsure]) }),
+    { row: 12, actions: ["stop"], compose: { ...queue, instead: "t1" }, primary: "compose" },
   ],
 ])("%s", (_name, input, expected) => {
   expect(chatStatus(input)).toEqual(expected);
@@ -212,6 +228,11 @@ test("a queue goes on only when nothing else has to be settled first", () => {
   expect(goesOn).toEqual(REASONS.filter((reason) => reason !== "unknown" && reason !== "setting"));
   expect(REASONS.some((reason) => resumable(conversation("c", paused(reason)), true))).toBe(false);
   expect(resumable(conversation("c"), false)).toBe(false);
+  // Nor when nothing waits for it, except that a changed setting waits for the answer about the folder.
+  const alone = REASONS.filter((reason) => resumable(conversation("c", paused(reason, [])), false));
+  expect(alone).toEqual(["trust"]);
+  const first = { queue: { paused: "user" as const, direct: "q", items: [reserved] } };
+  expect(resumable(conversation("c", first), false)).toBe(false);
 });
 
 const BOTH = [false, true];
@@ -226,7 +247,10 @@ const settings: { list: ChatPending[]; blocks: boolean; waits?: boolean }[] = [
 
 /** Every pair of what the table looks at. `visit` gets the same objects again and again, changed. */
 function everyState(visit: (input: StatusInput, chat: ChatConversation, setting: (typeof settings)[number]) => void) {
-  const chat = conversation("c", { queue: { paused: null, direct: null, items: [] }, features: { ...steering } });
+  const chat = conversation("c", {
+    queue: { paused: null, direct: null, items: [reserved] },
+    features: { ...steering },
+  });
   const input = at(undefined, { chat });
   for (const process of ["off", "starting", "on", "unknown"] as const)
     for (const open of [null, turn])
@@ -275,9 +299,10 @@ test("every state has one way forward, and offers nothing that the daemon would 
         (!busy && queue.direct === null && running && !input.failed && !held),
     );
     const open = !!turn && chat.stopping === null && chat.compacting === null && !input.failed && running;
-    must("steer", compose.steer === (open && chat.features.steer && input.text && !input.command ? "t1" : undefined));
-    must("instead", compose.instead === (open && input.text ? "t1" : undefined));
+    must("steer", compose.steer === (open && chat.features.steer && !input.command ? "t1" : undefined));
+    must("instead", compose.instead === (open ? "t1" : undefined));
     must("queue", primary !== "queue" || resumable(chat, input.failed));
+    must("check", primary !== "check");
     must("status", primary !== "status" || (actions.length > 0 && actions[0] !== "stop"));
     must("request", primary !== "request" || chat.requests.length > 0);
     must("stop", !actions.includes("stop") || !!turn);

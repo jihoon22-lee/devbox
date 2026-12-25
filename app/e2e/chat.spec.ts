@@ -374,7 +374,7 @@ for (const tool of CHAT_TOOLS) {
       await log(page).getByText(/^느림/).waitFor();
       await reserve(page, "셋째");
       await page.keyboard.press("Control+Shift+X");
-      await expect(queue(page)).toContainText("중단해서 예약을 멈췄습니다");
+      await expect(queue(page)).toContainText("중단해서 보낼 지시를 멈췄습니다");
       const stopped = Date.now();
       const last = log(page).locator("[data-row]").last();
       await expect(last).toHaveText("답변을 중단했습니다");

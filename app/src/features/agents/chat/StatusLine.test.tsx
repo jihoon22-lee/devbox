@@ -341,9 +341,12 @@ const change = (over: Partial<ChatPending>): ChatPending => ({
   ...over,
 });
 
+/** Sending waits until then. */
+const CHOOSE = "보내려면 다른 값을 고르거나 [변경 취소]를 누르세요.";
 test.each<[Partial<ChatPending>, string]>([
-  [{ state: "refused", message: "not here" }, "추론을 바꾸지 못했습니다: not here"],
-  [{ state: "refused", key: "model" }, "모델을 바꾸지 못했습니다"],
+  [{ state: "refused", message: "not here" }, `추론을 높음으로 바꾸지 못했습니다: not here${CHOOSE}`],
+  [{ state: "refused", key: "model", value: "gpt-6" }, `모델을 gpt-6으로 바꾸지 못했습니다${CHOOSE}`],
+  [{ state: "refused", key: "permission", value: null }, `권한을 도구 설정대로 바꾸지 못했습니다${CHOOSE}`],
   [
     { state: "confirm", key: "permission" },
     "권한을 바꾸려면 도구를 다시 열어야 합니다. 실행 중인 작업이 있어 기다립니다.",
@@ -459,7 +462,7 @@ test("an instruction that waits behind a changed setting is explained", async ()
   const wire = await mount({ queue, pending: [change({ state: "waiting" })] }, chatTask("c", "running"));
   expect(said()).toBe("바꾼 설정을 확인하는 중…");
   wire.show({ queue: { ...queue, paused: "setting" }, pending: [change({ state: "refused" })] });
-  expect(said()).toBe("추론을 바꾸지 못했습니다");
+  expect(said()).toBe(`추론을 높음으로 바꾸지 못했습니다${CHOOSE}`);
   expect(button("변경 취소")).toBeInTheDocument();
 });
 

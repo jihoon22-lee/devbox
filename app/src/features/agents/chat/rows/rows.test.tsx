@@ -26,7 +26,7 @@ afterEach(cleanup);
 const tree = (body: ChatItemBody, given: TaskFiles, over: Partial<TimelineItem>) => (
   <OpenedContext.Provider value={opened}>
     <TaskFilesContext.Provider value={given}>
-      <ItemView item={row(1, body, over)} workdir={WORK} asks={false} />
+      <ItemView item={row(1, body, over)} workdir={WORK} asks={false} awaits={false} />
     </TaskFilesContext.Provider>
   </OpenedContext.Provider>
 );

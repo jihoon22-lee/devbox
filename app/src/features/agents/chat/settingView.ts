@@ -65,6 +65,10 @@ function nameOf(chat: ChatConversation, key: SettingKey, value: string | null): 
   return (key === "model" ? modelOf(chat, value) : permissionOf(chat, value))?.label ?? value;
 }
 
+/** The name of a value as it stands before "바꾸다". */
+export const towardValue = (chat: ChatConversation, key: SettingKey, value: string | null): string =>
+  toward(nameOf(chat, key, value));
+
 function appliesTo({ applies, permissions }: ChatConversation, key: SettingKey, value: string | null): Applies {
   if (key !== "permission") return applies[key];
   return applies.permission[permissions.findIndex((choice) => choice.value === value)] ?? applies.permissionDefault;

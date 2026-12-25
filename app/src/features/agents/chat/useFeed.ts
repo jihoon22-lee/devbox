@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useSyncExternalStore } from "react";
 import type { ChatConversation, TimelineItem } from "../../../rpc/gen/rpc";
 import { useRpc } from "../../../rpc/RpcProvider";
 import { usePageVisible } from "../../../shell/visibility";
+import { awaitsApproval } from "./awaits";
 import { type Feed, feedOf } from "./feed";
 
 /** The feed of a conversation, held while this is drawn and the window can be seen. */
@@ -41,6 +42,9 @@ export const useFeedStatus = (feed: Feed) => usePart(feed, "status", () => feed.
 /** Whether the row at `position` is the last answer. */
 export const useIsLastAnswer = (feed: Feed, position: number) =>
   usePart(feed, "rows", () => feed.lastAnswer() === position);
+
+/** Whether the command or the change at `position` waits for the user's approval. */
+export const useAwaits = (feed: Feed, position: number) => usePart(feed, "rows", () => awaitsApproval(feed, position));
 
 export const useLast = (feed: Feed) => usePart(feed, "rows", () => feed.last());
 

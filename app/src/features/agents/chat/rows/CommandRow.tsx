@@ -9,18 +9,20 @@ export function CommandRow({
   item: { position, open },
   body: { command, folder, output, exitCode, status },
   workdir,
+  awaits,
 }: {
   item: TimelineItem;
   body: Extract<ChatItemBody, { kind: "command" }>;
   workdir: string;
+  awaits: boolean;
 }): ReactNode {
   return (
     <Fold
       keep={`${position}:command`}
       head={
         <>
-          <span className={s.main}>$ {firstLine(commandLine(command))}</span>{" "}
-          <Status status={status} exitCode={exitCode || undefined} />
+          <span className={`${s.main} ${s.command}`}>$ {firstLine(commandLine(command))}</span>{" "}
+          <Status status={status} exitCode={exitCode || undefined} awaits={awaits} />
         </>
       }
     >

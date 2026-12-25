@@ -103,7 +103,7 @@ export async function settingsJourney(page: Page, stack: Stack, tool: ChatTool) 
   const isRefused = async (key: Setting, value: string, text: string) => {
     const now = await setting(page, key).textContent();
     await choose(page, key, value);
-    await expect(page.getByText(new RegExp(`^${key}을 바꾸지 못했습니다`))).toBeVisible();
+    await expect(page.getByText(new RegExp(`^${key}을 .+ 바꾸지 못했습니다`))).toBeVisible();
     await expect(setting(page, key)).toHaveText(now!);
     const before = instructions(received());
     await reserve(page, text);

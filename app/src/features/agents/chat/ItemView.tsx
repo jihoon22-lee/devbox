@@ -60,12 +60,15 @@ export function ItemView({
   item,
   workdir,
   asks,
+  awaits,
   height,
 }: {
   item: TimelineItem;
   workdir: string;
   /** This is the last answer: its questions can be answered. */
   asks: boolean;
+  /** Its command or its change waits for the user's approval. */
+  awaits: boolean;
   height?: number;
 }): ReactNode {
   const { body, open } = item;
@@ -108,9 +111,9 @@ export function ItemView({
         </>
       );
     case "command":
-      return <CommandRow item={item} body={body} workdir={workdir} />;
+      return <CommandRow item={item} body={body} workdir={workdir} awaits={awaits} />;
     case "files":
-      return <FilesRow item={item} body={body} />;
+      return <FilesRow item={item} body={body} awaits={awaits} />;
     case "tool":
       return <ToolRow item={item} body={body} />;
     case "request":

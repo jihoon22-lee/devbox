@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
-import type { ChatItemBody, ItemStatus, RequestState, TimelineItem } from "../../../rpc/gen/rpc";
+import type { ChatAsk, ChatItemBody, ItemStatus, RequestState, TimelineItem } from "../../../rpc/gen/rpc";
 import * as words from "./chatText";
 import { openedOf } from "./opened";
 import { answerRow, mountList, openRow, requestRow, row, sizedList, timelinePage } from "./testing";
@@ -282,4 +282,62 @@ test("the user's own row is marked in a way Markdown cannot draw", async () => {
   // jsdom applies no module style sheet.
   const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "Chat.module.css"), "utf8");
   expect(css).toMatch(/\.row\[data-user\]\s*\{[^}]*background:[^}]*border-left:/);
+});
+
+describe("a command or a change that waits for the user's approval", () => {
+  const command = (position: number, line = "pnpm test", over: Partial<TimelineItem> = {}) =>
+    row(position, { kind: "command", command: line, output: output(), status: "running" }, { open: true, ...over });
+  const change = (path: string) => ({ path, change: { type: "edit" as const }, diff: "", leftOut: 0 });
+  const changes = (position: number, ...paths: string[]) =>
+    row(position, { kind: "files", files: paths.map(change), more: 0, status: "running" }, { open: true });
+  const asks = (position: number, ask: Partial<Extract<ChatAsk, { type: "permission" }>>, state?: RequestState) => {
+    const item = requestRow(position, state);
+    if (item.body.kind !== "request" || item.body.ask.type !== "permission") throw new Error("no approval");
+    return { ...item, body: { ...item.body, ask: { ...item.body.ask, ...ask } } };
+  };
+  const asksFor = (position: number, subject: string, state?: RequestState) => asks(position, { subject }, state);
+  const line = (position: number) => document.querySelector(`[data-row='${position}'] button`)!.textContent;
+  const WAITS = "허락을 기다리는 중";
+
+  test("says so until it is answered", async () => {
+    const chat = await mount(command(1), asksFor(2, "pnpm test"));
+    expect(line(1)).toContain(WAITS);
+    expect(line(1)).not.toContain("실행 중");
+    await chat.push(asksFor(2, "pnpm test", { type: "answered", answer: { type: "choice", choice: "allowOnce" } }));
+    expect(line(1)).toContain("실행 중");
+  });
+
+  test("also a change of files", async () => {
+    await mount(
+      changes(1, "a.ts", "b.ts"),
+      asks(2, { action: "files", subject: "", files: ["a.ts", "b.ts"].map(change) }),
+    );
+    expect(line(1)).toContain(WAITS);
+  });
+
+  test("two that are the same wait only when both are asked for", async () => {
+    const chat = await mount(command(1), command(2), asksFor(3, "pnpm test"));
+    // Which of the two it is, nobody can tell.
+    expect([line(1), line(2)].join()).not.toContain(WAITS);
+    await chat.push(asksFor(4, "pnpm test"));
+    for (const position of [1, 2]) expect(line(position)).toContain(WAITS);
+  });
+
+  test.each<[string, TimelineItem, TimelineItem]>([
+    ["another command is asked for", command(1), asksFor(2, "pnpm build")],
+    ["the request is of another turn", command(1, "pnpm test", { turn: "before" }), asksFor(2, "pnpm test")],
+    [
+      "another file is asked for",
+      changes(1, "a.ts"),
+      asks(2, { action: "files", subject: "", files: [change("b.ts")] }),
+    ],
+    [
+      "more than the command is asked for",
+      command(1),
+      asks(2, { action: "access", subject: "https a.test\npnpm test" }),
+    ],
+  ])("it is running while %s", async (_, item, request) => {
+    await mount(item, request);
+    expect(line(1)).toContain("실행 중");
+  });
 });
