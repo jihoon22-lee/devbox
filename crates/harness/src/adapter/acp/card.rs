@@ -4,7 +4,7 @@ use super::Session;
 use super::part::{Call, Holds, Remark};
 use super::wire::{ToolCall, ToolDiff};
 use crate::model::text::visible;
-use crate::model::{ChatAsk, ChatFile, ChatFileChange, ChatItemBody, MAX_OUTPUT, PermissionAction};
+use crate::model::{ChatAsk, ChatFileChange, ChatItemBody, MAX_OUTPUT, PermissionAction};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::mem::discriminant;
@@ -23,6 +23,7 @@ impl Session {
         let mut subject = String::new();
         let mut folder = None;
         let mut files = Vec::new();
+        let mut paths = BTreeSet::new();
         let mut reason = Vec::new();
         // Without a name an empty input says as little as none.
         let bare = input.is_empty() && (call.input.is_none() || call.name.is_none());
@@ -59,7 +60,20 @@ impl Session {
                 _ => None,
             };
             reason = self.remarks(call, own, &chosen, lost, whole, from_diffs);
+            // Keep the original names before the folder and file rows are escaped.
+            if let Call::Command {
+                folder: Some(path), ..
+            } = &chosen
+                && !path.is_empty()
+            {
+                paths.insert(self.absolute(path.clone()));
+            }
             if let Call::Files(changes) = &chosen {
+                paths.extend(
+                    changes
+                        .iter()
+                        .map(|change| self.absolute(change.path.clone())),
+                );
                 if let Some(name) = name.filter(|name| !self.part.edits_files(name)) {
                     reason.insert(0, visible(&format!("도구: {name}")));
                 }
@@ -134,10 +148,14 @@ impl Session {
             }
         }
         let mut reason = reason.join("\n");
-        if call.name.is_none() && !places.is_empty() && reason.len() <= MAX_OUTPUT {
-            self.add_places(&mut reason, input, folder.as_deref(), &files, places);
+        if call.name.is_none() && reason.len() <= MAX_OUTPUT {
+            self.add_places(&mut reason, input, &mut paths, places);
         }
-        let shown = shown && reason.len() <= MAX_OUTPUT;
+        // A literal escape and an invisible character can give distinct names the same label.
+        let mut labels = BTreeSet::new();
+        let shown = shown
+            && reason.len() <= MAX_OUTPUT
+            && paths.iter().all(|path| labels.insert(visible(path)));
         let ask = ChatAsk::Permission {
             action,
             subject,
@@ -154,24 +172,20 @@ impl Session {
         &self,
         reason: &mut String,
         input: &Map<String, Value>,
-        folder: Option<&str>,
-        files: &[ChatFile],
+        paths: &mut BTreeSet<String>,
         places: &[String],
     ) {
-        let mut paths = BTreeSet::new();
-        paths.extend(folder.map(str::to_owned));
-        paths.extend(files.iter().map(|file| file.path.clone()));
         for (field, value) in input {
             if (field == "path" || self.part.holds(field) == Some(Holds::Path))
                 && let Some(path) = value.as_str()
                 && !path.is_empty()
                 && (path.starts_with('/') || !input.contains_key("cwd"))
             {
-                paths.insert(visible(&self.absolute(path.into())));
+                paths.insert(self.absolute(path.into()));
             }
         }
         for place in places {
-            let path = visible(&self.absolute(place.clone()));
+            let path = self.absolute(place.clone());
             if !paths.insert(path.clone()) {
                 continue;
             }
@@ -179,7 +193,7 @@ impl Session {
                 reason.push('\n');
             }
             reason.push_str("경로: ");
-            reason.push_str(&path);
+            reason.push_str(&visible(&path));
             // The common card bound will mark the cut.
             if reason.len() > MAX_OUTPUT {
                 break;

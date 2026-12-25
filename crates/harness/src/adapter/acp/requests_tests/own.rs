@@ -276,3 +276,54 @@ fn many_locations_stop_at_the_reason_limit() {
     assert_eq!(card.answers, [Refuse]);
     assert_eq!(parts(&card).3.expect("reason").len(), 64 * 1024);
 }
+
+const LITERAL: &str = r"/w/a\u{200b}b";
+const INVISIBLE: &str = "/w/a\u{200b}b";
+
+fn ambiguous(call: Value, locations: usize) {
+    let card = unnamed(call);
+    assert!(!card.complete, "{card:?}");
+    assert_eq!(
+        parts(&card).3.expect("reason").matches("경로: ").count(),
+        locations
+    );
+    assert!(card.options.is_empty());
+    assert_eq!(card.answers, [Refuse]);
+}
+
+#[test]
+fn escaped_paths_can_collide_with_an_input_path() {
+    ambiguous(
+        json!({
+            "title": "Read", "rawInput": {"path": LITERAL},
+            "locations": [{"path": INVISIBLE}]
+        }),
+        1,
+    );
+}
+
+#[test]
+fn escaped_paths_can_collide_between_locations() {
+    ambiguous(
+        json!({
+            "title": "Clean", "rawInput": {"command": "clean"},
+            "locations": [{"path": INVISIBLE}, {"path": LITERAL}, {"path": INVISIBLE}]
+        }),
+        2,
+    );
+}
+
+#[test]
+fn escaped_paths_use_the_original_folder_and_file_names() {
+    for mut call in [
+        json!({"title": "Clean", "rawInput": {"command": "clean", "cwd": INVISIBLE}}),
+        json!({"title": "Edit", "content": [{"type": "diff", "path": INVISIBLE, "newText": "x"}]}),
+    ] {
+        call["locations"] = json!([{"path": "a\u{200b}b"}]);
+        let same = unnamed(call.clone());
+        assert!(same.complete);
+        assert!(!parts(&same).3.unwrap_or_default().contains("경로: "));
+        call["locations"] = json!([{"path": LITERAL}]);
+        ambiguous(call, 1);
+    }
+}
