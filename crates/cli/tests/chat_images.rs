@@ -380,3 +380,55 @@ async fn a_tool_without_images_says_so() {
     unsupported(&client, &id, &images).await;
     assert_eq!(chat.told(), ["one"]);
 }
+
+#[tokio::test]
+async fn a_direct_send_requires_the_picture_file() {
+    let run = worded(Tool::Codex);
+    let client = run.chat().daemon.client().await;
+    let id = start(&client, run.request("one")).await;
+    state(&client, &id, "idle").await;
+    let image = attach(&client, &id, "a.jpg", &jpeg(300, 1)).await;
+    std::fs::remove_file(image_file(&run, &id, &image)).expect("owned file");
+    let params = submission(
+        &id,
+        "two",
+        showing("images", std::slice::from_ref(&image)),
+        "send",
+    );
+    let before = run.chat().rows().await;
+    let (code, detail) = refused(&client, "agents.submit", params).await;
+    assert_eq!(code, "agents.image_missing");
+    assert_eq!(detail["id"], image);
+    assert_eq!(run.chat().rows().await, before);
+    assert_eq!(run.told(), ["one"]);
+}
+
+#[tokio::test]
+async fn a_picture_wakes_a_resting_registered_tool() {
+    let setup = |images| {
+        json!({"abilities":{"sessionCapabilities":{"resume":{}},
+        "promptCapabilities":{"image":images}}})
+    };
+    let run = Scripted::with(Tool::Registered, setup(false));
+    let client = run.chat().daemon.client().await;
+    let id = start_with(&client, &run.request("one"), "use").await;
+    state(&client, &id, "idle").await;
+    assert_eq!(takes_images(&client, &id).await, false);
+    kill(Pid::from_raw(run.tools()[0]), Signal::SIGTERM).expect("owned tool");
+    off(&client, &id).await;
+    let Scripted::Acp(acp) = &run else {
+        unreachable!()
+    };
+    acp.set_up(setup(true));
+    let bytes = jpeg(300, 1);
+    let image = attach(&client, &id, "a.jpg", &bytes).await;
+    show(&client, &id, "two", &[image], "send").await;
+    run.chat()
+        .rows_when(|rows| rows.contains(&"two:accepted".into()))
+        .await;
+    on_again(&client, &id, 2).await;
+    assert_eq!(
+        pictures(&run),
+        [[json!({"type":"image","mimeType":"image/jpeg","data":base64(&bytes)})]]
+    );
+}

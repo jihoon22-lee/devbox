@@ -141,7 +141,8 @@ pub(super) fn submit(
     }
     check_content(&p.content, features, chat.record.commands.as_deref())?;
     // No tool takes them into a running turn.
-    let takes = features.images && !matches!(p.how, SubmitHow::Steer { .. });
+    let takes =
+        send_images::takes(chat, features.images) && !matches!(p.how, SubmitHow::Steer { .. });
     send_images::check(tx, paths, &chat.id, &p.content, takes)?;
     let rows = chats::unfinished(tx, &chat.id)?;
     match &p.how {

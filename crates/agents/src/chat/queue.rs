@@ -281,7 +281,8 @@ pub(super) fn change(
             let mut row = seen(instruction, Some(*version), &EDITABLE)?;
             check_content(content, features, chat.record.commands.as_deref())?;
             check_room(tx, &chat.id, content, Some(instruction))?;
-            send_images::check(tx, paths, &chat.id, content, features.images)?;
+            let takes = send_images::takes(chat, features.images);
+            send_images::check(tx, paths, &chat.id, content, takes)?;
             row.state = InstructionState::Queued;
             row.version += 1;
             row.stored = Some(StoredInstruction {

@@ -8,10 +8,11 @@ use super::{
     conversation::features_of,
     image_folder::Folder,
     images::{IMAGE_BYTES, IMAGE_COUNT, ImageRefusal, Row, checked_ids, image_path, own_folder},
+    model::ChatProcess,
     store::ChatRow,
     submit::Refusal,
 };
-use crate::model::AgentsError;
+use crate::{model::AgentsError, reserve::named_tool};
 use data_encoding::{BASE64, HEXLOWER};
 use devbox_core::Paths;
 use devbox_harness::{
@@ -26,6 +27,16 @@ use std::io;
 const UNREADABLE: &str = "그림을 읽을 수 없습니다";
 /// It took them when the instruction was stored, and was opened as another version since.
 const NOT_TAKEN: &str = "이 도구는 그림을 받지 않습니다";
+
+/// A new process announces its own capabilities before the instruction goes out.
+pub(super) fn takes(chat: &ChatRow, announced: bool) -> bool {
+    match chat.record.process {
+        ChatProcess::Off | ChatProcess::Starting => {
+            named_tool(&chat.record.tool).is_some_and(|tool| tool.images() != ImageForm::No)
+        }
+        _ => announced,
+    }
+}
 
 /// Whether an instruction for `task` may carry the images it names. `takes`: the tool takes images
 /// with it. Writes nothing.
@@ -91,11 +102,13 @@ pub(super) fn load(
     for id in ids {
         let row = whole(tx, &chat.id, id)?;
         let data = row.and_then(|(image, sha256)| {
-            let data = match form {
-                ImageForm::Bytes => files.data(&image, &sha256),
-                _ => files.has(&image).then(String::new),
+            let bytes = files.verified(&image, &sha256)?;
+            let data = if form == ImageForm::Bytes {
+                BASE64.encode(&bytes)
+            } else {
+                String::new()
             };
-            Some((image.mime, data?))
+            Some((image.mime, data))
         });
         let Some((mime, data)) = data else {
             tracing::warn!(agent = %chat.id, image = %id, "an instruction was not sent without its image");
@@ -150,11 +163,10 @@ impl Files {
         size == Some(image.size)
     }
 
-    /// The bytes in base64, if they are those that came.
-    fn data(&self, image: &ChatImage, sha256: &str) -> Option<String> {
+    fn verified(&self, image: &ChatImage, sha256: &str) -> Option<Vec<u8>> {
         let bytes = told(&image.id, self.0.as_ref()?.read(&image.id))?;
         let same = HEXLOWER.encode(&Sha256::digest(&bytes)) == sha256;
-        same.then(|| BASE64.encode(&bytes))
+        same.then_some(bytes)
     }
 }
 

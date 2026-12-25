@@ -349,8 +349,9 @@ async fn a_tool_gets_the_path_or_the_bytes() {
     let mut other = png(100);
     other[50] ^= 1;
     fs::write(&file, other).expect("owned file");
-    let answer = loaded(&f, &task, Family::Claude, &[one, two]).await;
-    assert_eq!(answer, unreadable);
+    for family in [Family::Codex, Family::Claude] {
+        assert_eq!(loaded(&f, &task, family, &[one, two]).await, unreadable);
+    }
     fs::remove_file(&file).expect("owned file");
     for family in [Family::Codex, Family::Claude] {
         assert_eq!(loaded(&f, &task, family, &[one, two]).await, unreadable);
@@ -393,4 +394,19 @@ async fn the_conversation_shows_the_images_of_the_instruction() {
     assert_eq!(item(&items[0]), shown("with", vec![stored]));
     assert_eq!(item(&items[1]), shown("without", vec![]));
     assert!(!items[1].contains("images"));
+}
+
+#[tokio::test]
+async fn a_direct_send_checks_the_picture_again_after_acceptance() {
+    let f = Fixture::new();
+    let task = conversation(&f).await;
+    let image = small(&f, &task).await;
+    let content = said(&[&image]);
+    asked(&f, (&task, "direct"), content, SubmitHow::Send, TAKES)
+        .await
+        .expect("accepted");
+    assert_eq!(f.row(&task).await.record.direct.as_deref(), Some("direct"));
+    fs::remove_file(folder(&f, &task).join("images").join(&image)).expect("owned file");
+    let answer = loaded(&f, &task, Family::Codex, &[&image]).await;
+    assert_eq!(answer, Err("그림을 읽을 수 없습니다"));
 }
