@@ -3,7 +3,7 @@ import type { ChatConversation, PastReason, TerminalPlan } from "../../../rpc/ge
 import { messageText } from "../../../rpc/messages";
 import { useRpcMutation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
-import { Button, Dialog, Menu } from "../../../ui";
+import { Button, Dialog, Menu, type MenuItem } from "../../../ui";
 import { composing, startedHere } from "../../../workbench/input";
 import { isPaneVisible } from "../../../workbench/open";
 import { usePane } from "../../../workbench/pane";
@@ -15,6 +15,7 @@ import { shown } from "../chat/unseen";
 import { useAskFirst } from "../chat/useAskFirst";
 import { useConversation } from "../chat/useFeed";
 import { useAgentResult } from "../detail/data";
+import { HANDOVER_TITLE, HandoverDialog } from "../handover/HandoverDialog";
 import type { AgentTask } from "../model";
 import { useAgentsUi } from "../ui";
 import { pastText, toolName } from "./carryText";
@@ -47,7 +48,17 @@ function counts(chat: ChatConversation) {
   };
 }
 
-export function ToTerminal({ feed, task, onMoved }: { feed: Feed; task: AgentTask; onMoved?: () => void }) {
+export function ToTerminal({
+  feed,
+  task,
+  onMoved,
+  handover,
+}: {
+  handover: boolean;
+  feed: Feed;
+  task: AgentTask;
+  onMoved?: () => void;
+}) {
   const { key: paneKey } = usePane();
   const chat = useConversation(feed);
   const [plan, setPlan] = useState<TerminalPlan>();
@@ -87,7 +98,10 @@ export function ToTerminal({ feed, task, onMoved }: { feed: Feed; task: AgentTas
     window.addEventListener("storage", changed);
     return () => window.removeEventListener("storage", changed);
   }, [menu, open]);
-  if (!chat || chat.tool.startsWith("registered:")) return null;
+  const [passing, setPassing] = useState(false);
+  if (!chat) return null;
+  const terminal = !chat.tool.startsWith("registered:");
+  if (!terminal && !handover) return null;
 
   const writing = menu || open ? writingProblem(chat) : undefined;
   const reason =
@@ -168,12 +182,35 @@ export function ToTerminal({ feed, task, onMoved }: { feed: Feed; task: AgentTas
       visitQueue(task.id);
     }
   };
+  const items: MenuItem[] = [];
+  if (terminal)
+    items.push({
+      label: "터미널에서 계속",
+      note: reason,
+      disabled: !!reason,
+      afterClose: true,
+      onSelect: () => {
+        if (reason || composing()) return;
+        setFailure("");
+        setOpen(true);
+      },
+    });
+  if (terminal && writing) items.push({ label: "예약 목록으로 가기", afterClose: true, onSelect: go });
+  if (terminal && planError) items.push({ label: "다시 시도", stay: true, onSelect: () => void load() });
+  if (handover)
+    items.push({
+      label: HANDOVER_TITLE,
+      afterClose: true,
+      onSelect: () => {
+        if (!composing()) setPassing(true);
+      },
+    });
   return (
     <>
       <Menu
         onOpenChange={(value) => {
-          setMenu(value);
-          if (value) {
+          setMenu(value && terminal);
+          if (value && terminal) {
             setChanged(false);
             void load();
           }
@@ -189,23 +226,9 @@ export function ToTerminal({ feed, task, onMoved }: { feed: Feed; task: AgentTas
             대화 메뉴
           </Button>
         }
-        items={[
-          {
-            label: "터미널에서 계속",
-            note: reason,
-            disabled: !!reason,
-            afterClose: true,
-            onSelect: () => {
-              if (!reason && !composing()) {
-                setFailure("");
-                setOpen(true);
-              }
-            },
-          },
-          ...(writing ? [{ label: "예약 목록으로 가기", afterClose: true, onSelect: go }] : []),
-          ...(planError ? [{ label: "다시 시도", stay: true, onSelect: () => void load() }] : []),
-        ]}
+        items={items}
       />
+      {passing && handover && <HandoverDialog key={task.id} task={task} onClose={() => setPassing(false)} />}
       {open && (
         <Dialog
           open

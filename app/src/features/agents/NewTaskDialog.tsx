@@ -10,6 +10,8 @@ import s from "./Agents.module.css";
 import { useBranchName } from "./BranchName";
 import { shown } from "./chat/unseen";
 import { useComposeKeys } from "./detail/useComposeKeys";
+import { ConfirmReceiver } from "./handover/ConfirmReceiver";
+import { HANDOVER_TITLE } from "./handover/HandoverDialog";
 import { FixedPlace } from "./past/CarryOn";
 import { pastText, toolName } from "./past/carryText";
 import { permissionName } from "./past/terminalRights";
@@ -28,6 +30,7 @@ import { useStart } from "./start/useStart";
 import { type Opening, useStartForm } from "./start/useStartForm";
 import { TemplateButtons } from "./TemplateButtons";
 
+const LOST_HANDOVER = "시작했는지 확인하지 못했습니다. 다시 누르면 먼저 확인합니다.";
 const LOST = "시작했는지 확인하지 못했습니다. 연결된 뒤 [시작]을 다시 누르면, 이미 시작한 작업은 그대로 엽니다.";
 
 /** What a start profile does not name is the tool's own setting, not what was chosen before. */
@@ -56,11 +59,10 @@ function NewTaskForm({
   replacing,
 }: Props & { opening: Opening; replacing: boolean }) {
   const uid = useId();
-  const { draft, problem, update, record, reset, source, ownsDraft, conflict, resolve } = useStartForm(
-    opening,
-    replacing,
-  );
-  const { kind, prompt, title, past } = draft;
+  const { draft, problem, update, record, reset, source, ownsDraft, conflict, resolve, clearSent, cancelHandover } =
+    useStartForm(opening, replacing);
+  const { kind, prompt, title, past, handover } = draft;
+  const guarded = !!(past || handover);
   const rules = inProject(kind);
   const instruction = useRef<HTMLTextAreaElement>(null);
   const focusInstruction = useCallback(() => instruction.current?.focus(), []);
@@ -81,7 +83,9 @@ function NewTaskForm({
     onHeld: started,
     source,
     ownsDraft,
+    clearSent,
     record,
+    update,
     valid: !badTitle && !branch.problem,
   });
   const { projects, profiles, project, profile, way, refusal, sending } = start;
@@ -125,13 +129,16 @@ function NewTaskForm({
     refusal?.code === "agents.past_unavailable"
       ? pastText((refusal.detail as { reason: PastReason }).reason, toolName(prior?.tool ?? profile?.id ?? ""))
       : message && [message.title, message.action].filter(Boolean).join(" ");
+  const failure =
+    refusal?.code === "connection_lost" ? (handover ? LOST_HANDOVER : LOST) : guarded && said ? shown(said) : said;
   const folderRefused =
     !past &&
     kind === "directory" &&
     (refusal?.code === "agents.folder_invalid" || refusal?.code === "agents.folder_private");
   // [닫기], Esc and a click outside: ignored while the request is in flight, else they also drop a trust check.
   const close = (value: boolean) => {
-    if (!sending && !(past && (ime.current || composing()))) {
+    if (!sending && !(guarded && (ime.current || composing()))) {
+      if (handover) cancelHandover();
       start.cancel();
       onOpenChange(value);
     }
@@ -141,44 +148,54 @@ function NewTaskForm({
       <Dialog
         open={open}
         onOpenChange={close}
-        title={past ? "이어서 하기" : "새 에이전트 작업"}
+        title={handover ? HANDOVER_TITLE : past ? "이어서 하기" : "새 에이전트 작업"}
         width={560}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           focusInstruction();
         }}
         footer={
-          <>
-            <Button
-              disabled={!past && (sending || start.asking)}
-              aria-disabled={(past && (sending || start.asking)) || undefined}
-              onClick={() => {
-                if (sending || start.asking || ime.current) return;
-                start.cancel();
-                start.forget();
-                reset();
+          handover ? (
+            <HandoverButtons
+              start={start}
+              cancel={() => close(false)}
+              send={() => {
+                if (!ime.current) keys.submit();
               }}
-            >
-              비우기
-            </Button>
-            <Button
-              disabled={!past && sending}
-              aria-disabled={(past && sending) || undefined}
-              onClick={() => close(false)}
-            >
-              닫기
-            </Button>
-            <Button
-              variant="primary"
-              disabled={!past && (!start.ready || start.pending || start.asking)}
-              aria-disabled={(past && (!start.ready || start.pending || start.asking)) || undefined}
-              onClick={() => {
-                if (!past || (!ime.current && start.ready && !start.pending && !start.asking)) keys.submit();
-              }}
-            >
-              {start.pending ? "시작 중…" : "시작"}
-            </Button>
-          </>
+            />
+          ) : (
+            <>
+              <Button
+                disabled={!past && (sending || start.asking)}
+                aria-disabled={(past && (sending || start.asking)) || undefined}
+                onClick={() => {
+                  if (sending || start.asking || ime.current) return;
+                  start.cancel();
+                  start.forget();
+                  reset();
+                }}
+              >
+                비우기
+              </Button>
+              <Button
+                disabled={!past && sending}
+                aria-disabled={(past && sending) || undefined}
+                onClick={() => close(false)}
+              >
+                닫기
+              </Button>
+              <Button
+                variant="primary"
+                disabled={!past && (!start.ready || start.pending || start.asking)}
+                aria-disabled={(past && (!start.ready || start.pending || start.asking)) || undefined}
+                onClick={() => {
+                  if (!past || (!ime.current && start.ready && !start.pending && !start.asking)) keys.submit();
+                }}
+              >
+                {start.pending ? "시작 중…" : "시작"}
+              </Button>
+            </>
+          )
         }
       >
         <form
@@ -196,7 +213,7 @@ function NewTaskForm({
           onKeyDown={(event) => {
             if (
               event.key === "Enter" &&
-              !(past && ime.current) &&
+              !(guarded && ime.current) &&
               event.ctrlKey &&
               !event.defaultPrevented &&
               !event.nativeEvent.isComposing &&
@@ -229,7 +246,7 @@ function NewTaskForm({
                       update({ profile: id, mode: undefined });
                     }}
                     disabled={sending}
-                    options={options.map((p) => ({ value: p.id, label: p.label }))}
+                    options={options.map((p) => ({ value: p.id, label: shown(p.label) }))}
                   />
                 </div>
                 {profiles.data && (
@@ -252,7 +269,7 @@ function NewTaskForm({
                 onChange={change}
                 disabled={sending}
                 problem={problem}
-                refused={folderRefused ? (said ?? undefined) : undefined}
+                refused={folderRefused ? (failure ?? undefined) : undefined}
                 draftProject={opening.stored?.projectId ?? opening.filled?.projectId ?? null}
                 onFolderChosen={focusInstruction}
               />
@@ -278,7 +295,7 @@ function NewTaskForm({
               id={`${uid}-prompt`}
               className={s.control}
               aria-describedby={`${uid}-prompt-help`}
-              readOnly={!!past && sending}
+              readOnly={guarded && sending}
               value={prompt}
               onChange={(event) => update({ prompt: event.target.value })}
               maxRows={10}
@@ -313,17 +330,25 @@ function NewTaskForm({
             sending={sending}
             missing={!!way.missing}
           />
+          {handover && (
+            <>
+              {profiles.data && !profile && <p role="alert">도구를 찾을 수 없습니다.</p>}
+              <ConfirmReceiver
+                receiver={start.receiver}
+                disabled={sending || start.asking || way.asking}
+                offline={start.offline}
+              />
+            </>
+          )}
           {past && previous && <p>앞의 대화에서는 {previous}이었습니다.</p>}
           {(!profiles.data || (rules && !projects.data)) && !queryError && (
             <p role="status">프로젝트와 도구를 불러오는 중…</p>
           )}
           {start.notice && <p role="alert">{start.notice}</p>}
-          {!folderRefused && said && (
-            <p role="alert">{refusal?.code === "connection_lost" ? LOST : past ? shown(said) : said}</p>
-          )}
-          {past && said && (
+          {!folderRefused && failure && <p role="alert">{failure}</p>}
+          {guarded && (said || start.receiver.failed) && (
             <Button
-              aria-disabled={sending || undefined}
+              aria-disabled={sending || (!profiles.error && !start.ready) || undefined}
               onClick={() => {
                 if (!sending && !ime.current) profiles.error ? void profiles.refetch() : start.start();
               }}
@@ -341,6 +366,28 @@ function NewTaskForm({
           replace={() => resolve("replace")}
         />
       )}
+    </>
+  );
+}
+
+function HandoverButtons({
+  start,
+  cancel,
+  send,
+}: {
+  start: ReturnType<typeof useStart>;
+  cancel: () => void;
+  send: () => void;
+}) {
+  const blocked = !start.ready || start.pending || start.asking;
+  return (
+    <>
+      <Button aria-disabled={start.sending || undefined} onClick={cancel}>
+        취소
+      </Button>
+      <Button variant="primary" aria-disabled={blocked || undefined} onClick={() => !blocked && send()}>
+        확인 후 보내기
+      </Button>
     </>
   );
 }

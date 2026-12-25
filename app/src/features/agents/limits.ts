@@ -8,6 +8,7 @@ export const MASK_BYTES = 256 * 1024;
 export const QUOTES = 20;
 
 export const IMPORT = true;
+export const HANDOVER = true;
 
 /** Characters of what is looked for in past conversations. */
 export const SEARCH_CHARS = 200;

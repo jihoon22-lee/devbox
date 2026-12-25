@@ -51,9 +51,9 @@ test("says when it ended, before anything is read", async () => {
   const wire = await mount();
   expect(wire.request("agents.past").params).toEqual({ id: "c" });
   expect(bar()).toHaveTextContent("12월 23일 14:20에 끝낸 대화입니다. 읽기만 할 수 있습니다.");
-  expect(names()).toEqual([MENU]);
+  expect(names()).toEqual(["다른 도구로 인계", MENU]);
   await act(async () => wire.reply("agents.past", linked()));
-  await waitFor(() => expect(names()).toEqual(["이어서 하기", MENU]));
+  await waitFor(() => expect(names()).toEqual(["이어서 하기", "다른 도구로 인계", MENU]));
 });
 
 test("the tasks before and after it are named and gone to", async () => {
@@ -76,6 +76,7 @@ test("the tasks before and after it are named and gone to", async () => {
       "이어서 한 작업: 첫째",
       "앞의 작업: 먼저 한 일\\u{202e}",
       "이어서 하기",
+      "다른 도구로 인계",
       MENU,
     ]),
   );

@@ -12,6 +12,7 @@ import type {
   SettingKey,
   ToolOption,
 } from "../../../rpc/gen/rpc";
+import { HANDOVER } from "../limits";
 import { failureLabel } from "../model";
 import type { ChatStatus } from "./chatStatus";
 import { towardValue } from "./settingView";
@@ -193,6 +194,10 @@ export function statusText(
     };
   const title = line();
   return title === undefined ? undefined : { title };
+}
+
+export function pictureAdvice(original: string, handover = HANDOVER): string {
+  return handover ? "그때는 [다른 도구로 인계]로 새 대화를 시작하세요." : original;
 }
 
 const NOTICE: Record<Exclude<NoticeCode, "tool">, string> = {

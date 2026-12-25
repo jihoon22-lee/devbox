@@ -1,13 +1,16 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import type { TaskRef } from "../../../rpc/gen/rpc";
 import { messageFor } from "../../../rpc/messages";
 import { useRpcQuery } from "../../../rpc/query";
 import { mainWindow } from "../../../shell/mainWindow";
 import { openMain } from "../../../shell/openMain";
 import { Button } from "../../../ui";
+import { composing } from "../../../workbench/input";
 import { openTarget } from "../../../workbench/open";
+import { HANDOVER_TITLE, HandoverDialog } from "../handover/HandoverDialog";
 import { DeleteMenu } from "../history/DeleteHistory";
 import { closedText, inOneLine } from "../history/historyText";
+import { HANDOVER } from "../limits";
 import { type AgentTask, isChat } from "../model";
 import { CarryOn } from "../past/CarryOn";
 import s from "./Chat.module.css";
@@ -24,7 +27,8 @@ function Linked({ label, task }: { label: string; task: TaskRef }) {
 }
 
 /** In the place of the writing box of a conversation that is over: when it ended, and what goes before and after it. */
-export function PastBar({ task }: { task: AgentTask }): ReactNode {
+export function PastBar({ task, handover = HANDOVER }: { task: AgentTask; handover?: boolean }): ReactNode {
+  const [open, setOpen] = useState(false);
   const { data, error, refetch, isFetching } = useRpcQuery("agents.past", { id: task.id });
   return (
     <div role="group" aria-label="지난 대화" className={s.past}>
@@ -42,6 +46,17 @@ export function PastBar({ task }: { task: AgentTask }): ReactNode {
       ))}
       {data?.before && <Linked label="앞의 작업" task={data.before} />}
       {data && !isFetching && !error && <CarryOn task={task} carryOn={data.carryOn} />}
+      {handover && isChat(task) && (
+        <>
+          <Button
+            variant={data?.carryOn.state === "no" ? "primary" : "secondary"}
+            onClick={() => !composing() && setOpen(true)}
+          >
+            {HANDOVER_TITLE}
+          </Button>
+          {open && <HandoverDialog key={task.id} task={task} onClose={() => setOpen(false)} />}
+        </>
+      )}
       {/* The header of a task that ended in a terminal has it. */}
       {isChat(task) && <DeleteMenu task={task} />}
     </div>

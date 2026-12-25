@@ -8,6 +8,7 @@ import { choose, type KeptChoice, parseChoices, parseSettings } from "./choices"
 /** Everything the new task form holds. */
 export interface StartDraft {
   requestId: string;
+  handover?: { from: string };
   /** alone means that we must ask, never that the user has agreed. */
   past?: { task: string; alone?: boolean };
   kind: "managed" | "directory" | "project" | "worktree";
@@ -59,6 +60,17 @@ function parseStartDraft(value: unknown): StartDraft | undefined {
   if (![draft.mode, draft.sent].every((way) => [undefined, "cli", "chat"].includes(way as string | undefined))) return;
   // Choices of another shape count as none: what the user wrote is not lost with them.
   const read = { ...(value as StartDraft), note: isNote(draft.note) ? draft.note : undefined };
+  if (read.handover !== undefined) {
+    if (
+      read.past !== undefined ||
+      !read.profile ||
+      !read.handover ||
+      typeof read.handover.from !== "string" ||
+      !read.handover.from
+    )
+      return;
+    read.handover = { from: read.handover.from };
+  }
   if (read.past !== undefined) {
     const past = read.past;
     if (
@@ -133,22 +145,6 @@ export function forgetStart(ids: ReadonlySet<string>) {
   else {
     const past = useStartDraft.getState().draft?.past;
     if (past && ids.has(past.task)) void useStartDraft.persist.rehydrate();
-  }
-}
-
-/** A late answer must not replace another window's newer writing, even before its storage event. */
-export function sameWriting(sent: StartDraft): boolean {
-  const same = (other?: StartDraft) =>
-    other?.requestId === sent.requestId &&
-    other.prompt === sent.prompt &&
-    other.title === sent.title &&
-    other.profile === sent.profile;
-  if (!same(useStartDraft.getState().draft)) return false;
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    return !saved || same(parseStartDraft(JSON.parse(saved)?.state?.draft));
-  } catch {
-    return true;
   }
 }
 

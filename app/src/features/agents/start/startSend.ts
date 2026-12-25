@@ -10,7 +10,7 @@ export function toolOf(
   draft: StartDraft,
   projects: { id: string }[],
 ) {
-  if (draft.past) return options.find((option) => option.id === draft.profile);
+  if (draft.past || draft.handover) return options.find((option) => option.id === draft.profile);
   const project = inProject(draft.kind) ? projects.find((p) => p.id === draft.projectId)?.id : undefined;
   // A remembered tool that was removed since is ignored.
   return (

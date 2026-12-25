@@ -11,26 +11,24 @@ import { agentTaskKeys } from "../AgentData";
 import { wasDeleted } from "../chat/parts/parts";
 import { useAskFirst } from "../chat/useAskFirst";
 import { latestDraft, putLast } from "../detail/drafts";
+import { useReceiver } from "../handover/ConfirmReceiver";
 import { rememberProfile } from "../lastProfile";
 import type { AgentTask } from "../model";
 import { AloneDialog } from "../past/AloneDialog";
 import { useEarlier } from "../past/CarryOn";
 import { placeOf, rememberStart } from "./choices";
 import { useHeldStart, useStartMode } from "./ModeField";
-import { type StartDraft, sameWriting, useStartDraft } from "./startDraft";
+import type { StartDraft } from "./startDraft";
 import { inProject, startTarget } from "./startPlace";
 import { sendAs, toolOf } from "./startSend";
 import type { useStartForm } from "./useStartForm";
 
-function clearSent(sent: StartDraft) {
-  const stored = useStartDraft.getState();
-  if (!sent.past || sameWriting(sent)) stored.clear();
-}
-
 interface Form {
   ownsDraft(): boolean;
+  clearSent(sent: StartDraft): void;
   source: ReturnType<typeof useStartForm>["source"];
   onHeld?(id: string): void;
+  update: ReturnType<typeof useStartForm>["update"];
   record: ReturnType<typeof useStartForm>["record"];
   /** Whether what was written in the form can be sent. */
   valid: boolean;
@@ -43,7 +41,7 @@ interface Form {
 export function useStart(
   draft: StartDraft,
   onStarted: (task: AgentTask) => void,
-  { record, valid, onHeld, ownsDraft, source }: Form,
+  { record, valid, onHeld, ownsDraft, source, update, clearSent }: Form,
 ) {
   const session = useRpcSession();
   const earlier = useEarlier(draft);
@@ -64,6 +62,8 @@ export function useStart(
   const trust = useProjectTrust(target);
   const ask = useAskFirst();
   const way = useStartMode(profile, draft);
+  const projectId = !rules && !draft.sent && removed ? null : draft.projectId;
+  const receiver = useReceiver({ ...draft, projectId }, profile, project, way, update);
   const mounted = useRef(true);
   const current = useRef(target);
   current.current = target;
@@ -82,6 +82,7 @@ export function useStart(
       ? (!!project && !projects.isError) || again
       : kind !== "directory" || draft.path !== "";
   const ready =
+    (!draft.handover || (receiver.agreed && !receiver.tooLong && !way.asking && !receiver.checking)) &&
     !changedTool &&
     (!draft.past || !!earlier.chat) &&
     session.state === "ready" &&
@@ -94,7 +95,7 @@ export function useStart(
     if (inFlight.current || !ready || !profile) return;
     const { mode, settings } = way;
     if (way.asking || !mode) return waiting.hold();
-    if (draft.past && (composing() || !ownsDraft())) return;
+    if ((draft.past || draft.handover) && (composing() || !ownsDraft())) return;
     if (draft.past && (draft.past.alone || source.data?.imported) && !alone) return setConfirm(true);
     inFlight.current = true;
     // What is sent is what is stored, so the same draft sends the same request again. A link to a
@@ -102,10 +103,11 @@ export function useStart(
     const sent = {
       ...draft,
       profile: profile.id,
-      projectId: !rules && !draft.sent && removed ? null : draft.projectId,
+      projectId,
     };
-    record({ profile: sent.profile, projectId: sent.projectId });
     try {
+      if (sent.handover && (!(await receiver.check()) || !receiver.matches() || !ownsDraft())) return;
+      record({ profile: sent.profile, projectId: sent.projectId });
       // A project removed since cannot be asked about: the daemon finds the task of the request first.
       if (rules && project) {
         const id = sent.projectId!;
@@ -126,13 +128,15 @@ export function useStart(
       };
       const task = await ask.run(
         "시작",
-        (answers) =>
-          sendAs(
+        (answers) => {
+          if (sent.handover && (!receiver.matches() || !ownsDraft())) return Promise.resolve(undefined);
+          return sendAs(
             (patch) => record(patch, sent.requestId),
             mode,
             settings,
             () => create.mutateAsync({ ...request, ...answers }),
-          ),
+          );
+        },
         sent.kind === "worktree" ? {} : undefined,
       );
       if (!task) return;
@@ -187,6 +191,7 @@ export function useStart(
     start,
     earlier,
     source,
+    receiver,
     changedTool,
     offline: session.state !== "ready",
     pending: create.isPending || waiting.held,
@@ -200,7 +205,7 @@ export function useStart(
     way,
     ready,
     /** The request is on its way: nothing in the form changes, and it stays open. */
-    sending: create.isPending,
+    sending: create.isPending || receiver.checking,
     /** A question before the start is open. */
     asking: trust.pending || ask.asking || confirm,
     notice: trust.notice,

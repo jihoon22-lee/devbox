@@ -53,12 +53,19 @@ export function useStartForm(opening: Opening, replacing: boolean) {
   const source = useRpcQuery("agents.get", { id }, { enabled: !!id && !deleted });
   const gone = deleted || source.error?.code === "agents.not_found" || source.error?.code === "agents.task_deleted";
   const ownsDraft = (ask = true) => {
-    if (!latest.current.past) return true;
-    if (wasDeleted(latest.current.past.task)) return false;
+    const { past, handover } = latest.current;
+    if (!past && !handover) return true;
+    if (past && wasDeleted(past.task)) return false;
     const saved = readStart();
     if (!saved || hashKey([saved]) === hashKey([base.current])) return true;
     if (ask) setConflict(saved);
     return false;
+  };
+  const clearSent = (sent: StartDraft) => {
+    if (sent.requestId === latest.current.requestId && ownsDraft(false)) useStartDraft.getState().clear();
+  };
+  const cancelHandover = () => {
+    if (base.current?.handover) clearSent(base.current);
   };
   // The number of the shell lookup whose answer may still be used.
   const lookup = useRef(0);
@@ -81,7 +88,7 @@ export function useStartForm(opening: Opening, replacing: boolean) {
     if (of !== undefined && of !== latest.current.requestId) return;
     const before = latest.current;
     const next = { ...before, ...patch };
-    if (before.past && !ownsDraft(false)) {
+    if (!ownsDraft(false)) {
       // The open form still owns its writing. A reply never owns a newer draft.
       latest.current = next;
       setDraft(next);
@@ -102,7 +109,8 @@ export function useStartForm(opening: Opening, replacing: boolean) {
         ...(latest.current.reused ? { requestId: crypto.randomUUID(), reused: false } : {}),
         ...patch,
       },
-      ownsDraft(),
+      // A handover edit stays here until the daemon checks it for secrets.
+      !latest.current.handover && ownsDraft(),
     );
   };
   const resolve = (choice: "cancel" | "keep" | "replace") => {
@@ -121,7 +129,8 @@ export function useStartForm(opening: Opening, replacing: boolean) {
       setConflict(saved);
       return;
     }
-    set(latest.current, true);
+    base.current = saved;
+    if (!latest.current.handover) set(latest.current, true);
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: The new draft belongs to the user even if its source was deleted elsewhere.
   useLayoutEffect(() => {
@@ -134,7 +143,7 @@ export function useStartForm(opening: Opening, replacing: boolean) {
   }, [id, gone]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: [바꾸기] is the user's own change, stored once.
   useEffect(() => {
-    if (replacing && ownsDraft()) set(latest.current, true);
+    if (replacing && !latest.current.handover && ownsDraft()) set(latest.current, true);
   }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: asked once per request, for the pane that opened the form.
   useEffect(() => {
@@ -165,5 +174,5 @@ export function useStartForm(opening: Opening, replacing: boolean) {
     setProblem(next.ask ? ASKING : "");
     setAsking((count) => (next.ask ? count + 1 : 0));
   };
-  return { draft, problem, update, record, reset, source, ownsDraft, conflict, resolve };
+  return { draft, problem, update, record, reset, source, ownsDraft, conflict, resolve, clearSent, cancelHandover };
 }

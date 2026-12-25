@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import type { AgentTask } from "../model";
+import { HANDOVER } from "../limits";
+import { type AgentTask, isChat } from "../model";
 import { ToTerminal } from "../past/ToTerminal";
 import s from "./Chat.module.css";
 import { ContextMeter } from "./ContextMeter";
@@ -16,10 +17,12 @@ export function ChatHeader({
   task,
   popout,
   onMoved,
+  handover = HANDOVER,
 }: {
   feed: Feed;
   task: AgentTask;
   popout?: boolean;
+  handover?: boolean;
   onMoved?: () => void;
 }): ReactNode {
   const known = useConversation(feed, () => true);
@@ -33,7 +36,9 @@ export function ChatHeader({
           <SettingPicker feed={feed} task={task} setting="effort" />
           <SettingPicker feed={feed} task={task} setting="permission" />
         </div>
-        {task.state !== "closed" && <ToTerminal feed={feed} task={task} onMoved={onMoved} />}
+        {task.state !== "closed" && (
+          <ToTerminal handover={handover && isChat(task)} feed={feed} task={task} onMoved={onMoved} />
+        )}
         <ContextMeter feed={feed} task={task} />
         <FolderLine feed={feed} task={task} popout={popout} />
       </div>
