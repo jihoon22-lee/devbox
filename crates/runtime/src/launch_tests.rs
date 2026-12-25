@@ -39,6 +39,7 @@ fn unit_args_for_service_with_restart_policy() {
         "--user".into(),
         "--unit".into(),
         "devbox-test-args-run-r1.service".into(),
+        "--description=Devbox r1".into(),
         "--collect".into(),
         "--property=Type=exec".into(),
         "--expand-environment=no".into(),
@@ -56,7 +57,6 @@ fn unit_args_for_service_with_restart_policy() {
         "--property=Environment=\"XDG_STATE_HOME=/owned/state\"".into(),
         "--property=Environment=\"XDG_RUNTIME_DIR=/owned/runtime\"".into(),
         "--property=Environment=\"DEVBOX_INSTANCE=test-args\"".into(),
-        "--property=Environment=\"DEVBOX_PORT=3000\"".into(),
         format!("--property=ExecStopPost=:\"{exe}\" --instance test-args run-exited --run r1"),
         "--property=CollectMode=inactive".into(),
         "--property=Restart=on-failure".into(),
@@ -146,10 +146,11 @@ fn unit_args_preserve_literal_command_environment_and_working_directory() {
     let expected_command = service.command.clone();
     let args = unit_args(&def, "r1", &paths("test-args"), None);
     assert!(args.contains(&"--property=WorkingDirectory=/owned/project % space".into()));
+    assert!(args.contains(&"LITERAL=space \"quote\" \\ $HOME %h".into()));
     assert!(
-        args.contains(
-            &"--property=Environment=\"LITERAL=space \\\"quote\\\" \\\\ $HOME %h\"".into()
-        )
+        !args
+            .iter()
+            .any(|arg| arg.starts_with("--property=Environment=\"LITERAL="))
     );
     assert_eq!(args.last().expect("command"), &expected_command);
 }
@@ -169,4 +170,49 @@ fn secret_env_never_enters_unit_environment_or_child_argv() {
             .iter()
             .any(|s| s.contains("{{secret:") || s.contains("HEADER=") || s.contains("TOKEN="))
     );
+}
+
+#[test]
+fn review_unit_description_and_wrapper_exclude_user_values() {
+    let mut def = service(RestartPolicy::No);
+    if let RunDef::Service(d) = &mut def {
+        d.env.insert("LD_DEBUG".into(), "PRIVATE_ENV".into());
+        d.command = "echo PRIVATE_COMMAND".into();
+    }
+    let args = unit_args(&def, "owned", &paths("test-private"), None);
+    assert!(args.iter().any(|a| a == "--description=Devbox owned"));
+    assert!(
+        !args
+            .iter()
+            .take_while(|a| *a != "--")
+            .any(|a| a.contains("PRIVATE_"))
+    );
+}
+
+#[tokio::test]
+async fn a_failed_unit_submission_leaves_its_arguments_out_of_diagnostics() {
+    use crate::fake_manager_test_support::{FAKE_MANAGER, in_a_fake_manager};
+    if !in_a_fake_manager(
+        module_path!(),
+        "a_failed_unit_submission_leaves_its_arguments_out_of_diagnostics",
+    ) {
+        return;
+    }
+    let bin = std::path::PathBuf::from(std::env::var_os(FAKE_MANAGER).expect("fixture"));
+    devbox_test_support::write_executable(
+        &bin.join("systemd-run"),
+        "#!/bin/sh\necho \"$@\" >&2\nexit 1\n",
+    );
+    let mut def = service(RestartPolicy::No);
+    if let RunDef::Service(d) = &mut def {
+        d.cwd = Some("/PRIVATE_PATH".into());
+        d.command = "echo PRIVATE_COMMAND".into();
+        d.env.insert("DEST".into(), "PRIVATE_ENV".into());
+    }
+    let args = unit_args(&def, "owned", &paths("test-private"), None);
+    let error = devbox_core::systemd::Systemd
+        .run_transient(&args)
+        .await
+        .expect_err("fixture rejected");
+    assert!(!format!("{error} {error:?}").contains("PRIVATE_"));
 }

@@ -434,16 +434,28 @@ async fn removing_a_project_leaves_a_personal_service_running() {
 async fn a_personal_service_is_found_again_after_a_restart() {
     let mut f = RuntimeFixture::new();
     let c = f.daemon.client().await;
-    let work = folder(&f, "work");
-    define(
-        &c,
-        service("own", "echo x >> count; exec sleep 60", &work, &[]),
-    )
-    .await;
+    let work = folder(&f, "PRIVATE_FOLDER");
+    let mut def = service(
+        "own",
+        r#"test "$DEST" = PRIVATE_ENV && echo x >> count; exec sleep 60 # PRIVATE_COMMAND"#,
+        &work,
+        &[],
+    );
+    let RunDef::Service(settings) = &mut def else {
+        unreachable!()
+    };
+    settings.env.insert("DEST".into(), "PRIVATE_ENV".into());
+    define(&c, def).await;
     let run = start(&f, &c, "own").await;
     written(&work.join("count"), "x\n").await;
     let before = wait(&c, &run.id, RunState::Running).await;
     assert!(before.port.is_some());
+    let properties = f.show(&run.unit);
+    assert_eq!(properties["Description"], format!("Devbox {}", run.id));
+    assert!(!properties["Environment"].contains("PRIVATE_ENV"));
+    let diagnostic = std::fs::read_to_string(f.daemon.home.path().join("stderr.log"))
+        .expect("daemon diagnostics");
+    assert!(!diagnostic.contains("PRIVATE_"));
     drop(c);
     f.daemon.restart();
     let c = f.daemon.client().await;

@@ -25,9 +25,9 @@ pub fn unit_args_with_executable(
     slice: Option<&str>,
     executable: &Path,
 ) -> Vec<String> {
-    let (cwd, environment) = match def {
-        RunDef::Task(def) => (&def.cwd, &def.env),
-        RunDef::Service(def) => (&def.cwd, &def.env),
+    let cwd = match def {
+        RunDef::Task(def) => &def.cwd,
+        RunDef::Service(def) => &def.cwd,
         RunDef::Schedule(_) => panic!("resolve schedule to its task before launch"),
     };
     let instance = paths.instance.as_str();
@@ -35,6 +35,7 @@ pub fn unit_args_with_executable(
         "--user".into(),
         "--unit".into(),
         unit_name(run_id, paths),
+        format!("--description=Devbox {run_id}"),
         "--collect".into(),
         "--property=Type=exec".into(),
         "--expand-environment=no".into(),
@@ -76,23 +77,8 @@ pub fn unit_args_with_executable(
         "Environment={}",
         transient_quote(&format!("DEVBOX_INSTANCE={instance}"))
     ));
-    if let RunDef::Service(service) = def
-        && let Some(port) = service.ports_hint.first()
-    {
-        property(format!(
-            "Environment={}",
-            transient_quote(&format!("DEVBOX_PORT={port}"))
-        ));
-    }
-    for (key, value) in environment
-        .iter()
-        .filter(|(key, value)| !crate::secret_input::injected_env(def, key, value))
-    {
-        property(format!(
-            "Environment={}",
-            transient_quote(&format!("{key}={value}"))
-        ));
-    }
+    // The wrapper must check its folder before any definition environment (including
+    // loader options) takes effect. child_args supplies the prepared port as well.
     property(format!(
         "ExecStopPost=:{} --instance {instance} run-exited --run {run_id}",
         transient_quote(executable.to_str().expect("preflight validated executable"))
