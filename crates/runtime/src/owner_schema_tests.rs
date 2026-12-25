@@ -33,7 +33,7 @@ const OWNED: [&str; 4] = [
 ];
 const KILL_DIR: &str = "DEVBOX_UPGRADE_DIR";
 
-type Rows = Vec<Vec<Sql>>;
+pub(crate) type Rows = Vec<Vec<Sql>>;
 
 pub(crate) fn migrations(runtime: &[Migration]) -> Vec<Migration> {
     [devbox_projects::MIGRATIONS, runtime].concat()
@@ -145,8 +145,12 @@ impl Records {
     }
 
     /// Every row of every table, read through a connection of its own.
-    fn rows(&self) -> Vec<Rows> {
-        let connection = Connection::open(self.dir.path().join("db")).expect("database");
+    pub(crate) fn rows(&self) -> Vec<Rows> {
+        self.rows_of(&self.dir.path().join("db"))
+    }
+
+    pub(crate) fn rows_of(&self, file: &Path) -> Vec<Rows> {
+        let connection = Connection::open(file).expect("database");
         TABLES
             .iter()
             .map(|table| dump(&connection, table, &self.columns(table)))
@@ -166,13 +170,13 @@ fn dump(connection: &Connection, table: &str, columns: &str) -> Rows {
         .expect(table)
 }
 
-fn number(connection: &Connection, sql: &str) -> i64 {
+pub(crate) fn number(connection: &Connection, sql: &str) -> i64 {
     connection
         .query_row(sql, [], |row| row.get(0))
         .expect("count")
 }
 
-const VERSION: &str = "SELECT version FROM schema_versions WHERE domain='runtime'";
+pub(crate) const VERSION: &str = "SELECT version FROM schema_versions WHERE domain='runtime'";
 const LEFTOVERS: &str = r"SELECT count(*) FROM sqlite_master WHERE name LIKE '%\_7' ESCAPE '\'";
 
 #[tokio::test]
