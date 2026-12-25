@@ -34,6 +34,8 @@ export interface NoteHost {
   docId(): string | undefined;
   leave(error: unknown): void;
   follow(link: TextLink): void;
+  /** One notice at a time. `toSource`: with a button to the source view, for what can be done there. */
+  say(text: string, toSource?: boolean): void;
 }
 
 export const noteHost = Facet.define<NoteHost, NoteHost | undefined>({ combine: (values) => values[0] });

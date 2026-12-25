@@ -31,6 +31,7 @@ import { useNoteViews } from "../../src/features/notes/noteViews";
 import { drawLines, NotesWire } from "../../src/features/notes/test-wire";
 import { ViewSwitch } from "../../src/features/notes/ViewSwitch";
 import { RpcProvider } from "../../src/rpc/RpcProvider";
+import { ToastHost } from "../../src/ui";
 import { codeColors } from "../../src/ui/code/theme";
 
 /** Every broken layer throws once the second composed syllable has begun. */
@@ -172,6 +173,7 @@ function Views({ path }: { path: string }) {
           backlinks={false}
           onOpen={() => {}}
         />
+        <ToastHost />
       </div>
     </RpcProvider>
   );
@@ -194,6 +196,7 @@ const extensions = [
     docId: () => useDocuments.getState().find(key)?.id,
     leave() {},
     follow: (link) => followed.push(link),
+    say() {},
   }),
 ];
 const root = createRoot(document.getElementById("root") as HTMLElement);

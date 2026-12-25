@@ -15,7 +15,7 @@ import type { NoteLink } from "./linkTarget";
 import { noteLanguage } from "./markdown/language";
 import { noteKey } from "./notePaths";
 import { type Place, usePlace, usePlaces } from "./notePlace";
-import { takeMade } from "./noteViews";
+import { takeMade, useNoteViews } from "./noteViews";
 import { findHeading } from "./outline";
 import { imagePaste } from "./pasteImage";
 import { textArrived, useOutline } from "./useOutline";
@@ -62,6 +62,7 @@ export function NoteEditor({
     items.current = candidates;
     followed.current = onFollow;
   });
+  const said = useRef<number>(undefined);
   const { focusRequest, holdsFocus } = usePane();
   const [view, setView] = useState<EditorView | null>(null);
   useEffect(() => {
@@ -94,6 +95,17 @@ export function NoteEditor({
         follow(link) {
           if (link.kind === "web") void openExternal(link.href);
           else followed.current?.(link.kind === "devbox" ? { kind: "md", href: devboxHref(link.link) } : link);
+        },
+        say(title, toSource) {
+          const { push, dismiss } = useToasts.getState();
+          const over = () => said.current !== undefined && dismiss(said.current);
+          // A key that is held down says it many times.
+          over();
+          const run = () => {
+            over();
+            useNoteViews.getState().choose(current.current, "source");
+          };
+          said.current = push({ tone: "warn", title, action: toSource ? { label: "원문으로 보기", run } : undefined });
         },
       }),
       wikiCompletion(

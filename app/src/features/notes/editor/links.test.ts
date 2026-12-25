@@ -163,7 +163,7 @@ describe("on the screen", () => {
       parent: document.body,
       state: EditorState.create({
         doc: state.doc,
-        extensions: [language, placed, links, more, noteHost.of({ docId: () => "note", leave() {}, follow })],
+        extensions: [language, placed, links, more, noteHost.of({ docId: () => "note", leave() {}, follow, say() {} })],
       }),
     });
     views.push(view);
