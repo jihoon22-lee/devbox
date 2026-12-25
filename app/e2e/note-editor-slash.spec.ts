@@ -13,7 +13,7 @@ const put = (editor: EditorPage, note: string) => call(editor, "put", lines(note
 /** The list closes a beat after the editor has lost the focus or the text. */
 const settled = ({ page }: EditorPage) => page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 30)));
 
-const TABLE = "| ¦ |  |⏎|---|---|⏎|  |  |";
+const TABLE = "¦|  |  |⏎|---|---|⏎|  |  |";
 
 test("a slash opens the list where a block can begin", async ({ editor }) => {
   await editor.open("");
@@ -127,6 +127,7 @@ test("Enter that ends a syllable only does that, and the next one puts the block
     }
     await expect(list(editor)).toHaveCount(0);
     expect(await marked(editor), order).toBe(`글⏎⏎${TABLE}`);
+    await expect(page.getByRole("textbox", { name: "머리글 1열", exact: true })).toBeFocused();
     // One step brings the word back, and typing on brings back the list.
     await call(editor, "undoOnce");
     expect(await marked(editor), order).toBe("글⏎⏎/표¦");
@@ -136,6 +137,12 @@ test("Enter that ends a syllable only does that, and the next one puts the block
   await ime.type("인");
   await page.keyboard.press("Tab");
   expect(await marked(editor)).toBe("글⏎⏎> ¦");
+
+  await put(editor, "글⏎⏎¦");
+  await ime.type("/표", { finish: false });
+  await ime.enter("after");
+  await page.keyboard.press("x");
+  expect((await editor.read()).text).toBe(lines("글⏎⏎| x |  |⏎|---|---|⏎|  |  |"));
 });
 
 test("arrows go round, and one that ends a syllable goes one step", async ({ editor }) => {
