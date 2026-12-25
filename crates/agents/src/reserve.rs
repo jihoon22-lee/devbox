@@ -409,9 +409,6 @@ impl AgentsService {
                         return Ok(Err(Refused::Task(error)));
                     }
                     store::put(tx, &task)?;
-                    if let Some(stored) = &delegation {
-                        crate::delegation::settings::new_line(tx, &task.id, stored)?;
-                    }
                     // The child foreign key is immediate. A refusal rolls back this put too.
                     if let Some((seat, seen)) = &seat
                         && let Err(no) = seats::bind(tx, seat, seen, &mut task)?
@@ -444,6 +441,11 @@ impl AgentsService {
                             }
                             stored => stored?,
                         }
+                    }
+                    if let Err(error) =
+                        crate::delegation::ends::start(tx, &mut task, delegation.as_ref())?
+                    {
+                        return Ok(Err(Refused::Task(error)));
                     }
                     Ok(Ok(Reserved::New(Box::new((task, profile)))))
                 },

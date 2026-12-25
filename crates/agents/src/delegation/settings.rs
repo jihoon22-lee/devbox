@@ -130,13 +130,17 @@ pub(crate) fn new_line(tx: &Transaction<'_>, id: &str, stored: &Stored) -> rusql
 }
 
 pub(crate) fn disable(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::Result<()> {
+    chat.record.announce |= switch_off(tx, &chat.id)?;
+    Ok(())
+}
+
+pub(super) fn switch_off(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result<bool> {
     let changed = tx.execute(
         "UPDATE agents_delegation SET enabled=0,version=version+1 WHERE parent=?1",
-        [&chat.id],
+        [parent],
     )?;
-    let returned = seats::give_back(tx, &chat.id, None)?;
-    chat.record.announce |= changed > 0 || returned > 0;
-    Ok(())
+    let returned = seats::give_back(tx, parent, None)?;
+    Ok(changed > 0 || returned > 0)
 }
 
 struct Snapshot {

@@ -469,6 +469,7 @@ pub(super) fn put_moved(
     task.attention = None;
     task.activity_seq = task.activity_seq.wrapping_add(1);
     task.updated_ms = now;
+    crate::delegation::ends::moved(tx, &task)?;
     store::put(tx, &task)?;
     if let ReadChat::Found(now) = chats::read(tx, &p.id)? {
         chat = *now;

@@ -1,3 +1,5 @@
+mod delegated;
+
 use super::test_fixture::*;
 use super::*;
 use crate::{
@@ -465,12 +467,17 @@ async fn nothing_shows_it_any_more() {
         "숲에 숨은참새둥지가 있습니다",
     )
     .await;
+    delegated::seed_child(&f, &id).await;
     let every = [
+        "agents_calls",
         "agents_chats",
+        "agents_children",
         "agents_closed_reviews",
+        "agents_delegation",
         "agents_images",
         "agents_instructions",
         "agents_items",
+        "agents_news",
         "agents_runtime",
         "agents_tasks",
         "history_rows",

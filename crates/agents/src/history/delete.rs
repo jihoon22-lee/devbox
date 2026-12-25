@@ -315,6 +315,7 @@ impl AgentsService {
                     if reason.is_some() {
                         return Ok(Err(reason));
                     }
+                    crate::delegation::ends::forget(tx, &asked)?;
                     store::delete(tx, &asked, &task, now).map(Ok)
                 },
                 move |(), _| {

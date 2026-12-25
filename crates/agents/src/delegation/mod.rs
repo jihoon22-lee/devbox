@@ -1,6 +1,7 @@
 //! Targets the user has confirmed for one conversation.
 
 pub(crate) mod again;
+pub(crate) mod ends;
 pub(crate) mod opening;
 pub(crate) mod pairs;
 pub(crate) mod seats;
@@ -11,6 +12,8 @@ pub(crate) mod start;
 pub(crate) mod store;
 pub(crate) mod workers;
 
+#[cfg(test)]
+mod ends_tests;
 #[cfg(test)]
 mod pairs_tests;
 #[cfg(test)]
