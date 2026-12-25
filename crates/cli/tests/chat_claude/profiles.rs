@@ -42,6 +42,65 @@ async fn a_relative_path_never_launches_the_project_program() {
     assert!(claude.starts().is_empty());
 }
 
+/// A profile that used to run a trusted Codex now names a nested launcher.
+async fn refuse_nested(command: &str) {
+    let mut codex = support::codex::Codex::launched(json!({}));
+    let client = codex.chat.daemon.client().await;
+    let id = start(&client, codex.request("hi")).await;
+    state(&client, &id, "idle").await;
+    let hosts = codex.chat.hosts();
+    drop(client);
+    codex.chat.terminate(PATIENCE).await;
+
+    let bin = codex.chat.folder.join("bin");
+    std::fs::create_dir(&bin).expect("local bin");
+    let local = "#!/bin/sh\ntouch \"$HOME/local-ran\"\nexit 1\n";
+    devbox_test_support::write_executable(&bin.join("codex"), local);
+    devbox_test_support::write_executable(&codex.chat.folder.join("codex"), local);
+    let safe = "#!/bin/sh\ntouch \"$HOME/safe-ran\"\nexit 1\n";
+    codex.chat.fake("codex", safe);
+    codex.chat.fake("npx", safe);
+    let home = codex.chat.daemon.home.path().to_owned();
+    let command = command.replace("@bin@", &home.join("bin").display().to_string());
+    codex.chat.daemon.write_config(&format!(
+        "[[agents.profiles]]\nid='codex'\nlabel='Codex'\ncommand='{command}'\nhooks='codex'\n"
+    ));
+    codex.chat.relaunch();
+    let client = codex.chat.daemon.client().await;
+    on_again(&client, &id, 1).await;
+
+    let answer = call(&client, "agents.capabilities", json!({"profile":"codex"})).await;
+    let (new, _) = refused(&client, "agents.start", codex.request("again")).await;
+    let change = json!({"id":id,"generation":1,"askAgain":true});
+    let (reopen, _) = refused(&client, "agents.reopen", change).await;
+    assert_eq!(new, "agents.chat_unsupported");
+    assert_eq!(reopen, "agents.chat_unsupported");
+    assert_eq!(answer["state"], "terminal");
+    assert_eq!(
+        answer["message"],
+        "대화로 열려면 프로필의 명령에 설치한 도구의 실행 파일을 직접 지정하세요."
+    );
+    assert!(!home.join("local-ran").exists());
+    assert!(!home.join("safe-ran").exists());
+    assert_eq!(codex.chat.hosts(), hosts);
+    assert_eq!(get(&client, &id).await["chat"]["generation"], 1);
+}
+
+#[tokio::test]
+async fn nested_path_is_refused_at_start_and_reopen() {
+    refuse_nested("timeout 1h env PATH=./bin:@bin@:/usr/bin:/bin codex").await;
+}
+
+#[tokio::test]
+async fn nested_relative_program_is_refused_at_start_and_reopen() {
+    refuse_nested("timeout 1h ./codex").await;
+}
+
+#[tokio::test]
+async fn nested_package_is_refused_at_start_and_reopen() {
+    refuse_nested("npx @openai/codex").await;
+}
+
 const UNRESOLVED: &str = r#"claude --add-dir="./$MORE""#;
 
 #[tokio::test]

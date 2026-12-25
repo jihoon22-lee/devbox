@@ -1,7 +1,5 @@
 //! What the profile's command takes from the opened folder, and the folders it adds.
-//! `--setting-sources user` does not leave the files out. A shell is not imitated: a command is
-//! read only when it is plainly the words it looks like, and any other that names one of the
-//! options is asked about as written.
+//! Read normalized argument words only. A script can forward them differently.
 
 use crate::adapter::Place;
 use crate::adapter::checkout::{Seen, seen};
@@ -14,13 +12,6 @@ use std::path::PathBuf;
 const AGENTS: &str = "--agents";
 /// The tool reads the skills, commands and agents of these folders as those of a project.
 const ADD_DIR: &str = "--add-dir";
-const OPTIONS: [&str; 5] = [
-    "--settings",
-    "--mcp-config",
-    "--plugin-dir",
-    AGENTS,
-    ADD_DIR,
-];
 
 /// Characters of a value that are shown.
 const MAX_SHOWN: usize = 80;
@@ -38,36 +29,33 @@ pub(super) struct Named {
 
 pub(super) fn named(place: &Place<'_>) -> io::Result<Named> {
     let mut named = Named::default();
-    let parsed = crate::profile::invocation(place.command, Some(place.home));
-    let literal = parsed.as_ref().filter(|line| {
-        !line.unresolved
-            && line.words[0].rsplit('/').next() == Some("claude")
-            && !OPTIONS.iter().any(|option| line.prefix.contains(option))
-    });
-    let Some(line) = literal else {
-        for option in OPTIONS {
-            for (at, _) in place.command.match_indices(option) {
-                let written = place.command[at..].trim_end();
-                if option == AGENTS && is_json(&written[option.len()..]) {
-                    continue;
-                }
-                named.any = true;
-                named.unresolved.push(cut(option, written));
-            }
-        }
-        if !named.any && parsed.as_ref().is_some_and(|line| line.unresolved) {
-            named.any = true;
-            named.unresolved.push(format!(
+    let Some(line) = crate::profile::invocation(place.command, Some(place.home)) else {
+        // Admission rejects this command. If asked independently, do not guess at its options.
+        return Ok(Named {
+            any: true,
+            unresolved: vec![format!(
                 "설정 경로 ({})",
                 &sha256_hex(place.command.as_bytes())[..16]
-            ));
-        }
-        return Ok(named);
+            )],
+            ..Named::default()
+        });
     };
-    let words: Vec<_> = line.words.iter().map(String::as_str).collect();
+    let literal = !line.unresolved && line.words[0].rsplit('/').next() == Some("claude");
+    let words: Vec<_> = line.words[1..].iter().map(String::as_str).collect();
     let folder = fs::canonicalize(place.folder)?;
     for (option, value) in values(&words) {
-        if value.is_empty() || option == AGENTS && value.starts_with('{') {
+        if option == AGENTS && value.starts_with('{') {
+            continue;
+        }
+        if !literal {
+            // A script can interpret the same option relative to another folder.
+            named.any = true;
+            named
+                .unresolved
+                .push(cut(option, &format!("{option} {value}")));
+            continue;
+        }
+        if value.is_empty() {
             continue;
         }
         // Inline JSON can carry a key. Keep the same bounded preview without losing other
@@ -115,15 +103,7 @@ fn cut(option: &str, written: &str) -> String {
     format!("{start}… ({})", &hash[..16])
 }
 
-/// Whether the agents themselves follow, in quotes: without them the shell would take the text
-/// apart, and `{a,b}` would name files.
-fn is_json(after: &str) -> bool {
-    let value = after.trim_start_matches([' ', '\t', '=']);
-    let text = value.trim_start_matches(['\'', '"', '\\']);
-    text.len() < value.len() && text.starts_with('{')
-}
-
-/// Each value of the [`OPTIONS`], with its option.
+/// Each profile option that can name a settings path, with its values.
 fn values<'a>(words: &[&'a str]) -> Vec<(&'a str, &'a str)> {
     let mut values = Vec::new();
     for (at, word) in words.iter().enumerate() {
@@ -144,12 +124,16 @@ fn values<'a>(words: &[&'a str]) -> Vec<(&'a str, &'a str)> {
                 (false, None) => 1,
                 (false, Some(_)) => 0,
             });
+        let before = values.len();
         values.extend(
             following
                 .copied()
                 .chain(attached)
                 .map(|value| (option, value)),
         );
+        if values.len() == before {
+            values.push((option, ""));
+        }
     }
     values
 }

@@ -41,28 +41,118 @@ fn changes_folder(program: &str, word: &str) -> bool {
     false
 }
 
-/// Check the actual command line, including launcher options. A user's own program can
-/// have a different name from the tool it starts.
+/// A script can have its own name. A second program or lookup assignment in its
+/// arguments makes the launch ambiguous. A trailing '*' denotes an interpreter family.
+fn nested(word: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "claude",
+        "codex",
+        "opencode",
+        "agy",
+        "pi",
+        "omp",
+        "synthetic",
+        "env",
+        "exec",
+        "command",
+        "nice",
+        "sh",
+        "bash",
+        "dash",
+        "ash",
+        "zsh",
+        "fish",
+        "ksh",
+        "csh",
+        "tcsh",
+        "pwsh",
+        "powershell.exe",
+        "python*",
+        "node*",
+        "perl*",
+        "ruby*",
+        "php*",
+        "lua*",
+        "npx",
+        "npm",
+        "pnpm",
+        "pnpx",
+        "yarn",
+        "bunx",
+        "bun",
+        "deno",
+        "uvx",
+        "uv",
+        "pipx",
+        "timeout",
+        "nohup",
+        "setsid",
+        "stdbuf",
+        "sudo",
+        "doas",
+        "su",
+        "runuser",
+        "time",
+        "ionice",
+        "chrt",
+        "taskset",
+        "numactl",
+        "prlimit",
+        "xargs",
+        "watch",
+        "script",
+        "strace",
+        "ltrace",
+        "unshare",
+        "nsenter",
+        "bwrap",
+        "firejail",
+        "systemd-run",
+        "flock",
+        "parallel",
+        "busybox",
+        "direnv",
+        "mise",
+        "asdf",
+        "volta",
+        "tmux",
+        "screen",
+        "ssh",
+        "wsl.exe",
+        "cmd.exe",
+        "docker",
+        "podman",
+    ];
+    if matches!(
+        word.split_once('='),
+        Some(("PATH" | "PATH+" | "HOME" | "HOME+", _))
+    ) {
+        return true;
+    }
+    let name = word.rsplit('/').next().unwrap_or_default();
+    NAMES.iter().any(|entry| match entry.strip_suffix('*') {
+        Some(prefix) => name.starts_with(prefix),
+        None => name == *entry,
+    })
+}
+
+/// Admission and reopening check the same words, after the recognized prefixes.
 pub(crate) fn end_reaches(command: &str, program: &str) -> bool {
     let Some(line) = invocation(command, None) else {
         return false;
     };
     let name = line.words[0].rsplit('/').next().unwrap_or_default();
     let args = &line.words[1..];
-    if super::SHELL_WORDS.contains(&name)
-        || matches!(name, "bash" | "sh" | "dash" | "zsh" | "fish" | "ksh")
-    {
-        return false;
-    }
     if args.iter().any(|word| changes_folder(program, word)) {
         return false;
     }
-    if matches!(name, "python" | "python3" | "node") {
-        return program == "synthetic"
-            && name == "python3"
-            && args
-                .first()
-                .is_some_and(|script| !script.starts_with('-') && script.ends_with(".py"));
+    if name == program {
+        return true;
     }
-    true
+    if program == "synthetic" && name == "python3" {
+        return args
+            .first()
+            .is_some_and(|script| !script.starts_with('-') && script.ends_with(".py"));
+    }
+    !super::SHELL_WORDS.contains(&name) && !line.words.iter().any(|word| nested(word))
 }

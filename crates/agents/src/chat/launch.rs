@@ -99,7 +99,7 @@ pub(super) struct ToolLine {
 
 /// Said of a command that [`ends_elsewhere`].
 pub(super) const CHAINED: &str =
-    "명령이 도구로 끝나는지, 작업 폴더에서 실행되는지 확인할 수 없습니다. [터미널]에서 여세요.";
+    "대화로 열려면 프로필의 명령에 설치한 도구의 실행 파일을 직접 지정하세요.";
 
 /// The command might run something else or start outside the checked folder.
 pub(crate) fn ends_elsewhere(family: Family, command: &str) -> bool {

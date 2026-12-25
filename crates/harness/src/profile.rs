@@ -5,7 +5,7 @@ use std::iter::Peekable;
 use std::path::Path;
 use std::str::CharIndices;
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Word {
     text: String,
     assignment: bool,
@@ -213,23 +213,7 @@ pub fn invocation<'a>(command: &'a str, home: Option<&Path>) -> Option<Invocatio
             _ => break,
         }
     }
-    let program = words.peek()?;
-    let mut end = program.end;
-    if program.program()? == "npx" {
-        // The package is part of the launch prefix, including for a settings-free probe.
-        let mut rest = words
-            .clone()
-            .skip(1)
-            .skip_while(|word| matches!(word.text.as_str(), "-y" | "--yes"));
-        let package = rest.next()?;
-        if !package.text.starts_with('@') {
-            package.program()?;
-        }
-        if package.variable || package.text.contains('=') {
-            return None;
-        }
-        end = package.end;
-    }
+    let end = words.peek()?.end;
     let mut unresolved = false;
     let mut result = Vec::new();
     for word in words {

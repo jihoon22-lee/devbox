@@ -239,10 +239,9 @@ fn a_plain_command_is_read_as_written() {
     for file in ["w/a.json", "w/b.json", "p/plugin", "home/x.json"] {
         write(&root, file, "");
     }
-    let rows: [(&str, bool, &[&str]); 9] = [
+    let rows: [(&str, bool, &[&str]); 8] = [
         ("claude", true, &[]),
         ("claude --model opus", true, &[]),
-        ("FOO=$BAR claude", true, &[]),
         ("claude --settings /etc/x.json", true, &[]),
         ("claude --settings ~/x.json", true, &[]),
         (
@@ -284,42 +283,47 @@ fn quoted_and_escaped_settings_are_literal_paths() {
     }
 }
 
-/// Anything else is not worked out: the user is shown what is written from each option on.
+/// A command the parser refuses has no reliable words to show.
 #[test]
 fn a_command_that_is_not_plain_is_asked_about() {
     let (_keep, root) = root();
     fs::create_dir_all(root.join("w")).expect("folder");
     for command in [
-        "bash -c 'claude --settings own.json; true'",
-        "sh -c 'cd sub && claude --settings own.json'",
-        "bash -c 'claude --settings \"own file.json\"'",
-        "claude\u{3000}--settings own.json",
+        "FOO=$BAR claude",
         "env --chd=sub claude --settings own.json",
         "env -Csub claude --settings own.json",
         "X=/p/claude env --chdir=sub claude --settings own.json",
-        "npx claude --settings own.json",
         "cd sub && claude --settings own.json",
         "claude 2>&- --settings own.json",
         "claude --settings $PWD/own.json",
         "claude --settings *.json",
         "claude --settings ~bob/own.json",
         "claude\n--settings own.json",
-        "mytool --settings own.json",
+        "claude --add-dir \"$X\"",
     ] {
         let trust = look(&root, "w", command).expect("readable");
-        assert!(!trust.without, "{command}");
-        let from = command.find("--settings").or_else(|| command.find("--mcp"));
-        let written = &command[from.expect("an option")..];
+        assert!(trust.ask_each_time && !trust.without, "{command}");
         assert!(trust.files.is_empty());
-        assert_eq!(trust.unresolved, [written], "{command}");
+        assert_eq!(trust.unresolved.len(), 1);
+        assert!(trust.unresolved[0].starts_with("설정 경로 ("));
     }
-    // One entry for each option, also for one that stands before the tool.
-    let command = "X=--plugin-dir claude --settings b";
-    let trust = look(&root, "w", command).expect("readable");
-    assert_eq!(
-        trust.unresolved,
-        ["--settings b", "--plugin-dir claude --settings b"]
-    );
+    for command in ["mytool --settings own.json", "mytool --set'tings'=own.json"] {
+        let trust = look(&root, "w", command).expect("readable");
+        assert!(trust.ask_each_time && !trust.without, "{command}");
+        assert_eq!(trust.unresolved, ["--settings own.json"]);
+    }
+    // An assignment, part of a program name or text inside another argument is no option.
+    write(&root, "w/b", "");
+    let trust = look(&root, "w", "X=--plugin-dir claude --settings b").expect("readable");
+    assert_eq!(listed(&root, &trust), ["w/b"]);
+    assert!(trust.unresolved.is_empty());
+    for command in [
+        "claude\u{3000}--settings own.json",
+        "claude --append-system-prompt 'claude --settings own.json; true'",
+    ] {
+        let trust = look(&root, "w", command).expect("readable");
+        assert!(trust.without && !trust.ask_each_time, "{command}");
+    }
 }
 
 /// It may hold a key: of a long one the question, and what is stored of the answer, has the start.
@@ -341,8 +345,12 @@ fn a_long_value_in_the_command_is_cut() {
     let start = format!("'{{\"{}\"", "가".repeat(76));
     assert_eq!(start.chars().count(), 80);
     for option in ["--settings ", "--settings=", "--mcp-config  "] {
-        let whole = shown(&format!("claude {option}{start}"));
-        assert_eq!(whole, format!("{option}{start}"));
+        let value = "가".repeat(80);
+        let whole = shown(&format!("mytool {option}{value}"));
+        assert_eq!(
+            whole,
+            format!("{} {value}", option.trim_end_matches([' ', '=']))
+        );
         let cut = |key: &str| shown(&format!("claude {option}{start}: \"{key}\"}}'"));
         let one = cut("key-1");
         let option = option.trim_end_matches([' ', '=']);

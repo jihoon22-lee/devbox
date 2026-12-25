@@ -116,7 +116,7 @@ fn features_with(tool: &dyn Tool, support: &[(SupportItem, Support)]) -> ChatFea
 }
 
 /// Whether the word that starts the command is the tool itself. What runs behind a wrapper such
-/// as `env` or `npx` can change without the wrapper's file doing so.
+/// as `env` or `nice` can change without the wrapper's file doing so.
 fn starts_the_tool(family: Family, command: &str) -> bool {
     let name = program_of(command).and_then(|word| Path::new(word).file_name());
     match family {
@@ -133,7 +133,7 @@ pub(super) fn ignored(family: Family, command: &str) -> Option<Vec<IgnoredOption
     let name = tool_name(family);
     let tool = |word: &String| word.rsplit('/').next() == Some(name.as_str());
     let tool = words.iter().position(tool);
-    // Without the tool's own word those before the first option may name it, as in `npx <package>`.
+    // Without the tool's own word those before the first option may name a personal script.
     let option = words.iter().position(|word| word.starts_with('-'));
     let option = option.unwrap_or(words.len());
     // Behind an option that word may be a value, and the options before it the tool's.

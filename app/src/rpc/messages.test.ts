@@ -341,5 +341,7 @@ test("a used work folder names three of its users and counts the rest", () => {
 });
 
 test("a refused conversation points to the terminal available in its folder", () => {
-  expect(messageFor("agents.chat_unsupported", { tool: "Claude Code" }).action).toContain("[여기서 터미널 열기]");
+  const { action } = messageFor("agents.chat_unsupported", { tool: "Claude Code" });
+  expect(action).toContain("설치한 도구의 실행 파일을 직접 지정");
+  expect(action).toContain("[여기서 터미널 열기]");
 });

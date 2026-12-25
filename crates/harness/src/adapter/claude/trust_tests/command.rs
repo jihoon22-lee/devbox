@@ -105,9 +105,9 @@ fn a_folder_the_command_adds_is_asked_about() {
         ),
         // Not worked out, as for the other options.
         (
-            "claude --add-dir \"$X\"",
+            "claude --add-dir \"./$X\"",
             false,
-            vec!["--add-dir \"$X\"".into()],
+            vec!["--add-dir ./$X".into()],
         ),
     ];
     for (command, without, listed) in rows {
@@ -220,5 +220,32 @@ fn literal_added_folders_are_searched_by_their_real_name() {
         let trust = look(&root, "w", None, command);
         assert_eq!(relative(&root, &trust), [file], "{command}");
         assert!(!trust.without);
+    }
+}
+
+#[test]
+fn a_personal_script_with_quoted_options_needs_consent_each_time() {
+    let (_keep, root) = root();
+    fs::create_dir_all(root.join("w")).expect("folder");
+    write(&root, "공유 폴더/.claude/settings.json", PLUGINS);
+    for (arguments, option) in [
+        (r#"--add"-dir" '../공유 폴더'"#, "--add-dir"),
+        (r#"--set'tings'=own.json"#, "--settings"),
+        (r#"--plugin"-dir" ../more"#, "--plugin-dir"),
+        (r#"--mcp\-config mcp.json"#, "--mcp-config"),
+        (r#"--age'nts' own.json"#, "--agents"),
+    ] {
+        let command = format!("~/bin/my-claude {arguments}");
+        let trust = look(&root, "w", None, &command);
+        assert!(trust.ask_each_time && !trust.without, "{command}");
+        assert!(trust.unresolved.iter().any(|word| word.starts_with(option)));
+    }
+    for command in [
+        "X=--settings claude --model opus",
+        "my-claude --model '--settings-file'",
+        "my-claude --append-system-prompt 'ignore --settings here'",
+    ] {
+        let trust = look(&root, "w", None, command);
+        assert!(trust.without && !trust.ask_each_time, "{command}");
     }
 }

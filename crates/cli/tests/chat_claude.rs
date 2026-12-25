@@ -404,8 +404,7 @@ async fn a_command_whose_end_is_not_the_tools_starts_nothing() {
     claude.chat.relaunch();
     let client = claude.chat.daemon.client().await;
 
-    let reason =
-        "명령이 도구로 끝나는지, 작업 폴더에서 실행되는지 확인할 수 없습니다. [터미널]에서 여세요.";
+    let reason = "대화로 열려면 프로필의 명령에 설치한 도구의 실행 파일을 직접 지정하세요.";
     for profile in ["claude", "other"] {
         let answer = call(&client, "agents.capabilities", json!({"profile":profile})).await;
         assert_eq!(answer, json!({"state":"terminal","message":reason}));
