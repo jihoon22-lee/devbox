@@ -36,14 +36,17 @@ export function relativeLink(from: string, to: string): string {
 
 const LABEL_CHARS = 200;
 
-/** The daemon's rule for the label of `devbox_link`: one line, 200 characters, escaped. */
-export const linkLabel = (text: string): string => {
-  const line = text
+/** The daemon's `one_line`. */
+export const oneLine = (text: string): string =>
+  text
     .split(/[\p{White_Space}\p{Cc}]+/u)
     .filter(Boolean)
     .join(" ");
+
+/** The daemon's rule for the label of `devbox_link`: one line, 200 characters, escaped. */
+export const linkLabel = (text: string): string => {
   // Cut before the escaping so that no escape is cut in half.
-  return Array.from(line)
+  return Array.from(oneLine(text))
     .slice(0, LABEL_CHARS)
     .join("")
     .replaceAll("<!-- devbox:", "&lt;!-- devbox:")

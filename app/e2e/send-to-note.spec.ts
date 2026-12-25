@@ -39,7 +39,6 @@ test("the lines picked in a log go into the note that was chosen, once, and link
   stack,
   context,
 }) => {
-  test.slow();
   const notes = join(stack.home, "notes");
   for (const folder of ["운영", "templates"]) mkdirSync(join(notes, folder), { recursive: true });
   writeFileSync(join(notes, "templates/장애 기록.md"), "## 무슨 일이 있었나\n");

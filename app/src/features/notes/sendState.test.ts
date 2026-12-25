@@ -173,6 +173,9 @@ test("[다시 작성] gives the fields back and keeps the version that was shown
   // Had the lost request been written, the daemon refuses this one for the note that changed.
   expect(state.seen?.rev).toEqual(rev("a"));
   expect(canSend(state)).toBe(true);
+  // A new note has no version: what the lost request made is seen only by its path.
+  const made = run(sending(shown(fresh("장애"))), { type: "failed", problem: { code: "connection_lost" } });
+  expect(run(made, { type: "rewrite" })).toMatchObject({ step: "looking", text: "가린 글", asked: undefined });
 });
 
 test("only the listed codes mean that nothing was written", () => {

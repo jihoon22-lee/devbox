@@ -6,6 +6,7 @@ import { mainWindow } from "../../shell/mainWindow";
 import { Banner, Button, Dialog, TextArea, type ToastInput, useToasts } from "../../ui";
 import { openTarget } from "../../workbench/open";
 import { NewNoteFields } from "./NewNoteFields";
+import { NoteEnd } from "./NoteEnd";
 import { NotePicker } from "./NotePicker";
 import { noteTarget } from "./notePaths";
 import s from "./notes.module.css";
@@ -19,10 +20,9 @@ export function SendToNote() {
   return parcel && <SendToNoteDialog parcel={parcel} onClose={() => useSendToNote.setState({ parcel: undefined })} />;
 }
 
-const openNote = (path: string) => openTarget(noteTarget(path));
 /** A window of its own has no panes a note could open in. */
 const toOpen = (path: string): Partial<ToastInput> =>
-  mainWindow() ? { action: { label: "노트 열기", run: () => openNote(path) } } : {};
+  mainWindow() ? { action: { label: "노트 열기", run: () => openTarget(noteTarget(path)) } } : {};
 
 const reasonOf = ({ code, detail, diagnosticId }: Problem) =>
   code === CHANGED
@@ -137,26 +137,24 @@ function SendToNoteDialog({ parcel, onClose }: { parcel: Parcel; onClose(): void
         </fieldset>
         {!!seen?.masked && <p className={s.problem}>{`비밀 값 ${seen.masked}곳을 가렸습니다.`}</p>}
         {unsure && seen && (
-          <Banner
-            tone="warn"
-            actions={
-              <>
-                {mainWindow() && (
-                  <Button size="sm" onClick={() => openNote(seen.path)}>
-                    노트 열기
+          <>
+            <Banner
+              tone="warn"
+              actions={
+                <>
+                  <Button size="sm" disabled={asking} onClick={again}>
+                    같은 작업 다시 확인
                   </Button>
-                )}
-                <Button size="sm" disabled={asking} onClick={again}>
-                  같은 작업 다시 확인
-                </Button>
-                <Button size="sm" disabled={asking} onClick={rewrite}>
-                  다시 작성
-                </Button>
-              </>
-            }
-          >
-            노트에 넣었는지 확인하지 못했습니다. 노트를 열어 글이 있는지 먼저 보세요.
-          </Banner>
+                  <Button size="sm" disabled={asking} onClick={rewrite}>
+                    다시 작성
+                  </Button>
+                </>
+              }
+            >
+              노트에 넣었는지 확인하지 못했습니다. 아래에 보이는 노트의 끝에 글이 있는지 먼저 보세요.
+            </Banner>
+            <NoteEnd path={seen.path} made={seen.place.kind === "new"} asking={asking} />
+          </>
         )}
         {problem && !(unsure && LOST.has(problem.code)) && (
           <div role="alert" className={s.reason}>

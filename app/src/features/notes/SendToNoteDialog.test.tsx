@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { decodeFrame, streamFrame } from "../../rpc/frame";
@@ -28,6 +28,8 @@ const BACKGROUND: Record<string, unknown> = {
 };
 /** Answers what the window reads beside its own two questions. */
 class NoteWire extends ProjectWire {
+  /** What the daemon says to `notes.read`. */
+  note: { result: { text: string } } | { error: { code: string } } = { result: { text: "앞의 글\n" } };
   send(frame: Uint8Array) {
     super.send(frame);
     const { id, method, params } = JSON.parse(new TextDecoder().decode(decodeFrame(frame).body));
@@ -36,6 +38,7 @@ class NoteWire extends ProjectWire {
         ? { text: params.text.replaceAll("hunter2", "[REDACTED]"), masked: 0, path: "노트.md", rev: null }
         : BACKGROUND[method as string];
     if (result) queueMicrotask(() => this.deliver({ type: "response", id, result }));
+    else if (method === "notes.read") queueMicrotask(() => this.deliver({ type: "response", id, ...this.note }));
   }
   /** What was asked for the text of the window. */
   looks() {
@@ -206,15 +209,30 @@ test("a stored value in the name of a source is in no title", async () => {
     expect((params as { place: unknown }).place).not.toMatchObject({ title: expect.stringContaining("hunter2") });
 });
 
+test.each<[InsertSource, string]>([
+  [{ ...RUN, label: "[x](https://evil.example) 실행" }, "x(https://evil.example) 실행 로그"],
+  [{ kind: "log", label: "/log/[[a]] <img src=x>`b`\\.log" }, "/log/a img src=x>b.log 로그"],
+  [{ kind: "task", id: "t1", label: "![x][y] <!-- z" }, "!xy !-- z"],
+  // A mask is a label too, once something stands right behind it that a link goes on with.
+  [{ kind: "task", id: "t1", label: "[hunter2](https://evil.example)" }, "[REDACTED] (https://evil.example)"],
+  [{ kind: "task", id: "t1", label: "[REDACTED]: https://evil.example" }, "[REDACTED] : https://evil.example"],
+])("a name of others is plain text in the heading of the note (%#)", async (source, title) => {
+  await openWindow(PICKED, [source]);
+  await wire.show();
+  expect(wire.looks()[0]!.place).toMatchObject({ title });
+  expect(screen.getByRole("textbox", { name: "제목" })).toHaveValue(title);
+});
+
 test("a new note: what is written is what the daemon said, and the message has its path", async () => {
   const opened = vi.spyOn(open, "openTarget").mockReturnValue(true);
   await openWindow();
   expect(wire.looks()[0]!.place).toEqual({ kind: "new", folder: "", title: "test 실행 로그", template: null });
   await wire.show({ path: "test 실행 로그.md" });
   expect(screen.getByText("‘test 실행 로그.md’를 만들어 넣습니다.")).toBeVisible();
-  await userEvent.selectOptions(screen.getByRole("combobox", { name: "폴더" }), "운영");
-  await userEvent.click(await screen.findByRole("radio", { name: "장애 기록" }));
+  const template = await screen.findByRole("radio", { name: "장애 기록" });
   // Two changes in a row are one question.
+  fireEvent.change(screen.getByRole("combobox", { name: "폴더" }), { target: { value: "운영" } });
+  fireEvent.click(template);
   await looked(2);
   await wire.show({ path: "운영/test 실행 로그.md" });
   expect(screen.getByText("‘운영/test 실행 로그.md’를 만들어 넣습니다. 템플릿의 글 아래에 들어갑니다.")).toBeVisible();
@@ -257,7 +275,7 @@ test("after a lost answer only the user asks again, letter by letter the same", 
   await inserted(1);
   await act(async () => wire.close());
   expect(
-    await screen.findByText("노트에 넣었는지 확인하지 못했습니다. 노트를 열어 글이 있는지 먼저 보세요."),
+    await screen.findByText("노트에 넣었는지 확인하지 못했습니다. 아래에 보이는 노트의 끝에 글이 있는지 먼저 보세요."),
   ).toBeVisible();
   expect(field()).toBeDisabled();
   expect(insertButton()).toBeDisabled();
@@ -290,6 +308,64 @@ test("an unknown error is no refusal, and closing then says that nobody knows", 
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByText(`‘${NOTE}’에 넣었는지 확인하지 못했습니다.`)).toBeVisible();
   expect(screen.getByRole("button", { name: "노트 열기" })).toBeVisible();
+});
+
+test("while the result is not known the window shows the end of the note, as it is written", async () => {
+  await openAtNote();
+  const lines = Array.from({ length: 30 }, (_, index) => `줄 ${index}`);
+  wire.note = { result: { text: `${lines.join("\r\n")}\r\n<b>**끝**</b>\r\n\r\n` } };
+  await press("넣기");
+  await inserted(1);
+  expect(wire.requests("notes.read")).toHaveLength(0);
+  await wire.refuse("notes.insert", "internal");
+  const end = within(screen.getByRole("region", { name: "노트의 끝" }));
+  const text = await end.findByText(/줄 29/);
+  expect(text.textContent).toBe(`${lines.slice(11).join("\n")}\n<b>**끝**</b>`);
+  expect(wire.request("notes.read").params).toEqual({ path: NOTE });
+  expect(screen.queryByRole("button", { name: "노트 열기" })).toBeNull();
+  // Asked again and still not known: the note is read anew.
+  wire.note = { result: { text: "stderr ERROR two\n" } };
+  await press("같은 작업 다시 확인");
+  await inserted(2);
+  await wire.refuse("notes.insert", "notes.append_uncertain");
+  expect(await end.findByText("stderr ERROR two")).toBeVisible();
+  expect(wire.requests("notes.read")).toHaveLength(2);
+  // Reading it sends nothing.
+  expect(wire.inserts()).toHaveLength(2);
+});
+
+test("after a lost connection the end is read once there is one again, and a failed read is said", async () => {
+  wire.note = { error: { code: "notes.disabled" } };
+  await openAtNote();
+  await press("넣기");
+  await inserted(1);
+  await act(async () => wire.close());
+  const end = within(await screen.findByRole("region", { name: "노트의 끝" }));
+  expect(end.getByText("연결이 끊겨 노트의 끝을 아직 읽지 못했습니다.")).toBeVisible();
+  await act(async () => wire.connect());
+  expect(await end.findByText(/^노트의 끝을 읽지 못했습니다\. ./)).toBeVisible();
+  expect(wire.inserts()).toHaveLength(1);
+  for (const name of ["같은 작업 다시 확인", "다시 작성"]) expect(screen.getByRole("button", { name })).toBeEnabled();
+});
+
+test("a new note that may have been written is not there yet, and [다시 작성] says where the next one goes", async () => {
+  wire.note = { error: { code: "notes.not_found" } };
+  await openWindow();
+  await wire.show();
+  await press("넣기");
+  await inserted(1);
+  await wire.refuse("notes.insert", "internal");
+  expect(await screen.findByText("‘test 실행 로그.md’ 노트가 아직 없습니다.")).toBeVisible();
+  await press("다시 작성");
+  await looked(2);
+  expect(insertButton()).toBeDisabled();
+  await wire.show({ path: "test 실행 로그 2.md" });
+  expect(screen.getByText("‘test 실행 로그 2.md’를 만들어 넣습니다.")).toBeVisible();
+  expect(screen.queryByRole("region", { name: "노트의 끝" })).toBeNull();
+  expect(field()).toHaveValue(PICKED);
+  await press("넣기");
+  await inserted(2);
+  expect(wire.inserts()[1]!.operationId).not.toBe(wire.inserts()[0]!.operationId);
 });
 
 test("asked again, busy and disabled say nothing of the first request; a refusal after its record does", async () => {

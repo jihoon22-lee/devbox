@@ -86,7 +86,14 @@ export function pickedBlocks(root: HTMLElement, blocks: readonly ReadBlock[], do
   if (!selection || selection.isCollapsed || !selection.rangeCount) return "";
   const range = selection.getRangeAt(0);
   if (!range.intersectsNode(root)) return "";
-  if (!blocks.length) return root.contains(range.commonAncestorContainer) ? selection.toString() : "";
+  if (!blocks.length) {
+    const inside = range.cloneRange();
+    if (!root.contains(range.startContainer)) inside.setStart(root, 0);
+    if (!root.contains(range.endContainer)) inside.setEnd(root, root.childNodes.length);
+    // The selection sets blocks and cells apart, the range has only the letters of the page.
+    const text = root.contains(range.commonAncestorContainer) ? selection.toString() : inside.toString();
+    return text.trim() ? text : "";
+  }
   const starts = new Map(blocks.map(({ at, element }) => [element as Node, at]));
   const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, (node) =>
     node instanceof Text || node instanceof HTMLImageElement ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP,

@@ -1,8 +1,9 @@
 import { Activity, Bot, Folder, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { RpcError } from "../../rpc/client";
+import { RpcError } from "../../rpc/client";
 import { messageText } from "../../rpc/messages";
 import { useRpcQuery } from "../../rpc/query";
+import { useRpcSession } from "../../rpc/RpcProvider";
 import { Dialog } from "../../ui";
 import { useAgentData } from "../agents/AgentData";
 import { stateLabel, toolLabel } from "../agents/model";
@@ -11,6 +12,7 @@ import { useDocuments } from "../documents/store";
 import { resultLabel } from "../runs/runPresentation";
 import { devboxHref, readDevboxLink } from "./devboxLinks";
 import { insertRelated, type Related, useRelatedAsk } from "./linkRelated";
+import { maskedName } from "./maskedName";
 import { noteKey } from "./notePaths";
 import s from "./notes.module.css";
 import { whyNoSubPage } from "./subPage";
@@ -115,9 +117,16 @@ function RelatedList({ onChoose }: { onChoose(item: Related): void }) {
 
 /** [관련 작업 연결] of the note `path`: its press, and the dialog for the document the note was at that moment. */
 export function useLinkRelated(path: string) {
+  const { client } = useRpcSession();
   const [docId, setDocId] = useState<string>();
   const [failure, setFailure] = useState<string>();
   const done = useRef<string>(undefined);
+  /** The item whose name is being masked. A dialog that is closed meanwhile drops it. */
+  const chosen = useRef<{ item: Related }>(undefined);
+  const close = () => {
+    chosen.current = undefined;
+    setDocId(undefined);
+  };
   const ask = () => {
     if (whyNoSubPage(path)) return;
     setFailure(undefined);
@@ -130,18 +139,28 @@ export function useLinkRelated(path: string) {
     useRelatedAsk.setState({ path: undefined });
     ask();
   }, [asked]);
-  const choose = (item: Related) => {
-    if (!docId) return;
-    const reason = insertRelated(docId, item);
+  const choose = async (item: Related) => {
+    if (!docId || chosen.current) return;
+    const own = { item };
+    chosen.current = own;
+    const name = await maskedName(client, item.name).catch((error) =>
+      error instanceof RpcError ? error : new RpcError("internal"),
+    );
+    if (chosen.current !== own) return;
+    chosen.current = undefined;
+    const reason =
+      name instanceof RpcError
+        ? messageText(name.code, name.detail, name.diagnosticId)
+        : insertRelated(docId, { ...item, name });
     setFailure(reason);
     if (reason) return;
     done.current = docId;
-    setDocId(undefined);
+    close();
   };
   const dialog = (
     <Dialog
       open={docId !== undefined}
-      onOpenChange={(open) => !open && setDocId(undefined)}
+      onOpenChange={(open) => !open && close()}
       title="관련 작업 연결"
       width={560}
       onCloseAutoFocus={(event) => {
@@ -153,7 +172,7 @@ export function useLinkRelated(path: string) {
       }}
     >
       {failure && <p role="alert">링크를 넣지 못했습니다. {failure}</p>}
-      <RelatedList onChoose={choose} />
+      <RelatedList onChoose={(item) => void choose(item)} />
     </Dialog>
   );
   return { ask, dialog };

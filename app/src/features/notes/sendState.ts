@@ -148,7 +148,13 @@ export function stepOf(state: SendState, event: SendEvent): SendState {
       return { ...state, step: "looking", asked: undefined, problem };
     }
     case "rewrite":
-      // Not looked at again: should the lost request have been written, the old version makes the daemon refuse the next one.
-      return { ...state, step: "ready", asked: undefined, problem: undefined };
+      // Should the lost request have been written, the old version makes the daemon refuse the next one. A new
+      // note has none: it is looked at again, and its path says whether another one is there by now.
+      return {
+        ...state,
+        step: state.place.kind === "new" ? "looking" : "ready",
+        asked: undefined,
+        problem: undefined,
+      };
   }
 }

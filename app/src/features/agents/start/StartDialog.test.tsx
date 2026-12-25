@@ -345,8 +345,10 @@ test.each<[NoteTaskInfo, string]>([
   if (!note.cut) expect(end).toBeNull();
   else {
     (prompt() as HTMLTextAreaElement).setSelectionRange(0, 0);
+    vi.spyOn(prompt(), "scrollHeight", "get").mockReturnValue(9000);
     await userEvent.click(end!);
     expect(prompt()).toHaveFocus();
+    expect(prompt().scrollTop).toBe(9000);
     expect((prompt() as HTMLTextAreaElement).selectionStart).toBe("첫 줄\n끝 줄".length);
   }
   expect(wire.requests("agents.start")).toHaveLength(0);

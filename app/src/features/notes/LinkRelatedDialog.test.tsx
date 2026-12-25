@@ -53,6 +53,12 @@ beforeEach(() => {
     items: [{ id: "claude", label: "Claude Code", hooks: "claude" }],
   });
   wire.handlers["runtime.runs"] = () => ({ rev: "1", items: [run("a1", "test", 1), run("run-1", "bad", 0)] });
+  wire.handlers["notes.insert_preview"] = ({ text }) => ({
+    text: String(text).replaceAll("hunter2", "[REDACTED]"),
+    masked: 0,
+    path: "노트.md",
+    rev: null,
+  });
 });
 afterEach(() => {
   cleanup();
@@ -79,6 +85,11 @@ async function openDialog(cursor = 2) {
   act(() => view().dispatch({ selection: { anchor: cursor } }));
   await userEvent.click(await button());
   await dialog().findByRole("button", { name: /디스크 고치기/ });
+}
+/** Presses the one of the group, or the one of that name, and waits until its link is in the note. */
+async function choose(of: string, name?: RegExp) {
+  await userEvent.click(group(of).getByRole("button", { name }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 }
 async function takeAway() {
   const leaseId = doc()!.leaseId!;
@@ -111,8 +122,7 @@ test("the link goes to the cursor with its name as text, and one undo takes it a
   act(() =>
     view().dispatch({ changes: { from: 0, insert: "더 " }, selection: { anchor: 4 }, userEvent: "input.type" }),
   );
-  await userEvent.click(group("에이전트 작업").getByRole("button", { name: /a\]\(https/ }));
-  expect(screen.queryByRole("dialog")).toBeNull();
+  await choose("에이전트 작업", /a\]\(https/);
   expect(text()).toBe("더 앞 [a\\](https://x) \\[b](devbox:task/t2)뒤");
   await waitFor(() => expect(view().hasFocus).toBe(true));
   act(() => void undo(view()));
@@ -127,11 +137,69 @@ test("the link goes to the cursor with its name as text, and one undo takes it a
   expect(text()).toBe("더 앞 x뒤");
 });
 
+test("a stored value in a title does not reach the note, and without the masking there is no link", async () => {
+  wire.handlers["agents.list"] = () => ({ rev: "1", items: [task("t1", "디스크 고치기  hunter2")] });
+  await openDialog();
+  const mask = wire.handlers["notes.insert_preview"]!;
+  wire.handlers["notes.insert_preview"] = () => {
+    throw new RpcError("secrets_locked");
+  };
+  await userEvent.click(group("에이전트 작업").getByRole("button"));
+  expect(await dialog().findByRole("alert")).toHaveTextContent(
+    "링크를 넣지 못했습니다. 비밀 값을 아직 열지 못했습니다.",
+  );
+  expect(text()).toBe("앞 뒤");
+  wire.handlers["notes.insert_preview"] = mask;
+  await choose("에이전트 작업");
+  expect(text()).toBe("앞 [디스크 고치기 \\[REDACTED\\]](devbox:task/t1)뒤");
+});
+
+test("two presses are one link, and a dialog closed meanwhile puts none in", async () => {
+  const waiting: (() => void)[] = [];
+  const mask = wire.handlers["notes.insert_preview"]!;
+  wire.handlers["notes.insert_preview"] = (params) =>
+    new Promise((resolve) => waiting.push(() => resolve(mask(params))));
+  const answer = () => act(async () => waiting.splice(0).forEach((resolve) => void resolve()));
+  await openDialog();
+  await userEvent.click(group("프로젝트").getByRole("button"));
+  await userEvent.click(group("실행").getByRole("button"));
+  await waitFor(() => expect(waiting).toHaveLength(1));
+  await userEvent.keyboard("{Escape}");
+  await answer();
+  expect(text()).toBe("앞 뒤");
+  await userEvent.click(await button());
+  await userEvent.dblClick(await dialog().findByRole("button", { name: /^devbox/ }));
+  await waitFor(() => expect(waiting).toHaveLength(1));
+  await answer();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(text()).toBe("앞 [devbox](devbox:project/p1)뒤");
+});
+
+test("a syllable open at the press of the button stands whole in front of the link", async () => {
+  await openNote();
+  const { contentDOM } = view();
+  fireEvent.compositionStart(contentDOM);
+  act(() =>
+    view().dispatch({
+      changes: { from: 2, insert: "하" },
+      selection: { anchor: 3 },
+      userEvent: "input.type.compose",
+    }),
+  );
+  await userEvent.click(await button());
+  await dialog().findByRole("button", { name: /^devbox/ });
+  // The dialog takes the focus, which ends the syllable.
+  fireEvent.compositionEnd(contentDOM);
+  await choose("프로젝트");
+  expect(text()).toBe("앞 하[devbox](devbox:project/p1)뒤");
+  expect(doc()?.text).toBe(text());
+});
+
 test("inside a fence the link goes below it", async () => {
   const fenced = "```\ncode\n```\n";
   wire.docs.write(noteKey(PATH), fenced);
   await openDialog(6);
-  await userEvent.click(group("실행").getByRole("button"));
+  await choose("실행");
   expect(text()).toBe("```\ncode\n```\n\n[test 실행](devbox:run/a1)\n");
 });
 
@@ -141,7 +209,7 @@ test("a list that cannot be read leaves the others", async () => {
   };
   await openDialog();
   expect(await group("실행").findByRole("alert")).toHaveTextContent("예상하지 못한 문제가 생겼습니다.");
-  await userEvent.click(group("프로젝트").getByRole("button"));
+  await choose("프로젝트");
   expect(text()).toBe("앞 [devbox](devbox:project/p1)뒤");
 });
 
@@ -160,7 +228,7 @@ test("a note another window took meanwhile keeps its text, and the reason is sai
   await openDialog();
   await takeAway();
   await userEvent.click(group("프로젝트").getByRole("button"));
-  expect(dialog().getByRole("alert")).toHaveTextContent(
+  expect(await dialog().findByRole("alert")).toHaveTextContent(
     "링크를 넣지 못했습니다. 다른 창에서 편집 중입니다. [여기로 가져오기]를 먼저 누르세요.",
   );
   expect(text()).toBe("앞 뒤");
@@ -186,7 +254,7 @@ test("in the reading view it is off, and the link that was put in opens there wi
   wire.handlers["runtime.get"] = () => ({ rev: "1", run: run("a1", "test", 1) });
   wire.handlers["notes.render"] = () => ({ html: '<p><a href="devbox:run/a1">test 실행</a></p>', mermaid: [] });
   await openDialog();
-  await userEvent.click(group("실행").getByRole("button"));
+  await choose("실행");
   await userEvent.click(screen.getByRole("button", { name: "읽기" }));
   expect(await button()).toBeDisabled();
   expect(await button()).toHaveAttribute("title", "편집이나 원문 보기에서 넣을 수 있습니다.");

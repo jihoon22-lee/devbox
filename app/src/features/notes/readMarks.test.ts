@@ -120,7 +120,14 @@ test("nothing selected, or a selection elsewhere, is nothing", () => {
 });
 
 test("without marks it is the text as it reads", () => {
-  expect(pick("<h1>제목</h1>\n<p>첫 <strong>문단</strong></p>", ["첫 ", 0], ["문단", 1])).toBe("첫 문");
+  const plain = "<h1>제목</h1>\n<p>첫 <strong>문단</strong></p>";
+  expect(pick(plain, ["첫 ", 0], ["문단", 1])).toBe("첫 문");
+  // Three clicks on the last paragraph end behind the page.
+  expect(pick(plain, ["첫 ", 0], ["밖", 0])).toBe("첫 문단");
+  // Only the end of a line.
+  expect(pick(plain, ["제목", 2], ["첫 ", 0])).toBe("");
+  expect(pick(plain, ["문단", 2], ["밖", 0])).toBe("");
+  expect(pick(plain, ["밖", 0], ["밖", 1])).toBe("");
 });
 
 test("an old page is cut out of the text it was drawn from", () => {

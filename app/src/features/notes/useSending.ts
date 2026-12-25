@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { type RpcClient, RpcError } from "../../rpc/client";
 import type { InsertNote, InsertPlace, InsertSource } from "../../rpc/gen/rpc";
 import { useRpcSession } from "../../rpc/RpcProvider";
+import { maskedName } from "./maskedName";
 import {
   agreed,
   canSend,
@@ -20,8 +21,7 @@ import { newNoteFolder } from "./useNoteList";
 const REST_MS = 300;
 /** The limit of a note's title. */
 const TITLE_BYTES = 256;
-/** A place every vault has, for a preview of which only the text counts. */
-const ANYWHERE: InsertPlace = { kind: "new", folder: "", title: "노트", template: null };
+const MASK = "[REDACTED]";
 
 const problemOf = (error: unknown): Problem =>
   error instanceof RpcError
@@ -30,27 +30,28 @@ const problemOf = (error: unknown): Problem =>
 
 const operationId = () => crypto.randomUUID().replaceAll("-", "");
 
-/** Whole characters of `text` that fit a title. */
-function asTitle(text: string): string {
+/**
+ * What fits a title of a masked name. The daemon writes a title into the heading as it is, and a name comes
+ * from others: what would make a link, HTML or code of it is left out, except the brackets of a mask.
+ */
+function asTitle(name: string): string {
   const encoder = new TextEncoder();
   let left = TITLE_BYTES;
   let title = "";
-  for (const character of text.trim()) {
-    left -= encoder.encode(character).length;
+  for (const [part] of name.matchAll(/\[REDACTED\]|[^[\]<\\`]/gu)) {
+    // Right behind a mask these would make a link or the target of one.
+    const next = title.endsWith(MASK) && /[(:]/.test(part) ? ` ${part}` : part;
+    left -= encoder.encode(next).length;
     if (left < 0) break;
-    title += character;
+    title += next;
   }
   return title.trim() || "노트";
 }
 
-/**
- * The title a new note starts with. The name of a run, a file or a task can hold a stored value, and the
- * daemon masks no title: it is masked here as a text, before anybody sees it.
- */
+/** The title a new note starts with. The daemon masks no title, so the name is masked before anybody sees it. */
 async function firstTitle(client: RpcClient, [source]: InsertSource[]): Promise<string> {
   const name = source?.kind === "task" ? source.label : `${source?.label ?? ""} 로그`;
-  const { text } = await client.call("notes.insert_preview", { place: ANYWHERE, text: name, sources: [] });
-  return asTitle(text.replace(/\p{Cc}/gu, " "));
+  return asTitle(await maskedName(client, name));
 }
 
 /**
@@ -176,6 +177,9 @@ export function useSending(parcel: Parcel, onDone: (path: string) => void) {
         const { asked } = now.current;
         if (asked) await insert(asked);
       }),
-    rewrite: () => step({ type: "rewrite" }),
+    rewrite() {
+      step({ type: "rewrite" });
+      if (now.current.step === "looking") void look();
+    },
   };
 }

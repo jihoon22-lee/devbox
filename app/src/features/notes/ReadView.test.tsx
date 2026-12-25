@@ -336,3 +336,18 @@ test("a new task gets the blocks selected in what is read, not what is selected 
   expect(press()).toEqual({ prompt: "처음", truncated: false, note: { title: "a", whole: false } });
   expect(wire.requests("agents.start")).toHaveLength(0);
 });
+
+test("a new task made in the middle of a syllable gets it, and the note keeps it", async () => {
+  await openDrawn();
+  fireEvent.click(screen.getByRole("button", { name: "원문" }));
+  await waitFor(() => expect(editor()).toBeVisible());
+  fireEvent.compositionStart(editor());
+  act(() => viewOf().dispatch({ changes: { from: NOTE.length, insert: "하" }, userEvent: "input.type.compose" }));
+  fireEvent.click(screen.getByRole("button", { name: "에이전트 작업 만들기" }));
+  expect(useAgentsUi.getState().draft?.prompt).toBe(`${NOTE}하`);
+  useAgentsUi.getState().setCreating(false);
+  fireEvent.compositionEnd(editor());
+  await act(() => new Promise((done) => setTimeout(done, 10)));
+  expect(textOf()).toBe(`${NOTE}하`);
+  expect(viewOf().state.doc.toString()).toBe(`${NOTE}하`);
+});
