@@ -85,22 +85,14 @@
   border-color: var(--danger);
 }
 /*
- * The smallest window at 150%. A card is no higher than the list, which `Chat.module.css` makes the container: what is
- * asked scrolls, and the answers stand under it.
+ * The smallest window at 150%. What is asked scrolls in a box, and gets what the rest of its row (`useAround.ts`) leaves
+ * of the list, which `Chat.module.css` makes the container: its end and the answers are in view together. It has two
+ * lines at least. In half a pane the row is higher than the list then, and the list scrolls to the answers.
  */
 @container (height <= 440px) {
-  [data-card="waiting"] .approval {
-    display: flex;
-    flex-direction: column;
-    /* Without the room around the card and its frame. */
-    max-height: calc(100cqh - 4 * var(--space-2) - 3px);
-  }
-  .approval > * {
-    flex: none;
-  }
-  .approval > .asked {
-    flex: 0 1 auto;
-    min-height: 2lh;
+  [data-card="waiting"] .asked {
+    /* Both heights are rounded. */
+    max-height: max(2lh, calc(100cqh - var(--around) - 1px));
     overflow: auto;
   }
   .approval .answers {

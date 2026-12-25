@@ -28,3 +28,15 @@ export async function expectHit(node: Locator, label: string) {
   });
   expect(hit, `${label} can be seen`).toBe(true);
 }
+/** `node` can be scrolled to, and then its upper, middle and lower part take the mouse. */
+export async function expectReach(node: Locator, label: string) {
+  const parts = () =>
+    node.evaluate((element) => {
+      element.scrollIntoView({ block: "nearest", inline: "nearest" });
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return [1, height / 2, height - 1].map((down) =>
+        element.contains(document.elementFromPoint(x + width / 2, y + down)),
+      );
+    });
+  await expect.poll(parts, { message: `${label} can be pressed` }).toEqual([true, true, true]);
+}

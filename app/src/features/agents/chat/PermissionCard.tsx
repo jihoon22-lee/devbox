@@ -9,6 +9,7 @@ import { changeText, cutText, folderText } from "./chatText";
 import type { Feed } from "./feed";
 import { ChatDiff } from "./rows/ChatDiff";
 import { More } from "./rows/Output";
+import { useAround } from "./useAround";
 import { useRow } from "./useFeed";
 import { useSeenEnd } from "./useSeenEnd";
 
@@ -48,6 +49,8 @@ export function PermissionCard({ feed, position }: { feed: Feed; position: numbe
   const [all, setAll] = useState(false);
   const id = useContext(AskedContext);
   const asked = useRef<HTMLDivElement>(null);
+  // First: what is seen depends on the height that this gives.
+  useAround(asked);
   const end = useSeenEnd(asked);
   if (item?.body.kind !== "request" || item.body.ask.type !== "permission") return null;
   const { body } = item;

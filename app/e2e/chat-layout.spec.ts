@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { at, box, expectHit, inside } from "./boxes";
+import { at, box, expectHit, expectReach, inside } from "./boxes";
 import { pressAllow } from "./chatScreen";
 import { startChat, useWords } from "./measure";
 import { expect, type Stack, showScale, test } from "./support";
@@ -117,7 +117,15 @@ test("a conversation keeps its parts in the smallest window and in half a pane",
       await inside(send, chat, "[전송 예약] in half a pane");
       const [field, button] = [await box(composer), await box(send)];
       expect(button.y, "[전송 예약] under the composer").toBeGreaterThanOrEqual(field.y + field.height - 0.5);
-      if (!low) {
+      if (low) {
+        // The list is lower than the card: it scrolls to what does not fit.
+        for (const [lines, draft] of Object.entries({ "one line": "한 줄", "three lines": "한 줄\n두 줄\n세 줄" })) {
+          await composer.fill(draft);
+          for (const name of ["이번만 허용", "거절"])
+            await expectReach(card.getByRole("button", { name, exact: true }), `[${name}] over a draft of ${lines}`);
+        }
+        await composer.fill("");
+      } else {
         const [words, ask] = [await box(chat.getByText(/^답을 기다리는 요청/)), await box(request)];
         expect(ask.y, "[요청 보기] under its words").toBeGreaterThanOrEqual(words.y + words.height - 0.5);
 
