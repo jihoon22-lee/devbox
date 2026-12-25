@@ -4,7 +4,7 @@ import { Button, Menu, StatusDot } from "../../ui";
 import { openItems, rowOpener } from "../../workbench/menus";
 import { rowKey, shortId } from "./overview";
 import s from "./RunsPage.module.css";
-import { dayText, liveRun, runPlace, runStateLabel, runTone, scheduleResultLabel } from "./runPresentation";
+import { dayText, liveRun, runPlace, runStateLabel, runTone, scheduleResultText } from "./runPresentation";
 
 /** What a row's buttons do. One object for the life of the list, so that rows stay memoized. */
 export interface RowHandlers {
@@ -12,6 +12,8 @@ export interface RowHandlers {
   stop(run: Run, undoable: boolean): void;
   restart(run: Run): void;
   edit(row: OverviewRow): void;
+  /** Shows what a personal schedule runs, to be confirmed. */
+  review(row: OverviewRow): void;
   remove(row: OverviewRow): void;
 }
 
@@ -30,7 +32,7 @@ function scheduleTone(row: OverviewRow): { tone: "idle" | "progress" | "ok" | "d
         : result === "succeeded"
           ? "ok"
           : "idle";
-  return { tone, label: scheduleResultLabel[result] };
+  return { tone, label: scheduleResultText(result, row.owner) };
 }
 
 export const DefinitionName = memo(function DefinitionName({
@@ -173,8 +175,14 @@ export const DefinitionActions = memo(function DefinitionActions({
   const run = row.run?.run;
   const live = liveRun(run);
   const primary = live ? "중지" : "시작";
+  const consent = row.schedule?.consent;
   return (
     <div className={s.actions}>
+      {consent === "changed" && (
+        <Button size="sm" aria-label={`${label} 확인하기`} onClick={() => handlers.review(row)}>
+          확인하기
+        </Button>
+      )}
       <Button
         size="sm"
         disabled={busy}
@@ -194,6 +202,7 @@ export const DefinitionActions = memo(function DefinitionActions({
         items={[
           ...(run ? openItems({ kind: "run", id: run.id }) : []),
           { label: "재시작", disabled: !run, onSelect: () => run && handlers.restart(run) },
+          ...(consent ? [{ label: "예약 사용…", afterClose: true, onSelect: () => handlers.review(row) }] : []),
           { label: "수정", afterClose: true, onSelect: () => handlers.edit(row) },
           {
             label: "삭제",

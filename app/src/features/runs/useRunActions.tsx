@@ -21,6 +21,7 @@ import { ownerKey } from "./overview";
 import { ownedBy, ownerOf, projectOf } from "./owner";
 import { requestRunStopUndo } from "./RunStopUndo";
 import { liveRun } from "./runPresentation";
+import { ScheduleReview } from "./ScheduleReview";
 
 /** As long as the app waits for other reads before it gives up. */
 const READ_MS = 5_000;
@@ -79,6 +80,8 @@ export function useRunActions(
   stop(run: Run, undoable?: boolean): void;
   restart(run: Run): void;
   edit(owner: RunOwner, id: string): void;
+  /** Personal schedules alone are confirmed one by one. */
+  review(id: string): void;
   remove(owner: RunOwner, id: string, run?: Run): void;
   containerAction(kind: "start" | "stop" | "restart", row: ContainerInfo): void;
   busy: boolean;
@@ -108,6 +111,7 @@ export function useRunActions(
   const [confirm, setConfirm] = useState<Run>();
   const [editing, setEditing] = useState<Picked>();
   const [deleting, setDeleting] = useState<Picked>();
+  const [reviewing, setReviewing] = useState<string>();
   const reload = () => {
     for (const pacer of pacersOf(qc, ["runtime.overview"])) pacer.now();
   };
@@ -261,6 +265,7 @@ export function useRunActions(
     },
     restart: (run) => void restartRun(run),
     edit: (owner, id) => void pick(owner, id, setEditing),
+    review: setReviewing,
     remove: (owner, id, run) => {
       if (run?.kind === "service" && liveRun(run)) {
         setNotice("실행 중인 서비스는 먼저 중지한 뒤 삭제해 주세요.");
@@ -313,6 +318,9 @@ export function useRunActions(
             onClose={() => setEditing(undefined)}
             onSaved={reload}
           />
+        )}
+        {reviewing !== undefined && (
+          <ScheduleReview key={reviewing} id={reviewing} onClose={() => setReviewing(undefined)} />
         )}
         {deleting && (
           <ConfirmDialog

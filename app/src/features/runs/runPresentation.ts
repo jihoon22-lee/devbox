@@ -1,4 +1,13 @@
-import type { AgentTask, Run, RunFolder, RunState, ScheduleOutcome } from "../../rpc/gen/rpc";
+import type {
+  AgentTask,
+  MissedPolicy,
+  RestartPolicy,
+  Run,
+  RunFolder,
+  RunOwner,
+  RunState,
+  ScheduleOutcome,
+} from "../../rpc/gen/rpc";
 import { shortFolder } from "../../shell/homePath";
 export const liveRun = (run?: Run) => !!run && ["starting", "running", "restarting"].includes(run.state);
 export const runStateLabel: Record<RunState, string> = {
@@ -27,7 +36,7 @@ export function runTone(run?: Run): "idle" | "progress" | "ok" | "danger" {
   return failedRun(run) ? "danger" : "idle";
 }
 
-export const scheduleResultLabel: Record<ScheduleOutcome, string> = {
+const scheduleResultLabel: Record<ScheduleOutcome, string> = {
   claimed: "시작 준비",
   running: "실행 중",
   succeeded: "성공",
@@ -36,6 +45,16 @@ export const scheduleResultLabel: Record<ScheduleOutcome, string> = {
   skippedMissed: "지난 예약 건너뜀",
   skippedTrust: "승인 필요로 건너뜀",
   unknown: "실행 여부를 알 수 없음",
+};
+/** Personal work has nothing to approve: its schedule stops when what it runs changes. */
+export function scheduleResultText(result: ScheduleOutcome, owner: RunOwner): string {
+  return result === "skippedTrust" && owner.kind === "personal" ? "내용이 바뀌어 건너뜀" : scheduleResultLabel[result];
+}
+export const missedLabel: Record<MissedPolicy, string> = { skip: "건너뛰기", runOnce: "한 번 실행" };
+export const restartLabel: Record<RestartPolicy, string> = {
+  no: "재시작 안 함",
+  onFailure: "실패하면 재시작",
+  always: "항상 재시작",
 };
 /** The folder a run started in, in words. Undefined when it is not known. */
 export function runPlace(

@@ -5,6 +5,7 @@ import { KeyValueEditor } from "../../ui/KeyValueEditor";
 import s from "./DefineDialog.module.css";
 import type { DefinitionForm } from "./definition-form";
 import { RunFolderField } from "./RunFolderField";
+import { missedLabel, restartLabel } from "./runPresentation";
 
 export interface FieldsProps {
   form: DefinitionForm;
@@ -115,13 +116,19 @@ export function ScheduleFields({ form, update, definitions }: FieldsProps & { de
           value={form.missed}
           onChange={(event) => update("missed", event.target.value as DefinitionForm["missed"])}
         >
-          <option value="skip">건너뛰기</option>
-          <option value="runOnce">한 번 실행</option>
+          <Options labels={missedLabel} />
         </select>
       </Field>
     </>
   );
 }
+
+const Options = ({ labels }: { labels: Record<string, string> }) =>
+  Object.entries(labels).map(([value, label]) => (
+    <option key={value} value={value}>
+      {label}
+    </option>
+  ));
 
 function ServiceFields({ form, update }: FieldsProps) {
   return (
@@ -131,9 +138,7 @@ function ServiceFields({ form, update }: FieldsProps) {
           value={form.restart}
           onChange={(event) => update("restart", event.target.value as DefinitionForm["restart"])}
         >
-          <option value="no">재시작 안 함</option>
-          <option value="onFailure">실패하면 재시작</option>
-          <option value="always">항상 재시작</option>
+          <Options labels={restartLabel} />
         </select>
       </Field>
       <Field label="포트">

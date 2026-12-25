@@ -3,7 +3,7 @@ import { messageFor } from "../../rpc/messages";
 import { shortFolder } from "../../shell/homePath";
 import { projectOf } from "./owner";
 import type { PinOwner } from "./pinnedSources";
-import { clockText, dayText, liveRun, resultLabel, runStateLabel, scheduleResultLabel } from "./runPresentation";
+import { clockText, dayText, liveRun, resultLabel, runStateLabel, scheduleResultText } from "./runPresentation";
 
 export const ownerKey = (owner: RunOwner): PinOwner => (owner.kind === "project" ? `project:${owner.id}` : owner.kind);
 
@@ -138,12 +138,15 @@ export function scheduleLine(row: OverviewRow, owner?: string, reason?: Unavaila
   const schedule = row.schedule!;
   const result = schedule.last?.result;
   const last = [
-    result ? `최근 ${scheduleResultLabel[result]}` : "최근 없음",
+    result ? `최근 ${scheduleResultText(result, row.owner)}` : "최근 없음",
     result === "unknown" && "저절로 다시 실행하지 않습니다.",
   ]
     .filter(Boolean)
     .join(" · ");
   const head = [owner, sourceText(row), `작업 ${schedule.task}`];
+  // Only a personal schedule says whether it is used.
+  if (schedule.consent === "off") return [...head, "사용 안 함"].filter(Boolean).join(" · ");
+  if (schedule.consent === "changed") return [...head, "내용이 바뀌어 실행하지 않음", last].filter(Boolean).join(" · ");
   const next = shownNext(row, reason);
   // The scheduler has no deadline on the folder: a slow one still runs when it answers.
   const tail =

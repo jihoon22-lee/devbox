@@ -8,6 +8,7 @@ import s from "./DefineDialog.module.css";
 import { ExecutionFields, Field, ScheduleFields } from "./DefineFields";
 import { buildChecked, type DefinitionForm, initialDefinitionForm, upsertDefinition } from "./definition-form";
 import { ownedBy } from "./owner";
+import { ScheduleReview } from "./ScheduleReview";
 
 export function DefineDialog({
   owner,
@@ -33,6 +34,7 @@ export function DefineDialog({
   const [identityLocked, setIdentityLocked] = useState(Boolean(definition));
   const [validation, setValidation] = useState("");
   const [savedNotice, setSavedNotice] = useState(false);
+  const [reviewing, setReviewing] = useState<string>();
   const locked = useRef(false);
   const mutation = useRpcMutation("runtime.define");
   const listed = { ...ownedBy(owner), cursor: null };
@@ -75,6 +77,8 @@ export function DefineDialog({
           qc.setQueryData<DefinitionList>(queryKey, (old) => upsertDefinition(old, saved));
           void qc.invalidateQueries({ queryKey });
           onSaved?.(saved);
+          // Saving alone runs nothing: the user goes on to confirm what the schedule does.
+          if (personal && def.kind === "schedule") setReviewing(def.id);
         },
         onError: (err) => {
           if (!editing && err.code !== "connection_lost") setIdentityLocked(false);
@@ -85,6 +89,7 @@ export function DefineDialog({
       },
     );
   };
+  if (reviewing !== undefined) return <ScheduleReview id={reviewing} onClose={onClose} />;
   const error = mutation.error ? messageFor(mutation.error.code, mutation.error.detail) : null;
   return (
     <Dialog

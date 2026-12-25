@@ -110,6 +110,7 @@ export function RunsRoute() {
         latest.current.actions.restart(run);
       },
       edit: (row) => latest.current.actions.edit(row.owner, row.id),
+      review: (row) => latest.current.actions.review(row.id),
       remove: (row) => latest.current.actions.remove(row.owner, row.id, row.run?.run),
     }),
     [],

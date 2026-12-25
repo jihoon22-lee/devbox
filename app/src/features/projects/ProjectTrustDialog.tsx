@@ -3,7 +3,7 @@ import type { Methods } from "../../rpc/gen/rpc";
 import { Button, Dialog } from "../../ui";
 import s from "./ProjectTrust.module.css";
 import { RunTrustDefinitions } from "./RunTrustDefinitions";
-import { visibleTrustText } from "./visibleTrustText";
+import { visibleTrustNote, visibleTrustText } from "./visibleTrustText";
 
 type Preview = Methods["projects.trust_preview"]["result"];
 export function ProjectTrustDialog({
@@ -50,11 +50,7 @@ export function ProjectTrustDialog({
       {pending && <p role="status">명령 설정을 확인하는 중…</p>}
       {preview && config && (
         <div className={s.preview}>
-          <p>
-            {
-              "방향 제어 문자 등 보이지 않는 제어 문자는 \u005cuXXXX로, 역슬래시는 \u005c\u005c로 표시합니다. 실행할 원문은 바뀌지 않습니다."
-            }
-          </p>
+          <p>{visibleTrustNote}</p>
           <dl className={s.paths}>
             <dt>프로젝트</dt>
             <dd>{visibleTrustText(preview.projectName)}</dd>
