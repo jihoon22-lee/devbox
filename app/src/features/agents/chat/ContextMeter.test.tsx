@@ -68,7 +68,7 @@ test("without a limit there is a number and no bar", async () => {
 
 test.each([null, use(null, null), use(null, 258_000)])("what was not told is not a number: %j", async (context) => {
   const chat = await mount({ context });
-  expect(chat.view.container).toHaveTextContent(/^문맥 다음 답변 뒤 표시$/);
+  expect(chat.view.container).toHaveTextContent(/^문맥: 다음 답변 뒤 표시$/);
   expect(screen.queryByRole("meter")).toBeNull();
 });
 
@@ -84,7 +84,7 @@ test("the_accumulated_tokens_are_not_the_context", async () => {
     context: null,
     tokens: { input: 900_000, output: 0, cacheRead: 0, cacheWrite: 0 },
   });
-  expect(chat.view.container).toHaveTextContent(/^문맥 다음 답변 뒤 표시$/);
+  expect(chat.view.container).toHaveTextContent(/^문맥: 다음 답변 뒤 표시$/);
 });
 
 test.each<[string, Partial<ChatConversation>, AgentTask?]>([

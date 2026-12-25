@@ -82,10 +82,12 @@
   border-radius: var(--radius-md);
   background: var(--bg-1);
 }
+/* In the middle: at the right side it would lie on the buttons of a code block. */
 .end {
   position: absolute;
-  right: var(--space-4);
+  left: 50%;
   bottom: var(--space-3);
+  transform: translateX(-50%);
   box-shadow: var(--shadow-1);
 }
 /* Wider than its text on both sides, so that the frame of a focus covers no letter. */
@@ -202,7 +204,8 @@
   text-overflow: ellipsis;
 }
 .head > .about,
-.head > .path {
+.head > .path,
+.head > .command {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
 }

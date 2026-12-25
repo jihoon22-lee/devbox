@@ -31,7 +31,7 @@ function useContextPart(feed: Feed) {
 
 /** How full the context is, as far as the tool told. A bar only where the limit is known. */
 function Meter({ used, size }: { used: number | null; size: number | null }) {
-  if (used === null) return <span>문맥 다음 답변 뒤 표시</span>;
+  if (used === null) return <span>문맥: 다음 답변 뒤 표시</span>;
   if (!size) return <span>{`문맥 ${tokensText(used)}`}</span>;
   const all = `문맥 ${size.toLocaleString("ko-KR")} 토큰 가운데 ${used.toLocaleString("ko-KR")}`;
   return (
