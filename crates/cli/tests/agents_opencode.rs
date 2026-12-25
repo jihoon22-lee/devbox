@@ -24,12 +24,10 @@ fn fixture() -> TestDaemon {
         devbox_terminal::TMUX_CONF,
     )
     .expect("tmux config");
-    let tool = d.home.path().join("fake-opencode.sh");
-    std::fs::write(&tool, FAKE_OPENCODE).expect("owned fake tool");
-    let command = format!(
-        "bash {}",
-        devbox_core::sh_quote(tool.to_str().expect("path"))
-    );
+    // The help probe is only for a direct executable, never a shell wrapper.
+    let tool = d.home.path().join("opencode");
+    devbox_test_support::write_executable(&tool, FAKE_OPENCODE);
+    let command = devbox_core::sh_quote(tool.to_str().expect("path"));
     d.write_config(&format!(
         "[[agents.profiles]]\nid='oc'\nlabel='opencode fixture'\ncommand={}\nhooks='opencode'\n",
         serde_json::to_string(&command).expect("TOML quoted string")
