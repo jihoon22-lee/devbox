@@ -25,8 +25,8 @@ use ts_rs::TS;
 pub(super) const DAILY_DELETE: bool = true;
 /// What can be chosen.
 const DAYS: [u32; 3] = [30, 90, 180];
-const HOUR_MS: i64 = 60 * 60 * 1000;
-const DAY_MS: i64 = 24 * HOUR_MS;
+pub(crate) const HOUR_MS: i64 = 60 * 60 * 1000;
+pub(crate) const DAY_MS: i64 = 24 * HOUR_MS;
 /// A longer time since the last deletion can be a clock that is ahead.
 const LONG_MS: i64 = 7 * DAY_MS;
 /// How long the old tasks stay then. A PC that is seldom on is not on for a day.
@@ -151,16 +151,17 @@ impl From<KeptReason> for Spared {
     }
 }
 
-/// Why the clock may be wrong, and how long old tasks stay for that although it is time. If it is
+/// Why the clock may be wrong, and how long what is old stays for that although it is time. For
+/// what is done once a day, last at `ran_ms`: old past tasks and unused images. If the clock is
 /// ahead and is corrected within that time, `ran_ms` lies ahead at the next look and nothing went.
 ///
-/// A task whose closing time lies ahead stops only the first deletion: it would do so every day
-/// until then, and it never counts as old itself.
-pub(super) fn doubt(ran_ms: i64, now_ms: i64, closed_ahead: bool) -> Option<(&'static str, i64)> {
+/// A stored time that lies ahead, such as when a task was closed, stops only the first deletion: it
+/// would do so every day until then, and it never counts as old itself.
+pub(crate) fn doubt(ran_ms: i64, now_ms: i64, ahead: bool) -> Option<(&'static str, i64)> {
     if ran_ms > now_ms {
         Some(("the last time lies ahead", DAY_MS))
     } else if ran_ms <= 0 {
-        closed_ahead.then_some(("a closing time lies ahead", DAY_MS))
+        ahead.then_some(("a stored time lies ahead", DAY_MS))
     } else {
         (now_ms - ran_ms > LONG_MS).then_some(("the last time is long ago", SHORT_MS))
     }

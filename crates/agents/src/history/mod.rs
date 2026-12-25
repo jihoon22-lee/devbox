@@ -11,6 +11,7 @@ mod upkeep;
 
 pub use delete::{DeleteHistory, DeletedHistory, DeletedIds, GetDeleted, KeptHistory, KeptReason};
 pub(crate) use index::HistoryIndex;
+pub(crate) use keep::{DAY_MS, HOUR_MS, doubt};
 pub use keep::{GetKeep, HistoryKeep, SetKeep};
 
 use crate::{

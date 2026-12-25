@@ -317,7 +317,7 @@ async fn a_task_closed_while_the_clock_was_behind_stays() {
 fn the_log_says_which_time_is_in_doubt() {
     let now = 100 * DAY;
     let ahead = Some(("the last time lies ahead", DAY));
-    let closing = Some(("a closing time lies ahead", DAY));
+    let closing = Some(("a stored time lies ahead", DAY));
     let long = Some(("the last time is long ago", 3 * HOUR));
     for (ran, closed_ahead, why) in [
         (now + 1, false, ahead),

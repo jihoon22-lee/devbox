@@ -15,6 +15,7 @@ mod compact;
 mod conversation;
 pub mod fault;
 pub mod idle;
+mod image_folder;
 pub(crate) mod images;
 pub(crate) mod launch;
 pub mod live;
@@ -80,6 +81,7 @@ pub(crate) struct Chats {
     restless: Mutex<HashSet<String>>,
     /// Held while files or rows of images change (see `images`).
     pub(crate) images: tokio::sync::Mutex<()>,
+    image_reads: images::Reads,
 }
 
 /// Only a conversation that is not closed takes instructions and what belongs to them.
@@ -234,6 +236,8 @@ mod command_tests;
 mod compact_tests;
 #[cfg(test)]
 mod idle_tests;
+#[cfg(test)]
+mod images_safety_tests;
 #[cfg(test)]
 mod images_tests;
 #[cfg(test)]

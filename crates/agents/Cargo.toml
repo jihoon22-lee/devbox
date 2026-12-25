@@ -34,7 +34,7 @@ tokio-util.workspace = true
 uuid.workspace = true
 tempfile.workspace = true
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.30", features = ["signal", "process", "fs"] }
+nix = { version = "0.30", features = ["signal", "process", "fs", "dir"] }
 [dev-dependencies]
 devbox-test-support.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

@@ -9,27 +9,27 @@
 //! `Chats::images` is held while files and rows of images change. A deletion takes it to remove
 //! the folder of its task, so that no late piece brings the folder back.
 
-use super::{submit::Refusal, takes_input};
+use super::{image_folder::Folder, submit::Refusal, takes_input};
 use crate::{
     create::is_task_id,
+    history::{DAY_MS, HOUR_MS, doubt},
     model::{AgentTask, AgentsError},
-    prepare::{no_symlink_ancestors, private_dir},
     service::{AgentsService, Result, now_ms},
     store,
 };
-use data_encoding::{BASE64, HEXLOWER};
+use data_encoding::BASE64;
 use devbox_core::Paths;
 use devbox_protocol::{Done, Fail, Internal};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
-    fs::{self, File, OpenOptions},
-    io::{self, ErrorKind, Read, Write},
-    os::unix::fs::OpenOptionsExt,
-    path::{Path, PathBuf},
+    fs::File,
+    io,
+    path::PathBuf,
+    sync::Arc,
 };
+use tokio::sync::Semaphore;
 use ts_rs::TS;
 
 /// One image, and all images of an instruction together.
@@ -39,10 +39,10 @@ pub(super) const IMAGE_COUNT: usize = 8;
 /// One piece, before base64.
 pub(super) const PIECE_BYTES: usize = 512 * 1024;
 const NAME_CHARS: usize = 120;
-/// How long an image waits for its instruction.
-const UNUSED_MS: i64 = 7 * 24 * 60 * 60 * 1000;
-/// Behind the name of an image that is not whole.
-const PART: &str = ".part";
+/// How long an image waits for its instruction, and a file for the row of its image.
+const UNUSED_MS: i64 = 7 * DAY_MS;
+/// Whole images that are read for the app at the same time.
+const READS: usize = 2;
 
 /// What an image starts with, `?` for any byte. Its name and what a browser calls it say nothing.
 const KINDS: [(&str, &[u8]); 5] = [
@@ -127,13 +127,26 @@ impl From<ImageRefusal> for AgentsError {
     }
 }
 
+/// Each of them is held twice for a moment: as it is, and in base64.
+pub(crate) struct Reads(pub(super) Arc<Semaphore>);
+
+impl Default for Reads {
+    fn default() -> Self {
+        Self(Arc::new(Semaphore::new(READS)))
+    }
+}
+
 /// Both IDs have to be of the shape that [`checked_ids`] asks for.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "for the tool that takes a path")
+)]
 pub(crate) fn image_path(paths: &Paths, task: &str, image: &str) -> PathBuf {
     let folder = paths.data_dir.join("agents").join(task);
     folder.join("images").join(image)
 }
 
-fn is_image_id(text: &str) -> bool {
+pub(super) fn is_image_id(text: &str) -> bool {
     // Other ways to write a UUID would give one image several files.
     uuid::Uuid::try_parse(text).is_ok_and(|id| id.to_string() == text)
 }
@@ -152,7 +165,7 @@ fn fits(signature: &[u8], head: &[u8]) -> bool {
     pairs.all(|(wanted, byte)| *wanted == b'?' || wanted == byte)
 }
 
-fn kind(bytes: &[u8]) -> Option<&'static str> {
+pub(super) fn kind(bytes: &[u8]) -> Option<&'static str> {
     let is =
         |(_, signature): &&(&str, &[u8])| bytes.len() >= signature.len() && fits(signature, bytes);
     KINDS.iter().find(is).map(|(mime, _)| *mime)
@@ -278,113 +291,10 @@ fn settled<T>(
     }
 }
 
-/// Opens a file that Devbox keeps. A link in its place is not followed.
-fn open(options: &mut OpenOptions, path: &Path) -> io::Result<File> {
-    let file = options
-        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
-        .open(path)?;
-    if file.metadata()?.is_file() {
-        Ok(file)
-    } else {
-        Err(io::Error::other("not a file"))
-    }
-}
-
-fn folder_of(file: &Path) -> io::Result<&Path> {
-    file.parent()
-        .ok_or_else(|| io::Error::other("no folder of images"))
-}
-
-/// Adds a piece to `part` if it goes on where that ends. The length of the file then, or as an
-/// error the length it has, with nothing written.
-fn add(part: &Path, p: &AttachPiece, bytes: &[u8]) -> io::Result<std::result::Result<u64, u64>> {
-    private_dir(folder_of(part)?)?;
-    let received = match fs::symlink_metadata(part) {
-        Ok(found) if found.is_file() => found.len(),
-        Ok(_) => return Err(io::Error::other("not a file")),
-        Err(error) if error.kind() == ErrorKind::NotFound => 0,
-        Err(error) => return Err(error),
-    };
-    // Whole, but the daemon ended before it was checked: the app has no piece left to go on with.
-    if received >= p.size {
-        return Ok(Ok(received));
-    }
-    if received != p.offset {
-        return Ok(Err(received));
-    }
-    let mut options = OpenOptions::new();
-    let mut file = open(options.append(true).create(true).mode(0o600), part)?;
-    file.write_all(bytes)?;
-    Ok(Ok(received + bytes.len() as u64))
-}
-
-/// The bytes of an image that is not longer than one can be.
-fn read(file: &File) -> io::Result<Vec<u8>> {
-    let mut bytes = vec![];
-    file.take(IMAGE_BYTES + 1).read_to_end(&mut bytes)?;
-    Ok(bytes)
-}
-
-/// Gives a whole `part` its own name and says its kind. A wrong one keeps its name.
-fn finish(
-    part: &Path,
-    image: &Path,
-    p: &AttachPiece,
-) -> io::Result<std::result::Result<&'static str, ImageRefusal>> {
-    let file = open(OpenOptions::new().read(true), part)?;
-    let bytes = read(&file)?;
-    if bytes.len() as u64 != p.size || HEXLOWER.encode(&Sha256::digest(&bytes)) != p.sha256 {
-        return Ok(Err(ImageRefusal::Hash));
-    }
-    let Some(mime) = kind(&bytes) else {
-        return Ok(Err(ImageRefusal::Type));
-    };
-    file.sync_all()?;
-    fs::rename(part, image)?;
-    Ok(Ok(mime))
-}
-
-/// Removes files of images from their folder. What stays has no row, so `hourly` finds it again.
-fn remove(files: &[PathBuf], image: &str) {
-    for file in files {
-        let removed = folder_of(file)
-            .and_then(no_symlink_ancestors)
-            .and_then(|()| fs::remove_file(file));
-        if let Err(error) = removed
-            && error.kind() != ErrorKind::NotFound
-        {
-            tracing::warn!(%image, kind = ?error.kind(), "file of an image was not removed");
-        }
-    }
-}
-
-/// Removes the files in a folder of images that no row names. A name that Devbox does not give
-/// stays.
-fn sweep(folder: &Path, named: &HashSet<String>) -> io::Result<()> {
-    let entries = match fs::read_dir(folder) {
-        // Most conversations have none.
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        entries => entries?,
-    };
-    no_symlink_ancestors(folder)?;
-    for entry in entries {
-        let entry = entry?;
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        let image = name.strip_suffix(PART).unwrap_or(name);
-        if is_image_id(image) && !named.contains(image) {
-            remove(&[entry.path()], image);
-        }
-    }
-    Ok(())
-}
-
 impl AgentsService {
-    fn image_files(&self, task: &str, image: &str) -> [PathBuf; 2] {
-        let part = format!("{image}{PART}");
-        [image, &part].map(|name| image_path(&self.paths, task, name))
+    /// What Devbox keeps of the task in files. The ID has to be of the shape of one.
+    fn own_folder(&self, task: &str) -> PathBuf {
+        self.paths.data_dir.join("agents").join(task)
     }
 
     /// Takes one piece of an image. The same request again is answered with what is there.
@@ -401,57 +311,62 @@ impl AgentsService {
                 done: Some(done),
             });
         }
+        if new && p.offset != 0 {
+            return Err(AgentsError::ImageOffset { received: 0 }.into());
+        }
         // The preparation of a task makes its folder and takes no folder that is there, so an
         // image never makes it first.
-        let own = self.paths.data_dir.join("agents").join(&p.id);
-        let prepared = tokio::fs::symlink_metadata(own).await;
-        if !prepared.is_ok_and(|folder| folder.is_dir()) {
+        let own = self.own_folder(&p.id);
+        let made = tokio::task::spawn_blocking(move || Folder::make(&own)).await;
+        let made = made.internal("folder of images")?;
+        let Some(folder) = made.internal("folder of images")? else {
             let state = serde_json::to_value(task.state).internal("state of a task")?;
             let state = state.as_str().unwrap_or_default().to_owned();
             return Err(AgentsError::BadState { state }.into());
-        }
+        };
         if new {
-            if p.offset != 0 {
-                return Err(AgentsError::ImageOffset { received: 0 }.into());
-            }
             let asked = p.clone();
             let write = self.db.write_checked(move |tx| settled(begin(tx, &asked)));
             write.await.internal("store image")?.map_err(Fail::Domain)?;
         }
-        let [_, part] = self.image_files(&p.id, &p.image);
         let piece = p.clone();
-        let added = tokio::task::spawn_blocking(move || add(&part, &piece, &bytes))
-            .await
+        let (folder, added) = tokio::task::spawn_blocking(move || {
+            let added = folder.add(&piece, &bytes);
+            (folder, added)
+        })
+        .await
+        .internal("add to image")?;
+        let received = added
             .internal("add to image")?
-            .internal("add to image")?;
-        let received = added.map_err(|received| AgentsError::ImageOffset { received })?;
+            .map_err(|received| AgentsError::ImageOffset { received })?;
         if received < p.size {
             return Ok(AttachState {
                 received,
                 done: None,
             });
         }
-        let done = Some(self.finish_image(p).await?);
+        let done = Some(self.finish_image(folder, p).await?);
         Ok(AttachState { received, done })
     }
 
     /// Checks an image of which all bytes are there. Nothing is left of a wrong one.
-    async fn finish_image(&self, p: AttachPiece) -> Result<ChatImage> {
-        let files = self.image_files(&p.id, &p.image);
-        let ([image, part], piece) = (files.clone(), p.clone());
-        let finished = tokio::task::spawn_blocking(move || finish(&part, &image, &piece))
-            .await
-            .internal("check image")?
-            .internal("check image")?;
+    async fn finish_image(&self, folder: Folder, p: AttachPiece) -> Result<ChatImage> {
+        let piece = p.clone();
+        let (folder, finished) = tokio::task::spawn_blocking(move || {
+            let finished = folder.finish(&piece, File::sync_all);
+            (folder, finished)
+        })
+        .await
+        .internal("check image")?;
         let id = p.image.clone();
-        let mime = match finished {
+        let mime = match finished.internal("check image")? {
             Ok(mime) => mime,
             Err(reason) => {
                 let write = self
                     .db
                     .write(move |tx| tx.execute("DELETE FROM agents_images WHERE id=?1", [id]));
                 write.await.internal("forget image")?;
-                remove(&files, &p.image);
+                folder.remove(&p.image);
                 return Err(AgentsError::from(reason).into());
             }
         };
@@ -462,7 +377,7 @@ impl AgentsService {
         let (stored, _) = write.await.internal("store image")?;
         if stored == 0 {
             // The record of its task was deleted meanwhile.
-            remove(&files, &p.image);
+            folder.remove(&p.image);
             return Err(AgentsError::NotFound { id: p.id }.into());
         }
         tracing::debug!(image = %p.image, size = p.size, "image kept");
@@ -485,17 +400,21 @@ impl AgentsService {
         let row = read_row.await.internal("read image")?;
         let row = row.filter(|row| row.task == p.id);
         let image = row.and_then(|row| row.done(&p.image)).ok_or_else(missing)?;
-        let file = image_path(&self.paths, &p.id, &p.image);
-        let read_file = tokio::task::spawn_blocking(move || {
-            no_symlink_ancestors(folder_of(&file)?)?;
-            let bytes = read(&open(OpenOptions::new().read(true), &file)?)?;
-            Ok::<_, io::Error>((bytes.len() as u64, BASE64.encode(&bytes)))
+        let reads = self.chats.image_reads.0.clone();
+        let one = reads.acquire_owned().await.internal("read image")?;
+        let (own, id) = (self.own_folder(&p.id), p.image.clone());
+        let read = tokio::task::spawn_blocking(move || {
+            // Until the end of the work, which goes on when the request is given up.
+            let _one = one;
+            let Some(folder) = Folder::open(&own)? else {
+                return Ok(None);
+            };
+            let bytes = folder.read(&id)?;
+            Ok::<_, io::Error>(bytes.map(|bytes| (bytes.len() as u64, BASE64.encode(&bytes))))
         });
-        match read_file.await.internal("read image")? {
-            Ok((size, data)) if size == image.size => Ok(AttachmentData { image, data }),
-            Ok(_) => Err(missing().into()),
-            Err(error) if error.kind() == ErrorKind::NotFound => Err(missing().into()),
-            Err(error) => Err(error).internal("read image"),
+        match read.await.internal("read image")?.internal("read image")? {
+            Some((size, data)) if size == image.size => Ok(AttachmentData { image, data }),
+            _ => Err(missing().into()),
         }
     }
 
@@ -513,7 +432,7 @@ impl AgentsService {
         let rev = match write.await.internal("remove image")? {
             Ok(((), rev)) => {
                 // After the row: a file without one is found again.
-                remove(&self.image_files(&p.id, &p.image), &p.image);
+                self.remove_files(vec![(p.id, p.image)]).await?;
                 rev
             }
             Err(()) => self.db.rev(),
@@ -523,17 +442,76 @@ impl AgentsService {
         })
     }
 
-    /// Removes the images that waited a week for their instruction, and every file of an image
-    /// that has no row. Folders of tasks that are not in the database stay as they are.
+    /// Removes the files of images whose rows are gone. `images` are tasks and their images.
+    async fn remove_files(&self, images: Vec<(String, String)>) -> Result<()> {
+        let agents = self.paths.data_dir.join("agents");
+        let removed = tokio::task::spawn_blocking(move || {
+            let known = |(task, image): &(String, String)| checked_ids(task, image).is_ok();
+            for (task, image) in images.into_iter().filter(known) {
+                match Folder::open(&agents.join(task)) {
+                    Ok(Some(folder)) => folder.remove(&image),
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::warn!(%image, kind = ?error.kind(), "file of an image was not removed");
+                    }
+                }
+            }
+        });
+        removed.await.internal("remove files of images")
+    }
+
+    /// Once a day: removes the images that waited a week for their instruction, and the files of
+    /// images that have no row and are a week old. Not while the clock is in [`doubt`]. Folders of
+    /// tasks that are not in the database stay as they are.
     pub(crate) async fn remove_unused_images(&self, now_ms: i64) -> Result<()> {
         let _images = self.chats.images.lock().await;
-        let write = self.db.write_checked(move |tx| {
-            let sql = "DELETE FROM agents_images WHERE used=0 AND at_ms<=?1";
-            let removed = tx.execute(sql, [now_ms - UNUSED_MS])?;
-            Ok(if removed == 0 { Err(()) } else { Ok(removed) })
+        let due = self.db.read(move |tx| {
+            let last = "SELECT ran_ms FROM agents_images_upkeep";
+            let last = tx.query_row(last, [], |row| row.get(0)).optional()?;
+            let ran_ms: i64 = last.unwrap_or(0);
+            if (0..DAY_MS).contains(&(now_ms - ran_ms)) {
+                return Ok(None);
+            }
+            let ahead = "SELECT EXISTS(SELECT 1 FROM agents_images WHERE at_ms>?1)";
+            let ahead = tx.query_row(ahead, [now_ms], |row| row.get(0))?;
+            Ok(Some(doubt(ran_ms, now_ms, ahead)))
         });
-        if let Ok((count, _)) = write.await.internal("forget unused images")? {
-            tracing::info!(count, "unused images were removed");
+        let Some(doubt) = due.await.internal("read when images were looked through")? else {
+            return Ok(());
+        };
+        let mut ran_ms = now_ms;
+        if let Some((why, wait_ms)) = doubt {
+            tracing::warn!(why, hours = wait_ms / HOUR_MS, "unused images stay for now");
+            // A time after which it is due again when the wait is over.
+            ran_ms = now_ms - DAY_MS + wait_ms;
+        } else {
+            self.remove_unused_before(now_ms - UNUSED_MS).await?;
+        }
+        let write = self.db.write(move |tx| {
+            let sql = "INSERT INTO agents_images_upkeep(one,ran_ms) VALUES(1,?1) ON CONFLICT(one) DO UPDATE SET ran_ms=excluded.ran_ms";
+            tx.execute(sql, [ran_ms])
+        });
+        write
+            .await
+            .internal("note that images were looked through")?;
+        Ok(())
+    }
+
+    async fn remove_unused_before(&self, limit_ms: i64) -> Result<()> {
+        let write = self.db.write_checked(move |tx| {
+            let sql = "DELETE FROM agents_images WHERE used=0 AND at_ms<=?1 RETURNING chat,id";
+            let mut statement = tx.prepare(sql)?;
+            let removed = statement.query_map([limit_ms], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            let removed: Vec<_> = removed.collect::<rusqlite::Result<_>>()?;
+            Ok(if removed.is_empty() {
+                Err(())
+            } else {
+                Ok(removed)
+            })
+        });
+        if let Ok((removed, _)) = write.await.internal("forget unused images")? {
+            tracing::info!(count = removed.len(), "unused images were removed");
+            self.remove_files(removed).await?;
         }
         let named = self.db.read(|tx| {
             let mut named: HashMap<String, HashSet<String>> = HashMap::new();
@@ -549,13 +527,17 @@ impl AgentsService {
         });
         let named = named.await.internal("read images")?;
         let agents = self.paths.data_dir.join("agents");
-        let swept = tokio::task::spawn_blocking(move || {
+        let looked = tokio::task::spawn_blocking(move || {
             for (task, images) in named.iter().filter(|(task, _)| is_task_id(task)) {
-                if let Err(error) = sweep(&agents.join(task).join("images"), images) {
+                let folder = Folder::open(&agents.join(task));
+                let looked = folder.and_then(|folder| {
+                    folder.map_or(Ok(()), |folder| folder.remove_unnamed(images, limit_ms))
+                });
+                if let Err(error) = looked {
                     tracing::warn!(agent = %task, kind = ?error.kind(), "images were not looked through");
                 }
             }
         });
-        swept.await.internal("look for files of images")
+        looked.await.internal("look for files of images")
     }
 }

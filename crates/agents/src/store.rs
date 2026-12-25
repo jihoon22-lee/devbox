@@ -78,6 +78,7 @@ CREATE TABLE agents_images (
   size INTEGER NOT NULL, sha256 TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0,
   at_ms INTEGER NOT NULL) WITHOUT ROWID;
 CREATE INDEX agents_images_chat ON agents_images(chat);
+CREATE TABLE agents_images_upkeep (one INTEGER PRIMARY KEY CHECK (one = 1), ran_ms INTEGER NOT NULL);
 CREATE TABLE agents_keep (one INTEGER PRIMARY KEY CHECK (one = 1), days INTEGER, ran_ms INTEGER NOT NULL);";
 
 pub fn put(tx: &Transaction<'_>, task: &AgentTask) -> rusqlite::Result<()> {

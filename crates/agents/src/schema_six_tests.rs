@@ -120,9 +120,9 @@ fn the_sixth_schema_keeps_every_row() {
     assert_eq!(
         count(
             &db,
-            "SELECT count(*) FROM sqlite_master WHERE name IN ('agents_items_turn','agents_presets','agents_deleted','agents_deleted_project','agents_images','agents_images_chat','agents_keep')"
+            "SELECT count(*) FROM sqlite_master WHERE name IN ('agents_items_turn','agents_presets','agents_deleted','agents_deleted_project','agents_images','agents_images_chat','agents_images_upkeep','agents_keep')"
         ),
-        7
+        8
     );
     assert_eq!(
         count(

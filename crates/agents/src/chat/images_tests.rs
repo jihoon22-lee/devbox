@@ -3,8 +3,8 @@
 use super::images::*;
 use super::test_fixture::Fixture;
 use crate::{
-    AgentsError, AgentsService, DeleteHistory, create::new_id, prepare::private_dir,
-    service::now_ms, state::AgentState,
+    AgentsError, AgentsService, create::new_id, prepare::private_dir, service::now_ms,
+    state::AgentState,
 };
 use data_encoding::{BASE64, HEXLOWER};
 use devbox_protocol::Fail;
@@ -12,39 +12,45 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     os::unix::fs::{PermissionsExt, symlink},
-    path::PathBuf,
-    time::Duration,
+    path::{Path, PathBuf},
+    time::{Duration, UNIX_EPOCH},
 };
 
-type Outcome<T> = Result<T, Fail<AgentsError>>;
+pub(super) type Outcome<T> = Result<T, Fail<AgentsError>>;
 type Change = fn(&mut AttachPiece);
-const DAY: i64 = 24 * 3_600_000;
+pub(super) const DAY: i64 = 24 * 3_600_000;
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 
-fn folder(f: &Fixture, task: &str) -> PathBuf {
+pub(super) fn folder(f: &Fixture, task: &str) -> PathBuf {
     f.svc.paths.data_dir.join("agents").join(task)
 }
 
 /// An idle conversation with the folder that its preparation made.
-async fn conversation(f: &Fixture) -> String {
+pub(super) async fn conversation(f: &Fixture) -> String {
     let id = new_id();
     f.chat(&id, AgentState::Idle).await;
     private_dir(&folder(f, &id)).expect("folder of the task");
     id
 }
 
-fn uuid() -> String {
+pub(super) fn uuid() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
 /// `size` bytes that start like a PNG and are not the same anywhere else.
-fn png(size: usize) -> Vec<u8> {
+pub(super) fn png(size: usize) -> Vec<u8> {
     let rest = (0u32..).flat_map(|n| n.wrapping_mul(2_654_435_761).to_le_bytes());
     PNG.iter().copied().chain(rest).take(size).collect()
 }
 
 /// The piece of `bytes` at `offset`.
-fn piece(task: &str, image: &str, name: &str, bytes: &[u8], offset: usize) -> AttachPiece {
+pub(super) fn piece(
+    task: &str,
+    image: &str,
+    name: &str,
+    bytes: &[u8],
+    offset: usize,
+) -> AttachPiece {
     let end = bytes.len().min(offset + PIECE_BYTES);
     AttachPiece {
         id: task.into(),
@@ -58,28 +64,28 @@ fn piece(task: &str, image: &str, name: &str, bytes: &[u8], offset: usize) -> At
 }
 
 /// A small image in one piece. Its ID.
-async fn small(f: &Fixture, task: &str) -> String {
+pub(super) async fn small(f: &Fixture, task: &str) -> String {
     let image = uuid();
     let state = f.svc.attach(piece(task, &image, "a.png", &png(100), 0));
     assert!(state.await.expect("attach").done.is_some());
     image
 }
 
-fn get(task: &str, image: &str) -> GetAttachment {
+pub(super) fn get(task: &str, image: &str) -> GetAttachment {
     GetAttachment {
         id: task.into(),
         image: image.into(),
     }
 }
 
-fn going_on(received: usize) -> AttachState {
+pub(super) fn going_on(received: usize) -> AttachState {
     AttachState {
         received: received as u64,
         done: None,
     }
 }
 
-fn whole(image: &str, name: &str, mime: &str, size: usize) -> AttachState {
+pub(super) fn whole(image: &str, name: &str, mime: &str, size: usize) -> AttachState {
     AttachState {
         received: size as u64,
         done: Some(ChatImage {
@@ -92,15 +98,23 @@ fn whole(image: &str, name: &str, mime: &str, size: usize) -> AttachState {
 }
 
 #[track_caller]
-fn refused<T: std::fmt::Debug>(outcome: Outcome<T>, with: AgentsError) {
+pub(super) fn refused<T: std::fmt::Debug>(outcome: Outcome<T>, with: AgentsError) {
     match outcome {
         Err(Fail::Domain(error)) => assert_eq!(error, with),
         other => panic!("not refused: {other:?}"),
     }
 }
 
+/// Writes a file that was last changed at that time.
+pub(super) fn written(path: &Path, at_ms: i64) {
+    fs::write(path, "x").expect("file");
+    let at = UNIX_EPOCH + Duration::from_millis(at_ms as u64);
+    let file = fs::File::options().write(true).open(path).expect("file");
+    file.set_modified(at).expect("time of the file");
+}
+
 /// The names in the task's folder of images, sorted.
-fn files(f: &Fixture, task: &str) -> Vec<String> {
+pub(super) fn files(f: &Fixture, task: &str) -> Vec<String> {
     let Ok(entries) = fs::read_dir(folder(f, task).join("images")) else {
         return vec![];
     };
@@ -113,7 +127,7 @@ fn files(f: &Fixture, task: &str) -> Vec<String> {
 }
 
 /// The images that have a row, sorted.
-async fn rows(f: &Fixture, task: &str) -> Vec<String> {
+pub(super) async fn rows(f: &Fixture, task: &str) -> Vec<String> {
     let task = task.to_owned();
     let read = f.svc.db.read(move |tx| {
         tx.prepare("SELECT id FROM agents_images WHERE chat=?1 ORDER BY id")?
@@ -123,7 +137,7 @@ async fn rows(f: &Fixture, task: &str) -> Vec<String> {
     read.await.expect("rows")
 }
 
-async fn sql(f: &Fixture, sql: String) {
+pub(super) async fn sql(f: &Fixture, sql: String) {
     let write = f.svc.db.write(move |tx| tx.execute_batch(&sql));
     write.await.expect("sql");
 }
@@ -403,21 +417,28 @@ async fn unused_images_go_after_a_week() {
     }
     // Files that no row names: of an upload that was cut off, and in a conversation without any.
     let images = folder(&f, &task).join("images");
-    fs::write(images.join(format!("{}.part", uuid())), "x").expect("file");
     private_dir(&folder(&f, &bare).join("images")).expect("folder");
-    fs::write(folder(&f, &bare).join("images").join(uuid()), "x").expect("file");
+    written(&images.join(format!("{}.part", uuid())), now - 8 * DAY);
+    written(
+        &folder(&f, &bare).join("images").join(uuid()),
+        now - 8 * DAY,
+    );
+    // Not long ago: the database may be an older one that was put back.
+    let fresh = uuid();
+    written(&images.join(&fresh), now - 6 * DAY);
     // What Devbox did not name, and a task that this database does not know, such as after an
     // older one was put back.
-    fs::write(images.join("note.txt"), "x").expect("file");
+    written(&images.join("note.txt"), now - 8 * DAY);
     let unknown = new_id();
     private_dir(&folder(&f, &unknown).join("images")).expect("folder");
-    fs::write(folder(&f, &unknown).join("images").join(uuid()), "x").expect("file");
+    let unknown_image = folder(&f, &unknown).join("images").join(uuid());
+    written(&unknown_image, now - 8 * DAY);
 
     f.svc.hourly(now).await.expect("hourly");
     let mut there = vec![sent.clone(), young.clone()];
     there.sort();
     assert_eq!(rows(&f, &task).await, there);
-    there.push("note.txt".into());
+    there.extend([fresh, "note.txt".into()]);
     there.sort();
     assert_eq!(files(&f, &task), there);
     assert_eq!(files(&f, &bare), [""; 0]);
@@ -544,41 +565,4 @@ async fn a_malformed_piece_is_refused() {
         refused(removed, AgentsError::InvalidInput);
     }
     f.svc.attach(good).await.expect("the good one");
-}
-
-/// A piece that is being written when the record of its task is deleted leaves no folder behind.
-#[tokio::test]
-async fn a_late_piece_does_not_bring_a_deleted_task_back() {
-    let f = Fixture::new();
-    let task = conversation(&f).await;
-    let (image, bytes) = (uuid(), png(PIECE_BYTES + 10));
-    let part = |at| piece(&task, &image, "a.png", &bytes, at);
-    f.svc.attach(part(0)).await.expect("first");
-    let closed = "state='closed',body=json_set(body,'$.state','closed','$.worktreePath',NULL)";
-    sql(&f, format!("UPDATE agents_tasks SET {closed}")).await;
-
-    let writing = f.svc.chats.images.lock().await;
-    let (svc, ids) = (f.svc.clone(), vec![task.clone()]);
-    let deletion = tokio::spawn(async move { svc.delete_history(DeleteHistory { ids }).await });
-    let soon = Duration::from_secs(30);
-    let gone = tokio::time::timeout(soon, async {
-        while !rows(&f, &task).await.is_empty() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    });
-    gone.await.expect("the rows go");
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(folder(&f, &task).exists(), "the writer still has it");
-    drop(writing);
-    let ended = tokio::time::timeout(soon, deletion).await.expect("it ends");
-    assert_eq!(
-        ended.expect("run").expect("delete").deleted,
-        [task.as_str()]
-    );
-    assert!(!folder(&f, &task).exists());
-    refused(
-        f.svc.attach(part(PIECE_BYTES)).await,
-        AgentsError::NotFound { id: task.clone() },
-    );
-    assert!(!folder(&f, &task).exists());
 }
