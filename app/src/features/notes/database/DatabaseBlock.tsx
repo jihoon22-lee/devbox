@@ -109,10 +109,12 @@ function Database(props: Props) {
                 answer.path,
                 answer.definition.id,
                 groupBy.key,
-                answer.definition.fieldsRev,
+                groupBy.type,
+                groupBy.options,
               ])}
               view={view.id}
               field={groupBy}
+              failed={!!error}
               fields={columns}
               groups={loaded.groups}
               more={loadMore}

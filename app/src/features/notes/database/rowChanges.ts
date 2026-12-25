@@ -1,9 +1,20 @@
 import { create } from "zustand";
 import { type RpcClient, RpcError } from "../../../rpc/client";
-import type { CellValue, Field, Filter, Row, RowOfNote, RowUpdated, ShownDatabase } from "../../../rpc/gen/rpc";
+import type {
+  CellValue,
+  DiskRev,
+  Field,
+  Filter,
+  Row,
+  RowOfNote,
+  RowUpdated,
+  ShownDatabase,
+} from "../../../rpc/gen/rpc";
 import { messageFor } from "../../../rpc/messages";
 import { useToasts } from "../../../ui";
+import { sameRev } from "../../documents/machine";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
+import { noteKey } from "../notePaths";
 import { readAgain, settleNote } from "../rewrite";
 import { checkOnce, once } from "./once";
 
@@ -19,9 +30,10 @@ export interface PendingChange {
   state: "sending" | "checking" | "refused" | "unsure";
   text?: string;
   current?: CellValue | null;
+  refusedAt?: DiskRev;
 }
 type Change = Omit<PendingChange, "state">;
-type Reread = () => Promise<unknown>;
+type Reread = (updated: RowUpdated) => Promise<unknown>;
 export const useRowChanges = create<{ changes: Record<string, PendingChange> }>(() => ({ changes: {} }));
 export const changeKey = (path: string, key: string) => JSON.stringify([path, key]);
 export function changeFor(
@@ -83,13 +95,12 @@ function sameRow(
   change: Change,
   answer: RowOfNote,
 ): answer is RowOfNote & {
-  row: Row & { id: string };
+  row: Row;
   page: NonNullable<RowOfNote["page"]>;
   definition: NonNullable<RowOfNote["definition"]>;
 } {
   const { row, database, page, definition, problem } = answer;
   return (
-    change.row !== null &&
     !!row &&
     row.path === change.path &&
     row.id === change.row &&
@@ -147,7 +158,18 @@ function filterText(field: Field, left: Filter) {
   return name + ": " + label + suffix[left.op];
 }
 
-function refuse(key: string, change: Change, error: unknown) {
+// notes.row.rev belongs to the whole index. Keep only the file revision, never its text.
+async function revision(client: RpcClient, path: string): Promise<DiskRev | undefined> {
+  const key = noteKey(path);
+  try {
+    const disk = await client.call("documents.read", { key });
+    if (disk.key.root === key.root && disk.key.path === path && disk.text !== null) return disk.rev ?? undefined;
+  } catch {
+    // An unavailable baseline cannot authorize a retry.
+  }
+}
+async function refuse(client: RpcClient, key: string, change: Change, error: unknown) {
+  if (change.row === null) change.refusedAt = await revision(client, change.path);
   const e = error instanceof RpcError ? error : new RpcError("internal");
   const detail = e.detail as { what?: string; current?: CellValue | null } | undefined;
   if (e.code === "notes.state_changed" && detail?.what === "value" && detail.current !== undefined) {
@@ -164,7 +186,7 @@ async function saved(key: string, change: Change, answer: RowUpdated, reread: Re
   readAgain(change.path);
   const read = async () => {
     try {
-      return (await reread()) !== null;
+      return (await reread(answer)) !== null;
     } catch {
       return false;
     }
@@ -223,8 +245,15 @@ async function run(client: RpcClient, key: string, reread: Reread, mode: "send" 
     return uncertain();
   if (mode === "retry") {
     try {
+      if (change.row === null) await settleNote(path);
       const answer = await lookup(client, path);
-      if (!sameRow(change, answer)) {
+      if (
+        !sameRow(change, answer) ||
+        (change.row === null &&
+          (!item.refusedAt ||
+            !matches({ ...change, value: was }, answer.row) ||
+            !sameRev(item.refusedAt, await revision(client, path))))
+      ) {
         reason = moved;
         return uncertain();
       }
@@ -243,7 +272,7 @@ async function run(client: RpcClient, key: string, reread: Reread, mode: "send" 
   }
   const check = async (): Promise<RowUpdated | null> => {
     const answer = await lookup(client, path);
-    if (!sameRow(change, answer)) {
+    if (!sameRow(change, answer) || !answer.row.id) {
       reason = moved;
       throw new RpcError("internal");
     }
@@ -252,7 +281,7 @@ async function run(client: RpcClient, key: string, reread: Reread, mode: "send" 
     return { path, row: answer.row.id, value, left: null };
   };
   const send = async () => {
-    await settleNote(path);
+    if (mode !== "retry" || change.row !== null) await settleNote(path);
     try {
       return await client.call("notes.row_update", {
         path,
@@ -269,7 +298,7 @@ async function run(client: RpcClient, key: string, reread: Reread, mode: "send" 
   };
   const result = mode === "check" ? await checkOnce(client, check) : await once(client, send, check);
   if ("done" in result) await saved(key, change, result.done, reread);
-  else if ("refused" in result) refuse(key, change, result.refused);
+  else if ("refused" in result) await refuse(client, key, change, result.refused);
   else if ("unsure" in result) uncertain();
   else put(key, { ...change, state: "refused", text: "바꾸지 못했습니다." });
 }

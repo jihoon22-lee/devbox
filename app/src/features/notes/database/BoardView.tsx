@@ -23,6 +23,7 @@ import { type LoadedGroup, rowKey } from "./useDatabase";
 const WIDTH = 264;
 const HEAD = 36;
 interface Props {
+  failed: boolean;
   view: string;
   database: ShownDatabase;
   field: Field;
@@ -34,6 +35,7 @@ interface Props {
 }
 type Option = string | null;
 interface Held {
+  database: ShownDatabase;
   row: Row;
   from: Option;
 }
@@ -50,13 +52,14 @@ interface Selection {
 }
 const selected = (row: Row, col: number, index: number) => ({ id: rowKey(row), path: row.path, col, index });
 
-type Goal = { option: Option; index: number } | { option: Option; row: Row };
+type Goal = { option: Option; index: number } | { option: Option; row: Row; waiting?: boolean };
 function locate(
   groups: LoadedGroup[],
   picked?: Selection,
   goal?: Goal,
 ): { current?: Selection; load?: LoadedGroup; done?: boolean } {
-  const destination = goal && groups.find((g) => g.option === goal.option);
+  const destination =
+    goal && !("waiting" in goal && goal.waiting) ? groups.find((g) => g.option === goal.option) : undefined;
   if (goal && destination) {
     const index =
       "index" in goal
@@ -91,8 +94,18 @@ function hit(box: HTMLElement, x: number, y: number): Option | undefined {
   if (lane?.closest("[data-board]") === box) return lane.dataset.option ?? null;
 }
 
-function present(groups: LoadedGroup[], held: Row) {
-  return groups.some((g) => g.rows.some((row) => row.path === held.path && row.id === held.id && !row.problem));
+function present(groups: LoadedGroup[], held: Row, field?: Field) {
+  return groups.some((g) =>
+    g.rows.some(
+      (row) =>
+        row.path === held.path &&
+        row.id === held.id &&
+        !row.problem &&
+        (!field ||
+          (cellOf(row, field)?.issue?.kind !== "unread" &&
+            (cellOf(row, field)?.value ?? null) === (cellOf(held, field)?.value ?? null))),
+    ),
+  );
 }
 
 function useBoardDrag(groups: LoadedGroup[], offline: boolean, move: (held: Held, to: Option) => void) {
@@ -170,20 +183,23 @@ function useBoardDrag(groups: LoadedGroup[], offline: boolean, move: (held: Held
   return { root, ghost, press, click };
 }
 
-export function BoardView({ view, database, field, fields, groups, more, onOpen, reread }: Props) {
+export function BoardView({ failed, view, database, field, fields, groups, more, onOpen, reread }: Props) {
   const { client, state } = useRpcSession();
   const offline = state !== "ready";
   const [picked, pick] = useState<Selection>();
   const [list, show] = useState<Held & { at: DOMRect }>();
   const focus = useRef(false);
   const [goal, aim] = useState<Goal>();
-  if (list && (offline || !present(groups, list.row))) show(undefined);
+  if (list && (offline || !present(groups, list.row, field))) show(undefined);
   const saved = useKeptRef("db-scroll:" + view, { left: 0, top: 0 });
   const [area, setArea] = useState({ ...saved.current, width: 800, height: 320 });
   const height = 64 + fields.length * 24;
   const count = Math.max(0, ...groups.map((g) => g.rows.length));
-  const { current, load, done } = useMemo(() => locate(groups, picked, goal), [groups, picked, goal]);
-  if (goal && done) aim(undefined);
+  const { current, load, done } = useMemo(
+    () => locate(groups, picked, failed ? undefined : goal),
+    [groups, picked, goal, failed],
+  );
+  if (goal && (failed || (done && !("waiting" in goal && goal.waiting)))) aim(undefined);
   const col = current?.col ?? -1;
   const index = current?.index ?? -1;
   if (
@@ -191,15 +207,27 @@ export function BoardView({ view, database, field, fields, groups, more, onOpen,
     (current.id !== picked?.id || col !== picked.col || index !== picked.index || current.path !== picked.path)
   )
     pick(current);
-  function move({ row }: Held, value: Option) {
+  function move({ row, database: shown }: Held, value: Option) {
     const was = cellOf(row, field)?.value ?? null;
     if (was === value || offline || !present(groups, row)) return;
-    aim({ option: value, row });
+    if (value !== null && !field.options?.some((option) => option.value === value)) return;
+    // Only the answer knows whether the destination can contain this card.
+    const request = { option: value, row, waiting: true };
+    aim(request);
     void changeValue(
       client,
-      { database, view, path: row.path, row: row.id, title: row.title, field, was, value },
-      reread,
-    );
+      { database: shown, view, path: row.path, row: row.id, title: row.title, field, was, value },
+      (answer) => {
+        aim((previous) =>
+          previous !== request
+            ? previous
+            : answer.left
+              ? undefined
+              : { option: value, row: { ...row, id: answer.row } },
+        );
+        return reread();
+      },
+    ).then(() => aim((previous) => (previous === request ? undefined : previous)));
   }
   const { root, ghost, press, click } = useBoardDrag(groups, offline, move);
   const scale = Number(document.documentElement.style.zoom) || 1;
@@ -241,7 +269,7 @@ export function BoardView({ view, database, field, fields, groups, more, onOpen,
     const box = root.current!;
     if (!focus.current || list) return;
     if (current?.id === undefined) {
-      if (load && document.activeElement === document.body) box.focus({ preventScroll: true });
+      if (document.activeElement === document.body) box.focus({ preventScroll: true });
       return;
     }
     if (document.activeElement === document.body || box.contains(document.activeElement)) restoreFocus();
@@ -252,7 +280,7 @@ export function BoardView({ view, database, field, fields, groups, more, onOpen,
     else if (x + WIDTH > box.scrollLeft + box.clientWidth) box.scrollLeft = x + WIDTH - box.clientWidth;
     if (y < box.scrollTop) box.scrollTop = y;
     else if (y + height + HEAD > box.scrollTop + box.clientHeight) box.scrollTop = y + height + HEAD - box.clientHeight;
-  }, [col, index, current?.id, list, height, root, ghost, restoreFocus, load]);
+  }, [col, index, current?.id, list, height, root, ghost, restoreFocus]);
   function navigate(event: KeyboardEvent) {
     if (
       !current ||
@@ -297,7 +325,7 @@ export function BoardView({ view, database, field, fields, groups, more, onOpen,
       <div
         role="region"
         data-board=""
-        tabIndex={!current && load ? 0 : undefined}
+        tabIndex={!current ? 0 : undefined}
         aria-label="데이터베이스의 보드"
         ref={root}
         className={s.board}
@@ -353,7 +381,7 @@ export function BoardView({ view, database, field, fields, groups, more, onOpen,
                 </div>
                 {indices.map((i) => {
                   const row = rows[i]!;
-                  const held = { row, from: option };
+                  const held = { database, row, from: option };
                   return (
                     <BoardCard
                       key={rowKey(row)}

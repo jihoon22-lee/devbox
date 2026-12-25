@@ -316,3 +316,34 @@ test("the filter notice distinguishes a date before the deadline", async () => {
   await changeValue(wire.client, known, refresh);
   expect(useToasts.getState().items.at(-1)?.title).toContain("2026-12-30 이전");
 });
+
+test.each(["busy", "override", "changed body", "missing revision"])(
+  "ID-less retry verifies the refused file for %s",
+  async (scenario) => {
+    const note = noteKey(change.path);
+    const current = scenario === "override" ? null : "doing";
+    const document = "---\ndevbox-row: ops\n" + (current ? "state: doing\n" : "") + "---\n원본";
+    if (scenario !== "missing revision") wire.docs.write(note, document);
+    const unassigned = read(current);
+    wire.handlers["notes.row"] = () => ({ ...unassigned, row: { ...unassigned.row, id: null } });
+    wire.handlers["notes.row_update"] = () => {
+      throw scenario === "override"
+        ? new RpcError("notes.state_changed", { what: "value", current: null })
+        : new RpcError("notes.busy");
+    };
+    await changeValue(wire.client, change, refresh);
+    const refused = key();
+    expect(first()).toMatchObject({ state: "refused", row: null });
+    wire.docs.write(note, scenario === "changed body" ? document + " 수정" : document);
+    wire.handlers["notes.row_update"] = () => updated;
+    await retryChange(wire.client, refused, refresh);
+    if (scenario === "changed body" || scenario === "missing revision") {
+      expect(writes()).toHaveLength(1);
+      expect(first()).toMatchObject({ row: null, state: "unsure", value: "done" });
+    } else {
+      expect(writes()).toHaveLength(2);
+      expect(writes()[1]).toMatchObject({ row: null, change: { was: current, value: "done" } });
+      expect(first()).toBeUndefined();
+    }
+  },
+);

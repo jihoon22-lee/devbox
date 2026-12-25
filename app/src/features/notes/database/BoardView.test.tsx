@@ -40,6 +40,7 @@ let rev = 1;
 let databaseId: string;
 let pagePath: string;
 let groupKey: string;
+let fieldsRev: string;
 let covered: boolean;
 const previousHit = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
 beforeAll(() =>
@@ -71,6 +72,7 @@ beforeEach(() => {
   databaseId = "ops";
   pagePath = "ops.md";
   groupKey = "state";
+  fieldsRev = "one";
   covered = false;
   groups = before();
   fields = [field, { type: "text", key: "memo", name: "메모" }];
@@ -81,7 +83,7 @@ beforeEach(() => {
     view: "board",
     definition: {
       id: databaseId,
-      fieldsRev: "one",
+      fieldsRev,
       fields,
       views: [{ id: "board", name: "보드", type: "board", groupBy: groupKey, columns: ["memo"], filters: [] }],
     },
@@ -291,11 +293,15 @@ test("a refresh while finding a column keeps the composition and Escape returns 
   const input = await screen.findByRole("combobox");
   fireEvent.compositionStart(input);
   fireEvent.change(input, { target: { value: "완" } });
-  fields = [field];
+  fields = [fields[0]!, { type: "text", key: "memo", name: "긴 메모" }];
+  fieldsRev = "two";
   groups[1] = group("done");
   refresh();
   fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
   await screen.findByRole("group", { name: "완료 0" });
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue("완");
+  fireEvent.keyDown(input, { key: "Enter" });
   expect(input).toHaveFocus();
   fireEvent.compositionEnd(input);
   fireEvent.keyDown(input, { key: "Escape" });
@@ -479,3 +485,73 @@ test.each(["move", "arrow"])("a %s into the next page keeps the requested focus"
   });
   await waitFor(() => expect(card(target)).toHaveFocus(), { timeout: 4000 });
 });
+
+test.each(["filtered", "failed page"])(
+  "a %s move into a partial destination leaves another card usable",
+  async (situation) => {
+    const answer = wire.handlers["notes.database_view"]!;
+    let moved = false;
+    const prefix = Array.from({ length: 18 }, (_, i) => row("목적" + i, "done"));
+    wire.handlers["notes.database_view"] = (params) => {
+      const base = answer(params) as object;
+      if (!moved) return base;
+      if (params.cursor) throw new RpcError("internal");
+      return {
+        ...base,
+        groups: [
+          group("doing", row("나"), row("뒤")),
+          { ...group("done", ...prefix), count: 99, nextCursor: "next" },
+          group(null),
+        ],
+      };
+    };
+    wire.handlers["notes.row_update"] = () => {
+      moved = true;
+      return {
+        path: "점검.md",
+        row: "점검",
+        value: "done",
+        left: situation === "filtered" ? { key: "state", op: "is", value: "doing" } : null,
+      };
+    };
+    await show();
+    start();
+    fireEvent.pointerUp(window, at(300));
+    await screen.findByRole("group", { name: "완료 99" });
+    if (situation === "failed page") await screen.findByRole("alert");
+    expect(wire.requests("notes.database_view").filter((p) => p.cursor)).toHaveLength(situation === "filtered" ? 0 : 1);
+    expect(card("나")).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(card("뒤")).toHaveFocus();
+  },
+);
+
+test.each(["value", "option", "other field"])(
+  "an open list stays bound to its original revision across a change of %s",
+  async (what) => {
+    await show();
+    fireEvent.keyDown(card("점검"), { key: "ContextMenu" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "다른 열로 이동…" }));
+    await screen.findByRole("listbox");
+    if (what === "value") groups = [group("doing", row("나")), group("done", row("점검", "done")), group(null)];
+    else {
+      fieldsRev = "two";
+      fields =
+        what === "option"
+          ? [{ ...field, options: field.options!.slice(0, 1) }]
+          : [field, { type: "text", key: "memo", name: "다른 메모" }];
+      groups[0] = group("doing", row("점검"));
+    }
+    refresh();
+    await screen.findByRole("group", { name: "진행 중 1" });
+    if (what === "other field") {
+      fireEvent.click(screen.getByRole("option", { name: "완료" }));
+      await waitFor(() =>
+        expect(writes()[0]).toMatchObject({ database: { fieldsRev: "one" }, change: { was: "doing", value: "done" } }),
+      );
+    } else {
+      expect(screen.queryByRole("listbox")).toBeNull();
+      expect(writes()).toHaveLength(0);
+    }
+  },
+);
