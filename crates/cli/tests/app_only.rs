@@ -234,7 +234,25 @@ async fn a_shell_client_cannot_insert_into_a_note() {
     let read = json!({"path":"chosen.md"});
     let read = bounded(test.raw_call("notes.read", read, None)).await;
     let note: Value = serde_json::from_str(&read.expect("notes.read")).expect("note");
+    let preview = renderer(
+        &d,
+        "notes.insert_preview",
+        json!({
+            "place":{"kind":"existing","path":"chosen.md"},
+            "text":"one line", "sources":[],
+        }),
+    )
+    .await;
+    let ServerMessage::Response {
+        result: Some(preview),
+        ..
+    } = preview
+    else {
+        panic!("missing preview");
+    };
+    let preview: Value = serde_json::from_str(preview.get()).expect("preview");
     let params = json!({
+        "vault":preview["vault"], "checkOnly":false,
         "target":{"kind":"existing","path":"chosen.md","rev":note["rev"]},
         "text":"one line",
         "operationId":"10000000000000000000000000000001",

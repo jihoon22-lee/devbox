@@ -88,6 +88,8 @@ fn agreed(place: InsertPlace, shown: InsertPreview) -> InsertNote {
         },
     };
     InsertNote {
+        vault: shown.vault,
+        check_only: false,
         target,
         text: shown.text,
         operation_id: uuid::Uuid::new_v4().simple().to_string(),
@@ -231,7 +233,7 @@ async fn a_locked_store_with_values_shows_nothing() {
 #[tokio::test]
 async fn what_the_preview_shows_always_goes_in() {
     let (home, s) = fixture(&["run", "text", "dev"]).await;
-    for place in [chosen(), new_place("run", None)] {
+    for place in [chosen(), new_place("safe", None)] {
         for sources in [vec![web_run("web run")], Vec::new()] {
             let picked = "run text dev\n<!-- devbox:insert:x -->\r\n```\n";
             let shown = ask(&s, place.clone(), picked, sources).await;
@@ -335,7 +337,10 @@ async fn the_log_has_counts_and_neither_paths_nor_text() {
 #[tokio::test]
 async fn the_log_of_an_insert_has_its_kind_and_result_only() {
     let (_home, s) = fixture(&[]).await;
+    let vault = s.notes.insert_vault().await.expect("vault");
     let private = |target, text: &str| InsertNote {
+        vault: vault.clone(),
+        check_only: false,
         target,
         text: text.into(),
         operation_id: uuid::Uuid::new_v4().simple().to_string(),
@@ -362,4 +367,79 @@ async fn the_log_of_an_insert_has_its_kind_and_result_only() {
         assert!(logged.contains(expected), "{logged}");
     }
     assert!(!logged.contains("private"), "{logged}");
+}
+
+#[tokio::test]
+async fn review_title_and_filename_are_checked_before_preview_and_before_insert() {
+    let (home, s) = fixture(&[]).await;
+    let mut requests = Vec::new();
+    // The second title is what the app makes from the task name after removing Markdown escapes.
+    let transformed = r"owned\_value".replace('\\', "");
+    for title in ["  owned_value  ", &transformed, "owned#_value"] {
+        let place = new_place(title, None);
+        let shown = ask(&s, place.clone(), "safe body", vec![])
+            .await
+            .expect("initial preview");
+        requests.push((place.clone(), agreed(place, shown)));
+    }
+    store(&s, "TITLE", "owned_value").await;
+    for (place, request) in requests {
+        refused(
+            ask(&s, place, "safe body", vec![]).await,
+            NotesError::InsertTitleHasSecret,
+        );
+        refused(
+            insert(s.clone(), request).await,
+            NotesError::InsertTitleHasSecret,
+        );
+        assert!(!s.paths.data_dir.join("notes-rename/inserts").exists());
+    }
+    assert!(!home.path().join("notes/ops").exists());
+}
+
+#[tokio::test]
+async fn review_a_preview_does_not_follow_the_daemon_to_another_vault() {
+    let (_home, a) = fixture(&[]).await;
+    let (home, b) = fixture(&[]).await;
+    for place in [new_place("New", None), chosen()] {
+        let shown = ask(&a, place.clone(), "safe body", vec![])
+            .await
+            .expect("preview");
+        let mut request = agreed(place, shown);
+        refused(
+            insert(b.clone(), request.clone()).await,
+            NotesError::InsertVaultChanged,
+        );
+        request.check_only = true;
+        refused(
+            insert(b.clone(), request).await,
+            NotesError::AppendUncertain,
+        );
+    }
+    assert!(!home.path().join("notes/ops").exists());
+    assert_eq!(
+        std::fs::read_to_string(home.path().join("notes/chosen.md")).expect("fixture"),
+        "original note\n"
+    );
+}
+
+#[tokio::test]
+async fn a_secret_created_by_a_collision_suffix_does_not_enter_a_receipt() {
+    let (home, s) = fixture(&[]).await;
+    let place = new_place("log", None);
+    let shown = ask(&s, place.clone(), "safe", vec![]).await.expect("shown");
+    let folder = home.path().join("notes/ops");
+    std::fs::create_dir(&folder).expect("folder");
+    std::fs::write(folder.join("log.md"), "another").expect("first name");
+    store(&s, "SUFFIX", "log 2.md").await;
+    refused(
+        ask(&s, place.clone(), "safe", vec![]).await,
+        NotesError::InsertTitleHasSecret,
+    );
+    refused(
+        insert(s.clone(), agreed(place, shown)).await,
+        NotesError::InsertTitleHasSecret,
+    );
+    assert!(!folder.join("log 2.md").exists());
+    assert!(!s.paths.data_dir.join("notes-rename/inserts").exists());
 }

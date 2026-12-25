@@ -18,6 +18,8 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct InsertIntent {
+    #[serde(default)]
+    pub vault: String,
     pub target: InsertTarget,
     pub digest: String,
     pub operation_id: String,
@@ -86,26 +88,47 @@ fn internal_error(kind: &str, error: &str) {
     tracing::warn!(kind, error, "a note insert met an internal error");
 }
 
+pub(crate) fn vault_key(root: &std::path::Path, dev: u64, ino: u64) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(dev.to_le_bytes());
+    hash.update(ino.to_le_bytes());
+    hash.update(root.as_os_str().as_encoded_bytes());
+    format!("{:x}", hash.finalize())
+}
+
 impl NotesService {
+    pub async fn insert_vault(&self) -> R<String> {
+        let (root, dev, ino) = self
+            .vault_identity()
+            .await
+            .map_err(|_| NotesError::InsertVaultChanged)?;
+        Ok(vault_key(&root, dev, ino))
+    }
+
     pub(crate) fn insert_dir(&self) -> PathBuf {
         self.s.rename_dir.join(InsertIntent::FOLDER)
     }
 
     /// `allowed` looks at the text with what only the caller knows. It is asked right before a
     /// write and not when an earlier attempt already is the answer.
-    pub async fn insert(
+    pub async fn insert<F: Future<Output = R<()>> + Send>(
         &self,
         p: InsertNote,
-        allowed: impl Future<Output = R<()>> + Send + 'static,
+        allowed: impl Fn(String) -> F + Send + 'static,
     ) -> R<InsertedNote> {
         let target = serde_json::to_string(&p.target).internal("write insert target")?;
         let kind = p.target.kind();
         let intent = InsertIntent {
-            digest: digest(&[&target, &p.text]),
+            digest: digest(&[&p.vault, &target, &p.text]),
+            vault: p.vault,
             target: p.target,
             operation_id: p.operation_id,
         };
-        let error = match self.insert_in_slot(intent.clone(), p.text, allowed).await {
+        let error = match self
+            .insert_in_slot(intent.clone(), p.text, p.check_only, allowed)
+            .await
+        {
             Ok(done) => return Ok(done.into()),
             Err(error) => error,
         };
@@ -129,11 +152,12 @@ impl NotesService {
         }
         answer
     }
-    async fn insert_in_slot(
+    async fn insert_in_slot<F: Future<Output = R<()>> + Send>(
         &self,
         intent: InsertIntent,
         text: String,
-        allowed: impl Future<Output = R<()>> + Send + 'static,
+        check_only: bool,
+        allowed: impl Fn(String) -> F + Send + 'static,
     ) -> R<ResponseNoteAppended> {
         let slots = self.s.responses.slots.clone();
         let slot = slots
@@ -143,16 +167,17 @@ impl NotesService {
         // It goes on when nobody waits for the answer any more.
         tokio::spawn(async move {
             let _slot = slot;
-            svc.insert_once(intent, text, allowed).await
+            svc.insert_once(intent, text, check_only, allowed).await
         })
         .await
         .internal("note insert worker")?
     }
-    async fn insert_once(
+    async fn insert_once<F: Future<Output = R<()>> + Send>(
         &self,
         intent: InsertIntent,
         text: String,
-        allowed: impl Future<Output = R<()>> + Send,
+        check_only: bool,
+        allowed: impl Fn(String) -> F + Send,
     ) -> R<ResponseNoteAppended> {
         let op_lock = self.s.responses.op_lock(&intent.operation_id);
         let _lock = op_lock.lock_owned().await;
@@ -177,10 +202,16 @@ impl NotesService {
             }
             Settled::Pending => {}
         }
+        if check_only {
+            return Err(NotesError::AppendUncertain.into());
+        }
+        if self.insert_vault().await? != intent.vault {
+            return Err(NotesError::InsertVaultChanged.into());
+        }
         crate::insert_text::check(&text)?;
-        allowed.await?;
         let (path, rev) = match &intent.target {
             InsertTarget::Existing { path, .. } => {
+                allowed(path.clone()).await?;
                 let done = self.insert_existing(&intent, path, &text).await;
                 (path.clone(), done.map_err(moved)?)
             }
@@ -190,7 +221,7 @@ impl NotesService {
                 template,
             } => {
                 let new = self.new_note(folder, title, template.as_deref()).await?;
-                self.insert_new(&intent, &new, &text).await?
+                self.insert_new(&intent, &new, &text, allowed).await?
             }
         };
         Ok(ResponseNoteAppended {
@@ -236,17 +267,19 @@ impl NotesService {
     }
 
     /// Never an empty note first: the file appears with the text in it.
-    async fn insert_new(
+    async fn insert_new<F: Future<Output = R<()>> + Send>(
         &self,
         intent: &InsertIntent,
         new: &NewNote,
         text: &str,
+        allowed: impl Fn(String) -> F + Send,
     ) -> R<(String, DiskRev)> {
         let mut from = 1;
         loop {
             let (n, path, start) = self.free_candidate(new, from).await?;
             let path_lock = self.s.responses.path_lock(&path);
             let _path_lock = path_lock.lock_owned().await;
+            allowed(path.clone()).await?;
             let receipt = self.insert_receipt(intent, &path, None).await?;
             let entry = daily::plain_entry(&format!("{}\n{text}", marker(&receipt)));
             let next = with_entry(&start, &entry);
@@ -288,11 +321,16 @@ impl NotesService {
         path: &str,
         file_ino: Option<String>,
     ) -> R<Receipt<InsertIntent>> {
-        let target = Selection::of_file(self, path, file_ino).await;
+        let target = Selection::of_file(self, path, file_ino)
+            .await
+            .map_err(moved)?;
+        if vault_key(&target.root, target.dev, target.ino) != intent.vault {
+            return Err(NotesError::InsertVaultChanged.into());
+        }
         Ok(Receipt {
             version: 1,
             request: intent.clone(),
-            target: target.map_err(moved)?,
+            target,
             digest: intent.digest.clone(),
             phase: Phase::Pending,
             retry_token: None,

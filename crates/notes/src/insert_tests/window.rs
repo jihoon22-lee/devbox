@@ -53,7 +53,7 @@ async fn an_open_draft_is_edited_by_its_window() {
     let n = fixture(&[(NOTE, "keep\n")]).await;
     let open = n.open_note(NOTE, "w1", Some((1, DRAFT))).await;
     let mut rewrites = n.hub.subscribe("notes.rewrite_request");
-    let p = request(shown(&n, NOTE).await, TEXT);
+    let p = request(&n, shown(&n, NOTE).await, TEXT);
     let task = start(&n, &p);
     let asked = next_rewrite(&mut rewrites).await;
     assert_eq!(n.read(NOTE), "keep\n");
@@ -75,7 +75,7 @@ async fn a_window_that_declined_can_be_asked_again() {
     let n = fixture(&[(NOTE, "keep\n")]).await;
     let open = n.open_note(NOTE, "w1", Some((1, DRAFT))).await;
     let mut rewrites = n.hub.subscribe("notes.rewrite_request");
-    let p = request(shown(&n, NOTE).await, TEXT);
+    let p = request(&n, shown(&n, NOTE).await, TEXT);
     let task = start(&n, &p);
     reply(&n, &next_rewrite(&mut rewrites).await, false).await;
     assert_eq!(domain(task.await.expect("joined")), NotesError::OpenUnsaved);
@@ -93,7 +93,7 @@ async fn a_window_that_saves_late_leaves_the_text_once() {
     let mut n = fixture(&[(NOTE, "keep\n")]).await;
     let open = n.open_note(NOTE, "w1", Some((1, DRAFT))).await;
     let mut rewrites = n.hub.subscribe("notes.rewrite_request");
-    let p = request(shown(&n, NOTE).await, TEXT);
+    let p = request(&n, shown(&n, NOTE).await, TEXT);
     let task = start(&n, &p);
     let asked = next_rewrite(&mut rewrites).await;
     n.advance(crate::rename::REPLY_WAIT_MS);
@@ -114,7 +114,7 @@ async fn a_draft_without_a_holder_is_left_alone() {
     let mut n = fixture(&[(NOTE, "keep\n")]).await;
     n.open_note(NOTE, "w1", Some((1, DRAFT))).await;
     n.restart();
-    let p = request(shown(&n, NOTE).await, TEXT);
+    let p = request(&n, shown(&n, NOTE).await, TEXT);
     assert_eq!(domain(insert(&n, &p).await), NotesError::OpenUnsaved);
     assert!(is_pending(&n, &p));
     assert_eq!(n.read(NOTE), "keep\n");
@@ -140,7 +140,7 @@ async fn a_renamed_note_stays_uncertain() {
     for (what, change) in changes {
         let mut n = fixture(&[(NOTE, "keep\n")]).await;
         for target in [shown(&n, NOTE).await, new_note("ops", "new")] {
-            let p = request(target, TEXT);
+            let p = request(&n, target, TEXT);
             let done = insert(&n, &p).await.expect("inserted");
             lose_the_answer(&n, &p);
             change(&n.vault().join(&done.path));

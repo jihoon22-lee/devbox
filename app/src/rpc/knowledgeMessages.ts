@@ -77,6 +77,14 @@ export const KNOWLEDGE_MESSAGES: Messages<Domain> = {
     title: "넣을 노트가 그사이 바뀌었습니다.",
     action: "지금 내용을 확인하고 다시 넣어 주세요.",
   },
+  "notes.insert_title_has_secret": {
+    title: "제목이나 파일 이름에 비밀 값이 있어 제목을 가렸습니다.",
+    action: "다른 제목을 입력해 주세요.",
+  },
+  "notes.insert_vault_changed": {
+    title: "노트 보관함을 다시 확인해야 합니다.",
+    action: "넣을 곳을 다시 선택해 주세요.",
+  },
   "notes.insert_has_secret": {
     title: "넣을 글에 비밀 값이 있어 쓰지 않았습니다.",
     action: "가린 글을 확인하고 다시 넣어 주세요.",

@@ -21,6 +21,7 @@ const note = (path: string): InsertPlace => ({ kind: "existing", path });
 const OLD = note("운영/장애 기록.md");
 const seenAt = (place: InsertPlace, text = "가린 글", more: Partial<Seen> = {}): Seen => ({
   place,
+  vault: "vault-a",
   text,
   path: "운영/장애 기록.md",
   rev: place.kind === "existing" ? rev("a") : null,
@@ -93,6 +94,8 @@ describe("each row of the table", () => {
         target: { kind: "existing", path: "운영/장애 기록.md", rev: rev("a") },
         text: "가린 글",
         operationId: ID,
+        vault: "vault-a",
+        checkOnly: false,
       },
     });
     expect(canSend(state)).toBe(false);
@@ -183,6 +186,8 @@ test("only the listed codes mean that nothing was written", () => {
     "secrets_locked",
     "notes.insert_target_changed",
     "notes.insert_has_secret",
+    "notes.insert_title_has_secret",
+    "notes.insert_vault_changed",
     "notes.not_found",
     "notes.exists",
     "notes.not_writable",
@@ -199,4 +204,21 @@ test("only the listed codes mean that nothing was written", () => {
   ];
   expect(RPC_ERROR_CODES.filter(notWritten).sort()).toEqual([...listed].sort());
   expect(notWritten("connection_lost")).toBe(false);
+});
+
+test("after a daemon change a lost operation remains available only for lookup", () => {
+  const original = sending();
+  const lost = run(original, { type: "failed", problem: { code: "connection_lost" } });
+  const reset = run(lost, { type: "reset" });
+  expect(reset.asked).toBe(original.asked);
+  expect(reset.detached).toBe(true);
+  for (const state of [run(reset, { type: "rewrite" }), run(shown(), { type: "reset" })]) {
+    expect(state.place).toEqual(NOWHERE);
+    expect(state.asked).toBeUndefined();
+    expect(canSend(state)).toBe(false);
+    expect(state.text).toBe("가린 글");
+    expect(
+      canSend(run(state, { type: "place", place: OLD }, { type: "seen", seen: seenAt(OLD, "ok", { vault: "b" }) })),
+    ).toBe(true);
+  }
 });

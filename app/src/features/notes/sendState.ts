@@ -5,6 +5,7 @@ import { titleProblem } from "./notePaths";
 
 /** What the daemon answered for a place, and the user sees. */
 export interface Seen {
+  vault: string;
   place: InsertPlace;
   text: string;
   path: string;
@@ -25,12 +26,16 @@ export interface SendState {
   /** The request that was sent. It stays as it is until its result is known. */
   asked?: InsertNote;
   problem?: Problem;
+  /** A lost request belongs to a previous daemon. Only look up its outcome. */
+  detached?: boolean;
 }
 
 /** No place: no note is chosen yet, or the last answer is of no use any more. */
 export const NOWHERE: InsertPlace = { kind: "existing", path: "" };
 /** The `code` for a preview that says something else than what was shown. No daemon answers it. */
 export const CHANGED = "changed";
+export const SECRET_TITLE = "notes.insert_title_has_secret";
+export const VAULT_CHANGED = "notes.insert_vault_changed";
 
 const samePlace = (a: InsertPlace, b: InsertPlace): boolean =>
   a.kind === "new"
@@ -57,13 +62,20 @@ const ended = (text: string) => text.replace(/\n\s*$/, "");
 
 /** The new preview says what was on the screen: the text, the path and the version. */
 export function sameSeen(shown: Seen, next: Seen): boolean {
-  return ended(shown.text) === ended(next.text) && shown.path === next.path && sameRev(shown.rev, next.rev);
+  return (
+    shown.vault === next.vault &&
+    ended(shown.text) === ended(next.text) &&
+    shown.path === next.path &&
+    sameRev(shown.rev, next.rev)
+  );
 }
 
 const NOT_WRITTEN: ReadonlySet<string> = new Set([
   "secrets_locked",
   "notes.insert_target_changed",
   "notes.insert_has_secret",
+  SECRET_TITLE,
+  VAULT_CHANGED,
   "notes.not_found",
   "notes.exists",
   "notes.not_writable",
@@ -86,8 +98,14 @@ export function notWritten(code: string): boolean {
 const BEFORE_THE_RECORD: ReadonlySet<string> = new Set(["notes.busy", "notes.disabled"]);
 
 /** The request for exactly what was shown. */
-export function requestOf({ place, path, rev, text }: Seen, operationId: string): InsertNote {
-  return { target: place.kind === "new" ? place : { kind: "existing", path, rev: rev! }, text, operationId };
+export function requestOf({ place, path, rev, text, vault }: Seen, operationId: string): InsertNote {
+  return {
+    vault,
+    checkOnly: false,
+    target: place.kind === "new" ? place : { kind: "existing", path, rev: rev! },
+    text,
+    operationId,
+  };
 }
 
 export const opened = (place: InsertPlace): SendState => ({ step: "looking", place, text: "" });
@@ -96,6 +114,7 @@ export type SendEvent =
   | { type: "place"; place: InsertPlace }
   | { type: "text"; text: string }
   /** A preview was asked for again, the answer to one came, or its failure. */
+  | { type: "reset" }
   | { type: "look" }
   | { type: "seen"; seen: Seen }
   | { type: "unseen"; problem: Problem }
@@ -108,8 +127,34 @@ export type SendEvent =
   /** [다시 작성] after an unknown result. */
   | { type: "rewrite" };
 
+function chooseAgain(state: SendState): SendState {
+  return {
+    step: "ready",
+    text: state.text,
+    place: NOWHERE,
+    seen: state.seen && { ...state.seen, place: NOWHERE, vault: "" },
+    problem: { code: VAULT_CHANGED },
+  };
+}
+
 export function stepOf(state: SendState, event: SendEvent): SendState {
+  if ((event.type === "seen" || event.type === "differs") && state.seen?.vault && state.seen.vault !== event.seen.vault)
+    return chooseAgain(state);
+  if (event.type === "unseen" || event.type === "failed") {
+    if (event.problem.code === VAULT_CHANGED) return chooseAgain(state);
+    if (event.problem.code === SECRET_TITLE && state.place.kind === "new")
+      return {
+        ...state,
+        step: "ready",
+        asked: undefined,
+        place: { ...state.place, title: "[REDACTED]" },
+        seen: state.seen && { ...state.seen, place: NOWHERE },
+        problem: event.problem,
+      };
+  }
   switch (event.type) {
+    case "reset":
+      return state.asked ? { ...state, step: "unsure", detached: true } : chooseAgain(state);
     case "place":
       return { ...state, place: event.place, step: complete(event.place) ? "looking" : "ready", problem: undefined };
     case "text":
@@ -148,6 +193,7 @@ export function stepOf(state: SendState, event: SendEvent): SendState {
       return { ...state, step: "looking", asked: undefined, problem };
     }
     case "rewrite":
+      if (state.detached) return chooseAgain(state);
       // Should the lost request have been written, the old version makes the daemon refuse the next one. A new
       // note has none: it is looked at again, and its path says whether another one is there by now.
       return {

@@ -2,7 +2,9 @@
 //! masked with the values stored now, and goes in only while that still changes nothing. Only the
 //! kind of the note, counts and result codes are logged.
 use super::state::Services;
-use devbox_notes::{InsertNote, InsertPreview, InsertedNote, NotesError, PreviewInsert};
+use devbox_notes::{
+    InsertNote, InsertPlace, InsertPreview, InsertTarget, InsertedNote, NotesError, PreviewInsert,
+};
 use devbox_protocol::{Fail, Internal};
 use devbox_secrets::{SecretsError, mask::Known};
 use std::sync::Arc;
@@ -18,11 +20,32 @@ pub(super) async fn known(s: &Services) -> Result<Known, Fail<NotesError>> {
     })
 }
 
+/// A sanitized filename may join fragments of a value. Never echo any part of
+/// the rejected title, including in the error detail.
+fn check_name(known: &Known, title: &str, path: &str) -> Result<(), NotesError> {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    if [title, title.trim(), file, path]
+        .iter()
+        .any(|value| !known.find(value).is_empty())
+    {
+        return Err(NotesError::InsertTitleHasSecret);
+    }
+    Ok(())
+}
+
 pub(super) async fn preview(
     s: Arc<Services>,
     p: PreviewInsert,
 ) -> Result<InsertPreview, Fail<NotesError>> {
     let known = known(&s).await?;
+    let vault = s.notes.insert_vault().await?;
+    let (path, rev) = s.notes.insert_target(&p.place).await?;
+    if vault != s.notes.insert_vault().await? {
+        return Err(NotesError::InsertVaultChanged.into());
+    }
+    if let InsertPlace::New { title, .. } = &p.place {
+        check_name(&known, title, &path)?;
+    }
     let at = s.notes.now_minute();
     let (text, sources) = (p.text, p.sources);
     // Searching long texts takes a while, which must not hold up the terminals.
@@ -34,9 +57,9 @@ pub(super) async fn preview(
     })
     .await
     .internal("join note insert preview")??;
-    let (path, rev) = s.notes.insert_target(&p.place).await?;
     tracing::info!(masked, "note insert previewed");
     Ok(InsertPreview {
+        vault,
         text,
         masked,
         path,
@@ -45,8 +68,16 @@ pub(super) async fn preview(
 }
 
 /// A text that would be masked now is refused and not masked: the user saw another one.
-async fn nothing_to_mask(s: Arc<Services>, text: String) -> Result<(), Fail<NotesError>> {
+async fn nothing_to_mask(
+    s: Arc<Services>,
+    text: String,
+    title: Option<String>,
+    path: String,
+) -> Result<(), Fail<NotesError>> {
     let known = known(&s).await?;
+    if let Some(title) = title {
+        check_name(&known, &title, &path)?;
+    }
     let same = tokio::task::spawn_blocking(move || known.mask(&text).text == text)
         .await
         .internal("join note insert check")?;
@@ -62,7 +93,13 @@ pub(super) async fn insert(
 ) -> Result<InsertedNote, Fail<NotesError>> {
     let kind = p.target.kind();
     let bytes = p.text.len();
-    let allowed = nothing_to_mask(s.clone(), p.text.clone());
+    let title = match &p.target {
+        InsertTarget::New { title, .. } => Some(title.clone()),
+        InsertTarget::Existing { .. } => None,
+    };
+    let text = p.text.clone();
+    let services = s.clone();
+    let allowed = move |path| nothing_to_mask(services.clone(), text.clone(), title.clone(), path);
     let result = s.notes.insert(p, allowed).await;
     // A domain error displays its code and nothing else.
     let code = match &result {

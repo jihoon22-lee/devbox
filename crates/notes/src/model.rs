@@ -227,6 +227,8 @@ domain_error! {
         Conflict = "notes.conflict",
         InsertTargetChanged = "notes.insert_target_changed",
         InsertHasSecret = "notes.insert_has_secret",
+        InsertTitleHasSecret = "notes.insert_title_has_secret",
+        InsertVaultChanged = "notes.insert_vault_changed",
         // A symbolic link is on the way to the note, so its place may change under a write.
         ThroughLink = "notes.through_link",
         // The folder refused a trial write, so nothing was tried on the note itself.

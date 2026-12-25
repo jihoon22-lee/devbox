@@ -17,8 +17,13 @@ const WAIT: Duration = Duration::from_secs(5);
 fn id() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
-fn request(target: InsertTarget, text: &str) -> InsertNote {
+fn request(n: &Nx, target: InsertTarget, text: &str) -> InsertNote {
+    use std::os::unix::fs::MetadataExt;
+    let root = n.vault().canonicalize().expect("vault");
+    let meta = root.metadata().expect("vault metadata");
     InsertNote {
+        vault: crate::insert::vault_key(&root, meta.dev(), meta.ino()),
+        check_only: false,
         target,
         text: text.into(),
         operation_id: id(),
@@ -40,17 +45,21 @@ fn new_note(folder: &str, title: &str) -> InsertTarget {
     }
 }
 async fn insert(n: &Nx, p: &InsertNote) -> R<InsertedNote> {
-    n.svc.insert(p.clone(), std::future::ready(Ok(()))).await
+    n.svc
+        .insert(p.clone(), |_| std::future::ready(Ok(())))
+        .await
 }
 /// Asks again where the earlier attempt alone decides: the text must not be checked again.
 async fn ask_again(n: &Nx, p: &InsertNote) -> R<InsertedNote> {
     n.svc
-        .insert(p.clone(), async { panic!("the text was checked again") })
+        .insert(p.clone(), |_| async {
+            panic!("the text was checked again")
+        })
         .await
 }
 fn start(n: &Nx, p: &InsertNote) -> tokio::task::JoinHandle<R<InsertedNote>> {
     let (svc, p) = (n.svc.clone(), p.clone());
-    tokio::spawn(async move { svc.insert(p, std::future::ready(Ok(()))).await })
+    tokio::spawn(async move { svc.insert(p, |_| std::future::ready(Ok(()))).await })
 }
 fn receipts(n: &Nx) -> PathBuf {
     n.svc.s.rename_dir.join("inserts")
@@ -132,7 +141,7 @@ mod window;
 #[tokio::test]
 async fn a_repeated_request_writes_once() {
     let n = fixture(&[(NOTE, "keep\n")]).await;
-    let p = request(shown(&n, NOTE).await, TEXT);
+    let p = request(&n, shown(&n, NOTE).await, TEXT);
     let first = insert(&n, &p).await.expect("inserted");
     assert_eq!(
         (first.path.as_str(), &first.operation_id),
@@ -149,7 +158,7 @@ async fn a_repeated_request_writes_once() {
     assert!(saved.ends_with(&format!(" -->\n{TEXT}\n")), "{saved}");
     // Four at once, into a note and into a new one.
     for target in [shown(&n, NOTE).await, new_note("ops", "new")] {
-        let p = request(target, "four at once");
+        let p = request(&n, target, "four at once");
         let mut answers = Vec::new();
         for task in [(); 4].map(|()| start(&n, &p)) {
             answers.push(task.await.expect("joined").expect("inserted"));
@@ -164,16 +173,16 @@ async fn a_repeated_request_writes_once() {
 async fn the_same_text_goes_in_again_only_with_a_new_operation() {
     let n = fixture(&[(NOTE, "keep\n")]).await;
     let old = shown(&n, NOTE).await;
-    insert(&n, &request(old.clone(), TEXT))
+    insert(&n, &request(&n, old.clone(), TEXT))
         .await
         .expect("first");
     // What the user was shown is not there any more.
     assert_eq!(
-        domain(insert(&n, &request(old, TEXT)).await),
+        domain(insert(&n, &request(&n, old, TEXT)).await),
         NotesError::InsertTargetChanged
     );
     assert_eq!(marks(&n.read(NOTE)), 1);
-    insert(&n, &request(shown(&n, NOTE).await, TEXT))
+    insert(&n, &request(&n, shown(&n, NOTE).await, TEXT))
         .await
         .expect("second");
     assert_eq!(n.read(NOTE).matches(TEXT).count(), 2);
@@ -182,7 +191,7 @@ async fn the_same_text_goes_in_again_only_with_a_new_operation() {
 #[tokio::test]
 async fn an_operation_is_one_text_in_one_place() {
     let n = fixture(&[(NOTE, "keep\n"), ("b.md", "b\n")]).await;
-    let p = request(shown(&n, NOTE).await, TEXT);
+    let p = request(&n, shown(&n, NOTE).await, TEXT);
     insert(&n, &p).await.expect("inserted");
     let before = files(&n.vault());
     let other_text = InsertNote {
@@ -206,7 +215,7 @@ async fn an_operation_is_one_text_in_one_place() {
 async fn a_lost_answer_is_found_by_its_mark() {
     let mut n = fixture(&[(NOTE, "keep\n")]).await;
     for target in [shown(&n, NOTE).await, new_note("ops", "new")] {
-        let p = request(target, TEXT);
+        let p = request(&n, target, TEXT);
         let first = insert(&n, &p).await.expect("inserted");
         let before = files(&n.vault());
         lose_the_answer(&n, &p);
@@ -233,7 +242,9 @@ async fn a_text_that_is_in_the_note_is_a_success_although_the_index_failed() {
         )
         .expect("owned refresh failure");
     for target in [shown(&n, NOTE).await, new_note("ops", "new")] {
-        let done = insert(&n, &request(target, TEXT)).await.expect("inserted");
+        let done = insert(&n, &request(&n, target, TEXT))
+            .await
+            .expect("inserted");
         assert_eq!(marks(&n.read(&done.path)), 1);
     }
 }
@@ -246,7 +257,7 @@ async fn an_attempt_without_a_mark_is_never_written_again() {
             true => shown(&n, NOTE).await,
             false => new_note("ops", "new"),
         };
-        let p = request(target, TEXT);
+        let p = request(&n, target, TEXT);
         let before = files(&n.vault());
         // The daemon stops here: this write never goes on.
         let gate = pause_first_write(&mut n);
@@ -264,7 +275,7 @@ async fn an_attempt_without_a_mark_is_never_written_again() {
 #[tokio::test]
 async fn a_receipt_that_cannot_be_read_is_not_known_either() {
     let n = fixture(&[(NOTE, "keep\n")]).await;
-    let p = request(shown(&n, NOTE).await, TEXT);
+    let p = request(&n, shown(&n, NOTE).await, TEXT);
     std::fs::create_dir_all(receipts(&n)).expect("owned receipts");
     std::fs::write(receipts(&n).join(format!("{}.json", p.operation_id)), "{").expect("torn");
     assert_eq!(domain(ask_again(&n, &p).await), NotesError::AppendUncertain);
@@ -291,18 +302,18 @@ async fn a_text_that_no_preview_shows_is_refused() {
             },
         ),
     ] {
-        let p = request(shown(&n, NOTE).await, text);
+        let p = request(&n, shown(&n, NOTE).await, text);
         assert_eq!(domain(ask_again(&n, &p).await), expected);
     }
     for operation_id in ["", "../../../notes/ops/web", &"A".repeat(32)] {
         let p = InsertNote {
             operation_id: operation_id.into(),
-            ..request(shown(&n, NOTE).await, TEXT)
+            ..request(&n, shown(&n, NOTE).await, TEXT)
         };
         assert_eq!(domain(ask_again(&n, &p).await), NotesError::InvalidInput);
     }
-    let refusing = std::future::ready(Err(NotesError::InsertHasSecret.into()));
-    let p = request(shown(&n, NOTE).await, TEXT);
+    let refusing = |_| std::future::ready(Err(NotesError::InsertHasSecret.into()));
+    let p = request(&n, shown(&n, NOTE).await, TEXT);
     assert_eq!(
         domain(n.svc.insert(p, refusing).await),
         NotesError::InsertHasSecret
@@ -317,7 +328,7 @@ async fn a_long_text_is_not_kept_in_the_receipt() {
     let lines: Vec<_> = (0..4096).map(|i| format!("{i:049}")).collect();
     let text = lines.join("\n");
     assert!(text.len() > 200_000);
-    let p = request(shown(&n, NOTE).await, &text);
+    let p = request(&n, shown(&n, NOTE).await, &text);
     insert(&n, &p).await.expect("inserted");
     assert!(n.read(NOTE).ends_with(&format!("{text}\n")));
     let file = receipts(&n).join(format!("{}.json", p.operation_id));
@@ -331,7 +342,7 @@ async fn old_receipts_go_when_the_daemon_starts() {
     let mut n = fixture(&[(NOTE, "keep\n")]).await;
     let mut old = Vec::new();
     for text in ["done", "unknown"] {
-        let p = request(shown(&n, NOTE).await, text);
+        let p = request(&n, shown(&n, NOTE).await, text);
         insert(&n, &p).await.expect("inserted");
         old.push(p);
     }
@@ -354,4 +365,45 @@ async fn old_receipts_go_when_the_daemon_starts() {
     .await
     .expect("the finished one is gone");
     assert!(receipt(&n, &old[1]).is_some());
+}
+
+#[tokio::test]
+async fn a_lookup_without_a_receipt_cannot_make_a_first_write() {
+    let n = fixture(&[]).await;
+    let mut p = request(&n, new_note("ops", "missing"), TEXT);
+    p.check_only = true;
+    assert_eq!(domain(ask_again(&n, &p).await), NotesError::AppendUncertain);
+    assert!(files(&n.vault()).is_empty());
+    assert!(!receipts(&n).exists());
+}
+
+#[tokio::test]
+async fn a_replaced_vault_cannot_take_a_pending_insert_but_a_completed_one_is_found() {
+    let mut n = fixture(&[(NOTE, "keep")]).await;
+    let p = request(&n, new_note("ops", "new"), TEXT);
+    let first = insert(&n, &p).await.expect("inserted");
+    let pending = request(&n, shown(&n, NOTE).await, TEXT);
+    place::after_first_read(&n, |vault| {
+        std::fs::write(vault.join(NOTE), "edited").expect("changed");
+    });
+    assert_eq!(
+        domain(insert(&n, &pending).await),
+        NotesError::InsertTargetChanged
+    );
+    assert!(is_pending(&n, &pending));
+    std::fs::rename(n.vault(), n.home.join("old")).expect("old vault");
+    n.write(NOTE, "keep");
+    n.restart();
+    assert_eq!(
+        domain(insert(&n, &pending).await),
+        NotesError::InsertVaultChanged
+    );
+    let mut lookup = p;
+    lookup.check_only = true;
+    assert_eq!(
+        ask_again(&n, &lookup).await.expect("committed result"),
+        first
+    );
+    assert_eq!(n.read(NOTE), "keep");
+    assert!(!n.vault().join(&first.path).exists());
 }

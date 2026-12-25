@@ -39,6 +39,8 @@ pub struct PreviewInsert {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InsertPreview {
+    /// Identity of the canonical vault directory used for this preview.
+    pub vault: String,
     pub text: String,
     pub masked: u32,
     pub path: String,
@@ -73,6 +75,10 @@ impl InsertTarget {
 #[derive(Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InsertNote {
+    /// Echoed from the preview, including after a lost connection.
+    pub vault: String,
+    /// An outcome lookup never starts a new write.
+    pub check_only: bool,
     pub target: InsertTarget,
     /// The text as `notes.insert_preview` showed it.
     pub text: String,

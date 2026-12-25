@@ -10,6 +10,7 @@ import {
   opened,
   type Problem,
   requestOf,
+  SECRET_TITLE,
   type Seen,
   type SendEvent,
   sameSeen,
@@ -48,17 +49,20 @@ function asTitle(name: string): string {
   return title.trim() || "노트";
 }
 
-/** The title a new note starts with. The daemon masks no title, so the name is masked before anybody sees it. */
+/** Mask the source before formatting. The full preview checks the final title and filename. */
 async function firstTitle(client: RpcClient, [source]: InsertSource[]): Promise<string> {
   const name = source?.kind === "task" ? source.label : `${source?.label ?? ""} 로그`;
-  return asTitle(await maskedName(client, name));
+  const masked = await maskedName(client, name);
+  const title = asTitle(masked);
+  if (title !== masked && (await maskedName(client, title)) !== title) throw new RpcError(SECRET_TITLE);
+  return title;
 }
 
 /**
  * Shows `parcel` as it would go into the chosen place, and sends exactly what was shown. `onDone` gets the
  * path the daemon wrote to.
  */
-export function useSending(parcel: Parcel, onDone: (path: string) => void) {
+export function useSending(parcel: Parcel, onDone: (path: string, detached: boolean) => void) {
   const { client } = useRpcSession();
   const [state, setState] = useState(() => opened({ kind: "new", folder: newNoteFolder(), title: "", template: null }));
   // Read right after a step, which the drawn state is not: a second press must find the first one.
@@ -97,9 +101,23 @@ export function useSending(parcel: Parcel, onDone: (path: string) => void) {
       const answer = await preview();
       if (current()) step({ type: "seen", seen: answer });
     } catch (error) {
-      if (current()) step({ type: "unseen", problem: problemOf(error) });
+      if (!current()) return;
+      const problem = problemOf(error);
+      if (problem.code === SECRET_TITLE) named.current = true;
+      step({ type: "unseen", problem });
     }
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: step always reads the live state ref.
+  useEffect(
+    () =>
+      client.onReset(() => {
+        serial.current++;
+        clearTimeout(timer.current);
+        step({ type: "reset" });
+      }),
+    [client],
+  );
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: a parcel is looked at once, when its window opens.
   useEffect(() => {
     void look();
@@ -125,7 +143,7 @@ export function useSending(parcel: Parcel, onDone: (path: string) => void) {
     try {
       const { path } = await client.call("notes.insert", asked);
       step({ type: "done" });
-      onDone(path);
+      onDone(path, !!now.current.detached);
     } catch (error) {
       step({ type: "failed", problem: problemOf(error) });
       // The place again, for its new version. The reason of the refusal stays on the screen.
@@ -142,6 +160,7 @@ export function useSending(parcel: Parcel, onDone: (path: string) => void) {
     choose(place: InsertPlace) {
       serial.current += 1;
       clearTimeout(timer.current);
+      if (place.kind === "new" && place.title === "[REDACTED]" && now.current.problem?.code === SECRET_TITLE) return;
       step({ type: "place", place });
       if (unnamed(place)) step({ type: "look" });
       if (complete(place) || unnamed(place)) timer.current = setTimeout(() => void look(), REST_MS);
@@ -157,13 +176,16 @@ export function useSending(parcel: Parcel, onDone: (path: string) => void) {
         const { seen, text } = now.current;
         let shown = seen!;
         if (!agreed(now.current)) {
+          const own = ++serial.current;
           step({ type: "check" });
           let next: Seen;
           try {
             next = await preview();
           } catch (error) {
-            return step({ type: "unseen", problem: problemOf(error) });
+            if (own === serial.current) step({ type: "unseen", problem: problemOf(error) });
+            return;
           }
+          if (own !== serial.current) return;
           if (!sameSeen({ ...shown, text }, next)) return step({ type: "differs", seen: next });
           shown = next;
         }
@@ -171,11 +193,11 @@ export function useSending(parcel: Parcel, onDone: (path: string) => void) {
         step({ type: "send", asked, seen: shown });
         await insert(asked);
       }),
-    /** The same request once more, letter by letter. */
+    /** Look up the very same operation without authorizing a first write. */
     again: () =>
       void once(async () => {
         const { asked } = now.current;
-        if (asked) await insert(asked);
+        if (asked) await insert({ ...asked, checkOnly: true });
       }),
     rewrite() {
       step({ type: "rewrite" });

@@ -35,7 +35,7 @@ class NoteWire extends ProjectWire {
     const { id, method, params } = JSON.parse(new TextDecoder().decode(decodeFrame(frame).body));
     const result =
       method === "notes.insert_preview" && params.place.title === "노트"
-        ? { text: params.text.replaceAll("hunter2", "[REDACTED]"), masked: 0, path: "노트.md", rev: null }
+        ? { text: params.text.replaceAll("hunter2", "[REDACTED]"), masked: 0, path: "노트.md", rev: null, vault: "a" }
         : BACKGROUND[method as string];
     if (result) queueMicrotask(() => this.deliver({ type: "response", id, result }));
     else if (method === "notes.read") queueMicrotask(() => this.deliver({ type: "response", id, ...this.note }));
@@ -49,14 +49,14 @@ class NoteWire extends ProjectWire {
   inserts() {
     return this.requests("notes.insert").map((request) => request.params as InsertNote);
   }
-  async answer(id: unknown, result: unknown) {
+  async answer(id: unknown, result: InsertPreview) {
     await act(async () => this.deliver({ type: "response", id, result }));
   }
   /** Answers the last preview: the text as it came, unless something else is given. */
   async show(more: Partial<InsertPreview> = {}) {
     const last = this.looks().at(-1)!;
     const path = last.place.kind === "new" ? `${last.place.title}.md` : last.place.path;
-    await this.answer(last.id, { text: last.text, masked: 0, path, rev: null, ...more });
+    await this.answer(last.id, { text: last.text, masked: 0, path, rev: null, vault: "a", ...more });
   }
   async refuse(method: string, code: string) {
     await act(async () => this.deliver({ type: "response", id: this.request(method, -1).id, error: { code } }));
@@ -269,7 +269,7 @@ test("two presses are one request, and nothing closes the window meanwhile", asy
   expect(wire.inserts()).toHaveLength(1);
 });
 
-test("after a lost answer only the user asks again, letter by letter the same", async () => {
+test("after a lost answer only the user asks for a lookup of the same operation", async () => {
   await openAtNote();
   await press("넣기");
   await inserted(1);
@@ -285,7 +285,8 @@ test("after a lost answer only the user asks again, letter by letter the same", 
 
   await press("같은 작업 다시 확인");
   await inserted(2);
-  expect(wire.inserts()[1]).toEqual(wire.inserts()[0]);
+  expect(wire.inserts()[0]).toMatchObject({ vault: "a", checkOnly: false });
+  expect(wire.inserts()[1]).toEqual({ ...wire.inserts()[0], checkOnly: true });
   await wire.refuse("notes.insert", "notes.append_uncertain");
   expect(screen.getByRole("button", { name: "같은 작업 다시 확인" })).toBeEnabled();
   expect(field()).toBeDisabled();
@@ -348,14 +349,14 @@ test("after a lost connection the end is read once there is one again, and a fai
   for (const name of ["같은 작업 다시 확인", "다시 작성"]) expect(screen.getByRole("button", { name })).toBeEnabled();
 });
 
-test("a new note that may have been written is not there yet, and [다시 작성] says where the next one goes", async () => {
-  wire.note = { error: { code: "notes.not_found" } };
+test("an uncertain name stays unconfirmed and [다시 작성] previews a fresh name", async () => {
   await openWindow();
   await wire.show();
   await press("넣기");
   await inserted(1);
   await wire.refuse("notes.insert", "internal");
-  expect(await screen.findByText("‘test 실행 로그.md’ 노트가 아직 없습니다.")).toBeVisible();
+  expect(await screen.findByText(/미리 본 경로에 저장됐는지/)).toBeVisible();
+  expect(wire.requests("notes.read")).toHaveLength(0);
   await press("다시 작성");
   await looked(2);
   expect(insertButton()).toBeDisabled();
@@ -439,8 +440,8 @@ test("a late answer to an earlier place does not stand over the later one", asyn
   await userEvent.type(title, "B");
   await looked(3);
   const [, early, late] = wire.looks();
-  await wire.answer(late!.id, { text: PICKED, masked: 0, path: "late.md", rev: null });
-  await wire.answer(early!.id, { text: PICKED, masked: 0, path: "early.md", rev: null });
+  await wire.answer(late!.id, { text: PICKED, masked: 0, path: "late.md", rev: null, vault: "a" });
+  await wire.answer(early!.id, { text: PICKED, masked: 0, path: "early.md", rev: null, vault: "a" });
   expect(screen.getByText("‘late.md’를 만들어 넣습니다.")).toBeVisible();
 });
 
@@ -528,4 +529,71 @@ test("a window of its own offers no note to open", async () => {
   } finally {
     window.name = "";
   }
+});
+
+test("a secret title is replaced and requires another title", async () => {
+  await openWindow();
+  await wire.show();
+  const title = screen.getByRole("textbox", { name: "제목" });
+  fireEvent.change(title, { target: { value: "owned_value" } });
+  await looked(2);
+  await wire.refuse("notes.insert_preview", "notes.insert_title_has_secret");
+  expect(title).toHaveValue("[REDACTED]");
+  expect(insertButton()).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "다시 확인" })).toBeNull();
+  fireEvent.change(title, { target: { value: "safe" } });
+  await looked(3);
+  await wire.show();
+  expect(insertButton()).toBeEnabled();
+});
+
+test("an uncertain new name is never read or opened as the result", async () => {
+  await openWindow();
+  await wire.show();
+  await press("넣기");
+  await inserted(1);
+  await wire.refuse("notes.insert", "notes.append_uncertain");
+  expect(wire.requests("notes.read")).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "같은 작업 다시 확인" })).toBeEnabled();
+  await press("닫기");
+  expect(screen.queryByRole("button", { name: "노트 열기" })).toBeNull();
+});
+
+test("a daemon restart retires the last destination before a press can write", async () => {
+  await openAtNote();
+  await act(async () => wire.close());
+  wire.client.daemonId = "old";
+  await act(async () => wire.connect());
+  expect(insertButton()).toBeDisabled();
+  expect(field()).toHaveValue("가린 글");
+});
+
+test("a different vault in a second preview requires a fresh destination", async () => {
+  await openWindow();
+  await wire.show({ vault: "a" });
+  fireEvent.change(field(), { target: { value: "edited" } });
+  await press("넣기");
+  await looked(2);
+  await wire.show({ vault: "b" });
+  expect(insertButton()).toBeDisabled();
+  expect(wire.inserts()).toHaveLength(0);
+  expect(field()).toHaveValue("edited");
+  expect(screen.getByRole("radio", { name: "있는 노트" })).toBeChecked();
+});
+
+test("a default title made from escaped Markdown is masked again before it appears", async () => {
+  render(
+    <RpcProvider client={wire.client}>
+      <SendToNote />
+    </RpcProvider>,
+  );
+  act(() => sendToNote(answerParcel({ id: "a", title: "hun\\ter2" }, "body")));
+  const title = await screen.findByRole("textbox", { name: "제목" });
+  expect(title).toHaveValue("[REDACTED]");
+  expect(insertButton()).toBeDisabled();
+  expect(wire.looks()).toHaveLength(0);
+  fireEvent.change(title, { target: { value: "new" } });
+  await looked(1);
+  await wire.show();
+  expect(field()).toHaveValue("body");
 });

@@ -51,7 +51,7 @@ async fn a_failed_write_is_logged_by_its_kind() {
         });
         let log = Log::default();
         let guard = tracing::subscriber::set_default(log.clone());
-        let p = request(target, TEXT);
+        let p = request(&n, target, TEXT);
         let answer = insert(&n, &p).await;
         drop(guard);
         std::fs::set_permissions(&ops, std::fs::Permissions::from_mode(0o755)).expect("opened");
@@ -78,7 +78,9 @@ async fn a_failed_refresh_is_logged_by_its_kind() {
     ] {
         let log = Log::default();
         let guard = tracing::subscriber::set_default(log.clone());
-        insert(&n, &request(target, TEXT)).await.expect("inserted");
+        insert(&n, &request(&n, target, TEXT))
+            .await
+            .expect("inserted");
         drop(guard);
         let logged = log.0.lock().expect("log").clone();
         assert_eq!(logged, format!("{LINE}kind=\"{kind}\";error=\"refresh\";"));

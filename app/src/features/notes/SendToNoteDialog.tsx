@@ -10,7 +10,17 @@ import { NoteEnd } from "./NoteEnd";
 import { NotePicker } from "./NotePicker";
 import { noteTarget } from "./notePaths";
 import s from "./notes.module.css";
-import { CHANGED, canSend, NOWHERE, type Problem, placed, type SendState } from "./sendState";
+import {
+  CHANGED,
+  canSend,
+  complete,
+  NOWHERE,
+  type Problem,
+  placed,
+  SECRET_TITLE,
+  type SendState,
+  VAULT_CHANGED,
+} from "./sendState";
 import { type Parcel, useSendToNote } from "./sendToNote";
 import { useSending } from "./useSending";
 
@@ -37,6 +47,7 @@ function placeText(state: SendState): string {
   if (state.step === "looking") return "확인하는 중…";
   if (!state.seen || !placed(state)) return "";
   const { place, path } = state.seen;
+  if (state.step === "unsure" && (place.kind === "new" || state.detached)) return "넣을 곳을 확인하지 못했습니다.";
   if (place.kind === "existing") return `‘${path}’의 맨 끝에 넣습니다.`;
   return `‘${path}’를 만들어 넣습니다.${place.template ? " 템플릿의 글 아래에 들어갑니다." : ""}`;
 }
@@ -44,12 +55,13 @@ function placeText(state: SendState): string {
 function SendToNoteDialog({ parcel, onClose }: { parcel: Parcel; onClose(): void }) {
   const push = useToasts.getState().push;
   const id = useId();
-  const { state, named, asking, choose, write, look, send, again, rewrite } = useSending(parcel, (path) => {
+  const { state, named, asking, choose, write, look, send, again, rewrite } = useSending(parcel, (path, detached) => {
     onClose();
-    push({ tone: "ok", title: `‘${path}’에 넣었습니다.`, ...toOpen(path) });
+    push({ tone: "ok", title: `‘${path}’에 넣었습니다.`, ...(!detached && toOpen(path)) });
   });
   const { step, place, text, seen, problem } = state;
   const unsure = step === "unsure";
+  const unconfirmed = place.kind === "new" || state.detached;
   const [edited, setEdited] = useState(false);
   const composing = useRef(false);
   const body = useRef<HTMLDivElement>(null);
@@ -62,6 +74,9 @@ function SendToNoteDialog({ parcel, onClose }: { parcel: Parcel; onClose(): void
   }, [asking]);
   /** The place of the other choice, for when the user goes back to it. */
   const other = useRef<InsertPlace>(NOWHERE);
+  useEffect(() => {
+    if (problem?.code === VAULT_CHANGED) other.current = { kind: "new", folder: "", template: null, title: "" };
+  }, [problem]);
   const turn = () => {
     const next = other.current;
     other.current = place;
@@ -70,7 +85,8 @@ function SendToNoteDialog({ parcel, onClose }: { parcel: Parcel; onClose(): void
   const close = () => {
     if (asking) return;
     onClose();
-    if (unsure && seen)
+    if (unsure && unconfirmed) push({ tone: "warn", title: "노트에 넣었는지 확인하지 못했습니다." });
+    else if (unsure && seen)
       push({ tone: "warn", title: `‘${seen.path}’에 넣었는지 확인하지 못했습니다.`, ...toOpen(seen.path) });
   };
   return (
@@ -151,19 +167,24 @@ function SendToNoteDialog({ parcel, onClose }: { parcel: Parcel; onClose(): void
                 </>
               }
             >
-              노트에 넣었는지 확인하지 못했습니다. 아래에 보이는 노트의 끝에 글이 있는지 먼저 보세요.
+              {unconfirmed
+                ? "미리 본 경로에 저장됐는지 알 수 없습니다. [같은 작업 다시 확인]으로 결과를 먼저 확인하세요."
+                : "노트에 넣었는지 확인하지 못했습니다. 아래에 보이는 노트의 끝에 글이 있는지 먼저 보세요."}
             </Banner>
-            <NoteEnd path={seen.path} made={seen.place.kind === "new"} asking={asking} />
+            {!unconfirmed && <NoteEnd path={seen.path} asking={asking} />}
           </>
         )}
         {problem && !(unsure && LOST.has(problem.code)) && (
           <div role="alert" className={s.reason}>
             <span>{reasonOf(problem)}</span>
-            {step === "ready" && !placed(state) && (
-              <Button size="sm" onClick={look}>
-                다시 확인
-              </Button>
-            )}
+            {step === "ready" &&
+              problem.code !== SECRET_TITLE &&
+              (complete(place) || (!named && place.kind === "new")) &&
+              !placed(state) && (
+                <Button size="sm" onClick={look}>
+                  다시 확인
+                </Button>
+              )}
           </div>
         )}
       </div>

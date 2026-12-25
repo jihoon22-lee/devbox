@@ -4,7 +4,7 @@ use super::*;
 #[tokio::test]
 async fn a_new_note_holds_the_text_from_its_first_byte() {
     let mut n = fixture(&[("templates/log.md", "# {{title}}\n\nintro\n")]).await;
-    let mut p = request(new_note("ops", "장애"), TEXT);
+    let mut p = request(&n, new_note("ops", "장애"), TEXT);
     if let InsertTarget::New { template, .. } = &mut p.target {
         *template = Some("log".into());
     }
@@ -51,7 +51,7 @@ async fn a_taken_name_goes_to_the_next_one() {
     before_first_write(&mut n, move || {
         std::fs::write(&raced, "raced\n").expect("raced note");
     });
-    let p = request(new_note("ops", "web"), TEXT);
+    let p = request(&n, new_note("ops", "web"), TEXT);
     let done = insert(&n, &p).await.expect("inserted");
     assert_eq!(done.path, "ops/web 5.md");
     assert_eq!(receipt(&n, &p).expect("receipt").target.path, done.path);
@@ -81,7 +81,10 @@ async fn a_new_note_that_cannot_be_made_leaves_nothing() {
             },
         ),
     ] {
-        assert_eq!(domain(insert(&n, &request(target, TEXT)).await), expected);
+        assert_eq!(
+            domain(insert(&n, &request(&n, target, TEXT)).await),
+            expected
+        );
     }
     assert!(files(&n.vault()).is_empty());
     assert!(!receipts(&n).exists());
@@ -94,7 +97,7 @@ async fn review_a_late_dangling_link_takes_the_name_only() {
     before_first_write(&mut n, move || {
         std::os::unix::fs::symlink("elsewhere", &raced).expect("occupied name");
     });
-    let p = request(new_note("ops", "web"), TEXT);
+    let p = request(&n, new_note("ops", "web"), TEXT);
     let done = insert(&n, &p).await.expect("next free name");
     assert!(!n.vault().join("ops/elsewhere").exists());
     assert_eq!(done.path, "ops/web 2.md");
@@ -104,7 +107,7 @@ async fn review_a_late_dangling_link_takes_the_name_only() {
 #[tokio::test]
 async fn review_a_pruned_insert_can_only_answer_with_the_original_file() {
     let mut n = fixture(&[]).await;
-    let p = request(new_note("ops", "web"), TEXT);
+    let p = request(&n, new_note("ops", "web"), TEXT);
     let first = insert(&n, &p).await.expect("first insert");
     assert_eq!(
         response_journal::prune_as::<InsertIntent>(&receipts(&n), 0, Duration::ZERO),
@@ -137,7 +140,7 @@ async fn a_link_replacing_a_parent_cannot_receive_a_new_note_or_its_folders() {
     before_first_write(&mut n, move || {
         std::os::unix::fs::symlink("other", &linked).expect("replaced parent");
     });
-    let p = request(new_note("ops/nested", "web"), TEXT);
+    let p = request(&n, new_note("ops/nested", "web"), TEXT);
     assert!(insert(&n, &p).await.is_err());
     assert!(!n.vault().join("other/nested").exists());
 }
