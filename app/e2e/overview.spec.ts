@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { chooseScope, expect, type Stack, test } from "./support";
+import { chooseScope, composerText, expect, type Stack, test } from "./support";
 
 test.use({ runtimeEnabled: true });
 
@@ -214,7 +214,7 @@ test.describe("quoting a file log", () => {
     for (const part of [head, tail]) expect(quoted).not.toContain(part);
     await dialog.getByRole("button", { name: "초안에 붙이기" }).click();
     await page.getByRole("button", { name: "열기", exact: true }).click();
-    await expect(page.getByRole("textbox", { name: "에이전트에게 보낼 지시" })).toHaveValue(quoted);
+    await expect.poll(() => composerText(page)).toBe(quoted);
     expect(told()).toBe(1);
   });
 });
