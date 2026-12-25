@@ -78,6 +78,44 @@ async fn asking_again_takes_the_answer_back() {
 }
 
 #[tokio::test]
+async fn asking_again_withdraws_every_command_of_just_that_profile_and_folder() {
+    let here = Here::new();
+    for folder in ["w", "other"] {
+        here.write(&format!("{folder}/README.md"), "");
+    }
+    let (work, other) = (here.at("w"), here.at("other"));
+    let first = texts(&["goose", "a"]);
+    let second = texts(&["goose", "b"]);
+    let open = |profile, acp, folder| ToOpen {
+        profile,
+        acp: Some(acp),
+        ..to_open(Family::Registered, folder, folder, "goose")
+    };
+    let a = || open("goose", &first, &work);
+    let b = || open("goose", &second, &work);
+    let neighbour = || open("goose2", &first, &work);
+    let elsewhere = || open("goose", &first, &other);
+    for (profile, acp, folder) in [
+        ("goose2", &first, &work),
+        ("goose", &first, &other),
+        ("goose", &first, &work),
+        ("goose", &second, &work),
+    ] {
+        let target = || open(profile, acp, folder);
+        let question = asks(here.ask(target(), None, false).await);
+        let yes = answer(&question, TrustChoice::Use);
+        ready(here.ask(target(), yes, false).await);
+    }
+    // Reattach after changing A to B, press [바꾸기], then cancel without answering.
+    asks(here.ask(b(), None, true).await);
+    asks(here.ask(a(), None, false).await);
+    asks(here.ask(b(), None, false).await);
+    ready(here.ask(neighbour(), None, false).await);
+    ready(here.ask(elsewhere(), None, false).await);
+    assert_eq!(here.rows().await.len(), 2);
+}
+
+#[tokio::test]
 async fn another_command_in_the_profile_is_asked_about_again() {
     let here = Here::new();
     for folder in ["w", "other"] {

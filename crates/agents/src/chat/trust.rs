@@ -333,11 +333,12 @@ impl AgentsService {
                 }
                 None if found.files.ask_each_time => None,
                 None if ask_again => {
-                    // Such a tool has no other answer than yes, so asking is what takes it back.
-                    if found.files.asks && !found.files.without {
-                        let (name, owner) = (name.clone(), found.owner.clone());
+                    // A still-open conversation may have used an earlier command of this profile.
+                    if open.family == Family::Registered {
+                        let profile = tool_name(open.family, open.profile);
+                        let owner = found.owner.clone();
                         self.db
-                            .write(move |tx| chats::drop_folder_answer(tx, &name, &owner))
+                            .write(move |tx| chats::drop_registered_answers(tx, &profile, &owner))
                             .await
                             .internal("take a folder's answer back")?;
                     }
