@@ -304,11 +304,10 @@ fn cancelled(tool: Tool) -> Value {
     match tool {
         Tool::Claude => answer("not done"),
         Tool::Codex => answer("echo: ask"),
-        // Its turn ends with a cancelled question.
-        Tool::OpenCode => stopped(),
+        // Their turn ends with a cancelled question.
+        Tool::OpenCode | Tool::Omp => stopped(),
         Tool::Antigravity => answer("answered: null"),
         Tool::Pi => answer("confirmed: false"),
-        Tool::Omp => answer("answers: {}"),
         Tool::Registered => answer("not answered"),
     }
 }

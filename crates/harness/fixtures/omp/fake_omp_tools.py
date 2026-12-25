@@ -269,21 +269,27 @@ class Tools:
         return FORM
 
     def ask(self):
+        """A question. Refusing it ends the run."""
         args = {"html": self.form()}
-        given = {}
+        given, refused = {}, []
 
         def work(call):
             answer = self.dialog("form", **args)
             self.started(call, "ask", args)
             line = answer.get()
-            if self.aborted or line.get("cancelled"):
+            if self.aborted:
                 return "Ask input was cancelled", {}, True
+            if line.get("cancelled"):
+                refused.append(call)
+                return "Ask tool was cancelled by the user", {}, True
             given.update(line.get("data") or {})
             answers = [{"name": name, "question": name, "answer": str(value)}
                        for name, value in given.items()]
             return "User answers:\n" + json.dumps(given, indent=2), {"answers": answers}, False
 
         self.tool("ask", args, work)
+        if refused:
+            raise Aborted
         return given
 
     def retry(self, waiting):

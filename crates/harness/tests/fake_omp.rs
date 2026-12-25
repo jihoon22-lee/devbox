@@ -202,6 +202,17 @@ fn the_fake_answers_like_the_recorded_tool() {
     omp.write(&json!({"type": "extension_ui_response", "id": form["id"], "data": data}));
     omp.settled();
 
+    // Refusing it ends the run, as in `ask.jsonl`.
+    omp.prompt("ask");
+    let form = omp.asked("form");
+    omp.write(&json!({"type": "extension_ui_response", "id": form["id"], "cancelled": true}));
+    let ended = omp.hear(|line| line["type"] == "tool_execution_end");
+    let said = &ended["result"]["content"][0]["text"];
+    assert_eq!(said, "Ask tool was cancelled by the user");
+    let result = omp.hear(|line| line["type"] == "prompt_result");
+    assert_eq!(result["status"], "aborted", "{result}");
+    omp.settled();
+
     // A job that ends by itself starts a turn, one that is ended says so.
     omp.prompt("back: echo later");
     omp.approve();
