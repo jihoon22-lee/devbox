@@ -111,7 +111,7 @@ describe("two windows", () => {
     await main.answer();
     await settled();
     expect([main.text(), popout.text()]).toEqual(["", ""]);
-    expect(JSON.parse(localStorage.getItem("devbox.agentDrafts")!).state.text).toEqual({ c: "" });
+    expect(JSON.parse(localStorage.getItem("devbox.agentDrafts")!).state.text).toEqual({});
   });
 
   test("the one that marked it repeats what the other one sent", async () => {

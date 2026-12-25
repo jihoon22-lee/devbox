@@ -4,6 +4,7 @@ import {
   forgetWindow,
   intoDraft,
   known,
+  outAs,
   returned,
   returning,
   returns,
@@ -58,6 +59,23 @@ test("a number another window forgot is still known to the one that asked", () =
   expect(submission("a", "하나", "queue")).toEqual(mine);
   expect(known("a", [mine.requestId])).toEqual([{ requestId: mine.requestId, hash: textHash("하나") }]);
   expect(known("a", [mine.requestId])).toEqual([]);
+});
+
+test("the numbers of the latest 100 tasks are kept, and every text", () => {
+  const ids = Array.from({ length: 101 }, (_, at) => `task ${at}`);
+  const sent = ids.map((id) => submission(id, "하나", "send").requestId);
+  for (const id of ids) returning(id, "i", "돌려줄 글");
+  // The first one is among the latest again, the second one is not.
+  const again = submission(ids[0]!, "둘", "send").requestId;
+  forgetWindow();
+  const held = (at: number, text: string) => outAs(ids[at]!, text);
+  expect([held(0, "둘"), held(1, "하나"), held(2, "하나"), held(100, "하나")]).toEqual([
+    again,
+    undefined,
+    sent[2],
+    sent[100],
+  ]);
+  expect(ids.filter((id) => returns(id).length === 1)).toEqual(ids);
 });
 
 test("a text on its way back to the draft is taken once", () => {

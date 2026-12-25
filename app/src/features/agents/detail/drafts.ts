@@ -186,13 +186,18 @@ function stored(): Stored | undefined {
     return undefined;
   }
 }
+/** An empty draft is no entry: it would stay for good, of each task there ever was. */
+function filled<T>(all: Record<string, T>, text: Record<string, string>): Record<string, T> {
+  return Object.fromEntries(Object.entries(all).filter(([id]) => text[id]));
+}
 /** Changes what is stored of one draft and leaves the others as another window may have written them. */
 function store(id: string, { text, marks }: Drafts) {
   const others = stored() ?? { text, marks };
+  const texts = { ...others.text, [id]: text[id] ?? "" };
   const state: Stored = {
     ...others,
-    text: { ...others.text, [id]: text[id] ?? "" },
-    marks: withMark(others.marks, id, marks[id]),
+    text: filled(texts, texts),
+    marks: filled(withMark(others.marks, id, marks[id]), texts),
   };
   void kept.setItem(NAME, { state, version: 0 });
 }

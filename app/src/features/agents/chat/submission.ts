@@ -29,6 +29,8 @@ interface Book {
 }
 
 const KEY = "devbox.chatSubmits";
+/** The numbers of so many tasks are kept. A text in `back` is not dropped for that: it is nowhere else. */
+const KEEP_TASKS = 100;
 /**
  * The unanswered numbers this window asked with. Another window that sees one arrive forgets it
  * in the shared store, while the draft of this window still has to be emptied.
@@ -80,6 +82,12 @@ export function textHash(text: string): string {
   return `${text.length}.${(a >>> 0).toString(36)}.${(b >>> 0).toString(36)}`;
 }
 
+/** Of the tasks that sent last. */
+function latest(sent: Sent[]): Sent[] {
+  const tasks = [...new Set(sent.map(({ task }) => task).reverse())].slice(0, KEEP_TASKS);
+  return sent.filter(({ task }) => tasks.includes(task));
+}
+
 const heldFor = (book: Book, task: string, hash: string) => {
   const same = (sent: Sent) => sent.task === task && sent.hash === hash;
   return book.sent.find(same) ?? [...mine.values()].find(same);
@@ -96,7 +104,7 @@ export function submission(task: string, key: string, how: Submission["how"]): S
   const hash = textHash(key);
   const held = heldFor(book, task, hash);
   const next: Sent = held ?? { task, hash, how, requestId: crypto.randomUUID() };
-  if (!held) write({ ...book, sent: [...book.sent, next] });
+  if (!held) write({ ...book, sent: latest([...book.sent, next]) });
   mine.set(next.requestId, next);
   return { requestId: next.requestId, how: next.how };
 }
@@ -112,6 +120,14 @@ export function settled(requestId: string): void {
   firstSent.delete(requestId);
   const book = read();
   const sent = book.sent.filter((entry) => entry.requestId !== requestId);
+  if (sent.length !== book.sent.length) write({ ...book, sent });
+}
+
+/** Of a task in which nothing is sent again. */
+export function forgetNumbers(task: string): void {
+  for (const [requestId, sent] of mine) if (sent.task === task) settled(requestId);
+  const book = read();
+  const sent = book.sent.filter((entry) => entry.task !== task);
   if (sent.length !== book.sent.length) write({ ...book, sent });
 }
 

@@ -189,6 +189,18 @@ test("a storage that was emptied gets back all that this window holds", () => {
   expect(storedText()).toEqual({ a: "첫째", b: "둘째" });
 });
 
+test("an empty draft leaves nothing in the storage, an older one neither", () => {
+  fresh();
+  written({}, { sent: "", old: "먼저 쓴 글" }, { sent: { origin: "typed" } });
+  useDrafts.getState().write("a", "/review a", { name: "review", origin: "typed" });
+  expect(storedState()).toEqual({
+    text: { old: "먼저 쓴 글", a: "/review a" },
+    marks: { a: { name: "review", origin: "typed" } },
+  });
+  useDrafts.getState().set("a", "");
+  expect(storedState()).toEqual({ text: { old: "먼저 쓴 글" }, marks: {} });
+});
+
 const editorOf = (task: string) =>
   render(createElement(ChatEditor, { task, placeholder: "", commands: [], onSubmit: () => {} }));
 
