@@ -233,7 +233,8 @@ async fn an_edit_reaches_the_other_window() {
     let one = chat.daemon.client().await;
     let two = chat.daemon.client().await;
     let id = chat.start(&one, "go").await;
-    state(&one, &id, "running").await;
+    // The task is already running while the first instruction is still in the queue.
+    turn_open(&chat).await;
     submit(&one, &id, "a", "queue").await;
     let before = chat.record().await["head"].as_u64().expect("head");
     let mut changes = two
