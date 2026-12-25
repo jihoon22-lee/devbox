@@ -5,6 +5,8 @@ import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button, useToasts } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
+import { BoardView } from "./BoardView";
+import { ChangeNotes } from "./ChangeNotes";
 import s from "./database.module.css";
 import { ProblemPage } from "./ProblemPage";
 import { TableView } from "./TableView";
@@ -54,6 +56,10 @@ function Database(props: Props) {
   if (error?.code === "notes.not_found") return <div>노트가 저장되면 데이터베이스가 보입니다.</div>;
   const showError = error && state === "ready" && error.code !== "connection_lost";
   const fields = answer?.definition?.fields ?? [];
+  const groupBy = fields.find((field) => field.key === view?.groupBy);
+  const loadMore = (option: string | null) => {
+    if (!error && !loading) more(option);
+  };
   const columns = view?.columns.flatMap((key) => fields.filter((field) => field.key === key)) ?? [];
   return (
     <div className={s.block} aria-busy={loading}>
@@ -81,13 +87,33 @@ function Database(props: Props) {
       )}
       {!answer && loading && <div role="status">읽는 중…</div>}
       {answer?.incomplete && <Warnings incomplete={answer.incomplete} />}
+      <ChangeNotes
+        shown={[...(view?.columns ?? []), ...(view?.groupBy ? [view.groupBy] : [])]}
+        path={props.path}
+        fields={fields}
+        groups={loaded?.groups}
+        id={answer?.id}
+        reread={reload}
+      />
       {answer?.problem ? (
         <ProblemPage {...props} problem={answer.problem} id={answer.id} />
       ) : (
         answer &&
         loaded &&
         (view ? (
-          answer.total === 0 ? (
+          view.type === "board" && groupBy && answer.definition ? (
+            <BoardView
+              key={view.id}
+              view={view.id}
+              field={groupBy}
+              fields={columns}
+              groups={loaded.groups}
+              more={loadMore}
+              onOpen={props.onOpen}
+              reread={reload}
+              database={{ path: answer.path, id: answer.definition.id, fieldsRev: answer.definition.fieldsRev }}
+            />
+          ) : answer.total === 0 ? (
             <div>행이 없습니다.</div>
           ) : answer.count === 0 ? (
             <div>필터에 맞는 행이 없습니다. 전체 {answer.total}개.</div>
@@ -97,9 +123,7 @@ function Database(props: Props) {
               view={view.id}
               fields={columns}
               groups={loaded.groups}
-              more={(option) => {
-                if (!error && !loading) more(option);
-              }}
+              more={loadMore}
               onOpen={props.onOpen}
             />
           )

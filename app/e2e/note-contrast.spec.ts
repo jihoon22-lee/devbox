@@ -1,7 +1,9 @@
 /** The text of a note is readable in each theme, and has the same size where it is written and where it is read. */
+
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
+import { decodeFrame, jsonFrame } from "../src/rpc/frame";
 import { each, pixelsOf, type Rgba } from "./pixels";
 import { expect, test } from "./support";
 import {
@@ -57,7 +59,7 @@ pie
 ~~~
 
 ~~~devbox-db
-{"version":1,"id":"ops","fields":[{"key":"day","name":"날짜","type":"date"}],"views":[{"id":"all","name":"전체","type":"table","columns":["day"],"filters":[],"sort":[]}]}
+{"version":1,"id":"ops","fields":[{"key":"day","name":"날짜","type":"date"},{"key":"state","type":"status","name":"상태","options":[{"value":"doing","name":"진행 중"},{"value":"done","name":"완료"}]}],"views":[{"id":"all","name":"전체","type":"table","columns":["day"],"filters":[],"sort":[]},{"id":"board","name":"보드","type":"board","groupBy":"state","columns":[],"filters":[],"sort":[]}]}
 ~~~
 
 ---
@@ -87,8 +89,28 @@ for (const theme of THEMES)
     test.slow();
     mkdirSync(join(stack.home, "notes"), { recursive: true });
     writeFileSync(join(stack.home, "notes/contrast.md"), NOTE);
-    writeFileSync(join(stack.home, "notes/row.md"), "---\ntitle: 점검\ndevbox-row: ops/a\nday: no-date\n---\n");
+    writeFileSync(
+      join(stack.home, "notes/row.md"),
+      "---\ntitle: 점검\ndevbox-row: ops/a\nstate: doing\nday: no-date\n---\n",
+    );
     await page.setViewportSize({ width: 1100, height: 900 });
+    let refuse: (() => void) | undefined;
+    await page.routeWebSocket(/\/ws\?token=/, (socket) => {
+      const server = socket.connectToServer();
+      socket.onMessage((message) => {
+        if (typeof message !== "string" && message[4] === 0) {
+          const body = JSON.parse(new TextDecoder().decode(decodeFrame(message).body));
+          if (body.method === "notes.row_update") {
+            refuse = () =>
+              socket.send(
+                Buffer.from(jsonFrame({ type: "response", id: body.id, error: { code: "notes.open_unsaved" } })),
+              );
+            return;
+          }
+        }
+        server.send(message);
+      });
+    });
     await showTheme(page, `${at("/notes", stack.gatewayUrl)}&path=contrast.md`, theme);
     const views = page.getByRole("group", { name: "노트 보기" });
     const editor = page.getByRole("textbox", { name: "노트 편집기" });
@@ -343,4 +365,27 @@ for (const theme of THEMES)
     );
     await expectVisibleBox(page, read.locator("input[type=checkbox]").nth(0), "an open box, read");
     await expectVisibleBox(page, read.locator("input[type=checkbox]").nth(1), "a ticked box, read");
+    await read.getByRole("tab", { name: "보드" }).click();
+    const board = read.getByRole("region", { name: "데이터베이스의 보드" });
+    const card = board.getByRole("button", { name: "점검" });
+    await expect(card).toBeVisible();
+    expectReadable(await look(board.getByText("점검", { exact: true })), "a card");
+    await card.hover();
+    const lane = board.getByRole("group", { name: "완료 0" });
+    const target = (await lane.boundingBox())!;
+    await page.mouse.down();
+    await page.mouse.move(target.x + 36, target.y + 60, { steps: 3 });
+    await expect(lane).toHaveAttribute("data-over", "true");
+    const mark = await look(lane);
+    expectVisibleMark(mark.outline, backdrop(mark.layers), backdrop((await look(board)).layers), "drop column");
+    await page.mouse.up();
+    const moving = board.getByText("‘완료’로 옮기는 중");
+    await expect(moving).toBeVisible();
+    await expect(card).toBeFocused();
+    expectReadable(await look(moving), "moving");
+    await expect.poll(() => !!refuse).toBe(true);
+    refuse?.();
+    const refusal = read.getByText(/그 창에서 저장한 뒤/);
+    await expect(refusal).toBeVisible();
+    expectReadable(await look(refusal), "kept request");
   });

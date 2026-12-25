@@ -1,0 +1,252 @@
+import { RpcError } from "../../../rpc/client";
+import type { Field } from "../../../rpc/gen/rpc";
+import { useToasts } from "../../../ui";
+import { memoryJournal } from "../../documents/offlineJournal";
+import { useDocuments } from "../../documents/store";
+import { noteKey } from "../notePaths";
+import { NotesWire } from "../test-wire";
+import { once } from "./once";
+import { changeValue, dropChange, retryChange, useRowChanges } from "./rowChanges";
+
+function pending<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { resolve, promise };
+}
+const field: Field = {
+  key: "state",
+  name: "상태",
+  type: "status",
+  options: [
+    { value: "doing", name: "진행 중" },
+    { value: "done", name: "완료" },
+  ],
+};
+const database = { path: "ops.md", id: "ops", fieldsRev: "1" };
+const change = { database, view: "work", path: "a.md", row: null, title: "점검", field, was: "doing", value: "done" };
+const updated = { path: change.path, row: "new", value: "done", left: null };
+const read = (value: string | string[] | null, fields = [field]) => ({
+  database: "ops",
+  page: { path: "ops.md" },
+  definition: { id: "ops", fieldsRev: "2", fields },
+  row: { path: change.path, id: "new", cells: { state: { value, issue: null } } },
+});
+let wire: NotesWire;
+const writes = () => wire.requests("notes.row_update");
+const changes = () => useRowChanges.getState().changes;
+const first = () => Object.values(changes())[0];
+const key = () => Object.keys(changes())[0]!;
+const refresh = vi.fn(async () => true);
+const docs = () => useDocuments.getState();
+let off: (() => void) | undefined;
+beforeEach(async () => {
+  wire = new NotesWire();
+  wire.client.start();
+  await Promise.resolve();
+  wire.handlers["notes.row_update"] = () => updated;
+  wire.handlers["notes.row"] = () => read("doing");
+});
+afterEach(() => {
+  off?.();
+  off = undefined;
+  wire.client.stop();
+  useRowChanges.setState({ changes: {} });
+  refresh.mockClear();
+  for (const toast of useToasts.getState().items) useToasts.getState().dismiss(toast.id);
+});
+
+test("one press saves the latest typing, writes once and reads the open note before refreshing the list", async () => {
+  const note = noteKey(change.path);
+  wire.docs.write(note, "old");
+  off = docs().connect(wire.client, { journal: memoryJournal(), windowId: "main" });
+  docs().open(note, { kind: "note" });
+  await docs().settled();
+  docs().edit(note, "방금");
+  const waiting = pending<void>();
+  const task = changeValue(wire.client, change, () => waiting.promise);
+  await changeValue(wire.client, change, refresh);
+  await vi.waitFor(() => expect(wire.requests("documents.read")).toHaveLength(1));
+  expect(
+    wire.sent.map((m) => m.method).filter((m) => ["documents.save", "notes.row_update", "documents.read"].includes(m)),
+  ).toEqual(["documents.save", "notes.row_update", "documents.read"]);
+  expect(first()?.state).toBe("sending");
+  waiting.resolve();
+  await task;
+  expect(first()).toBeUndefined();
+  expect(refresh).not.toHaveBeenCalled();
+});
+
+test("the first ID follows the note into both a queued request and an earlier refusal", async () => {
+  const waiting = pending<typeof updated>();
+  wire.handlers["notes.row_update"] = () => {
+    throw new RpcError("notes.busy");
+  };
+  await changeValue(wire.client, { ...change, field: { ...field, key: "before" } }, refresh);
+  wire.handlers["notes.row_update"] = () => waiting.promise;
+  const a = changeValue(wire.client, change, refresh);
+  const b = changeValue(wire.client, { ...change, field: { ...field, key: "after" } }, refresh);
+  await vi.waitFor(() => expect(writes()).toHaveLength(2));
+  waiting.resolve(updated);
+  await Promise.all([a, b]);
+  expect(writes().slice(1)).toEqual(
+    [null, "new"].map((row, i) => ({
+      database,
+      path: change.path,
+      row,
+      view: "work",
+      change: { kind: "set", key: i ? "after" : "state", was: "doing", value: "done" },
+    })),
+  );
+  expect(first()).toMatchObject({ state: "refused", row: "new" });
+  dropChange(key());
+  expect(first()).toBeUndefined();
+});
+
+test("a changed value waits for explicit consent, including a null current value", async () => {
+  wire.handlers["notes.row_update"] = () => {
+    throw new RpcError("notes.state_changed", { what: "value", current: null });
+  };
+  await changeValue(wire.client, change, refresh);
+  expect(first()).toMatchObject({ state: "refused", current: null, value: "done", was: "doing" });
+  wire.handlers["notes.row_update"] = () => updated;
+  await retryChange(wire.client, key(), refresh);
+  expect(wire.requests("notes.row")).toHaveLength(0);
+  expect(writes()[1]).toMatchObject({ change: { was: null, value: "done" } });
+  expect(first()).toBeUndefined();
+});
+
+test.each([
+  ["notes.open_unsaved", "이 노트를 편집하는 창이 답하지 않았습니다. 그 창에서 저장한 뒤 다시 시도해 주세요."],
+  ["notes.busy", "노트 링크를 고치는 중입니다."],
+] as const)(
+  "a refusal %s keeps the value and retry reads the ID and revision, preserving was",
+  async (code, reason) => {
+    wire.handlers["notes.row_update"] = () => {
+      throw new RpcError(code);
+    };
+    await changeValue(wire.client, change, refresh);
+    expect(first()?.text).toContain(reason);
+    expect(first()?.value).toBe("done");
+    wire.handlers["notes.row_update"] = () => updated;
+    await retryChange(wire.client, key(), refresh);
+    expect(wire.requests("notes.row")).toEqual([{ at: { by: "path", path: change.path } }]);
+    expect(writes()[1]).toMatchObject({
+      database: { ...database, fieldsRev: "2" },
+      row: "new",
+      change: { was: "doing" },
+    });
+  },
+);
+
+test("a removed choice prevents retry", async () => {
+  wire.handlers["notes.row_update"] = () => {
+    throw new RpcError("notes.busy");
+  };
+  await changeValue(wire.client, change, refresh);
+  wire.handlers["notes.row"] = () => read("doing", [{ ...field, options: [] }]);
+  await retryChange(wire.client, key(), refresh);
+  expect(writes()).toHaveLength(1);
+  expect(first()?.state).toBe("refused");
+});
+
+test.each(["done", "doing"])(
+  "a lost reply waits for reconnection, then reads %s without a second write",
+  async (value) => {
+    wire.handlers["notes.row_update"] = () => {
+      wire.close();
+    };
+    wire.handlers["notes.row"] = () => read(value);
+    const pending = changeValue(wire.client, change, refresh);
+    await vi.waitFor(() => expect(first()?.state).toBe("checking"));
+    expect(wire.requests("notes.row")).toHaveLength(0);
+    wire.connect();
+    await pending;
+    expect(wire.requests("notes.row")).toHaveLength(1);
+    expect(writes()).toHaveLength(1);
+    if (value === "done") expect(first()).toBeUndefined();
+    else expect(first()).toMatchObject({ state: "refused", text: "바꾸지 못했습니다." });
+  },
+);
+
+test("an unsuccessful check can only check again, and multi ignores order", async () => {
+  wire.handlers["notes.row_update"] = () => {
+    throw new RpcError("internal");
+  };
+  wire.handlers["notes.row"] = () => {
+    throw new RpcError("internal");
+  };
+  await changeValue(wire.client, { ...change, field: { ...field, type: "multi" }, value: ["done", "doing"] }, refresh);
+  expect(first()).toMatchObject({ state: "unsure", text: "저장됐는지 확인하지 못했습니다." });
+  wire.handlers["notes.row"] = () => read(["doing", "done"]);
+  await retryChange(wire.client, key(), refresh);
+  expect(writes()).toHaveLength(1);
+  expect(first()).toBeUndefined();
+  expect(refresh).toHaveBeenCalledOnce();
+});
+
+test("once checks again exactly once on a database notification after scanning", async () => {
+  const send = vi.fn(async () => {
+    throw new RpcError("internal");
+  });
+  const check = vi.fn(async () => {
+    throw new RpcError("notes.scanning");
+  });
+  const pending = once(wire.client, send, check);
+  await vi.waitFor(() => expect(check).toHaveBeenCalledOnce());
+  wire.emit("notes.changed", { rev: "2", paths: [], databases: false });
+  expect(check).toHaveBeenCalledOnce();
+  wire.emit("notes.changed", { rev: "3", paths: [], databases: true }, "3");
+  expect(await pending).toEqual({ unsure: true });
+  expect(check).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledOnce();
+});
+
+test("a failed refresh only offers a read, and the reply explains the filter", async () => {
+  wire.handlers["notes.row_update"] = () => ({ ...updated, left: { key: "state", op: "is", value: "doing" } });
+  const reload = vi.fn(async () => null);
+  await changeValue(wire.client, change, reload);
+  expect(first()).toBeUndefined();
+  const items = useToasts.getState().items;
+  expect(items.map((i) => i.title)).toContain(
+    "‘점검’을 ‘완료’로 옮겼습니다. 이 보기의 필터(상태: 진행 중)에 맞지 않아 보이지 않습니다.",
+  );
+  const failed = items.find((i) => i.title === "저장했습니다. 목록을 다시 읽지 못했습니다.");
+  expect(failed?.action?.label).toBe("다시 읽기");
+  failed?.action?.run();
+  expect(reload).toHaveBeenCalledTimes(2);
+  expect(writes()).toHaveLength(1);
+});
+
+test("a request queued during the refresh also uses the first assigned ID", async () => {
+  const waiting = pending<void>();
+  const reload = vi.fn(() => waiting.promise);
+  const a = changeValue(wire.client, change, reload);
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  const b = changeValue(wire.client, { ...change, field: { ...field, key: "second" } }, refresh);
+  waiting.resolve();
+  await Promise.all([a, b]);
+  expect(writes()[1]).toMatchObject({ row: "new" });
+});
+
+test("a failure to save the body never holds the row operation longer than two seconds", async () => {
+  vi.useFakeTimers();
+  try {
+    const note = noteKey(change.path);
+    wire.docs.write(note, "old");
+    off = docs().connect(wire.client, { journal: memoryJournal(), windowId: "main" });
+    docs().open(note, { kind: "note" });
+    await docs().settled();
+    docs().edit(note, "draft");
+    wire.docs.failing.set("documents.save", "notes.not_writable");
+    const work = changeValue(wire.client, change, refresh);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(writes()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    await work;
+    expect(writes()).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});

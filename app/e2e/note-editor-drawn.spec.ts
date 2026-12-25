@@ -1,4 +1,10 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { decodeFrame } from "../src/rpc/frame";
 import { call, expect, test } from "./editor-page";
+import { Ime } from "./ime";
+import { test as withDaemon } from "./support";
+import { at } from "./themes";
 
 const picture = "![글](pic.png)";
 const diagram = "~~~mermaid\ngraph TD; A[글]-->B\n~~~";
@@ -330,4 +336,71 @@ test("a database alone leaves by Tab in either direction or makes room after Esc
   expect(await call(e, "marked")).toBe("¦" + database);
   await e.ime.type("한");
   expect(await e.read()).toMatchObject({ text: "한\n\n" + database, starts: 1, ends: 1 });
+});
+
+withDaemon("a board drag and a menu move each write once and leave the editor alone", async ({ page, stack }) => {
+  const options = ["진행 중", "완료", "보류", "검토", "준비", "대기", "시작", "중단", "예정"].map((name, i) => ({
+    name,
+    value: "step" + i,
+  }));
+  const definition = {
+    version: 1,
+    id: "ops",
+    fields: [{ key: "state", name: "상태", type: "status", options }],
+    views: [{ id: "board", name: "보드", type: "board", columns: [], groupBy: "state", filters: [], sort: [] }],
+  };
+  const source = "본문\n\n~~~devbox-db\n" + JSON.stringify(definition) + "\n~~~\n";
+  const folder = join(stack.home, "notes");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "ops.md"), source);
+  writeFileSync(join(folder, "check.md"), "---\ntitle: 점검\ndevbox-row: ops/a\nstate: step0\n---\n메모\n");
+  let writes = 0;
+  page.on("websocket", (socket) =>
+    socket.on("framesent", ({ payload }) => {
+      if (
+        typeof payload !== "string" &&
+        payload[4] === 0 &&
+        JSON.parse(new TextDecoder().decode(decodeFrame(payload).body)).method === "notes.row_update"
+      )
+        writes++;
+    }),
+  );
+  await page.setViewportSize({ width: 1800, height: 850 });
+  await page.goto(at("/notes", stack.gatewayUrl) + "&path=ops.md");
+  const editor = page.getByRole("textbox", { name: "노트 편집기" });
+  await expect(editor).toBeVisible({ timeout: 15000 });
+  await page.getByRole("group", { name: "노트 보기" }).getByRole("button", { name: "원문", exact: true }).click();
+  await page.getByRole("button", { name: "미리보기 분할" }).click();
+  const board = page.getByRole("region", { name: "데이터베이스의 보드" });
+  const card = board.getByRole("button", { name: "점검" });
+  await expect(card).toBeVisible({ timeout: 15000 });
+  const same = (await card.boundingBox())!;
+  const next = (await board.getByText("완료", { exact: true }).boundingBox())!;
+  const text = (await editor.locator(".cm-line").first().boundingBox())!;
+  const original = await editor.innerText();
+  for (const target of [same, text, { x: -50, y: -50 }, "Escape", next]) {
+    await card.hover();
+    await page.mouse.down();
+    const point = typeof target === "string" ? next : target;
+    await page.mouse.move(point.x + 12, point.y + 8, { steps: 4 });
+    if (target === "Escape") await page.keyboard.press("Escape");
+    await page.mouse.up();
+    if (target === next)
+      await expect(board.getByRole("group", { name: "완료 1" }).getByRole("button", { name: "점검" })).toBeFocused();
+    expect(writes).toBe(target === next ? 1 : 0);
+    expect(await editor.innerText()).toBe(original);
+  }
+  await page.keyboard.press("ContextMenu");
+  await page.getByRole("menuitem", { name: "다른 열로 이동…" }).click();
+  const search = page.getByRole("combobox", { name: "선택지 찾기" });
+  await expect(search).toBeFocused();
+  const ime = new Ime(page, await page.context().newCDPSession(page));
+  await ime.type("진행", { finish: false });
+  await ime.enter("swallowed");
+  await expect(search).toHaveValue("진행");
+  await page.keyboard.press("Enter");
+  await expect(board.getByRole("group", { name: "진행 중 1" }).getByRole("button", { name: "점검" })).toBeFocused();
+  expect(writes).toBe(2);
+  expect(await editor.innerText()).toBe(original);
+  expect(readFileSync(join(folder, "ops.md"), "utf8")).toBe(source);
 });

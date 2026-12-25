@@ -1,0 +1,226 @@
+import { create } from "zustand";
+import { type RpcClient, RpcError } from "../../../rpc/client";
+import type { CellValue, Field, Row, RowUpdated, ShownDatabase } from "../../../rpc/gen/rpc";
+import { messageFor } from "../../../rpc/messages";
+import { useToasts } from "../../../ui";
+import { visibleTrustText as visible } from "../../projects/visibleTrustText";
+import { readAgain, settleNote } from "../rewrite";
+import { checkOnce, once } from "./once";
+
+export interface PendingChange {
+  database: ShownDatabase;
+  view?: string;
+  path: string;
+  row: string | null;
+  title: string;
+  field: Field;
+  was: CellValue | null;
+  value: CellValue | null;
+  state: "sending" | "checking" | "refused" | "unsure";
+  text?: string;
+  current?: CellValue | null;
+}
+type Change = Omit<PendingChange, "state">;
+type Reread = () => Promise<unknown>;
+export const useRowChanges = create<{ changes: Record<string, PendingChange> }>(() => ({ changes: {} }));
+export const changeKey = (path: string, key: string) => JSON.stringify([path, key]);
+const changes = () => useRowChanges.getState().changes;
+const queues = new Map<string, Promise<void>>();
+const unsaved = "이 노트를 편집하는 창이 답하지 않았습니다. 그 창에서 저장한 뒤 다시 시도해 주세요.";
+const removed = "속성이나 선택지가 그사이 바뀌어 저장하지 않았습니다.";
+
+export function valueName(field: Field, value: CellValue | null): string {
+  if (value === null) return "미지정";
+  const name = (item: string) => field.options?.find((option) => option.value === item)?.name ?? item;
+  return visible(Array.isArray(value) ? value.map(name).join(", ") : name(value));
+}
+
+function put(key: string, change: PendingChange) {
+  useRowChanges.setState({ changes: { ...changes(), [key]: change } });
+}
+function clear(key: string) {
+  const next = { ...changes() };
+  delete next[key];
+  useRowChanges.setState({ changes: next });
+}
+export function dropChange(key: string): void {
+  const item = changes()[key];
+  if (item && (item.state === "refused" || item.state === "unsure")) clear(key);
+}
+
+export function canRetry(change: PendingChange, fields: Field[]): boolean {
+  const field = fields.find((f) => f.key === change.field.key);
+  if (change.text === removed || !field || field.type !== change.field.type) return false;
+  const { value } = change;
+  return (
+    value === null ||
+    !field.options ||
+    (Array.isArray(value) ? value : [value]).every((item) => field.options?.some((o) => o.value === item))
+  );
+}
+
+function matches(change: Change, row: Row): boolean {
+  const cell = Object.hasOwn(row.cells, change.field.key) ? row.cells[change.field.key] : undefined;
+  if (cell?.issue?.kind === "unread" || cell?.issue?.kind === "long") return false;
+  const actual = cell?.value ?? null;
+  const wanted = change.value;
+  if (Array.isArray(actual) && Array.isArray(wanted))
+    return JSON.stringify(actual.toSorted()) === JSON.stringify(wanted.toSorted());
+  return actual === wanted;
+}
+
+/** A lease holder may save after the daemon has stopped waiting. */
+export function reconcileRow(database: string, row: Row, shown: Set<string>): void {
+  for (const [key, item] of Object.entries(changes())) {
+    if (
+      item.path === row.path &&
+      item.database.id === database &&
+      item.text === unsaved &&
+      shown.has(item.field.key) &&
+      matches(item, row)
+    )
+      dropChange(key);
+  }
+}
+
+function refuse(key: string, change: Change, error: unknown) {
+  const e = error instanceof RpcError ? error : new RpcError("internal");
+  const detail = e.detail as { what?: string; current?: CellValue | null } | undefined;
+  if (e.code === "notes.state_changed" && detail?.what === "value" && detail.current !== undefined) {
+    put(key, { ...change, state: "refused", current: detail.current });
+    return;
+  }
+  const reason = messageFor(e.code, e.detail);
+  const text =
+    e.code === "notes.open_unsaved" ? unsaved : visible([reason.title, reason.action].filter(Boolean).join(" "));
+  put(key, { ...change, state: "refused", text });
+}
+
+async function saved(key: string, change: Change, answer: RowUpdated, reread: Reread) {
+  readAgain(change.path);
+  const read = async () => {
+    try {
+      return (await reread()) !== null;
+    } catch {
+      return false;
+    }
+  };
+  const fresh = await read();
+  // Include changes made against the old list while the refresh was pending.
+  if (change.row === null) {
+    for (const [other, item] of Object.entries(changes())) {
+      if (item.path === change.path && item.database.id === change.database.id && item.row === null)
+        put(other, { ...item, row: answer.row });
+    }
+  }
+  clear(key);
+  const push = useToasts.getState().push;
+  if (!fresh)
+    push({
+      tone: "warn",
+      title: "저장했습니다. 목록을 다시 읽지 못했습니다.",
+      action: { label: "다시 읽기", run: () => void read() },
+    });
+  if (answer.left) {
+    const { field, value } = change;
+    const left = answer.left;
+    const name = left.key === field.key ? visible(field.name) : left.key === "title" ? "제목" : visible(left.key);
+    const label =
+      left.value === undefined
+        ? left.op === "filled"
+          ? "값 있음"
+          : "값 없음"
+        : valueName(left.key === field.key ? field : { ...field, options: undefined }, left.value);
+    push({
+      tone: "info",
+      title: `‘${visible(change.title)}’을 ‘${valueName(field, value)}’로 옮겼습니다. 이 보기의 필터(${name}: ${label})에 맞지 않아 보이지 않습니다.`,
+    });
+  }
+}
+
+async function run(client: RpcClient, key: string, reread: Reread, mode: "send" | "retry" | "check") {
+  const item = changes()[key]!;
+  const { path, field, value, was, title, view } = item;
+  const change: Change = { path, field, value, was, title, view, database: item.database, row: item.row };
+  const lookup = () => client.call("notes.row", { at: { by: "path", path } });
+  if (mode === "retry") {
+    try {
+      const { row, definition, database, page } = await lookup();
+      if (!row || !definition || database !== change.database.id || page?.path !== change.database.path)
+        throw new RpcError("notes.state_changed", { what: "row" });
+      if (!canRetry(item, definition.fields)) {
+        put(key, { ...change, state: "refused", text: removed });
+        return;
+      }
+      change.database = { ...change.database, fieldsRev: definition.fieldsRev };
+      change.row = row.id;
+      change.field = definition.fields.find((f) => f.key === field.key)!;
+      put(key, { ...change, state: "sending" });
+    } catch (error) {
+      refuse(key, change, error);
+      return;
+    }
+  }
+  const check = async (): Promise<RowUpdated | null> => {
+    const { row, database, definition } = await lookup();
+    if (!row || database !== change.database.id) return null;
+    if (!definition?.fields.some((f) => f.key === field.key)) throw new RpcError("internal");
+    if (!matches(change, row)) return null;
+    if (!row.id) throw new RpcError("internal");
+    return { path, row: row.id, value, left: null };
+  };
+  const send = async () => {
+    await settleNote(path);
+    try {
+      return await client.call("notes.row_update", {
+        path,
+        row: change.row,
+        database: change.database,
+        view: view ?? null,
+        change: { kind: "set", key: field.key, was, value },
+      });
+    } catch (error) {
+      if (error instanceof RpcError && (error.code === "connection_lost" || error.code === "internal"))
+        put(key, { ...change, state: "checking" });
+      throw error;
+    }
+  };
+  const result = mode === "check" ? await checkOnce(client, check) : await once(client, send, check);
+  if ("done" in result) await saved(key, change, result.done, reread);
+  else if ("refused" in result) refuse(key, change, result.refused);
+  else if ("unsure" in result) put(key, { ...change, state: "unsure", text: "저장됐는지 확인하지 못했습니다." });
+  else put(key, { ...change, state: "refused", text: "바꾸지 못했습니다." });
+}
+
+async function enqueue(
+  client: RpcClient,
+  key: string,
+  change: Change,
+  reread: Reread,
+  mode: "send" | "retry" | "check",
+) {
+  const { path } = change;
+  put(key, { ...change, state: mode === "check" ? "checking" : "sending" });
+  const previous = queues.get(path) ?? Promise.resolve();
+  const task = previous.then(() => run(client, key, reread, mode));
+  queues.set(path, task);
+  try {
+    await task;
+  } finally {
+    if (queues.get(path) === task) queues.delete(path);
+  }
+}
+
+export async function changeValue(client: RpcClient, change: Change, reread: Reread): Promise<void> {
+  const key = changeKey(change.path, change.field.key);
+  if (changes()[key] || client.state !== "ready") return;
+  await enqueue(client, key, change, reread, "send");
+}
+
+export async function retryChange(client: RpcClient, key: string, reread: Reread): Promise<void> {
+  const item = changes()[key];
+  if (!item || client.state !== "ready" || (item.state !== "refused" && item.state !== "unsure")) return;
+  const { current, text, state, ...change } = item;
+  if (current !== undefined) change.was = current;
+  await enqueue(client, key, change, reread, state === "unsure" ? "check" : current !== undefined ? "send" : "retry");
+}
