@@ -47,6 +47,7 @@ afterAll(() => {
   expect(NOTES.filter((name) => !menus.has(name))).toEqual(["empty.md"]);
   expect(NOTES.filter((name) => !lists.has(name))).toEqual([]);
   expect([...folded].length).toBeGreaterThan(3);
+  expect([...folded]).toContain("callouts.md");
   expect([...opened]).toContain("front.md");
 });
 
@@ -93,7 +94,7 @@ async function visitList(view: EditorView): Promise<boolean> {
   return true;
 }
 
-/** Folds every heading, goes over the note, and unfolds them. Answers whether there was one. */
+/** Folds every heading and callout, goes over the note, and unfolds them. Answers whether there was one. */
 function visitFolds(view: EditorView): boolean {
   const buttons = () => [...view.dom.querySelectorAll<HTMLElement>(".cm-note-fold")];
   const press = (label: string) => {
@@ -101,6 +102,8 @@ function visitFolds(view: EditorView): boolean {
   };
   if (!buttons().length) return false;
   act(() => view.dispatch({ selection: { anchor: 0 } }));
+  // A callout may be folded in the file.
+  while (hiddenFolds(view.state).length) press("펴기");
   // From the last one up: each of them is on the screen when it is folded.
   for (const button of buttons().reverse()) if (button.isConnected) fireEvent.click(button);
   expect(hiddenFolds(view.state)).not.toEqual([]);

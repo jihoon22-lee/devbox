@@ -71,6 +71,16 @@ export const look: Extension = Prec.high(
     ".cm-note-properties[data-opens]": { cursor: "pointer" },
     ".cm-note-properties span": { marginRight: "var(--space-2)", fontWeight: "700" },
 
+    ".cm-note-callout": { "--note-fill": "color-mix(in srgb, var(--note-line) 8%, transparent)" },
+    ".cm-note-callout-title": { fontWeight: "700" },
+    ".cm-note-callout-icon": { textIndent: "0" },
+    ".cm-note-callout-icon svg": { marginRight: "var(--space-2)", color: "var(--note-line)", verticalAlign: "-3px" },
+    ".cm-note-tone-accent": { "--note-line": "var(--accent)" },
+    ".cm-note-tone-ok": { "--note-line": "var(--ok)" },
+    ".cm-note-tone-warn": { "--note-line": "var(--warn)" },
+    ".cm-note-tone-danger": { "--note-line": "var(--danger)" },
+    ".cm-note-tone-muted": { "--note-line": "var(--fg-muted)" },
+
     ".cm-note-indented": { paddingLeft: "var(--note-indent)" },
     ".cm-note-column": { display: "inline-block", minWidth: "24px", textIndent: "0", whiteSpace: "pre" },
     ".cm-note-bullet": dim,

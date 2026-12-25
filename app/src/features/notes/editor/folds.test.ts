@@ -70,13 +70,23 @@ test.each<[string, [string, string][]]>([
   ["# 가⏎```⏎# 나⏎", [["# 가", "⏎```⏎# 나"]]],
   ["- # 가⏎  글⏎⏎> # 나⏎> 글", []],
   ["---⏎# 가⏎tags: 나⏎---⏎# 다⏎글", [["# 다", "⏎글"]]],
-])("what the headings of %j hide", (note, want) => {
+  // A callout with a sign, to its last line.
+  ["> [!NOTE]- 가⏎> 하나⏎이어진⏎⏎글", [["> [!NOTE]- 가", "⏎> 하나⏎이어진"]]],
+  [
+    "# 가⏎> [!모름]+⏎>⏎> - 하나⏎>⏎# 나",
+    [
+      ["# 가", "⏎> [!모름]+⏎>⏎> - 하나⏎>"],
+      ["> [!모름]+", "⏎>⏎> - 하나⏎>"],
+    ],
+  ],
+  ["> [!NOTE]- 가⏎⏎> [!NOTE] 나⏎> 글⏎⏎- > [!NOTE]- 다⏎  > 글⏎⏎> 라⏎> [!NOTE]- 마⏎> 글", []],
+])("what the headings and callouts of %j hide", (note, want) => {
   expect(hides(note)).toEqual(want);
   const state = open(note);
   const { doc } = state;
   const buttons: string[] = [];
   for (let node = syntaxTree(state).topNode.firstChild; node; node = node.nextSibling)
-    if (canFold(node) && !note.startsWith("---")) buttons.push(doc.lineAt(node.from).text);
+    if (canFold(doc, node) && !note.startsWith("---")) buttons.push(doc.lineAt(node.from).text);
   if (!note.startsWith("---")) expect(buttons).toEqual(want.map(([line]) => line));
 });
 
@@ -89,7 +99,12 @@ test.each([
   ["# 가⏎하나⏎⏎## 나⏎둘⏎⏎다⏎---⏎¦셋", "# 가"],
   ["글¦⏎# 가⏎글", null],
   ["# 가⏎하나⏎⏎나⏎===⏎¦둘", null],
-])("the innermost heading around the cursor in %j is %j", (marked, want) => {
+  ["# 가⏎> [!NOTE]- 나⏎> ¦글⏎⏎둘", "> [!NOTE]- 나"],
+  ["# 가⏎> [!NOTE]- ¦나⏎> 글⏎⏎둘", "> [!NOTE]- 나"],
+  ["# 가⏎> [!NOTE]- 나⏎> 글⏎⏎¦둘", "# 가"],
+  ["# 가⏎> [!NOTE] 나⏎> ¦글", "# 가"],
+  ["> [!NOTE]+ 나⏎> 글⏎¦", null],
+])("the innermost fold around the cursor in %j is %j", (marked, want) => {
   const at = lines(marked).indexOf("¦");
   const state = open(marked.replace("¦", ""));
   const fold = foldAround(state, at);
@@ -115,6 +130,25 @@ test("a heading is open until the user folds it, and open again when he unfolds 
   expect(set(shut(state, 4, false))).toEqual([]);
   // Nothing about folds: the same set, so that nothing is drawn again.
   expect(state.update({ selection: { anchor: 3 } }).state.field(folds)).toBe(state.field(folds));
+});
+
+test("a callout is folded as its sign says until the user sets it otherwise", () => {
+  const note = "> [!NOTE]- 가⏎> 글⏎⏎> [!NOTE]+ 나⏎> 글";
+  const first = open(note);
+  const closed = (state: EditorState) => [1, 4].map((line) => foldAt(state, state.doc.line(line).from)?.closed);
+  expect([closed(first), set(first)]).toEqual([[true, false], []]);
+  const other = shut(shut(first, 1, false), 4);
+  expect([closed(other), set(other)]).toEqual([
+    [false, true],
+    ["> [!NOTE]- 가", "> [!NOTE]+ 나"],
+  ]);
+  const back = shut(shut(other, 1), 4, false);
+  expect([closed(back), set(back)]).toEqual([[true, false], []]);
+  // The text of it changes: it stays as the user has set it. With its first letter gone the sign counts again.
+  const at = other.doc.line(4).from;
+  expect(closed(after(other, { changes: { from: at + 13, insert: "다" } }))).toEqual([false, true]);
+  const less = after(other, { changes: { from: at, to: at + 1, insert: ">" } });
+  expect([closed(less), less.doc.eq(first.doc)]).toEqual([[false, false], true]);
 });
 
 test("a fold goes with its line, and is forgotten with the first letter of it", () => {

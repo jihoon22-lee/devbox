@@ -39,7 +39,7 @@ class Picture extends SafeWidget {
   }
 }
 let drawnBlocks = 0;
-/** Stands for what later tasks draw: code and tables in place of their text, quotes line by line. */
+/** Stands for what later tasks draw: code and tables in place of their text, quotes that are no callouts line by line. */
 const others: Drawer = {
   draw(state, seen) {
     drawnBlocks++;
@@ -158,6 +158,8 @@ const PIECES = [
   "| a | b |\n|---|---|\n| 1 | 2 |",
   "> 인용\n> 둘째",
   "> [!NOTE]- 안내\n> 글",
+  "> [!TIP]+\n> - 하나\n>\n> > [!BUG]- 안쪽\n이어진",
+  "> [!모름] 접지 않는\n> 글",
   "- 하나\n- 둘\n  - 셋",
   "  ```\n  안쪽\n  ```",
   "밑줄 제목\n===",
@@ -166,7 +168,26 @@ const PIECES = [
   "    코드",
   "",
 ];
-const BITS = ["가", "a", "\n", "\n\n", "#", "# ", "`", "```", "\n```\n", "|", "> ", "- ", "---\n", " ", "=", ...PIECES];
+const BITS = [
+  "가",
+  "a",
+  "[!NOTE]",
+  "- ",
+  "+ ",
+  "\n",
+  "\n\n",
+  "#",
+  "# ",
+  "`",
+  "```",
+  "\n```\n",
+  "|",
+  "> ",
+  "---\n",
+  " ",
+  "=",
+  ...PIECES,
+];
 
 function randomNote({ below, pick }: ReturnType<typeof dice>): string {
   const head = below(3) ? "" : `---\ntitle: 가\ntags:\n  - 나\n---\n${pick(["", "\n"])}`;

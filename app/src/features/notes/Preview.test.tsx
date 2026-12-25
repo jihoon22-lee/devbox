@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcError } from "../../rpc/client";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { Preview } from "./Preview";
+import { RenderedPreview } from "./RenderedPreview";
 import { holdNote, NotesWire } from "./test-wire";
 
 const mermaid = vi.hoisted(() => ({
@@ -105,6 +106,31 @@ test("a note cannot borrow the app's classes to draw over the window", async () 
   expect(heading.parentElement).not.toHaveAttribute("class");
   expect(host.querySelector('[class*="_overlay"]')).toBeNull();
   expect(host.querySelectorAll(".mermaid-block")).toHaveLength(2);
+});
+
+test("a callout folds as its button says, and as the file says in the next drawing", async () => {
+  const callout = (text: string) =>
+    `<p>hello</p><blockquote><p>[!TIP]- 접는 안내<br>${text}</p><div class="mermaid-block" data-idx="0"></div></blockquote>`;
+  wire.handlers["notes.render"] = () => ({ html: callout("숨은 글"), mermaid: ["graph TD; A-->B"] });
+  const host = await shown();
+  expect(host).not.toHaveTextContent("[!TIP]");
+  expect(screen.getByText("숨은 글")).not.toBeVisible();
+  // What is hidden is drawn as well.
+  await waitFor(() => expect(host.querySelector(".mermaid-block svg")).not.toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "펴기" }));
+  expect(screen.getByText("숨은 글")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "접기" }));
+  expect(screen.getByText("숨은 글")).not.toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "펴기" }));
+  wire.handlers["notes.render"] = () => ({ html: callout("다른 글"), mermaid: [""] });
+  act(() => holdNote("sub/a.md", "# b"));
+  expect(await screen.findByText("다른 글")).not.toBeVisible();
+});
+
+test("without callouts a quote stays as it is", () => {
+  render(<RenderedPreview result={{ html: "<blockquote><p>[!TIP]- 글<br>둘</p></blockquote>", mermaid: [] }} />);
+  expect(screen.getByRole("region", { name: "미리보기" })).toHaveTextContent("[!TIP]- 글");
+  expect(screen.queryByRole("button")).toBeNull();
 });
 
 test("a link with several candidates asks which note", async () => {

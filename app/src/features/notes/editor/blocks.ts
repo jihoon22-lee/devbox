@@ -19,6 +19,7 @@ import {
 import { Decoration, type DecorationSet, type EditorView } from "@codemirror/view";
 import { span } from "../blocks/unit";
 import { noteParser, type SyntaxNode } from "../markdown/language";
+import { callout } from "./drawn/callout";
 import { front as properties } from "./drawn/properties";
 import { type Fold, foldOf, folds, holds, setFold } from "./folds";
 import { front } from "./front";
@@ -45,7 +46,7 @@ export interface Drawer {
 }
 
 /** They are asked in order, and the first answer is taken. */
-export const drawers: readonly Drawer[] = [properties];
+export const drawers: readonly Drawer[] = [properties, callout];
 
 class Block implements Seen {
   private made?: string;

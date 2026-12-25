@@ -1,4 +1,7 @@
-/** What a heading hides when it is folded, and which ones the user has folded. The text stays as it is. */
+/**
+ * What a heading or a callout hides when it is folded, and which ones the user has set. The text stays as it is,
+ * also the sign of a callout.
+ */
 import { syntaxTree } from "@codemirror/language";
 import {
   type ChangeDesc,
@@ -10,6 +13,7 @@ import {
   type TransactionSpec,
 } from "@codemirror/state";
 import { span } from "../blocks/unit";
+import { calloutOn } from "../markdown/callouts";
 import { frontEnd } from "../markdown/front";
 import type { SyntaxNode } from "../markdown/language";
 import { front } from "./front";
@@ -26,6 +30,11 @@ export interface Fold {
 export const setFold = StateEffect.define<{ at: number; closed: boolean }>({
   map: ({ at, closed }, changes) => ({ at: changes.mapPos(at, 1), closed }),
 });
+
+/** The sign of a callout to fold; empty for every other line. */
+const signOf = (line: string) => calloutOn(line)?.fold ?? "";
+/** Whether the file has the line folded. */
+const shut = (line: string) => signOf(line) === "-";
 
 /** With the first letter of a line that the user has set, the line is forgotten. */
 function carried(value: ReadonlySet<number>, changes: ChangeDesc): Set<number> {
@@ -49,7 +58,7 @@ export const folds = field<ReadonlySet<number>>({
     if (!set.length) return now;
     const next = new Set(now);
     for (const { value } of set)
-      if (value.closed) next.add(value.at);
+      if (value.closed !== shut(tr.newDoc.lineAt(value.at).text)) next.add(value.at);
       else next.delete(value.at);
     return next;
   },
@@ -79,16 +88,22 @@ function sectionEnd(doc: Text, heading: SyntaxNode, level: number): number | und
  */
 export function foldOf(state: EditorState, node: SyntaxNode, ifClosed = false): Fold | null {
   const level = node.name.startsWith("ATX") ? levelOf(node) : undefined;
-  if (!level) return null;
+  const quote = node.name === "Blockquote";
+  if (!level && !quote) return null;
   const { doc } = state;
-  const { from: at, to: from } = doc.lineAt(node.from);
-  const closed = !!state.field(folds, false)?.has(at);
+  const { from: at, to: from, text } = doc.lineAt(node.from);
+  if (quote && !signOf(text)) return null;
+  const closed = !!state.field(folds, false)?.has(at) !== shut(text);
   if (ifClosed && !closed) return null;
-  return { at, from, to: sectionEnd(doc, node, level) ?? from, closed };
+  return { at, from, to: level ? (sectionEnd(doc, node, level) ?? from) : span(doc, node).to, closed };
 }
 
 /** Whether the top-level block has a button to fold it: something stands under it. */
-export function canFold(node: SyntaxNode): boolean {
+export function canFold(doc: Text, node: SyntaxNode): boolean {
+  if (node.name === "Blockquote") {
+    const { text, to } = doc.lineAt(node.from);
+    return !!signOf(text) && span(doc, node).to > to;
+  }
   const level = node.name.startsWith("ATX") ? levelOf(node) : undefined;
   const next = level && node.nextSibling;
   return !!next && (levelOf(next) ?? 7) > level;
@@ -110,16 +125,17 @@ export function holds({ from, to }: Fold, range: SelectionRange): boolean {
 }
 
 /**
- * The innermost fold that `pos` is in: a heading holds all that is under it. Null when a heading without a fold
- * is nearest and no higher one is above it.
+ * The innermost fold that `pos` is in: a callout that folds, or a heading, which holds all that is under it.
+ * Null when a heading without a fold is nearest and no higher one is above it.
  */
 export function foldAround(state: EditorState, pos: number): Fold | null {
   let least = 7;
   const { doc } = state;
   for (let node = syntaxTree(state).topNode.childBefore(doc.lineAt(pos).to + 1); node; node = node.prevSibling) {
     const level = levelOf(node) ?? 7;
-    if (level >= least) continue;
-    least = level;
+    const quote = node.name === "Blockquote" && pos <= span(doc, node).to;
+    if (level >= least && !quote) continue;
+    least = Math.min(least, level);
     const fold = foldAt(state, node.from);
     if (fold) return fold;
   }

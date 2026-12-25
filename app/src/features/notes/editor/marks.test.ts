@@ -2,10 +2,12 @@ import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { EditorState, Text } from "@codemirror/state";
+import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { describe, expect, test } from "vitest";
 import { frontEnd } from "../markdown/front";
 import { noteLanguage } from "../markdown/language";
 import { outside, start, textStart } from "./caret";
+import { editLayer } from "./index";
 import { markRanges } from "./marks";
 import { placed } from "./touch";
 
@@ -34,7 +36,7 @@ function made(marked: string, readOnly = false): EditorState {
 const whole = (state: EditorState) => [{ from: 0, to: state.doc.length }];
 const ranges = (state: EditorState) => markRanges(state, whole(state));
 
-/** The note as it is seen: a dot, a box, and nothing where a mark is hidden. */
+/** The note as it is seen: a dot, a box, the name of a callout, and nothing where a mark is hidden. */
 function seen(marked: string): string {
   const state = made(marked);
   let text = "";
@@ -42,7 +44,16 @@ function seen(marked: string): string {
   const hidden = ranges(state).filter(({ value }) => value.spec.hidden);
   for (const { from, to, value } of hidden.sort((a, b) => a.from - b.from)) {
     const { widget } = value.spec;
-    text += state.sliceDoc(at, from) + (!widget ? "" : "checked" in widget ? (widget.checked ? "☑" : "☐") : "•");
+    text += state.sliceDoc(at, from);
+    if (widget)
+      text +=
+        "kind" in widget
+          ? `◆${widget.named ? widget.kind.label : ""}`
+          : "checked" in widget
+            ? widget.checked
+              ? "☑"
+              : "☐"
+            : "•";
     at = to;
   }
   return text + state.sliceDoc(at);
@@ -120,11 +131,14 @@ test.each([
   ["the quote's line the cursor is on", "> 가¦\n> 나", "> 가\n나"],
   ["a rule", "글¦\n\n---\n- - -\n글", "글\n\n\n\n글"],
   ["escapes", "\\*별\\* \\# \\가", "*별* # \\가"],
-  [
-    "a table, a picture and a callout",
-    "| **가** |\n| - |\n\n![**나**](a.png)\n\n> [!NOTE] **다**\n> - 라",
-    "| **가** |\n| - |\n\n![**나**](a.png)\n\n> [!NOTE] **다**\n> - 라",
-  ],
+  ["a table and a picture", "| **가** |\n| - |\n\n![**나**](a.png)", "| **가** |\n| - |\n\n![**나**](a.png)"],
+  ["a callout", "글¦\n\n> [!NOTE] **다**\n> - 라", "글\n\n◆다\n•라"],
+  ["a callout without a title, just opened", "> [!warning]-\n> 가", "◆주의\n가"],
+  ["a callout whose word is not known", "글¦\n\n   >  [!모름]+\n라", "글\n\n◆모름\n라"],
+  ["the first line of a callout that the cursor is on", "> [!NOTE]- 다¦\n> 라", "> [!NOTE]- 다\n라"],
+  ["the other lines of a callout", "> [!NOTE]- 다\n> ¦라", "◆다\n> 라"],
+  ["a callout in a quote and in an item", "글¦\n\n> > [!NOTE] 가\n\n- > [!TIP] 나", "글\n\n[!NOTE] 가\n\n•[!TIP] 나"],
+  ["a quote that is no callout", "글¦\n\n> [!NOTE]글\n\n> [!] 글", "글\n\n[!NOTE]글\n\n[!] 글"],
   [
     "the app's own lines",
     "글¦\n<!-- devbox:summary:내-PC -->\n- 일\n<!-- /devbox:summary -->\n<!-- 남 -->",
@@ -158,7 +172,9 @@ test("a list is indented by its depth, a quote has a line on its left", () => {
   expect(lineLook(list, "더")).toBe("cm-note-indented --note-indent: 54px; text-indent: 0px");
   // The number and the box are a column each.
   expect(lineLook(list, "다")).toBe("cm-note-indented --note-indent: 54px; text-indent: -48px");
-  expect(lineLook("> 가", "가")).toMatch(/^cm-note-indented --note-indent: 15px; .* 0px 0 \/ 3px 100% no-repeat$/);
+  expect(lineLook("> 가", "가")).toMatch(
+    /^cm-note-indented --note-indent: 15px; .* 0px 0 \/ 3px 100% no-repeat var\(--note-fill, transparent\)$/,
+  );
   expect(lineLook("- 가\n\n  > 나", "나")).toMatch(/--note-indent: 45px; text-indent: 0px; .* 30px 0 \/ 3px 100%/);
   expect(lineLook("## 제목", "제목")).toBe("cm-note-heading cm-note-h2");
 });
@@ -202,20 +218,29 @@ test.each([
   ["> - ## 가", 7],
   ["    코드", 0],
   ["- - -", 0],
+  ["> [!NOTE]- 글", 11],
+  ["> [!NOTE]", 9],
 ])("the text of %j begins at %i, whether its marks show or not", (text, at) => {
   expect(textStart(made(text), text.length)).toBe(at);
   expect(textStart(made(`¦${text}`), 0)).toBe(at);
 });
 
-// The marks of a callout are its source, but the cursor of a note that begins with one stands behind the first.
-test.each(files.filter((name) => name !== "callouts.md"))(
-  "the first cursor of %s is where the text of its line begins",
-  (name) => {
-    const state = made(textOf(name));
-    const at = start(state.doc);
-    expect(textStart(state, at)).toBe(Math.max(at, state.doc.lineAt(at).from));
-  },
-);
+test.each(files)("the first cursor of %s is where the text of its line begins", (name) => {
+  const state = made(textOf(name));
+  const at = start(state.doc);
+  expect(textStart(state, at)).toBe(Math.max(at, state.doc.lineAt(at).from));
+});
+
+test.each([
+  ["> [!NOTE]-\n> 글", 10, "> \n> 글"],
+  ["> [!NOTE] 제목\n> 글", 10, "> 제목\n> 글"],
+])("Backspace in %j, just opened, takes all that the icon stands for", (doc, at, want) => {
+  const view = new EditorView({ doc, selection: { anchor: at }, extensions: [language, editLayer] });
+  expect(start(view.state.doc)).toBe(at);
+  expect(runScopeHandlers(view, new KeyboardEvent("keydown", { key: "Backspace" }), "editor")).toBe(true);
+  expect(view.state.doc.toString()).toBe(want);
+  view.destroy();
+});
 
 test("a cursor that comes to hidden marks goes past them to the end or the start of the text", () => {
   const go = (text: string, at: number) => {

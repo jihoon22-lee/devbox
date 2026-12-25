@@ -17,6 +17,8 @@ import {
   THEMES,
 } from "./themes";
 
+/** A callout for each of the five colours. */
+const TONES = ["note", "tip", "warning", "danger", "quote"];
 const NOTE = `---
 tags: [하나, 둘]
 ---
@@ -44,6 +46,7 @@ const text = "글"; // 설명
 
 ---
 
+${TONES.map((word) => `> [!${word}]+ 제목 ${word}\n> 본문 ${word}\n`).join("\n")}
 끝
 `;
 const SIZES = ["24px", "20px", "16px", "14px", "14px", "14px"];
@@ -112,6 +115,18 @@ for (const theme of THEMES)
     const bar = await quote.evaluate((node) => /rgba?\([^)]*\)/.exec(getComputedStyle(node).backgroundImage)?.[0]);
     const page0 = backdrop((await look(quote)).layers);
     expectVisibleMark(bar ?? "", page0, page0, "the line of a quote");
+    for (const word of TONES) {
+      const title = editor.locator(".cm-line", { hasText: `제목 ${word}` });
+      for (const line of [title, editor.locator(".cm-line", { hasText: `본문 ${word}` })])
+        expectReadable(await look(line), `a callout, ${word}`);
+      const { layers } = await look(title);
+      expect(layers[0], `the fill of ${word}`).not.toBe(layers[1]);
+      const drawn = await title.evaluate((node) => [
+        getComputedStyle(node.querySelector(".cm-note-callout-icon path") as Element).stroke,
+        /rgba?\([^)]*\)/.exec(getComputedStyle(node).backgroundImage)?.[0] ?? "",
+      ]);
+      for (const color of drawn) expectVisibleMark(color, backdrop(layers), page0, `the icon and line of ${word}`);
+    }
     const rule = await painted(find(".cm-note-rule"), "::after");
     expect(contrast(rule.color, rule.fill), "a rule").toBeGreaterThanOrEqual(3);
     const boxes = find("input[type=checkbox]");
@@ -238,7 +253,22 @@ for (const theme of THEMES)
     for (const name of ["strong", "p > code", "pre code", "a", "blockquote p", "ol > li"])
       expectReadable(await look(read.locator(name).first()), `${name}, read`);
     expect([await sizeOf(read.locator("pre code")), await sizeOf(read.locator("p > code"))]).toEqual(sizes);
-    const line = await read.locator("blockquote").evaluate((node) => getComputedStyle(node).borderLeftColor);
+    for (const word of TONES) {
+      const callout = read.locator("blockquote", { hasText: `제목 ${word}` });
+      for (const text of [callout.locator("strong"), callout.locator("p")])
+        expectReadable(await look(text), `a callout, ${word}, read`);
+      const inside = backdrop((await look(callout)).layers);
+      const drawn = await callout.evaluate((node) => [
+        getComputedStyle(node).borderLeftColor,
+        getComputedStyle(node.querySelector("svg path") as Element).stroke,
+        getComputedStyle(node.querySelector("button path") as Element).stroke,
+      ]);
+      for (const color of drawn) expectVisibleMark(color, inside, page0, `the marks of ${word}, read`);
+    }
+    const line = await read
+      .locator("blockquote")
+      .first()
+      .evaluate((node) => getComputedStyle(node).borderLeftColor);
     expectVisibleMark(line, page0, page0, "the line of a quote, read");
     const { fill, color } = await read.locator("hr").evaluate((node) => ({
       color: getComputedStyle(node).backgroundColor,

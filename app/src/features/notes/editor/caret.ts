@@ -30,6 +30,7 @@ import {
   type Transaction,
 } from "@codemirror/state";
 import type { Command, DecorationSet, EditorView } from "@codemirror/view";
+import { calloutOn } from "../markdown/callouts";
 import { frontEnd } from "../markdown/front";
 import { front } from "./front";
 import { filter, handlers, keys } from "./guard";
@@ -177,8 +178,8 @@ const enter: Command = (view) => {
   const [, above, box = "", rest = ""] = ITEM.exec(marks) ?? [];
   if (above === undefined) {
     const quote = QUOTE.exec(marks)?.[0] ?? "";
-    // Only a heading's `#` have to go down with it. A quote goes on as it does anywhere in its text.
-    if (!marks.includes("#")) return false;
+    // The `#` of a heading and the `[!말]` of a callout go down with it. A quote goes on as anywhere in its text.
+    if (quote === marks) return false;
     view.dispatch({
       changes: { from: line.from + quote.length, insert: state.lineBreak + quote },
       userEvent: "input",
@@ -208,12 +209,18 @@ const enter: Command = (view) => {
   return true;
 };
 
-/** Backspace where the text begins takes the `#`s or the box away as a whole. */
+const HEAD = /(?:\[[ xX]\]|#{1,6}|\[![^[\]\s]{1,40}\][+-]?)[ \t]+$/u;
+/** A callout without a title has no blank behind its mark. */
+const WORD = /\[![^[\]\s]{1,40}\][+-]?$/u;
+
+/** Backspace where the text begins takes the `#`s, the box or the `[!말]` away as a whole. */
 const backspace: Command = (view) => {
   const { state } = view;
   const at = cursor(state);
   if (at === undefined || at !== textStart(state, at)) return false;
-  const mark = /(?:\[[ xX]\]|#{1,6})[ \t]+$/.exec(state.sliceDoc(state.doc.lineAt(at).from, at));
+  const marks = state.sliceDoc(state.doc.lineAt(at).from, at);
+  // One that is seen is deleted letter by letter, as any text.
+  const mark = HEAD.exec(marks) ?? (state.field(placed, false) === false ? WORD.exec(marks) : null);
   if (!mark) return false;
   view.dispatch({ changes: { from: at - mark[0].length, to: at }, userEvent: "delete.backward", scrollIntoView: true });
   return true;
@@ -295,6 +302,9 @@ function room(state: EditorState): { before: string; after: string } | null {
   const line = state.doc.lineAt(at);
   // The note ends with the front matter's own last line.
   if (at > line.from && at === state.field(front, false)) return { before: "\n", after: "" };
+  // Right behind a `[!말]` there has to be a blank.
+  const callout = at === line.to ? calloutOn(line.text) : null;
+  if (callout && line.from + callout.to === at && !/[ \t]$/.test(line.text)) return { before: " ", after: "" };
   if (at !== line.from || !line.text.trim()) return null;
   const tree = ensureSyntaxTree(state, line.to, 50) ?? syntaxTree(state);
   const block = tree.topNode.childAfter(at);

@@ -29,6 +29,7 @@ const PLACES: Record<string, [string, string, string]> = {
   "a task": ["- [ ] ¦할 일", "한글", "- [ ] 한글할 일"],
   "the start of a quote": ["> ¦인용문", "한글", "> 한글인용문"],
   "the end of a quote": ["> 인용문¦", "한글", "> 인용문한글"],
+  "the title of a callout": ["> [!NOTE] ¦제목\n> 글", "한글", "> [!NOTE] 한글제목\n> 글"],
   "the start of a line": ["첫 줄\n¦둘째 줄", "하나의 ", "첫 줄\n하나의 둘째 줄"],
   "an empty line between blocks": ["# 제목\n\n¦\n\n- 목록", "한글 입력", "# 제목\n\n한글 입력\n\n- 목록"],
   "an empty note": ["¦", "하나", "하나"],
@@ -98,6 +99,8 @@ const OPENED: [string, string][] = [
   ["1. 하나\n2. 둘", "1. X하나\n2. 둘"],
   ["- [ ] 할 일", "- [ ] X할 일"],
   ["> - [x] 일\n", "> - [x] X일\n"],
+  ["> [!NOTE] 제목\n> 글", "> [!NOTE] X제목\n> 글"],
+  ["> [!NOTE]\n> 글", "> [!NOTE] X\n> 글"],
   ["**굵은** 글", "X**굵은** 글"],
   ["[링크](https://e.com/a) 뒤", "X[링크](https://e.com/a) 뒤"],
   ["`코드` 뒤", "X`코드` 뒤"],
@@ -198,6 +201,7 @@ const HEADS: [head: string, next: string, above: string, below: string][] = [
   ["> ", "> ", ">", "> "],
   ["> - ", "> - ", "> - ", "> - "],
   ["  - ", "  - ", "  - ", "  - "],
+  ["> [!NOTE] ", "> ", "> ", "> [!NOTE] "],
 ];
 const INLINE = {
   굵은: "**굵은**",
@@ -215,13 +219,9 @@ for (const [head, next, above, below] of HEADS) {
     const put = (text: string) => call(editor, "put", text);
     const whole = async () =>
       (await marked(editor)).replace(/^앞 글이 여기 있다⏎⏎/, "").replace(/⏎⏎뒤에 있는 글⏎$/, "");
-    const clickAt = async (x: number, y: number) => {
-      await page.mouse.click(x, y);
-      await frames(editor);
-    };
+    const clickAt = (x: number, y: number) => page.mouse.click(x, y).then(() => frames(editor));
     for (const [word, mark] of Object.entries(INLINE)) {
-      const last = `${head}글 ${mark}`;
-      const first = `${head}${mark} 글`;
+      const [first, last] = [`${head}${mark} 글`, `${head}글 ${mark}`];
       const go = async (text: string, keys: string) => {
         await put(`앞 글이 여기 있다¦\n\n${text}\n\n뒤에 있는 글\n`);
         await press(editor, `ArrowDown ArrowDown ${keys}`);
@@ -314,6 +314,7 @@ const KEYS: [from: string, keys: string, to: string][] = [
   ["- ## 제목¦", "Home Enter", "- ⏎- ## ¦제목"],
   ["> 가¦", "Home Enter", ">⏎> ¦가"],
   ["> ## 가¦", "Home Enter", "> ⏎> ## ¦가"],
+  ["> [!NOTE] 글¦", "Home Enter", "> ⏎> [!NOTE] ¦글"],
   ["> - [x] 가¦", "Home Enter", "> - [ ] ⏎> - [x] ¦가"],
   ["- 위⏎  - [x] 안¦⏎  - 속", "Home Enter", "- 위⏎  - [ ] ⏎  - [x] ¦안⏎  - 속"],
   ["- **굵은** 글¦", "Home Enter", "- ⏎- ¦**굵은** 글"],
@@ -325,6 +326,7 @@ const KEYS: [from: string, keys: string, to: string][] = [
   ["> 글¦", "Home Backspace", "¦글"],
   ["- 가⏎- 나¦", "Home Backspace", "- 가⏎  ¦나"],
   ["> ### 글¦", "Home Backspace", "> ¦글"],
+  ["> [!NOTE] 글¦", "Home Backspace", "> ¦글"],
   ["- ## 글¦", "Home Backspace", "- ¦글"],
   ["앞⏎**굵은** 글¦", "Home Backspace", "앞¦**굵은** 글"],
   ["글¦⏎## 제목", "Delete", "글¦제목"],
@@ -387,7 +389,7 @@ test("the keys where a text begins or ends are undone at once", async ({ editor 
 });
 
 const WALKED =
-  "앞 글 하나 여기\n가운데 줄 여기 글\n\n글 **굵은 글** 다음 *기운* `코드`\n**굵은** 앞에 있다\n- 항목 글 **굵은**\n- [ ] 할 일 글 [이름](https://e.com/a)\n  이어진 줄이다\n1. 번호 글\n\n## 제목 글\n\n> 인용 글 `코드`\n> - 안의 항목\n\n끝에 있는 글 하나\n끝 줄 하나 더\n";
+  "앞 글 하나 여기\n가운데 줄 여기 글\n\n글 **굵은 글** 다음 *기운* `코드`\n**굵은** 앞에 있다\n- 항목 글 **굵은**\n- [ ] 할 일 글 [이름](https://e.com/a)\n  이어진 줄이다\n1. 번호 글\n\n## 제목 글\n\n> 인용 글 `코드`\n> - 안의 항목\n\n> [!NOTE] 안내 글\n> 본문 글\n\n끝에 있는 글 하나\n끝 줄 하나 더\n";
 test("the arrows pass each place of the source once", async ({ editor }) => {
   test.slow();
   await editor.open("");
@@ -472,8 +474,7 @@ test("Home and End in code, in front matter and in a further row are those of th
 });
 
 test("the pointer takes the letters that were seen when it was pressed", async ({ editor }) => {
-  const { page } = editor;
-  const mouse = page.mouse;
+  const { mouse, keyboard } = editor.page;
   await editor.open("");
   const note =
     "가나다 라마바 **굵은 글자 여럿** 사아자 [링크 글](https://example.com/very/long/path) 차카타 파하\n\n## 제목 글\n\n- [ ] 할 일 글\n\n끝";
@@ -521,9 +522,9 @@ test("the pointer takes the letters that were seen when it was pressed", async (
 
   await begin();
   const shift = await seen("카타");
-  await page.keyboard.down("Shift");
+  await keyboard.down("Shift");
   await mouse.click(shift.left + 1, shift.middle);
-  await page.keyboard.up("Shift");
+  await keyboard.up("Shift");
   await frames(editor);
   expect(await marked(editor)).toBe(selected(at("카타"), note.length));
 });
@@ -559,9 +560,8 @@ test("the further rows of a line begin under its text", async ({ editor }) => {
 });
 
 test("marks stay hidden while the parser comes late", async ({ editor }) => {
-  const parts = Array.from(
-    { length: 12 },
-    (_, i) => `## 제목 ${i}\n\n앞 **굵은 글 ${i}** 가운데 \`코드\` 뒤 [링크](https://example.com/${i})`,
+  const parts = [...Array(12).keys()].map(
+    (i) => `## 제목 ${i}\n\n앞 **굵은 글 ${i}** 가운데 \`코드\` 뒤 [링크](https://example.com/${i})`,
   );
   const before = Array.from({ length: 200 }, (_, i) => `문단 ${i} 의 **글** 하나`).join("\n\n");
   const note = `${before}\n\n첫 문단 ¦\n\n${parts.join("\n\n")}\n`;

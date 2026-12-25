@@ -15,8 +15,8 @@ async function toWord({ page }: EditorPage, back = 0) {
 async function check(editor: EditorPage, whole: string, failed = 0) {
   await expect.poll(async () => (await call(editor, "read")).saved).toBe(whole);
   const seen = await call(editor, "read");
-  // Without the edit view, which has failed, an item keeps its mark on the screen.
-  const shown = failed ? whole : whole.replace(/^- /gm, "•");
+  // Without the edit view, which has failed, an item keeps its mark on the screen, and front matter its lines.
+  const shown = failed ? whole : whole.replace(/^---\n[^]*?\n---\n/, "").replace(/^- /gm, "•");
   expect(seen).toMatchObject({ text: whole, shown, stored: whole, failed });
   expect(seen.starts).toBeGreaterThan(0);
   expect(seen.ends).toBe(seen.starts);

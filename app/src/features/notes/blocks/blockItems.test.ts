@@ -83,7 +83,7 @@ test.each([
   expect(labels(menuOf(marked).items)).toEqual(want);
 });
 
-test("a heading is folded and unfolded in its menu, and the cursor in it goes to its end", () => {
+test("a heading or a callout is folded and unfolded in its menu, and the cursor in it goes to its end", () => {
   const { view, choose, read, items } = menuOf("## 제목⏎본¦문⏎⏎- 가⏎", "제목", blocks);
   expect(items.find(({ label }) => label === "접기")?.shortcut).toEqual(["Ctrl", "Shift", "["]);
   choose("접기");
@@ -94,6 +94,7 @@ test("a heading is folded and unfolded in its menu, and the cursor in it goes to
   expect(again.find(({ label }) => label === "펴기")?.shortcut).toEqual(["Ctrl", "Shift", "]"]);
   again.find(({ label }) => label === "펴기")?.onSelect();
   expect(hiddenFolds(view.state)).toEqual([]);
+  expect(labels(menuOf("> [!NOTE]- 가¦⏎> 글⏎", undefined, blocks).items)).toContain("펴기");
   // What has nothing to hide is not folded.
   expect(labels(menuOf("## 제¦목⏎⏎# 다음⏎", undefined, blocks).items)).not.toContain("접기");
   expect(labels(menuOf("- 가¦⏎  - 나⏎", undefined, blocks).items)).not.toContain("접기");

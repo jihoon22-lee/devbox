@@ -1,4 +1,7 @@
-/** Folded headings and the properties of a note in the edit view: what keys, the pointer and a deletion do there. */
+/**
+ * Folded headings and callouts, and the properties of a note in the edit view: what keys, the pointer and a
+ * deletion do there.
+ */
 import type { Locator } from "@playwright/test";
 import { call, type EditorPage, expect, test } from "./editor-page";
 
@@ -15,15 +18,15 @@ async function boxOf(node: Locator) {
 }
 /** The first line with this text. */
 const lineOf = ({ page }: EditorPage, text: string) => page.locator(".cm-line", { hasText: text }).first();
-/** The button of the heading with this text. */
+/** The button of the line with this text. */
 const button = (editor: EditorPage, text: string) => lineOf(editor, text).locator(".cm-note-fold");
-/** The headings that hide something now, without their marks. */
+/** The headings and callouts that hide something now, without their marks. */
 const folded = ({ page }: EditorPage) =>
   page
     .locator(".cm-line", { has: page.locator(".cm-note-fold[aria-expanded=false]") })
-    .evaluateAll((all) => all.map((line) => line.textContent?.replace(/^#+ /, "")));
+    .evaluateAll((all) => all.map((line) => line.textContent?.replace(/^(#+|> \[!\w+\][+-]) /, "")));
 
-const HIDDEN = `앞 글⏎⏎\`\`\`js⏎${"const a = 1;⏎".repeat(30)}\`\`\`⏎⏎## 안쪽⏎깊은 글⏎`;
+const HIDDEN = `앞 글⏎⏎> [!NOTE] 안내⏎> 안내 글⏎⏎\`\`\`js⏎${"const a = 1;⏎".repeat(30)}\`\`\`⏎⏎## 안쪽⏎깊은 글⏎`;
 const NOTE = `# 접는 제목⏎${HIDDEN}# 다음 제목⏎다음 글⏎`;
 const FOLD = "Control+Shift+BracketLeft";
 /** With the cursor in the folded heading: the keys, the cursor then, and whether the heading is still folded. */
@@ -243,6 +246,36 @@ test("a block dropped below a folded heading is seen there, and its menu moves o
   await page.getByRole("menuitem", { name: "위로 옮기기" }).click();
   expect(await marked(editor)).toBe("위의 글⏎⏎# 가⏎하나⏎⏎# 나¦⏎⏎둘⏎⏎셋⏎");
   await expect(lineOf(editor, "나")).toBeVisible();
+});
+
+test("a callout is folded as its sign says, and by the button and the two keys", async ({ editor }) => {
+  const { page } = editor;
+  const note = "앞 글⏎⏎> [!TIP]- 접는 안내⏎> 숨은 글⏎> - 하나⏎⏎뒤 글⏎";
+  await editor.open(lines(note));
+  const inside = lineOf(editor, "숨은 글");
+  expect(await folded(editor)).toEqual(["접는 안내"]);
+  await expect(inside).toHaveCount(0);
+  await button(editor, "접는 안내").click();
+  await expect(inside).toHaveText("숨은 글");
+  expect(await folded(editor)).toEqual([]);
+
+  const { x, middle } = await boxOf(inside);
+  await page.mouse.click(x + 200, middle);
+  await fold(editor);
+  expect(await folded(editor)).toEqual(["접는 안내"]);
+  expect(await marked(editor)).toBe(note.replace("안내⏎", "안내¦⏎"));
+  await editor.ime.type("의");
+  await press(editor, "ArrowDown ArrowUp End");
+  expect(await marked(editor)).toBe(note.replace("안내⏎", "안내의¦⏎"));
+  expect((await folded(editor)).length).toBe(1);
+  await press(editor, "Control+Shift+BracketRight");
+  await expect(inside).toBeVisible();
+  // A deletion beside it shows it.
+  await fold(editor);
+  await press(editor, "ArrowDown Home Backspace");
+  expect(await folded(editor)).toEqual([]);
+  const { text, starts, ends, failed } = await editor.read();
+  expect([inLine(text), starts, ends, failed]).toEqual([note.replace("안내⏎", "안내의⏎"), 1, 1, 0]);
 });
 
 const FRONT = "---⏎title: 장애 기록⏎tags:⏎  - 하나⏎  - 둘⏎---⏎";

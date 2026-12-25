@@ -10,6 +10,8 @@ import {
 } from "@codemirror/state";
 import { Decoration, type DecorationSet, type EditorView, type PluginValue, type ViewUpdate } from "@codemirror/view";
 import { quiet, whenQuiet } from "../../documents/composition";
+import { icon } from "../icons";
+import { type CalloutKind, calloutKind, calloutOn } from "../markdown/callouts";
 import { frontEnd } from "../markdown/front";
 import type { SyntaxNode } from "../markdown/language";
 import { toggleTask } from "../taskBox";
@@ -39,6 +41,28 @@ class Bullet extends SafeWidget {
     return true;
   }
   // A press on it is one on the line.
+  override owns() {
+    return false;
+  }
+}
+
+/** Stands for `[!말]`. The name of the kind is there when the callout has no title of its own. */
+class Callout extends SafeWidget {
+  constructor(
+    private readonly kind: CalloutKind,
+    private readonly named: boolean,
+  ) {
+    super();
+  }
+  draw() {
+    const around = document.createElement("span");
+    around.className = "cm-note-callout-icon";
+    around.append(icon(this.kind.icon), this.named ? this.kind.label : "");
+    return around;
+  }
+  same({ kind, named }: this) {
+    return named === this.named && kind.icon === this.kind.icon && kind.label === this.kind.label;
+  }
   override owns() {
     return false;
   }
@@ -119,7 +143,6 @@ const HTML_INLINE = /^(HTMLTag|Comment|ProcessingInstruction)$/;
 const APP_LINE = /^\s*<!-- \/?devbox:(insert|api-response|summary)\b(?:(?!--!?>).)*-->\s*$/;
 /** A character that is seen when it stands alone. The marks inside a link's text may be hidden themselves. */
 const SEEN = /[^\s\p{C}\p{Default_Ignorable_Code_Point}\u2800*_~`\\[\]]/u;
-const CALLOUT = /^>[ \t]*\[![^\]\s]+\]/;
 
 /** The address of a link. One in the text it shows is a `URL` for the parser too. */
 export function addressOf(node: SyntaxNode): SyntaxNode | undefined {
@@ -184,8 +207,16 @@ function draw(
       const { name, from, to } = node;
       const known = from <= done;
       if (isContainer(name)) {
-        // A callout is its source, as a table and a picture are.
-        if (name === "Blockquote" && CALLOUT.test(doc.sliceString(from, doc.lineAt(from).to))) return false;
+        const line = doc.lineAt(from);
+        const callout =
+          name === "Blockquote" && node.parent?.type.isTop && !known && line.to >= first ? calloutOn(line.text) : null;
+        if (callout) {
+          const widget = new Callout(calloutKind(callout.word), !callout.title);
+          const look = touches(state, line.from, line.to)
+            ? shownLead
+            : Decoration.replace({ widget, hidden: true, ...lead });
+          add(look, line.from + callout.from, line.from + callout.to);
+        }
         each(from, to, (drawn) => drawn.containers.push(node));
         return true;
       }
@@ -328,7 +359,8 @@ function indentation(columns: number, marks: number, quotes: readonly number[]):
   return [
     `--note-indent: ${indent(columns, quotes.length)}px`,
     `text-indent: ${-24 * marks}px`,
-    ...(lines.length ? [`background: ${lines.join(", ")}`] : []),
+    // A callout has a colour behind its lines.
+    ...(lines.length ? [`background: ${lines.join(", ")} var(--note-fill, transparent)`] : []),
   ].join("; ");
 }
 

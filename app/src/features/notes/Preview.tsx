@@ -24,6 +24,7 @@ export function Preview({
   return (
     <>
       <RenderedPreview
+        callouts
         result={drawing?.rendered}
         error={error}
         locked={locked}

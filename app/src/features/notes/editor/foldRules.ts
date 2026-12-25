@@ -11,26 +11,12 @@ import {
 } from "@codemirror/state";
 import { type Command, Decoration, type DecorationSet, type EditorView } from "@codemirror/view";
 import { whenQuiet } from "../../documents/composition";
+import { chevron } from "../icons";
 import { atEdge, enterAt, hiddenFolds } from "./blocks";
 import { settled } from "./caret";
 import { canFold, type Fold, foldAround, foldAt, folding, folds, setFold } from "./folds";
 import { filter, keys, on, plugin, SafeWidget } from "./guard";
 import { asked, renewed } from "./marks";
-
-const SVG = "http://www.w3.org/2000/svg";
-function chevron(): SVGElement {
-  const svg = document.createElementNS(SVG, "svg");
-  const path = document.createElementNS(SVG, "path");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  path.setAttribute("d", "m9 18 6-6-6-6");
-  path.setAttribute("fill", "none");
-  path.setAttribute("stroke", "currentColor");
-  path.setAttribute("stroke-width", "2");
-  path.setAttribute("stroke-linecap", "round");
-  path.setAttribute("stroke-linejoin", "round");
-  svg.append(path);
-  return svg;
-}
 
 /** Folds or unfolds, once nothing is composed. A cursor that has to leave what is folded is scrolled to. */
 function toggle(view: EditorView, line: number, closed: boolean) {
@@ -91,7 +77,7 @@ function buttonsIn(view: EditorView): Range<Decoration>[] {
   const found = new Map<number, Range<Decoration>>();
   for (const { from, to } of view.visibleRanges)
     for (let node = top.childAfter(from); node && node.from <= to; node = node.nextSibling) {
-      if (!canFold(node)) continue;
+      if (!canFold(doc, node)) continue;
       const line = doc.lineAt(node.from);
       found.set(line.from, (hidden.has(line.from) ? folded : unfolded).range(line.to));
     }

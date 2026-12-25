@@ -126,6 +126,7 @@ export function ReadView({
       <RenderedPreview
         label="읽기"
         tabIndex={0}
+        callouts
         result={drawing?.rendered}
         locked={locked}
         onNoteLink={follow}

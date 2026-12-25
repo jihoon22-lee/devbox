@@ -1,5 +1,6 @@
 import type { EditorState, Text } from "@codemirror/state";
 import { fromStore } from "../../documents/editorExtensions";
+import { calloutOn } from "../markdown/callouts";
 import { frontEnd } from "../markdown/front";
 import { noteParser } from "../markdown/language";
 import { field } from "./guard";
@@ -33,7 +34,10 @@ export function start(doc: Text): number {
     let mark = at;
     while (text[mark] === " " || text[mark] === "\t") mark++;
     const { name, from, to } = tree.resolveInner(mark, 1);
-    if (from !== mark || !/^(QuoteMark|ListMark|TaskMarker|HeaderMark)$/.test(name)) return line.from + at;
+    if (from !== mark || !/^(QuoteMark|ListMark|TaskMarker|HeaderMark)$/.test(name)) {
+      const callout = calloutOn(text);
+      return line.from + (callout && at === callout.from ? callout.to : at);
+    }
     if (name === "HeaderMark") return line.from + to + /^[ \t]*/.exec(text.slice(to))![0].length;
     at = name === "ListMark" ? gapEnd(text, to) : /[ \t]/.test(text[to] ?? "") ? to + 1 : to;
   }

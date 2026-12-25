@@ -1,6 +1,8 @@
 import { type KeyboardEvent, type MouseEvent, type Ref, useLayoutEffect, useRef } from "react";
 import type { RenderedNote } from "../../rpc/gen/rpc";
 import { openExternal } from "../../shell/external";
+import c from "./callouts.module.css";
+import { dressCallouts, foldCallout } from "./dressCallouts";
 import type { NoteLink } from "./linkTarget";
 import { NETWORK_BLOCKED, networkFreeDiagram } from "./mermaidPolicy";
 import s from "./notes.module.css";
@@ -61,6 +63,7 @@ export function RenderedPreview({
   result,
   error,
   label = "미리보기",
+  callouts = false,
   tabIndex,
   locked,
   onLink,
@@ -72,6 +75,8 @@ export function RenderedPreview({
   result?: RenderedNote;
   error?: string;
   label?: string;
+  /** Draws the callouts of a note. In a project file they are quotes. */
+  callouts?: boolean;
   /** For a reader who scrolls with the keys. */
   tabIndex?: number;
   /** Why the check boxes are off; empty when there is nothing to say. */
@@ -100,6 +105,7 @@ export function RenderedPreview({
     }
     const content = sanitizePreview(result.html);
     const blocks = liftMarks(content);
+    if (callouts) dressCallouts(content);
     el.replaceChildren(content);
     drawn.current?.(blocks);
     let live = true;
@@ -107,7 +113,7 @@ export function RenderedPreview({
     return () => {
       live = false;
     };
-  }, [result]);
+  }, [result, callouts]);
   const off = locked !== undefined || !onTask;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new drawing has new boxes.
   useLayoutEffect(() => {
@@ -137,6 +143,9 @@ export function RenderedPreview({
       if (!onTask?.(Number(box.dataset.task), box.checked)) event.preventDefault();
       return;
     }
+    const button = (event.target as Element).closest?.<HTMLElement>("[data-callout-title] > button");
+    const body = button?.parentElement?.nextElementSibling;
+    if (button && body instanceof HTMLElement) return foldCallout(button, body, !body.hidden);
     const link = (event.target as Element).closest?.("a");
     if (!link) return;
     event.preventDefault();
@@ -155,7 +164,13 @@ export function RenderedPreview({
           {error}
         </p>
       )}
-      <div ref={host} data-preview="" className={s.previewBody} onClick={onClick} onKeyDown={onKeyDown} />
+      <div
+        ref={host}
+        data-preview=""
+        className={callouts ? `${s.previewBody} ${c.callouts}` : s.previewBody}
+        onClick={onClick}
+        onKeyDown={onKeyDown}
+      />
     </section>
   );
 }
