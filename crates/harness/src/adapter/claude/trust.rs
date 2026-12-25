@@ -92,6 +92,9 @@ pub(super) fn files_within(place: &Place<'_>, max_entries: usize) -> io::Result<
     let scheduled = search.found.contains(&schedule).then_some(SCHEDULED);
     let named = named(place)?;
     search.found.extend(named.there);
+    for folder in &named.added {
+        search.added(folder);
+    }
     let without = !named.any;
     let guide = (without && !search.found.is_empty()).then_some(NO_GUIDE);
     let note: Vec<&str> = scheduled.into_iter().chain(guide).collect();
@@ -195,6 +198,20 @@ impl Search {
         }
         self.markdown(&claude.join("commands"))?;
         self.markdown(&claude.join("agents"))
+    }
+
+    /// What a folder gives that the command adds. One that cannot be looked at counts as found.
+    fn added(&mut self, named: &Path) {
+        let looked = match seen(named) {
+            Ok(Seen::Absent) => return,
+            // Under its real path: `../x` is another folder for each folder the tool starts in.
+            Ok(Seen::There) => fs::canonicalize(named).ok(),
+            Ok(Seen::Unsure) | Err(_) => None,
+        };
+        let folder = looked.as_deref().unwrap_or(named);
+        if looked.is_none() || self.dot_claude(folder, false, false).is_err() {
+            self.found.insert(folder.join(".claude"));
+        }
     }
 
     /// Every `*.md` at any depth, following links. A real folder is entered once, so that a link

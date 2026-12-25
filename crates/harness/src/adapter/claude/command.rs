@@ -1,6 +1,7 @@
-//! What the profile's command takes from the opened folder. `--setting-sources user` does not
-//! leave that out. A shell is not imitated: a command is read only when it is plainly the words
-//! it looks like, and any other that names one of the options is asked about as written.
+//! What the profile's command takes from the opened folder, and the folders it adds.
+//! `--setting-sources user` does not leave the files out. A shell is not imitated: a command is
+//! read only when it is plainly the words it looks like, and any other that names one of the
+//! options is asked about as written.
 
 use crate::adapter::Place;
 use crate::adapter::checkout::{Seen, seen};
@@ -8,35 +9,49 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-const OPTIONS: [&str; 3] = ["--settings", "--mcp-config", "--plugin-dir"];
+/// A file in `-p`, or the agents themselves as JSON.
+const AGENTS: &str = "--agents";
+/// The tool reads the skills, commands and agents of these folders as those of a project.
+const ADD_DIR: &str = "--add-dir";
+const OPTIONS: [&str; 5] = [
+    "--settings",
+    "--mcp-config",
+    "--plugin-dir",
+    AGENTS,
+    ADD_DIR,
+];
+
+#[derive(Default)]
 pub(super) struct Named {
+    /// The command names something of the folder that `--setting-sources user` does not leave out.
     pub(super) any: bool,
-    /// Those of them to show the user.
+    /// What to show the user as it is.
     pub(super) there: Vec<PathBuf>,
+    /// The folders it adds, wherever they are.
+    pub(super) added: Vec<PathBuf>,
 }
 
 pub(super) fn named(place: &Place<'_>) -> io::Result<Named> {
-    let mut named = Named {
-        any: false,
-        there: Vec::new(),
-    };
+    let mut named = Named::default();
     // An option that is itself hidden in a variable is the user's own doing and stays out.
     if !OPTIONS.iter().any(|option| place.command.contains(option)) {
         return Ok(named);
     }
     let Some(words) = plain_words(place.command) else {
-        named.any = true;
-        for (at, _) in OPTIONS
-            .iter()
-            .flat_map(|option| place.command.match_indices(option))
-        {
-            let written = place.command[at..].trim_end();
-            named.there.push(place.folder.join(written));
+        for option in OPTIONS {
+            for (at, _) in place.command.match_indices(option) {
+                let written = place.command[at..].trim_end();
+                if option == AGENTS && is_json(&written[option.len()..]) {
+                    continue;
+                }
+                named.any |= option != ADD_DIR;
+                named.there.push(place.folder.join(written));
+            }
         }
         return Ok(named);
     };
     let folder = fs::canonicalize(place.folder)?;
-    for value in values(&words) {
+    for (option, value) in values(&words) {
         if value.is_empty() {
             continue;
         }
@@ -45,6 +60,10 @@ pub(super) fn named(place: &Place<'_>) -> io::Result<Named> {
             Some(below) => place.home.join(below.trim_start_matches('/')),
             None => place.folder.join(value),
         };
+        if option == ADD_DIR {
+            named.added.push(path);
+            continue;
+        }
         // A way with any step inside the folder is one the folder can steer. A relative value
         // always has one.
         let inside = path.ancestors().any(|step| {
@@ -61,6 +80,14 @@ pub(super) fn named(place: &Place<'_>) -> io::Result<Named> {
         }
     }
     Ok(named)
+}
+
+/// Whether the agents themselves follow, in quotes: without them the shell would take the text
+/// apart, and `{a,b}` would name files.
+fn is_json(after: &str) -> bool {
+    let value = after.trim_start_matches([' ', '\t', '=']);
+    let text = value.trim_start_matches(['\'', '"', '\\']);
+    text.len() < value.len() && text.starts_with('{')
 }
 
 /// The words of a command that the shell takes as they stand: only characters it leaves alone,
@@ -87,8 +114,8 @@ fn plain_words(command: &str) -> Option<Vec<&str>> {
         .then_some(words)
 }
 
-/// The values of the options that name files the tool reads with any `--setting-sources`.
-fn values<'a>(words: &[&'a str]) -> Vec<&'a str> {
+/// Each value of the [`OPTIONS`], with its option.
+fn values<'a>(words: &[&'a str]) -> Vec<(&'a str, &'a str)> {
     let mut values = Vec::new();
     for (at, word) in words.iter().enumerate() {
         let (option, attached) = match word.split_once('=') {
@@ -96,8 +123,8 @@ fn values<'a>(words: &[&'a str]) -> Vec<&'a str> {
             None => (*word, None),
         };
         let many = match option {
-            "--mcp-config" => true,
-            "--settings" | "--plugin-dir" => false,
+            "--mcp-config" | ADD_DIR => true,
+            "--settings" | "--plugin-dir" | AGENTS => false,
             _ => continue,
         };
         let following = words[at + 1..]
@@ -108,8 +135,12 @@ fn values<'a>(words: &[&'a str]) -> Vec<&'a str> {
                 (false, None) => 1,
                 (false, Some(_)) => 0,
             });
-        values.extend(following.copied());
-        values.extend(attached);
+        values.extend(
+            following
+                .copied()
+                .chain(attached)
+                .map(|value| (option, value)),
+        );
     }
     values
 }

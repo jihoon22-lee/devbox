@@ -1,3 +1,5 @@
+mod command;
+
 use super::trust::{files, files_within};
 use crate::adapter::{Place, TrustFiles};
 use std::ffi::OsString;
@@ -350,46 +352,6 @@ fn a_folder_that_cannot_be_read_is_an_error() {
         assert!(files(&place).is_err());
     }
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).expect("opened");
-}
-
-#[test]
-fn a_file_the_command_names_cannot_be_left_out() {
-    let (_keep, root) = root();
-    fs::create_dir_all(root.join("w")).expect("folder");
-    let own = format!("claude --settings={}", root.join("w/own.json").display());
-    let commands = [
-        ("claude", true, vec![]),
-        ("claude --mcp-config=/x/a.json", true, vec![]),
-        ("claude --plugin-dir ~/p", true, vec![]),
-        ("claude --setting-sources project", true, vec![]),
-        (
-            "claude --mcp-config tools.json",
-            false,
-            vec!["w/tools.json"],
-        ),
-        (
-            "claude --mcp-config /a.json b.json --model opus",
-            false,
-            vec!["w/b.json"],
-        ),
-        ("claude --settings=own.json", false, vec!["w/own.json"]),
-        (own.as_str(), false, vec!["w/own.json"]),
-    ];
-    // What is not there yet cannot be left out either.
-    for (command, without, _) in &commands {
-        let trust = look(&root, "w", None, command);
-        assert_eq!(trust.without, *without, "{command}");
-        assert_eq!(trust.files, Vec::<PathBuf>::new(), "{command}");
-    }
-    for file in ["w/tools.json", "w/b.json", "w/own.json", "w/opus"] {
-        write(&root, file, "");
-    }
-    write(&root, "home/p/x", "");
-    for (command, without, listed) in &commands {
-        let trust = look(&root, "w", None, command);
-        assert_eq!(trust.without, *without, "{command}");
-        assert_eq!(relative(&root, &trust), *listed, "{command}");
-    }
 }
 
 /// The daemon's `/proc/self` is not the tool's: here the way leads into this crate or nowhere.

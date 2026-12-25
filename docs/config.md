@@ -133,7 +133,7 @@ idle_stop_minutes = 60
 - `id`가 `pi`가 아니고 `hooks = "pi"`인 프로필도 pi 확장이 준비됐다고 알릴 때까지 보내기를 미룬다(도구 시작 뒤 최대 30초). pi 폴더 신뢰 화면 패턴도 함께 붙는다.
 - 대화를 할 수 있는 가장 낮은 버전은 Codex 0.180.0, Claude Code 2.1.357이다. 더 낮으면 시작 창이 필요한 버전을 보인다. 지금 버전은 도구가 알려 주었을 때만 보인다.
 - Codex의 대화에서는 명령의 `-c`·`--config`, `--enable`, `--disable`, `--approve-for-me`만 쓰인다. 다른 선택지는 무시되고 시작 창이 이름을 보여 준다. 모델과 권한은 대화에서 고른다.
-- Claude Code의 대화에서는 명령의 선택지를 거의 그대로 쓴다. `--allowedTools`, `--settings`, `--add-dir`도 그렇다. `--dangerously-skip-permissions`는 대화에서 권한을 고를 때까지 걸린다. 쓰지 않는 것은 `--permission-prompt-tool`, `--permission-mode auto`, 명령에 적은 지시 글이고 시작 창이 이름을 보여 준다. 대화에서 고른 모델·추론·권한은 명령에 적은 것보다 앞선다.
+- Claude Code의 대화에서는 명령의 선택지를 거의 그대로 쓴다. `--allowedTools`, `--settings`, `--add-dir`도 그렇다. `--add-dir`로 더한 폴더의 스킬·명령·에이전트와, 작업 폴더에 있는 `--agents`의 파일은 폴더의 도구 설정과 함께 먼저 묻는다. `--dangerously-skip-permissions`는 대화에서 권한을 고를 때까지 걸린다. 쓰지 않는 것은 `--permission-prompt-tool`, `--permission-mode auto`, 명령에 적은 지시 글이고 시작 창이 이름을 보여 준다. 대화에서 고른 모델·추론·권한은 명령에 적은 것보다 앞선다.
 - 대화를 시작할 때 도구에 물은 결과는 명령의 첫 단어가 도구 실행 파일(`codex`, `claude`)이면 그 파일이 바뀔 때까지 기억한다. `env …`, `npx …`, 직접 만든 스크립트처럼 다른 것이 도구를 실행하면 뒤의 실행 파일이 바뀐 것을 알 수 없어 5분만 기억하고, 버전을 따로 읽지 않는다. 그 전에 다시 확인하려면 [다시 확인]을 누른다.
 
 #### 지시문 인자
