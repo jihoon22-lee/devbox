@@ -120,10 +120,30 @@ describe("outsideChanges", () => {
     }
   });
 
+  test("a long repeated middle is replaced once without splitting the emoji at either end", () => {
+    const repeated = "abc\n".repeat(25_000);
+    const from = `앞😀${repeated}😀뒤`;
+    const to = `앞😁${repeated}😁뒤`;
+    const changes = outsideChanges(from, to);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toEqual({ from: 1, to: from.length - 1, insert: to.slice(1, -1) });
+    expect(applied(from, to)).toBe(to);
+  });
+
   test("a text that shares nothing is replaced whole", () => {
     const from = "가나다라\n".repeat(20_000);
     const to = "abcdefg ".repeat(20_000);
     expect(applied(from, to)).toBe(to);
+  });
+
+  test("a syllable between distant changes stays outside even a coarse replacement", () => {
+    const side = "abcd\n".repeat(4_000);
+    const from = `a${side}한\n${side}b`;
+    const to = `aa${side}한\n${side}bb`;
+    const open = from.indexOf("한") + 1;
+    const edits = outsideChanges(from, to, open);
+    expect(edits.some((e) => e.from < open && e.to >= open)).toBe(false);
+    expect(applied(from, to, open)).toBe(to);
   });
 });
 

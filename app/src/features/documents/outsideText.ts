@@ -39,16 +39,34 @@ export const heldChanges = (state: EditorState): ChangeSet | null => state.field
 /** The lines of a text as the editor counts them. The daemon leaves a CR that stands alone in the text. */
 const sameLines = (text: string) => text.replace(/\r\n?/g, "\n");
 
-/**
- * `diff` splits no surrogate pair. `presentableDiff` would widen a change to the whole word: over the
- * syllable that is composed, or over the cursor. `at`: where `from` begins in the editor's text.
- */
-const differences = (from: string, to: string, at = 0) =>
-  diff(from, to, { scanLimit: 500, timeout: 100 }).map(({ fromA, toA, fromB, toB }) => ({
+// CodeMirror searches for a shared middle before checking its scan limit. With repeated lines
+// that search alone is quadratic. Bound its input after taking off the unchanged ends.
+const MAX_SPAN = 16_000;
+function differences(from: string, to: string, at = 0): { from: number; to: number; insert: string }[] {
+  if (Math.max(from.length, to.length) > MAX_SPAN) {
+    let start = 0;
+    let a = from.length;
+    let b = to.length;
+    while (start < a && start < b && from[start] === to[start]) start++;
+    if (start && /[\uD800-\uDBFF]/.test(from.charAt(start - 1))) start--;
+    while (a > start && b > start && from[a - 1] === to[b - 1]) {
+      a--;
+      b--;
+    }
+    if (/[\uDC00-\uDFFF]/.test(from.charAt(a))) {
+      a++;
+      b++;
+    }
+    if (Math.max(a, b) - start > MAX_SPAN) return [{ from: at + start, to: at + a, insert: to.slice(start, b) }];
+    return differences(from.slice(start, a), to.slice(start, b), at + start);
+  }
+  // presentableDiff could widen a change over the syllable being composed.
+  return diff(from, to, { scanLimit: 500, timeout: 100 }).map(({ fromA, toA, fromB, toB }) => ({
     from: at + fromA,
     to: at + toA,
     insert: to.slice(fromB, toB),
   }));
+}
 
 /**
  * The difference of two texts as changes that lie apart. `open` is the place behind a syllable that is
@@ -58,6 +76,18 @@ export function outsideChanges(from: string, to: string, open = 0) {
   const changes = differences(from, to);
   const syllable = from.charAt(open - 1);
   if (/[\uD800-\uDFFF]/.test(syllable) || !changes.some((c) => c.from < open && open <= c.to)) return changes;
+  // A coarse change maps every position to its start. Keep an unchanged, unambiguous line in place.
+  if (changes.some((c) => c.to - c.from > MAX_SPAN || c.insert.length > MAX_SPAN)) {
+    const start = from.lastIndexOf("\n", open - 1) + 1;
+    const end = from.indexOf("\n", open);
+    const line = from.slice(start, end < 0 ? from.length : end);
+    const match = to.indexOf(line);
+    if (line && match >= 0 && match === to.lastIndexOf(line))
+      return [
+        ...differences(from.slice(0, start), to.slice(0, match)),
+        ...differences(from.slice(start + line.length), to.slice(match + line.length), start + line.length),
+      ];
+  }
   // The nearest one like it in its line stays, and the texts on both sides of it are compared by themselves.
   const near = ChangeSet.of(changes, from.length).mapPos(open);
   const [at] = [to.lastIndexOf(syllable, near - 1), to.indexOf(syllable, near)]
