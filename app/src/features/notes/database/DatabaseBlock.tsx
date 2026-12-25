@@ -82,6 +82,7 @@ function Database(props: Props) {
           />
         )}
         <RowActions
+          onOpen={props.onOpen}
           key={props.path}
           loaded={loaded}
           blocked={!!error}

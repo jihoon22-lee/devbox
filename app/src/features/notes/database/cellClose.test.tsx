@@ -224,3 +224,64 @@ test.each(["15", null])("another grid refreshing cannot replace the open editor'
     { state: "refused", value: "17", current: "12" },
   ]);
 });
+
+test.each(["close", "quit"])("a database dialog blocks native %s with a draft or pending submit", async (mode) => {
+  await show();
+  let reply!: () => void;
+  wire.handlers["notes.row_create"] = () =>
+    new Promise((_, reject) => {
+      reply = () => reject(new RpcError("notes.scanning"));
+    });
+  fireEvent.click(screen.getByRole("button", { name: "새 행" }));
+  const title = await screen.findByRole("textbox", { name: "제목" });
+  fireEvent.change(title, { target: { value: "계획" } });
+  const done = vi.fn(async () => {}),
+    blocked = vi.fn();
+  const docs = useDocuments.getState();
+  const quit = createQuitPreparation(docs, done, blocked);
+  const attempt = (n: number) =>
+    act(async () => {
+      if (mode === "quit") {
+        await quit.prepare(n);
+        if (n < 4) quit.cancel(n);
+      } else await noteCloseHandler(done, blocked)({ preventDefault: vi.fn() });
+    });
+  try {
+    await attempt(1);
+    expect.soft(blocked).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "만들기" }));
+    await waitFor(() => expect(reply).toBeDefined());
+    await attempt(2);
+    expect.soft(blocked).toHaveBeenCalledTimes(2);
+    await act(async () => reply());
+    await attempt(3);
+    expect(blocked).toHaveBeenCalledTimes(3);
+    expect(title).toHaveValue("계획");
+    fireEvent.click(screen.getByRole("button", { name: "취소" }));
+    await attempt(4);
+    if (mode === "quit") expect(done).toHaveBeenLastCalledWith(4, true);
+    else expect(done).toHaveBeenCalledOnce();
+  } finally {
+    act(() => quit.dispose());
+    useDocuments.setState({ windowClosing: false });
+  }
+});
+test("same labels distinguish each notice and name the field and file", async () => {
+  await show();
+  const draft = {
+    title: "제목",
+    row: "a",
+    path: "a.md",
+    field: { type: "number" as const, key: "data", name: "값" },
+    database: { id: "ops", path: "ops.md", fieldsRev: "one" },
+    state: "invalid" as const,
+    typed: "bad",
+    value: null,
+    was: null,
+  };
+  act(() => useRowChanges.setState({ changes: { a: draft, b: { ...draft, row: "b", path: "b.md" } } }));
+  for (const file of ["a.md", "b.md"]) {
+    const action = screen.getByRole("button", { name: new RegExp("버리기.*" + file + ".*data") });
+    expect(action).toHaveAccessibleDescription(/bad/);
+  }
+});

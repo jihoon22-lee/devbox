@@ -5,6 +5,7 @@ import { startedHere } from "../../../workbench/input";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
 import { errorText } from "../actions";
 import { checkOnce, once } from "./once";
+import { closingDatabase, useDialogDraft } from "./rowChanges";
 
 export const unsureText = "만들어졌는지 확인하지 못했습니다.";
 export function failure(error: unknown) {
@@ -34,11 +35,13 @@ export function collision(error: RpcError) {
 export function useCreation<T>(
   done: (result: T, here: () => boolean) => Promise<void> | void,
   refused: (error: RpcError) => void,
+  dirty: boolean,
   rowCreation = false,
 ) {
   const { client, state } = useRpcSession();
   const [busy, wait] = useState(false);
   const [message, tell] = useState("");
+  const frozen = useDialogDraft(dirty || busy || !!message);
   const composing = useRef(false);
   const composition = {
     onCompositionStart() {
@@ -51,7 +54,8 @@ export function useCreation<T>(
   const pending = useRef<() => Promise<T | null>>(undefined);
   const alive = useRef(true);
   const sending = useRef(false);
-  const lost = useRef(false);
+  // The only ambiguous operation is the exact submission whose answer was lost.
+  const lost = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     alive.current = true;
     return () => {
@@ -60,7 +64,7 @@ export function useCreation<T>(
   }, []);
   const [needsReview, requireReview] = useState(false);
   async function review(refresh: () => Promise<boolean>) {
-    if (sending.current || state !== "ready" || !needsReview) return false;
+    if (closingDatabase() || sending.current || state !== "ready" || !needsReview) return false;
     sending.current = true;
     wait(true);
     try {
@@ -79,11 +83,11 @@ export function useCreation<T>(
       wait(false);
     }
   }
-  const run = async (send?: () => Promise<T>, verify = pending.current) => {
-    if (!verify || sending.current || state !== "ready" || !!send === !!pending.current) return;
+  const run = async (send?: () => Promise<T>, verify = pending.current, intent?: () => string) => {
+    if (closingDatabase() || !verify || sending.current || state !== "ready" || !!send === !!pending.current) return;
     const stayed = startedHere();
     const check = () => {
-      lost.current = true;
+      if (intent) lost.current = intent();
       return verify();
     };
     sending.current = true;
@@ -91,7 +95,7 @@ export function useCreation<T>(
     tell("");
     try {
       let result = send ? await once(client, send, check) : await checkOnce(client, check);
-      if (rowCreation && "refused" in result && lost.current && collision(result.refused)) {
+      if (rowCreation && "refused" in result && intent && lost.current === intent() && collision(result.refused)) {
         const previous = result;
         result = await checkOnce(client, check);
         if ("absent" in result) result = previous;
@@ -124,7 +128,7 @@ export function useCreation<T>(
     client,
     busy,
     offline: state !== "ready",
-    locked: busy || unsure,
+    locked: frozen || busy || unsure,
     needsReview,
     review,
     unsure,

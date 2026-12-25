@@ -7,6 +7,7 @@ import { freshPress, type Settings, useDefinitionChange, validName } from "./def
 import { indexed, mergeFilters, mergeOrder, mergeSort, strip } from "./definitionMerge";
 import { type DraftFilter, FilterRows, Preview, validFilters } from "./FilterRows";
 import { freeId, proposeId } from "./ids";
+import { useDialogDraft } from "./rowChanges";
 import { type DraftSort, fieldOptions, Move, SortRows } from "./SortRows";
 
 export const groupsFor = (fields: Field[]) => fields.filter((f) => f.type === "status" || f.type === "select");
@@ -33,9 +34,12 @@ interface FormProps {
   change?: DatabaseChange;
   problem?: string;
   children?: ReactNode;
+  beforeApply?: () => boolean;
 }
-export function SettingsDialog({ title, request, change, problem, children }: FormProps) {
+export function SettingsDialog({ title, request, change, problem, children, beforeApply }: FormProps) {
   const { busy, locked, offline, close, submit, retry, text, watch } = request;
+  const [opening] = useState(() => JSON.stringify(change));
+  useDialogDraft(opening !== JSON.stringify(change));
   const invalid = !retry && (!change || !!problem);
   return (
     <Dialog
@@ -56,7 +60,7 @@ export function SettingsDialog({ title, request, change, problem, children }: Fo
             aria-disabled={busy || undefined}
             disabled={!busy && (invalid || offline)}
             onClick={() => {
-              if (!invalid) void submit(change);
+              if (!invalid && (retry || !beforeApply?.())) void submit(change);
             }}
           >
             {retry ?? "적용"}

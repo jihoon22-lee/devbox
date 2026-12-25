@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react";
 import { create } from "zustand";
 import { type RpcClient, RpcError } from "../../../rpc/client";
 import type {
@@ -87,13 +88,27 @@ export function registerCell(finish: () => void) {
   };
 }
 
+// Both native close paths use cellsReady before acknowledging a close round.
+const drafts = new Set<symbol>();
+export function useDialogDraft(dirty: boolean) {
+  useLayoutEffect(() => {
+    if (!dirty) return;
+    const id = Symbol();
+    drafts.add(id);
+    return () => {
+      drafts.delete(id);
+    };
+  }, [dirty]);
+  return useRowChanges((s) => s.frozen);
+}
+export const closingDatabase = () => useRowChanges.getState().frozen;
 const owners = new Set<symbol>();
 const jobs = new Map<AbortController, RpcClient>();
 export function releaseCells(owner: symbol) {
   if (owners.delete(owner) && !owners.size) useRowChanges.setState({ frozen: false });
 }
 export function cellsReady() {
-  return !controls.size && !queues.size && !Object.keys(changes()).length;
+  return !drafts.size && !controls.size && !queues.size && !Object.keys(changes()).length;
 }
 
 /** Flush synchronously before taking the lock. Document preparation may take a user decision. */

@@ -2,15 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import type { Field, RowMade, ShownDatabase } from "../../../rpc/gen/rpc";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button, useToasts } from "../../../ui";
-import { openTarget } from "../../../workbench/open";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
-import { noteTarget } from "../notePaths";
 import { AttachNote } from "./AttachNote";
 import { CreateRow } from "./CreateRow";
 import type { Goal } from "./newTitle";
 import type { Loaded } from "./useDatabase";
 
 interface Props {
+  onOpen(path: string): void;
   loaded?: Loaded;
   blocked: boolean;
   loading: boolean;
@@ -19,23 +18,24 @@ interface Props {
   select(goal?: Goal): void;
 }
 interface Pending {
+  onOpen: Props["onOpen"];
   row: RowMade;
   title: string;
   here: () => boolean;
   attached: boolean;
   view: string | null;
 }
-function announce({ row, title, attached }: Pending, hidden = false) {
+function announce({ row, title, attached, onOpen }: Pending, hidden = false) {
   useToasts.getState().push({
     tone: "info",
     title:
       `‘${visible(title)}’을 ${attached ? "추가했습니다." : "만들었습니다."}` +
       (hidden ? " 이 보기의 필터에 맞지 않아 보이지 않습니다." : ""),
-    action: { label: "노트 열기", run: () => openTarget(noteTarget(row.path)) },
+    action: { label: "노트 열기", run: () => onOpen(row.path) },
   });
 }
 
-export function RowActions({ loaded, blocked, loading, reload, more, select }: Props) {
+export function RowActions({ onOpen, loaded, blocked, loading, reload, more, select }: Props) {
   const { state } = useRpcSession();
   const [dialog, open] = useState<{ database: ShownDatabase; fields: Field[]; attached: boolean }>();
   const [pending, setPending] = useState<Pending>();
@@ -73,7 +73,7 @@ export function RowActions({ loaded, blocked, loading, reload, more, select }: P
     setPending(undefined);
   }, [pending, loading, loaded, answer, locked, more, select]);
   const onMade = async (row: RowMade, title: string, here: () => boolean) => {
-    const pending = { row, title, here, attached: !!dialog?.attached, view: answer?.view ?? null };
+    const pending = { onOpen, row, title, here, attached: !!dialog?.attached, view: answer?.view ?? null };
     const fresh = active.current ? await reload() : null;
     if (!fresh || !active.current) announce(pending);
     else setPending(pending);

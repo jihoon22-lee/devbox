@@ -131,7 +131,31 @@ export function FieldForm(props: Settings & { active: string | null; field?: Fie
       }
     }
   }
+  const [confirming, confirm] = useState(false);
   const result = choices(list, [...original, ...available]);
+  // Consent for an option removal only covers filters already shown when deleting it.
+  const deleted = available.filter((o) => !result.some((c) => c.value === o.value));
+  const affected =
+    options && request.definition !== props.definition
+      ? views.flatMap((view) => {
+          const old = props.definition.views.find((v) => v.id === view.id)?.filters.slice() ?? [];
+          return view.filters.flatMap((filter, i) => {
+            if (
+              filter.key !== key ||
+              !deleted.some((o) =>
+                Array.isArray(filter.value) ? filter.value.includes(o.value) : filter.value === o.value,
+              )
+            )
+              return [];
+            const match = old.findIndex((f) => JSON.stringify(f) === JSON.stringify(filter));
+            if (match !== -1) {
+              old.splice(match, 1);
+              return [];
+            }
+            return [visible(view.name) + " · 필터 " + (i + 1)];
+          });
+        })
+      : [];
   function problem() {
     if (field && (!current || current.type !== type)) return "이 속성이 없어졌습니다.";
     if (!field && active !== null && !views.some((v) => v.id === active)) return "이 보기가 없어졌습니다.";
@@ -147,7 +171,33 @@ export function FieldForm(props: Settings & { active: string | null; field?: Fie
       ? { kind: "set_options", key, options: result }
       : { kind: "rename_field", key, name };
   return (
-    <SettingsDialog title="속성" request={request} change={change} problem={problem()}>
+    <SettingsDialog
+      title="속성"
+      request={request}
+      change={change}
+      problem={problem()}
+      beforeApply={() => {
+        if (!affected.length) return false;
+        confirm(true);
+        return true;
+      }}
+    >
+      {confirming && (
+        <ConfirmDialog
+          open
+          title="선택지 삭제"
+          body="다른 곳에서 추가하거나 바꾼 필터에도 영향을 줍니다."
+          confirmLabel="삭제"
+          onCancel={() => confirm(false)}
+          onConfirm={() => {
+            confirm(false);
+            void request.submit(change);
+          }}
+        >
+          {deleted.map((o) => visible(o.name)).join(", ")}
+          <p>필터가 바뀌는 보기: {affected.join(", ")}</p>
+        </ConfirmDialog>
+      )}
       {field && (
         <div className={s.setting}>
           <strong>{visible(field.name)}</strong>

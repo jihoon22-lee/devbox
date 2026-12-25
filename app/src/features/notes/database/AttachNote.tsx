@@ -75,6 +75,7 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total, r
       }
       action.tell(failure(err));
     },
+    !!query || !!chosen,
   );
   const template = (path: string) => !!folder && path.startsWith(folder + "/");
   const loaded = useMemo(() => new Set(groups.flatMap((group) => group.rows.map((row) => row.path))), [groups]);

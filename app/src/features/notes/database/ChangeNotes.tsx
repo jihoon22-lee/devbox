@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { Field, Row } from "../../../rpc/gen/rpc";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button } from "../../../ui";
@@ -37,6 +37,7 @@ export function ChangeNotes({
   id?: string | null;
   reread: () => Promise<unknown>;
 }) {
+  const prefix = useId();
   const { client, state } = useRpcSession();
   const frozen = useRowChanges((s) => s.frozen);
   const changes = useRowChanges((s) => s.changes);
@@ -56,7 +57,16 @@ export function ChangeNotes({
   const offline = state !== "ready" || frozen;
   return (
     <div aria-live="polite" className={s.changes}>
-      {lines.slice(0, all ? undefined : 3).map(([key, item]) => {
+      {lines.slice(0, all ? undefined : 3).map(([key, item], index) => {
+        const notice = prefix + "-" + index;
+        const duplicate = lines.some(
+          ([other, entry]) => other !== key && entry.title === item.title && entry.field.name === item.field.name,
+        );
+        const detail = duplicate ? visible(item.path) + " · " + visible(item.field.key) : "";
+        const action = (label: string) => ({
+          "aria-describedby": notice,
+          "aria-label": detail ? label + " · " + detail : undefined,
+        });
         const title = visible(item.title);
         const name = visible(item.field.name);
         const next = valueName(item.field, item.value);
@@ -72,15 +82,15 @@ export function ChangeNotes({
           return (
             <div key={key}>
               <span>
-                {title} · {name}
+                {title} · {name} {detail}
               </span>
-              <span>
+              <span id={notice}>
                 ‘{visible(draft)}’는 {why} 저장하지 않았습니다.
               </span>
               {repair === key ? (
                 <CellEditor
                   field={item.field}
-                  label={title + " · " + name}
+                  label={[title, name, detail].filter(Boolean).join(" · ")}
                   cell={{ value: draft, issue: null }}
                   onCancel={() => edit(undefined)}
                   onSave={(next) => {
@@ -97,6 +107,7 @@ export function ChangeNotes({
                 <>
                   {verified && canRetry(item, fields) && (
                     <Button
+                      {...action("다시 고치기")}
                       size="sm"
                       aria-disabled={offline}
                       onClick={() => {
@@ -106,7 +117,7 @@ export function ChangeNotes({
                       다시 고치기
                     </Button>
                   )}
-                  <Button size="sm" onClick={() => dropChange(key)}>
+                  <Button {...action("버리기")} size="sm" onClick={() => dropChange(key)}>
                     버리기
                   </Button>
                 </>
@@ -134,11 +145,14 @@ export function ChangeNotes({
               : `‘${title}’의 ${name}를 ‘${next}’으로 바꾸지 못했습니다.${item.text && item.text !== "바꾸지 못했습니다." ? " " + item.text : ""}`;
         return (
           <div key={key}>
-            <span>{message}</span>
+            <span id={notice}>
+              {message} {detail}
+            </span>
             {!checking && (
               <>
                 {actionable && (
                   <Button
+                    {...action(label)}
                     size="sm"
                     aria-disabled={offline}
                     onClick={() => {
@@ -151,7 +165,7 @@ export function ChangeNotes({
                     {label}
                   </Button>
                 )}
-                <Button size="sm" onClick={() => dropChange(key)}>
+                <Button {...action("그대로 두기")} size="sm" onClick={() => dropChange(key)}>
                   그대로 두기
                 </Button>
               </>

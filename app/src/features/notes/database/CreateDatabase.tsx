@@ -12,6 +12,7 @@ import { treeRows } from "../treeRows";
 import { useNoteTree } from "../useNoteTree";
 import { collision, failure, lookup, requestId, type Taken, useCreation } from "./creation";
 import { creationId, freeId, validId } from "./ids";
+import { closingDatabase } from "./rowChanges";
 
 function Folder({ value, locked, choose }: { value: string; locked: boolean; choose(value: string): void }) {
   const tree = useNoteTree();
@@ -55,8 +56,17 @@ export function CreateDatabase(props: Props) {
   const checking = useRef(false);
   const opened = useRef<string>(undefined);
   const enter = useRef<() => void>(undefined);
-  const action = useCreation<DatabaseCreated>(
-    ({ path }, here) => {
+  const action = useCreation<DatabaseCreated | { candidate: string; matches: boolean }>(
+    (result, here) => {
+      if ("candidate" in result) {
+        action.tell(
+          (result.matches
+            ? "같은 이름과 ID의 페이지가 있습니다. 이 요청으로 만들었는지 확인해 주세요: "
+            : "이미 쓰는 ID입니다: ") + visible(result.candidate),
+        );
+        return;
+      }
+      const { path } = result;
       const front = here();
       useNoteViews.getState().settle(path, true);
       openTarget(noteTarget(path), front ? {} : { show: "behind" });
@@ -71,44 +81,54 @@ export function CreateDatabase(props: Props) {
       if (conflict) offer(conflict);
       else action.tell(failure(error));
     },
+    looking || edited !== undefined || name !== (props.name ?? "") || folder !== (props.folder ?? ""),
   );
   const { client } = action;
   const id = edited ?? creationId(name, "db");
   const problem = titleProblem(name);
   const locked = action.locked || looking;
   const blocked = locked || action.offline || !!problem || !validId(id) || !!taken;
-  const verify = async (wanted = id) => {
+  const find = async (wanted = id) => {
     const answer = await lookup(
       client.call("notes.database_view", { at: { by: "id", id: wanted }, view: null, cursor: null }),
     );
     if (!answer) return null;
     if (answer.id !== wanted) throw new RpcError("internal");
-    return { id: wanted, path: answer.path };
+    return answer;
   };
   const submit = async () => {
-    if (blocked || checking.current || action.composing.current) return;
+    if (closingDatabase() || blocked || checking.current || action.composing.current) return;
     if (!props.insert)
       return action.run(
         () => client.call("notes.database_create", { folder, name: name.trim(), id }, requestId()),
-        verify,
+        async () => {
+          const page = await find();
+          if (!page) return null;
+          const parent = page.path.slice(0, Math.max(0, page.path.lastIndexOf("/")));
+          return {
+            candidate: page.path,
+            matches: !page.problem && page.definition?.id === id && page.title === name.trim() && parent === folder,
+          };
+        },
       );
     checking.current = true;
     look(true);
     action.tell("");
     try {
-      const answer = await verify();
+      const answer = await find();
       if (!action.alive.current) return;
       if (answer) {
         const used = new Set([id]);
         while (action.alive.current) {
           const free = freeId(id, "db", used);
-          if (!(await verify(free))) {
+          if (!(await find(free))) {
             if (action.alive.current) offer({ path: answer.path, free });
             break;
           }
           used.add(free);
         }
       } else {
+        if (closingDatabase()) return;
         const inserted = props.insert(id);
         if (!inserted) action.tell("그 자리에 넣을 수 없습니다. 창을 닫고 다시 해 주세요.");
         else {

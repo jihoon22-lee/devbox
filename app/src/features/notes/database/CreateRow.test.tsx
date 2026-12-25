@@ -34,10 +34,11 @@ afterEach(() => {
   vi.restoreAllMocks();
   useToasts.setState({ items: [] });
 });
+const openRow = vi.fn();
 async function show() {
   render(
     <RpcProvider client={wire.client}>
-      <DatabaseBlock path="ops.md" text={() => ""} onOpen={vi.fn()} onSource={vi.fn()} />
+      <DatabaseBlock path="ops.md" text={() => ""} onOpen={openRow} onSource={vi.fn()} />
     </RpcProvider>,
   );
   const trigger = await screen.findByRole("button", { name: "새 행" });
@@ -68,12 +69,11 @@ test("a lost reply and a restarted daemon still leave exactly one row after scan
   expect(submit).toHaveAttribute("aria-disabled", "true");
   fireEvent.click(submit);
   act(() => wire.emit("notes.changed", { rev: "2", paths: [], databases: true }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  await waitFor(() => expect(useToasts.getState().items.length).toBeGreaterThan(0));
+  await screen.findByText(/이 요청으로 만들었는지/);
   expect(files).toBe(1);
   expect(writes()).toEqual([{ database: { id: "ops", fieldsRev: "a", path: "ops.md" }, title: "점검", id: "점검" }]);
   expect(wire.requests("notes.row")).toEqual([1, 2].map(() => ({ at: { by: "id", database: "ops", id: "점검" } })));
-  expect(useToasts.getState().items.at(-1)?.title).toBe("‘점검’을 만들었습니다.");
+  expect(useToasts.getState().items).toHaveLength(0);
 });
 test("a definite id_taken retries once with the free ID and a fresh request ID", async () => {
   wire.handlers[method] = () => (writes().length === 1 ? taken() : { ...made, id: "점검-2" });
@@ -101,8 +101,8 @@ test.each(["점검", "다른 제목"])("after a lost reply a collision is checke
     expect(dialog.getByText(/이미 쓰는 ID입니다/)).toHaveTextContent("운영/점검.md");
     fireEvent.click(accept);
     await waitFor(() => expect(writes().at(-1)?.id).toBe("점검-2"));
-  }
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  } else await screen.findByText(/이 요청으로 만들었는지/);
 });
 test("an uncertain row can only be checked again", async () => {
   wire.handlers[method] = () => fail("internal");
@@ -114,7 +114,7 @@ test("an uncertain row can only be checked again", async () => {
   expect(writes()).toHaveLength(1);
   wire.handlers["notes.row"] = () => answer();
   fireEvent.click(dialog.getByRole("button", { name: "다시 확인" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await screen.findByText(/이 요청으로 만들었는지/);
   expect(writes()).toHaveLength(1);
 });
 test("a filtered-out result is announced after refreshing the view", async () => {
@@ -232,4 +232,29 @@ test("a conclusive filter miss is announced even when another pane has focus", a
   } finally {
     stop();
   }
+});
+
+test("a creation notice opens in the same window as a title", async () => {
+  await show();
+  await waitFor(() => expect(useToasts.getState().items.at(-1)?.action).toBeDefined());
+  useToasts.getState().items.at(-1)?.action?.run();
+  expect(openRow).toHaveBeenCalledWith(made.path);
+});
+
+test("a changed title never inherits the check for an earlier lost answer", async () => {
+  wire.handlers[method] = () =>
+    writes().length === 1 ? fail("internal") : fail("notes.id_taken", { path: "기존.md", free: "기존-2" });
+  wire.handlers["notes.row"] = () =>
+    writes().length === 1
+      ? fail("notes.not_found")
+      : { database: "ops", row: { ...answer("기존").row, id: "기존", path: "기존.md" } };
+  const { input, submit } = await show();
+  await screen.findByText("만들지 못했습니다.");
+  fireEvent.change(input, { target: { value: "기존" } });
+  await act(async () => {
+    fireEvent.click(submit);
+  });
+  expect(screen.getByRole("dialog")).toBeVisible();
+  expect(useToasts.getState().items).toHaveLength(0);
+  expect(wire.requests("notes.row")).toHaveLength(1);
 });

@@ -8,7 +8,7 @@ import { visibleTrustText as visible } from "../../projects/visibleTrustText";
 import { readAgain, settleNote } from "../rewrite";
 import { differences, overlaps } from "./definitionMerge";
 import { checkOnce, once } from "./once";
-import { unsaved, unsure } from "./rowChanges";
+import { closingDatabase, unsaved, unsure, useDialogDraft } from "./rowChanges";
 
 export type Applied = { ok: true; definition: DatabaseDefinition } | { ok: false; text: string; changed: boolean };
 type At = { path: string; id: string; rev: string };
@@ -183,9 +183,10 @@ export function useDefinitionChange(props: Settings) {
   function held() {
     return keys.current?.composing() || keys.current?.held();
   }
-  const offline = state !== "ready";
+  const frozen = useDialogDraft(busy || !!text || !!verify || refresh);
+  const offline = frozen || state !== "ready";
   async function submit(draft?: DatabaseChange) {
-    if (sending.current || client.state !== "ready" || held()) return;
+    if (closingDatabase() || sending.current || client.state !== "ready" || held()) return;
     sending.current = true;
     wait(true);
     const change = verify ?? draft;
@@ -213,6 +214,7 @@ export function useDefinitionChange(props: Settings) {
       if ("done" in latest) {
         const changes = differences(definition, latest.done, (row) => {
           const kind = latest.done.fields.find((f) => f.key === row.key)?.type ?? "title";
+          if (kind === "checkbox" && row.op === "is") return opsFor.checkbox[row.value === "false" ? 1 : 0]!.name;
           return opsFor[kind].find((o) => o.op === row.op)?.name ?? "조건";
         });
         if (change) noteOverlap(overlaps(definition, latest.done, change));
@@ -248,7 +250,7 @@ export function useDefinitionChange(props: Settings) {
     submit,
     close,
     watch,
-    locked: busy || !!verify,
+    locked: frozen || busy || !!verify,
     retry: verify ? "다시 확인" : refresh ? "다시 읽기" : undefined,
   };
 }

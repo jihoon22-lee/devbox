@@ -70,7 +70,7 @@ test.each(["made", "absent", "unknown"])("a lost creation reply checks the datab
     throw new RpcError("internal");
   };
   wire.handlers["notes.database_view"] = () => {
-    if (outcome === "made") return made;
+    if (outcome === "made") return { ...made, title: "점검", definition: { id: "ops" }, problem: null };
     throw new RpcError(outcome === "absent" ? "notes.not_found" : "internal");
   };
   const { name, id, submit } = await show();
@@ -84,10 +84,16 @@ test.each(["made", "absent", "unknown"])("a lost creation reply checks the datab
     if (outcome === "unknown") {
       const check = await screen.findByRole("button", { name: "다시 확인" });
       expect(submit).toHaveAttribute("aria-disabled", "true");
-      wire.handlers["notes.database_view"] = () => made;
+      wire.handlers["notes.database_view"] = () => ({
+        ...made,
+        title: "점검",
+        definition: { id: "ops" },
+        problem: null,
+      });
       fireEvent.click(check);
     }
-    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    await screen.findByText(/이 요청으로 만들었는지/);
+    expect(close).not.toHaveBeenCalled();
   }
   expect(wire.requests(method)).toHaveLength(1);
   expect(wire.requests("notes.database_view")[0]).toMatchObject({ at: { by: "id", id: "ops" } });
@@ -164,11 +170,11 @@ test("a later refused ID never opens its owner after an earlier lost answer", as
   expect(id).toHaveValue("other");
   expect(wire.requests("notes.database_view")).toHaveLength(1);
 });
-test("a restarted daemon scans before confirming one created database", async () => {
+test("a restarted daemon scans before showing a possible database", async () => {
   wire.handlers[method] = () => wire.close();
   wire.handlers["notes.database_view"] = () => {
     if (wire.requests("notes.database_view").length === 1) throw new RpcError("notes.scanning");
-    return made;
+    return { ...made, title: "점검", definition: { id: "ops" }, problem: null };
   };
   const { name, id, submit } = await show();
   change(name, "점검");
@@ -180,8 +186,8 @@ test("a restarted daemon scans before confirming one created database", async ()
   await waitFor(() => expect(wire.requests("notes.database_view")).toHaveLength(1));
   fireEvent.click(submit);
   act(() => wire.emit("notes.changed", { rev: "2", paths: [], databases: true }));
-  await waitFor(() => expect(close).toHaveBeenCalledOnce());
-  expect(open.openTarget).toHaveBeenCalledOnce();
+  await screen.findByText(/이 요청으로 만들었는지/);
+  expect(open.openTarget).not.toHaveBeenCalled();
   expect(wire.requests(method)).toHaveLength(1);
   expect(wire.requests("notes.database_view")).toEqual(
     [1, 2].map(() => ({ at: { by: "id", id: "ops" }, view: null, cursor: null })),
@@ -225,4 +231,26 @@ test("the slash transfers focus once, after the dialog releases it", async () =>
   expect(focus).not.toHaveBeenCalled();
   view.unmount();
   await waitFor(() => expect(focus).toHaveBeenCalledOnce());
+});
+
+test.each([
+  { path: "다른 곳/점검.md", title: "점검" },
+  { path: made.path, title: "다른 제목" },
+  { path: made.path, title: "점검", problem: { kind: "broken" } },
+  { path: made.path, title: "점검" },
+])("a lost refusal never opens an existing page $path $title", async (other) => {
+  wire.handlers[method] = () => {
+    throw new RpcError("internal");
+  };
+  wire.handlers["notes.database_view"] = () => ({ ...made, definition: { id: "ops" }, problem: null, ...other });
+  const { name, id, submit } = await show();
+  change(name, "점검");
+  change(id, "ops");
+  await act(async () => {
+    fireEvent.click(submit);
+  });
+  expect(open.openTarget).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+  expect(name).toHaveValue("점검");
+  expect(screen.getByRole("alert")).toHaveTextContent(other.path);
 });

@@ -5,6 +5,7 @@ import { RpcProvider } from "../../../rpc/RpcProvider";
 import { NotesWire } from "../test-wire";
 import { FieldsDialog } from "./FieldsDialog";
 import { freeId, validKey } from "./ids";
+import { cellsReady, finishCells, releaseCells } from "./rowChanges";
 import { ViewDialog } from "./ViewDialog";
 
 const options = [
@@ -282,4 +283,54 @@ test("a repeated multi value stays editable through a concurrent rename", async 
       change: { view: { name: "변경", filters: [{ value: ["b", "a", "c"] }] } },
     }),
   );
+});
+
+test("an option removal needs fresh consent for another affected filter", async () => {
+  const added: View = {
+    ...view,
+    id: "other",
+    name: "추가한 보기",
+    filters: [{ key: "tags2", op: "any", value: ["a"] }],
+  };
+  await show({ ...base, views: [view, added] }, "fields");
+  fireEvent.click(button("선택지"));
+  fireEvent.click(screen.getAllByRole("button", { name: "선택지 삭제" })[0]!);
+  fireEvent.click(within(screen.getByRole("dialog", { name: "선택지 삭제" })).getByRole("button", { name: "삭제" }));
+  await conflict();
+  await act(async () => {
+    fireEvent.click(button("적용"));
+  });
+  expect(writes()).toHaveLength(1);
+  const ask = within(screen.getByRole("dialog", { name: "선택지 삭제" }));
+  expect(ask.getByText(/추가한 보기/)).toBeVisible();
+  fireEvent.click(ask.getByRole("button", { name: "삭제" }));
+  await waitFor(() => expect(writes()).toHaveLength(2));
+});
+test("an unchecked filter is described as unchecked", async () => {
+  const now = { ...base, fields: [...base.fields, { key: "ok", name: "확인", type: "checkbox" as const }] };
+  await show({ ...now, views: [{ ...view, filters: [{ key: "ok", op: "is", value: "false" }] }] }, "view", now);
+  change("이름", "제목");
+  await conflict();
+  expect(screen.getByText(/체크 안 됨/, { selector: "li" })).toBeVisible();
+});
+
+test("a definition draft vetoes closing before submit and after refusal", async () => {
+  await show(base);
+  change("이름", "다른 이름");
+  expect.soft(cellsReady()).toBe(false);
+  await conflict();
+  expect(cellsReady()).toBe(false);
+});
+test("a prepared close freezes definition submission", async () => {
+  await show(base);
+  const owner = Symbol();
+  try {
+    await act(async () => {
+      await finishCells(owner);
+    });
+    fireEvent.click(button("적용"));
+    expect(writes()).toHaveLength(0);
+  } finally {
+    act(() => releaseCells(owner));
+  }
 });

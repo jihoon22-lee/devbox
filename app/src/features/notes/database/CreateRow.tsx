@@ -18,8 +18,14 @@ export function CreateRow({ database, onClose, onMade, refresh }: RowActionProps
   const [title, write] = useState("");
   const [id, setId] = useState("");
   const [taken, offer] = useState<Taken>();
-  const action = useCreation<RowMade | { taken: Taken }>(
+  const action = useCreation<RowMade | { taken: Taken } | { possible: string }>(
     async (result, here) => {
+      if ("possible" in result) {
+        action.tell(
+          "같은 제목과 ID의 행이 있습니다. 이 요청으로 만들었는지 확인해 주세요: " + visible(result.possible),
+        );
+        return;
+      }
       if ("taken" in result) {
         offer(result.taken);
         return;
@@ -32,6 +38,7 @@ export function CreateRow({ database, onClose, onMade, refresh }: RowActionProps
       if (conflict) offer(conflict);
       else action.tell(failure(error));
     },
+    !!title,
     true,
   );
   const problem = titleProblem(title);
@@ -49,6 +56,7 @@ export function CreateRow({ database, onClose, onMade, refresh }: RowActionProps
     const name = title.trim();
     let current = wanted;
     let conflict: Taken | undefined;
+    const intent = () => JSON.stringify([database.id, database.path, database.fieldsRev, name, current]);
     const check = async () => {
       const found = await lookup(
         action.client.call("notes.row", { at: { by: "id", database: database.id, id: current } }),
@@ -56,26 +64,31 @@ export function CreateRow({ database, onClose, onMade, refresh }: RowActionProps
       if (!found?.row) return null;
       const { row } = found;
       if (found.database !== database.id || row.id !== current || row.problem) throw new RpcError("internal");
-      return row.title === name
-        ? { id: current, path: row.path }
+      return row.title === name &&
+        row.path.slice(0, row.path.lastIndexOf("/") + 1) === database.path.slice(0, database.path.lastIndexOf("/") + 1)
+        ? { possible: row.path }
         : { taken: conflict ?? { path: row.path, free: freeId(current, "row", new Set([current])) } };
     };
     const send = () => action.client.call("notes.row_create", { database, title: name, id: current }, requestId());
-    void action.run(async () => {
-      try {
-        return await send();
-      } catch (error) {
-        if (!(error instanceof RpcError)) throw error;
-        conflict = collision(error);
-        if (!conflict || !validId(conflict.free)) throw error;
-        // Only the first definitive refusal authorizes choosing a new ID automatically.
-        if (action.lost.current) throw error;
-        current = conflict.free;
-        conflict = undefined;
-        setId(current);
-        return send();
-      }
-    }, check);
+    void action.run(
+      async () => {
+        try {
+          return await send();
+        } catch (error) {
+          if (!(error instanceof RpcError)) throw error;
+          conflict = collision(error);
+          if (!conflict || !validId(conflict.free)) throw error;
+          // Only the first definitive refusal authorizes choosing a new ID automatically.
+          if (action.lost.current === intent()) throw error;
+          current = conflict.free;
+          conflict = undefined;
+          setId(current);
+          return send();
+        }
+      },
+      check,
+      intent,
+    );
   };
   return (
     <Dialog
@@ -114,6 +127,7 @@ export function CreateRow({ database, onClose, onMade, refresh }: RowActionProps
             readOnly={action.locked}
             onChange={(e) => {
               const text = e.target.value;
+              action.lost.current = undefined;
               write(text);
               setId(creationId(text, "row"));
               offer(undefined);
