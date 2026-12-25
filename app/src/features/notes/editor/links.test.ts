@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { noteLanguage } from "../markdown/language";
 import { wikiCompletion } from "../wikiComplete";
 import { noteHost } from "./guard";
-import { linkAt, links } from "./links";
+import { linkAt, links, type TextLink } from "./links";
 import { refresh } from "./marks";
 import { placed, start } from "./touch";
 
@@ -168,6 +168,10 @@ describe("on the screen", () => {
   afterEach(() => {
     for (const view of views.splice(0)) view.destroy();
   });
+  const bubble = (view: EditorView) => {
+    const dom = view.dom.querySelector(".cm-note-bubble");
+    return { text: dom?.querySelector("span")?.textContent, button: dom?.querySelector("button") };
+  };
   const open = (marked: string, more: Extension = []) => {
     const follow = vi.fn();
     const state = made(marked);
@@ -175,14 +179,33 @@ describe("on the screen", () => {
       parent: document.body,
       state: EditorState.create({
         doc: state.doc,
-        extensions: [language, placed, links, more, noteHost.of({ docId: () => "note", leave() {}, follow, say() {} })],
+        extensions: [
+          language,
+          placed,
+          links,
+          more,
+          EditorView.contentAttributes.of({ tabindex: "0" }),
+          noteHost.of({ docId: () => "note", leave() {}, follow, say() {} }),
+        ],
       }),
     });
     views.push(view);
     ensureSyntaxTree(view.state, view.state.doc.length, 5000);
     view.dispatch({ selection: state.selection });
-    const bubble = view.dom.querySelector(".cm-note-bubble");
-    return { view, follow, text: bubble?.querySelector("span")?.textContent, button: bubble?.querySelector("button") };
+    return { view, follow, ...bubble(view) };
+  };
+  /** The note begins with a link of this length, drawn as one, and the pointer is in it. */
+  const pointed = (note: string, length: number) => {
+    const drawn = Decoration.set(Decoration.mark({ class: "cm-note-link" }).range(0, length));
+    const { view, follow } = open(`${note}¦`, EditorView.decorations.of(drawn));
+    vi.spyOn(view, "posAndSideAtCoords").mockReturnValue({ pos: 2, assoc: 1 });
+    const send = (...types: string[]) => {
+      for (const type of types)
+        view.dom
+          .querySelector(".cm-note-link")
+          ?.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, ctrlKey: true, buttons: 1 }));
+    };
+    return { view, follow, send };
   };
 
   test("the button opens what the bubble names, once", () => {
@@ -192,11 +215,72 @@ describe("on the screen", () => {
     expect(follow.mock.calls).toEqual([[{ kind: "devbox", link: { kind: "run", id: "0a" } }]]);
   });
 
-  test("a wiki link with the name of a definition opens what that gives", () => {
-    const { follow, text, button } = open("[[1¦]] 뒤\n\n[1]: https://e.com/one");
+  test("a wiki link with the name of a definition shows what that gives before it opens it", () => {
+    const { view, follow, text, button } = open("[[1¦]] 뒤\n\n[1]: https://e.com/one");
     expect(text).toBe("1");
     button?.click();
+    expect(follow).not.toHaveBeenCalled();
+    expect(bubble(view).text).toBe("https://e.com/one");
+    bubble(view).button?.click();
     expect(follow.mock.calls).toEqual([[{ kind: "web", href: "https://e.com/one" }]]);
+  });
+
+  test("a definition that has changed is shown before it is opened", () => {
+    const { view, follow, text, button } = open("[글¦][a]\n\n[a]: b.md");
+    expect(text).toBe("b.md");
+    const at = view.state.doc.length - 4;
+    view.dispatch({ changes: { from: at, to: at + 1, insert: "c" } });
+    expect(bubble(view).button).toBe(button);
+    button?.focus();
+    button?.click();
+    expect(follow).not.toHaveBeenCalled();
+    const next = bubble(view);
+    expect(next.text).toBe("c.md");
+    expect(document.activeElement === next.button).toBe(true);
+    // The second press of a double click has not seen it.
+    next.button?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+    // Nor has a key that is held down.
+    const held = new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true });
+    next.button?.dispatchEvent(held);
+    expect(held.defaultPrevented).toBe(true);
+    expect(follow).not.toHaveBeenCalled();
+    next.button?.click();
+    expect(follow.mock.calls).toEqual([[{ kind: "md", href: "c.md" }]]);
+  });
+
+  test("a definition that is gone takes the bubble with it", () => {
+    const { view, follow, button } = open("[글¦][a]\n\n[a]: b.md");
+    view.dispatch({ changes: { from: 8, to: view.state.doc.length } });
+    button?.focus();
+    button?.click();
+    expect(follow).not.toHaveBeenCalled();
+    expect(view.dom.querySelector(".cm-note-bubble")).toBeNull();
+    expect(document.activeElement === view.contentDOM).toBe(true);
+  });
+
+  test.each<[string, number, TextLink]>([
+    ["[[노트]]", 6, { kind: "wiki", target: "노트" }],
+    ["https://e.com/a", 15, { kind: "web", href: "https://e.com/a" }],
+  ])("a press with Ctrl opens %s at once: its text says where it leads", (note, length, link) => {
+    const { view, follow, send } = pointed(note, length);
+    send("mousedown", "mouseup");
+    expect(follow.mock.calls).toEqual([[link]]);
+    expect(view.state.selection.main.head).toBe(note.length);
+  });
+
+  test.each<[string, number, string, TextLink]>([
+    ["[글](a.md) 뒤", 9, "a.md", { kind: "md", href: "a.md" }],
+    ["[https://e.com](https://e.org) 뒤", 30, "https://e.org", { kind: "web", href: "https://e.org" }],
+    ["[[노트|이름]] 뒤", 9, "노트", { kind: "wiki", target: "노트" }],
+    ["[[1]] 뒤\n\n[1]: a.md", 5, "a.md", { kind: "md", href: "a.md" }],
+  ])("a press with Ctrl on %s shows where it leads, and the next one opens it", (note, length, says, link) => {
+    const { view, follow, send } = pointed(note, length);
+    send("mousedown", "mouseup");
+    expect(follow).not.toHaveBeenCalled();
+    expect(view.state.selection.main.head).toBe(2);
+    expect(bubble(view).text).toBe(says);
+    send("mousedown", "mouseup");
+    expect(follow.mock.calls).toEqual([[link]]);
   });
 
   test("the bubble leaves its place to the list of completions", async () => {
@@ -205,39 +289,32 @@ describe("on the screen", () => {
       () => null,
     );
     const { view } = open("[[¦]] [글](a.md)", notes);
-    const bubble = () => view.dom.querySelector(".cm-note-bubble");
+    const shown = () => view.dom.querySelector(".cm-note-bubble");
     const list = () => view.dom.querySelector(".cm-tooltip-autocomplete");
     const type = (text: string) => view.dispatch(view.state.replaceSelection(text), { userEvent: "input.type" });
     for (const letter of "노트") {
       type(letter);
       // Not for the moment either until the list comes.
-      expect(bubble()).toBeNull();
+      expect(shown()).toBeNull();
       await vi.waitFor(() => expect(list()).not.toBeNull(), { timeout: 10_000 });
-      expect(bubble()).toBeNull();
+      expect(shown()).toBeNull();
     }
     closeCompletion(view);
-    expect(bubble()?.textContent).toBe("노트열기");
+    expect(shown()?.textContent).toBe("노트열기");
 
     // Elsewhere each key asks for a list too, and none comes: the bubble that is there stays.
     view.dispatch({ selection: { anchor: 9 } });
-    const shown = bubble();
-    expect(shown?.textContent).toBe("a.md열기");
+    const there = shown();
+    expect(there?.textContent).toBe("a.md열기");
     type("씨");
-    expect(bubble()).toBe(shown);
+    expect(shown()).toBe(there);
     await new Promise((done) => setTimeout(done, 300));
-    expect(bubble()).toBe(shown);
+    expect(shown()).toBe(there);
   });
 
   test("a press that turned into a drag does not open the link at the next one", () => {
-    const drawn = Decoration.set(Decoration.mark({ class: "cm-note-link" }).range(0, 9));
-    const { view, follow } = open("[글](a.md) 뒤¦", EditorView.decorations.of(drawn));
-    vi.spyOn(view, "posAndSideAtCoords").mockReturnValue({ pos: 1, assoc: 1 });
-    const link = view.dom.querySelector(".cm-note-link");
-    const send = (type: string) =>
-      link?.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, ctrlKey: true, buttons: 1 }));
-    send("mousedown");
-    send("dragend");
-    send("mousedown");
+    const { follow, send } = pointed("[[노트]] 뒤", 6);
+    send("mousedown", "dragend", "mousedown");
     expect(follow).not.toHaveBeenCalled();
     send("mouseup");
     expect(follow).toHaveBeenCalledTimes(1);

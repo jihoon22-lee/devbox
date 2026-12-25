@@ -1,7 +1,7 @@
 /** Opens the links of a note: from the bubble under the one the cursor is in, and by a press on one. */
 import { completionStatus } from "@codemirror/autocomplete";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
-import { EditorSelection, type EditorState, type Extension } from "@codemirror/state";
+import { EditorSelection, type EditorState, type Extension, StateEffect } from "@codemirror/state";
 import { type EditorView, showTooltip, type Tooltip, type TooltipView } from "@codemirror/view";
 import { type DevboxLink, devboxHref, readDevboxLink } from "../devboxLinks";
 import { followable, type NoteLink } from "../linkTarget";
@@ -18,6 +18,8 @@ export type TextLink = NoteLink | { kind: "web"; href: string } | { kind: "devbo
 interface Written {
   from: number;
   to: number;
+  /** The text that stands for it. */
+  text: string;
   href?: string;
   /** Without `href`: the name of a reference definition that gives it. */
   label?: string;
@@ -29,22 +31,23 @@ const read = (state: EditorState, node: SyntaxNode): Written | undefined => {
   const { name, from, to } = node;
   if (name === "WikiLink") {
     const label = state.sliceDoc(from + 2, to - 2);
-    return { from, to, label, wiki: label.split("|", 1)[0] };
+    const [wiki = "", alias] = label.split(/\|(.*)/s, 2);
+    return { from, to, text: alias?.trim() || wiki, label, wiki };
   }
   const slice = (part: SyntaxNode) => state.sliceDoc(part.from, part.to);
   if (name === "URL" && isBare(node)) {
     const href = slice(node);
-    return /^https?:/i.test(href) ? { from, to, href } : undefined;
+    return /^https?:/i.test(href) ? { from, to, text: href, href } : undefined;
   }
-  if (name !== "Link") return undefined;
-  const url = addressOf(node);
-  if (url) return { from, to, href: slice(url) };
-  const reference = node.getChild("LinkLabel");
   const [opening, closing] = node.getChildren("LinkMark");
-  if (!opening || !closing) return undefined;
-  const label = (reference && slice(reference).slice(1, -1).trim()) || state.sliceDoc(opening.to, closing.from);
+  if (name !== "Link" || !opening || !closing) return undefined;
+  const text = state.sliceDoc(opening.to, closing.from);
+  const url = addressOf(node);
+  if (url) return { from, to, text, href: slice(url) };
+  const reference = node.getChild("LinkLabel");
+  const label = (reference && slice(reference).slice(1, -1).trim()) || text;
   // `[^1]` is a footnote.
-  return label.startsWith("^") ? undefined : { from, to, label };
+  return label.startsWith("^") ? undefined : { from, to, text, label };
 };
 
 /**
@@ -102,15 +105,18 @@ function target(state: EditorState, { href, label, wiki }: Written): TextLink | 
   return wiki === undefined ? null : openable({ kind: "wiki", target: wiki });
 }
 
+interface Found {
+  from: number;
+  to: number;
+  link: TextLink;
+  /** The text that stands for it. */
+  text: string;
+}
 /** The link that `pos` touches, first the one on its `side`. */
-export function linkAt(
-  state: EditorState,
-  pos: number,
-  side: -1 | 1 = -1,
-): { from: number; to: number; link: TextLink } | null {
+export function linkAt(state: EditorState, pos: number, side: -1 | 1 = -1): Found | null {
   const found = written(state, pos, side);
   const link = found && target(state, found);
-  return link ? { from: found.from, to: found.to, link } : null;
+  return link ? { from: found.from, to: found.to, link, text: found.text } : null;
 }
 
 const SHOWN = 120;
@@ -118,6 +124,14 @@ function shown(link: TextLink): string {
   if (link.kind === "wiki") return link.target.trim();
   return link.kind === "devbox" ? devboxHref(link.link) : link.href;
 }
+/** The same for two links that lead to the same. */
+const leadsTo = (link: TextLink | null) => (link ? `${link.kind} ${shown(link)}` : "");
+
+/**
+ * What a press has found for the link the cursor is in: the definition of a name, looked for only then. It
+ * opens at the next press, once the bubble has shown it.
+ */
+const resolved = StateEffect.define<TextLink | null>();
 
 function draw(view: EditorView, link: TextLink): TooltipView {
   const dom = document.createElement("div");
@@ -130,14 +144,20 @@ function draw(view: EditorView, link: TextLink): TooltipView {
   open.textContent = "열기";
   dom.append(target, open);
   const ends = [
-    // The cursor stays in the text.
-    on(view, open, "mousedown", (event) => event.preventDefault()),
-    on(view, open, "click", () => {
+    // The cursor stays in the text: without it the bubble is not seen.
+    on(view, dom, "mousedown", (event) => event.preventDefault()),
+    on<MouseEvent>(view, open, "click", ({ detail }) => {
+      // The second press of a double click has not seen what the first one found.
+      if (detail > 1) return;
       const { state } = view;
-      // Asked again: only now a wiki link is looked for among the definitions of the note.
-      state.facet(noteHost)?.follow(linkAt(state, state.selection.main.head)?.link ?? link);
+      const now = linkAt(state, state.selection.main.head)?.link ?? null;
+      if (leadsTo(now) === leadsTo(link)) return state.facet(noteHost)?.follow(link);
+      // No bubble will be left to have the keys.
+      if (!now) view.focus();
+      view.dispatch({ effects: resolved.of(now) });
     }),
     on<KeyboardEvent>(view, open, "keydown", (event) => {
+      if (event.key === "Enter" && event.repeat) event.preventDefault();
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
@@ -146,6 +166,10 @@ function draw(view: EditorView, link: TextLink): TooltipView {
   ];
   return {
     dom,
+    // The one it takes the place of is still there, and may have been pressed with a key.
+    mount() {
+      if (view.dom.querySelector(".cm-note-bubble button:focus")) open.focus({ preventScroll: true });
+    },
     // Under the last row of the link, from where the link begins there.
     getCoords(pos) {
       const end = view.coordsAtPos(pos, -1);
@@ -175,6 +199,20 @@ const NONE: Opening = { text: "", leads: "", tip: null };
 /** The same while a word is composed, until something says that it is over. */
 const HELD: Opening = { ...NONE };
 
+/** The bubble for `link`. The same object for the same target, or CodeMirror draws another one. */
+function pointing(
+  state: EditorState,
+  { from, to: pos, label }: Written,
+  link: TextLink | null,
+  before: Opening,
+): Opening {
+  const text = state.sliceDoc(from, pos);
+  const leads = leadsTo(link);
+  if (!link) return { text, leads, tip: null };
+  if (before.tip && leads === before.leads) return { text, leads, label, tip: before.tip };
+  return { text, leads, label, tip: { pos, above: false, create: bubble((view) => draw(view, link)) } };
+}
+
 /** `typed`: the text has changed, so this runs at each key and must not go through the whole note. */
 function opening(state: EditorState, before: Opening, typed: boolean): Opening {
   const { main, ranges } = state.selection;
@@ -183,18 +221,14 @@ function opening(state: EditorState, before: Opening, typed: boolean): Opening {
   if (!found) return NONE;
   const { href, label, wiki, to: pos } = found;
   const text = state.sliceDoc(found.from, pos);
-  // The same object for the same target: CodeMirror draws another one anew.
-  const moved = ({ tip }: Opening) => (!tip || tip.pos === pos ? tip : { ...tip, pos });
-  if (text === before.text) return before.tip === moved(before) ? before : { ...before, tip: moved(before) };
-  const named = href === undefined && wiki === undefined;
+  const tip = before.tip && before.tip.pos !== pos ? { ...before.tip, pos } : before.tip;
+  if (text === before.text) return before.tip === tip ? before : { ...before, tip };
   // The next move of the cursor looks for the definition.
-  if (named && typed) return before.tip && before.label === label ? { ...before, text, tip: moved(before) } : NONE;
+  if (href === undefined && wiki === undefined && typed)
+    return tip && before.label === label ? { ...before, text, tip } : NONE;
   // Whether a wiki link has a definition is asked when it is pressed.
   const link = target(state, wiki === undefined ? found : { ...found, label: undefined });
-  if (!link) return { text, leads: "", tip: null };
-  const leads = `${link.kind} ${shown(link)}`;
-  if (leads === before.leads) return { text, leads, label, tip: moved(before) };
-  return { text, leads, label, tip: { pos, above: false, create: bubble((view) => draw(view, link)) } };
+  return pointing(state, found, link, { ...before, tip });
 }
 
 const bubbles = field<Opening>({
@@ -203,7 +237,12 @@ const bubbles = field<Opening>({
     if (tr.isUserEvent("input.type.compose")) return HELD;
     const parsed = syntaxTree(tr.state) !== syntaxTree(tr.startState);
     const same = !tr.docChanged && !tr.selection && !asks(tr) && (!parsed || value === HELD);
-    const now = same ? value : opening(tr.state, value, tr.docChanged);
+    let now = same ? value : opening(tr.state, value, tr.docChanged);
+    for (const effect of tr.effects) {
+      if (!effect.is(resolved)) continue;
+      const found = written(tr.state, tr.newSelection.main.head, -1);
+      if (found) now = pointing(tr.state, found, effect.value, now);
+    }
     if (!now.tip) return now;
     // Two popups at one place are piled up. A list comes a moment after the key, and often none does: until
     // then a bubble that is there stays, and a new one waits.
@@ -217,11 +256,19 @@ const bubbles = field<Opening>({
   provide: (own) => showTooltip.from(own, ({ tip, covered }) => (covered ? null : tip)),
 });
 
-/** The link whose letters are under the pointer. */
-function under(view: EditorView, event: MouseEvent) {
+/** The link whose letters are under the pointer, and a place there that belongs to no other link. */
+function under(view: EditorView, event: MouseEvent): (Found & { at: number }) | null {
   if (!(event.target instanceof Element && event.target.closest(".cm-note-link"))) return null;
   const { pos, assoc } = view.posAndSideAtCoords({ x: event.clientX, y: event.clientY }, false);
-  return linkAt(view.state, pos, assoc);
+  const found = linkAt(view.state, pos, assoc);
+  return found && { ...found, at: Math.max(found.from + 1, Math.min(pos, found.to)) };
+}
+
+/** Whether the screen says where the link leads: its own text, or the bubble under it. */
+function told(view: EditorView, { link, text, to }: Found): boolean {
+  if (text.trim() === shown(link)) return true;
+  const { leads, tip, covered } = view.state.field(bubbles);
+  return !!tip && tip.pos === to && !covered && leads === leadsTo(link) && view.dom.contains(view.root.activeElement);
 }
 
 const presses = handlers({
@@ -230,12 +277,16 @@ const presses = handlers({
     if (button !== 0 || detail > 1 || shiftKey || altKey || metaKey) return false;
     const pressed = (ctrlKey || view.state.readOnly) && under(view, event);
     if (!pressed) return false;
+    const opens = told(view, pressed);
     whenReleased(view, (up) => {
       const released = up.type === "mouseup" && under(view, up);
-      if (!released) return;
-      if (released.from !== pressed.from || released.to !== pressed.to) return;
+      if (!released || released.from !== pressed.from || released.to !== pressed.to) return;
       // In a note that is only read a drag selects.
-      if (ctrlKey || view.state.selection.main.empty) view.state.facet(noteHost)?.follow(released.link);
+      if (!ctrlKey && !view.state.selection.main.empty) return;
+      const { link, at } = released;
+      if (opens && leadsTo(link) === leadsTo(pressed.link)) return view.state.facet(noteHost)?.follow(link);
+      view.focus();
+      view.dispatch({ selection: { anchor: at }, effects: resolved.of(link), userEvent: "select.pointer" });
     });
     // With Ctrl the cursor stays where it is.
     return ctrlKey;

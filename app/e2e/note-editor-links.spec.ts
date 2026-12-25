@@ -47,6 +47,22 @@ test("a link opens from its bubble, and a press with Ctrl on it leaves the curso
   await editor.undoAll();
 
   await call(editor, "put", `${note}¦`);
+  // The text does not say where this one leads: the first press shows it.
+  const name = async () => {
+    const { left, middle } = await call(editor, "letter", note.indexOf("름"));
+    await page.keyboard.down("Control");
+    await page.mouse.click(left + 2, middle);
+    await page.keyboard.up("Control");
+    await frames(editor);
+  };
+  await name();
+  expect(await followed()).toEqual([]);
+  expect(await line(editor)).toBe("앞 [이¦름](https://e.com/a) 뒤");
+  await expect(bubble).toContainText("https://e.com/a");
+  await name();
+  expect(await followed()).toEqual([web]);
+
+  await call(editor, "put", `${note}¦`);
   const at = await call(editor, "letter", note.indexOf("트]]"));
   await page.keyboard.down("Control");
   await page.mouse.click(at.left + 2, at.middle);
@@ -63,12 +79,52 @@ test("a link opens from its bubble, and a press with Ctrl on it leaves the curso
   expect((await editor.read()).text).toBe(note);
 });
 
-test("in a note that is only read a press alone opens a link, and a drag selects", async ({ editor }) => {
+test("nothing opens that the bubble has not shown", async ({ editor }) => {
+  const { page } = editor;
+  const followed = () => call(editor, "followed");
+  await editor.open("");
+  await call(editor, "put", "[[회의¦록]] 끝\n\n[회의록]: https://e.com/b");
+  const bubble = page.locator(".cm-note-bubble");
+  const open = bubble.getByRole("button", { name: "열기" });
+  await expect(bubble).toContainText("회의록");
+  await open.click();
+  expect(await followed()).toEqual([]);
+  await expect(bubble).toContainText("https://e.com/b");
+  // Nor does the second press of a double click open it.
+  await open.hover();
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  expect(await followed()).toEqual([]);
+  await press(editor, "Tab");
+  await press(editor, "Enter");
+  expect(await followed()).toEqual([{ kind: "web", href: "https://e.com/b" }]);
+  await press(editor, "Escape");
+
+  // With the keys alone, and the new button has them. Out of the link the bubble has shown nothing.
+  await call(editor, "put", "¦");
+  await call(editor, "put", "[[회의¦록]] 끝\n\n[회의록]: https://e.com/b");
+  await press(editor, "Tab");
+  await press(editor, "Enter");
+  expect(await followed()).toEqual([]);
+  await expect(bubble).toContainText("https://e.com/b");
+  await expect(open).toBeFocused();
+  await press(editor, "Enter");
+  expect(await followed()).toEqual([{ kind: "web", href: "https://e.com/b" }]);
+});
+
+test("in a note that is only read a press alone shows a link and the next one opens it, and a drag selects", async ({
+  editor,
+}) => {
   const { page } = editor;
   const note = "앞 [이름이 긴 링크](https://e.com/a) 뒤";
   await editor.open(note, { readOnly: true });
   const at = await call(editor, "letter", note.indexOf("긴"));
   await page.mouse.click(at.left + 2, at.middle);
+  await frames(editor);
+  expect(await call(editor, "followed")).toEqual([]);
+  await expect(page.locator(".cm-note-bubble")).toContainText("https://e.com/a");
+  const again = await call(editor, "letter", note.indexOf("긴"));
+  await page.mouse.click(again.left + 2, again.middle);
   await frames(editor);
   expect(await call(editor, "followed")).toEqual([{ kind: "web", href: "https://e.com/a" }]);
   await page.mouse.click(5, at.middle);
