@@ -116,8 +116,21 @@ const HEADING = /^(ATX|Setext)Heading([1-6])$/;
 const HTML_BLOCK = /^(HTMLBlock|CommentBlock|ProcessingInstructionBlock)$/;
 const HTML_INLINE = /^(HTMLTag|Comment|ProcessingInstruction)$/;
 /** The lines the app itself writes into notes, which say nothing to who reads them. */
-const APP_LINE = /^\s*<!-- \/?devbox:(insert|api-response|summary)\b.*-->\s*$/;
+const APP_LINE = /^\s*<!-- \/?devbox:(insert|api-response|summary)\b(?:(?!-->).)*-->\s*$/;
+/** A character that is seen when it stands alone. The marks inside a link's text may be hidden themselves. */
+const SEEN = /[^\s\p{C}\p{Default_Ignorable_Code_Point}\u2800*_~`\\[\]]/u;
 const CALLOUT = /^>[ \t]*\[![^\]\s]+\]/;
+
+/** The address of a link. One in the text it shows is a `URL` for the parser too. */
+export function addressOf(node: SyntaxNode): SyntaxNode | undefined {
+  const closing = node.getChildren("LinkMark")[1];
+  return closing && node.getChildren("URL").find(({ from }) => from >= closing.to);
+}
+/** Whether a `URL` is a link by itself. Plain brackets around it are a link for the parser only. */
+export function isBare({ parent }: SyntaxNode): boolean {
+  if (parent?.name !== "Link") return parent?.name !== "Image";
+  return !addressOf(parent) && !parent.getChild("LinkLabel");
+}
 
 /** What one line gets once all nodes over it are known. */
 interface Drawn {
@@ -234,17 +247,20 @@ function draw(
       else if (name === "WikiLink") {
         // The text of a Markdown link shows it as it is written.
         for (let outer = node.parent; outer; outer = outer.parent) if (outer.name === "Link") return true;
+        const [opening, closing] = node.getChildren("WikiLinkMark");
+        if (!opening || !closing || !SEEN.test(doc.sliceString(opening.to, closing.from))) return true;
         add(link, from, to);
-        for (const { from, to } of node.getChildren("WikiLinkMark")) mark(from, to, open);
+        mark(from, opening.to, open);
+        mark(closing.from, to, open);
       } else if (name === "Link") {
         const [opening, closing] = node.getChildren("LinkMark");
-        // `배열[0]` and `[중요]` are links for the parser only. So is one that has nothing to press.
-        if (!opening || !closing || !(node.getChild("URL") || node.getChild("LinkLabel"))) return true;
-        if (!doc.sliceString(opening.to, closing.from).trim()) return true;
+        // `[중요]` and `a[i][j]` are links for the parser too. With no address in the text it stays as it is.
+        if (!opening || !closing || !addressOf(node)) return true;
+        if (!SEEN.test(doc.sliceString(opening.to, closing.from))) return true;
         add(link, from, to);
         mark(opening.from, opening.to, open);
         mark(closing.from, to, open);
-      } else if (name === "URL" && !/^(Link|Image)$/.test(node.parent?.name ?? "")) {
+      } else if (name === "URL" && isBare(node)) {
         if (/^https?:/i.test(doc.sliceString(from, Math.min(to, from + 6)))) add(link, from, to);
       }
       return true;

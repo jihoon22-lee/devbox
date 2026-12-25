@@ -9,7 +9,7 @@ import { frontEnd } from "../markdown/front";
 import type { SyntaxNode } from "../markdown/language";
 import { front } from "./front";
 import { bubble, field, handlers, noteHost, on, whenReleased } from "./guard";
-import { asks } from "./marks";
+import { addressOf, asks, isBare } from "./marks";
 import { placed } from "./touch";
 
 export type TextLink = NoteLink | { kind: "web"; href: string } | { kind: "devbox"; link: DevboxLink };
@@ -32,27 +32,33 @@ const read = (state: EditorState, node: SyntaxNode): Written | undefined => {
     return { from, to, label, wiki: label.split("|", 1)[0] };
   }
   const slice = (part: SyntaxNode) => state.sliceDoc(part.from, part.to);
-  if (name === "URL" && !/^(Link|Image)$/.test(node.parent?.name ?? "")) {
+  if (name === "URL" && isBare(node)) {
     const href = slice(node);
     return /^https?:/i.test(href) ? { from, to, href } : undefined;
   }
   if (name !== "Link") return undefined;
-  const url = node.getChild("URL");
+  const url = addressOf(node);
   if (url) return { from, to, href: slice(url) };
   const reference = node.getChild("LinkLabel");
   const [opening, closing] = node.getChildren("LinkMark");
-  if (!reference || !opening || !closing) return undefined;
-  return { from, to, label: slice(reference).slice(1, -1).trim() || state.sliceDoc(opening.to, closing.from) };
+  if (!opening || !closing) return undefined;
+  const label = (reference && slice(reference).slice(1, -1).trim()) || state.sliceDoc(opening.to, closing.from);
+  // `[^1]` is a footnote.
+  return label.startsWith("^") ? undefined : { from, to, label };
 };
 
-/** The link that `pos` touches, first the one on its `side`. Of two in one another it is the outer one. */
+/**
+ * The link that `pos` touches, first the one on its `side`. Of two in one another it is the outer one, unless
+ * that has no address in the text: then the inner one is what is seen as a link.
+ */
 function written(state: EditorState, pos: number, side: -1 | 1): Written | undefined {
   if (pos < (state.field(front, false) ?? frontEnd(state.doc))) return undefined;
   for (const towards of [side, -side] as (-1 | 1)[]) {
     let found: Written | undefined;
     for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, towards); node; node = node.parent) {
       if (node.name === "FencedCode") return undefined;
-      found = read(state, node) ?? found;
+      const outer = read(state, node);
+      if (outer && (!found || outer.href !== undefined)) found = outer;
     }
     if (found) return found;
   }

@@ -23,7 +23,8 @@ function made(marked: string) {
     extensions: [language, placed, links],
   });
   ensureSyntaxTree(state, text.length, 5000);
-  return at < 0 ? state : state.update({ selection: { anchor: at } }).state;
+  // The tree goes into the next state only: this one has what was read in its first 20 ms.
+  return state.update(at < 0 ? {} : { selection: { anchor: at } }).state;
 }
 /** The text of the link the cursor is in, and where it leads. */
 function led(marked: string) {
@@ -76,6 +77,13 @@ test.each<[string, string, unknown]>([
   ["a picture", "![그¦림](https://e.com/a.png)", null],
   ["an address in angle brackets", "[글¦](<b c.md>)", ["[글](<b c.md>)", { kind: "md", href: "b c.md" }]],
   ["an escaped address", "[글¦](a\\_b.md)", ["[글](a\\_b.md)", { kind: "md", href: "a_b.md" }]],
+  [
+    "a link with an address as its text",
+    "[https://e.c¦om](https://e.org)",
+    ["[https://e.com](https://e.org)", { kind: "web", href: "https://e.org" }],
+  ],
+  ["a reference with one", "[https://e.c¦om][a]\n\n[a]: b.md", ["[https://e.com][a]", { kind: "md", href: "b.md" }]],
+  ["an address in brackets", "[앞 https://e.c¦om]", ["https://e.com", { kind: "web", href: "https://e.com" }]],
   ["an address in the text", "앞 https://e.com¦/a 뒤", ["https://e.com/a", { kind: "web", href: "https://e.com/a" }]],
   ["one in angle brackets", "앞 <https://e.c¦om/a>", ["https://e.com/a", { kind: "web", href: "https://e.com/a" }]],
   ["a mail address", "앞 a@e.m¦d 뒤", null],
@@ -84,6 +92,10 @@ test.each<[string, string, unknown]>([
   ["the first of two definitions", "[글¦][A]\n\n[a]: b.md\n[A]: c.md", ["[글][A]", { kind: "md", href: "b.md" }]],
   ["a definition in a quote", "[글¦][a]\n\n> [a]: b.md", ["[글][a]", { kind: "md", href: "b.md" }]],
   ["a definition in code is none", "[글¦][a]\n\n```\n[a]: b.md\n```", null],
+  ["a reference by its name alone", "[이¦름] 뒤\n\n[이름]: b.md", ["[이름]", { kind: "md", href: "b.md" }]],
+  ["a wiki link in brackets", "[참고: [[노¦트]]]", ["[[노트]]", { kind: "wiki", target: "노트" }]],
+  ["a footnote", "[중요¦][^1] 글\n\n[^1]: https://e.com", null],
+  ["the mark of a footnote", "글[^1¦]\n\n[^1]: https://e.com", null],
   ["a reference without a definition", "배열[0¦][1]", null],
   ["words in brackets", "[중¦요] 공지", null],
   ["another file", "[글¦](a.pdf)", null],
