@@ -64,12 +64,17 @@ fn answerable(questions: &[Question]) -> bool {
         && questions.iter().enumerate().all(|(at, q)| {
             let asked = q.question.as_deref().unwrap_or_default();
             let options = q.options.as_deref().unwrap_or_default();
+            let mut labels = std::collections::HashSet::new();
             !asked.is_empty()
                 && distinct(at, asked)
                 && !options.is_empty()
                 && options.iter().all(|option| {
                     let said = [&option.description, &option.preview];
-                    option.label.is_some() && said.into_iter().flatten().all(Value::is_string)
+                    option
+                        .label
+                        .as_ref()
+                        .is_some_and(|label| labels.insert(label))
+                        && said.into_iter().flatten().all(Value::is_string)
                 })
         })
 }

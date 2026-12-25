@@ -153,6 +153,9 @@ fn questions_that_cannot_be_told_apart_are_not_answered() {
     let long = "a".repeat(64 * 1024);
     let table = [
         same,
+        json!({"questions":[{"question":"Which?", "options":[
+            {"label":"Auth","description":"one"}, {"label":"Auth","description":"two"}
+        ]}]}),
         json!({}),
         json!({"questions": "x"}),
         json!({"questions": []}),

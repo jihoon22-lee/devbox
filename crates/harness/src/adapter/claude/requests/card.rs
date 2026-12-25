@@ -248,10 +248,9 @@ pub(super) fn of(
     let complete = tool.is_some()
         && !empty_plan
         && fields.is_some_and(|fields| {
-            let deletes = text(fields, "edit_mode") == Some("delete");
-            kind.shown()
-                .iter()
-                .all(|name| (deletes && *name == "new_source") || text(fields, name).is_some())
+            // A cell deletion has no diff for the user to inspect.
+            !(kind == Kind::Notebook && text(fields, "edit_mode") == Some("delete"))
+                && kind.shown().iter().all(|name| text(fields, name).is_some())
         });
     let fields = fields.unwrap_or(&none);
     // Two texts that differ and are drawn the same are not all on the card.

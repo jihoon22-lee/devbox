@@ -228,11 +228,11 @@ fn what_goes_on_keeps_what_is_below_it() {
     assert_eq!(said["response"]["behavior"], "deny");
     assert_eq!(said["response"]["interrupt"], true);
 
-    // An answer that was written is not told again.
+    // An answer still on its way must not leave the card on the turn.
     let mut drive = below();
     drive.unconfirmed(Input::Do(answer("g1-r1", ChatChoice::Refuse)));
     let step = drive.line(&linked("ta", "a"));
-    assert_eq!(items(&step), no_turn(&["g1-t1/a", "g1-t1/b", "g1-t1/c"]));
+    assert_eq!(items(&step), wanted);
 }
 
 #[test]

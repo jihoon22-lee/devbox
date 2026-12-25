@@ -349,3 +349,38 @@ async fn what_comes_back_after_a_stop_without_an_end_is_not_told() {
     assert_eq!(f.instruction("s").await.state, InstructionState::Queued);
     assert_eq!(f.task("a").await.attention, told);
 }
+
+#[tokio::test]
+async fn a_failed_card_stop_preserves_a_separate_interrupt_and_another_card_stop() {
+    let f = Fixture::new();
+    f.running("a").await;
+    f.apply(
+        "a",
+        vec![
+            started("t1"),
+            stoppable("r", Some("t1")),
+            stoppable("s", Some("t1")),
+        ],
+    )
+    .await;
+    for key in ["r", "s"] {
+        answer(&f, "a", key, choice(ChatChoice::RefuseAndStop))
+            .await
+            .expect("answered");
+    }
+    stop(&f, "a", turn("t1")).await.expect("interrupt");
+    f.apply(
+        "a",
+        vec![
+            closed_request("r"),
+            event(Event::CardStopFailed {
+                turn: "t1".into(),
+                request: "r".into(),
+            }),
+        ],
+    )
+    .await;
+    let record = f.row("a").await.record;
+    assert_eq!(record.stop_answers, ["s"]);
+    assert!(record.interrupting && record.stopping.is_some());
+}

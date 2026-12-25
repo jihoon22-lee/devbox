@@ -360,6 +360,10 @@ fn what_cannot_be_shown_can_only_be_refused() {
         (Some("Edit"), json!({"file_path": "/f", "new_string": "b"})),
         (Some("Edit"), json!({"file_path": "/f", "old_string": "a"})),
         (Some("NotebookEdit"), json!({"new_source": "b"})),
+        (
+            Some("NotebookEdit"),
+            json!({"notebook_path":"f","edit_mode":"delete","cell_id":"c"}),
+        ),
         (Some("NotebookEdit"), json!({"notebook_path": "/f"})),
         (Some("Read"), json!({})),
         (Some("WebFetch"), json!({"prompt": "p"})),

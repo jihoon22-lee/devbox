@@ -41,7 +41,7 @@ fn a_result_links_the_task_it_names_to_its_call() {
 }
 
 /// A subagent's command asks, the answer is written, and only then its subagent leaves the turn.
-fn answered_while_leaving() -> (Drive, u64) {
+fn answered_while_leaving() -> (Drive, u64, Step) {
     let mut drive = working();
     drive.line(&agent(None, "a"));
     drive.line(&bash(Some("a"), "c"));
@@ -49,8 +49,8 @@ fn answered_while_leaving() -> (Drive, u64) {
     let allow = answer("g1-r1", ChatChoice::AllowOnce);
     let write = drive.unconfirmed(Input::Do(allow)).writes[0].id;
     drive.line(&listed(&["ta"]));
-    drive.line(&linked("ta", "a"));
-    (drive, write)
+    let moved = drive.line(&linked("ta", "a"));
+    (drive, write, moved)
 }
 
 /// The card is open without a turn and an allow on it goes to the request.
@@ -72,25 +72,21 @@ fn allows_that_call(drive: &mut Drive, step: &Step) {
 
 #[test]
 fn a_lost_answer_after_the_turn_brings_the_card_back() {
-    let (mut drive, write) = answered_while_leaving();
+    let (mut drive, write, moved) = answered_while_leaving();
     let ended = drive.line(&result());
-    let request = "g1-r1".into();
-    assert!(ended.events.contains(&Event::RequestClosed { request }));
+    let request = "g1-r1".to_owned();
+    assert!(!ended.events.contains(&Event::RequestClosed {
+        request: request.clone()
+    }));
     let step = drive.input(Input::NotWritten(write));
-    assert_eq!(asked_for(&step), ["initialize"]);
-    // The tool still waits for it.
-    let waiting = asks("r1", "c");
-    let id = sent(&step)[0]["request_id"].clone();
-    let step = drive.line(&json!({"type": "control_response", "response": {
-        "subtype": "success", "request_id": id, "response": {"session_state": "running",
-            "work_in_flight": {"background_tasks": 1, "session_cron_list": []}},
-        "pending_permission_requests": [waiting]}}));
-    allows_that_call(&mut drive, &step);
+    assert_eq!(step.events, [Event::AnswerFailed { request }]);
+    assert!(step.writes.is_empty());
+    allows_that_call(&mut drive, &moved);
 }
 
 #[test]
 fn a_lost_answer_before_the_turn_ends_leaves_a_card_without_a_turn() {
-    let (mut drive, write) = answered_while_leaving();
+    let (mut drive, write, moved) = answered_while_leaving();
     let step = drive.input(Input::NotWritten(write));
     assert!(asked_for(&step).is_empty(), "{:?}", step.writes);
     let request = "g1-r1".into();
@@ -98,7 +94,7 @@ fn a_lost_answer_before_the_turn_ends_leaves_a_card_without_a_turn() {
     let ended = drive.line(&result());
     let closes = |e: &Event| matches!(e, Event::RequestClosed { .. });
     assert!(!ended.events.iter().any(closes), "{:?}", ended.events);
-    allows_that_call(&mut drive, &step);
+    allows_that_call(&mut drive, &moved);
 }
 
 #[test]

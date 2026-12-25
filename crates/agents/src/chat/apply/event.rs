@@ -68,7 +68,10 @@ impl Applying<'_, '_> {
                 self.close(&request, ItemStatus::Stopped, true)?;
             }
             Event::AnswerFailed { request } => self.answer_failed(at_ms, &request)?,
-            Event::InterruptFailed { turn } => self.interrupt_failed(at_ms, turn)?,
+            Event::InterruptFailed { turn } => self.interrupt_failed(at_ms, turn, None)?,
+            Event::CardStopFailed { turn, request } => {
+                self.interrupt_failed(at_ms, turn, Some(request))?
+            }
             Event::Work(work) => {
                 self.chat.record.work = work.map(|mut work| {
                     work.retain(|one| one.id.len() <= MAX_COMMAND_NAME);
@@ -311,11 +314,21 @@ impl Applying<'_, '_> {
     }
 
     /// One that crossed the end of its turn says nothing.
-    fn interrupt_failed(&mut self, at_ms: i64, turn: String) -> rusqlite::Result<()> {
+    fn interrupt_failed(
+        &mut self,
+        at_ms: i64,
+        turn: String,
+        card: Option<String>,
+    ) -> rusqlite::Result<()> {
         if self.open_turn().as_ref() != Some(&turn) {
             return Ok(());
         }
-        self.chat.record.interrupting = false;
+        if let Some(key) = card {
+            // Its row may already have closed, independently of this interrupt.
+            self.chat.record.stop_answers.retain(|of| *of != key);
+        } else {
+            self.chat.record.interrupting = false;
+        }
         self.chat.record.settle_stop();
         let code = NoticeCode::InterruptFailed;
         self.notice(at_ms, Some(turn), NoticeLevel::Warning, code, "")

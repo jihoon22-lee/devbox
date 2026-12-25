@@ -190,8 +190,7 @@ pub struct TrustFiles {
     pub files: Vec<PathBuf>,
     /// The tool can be opened without them.
     pub without: bool,
-    /// One or two sentences the tool adds to the question. A text of ours, never one from the
-    /// folder.
+    /// The tool's own words for the question.
     pub note: Option<String>,
 }
 
@@ -474,6 +473,10 @@ pub enum Event {
     AnswerFailed {
         request: String,
     },
+    CardStopFailed {
+        turn: String,
+        request: String,
+    },
     InterruptFailed {
         turn: String,
     },
@@ -481,9 +484,8 @@ pub enum Event {
     CompactFailed {
         message: String,
     },
-    /// The user's answer to a request changed this setting. `None` is the tool's own value. The
-    /// value now in use is told with `Reported` as well; `Chose` ends no waiting `Set`. What the
-    /// tool changed by itself is only `Reported`.
+    /// A user answer changed this setting. `None` means the tool's default. Only `Reported`
+    /// can settle a pending `Set` or tell what the tool changed by itself.
     Chose {
         key: SettingKey,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -592,8 +594,7 @@ pub struct ChatWork {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub turn: Option<String>,
-    /// It is a process as well and seen among them. False for work inside the tool: a subagent, a
-    /// timer, and when that is not known: shown twice is better than hidden.
+    /// Only true for work also seen among the tool's processes.
     #[serde(default)]
     pub process: bool,
 }

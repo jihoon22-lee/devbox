@@ -217,6 +217,8 @@ mod apply_rule_tests;
 #[cfg(test)]
 mod apply_tests;
 #[cfg(test)]
+mod claude_card_tests;
+#[cfg(test)]
 mod compact_tests;
 #[cfg(test)]
 mod idle_tests;

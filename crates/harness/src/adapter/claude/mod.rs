@@ -397,8 +397,8 @@ impl Session {
                     self.notice(step, NoticeLevel::Warning, NoticeCode::Tool, &error);
                 }
             }
-            Some(Pending::Interrupt { turn, wire, .. }) => {
-                self.interrupted(step, turn, wire, reply);
+            Some(Pending::Interrupt { turn, wire, card }) => {
+                self.interrupted(step, turn, wire, card, reply);
                 self.ask_if_unsure(step);
             }
             Some(Pending::Stop) => {

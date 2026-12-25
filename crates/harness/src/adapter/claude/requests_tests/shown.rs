@@ -157,7 +157,8 @@ fn a_stop_that_is_not_written_after_the_request_is_withdrawn_is_told() {
     assert!(stop(&drive));
     drive.line(&cancel("a"));
     let failed = drive.unconfirmed(Input::NotWritten(step.writes[0].id));
-    let turn = Event::InterruptFailed {
+    let turn = Event::CardStopFailed {
+        request: "g1-a".into(),
         turn: "g1-t1".into(),
     };
     assert_eq!(failed.events, [turn]);

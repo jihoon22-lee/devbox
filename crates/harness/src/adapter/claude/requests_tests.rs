@@ -239,7 +239,8 @@ fn refusing_and_stopping_stops_what_asked() {
     let ours = number(&step);
     assert_eq!(sent(&step), [interrupt(ours)]);
     let failed = fails(&mut drive, ours);
-    let turn = Event::InterruptFailed {
+    let turn = Event::CardStopFailed {
+        request: "g1-a".into(),
         turn: "g1-t1".into(),
     };
     assert_eq!(failed.events, std::slice::from_ref(&turn));
