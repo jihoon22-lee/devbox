@@ -31,6 +31,8 @@ export async function mountTab(
   task: AgentTask = chatTask("c"),
   rows = history,
   popout = false,
+  /** What is drawn of the rows. */
+  seen: string | RegExp = "처음",
 ) {
   const wire = new ProjectWire();
   const view = render(
@@ -43,7 +45,7 @@ export async function mountTab(
   await waitFor(() => expect(wire.requests("agents.conversation")).toHaveLength(1));
   await act(async () => wire.reply("agents.profiles", { items: profiles }));
   await act(async () => wire.reply("agents.conversation", conversation("c", state)));
-  await screen.findByText("처음");
+  await screen.findByText(seen);
   let head = 1;
   return Object.assign(wire, {
     become: (next: Partial<ChatConversation>) =>

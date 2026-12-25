@@ -54,3 +54,31 @@ test("each new `startAt` puts its row at the top, not while following, and the t
   fireEvent.scroll(element);
   expect(onTop).toHaveBeenLastCalledWith(30);
 });
+
+test("a row known by its key keeps its place and its element while others come and go above it", () => {
+  let top = 0;
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(240);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
+  vi.spyOn(Element.prototype, "scrollTop", "get").mockImplementation(() => top);
+  vi.spyOn(Element.prototype, "scrollTop", "set").mockImplementation((next: number) => void (top = next));
+  const known = (item: string) => item;
+  const list = (items: string[]) => (
+    <VirtualList items={items} rowHeight={24} itemKey={known} renderItem={(item) => <button>{item}</button>} />
+  );
+  const items = Array.from({ length: 100 }, (_, i) => `row ${i}`);
+  const view = render(list(items));
+  const row = screen.getByRole("button", { name: "row 4" });
+  // At the top what comes is seen.
+  view.rerender(list(["new", ...items]));
+  expect(top).toBe(0);
+  expect(screen.getByRole("button", { name: "row 4" })).toBe(row);
+  // Half a row past row 3, which has the new one above it.
+  top = 4 * 24 + 12;
+  view.rerender(list(["newer", "new", ...items]));
+  expect(top).toBe(5 * 24 + 12);
+  view.rerender(list(items));
+  expect(top).toBe(3 * 24 + 12);
+  // The row at the top is gone itself: the one below it stays where it is.
+  view.rerender(list(items.filter((item) => item !== "row 3")));
+  expect(top).toBe(2 * 24 + 12);
+});

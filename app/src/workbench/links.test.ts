@@ -1,3 +1,4 @@
+import { agentsSearch } from "../features/agents/AgentsRoute";
 import links from "../features/notifications/run-links.json";
 import { useCurrentProject } from "../features/projects/store";
 import { writeWorkspace } from "../features/projects/workspace";
@@ -9,6 +10,7 @@ import { activePane, LIMITS, targetsIn } from "./layout";
 import { applyLink, readLink } from "./links";
 import { openFromOutside, openTarget } from "./open";
 import { resetWorkbench, useWorkbench } from "./store";
+import { parseTarget } from "./target";
 import { run } from "./test-kinds";
 
 const shown = () => activePane(useWorkbench.getState().layout);
@@ -84,6 +86,15 @@ test("the grid address of the agents section is the grid's own tab, whatever tas
   const grid = { section: "/agents", target: { kind: "page", name: "agents-grid" } };
   expect(readLink("/agents", { view: "grid" })).toEqual(grid);
   expect(readLink("/agents", { view: "grid", id: "a1" })).toEqual(grid);
+});
+
+test("the address of the past conversations opens their tab, as the router and a saved layout give it back", () => {
+  const link = { section: "/agents", target: { kind: "page", name: "agents-history" } };
+  expect(readLink("/agents", { view: "history" })).toEqual(link);
+  expect(readLink("/agents", agentsSearch({ view: "history", id: "a1" }))).toEqual(link);
+  expect(parseTarget(JSON.parse(JSON.stringify(link.target)))).toEqual(link.target);
+  applyLink(readLink("/agents", { view: "history" })!);
+  expect(shown()).toEqual(link.target);
 });
 
 test("a source address names a file of a project, or only the project for the list", () => {

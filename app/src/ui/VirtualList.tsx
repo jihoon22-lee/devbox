@@ -43,6 +43,22 @@ export function VirtualList<T>({
   useLayoutEffect(() => {
     if (follow && items.length) virtual.scrollToIndex(items.length - 1, { align: "end" });
   }, [follow, items, virtual]);
+  const drawn = useRef(items);
+  useLayoutEffect(() => {
+    const before = drawn.current;
+    drawn.current = items;
+    const el = parent.current!;
+    // At the very top the reader sees what comes.
+    if (!itemKey || follow || before === items || el.scrollTop <= 0) return;
+    const places = new Map(items.map((item, index) => [itemKey(item), index]));
+    // The first row on screen that is still there.
+    for (let index = Math.floor((el.scrollTop + 1) / rowHeight); index < before.length; index++) {
+      const now = places.get(itemKey(before[index]!));
+      if (now === undefined) continue;
+      if (now !== index) el.scrollTop += (now - index) * rowHeight;
+      return;
+    }
+  }, [items, itemKey, follow, rowHeight]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a new `startAt` moves the list.
   useLayoutEffect(() => {
     if (startAt && !follow && items.length) virtual.scrollToIndex(startAt.index, { align: "start" });

@@ -23,6 +23,14 @@ export const AGENT_KEYS = [
   ["agents.patch"],
   ["agents.usage"],
   ["agents.discard_check"],
+  ["agents.past"],
+];
+/** Of what is asked of a task, what a deleted record changes. */
+const DELETED_KEYS: QueryKey[] = [
+  ["agents.list", { includeClosedHours: 24 }],
+  ["agents.get"],
+  ["agents.deleted"],
+  ["agents.past"],
 ];
 
 /** Query keys scoped to a single agent task mutation, avoiding cross-task cache wipes. */
@@ -78,6 +86,7 @@ function useSharedAgents() {
   const list = useRpcQuery("agents.list", { includeClosedHours: 24 });
   const profiles = useRpcQuery("agents.profiles", {});
   useTopicInvalidation("agents.changed", AGENT_KEYS);
+  useTopicInvalidation("agents.history_deleted", DELETED_KEYS);
   const tasks = list.data?.items ?? [];
   const profileItems = profiles.data?.items ?? [];
   const ended = JSON.stringify(tasks.filter((task) => task.state === "closed").map((task) => task.id));

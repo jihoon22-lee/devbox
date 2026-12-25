@@ -1,14 +1,16 @@
 import { type KeyboardEvent, type ReactNode, useCallback, useMemo, useState } from "react";
 import { useRpcQuery } from "../../../rpc/query";
 import { putLast } from "../detail/drafts";
-import { type AgentTask, toolLabel } from "../model";
+import { type AgentTask, isChat, toolLabel } from "../model";
 import { Announcer } from "./Announcer";
 import s from "./Chat.module.css";
 import { ChatHeader } from "./ChatHeader";
 import { ChatList } from "./ChatList";
 import { Composer } from "./Composer";
+import type { Feed } from "./feed";
 import { ListProvider } from "./listHandle";
 import { OpenedContext, openedOf } from "./opened";
+import { PastBar } from "./PastBar";
 import { QueueList } from "./QueueList";
 import { AnsweringContext } from "./RequestCard";
 import { RequestedLine } from "./RequestedLine";
@@ -19,9 +21,17 @@ import { StillRunning } from "./StillRunning";
 import { showFocused } from "./showFocused";
 import { ToComposerContext } from "./toComposer";
 import { useFeed } from "./useFeed";
+import { useJumpTo } from "./useJumpTo";
 
+/** In a `ListProvider`. */
+function GoToFound({ feed }: { feed: Feed }): null {
+  useJumpTo(feed);
+  return null;
+}
+
+/** `whole`: a task that went on in a terminal is no conversation any more, and what it was can only be read. */
 export function ChatTab({
-  task,
+  task: whole,
   focusRequest,
   popout,
 }: {
@@ -30,6 +40,7 @@ export function ChatTab({
   popout?: boolean;
 }): ReactNode {
   // Read by the parts themselves: nothing of the conversation draws this whole tab again.
+  const task = useMemo(() => (isChat(whole) ? whole : { ...whole, state: "closed" as const }), [whole]);
   const feed = useFeed(task.id);
   const profiles = useRpcQuery("agents.profiles", {}).data?.items;
   const closed = task.state === "closed";
@@ -64,6 +75,7 @@ export function ChatTab({
             <div className={s.upper}>
               <ChatHeader feed={feed} task={task} popout={popout} />
               <RequestedLine feed={feed} />
+              <GoToFound feed={feed} />
               <OpenedContext.Provider value={openedOf(task.id)}>
                 <AnsweringContext.Provider value={answering}>
                   <ChatList key={task.id} feed={feed} task={task} popout={popout} />
@@ -86,7 +98,12 @@ export function ChatTab({
                 {!closed && <RequestLine task={task} feed={feed} />}
               </div>
             </div>
-            {!closed && (
+            {closed ? (
+              <>
+                {!isChat(whole) && <p className={s.process}>터미널에서 이어서 한 부분은 이 기록에 없습니다.</p>}
+                {whole.state === "closed" && <PastBar task={whole} />}
+              </>
+            ) : (
               <Composer
                 task={task}
                 feed={feed}

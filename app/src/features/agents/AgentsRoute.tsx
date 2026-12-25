@@ -10,7 +10,7 @@ import { useAgentsUi } from "./ui";
 export function agentsSearch(search: Record<string, unknown>) {
   return {
     id: typeof search.id === "string" && search.id.trim() ? search.id : undefined,
-    view: search.view === "grid" ? "grid" : "list",
+    view: search.view === "grid" || search.view === "history" ? search.view : "list",
   };
 }
 
@@ -19,19 +19,23 @@ export function AgentsRoute() {
   const data = useAgentsData();
   const target = useWorkbench((workbench) => activePane(workbench.layout));
   const setCreating = useAgentsUi((state) => state.setCreating);
+  const page = (name: "agents-grid" | "agents-history", label: string) => (
+    <Button
+      size="sm"
+      aria-pressed={target?.kind === "page" && target.name === name}
+      onClick={() => void openTarget({ kind: "page", name })}
+    >
+      {label}
+    </Button>
+  );
   return (
     <AgentList
       data={data}
       selected={target?.kind === "agent" ? target.id : undefined}
       header={
         <>
-          <Button
-            size="sm"
-            aria-pressed={target?.kind === "page" && target.name === "agents-grid"}
-            onClick={() => void openTarget({ kind: "page", name: "agents-grid" })}
-          >
-            격자
-          </Button>
+          {page("agents-grid", "격자")}
+          {page("agents-history", "지난 대화")}
           <Button size="sm" variant="primary" onClick={() => setCreating(true)}>
             새 에이전트 작업 <Kbd keys={["Ctrl", "Shift", "N"]} />
           </Button>

@@ -21,6 +21,7 @@ export interface Label {
 
 const PAGES = {
   "agents-grid": "에이전트 격자",
+  "agents-history": "지난 대화",
   system: "시스템 상태",
   tools: "도구",
   search: "통합 검색",

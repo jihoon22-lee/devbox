@@ -28,7 +28,9 @@ const look = (id: string) => void openTarget({ kind: "agent", id }, { place: "pr
 export function AgentCommands({
   forward,
 }: {
-  forward?: (request: "agents.nextWaiting" | { newAgent: StartSource | null } | { agent: string }) => void;
+  forward?: (
+    request: "agents.nextWaiting" | "agents.history" | { newAgent: StartSource | null } | { agent: string },
+  ) => void;
 }) {
   const data = useAgentData();
   const { creating, setCreating } = useAgentsUi();
@@ -90,6 +92,14 @@ export function AgentCommands({
     [setCreating, forward],
   );
   useKeymap(bindings);
+  const past = useMemo<Command>(
+    () => ({
+      id: "agents.history",
+      label: "지난 대화",
+      run: () => (forward ? forward("agents.history") : void openTarget({ kind: "page", name: "agents-history" })),
+    }),
+    [forward],
+  );
   const [group] = useState(createCommandGroup);
   const cache = useRef<TaskCommand[]>([]);
   const profiles = data.profiles.data?.items;
@@ -102,6 +112,7 @@ export function AgentCommands({
       ...(binding.id === "chat.stop" && { pane: true as const }),
       run: binding.run,
     }));
+    commands.push(past);
     let index = 0;
     for (const task of forward ? [] : data.tasks) {
       if (task.state === "closed") continue;
@@ -129,7 +140,7 @@ export function AgentCommands({
     }
     cache.current.length = index;
     group.replace(commands);
-  }, [bindings, data.tasks, profiles, group, forward]);
+  }, [bindings, past, data.tasks, profiles, group, forward]);
   // In a popout the started task belongs to the main window.
   const started = (id: string) => (forward ? forward({ agent: id }) : void openTarget({ kind: "agent", id }));
   return <NewTaskDialog open={creating} onOpenChange={setCreating} onCreated={started} />;

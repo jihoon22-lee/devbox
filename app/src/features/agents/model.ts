@@ -33,7 +33,7 @@ export function elapsed(seconds: number) {
 }
 /** The name lists show a task under: its project, or a folder task's folder without one. */
 export function taskPlace(
-  task: AgentTask,
+  task: Pick<AgentTask, "projectId" | "location" | "workdir">,
   projects: { id: string; name: string }[] | undefined,
   home?: string,
 ): string {

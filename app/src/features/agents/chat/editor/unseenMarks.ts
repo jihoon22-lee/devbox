@@ -11,47 +11,7 @@ import {
   type ViewUpdate,
   WidgetType,
 } from "@codemirror/view";
-import { UNSEEN_CLASS } from "../unseen";
-
-/** What a zero width joiner or non-joiner joins: pictures, and letters of the scripts that write them. */
-const JOINED = `[\\p{Extended_Pictographic}\\p{Emoji_Modifier}\\uFE0F${[
-  "Arabic",
-  "Syriac",
-  "Nko",
-  "Devanagari",
-  "Bengali",
-  "Gurmukhi",
-  "Gujarati",
-  "Oriya",
-  "Tamil",
-  "Telugu",
-  "Kannada",
-  "Malayalam",
-  "Sinhala",
-  "Myanmar",
-  "Khmer",
-  "Mongolian",
-]
-  .map((script) => `\\p{Script_Extensions=${script}}`)
-  .join("")}]`;
-const JOINER = "[\\u200C\\u200D]";
-/** Variation selectors, which choose how the character before them looks. */
-const SELECTOR = "[\\u180B-\\u180D\\u180F\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}]";
-const SELECTED = "[\\p{Emoji}\\p{Extended_Pictographic}\\p{Ideographic}\\p{Sm}\\p{Script=Mongolian}]";
-
-const HIDDEN = new RegExp(
-  [
-    // With the places of the tag block that have no character, and the one that stands for an object.
-    `(?![\\t\\n]|${JOINER})[${UNSEEN_CLASS}\\u{E0000}-\\u{E007F}\\uFFFC]`,
-    // A joiner that does not stand between two that it joins.
-    `(?<!${JOINED})${JOINER}`,
-    `${JOINER}(?!${JOINED})`,
-    // A selector with nothing to choose for.
-    `(?<!${SELECTED})${SELECTOR}`,
-    `(?<=${SELECTOR})${SELECTOR}`,
-  ].join("|"),
-  "gu",
-);
+import { codeOf, HIDDEN } from "../unseen";
 
 class Unseen extends WidgetType {
   constructor(readonly code: number) {
@@ -63,7 +23,7 @@ class Unseen extends WidgetType {
   toDOM() {
     const mark = document.createElement("span");
     mark.className = "cm-specialChar";
-    mark.textContent = `\\u{${this.code.toString(16)}}`;
+    mark.textContent = codeOf(this.code);
     mark.setAttribute("aria-label", `보이지 않는 문자 ${mark.textContent}`);
     return mark;
   }

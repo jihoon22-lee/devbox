@@ -439,6 +439,31 @@
 .process > .note {
   width: 100%;
 }
+/* As high as a few lines at most: a conversation may have been carried on many times. */
+.past {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  max-height: 30%;
+  overflow: auto;
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--border);
+}
+.past p {
+  width: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.linked {
+  min-width: 0;
+  max-width: 100%;
+}
+.linked span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .waiting {
   display: flex;
   flex-wrap: wrap;

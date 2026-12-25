@@ -1,0 +1,31 @@
+import type { ReactNode } from "react";
+import type { RpcError } from "../../../rpc/client";
+import { useRpcQuery } from "../../../rpc/query";
+import { Button, EmptyState } from "../../../ui";
+import { closeTargets } from "../../../workbench/open";
+import { usePane } from "../../../workbench/pane";
+import { targetKey } from "../../../workbench/target";
+import { QueryError } from "./QueryError";
+
+/** Why the task `id` cannot be shown. Its tab stays until the user closes it: the layout is theirs. */
+export function MissingTask({
+  id,
+  query,
+}: {
+  id: string;
+  query: { error: RpcError | null; refetch: () => Promise<unknown> };
+}): ReactNode {
+  const { key } = usePane();
+  const gone = query.error?.code === "agents.not_found";
+  const deleted = useRpcQuery("agents.deleted", { ids: [id] }, { enabled: gone });
+  const close = gone && key && (
+    <Button onClick={() => void closeTargets([targetKey({ kind: "agent", id })])}>닫기</Button>
+  );
+  if (gone && deleted.data?.ids.includes(id)) return <EmptyState title="기록을 지운 작업입니다." action={close} />;
+  return (
+    <>
+      <QueryError query={query} />
+      {close}
+    </>
+  );
+}

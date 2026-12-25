@@ -4,9 +4,7 @@ import { useRpcQuery } from "../../../rpc/query";
 import { useStartSource } from "../../../shell/startSource";
 import { Button, EmptyState, Tabs, useToasts } from "../../../ui";
 import { useKeptScroll } from "../../../workbench/kept";
-import { closeTargets } from "../../../workbench/open";
 import { usePane } from "../../../workbench/pane";
-import { targetKey } from "../../../workbench/target";
 import { FolderView } from "../../folders/FolderView";
 import { type OpenRequest, openRequest } from "../../folders/openRequest";
 import { useProjectData } from "../../projects/ProjectData";
@@ -17,6 +15,7 @@ import { useSessions } from "../../terminal/useSessions";
 import { ChatTab } from "../chat/ChatTab";
 import { requestHandled, useDueRequest } from "../chat/requested";
 import { TaskFilesProvider } from "../chat/taskFiles";
+import { forgetJump, useJump } from "../chat/useJumpTo";
 import { useAgentsData } from "../hooks";
 import { type AgentTask, isChat, stateLabel, taskFolder, taskPlace, toolLabel } from "../model";
 import { useAgentsUi } from "../ui";
@@ -28,16 +27,20 @@ import { Compose } from "./Compose";
 import s from "./Detail.module.css";
 import { holdUser } from "./holdUser";
 import { InstructionsTab } from "./InstructionsTab";
+import { MissingTask } from "./MissingTask";
 import { QueryError } from "./QueryError";
 import { RunTab, useAgentRuns } from "./RunTab";
 import { TaskFold, UnfoldButton, useTaskFold } from "./TaskFold";
 import { TerminalTab } from "./TerminalTab";
 
+/** The tab with what was said in a task: a conversation, or one that went on in a terminal. */
+const talkOf = (task?: AgentTask) => (!task ? undefined : isChat(task) ? "chat" : task.wasChat ? "past" : undefined);
 /** Commits and test runs compare with a base branch, so a task without one has neither. */
 function tabsOf(task: AgentTask) {
   const chat = isChat(task);
   return [
     chat ? { id: "chat", label: "대화" } : { id: "terminal", label: "터미널" },
+    ...(talkOf(task) === "past" ? [{ id: "past", label: "지난 대화 내용" }] : []),
     { id: "files", label: "파일" },
     { id: "changes", label: "변경" },
     ...(task.baseBranch !== null
@@ -88,13 +91,17 @@ export function AgentDetail({
     setTerminalFocus(undefined);
   }
   const requested = useDueRequest(id);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Once for each notice: the user may leave the tab again.
+  /** The row that a found line of a past conversation leads to. */
+  const jump = useJump(id);
+  const talk = talkOf(task);
+  const leads = (chat && requested) || jump;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Once for each notice or line: the user may leave the tab again.
   useLayoutEffect(() => {
-    if (!requested || !chat || tab === "chat") return;
-    setTab("chat");
+    if (!leads || !talk || tab === talk) return;
+    setTab(talk);
     // As `selectTab`: the composer that comes with the tab asks for no focus.
     setFocus(undefined);
-  }, [requested, chat]);
+  }, [leads, talk]);
   const contentScroll = useKeptScroll(`detail:${tab}`);
   const fold = useTaskFold();
   usePopoutTitle(task ? `${task.title} · ${stateLabel(task.state, task.firstInstruction)}` : "에이전트 작업", popout);
@@ -104,22 +111,18 @@ export function AgentDetail({
   useStartSource("page", active && task && !folderGone ? { kind: "folder", path: task.workdir } : undefined);
   const sessionAlive =
     !!task?.terminalId && sessions.items.some((session) => session.id === task.terminalId && session.alive);
-  if (!task)
-    return detail.error ? (
-      <>
-        <QueryError query={detail} />
-        {paneKey && detail.error.code === "agents.not_found" && (
-          <Button onClick={() => void closeTargets([targetKey({ kind: "agent", id })])}>닫기</Button>
-        )}
-      </>
-    ) : (
-      <EmptyState title="에이전트 작업을 불러오는 중…" />
-    );
-  if (task.closedHow === "archived")
+  // What was read before says nothing of a task that is not there any more.
+  if (detail.error && (!task || detail.error.code === "agents.not_found"))
+    return <MissingTask id={id} query={detail} />;
+  if (!task) return <EmptyState title="에이전트 작업을 불러오는 중…" />;
+  // A conversation can still be read.
+  if (task.closedHow === "archived" && !talk)
     return <EmptyState title="목록에서 정리한 작업입니다" body="작업 파일과 Git 브랜치를 보존했습니다." />;
   // Asks the composer for the focus: the conversation's in its tab, or the one under the tabs.
   const instruct = () => {
     if (chat) setTab("chat");
+    // The box is not there while the conversation of before is read.
+    else if (tab === "past") setTab("terminal");
     setFocus((previous) => (previous ?? 0) + 1);
   };
   // Going to the terminal tab asks for the shell here, as opening the task does.
@@ -135,6 +138,7 @@ export function AgentDetail({
   const selectTab = (next: string) => {
     // Still waiting for an answer of the daemon: the user does not wait for it.
     if (requested) requestHandled(id, requested.version);
+    if (jump) forgetJump();
     if (next === "terminal") takeTerminal();
     setTab(next);
     setTerminalFocus(undefined);
@@ -224,12 +228,12 @@ export function AgentDetail({
       />
       <div
         // The conversation scrolls itself and keeps its own place.
-        ref={tab === "chat" ? undefined : contentScroll}
+        ref={tab === talk ? undefined : contentScroll}
         className={tab === "chat" ? `${s.content} ${s.talk}` : s.content}
         role="tabpanel"
         aria-label={tabs.find((item) => item.id === tab)?.label}
       >
-        {tab === "chat" && (
+        {tab === talk && (
           <TaskFilesProvider task={task} show={showFile}>
             <ChatTab task={task} focusRequest={focus} popout={popout} />
           </TaskFilesProvider>
@@ -258,7 +262,7 @@ export function AgentDetail({
         {tab === "run" && <RunTab task={task} onInstruct={instruct} />}
         {tab === "instructions" && <InstructionsTab task={task} />}
       </div>
-      {!chat && task.state !== "closed" && (
+      {!chat && tab !== "past" && task.state !== "closed" && (
         <Compose
           agentId={id}
           agentState={task.state}

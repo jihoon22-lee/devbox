@@ -91,6 +91,18 @@ test("the grid opens as an ordinary tab, is pressed while active, and a tile pre
   expect(grid()).toHaveAttribute("aria-pressed", "false");
 });
 
+test("the past conversations open as an ordinary tab from the head of the list", async () => {
+  await renderAgents([task("a1")]);
+  await row("a1");
+  const past = () => within(list()).getByRole("button", { name: "지난 대화" });
+  expect(past()).toHaveAttribute("aria-pressed", "false");
+  await userEvent.click(past());
+  expect(past()).toHaveAttribute("aria-pressed", "true");
+  expect(shown()).toEqual({ kind: "page", name: "agents-history" });
+  expect(tabs()[0]!.preview).toBeFalsy();
+  expect(await screen.findByRole("tab", { name: /^지난 대화/ })).toBeInTheDocument();
+});
+
 test("the last of 300 tasks opens", async () => {
   await renderAgents(Array.from({ length: 300 }, (_, index) => task(`n${index}`, "running", 300 - index)));
   await userEvent.click(await row("n299"));

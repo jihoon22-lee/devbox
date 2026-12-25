@@ -25,7 +25,14 @@ const eventName = "devbox://open-main";
 // Two requests carry the folder shown in the popout, which only the popout knows: a new terminal, which
 // carries no command and which main checks and creates in its own scope, and the new agent form, which
 // main only opens.
-const views = ["palette", "projects.open", "agents.new", "agents.nextWaiting", "source.quickOpen"] as const;
+const views = [
+  "palette",
+  "projects.open",
+  "agents.new",
+  "agents.nextWaiting",
+  "agents.history",
+  "source.quickOpen",
+] as const;
 const allowed = new Set<string>([
   ...views,
   ...SECTIONS.map(({ path }) => `go.${path}`),
@@ -139,8 +146,9 @@ function navigation(value: unknown, showAgents: () => void, listEdited: () => bo
       const id = agentCursor.next?.();
       return id ? agentRequest(id, command.label, true) : undefined;
     }
+    const opensTab = value === "agents.history" || value.startsWith("settings.tab.");
     // The other views only put a window over the screen.
-    const loses = value.startsWith("go.") ? listEdited : value.startsWith("settings.tab.") ? unkeptInput : () => false;
+    const loses = value.startsWith("go.") ? listEdited : opensTab ? unkeptInput : () => false;
     return { label: command.label, loses, run: command.run };
   }
   if (!value || typeof value !== "object") return;
