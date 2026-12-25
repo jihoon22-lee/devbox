@@ -34,7 +34,7 @@ const MAX_TEXT: usize = 4 * 1024;
 
 /// A name to look up, or a path that says the same from any folder.
 fn startable(program: &str) -> bool {
-    let inside_home = |rest: &str| !rest.is_empty();
+    let inside_home = |rest: &str| !rest.is_empty() && !rest.starts_with('/');
     !program.contains('/') && !matches!(program, "." | "..")
         || program.starts_with('/')
         || program.strip_prefix("~/").is_some_and(inside_home)

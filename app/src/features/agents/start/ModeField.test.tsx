@@ -174,3 +174,41 @@ test("only a way chosen by hand is kept in the draft, and another tool drops it"
   await waitFor(() => expect(radio("대화")).toBeChecked());
   expect(JSON.parse(localStorage.getItem("devbox.startDraft")!).state.draft).not.toHaveProperty("mode");
 });
+
+test("review: the registered connection test shows the exact command during the probe", async () => {
+  const tool = { ...profiles[0]!, hooks: "none" as const, acp: ["goose", "a  b", "x\u202e", 'a"b', ""] };
+  await openStart(null, undefined, true, [tool]);
+  expect(screen.getByText(/연결 시험/)).toBeVisible();
+  expect(screen.getByText("이 대화의 명령").parentElement?.textContent).toContain(
+    '"goose"\n"a  b"\n"x\\u{202e}"\n"a\\"b"\n""',
+  );
+});
+
+test.each([false, true])(
+  "review: Pi warns during a delayed probe and waits for a visible answer, chosen=%s",
+  async (chosen) => {
+    const pi = { ...profiles[0]!, id: "pi", hooks: "pi" as const, label: "Pi" };
+    const { wire } = await openStart(null, { prompt: "hi", profile: "pi" }, true, [pi]);
+    const warning = /Pi에는 실행 전에 묻는 방식이 없습니다/;
+    expect(screen.getByText(warning)).toBeVisible();
+    if (chosen) await userEvent.click(radio("대화"));
+    await userEvent.click(startButton());
+    expect(wire.starts()).toHaveLength(0);
+    await act(async () => wire.reply("agents.capabilities", chatReady()));
+    expect(await screen.findByText(CHAT)).toBeVisible();
+    expect(screen.getByText(warning)).toBeVisible();
+    expect(wire.starts()).toHaveLength(0);
+    await waitFor(() => expect(wire.starts()).toHaveLength(1), { timeout: 3000 });
+    expect(wire.starts()[0]).toMatchObject({ mode: "chat", prompt: "hi" });
+  },
+);
+
+test.each([null, "--"])("review: terminal omp explains manual input only without promptArg %s", async (promptArg) => {
+  const omp = { ...profiles[0]!, id: "omp", hooks: "omp" as const, label: "omp", promptArg };
+  await openStart(chatReady(), { prompt: "hi", profile: "omp" }, true, [omp]);
+  await waitFor(() => expect(radio("대화")).toBeChecked());
+  const warning = /첫 지시를 터미널에 직접 입력/;
+  expect(screen.queryByText(warning)).toBeNull();
+  await userEvent.click(radio("터미널"));
+  expect(!!screen.queryByText(warning)).toBe(promptArg === null);
+});

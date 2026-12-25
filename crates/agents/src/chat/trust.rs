@@ -60,6 +60,8 @@ pub(crate) struct AskTrust {
     pub digest: String,
     pub without: bool,
     pub note: Option<String>,
+    /// The normalized words hashed by answered_for, only for the app confirmation.
+    pub acp: Option<Vec<String>>,
 }
 
 impl Trust {
@@ -78,6 +80,7 @@ impl Trust {
                 digest: ask.digest,
                 without: ask.without,
                 note: ask.note,
+                acp: ask.acp,
             }),
             Trust::NotKept => Err(AgentsError::SettingUnknown {
                 key: SettingKey::Permission,
@@ -225,6 +228,7 @@ impl Found {
             digest,
             without: self.files.without,
             note: self.files.note,
+            acp: None,
         }
     }
 }
@@ -362,6 +366,7 @@ impl AgentsService {
                 Some(TrustChoice::Without) => FolderSettings::Without,
                 None => {
                     let mut question = found.question(digest);
+                    question.acp = open.acp.map(<[String]>::to_vec);
                     if let Some([program, ..]) = open.acp
                         && Path::new(program)
                             .file_name()

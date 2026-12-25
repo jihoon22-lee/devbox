@@ -205,3 +205,26 @@ async fn a_registered_npx_command_warns_about_local_programs_and_binds_each_argu
         asks(here.ask(open(&other), None, false).await);
     }
 }
+
+#[tokio::test]
+async fn review_registered_consent_carries_the_hashed_arguments_on_reopen() {
+    let here = Here::new();
+    here.write("w/README.md", "");
+    let folder = here.at("w");
+    let acp = texts(&["goose", "a  b", "", r#"a"b"#, "x\u{202e}"]);
+    for again in [false, true] {
+        let open = ToOpen {
+            profile: "goose",
+            acp: Some(&acp),
+            ..to_open(Family::Registered, &folder, &folder, "terminal")
+        };
+        let error = here
+            .ask(open, None, again)
+            .await
+            .expect("folder")
+            .used()
+            .expect_err("consent required");
+        let reply = serde_json::to_value(error).expect("consent detail");
+        assert_eq!(reply["detail"]["acp"], serde_json::json!(acp));
+    }
+}

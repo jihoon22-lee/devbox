@@ -175,3 +175,17 @@ fn registered_forms_preserve_exact_arguments_and_require_an_independent_program(
         assert!(read(&format!("hooks='none'\nacp={acp}")).is_err(), "{acp}");
     }
 }
+
+#[test]
+fn review_home_paths_cannot_discard_the_home_folder() {
+    for acp in [
+        "['~//bin/tool']",
+        "'~//bin/tool acp'",
+        "['~///bin/tool',['acp']]",
+    ] {
+        let told = read(&format!("hooks='none'\nacp={acp}")).expect_err(acp);
+        assert!(told.contains(
+            "the program must be a name, an absolute path or a path that starts with ~/"
+        ));
+    }
+}

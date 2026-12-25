@@ -1,4 +1,5 @@
 import type { AgentsError, TrustChoice } from "../../../rpc/gen/rpc";
+import { AcpCommand } from "./AcpCommand";
 import { AskDialog } from "./AskDialog";
 import s from "./Chat.module.css";
 import type { AskedWorktree } from "./useAskFirst";
@@ -58,6 +59,7 @@ export function TrustDialog({
         </ul>
       )}
       {more > 0 && <p>외 {more}개</p>}
+      {detail.acp && <AcpCommand words={detail.acp} />}
       {detail.note && <p className={s.text}>{detail.note}</p>}
       {known ? (
         <>

@@ -22,7 +22,7 @@ export function emptyForm() {
  * The start dialog with its lists read, or without the projects' one (`listed`). `support` answers
  * every `agents.capabilities`; `null` leaves the question to the test.
  */
-export async function openStart(support: ChatSupport | null, filled?: AgentDraft, listed = true) {
+export async function openStart(support: ChatSupport | null, filled?: AgentDraft, listed = true, tools = profiles) {
   useAgentsUi.getState().setCreating(true, filled, null);
   const wire = new StartWire({});
   wire.capabilities = support;
@@ -34,7 +34,7 @@ export async function openStart(support: ChatSupport | null, filled?: AgentDraft
   await waitFor(() => expect(wire.requests("agents.profiles")).toHaveLength(1));
   await act(async () => {
     if (listed) wire.reply("projects.list", { rev: "1", items: projects });
-    wire.reply("agents.profiles", { items: profiles });
+    wire.reply("agents.profiles", { items: tools });
   });
   await waitFor(() => expect(wire.requests("agents.capabilities").length).toBeGreaterThan(0));
   return { wire, view };

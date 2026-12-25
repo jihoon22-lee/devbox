@@ -57,7 +57,7 @@ domain_error! {
         // The folder has settings files of the tool and the user has not decided about them.
         // `files` names them and `more` counts the rest; `without` is that the tool can be opened
         // without them; `note` is a sentence of the tool's adapter.
-        FolderTrust { folder: String, files: Vec<String>, more: u32, digest: String, without: bool, note: Option<String> } = "agents.folder_trust",
+        FolderTrust { folder: String, files: Vec<String>, more: u32, digest: String, without: bool, note: Option<String>, acp: Option<Vec<String>> } = "agents.folder_trust",
         // The value is not one that can be chosen now.
         SettingUnknown { key: devbox_harness::model::SettingKey } = "agents.setting_unknown",
         // Another change came between. `version` is the present one.

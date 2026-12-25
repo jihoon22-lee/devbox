@@ -66,7 +66,7 @@ function NewTaskForm({
   const target = `${kind}:${draft.projectId}`;
   const trust = useProjectTrust(target);
   const ask = useAskFirst();
-  const way = useStartMode(profile?.id, draft);
+  const way = useStartMode(profile, draft);
   const mounted = useRef(true);
   const current = useRef(target);
   current.current = target;
