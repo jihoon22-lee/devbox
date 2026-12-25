@@ -277,6 +277,11 @@ pub(super) fn end_question(task: &mut AgentTask) {
     task.attention.take_if(|told| asks(&told.message));
 }
 
+pub(super) struct ChildCheck {
+    pub profile: String,
+    pub folder: FolderCheck,
+}
+
 impl AgentsService {
     /// A request can carry the answer to just one of several questions. Use any
     /// answer already kept before looking at the one that came with this request.
@@ -493,7 +498,7 @@ impl AgentsService {
         task: &AgentTask,
         family: Family,
         command: &str,
-    ) -> std::result::Result<Option<FolderCheck>, LaunchError> {
+    ) -> std::result::Result<Option<ChildCheck>, LaunchError> {
         if chat.generation != 1 || task.delegated_by.is_none() {
             return Ok(None);
         }
@@ -523,15 +528,19 @@ impl AgentsService {
         if seen.folder != owner {
             return Err(changed());
         }
-        Ok(Some(FolderCheck {
-            family,
-            command: command.into(),
-            home: self.paths.home.clone(),
-            owner: owner.into(),
-            folder_id: seen.folder_id,
-            settings: seen.settings,
-            shown: vec![],
-            expected: seen.files,
+        Ok(Some(ChildCheck {
+            profile: seen.profile,
+            folder: FolderCheck {
+                programs: vec![],
+                family,
+                command: command.into(),
+                home: self.paths.home.clone(),
+                owner: owner.into(),
+                folder_id: seen.folder_id,
+                settings: seen.settings,
+                shown: vec![],
+                expected: seen.files,
+            },
         }))
     }
 
@@ -543,7 +552,7 @@ impl AgentsService {
         chat: &ChatRow,
         task: &AgentTask,
         once: Option<TrustAnswer>,
-        check: Option<&mut FolderCheck>,
+        check: Option<&mut ChildCheck>,
     ) -> std::result::Result<ChatRow, LaunchError> {
         let work = Path::new(&chat.record.folder);
         let identity = FolderId::of(work)
@@ -571,6 +580,7 @@ impl AgentsService {
             )
             .await;
         if let Some(check) = check {
+            let check = &mut check.folder;
             match &trust {
                 Ok(Trust::Ready { settings, shown, .. })
                     if *settings == check.settings
@@ -623,5 +633,58 @@ impl AgentsService {
             Trust::NotKept => OpenFailure::OtherSettings,
         };
         Err(LaunchError::Open { why })
+    }
+}
+
+pub(super) fn missing_tool(delegated: bool) -> LaunchError {
+    if delegated {
+        LaunchError::Refused {
+            text: devbox_harness::launcher::CHANGED_TOOL.into(),
+        }
+    } else {
+        LaunchError::refused()
+    }
+}
+
+impl ChildCheck {
+    pub(super) async fn finish(
+        self,
+        until: Instant,
+        profile: crate::profile::ToolProfile,
+        direct: Option<PathBuf>,
+        chat: &ChatRow,
+    ) -> std::result::Result<Option<FolderCheck>, LaunchError> {
+        let work = PathBuf::from(&chat.record.folder);
+        let unreadable = self.folder.unreadable();
+        let guard = call_tool(until, move || {
+            self.verify(&profile, direct.as_deref(), &work)
+        })
+        .await
+        .map_err(|_| LaunchError::Refused { text: unreadable })??;
+        Ok((!chat.record.prepare.is_empty()).then_some(guard))
+    }
+
+    /// Resolve the same identity as confirmation, using the tool lookup used
+    /// to construct the launch line. Setup must still see all these programs.
+    fn verify(
+        self,
+        profile: &crate::profile::ToolProfile,
+        direct: Option<&Path>,
+        work: &Path,
+    ) -> std::result::Result<FolderCheck, LaunchError> {
+        let mut folder = self.folder;
+        let identity = crate::delegation::pairs::profile_identity(
+            profile,
+            &folder.home,
+            folder.family,
+            direct,
+        )
+        .filter(|id| id.hash == self.profile)
+        .ok_or_else(|| missing_tool(true))?;
+        folder.programs = identity.programs;
+        folder
+            .verify(work)
+            .map_err(|text| LaunchError::Refused { text })?;
+        Ok(folder)
     }
 }

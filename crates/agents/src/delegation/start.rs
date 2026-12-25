@@ -121,8 +121,27 @@ impl AgentsService {
         // charge still belongs to this exact parent and number.
         if !matches!(result, ChatWrite::Done(())) {
             let parent = from.parent.clone();
-            self.db
-                .write(move |tx| seats::give_back(tx, &parent, Some(number)))
+            let hub = self.hub.clone();
+            let _ = self
+                .db
+                .write_checked_with_commit(
+                    move |tx| {
+                        if seats::give_back(tx, &parent, Some(number))? == 0 {
+                            return Ok(Err(()));
+                        }
+                        let live = crate::store::get(tx, &parent)?.is_some_and(|task| {
+                            task.state != crate::state::AgentState::Closed
+                                && task.mode == AgentMode::Chat
+                                && !task.was_chat
+                        });
+                        Ok(Ok(live.then_some(parent)))
+                    },
+                    move |parent, rev| {
+                        if let Some(id) = parent {
+                            crate::events::changed_id(&hub, id, rev);
+                        }
+                    },
+                )
                 .await
                 .internal("return expired seat")?;
         }

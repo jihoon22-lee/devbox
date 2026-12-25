@@ -251,6 +251,7 @@ impl AgentsService {
         {
             let repo = Path::new(&project.path);
             let base_branch = task.base().map_err(Fail::Domain)?;
+            self.check_bound_project(task, repo).await?;
             if let Err(error) =
                 devbox_git::mutate::worktree_add(repo, Path::new(path), branch, base_branch).await
             {
@@ -279,6 +280,7 @@ impl AgentsService {
             }
             self.record_resources(&task.id, crate::tracker::Resources::Owned)
                 .await?;
+            self.check_bound_project(task, repo).await?;
             devbox_projects::config::copy_files(repo, Path::new(path), config.copy())
                 .map_err(|error| crate::copy_error::copy_failure(repo, Path::new(path), error))?;
         }
@@ -465,6 +467,10 @@ impl AgentsService {
             _ => return Ok(()),
         };
         let _guard = self.actions.lock().await;
+        let changed_folder = matches!(
+            error.as_ref(),
+            Fail::Domain(AgentsError::FolderInvalid { .. })
+        );
         let (reason, attention_message) = match error.as_ref() {
             Fail::Domain(AgentsError::WorktreeAddPartial { .. }) => {
                 ("worktree_add_partial".to_owned(), None)
@@ -543,7 +549,13 @@ impl AgentsService {
                         return Ok(Err(()));
                     }
                     if task.mode == AgentMode::Chat {
-                        crate::chat::launch::never_started(tx, &mut task)?;
+                        let failure = (changed_folder && task.delegated_by.is_some()).then(|| {
+                            task.reason = Some("start_failed".into());
+                            crate::ChatFailure::Start {
+                                text: devbox_harness::settings_hash::CHANGED_FOLDER.into(),
+                            }
+                        });
+                        crate::chat::launch::never_started(tx, &mut task, failure)?;
                     }
                     crate::store::put(tx, &task)?;
                     Ok(Ok((task, previous, queued)))

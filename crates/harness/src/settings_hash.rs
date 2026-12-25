@@ -216,6 +216,7 @@ pub struct FolderCheck {
     pub settings: FolderSettings,
     pub shown: Vec<PathBuf>,
     pub expected: Vec<SeenFile>,
+    pub programs: Vec<crate::launcher::Launcher>,
 }
 
 pub const CHANGED_FOLDER: &str = "맡긴 폴더가 확인한 때와 다릅니다. 시작하지 않았습니다.";
@@ -225,23 +226,36 @@ pub fn changed_settings(file: &str) -> String {
     format!("맡긴 폴더의 도구 설정이 확인한 때와 다릅니다: {file}. 시작하지 않았습니다.")
 }
 
+pub fn same_folder(folder: &Path, id: &str) -> bool {
+    fs::canonicalize(folder).ok().as_deref() == Some(folder)
+        && FolderId::of(folder).is_ok_and(|current| current.to_string() == id)
+}
+
 impl FolderCheck {
     pub fn unreadable(&self) -> String {
         changed_settings(self.expected.first().map_or("설정 파일", |file| &file.name))
     }
 
     pub fn verify(&self, work: &Path) -> Result<(), String> {
-        let owner = fs::canonicalize(&self.owner).ok();
-        if owner.as_deref() != Some(self.owner.as_path())
-            || FolderId::of(&self.owner)
-                .ok()
-                .map(|id| id.to_string())
-                .as_ref()
-                != Some(&self.folder_id)
+        if !same_folder(&self.owner, &self.folder_id)
             || fs::canonicalize(work).ok().as_deref() != Some(work)
         {
             return Err(CHANGED_FOLDER.into());
         }
+        self.verify_settings(work)?;
+        // Setup may have redirected the launcher or an env prefix.
+        if self.programs.is_empty()
+            || !self
+                .programs
+                .iter()
+                .all(crate::launcher::Launcher::unchanged)
+        {
+            return Err(crate::launcher::CHANGED_TOOL.into());
+        }
+        Ok(())
+    }
+
+    fn verify_settings(&self, work: &Path) -> Result<(), String> {
         let looked = adapter::tool(self.family)
             .trust_files(&Place {
                 folder: work,

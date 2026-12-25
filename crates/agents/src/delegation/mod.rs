@@ -1,6 +1,6 @@
 //! Targets the user has confirmed for one conversation.
 
-mod pairs;
+pub(crate) mod pairs;
 pub(crate) mod seats;
 pub(crate) mod settings_hash;
 pub(crate) mod start;

@@ -229,7 +229,9 @@ impl AgentsService {
         .ok_or_else(|| Fail::Internal("a new task has no folder".into()))?;
         let now = now_ms();
         // Before the task is written: a start of the watcher tried again meanwhile must know it.
-        self.note_created(&id);
+        if chat.is_none() {
+            self.note_created(&id);
+        }
         // pi starts the session devbox names, so the task has it before anything is launched.
         let cli = chat.is_none();
         // What a conversation is stored with: its preparation commands are fixed now.
@@ -445,6 +447,9 @@ impl AgentsService {
                         tracing::info!(agent = %task.id, outcome = "queued", "first instruction");
                     }
                     changed(&hub, task, rev, false);
+                    if let Some(parent) = &task.delegated_by {
+                        crate::events::changed_id(&hub, parent, rev);
+                    }
                     let task = task.clone();
                     let profile = profile.clone();
                     let background = svc.background.clone();

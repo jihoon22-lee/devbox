@@ -5,14 +5,18 @@ use crate::{
 };
 use devbox_core::Hub;
 
-pub(crate) fn changed(hub: &Hub, task: &AgentTask, rev: u64, entered_attention: bool) {
+pub(crate) fn changed_id(hub: &Hub, id: &str, rev: u64) {
     hub.publish::<AgentsChangedTopic>(
         rev,
         &AgentsChanged {
             rev: rev.to_string(),
-            id: task.id.clone(),
+            id: id.to_owned(),
         },
     );
+}
+
+pub(crate) fn changed(hub: &Hub, task: &AgentTask, rev: u64, entered_attention: bool) {
+    changed_id(hub, &task.id, rev);
     if entered_attention && state::is_attention(task.state) {
         announce(hub, task, rev);
     }

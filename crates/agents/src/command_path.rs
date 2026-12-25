@@ -388,7 +388,7 @@ pub(crate) fn usable(path: &Path) -> std::io::Result<Option<PathBuf>> {
     Ok(executable(path)?.then(|| path.to_path_buf()))
 }
 
-pub(crate) fn executable(path: &Path) -> std::io::Result<bool> {
+fn executable(path: &Path) -> std::io::Result<bool> {
     use std::io::ErrorKind;
     match std::fs::metadata(path) {
         Ok(meta) if meta.is_file() => (),

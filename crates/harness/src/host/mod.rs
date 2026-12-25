@@ -5,6 +5,7 @@
 pub mod buffer;
 #[cfg(test)]
 mod buffer_tests;
+mod check;
 mod conn;
 mod serve;
 #[cfg(test)]

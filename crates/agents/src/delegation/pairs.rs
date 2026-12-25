@@ -7,17 +7,18 @@ use super::{
 use crate::{
     AgentsError, AgentsService, TrustAnswer,
     chat::trust::{FolderId, ToOpen, Trust, name},
-    command_path::{executable, plain_launch, program_of, search_path, tool_path},
+    command_path::{plain_launch, program_of, tool_path},
     error::project_trust_failure,
     profile,
     reserve::program_name,
 };
 use devbox_harness::{
     adapter::{self, Family, FolderSettings},
+    launcher::Launcher,
     model::SettingKey,
     rights::child,
 };
-use devbox_protocol::{Fail, Internal};
+use devbox_protocol::Fail;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use tokio::time::timeout;
@@ -26,12 +27,12 @@ type Inspection = Result<(Rights, Seen), (Recheck, Fail<AgentsError>)>;
 
 /// An assignment-prefixed line runs under bash with the inherited PATH. An explicit
 /// PATH on the line wins over that, including when env starts the program.
-fn behind_prefix(program: &str, path: Option<&str>, wrapper: Option<&Path>) -> Option<PathBuf> {
+fn behind_prefix(program: &str, path: Option<&str>, wrapper: Option<&Path>) -> Option<Launcher> {
     if program_of(program)? != program {
         return None;
     }
     if Path::new(program).is_absolute() {
-        return Some(program.into());
+        return Launcher::at(Path::new(program));
     }
     let inherited = std::env::var_os("PATH").unwrap_or_default();
     let path = match (path, wrapper) {
@@ -43,7 +44,7 @@ fn behind_prefix(program: &str, path: Option<&str>, wrapper: Option<&Path>) -> O
     if std::env::split_paths(&path).any(|entry| !entry.is_absolute()) {
         return None;
     }
-    search_path(program, &path)
+    Launcher::search(program, &path)
 }
 
 /// Only the family's own executable can be judged by its known arguments.
@@ -51,6 +52,71 @@ fn behind_prefix(program: &str, path: Option<&str>, wrapper: Option<&Path>) -> O
 fn own_arguments(family: Family, words: &[String]) -> Option<&[String]> {
     let (program, arguments) = words.split_first()?;
     (Path::new(program).file_name()? == program_name(family).as_str()).then_some(arguments)
+}
+
+/// Compute the confirmed identity from the exact lookup the caller will use.
+/// A login shell that answered once is never asked again here.
+pub(crate) struct ProfileIdentity {
+    pub hash: String,
+    pub programs: Vec<Launcher>,
+    arguments: Option<Vec<String>>,
+}
+
+pub(crate) fn profile_identity(
+    profile: &profile::ToolProfile,
+    home: &Path,
+    family: Family,
+    direct: Option<&Path>,
+) -> Option<ProfileIdentity> {
+    let launch = plain_launch(&profile.command, Some(home));
+    let mut programs = Vec::new();
+    let program = match &launch {
+        Some(line) if profile.acp.is_none() && (direct.is_none() || !line.envs.is_empty()) => {
+            for (env, path) in &line.envs {
+                programs.push(behind_prefix(env, path.as_deref(), direct)?);
+            }
+            behind_prefix(&line.words[0], line.path.as_deref(), direct)?
+        }
+        None if program_of(&profile.command)
+            .is_some_and(|word| word.rsplit('/').next() == Some("env")) =>
+        {
+            return None;
+        }
+        _ => {
+            let direct = direct?;
+            // A shared install directory comes last in the PATH of a shell
+            // launch. Keep earlier candidates so setup cannot shadow it.
+            if profile.acp.is_none()
+                && let Some(word) = program_of(&profile.command)
+                && direct.file_name().is_some_and(|name| name == word)
+            {
+                behind_prefix(word, None, Some(direct))?
+            } else {
+                Launcher::at(direct)?
+            }
+        }
+    };
+    programs.push(program);
+    let arguments = launch
+        .as_ref()
+        .filter(|_| profile.acp.is_none())
+        .and_then(|line| own_arguments(family, &line.words))
+        .map(<[String]>::to_vec);
+    // Bind the command and its assignments into the digest. Only the digest is stored.
+    let encoded = serde_json::to_vec(&(
+        family,
+        direct,
+        &programs,
+        &profile.command,
+        &profile.acp,
+        &profile.prompt_arg,
+    ))
+    .ok()?;
+    Some(ProfileIdentity {
+        hash: format!("{:x}", Sha256::digest(encoded)),
+        programs,
+        arguments,
+    })
 }
 
 fn permission_error() -> Fail<AgentsError> {
@@ -148,55 +214,23 @@ impl AgentsService {
             .resolve_chat_tool(&profile)
             .await
             .map_err(|e| (Profile, e))?;
-        let launch = plain_launch(&profile.command, Some(&self.paths.home));
-        let direct = found.as_ref().map(|tool| tool.program.as_path());
-        let mut wrappers = Vec::new();
-        let program = match &launch {
-            Some(line) if profile.acp.is_none() && (direct.is_none() || !line.envs.is_empty()) => {
-                for (env, path) in &line.envs {
-                    let wrapper = behind_prefix(env, path.as_deref(), direct)
-                        .filter(|path| executable(path).unwrap_or(false))
-                        .ok_or_else(|| changed(Profile))?;
-                    wrappers.push(
-                        tokio::fs::canonicalize(wrapper)
-                            .await
-                            .map_err(|_| changed(Profile))?,
-                    );
-                }
-                behind_prefix(&line.words[0], line.path.as_deref(), direct)
-            }
-            // With uncertain env syntax a lookup found only the wrapper.
-            None if program_of(&profile.command)
-                .is_some_and(|word| word.rsplit('/').next() == Some("env")) =>
-            {
-                None
-            }
-            _ => direct.map(Path::to_owned),
-        }
-        .filter(|path| executable(path).unwrap_or(false))
+        let until = tokio::time::Instant::now() + self.opening_limit();
+        let home = self.paths.home.clone();
+        let launch_profile = profile.clone();
+        let ProfileIdentity {
+            hash, arguments, ..
+        } = crate::chat::launch::call_tool(until, move || {
+            profile_identity(
+                &launch_profile,
+                &home,
+                family,
+                found.as_ref().map(|tool| tool.program.as_path()),
+            )
+        })
+        .await
+        .ok()
+        .flatten()
         .ok_or_else(|| changed(Profile))?;
-        let real_program = tokio::fs::canonicalize(&program)
-            .await
-            .map_err(|_| changed(Profile))?;
-        let arguments = launch
-            .as_ref()
-            .filter(|_| profile.acp.is_none())
-            .and_then(|line| own_arguments(family, &line.words));
-        // The command includes environment assignments. Neither it nor the ACP arguments
-        // belong in a row. A label or a new version of the same tool changes nothing.
-        let encoded = serde_json::to_vec(&(
-            family,
-            direct,
-            wrappers,
-            program,
-            real_program,
-            &profile.command,
-            &profile.acp,
-            &profile.prompt_arg,
-        ))
-        .internal("encode the confirmed profile")
-        .map_err(|e| (Profile, e))?;
-        let hash = format!("{:x}", Sha256::digest(encoded));
         if before.is_some_and(|old| old.profile != hash) {
             return Err(changed(Profile));
         }
@@ -286,7 +320,7 @@ impl AgentsService {
 
         let step = permission
             .filter(|value| offered.iter().any(|choice| choice.value == *value))
-            .and_then(|value| child(family, value, arguments))
+            .and_then(|value| child(family, value, arguments.as_deref()))
             .ok_or_else(|| (Permission, permission_error()))?;
         if stored.is_some_and(|old| old.unknown() || old.pair.step != step || old.pair.cap < step) {
             return Err((Permission, permission_error()));

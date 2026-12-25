@@ -274,11 +274,18 @@ pub(super) fn opened_with(record: &mut ChatRecord, open: Open) {
 
 /// Generation 0 ended before a tool was started: nothing can be opened again, so what was to be
 /// sent is taken back. The text stays in the task's prompt.
-pub(crate) fn never_started(tx: &Transaction<'_>, task: &mut AgentTask) -> rusqlite::Result<()> {
+pub(crate) fn never_started(
+    tx: &Transaction<'_>,
+    task: &mut AgentTask,
+    failure: Option<ChatFailure>,
+) -> rusqlite::Result<()> {
     let ReadChat::Found(mut chat) = chats::read(tx, &task.id)? else {
         return Ok(());
     };
     take_back(tx, &mut chat)?;
+    if failure.is_some() {
+        chat.record.failure = failure;
+    }
     chats::update(tx, &chat)?;
     let (waiting, unknown) = chats::waiting(tx, &task.id)?;
     task.chat = Some(ChatSummary {
@@ -457,7 +464,10 @@ impl AgentsService {
             tracing::warn!(agent = %id, generation, kind = ?error.kind(), "no variables for the tool");
             LaunchError::no_variables(error.kind())
         })?;
-        let found = found.map_err(|_| LaunchError::refused())?;
+        let found = found.map_err(|_| super::trust::missing_tool(check.is_some()))?;
+        let direct = check
+            .as_ref()
+            .and_then(|_| found.as_ref().map(|f| f.program.clone()));
         let mut line = tool_line(&profile, found, &arguments);
         // Right before the start file is written.
         if let (true, ToolCommand::Line(tool)) = (apart, &line.tool) {
@@ -465,15 +475,10 @@ impl AgentsService {
                 apart::ready(&self.paths.data_dir).map_err(|text| LaunchError::Refused { text })?;
             line.tool = apart::line(&empty, tool).into();
         }
-        if let Some(guard) = check.take() {
-            let work = folder.clone();
-            let unreadable = guard.unreadable();
-            let checked = call_tool(until, move || guard.verify(&work).map(|()| guard))
-                .await
-                .map_err(|_| LaunchError::Refused { text: unreadable })?
-                .map_err(|text| LaunchError::Refused { text })?;
-            check = (!chat.record.prepare.is_empty()).then_some(checked);
-        }
+        let check = match check {
+            Some(guard) => guard.finish(until, profile, direct, chat).await?,
+            None => None,
+        };
         Ok(StartFile {
             check,
             protocol: PROTOCOL,

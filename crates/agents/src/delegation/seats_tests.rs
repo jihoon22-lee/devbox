@@ -219,22 +219,45 @@ async fn a_start_looks_again_when_it_writes() {
     assert_eq!(tasks(svc).await, 2);
 }
 
+#[path = "start_tests.rs"]
+mod start_tests;
+
 async fn drop_at(point: Fault, bound: u32) {
-    let mut f = fixture().await;
-    {
-        let svc = &f.svc;
-        let stop = svc.gate.stop(point);
-        let _prepare = svc.gate.stop(Fault::ChildPrepare);
-        tokio::select! {
-            early=start(svc,"p",1)=>panic!("answered early {early:?}"),
-            ()=stop.reached()=>{}
-        }
-    }
-    let again = f.again();
-    f.svc = again;
+    // Dropping the first runtime also drops its gated preparation worker.
+    let (f, old) = std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(async {
+                let mut f = fixture().await;
+                {
+                    let svc = &f.svc;
+                    let stop = svc.gate.stop(point);
+                    let _prepare = svc.gate.stop(Fault::ChildPrepare);
+                    tokio::select! {
+                        early=start(svc,"p",1)=>panic!("answered early {early:?}"),
+                        ()=stop.reached()=>{}
+                    }
+                }
+                let old = Arc::downgrade(&f.svc);
+                f.svc = f.again();
+                (f, old)
+            })
+    })
+    .join()
+    .expect("first daemon");
+    assert!(old.upgrade().is_none(), "old service still owns a worker");
     f.svc.restore_chats().await.expect("restore");
     assert_eq!(counts(&f.svc, "p").await, (bound, 0, 1 - bound, bound));
     assert_eq!(tasks(&f.svc).await, 1 + bound as usize);
+    let running = f
+        .svc
+        .db
+        .read(|tx| seats::running(tx, "p", None))
+        .await
+        .expect("running");
+    assert!(running.is_empty());
 }
 
 #[tokio::test]

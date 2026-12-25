@@ -1,6 +1,7 @@
 //! One task owns everything a host knows: what was said, the writes and the one connection.
 
 use crate::host::buffer::{Buffer, MAX_BODIES};
+use crate::host::check::Pending;
 use crate::host::conn::{Conn, Greeting, refuse};
 use crate::host::start::StartFile;
 use crate::host::tool::{self, Job, Piece, Proc};
@@ -125,6 +126,7 @@ struct Host<'a> {
     last_write: u64,
     phase: Phase,
     proc: Option<Proc>,
+    checking: Option<Pending>,
     /// Asked to close or terminate while preparing: the tool is not started.
     cancelled: bool,
     end: Option<u64>,
@@ -139,6 +141,7 @@ enum Event {
     Exited(Option<ExitStatus>),
     Output(Option<(Stream, Vec<Piece>)>),
     Cut,
+    Checked(Result<(), String>),
 }
 
 fn now_ms() -> i64 {
@@ -164,6 +167,7 @@ pub async fn serve(
         last_write: 0,
         phase: Phase::Preparing,
         proc: None,
+        checking: None,
         cancelled: false,
         end: None,
     };
@@ -244,6 +248,12 @@ impl Host<'_> {
                     _ => pending().await,
                 }
             } => Event::Message(message),
+            result = async {
+                match &mut self.checking {
+                    Some(check) => check.finished().await,
+                    None => pending().await,
+                }
+            } => Event::Checked(result),
             permit = async {
                 match room {
                     Some(room) => room.reserve_owned().await.ok(),
@@ -308,6 +318,17 @@ impl Host<'_> {
                     proc.output_closed = true;
                 }
                 self.finish_process();
+            }
+            Event::Checked(result) => {
+                self.checking = None;
+                match result {
+                    Ok(()) if !self.cancelled => self.begin_tool(),
+                    Ok(()) => self.finish(None, None),
+                    Err(text) => {
+                        self.push(Entry::Err, text.into_bytes());
+                        self.finish(None, None);
+                    }
+                }
             }
             Event::Cut => {
                 if let Some(proc) = &mut self.proc {
@@ -401,13 +422,11 @@ impl Host<'_> {
         if code == Some(0) && !self.cancelled {
             if self.generation == 1
                 && let Some(check) = &self.start.check
-                && let Err(text) = check.verify(&self.start.folder)
             {
-                // An error before Started becomes the conversation's start failure.
-                self.push(Entry::Err, text.into_bytes());
-                return self.finish(None, None);
+                self.checking = Some(Pending::begin(check.clone(), self.start.folder.clone()));
+            } else {
+                self.begin_tool();
             }
-            self.begin_tool();
         } else {
             self.finish(None, None);
         }
@@ -497,6 +516,9 @@ impl Host<'_> {
 
     fn cancel(&mut self) {
         self.cancelled = true;
+        if self.checking.take().is_some() {
+            return self.finish(None, None);
+        }
         if let Some(proc) = &self.proc {
             proc.signal(Signal::TERM);
         }

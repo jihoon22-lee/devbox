@@ -3,6 +3,34 @@ use super::{AgentTask, AgentsService, Result, internal, now_ms};
 use std::path::Path;
 
 impl AgentsService {
+    /// Preparation can run much later than the project snapshot. Check the
+    /// original owner immediately before both worktree creation and copying.
+    pub(super) async fn check_bound_project(&self, task: &AgentTask, repo: &Path) -> Result<()> {
+        if task.delegated_by.is_none() {
+            return Ok(());
+        }
+        let id = task.id.clone();
+        let verified = self
+            .db
+            .read(move |tx| crate::delegation::seats::bound(tx, &id))
+            .await;
+        if let Ok(body) = verified {
+            let seen = body.confirmed.seen;
+            let until = tokio::time::Instant::now() + self.opening_limit();
+            let expected = Path::new(&seen.folder) == repo;
+            let same = move || {
+                devbox_harness::settings_hash::same_folder(Path::new(&seen.folder), &seen.folder_id)
+            };
+            if expected && matches!(crate::chat::launch::call_tool(until, same).await, Ok(true)) {
+                return Ok(());
+            }
+        }
+        Err(crate::AgentsError::FolderInvalid {
+            path: repo.display().to_string(),
+        }
+        .into())
+    }
+
     pub(crate) async fn record_resources(
         &self,
         id: &str,

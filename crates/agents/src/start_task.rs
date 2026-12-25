@@ -399,7 +399,7 @@ impl AgentsService {
         };
         let stored = self
             .reserve_task(NewTask {
-            handover: start.handover,
+                handover: start.handover,
                 seat,
                 id: id.clone(),
                 location,
@@ -452,7 +452,12 @@ impl AgentsService {
             command: &profile.command,
             permission: chosen.permission.as_deref(),
         };
-        let trust = self.trust_or_ask(open, start.trust.as_ref()).await?;
+        // A second window may already have answered the same question.
+        // An explicit choice still has to match the digest and take effect.
+        let trust = match &start.trust {
+            Some(answer) => self.folder_trust(open, Some(answer.clone()), false).await?,
+            None => self.trust_or_ask(open, None).await?,
+        };
         Ok(trust.used()?.1)
     }
 
