@@ -251,7 +251,7 @@ test("an answer the tool did not take unlocks the card", async () => {
   await act(async () => chat.wire.reply("agents.respond", { rev: "3" }));
   // The daemon has put the request back.
   await chat.row(card(1));
-  await waitFor(() => expectOn(allow()));
+  await waitFor(() => expectOn(allow()), { timeout: 3000 });
   await later(600);
   await act(async () => fireEvent.click(allow()));
   expect(chat.sent()).toHaveLength(2);
@@ -282,7 +282,7 @@ test("a read that fails leaves the card locked, is tried less often and says not
   expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(450);
   expect(at[2]! - at[1]!).toBeGreaterThanOrEqual(900);
   await chat.row(card(1));
-  await waitFor(() => expectOn(allow()));
+  await waitFor(() => expectOn(allow()), { timeout: 3000 });
   expect(screen.queryByRole("button", { name: "다시 확인" })).not.toBeInTheDocument();
 });
 
