@@ -172,9 +172,12 @@ async fn a_conversation_another_omp_writes_is_not_opened() {
     kill_tool(&rpc).await;
     off(&client, &id).await;
     let kept = rpc.conversations();
+    // It is named after the conversation, which is the end of the name of its file.
+    let name = kept[0].file_stem().and_then(|name| name.to_str());
+    let (_, talk) = name.expect("name").rsplit_once('_').expect("ID");
     let lock = std::fs::File::options()
         .write(true)
-        .open(format!("{}.lock", kept[0].display()));
+        .open(kept[0].with_file_name(format!("{talk}.lock")));
     let other = Flock::lock(lock.expect("lock"), FlockArg::LockExclusiveNonblock);
     let other = other.expect("the killed one holds nothing");
 
