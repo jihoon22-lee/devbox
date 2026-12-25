@@ -10,9 +10,19 @@ use ts_rs::TS;
     deny_unknown_fields
 )]
 pub enum LogSource {
-    Run { run_id: String },
-    File { path: String },
-    Container { id: String },
+    Run {
+        run_id: String,
+        // Present on output lines. A subscription names the whole run.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        attempt_id: Option<String>,
+    },
+    File {
+        path: String,
+    },
+    Container {
+        id: String,
+    },
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

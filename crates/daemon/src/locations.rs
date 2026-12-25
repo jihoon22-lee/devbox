@@ -18,10 +18,10 @@ pub(super) async fn resolve(s: Arc<Services>, p: ResolveFileLocation) -> R<FileL
     }
     // The recorded source of the line decides the project, never the one on screen.
     let (base, windows, allowed) = match p.source {
-        LogSource::Run { run_id } => {
+        LogSource::Run { run_id, attempt_id } => {
             let context = s
                 .runs
-                .location_context(&run_id)
+                .attempt_location(&run_id, attempt_id.as_deref())
                 .await
                 .map_err(|_| ObserveError::RunNotFound)?;
             // A personal run opens files of the folder it ran in and nothing else.
@@ -210,6 +210,7 @@ mod integration_tests {
         ));
         let mut missing = request("source.rs");
         missing.source = LogSource::Run {
+            attempt_id: None,
             run_id: "missing".into(),
         };
         assert!(matches!(
@@ -278,6 +279,7 @@ mod integration_tests {
                 services.clone(),
                 ResolveFileLocation {
                     source: LogSource::Run {
+                        attempt_id: None,
                         run_id: "old-run".into(),
                     },
                     path: path.into(),
@@ -301,6 +303,7 @@ mod integration_tests {
                 services,
                 ResolveFileLocation {
                     source: LogSource::Run {
+                        attempt_id: None,
                         run_id: "old-run".into()
                     },
                     path: "source.rs".into(),

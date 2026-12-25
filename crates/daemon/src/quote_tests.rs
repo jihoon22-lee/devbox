@@ -59,6 +59,7 @@ async fn store(values: &[&str]) -> Store {
 
 fn web() -> LogSource {
     LogSource::Run {
+        attempt_id: None,
         run_id: "run-1".into(),
     }
 }

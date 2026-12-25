@@ -158,6 +158,7 @@ impl Server {
             let page = match self
                 .rpc::<LogsSearch>(&SearchLogs {
                     sources: vec![LogSource::Run {
+                        attempt_id: None,
                         run_id: args.run_id.clone(),
                     }],
                     query: String::new(),

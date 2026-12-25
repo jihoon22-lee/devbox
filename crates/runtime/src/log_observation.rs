@@ -80,12 +80,30 @@ impl RuntimeService {
 }
 
 /// Original resolved working directory, retained across definition edits.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct RunLocationContext {
     pub project_id: Option<String>,
     pub cwd: Option<String>,
     pub windows: Option<WindowsRun>,
 }
 impl RuntimeService {
+    pub async fn attempt_location(&self, id: &str, attempt: Option<&str>) -> R<RunLocationContext> {
+        let _guard = self.run_lock(id).await;
+        let current = self.location_context(id).await?;
+        let store = exit_record::ExitStore::new(&self.execution()?.paths.data_dir.join("runs"), id)
+            .internal("resolve run location")?;
+        let attempt = attempt.map(str::to_owned);
+        let original = tokio::task::spawn_blocking(move || store.location(attempt.as_deref()))
+            .await
+            .internal("join location read")?
+            .internal("read run location")?;
+        match original {
+            Some(location) if location.project_id != current.project_id => {
+                Err(RuntimeError::OwnerConflict.into())
+            }
+            other => Ok(other.unwrap_or(current)),
+        }
+    }
     pub async fn location_context(&self, id: &str) -> R<RunLocationContext> {
         let value = self.stored(id).await?;
         Ok(RunLocationContext {

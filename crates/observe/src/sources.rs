@@ -22,7 +22,7 @@ pub fn validate_sources(sources: &[LogSource]) -> R<()> {
         }
         let value = match source {
             LogSource::File { path } => path,
-            LogSource::Run { run_id } => run_id,
+            LogSource::Run { run_id, .. } => run_id,
             LogSource::Container { id } => id,
         };
         if value.is_empty() || value.len() > 4096 || value.contains('\0') {

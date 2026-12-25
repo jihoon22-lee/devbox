@@ -222,7 +222,10 @@ async fn recorded_run_stdout_stderr_are_streamed_and_searched() {
             Duration::from_secs(5),
         )
         .await;
-    let source = LogSource::Run { run_id: run.id };
+    let source = LogSource::Run {
+        attempt_id: None,
+        run_id: run.id,
+    };
     let page = bounded(client.call::<devbox_observe::LogsSearch>(&SearchLogs {
         sources: vec![source.clone()],
         query: "task7-".into(),

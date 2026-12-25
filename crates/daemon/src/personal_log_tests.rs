@@ -37,6 +37,7 @@ async fn recorded(services: &Arc<Services>, folder: &Path) {
 
 fn source() -> LogSource {
     LogSource::Run {
+        attempt_id: None,
         run_id: "own".into(),
     }
 }
@@ -104,4 +105,56 @@ async fn a_personal_log_line_opens_a_file_of_its_folder() {
             "{path}"
         );
     }
+}
+
+#[tokio::test]
+async fn matching_names_in_two_attempts_open_the_recorded_folder() {
+    let home = tempfile::tempdir().expect("owned home");
+    let services = crate::build_services_for_test(home.path());
+    let root = home.path().canonicalize().expect("root");
+    let runs = services.paths.data_dir.join("runs");
+    let first = root.join("first");
+    let second = root.join("second");
+    recorded(&services, &second).await;
+    for folder in [&first, &second] {
+        std::fs::create_dir(folder).expect("folder");
+        std::fs::write(folder.join("source.rs"), "").expect("source");
+    }
+    for (id, folder) in [("a", &first), ("b", &second)] {
+        let context = devbox_runtime::RunLocationContext {
+            project_id: None,
+            cwd: Some(folder.display().to_string()),
+            windows: None,
+        };
+        std::fs::write(
+            runs.join(format!("own.{id}.location")),
+            serde_json::to_vec(&context).expect("context"),
+        )
+        .expect("location");
+    }
+    std::fs::write(runs.join("own.replaced"), "").expect("restart");
+    let open = |id: Option<&str>| {
+        locations::resolve(
+            services.clone(),
+            ResolveFileLocation {
+                source: LogSource::Run {
+                    run_id: "own".into(),
+                    attempt_id: id.map(str::to_owned),
+                },
+                path: "source.rs".into(),
+                line: 1,
+                column: None,
+            },
+        )
+    };
+    assert_eq!(
+        open(Some("a")).await.expect("old").path,
+        first.join("source.rs").display().to_string()
+    );
+    assert_eq!(
+        open(Some("b")).await.expect("new").path,
+        second.join("source.rs").display().to_string()
+    );
+    assert!(open(None).await.is_err());
+    assert!(open(Some("unknown")).await.is_err());
 }

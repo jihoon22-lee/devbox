@@ -7,6 +7,7 @@ async fn live_run_rotation_preserves_writes_attempts_and_visible_markers_once() 
     let f = Fixture::start().await;
     let store = f.seed("rotation", "initial", "").await;
     let source = LogSource::Run {
+        attempt_id: None,
         run_id: "rotation".into(),
     };
     let stream = f

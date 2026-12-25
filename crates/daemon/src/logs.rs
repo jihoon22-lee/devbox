@@ -14,7 +14,7 @@ async fn resolve(
         let path = match source {
             LogSource::File { path } => Some(PathBuf::from(path)),
             LogSource::Container { .. } => None,
-            LogSource::Run { run_id } => {
+            LogSource::Run { run_id, .. } => {
                 let meta = s
                     .runs
                     .run_log_metadata(run_id)

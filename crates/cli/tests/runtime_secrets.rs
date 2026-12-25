@@ -245,6 +245,7 @@ async fn a_personal_task_reads_secrets_like_a_projects() {
         .expect("start");
     let search = devbox_observe::SearchLogs {
         sources: vec![devbox_observe::LogSource::Run {
+            attempt_id: None,
             run_id: run.id.clone(),
         }],
         query: "-end".into(),
@@ -328,6 +329,7 @@ async fn run_output_hides_json_escaped_secret() {
     let page = bounded(
         client.call::<devbox_observe::LogsSearch>(&devbox_observe::SearchLogs {
             sources: vec![devbox_observe::LogSource::Run {
+                attempt_id: None,
                 run_id: run.id.clone(),
             }],
             query: "-post".into(),

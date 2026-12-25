@@ -508,3 +508,44 @@ async fn stopping_an_orphan_service_by_run_id_clears_live_services() {
     assert!(list().await.expect("list").runs.is_empty());
     remove().await.expect("nothing holds the project any more");
 }
+
+#[tokio::test]
+async fn old_lines_keep_their_launch_folder_after_restart() {
+    let f = crate::personal_run_tests::fixture().await;
+    let mut run = recorded(&f.project, 1, "web", RunState::Starting);
+    run.run.project_id = None;
+    let dir = f
+        .runs
+        .execution()
+        .expect("config")
+        .paths
+        .data_dir
+        .join("runs");
+    let store = exit_record::ExitStore::new(&dir, &run.run.id).expect("log");
+    for (attempt, cwd) in [("first", "a"), ("second", "b")] {
+        run.source_cwd = Some(crate::personal_run_tests::folder(&f, cwd));
+        f.runs.save_starting_run(&run).await.expect("start");
+        store.begin(attempt).expect("invocation");
+        let mut writer = logfile::Writer::open(&store.log_path()).expect("writer");
+        writer.begin_attempt(attempt).expect("marker");
+        writer
+            .write_line(logfile::Stream::Out, b"source.rs:3")
+            .expect("output");
+    }
+    for (attempt, cwd) in [("first", "a"), ("second", "b")] {
+        let context = f
+            .runs
+            .attempt_location(&run.run.id, Some(attempt))
+            .await
+            .expect("folder");
+        assert_eq!(
+            context.cwd,
+            Some(crate::personal_run_tests::folder(&f, cwd))
+        );
+        let log = std::fs::read_to_string(store.log_path()).expect("log");
+        assert!(log.contains(&format!("\t@{attempt}\to\tsource.rs:3")));
+    }
+    for attempt in [None, Some("missing")] {
+        assert!(f.runs.attempt_location(&run.run.id, attempt).await.is_err());
+    }
+}

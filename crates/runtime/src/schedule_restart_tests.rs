@@ -381,6 +381,7 @@ async fn a_rerun_scheduled_run_does_not_keep_its_claim_open() {
         run_id: run_id.clone(),
     });
     assert_eq!(rerun.await.expect("rerun").id, run_id);
+    assert_eq!(outcomes(&f).await, [ScheduleOutcome::Unknown]);
     f.runs.shutdown().await;
 
     f.runs = daemon(&f);

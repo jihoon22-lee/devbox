@@ -68,6 +68,7 @@ impl ObserveService {
             let file = FileSource::open(
                 &ResolvedSource {
                     source: LogSource::Run {
+                        attempt_id: None,
                         run_id: run.run_id.clone(),
                     },
                     path: Some(run.path.clone()),

@@ -146,6 +146,7 @@ async fn problems_first_query_ingests_then_inotify_events_and_filtered_logs_pres
         .client
         .call::<LogsSearch>(&SearchLogs {
             sources: vec![LogSource::Run {
+                attempt_id: None,
                 run_id: "one".into(),
             }],
             query: "never matches".into(),
@@ -211,6 +212,7 @@ async fn problems_restart_clears_only_its_source_and_old_search_cannot_restore_i
         .client
         .call::<LogsSearch>(&SearchLogs {
             sources: vec![LogSource::Run {
+                attempt_id: None,
                 run_id: "one".into(),
             }],
             query: "old".into(),
@@ -380,6 +382,7 @@ async fn problems_watch_a_later_run_directory_and_explicit_old_runs_outside_hist
         .client
         .call::<LogsSearch>(&SearchLogs {
             sources: vec![LogSource::Run {
+                attempt_id: None,
                 run_id: "explicit-old".into(),
             }],
             query: "never matches".into(),
@@ -524,7 +527,10 @@ async fn problems_open_original_subdirectory_worktree_and_windows_locations() {
         let opened = f
             .client
             .call::<ResolveLocation>(&ResolveFileLocation {
-                source: LogSource::Run { run_id: id.into() },
+                source: LogSource::Run {
+                    attempt_id: None,
+                    run_id: id.into(),
+                },
                 path: problem.file,
                 line: problem.line,
                 column: problem.col,

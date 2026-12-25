@@ -41,6 +41,7 @@ fn resolved(path: &std::path::Path, run: bool) -> crate::ResolvedSource {
     crate::ResolvedSource {
         source: if run {
             LogSource::Run {
+                attempt_id: None,
                 run_id: path
                     .file_name()
                     .expect("fixture value")
@@ -358,6 +359,7 @@ fn docker_tabs_are_text_while_run_tabs_are_record_delimiters() {
     }
     let row = crate::logs::parse(
         &LogSource::Run {
+            attempt_id: None,
             run_id: "fixture".into(),
         },
         b"2026-10-20T01:00:00Z\te\thello\tworld\n",
@@ -370,7 +372,10 @@ fn docker_tabs_are_text_while_run_tabs_are_record_delimiters() {
 
 #[test]
 fn run_times_keep_wire_text_order_and_require_a_valid_calendar_date() {
-    let source = LogSource::Run { run_id: "a".into() };
+    let source = LogSource::Run {
+        attempt_id: None,
+        run_id: "a".into(),
+    };
     let ts = "2024-02-29T09:00:01.500000+09:00";
     let row = crate::logs::parse(
         &source,
@@ -391,4 +396,23 @@ fn run_times_keep_wire_text_order_and_require_a_valid_calendar_date() {
     assert_eq!(fallback.offset().local_minus_utc(), 0);
     assert_eq!(raw.stream, LogStream::Stdout);
     assert_eq!(raw.text, invalid);
+}
+
+#[test]
+fn review_the_run_source_of_a_line_keeps_its_attempt() {
+    let source = LogSource::Run {
+        attempt_id: None,
+        run_id: "a".into(),
+    };
+    for (id, stream) in [("first", LogStream::Stdout), ("second", LogStream::Stderr)] {
+        let tag = if id == "first" { "o" } else { "e" };
+        let record = format!("2026-01-01T00:00:00Z\t@{id}\t{tag}\tfile.rs:3\n");
+        let line = crate::logs::parse(&source, record.as_bytes(), LogStream::Stdout);
+        assert_eq!(
+            serde_json::to_value(&line.src).expect("source")["attemptId"],
+            id
+        );
+        assert_eq!(line.stream, stream);
+        assert_eq!(line.text, "file.rs:3");
+    }
 }

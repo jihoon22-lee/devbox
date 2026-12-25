@@ -1,0 +1,52 @@
+//! The daemon publishes the resolved location before submitting the unit.
+//! The wrapper binds that immutable file to every invocation, including
+//! automatic restarts the daemon never observes.
+use super::*;
+use crate::log_observation::RunLocationContext;
+
+impl ExitStore {
+    pub(crate) fn prepare_location(&self, location: &RunLocationContext) -> Result<(), ExitError> {
+        let _guard = self.lock()?;
+        if self.path("location").exists() || self.path("attempt").exists() {
+            atomic_write(&self.path("replaced"), b"")?;
+        }
+        atomic_write(&self.path("location"), &serde_json::to_vec(location)?)
+    }
+    pub(super) fn bind_location(&self, attempt: &str) -> Result<(), ExitError> {
+        let location = self.path("location");
+        // Direct invocations and pre-upgrade units lack a published location.
+        if !location.try_exists()? {
+            return Ok(());
+        }
+        let saved = self.path(&format!("{attempt}.location"));
+        fs::hard_link(location, saved)?;
+        File::open(&self.dir)?.sync_all()?;
+        Ok(())
+    }
+    pub(crate) fn location(
+        &self,
+        attempt: Option<&str>,
+    ) -> Result<Option<RunLocationContext>, ExitError> {
+        if let Some(attempt) = attempt {
+            validate_identity(attempt)?;
+            let bytes = fs::read(self.path(&format!("{attempt}.location")))?;
+            return Ok(Some(serde_json::from_slice(&bytes)?));
+        }
+        // Old lines have no invocation. Never assign one to the current
+        // folder after replacement, including restarts predating this format.
+        if self.path("replaced").try_exists()? {
+            return Err(ExitError::NoAttempt);
+        }
+        if !self.path("location").try_exists()? && self.dir.try_exists()? {
+            let prefix = format!("{}.", self.run);
+            for entry in fs::read_dir(&self.dir)? {
+                let name = entry?.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with(&prefix) && name.ends_with(".retired") {
+                    return Err(ExitError::NoAttempt);
+                }
+            }
+        }
+        Ok(None)
+    }
+}

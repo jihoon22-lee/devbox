@@ -12,7 +12,7 @@ use devbox_core::run_log::{LogLayout, ROTATION_NOTICE, Rotation};
 
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;
 const DEFAULT_LIMIT: u64 = 64 * 1024 * 1024;
-const MAX_RECORD_BYTES: usize = MAX_LINE_BYTES * 3 + 128;
+const MAX_RECORD_BYTES: usize = MAX_LINE_BYTES * 3 + 256;
 const MAX_READ_LINES: usize = 256;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
@@ -37,6 +37,7 @@ pub struct Writer {
     path: PathBuf,
     file: File,
     limit: u64,
+    attempt: Option<String>,
 }
 
 impl Writer {
@@ -65,6 +66,7 @@ impl Writer {
             path: path.to_owned(),
             file,
             limit,
+            attempt: None,
         })
     }
 
@@ -80,6 +82,8 @@ impl Writer {
                 self.file.write_all(b"\n")?;
             }
         }
+        crate::exit_record::validate_identity(attempt).map_err(io::Error::other)?;
+        self.attempt = Some(attempt.into());
         self.write_line(
             Stream::System,
             devbox_core::run_log::attempt_marker(attempt).as_bytes(),
@@ -93,7 +97,14 @@ impl Writer {
         let truncated = bytes.len() > MAX_LINE_BYTES;
         let text = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_LINE_BYTES)]);
         let suffix = if truncated { "…(잘림)" } else { "" };
-        let line = record(stream, &format!("{text}{suffix}"));
+        let line = match (&self.attempt, stream) {
+            (Some(id), Stream::Out | Stream::Err) => format!(
+                "{}\t@{id}\t{}\t{text}{suffix}\n",
+                Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+                stream.marker()
+            ),
+            _ => record(stream, &format!("{text}{suffix}")),
+        };
         let length = self.file.metadata()?.len();
         if length.saturating_add(line.len() as u64) > self.limit {
             self.rotate(length, line.len() as u64)?;

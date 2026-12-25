@@ -38,6 +38,18 @@ impl RuntimeService {
             .db
             .write_checked_with_commit(
                 move |tx| {
+                    if value.run.state == RunState::Starting
+                        && value.schedule.is_none()
+                        && let Some(displaced) =
+                            run_store::get(tx, &value.run.id)?.and_then(|r| r.schedule)
+                    {
+                        schedule_store::finish(
+                            tx,
+                            &displaced,
+                            ScheduleOutcome::Unknown,
+                            Some(&value.run.id),
+                        )?;
+                    }
                     run_store::put(tx, &value)?;
                     let alert = if let Some(claim) = &value.schedule {
                         schedule_store::finish(tx, claim, outcome, Some(&value.run.id))?.1
@@ -96,6 +108,15 @@ impl RuntimeService {
             }
             Err(error) => return Err(Fail::Internal(format!("prepare run log: {error}"))),
         }
+        let location = crate::log_observation::RunLocationContext {
+            project_id: value.run.project_id.clone(),
+            cwd: value.source_cwd.clone(),
+            windows: value.run.windows.clone(),
+        };
+        tokio::task::spawn_blocking(move || store.prepare_location(&location))
+            .await
+            .internal("join run location publication")?
+            .internal("publish run location")?;
         self.save_run(value).await
     }
     pub async fn get(&self, p: RunId) -> R<RunDetail> {

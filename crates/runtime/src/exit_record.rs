@@ -169,6 +169,7 @@ impl ExitStore {
         if self.current_attempt()?.as_deref() == Some(attempt) || self.retired(attempt).exists() {
             return Err(ExitError::AlreadyStarted);
         }
+        self.bind_location(attempt)?;
         self.advance(attempt)
     }
     /// Records an attempt of a personal run whose folder kept the command from starting: it
@@ -241,6 +242,7 @@ impl ExitStore {
         Ok(true)
     }
 }
+mod location;
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), ExitError> {
     let temp = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));
     let result = (|| {
