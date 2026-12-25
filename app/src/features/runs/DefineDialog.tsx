@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
-import type { DefineResult, Definition, DefinitionList, RunOwner, Suggestion } from "../../rpc/gen/rpc";
+import type { DefineResult, Definition, DefinitionList, OverviewRow, RunOwner, Suggestion } from "../../rpc/gen/rpc";
 import { messageFor, messageText } from "../../rpc/messages";
 import { useRpcMutation, useRpcQuery } from "../../rpc/query";
 import { Banner, Button, Dialog, ErrorState } from "../../ui";
@@ -8,6 +8,7 @@ import s from "./DefineDialog.module.css";
 import { ExecutionFields, Field, ScheduleFields } from "./DefineFields";
 import { buildChecked, type DefinitionForm, initialDefinitionForm, upsertDefinition } from "./definition-form";
 import { ownedBy } from "./owner";
+import { SavedEffects } from "./SavedEffects";
 import { ScheduleReview } from "./ScheduleReview";
 
 export function DefineDialog({
@@ -15,6 +16,7 @@ export function DefineDialog({
   projectLabel,
   definition,
   suggestion,
+  rows,
   onClose,
   onSaved,
 }: {
@@ -22,6 +24,8 @@ export function DefineDialog({
   projectLabel?: string;
   definition?: Definition;
   suggestion?: Suggestion;
+  /** The rows of the run list: they say which schedules wait for a confirmation. */
+  rows?: readonly OverviewRow[];
   onClose: () => void;
   onSaved?: (result: DefineResult) => void;
 }) {
@@ -120,6 +124,9 @@ export function DefineDialog({
         </p>
       )}
       {savedNotice && <p role="status">저장했습니다.</p>}
+      {savedNotice && personal && stored && list.data && (
+        <SavedEffects opened={definition} saved={stored} list={list.data} rows={rows} />
+      )}
       {savedNotice &&
         !personal &&
         form.saveTo === "thisPc" &&

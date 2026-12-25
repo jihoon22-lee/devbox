@@ -6,6 +6,7 @@ import type {
   ContainerInfo,
   Definition,
   DefinitionList,
+  OverviewRow,
   Run,
   RunOwner,
 } from "../../rpc/gen/rpc";
@@ -13,14 +14,15 @@ import { messageText } from "../../rpc/messages";
 import { pacersOf, useRpcMutation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { readRuntimeList } from "../../rpc/runtimePages";
-import { Banner, Button, ConfirmDialog, useToasts } from "../../ui";
+import { Banner, Button, ConfirmDialog, Dialog, useToasts } from "../../ui";
 import { isProjectTrustError, useProjectTrust } from "../projects/useProjectTrust";
 import { DefineDialog } from "./DefineDialog";
+import { dependentsOf, keptBy } from "./dependents";
 import { containerStateLabel } from "./dockerText";
 import { ownerKey } from "./overview";
 import { ownedBy, ownerOf, projectOf } from "./owner";
 import { requestRunStopUndo } from "./RunStopUndo";
-import { liveRun } from "./runPresentation";
+import { kindLabel, liveRun } from "./runPresentation";
 import { ScheduleReview } from "./ScheduleReview";
 
 /** As long as the app waits for other reads before it gives up. */
@@ -60,9 +62,7 @@ function deleteBody({ label, definition, list }: Picked): string {
     definition.source === "projectFile"
       ? `.devbox/devbox.toml에서 ${id} 정의를 삭제합니다.`
       : `이 PC 저장소에서 ${id} 정의를 삭제합니다.`;
-  const dependents = list.defs
-    .filter((row) => (row.def.kind === "schedule" ? row.def.task === id : row.def.dependsOn.includes(id)))
-    .map((row) => row.def.id);
+  const dependents = dependentsOf(list.defs, id).map((row) => row.def.id);
   const parts = [label, sourceText];
   if (dependents.length > 0) parts.push(`참조 중인 항목: ${dependents.join(", ")}.`);
   if (list.shadowed.some((row) => row.def.id === id)) parts.push("삭제하면 가려져 있던 이 PC 정의가 다시 적용됩니다.");
@@ -70,11 +70,48 @@ function deleteBody({ label, definition, list }: Picked): string {
   return parts.join(" ");
 }
 
+/** Deleting `picked`, or what has to go first: the daemon keeps what another definition needs. */
+function DeleteDialog({
+  picked,
+  onClose,
+  onDelete,
+}: {
+  picked: Picked;
+  onClose: () => void;
+  onDelete: () => void;
+}): ReactNode {
+  const { def } = picked.definition;
+  const title = `${kindLabel[def.kind]} 정의 삭제`;
+  const kept = keptBy(picked.list, def.id).map((row) => `${kindLabel[row.def.kind]} ‘${row.def.id}’`);
+  if (kept.length > 0)
+    return (
+      <Dialog
+        open
+        title={title}
+        description={`‘${def.id}’ 정의는 지금 삭제할 수 없습니다. 이 정의를 쓰는 항목을 먼저 바꾸거나 삭제해 주세요: ${kept.join(", ")}.`}
+        onOpenChange={(open) => !open && onClose()}
+        footer={<Button onClick={onClose}>닫기</Button>}
+      />
+    );
+  return (
+    <ConfirmDialog
+      open
+      title={title}
+      body={deleteBody(picked)}
+      confirmLabel="삭제"
+      onCancel={onClose}
+      onConfirm={onDelete}
+    />
+  );
+}
+
 /** The actions of the run list. Each takes its owner from the row that was pressed, never from the scope. */
 export function useRunActions(
   /** A run that a start or a restart made, and the one it follows, read at the click. */
   onRun: (run: Run, previousId?: string) => void,
   ownerLabel: (id: string) => string,
+  /** The rows of the list, for a window that says what an edit means for them. */
+  rows?: readonly OverviewRow[],
 ): {
   start(owner: RunOwner, id: string, previousId?: string): void;
   stop(run: Run, undoable?: boolean): void;
@@ -315,6 +352,7 @@ export function useRunActions(
             owner={editing.owner}
             projectLabel={editing.owner.kind === "project" ? editing.label : undefined}
             definition={editing.definition}
+            rows={rows}
             onClose={() => setEditing(undefined)}
             onSaved={reload}
           />
@@ -323,13 +361,10 @@ export function useRunActions(
           <ScheduleReview key={reviewing} id={reviewing} onClose={() => setReviewing(undefined)} />
         )}
         {deleting && (
-          <ConfirmDialog
-            open
-            title={`${deleting.definition.def.kind === "service" ? "서비스" : deleting.definition.def.kind === "schedule" ? "예약" : "작업"} 정의 삭제`}
-            body={deleteBody(deleting)}
-            confirmLabel="삭제"
-            onCancel={() => setDeleting(undefined)}
-            onConfirm={() => {
+          <DeleteDialog
+            picked={deleting}
+            onClose={() => setDeleting(undefined)}
+            onDelete={() => {
               const target = deleting;
               setDeleting(undefined);
               void deleteDefinition(target);

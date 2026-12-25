@@ -3,6 +3,7 @@ import type {
   MissedPolicy,
   RestartPolicy,
   Run,
+  RunDef,
   RunFolder,
   RunOwner,
   RunState,
@@ -50,6 +51,7 @@ const scheduleResultLabel: Record<ScheduleOutcome, string> = {
 export function scheduleResultText(result: ScheduleOutcome, owner: RunOwner): string {
   return result === "skippedTrust" && owner.kind === "personal" ? "내용이 바뀌어 건너뜀" : scheduleResultLabel[result];
 }
+export const kindLabel: Record<RunDef["kind"], string> = { task: "작업", service: "서비스", schedule: "예약" };
 export const missedLabel: Record<MissedPolicy, string> = { skip: "건너뛰기", runOnce: "한 번 실행" };
 export const restartLabel: Record<RestartPolicy, string> = {
   no: "재시작 안 함",
