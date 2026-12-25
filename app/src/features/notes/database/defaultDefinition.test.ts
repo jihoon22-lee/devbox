@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test } from "vitest";
-import { creationId, defaultDefinition, validId } from "./defaultDefinition";
+import { defaultDefinition } from "./defaultDefinition";
+import { creationId, validId } from "./ids";
 
 const fixtures = resolve(__dirname, "../../../../../crates/notes/tests/fixtures");
 test("the default definition is byte for byte the daemon fixture except for its ID", () => {

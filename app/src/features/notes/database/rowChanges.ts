@@ -132,7 +132,7 @@ async function drainCells() {
   if (disconnected) useToasts.getState().push({ tone: "warn", title: "연결이 끊겨 닫지 않았습니다." });
   return !disconnected && cellsReady();
 }
-const unsaved = "이 노트를 편집하는 창이 답하지 않았습니다. 그 창에서 저장한 뒤 다시 시도해 주세요.";
+export const unsaved = "이 노트를 편집하는 창이 답하지 않았습니다. 그 창에서 저장한 뒤 다시 시도해 주세요.";
 const removed = "속성이나 선택지가 그사이 바뀌어 저장하지 않았습니다.";
 
 export function valueName(field: Field, value: CellValue | null): string {
@@ -209,7 +209,7 @@ function sameRow(
 }
 
 const moved = messageFor("notes.state_changed", { what: "row" }).title;
-const unsure = "저장됐는지 확인하지 못했습니다.";
+export const unsure = "저장됐는지 확인하지 못했습니다.";
 const lookup = (client: RpcClient, path: string) => client.call("notes.row", { at: { by: "path", path } });
 
 /** A cached view is only a hint. Only the current file can settle a late save. */

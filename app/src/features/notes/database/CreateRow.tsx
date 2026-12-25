@@ -6,7 +6,7 @@ import { visibleTrustText as visible } from "../../projects/visibleTrustText";
 import { titleProblem } from "../notePaths";
 import s from "../notes.module.css";
 import { collision, failure, lookup, requestId, type Taken, useCreation } from "./creation";
-import { creationId, nextId, validId } from "./defaultDefinition";
+import { creationId, freeId, validId } from "./ids";
 
 export interface RowActionProps {
   database: ShownDatabase;
@@ -58,7 +58,7 @@ export function CreateRow({ database, onClose, onMade, refresh }: RowActionProps
       if (found.database !== database.id || row.id !== current || row.problem) throw new RpcError("internal");
       return row.title === name
         ? { id: current, path: row.path }
-        : { taken: conflict ?? { path: row.path, free: nextId(current) } };
+        : { taken: conflict ?? { path: row.path, free: freeId(current, "row", new Set([current])) } };
     };
     const send = () => action.client.call("notes.row_create", { database, title: name, id: current }, requestId());
     void action.run(async () => {

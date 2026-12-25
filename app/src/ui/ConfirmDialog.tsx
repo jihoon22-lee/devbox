@@ -9,6 +9,7 @@ export function ConfirmDialog(props: {
   confirmLabel: string;
   tone?: "danger" | "primary";
   disabled?: boolean;
+  confirmPending?: boolean;
   /** Shown as unusable while a sent request cannot be taken back; it keeps the focus. */
   cancelDisabled?: boolean;
   /** Raising this asks again in the same dialog: the focus goes back to [취소]. */
@@ -38,8 +39,9 @@ export function ConfirmDialog(props: {
           </Button>
           <Button
             variant={props.tone === "primary" ? "primary" : "danger"}
-            disabled={props.disabled}
-            onClick={props.onConfirm}
+            aria-disabled={props.confirmPending || undefined}
+            disabled={!props.confirmPending && props.disabled}
+            onClick={props.confirmPending ? undefined : props.onConfirm}
           >
             {props.confirmLabel}
           </Button>

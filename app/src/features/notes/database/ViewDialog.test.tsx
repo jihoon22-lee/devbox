@@ -157,3 +157,52 @@ test("an unknown result offers only a read, never a second update", async () => 
   await waitFor(() => expect(close).toHaveBeenCalled());
   expect(writes()).toHaveLength(1);
 });
+
+test("changing the filter field clears the condition and the value, including on a hidden checkbox", async () => {
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+  await show([{ key: "text", op: "contains", value: "옛 글" }]);
+  const choose = async (label: string, name: string) => {
+    fireEvent.keyDown(screen.getByLabelText(label), { key: "Enter" });
+    fireEvent.keyDown(await screen.findByRole("option", { name }), { key: "Enter" });
+  };
+  await choose("필터 1 속성", "checkbox");
+  expect(screen.getByLabelText("필터 1 조건")).toHaveTextContent("조건");
+  expect(screen.queryByDisplayValue("옛 글")).toBeNull();
+  expect(button("적용")).toBeDisabled();
+  await choose("필터 1 조건", "체크 안 됨");
+  fireEvent.click(button("적용"));
+  await waitFor(() =>
+    expect(writes()[0]).toMatchObject({
+      change: { view: { filters: [{ key: "checkbox", op: "is", value: "false" }] } },
+    }),
+  );
+});
+test("composition, disconnection and an outstanding Apply cannot submit a second edit", async () => {
+  let complete!: () => void;
+  wire.handlers["notes.database_update"] = () =>
+    new Promise((done) => {
+      complete = () => done({ definition });
+    });
+  await show();
+  const input = screen.getByLabelText("이름");
+  fireEvent.compositionStart(input);
+  edit("이름", "진행 중");
+  fireEvent.click(button("적용"));
+  fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(input);
+  fireEvent.keyUp(input, { key: "Escape" });
+  expect(writes()).toHaveLength(0);
+  act(() => wire.close());
+  expect(button("적용")).toBeDisabled();
+  await act(async () => wire.connect());
+  const apply = button("적용");
+  act(() => apply.focus());
+  fireEvent.click(apply);
+  fireEvent.click(apply);
+  expect(apply).toHaveAttribute("aria-disabled", "true");
+  expect(apply).toHaveFocus();
+  await waitFor(() => expect(writes()).toHaveLength(1));
+  await act(async () => complete());
+  expect(close).toHaveBeenCalledOnce();
+});

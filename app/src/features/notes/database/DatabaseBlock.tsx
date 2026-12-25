@@ -9,7 +9,7 @@ import { BoardView } from "./BoardView";
 import { ChangeNotes } from "./ChangeNotes";
 import s from "./database.module.css";
 import { type Goal, NewTitle } from "./newTitle";
-import { ProblemPage } from "./ProblemPage";
+import { editableDefinition, ProblemPage } from "./ProblemPage";
 import { RowActions } from "./RowActions";
 import { TableView } from "./TableView";
 import { useDatabase } from "./useDatabase";
@@ -53,6 +53,7 @@ function Database(props: Props) {
   // Only the tabs survive a cold read. Rows and counts belong to their own answers.
   const [previous, setPrevious] = useState<View[]>([]);
   const views = answer?.definition?.views;
+  const verified = !!editableDefinition(answer);
   useLayoutEffect(() => {
     if (views) setPrevious(views);
   }, [views]);
@@ -67,10 +68,12 @@ function Database(props: Props) {
   return (
     <div className={s.block} aria-busy={loading}>
       <div className={s.viewLine}>
-        {!missing && (view || (!answer && previous.length > 0)) && (
+        {!missing && !answer?.problem && (verified || view || (!answer && previous.length > 0)) && (
           <ViewTabs
+            hold={hold}
+            reload={reload}
             views={views ?? previous}
-            active={view?.id ?? chosen}
+            active={answer ? view?.id : chosen}
             answer={answer}
             onSelect={(id) => {
               select(undefined);
@@ -117,7 +120,7 @@ function Database(props: Props) {
         fields={fields}
         groups={loaded?.groups}
         id={answer?.id}
-        verified={!!answer?.definition && answer.id === answer.definition.id}
+        verified={verified}
         reread={reload}
       />
       {missing ? null : answer?.problem ? (
@@ -177,9 +180,7 @@ function Database(props: Props) {
               />
             </NewTitle.Provider>
           )
-        ) : (
-          <div>보기가 없습니다.</div>
-        ))
+        ) : null)
       )}
     </div>
   );

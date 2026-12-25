@@ -10,7 +10,7 @@ import { readAgain, settleNote } from "../rewrite";
 import { useNoteSearch } from "../useNoteSearch";
 import type { RowActionProps } from "./CreateRow";
 import { collision, failure, lookup, requestId, useCreation } from "./creation";
-import { creationId, validId } from "./defaultDefinition";
+import { creationId, validId } from "./ids";
 import type { LoadedGroup } from "./useDatabase";
 
 function label(field: Field | undefined, { value }: SeenValue) {

@@ -3,7 +3,7 @@ import { RpcError } from "../../../rpc/client";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { useToasts } from "../../../ui";
 import { RenderedPreview } from "../RenderedPreview";
-import { NotesWire } from "../test-wire";
+import { databasePage, NotesWire } from "../test-wire";
 import { DatabaseBlock } from "./DatabaseBlock";
 import { createSlot } from "./slot";
 
@@ -107,6 +107,8 @@ test("a missing definition is read on the next save, and a broken one points to 
   });
   act(() => wire.emit("notes.changed", { rev: "2", paths: ["ops.md"], databases: false }));
   await screen.findByText("JSON으로 읽을 수 없습니다. (5번째 줄)");
+  expect(screen.queryByRole("button", { name: "속성…" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "보기 추가" })).toBeNull();
   expect(screen.getByText("5 e")).toHaveAttribute("data-problem");
   expect(screen.queryByText("1 a")).toBeNull();
   expect(screen.queryByText("9 i")).toBeNull();
@@ -209,4 +211,40 @@ test("the tab strip stays focused through a cold selection and a failed read", a
   fireEvent.keyDown(b, { key: "ArrowLeft" });
   expect(a).toHaveFocus();
   expect(await screen.findByText("행이 없습니다.")).toBeVisible();
+});
+
+test("remove the last view by name, then offer a table and explain the unavailable board", async () => {
+  const wire = new NotesWire();
+  const page = databasePage("ops.md", "all");
+  const definition = page.definition!;
+  definition.views = definition.views.slice(0, 1);
+  wire.handlers["notes.database_view"] = () => ({
+    ...page,
+    groups: [],
+    total: 0,
+    count: 0,
+    view: definition.views[0]?.id ?? null,
+  });
+  wire.handlers["notes.database_update"] = () => {
+    definition.views = [];
+    return { definition };
+  };
+  show(wire);
+  const menu = await screen.findByRole("button", { name: "전체 메뉴" });
+  fireEvent.keyDown(menu, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "보기 삭제" }));
+  expect(await screen.findByText("‘전체’ 보기를 지웁니다. 행과 다른 보기는 그대로입니다.")).toBeVisible();
+  expect(wire.requests("notes.database_update")).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "삭제" }));
+  await screen.findByText("보기가 없습니다.");
+  const add = screen.getByRole("button", { name: "보기 추가" });
+  fireEvent.keyDown(add, { key: "Enter" });
+  expect(await screen.findByRole("menuitem", { name: "보드" })).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getByText("상태나 선택 속성이 있어야 합니다.")).toBeVisible();
+  fireEvent.click(screen.getByRole("menuitem", { name: "표" }));
+  await screen.findByRole("dialog", { name: "보기 설정" });
+  expect(screen.getByLabelText("이름")).toHaveValue("표");
+  expect(wire.requests("notes.database_update")).toEqual([
+    { path: "ops.md", id: "ops", rev: "a", change: { kind: "remove_view", id: "all" } },
+  ]);
 });

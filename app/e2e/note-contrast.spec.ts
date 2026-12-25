@@ -96,12 +96,16 @@ for (const theme of THEMES)
     );
     await page.setViewportSize({ width: 1100, height: 900 });
     let refuse: (() => void) | undefined;
+    const releaseRefusal = () => {
+      refuse?.();
+      refuse = undefined;
+    };
     await page.routeWebSocket(/\/ws\?token=/, (socket) => {
       const server = socket.connectToServer();
       socket.onMessage((message) => {
         if (typeof message !== "string" && message[4] === 0) {
           const body = JSON.parse(new TextDecoder().decode(decodeFrame(message).body));
-          if (body.method === "notes.row_update") {
+          if (body.method === "notes.row_update" || body.method === "notes.database_update") {
             refuse = () =>
               socket.send(
                 Buffer.from(jsonFrame({ type: "response", id: body.id, error: { code: "notes.open_unsaved" } })),
@@ -394,6 +398,14 @@ for (const theme of THEMES)
     await ime.enter("passes");
     await expect(name).toHaveValue("한글");
     await expect(name).toBeFocused();
+    const apply = settings.getByRole("button", { name: "적용" });
+    await apply.click();
+    await expect(apply).toHaveAttribute("aria-disabled", "true");
+    await expect(apply).toBeFocused();
+    await expect.poll(() => !!refuse).toBe(true);
+    releaseRefusal();
+    await expect(settings.getByText(/그 창에서 저장한 뒤/)).toBeVisible();
+    await expect(name).toHaveValue("한글");
     await settings.getByRole("button", { name: "취소" }).click();
     await read.getByRole("button", { name: "속성…" }).click();
     const fields = page.getByRole("dialog", { name: "속성", exact: true });
@@ -427,7 +439,7 @@ for (const theme of THEMES)
     await expect(card).toBeFocused();
     expectReadable(await look(moving), "moving");
     await expect.poll(() => !!refuse).toBe(true);
-    refuse?.();
+    releaseRefusal();
     const refusal = read.getByText(/그 창에서 저장한 뒤/);
     await expect(refusal).toBeVisible();
     expectReadable(await look(refusal), "kept request");

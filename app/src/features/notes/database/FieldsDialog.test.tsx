@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { RpcError } from "../../../rpc/client";
 import type { DatabaseDefinition, View } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { NotesWire } from "../test-wire";
@@ -112,5 +113,54 @@ test("deleting an option requires consent before applying", async () => {
   fireEvent.click(button("적용"));
   await waitFor(() =>
     expect(writes()[0]?.change).toEqual({ kind: "set_options", key: "state", options: options.slice(1) }),
+  );
+});
+
+test("renaming keeps key and type read-only, and a removed target blocks reapplication", async () => {
+  wire.handlers["notes.database_update"] = () => {
+    throw new RpcError("notes.state_changed", { what: "definition", current: null });
+  };
+  wire.handlers["notes.database_view"] = () => ({
+    id: "ops",
+    path: "page.md",
+    definition: { ...definition, rev: "2", fields: [] },
+  });
+  fireEvent.click(within(screen.getByRole("group", { name: "기한" })).getByText("이름 바꾸기"));
+  expect(screen.queryByLabelText("키")).toBeNull();
+  expect(screen.queryByLabelText("형")).toBeNull();
+  edit("이름", "마감");
+  fireEvent.click(button("적용"));
+  await screen.findByText("이 속성이 없어졌습니다.");
+  expect(screen.getByLabelText("이름")).toHaveValue("마감");
+  expect(button("적용")).toBeDisabled();
+  expect(writes()).toEqual([
+    { id: "ops", path: "page.md", rev: "1", change: { kind: "rename_field", key: "due", name: "마감" } },
+  ]);
+});
+test("a new selection field gets distinct stable values even for equal labels", async () => {
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+  fireEvent.click(button("속성 추가"));
+  edit("이름", "분류");
+  fireEvent.keyDown(screen.getByLabelText("형"), { key: "Enter" });
+  fireEvent.keyDown(await screen.findByRole("option", { name: "선택" }), { key: "Enter" });
+  for (const n of [1, 2]) {
+    fireEvent.click(button("선택지 추가"));
+    edit("선택지 " + n + " 이름", "새 일");
+  }
+  fireEvent.click(button("적용"));
+  await waitFor(() =>
+    expect(writes()[0]?.change).toEqual({
+      kind: "add_field",
+      view: "all",
+      field: {
+        key: "분류",
+        name: "분류",
+        type: "select",
+        options: [
+          { value: "새-일", name: "새 일" },
+          { value: "새-일-2", name: "새 일" },
+        ],
+      },
+    }),
   );
 });

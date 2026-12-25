@@ -1,8 +1,12 @@
-import type { DefinitionProblem } from "../../../rpc/gen/rpc";
+import type { DatabaseView, DefinitionProblem } from "../../../rpc/gen/rpc";
 import { Button } from "../../../ui";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
 import s from "./database.module.css";
 import { definitionReason } from "./texts";
+
+export function editableDefinition(answer?: DatabaseView) {
+  return answer && !answer.problem && answer.definition?.id === answer.id ? answer.definition : null;
+}
 
 export function ProblemPage({
   problem,

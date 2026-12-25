@@ -11,7 +11,7 @@ import { useNoteViews } from "../noteViews";
 import { treeRows } from "../treeRows";
 import { useNoteTree } from "../useNoteTree";
 import { collision, failure, lookup, requestId, type Taken, useCreation } from "./creation";
-import { creationId, nextId, validId } from "./defaultDefinition";
+import { creationId, freeId, validId } from "./ids";
 
 function Folder({ value, locked, choose }: { value: string; locked: boolean; choose(value: string): void }) {
   const tree = useNoteTree();
@@ -100,9 +100,8 @@ export function CreateDatabase(props: Props) {
       if (!action.alive.current) return;
       if (answer) {
         const used = new Set([id]);
-        for (let number = 2; action.alive.current; number++) {
-          const free = nextId(id, number);
-          if (used.has(free)) continue;
+        while (action.alive.current) {
+          const free = freeId(id, "db", used);
           if (!(await verify(free))) {
             if (action.alive.current) offer({ path: answer.path, free });
             break;
