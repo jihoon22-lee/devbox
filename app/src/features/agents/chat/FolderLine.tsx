@@ -10,12 +10,15 @@ import { useAgentResult } from "../detail/data";
 import { type AgentTask, ownWorktree } from "../model";
 import s from "./Chat.module.css";
 import type { Feed } from "./feed";
+import { AGAIN } from "./TrustDialog";
 import { toolText } from "./toolText";
 import { useAskFirst } from "./useAskFirst";
 import { useConversation } from "./useFeed";
 import { ignoreHeld, useHeadSaid } from "./useHeadSaid";
 
 const SETTINGS = { use: "이 폴더의 도구 설정을 씁니다", without: "이 폴더의 도구 설정을 쓰지 않습니다" };
+/** Of a tool nobody knows the settings of: the only answer it can have. */
+const USED = "이 폴더에서 이 도구를 쓰기로 했습니다";
 
 /** Why the folder's settings cannot be asked about now, as the daemon would refuse it. */
 function changeBlocked(chat: ChatConversation): string | undefined {
@@ -29,7 +32,8 @@ function changeBlocked(chat: ChatConversation): string | undefined {
 function useFolderPart(feed: Feed) {
   const held = useRef<ReturnType<typeof part>>(undefined);
   const part = (chat: NonNullable<ReturnType<Feed["conversation"]>>) => ({
-    settings: toolText(chat.tool).folder ? chat.folderSettings : null,
+    settings: chat.folderSettings,
+    known: toolText(chat.tool).folder,
     blocked: changeBlocked(chat),
     generation: chat.generation,
     turn: chat.turn?.id,
@@ -53,7 +57,7 @@ export function FolderLine({ feed, task, popout }: { feed: Feed; task: AgentTask
 
   const closed = task.state === "closed";
   const branch = task.branch ?? task.baseBranch;
-  const { settings, generation, blocked } = view;
+  const { settings, known, generation, blocked } = view;
   const waiting = reopen.isPending || ask.asking;
   const off = !!blocked || waiting || state !== "ready";
   const [name, busyName] =
@@ -64,7 +68,7 @@ export function FolderLine({ feed, task, popout }: { feed: Feed; task: AgentTask
     if (blocked) return said.tell();
     void said.attempt(async () => {
       const reopened = await ask.run(
-        "다시 열기",
+        AGAIN,
         (answers) => reopen.mutateAsync({ id: task.id, generation, askAgain: true, ...answers }),
         ownWorktree(task),
       );
@@ -80,7 +84,7 @@ export function FolderLine({ feed, task, popout }: { feed: Feed; task: AgentTask
           <span title={task.workdir}>{shortFolder(task.workdir, home)}</span>
           {branch && ` · ${branch}`}
         </span>
-        {settings && settings !== "notAsked" && <span>{SETTINGS[settings]}</span>}
+        {settings && settings !== "notAsked" && <span>{known ? SETTINGS[settings] : USED}</span>}
         {settings && !closed && (
           <Button size="sm" variant="ghost" aria-disabled={off || undefined} onKeyDown={ignoreHeld} onClick={change}>
             {reopen.isPending ? busyName : name}

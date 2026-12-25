@@ -494,3 +494,15 @@ pub(super) fn put_folder_answer(
     )?;
     Ok(())
 }
+
+pub(super) fn drop_folder_answer(
+    tx: &Transaction<'_>,
+    tool: &str,
+    path: &str,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM agents_folder_trust WHERE tool=?1 AND path=?2",
+        [tool, path],
+    )?;
+    Ok(())
+}

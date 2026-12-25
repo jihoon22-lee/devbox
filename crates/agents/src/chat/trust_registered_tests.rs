@@ -52,6 +52,31 @@ async fn a_registered_tool_is_asked_about_once_in_every_folder() {
     assert_eq!(here.rows().await.len(), 1);
 }
 
+/// [바꾸기] is the only way to say no to a tool that cannot be opened in another way.
+#[tokio::test]
+async fn asking_again_takes_the_answer_back() {
+    let here = Here::new();
+    here.write("w/README.md", "");
+    let work = here.at("w");
+    let acp = texts(&["goose", "acp"]);
+    let open = || ToOpen {
+        profile: "goose",
+        acp: Some(&acp),
+        ..to_open(Family::Registered, &work, &work, "goose")
+    };
+    let question = asks(here.ask(open(), None, false).await);
+    let given = || answer(&question, TrustChoice::Use);
+    ready(here.ask(open(), given(), false).await);
+    let again = asks(here.ask(open(), None, true).await);
+    assert_eq!(again.digest, question.digest);
+    // Also when nothing is answered now.
+    assert!(here.rows().await.is_empty());
+    asks(here.ask(open(), None, false).await);
+    // A yes counts from then on as the first one did.
+    ready(here.ask(open(), given(), true).await);
+    ready(here.ask(open(), None, false).await);
+}
+
 #[tokio::test]
 async fn another_command_in_the_profile_is_asked_about_again() {
     let here = Here::new();

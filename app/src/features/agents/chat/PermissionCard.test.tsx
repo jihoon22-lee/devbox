@@ -1,110 +1,39 @@
-import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ChatAsk, ChatField, ChatFile, ChatItemBody, RequestState, TimelineItem } from "../../../rpc/gen/rpc";
-import { RpcProvider } from "../../../rpc/RpcProvider";
-import { ProjectWire } from "../../projects/test-wire";
-import { useDrafts } from "../detail/drafts";
-import { chatTask, conversation } from "../test-fixtures";
-import { ChatTab } from "./ChatTab";
+import { act, cleanup, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import type { ChatAsk, ChatField, ChatFile, RequestState } from "../../../rpc/gen/rpc";
+import { chatTask } from "../test-fixtures";
 import { openedOf } from "./opened";
-import { fakeLayout } from "./test-layout";
-import { answerRows, row as rowOf, sizedList } from "./testing";
+import {
+  box,
+  button,
+  type CardBody,
+  card,
+  changes,
+  expectOff,
+  expectOn,
+  file,
+  freshCards,
+  log,
+  mountCards as mount,
+  permission,
+  plus,
+  press,
+  refused,
+} from "./test-card";
+import { answerRows, row } from "./testing";
 
-let now = 1000;
-/** `ms` after the frame that shows what has just been drawn: a card counts from there. */
-const later = async (ms: number) => {
-  await act(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done, 1))));
-  now += ms;
-};
+let later: ReturnType<typeof freshCards>["later"];
+let tick: ReturnType<typeof freshCards>["tick"];
 beforeEach(() => {
-  now = 1000;
-  vi.spyOn(performance, "now").mockImplementation(() => now);
-  fakeLayout();
-  sizedList({ width: 800, height: 600, row: 100 });
-  useDrafts.setState({ text: {}, revisions: {} });
-  openedOf("c").clear();
-  localStorage.clear();
+  ({ later, tick } = freshCards());
 });
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
 
-type Body = Extract<ChatItemBody, { kind: "request" }>;
-type Permission = Extract<ChatAsk, { type: "permission" }>;
-const permission = (over: Partial<Permission> = {}): ChatAsk => ({
-  type: "permission",
-  action: "command",
-  subject: "touch a.txt",
-  files: [],
-  ...over,
-});
-const file = (diff: string, over: Partial<ChatFile> = {}): ChatFile => ({
-  path: "a.txt",
-  change: { type: "edit" },
-  diff,
-  leftOut: 0,
-  ...over,
-});
-const changes = (...files: ChatFile[]) => permission({ action: "files", subject: "", files });
-const plus = (count: number, mark = "줄") => Array.from({ length: count }, (_, at) => `+${mark}${at + 1}`).join("\n");
-function card(position: number, over: Partial<Body> = {}, shown = `shown-${position}`): TimelineItem {
-  const state: RequestState = over.state ?? { type: "open" };
-  const body: Body = {
-    kind: "request",
-    id: `r${position}`,
-    ask: permission(),
-    answers: ["allowOnce", "refuse"],
-    complete: true,
-    ...over,
-    state,
-  };
-  const open = state.type === "open" || state.type === "answering";
-  return rowOf(position, body, { open, shown: state.type === "open" ? shown : null });
-}
 const answering: RequestState = { type: "answering", answer: { type: "choice", choice: "allowOnce" } };
-const refused: RequestState = { type: "answered", answer: { type: "choice", choice: "refuse" } };
-
-async function mount(items: TimelineItem[], over: Parameters<typeof conversation>[1] = {}, task = chatTask("c")) {
-  const wire = new ProjectWire();
-  const view = render(
-    <RpcProvider client={wire.client}>
-      <ChatTab task={task} />
-    </RpcProvider>,
-  );
-  await waitFor(() => expect(wire.requests("agents.timeline")).toHaveLength(1));
-  await act(async () => wire.reply("agents.timeline", { items, change: 1, more: false }));
-  await waitFor(() => expect(wire.requests("agents.conversation")).toHaveLength(1));
-  await act(async () => wire.reply("agents.conversation", conversation("c", over)));
-  // React Query tells its readers in a later task.
-  await act(() => new Promise((done) => setTimeout(done, 10)));
-  let change = 1;
-  /** A change notice and the answer to the read it asks for. */
-  const push = async (...rows: TimelineItem[]) => {
-    const reads = wire.requests("agents.timeline").length;
-    const sub = wire.sent.filter((m) => m.topic === "agents.timeline_changed").at(-1)!;
-    const payload = { id: "c", change: ++change, head: 0, live: [] };
-    await act(async () => wire.deliver({ type: "event", subId: sub.id, rev: "2", payload }));
-    await waitFor(() => expect(wire.requests("agents.timeline")).toHaveLength(reads + 1));
-    await act(async () => wire.reply("agents.timeline", { items: rows, change, more: false }));
-  };
-  /** Answers the read of one row. */
-  const reread = async (item: TimelineItem) => {
-    await waitFor(() => expect(wire.requests("agents.timeline").at(-1)).toMatchObject({ params: { limit: 1 } }));
-    await act(async () => wire.reply("agents.timeline", { items: [item], change, more: false }));
-  };
-  const sent = () => wire.requests("agents.respond");
-  const refuse = (code: string) =>
-    act(async () => wire.deliver({ type: "response", id: sent().at(-1)!.id, error: { code } }));
-  return { wire, view, push, reread, refuse, sent };
-}
-const log = () => screen.getByRole("log");
-const button = (name: string) => screen.getByRole("button", { name });
 const allow = () => button("이번만 허용");
 const all = () => screen.queryByRole("button", { name: /^모두 보기/ });
-const press = (element: HTMLElement) => act(async () => fireEvent.click(element));
-const expectOff = (element: HTMLElement) => expect(element).toHaveAttribute("aria-disabled", "true");
-const expectOn = (element: HTMLElement) => expect(element).not.toHaveAttribute("aria-disabled");
-const box = (position: number) => log().querySelector(`[data-row="${position}"]`);
 const WAITS = "변경 내용을 모두 펼친 뒤 허용할 수 있습니다.";
 const REFUSES = "내용을 모두 보일 수 없어 거절만 할 수 있습니다.";
 /** Enter on the focused button as a browser does it: the press clicks unless it is cancelled. */
@@ -134,7 +63,7 @@ test("a card says what, on what, where and why, in this order, and then has its 
 });
 
 test("a plan that stands right before its request names it", async () => {
-  const plan = (position: number) => rowOf(position, { kind: "plan", text: "1. 고친다" });
+  const plan = (position: number) => row(position, { kind: "plan", text: "1. 고친다" });
   const ask = permission({ action: "tool", subject: "1. 고친다" });
   await mount([plan(1), card(2, { ask }), card(3, { ask })], {}, chatTask("c", "closed"));
   const titles = [2, 3].map((position) => box(position)!.querySelector("h3")!.textContent);
@@ -170,7 +99,7 @@ test("a_request_that_changes_in_place_counts_again", async () => {
   await later(600);
   allow().focus();
   await chat.push(card(1, { ask: changes(file(plus(2001, "새"))) }, "shown-new"));
-  now += 10;
+  tick(10);
   await act(async () => enter());
   expect(chat.sent()).toHaveLength(0);
   expect(document.activeElement).toBe(box(1));
@@ -416,7 +345,7 @@ describe("a_half_filled_question_is_kept", () => {
     expect(screen.getByLabelText("이름")).toHaveValue("");
     await type("이름", "너");
     // Its tool has not taken the answer yet.
-    await chat.push(card(1, { ...(question().body as Body), state: answering }));
+    await chat.push(card(1, { ...(question().body as CardBody), state: answering }));
     await chat.push(question(fields, "shown-new"));
     expect(screen.getByLabelText("이름")).toHaveValue("너");
     await chat.push(card(1, { state: { type: "gone" } }));
@@ -562,107 +491,5 @@ describe("what is asked scrolls in a low pane", () => {
     await chat.sized(300);
     expect(chat.area).not.toHaveAttribute("tabindex");
     expect(box(1)).toHaveFocus();
-  });
-});
-
-describe("the choices of a tool the user registered", () => {
-  const options = [
-    { value: "0", label: "Allow", refuses: false },
-    { value: "1", label: "Ask the captain", refuses: false },
-    { value: "2", label: "No, thanks", refuses: true },
-  ];
-  const named = (over: Partial<Body> = {}, shown?: string) => card(1, { answers: ["refuse"], options, ...over }, shown);
-  const chosen = (value: string) => ({ type: "fields", fields: [{ name: "option", values: [value] }] });
-  /** Without the [복사] every row has. */
-  const names = (position: number) =>
-    within(box(position) as HTMLElement)
-      .getAllByRole("button")
-      .map((each) => each.textContent)
-      .filter((name) => name !== "복사");
-  const LINE = "이 단추의 말은 도구가 정했습니다. 거절이라고 밝히지 않은 것은 계속 허용하는 것일 수 있습니다.";
-  const theirs = () => within(screen.getByRole("group", { name: LINE }));
-  /** The one outside of the tool's own. */
-  const ours = () => {
-    const [button, ...more] = screen
-      .getAllByRole("button", { name: "거절" })
-      .filter((each) => !theirs().queryAllByRole("button").includes(each));
-    expect(more).toHaveLength(0);
-    return button!;
-  };
-
-  test("have the tool's own words, and the one that is pressed is sent", async () => {
-    const chat = await mount([named()]);
-    expect(names(1)).toEqual(["Allow", "Ask the captain", "No, thanks", "거절"]);
-    expect(
-      theirs()
-        .getAllByRole("button")
-        .map((each) => each.textContent),
-    ).toEqual(["Allow", "Ask the captain", "No, thanks"]);
-    await later(600);
-    await press(button("Ask the captain"));
-    expect(chat.sent()[0]).toMatchObject({ params: { request: "r1", answer: chosen("1") } });
-  });
-
-  test("allow nothing before all of the change is shown, and refuse at once", async () => {
-    const chat = await mount([named({ ask: changes(file(plus(2001))) })]);
-    await later(600);
-    expectOff(button("Allow"));
-    await press(button("Ask the captain"));
-    expect(chat.sent()).toHaveLength(0);
-    expectOn(button("No, thanks"));
-    await press(button("No, thanks"));
-    expect(chat.sent()[0]).toMatchObject({ params: { answer: chosen("2") } });
-  });
-
-  test("never pass for our refusal", async () => {
-    const chat = await mount([named({ options: [{ value: "0", label: "거절", refuses: false }] })]);
-    const theirOwn = theirs().getByRole("button", { name: "거절" });
-    // Held back like any other yes; ours refuses at once.
-    await press(theirOwn);
-    expect(chat.sent()).toHaveLength(0);
-    await press(ours());
-    expect(chat.sent()[0]).toMatchObject({ params: { answer: { type: "choice", choice: "refuse" } } });
-  });
-
-  test("leave a refusal for this once beside one that lasts", async () => {
-    const chat = await mount([named({ options: [options[0]!, { value: "1", label: "Never", refuses: true }] })]);
-    expect(names(1)).toEqual(["Allow", "Never", "거절"]);
-    await press(ours());
-    expect(chat.sent()[0]).toMatchObject({ params: { answer: { type: "choice", choice: "refuse" } } });
-  });
-
-  test("are two where two have the same words", async () => {
-    const twins = ["0", "1"].map((value) => ({ value, label: "Allow", refuses: false }));
-    const chat = await mount([named({ options: twins })]);
-    await later(600);
-    const [, second] = theirs().getAllByRole("button", { name: "Allow" });
-    await press(second!);
-    expect(chat.sent()[0]).toMatchObject({ params: { answer: chosen("1") } });
-  });
-
-  test("are not there where not all can be shown, nor for another tool", async () => {
-    await mount([card(1, { answers: ["refuse"], options, ask: permission({ subject: "" }) }), card(2)]);
-    expect(names(1)).toEqual(["거절"]);
-    expect(names(2)).toEqual(["이번만 허용", "거절"]);
-    expect(screen.queryByText(LINE)).toBeNull();
-  });
-
-  test("are named as the tool's once one was chosen", async () => {
-    const answered = (value: string): RequestState => ({
-      type: "answered",
-      answer: chosen(value) as Extract<RequestState, { type: "answered" }>["answer"],
-    });
-    await mount([
-      named({ state: answered("1") }),
-      card(2, { answers: ["refuse"], options, state: answered("2") }),
-      card(3, { answers: ["refuse"], options, state: refused }),
-    ]);
-    const lines = [
-      "도구의 단추로 답함: Ask the captain (거절이라고 밝히지 않은 답)",
-      "도구의 단추로 거절함: No, thanks",
-      "거절함",
-    ];
-    for (const [at, line] of lines.entries())
-      expect(within(box(at + 1) as HTMLElement).getByText(line)).toBeInTheDocument();
   });
 });

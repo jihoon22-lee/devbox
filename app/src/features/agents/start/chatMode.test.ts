@@ -31,3 +31,9 @@ test("a tool the user registered keeps the permissions of its own settings, and 
   expect(rightsText(chatReady(), "none")).toBe(own);
   expect(rightsText(chatReady(), "codex")).toBeUndefined();
 });
+
+test("that Pi runs without asking is said before a conversation is started, whatever its command names", () => {
+  const words = "Pi에는 실행 전에 묻는 방식이 없습니다. 이 PC의 파일과 네트워크를 묻지 않고 씁니다.";
+  for (const ignored of [[], [{ name: "--print", rights: false }], null])
+    expect(rightsText(chatReady({ ignored }), "pi")).toBe(words);
+});

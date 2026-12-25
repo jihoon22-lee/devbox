@@ -22,7 +22,7 @@ export function fakeLayout() {
 
 /**
  * For buttons that take a press only after they have stood for a while (`useStillness`): a layout, and a clock
- * that only `later` moves. It does so after the frame that shows what has just been drawn.
+ * that only these two move: `later` after the frame that shows what has just been drawn, `tick` at once.
  */
 export function fakeClock() {
   let now = 1000;
@@ -32,5 +32,8 @@ export function fakeClock() {
     await act(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done, 1))));
     now += ms;
   };
-  return { place, later };
+  const tick = (ms: number) => {
+    now += ms;
+  };
+  return { place, later, tick };
 }

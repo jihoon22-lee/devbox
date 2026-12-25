@@ -79,10 +79,22 @@ test.each<[FolderSettings | null, string | null, string[]]>([
   expect(buttons()).toEqual(names);
 });
 
-test("of a tool the user registered nobody can say which settings it uses", async () => {
+test("of a tool the user registered only that it is used here is said, and it can be taken back", async () => {
   const chat = await mount({ tool: "registered:goose", folderSettings: "use" });
   expect(chat.view.container).not.toHaveTextContent("도구 설정");
-  expect(buttons()).toEqual(["여기서 터미널 열기"]);
+  expect(chat.view.container).toHaveTextContent("이 폴더에서 이 도구를 쓰기로 했습니다");
+  expect(buttons()).toEqual(["바꾸기", "여기서 터미널 열기"]);
+  await press("바꾸기");
+  await chat.asked(1);
+  expect(chat.sent()[0]).toEqual({ id: "f", generation: 1, askAgain: true });
+  await refuse(chat.wire, "agents.folder_trust", { ...trust, files: [], without: false });
+  const dialog = screen.getByRole("dialog", { name: "이 폴더에서 이 도구를 쓸까요?" });
+  expect(within(dialog).getByRole("button", { name: "이 폴더에서 다시 열기" })).toBeInTheDocument();
+  // No is said with [취소], and yes may cost the conversation.
+  expect(dialog).toHaveTextContent("[취소]를 누르면 지금 도구는 그대로이고, 다음에 열 때 다시 묻습니다.");
+  expect(dialog).toHaveTextContent("지난 대화를 다시 여는 기능이 없으면 이 대화를 이어 갈 수 없습니다.");
+  await press("취소");
+  expect(chat.sent()).toHaveLength(1);
 });
 
 test("asking again about the folder asks as changing does", async () => {

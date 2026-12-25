@@ -6,6 +6,9 @@ import type { AskedWorktree } from "./useAskFirst";
 /** File names that are drawn; the rest is counted. */
 const SHOWN = 50;
 
+/** The verb where the user asks to be asked again: the tool is open. */
+export const AGAIN = "다시 열기";
+
 /** Whether the tool may use the settings files of this folder. Without files nobody knows which ones it reads. */
 export function TrustDialog({
   detail,
@@ -62,7 +65,18 @@ export function TrustDialog({
           <p>답은 이 폴더에 저장합니다. 파일의 내용이 바뀌어도 다시 묻지 않고, 새 설정 파일이 생기면 다시 묻습니다.</p>
         </>
       ) : (
-        <p>답은 이 폴더에 저장하고 다시 묻지 않습니다. 도구 프로필의 acp를 바꾸면 다시 묻습니다.</p>
+        <p>
+          답은 이 폴더에 저장하고 다시 묻지 않습니다. 대화의 폴더 줄에서 [바꾸기]를 누르면 저장한 답을 지우고 다시
+          묻습니다. 도구 프로필의 acp를 바꿔도 다시 묻습니다.
+        </p>
+      )}
+      {!known && verb === AGAIN && (
+        <>
+          <p>저장한 답은 지웠습니다. [취소]를 누르면 지금 도구는 그대로이고, 다음에 열 때 다시 묻습니다.</p>
+          <p>
+            다시 열면 지금 도구를 끝냅니다. 도구에 지난 대화를 다시 여는 기능이 없으면 이 대화를 이어 갈 수 없습니다.
+          </p>
+        </>
       )}
       {worktree && (
         <p>

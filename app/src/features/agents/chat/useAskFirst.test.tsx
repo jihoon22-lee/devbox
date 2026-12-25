@@ -199,7 +199,7 @@ test("a folder is asked about where nobody knows what the tool reads in it", asy
   for (const text of [
     "/home/u/repo",
     note,
-    "답은 이 폴더에 저장하고 다시 묻지 않습니다. 도구 프로필의 acp를 바꾸면 다시 묻습니다.",
+    "답은 이 폴더에 저장하고 다시 묻지 않습니다. 대화의 폴더 줄에서 [바꾸기]를 누르면 저장한 답을 지우고 다시 묻습니다. 도구 프로필의 acp를 바꿔도 다시 묻습니다.",
     "이 프로젝트에서 만드는 작업 폴더에도 같은 답을 씁니다.",
   ])
     expect(shown.getByText(text)).toBeInTheDocument();

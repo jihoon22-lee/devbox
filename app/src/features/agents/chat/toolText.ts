@@ -33,6 +33,8 @@ const READ_AFTER = "쓰던 글이나 도는 명령이 끝나면 이 지시를 �
 /** By what keeps a permission from being chosen. Nothing where one can be. */
 const locked = ({ permissionLockedBy }: ChatConversation, words: Record<PermissionLock, string>) =>
   permissionLockedBy ? words[permissionLockedBy] : undefined;
+/** Said of a conversation, and before one is started. */
+export const PI_UNASKED = "Pi에는 실행 전에 묻는 방식이 없습니다. 이 PC의 파일과 네트워크를 묻지 않고 씁니다.";
 /** Only what differs. */
 const OWN: Record<string, Partial<ToolText>> = {
   claude: {
@@ -73,7 +75,7 @@ const OWN: Record<string, Partial<ToolText>> = {
   pi: {
     steer: "도는 도구가 끝나면 이 지시를 보탭니다.",
     history: false,
-    asConfigured: () => "Pi에는 실행 전에 묻는 방식이 없습니다. 이 PC의 파일과 네트워크를 묻지 않고 씁니다.",
+    asConfigured: () => PI_UNASKED,
   },
   omp: {
     steer: "바로 보탭니다. 도는 명령은 멈추지 않고 배경에서 이어집니다.",

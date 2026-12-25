@@ -289,7 +289,7 @@ pub(super) fn end_question(task: &mut AgentTask) {
 impl AgentsService {
     /// Whether the tool can be opened as `open` says. An `answer` counts when its digest is that
     /// of what is found now, and is stored only when the tool can be opened with it. `ask_again`
-    /// passes over the stored one.
+    /// passes over the stored one, and takes it back where the tool is only used or not.
     pub(crate) async fn folder_trust(
         &self,
         open: ToOpen<'_>,
@@ -331,7 +331,18 @@ impl AgentsService {
                     }
                     Some(choice)
                 }
-                None if ask_again || found.files.ask_each_time => None,
+                None if found.files.ask_each_time => None,
+                None if ask_again => {
+                    // Such a tool has no other answer than yes, so asking is what takes it back.
+                    if found.files.asks && !found.files.without {
+                        let (name, owner) = (name.clone(), found.owner.clone());
+                        self.db
+                            .write(move |tx| chats::drop_folder_answer(tx, &name, &owner))
+                            .await
+                            .internal("take a folder's answer back")?;
+                    }
+                    None
+                }
                 None => {
                     let (name, owner) = (name.clone(), found.owner.clone());
                     let stored = self
