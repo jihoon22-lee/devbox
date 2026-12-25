@@ -4,11 +4,11 @@ import { expect, test } from "vitest";
 import { frontEnd } from "../markdown/front";
 import { type BlockEntry, blockEntries } from "./entries";
 import { type Placed, place, type Spot } from "./insert";
-import { type Edit, markOf, numbered, remarked } from "./items";
+import { counts, markOf, numberedFrom } from "./items";
 import { joined, type Shape, shape } from "./shape";
 import { after, awkward, inLine, lines, open } from "./test-notes";
 import { blocks, dice, randomNote } from "./test-random";
-import { unitAt } from "./unit";
+import { siblings, unitAt } from "./unit";
 
 /** `BLOCK_NOTES=600` for a longer run than each time, with every kind of block in every place. */
 const NOTES = Number(process.env.BLOCK_NOTES ?? 40);
@@ -79,24 +79,35 @@ function unchanged(
   const kept = typed.slice(after);
   if (kept === tail) return;
   expect(entry.id, where).toBe("number");
-  // Before the slash was replaced, a following "9)" could be part of its paragraph.
-  const original = open(typed.slice(0, after) + tail);
-  const first = original.doc.lineAt(after).number;
-  const old = tail.split("\n");
-  const now = kept.split("\n");
-  const edits: Edit[] = [];
-  for (let index = 1; index < old.length; index++) {
-    if (old[index] === now[index]) continue;
-    const pos = original.doc.line(first + index).from;
-    const item = unitAt(original, pos);
-    if (!item || item === "unread" || item.from !== pos || !item.item) break;
-    const mark = markOf(original.doc, item);
-    if (!mark?.number) break;
-    edits.push(...remarked(original.doc, item, numbered(mark, Number(mark.number) + 1)));
-    index = original.doc.lineAt(item.to).number - first;
+  // Remove the slash line's query first: it can make a following "9)" part of its paragraph.
+  const original = below ? state : open(prefix + tail);
+  const end = original.doc.length - tail.length;
+  let next = original.doc.lineAt(end);
+  while (next.number < original.doc.lines) {
+    next = original.doc.line(next.number + 1);
+    if (next.text.trim()) break;
   }
-  expect(kept, where).toBe(original.changes(edits).apply(original.doc).sliceString(after));
+  const first = unitAt(original, next.from);
+  if (!first || first === "unread" || !first.item || first.from <= end) throw new Error(where);
+  const list = siblings(original, first);
+  const number = markOf(original.doc, first)?.number;
+  if (!number || !counts(original.doc, list)) throw new Error(where);
+  const following = list.filter((item) => item.from >= first.from);
+  const edits = numberedFrom(original.doc, following, Number(number) + 1);
+  expect(kept, where).toBe(original.changes(edits).apply(original.doc).sliceString(end));
 }
+
+test("renumbering must stop before a second list across a heading", () => {
+  const state = open("1. first⏎/표⏎2. next⏎# heading⏎7. old");
+  const from = state.doc.line(2).from;
+  const spot: Spot = { at: "slash", from, to: from + 2 };
+  const entry = blockEntries.find(({ id }) => id === "number")!;
+  const placed = place(state, spot, entry)!;
+  const typed = lines(`1. first⏎2. ${WORD}⏎3. next⏎# heading⏎7. old`);
+  unchanged(state, spot, entry, typed, placed, WORD, "next sibling");
+  const unrelated = typed.replace("7. old", "8. old");
+  expect(() => unchanged(state, spot, entry, unrelated, placed, WORD, "second list")).toThrow("second list");
+});
 
 let [offered, tried] = [0, 0];
 /** `apart`: the note as it is to read then, with a text by itself instead of the block. */

@@ -1,4 +1,4 @@
-import { defaultKeymap, history, isolateHistory, undo } from "@codemirror/commands";
+import { defaultKeymap, deleteCharBackward, history, isolateHistory, undo } from "@codemirror/commands";
 import { forceParsing } from "@codemirror/language";
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
@@ -447,6 +447,30 @@ test("undo restoring a matching slash word does not reopen the list", () => {
   undo(view);
   expect(text()).toBe("/h");
   expect(view.dom.querySelector("[role=listbox]")).toBeNull();
+});
+
+test("Backspace recovers a slash query left unmatched by undo, until Escape", () => {
+  const { view, text } = mount("");
+  const list = () => view.dom.querySelector("[role=listbox]");
+  view.dispatch(view.state.replaceSelection("/hz"), { userEvent: "input.type" });
+  view.dispatch(view.state.replaceSelection("z"), {
+    userEvent: "input.type",
+    annotations: isolateHistory.of("before"),
+  });
+  expect(text()).toBe("/hzz");
+  expect(list()).toBeNull();
+  undo(view);
+  expect(text()).toBe("/hz");
+  expect(list()).toBeNull();
+  deleteCharBackward(view);
+  expect(text()).toBe("/h");
+  expect(list()).toBeTruthy();
+  view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  expect(list()).toBeNull();
+  view.dispatch(view.state.replaceSelection("z"), { userEvent: "input.type" });
+  deleteCharBackward(view);
+  expect(text()).toBe("/h");
+  expect(list()).toBeNull();
 });
 
 test("closing either block menu removes the listeners from its detached nodes", () => {

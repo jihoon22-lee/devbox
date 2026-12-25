@@ -105,8 +105,8 @@ function followed(menu: Menu | null, own: number | null, tr: Transaction): Menu 
   const { state, changes } = tr;
   const typed = own === null ? null : typedAt(state, own);
   if (!typed) return null;
-  // A hidden list can return on Backspace, never on a history change, paste or cursor move.
-  if (!menu?.list.length && !tr.isUserEvent("input.type") && !(menu && tr.isUserEvent("delete"))) return null;
+  // Undo can drop the menu while the typed slash survives. Escape forgets the slash itself.
+  if (!menu?.list.length && !tr.isUserEvent("input.type") && !tr.isUserEvent("delete")) return null;
   const { from, to, query } = typed;
   const spot: Spot = { at: "slash", from, to };
   if (menu && menu.spot.at === "slash") {
