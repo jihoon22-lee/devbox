@@ -42,6 +42,7 @@ const KEYS: [string, string, boolean?][] = [
   ["Shift+ArrowDown", "# 접¦는 제목⏎…⏎# 다음 ¦제목"],
   ["Shift+End", "# 접¦는 제목¦⏎…⏎# 다음 제목"],
   ["End Shift+ArrowRight", "# 접는 제목¦⏎…⏎¦# 다음 제목"],
+  ["End ArrowRight Shift+ArrowLeft", "# 접는 제목¦⏎…⏎¦# 다음 제목"],
   ["ArrowDown Shift+ArrowUp", "# 접는 ¦제목⏎…⏎# 다음 ¦제목"],
   // Nothing is deleted: what is hidden shows.
   ["End Delete", "# 접는 제목¦⏎…⏎# 다음 제목", false],
@@ -64,6 +65,18 @@ test("each key goes over what a heading hides, and none of them deletes it unsee
     const is = (await marked(editor)).replace(HIDDEN.slice(0, -1), "…").replace(rest, "");
     expect.soft(is, keys).toBe(want);
     if (want !== "¦") expect.soft((await folded(editor)).length, `${keys}: folded`).toBe(stays ? 1 : 0);
+  }
+  for (const [keys, want] of [
+    ["Control+End", "# 제목¦⏎본문"],
+    ["Control+Shift+End", "# 제¦목⏎본문¦"],
+    ["End ArrowRight", "# 제목¦⏎본문"],
+    ["End ArrowDown", "# 제목¦⏎본문"],
+    ["End Shift+ArrowDown", "# 제목¦⏎본문"],
+  ] as const) {
+    await call(editor, "put", lines("# 제¦목⏎본문"));
+    await press(editor, `${FOLD} ${keys}`);
+    expect.soft(await marked(editor), keys).toBe(want);
+    expect.soft(await folded(editor), keys).toEqual(["제목"]);
   }
   expect((await editor.read()).failed).toBe(0);
 });
@@ -190,6 +203,18 @@ test("the button folds with the cursor in the text, and a search or the source v
   expect(await folded(editor)).toEqual(["안쪽"]);
   await button(editor, "안쪽").click();
   expect(await folded(editor)).toEqual([]);
+
+  await call(editor, "put", lines("# A¦⏎body"));
+  await fold(editor);
+  expect(await folded(editor)).toEqual(["A"]);
+  await press(editor, "Control+f Control+a");
+  await page.keyboard.type("A\\nbody");
+  await press(editor, "Shift Enter");
+  expect(await marked(editor)).toBe("# ¦A⏎body¦");
+  await expect(lineOf(editor, "body")).toBeVisible();
+  expect(await folded(editor)).toEqual([]);
+  await press(editor, "Escape Control+Home");
+  expect(await folded(editor)).toEqual(["A"]);
   expect((await editor.read()).failed).toBe(0);
 });
 

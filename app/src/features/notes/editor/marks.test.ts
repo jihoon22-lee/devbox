@@ -2,13 +2,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { EditorState, Text } from "@codemirror/state";
-import { EditorView, runScopeHandlers } from "@codemirror/view";
-import { describe, expect, test } from "vitest";
+import { Decoration, type DecorationSet, EditorView, runScopeHandlers, type ViewUpdate } from "@codemirror/view";
+import { describe, expect, test, vi } from "vitest";
 import { frontEnd } from "../markdown/front";
 import { noteLanguage } from "../markdown/language";
 import { outside, start, textStart } from "./caret";
 import { editLayer } from "./index";
-import { markRanges } from "./marks";
+import { markRanges, renewed } from "./marks";
 import { placed } from "./touch";
 
 const AWKWARD = resolve(__dirname, "../../../../../crates/notes/tests/fixtures/awkward");
@@ -58,6 +58,38 @@ function seen(marked: string): string {
   }
   return text + state.sliceDoc(at);
 }
+test.each(["caret", "search"])("a carried callout icon opens for a %s before the parser catches up", (kind) => {
+  const state = made(`¦${"글\n\n".repeat(400)}> [!NOTE]- 참고\n> 본문`);
+  const original = Decoration.set(ranges(state), true);
+  let clock = 0;
+  const now = vi.spyOn(Date, "now").mockImplementation(() => (clock += 30));
+  try {
+    const change = state.update({ changes: { from: 0, insert: "가" } });
+    const at = change.newDoc.toString().indexOf("NOTE");
+    const view = { viewport: { from: at - 4, to: change.newDoc.length } } as EditorView;
+    const update = (drawn: DecorationSet, tr: typeof change) => {
+      expect(syntaxTree(tr.state).length).toBeLessThan(view.viewport.from);
+      return renewed(drawn, { view, state: tr.state, changes: tr.changes } as ViewUpdate, () => ranges(tr.state));
+    };
+    const icons = (set: DecorationSet) => {
+      const found: string[] = [];
+      set.between(at, at, (from, to, value) => {
+        if (value.spec.widget) found.push(change.newDoc.sliceString(from, to));
+      });
+      return found;
+    };
+    const carried = update(original, change);
+    expect(icons(carried)).toEqual(["[!NOTE]- "]);
+    const selection = kind === "caret" ? { anchor: at + 1, head: at + 1 } : { anchor: at, head: at + 4 };
+    const move = change.state.update({ selection, userEvent: kind === "caret" ? "select" : "select.search" });
+    expect(move.newSelection.main.toJSON()).toEqual(selection);
+    expect(icons(update(carried, move))).toEqual([]);
+    expect(move.newDoc.toString()).toBe(`가${state.doc}`);
+  } finally {
+    now.mockRestore();
+  }
+});
+
 /** The classes of the line that `text` is in, and its indentation. */
 function lineLook(marked: string, text: string) {
   const state = made(marked);

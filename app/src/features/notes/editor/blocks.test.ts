@@ -4,11 +4,13 @@ import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { Compartment, EditorState, type TransactionSpec } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
+import { siblings, unitAt } from "../blocks/unit";
 import { noteLanguage, noteParser } from "../markdown/language";
 import { blocks, type Drawer, drawers, drawnAt, hiddenFolds, type Seen } from "./blocks";
 import { foldAt, folds, setFold } from "./folds";
 import { front } from "./front";
 import { SafeWidget } from "./guard";
+import { seams } from "./handles";
 import { entered, placed } from "./touch";
 
 const language = await noteLanguage();
@@ -269,6 +271,38 @@ const long = (piece: (index: number) => string) => {
   for (let index = 0; note.length < 256 * 1024; index++) note += piece(index);
   return note;
 };
+
+test("dense folded callouts take one pass for drag boundaries and a binary search for a cursor", () => {
+  const count = 1024;
+  const state = read(make("> [!NOTE]- 제목\n> 본문\n\n".repeat(count)));
+  const hidden = hiddenFolds(state);
+  expect(hidden).toHaveLength(count);
+  const unit = unitAt(state, 0, 0);
+  const among = unit && unit !== "unread" ? siblings(state, unit) : [];
+  expect(among).toHaveLength(count);
+  let visits = 0;
+  for (const fold of hidden) {
+    const { to } = fold;
+    Object.defineProperty(fold, "to", {
+      get() {
+        visits++;
+        return to;
+      },
+    });
+  }
+  expect(seams(state, among)).toHaveLength(count + 1);
+  expect.soft(visits).toBeLessThanOrEqual(3 * count);
+  visits = 0;
+  const anchor = hidden[count - 1]!.from;
+  const moved = state.update({ selection: { anchor } }).state;
+  expect(visits).toBeLessThan(50);
+  expect(hiddenFolds(moved)).toBe(hidden);
+  const atoms = (state: EditorState) => state.facet(EditorView.atomicRanges).at(-1)!({ state } as EditorView);
+  expect(atoms(moved)).toBe(atoms(state));
+  const inside = moved.update({ selection: { anchor: anchor + 1 } }).state;
+  expect(hiddenFolds(inside)).toHaveLength(count - 1);
+  expect(hiddenFolds(inside.update({ selection: { anchor } }).state)).toEqual(hidden);
+});
 
 test("a letter in a long note has a few blocks drawn again", () => {
   let state = read(make(long((index) => `${PIECES[index % 7]} ${index}\n\n${PIECES[8 + (index % 6)]}\n\n`)));

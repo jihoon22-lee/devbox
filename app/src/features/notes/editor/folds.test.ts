@@ -86,8 +86,8 @@ test.each<[string, [string, string][]]>([
   const { doc } = state;
   const buttons: string[] = [];
   for (let node = syntaxTree(state).topNode.firstChild; node; node = node.nextSibling)
-    if (canFold(doc, node) && !note.startsWith("---")) buttons.push(doc.lineAt(node.from).text);
-  if (!note.startsWith("---")) expect(buttons).toEqual(want.map(([line]) => line));
+    if (canFold(state, node)) buttons.push(doc.lineAt(node.from).text);
+  expect(buttons).toEqual(want.map(([line]) => line));
 });
 
 test.each([

@@ -9,7 +9,7 @@ import { EDITABLE, EditorHost } from "../documents/EditorHost";
 import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
 import { devboxHref } from "./devboxLinks";
-import { hiddenFolds } from "./editor/blocks";
+import { hiddenAt } from "./editor/blocks";
 import { folds } from "./editor/folds";
 import { noteHost } from "./editor/guard";
 import { start } from "./editor/touch";
@@ -20,7 +20,7 @@ import { type Place, usePlace, usePlaces } from "./notePlace";
 import { takeMade, useNoteViews } from "./noteViews";
 import { findHeading } from "./outline";
 import { imagePaste } from "./pasteImage";
-import { textArrived, useOutline } from "./useOutline";
+import { headingNow, textArrived, useOutline } from "./useOutline";
 import { type WikiCandidate, wikiCompletion } from "./wikiComplete";
 
 /**
@@ -81,24 +81,29 @@ export function NoteEditor({
   const arrived = useDocuments((state) => textArrived(state.find(key)));
   // After the view shows this note, and so after the scroll a pane puts back.
   const go = (to: Place) => {
+    if (!view) return;
+    const doc = useDocuments.getState().find(key);
+    if (!doc || activeEditors.get(doc.id) !== view) return;
     let at: number | undefined;
-    if ("at" in to) at = Math.min(to.at, view?.state.doc.length ?? 0);
+    if ("at" in to) at = Math.min(to.at, view.state.doc.length);
     else {
-      at = findHeading(outline ?? [], to.heading)?.at;
+      const heading = outline && findHeading(outline, to.heading);
+      if (outline && heading) at = headingNow(view.state, outline, outline.indexOf(heading))?.at;
       if (at === undefined)
         useToasts.getState().push({ tone: "warn", title: `‘${to.heading}’ 제목을 찾지 못했습니다.` });
     }
     if (at === undefined) return;
     if (goTo) return goTo(at);
-    const place = at;
-    // The cursor stays, but for a place that is folded: that opens where the cursor is.
-    const hidden = view && hiddenFolds(view.state).some(({ from, to }) => from < place && place <= to);
-    view?.dispatch({
+    // The cursor stays unless the target needs it to open a fold.
+    const fold = hiddenAt(view.state, at);
+    const hidden = fold && fold.from < at;
+    view.dispatch({
       selection: hidden ? { anchor: at } : undefined,
+      userEvent: hidden ? "select.place" : undefined,
       effects: EditorView.scrollIntoView(at, { y: "start" }),
     });
   };
-  usePlace(path, !!view && arrived && seen && (!named || !!outline), go);
+  usePlace(path, !!view && arrived && seen && (!named || !!outline), go, view);
   const extensions = useMemo<Extension>(
     () => [
       // Here, so that the source view does not unfold the note.

@@ -22,6 +22,7 @@ function goTo(path: string, list: Heading[], index: number, onGo?: (at: number) 
   if (onGo) return onGo(heading.at);
   const marks = /^ {0,3}#{1,6}[ \t]*/.exec(view.state.sliceDoc(heading.at, view.state.doc.lineAt(heading.at).to));
   view.dispatch({
+    userEvent: "select.place",
     selection: { anchor: heading.at + (marks?.[0].length ?? 0) },
     effects: EditorView.scrollIntoView(heading.at, { y: "start", yMargin: 8 }),
   });

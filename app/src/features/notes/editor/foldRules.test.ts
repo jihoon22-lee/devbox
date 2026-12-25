@@ -40,6 +40,33 @@ test.each<[string, TransactionSpec, [number, number]]>([
   expect([selection.main.anchor, selection.main.head]).toEqual(want);
 });
 
+test("a multiline search ending at EOF reveals nested folds until an ordinary selection", () => {
+  const note = "글⏎⏎# 가⏎## 나⏎본문";
+  const state = folded(note);
+  const inner = foldAt(state, note.indexOf("##"))!;
+  const both = state.update(folding(state, inner, true)).state;
+  const selection = { anchor: note.indexOf("가"), head: note.length };
+  const hit = both.update({ selection, userEvent: "select.search" }).state;
+  expect(hit.selection.main.toJSON()).toEqual(selection);
+  expect(hit.doc.toString()).toBe(lines(note));
+  expect(hiddenFolds(hit)).toEqual([]);
+  expect(hiddenFolds(hit.update({}).state)).toEqual([]);
+  expect(hiddenFolds(hit.update({ selection, userEvent: "select" }).state)).toMatchObject([{ at: LINE }]);
+});
+
+test("an expanded front matter comment has no fold button", () => {
+  const doc = "---\n# comment\nname: one\n---\n# body\ntext";
+  const view = new EditorView({ doc, extensions: [language, blocks, foldRules] });
+  try {
+    ensureSyntaxTree(view.state, doc.length, 5000);
+    view.dispatch({ selection: { anchor: 5 } });
+    const buttons = [...view.dom.querySelectorAll(".cm-note-fold")];
+    expect(buttons.map((button) => view.state.doc.lineAt(view.posAtDOM(button)).text)).toEqual(["# body"]);
+  } finally {
+    view.destroy();
+  }
+});
+
 test("it is hidden again when the cursor leaves it", () => {
   const state = folded();
   const inside = state.update({ selection: { anchor: 8 } }).state;

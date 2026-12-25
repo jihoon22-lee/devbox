@@ -97,13 +97,21 @@ async function visitList(view: EditorView): Promise<boolean> {
 /** Folds every heading and callout, goes over the note, and unfolds them. Answers whether there was one. */
 function visitFolds(view: EditorView): boolean {
   const buttons = () => [...view.dom.querySelectorAll<HTMLElement>(".cm-note-fold")];
-  const press = (label: string) => {
-    for (const button of buttons()) if (button.ariaLabel === label) fireEvent.click(button);
+  const unfold = () => {
+    const remaining = () => hiddenFolds(view.state).map(({ at }) => at);
+    for (let pass = 0; pass < view.state.doc.lines; pass++) {
+      const before = remaining();
+      if (!before.length) return;
+      for (const button of buttons()) if (button.isConnected && button.ariaLabel === "펴기") fireEvent.click(button);
+      const after = new Set(remaining());
+      if (before.every((at) => after.has(at))) break;
+    }
+    expect(remaining(), "folds still hidden").toEqual([]);
   };
   if (!buttons().length) return false;
   act(() => view.dispatch({ selection: { anchor: 0 } }));
   // A callout may be folded in the file.
-  while (hiddenFolds(view.state).length) press("펴기");
+  unfold();
   // From the last one up: each of them is on the screen when it is folded.
   for (const button of buttons().reverse()) if (button.isConnected) fireEvent.click(button);
   expect(hiddenFolds(view.state)).not.toEqual([]);
@@ -114,7 +122,7 @@ function visitFolds(view: EditorView): boolean {
       fireEvent.keyDown(view.contentDOM, { key });
     }
   act(() => view.dispatch({ selection: { anchor: 0 } }));
-  while (hiddenFolds(view.state).length) press("펴기");
+  unfold();
   return true;
 }
 

@@ -99,7 +99,9 @@ export function foldOf(state: EditorState, node: SyntaxNode, ifClosed = false): 
 }
 
 /** Whether the top-level block has a button to fold it: something stands under it. */
-export function canFold(doc: Text, node: SyntaxNode): boolean {
+export function canFold(state: EditorState, node: SyntaxNode): boolean {
+  const { doc } = state;
+  if (node.from < (state.field(front, false) ?? frontEnd(doc))) return false;
   if (node.name === "Blockquote") {
     const { text, to } = doc.lineAt(node.from);
     return !!signOf(text) && span(doc, node).to > to;
@@ -119,7 +121,8 @@ export function foldAt(state: EditorState, pos: number): Fold | null {
 }
 
 /** Whether a fold has to be open for a selection: the cursor is in it, or one end of what is selected. */
-export function holds({ from, to }: Fold, range: SelectionRange): boolean {
+export function holds({ from, to }: Fold, range: SelectionRange, search = false): boolean {
+  if (search && !range.empty) return range.from < to && from < range.to;
   const inside = (pos: number) => from < pos && pos < to;
   return range.empty ? from < range.head && range.head <= to : inside(range.from) || inside(range.to);
 }

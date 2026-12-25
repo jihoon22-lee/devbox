@@ -53,6 +53,18 @@ test.each([
   expect(body(quote)?.innerHTML).toBe(rest);
 });
 
+test("text directly before a link in a folded title keeps the link and the hidden body", () => {
+  const root = sanitizePreview('<blockquote><p>[!NOTE]- 참고<a href="b.md">문서</a><br>본문</p></blockquote>');
+  const link = root.querySelector("a");
+  dressCallouts(root);
+  const quote = root.querySelector("blockquote");
+  expect(title(quote)?.textContent).toBe("참고문서");
+  expect(title(quote)?.querySelector("a")).toBe(link);
+  expect(title(quote)?.querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
+  expect(body(quote)?.hidden).toBe(true);
+  expect(body(quote)?.textContent).toBe("본문");
+});
+
 test("one in another one is dressed as well", () => {
   const host = dressed("<blockquote><p>[!NOTE] 밖</p><blockquote><p>[!CAUTION] 안<br>글</p></blockquote></blockquote>");
   const [outer, inner] = host.querySelectorAll("blockquote");

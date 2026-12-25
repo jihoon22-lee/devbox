@@ -12,7 +12,7 @@ import {
 import { type Command, Decoration, type DecorationSet, type EditorView } from "@codemirror/view";
 import { whenQuiet } from "../../documents/composition";
 import { chevron } from "../icons";
-import { atEdge, enterAt, hiddenFolds } from "./blocks";
+import { atEdge, enterAt, firstEndingAt, hiddenAt, hiddenFolds } from "./blocks";
 import { settled } from "./caret";
 import { canFold, type Fold, foldAround, foldAt, folding, folds, setFold } from "./folds";
 import { filter, keys, on, plugin, SafeWidget } from "./guard";
@@ -72,14 +72,13 @@ const [folded, unfolded] = [button(true), button(false)];
 function buttonsIn(view: EditorView): Range<Decoration>[] {
   const { state } = view;
   const { doc } = state;
-  const hidden = new Set(hiddenFolds(state).map(({ at }) => at));
   const top = syntaxTree(state).topNode;
   const found = new Map<number, Range<Decoration>>();
   for (const { from, to } of view.visibleRanges)
     for (let node = top.childAfter(from); node && node.from <= to; node = node.nextSibling) {
-      if (!canFold(doc, node)) continue;
+      if (!canFold(state, node)) continue;
       const line = doc.lineAt(node.from);
-      found.set(line.from, (hidden.has(line.from) ? folded : unfolded).range(line.to));
+      found.set(line.from, (hiddenAt(state, line.from)?.at === line.from ? folded : unfolded).range(line.to));
     }
   return [...found.values()];
 }
@@ -103,11 +102,15 @@ const buttons = plugin(
 );
 
 /** What is hidden behind the line that `pos` is on, up to where the line is seen to end. */
-const behind = (state: EditorState, pos: number) => hiddenFolds(state).find(({ at, from }) => at <= pos && pos <= from);
+const behind = (state: EditorState, pos: number) => {
+  const fold = hiddenAt(state, pos);
+  return fold && pos <= fold.from ? fold : undefined;
+};
 /** What is hidden right above the line that `pos` is on. */
 const above = (state: EditorState, pos: number) => {
   const { from } = state.doc.lineAt(pos);
-  return hiddenFolds(state).find(({ to }) => to === from - 1);
+  const fold = hiddenAt(state, from - 1);
+  return fold?.to === from - 1 ? fold : undefined;
 };
 
 const cursor = EditorSelection.cursor;
@@ -201,7 +204,11 @@ function deleting(tr: Transaction, hidden: readonly Fold[]) {
   if (!alone || !tr.isUserEvent("delete") || tr.isUserEvent("delete.block")) return tr;
   const met = new Set<Fold>();
   tr.changes.iterChangedRanges((from, to) => {
-    for (const fold of hidden) if (to > fold.from && from <= fold.to) met.add(fold);
+    for (let index = firstEndingAt(hidden, from); index < hidden.length; index++) {
+      const fold = hidden[index]!;
+      if (to <= fold.from) break;
+      met.add(fold);
+    }
   });
   return met.size ? { effects: [...met].map(({ at }) => setFold.of({ at, closed: false })) } : tr;
 }
@@ -209,21 +216,19 @@ function deleting(tr: Transaction, hidden: readonly Fold[]) {
 /** No cursor stands at the end of hidden text: what is typed there would not be seen. */
 function seen(range: SelectionRange, hidden: readonly Fold[], pointer: boolean): SelectionRange {
   const { from, to, empty, head } = range;
-  for (const fold of hidden) {
-    if (empty && head === fold.to) return EditorSelection.cursor(fold.from, -1);
-    // Three clicks select the line with its end, which is that of the hidden text.
-    if (!pointer || empty || (to !== fold.to && !(from === fold.at && to === fold.to + 1))) continue;
-    if (from >= fold.from) return EditorSelection.cursor(fold.from, -1);
-    return head === to ? EditorSelection.range(from, fold.from) : EditorSelection.range(fold.from, from);
-  }
-  return range;
+  if (!empty && !pointer) return range;
+  // Three clicks select the line with its end, which is that of the hidden text.
+  const fold = hidden[firstEndingAt(hidden, empty ? to : to - 1)];
+  if (!fold || (to !== fold.to && !(from === fold.at && to === fold.to + 1))) return range;
+  if (from >= fold.from) return EditorSelection.cursor(fold.from, -1);
+  return head === to ? EditorSelection.range(from, fold.from) : EditorSelection.range(fold.from, from);
 }
 
 const beside = filter((tr) => {
   const hidden = hiddenFolds(tr.startState);
   if (!hidden.length || tr.effects.some((effect) => effect.is(setFold))) return tr;
   if (tr.docChanged) return deleting(tr, hidden);
-  if (!tr.selection) return tr;
+  if (!tr.selection || tr.isUserEvent("select.place") || tr.isUserEvent("select.search")) return tr;
   const pointer = tr.isUserEvent("select.pointer");
   const { ranges, mainIndex } = tr.selection;
   const selection = EditorSelection.create(

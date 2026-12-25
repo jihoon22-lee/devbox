@@ -79,6 +79,52 @@ test("a place in folded text is unfolded, and any other leaves the cursor and th
   expect(hiddenFolds(view.state)).toEqual([]);
 });
 
+async function withFoldedHeadings() {
+  wire.docs.write(noteKey("a.md"), TEXT.trimEnd());
+  show("a.md", editLayer);
+  const content = await screen.findByRole("textbox", { name: "노트 편집기" });
+  await waitFor(() => expect(content).toHaveAttribute("aria-readonly", "false"));
+  const view = EditorView.findFromDOM(content)!;
+  act(() => void forceParsing(view, view.state.doc.length, 5000));
+  for (const at of [TEXT.indexOf("##"), 0])
+    act(() => view.dispatch(folding(view.state, foldAt(view.state, at)!, true)));
+  expect(hiddenFolds(view.state)).toMatchObject([{ at: 0, to: TEXT.length - 1 }]);
+  return view;
+}
+
+test("a requested place at the very end opens both folds", async () => {
+  const view = await withFoldedHeadings();
+  const at = TEXT.length - 1;
+  act(() => requestPlace("a.md", { at }));
+  await waitFor(() => expect(scrolled).toHaveBeenCalledWith(at, { y: "start" }));
+  expect(view.state.selection.main.toJSON()).toEqual({ anchor: at, head: at });
+  expect(hiddenFolds(view.state)).toEqual([]);
+  expect(view.state.doc.toString()).toBe(TEXT.trimEnd());
+});
+
+test("only the latest pending place moves the cursor after the syllable ends", async () => {
+  const view = await withFoldedHeadings();
+  const event = (name: string, data: string) =>
+    act(() => void view.contentDOM.dispatchEvent(new CompositionEvent(name, { bubbles: true, data })));
+  event("compositionstart", "");
+  act(() => requestPlace("a.md", { at: TEXT.indexOf("본문") }));
+  expect(view.state.selection.main.toJSON()).toEqual({ anchor: 2, head: 2 });
+  act(() => requestPlace("a.md", { heading: "둘째" }));
+  act(() =>
+    view.dispatch({ changes: { from: 2, insert: "ㄱ" }, selection: { anchor: 3 }, userEvent: "input.type.compose" }),
+  );
+  act(() => view.dispatch({ changes: { from: 2, to: 3, insert: "가" }, userEvent: "input.type.compose" }));
+  expect(view.state.selection.main.toJSON()).toEqual({ anchor: 3, head: 3 });
+  expect(scrolled).not.toHaveBeenCalled();
+  event("compositionend", "가");
+  const at = TEXT.indexOf("##") + 1;
+  await waitFor(() => expect(scrolled).toHaveBeenCalledWith(at, { y: "start" }));
+  expect(scrolled).toHaveBeenCalledTimes(1);
+  expect(view.state.selection.main.toJSON()).toEqual({ anchor: at, head: at });
+  expect(hiddenFolds(view.state)).toMatchObject([{ at }]);
+  expect(view.state.doc.toString()).toBe(TEXT.trimEnd().replace("첫", "가첫"));
+});
+
 test("a heading that is not there is said and the note stays where it was", async () => {
   show();
   await waitFor(() => expect(useDocuments.getState().find(noteKey("a.md"))?.state).toBe("Clean"));

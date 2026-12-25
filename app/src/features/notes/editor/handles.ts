@@ -38,8 +38,14 @@ export function nearest(count: number, heightOf: (index: number) => number, y: n
 /** The boundaries of `among` that are seen. Of those in hidden text only the last one is, below the folded line. */
 export function seams(state: EditorState, among: readonly Unit[]): number[] {
   const hidden = hiddenFolds(state);
-  const covered = (unit?: Unit) => !!unit && hidden.some(({ from, to }) => from < unit.from && unit.from <= to);
-  return Array.from({ length: among.length + 1 }, (_, index) => index).filter((index) => !covered(among[index]));
+  const visible: number[] = [];
+  let next = 0;
+  for (const [index, unit] of among.entries()) {
+    while (next < hidden.length && hidden[next]!.to < unit.from) next++;
+    if (next === hidden.length || unit.from <= hidden[next]!.from) visible.push(index);
+  }
+  visible.push(among.length);
+  return visible;
 }
 
 const SVG = "http://www.w3.org/2000/svg";

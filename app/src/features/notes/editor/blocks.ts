@@ -87,6 +87,9 @@ interface Screen {
    */
   closed: readonly Fold[];
   hidden: readonly Fold[];
+  /** Closed folds kept visible by the current selection, including nested ones. */
+  revealed: readonly Fold[];
+  search: boolean;
   folded: DecorationSet;
   /** What it was made from: the tree, the start of the last block that may be cut, the end of the front matter. */
   tree: ReturnType<typeof syntaxTree> | null;
@@ -100,6 +103,8 @@ const EMPTY: Screen = {
   parts: RangeSet.empty,
   closed: [],
   hidden: [],
+  revealed: [],
+  search: false,
   folded: Decoration.none,
   tree: null,
   known: 0,
@@ -119,7 +124,10 @@ class Fresh {
   readonly parts: Range<Part>[] = [];
   readonly closed = new Map<number, Fold>();
   readonly cuts: Span[] = [];
-  constructor(private readonly state: EditorState) {}
+  constructor(
+    private readonly state: EditorState,
+    private readonly checkFolds = true,
+  ) {}
 
   block(name: string, { from, to }: Span, node: SyntaxNode, shift: number) {
     const seen = new Block(this.state.doc, name, from, to, node, shift);
@@ -135,14 +143,15 @@ class Fresh {
   node(node: SyntaxNode) {
     const lines = span(this.state.doc, node);
     this.block(node.name, lines, node, lines.from);
-    this.fold(node);
+    if (this.checkFolds) this.fold(node);
   }
   fold(node: SyntaxNode) {
     const fold = foldOf(this.state, node, true);
     if (fold) this.closed.set(fold.at, fold);
   }
-  has(at: number) {
-    return this.cuts.some(({ from, to }) => from <= at && at < to);
+  has(at: number, through = at) {
+    const cut = this.cuts[firstEndingAt(this.cuts, at + 1)];
+    return !!cut && cut.from <= through;
   }
 }
 
@@ -218,16 +227,56 @@ function draw(fresh: Fresh, state: EditorState, made: Screen, spans: Span[], sam
   }
 }
 
-/** Which of the folds that are closed are hidden. */
-function hiddenOf(closed: readonly Fold[], { ranges }: EditorSelection): Fold[] {
-  let until = -1;
-  return closed.filter((fold) => {
-    if (fold.to === fold.from || fold.at <= until || ranges.some((range) => holds(fold, range))) return false;
-    until = fold.to;
-    return true;
-  });
+/** First interval ending at or after pos. Hidden folds and redraw spans are disjoint and in order. */
+export function firstEndingAt(intervals: readonly Span[], pos: number): number {
+  let low = 0;
+  let high = intervals.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (intervals[mid]!.to < pos) low = mid + 1;
+    else high = mid;
+  }
+  return low;
 }
-const foldedIn = (hidden: readonly Fold[]) => Decoration.set(hidden.map(({ from, to }) => hide.range(from, to)));
+
+/** For folds in order only the first selection ending past the visible line can open each fold. */
+function heldBy({ selection: { ranges }, search }: Screen) {
+  let next = 0;
+  return (fold: Fold) => {
+    while (next < ranges.length && ranges[next]!.to <= fold.from) next++;
+    return next < ranges.length && holds(fold, ranges[next]!, search);
+  };
+}
+
+function visibility(closed: readonly Fold[], made: Screen, before?: Screen) {
+  const held = heldBy(made);
+  if (before && before.closed === closed && before.revealed.every(held)) {
+    const { hidden, revealed, folded } = before;
+    const enters = made.selection.ranges.some((range) => {
+      // A search opens everything it crosses. Other selections open only at their ends.
+      const first = hidden[firstEndingAt(hidden, range.from + (range.empty ? 0 : 1))];
+      if (first && holds(first, range, made.search)) return true;
+      if (range.empty || made.search) return false;
+      const last = hidden[firstEndingAt(hidden, range.to)];
+      return last && holds(last, range);
+    });
+    if (!enters) return { hidden, revealed, folded };
+  }
+  const opens = heldBy(made);
+  const hidden: Fold[] = [];
+  const revealed: Fold[] = [];
+  let until = -1;
+  for (const fold of closed) {
+    if (fold.to === fold.from || fold.at <= until) continue;
+    if (opens(fold)) revealed.push(fold);
+    else {
+      hidden.push(fold);
+      until = fold.to;
+    }
+  }
+  const folded = Decoration.set(hidden.map(({ from, to }) => hide.range(from, to)));
+  return { hidden, revealed, folded };
+}
 
 /** What a state is drawn from. */
 function basis(state: EditorState): Screen {
@@ -241,15 +290,13 @@ function create(state: EditorState): Screen {
   const fresh = new Fresh(state);
   draw(fresh, state, made, [{ from: 0, to: state.doc.length }], () => false);
   const closed = [...fresh.closed.values()];
-  const hidden = hiddenOf(closed, state.selection);
   return {
     ...made,
     drawn: Decoration.set(fresh.drawn, true),
     whole: Decoration.set(fresh.drawn.filter(replaces), true),
     parts: RangeSet.of(fresh.parts, true),
     closed,
-    hidden,
-    folded: foldedIn(hidden),
+    ...visibility(closed, made),
   };
 }
 
@@ -279,20 +326,24 @@ function closedAfter(value: Screen, made: Screen, tr: Transaction, fresh: Fresh)
   const { state, changes } = tr;
   const { doc } = state;
   const { closed } = fresh;
-  const opened = tr.effects.filter((effect) => effect.is(setFold) && !effect.value.closed).map(({ value }) => value.at);
+  const opened = new Set(
+    tr.effects.filter((effect) => effect.is(setFold) && !effect.value.closed).map(({ value }) => value.at),
+  );
   for (const fold of value.closed) {
     const at = tr.docChanged ? changes.mapPos(fold.at, 1, MapMode.TrackAfter) : fold.at;
-    if (at === null || opened.includes(at) || doc.lineAt(at).from !== at) continue;
-    const is = { ...fold, at, from: doc.lineAt(at).to, to: doc.lineAt(changes.mapPos(fold.to, 1)).to };
+    if (at === null || opened.has(at)) continue;
+    let is = fold;
+    if (tr.docChanged) {
+      const line = doc.lineAt(at);
+      if (line.from !== at) continue;
+      is = { ...fold, at, from: line.to, to: doc.lineAt(changes.mapPos(fold.to, 1)).to };
+    }
     if (at < made.known) {
       const own = closed.get(at);
       if (!own && !fresh.has(at)) {
         // One that ends where the parser has come to may end elsewhere by now, and one with nothing to hide
         // tells no end.
-        const touched =
-          is.to === is.from ||
-          is.to + 1 >= made.known ||
-          fresh.cuts.some(({ from, to }) => from <= is.to + 1 && to > at);
+        const touched = is.to === is.from || is.to + 1 >= made.known || fresh.has(at, is.to + 1);
         const node = touched ? made.tree?.topNode.childAfter(at) : null;
         if (node) fresh.fold(node);
         else closed.set(at, is);
@@ -314,7 +365,11 @@ function update(value: Screen, tr: Transaction): Screen {
   const made = basis(state);
   const { known, body, selection } = made;
   const set = tr.effects.filter((effect) => effect.is(setFold));
-  const same = !tr.docChanged && !set.length && made.tree === value.tree && selection.eq(value.selection);
+  made.search = tr.selection
+    ? tr.isUserEvent("select.search")
+    : !tr.docChanged && !set.length && value.search && selection.eq(value.selection);
+  const checkFolds = tr.docChanged || !!set.length || made.tree !== value.tree;
+  const same = !checkFolds && made.search === value.search && selection.eq(value.selection);
   if (same && state.field(placed) === startState.field(placed, false)) return value;
 
   const changed: Span[] = [];
@@ -328,7 +383,7 @@ function update(value: Screen, tr: Transaction): Screen {
   const end = changes.mapPos(value.body, -1);
   if (body !== end) spans.push({ from: 0, to: Math.max(body, end) });
 
-  const fresh = new Fresh(state);
+  const fresh = new Fresh(state, checkFolds);
   let back: ChangeDesc | undefined;
   draw(fresh, state, made, merged(spans), (node) => {
     const from = tr.docChanged ? (back ??= changes.invertedDesc).mapPos(node.from, 1) : node.from;
@@ -355,16 +410,15 @@ function update(value: Screen, tr: Transaction): Screen {
   }
   const stays = (from: number, to: number, value: Decoration) =>
     !fresh.has(from) && !(opened.has(from) && replaces({ from, to, value } as Range<Decoration>));
-  const closed = value.closed.length || fresh.closed.size ? closedAfter(value, made, tr, fresh) : value.closed;
-  const hidden = closed.length ? hiddenOf(closed, selection) : closed;
+  const closed =
+    checkFolds && (value.closed.length || fresh.closed.size) ? closedAfter(value, made, tr, fresh) : value.closed;
   return {
     ...made,
     drawn: value.drawn.map(changes).update({ ...bounds, filter: stays, add: fresh.drawn, sort: true }),
     whole: value.whole.map(changes).update({ ...bounds, filter: stays, add: fresh.drawn.filter(replaces), sort: true }),
     parts: carried.update({ ...bounds, filter: (from) => !fresh.has(from), add: fresh.parts, sort: true }),
     closed,
-    hidden,
-    folded: hidden.length ? foldedIn(hidden) : Decoration.none,
+    ...visibility(closed, made, value),
   };
 }
 
@@ -380,6 +434,13 @@ const screen = field<Screen>({
 /** The folds that hide something now, none of them in another one. */
 export const hiddenFolds = (state: EditorState): readonly Fold[] => state.field(screen, false)?.hidden ?? [];
 
+/** The hidden interval at a position, including its visible heading or callout title. */
+export function hiddenAt(state: EditorState, pos: number): Fold | undefined {
+  const hidden = hiddenFolds(state);
+  const fold = hidden[firstEndingAt(hidden, pos)];
+  return fold && fold.at <= pos ? fold : undefined;
+}
+
 /** What has to be unfolded for the line that begins at `at` to be seen, and to show what is under it. */
 export const foldsOver = (state: EditorState, at: number): Fold[] =>
   (state.field(screen, false)?.closed ?? []).filter((fold) => fold.at === at || (fold.from < at && at <= fold.to));
@@ -392,7 +453,8 @@ export function drawnAt(state: EditorState, pos: number): Span | null {
     return false;
   });
   const at = found as Span | null;
-  return at && hiddenFolds(state).some(({ from, to }) => from < at.from && at.to <= to) ? null : at;
+  const fold = at && hiddenAt(state, at.from);
+  return at && fold && fold.from < at.from && at.to <= fold.to ? null : at;
 }
 
 /** Whether the cursor is in the last row of its line, or the first one, up to `end`. */

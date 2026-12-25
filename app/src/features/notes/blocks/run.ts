@@ -3,7 +3,7 @@ import type { EditorState, Line, StateEffect, TransactionSpec } from "@codemirro
 import { EditorView } from "@codemirror/view";
 import type { MenuItem } from "../../../ui";
 import { composing, heldSinceComposing } from "../../documents/composition";
-import { foldsOver, hiddenFolds } from "../editor/blocks";
+import { foldsOver, hiddenAt } from "../editor/blocks";
 import { foldAt, folding, setFold } from "../editor/folds";
 import { noteHost } from "../editor/guard";
 import type { SyntaxNode } from "../markdown/language";
@@ -140,7 +140,7 @@ export function blockItems(view: EditorView, unit: Unit): MenuItem[] {
     return spec ? { spec } : { refused: "still" };
   };
   const fold = unit.item ? null : foldAt(state, unit.from);
-  const hides = hiddenFolds(state).some(({ at }) => at === unit.from);
+  const hides = hiddenAt(state, unit.from)?.at === unit.from;
   const foldItem: MenuItem = {
     label: hides ? "펴기" : "접기",
     shortcut: ["Ctrl", "Shift", hides ? "]" : "["],

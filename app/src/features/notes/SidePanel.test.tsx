@@ -12,6 +12,11 @@ import { SidePanel } from "./SidePanel";
 import { holdNote, NotesWire } from "./test-wire";
 import { headingNow } from "./useOutline";
 
+Object.defineProperties(Range.prototype, {
+  getClientRects: { configurable: true, value: () => [] },
+  getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
+});
+
 const TEXT = "# 첫째\n\n## 준비\n\n가\n\n## 준비\n\n나\n";
 let wire: NotesWire;
 let editor: EditorView;

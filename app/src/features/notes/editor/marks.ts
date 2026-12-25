@@ -391,10 +391,16 @@ export function renewed(
   const line = quiet(view) ? undefined : state.doc.lineAt(state.selection.main.head);
   const read = syntaxTree(state).length;
   const known = read < Math.min(state.doc.length, view.viewport.to) ? read : state.doc.length + 1;
-  const stays = (from: number, to: number) => from >= known || (!!line && from <= line.to && to >= line.from);
+  const composingLine = (from: number, to: number) => !!line && from <= line.to && to >= line.from;
   return drawn.map(changes).update({
-    filter: stays,
-    add: make(line).filter(({ from, to }) => !stays(from, to)),
+    filter(from, to, value) {
+      if (composingLine(from, to)) return true;
+      if (from < known) return false;
+      if (!(value.spec.widget instanceof Callout)) return true;
+      const title = state.doc.lineAt(from);
+      return !touches(state, title.from, title.to);
+    },
+    add: make(line).filter(({ from, to }) => from < known && !composingLine(from, to)),
     sort: true,
   });
 }

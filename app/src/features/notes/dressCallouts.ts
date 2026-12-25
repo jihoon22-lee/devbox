@@ -37,7 +37,7 @@ function dress(quote: HTMLElement): void {
   if (!found) return;
   // `[!NOTE]**글**`: a blank is missing.
   const next = text.nextSibling;
-  if (line === text.data && next && !(next instanceof HTMLBRElement) && !/[ \t]$/.test(line)) return;
+  if (!found.title && line === text.data && next && !(next instanceof HTMLBRElement) && !/[ \t]$/.test(line)) return;
 
   const { ownerDocument: page } = quote;
   const { label, tone, icon: name } = calloutKind(found.word);

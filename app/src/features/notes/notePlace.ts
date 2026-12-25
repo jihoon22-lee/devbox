@@ -1,8 +1,10 @@
+import type { EditorView } from "@codemirror/view";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { create } from "zustand";
 import { findPane } from "../../workbench/layout";
 import { useWorkbench } from "../../workbench/store";
 import { targetKey } from "../../workbench/target";
+import { whenQuiet } from "../documents/composition";
 import { noteTarget } from "./notePaths";
 
 /** "This place of this note": a heading by name, or a position in the note's text. */
@@ -38,15 +40,25 @@ useWorkbench.subscribe(({ layout }, before) => {
   }
 });
 
-export function usePlace(path: string, ready: boolean, go: (place: Place) => void): void {
+export function usePlace(path: string, ready: boolean, go: (place: Place) => void, view: EditorView | null): void {
   const place = usePlaces((state) => state.places[path]);
   const latest = useRef(go);
   useLayoutEffect(() => {
     latest.current = go;
   });
   useEffect(() => {
-    if (!ready || !place || usePlaces.getState().places[path] !== place) return;
-    put(path, undefined);
-    latest.current(place);
-  }, [path, ready, place]);
+    if (!ready || !place || !view) return;
+    const current = () => usePlaces.getState().places[path] === place;
+    return whenQuiet(
+      view,
+      () => {
+        if (!current()) return;
+        put(path, undefined);
+        latest.current(place);
+      },
+      () => {
+        if (current()) forgetPlace(path);
+      },
+    );
+  }, [path, ready, place, view]);
 }
