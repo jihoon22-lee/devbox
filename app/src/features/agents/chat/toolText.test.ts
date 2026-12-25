@@ -64,6 +64,22 @@ test.each<[string, string | null | undefined, string | undefined]>([
   expect(text.permission(conversation("c", { tool, reported }))).toBe(BASE);
 });
 
+/** The start window's choice is one too: it is kept as `chosen` and the tool opens with it. */
+test.each<[string, string | undefined, string | undefined, string | undefined]>([
+  ["nothing chosen", undefined, undefined, "omp 설정대로 묻지 않고 실행합니다."],
+  ["chosen here", "yolo", "yolo", undefined],
+  ["taken back, and omp still runs with it", undefined, "yolo", undefined],
+  ["another one chosen, and omp not opened with it yet", "always-ask", "yolo", undefined],
+])("omp runs without asking, %s", (_name, chosen, carried, asConfigured) => {
+  const state = {
+    tool: "omp",
+    reported: { permission: { value: "yolo", detail: "yolo" } },
+    chosen: chosen ? { permission: chosen } : {},
+    carried: carried ? { permission: carried } : {},
+  };
+  expect(toolText("omp").asConfigured(conversation("c", state))).toBe(asConfigured);
+});
+
 test("an instruction that may have arrived cannot be looked for in their records", () => {
   const [opencode, antigravity] = [toolText("opencode"), toolText("antigravity")];
   expect([opencode.history, antigravity.history]).toEqual([false, false]);
