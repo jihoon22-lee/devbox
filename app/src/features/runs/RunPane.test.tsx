@@ -298,7 +298,7 @@ test("a personal run's pane has its name, its past runs and the pin of the perso
   expect(useToasts.getState().items).toEqual([]);
 });
 
-test("a file link of a personal run asks with that run, and says why a file is not opened here", async () => {
+test("review offers external editors directly for a personal run without projects", async () => {
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(320);
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(900);
   const wire = new RunWire();
@@ -307,6 +307,8 @@ test("a file link of a personal run asks with that run, and says why a file is n
   await open(wire, "mine");
   await waitFor(() => expect(wire.requests("logs.open")).toHaveLength(1));
   await act(async () => {});
+  expect(pane().getByRole("combobox", { name: "파일 위치 열기" })).toHaveValue("vscode");
+  expect(pane().queryByRole("option", { name: "Devbox 코드 편집기" })).toBeNull();
   const source = { kind: "run", runId: "mine" };
   const line = { src: source, ts: "2026-01-01T00:00:00Z", stream: "stderr", text: "at src/a.ts:3:1" };
   act(() => {
@@ -320,7 +322,7 @@ test("a file link of a personal run asks with that run, and says why a file is n
     wire.reply("observe.resolve_location", { path: "/home/me/tools/src/a.ts", line: 3, column: 1 }),
   );
   expect(await pane().findByRole("alert")).toHaveTextContent(
-    "파일 위치를 열지 못했습니다. 프로젝트 밖의 파일입니다. 외부 편집기로 열어 주세요.",
+    "파일 위치를 열지 못했습니다. 파일 위치는 Windows 앱에서 외부 편집기로 열 수 있습니다.",
   );
   vi.restoreAllMocks();
 });

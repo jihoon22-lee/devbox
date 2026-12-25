@@ -28,13 +28,19 @@ import s from "./RunsPage.module.css";
  * panel. `owner` is whose list a pin goes to; `null` while that could not be read. `shared` is what the
  * `personal` list is called: everything and unlinked work show it too.
  */
-export function useLogActions(owner: PinOwner | null | undefined, shared = "전체·미연결") {
+export function useLogActions(owner: PinOwner | null | undefined, shared = "전체·미연결", cwd?: string | null) {
   const client = useRpc();
-  const [editor, setEditor] = useKept<LogEditorTarget>("editor", "devbox");
+  const [choice, setEditor] = useKept<LogEditorTarget>("editor", "devbox");
+  const projects = useProjectList();
+  const hasCodeEditor =
+    cwd === undefined ||
+    owner !== "personal" ||
+    !projects.data ||
+    projects.data.items.some(({ path }) => !cwd || path === cwd || cwd.startsWith(`${path.replace(/\/$/, "")}/`));
+  const editor = !hasCodeEditor && choice === "devbox" ? "vscode" : choice;
   const openLocation = useLogLocationOpener(client, editor, (key, { line, column = 1 }) => {
     openFile(key, { location: { line, column } });
   });
-  const projects = useProjectList();
   const pin = (sources: LogSource[]) => {
     const toast = (title: string) => useToasts.getState().push({ tone: "info", title });
     if (!owner) return toast("이 컨테이너가 어느 프로젝트의 것인지 아직 알 수 없습니다.");
@@ -47,6 +53,7 @@ export function useLogActions(owner: PinOwner | null | undefined, shared = "전�
   };
   return {
     editor,
+    hasCodeEditor,
     setEditor,
     openLocation,
     pin: owner === undefined ? undefined : pin,
@@ -66,7 +73,7 @@ export function RunPane({ id }: { id: string }) {
   if (run && owner && (!origin || ownerKey(origin.owner) !== ownerKey(owner) || origin.defId !== run.defId))
     setOrigin({ owner, defId: run.defId });
   useTopicInvalidation("runtime.changed", [["runtime.get", { runId: id }]]);
-  const log = useLogActions(origin && ownerKey(origin.owner), "개인");
+  const log = useLogActions(origin && ownerKey(origin.owner), "개인", detail.data?.cwd ?? null);
   const [shown, setShown] = useState<LogSource[]>([]);
   // Only this run's log alone has a single folder; the ID keeps the last run's report from counting.
   const [only, ...others] = shown;
@@ -97,7 +104,7 @@ export function RunPane({ id }: { id: string }) {
         run={run}
         cwd={run && detail.data?.cwd}
         externalEditor={log.editor}
-        hasCodeEditor
+        hasCodeEditor={log.hasCodeEditor}
         onPickRun={pickRun}
         onEditorChange={log.setEditor}
         onOpenAgent={log.openAgent}
