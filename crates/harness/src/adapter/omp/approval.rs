@@ -264,18 +264,82 @@ fn cut(ask: &ChatAsk) -> bool {
     matches!(body, ChatItemBody::Request(request) if !request.complete)
 }
 
+/// Compare the title with the start before hiding any repeated arguments.
+fn consistent(tool: &str, args: &Map<String, Value>, title: &str) -> bool {
+    let mut lines = title.split('\n').skip(1).skip_while(|line| of_omp(line));
+    let Some(first) = lines.next() else {
+        return true;
+    };
+    let agrees = |key: &str, shown: &str| {
+        let Some(value) = args.get(key).and_then(Value::as_str) else {
+            return false;
+        };
+        if elided(shown) {
+            let prefix = shown.split_once("[…").map_or(shown, |(start, _)| start);
+            value.starts_with(prefix)
+        } else {
+            value == shown
+        }
+    };
+    match tool {
+        "bash" => {
+            let Some(start) = first.strip_prefix("Command: ") else {
+                return false;
+            };
+            agrees(
+                "command",
+                &std::iter::once(start)
+                    .chain(lines)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        }
+        "edit" if first.starts_with("File: ") => {
+            let path = first.trim_start_matches("File: ");
+            agrees("path", path)
+                || args
+                    .get("input")
+                    .and_then(Value::as_str)
+                    .is_some_and(|input| {
+                        input
+                            .lines()
+                            .any(|line| line.strip_prefix("@@:open ") == Some(path))
+                    })
+        }
+        "eval" if first.starts_with("Language: ") => {
+            lines.next() == Some("Code:") && agrees("code", &lines.collect::<Vec<_>>().join("\n"))
+        }
+        "read" if first.starts_with("Path: ") => agrees("path", &first["Path: ".len()..]),
+        "write" => {
+            let Some(path) = first.strip_prefix("Path: ") else {
+                return false;
+            };
+            agrees("path", path)
+                && (lines.next() != Some("Content:")
+                    || agrees("content", &lines.collect::<Vec<_>>().join("\n")))
+        }
+        _ if first == "Arguments:" => {
+            let body = lines.collect::<Vec<_>>().join("\n");
+            elided(&body)
+                || serde_json::from_str::<Map<String, Value>>(&body)
+                    .is_ok_and(|shown| shown == *args)
+        }
+        _ => true,
+    }
+}
+
 /// The card of an approval. What it does not show cannot be allowed.
-pub(super) fn card(asked: &Asked, talk: &Talk, jobs: &Jobs) -> Card {
-    let card = written_card(asked, talk, jobs, true);
+pub(super) fn card(asked: &Asked, talk: &Talk, jobs: &Jobs, mode: Option<&str>) -> Card {
+    let card = written_card(asked, talk, jobs, mode, true);
     // A card that is cut hides a part, so it is written again as one that cannot allow.
     if card.complete && cut(&card.ask) {
-        return written_card(asked, talk, jobs, false);
+        return written_card(asked, talk, jobs, mode, false);
     }
     card
 }
 
 /// `fits` is false for a card that is known to be cut.
-fn written_card(asked: &Asked, talk: &Talk, jobs: &Jobs, fits: bool) -> Card {
+fn written_card(asked: &Asked, talk: &Talk, jobs: &Jobs, mode: Option<&str>, fits: bool) -> Card {
     let head = asked.title.lines().next().unwrap_or_default();
     let titled = head.strip_prefix(ASKS).unwrap_or(head);
     let inner = !asked.parent_tool_call_id.is_empty();
@@ -284,13 +348,21 @@ fn written_card(asked: &Asked, talk: &Talk, jobs: &Jobs, fits: bool) -> Card {
     } else {
         &asked.tool_call_id
     });
-    let call = talk.calls.get(&id).or_else(|| jobs.call(&id));
+    let call = if inner {
+        talk.calls.get(&id).or_else(|| jobs.call(&id))
+    } else {
+        talk.turn.as_ref().and_then(|turn| {
+            talk.calls
+                .get(&id)
+                .filter(|call| call.turn.as_ref() == Some(&turn.id))
+        })
+    };
     // The call made inside another has no line of its own.
-    let own = call.filter(|_| !inner);
+    let own = call.filter(|call| !inner && !call.cut && call.name == titled);
     let tool = own.map_or(titled, |call| &call.name);
     let args: Option<Map<String, Value>> = own
-        .filter(|call| !call.cut)
-        .and_then(|call| serde_json::from_str(&call.input).ok());
+        .and_then(|call| serde_json::from_str(&call.input).ok())
+        .filter(|args| consistent(tool, args, &asked.title));
     let shown = match &args {
         Some(args) => drawn(tool, args, talk.folder()),
         None => {
@@ -310,10 +382,14 @@ fn written_card(asked: &Asked, talk: &Talk, jobs: &Jobs, fits: bool) -> Card {
         listed.then(|| option.to_owned())
     };
     let kept = format!("Approve {tool} for this session");
-    let once = offered("Approve Once")
-        .or_else(|| offered("Approve"))
-        .filter(|_| complete);
-    let chat = offered(&kept).filter(|_| complete);
+    let known = matches!(mode, Some("always-ask" | "write" | "always-ask-cached"));
+    let cached = mode == Some("always-ask-cached");
+    let explicit = offered("Approve Once");
+    let directory = offered("Approve").filter(|_| complete && cached && explicit.is_none());
+    let once = explicit
+        .or_else(|| offered("Approve").filter(|_| !cached))
+        .filter(|_| complete && known);
+    let chat = offered(&kept).filter(|_| complete && known && directory.is_none());
     let answers = [
         once.as_ref().map(|_| ChatChoice::AllowOnce),
         chat.as_ref().map(|_| ChatChoice::AllowChat),
@@ -396,6 +472,7 @@ fn written_card(asked: &Asked, talk: &Talk, jobs: &Jobs, fits: bool) -> Card {
         reply: Reply::Approval {
             call: own.map_or_else(String::new, |_| id.clone()),
             kept: allowance(tool, tier),
+            directory,
             once,
             chat,
             refuse: offered("Deny"),
@@ -412,6 +489,7 @@ impl Session {
             talk,
             jobs,
             asking,
+            open,
             ..
         } = &mut self.0;
         if asked.method == "cancel" {
@@ -421,11 +499,21 @@ impl Session {
         let approval = asked.method == "select" && asked.approval && !asked.tool_call_id.is_empty();
         dialogs.asked(step, pipe, talk, asked, |asked, talk| {
             if approval {
-                Some(card(asked, talk, jobs))
+                let certain = !open.unsure && !super::launch::overridden(open.trust, &open.shown);
+                let mode =
+                    certain.then_some(open.settings.permission.as_deref().unwrap_or("always-ask"));
+                Some(card(asked, talk, jobs, mode))
             } else if asked.method == "form" {
                 Some(form::card(asked, !asking.is_empty()))
             } else {
-                dialogs::card(asked)
+                let mut card = dialogs::card(asked)?;
+                if asked.secret
+                    && matches!(asked.method.as_str(), "editor" | "input")
+                    && let ChatAsk::Question { text, .. } = &mut card.ask
+                {
+                    form::warn(text);
+                }
+                Some(card)
             }
         });
         if approval {

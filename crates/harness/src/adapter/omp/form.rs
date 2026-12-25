@@ -517,7 +517,19 @@ fn asked_by(card: &Deck) -> (ChatField, String) {
 /// The card of a form. `of_ask`: it is the tool `ask` that asks, whose form omp stops the whole
 /// answer for when it is cancelled.
 pub(super) fn card(asked: &Asked, of_ask: bool) -> Card {
-    let (mut text, fields, hidden) = Form::new(pieces(&asked.html)).read();
+    let (mut text, mut fields, hidden) = Form::new(pieces(&asked.html)).read();
+    let mut sensitive = false;
+    for (field, _) in &mut fields {
+        if field.secret || (asked.secret && (field.kind == FieldKind::Text || field.other)) {
+            sensitive = true;
+            field.secret = true;
+            field.multiline = false;
+            field.preset.clear();
+        }
+    }
+    if sensitive {
+        warn(&mut text);
+    }
     let cut = asked.html.ends_with(ELIDED);
     let complete = !(asked.unread || cut || hidden || fields.is_empty());
     if !complete {
@@ -547,4 +559,10 @@ pub(super) fn card(asked: &Asked, of_ask: bool) -> Card {
         about: None,
         loose: false,
     }
+}
+
+pub(super) fn warn(text: &mut String) {
+    *text = format!("omp가 비밀번호 칸에 적은 답을 모델에 보냅니다.\n{text}")
+        .trim_end()
+        .to_owned();
 }

@@ -2,6 +2,7 @@
 
 mod kept;
 mod paths;
+mod review;
 mod said;
 mod shortened;
 
@@ -363,6 +364,7 @@ fn opened(mode: Option<&str>) -> Drive {
     open.settings.permission = mode.map(Into::into);
     let mut drive = Drive::ready(open);
     drive.told(state(FRESH));
+    fed(&mut drive, json!({"type":"agent_start"}));
     drive
 }
 

@@ -12,7 +12,7 @@ use crate::model::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// The one field of a card.
 const FIELD: &str = "value";
@@ -45,6 +45,8 @@ pub enum Reply {
         /// Under what an allowance for the conversation is noted.
         #[serde(default)]
         kept: String,
+        #[serde(default)]
+        directory: Option<String>,
         once: Option<String>,
         chat: Option<String>,
         refuse: Option<String>,
@@ -59,10 +61,22 @@ pub enum Reply {
 impl Reply {
     /// What an answer to an approval comes to: what is not offered refuses.
     pub fn picks(&self, answer: &ChatAnswer) -> ChatChoice {
-        let Reply::Approval { once, chat, .. } = self else {
+        let Reply::Approval {
+            once,
+            chat,
+            directory,
+            ..
+        } = self
+        else {
             return ChatChoice::Refuse;
         };
         match answer {
+            ChatAnswer::Fields { fields }
+                if directory.is_some()
+                    && matches!(&fields[..],[field] if field.name == crate::model::OPTION && field.values == ["directory"]) =>
+            {
+                ChatChoice::Accept
+            }
             ChatAnswer::Choice {
                 choice: ChatChoice::AllowOnce,
             } if once.is_some() => ChatChoice::AllowOnce,
@@ -76,7 +90,15 @@ impl Reply {
     /// Takes away what a card that lost something on its way can no longer allow.
     fn narrow(&mut self, request: &ChatRequest) {
         match self {
-            Reply::Approval { once, chat, .. } => {
+            Reply::Approval {
+                once,
+                chat,
+                directory,
+                ..
+            } => {
+                if request.options.is_empty() {
+                    *directory = None;
+                }
                 if !request.answers.contains(&ChatChoice::AllowOnce) {
                     *once = None;
                 }
@@ -191,10 +213,15 @@ pub fn card(asked: &Asked) -> Option<Card> {
                 let plain = text.replace("\r\n", "\n");
                 visible(&plain) != plain
             };
-            complete &= !asked.prefill.as_ref().is_some_and(hidden);
+            complete &= asked.secret || !asked.prefill.as_ref().is_some_and(hidden);
             let filled = ChatField {
                 // Goes back to the tool as it is, like the value of an option.
-                preset: asked.prefill.iter().cloned().collect(),
+                preset: asked
+                    .prefill
+                    .iter()
+                    .filter(|_| !asked.secret)
+                    .cloned()
+                    .collect(),
                 multiline: !asked.secret,
                 ..field("답", FieldKind::Text)
             };
@@ -239,7 +266,7 @@ struct Dialog {
     /// The write of the user's last answer.
     answer: Option<u64>,
     /// In milliseconds. The tool goes on by itself after it and does not say so.
-    timeout: Option<u64>,
+    expires: Option<SystemTime>,
     reply: Reply,
 }
 
@@ -254,6 +281,8 @@ impl Dialog {
 #[serde(default)]
 pub struct Dialogs {
     open: BTreeMap<String, Dialog>,
+    // Preserve the first spelling for existing cards. Reuses have a separate namespace.
+    occurrences: BTreeMap<String, u64>,
 }
 
 fn cancelled(step: &mut Step, pipe: &mut Pipe, to: &str) {
@@ -291,6 +320,7 @@ impl Dialogs {
         if asked.id.is_empty() {
             return;
         }
+        self.withdrawn(step, &asked.id);
         let Some(card) = draw(asked, talk) else {
             cancelled(step, pipe, &asked.id);
             let method = visible(&asked.method);
@@ -303,7 +333,12 @@ impl Dialogs {
         if stopped && asked.parent_tool_call_id.is_empty() {
             return cancelled(step, pipe, &asked.id);
         }
-        let request = talk.request_id(&asked.id);
+        let mut request = talk.request_id(&asked.id);
+        let occurrence = self.occurrences.entry(request.clone()).or_default();
+        *occurrence += 1;
+        if *occurrence > 1 {
+            request = format!("r{occurrence}-{request}");
+        }
         let open_turn = talk.turn.as_ref().filter(|_| !card.loose);
         let turn = open_turn.map(|turn| turn.id.clone());
         let mut reply = card.reply;
@@ -312,7 +347,21 @@ impl Dialogs {
             about: card.about,
             ask: card.ask,
             answers: card.answers,
-            options: Vec::new(),
+            options: if matches!(
+                reply,
+                Reply::Approval {
+                    directory: Some(_),
+                    ..
+                }
+            ) {
+                vec![crate::model::ToolOption {
+                    value: "directory".into(),
+                    label: "허용 (이 폴더에서는 다시 묻지 않습니다)".into(),
+                    refuses: false,
+                }]
+            } else {
+                Vec::new()
+            },
             complete: card.complete,
             state: RequestState::Open,
         });
@@ -331,7 +380,11 @@ impl Dialogs {
             turn,
             found: None,
             answer: None,
-            timeout: asked.timeout,
+            expires: asked.timeout.map(|timeout| {
+                let now = SystemTime::now();
+                now.checked_add(Duration::from_millis(timeout.saturating_add(MARGIN)))
+                    .unwrap_or(now)
+            }),
             reply,
         };
         self.open.insert(request, dialog);
@@ -366,11 +419,16 @@ impl Dialogs {
             (Reply::Value, ChatAnswer::Choice { .. }) => json!({"cancelled": true}),
             (
                 reply @ Reply::Approval {
-                    once, chat, refuse, ..
+                    once,
+                    chat,
+                    directory,
+                    refuse,
+                    ..
                 },
                 answer,
             ) => {
                 let value = match reply.picks(answer) {
+                    ChatChoice::Accept => directory,
                     ChatChoice::AllowOnce => once,
                     ChatChoice::AllowChat => chat,
                     _ => refuse,
@@ -469,28 +527,28 @@ impl Dialogs {
     /// Closes the dialogs without a turn that would have closed by themselves.
     pub fn handled(&mut self, step: &mut Step) {
         self.close_where(step, |dialog| {
-            dialog.turn.is_none() && dialog.timeout.is_some()
+            dialog.turn.is_none() && dialog.expires.is_some()
         });
     }
 
     /// `Adapter::wake`: until the first of the timed dialogs has closed by itself.
     pub fn wait(&self) -> Option<Duration> {
-        let shortest = self
-            .open
-            .values()
-            .filter_map(|dialog| dialog.timeout)
-            .min()?;
-        Some(Duration::from_millis(shortest.saturating_add(MARGIN)))
+        let first = self.open.values().filter_map(|d| d.expires).min()?;
+        Some(first.duration_since(SystemTime::now()).unwrap_or_default())
+    }
+
+    pub fn expire(&mut self, step: &mut Step) {
+        let now = SystemTime::now();
+        self.close_where(step, |dialog| dialog.expires.is_some_and(|end| end <= now));
     }
 
     pub fn woke(&mut self, step: &mut Step) {
-        let Some(waited) = self.wait() else {
+        let Some(first) = self.open.values().filter_map(|d| d.expires).min() else {
             return;
         };
+        let until = first.max(SystemTime::now());
         self.close_where(step, |dialog| {
-            dialog
-                .timeout
-                .is_some_and(|timeout| Duration::from_millis(timeout) <= waited)
+            dialog.expires.is_some_and(|end| end <= until)
         });
     }
 }

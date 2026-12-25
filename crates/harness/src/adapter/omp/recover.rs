@@ -217,7 +217,7 @@ impl Session {
         if self.0.phase != Phase::Opened {
             return false;
         }
-        self.0.talk.handed.lost();
+        self.0.talk.gap();
         // What was running before the loss says nothing of what runs now.
         self.0.runs.running = false;
         self.0.runs.lossy = true;

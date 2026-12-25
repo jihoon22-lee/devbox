@@ -336,9 +336,9 @@ fn a_timed_dialog_closes_by_itself() {
         chat.asked(json!({"id": id, "method": "confirm", "title": "t", "timeout": timeout}));
     }
     chat.asked(json!({"id": "u3", "method": "confirm", "title": "t"}));
-    assert_eq!(chat.dialogs.wait(), Some(Duration::from_millis(2500)));
+    assert!(chat.dialogs.wait().expect("timer") <= Duration::from_millis(2500));
     assert_eq!(chat.woke(), [closed("u1")]);
-    assert_eq!(chat.dialogs.wait(), Some(Duration::from_millis(4000)));
+    assert!(chat.dialogs.wait().expect("timer") <= Duration::from_millis(4000));
     assert_eq!(chat.woke(), [closed("u2")]);
     assert_eq!(chat.dialogs.wait(), None);
 
@@ -406,4 +406,38 @@ fn a_plan_names_its_file() {
         "method": "select", "title": "Approve the plan?", "options": ["Yes", "No"],
         "planFilePath": "/w/plan\u{1b}.md"}));
     assert_eq!(text, "Approve the plan?\n계획 파일: /w/plan\\u{1b}.md");
+}
+
+#[test]
+fn review_secret_editor_drops_the_prefill() {
+    let (_, fields) =
+        fields_of(json!({"id":"u","method":"editor","secret":true,"prefill":"private"}));
+    assert!(fields[0].preset.is_empty());
+}
+
+#[test]
+fn review_repeated_ids_are_distinct_even_after_closing() {
+    let mut chat = Chat::new();
+    let ask = json!({"id":"u","method":"confirm"});
+    let first = request(&chat.asked(ask.clone())).id.clone();
+    chat.wrote("u");
+    let next = request(&chat.asked(ask.clone())).id.clone();
+    assert_ne!(first, next);
+    let again = chat.asked(ask);
+    assert_eq!(again.events[0], Event::RequestClosed { request: next });
+    assert!(
+        chat.answer("u", choice(ChatChoice::Accept))
+            .writes
+            .is_empty()
+    );
+}
+
+#[test]
+fn review_unrelated_input_does_not_restart_a_timeout() {
+    let mut chat = Chat::new();
+    chat.asked(json!({"id":"u","method":"confirm","timeout":100}));
+    let first = chat.dialogs.wait().expect("timer");
+    std::thread::sleep(Duration::from_millis(15));
+    chat.asked(json!({"id":"v","method":"notify","message":"hi"}));
+    assert!(chat.dialogs.wait().expect("timer") < first);
 }

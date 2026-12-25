@@ -88,7 +88,7 @@ fn html_becomes_fields() {
         ),
         (
             "<label for=p>Key</label><input id=p name=key type=password><input id=q type=checkbox name=quick><label for=q>Quick</label>",
-            "",
+            "omp가 비밀번호 칸에 적은 답을 모델에 보냅니다.",
             &[
                 "key: Text \"Key\" secret",
                 "quick: Many \"Quick\" [on \"예\"]",
@@ -487,7 +487,10 @@ fn each_form_is_read_as_recorded() {
     ];
     for (line, card) in &got {
         let (text, expected) = if *line < 100 {
-            ("Setup\nPick what to do.", &of_form[..])
+            (
+                "omp가 비밀번호 칸에 적은 답을 모델에 보냅니다.\nSetup\nPick what to do.",
+                &of_form[..],
+            )
         } else {
             ("And the second?\nMore text.", &of_deck[..])
         };
@@ -512,5 +515,21 @@ fn each_form_is_read_as_recorded() {
             json!({"c1": true, "c2": false}),
             json!({"c1": true, "c2": false, "c3": true}),
         ]
+    );
+}
+
+#[test]
+fn review_marked_secrets_never_leave_with_a_preset() {
+    let mut line = form("<input type=password name=p value=private><input name=t value=private>");
+    line["secret"] = true.into();
+    let (_, request) = asked(line);
+    let (text, fields) = read(&request);
+    assert_eq!(fields.len(), 2);
+    assert!(fields.iter().all(|f| f.secret && f.preset.is_empty()));
+    assert!(text.contains("모델"));
+    assert!(
+        !serde_json::to_string(&request)
+            .expect("encoded request")
+            .contains("private")
     );
 }

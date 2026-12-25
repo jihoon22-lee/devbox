@@ -147,6 +147,13 @@ impl Talk {
         self.folder = open.folder.clone();
     }
 
+    pub fn gap(&mut self) {
+        for call in self.calls.values_mut() {
+            call.cut = true;
+        }
+        self.handed.lost();
+    }
+
     pub fn folder(&self) -> &Path {
         &self.folder
     }
@@ -274,6 +281,7 @@ impl Talk {
     pub fn begin(&mut self, step: &mut Step, line: &ToolLine, draw: Draw) {
         self.accept_first(step);
         let id = short_id(&line.tool_call_id);
+        let duplicate = self.calls.contains_key(&id);
         if let Some(earlier) = self.calls.remove(&id) {
             step.events.push(Event::Closed {
                 key: earlier.key,
@@ -281,7 +289,8 @@ impl Talk {
             });
         }
         let (key, turn) = self.next_key();
-        let call = Call::started(step, line, &self.folder, draw, key, turn);
+        let mut call = Call::started(step, line, &self.folder, draw, key, turn.clone());
+        call.cut |= duplicate || turn.is_none();
         self.calls.insert(id, call);
     }
 
