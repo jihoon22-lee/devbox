@@ -48,6 +48,7 @@ pub(crate) struct NewTask {
     pub request: Option<(String, String)>,
     /// The chosen values of a conversation. `None` for a command-line task.
     pub chat: Option<ChosenSettings>,
+    pub once: Option<crate::chat::wire::TrustAnswer>,
 }
 
 pub(crate) struct NewBranch {
@@ -118,6 +119,7 @@ impl AgentsService {
             prompt,
             request,
             chat,
+            once,
         } = new;
         // Where the task works, unless it gets a work folder.
         let directory = match (&folder, &project) {
@@ -309,8 +311,9 @@ impl AgentsService {
                     let _entered = handle.enter();
                     background.spawn(async move {
                         let project = project.as_ref().map(|(project, config)| (project, config));
-                        if let Err(error) =
-                            svc.prepare(&task, &profile, tool.as_ref(), project).await
+                        if let Err(error) = svc
+                            .prepare(&task, &profile, tool.as_ref(), project, once)
+                            .await
                         {
                             // A conversation's error can name the work folder: the code alone.
                             if task.mode == AgentMode::Chat {

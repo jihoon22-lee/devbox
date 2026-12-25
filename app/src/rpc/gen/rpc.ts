@@ -277,7 +277,7 @@ waiting: number,
  * Whether the delivery of an instruction is not confirmed.
  */
 unknown: boolean, };
-export type ChatSupport = { "state": "unsupported" } | { "state": "missing", command: string, } | { "state": "old", version: string, needs: string, } | { "state": "signIn" } | { "state": "failed", message: string, } | { "state": "ready", version: string | null, 
+export type ChatSupport = { "state": "unsupported" } | { "state": "terminal", message: string, } | { "state": "missing", command: string, } | { "state": "old", version: string, needs: string, } | { "state": "signIn" } | { "state": "failed", message: string, } | { "state": "ready", version: string | null, 
 /**
  * The last version with which a real conversation went through on this PC.
  */

@@ -164,6 +164,7 @@ impl Tool for Synthetic {
             }
         }
         Ok(TrustFiles {
+            ask_each_time: false,
             files,
             without: !fixed(place.command),
             note: read(place.folder.join(".synthetic/note.txt"))?,

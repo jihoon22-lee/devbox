@@ -197,3 +197,22 @@ fn plugins_of_an_added_folder_cannot_be_left_out() {
         unread("a folder");
     }
 }
+
+#[test]
+fn literal_added_folders_are_searched_by_their_real_name() {
+    let (_keep, root) = root();
+    fs::create_dir_all(root.join("w")).expect("folder");
+    let file = "공유 폴더/.claude/settings.json";
+    write(&root, file, PLUGINS);
+    for command in [
+        "claude  --add-dir   '../공유 폴더'",
+        "claude --agents '{}' --add-dir '../공유 폴더'",
+        r#"claude --add-dir="../공유 폴더""#,
+        r#"claude --add-dir ../공유\ 폴더"#,
+        r#"env A=1 claude --add"-dir" ../공유\ 폴더"#,
+    ] {
+        let trust = look(&root, "w", None, command);
+        assert_eq!(relative(&root, &trust), [file], "{command}");
+        assert!(!trust.without);
+    }
+}

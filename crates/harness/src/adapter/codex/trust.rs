@@ -39,6 +39,7 @@ pub(super) fn files(place: &Place<'_>) -> io::Result<TrustFiles> {
         found.extend(own);
     }
     Ok(TrustFiles {
+        ask_each_time: false,
         files: found.into_iter().collect(),
         without: true,
         note: None,

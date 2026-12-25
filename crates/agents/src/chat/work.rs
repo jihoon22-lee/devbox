@@ -424,7 +424,11 @@ impl HeldChat {
 
     /// Ends the tool and opens the conversation again. It answers, and lets go, once the new
     /// generation is stored. What the user confirmed is ended before that.
-    pub(crate) async fn reopen(self, why: ReopenFor) -> Result<()> {
+    pub(crate) async fn reopen(
+        self,
+        why: ReopenFor,
+        trust: Option<super::wire::TrustAnswer>,
+    ) -> Result<()> {
         let stop_running = self.stop_running;
         let Some(held) = self.held else {
             return Err(AgentsError::NotChat {}.into());
@@ -432,6 +436,7 @@ impl HeldChat {
         held.service
             .chats
             .ask(&held.id, |reply| ActorMessage::ReopenHeld {
+                trust,
                 why,
                 stop_running,
                 reply,

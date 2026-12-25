@@ -196,6 +196,10 @@ pub struct GetCapabilities {
 pub enum ChatSupport {
     /// The tool can only run as a terminal task.
     Unsupported,
+    /// The profile cannot be used as a conversation.
+    Terminal {
+        message: String,
+    },
     Missing {
         command: String,
     },

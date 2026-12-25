@@ -183,7 +183,7 @@ impl AgentsService {
         };
         if ends_elsewhere(family, &profile.command) {
             let message = CHAINED.to_owned();
-            return Ok(ChatSupport::Failed { message });
+            return Ok(ChatSupport::Terminal { message });
         }
         // A tool installed or updated a moment ago is looked up again.
         if let (true, Some(program)) = (p.fresh, program_of(&profile.command)) {
@@ -251,13 +251,36 @@ impl AgentsService {
         }
         super::locked(&slot.told).answer = None;
         let started = Instant::now();
-        let line = tool_line(profile, found, &[]);
+        let mut line = tool_line(profile, found, &[]);
+        // No profile options before consent. Keep the actual program and its environment.
+        let mut deferred = false;
+        if family == Family::Claude {
+            let Some(parsed) = devbox_harness::profile::invocation(&profile.command, None) else {
+                return Ok(Probed::Failed {
+                    message: CHAINED.to_owned(),
+                });
+            };
+            deferred = parsed
+                .words
+                .iter()
+                .skip(1)
+                .any(|arg| arg.split('=').next() == Some("--settings"));
+            line.tool = parsed.prefix.to_owned();
+        }
         let tool = adapter::tool(family);
         let (arguments, asking) = tool.probe(env!("CARGO_PKG_VERSION"));
         let folder = self.paths.data_dir.join("agent-probe");
         let limit = tool.probe_limit();
         let stop = self.stop.cancelled();
         let mut probed = probe::run_until(&line, &arguments, &folder, asking, limit, stop).await;
+        if deferred && matches!(probed, Probed::SignIn) {
+            // The omitted settings may be the user's only source of credentials.
+            probed = Probed::Ready {
+                version: None,
+                models: None,
+                support: tool.support().to_vec(),
+            };
+        }
         let mut told_version = None;
         if let Some(program) = &key.program {
             let read = async {

@@ -387,20 +387,25 @@ async fn a_command_whose_end_is_not_the_tools_starts_nothing() {
     drop(client);
     claude.chat.terminate(PATIENCE).await;
     let chained = |id: &str, hooks: &str| {
-        let command = format!("{hooks} --verbose && true");
+        let command = match hooks {
+            "claude" => "cd sub && claude --verbose",
+            _ => "codex --verbose && true",
+        };
         format!(
             "[[agents.profiles]]\nid='{id}'\nlabel='{id}'\ncommand='{command}'\nhooks='{hooks}'\n"
         )
     };
+    std::fs::create_dir(claude.chat.folder.join("sub")).expect("other folder");
     let profiles = chained("claude", "claude") + &chained("other", "codex");
     claude.chat.daemon.write_config(&profiles);
     claude.chat.relaunch();
     let client = claude.chat.daemon.client().await;
 
-    let said = "명령에 다른 명령이 이어져 있어 대화로 열 수 없습니다. [터미널]에서 여세요.";
+    let said =
+        "명령이 도구로 끝나는지, 작업 폴더에서 실행되는지 확인할 수 없습니다. [터미널]에서 여세요.";
     for profile in ["claude", "other"] {
         let answer = call(&client, "agents.capabilities", json!({"profile":profile})).await;
-        assert_eq!(answer, json!({"state":"failed","message":said}));
+        assert_eq!(answer, json!({"state":"terminal","message":said}));
     }
     let (code, _) = refused(&client, "agents.start", claude.request("hi")).await;
     assert_eq!(code, "agents.chat_unsupported");
@@ -415,4 +420,38 @@ async fn a_command_whose_end_is_not_the_tools_starts_nothing() {
     let failure = claude.chat.record().await["failure"].clone();
     assert_eq!(failure, json!({"type":"start","text":said}));
     assert_eq!(claude.starts().len(), 1);
+}
+
+#[tokio::test]
+async fn an_unresolved_added_folder_is_approved_only_for_this_opening() {
+    let mut claude = Claude::new();
+    let command = r#"claude --add-dir="./$MORE""#;
+    let profile = format!(
+        "[[agents.profiles]]\nid='claude'\nlabel='named'\ncommand='{command}'\nhooks='claude'\n"
+    );
+    claude.chat.daemon.write_config(&profile);
+    claude
+        .chat
+        .daemon
+        .extra_env
+        .push(("MORE".into(), "shared".into()));
+    put(&claude.chat.folder, "shared/.claude/commands/first.md");
+    claude.chat.daemon.launch();
+    let client = claude.chat.daemon.client().await;
+    let id = start_with(&client, &claude.request("hi"), "use").await;
+    state(&client, &id, "idle").await;
+    kill_hosts(&claude).await;
+    off(&client, &id).await;
+    let reopen = reopening(&id, 1);
+    let question = asked(&client, "agents.reopen", reopen.clone()).await;
+    assert!(
+        question["note"]
+            .as_str()
+            .expect("reason")
+            .contains("확인할 수 없")
+    );
+    assert_eq!(claude.starts().len(), 1);
+    call(&client, "agents.reopen", with(&reopen, &question, "use")).await;
+    on_again(&client, &id, 2).await;
+    assert_eq!(claude.starts().len(), 2);
 }

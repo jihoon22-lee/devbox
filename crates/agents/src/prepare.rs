@@ -170,21 +170,29 @@ impl AgentsService {
         tool: Option<&ResolvedCommand>,
         // `None` for a task outside a project: nothing is copied and no setup command runs.
         project: Option<(&Project, &SetupSnapshot)>,
+        once: Option<crate::chat::wire::TrustAnswer>,
     ) -> PreparationResult {
         // Capture correlation before asynchronous preparation or terminal creation.
         let binding = self.launch_binding(&task.id).await?;
         let launch_id = binding
             .launch_id
             .ok_or_else(|| internal("agent launch", "missing launch identity"))?;
-        self.prepare_owned(task, profile, tool, project, &launch_id, binding.generation)
-            .await
-            .map_err(|failure| match failure {
-                PreparationFailure::Failed { error, .. } => PreparationFailure::Failed {
-                    error,
-                    launch_id: Some(launch_id),
-                },
-                other => other,
-            })
+        self.prepare_owned(
+            task,
+            profile,
+            tool,
+            project,
+            once,
+            (&launch_id, binding.generation),
+        )
+        .await
+        .map_err(|failure| match failure {
+            PreparationFailure::Failed { error, .. } => PreparationFailure::Failed {
+                error,
+                launch_id: Some(launch_id),
+            },
+            other => other,
+        })
     }
     async fn prepare_owned(
         &self,
@@ -192,8 +200,8 @@ impl AgentsService {
         profile: &ToolProfile,
         tool: Option<&ResolvedCommand>,
         project: Option<(&Project, &SetupSnapshot)>,
-        launch_id: &str,
-        scope_generation: u32,
+        once: Option<crate::chat::wire::TrustAnswer>,
+        (launch_id, scope_generation): (&str, u32),
     ) -> PreparationResult {
         if let (Some((project, config)), Some(path), Some(branch)) =
             (project, &task.worktree_path, &task.branch)
@@ -240,7 +248,7 @@ impl AgentsService {
         if task.mode == AgentMode::Chat {
             // The actor takes over: it starts the host, which runs the preparation commands.
             self.chats
-                .ask(&task.id, |reply| ActorMessage::Launch { reply })
+                .ask(&task.id, |reply| ActorMessage::Launch { reply, once })
                 .await?;
             return Ok(());
         }

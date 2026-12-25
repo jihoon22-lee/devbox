@@ -80,6 +80,7 @@ impl AgentsService {
             prompt: p.prompt,
             request: None,
             chat: None,
+            once: None,
         })
         .await
     }

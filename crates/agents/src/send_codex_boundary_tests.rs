@@ -107,7 +107,13 @@ async fn shared_launch() -> Ended {
         .expect("project");
     let setup = f.svc.projects.setup_snapshot("p").await.expect("no setup");
     f.svc
-        .prepare(&f.task().await, &profile, None, Some((&project, &setup)))
+        .prepare(
+            &f.task().await,
+            &profile,
+            None,
+            Some((&project, &setup)),
+            None,
+        )
         .await
         .expect("launch");
     f.tool_started().await;

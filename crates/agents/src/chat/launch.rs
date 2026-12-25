@@ -99,10 +99,9 @@ pub(super) struct ToolLine {
 
 /// Said of a command that [`ends_elsewhere`].
 pub(super) const CHAINED: &str =
-    "명령에 다른 명령이 이어져 있어 대화로 열 수 없습니다. [터미널]에서 여세요.";
+    "명령이 도구로 끝나는지, 작업 폴더에서 실행되는지 확인할 수 없습니다. [터미널]에서 여세요.";
 
-/// Whether the arguments that [`tool_line`] gets appended would not go to the tool, such as to
-/// `true` in `claude && true`: it would then run as it does in a terminal, so it is not started.
+/// The command might run something else or start outside the checked folder.
 pub(crate) fn ends_elsewhere(family: Family, command: &str) -> bool {
     !end_reaches(command, &tool_name(family))
 }
@@ -303,6 +302,7 @@ impl AgentsService {
         &self,
         chat: &ChatRow,
         task: &AgentTask,
+        once: Option<super::wire::TrustAnswer>,
     ) -> std::result::Result<HostTarget, LaunchError> {
         let target = HostTarget {
             socket: self.paths.agent_socket(&task.id, chat.generation),
@@ -315,7 +315,7 @@ impl AgentsService {
             return Err(LaunchError::SocketTooLong);
         }
         let until = Instant::now() + self.opening_limit();
-        let start = self.opening(until, chat, task, &target).await?;
+        let start = self.opening(until, chat, task, &target, once).await?;
         let path = self.paths.host_start_file(&task.id, chat.generation);
         if let Err(error) = start::write(&path, &start) {
             tracing::error!(agent = %task.id, kind = ?error.kind(), "cannot write a start file");
@@ -354,6 +354,7 @@ impl AgentsService {
         chat: &ChatRow,
         task: &AgentTask,
         target: &HostTarget,
+        once: Option<super::wire::TrustAnswer>,
     ) -> std::result::Result<StartFile, LaunchError> {
         let (id, generation) = (task.id.as_str(), chat.generation);
         let (profile, family) = self
@@ -367,7 +368,7 @@ impl AgentsService {
         let tool = adapter::tool(family);
         // Nothing looks again after the preparation commands of a new work folder: they run with
         // all the rights of the user, so a settings file they write can do nothing more.
-        let chat = &self.last_look(chat, task).await?;
+        let chat = &self.last_look(chat, task, once).await?;
         let folder = PathBuf::from(&chat.record.folder);
         let home = self.paths.home.clone();
         let command = profile.command.clone();

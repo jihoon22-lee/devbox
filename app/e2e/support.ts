@@ -142,8 +142,14 @@ export class Stack {
       const command = `bash ${quoted(tool)}`;
       writeFileSync(this.chatScript, "[]");
       const chat = `python3 ${quoted(resolve("../crates/harness/fixtures/synthetic/tool.py"))} ${quoted(this.chatScript)}`;
-      const codex = `python3 -I ${quoted(resolve("../crates/harness/fixtures/codex/fake-codex.py"))}`;
-      const claude = `python3 -I ${quoted(resolve("../crates/harness/fixtures/claude/fake-claude.py"))}`;
+      const fake = (name: string) => {
+        const path = join(this.home, name);
+        const script = resolve(`../crates/harness/fixtures/${name}/fake-${name}.py`);
+        writeFileSync(path, `#!/bin/sh\nexec python3 -I ${quoted(script)} "$@"\n`, { mode: 0o700 });
+        return quoted(path);
+      };
+      const codex = fake("codex");
+      const claude = fake("claude");
       writeFileSync(
         join(config, "config.toml"),
         `[[agents.profiles]]\nid="fake"\nlabel="Fake"\ncommand=${JSON.stringify(command)}\nhooks="claude"\n` +

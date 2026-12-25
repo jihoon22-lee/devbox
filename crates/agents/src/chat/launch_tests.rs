@@ -230,42 +230,57 @@ fn arguments_that_would_not_reach_the_tool_are_seen() {
         "claude && \"$HOME/bin/other\"",
         "{ claude; }",
         "cd /x && codex",
+        "cd ~/src && claude --x",
+        "cd x && '/opt/my tools/claude'",
+        "cd x && $HOME/bin/claude",
+        "pushd dir; exec claude",
+        "popd && env claude",
+        "env -C dir claude",
+        "/usr/bin/env --chdir=dir claude",
+        "env --chd=dir claude",
+        "exec env -Cdir claude",
+        "npx --prefix dir claude",
+        "wrapper -D dir claude",
+        "claude --worktree other",
+        "claude -wother",
+        "claude --cwd=dir",
+        "claude --c\\d dir",
+        "claude $ARGS",
+        ". ~/.nvm/nvm.sh; exec claude",
+        "my-wrapper --x",
+        "claude --x \"$(cat a; true)\" && true",
+        "claude `a; b`",
+        "claude --settings <(a | b)",
+        "claude 'open && true",
+        "claude 2>&1",
+        "claude &>log",
+        "claude >|log <&3",
     ];
     for command in elsewhere {
         assert!(ends_elsewhere(Family::Claude, command), "{command:?}");
     }
     let reaching = [
         "claude",
-        "$HOME/bin/claude --x",
-        "\"${HOME:-/a;b#c}/bin/claude\"",
-        "${HOME:-/a;b}/bin/claude",
-        "my-wrapper --x",
+        "env A=1 /opt/claude --x",
         "claude --append-system-prompt 'a && b; c | d & e # f\ng'",
         "claude --append-system-prompt \"a && b; \\\"c | d & e # f\ng\"",
         "claude a\\&b a#b \\; \\# c",
         "claude --x \\\n --y",
-        // A redirection does not end the command.
-        "claude 2>&1",
-        "claude &>log",
-        "claude >|log <&3",
-        // The end is the tool's.
-        "cd ~/src && claude --x",
-        ". ~/.nvm/nvm.sh; exec claude",
-        "true\nA=1 env B=2 ~/.local/bin/claude --x",
-        "# mine\nclaude",
-        "cd x && '/opt/my tools/claude'",
-        "cd x && $HOME/bin/claude",
-        // In doubt it goes on.
-        "claude --x \"$(cat a; true)\" && true",
-        "claude `a; b`",
-        "claude --settings <(a | b)",
-        "claude 'open && true",
+        "claude --add-dir=\"./$MORE\"",
     ];
     for command in reaching {
         assert!(!ends_elsewhere(Family::Claude, command), "{command:?}");
     }
-    assert!(ends_elsewhere(Family::Codex, "codex && true"));
-    assert!(!ends_elsewhere(Family::Codex, "true && codex"));
+    for command in [
+        "codex && true",
+        "codex --cd ../dir",
+        "codex -Cdir",
+        "cd x && codex",
+    ] {
+        assert!(ends_elsewhere(Family::Codex, command), "{command}");
+    }
+    assert!(ends_elsewhere(Family::Synthetic, "cd dir; python3 tool.py"));
+    assert!(ends_elsewhere(Family::Codex, "true && codex"));
     assert!(ends_elsewhere(Family::Synthetic, "python3 tool.py && true"));
     assert!(!ends_elsewhere(Family::Synthetic, "python3 tool.py"));
 }

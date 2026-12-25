@@ -265,6 +265,25 @@ fn a_plain_command_is_read_as_written() {
     }
 }
 
+#[test]
+fn quoted_and_escaped_settings_are_literal_paths() {
+    let (_keep, root) = root();
+    for (args, path) in [
+        ("'$HOME/own.json'", "$HOME/own.json"),
+        (r#""~/own.json""#, "~/own.json"),
+        ("a~/own.json", "a~/own.json"),
+        ("own\\ file.json", "own file.json"),
+        ("own\u{3000}.json", "own\u{3000}.json"),
+    ] {
+        let file = format!("w/{path}");
+        write(&root, &file, "");
+        let command = format!("claude  --settings  {args}");
+        let trust = look(&root, "w", &command).expect("readable");
+        assert_eq!(listed(&root, &trust), [file], "{command}");
+        assert!(!trust.without && !trust.ask_each_time);
+    }
+}
+
 /// Anything else is not worked out: the user is shown what is written from each option on.
 #[test]
 fn a_command_that_is_not_plain_is_asked_about() {
@@ -274,11 +293,7 @@ fn a_command_that_is_not_plain_is_asked_about() {
         "bash -c 'claude --settings own.json; true'",
         "sh -c 'cd sub && claude --settings own.json'",
         "bash -c 'claude --settings \"own file.json\"'",
-        "claude --settings '$HOME/own.json'",
-        "claude --settings \"~/own.json\"",
-        "claude --settings=~/own.json",
         "claude\u{3000}--settings own.json",
-        "claude --settings own\u{3000}.json",
         "env --chd=sub claude --settings own.json",
         "env -Csub claude --settings own.json",
         "X=/p/claude env --chdir=sub claude --settings own.json",
@@ -288,9 +303,6 @@ fn a_command_that_is_not_plain_is_asked_about() {
         "claude --settings $PWD/own.json",
         "claude --settings *.json",
         "claude --settings ~bob/own.json",
-        "claude --settings a~/own.json",
-        "claude --mcp-config '{\"mcpServers\":{}}'",
-        "claude  --settings own.json",
         "claude\n--settings own.json",
         "mytool --settings own.json",
     ] {
@@ -329,7 +341,8 @@ fn a_long_value_in_the_command_is_cut() {
         assert_eq!(whole, format!("w/{option}{start}"));
         let cut = |key: &str| shown(&format!("claude {option}{start}: \"{key}\"}}'"));
         let one = cut("key-1");
-        assert!(one.starts_with(&format!("w/{option}{start}…")), "{one}");
+        let option = option.trim_end_matches([' ', '=']);
+        assert!(one.starts_with(&format!("w/{option} {start}…")), "{one}");
         assert!(!one.contains("key"), "{one}");
         // Another value is another question.
         assert_eq!(one, cut("key-1"));

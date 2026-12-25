@@ -26,6 +26,7 @@ test("while the tool is asked neither way is chosen and both can be", async () =
 });
 
 test.each([
+  ["terminal", { state: "terminal", message: "폴더 확인 실패" }, "터미널", ["폴더 확인 실패"], false],
   ["ready", chatReady(), "대화", [CHAT], false],
   ["unsupported", { state: "unsupported" }, "터미널", ["Claude Code는 아직 터미널로만 시작할 수 있습니다."], false],
   [
@@ -63,7 +64,9 @@ test.each([
     await waitFor(() => expect(radio(way)).toBeChecked());
     for (const text of texts) expect(screen.getByText(text)).toBeInTheDocument();
     expect(startButton().hasAttribute("disabled")).toBe(blocks);
-    expect(radio("대화").hasAttribute("disabled")).toBe(support.state === "unsupported");
+    expect(radio("대화").hasAttribute("disabled")).toBe(
+      support.state === "unsupported" || support.state === "terminal",
+    );
     expect(screen.queryByRole("button", { name: "다시 확인" }) !== null).toBe(blocks);
     // A tool that is not ready is never exchanged for the terminal: the user chooses.
     if (blocks) {

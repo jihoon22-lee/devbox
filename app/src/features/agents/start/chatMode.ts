@@ -18,7 +18,7 @@ export function rightsText(support: Ready, hooks: Hooks): string | undefined {
 export function firstMode(support: ChatSupport | undefined, failed: boolean): AgentMode | undefined {
   if (failed) return "cli";
   if (!support) return undefined;
-  if (support.state === "unsupported") return "cli";
+  if (support.state === "unsupported" || support.state === "terminal") return "cli";
   return support.state === "ready" && limitsRights(support) ? "cli" : "chat";
 }
 

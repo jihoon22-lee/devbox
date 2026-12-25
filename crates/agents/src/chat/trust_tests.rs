@@ -123,7 +123,9 @@ fn asks(asked: Asked) -> AskTrust {
 #[track_caller]
 fn ready(asked: Asked) -> (FolderSettings, Vec<PathBuf>) {
     match asked.expect("looked") {
-        Trust::Ready { settings, shown } => (settings, shown),
+        Trust::Ready {
+            settings, shown, ..
+        } => (settings, shown),
         other => panic!("not ready: {other:?}"),
     }
 }
@@ -525,4 +527,57 @@ async fn an_opening_of_the_daemon_that_needs_an_answer_is_told_once() {
         });
         assert_eq!((told, seq), (expected, u64::from(after == Trust)));
     }
+}
+
+#[tokio::test]
+async fn a_new_file_in_a_quoted_added_folder_needs_a_new_answer() {
+    let here = Here::new();
+    here.write("w/readme", "");
+    here.write("공유 폴더/.claude/commands/a.md", "");
+    let folder = here.at("w");
+    let open = || {
+        to_open(
+            Family::Claude,
+            &folder,
+            &folder,
+            "claude  --add-dir '../공유 폴더'",
+        )
+    };
+    let first = asks(here.ask(open(), None, false).await);
+    ready(
+        here.ask(open(), answer(&first, TrustChoice::Use), false)
+            .await,
+    );
+    ready(here.ask(open(), None, false).await);
+    let new = here.write(
+        "공유 폴더/.claude/settings.json",
+        r#"{"enabledPlugins":{}}"#,
+    );
+    let next = asks(here.ask(open(), None, false).await);
+    assert!(next.files.contains(&new.display().to_string()));
+    assert!(!next.without);
+}
+
+#[tokio::test]
+async fn an_unresolved_folder_is_asked_about_each_time() {
+    let here = Here::new();
+    here.write("w/readme", "");
+    let folder = here.at("w");
+    let open = || {
+        to_open(
+            Family::Claude,
+            &folder,
+            &folder,
+            r#"claude --add-dir="./$MORE""#,
+        )
+    };
+    let first = asks(here.ask(open(), None, false).await);
+    ready(
+        here.ask(open(), answer(&first, TrustChoice::Use), false)
+            .await,
+    );
+    assert!(here.rows().await.is_empty());
+    let next = asks(here.ask(open(), None, false).await);
+    assert!(next.note.expect("why").contains("확인할 수 없"));
+    assert!(!next.without);
 }

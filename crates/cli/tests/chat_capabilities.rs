@@ -315,8 +315,7 @@ async fn an_option_a_conversation_drops_is_named() {
         json!([{"name":"--sandbox","rights":true}])
     );
     let chained = ask(&client, "chained").await;
-    assert_eq!(chained["state"], "ready", "{chained}");
-    assert_eq!(chained["ignored"], Value::Null);
+    assert_eq!(chained["state"], "terminal", "{chained}");
 }
 
 #[tokio::test]
@@ -511,4 +510,56 @@ async fn a_start_asks_a_silent_login_shell_once_for_its_opening() {
     state(&client, &id, "idle").await;
     // Once before anything is created, and once for the opening.
     assert_eq!(asked(), "codex\ncodex\n");
+}
+
+#[tokio::test]
+async fn a_probe_leaves_the_profiles_files_for_the_opening() {
+    let mut claude = Claude::new();
+    let file = claude.chat.folder.join("chosen file.json");
+    std::fs::write(&file, "{}").expect("project settings");
+    let absolute = format!(
+        "env A=1 claude --settings='{}' --plugin-dir sub",
+        file.display()
+    );
+    let relative = "claude --settings 'chosen file.json' --add-dir other --mcp-config ./server.json --agents own.json";
+    let profiles =
+        a_profile("absolute", &absolute, "claude") + &a_profile("relative", relative, "claude");
+    claude.chat.daemon.write_config(&profiles);
+    claude.set_up(json!({"signedIn":false}));
+    claude.chat.daemon.launch();
+    let client = claude.chat.daemon.client().await;
+    let one = ask(&client, "absolute").await;
+    let two = ask(&client, "relative").await;
+    assert_eq!(claude.starts().len(), 2);
+    for start in claude.starts() {
+        let args = start["args"].to_string();
+        for omitted in [
+            "--settings",
+            "chosen file",
+            "--add-dir",
+            "other",
+            "--plugin-dir",
+            "sub",
+            "--mcp-config",
+            "server.json",
+            "--agents",
+            "own.json",
+        ] {
+            assert!(!args.contains(omitted), "{args}");
+        }
+    }
+    assert_eq!(one["state"], "ready", "{one}");
+    assert_eq!(two["state"], "ready", "{two}");
+    let mut request = claude.request("hi");
+    request["profile"] = json!("relative");
+    let (code, details) = refused(&client, "agents.start", request.clone()).await;
+    assert_eq!(code, "agents.folder_trust");
+    request["trust"] = json!({"digest":details["digest"],"answer":"use"});
+    let id = start(&client, request).await;
+    state(&client, &id, "failed").await;
+    assert_eq!(
+        claude.chat.record().await["failure"],
+        json!({"type":"open","why":{"type":"signIn"}})
+    );
+    assert_eq!(claude.arguments("--settings")[2], ["--settings"]);
 }

@@ -29,6 +29,7 @@ const MAX_SHOWN: usize = 80;
 pub(super) struct Named {
     /// The command names something that `--setting-sources user` may not leave out.
     pub(super) any: bool,
+    pub(super) unresolved: bool,
     /// What to show the user as it is.
     pub(super) there: Vec<PathBuf>,
     /// The folders it adds, wherever they are.
@@ -37,11 +38,13 @@ pub(super) struct Named {
 
 pub(super) fn named(place: &Place<'_>) -> io::Result<Named> {
     let mut named = Named::default();
-    // An option that is itself hidden in a variable is the user's own doing and stays out.
-    if !OPTIONS.iter().any(|option| place.command.contains(option)) {
-        return Ok(named);
-    }
-    let Some(words) = plain_words(place.command) else {
+    let parsed = crate::profile::invocation(place.command, Some(place.home));
+    let literal = parsed.as_ref().filter(|line| {
+        !line.unresolved
+            && line.words[0].rsplit('/').next() == Some("claude")
+            && !OPTIONS.iter().any(|option| line.prefix.contains(option))
+    });
+    let Some(line) = literal else {
         for option in OPTIONS {
             for (at, _) in place.command.match_indices(option) {
                 let written = place.command[at..].trim_end();
@@ -49,21 +52,36 @@ pub(super) fn named(place: &Place<'_>) -> io::Result<Named> {
                     continue;
                 }
                 named.any = true;
+                named.unresolved = true;
                 named.there.push(place.folder.join(cut(option, written)));
             }
         }
+        if !named.any && parsed.as_ref().is_some_and(|line| line.unresolved) {
+            named.any = true;
+            named.unresolved = true;
+            named.there.push(place.folder.join(format!(
+                "설정 경로 ({})",
+                &sha256_hex(place.command.as_bytes())[..16]
+            )));
+        }
         return Ok(named);
     };
+    let words: Vec<_> = line.words.iter().map(String::as_str).collect();
     let folder = fs::canonicalize(place.folder)?;
     for (option, value) in values(&words) {
-        if value.is_empty() {
+        if value.is_empty() || option == AGENTS && value.starts_with('{') {
+            continue;
+        }
+        // Inline JSON can carry a key. Keep the same bounded preview without losing other
+        // literal paths in this command.
+        if matches!(option, "--settings" | "--mcp-config") && value.starts_with('{') {
+            let written = format!("{option} '{value}'");
+            named.any = true;
+            named.there.push(place.folder.join(cut(option, &written)));
             continue;
         }
         // An absolute path replaces the folder.
-        let path = match value.strip_prefix("~/") {
-            Some(below) => place.home.join(below.trim_start_matches('/')),
-            None => place.folder.join(value),
-        };
+        let path = place.folder.join(value);
         if option == ADD_DIR {
             named.added.push(path);
             continue;
@@ -105,30 +123,6 @@ fn is_json(after: &str) -> bool {
     let value = after.trim_start_matches([' ', '\t', '=']);
     let text = value.trim_start_matches(['\'', '"', '\\']);
     text.len() < value.len() && text.starts_with('{')
-}
-
-/// The words of a command that the shell takes as they stand: only characters it leaves alone,
-/// `~` only where it starts a path below home, and nothing but assignments before `claude`,
-/// with the options after it.
-fn plain_words(command: &str) -> Option<Vec<&str>> {
-    let words: Vec<&str> = command.split([' ', '\t']).collect();
-    let left_alone = |c: char| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c);
-    let plain = |word: &&str| {
-        let rest = word.strip_prefix('~').filter(|rest| rest.starts_with('/'));
-        !word.is_empty() && rest.unwrap_or(word).chars().all(left_alone)
-    };
-    let assignment = |word: &&str| {
-        word.split_once('=').is_some_and(|(name, _)| {
-            name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        })
-    };
-    let names_option = |word: &&str| OPTIONS.iter().any(|option| word.contains(option));
-    // `FOO=$BAR claude` and the like never get here: they name no option.
-    let tool = words.iter().position(|word| !assignment(word))?;
-    let is_claude = words[tool].rsplit('/').next() == Some("claude");
-    (words.iter().all(plain) && is_claude && !words[..tool].iter().any(names_option))
-        .then_some(words)
 }
 
 /// Each value of the [`OPTIONS`], with its option.

@@ -22,7 +22,7 @@ export function useStartMode(profile: string | undefined, draft: StartDraft) {
   const query = useRpcQuery("agents.capabilities", params, { enabled: !!profile, staleTime: 0 });
   const failed = query.isError;
   const support = failed ? undefined : query.data;
-  const mode = sent ?? picked ?? firstMode(support, failed);
+  const mode = sent ?? (support?.state === "terminal" ? "cli" : (picked ?? firstMode(support, failed)));
   // A terminal that was filled needs no answer of the tool's.
   const chosen = !!picked && !(draft.modeFilled && picked === "chat");
   return {
@@ -109,6 +109,8 @@ function Answer({
           <Dropped support={support} profile={profile} />
         </>
       );
+    case "terminal":
+      return <p>{support.message}</p>;
     case "unsupported":
       return <p>{tool}는 아직 터미널로만 시작할 수 있습니다.</p>;
     case "missing":
@@ -146,7 +148,8 @@ export function ModeField({
 }) {
   const uid = useId();
   const { support, error, mode } = state;
-  const again = !!error || (!!support && support.state !== "ready" && support.state !== "unsupported");
+  const terminalOnly = support?.state === "unsupported" || support?.state === "terminal";
+  const again = !!error || (!!support && support.state !== "ready" && !terminalOnly);
   return (
     <fieldset className={s.places} disabled={disabled}>
       <legend>실행 방식</legend>
@@ -157,7 +160,7 @@ export function ModeField({
               type="radio"
               name={`${uid}-mode`}
               checked={mode === way}
-              disabled={way === "chat" && support?.state === "unsupported"}
+              disabled={way === "chat" && terminalOnly}
               onChange={() => onPick(way)}
             />
             {way === "chat" ? "대화" : "터미널"}

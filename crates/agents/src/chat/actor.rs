@@ -65,6 +65,7 @@ const END: Duration = Duration::from_secs(10);
 
 pub(crate) enum ActorMessage {
     Launch {
+        once: Option<super::wire::TrustAnswer>,
         reply: oneshot::Sender<Result<()>>,
     },
     /// Without a task in its answer there is something to end first, which only `ReopenHeld` does.
@@ -82,6 +83,7 @@ pub(crate) enum ActorMessage {
     },
     /// `stop_running`: the user confirmed that everything of this task ends.
     ReopenHeld {
+        trust: Option<super::wire::TrustAnswer>,
         why: ReopenFor,
         stop_running: bool,
         reply: oneshot::Sender<Result<()>>,
@@ -118,7 +120,7 @@ pub(crate) enum ActorMessage {
 /// Answers a message that nothing is done for.
 fn refuse(message: ActorMessage, error: Fail<AgentsError>) {
     match message {
-        ActorMessage::Launch { reply }
+        ActorMessage::Launch { reply, .. }
         | ActorMessage::Hold { reply, .. }
         | ActorMessage::Stop { reply }
         | ActorMessage::ReopenHeld { reply, .. }
@@ -191,6 +193,8 @@ pub(super) struct Actor {
     watch: Option<Watch>,
     /// An ask of this actor stored an instruction that a tool which is off has to get.
     open_wanted: bool,
+    /// An answer for the last look of this opening only. Never read back from storage.
+    once: Option<super::wire::TrustAnswer>,
     /// The last write found a setting that needs the tool opened again.
     reopen_wanted: bool,
     /// What waits is not stopped yet after a restart: nothing is done before it is.
@@ -211,6 +215,7 @@ impl Actor {
             link: None,
             watch: None,
             open_wanted: false,
+            once: None,
             reopen_wanted: false,
             unstopped: false,
             rest: Rest::new(),
@@ -330,17 +335,24 @@ impl Actor {
             return;
         };
         match message {
-            ActorMessage::Launch { reply } => self.start(reply).await,
+            ActorMessage::Launch { reply, once } => {
+                self.once = once;
+                self.start(reply).await;
+            }
             ActorMessage::Reopen { request, reply } => self.reopen(request, reply).await,
             ActorMessage::Hold { until, reply } => self.hold(until, reply).await,
             ActorMessage::Stop { reply } => {
                 let _ = reply.send(self.stop().await);
             }
             ActorMessage::ReopenHeld {
+                trust,
                 why,
                 stop_running,
                 reply,
-            } => self.reopen_held(why, stop_running, reply).await,
+            } => {
+                self.once = trust;
+                self.reopen_held(why, stop_running, reply).await;
+            }
             ActorMessage::Submit { request, reply } => match self.features().await {
                 Ok(features) => {
                     self.ask_to_send(Ask::submit(request, features), reply)

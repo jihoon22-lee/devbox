@@ -181,6 +181,8 @@ pub struct TrustFiles {
     pub files: Vec<PathBuf>,
     /// The tool can be opened without them.
     pub without: bool,
+    /// Only consent for this opening counts.
+    pub ask_each_time: bool,
     /// The tool's own words for the question.
     pub note: Option<String>,
 }
