@@ -227,6 +227,11 @@ export function on<E extends Event>(
   return off;
 }
 
+/** Runs `run` right behind the update that goes on now, before anything is drawn or another key comes. */
+export function soon(view: EditorView, run: () => void): void {
+  queueMicrotask(() => safely(view.state, run, undefined));
+}
+
 /** Runs `run` once what goes on now is over, or in `wait` ms. */
 export function later(view: EditorView, run: () => void, wait = 0): void {
   setTimeout(() => safely(view.state, run, undefined), wait);

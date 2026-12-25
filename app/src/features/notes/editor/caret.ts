@@ -163,7 +163,8 @@ function cursor({ readOnly, selection }: EditorState): number | undefined {
 const QUOTE = /^[ \t]*(?:>[ \t]*)*/;
 /** Quotes, then list marks, then perhaps a box: the start of an item's first line. The rest is a heading's. */
 const ITEM = /^([ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)+)(\[[ xX]\][ \t]+)?(.*)$/;
-const continueList = insertNewlineContinueMarkupCommand({ nonTightLists: false });
+/** Goes on with a list or a quote. On an empty item it ends the list, also one with blank lines between its items. */
+export const continueList = insertNewlineContinueMarkupCommand({ nonTightLists: false });
 
 /** Enter where the text begins: the text goes down with its marks, and what stays above is empty. */
 const enter: Command = (view) => {
