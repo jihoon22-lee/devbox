@@ -1,9 +1,10 @@
-import { deleteCharBackward, deleteCharForward, history, undo, undoDepth } from "@codemirror/commands";
+import { deleteCharBackward, deleteCharForward, history, redo, undo, undoDepth } from "@codemirror/commands";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { expect, test, vi } from "vitest";
 import { fromStore } from "../../documents/editorExtensions";
+import { takeOutside } from "../../documents/outsideText";
 import { createSlot } from "../database/slot";
 import { noteLanguage } from "../markdown/language";
 import { drawnAt, enterAt } from "./blocks";
@@ -305,4 +306,24 @@ test("returning to the database restores its held input before the offscreen sel
   } finally {
     view.destroy();
   }
+});
+
+test("an incoming definition and the preceding sentence undo separately and redo restores the definition", () => {
+  const typed = make(0).update({ changes: { from: 0, insert: "문장. " }, userEvent: "input.type" }).state;
+  const updated = typed.doc.toString().replace("ops", "work");
+  let state = takeOutside(typed, updated)!.at(-1)!.state;
+  const run = (command: typeof undo) =>
+    command({
+      state,
+      dispatch: (tr) => {
+        state = tr.state;
+      },
+    });
+  expect(run(undo)).toBe(true);
+  expect(state.doc.toString()).toBe(typed.doc.toString());
+  expect(run(redo)).toBe(true);
+  expect(state.doc.toString()).toBe(updated);
+  run(undo);
+  run(undo);
+  expect(state.doc.toString()).toBe(doc);
 });

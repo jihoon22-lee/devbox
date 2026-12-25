@@ -45,12 +45,14 @@ async function switchTo(page: Page, name: Destination, value: string) {
                 resolve(-1);
                 return;
               }
-              const item = document.querySelector<HTMLElement>(row);
-              const target = document.querySelector<HTMLElement>(control);
+              const found = document.querySelector<HTMLElement>(row);
+              const item = board ? found?.closest<HTMLElement>("[data-board-card]") : found;
+              const target = board ? found : document.querySelector<HTMLElement>(control);
               if (
                 !item?.textContent?.includes(value) ||
                 !visible(item) ||
                 !target ||
+                target.tabIndex !== 0 ||
                 !visible(target) ||
                 target.matches(':disabled,[aria-disabled="true"]')
               ) {
@@ -91,6 +93,11 @@ for (const count of [1000, 5000] as const) {
     const table = page.getByRole("grid", { name: "데이터베이스의 표" });
     await expect(table).toHaveAttribute("aria-rowcount", String(count + 1), { timeout: 60_000 });
     await expect(table).toContainText(data.token());
+    // Check both paths before recording samples.
+    await switchTo(page, "상태별", data.changeFirst());
+    await switchTo(page, "전체", data.token());
+    await switchTo(page, "상태별", data.token());
+    await switchTo(page, "전체", data.token());
     const cases = [];
     for (const fresh of [true, false]) {
       for (const to of ["상태별", "전체"] as const) {
