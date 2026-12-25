@@ -24,6 +24,21 @@ export type QuoteSource =
   | { kind: "terminal"; title: string }
   | { kind: "log"; title: string };
 
+/** A repository path can lie above the task's work folder. Never try it in another folder. */
+export function relativePath(source: Extract<QuoteSource, { kind: "file" | "diff" }>) {
+  const { path } = source;
+  if (source.kind !== "diff" || !source.prefix) return path;
+  return path.startsWith(source.prefix + "/") ? path.slice(source.prefix.length + 1) : undefined;
+}
+
+export function sameFile(a: QuoteSource, b: QuoteSource): boolean {
+  if (a.kind === "note" && b.kind === "note") return a.path === b.path && a.root === b.root;
+  if ((a.kind === "file" || a.kind === "diff") && (b.kind === "file" || b.kind === "diff")) {
+    if (!canChange(a) || !canChange(b)) return false;
+    return a.task === b.task && a.view === b.view && !!relativePath(a) && relativePath(a) === relativePath(b);
+  }
+  return false;
+}
 export interface Quote {
   id: string;
   source: QuoteSource;
@@ -37,6 +52,8 @@ export interface Quote {
   note: string;
   /** A delayed send only clears the comment that went out. */
   edit?: string;
+  /** The user explicitly asked to replace this one by picking from its file. */
+  reselect?: boolean;
   atMs: number;
   /** `unknown`: the lines can change, but there is no safe comparison with the original. */
   changed?: "changed" | "gone" | "unknown";
@@ -71,10 +88,16 @@ export function canChange(source: QuoteSource): boolean {
 }
 
 /** The one text that is sent: what the user wrote, then each quote with what the user says about it. */
-export function instructionOf(text: string, quotes: Quote[]): string {
+export function instructionOf(text: string, quotes: Quote[], confirmed = false): string {
   if (!quotes.length) return text;
-  const parts = quotes.map(({ source, text, note }, at) =>
-    [`[인용 ${at + 1}] ${sourceText(source)}`, fenced(text), note.trim()].filter(Boolean).join("\n"),
+  const parts = quotes.map(({ source, text, note, changed }, at) =>
+    [
+      `[인용 ${at + 1}] ${sourceText(source)}${confirmed && changed ? " (인용한 때의 내용. 지금은 바뀌었음)" : ""}`,
+      fenced(text),
+      note.trim(),
+    ]
+      .filter(Boolean)
+      .join("\n"),
   );
   return [text.trimEnd(), ...parts].filter(Boolean).join("\n\n");
 }

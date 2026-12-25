@@ -23,6 +23,7 @@ export function SendButtons({
   feed,
   busy,
   sending,
+  checkingQuotes,
   onSteer,
   onInstead,
 }: {
@@ -32,6 +33,7 @@ export function SendButtons({
   busy: boolean;
   /** Which way: the button that was pressed says so. */
   sending?: SendHow;
+  checkingQuotes?: boolean;
   /** Both are called with the turn that was on screen. */
   onSteer(turn: string): void;
   onInstead(turn: string): void;
@@ -58,14 +60,16 @@ export function SendButtons({
       <Button
         type="submit"
         variant={variant}
-        disabled={!compose.reason && (off || compose.state !== "open" || !written)}
-        aria-disabled={compose.reason ? true : undefined}
+        disabled={!checkingQuotes && !compose.reason && (off || compose.state !== "open" || !written)}
+        aria-disabled={checkingQuotes || compose.reason ? true : undefined}
         onClick={(event) => {
-          if (compose.reason) event.preventDefault();
+          if (checkingQuotes || compose.reason) event.preventDefault();
         }}
         title={compose.how === "send" && held ? `멈춰 있는 전송 예약 ${held}개보다 먼저 보냅니다` : undefined}
       >
-        {sending === "send" ? (
+        {checkingQuotes ? (
+          "인용을 확인하는 중…"
+        ) : sending === "send" ? (
           "보내는 중…"
         ) : sending === "queue" ? (
           "전송 예약하는 중…"

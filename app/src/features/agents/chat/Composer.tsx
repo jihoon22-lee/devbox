@@ -8,6 +8,7 @@ import { isModifier, keysText } from "../detail/composeKey";
 import detail from "../detail/Detail.module.css";
 import { useDrafts } from "../detail/drafts";
 import type { AgentTask } from "../model";
+import { ChangedQuotes } from "../quotes/ChangedQuotes";
 import { ChatEditor, type ChatEditorHandle } from "./ChatEditor";
 import { commandSource } from "./commandSource";
 import type { Feed } from "./feed";
@@ -60,7 +61,7 @@ export function Composer({
   const client = useRpc();
   const take = useTakeFiles(task, feed);
   const { compose } = useChatStatus(feed, task);
-  const { send, stopFirst, busy, sending, uncertain, refusal, dialogs } = useSend(feed, task);
+  const { send, stopFirst, busy, sending, uncertain, refusal, dialogs, review } = useSend(feed, task);
   const enterSends = usePreferences((preferences) => preferences.enterSends);
   const { names, suggest } = useCommands(feed, client, id);
   const tool = useConversation(feed, (now) => now.tool) ?? "";
@@ -166,6 +167,7 @@ export function Composer({
           feed={feed}
           busy={busy}
           sending={sending}
+          checkingQuotes={review.reading}
           onSteer={(turn) => pressSend(() => sendAs({ steer: turn }))}
           onInstead={(turn) => press(() => setAsked({ task: id, turn }))}
         />
@@ -186,6 +188,14 @@ export function Composer({
         onConfirm={() => asked && agreed(asked.turn)}
         onCancel={() => setAsked(undefined)}
       />
+      {review.question && (
+        <ChangedQuotes
+          task={task}
+          quotes={review.question.quotes}
+          onCancel={review.cancel}
+          onSend={review.question.approve}
+        />
+      )}
       {dialogs}
     </>
   );

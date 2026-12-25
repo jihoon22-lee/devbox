@@ -1,24 +1,15 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import type { ChatQueue } from "../../../rpc/gen/rpc";
-import { useRpc, useRpcSession } from "../../../rpc/RpcProvider";
+import { useRpc } from "../../../rpc/RpcProvider";
 import { useKept } from "../../../workbench/kept";
 import { markSending, takeSent, useSending } from "../detail/drafts";
 import { type AgentTask, ownWorktree } from "../model";
+import { useQuoteCheck } from "../quotes/useQuoteCheck";
 import type { Feed } from "./feed";
 import { useList } from "./listHandle";
 import { useParts } from "./parts/parts";
-import { canPost, written } from "./parts/status";
 import { forgetMessage, lastRun, stopAndSend, useStopAndSend } from "./stopAndSend";
-import {
-  known,
-  type Notice,
-  outgoing,
-  post,
-  returned,
-  subscribeSubmissions,
-  unknownRequests,
-  unsentText,
-} from "./submission";
+import { known, type Notice, post, returned, subscribeSubmissions, unknownRequests, unsentText } from "./submission";
 import { useAskFirst } from "./useAskFirst";
 import { useConversation, useDelivered, useFates } from "./useFeed";
 
@@ -55,7 +46,7 @@ function useUncertain(feed: Feed) {
   const pending = useSyncExternalStore(subscribeSubmissions, () => unknownRequests(feed.id).join(","));
   const ids = pending ? pending.split(",") : [];
   const fates = useFates(feed, ids);
-  // On expiry in another window, start a fresh read before showing any warning.
+  // On expiry in another window, start a fresh read while showing the warning.
   useLayoutEffect(() => {
     if (!pending) return;
     for (const id of pending.split(",")) {
@@ -77,6 +68,7 @@ export function useSend(
   /** [중단하고 보내기], once the user has agreed. */
   stopFirst(turn: string): void;
   busy: boolean;
+  review: ReturnType<typeof useQuoteCheck>;
   /** Of `busy`: which way was pressed. */
   sending?: SendHow;
   uncertain: boolean;
@@ -87,7 +79,6 @@ export function useSend(
   const client = useRpc();
   const ask = useAskFirst();
   const list = useList();
-  const { state } = useRpcSession();
   const queue = useConversation(feed, (now) => now.queue);
   const delivered = useDelivered(feed);
   // Kept by the pane, so that it is there after a look at another tab.
@@ -106,49 +97,44 @@ export function useSend(
     setNotice(undefined);
     forgetMessage(id);
   };
-  const stopFirst = async (turn: string) => {
-    begin();
-    await stopAndSend(client, feed, turn);
-    if (lastRun(id).sent && shown.current === id) list.toEnd();
-  };
-  const send = (how: SendHow) => {
-    const generation = feed.conversation()?.generation;
-    if (generation === undefined || state !== "ready" || useSending.getState().keys[id]) return;
-    if (!written(id)) return;
-    // Expiry in another window can precede the timer that paints the warning.
-    if (!uncertain && unknownRequests(id).some((key) => ["reading", "unsure"].includes(feed.gone(key)))) return;
-    const draft = outgoing(id);
-    if (!canPost(id, draft.content.type === "command", typeof how === "object")) return;
-    // A name with nothing behind it got its mark only as this was pressed.
-    if (typeof how === "object" && draft.content.type === "command") return;
-    markSending(id, true);
-    setSending(how);
-    begin();
-    void (async () => {
-      // Not as a mutation, which would repeat a lost request under its old ID and get the first answer once more: what
-      // became of the instruction since would not be told. Its own number keeps it from going out twice.
-      const done = await post(feed, draft, how, (request, during) =>
-        ask.run(
-          "보내기",
-          (answers) => during(() => client.call("agents.submit", { id, generation, ...request, ...answers })),
-          ownWorktree(task),
-        ),
-      );
-      markSending(id, false);
-      setSending(undefined);
-      if (!done) return;
-      if ("notice" in done) return setNotice(done.notice);
-      // Its row is at the end. One that waits in the queue has none yet.
-      if (done.how !== "queue" && shown.current === id) list.toEnd();
-    })();
-  };
+  const review = useQuoteCheck(feed, uncertain);
+  const stopFirst = (turn: string) =>
+    review.check({ stop: turn }, async (draft) => {
+      begin();
+      await stopAndSend(client, feed, turn, draft);
+      if (lastRun(id).sent && shown.current === id) list.toEnd();
+    });
+  const send = (how: SendHow) =>
+    review.check(how, (draft, generation) => {
+      markSending(id, true);
+      setSending(how);
+      begin();
+      void (async () => {
+        // Not as a mutation, which would repeat a lost request under its old ID and get the first answer once more: what
+        // became of the instruction since would not be told. Its own number keeps it from going out twice.
+        const done = await post(feed, draft, how, (request, during) =>
+          ask.run(
+            "보내기",
+            (answers) => during(() => client.call("agents.submit", { id, generation, ...request, ...answers })),
+            ownWorktree(task),
+          ),
+        );
+        markSending(id, false);
+        setSending(undefined);
+        if (!done) return;
+        if ("notice" in done) return setNotice(done.notice);
+        // Its row is at the end. One that waits in the queue has none yet.
+        if (done.how !== "queue" && shown.current === id) list.toEnd();
+      })();
+    });
   return {
     send,
     stopFirst: (turn) => void stopFirst(turn),
-    busy,
+    busy: busy || review.reading || !!review.question,
+    review,
     sending,
     uncertain,
-    refusal: notice ? unsentText(notice) : message,
+    refusal: review.error ?? (notice ? unsentText(notice) : message),
     dialogs: ask.dialogs,
   };
 }

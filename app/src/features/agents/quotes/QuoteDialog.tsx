@@ -133,12 +133,14 @@ export function QuoteButton({
   source,
   raw,
   onQuote,
+  onAdded,
   stale,
 }: {
   task?: AgentTask;
   source: QuoteSource;
   raw: string;
   onQuote?(): void;
+  onAdded?(): void;
   stale?: boolean;
 }) {
   const client = useRpc();
@@ -163,7 +165,10 @@ export function QuoteButton({
     const result = await addQuote(client, task, { source, raw });
     setBusy(false);
     setAnswer(result);
-    if (result === "added" && mounted.current && here()) onQuote?.();
+    if (result === "added" && mounted.current) {
+      onAdded?.();
+      if (here()) onQuote?.();
+    }
   };
   return (
     <>

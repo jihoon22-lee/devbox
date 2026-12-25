@@ -5,7 +5,7 @@ import { useParts, wasDeleted } from "../chat/parts/parts";
 import { appended, draftOf, useDrafts } from "../detail/drafts";
 import { INPUT_BYTES, MASK_BYTES, QUOTES } from "../limits";
 import { type AgentTask, isChat } from "../model";
-import { bytesOf, canChange, hashOf, type Quote, type QuoteSource, terminalText } from "./quote";
+import { bytesOf, canChange, hashOf, type Quote, type QuoteSource, sameFile, terminalText } from "./quote";
 
 export type QuoteAnswer = "added" | "closed" | "tooLong" | "full" | "locked" | "path" | "failed";
 
@@ -134,7 +134,10 @@ export function putQuote(task: AgentTask, quote: Quote): QuoteAnswer {
   // Nobody is asked for a task whose record was deleted meanwhile.
   let answer: QuoteAnswer = "closed";
   useParts.getState().change(task.id, (now) => {
-    const quotes = [...now.quotes, quote];
+    const replace = now.quotes.find((q) => q.reselect && sameFile(q.source, quote.source));
+    const quotes = replace
+      ? now.quotes.map((q) => (q === replace ? { ...quote, note: q.note } : q))
+      : [...now.quotes, quote];
     if (quotes.length > QUOTES) answer = "full";
     else if (bytesOf(draft, quotes) > INPUT_BYTES) answer = "tooLong";
     else answer = "added";

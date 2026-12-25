@@ -56,13 +56,18 @@ function over(feed: Feed, generation: number, turn: string): Promise<boolean> {
  * queue as it took the stop, so nothing else gets in between. Without a confirmed end nothing is sent, and the text
  * is kept.
  */
-export async function stopAndSend(client: RpcClient, feed: Feed, turn: string): Promise<void> {
+export async function stopAndSend(
+  client: RpcClient,
+  feed: Feed,
+  turn: string,
+  draft = outgoing(feed.id),
+): Promise<void> {
   const task = feed.id;
   if (useSending.getState().keys[task]) return;
   put(task, IDLE);
   const generation = feed.conversation()?.generation;
   if (generation === undefined || !written(task)) return;
-  const draft = outgoing(task);
+
   if (!canPost(task, draft.content.type === "command", true)) return;
   const listed = new Set(feed.conversation()?.queue.items.map(({ id }) => id));
   put(task, { running: true });

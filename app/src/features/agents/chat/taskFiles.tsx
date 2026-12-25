@@ -18,6 +18,8 @@ export interface TaskFiles {
   /** Shows that file in [변경]. Only a task with a base branch has it. */
   review?(path: string): void;
   turn?(id: string): void;
+  /** [파일] also for a registered project, so that the next selection returns to this task. */
+  quote?(path: string, line: number): void;
 }
 interface Ways extends TaskFiles {
   /** A path in an answer was pressed. It is looked at only now. */
@@ -125,6 +127,7 @@ export function TaskFilesProvider({
     };
     return {
       inside: within,
+      quote: (path, line) => latest.current("files", path, line),
       open,
       turn: hasTurns ? (id) => selectTurn.current?.(id) : undefined,
       review: baseBranch === null ? undefined : (path) => latest.current("changes", path),

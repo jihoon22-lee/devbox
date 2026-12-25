@@ -27,7 +27,9 @@ function fixture() {
     "agents.list": () => ({ items: [task, chatTask("d"), chatTask("z", "closed")] }),
     "folders.changes": () => ({ items: [{ path: "f", status: "modified" }] }),
     "folders.patch": () => ({ patch }),
-    "folders.read": () => file("first\nsecond"),
+    "folders.open": () => ({ id: "folder", path: "/fixture/worktree", git: true }),
+    "notes.read": () => ({ path: "n.md", text: "첫 줄\n둘째 줄" }),
+    "folders.read": () => file("new\nsecond"),
     "secrets.mask": ({ text }) => ({
       text: String(text).replaceAll("secret", "[REDACTED]"),
       count: String(text).includes("secret") ? 1 : 0,
