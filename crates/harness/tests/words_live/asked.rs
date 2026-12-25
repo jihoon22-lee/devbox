@@ -108,8 +108,9 @@ fn open(place: &Place) -> (Live, Rc<Seen>) {
                 line["params"]["mcpServers"] =
                     json!([{"name": NAME, "command": command, "args": arguments, "env": []}]);
             }
-            _ => {}
+            _ => return false,
         }
+        true
     };
     let host = seen.clone();
     let mut held: Vec<Value> = Vec::new();
@@ -118,11 +119,20 @@ fn open(place: &Place) -> (Live, Rc<Seen>) {
             return None;
         }
         if line["type"] == "response" && line["command"] == "set_host_tools" {
+            host.host.borrow_mut().push(line.clone());
             return Some(Vec::new());
         }
         let kind = line["type"].as_str().unwrap_or_default();
         if !kind.starts_with("host_tool_") {
             return None;
+        }
+        if kind == "host_tool_call" {
+            assert_eq!(line["toolName"], "devbox_ping");
+            for key in ["id", "toolCallId"] {
+                assert!(line[key].as_str().is_some_and(|id| !id.is_empty()));
+                assert!(!host.host.borrow().iter().any(|old| old[key] == line[key]));
+            }
+            assert_ne!(line["id"], line["toolCallId"]);
         }
         host.host.borrow_mut().push(line.clone());
         // One that is to wait is answered behind the next one, and alone never.
@@ -138,15 +148,16 @@ fn open(place: &Place) -> (Live, Rc<Seen>) {
     };
     let hook = Hook {
         extra,
-        sent: Box::new(sent),
+        sent: Some(Box::new(sent)),
         heard: Box::new(heard),
     };
     let mut live = Live::hooked(place, "f-1", None, hook);
     live.opened();
     if family == Family::Omp {
-        let tool = json!({"name": "devbox_ping", "label": "devbox_ping", "description": "ping",
-            "parameters": {"type": "object"}, "loadMode": "essential"});
-        live.write(&json!({"id": "host", "type": "set_host_tools", "tools": [tool]}));
+        // omp-basic-1 shows this order, not whether another order would be rejected.
+        let reply = register(&mut live, &seen, definition());
+        assert_eq!(reply["success"], true);
+        assert_eq!(reply["data"]["toolNames"], json!(["devbox_ping"]));
     }
     (live, seen)
 }
@@ -230,7 +241,26 @@ fn every_tool_calls_its_own_server_alike() {
             "{family:?}"
         );
         match seen.server() {
-            Some(server) => assert_started(family, &server, tool),
+            Some(server) => {
+                assert_started(family, &server, tool);
+                let log = seen.log();
+                let init = &log[1]["received"];
+                let list = &log[3]["received"];
+                assert_eq!(init["method"], "initialize");
+                assert_eq!(log[2]["received"]["method"], "notifications/initialized");
+                assert_eq!(list["method"], "tools/list");
+                if family == Family::Codex {
+                    assert_eq!(init["params"]["protocolVersion"], "2025-06-18");
+                    assert_eq!(list["params"], json!({"_meta": {"progressToken": 0}}));
+                } else if family != Family::Synthetic {
+                    assert_eq!(init["params"]["protocolVersion"], "2025-11-25");
+                    if family == Family::Antigravity {
+                        assert_eq!(list["params"], json!({}));
+                    } else {
+                        assert!(list.get("params").is_none(), "{family:?}");
+                    }
+                }
+            }
             None => assert_eq!(family, Family::Omp, "no server"),
         }
         assert_eq!(answers(&mut live, "tools"), ["결과: ping"], "{family:?}");
@@ -300,4 +330,74 @@ fn a_call_that_is_held_still_hears_a_stop() {
             wait("word of the stop", &mut live, || seen.has(family, true));
         }
     }
+}
+
+fn definition() -> Value {
+    json!({"name": "devbox_ping", "label": "devbox_ping", "description": "ping",
+        "parameters": {"type": "object"}, "loadMode": "essential"})
+}
+
+fn register(live: &mut Live, seen: &Seen, tool: Value) -> Value {
+    let at = seen.host.borrow().len();
+    let id = format!("registration-{at}");
+    live.write(&json!({"id": id, "type": "set_host_tools", "tools": [tool]}));
+    wait("registration", live, || seen.host.borrow().len() > at);
+    let reply = seen.host.borrow()[at].clone();
+    assert_eq!(reply["id"], id);
+    assert_eq!(reply["command"], "set_host_tools");
+    reply
+}
+
+#[test]
+fn omp_needs_the_offered_definition_and_a_free_name() {
+    let place = Place::new(Family::Omp);
+    let (mut live, seen) = open(&place);
+    for key in ["label", "description", "parameters", "loadMode"] {
+        let mut tool = definition();
+        tool.as_object_mut().expect("definition").remove(key);
+        assert_eq!(register(&mut live, &seen, tool)["success"], false, "{key}");
+    }
+    for name in ["task", "grep"] {
+        let mut tool = definition();
+        tool["name"] = name.into();
+        assert_eq!(register(&mut live, &seen, tool)["success"], false, "{name}");
+    }
+}
+
+#[test]
+fn dropping_antigravity_reaps_the_shell() {
+    let place = Place::new(Family::Antigravity);
+    let mut live = Live::open(&place, "f-1", None);
+    live.opened();
+    let file = place.folder().join("pid");
+    live.say("shell: echo $$ > pid; exec sleep 12");
+    let pid = || {
+        std::fs::read_to_string(&file)
+            .ok()?
+            .trim()
+            .parse::<i32>()
+            .ok()
+    };
+    wait("shell", &mut live, || pid().is_some());
+    let pid = pid().expect("pid");
+    assert!(running(pid as u64));
+    drop(live);
+    if running(pid as u64) {
+        let _ = rustix::process::kill_process(
+            rustix::process::Pid::from_raw(pid).expect("shell pid"),
+            rustix::process::Signal::KILL,
+        );
+        panic!("shell survived shutdown");
+    }
+    assert!(!Path::new(&format!("/proc/{pid}")).exists(), "not reaped");
+}
+
+#[test]
+fn malformed_replies_registration_and_cancellation() {
+    let status = std::process::Command::new("python3")
+        .args(["-B", "-I"])
+        .arg(fixtures().join("../tests/words_live/contracts.py"))
+        .status()
+        .expect("python3");
+    assert!(status.success());
 }

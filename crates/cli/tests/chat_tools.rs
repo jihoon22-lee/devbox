@@ -410,7 +410,9 @@ async fn a_stop_ends_the_command_and_the_next_instruction_is_heard() {
         allow(tool, &client, &id).await;
         until("it runs", || run.chat().processes("28").len() == 1).await;
         let running = run.chat().processes("28")[0];
-        let turn = conversation(&client, &id).await["turn"]["id"].clone();
+        // Pi can start the command before the daemon records the turn.
+        let read = conversation_when(&client, &id, |read| read["turn"]["id"].is_string()).await;
+        let turn = &read["turn"]["id"];
         let stop = json!({"id":id,"generation":1,"what":{"type":"turn","turn":turn}});
         call(&client, "agents.interrupt", stop).await;
         gone(running).await;

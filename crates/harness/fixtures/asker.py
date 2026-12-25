@@ -48,7 +48,7 @@ def start(shape, argv, env=None, cwd=None):
 class Server:
     """One started server. It is greeted beside the tool, which does not wait for it."""
 
-    def __init__(self, shape, command, arguments, env, cwd):
+    def __init__(self, shape, command, arguments, env, cwd, codex):
         argv = [command, *arguments]
         if shape == "child":
             argv = [sys.executable, os.path.realpath(__file__), "serve", *argv]
@@ -57,31 +57,64 @@ class Server:
         self.waiting, self.number, self.over, self.listed = {}, 0, False, []
         self.ready = threading.Event()
         threading.Thread(target=self.read, args=(output,), daemon=True).start()
-        threading.Thread(target=self.greet, daemon=True).start()
+        threading.Thread(target=self.greet, args=(shape, codex), daemon=True).start()
 
-    def greet(self):
+    def greet(self, shape, codex):
         answer = queue.Queue()
-        about = {"protocolVersion": "2025-06-18", "capabilities": {},
+        version = "2025-06-18" if codex else "2025-11-25"
+        about = {"protocolVersion": version, "capabilities": {},
                  "clientInfo": {"name": "fake-tool", "version": "1"}}
-        self.request("initialize", about, answer)
-        answer.get()
-        self.send({"method": "notifications/initialized"})
-        self.request("tools/list", {}, answer)
-        self.listed = [tool["name"] for tool in answer.get()[1].get("result", {}).get("tools", [])]
-        self.ready.set()
+        try:
+            self.request("initialize", about, answer)
+            message = answer.get()[1]
+            # The traces show a tools-capable handshake, not which other versions are refused.
+            match message.get("result"):
+                case {"protocolVersion": str(), "capabilities": {"tools": dict()},
+                      "serverInfo": {"name": str(), "version": str()}} if "error" not in message:
+                    pass
+                case _:
+                    return
+            agy = shape == "pipe" and not codex
+            notice = {"params": {}} if agy else {}
+            self.send({"method": "notifications/initialized", **notice})
+            params = {"_meta": {"progressToken": 0}} if codex else notice.get("params")
+            self.request("tools/list", params, answer)
+            message = answer.get()[1]
+            if "error" in message or not isinstance(message.get("result"), dict):
+                return
+            tools = message["result"].get("tools")
+            if isinstance(tools, list):
+                self.listed = [tool["name"] for tool in tools if isinstance(tool, dict)
+                               and isinstance(tool.get("name"), str) and tool["name"]
+                               and isinstance(tool.get("inputSchema"), dict)
+                               and tool["inputSchema"].get("type") == "object"]
+        finally:
+            self.ready.set()
 
     def read(self, output):
-        for line in output:
-            message = json.loads(line)
-            if "method" not in message:
-                with self.lock:
-                    waiting = self.waiting.pop(message.get("id"), None)
-                if waiting:
-                    waiting.put((message["id"], message))
-        with self.lock:
-            self.over, waiting, self.waiting = True, self.waiting, {}
-        for number, one in waiting.items():
-            one.put((number, {"error": {"message": "Connection closed"}}))
+        reason = "Connection closed"
+        try:
+            with output:
+                for line in output:
+                    message = json.loads(line)
+                    if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
+                        raise ValueError
+                    if "method" in message:
+                        continue
+                    number = message.get("id")
+                    if type(number) is not int:
+                        raise ValueError
+                    with self.lock:
+                        waiting = self.waiting.pop(number, None)
+                    if waiting:
+                        waiting.put((number, message))
+        except (ValueError, OSError):
+            reason = "Invalid MCP reply"
+        finally:
+            with self.lock:
+                self.over, waiting, self.waiting = True, self.waiting, {}
+            for number, one in waiting.items():
+                one.put((number, {"error": {"message": reason}}))
 
     def send(self, message):
         with self.lock:
@@ -101,7 +134,8 @@ class Server:
         if over:
             into.put((number, {"error": {"message": "Connection closed"}}))
         else:
-            self.send({"id": number, "method": method, "params": params})
+            fields = {} if params is None else {"params": params}
+            self.send({"id": number, "method": method, **fields})
         return number
 
     def close(self):
@@ -114,8 +148,8 @@ class Server:
 class Injected:
     """The server of one conversation, `None` until one is given."""
 
-    def __init__(self, shape, cancels=True):
-        self.shape, self.cancels, self.server = shape, cancels, None
+    def __init__(self, shape, codex=False):
+        self.shape, self.codex, self.server = shape, codex, None
 
     def take(self, servers, cwd=None, base=None):
         """`servers` is {name: {"command", "args", "env"}}, what the tool was just opened with: without ours it has
@@ -125,21 +159,28 @@ class Injected:
             if name.startswith(OURS):
                 kept = os.environ if base is None else {key: os.environ[key] for key in base if key in os.environ}
                 env = {**kept, **(entry.get("env") or {})}
-                self.server = Server(self.shape, entry["command"], entry.get("args", []), env, cwd)
+                self.server = Server(self.shape, entry["command"], entry.get("args", []), env, cwd, self.codex)
 
     def names(self):
-        if self.server is None:
+        server = self.server
+        if server is None:
             return []
-        self.server.ready.wait()
-        return self.server.listed
+        server.ready.wait()
+        return server.listed
 
     def begin(self, name, arguments, into):
         return self.server.request("tools/call", {"name": name, "arguments": arguments}, into)
 
     def cancel(self, numbers):
-        if self.cancels and self.server:
+        server = self.server
+        if server:
             for number in numbers:
-                self.server.send({"method": "notifications/cancelled", "params": {"requestId": number}})
+                with server.lock:
+                    waiting = server.waiting.pop(number, None)
+                if waiting:
+                    waiting.put((number, None))
+                if not self.codex:
+                    server.send({"method": "notifications/cancelled", "params": {"requestId": number}})
 
     def close(self):
         if self.server:
@@ -162,10 +203,10 @@ class Host:
     def begin(self, name, arguments, into):
         with self.lock:
             self.number += 1
-            number = f"host-{self.number}"
+            number, call = f"host-{self.number}", f"call_{self.number}_0"
             self.waiting[number] = into
-        tool = name if name in self.tools else self.PREFIX + name
-        self.send({"type": "host_tool_call", "id": number, "toolCallId": f"call_{self.number}_0",
+        tool = self.PREFIX + name if self.PREFIX + name in self.tools else name
+        self.send({"type": "host_tool_call", "id": number, "toolCallId": call,
                    "toolName": tool, "arguments": arguments})
         return number
 
@@ -174,20 +215,57 @@ class Host:
         with self.lock:
             into = self.waiting.pop(line.get("id"), None)
         if into:
-            into.put((line["id"], {"result": line.get("result", {})}))
+            # Check the recorded position (omp-basic-1:60), without assuming how omp handles other shapes.
+            result = line.get("result")
+            if isinstance(result, dict) and "isError" not in result:
+                result = {**result, "isError": line.get("isError", False)}
+            else:
+                result = None
+            into.put((line["id"], {"result": result}))
 
     def cancel(self, numbers):
         for number in numbers:
             with self.lock:
                 known = self.waiting.pop(number, None)
             if known:
+                known.put((number, None))
                 self.send({"type": "host_tool_cancel", "id": f"cancel-{number}", "targetId": number})
 
 
 def text_of(message):
-    if "error" in message:
-        return message["error"].get("message", "")
-    return "".join(part.get("text", "") for part in message["result"].get("content", []))
+    if isinstance(message.get("error"), dict):
+        return message["error"].get("message", "Invalid MCP reply")
+    result = message.get("result")
+    if isinstance(result, dict) and isinstance(result.get("isError", False), bool):
+        parts = result.get("content")
+        if isinstance(parts, list) and parts and all(
+                isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
+                for part in parts):
+            return "".join(part["text"] for part in parts)
+    return "Invalid tool result"
+
+
+# The fakes can exit without unwinding their turns. Cover the race with spawning a new session.
+shell_lock = threading.RLock()
+shells = set()
+closing = False
+
+
+def kill_shell(command):
+    if command.poll() is None:
+        try:
+            os.killpg(command.pid, 9)
+        except ProcessLookupError:
+            pass
+    command.wait()
+
+
+def stop_shells():
+    global closing
+    with shell_lock:
+        closing = True
+        for command in shells:
+            kill_shell(command)
 
 
 class Work:
@@ -204,20 +282,18 @@ class Work:
     def run(self, verb, rest):
         try:
             self.text = getattr(self, f"word_{verb}")(rest)
-        except (OSError, ValueError) as error:
-            self.text = f"결과: {error}"
-        self.done.set()
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            self.text = "결과: Invalid tool request"
+        finally:
+            self.done.set()
 
     def cancel(self):
         """The turn was stopped."""
         with self.lock:
             self.stopped = True
             self.given.cancel(self.out)
-            if self.command and self.command.poll() is None:
-                try:
-                    os.killpg(self.command.pid, 9)
-                except ProcessLookupError:
-                    pass
+            if self.command:
+                kill_shell(self.command)
 
     def ask(self, calls):
         """A line for each, in the order their results come; those of no tool that was given come first."""
@@ -235,6 +311,8 @@ class Work:
             number, message = into.get()
             with self.lock:
                 self.out.remove(number)
+                if self.stopped:
+                    return ""
             said.append(f"결과: {text_of(message)}")
         return "\n".join(said)
 
@@ -256,13 +334,18 @@ class Work:
         ends = pty.openpty() if self.terminal else ()
         try:
             with tempfile.TemporaryFile() as output:
-                with self.lock:
-                    if self.stopped:
+                with self.lock, shell_lock:
+                    if self.stopped or closing:
                         return ""
                     self.command = subprocess.Popen(
                         argv, cwd=self.cwd, stdin=ends[1] if ends else subprocess.DEVNULL, stdout=output,
                         stderr=subprocess.STDOUT, start_new_session=True)
-                self.command.wait()
+                    shells.add(self.command)
+                try:
+                    self.command.wait()
+                finally:
+                    with shell_lock:
+                        shells.discard(self.command)
                 output.seek(0)
                 return output.read().decode(errors="replace")
         finally:
@@ -271,18 +354,24 @@ class Work:
 
 
 def from_extension(path):
-    """The servers that a Pi extension of Devbox's registers: its values are written as JSON."""
+    """Recognize just Devbox's generated function, without executing arbitrary JS (s_pi.py)."""
     with open(path, encoding="utf-8") as file:
-        text = file.read()
-    decoder, servers = json.JSONDecoder(), {}
-    for part in text.split("registerMcpServer(")[1:]:
-        name, at = decoder.raw_decode(part.lstrip())
-        entry = servers[name] = {}
-        for key in ("command", "args"):
-            found = re.search(rf'\b{key}"?\s*:\s*', part)
-            if found:
-                entry[key] = decoder.raw_decode(part, found.end())[0]
-    return servers
+        match = re.fullmatch(r"\s*export\s+default\s+function\s*\(\s*pi\s*\)\s*\{\s*"
+                             r"pi\.registerMcpServer\((.*)\)\s*;?\s*\}\s*", file.read(), re.S)
+    if not match:
+        return {}
+    try:
+        # The generated object may have bare keys. Leave all JSON strings intact.
+        values = re.sub(r'"(?:[^"\\]|\\.)*"|(\w+)(?=\s*:)',
+                        lambda m: json.dumps(m[1]) if m[1] else m[0], match[1])
+        name, entry = json.loads("[" + values + "]")
+    except ValueError:
+        return {}
+    if (isinstance(name, str) and isinstance(entry, dict) and entry.get("exposure") == "direct"
+            and isinstance(entry.get("command"), str) and isinstance(entry.get("args"), list)
+            and all(isinstance(arg, str) for arg in entry["args"])):
+        return {name: entry}
+    return {}
 
 
 def serve(argv):

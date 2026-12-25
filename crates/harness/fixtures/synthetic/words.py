@@ -377,6 +377,7 @@ class Words:
                     return
                 self.reap()
         finally:
+            asker.stop_shells()
             # Also what stayed after its turn.
             for stay in self.stays.values():
                 self.kill(stay["child"])

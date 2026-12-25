@@ -38,6 +38,7 @@ from fake_plain import PlainAnswers  # noqa: E402
 from fake_talk import new_id, now, still_run  # noqa: E402
 from fake_turns import AntigravityTalk, OpenCodeTalk  # noqa: E402
 from fake_words import AntigravityRecord, OpenCodeRecord, speaking  # noqa: E402
+import asker  # noqa: E402
 
 VERSIONS = {"opencode": "2.6.3", "antigravity": "1.6.3", "plain": "1.2.0"}
 SKIP = "--dangerously-skip-permissions"
@@ -175,6 +176,7 @@ class Fake:
 
     def end(self, code=0):
         """Leaves no command behind, nor what one of them started."""
+        asker.stop_shells()
         for command in list(self.commands):
             command.kill()
         # Killed is not gone yet: whoever looks once the fake has ended would still find it.

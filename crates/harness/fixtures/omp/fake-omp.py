@@ -416,8 +416,17 @@ class Fake(Kept, Tools):
         return {}
 
     def set_host_tools(self, asked):
-        names = [tool["name"] for tool in asked.get("tools", [])]
-        taken = next((name for name in names if name in ("bash", "edit", "read", "write")), None)
+        # Check Devbox's essential definition, not what other definitions omp might accept.
+        tools = asked.get("tools")
+        if not isinstance(tools, list) or not all(
+                isinstance(tool, dict) and tool.get("loadMode") == "essential"
+                and all(isinstance(tool.get(key), str) and tool[key] for key in ("name", "label", "description"))
+                and isinstance(tool.get("parameters"), dict) and tool["parameters"].get("type") == "object"
+                for tool in tools):
+            return self.response(asked, error="Invalid host tool definition")
+        names = [tool["name"] for tool in tools]
+        own = "read bash edit ask eval glob grep task wait todo web_search write".split()
+        taken = next((name for name in names if name in own), None)
         if taken:  # one of its own tools (`omp-basic-1:83`)
             return self.response(asked, error=f'RPC host tool "{taken}" conflicts with an existing tool')
         self.host.tools = names
@@ -477,7 +486,11 @@ class Scripted(Words, Fake):
 
 def serve():
     args = sys.argv[1:]
-    signal.signal(signal.SIGTERM, lambda *_: os._exit(143))
+    def terminate(*_):
+        asker.stop_shells()
+        os._exit(143)
+
+    signal.signal(signal.SIGTERM, terminate)
     home = os.path.abspath(os.environ["PI_CODING_AGENT_DIR"])
     script = {}
     try:
@@ -555,6 +568,7 @@ def serve():
                 stopping = stopping or line.get("type") == "abort_and_restore_queue"
                 lines.put(line)
     finally:
+        asker.stop_shells()
         fake.close()
 
 

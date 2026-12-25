@@ -94,7 +94,7 @@ class Server(Words, Threads):
         self.commands = {}
         self.queued_compaction = False
         # What it says to a server on a stop is not recorded.
-        self.asker = asker.Injected("pipe", cancels=False)
+        self.asker = asker.Injected("pipe", codex=True)
 
     # Lines out.
     def send(self, message):
@@ -114,6 +114,7 @@ class Server(Words, Threads):
             file.write(json.dumps(entry) + "\n")
 
     def leave(self, *_):
+        asker.stop_shells()
         for command in list(self.commands.values()):
             command.kill()
         os._exit(0)

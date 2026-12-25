@@ -58,9 +58,14 @@ def servers_of(arguments):
             if not value.startswith("{"):
                 with open(value, encoding="utf-8") as file:
                     value = file.read()
-            found.update(json.loads(value).get("mcpServers", {}))
-        except (OSError, ValueError):
-            print(f"Invalid MCP configuration: {value}", file=sys.stderr)
+            config = json.loads(value)
+            if not isinstance(config, dict) or not isinstance(config.get("mcpServers", {}), dict):
+                raise ValueError
+            found.update(config.get("mcpServers", {}))
+        except OSError:
+            print("--mcp-config: cannot read file", file=sys.stderr)
+        except ValueError:
+            print("--mcp-config: invalid configuration", file=sys.stderr)
     return found
 
 
@@ -107,6 +112,7 @@ class Fake(Kept, Model):
         for process in self.processes:
             if process.poll() is None:
                 kill(process)
+        asker.stop_shells()
         os._exit(1)
 
     def say(self, kind, **fields):
@@ -277,6 +283,7 @@ class Fake(Kept, Model):
     # The end
 
     def on_term(self, *_):
+        asker.stop_shells()
         self.log(end="SIGTERM")
         with self.changed:
             for entry in self.tasks.values():
@@ -303,6 +310,7 @@ class Fake(Kept, Model):
         worker.start()
         for line in sys.stdin.buffer:
             self.receive(line.decode("utf-8", "replace").strip())
+        asker.stop_shells()
         self.log(end="eof")
         with self.changed:
             self.eof = True

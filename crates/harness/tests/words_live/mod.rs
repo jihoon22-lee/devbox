@@ -137,11 +137,13 @@ fn lines_of(stdout: ChildStdout) -> Receiver<String> {
 /// What the test answers in the host's place: the lines to write back.
 type Heard = Box<dyn FnMut(&Value) -> Option<Vec<Value>>>;
 
+type Rewrite = Box<dyn Fn(&mut Value) -> bool>;
+
 /// What a test puts between the adapter and the tool: more arguments, a change of each line that
 /// is written, and the lines it answers itself in place of the adapter.
 pub struct Hook {
     pub extra: Vec<String>,
-    pub sent: Box<dyn Fn(&mut Value)>,
+    pub sent: Option<Rewrite>,
     pub heard: Heard,
 }
 
@@ -149,10 +151,50 @@ impl Default for Hook {
     fn default() -> Self {
         Self {
             extra: Vec::new(),
-            sent: Box::new(|_| {}),
+            sent: None,
             heard: Box::new(|_| None),
         }
     }
+}
+
+impl Hook {
+    fn send(&self, stdin: &mut impl std::io::Write, bytes: &[u8]) {
+        let Some(rewrite) = &self.sent else {
+            return stdin.write_all(bytes).expect("write");
+        };
+        for line in bytes.split_inclusive(|b| *b == b'\n') {
+            if let Ok(mut value) = serde_json::from_slice::<Value>(line)
+                && rewrite(&mut value)
+            {
+                let end = line.trim_ascii_end().len();
+                serde_json::to_writer(&mut *stdin, &value).expect("write");
+                stdin.write_all(&line[end..]).expect("framing");
+            } else {
+                stdin.write_all(line).expect("write");
+            }
+        }
+    }
+}
+
+#[test]
+fn adapter_writes_keep_their_framing() {
+    let bytes = b"{  }\r\n{\"x\": 1}";
+    let mut sent = Vec::new();
+    Hook::default().send(&mut sent, bytes);
+    assert_eq!(sent, bytes);
+    let hook = Hook {
+        sent: Some(Box::new(|line| {
+            if line["x"] != 1 {
+                return false;
+            }
+            line["x"] = 2.into();
+            true
+        })),
+        ..Hook::default()
+    };
+    sent.clear();
+    hook.send(&mut sent, bytes);
+    assert_eq!(sent, b"{  }\r\n{\"x\":2}");
 }
 
 pub struct Live {
@@ -260,16 +302,8 @@ impl Live {
         while let Some(step) = queue.pop_front() {
             self.events.extend(step.events);
             for write in step.writes {
-                let text = String::from_utf8(write.bytes).expect("lines");
-                for line in text.lines() {
-                    match serde_json::from_str::<Value>(line) {
-                        Ok(mut value) => {
-                            (self.hook.sent)(&mut value);
-                            self.write(&value);
-                        }
-                        Err(_) => self.raw(line),
-                    }
-                }
+                self.hook
+                    .send(self.stdin.as_mut().expect("stdin"), &write.bytes);
                 queue.push_back(self.adapter.step(Input::Wrote(write.id)));
             }
         }

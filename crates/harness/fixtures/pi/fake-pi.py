@@ -526,6 +526,12 @@ def serve():
     for path in () if given.no_extensions else given.extensions:
         if os.path.isfile(path):
             servers.update(asker.from_extension(path))
+    def terminate(sign, _):
+        asker.stop_shells()
+        signal.signal(sign, signal.SIG_DFL)
+        os.kill(os.getpid(), sign)
+
+    signal.signal(signal.SIGTERM, terminate)
     fake.asker.take(servers)
     for request in fake.script.get("openDialogs", []):
         fake.dialog(**request)
@@ -562,6 +568,7 @@ def serve():
                 stopping = stopping or line.get("type") == "abort"
                 lines.put(line)
     finally:
+        asker.stop_shells()
         fake.close()
 
 

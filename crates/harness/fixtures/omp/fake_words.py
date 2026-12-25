@@ -203,9 +203,11 @@ class Words:
         work = asker.Work(self.host, verb, rest)
         while not work.done.is_set():
             with self.changed:
-                if self.changed.wait_for(lambda: self.aborted or self.closed, 0.02):
-                    work.cancel()
-                    raise Aborted
+                stopped = self.changed.wait_for(lambda: self.aborted or self.closed, 0.02)
+            # The worker may be writing a call under the same condition.
+            if stopped:
+                work.cancel()
+                raise Aborted
         self.say(work.text)
 
     def word_run(self, command):
