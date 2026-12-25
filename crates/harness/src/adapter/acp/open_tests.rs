@@ -153,7 +153,7 @@ impl Talk {
     }
 }
 
-/// What a current tool of either kind says, so that no `Features` follows.
+/// What a current tool of either kind says.
 pub(super) fn initialized(version: Value) -> Value {
     json!({
         "protocolVersion": 1,
@@ -241,7 +241,12 @@ fn every_recorded_opening_gives_its_events() {
                 )
             })
             .collect();
-        assert_eq!(outcomes, [(line, &expected)], "{name}");
+        let mut wanted = vec![(line, &expected)];
+        let features = Event::Features(traced.part.features());
+        if matches!(expected, Event::Opened { .. }) {
+            wanted.push((line, &features));
+        }
+        assert_eq!(outcomes, wanted, "{name}");
     }
 }
 

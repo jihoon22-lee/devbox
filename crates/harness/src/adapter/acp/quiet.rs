@@ -200,9 +200,14 @@ impl Session {
         let end = self.reply_end(step, reply);
         // Nothing is said of an instruction after an error: it must not go twice.
         if reply.is_ok() && !sent.accepted {
+            let instruction = sent.instruction;
             step.events.push(Event::Accepted {
-                instruction: sent.instruction,
+                instruction: instruction.clone(),
             });
+            // The original prompt already had a turn. Only a late steer still owes one.
+            if sent.steer && self.state.turns.turn.is_none() {
+                step.events.push(Event::Finished { instruction });
+            }
         }
         if let Err(error) = reply
             && self.part.dead(error)
@@ -380,9 +385,11 @@ impl Session {
                 if let Some(options) = SessionReply::read(result).config_options {
                     self.options_changed(step, options);
                 }
-                self.subagents_over(step);
                 let same = self.state.turns.turn.as_ref() == Some(&reopen.turn);
-                if reopen.subagents && same {
+                if self.children_remain() {
+                    self.tell_work(step);
+                    self.notice(step, NoticeCode::Tool, super::work::NOT_ENDED.into());
+                } else if reopen.subagents && same {
                     self.tool_notice(step, STOPPED_TOO);
                 } else if reopen.subagents {
                     self.notice(step, NoticeCode::Tool, STOPPED_TOO.into());

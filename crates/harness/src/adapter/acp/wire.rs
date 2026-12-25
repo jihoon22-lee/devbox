@@ -442,6 +442,7 @@ pub(super) fn form(params: Option<&RawValue>) -> Option<FormRequest> {
     let schema = schema.unwrap_or_default();
     let properties: Option<Ordered<Box<RawValue>>> =
         optional(&schema, "properties", &mut unreadable);
+    unreadable |= properties.is_none();
     let required = optional(&schema, "required", &mut unreadable);
     Some(FormRequest {
         call,
@@ -541,6 +542,7 @@ pub(super) struct Listed {
     pub folders: Vec<Option<String>>,
     /// The list was read and nothing comes after it.
     pub complete: bool,
+    pub next: Option<String>,
 }
 
 impl Listed {
@@ -556,7 +558,12 @@ impl Listed {
             .filter(|entry| field::<String>(entry, "sessionId").as_deref() == Some(session))
             .map(|entry| field(&entry, "cwd"))
             .collect();
-        Self { folders, complete }
+        let next = field(&fields, "nextCursor");
+        Self {
+            folders,
+            complete,
+            next,
+        }
     }
 }
 

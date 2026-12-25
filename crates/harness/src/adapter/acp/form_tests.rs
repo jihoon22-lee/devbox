@@ -542,3 +542,38 @@ fn only_forms_are_questions() {
     let step = talk.line(&line);
     assert_eq!(super::replay::written(&step)[0]["error"]["code"], -32601);
 }
+
+#[test]
+fn password_and_write_only_answers_have_no_preset() {
+    let mut talk = asked(&Antigravity);
+    let card = ask(
+        &mut talk,
+        r#"{
+        "key":{"type":"string","format":"password","default":"hidden"},
+        "q1":{"type":"string","enum":["a"],"default":"a"},
+        "q1_other":{"type":"string","writeOnly":true,"default":"hidden"}
+    }"#,
+    );
+    assert_eq!(fields(&card).len(), 2);
+    assert!(
+        fields(&card)
+            .iter()
+            .all(|field| field.secret && field.preset.is_empty())
+    );
+    assert!(fields(&card)[1].other);
+    assert!(!talk.save().contains("hidden"));
+}
+
+#[test]
+fn an_unreadable_or_incomplete_schema_cannot_be_accepted() {
+    for line in [
+        form(1, "null", "[]"),
+        form(1, "{}", r#"["unknown"]"#),
+        form(1, "{}", "[]").replace(r#""properties":{},"#, ""),
+    ] {
+        let mut talk = asked(&OpenCode);
+        let card = card(&talk.raw(line.as_bytes()).events);
+        assert!(!card.complete);
+        assert_eq!(card.answers, [RefuseAndStop]);
+    }
+}

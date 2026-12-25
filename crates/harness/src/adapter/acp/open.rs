@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 /// The largest conversation id an actor keeps.
 const MAX_CONVERSATION: usize = 1024;
+const MAX_PAGES: usize = 20;
 
 /// What both tools do in `Tool::recall`. Neither can be asked what it took: nothing is left to
 /// confirm, and a conversation that may hold an unconfirmed instruction counts as used.
@@ -148,8 +149,28 @@ impl Session {
                 self.fail(step, OpenFailure::OtherConversation);
                 return;
             }
-            self.state.unlisted = listed.complete && listed.folders.is_empty();
+            // A repeated cursor or the page limit leaves the result inconclusive.
+            if listed.folders.is_empty() {
+                let seen = &mut self.state.cursors;
+                if let Some(cursor) = listed.next
+                    && !cursor.is_empty()
+                    && cursor.len() <= MAX_CONVERSATION
+                    && seen.len() + 1 < MAX_PAGES
+                    && !seen.contains(&cursor)
+                {
+                    seen.push(cursor.clone());
+                    self.request(
+                        step,
+                        Pending::List,
+                        "session/list",
+                        json!({"cursor":cursor}),
+                    );
+                    return;
+                }
+                self.state.unlisted = listed.complete;
+            }
         }
+        self.state.cursors.clear();
         self.resume(step);
     }
 

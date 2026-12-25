@@ -132,6 +132,8 @@ struct State {
     /// The whole list of conversations did not have the one to resume.
     #[serde(default)]
     unlisted: bool,
+    #[serde(default)]
+    cursors: Vec<String>,
     /// The conversation to resume was not there and, never used, is made anew.
     #[serde(default)]
     replaced: bool,
@@ -140,7 +142,7 @@ struct State {
     conversation: String,
     #[serde(default)]
     kept: settings::Kept,
-    /// The last `Features` told. `None`: what was known before the tool ran.
+    /// The last negotiated features sent to the daemon.
     #[serde(default)]
     features: Option<ChatFeatures>,
     /// Numbers the items that belong to no turn.
@@ -193,6 +195,7 @@ impl Session {
             steers: false,
             works: false,
             unlisted: false,
+            cursors: Vec::new(),
             replaced: false,
             conversation: String::new(),
             kept: settings::Kept::default(),
@@ -355,7 +358,7 @@ impl Session {
             work: self.state.works,
             ..known
         };
-        if now != self.state.features.unwrap_or(known) {
+        if self.state.features != Some(now) {
             self.state.features = Some(now);
             step.events.push(Event::Features(now));
         }

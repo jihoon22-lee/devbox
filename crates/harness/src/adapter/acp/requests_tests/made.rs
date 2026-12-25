@@ -305,3 +305,25 @@ fn a_number_has_one_card_whatever_uses_it_again() {
         assert!(old.writes.is_empty(), "{line}");
     }
 }
+
+#[test]
+fn request_ids_compare_by_value_and_echo_the_original_spelling() {
+    for (first, next) in [(json!("r1"), r#""r\u0031""#), (json!(1), "1.00e0")] {
+        let mut talk = asked(&OpenCode);
+        talk.line(&permission(first, shell("a", "ls"), options()));
+        let raw = permission(json!("ID"), shell("b", "pwd"), options())
+            .to_string()
+            .replace("\"ID\"", next);
+        let step = talk.raw(raw.as_bytes());
+        assert!(step.events.contains(&closed_request("g1-r1")));
+        let step = talk.feed(answer("g1-r2", AllowOnce));
+        let sent = std::str::from_utf8(&step.writes[0].bytes).expect("test fixture");
+        assert!(sent.contains(&format!("\"id\":{next},")), "{sent}");
+    }
+    let mut talk = asked(&OpenCode);
+    ask(&mut talk, 1, shell("a", "ls"));
+    let step = talk.line(&permission(json!("1"), shell("b", "pwd"), options()));
+    assert!(!step.events.contains(&closed_request("g1-r1")));
+    let step = talk.raw(br#"{"method":"$/cancel_request","params":{"requestId":"\u0031"}}"#);
+    assert!(step.events.contains(&closed_request("g1-r2")));
+}

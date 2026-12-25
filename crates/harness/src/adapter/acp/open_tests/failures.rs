@@ -240,6 +240,9 @@ fn an_unfinished_list_proves_nothing() {
     ] {
         let mut talk = answered(&Antigravity, resuming(true));
         talk.reply(reply.clone());
+        if talk.asked() == "session/list" {
+            talk.error(-32603, "no more pages");
+        }
         talk.error(-32603, "Failed to read");
         assert_eq!(talk.failure(), &tool_said("Failed to read"), "{reply}");
     }
@@ -259,5 +262,27 @@ fn a_resume_that_answers_for_another_conversation_is_not_opened() {
         let mut talk = answered(&OpenCode, resuming(true));
         talk.reply(reply);
         assert_eq!(talk.events[0], opened("c1", "9.0.0"));
+    }
+}
+
+#[test]
+fn a_later_page_can_rule_out_the_folder() {
+    let mut talk = answered(&Antigravity, resuming(true));
+    talk.reply(json!({"sessions": [], "nextCursor": "more"}));
+    assert_eq!(talk.request()["params"], json!({"cursor":"more"}));
+    talk.reply(json!({"sessions": [{"sessionId":"c1","cwd":"/elsewhere"}]}));
+    assert_eq!(talk.failure(), &OpenFailure::OtherConversation);
+    for repeat in [true, false] {
+        let mut talk = answered(&Antigravity, resuming(true));
+        for page in 1..=if repeat { 2 } else { 20 } {
+            assert_eq!(talk.asked(), "session/list");
+            let next = if repeat {
+                "same".into()
+            } else {
+                page.to_string()
+            };
+            talk.reply(json!({"sessions": [], "nextCursor": next}));
+        }
+        assert_eq!(talk.asked(), "session/resume");
     }
 }

@@ -413,7 +413,10 @@ impl Session {
 
     fn card_of(&self, number: &str) -> Option<usize> {
         let mut cards = self.state.requests.open.iter();
-        cards.position(|card| card.number == number)
+        let id = request_id(number);
+        cards.position(|card| {
+            card.number == number || id.is_some() && request_id(&card.number) == id
+        })
     }
 
     fn card_written(&self, write: u64) -> Option<usize> {
@@ -522,4 +525,48 @@ fn reply(card: &Kind, answer: &ChatAnswer) -> Option<(Value, bool)> {
         _ => return None,
     };
     Some((result, refuses))
+}
+
+/// Keep the original JSON for responses. Compare strings after unescaping, and numbers
+/// as exact decimals so neighbouring large integers cannot become the same approval.
+#[derive(PartialEq)]
+enum RequestId {
+    Text(String),
+    Number {
+        negative: bool,
+        digits: String,
+        exponent: i64,
+    },
+}
+
+fn request_id(raw: &str) -> Option<RequestId> {
+    if raw.starts_with('"') {
+        return serde_json::from_str(raw).ok().map(RequestId::Text);
+    }
+    let negative = raw.starts_with('-');
+    let number = raw.strip_prefix('-').unwrap_or(raw);
+    let (mantissa, exponent) = number.split_once(['e', 'E']).unwrap_or((number, "0"));
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    if whole.is_empty() || !whole.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let digits = format!("{whole}{fraction}");
+    let significant = digits.trim_start_matches('0');
+    if significant.is_empty() {
+        return Some(RequestId::Number {
+            negative: false,
+            digits: "0".into(),
+            exponent: 0,
+        });
+    }
+    let trimmed = significant.trim_end_matches('0');
+    let power = exponent.parse::<i64>().ok()?.checked_add(
+        i64::try_from(significant.len() - trimmed.len()).ok()?
+            - i64::try_from(fraction.len()).ok()?,
+    )?;
+    Some(RequestId::Number {
+        negative,
+        digits: trimmed.to_owned(),
+        exponent: power,
+    })
 }

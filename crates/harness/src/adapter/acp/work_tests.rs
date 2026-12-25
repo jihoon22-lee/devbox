@@ -270,6 +270,9 @@ fn stopping_a_run_ends_its_subagents() {
         let mut events = Vec::new();
         if told {
             events.extend(status(&mut talk, "s1", "interrupted"));
+        } else {
+            let child = talk.written[written]["id"].clone();
+            events.extend(talk.line(&json!({"id":child,"result":{}})).events);
         }
         events.extend(talk.reply(json!({})).events);
         events.extend(talk.reply(json!({})).events);
@@ -478,4 +481,47 @@ fn an_ended_process_has_no_work() {
     let step = end_work(&mut talk, "t0");
     assert_eq!(step.events, [Event::Work(Some(Vec::new()))]);
     assert_eq!(talk.written.len(), written);
+}
+
+#[test]
+fn a_failed_child_close_survives_root_resume() {
+    let mut talk = opened(&OpenCode);
+    status(&mut talk, "s1", "created");
+    update(&mut talk, answer("m1", "one"));
+    let at = talk.written.len();
+    stop(&mut talk, "g1-t1");
+    let child = talk.written[at]["id"].clone();
+    let mut events = talk
+        .line(&json!({"id":child,"error":{"code":-1,"message":"no"}}))
+        .events;
+    events.extend(talk.reply(json!({})).events);
+    events.extend(talk.reply(json!({})).events);
+    assert!(!works(&events).contains(&list(&[])));
+    assert!(
+        notices(&events)
+            .iter()
+            .any(|(_, _, text)| text == NOT_ENDED)
+    );
+    assert!(!end_work(&mut talk, "s1").writes.is_empty());
+}
+
+#[test]
+fn unanswered_and_new_children_survive_a_batch() {
+    let mut talk = opened(&OpenCode);
+    status(&mut talk, "s1", "created");
+    update(&mut talk, answer("m1", "one"));
+    let at = talk.written.len();
+    stop(&mut talk, "g1-t1");
+    let child = talk.written[at]["id"].clone();
+    status(&mut talk, "s2", "created");
+    talk.reply(json!({}));
+    let events = talk.reply(json!({})).events;
+    assert_eq!(works(&events), [list(&[("s1", "kid"), ("s2", "kid")])]);
+    assert!(
+        notices(&events)
+            .iter()
+            .any(|(_, _, text)| text == NOT_ENDED)
+    );
+    let late = talk.line(&json!({"id":child,"result":{}}));
+    assert_eq!(works(&late.events), [list(&[("s2", "kid")])]);
 }

@@ -179,7 +179,10 @@ fn an_effort_the_model_lacks_is_given_up_and_told() {
         let at = |wanted: &dyn Fn(&Event) -> bool| talk.events.iter().position(wanted);
         let opened = at(&|event| matches!(event, Event::Opened { .. })).expect("Opened");
         assert!(matches!(talk.events[opened + 1], Event::Reported(_)));
-        assert_eq!(talk.events[opened + 2..], [notice(text)]);
+        assert_eq!(
+            talk.events[opened + 2..],
+            [notice(text), Event::Features(OpenCode.features())]
+        );
     };
     // Not in the list: not even asked for.
     let mut talk = start(&OpenCode, choosing(None, Some("max"), None));

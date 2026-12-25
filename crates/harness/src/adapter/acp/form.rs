@@ -38,7 +38,12 @@ pub(super) struct Slot {
 /// The fields of the card and their slots, in the order they were written. `None`: something of
 /// the form cannot be shown.
 pub(super) fn read(part: &dyn Part, form: &FormRequest) -> Option<(Vec<ChatField>, Vec<Slot>)> {
-    if form.unreadable {
+    if form.unreadable
+        || form
+            .required
+            .iter()
+            .any(|key| !form.properties.iter().any(|(name, _)| name == key))
+    {
         return None;
     }
     let mut fields = Vec::new();
@@ -69,6 +74,10 @@ pub(super) fn read(part: &dyn Part, form: &FormRequest) -> Option<(Vec<ChatField
     for &(owner, at) in &pairs {
         slots[owner].typed = Some(slots[at].name.clone());
         fields[owner].other = true;
+        if fields[at].secret {
+            fields[owner].secret = true;
+            fields[owner].preset.clear();
+        }
     }
     let hidden = |name: &str| {
         let mut owners = slots.iter().map(|slot| slot.typed.as_deref());
@@ -136,7 +145,9 @@ fn one(name: &str, property: &RawValue) -> Option<(ChatField, Slot)> {
         let listed = options.iter().find(|(_, listed)| *listed == value);
         Some(listed.map(|(option, _)| option.value.clone()))
     };
-    let preset = match property.get("default") {
+    let secret = text("format")? == Some("password")
+        || property.get("writeOnly").and_then(Value::as_bool) == Some(true);
+    let preset = match property.get("default").filter(|_| !secret) {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(all)) => all.iter().map(written).collect::<Option<_>>()?,
         Some(value) => vec![written(value)?],
@@ -153,6 +164,7 @@ fn one(name: &str, property: &RawValue) -> Option<(ChatField, Slot)> {
         kind,
         options,
         preset,
+        secret,
         ..ChatField::default()
     };
     let slot = Slot {

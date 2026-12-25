@@ -455,3 +455,26 @@ fn a_line_that_is_no_message_ends_nothing() {
     talk.raw(b"plain text");
     assert_eq!(compact(&mut talk).writes, []);
 }
+
+#[test]
+fn a_late_steer_between_turns_finishes() {
+    let mut talk = running(&Antigravity);
+    steer(&mut talk, "s1");
+    talk.feed(Input::Lost);
+    assert_eq!(
+        turns(&wake(&mut talk).events),
+        [ended("g1-t1", TurnEnd::Quiet)]
+    );
+    let ids = prompts(&talk);
+    let late = reply(&mut talk, &ids[1]);
+    assert!(
+        late.windows(2).any(|pair| pair
+            == [
+                accepted("s1"),
+                Event::Finished {
+                    instruction: "s1".into()
+                }
+            ]),
+        "{late:?}"
+    );
+}

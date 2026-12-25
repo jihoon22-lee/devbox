@@ -16,7 +16,8 @@ const MAX_LISTED: usize = 200;
 const MAX_ID: usize = 256;
 const MAX_LINE: usize = 4 * 1024;
 const UNNAMED: &str = "하위 작업";
-const NOT_ENDED: &str = "하위 작업을 따로 끝내지 못했습니다. 작업을 끝내면 함께 끝납니다.";
+pub(super) const NOT_ENDED: &str =
+    "하위 작업을 따로 끝내지 못했습니다. 작업을 끝내면 함께 끝납니다.";
 const NOT_ALONE: &str = "이 예약만 따로 끝낼 수 없습니다. 답을 중단하거나 작업을 끝내면 예약과 도구가 띄운 \
                          명령이 모두 끝납니다. 따로 띄운 프로그램은 남을 수 있습니다.";
 
@@ -36,6 +37,7 @@ struct Entry {
 struct Ending {
     request: u64,
     id: String,
+    batch: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -121,6 +123,7 @@ impl Session {
         self.close_child(step, &short_id(id));
         let before = self.state.work.agents.len();
         self.state.work.agents.retain(|agent| agent.id != id);
+        self.state.work.ending.retain(|close| close.id != id);
         before != self.state.work.agents.len()
     }
 
@@ -132,39 +135,32 @@ impl Session {
     /// Writes a `session/close` for each subagent. Returns whether there was one.
     pub(super) fn close_subagents(&mut self, step: &mut Step) -> bool {
         let ids = self.agent_ids();
-        for id in &ids {
-            self.close_session(step, id);
+        let any = !ids.is_empty();
+        for id in ids {
+            self.close_session(step, id, true);
         }
-        !ids.is_empty()
+        any
     }
 
-    /// Returns the number of the request.
-    fn close_session(&mut self, step: &mut Step, id: &str) -> u64 {
+    fn close_session(&mut self, step: &mut Step, id: String, batch: bool) {
         self.state.last_request += 1;
         let request = self.state.last_request;
         let line = wire::request(request, "session/close", &json!({"sessionId": id}));
         self.state.writes.push(step, WriteKind::Other, line);
-        request
+        let ending = &mut self.state.work.ending;
+        ending.retain(|close| close.id != id);
+        ending.push(Ending { request, id, batch });
     }
 
-    /// The conversation was closed after its subagents: none of them is left.
-    pub(super) fn subagents_over(&mut self, step: &mut Step) {
-        let ids = self.agent_ids();
-        let mut listed = false;
-        for id in &ids {
-            listed |= self.over(step, id);
-        }
-        if listed {
-            self.tell_work(step);
-        }
+    pub(super) fn children_remain(&self) -> bool {
+        !self.state.work.agents.is_empty()
     }
 
     pub(super) fn end_work(&mut self, step: &mut Step, id: String) {
         let work = &self.state.work;
         let listed = |all: &[Entry]| all.iter().any(|entry| entry.id == id);
         if self.state.phase == Phase::Opened && listed(&work.agents) {
-            let request = self.close_session(step, &id);
-            self.state.work.ending.push(Ending { request, id });
+            self.close_session(step, id, false);
         } else if self.state.phase == Phase::Opened && listed(&work.timers) {
             // A `session/cancel` at rest ends every timer and background command, and one on
             // its way to the tool too.
@@ -186,8 +182,8 @@ impl Session {
         }
     }
 
-    /// The reply to closing a subagent. `false` when `request` is not one. How it ended is told
-    /// by the tool's notification.
+    /// Either a child notification or its own successful close confirms the end.
+    /// A batch reports the remaining work once, when the root reopens.
     pub(super) fn work_answered(
         &mut self,
         step: &mut Step,
@@ -198,9 +194,12 @@ impl Session {
         let Some(at) = ending.iter().position(|ending| ending.request == request) else {
             return false;
         };
-        let Ending { id, .. } = self.state.work.ending.remove(at);
-        let mut agents = self.state.work.agents.iter();
-        if reply.is_err() && agents.any(|agent| agent.id == id) {
+        let Ending { id, batch, .. } = self.state.work.ending.remove(at);
+        if reply.is_ok() {
+            if self.over(step, &id) {
+                self.tell_work(step);
+            }
+        } else if !batch {
             self.tell_work(step);
             self.notice(step, NoticeCode::Tool, NOT_ENDED.into());
         }
