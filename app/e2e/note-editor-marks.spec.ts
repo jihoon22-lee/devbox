@@ -145,6 +145,18 @@ for (const how of ["composed", "typed", "pasted"]) {
   });
 }
 
+test("a line copied whole goes below the front matter a note ends with", async ({ editor }) => {
+  await editor.page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await editor.open("줄");
+  await call(editor, "focus");
+  await press(editor, "Control+c");
+  await editor.open(FRONT.trimEnd());
+  await call(editor, "focus");
+  await press(editor, "Control+v");
+  expect(await marked(editor)).toBe(inLine(`${FRONT}줄\n¦`));
+  expect(await call(editor, "undoOnce")).toBe(FRONT.trimEnd());
+});
+
 test("a note just opened shows no mark until something is typed or pressed", async ({ editor }) => {
   await editor.open(`${FRONT}# 큰 **제목**\n\n글`);
   expect((await editor.read()).shown).toBe(`${FRONT}큰 제목\n\n글`);

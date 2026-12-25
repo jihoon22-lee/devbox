@@ -26,6 +26,7 @@ import {
   type Extension,
   Prec,
   type SelectionRange,
+  Text,
   type Transaction,
 } from "@codemirror/state";
 import type { Command, DecorationSet, EditorView } from "@codemirror/view";
@@ -333,23 +334,23 @@ export const caret: Extension = [
       { key: "Mod-Delete", run: forward(deleteGroupForward) },
     ]),
   ),
-  // A paste brings the room along, and one undo takes both back.
+  // A paste brings the room along, and one undo takes both back. A picture finds its place by itself.
   filter((tr) => {
-    const gap = tr.isUserEvent("input.paste") && tr.docChanged ? room(tr.startState) : null;
+    const pasted = tr.docChanged && tr.isUserEvent("input.paste") && !tr.isUserEvent("input.paste.picture");
+    const gap = pasted ? room(tr.startState) : null;
     if (!gap) return tr;
+    // At the cursor, also when CodeMirror puts it at the start of the line: that is where a line copied whole goes.
     const at = tr.startState.selection.main.head;
-    let [here, breaks] = [true, false];
-    tr.changes.iterChanges((from, to, _start, _end, text) => {
-      here &&= from === at && to === at;
-      breaks = !text.line(1).length;
+    let text = Text.empty;
+    tr.changes.iterChanges((_from, _to, _start, _end, inserted) => {
+      text = inserted;
     });
-    // A picture finds its place by itself.
-    if (!here) return tr;
-    const changes = [
-      { from: at, insert: breaks ? "" : gap.before },
-      { from: tr.changes.mapPos(at, 1), insert: gap.after },
-    ];
-    return [tr, { changes, sequential: true }];
+    return {
+      changes: { from: at, insert: gap.before + text + gap.after },
+      selection: { anchor: at + gap.before.length + text.length },
+      userEvent: "input.paste",
+      scrollIntoView: true,
+    };
   }),
   handlers({
     keydown(event, view) {

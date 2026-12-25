@@ -2,6 +2,8 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
 import { watchComposition } from "../documents/composition";
+import { caret } from "./editor/caret";
+import { noteLanguage } from "./markdown/language";
 import { imagePaste, MAX_IMAGE_BYTES, pasteImage } from "./pasteImage";
 
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13];
@@ -127,6 +129,14 @@ test("a picture goes to the end of a note just opened, and to its start once the
   };
   expect(await pasted(false)).toBe(`글\n\n끝\n\n${picture}`);
   expect(await pasted(true)).toBe(`${picture}글\n\n끝`);
+});
+
+test("a picture in front of a fence that is never closed gets no more room than it brings", async () => {
+  view = new EditorView({ state: EditorState.create({ doc: "```js\n1", extensions: [await noteLanguage(), caret] }) });
+  const attach = async () => ({ path: "a.png", markdown: "![](a.png)" });
+  const file = new File([new Uint8Array(PNG)], "a.png", { type: "image/png" });
+  await pasteImage(view, file, { notePath: "a.md", attach, onError: vi.fn() });
+  expect(view.state.doc.toString()).toBe("![](a.png)\n\n```js\n1");
 });
 
 test("a picture waits for the end of a composition, and says so when the note is gone by then", async () => {

@@ -74,7 +74,8 @@ export async function pasteImage(view: EditorView, file: Blob & { name?: string 
       changes,
       // Behind the image when it went in at the cursor. Else the cursor stays where it is.
       selection: { anchor: changes.mapPos(state.selection.main.to, 1) },
-      userEvent: "input.paste",
+      // Told apart from pasted text, which needs room in front of some blocks.
+      userEvent: "input.paste.picture",
     });
   };
   whenQuiet(view, insert, refuse);
