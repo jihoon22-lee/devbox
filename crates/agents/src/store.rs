@@ -500,11 +500,16 @@ mod tests {
             [],
         )
         .expect("another shape");
+        // Watchers must still see other tasks. Direct reads identify the unreadable one.
+        put(&tx, &task("readable")).expect("put");
+        for watched in [open_tasks(&tx), active_watch_tasks(&tx)] {
+            let tasks = watched.expect("watchers skip unreadable tasks");
+            assert_eq!(tasks.len(), 1);
+            assert_eq!(tasks[0].id, "readable");
+        }
         let errors = [
             get(&tx, "broken-one").expect_err("get"),
             list(&tx, 0).expect_err("list"),
-            open_tasks(&tx).expect_err("open"),
-            active_watch_tasks(&tx).expect_err("active"),
         ];
         for error in errors {
             let said = format!("{error} {error:?}");
