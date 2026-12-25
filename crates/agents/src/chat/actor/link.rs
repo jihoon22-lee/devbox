@@ -201,7 +201,10 @@ impl AgentsService {
                 Event::OpenFailed(why) => {
                     if matches!(
                         why,
-                        OpenFailure::SignIn | OpenFailure::TooOld { .. } | OpenFailure::Tool { .. }
+                        OpenFailure::SignIn
+                            | OpenFailure::NotReopened
+                            | OpenFailure::TooOld { .. }
+                            | OpenFailure::Tool { .. }
                     ) {
                         self.forget_tool(&link.named);
                     }

@@ -141,6 +141,11 @@ test.each<[ChatFailure, string, string, string?]>([
     "[재연결]을 누르면 설정을 쓸지 묻습니다.",
   ],
   [
+    { type: "open", why: { type: "folderFiles", files: [] } },
+    "이 폴더에서 이 도구를 쓸지 확인하지 않았습니다",
+    "[재연결]을 누르면 이 폴더에서 쓸지 묻습니다.",
+  ],
+  [
     { type: "open", why: { type: "tooOld", version: "0.1" } },
     "도구 버전(0.1)이 낮아 대화를 열 수 없습니다",
     "도구를 업데이트한 뒤 [재연결]을 누르거나 [터미널에서 새로 시작]을 누르세요.",

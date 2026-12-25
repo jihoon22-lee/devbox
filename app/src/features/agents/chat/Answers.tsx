@@ -1,11 +1,11 @@
-import { createContext, type ReactNode, useContext, useLayoutEffect, useRef } from "react";
+import { createContext, type ReactNode, useContext, useId, useLayoutEffect, useRef } from "react";
 import type { ChatAnswer, ChatChoice, ChatField, ChatItemBody, TimelineItem, ToolOption } from "../../../rpc/gen/rpc";
 import { toAnswer } from "./answer";
 import c from "./Card.module.css";
 import { AskedContext, CardButton } from "./CardButton";
 import s from "./Chat.module.css";
 import { allowed, refuses } from "./cardRules";
-import { ANSWERING, choiceLabel, INCOMPLETE, stateLine } from "./chatText";
+import { ANSWERING, choiceLabel, INCOMPLETE, OWN_WORDS, stateLine } from "./chatText";
 import { QuestionForm } from "./QuestionForm";
 import { useStillness } from "./useStillness";
 
@@ -71,6 +71,7 @@ function Buttons({ item, body, hold, seen, shown, card }: Props & { shown: strin
   const { locked, off, stopping } = card;
   const { id, answers } = body;
   const yes = allowed(body, shown);
+  const uid = useId();
   const box = useRef<HTMLDivElement>(null);
   const asked = useContext(AskedContext);
   const { still, waits } = useStillness(box);
@@ -113,8 +114,6 @@ function Buttons({ item, body, hold, seen, shown, card }: Props & { shown: strin
   const fields = fieldsOf(body);
   const own = yes ? (body.options ?? []) : [];
   const offered = yes ? answers : answers.filter(refuses);
-  // One refusal is enough, and the tool's own says what it does.
-  const common = own.some((option) => option.refuses) ? offered.filter((choice) => !refuses(choice)) : offered;
   return (
     // Where [요청 보기] leads to: no button gets the focus by itself.
     <div ref={box} role="group" aria-labelledby={asked && `${asked}title`} tabIndex={-1} data-answers>
@@ -134,11 +133,21 @@ function Buttons({ item, body, hold, seen, shown, card }: Props & { shown: strin
           {offered.map(choose)}
         </QuestionForm>
       ) : (
-        <div className={c.answers}>
-          {own.map(pick)}
-          {common.map(choose)}
-          {hold && yes && <span className={s.note}>{hold}</span>}
-        </div>
+        <>
+          {/* Apart from ours: a tool may call an option that allows [거절]. */}
+          {own.length > 0 && (
+            <div role="group" aria-labelledby={uid}>
+              <p id={uid} className={s.note}>
+                {OWN_WORDS}
+              </p>
+              <div className={c.answers}>{own.map(pick)}</div>
+            </div>
+          )}
+          <div className={c.answers}>
+            {offered.map(choose)}
+            {hold && yes && <span className={s.note}>{hold}</span>}
+          </div>
+        </>
       )}
     </div>
   );

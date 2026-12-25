@@ -221,6 +221,7 @@ test("a resting conversation offers nothing", async () => {
 
 test.each<[OpenFailure, string]>([
   [{ type: "gone" }, "새 작업은 주 창에서 시작합니다. [주 창에서 열기]를 누르세요."],
+  [{ type: "notReopened" }, "새 작업은 주 창에서 시작합니다. [주 창에서 열기]를 누르세요."],
   [
     { type: "otherConversation" },
     "[재연결]을 누르세요. 다시 같으면 [주 창에서 열기]를 누르고 그 창에서 새로 시작하세요.",
@@ -233,6 +234,17 @@ test.each<[OpenFailure, string]>([
 ])("a popout names only what it shows: $type", async (why, next) => {
   await mount({ process: "off", failure: open(why) }, failed(), true);
   expect(screen.getByRole("status")).toHaveTextContent(next);
+});
+
+test("a tool that opens nothing again is not asked to", async () => {
+  await mount({ process: "off", failure: open({ type: "notReopened" }) }, failed());
+  expect(said()).toBe(
+    "이 도구는 지난 대화를 다시 여는 기능을 밝히지 않았습니다" +
+      "[터미널에서 새로 시작]을 누르거나 [같은 지시로 새 작업]으로 다시 시작하세요.",
+  );
+  expect(button("재연결")).toBeNull();
+  expect(button("터미널에서 새로 시작")).toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent("[재연결]");
 });
 
 test("a popout without any tool yet says where to start again", async () => {
@@ -384,6 +396,10 @@ test.each<[Partial<ChatPending>, string]>([
 test("a setting that waits for the folder is told", async () => {
   await mount({ pending: [change({})], queue: { paused: "trust", direct: null, items: [] } });
   expect(said()).toBe("폴더의 도구 설정을 확인해야 바꾼 설정을 적용합니다.");
+  cleanup();
+  const paused = { paused: "trust" as const, direct: null, items: [] };
+  await mount({ tool: "registered:goose", pending: [change({})], queue: paused });
+  expect(said()).toBe("이 폴더에서 이 도구를 쓸지 확인해야 바꾼 설정을 적용합니다.");
 });
 
 test("a setting that was not taken is given up from the line", async () => {

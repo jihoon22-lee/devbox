@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     model::{AgentTask, AgentsError, TaskLocation},
-    reserve::tool_name,
+    reserve::{is_registered, tool_name},
     service::{AgentsService, Result},
 };
 use devbox_harness::{
@@ -34,6 +34,8 @@ use std::{
 use tokio::time::Instant;
 
 const QUESTION: &str = "폴더의 도구 설정을 확인해야 이어 갑니다";
+/// The same of a tool the user registered: nobody knows what it reads in a folder.
+const WHETHER: &str = "이 폴더에서 이 도구를 쓸지 확인해야 이어 갑니다";
 /// How many files a question names.
 const NAMED: usize = 50;
 
@@ -119,12 +121,27 @@ impl fmt::Display for FolderId {
 /// is the profile's, and `permission` the one the tool would be opened with.
 pub(crate) struct ToOpen<'a> {
     pub family: Family,
-    /// The id of the profile.
+    /// The id of the profile, and what it starts in place of `command`.
     pub profile: &'a str,
+    pub acp: Option<&'a [String]>,
     pub work: &'a Path,
     pub owner: &'a Path,
     pub command: &'a str,
     pub permission: Option<&'a str>,
+}
+
+impl ToOpen<'_> {
+    /// Which tool an answer is stored for. One the user registered is the program its profile
+    /// starts: written anew it is another tool, which nobody has answered for. A digest, because
+    /// the texts are the user's.
+    fn answered_for(&self) -> Result<String> {
+        let name = tool_name(self.family, self.profile);
+        let Some(acp) = self.acp else {
+            return Ok(name);
+        };
+        let texts = serde_json::to_vec(acp).internal("encode a tool's command")?;
+        Ok(format!("{name}:{:x}", Sha256::digest(texts)))
+    }
 }
 
 /// What is in the folders right now.
@@ -230,7 +247,7 @@ pub(super) fn stop_for_trust(chat: &mut ChatRow, task: &mut AgentTask, at_ms: i6
     let before = chat.record.paused;
     stop(&mut chat.record, PauseReason::Trust);
     if chat.record.paused != before {
-        tell_question(task, at_ms);
+        tell_question(chat, task, at_ms);
     }
 }
 
@@ -250,17 +267,23 @@ pub(super) fn hold_for_trust(
     }
     // The end of the turn is told first: the notice left is the one that needs the user.
     apply(tx, chat, task, Vec::new())?;
-    tell_question(task, at_ms);
+    tell_question(chat, task, at_ms);
     Ok(())
 }
 
-pub(super) fn tell_question(task: &mut AgentTask, at_ms: i64) {
-    alert(task, "idle", QUESTION, at_ms);
+pub(super) fn tell_question(chat: &ChatRow, task: &mut AgentTask, at_ms: i64) {
+    let words = if is_registered(&chat.record.tool) {
+        WHETHER
+    } else {
+        QUESTION
+    };
+    alert(task, "idle", words, at_ms);
 }
 
 /// The user has answered, or nothing waits for the answer any more. Another alert stays.
 pub(super) fn end_question(task: &mut AgentTask) {
-    task.attention.take_if(|told| told.message == QUESTION);
+    let asks = |message: &str| message == QUESTION || message == WHETHER;
+    task.attention.take_if(|told| asks(&told.message));
 }
 
 impl AgentsService {
@@ -287,7 +310,7 @@ impl AgentsService {
         ask_again: bool,
     ) -> Result<Trust> {
         let tool = adapter::tool(open.family);
-        let name = tool_name(open.family, open.profile);
+        let name = open.answered_for()?;
         let mut given = None;
         let mut once = None;
         let settings = if found.names.is_empty() && !found.files.asks && found.files.unresolved.is_empty() {
@@ -412,6 +435,7 @@ impl AgentsService {
         let open = ToOpen {
             family,
             profile: &profile.id,
+            acp: profile.acp.as_deref(),
             work,
             owner: &owner,
             command: &profile.command,

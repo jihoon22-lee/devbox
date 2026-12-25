@@ -1,6 +1,7 @@
 //! Openings that fail, and what is made anew.
 
 use super::*;
+use crate::adapter::registered::Registered;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -92,6 +93,46 @@ fn an_answer_that_cannot_be_read_ends_the_opening() {
     let mut talk = answered(&OpenCode, opening());
     talk.reply(json!({ "sessionId": longest }));
     assert_eq!(talk.events[0], opened(&longest, "9.0.0"));
+}
+
+#[test]
+fn an_empty_reply_opens_a_conversation_again() {
+    let plain = |abilities: Value| {
+        let mut told = initialized(json!("9.0.0"));
+        told["agentCapabilities"] = abilities;
+        told
+    };
+    let rows: [(&'static dyn Part, Value, &str); 4] = [
+        (
+            &Registered,
+            plain(json!({"loadSession": true})),
+            "session/load",
+        ),
+        (
+            &Registered,
+            plain(json!({"sessionCapabilities": {"resume": {}}})),
+            "session/resume",
+        ),
+        (TOOLS[0], initialized(json!("9.0.0")), "session/resume"),
+        (TOOLS[1], initialized(json!("9.0.0")), "session/resume"),
+    ];
+    for (part, told, method) in rows {
+        for used in [true, false] {
+            let mut talk = Talk::start(part, resuming(used));
+            talk.reply(told.clone());
+            if talk.asked() == "session/list" {
+                talk.reply(json!({"sessions": []}));
+            }
+            assert_eq!(talk.asked(), method);
+            talk.reply(Value::Null);
+            assert_eq!(
+                talk.events.first(),
+                Some(&opened("c1", "9.0.0")),
+                "{method}"
+            );
+            assert!(!talk.methods().contains(&"session/new"));
+        }
+    }
 }
 
 #[test]

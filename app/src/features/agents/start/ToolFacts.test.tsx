@@ -31,9 +31,10 @@ test("all yes leaves the version alone, and a missing model list is to be checke
   expect(screen.getByText(NEVER)).toBeInTheDocument();
 });
 
-test("a tool that told its name is named, with what it said it can do", () => {
+test("a tool the user registered is named, with what it said it can do", () => {
   const view = render(
     <ToolFacts
+      registered
       support={chatReady({
         name: "Goose ACP",
         version: "1.2.0",
@@ -47,7 +48,19 @@ test("a tool that told its name is named, with what it said it can do", () => {
   expect(screen.getByText("도구가 밝힌 이름과 버전: Goose ACP 1.2.0")).toBeInTheDocument();
   expect(screen.getByText("도구가 밝힌 기능: 재개")).toBeInTheDocument();
   expect(screen.getByText("안 되는 것: 실행 중 지시")).toBeInTheDocument();
-  view.rerender(<ToolFacts support={chatReady({ name: "Goose", version: null, support: [["resume", "no"]] })} />);
+  const told = (over: Parameters<typeof chatReady>[0], registered = true) =>
+    view.rerender(<ToolFacts registered={registered} support={chatReady(over)} />);
+  told({ name: "Goose", version: null, support: [["resume", "no"]] });
   expect(screen.getByText("도구가 밝힌 이름과 버전: Goose")).toBeInTheDocument();
   expect(screen.queryByText(/도구가 밝힌 기능/)).not.toBeInTheDocument();
+  // It does not have to tell its name.
+  told({ version: "1.2.0", support: [["resume", "yes"]] });
+  expect(screen.getByText("도구가 밝힌 버전: 1.2.0")).toBeInTheDocument();
+  expect(screen.getByText("도구가 밝힌 기능: 재개")).toBeInTheDocument();
+  told({ version: null, support: [["resume", "yes"]] });
+  expect(screen.getByText("도구가 밝힌 기능: 재개")).toBeInTheDocument();
+  expect(screen.queryByText(/이름|도구가 밝힌 버전/)).not.toBeInTheDocument();
+  // What a known tool can do goes without saying.
+  told({ support: [["resume", "yes"]] }, false);
+  expect(screen.queryByText(/도구가 밝힌/)).not.toBeInTheDocument();
 });

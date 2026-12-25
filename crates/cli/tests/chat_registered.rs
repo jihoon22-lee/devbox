@@ -12,8 +12,6 @@ use serde_json::{Value, json};
 use support::{acp::*, chat::*, hosts::gone, settings::*, shown::*, trust::*};
 
 const NOTE: &str = "Devbox는 이 도구가 폴더의 어떤 설정을 쓰는지 모릅니다. 믿는 폴더에서만 쓰세요.";
-const NOT_REOPENED: &str =
-    "이 도구는 지난 대화를 다시 여는 기능을 밝히지 않았습니다. 새 대화로 시작해 주세요.";
 
 /// What the profile has after the program, letter by letter.
 fn own_texts(starts: &[Value]) -> Vec<Value> {
@@ -127,6 +125,44 @@ async fn what_it_asks_is_answered_in_its_own_words() {
     assert_eq!(states, ["refused", "done", "done"]);
 }
 
+#[tokio::test]
+async fn another_command_is_asked_about_again() {
+    let setup = json!({"abilities":{"loadSession":true}});
+    let mut acp = AcpChat::launched(REGISTERED, setup);
+    let client = acp.chat.daemon.client().await;
+    let id = opened(&acp, &client, "hi").await;
+    state(&client, &id, "idle").await;
+    drop(client);
+    acp.chat.terminate(PATIENCE).await;
+    acp.chat
+        .daemon
+        .write_config(&GOOSE.replace("a  *", "--other"));
+    acp.chat.relaunch();
+    let client = acp.chat.daemon.client().await;
+    on_again(&client, &id, 1).await;
+    let tools = acp.tools();
+    kill(Pid::from_raw(tools[0]), Signal::SIGKILL).expect("kill");
+    gone(tools[0]).await;
+    off(&client, &id).await;
+
+    let reopen = reopening(&id, 1);
+    let question = asked(&client, "agents.reopen", reopen.clone()).await;
+    assert_eq!(question["folder"], json!(acp.chat.folder));
+    let more = submission(&id, "more", text("more"), "send");
+    asked(&client, "agents.submit", more).await;
+    asked(&client, "agents.start", acp.request("next")).await;
+    assert_eq!(acp.starts().len(), 1);
+    call(&client, "agents.reopen", with(&reopen, &question, "use")).await;
+    on_again(&client, &id, 2).await;
+    let other = json!(["acp", "$HOME", "--other"]);
+    assert_eq!(own_texts(&acp.starts())[1], other);
+    let read = conversation(&client, &id).await;
+    assert_eq!(read["tool"], "registered:goose");
+    // One answer counts for the folder, whichever way it was asked for.
+    let next = start(&client, acp.request("next")).await;
+    state(&client, &next, "idle").await;
+}
+
 /// Kills the tool and has the conversation opened again.
 async fn killed_and_reopened(acp: &AcpChat, client: &Client) -> String {
     let id = opened(acp, client, "slow: 60").await;
@@ -173,7 +209,7 @@ async fn a_killed_tool_goes_on_only_where_it_said_it_can() {
     let id = killed_and_reopened(&acp, &client).await;
     let failed = |read: &Value| read["generation"] == 2 && read["failure"].is_object();
     let read = conversation_when(&client, &id, failed).await;
-    let why = json!({"type":"open","why":{"type":"tool","message":NOT_REOPENED}});
+    let why = json!({"type":"open","why":{"type":"notReopened"}});
     assert_eq!(read["failure"], why);
     assert_eq!(acp.told(), ["slow: 60"]);
     let sent = ["initialize", "session/new", "session/prompt", "initialize"];

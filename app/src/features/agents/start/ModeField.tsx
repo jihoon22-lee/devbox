@@ -177,7 +177,10 @@ export function ModeField({
           </Button>
         </div>
       )}
-      {mode === "chat" && support?.state === "ready" && <ToolFacts support={support} />}
+      {mode === "chat" && support?.state === "ready" && (
+        // A conversation with such a profile is one with the tool that its `acp` starts.
+        <ToolFacts support={support} registered={profile.hooks === "none"} />
+      )}
     </fieldset>
   );
 }

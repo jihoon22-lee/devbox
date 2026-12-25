@@ -130,3 +130,21 @@ fn a_refusal_of_the_tools_own_refuses_the_call() {
         assert_eq!(ended, Some(status), "{events:?}");
     }
 }
+
+#[test]
+fn our_refusal_is_for_this_once_whatever_the_tool_calls_its_own() {
+    // Neither what lasts nor what only sounds like it is sent in its place.
+    let lasting = json!({"optionId": "never", "kind": "reject_always", "name": "Never"});
+    let sounds = json!({"optionId": "yes", "kind": "allow_always", "name": "거절"});
+    let once = json!({"optionId": "no", "kind": "reject_once", "name": "Not now"});
+    for (options, sends) in [
+        (json!([lasting]), cancelled(7)),
+        (json!([sounds]), cancelled(7)),
+        (json!([sounds, lasting, once]), selected(7, "no")),
+    ] {
+        let (mut talk, card, _) = offered(options);
+        assert!(card.complete);
+        assert_eq!(card.answers, [Refuse]);
+        assert_eq!(sent(&talk.feed(answer(&card.id, Refuse))), [sends]);
+    }
+}

@@ -1,6 +1,16 @@
 import type { ChatFileChange, ChatItemBody, NoticeCode } from "../../../rpc/gen/rpc";
 import { conversation } from "../test-fixtures";
-import { changeText, failureText, noticeText, openTail, rowName, startAgain, statusText, TAIL } from "./chatText";
+import {
+  changeText,
+  failureText,
+  noticeText,
+  openTail,
+  pausedText,
+  rowName,
+  startAgain,
+  statusText,
+  TAIL,
+} from "./chatText";
 
 test.each<[ChatFileChange, string]>([
   [{ type: "add" }, "추가"],
@@ -100,6 +110,11 @@ test("settings the tool did not take can be chosen anew, also in a popout", () =
   const next = "모델이나 권한을 다시 고른 뒤 [재연결]을 누르세요.";
   for (const popout of [false, true]) expect(failureText(failure, "Codex", popout).next).toBe(next);
   expect(startAgain(failure)).toBe(true);
+});
+
+test("of a tool the user registered the folder waits, not settings nobody knows of", () => {
+  expect(pausedText("trust", "registered:goose")).toBe("이 폴더에서 이 도구를 쓸지 확인해야 이어 갑니다");
+  expect(pausedText("trust", "codex")).toBe("폴더의 도구 설정을 확인해야 이어 갑니다");
 });
 
 test("who is not signed in to a tool the user registered is told in words that fit any tool", () => {

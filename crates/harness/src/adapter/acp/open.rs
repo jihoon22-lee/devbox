@@ -9,8 +9,6 @@ use serde_json::{Value, json};
 /// The largest conversation id an actor keeps.
 const MAX_CONVERSATION: usize = 1024;
 const MAX_PAGES: usize = 20;
-const NOT_REOPENED: &str =
-    "이 도구는 지난 대화를 다시 여는 기능을 밝히지 않았습니다. 새 대화로 시작해 주세요.";
 
 /// What both tools do in `Tool::recall`. Neither can be asked what it took: nothing is left to
 /// confirm, and a conversation that may hold an unconfirmed instruction counts as used.
@@ -82,7 +80,8 @@ impl Session {
             (Pending::New | Pending::Resume | Pending::Load, Ok(result)) => {
                 self.opened(step, &SessionReply::read(&result));
             }
-            (Pending::Load, Err(error)) if error.empty => {
+            // Neither has to say anything. Only a new conversation has to have an id.
+            (Pending::Resume | Pending::Load, Err(error)) if error.empty => {
                 self.opened(step, &SessionReply::default());
             }
             (Pending::New | Pending::Resume | Pending::Load, Err(error))
@@ -203,8 +202,7 @@ impl Session {
 
     fn not_reopened(&mut self, step: &mut Step) {
         if !self.replace(step) {
-            let message = NOT_REOPENED.into();
-            self.fail(step, OpenFailure::Tool { message });
+            self.fail(step, OpenFailure::NotReopened);
         }
     }
 

@@ -262,6 +262,8 @@ mod test_fixture;
 #[cfg(test)]
 mod timeline_tests;
 #[cfg(test)]
+mod trust_registered_tests;
+#[cfg(test)]
 mod trust_tests;
 #[cfg(test)]
 mod wire_tests;

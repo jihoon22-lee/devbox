@@ -306,6 +306,7 @@ impl AgentsService {
         let open = ToOpen {
             family,
             profile: &profile.id,
+            acp: profile.acp.as_deref(),
             work: folder,
             owner: folder,
             command: &profile.command,

@@ -1,0 +1,117 @@
+//! The folders of a tool the user registered.
+
+use super::test_fixture::Fixture;
+use super::trust::{ToOpen, end_question, stop_for_trust};
+use super::trust_tests::*;
+use super::wire::TrustChoice;
+use crate::{model::AgentsError, state::AgentState};
+use devbox_harness::adapter::{Family, FolderSettings};
+use devbox_protocol::Fail;
+
+fn texts(acp: &[&str]) -> Vec<String> {
+    acp.iter().map(ToString::to_string).collect()
+}
+
+#[tokio::test]
+async fn a_registered_tool_is_asked_about_once_in_every_folder() {
+    let here = Here::new();
+    for folder in ["w", "other"] {
+        here.write(&format!("{folder}/README.md"), "");
+    }
+    let (work, other) = (here.at("w"), here.at("other"));
+    let acp = texts(&["goose", "acp"]);
+    let open = |profile, folder| ToOpen {
+        profile,
+        acp: Some(&acp),
+        ..to_open(Family::Registered, folder, folder, "goose")
+    };
+    // Not a file of the folder is known to matter, and none is named.
+    let question = asks(here.ask(open("goose", &work), None, false).await);
+    assert_eq!(question.folder, work.display().to_string());
+    assert_eq!((question.files.len(), question.more), (0, 0));
+    assert!(!question.without);
+    let note = "Devbox는 이 도구가 폴더의 어떤 설정을 쓰는지 모릅니다. 믿는 폴더에서만 쓰세요.";
+    assert_eq!(question.note.as_deref(), Some(note));
+    let without = answer(&question, TrustChoice::Without);
+    let refused = here.ask(open("goose", &work), without, false).await;
+    let invalid = |asked: &Asked| matches!(asked, Err(Fail::Domain(AgentsError::InvalidInput)));
+    assert!(invalid(&refused), "{refused:?}");
+
+    let used = (FolderSettings::Use, vec![]);
+    let given = answer(&question, TrustChoice::Use);
+    let first = ready(here.ask(open("goose", &work), given, false).await);
+    assert_eq!(first, used);
+    here.write("w/.goosehints", "new");
+    assert_eq!(
+        ready(here.ask(open("goose", &work), None, false).await),
+        used
+    );
+    asks(here.ask(open("goose", &other), None, false).await);
+    // The answer is for this tool: a profile named like a known one shares nothing with it.
+    asks(here.ask(open("claude", &work), None, false).await);
+    assert_eq!(here.rows().await.len(), 1);
+}
+
+#[tokio::test]
+async fn another_command_in_the_profile_is_asked_about_again() {
+    let here = Here::new();
+    for folder in ["w", "other"] {
+        here.write(&format!("{folder}/README.md"), "");
+    }
+    let folders = [here.at("w"), here.at("other")];
+    let first = texts(&["goose", "acp", "--key=s3cret-value"]);
+    fn open<'a>(acp: &'a [String], folder: &'a std::path::Path) -> ToOpen<'a> {
+        ToOpen {
+            profile: "goose",
+            acp: Some(acp),
+            ..to_open(Family::Registered, folder, folder, "goose")
+        }
+    }
+    let mut asked = Vec::new();
+    for folder in &folders {
+        let question = asks(here.ask(open(&first, folder), None, false).await);
+        let given = answer(&question, TrustChoice::Use);
+        ready(here.ask(open(&first, folder), given, false).await);
+        asked.push(question);
+    }
+    for acp in [
+        &["goose", "acp"][..],
+        &["goose", "acp --key=s3cret-value"],
+        &["goose", "acp", "--key=s3cret-value", ""],
+        &["/opt/other", "acp", "--key=s3cret-value"],
+    ] {
+        let acp = texts(acp);
+        for (folder, asked) in folders.iter().zip(&asked) {
+            let question = asks(here.ask(open(&acp, folder), None, false).await);
+            // What was answered about the earlier command is not taken for this one.
+            assert_ne!(question.digest, asked.digest, "{acp:?}");
+            let stale = answer(asked, TrustChoice::Use);
+            asks(here.ask(open(&acp, folder), stale, false).await);
+        }
+    }
+    // Written back, it is the tool that was answered for.
+    ready(here.ask(open(&first, &folders[0]), None, false).await);
+    for [tool, _, _, _, files] in here.rows().await {
+        assert!(tool.starts_with("registered:goose:"), "{tool}");
+        for text in &first[1..] {
+            assert!(!format!("{tool}{files}").contains(text), "{tool}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_alert_speaks_of_the_folder_and_not_of_settings() {
+    let f = Fixture::new();
+    f.chat("a", AgentState::Idle).await;
+    let (told, left) = f
+        .write("a", |_, chat, task| {
+            chat.record.tool = "registered:goose".into();
+            stop_for_trust(chat, task, 5);
+            let told = task.attention.clone().map(|told| told.message);
+            end_question(task);
+            Ok((told, task.attention.is_some()))
+        })
+        .await;
+    let words = "이 폴더에서 이 도구를 쓸지 확인해야 이어 갑니다";
+    assert_eq!((told.as_deref(), left), (Some(words), false));
+}

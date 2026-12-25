@@ -51,3 +51,22 @@ async fn no_shell_reads_the_texts_of_a_program() {
     let printed = String::from_utf8(output.stdout).expect("text");
     assert_eq!(printed, format!("{}|", texts[1..].join("|")));
 }
+
+#[tokio::test]
+async fn a_tool_is_told_of_no_folder_but_the_one_it_runs_in() {
+    let folder = tempfile::tempdir().expect("folder");
+    let folder = folder.path().canonicalize().expect("real path");
+    let line = ToolCommand::from("printenv PWD".to_owned());
+    let program = ToolCommand::Program("printenv".into(), vec!["PWD".into()]);
+    // The shell says it anew. What a program inherited would be the daemon's.
+    for (tool, said) in [
+        (line, format!("{}\n", folder.display())),
+        (program, String::new()),
+    ] {
+        let mut command = host::command(&tool);
+        let set = command.as_std().get_envs().find(|(key, _)| *key == "PWD");
+        assert_eq!(set.map(|(_, value)| value), Some(None), "{tool:?}");
+        let output = command.current_dir(&folder).output().await.expect("ran");
+        assert_eq!(String::from_utf8(output.stdout).expect("text"), said);
+    }
+}

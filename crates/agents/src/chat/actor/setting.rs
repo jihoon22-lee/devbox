@@ -99,7 +99,7 @@ impl Actor {
             apply(tx, chat, task, Vec::new())?;
             if folder {
                 stop(&mut chat.record, PauseReason::Trust);
-                tell_question(task, at_ms);
+                tell_question(chat, task, at_ms);
             }
             Ok(())
         })

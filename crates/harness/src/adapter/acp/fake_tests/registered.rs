@@ -4,8 +4,6 @@
 use super::*;
 
 const TOOL: Family = Family::Registered;
-const NOT_REOPENED: &str =
-    "이 도구는 지난 대화를 다시 여는 기능을 밝히지 않았습니다. 새 대화로 시작해 주세요.";
 
 fn folders(script: Value) -> Folders {
     let folders = Folders::new(TOOL);
@@ -198,8 +196,7 @@ fn without_a_word_of_it_no_conversation_is_opened_again() {
     let folders = folders(json!({"abilities": {"loadSession": false}}));
     let (_, mut run) = again(&folders, true);
     let events = run.until(|event| matches!(event, Event::OpenFailed(_)));
-    let message = NOT_REOPENED.into();
-    assert_eq!(events, [Event::OpenFailed(OpenFailure::Tool { message })]);
+    assert_eq!(events, [Event::OpenFailed(OpenFailure::NotReopened)]);
     assert_eq!(methods(&run), ["initialize"]);
     run.close();
     assert_eq!(folders.texts(), ["one"]);

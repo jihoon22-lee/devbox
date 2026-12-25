@@ -1,9 +1,10 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ChatSupport } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
-import { chatReady } from "../test-fixtures";
+import { chatReady, profiles } from "../test-fixtures";
 import { useAgentsUi } from "../ui";
+import { ModeField } from "./ModeField";
 import { emptyForm, openStart, pickTool, radio, startButton } from "./start-chat";
 import { useStartDraft } from "./startDraft";
 
@@ -129,6 +130,16 @@ test("[다시 확인] asks the tool afresh and its answer takes the old one's pl
     { profile: "claude", fresh: true },
   ]);
   expect(startButton()).toBeEnabled();
+});
+
+test.each(["none", "codex"] as const)("what a registered tool says it can do is told: %s", (hooks) => {
+  const support = chatReady({ version: "1.2.0", support: [["resume", "yes"]] });
+  const rest = { blocked: false, asking: false, checking: false, failed: false, recheck: vi.fn() };
+  const state = { support, error: null, mode: "chat" as const, ...rest };
+  const profile = { ...profiles[1]!, id: "goose", label: "Goose", hooks };
+  render(<ModeField state={state} profile={profile} disabled={false} onPick={vi.fn()} />);
+  for (const text of ["도구가 밝힌 버전: 1.2.0", "도구가 밝힌 기능: 재개"])
+    expect(screen.queryByText(text) !== null).toBe(hooks === "none");
 });
 
 test("another tool is asked about itself, and the former tool's late answer changes nothing", async () => {

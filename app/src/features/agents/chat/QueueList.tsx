@@ -95,6 +95,7 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
   const { paused, items } = queue;
   const { primary, row: status } = useChatStatus(feed, task);
   const resumes = useConversation(feed, (now) => resumable(now, hasFailed(task, now)));
+  const tool = useConversation(feed, (now) => now.tool);
   const queued = useRpcMutation("agents.queue");
   const reopen = useRpcMutation("agents.reopen");
   const apply = useAgentResult();
@@ -228,7 +229,7 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
               {(!!stopped || reserved.length > 0) && (
                 <div className={s.status}>
                   {reserved.length > 0 && <span data-count>전송 예약 {reserved.length}개</span>}
-                  {stopped && <span>{pausedText(stopped)}</span>}
+                  {stopped && <span>{pausedText(stopped, tool ?? "")}</span>}
                   {stopped && resumes && (
                     <QueueButton
                       key="resume"

@@ -43,7 +43,7 @@ pub const REGISTERED: Acp = Acp {
     asks: None,
 };
 /// The profile of [`REGISTERED`]. What a terminal runs is another command.
-const GOOSE: &str = "[[agents.profiles]]\nid='goose'\nlabel='Goose'\ncommand='goose --tui'\n\
+pub const GOOSE: &str = "[[agents.profiles]]\nid='goose'\nlabel='Goose'\ncommand='goose --tui'\n\
                      hooks='none'\nacp=['goose','acp','$HOME','a  *']\n";
 
 pub struct AcpChat {

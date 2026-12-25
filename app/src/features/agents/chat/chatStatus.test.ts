@@ -69,6 +69,11 @@ test.each<[string, StatusInput, ChatStatus]>([
     at({ failure: { type: "open", why: { type: "gone" } } }, { failed: true }),
     { row: 5, actions: ["inTerminal", "reopen"], compose: locked, primary: "status" },
   ],
+  [
+    "failed, and the tool opens nothing again",
+    at({ failure: { type: "open", why: { type: "notReopened" } } }, { failed: true }),
+    { row: 5, actions: ["inTerminal"], compose: locked, primary: "status" },
+  ],
   ["unknown", at({ process: "unknown" }), { row: 6, actions: ["reopen"], compose: locked, primary: "status" }],
   ["starting", at({ process: "starting" }), { row: 7, actions: [], compose: queue, primary: "compose" }],
   [

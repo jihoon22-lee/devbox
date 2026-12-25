@@ -82,9 +82,14 @@ pub(crate) fn program_name(family: Family) -> String {
     }
 }
 
+/// Whether a stored [`tool_name`] is that of a tool the user registered.
+pub(crate) fn is_registered(name: &str) -> bool {
+    name.starts_with(REGISTERED)
+}
+
 /// The tool that a stored [`tool_name`] stands for.
 pub(crate) fn named_tool(name: &str) -> Option<&'static dyn Tool> {
-    if name.starts_with(REGISTERED) {
+    if is_registered(name) {
         return Some(adapter::tool(Family::Registered));
     }
     // Every other family there is.

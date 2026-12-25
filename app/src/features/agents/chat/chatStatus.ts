@@ -67,9 +67,11 @@ export function chatStatus({ closed, failed, read, chat, waited, text, command }
   if (failed) {
     if (chat.generation === 0) return locked(4, "newTask");
     if (!chat.failure || !startAgain(chat.failure)) return locked(5, "reopen");
+    const why = chat.failure.type === "open" ? chat.failure.why.type : undefined;
+    // The tool would say the same again.
+    if (why === "notReopened") return locked(5, "inTerminal");
     // Without a record there is nothing to open again.
-    const gone = chat.failure.type === "open" && chat.failure.why.type === "gone";
-    return gone ? locked(5, "inTerminal", "reopen") : locked(5, "reopen", "inTerminal");
+    return why === "gone" ? locked(5, "inTerminal", "reopen") : locked(5, "reopen", "inTerminal");
   }
   if (process === "unknown") return locked(6, "reopen");
 

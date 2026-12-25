@@ -233,10 +233,13 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     title: "아직 실행 중인 작업이 있습니다",
     action: "무엇이 끝나는지 확인한 뒤 계속하세요.",
   },
-  "agents.folder_trust": {
-    title: "이 폴더에 도구 설정 파일이 있습니다",
-    action: "설정을 쓸지 고른 뒤 다시 시작하세요.",
-  },
+  "agents.folder_trust": (d) =>
+    files(d)
+      ? { title: "이 폴더에 도구 설정 파일이 있습니다", action: "설정을 쓸지 고른 뒤 다시 시작하세요." }
+      : {
+          title: "이 폴더에서 이 도구를 쓸지 확인하지 않았습니다",
+          action: "이 폴더에서 쓸지 고른 뒤 다시 시작하세요.",
+        },
   "agents.setting_unknown": {
     title: "지금은 쓸 수 없는 값입니다",
     action: "목록에서 다시 고르세요. 고를 수 있는 권한은 폴더의 도구 설정과 프로필의 명령에 따라 달라집니다.",

@@ -7,11 +7,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 /// An option that is sent back when the user picks it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub(super) struct Own {
     pub id: String,
     /// The tool says so itself. An option of a kind nobody knows may allow.
-    #[serde(default)]
     pub refuses: bool,
 }
 

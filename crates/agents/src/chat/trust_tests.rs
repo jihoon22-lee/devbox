@@ -12,16 +12,16 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 /// A service, and folders apart from its home.
-struct Here {
+pub(super) struct Here {
     f: Fixture,
     root: PathBuf,
     _keep: TempDir,
 }
 
-type Asked = Result<Trust, Fail<AgentsError>>;
+pub(super) type Asked = Result<Trust, Fail<AgentsError>>;
 
 impl Here {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let keep = tempfile::tempdir().expect("folder");
         Self {
             f: Fixture::new(),
@@ -30,14 +30,14 @@ impl Here {
         }
     }
 
-    fn write(&self, file: &str, text: &str) -> PathBuf {
+    pub(super) fn write(&self, file: &str, text: &str) -> PathBuf {
         let path = self.root.join(file);
         fs::create_dir_all(path.parent().expect("parent")).expect("folders");
         fs::write(&path, text).expect("file");
         path
     }
 
-    fn at(&self, folder: &str) -> PathBuf {
+    pub(super) fn at(&self, folder: &str) -> PathBuf {
         self.root.join(folder)
     }
 
@@ -51,7 +51,12 @@ impl Here {
         self.apart(folder, folder, answer).await
     }
 
-    async fn ask(&self, open: ToOpen<'_>, answer: Option<TrustAnswer>, again: bool) -> Asked {
+    pub(super) async fn ask(
+        &self,
+        open: ToOpen<'_>,
+        answer: Option<TrustAnswer>,
+        again: bool,
+    ) -> Asked {
         self.f.svc.folder_trust(open, answer, again).await
     }
 
@@ -62,7 +67,7 @@ impl Here {
     }
 
     /// `(tool, path, inode, answer, files)` of every stored answer.
-    async fn rows(&self) -> Vec<[String; 5]> {
+    pub(super) async fn rows(&self) -> Vec<[String; 5]> {
         self.f
             .svc
             .db
@@ -91,10 +96,16 @@ impl Here {
     }
 }
 
-fn to_open<'a>(family: Family, work: &'a Path, owner: &'a Path, command: &'a str) -> ToOpen<'a> {
+pub(super) fn to_open<'a>(
+    family: Family,
+    work: &'a Path,
+    owner: &'a Path,
+    command: &'a str,
+) -> ToOpen<'a> {
     ToOpen {
         family,
         profile: "mine",
+        acp: None,
         work,
         owner,
         command,
@@ -106,7 +117,7 @@ fn codex<'a>(work: &'a Path, owner: &'a Path) -> ToOpen<'a> {
     to_open(Family::Codex, work, owner, "codex")
 }
 
-fn answer(question: &AskTrust, answer: TrustChoice) -> Option<TrustAnswer> {
+pub(super) fn answer(question: &AskTrust, answer: TrustChoice) -> Option<TrustAnswer> {
     Some(TrustAnswer {
         digest: question.digest.clone(),
         answer,
@@ -114,7 +125,7 @@ fn answer(question: &AskTrust, answer: TrustChoice) -> Option<TrustAnswer> {
 }
 
 #[track_caller]
-fn asks(asked: Asked) -> AskTrust {
+pub(super) fn asks(asked: Asked) -> AskTrust {
     match asked.expect("looked") {
         Trust::Ask(question) => question,
         other => panic!("not asked: {other:?}"),
@@ -122,7 +133,7 @@ fn asks(asked: Asked) -> AskTrust {
 }
 
 #[track_caller]
-fn ready(asked: Asked) -> (FolderSettings, Vec<PathBuf>) {
+pub(super) fn ready(asked: Asked) -> (FolderSettings, Vec<PathBuf>) {
     match asked.expect("looked") {
         Trust::Ready {
             settings, shown, ..
@@ -144,50 +155,6 @@ async fn a_folder_without_settings_files_is_not_asked_about() {
     });
     assert_eq!(ready(here.look("w", stale).await), none);
     assert!(here.rows().await.is_empty());
-}
-
-#[tokio::test]
-async fn a_registered_tool_is_asked_about_once_in_every_folder() {
-    let here = Here::new();
-    for folder in ["w", "other"] {
-        here.write(&format!("{folder}/README.md"), "");
-    }
-    let (work, other) = (here.at("w"), here.at("other"));
-    let open = |profile, folder| ToOpen {
-        profile,
-        ..to_open(Family::Registered, folder, folder, "goose")
-    };
-    // Not a file of the folder is known to matter, and none is named.
-    let question = asks(here.ask(open("goose", &work), None, false).await);
-    assert_eq!(question.folder, work.display().to_string());
-    assert_eq!((question.files.len(), question.more), (0, 0));
-    assert!(!question.without);
-    let note = "Devbox는 이 도구가 폴더의 어떤 설정을 쓰는지 모릅니다. 믿는 폴더에서만 쓰세요.";
-    assert_eq!(question.note.as_deref(), Some(note));
-    let without = answer(&question, TrustChoice::Without);
-    let refused = here.ask(open("goose", &work), without, false).await;
-    let invalid = |asked: &Asked| matches!(asked, Err(Fail::Domain(AgentsError::InvalidInput)));
-    assert!(invalid(&refused), "{refused:?}");
-
-    let used = (FolderSettings::Use, vec![]);
-    let given = answer(&question, TrustChoice::Use);
-    let first = ready(here.ask(open("goose", &work), given, false).await);
-    assert_eq!(first, used);
-    here.write("w/.goosehints", "new");
-    assert_eq!(
-        ready(here.ask(open("goose", &work), None, false).await),
-        used
-    );
-    asks(here.ask(open("goose", &other), None, false).await);
-    // The answer is for this tool: a profile named like a known one shares nothing with it.
-    asks(here.ask(open("claude", &work), None, false).await);
-    let tools: Vec<_> = here
-        .rows()
-        .await
-        .into_iter()
-        .map(|[tool, ..]| tool)
-        .collect();
-    assert_eq!(tools, ["registered:goose"]);
 }
 
 #[tokio::test]

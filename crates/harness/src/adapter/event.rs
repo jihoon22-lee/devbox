@@ -170,12 +170,20 @@ pub enum FailReason {
 pub enum OpenFailure {
     SignIn,
     Gone,
+    /// The tool does not say that it can open a conversation again.
+    NotReopened,
     InUse,
     OtherConversation,
     OtherSettings,
-    FolderFiles { files: Vec<PathBuf> },
-    TooOld { version: String },
-    Tool { message: String },
+    FolderFiles {
+        files: Vec<PathBuf>,
+    },
+    TooOld {
+        version: String,
+    },
+    Tool {
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]

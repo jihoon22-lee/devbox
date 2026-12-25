@@ -28,7 +28,8 @@ pub(in crate::adapter) struct ErrorReply {
     pub code: i64,
     pub message: String,
     pub data: Option<Box<RawValue>>,
-    /// The result is `null`, which is all some tools say when they opened a conversation again.
+    /// The result is `null`, which is all some tools say when they opened a conversation again:
+    /// every field of that reply may be left out.
     pub empty: bool,
 }
 

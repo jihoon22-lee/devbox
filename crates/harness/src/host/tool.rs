@@ -12,9 +12,11 @@ use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
-/// What systemd and tmux put into an environment, and what makes Claude Code carry on by itself
-/// with an interrupted turn when a conversation is only opened again.
-const REMOVED: [&str; 19] = [
+/// What systemd and tmux put into an environment, what makes Claude Code carry on by itself with an
+/// interrupted turn when a conversation is only opened again, and the folder of the daemon: a tool
+/// may take `PWD` for the folder it was started in.
+const REMOVED: [&str; 20] = [
+    "PWD",
     "INVOCATION_ID",
     "JOURNAL_STREAM",
     "NOTIFY_SOCKET",

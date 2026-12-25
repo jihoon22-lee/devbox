@@ -145,7 +145,7 @@ impl Applying<'_, '_> {
         if let Some(at_ms) = question
             && state == AgentState::Idle
         {
-            tell_question(self.task, at_ms);
+            tell_question(self.chat, self.task, at_ms);
         }
         Ok(())
     }
