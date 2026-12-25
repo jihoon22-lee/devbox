@@ -1,4 +1,4 @@
-use super::settings_hash::{of_folder, still};
+use super::settings_hash::{of_folder, of_worktree, still};
 use super::store::SeenFile;
 use std::{fs, os::unix::fs::symlink};
 
@@ -17,7 +17,7 @@ fn the_worktree_has_what_was_confirmed() {
         file("both", false, "b"),
         file("both", true, "c"),
     ];
-    let work = file("both", false, "c");
+    let work = file("both", true, "c");
     assert_eq!(still(&seen, &[seen[0].clone(), work.clone()]), Ok(()));
     assert_eq!(still(&seen, std::slice::from_ref(&work)), Ok(()));
     assert_eq!(
@@ -87,4 +87,62 @@ fn limits_are_inclusive_and_unreadable_is_never_empty() {
     assert!(all().is_some());
     fs::write(dir.join("last"), b"").expect("one too many");
     assert!(all().is_none());
+}
+
+#[test]
+fn changing_an_entry_to_a_link_changes_the_directory_hash() {
+    let root = tempfile::tempdir().expect("root");
+    let dir = root.path().join("extensions");
+    fs::create_dir(&dir).expect("directory");
+    fs::write(root.path().join("other"), "different").expect("target");
+    let path = dir.join("file");
+    fs::write(&path, "../other").expect("regular file");
+    let read = || of_folder(&[("extensions".into(), dir.clone())]).expect("digest");
+    let regular = read();
+    fs::remove_file(&path).expect("remove");
+    symlink("../other", &path).expect("link");
+    assert_ne!(regular, read());
+}
+
+#[test]
+fn the_project_copy_cannot_replace_a_missing_worktree_file() {
+    use devbox_harness::adapter::{Family, Place, tool};
+    let root = tempfile::tempdir().expect("root");
+    let project = root.path().join("project");
+    let work = root.path().join("work");
+    let git = project.join(".git");
+    let linked = git.join("worktrees/work");
+    fs::create_dir_all(&linked).expect("metadata");
+    fs::write(git.join("HEAD"), "ref: refs/heads/main\n").expect("main head");
+    fs::write(linked.join("HEAD"), "ref: refs/heads/work\n").expect("linked head");
+    for dir in [&project, &work] {
+        fs::create_dir_all(dir.join(".codex")).expect("settings");
+        fs::write(dir.join(".codex/config.toml"), "same").expect("config");
+    }
+    fs::write(work.join(".codex/hooks.json"), "{}").expect("hooks");
+    fs::write(work.join(".git"), format!("gitdir: {}\n", linked.display())).expect("link");
+    fs::write(linked.join("commondir"), "../..\n").expect("common");
+    fs::write(
+        linked.join("gitdir"),
+        format!("{}\n", work.join(".git").display()),
+    )
+    .expect("gitdir");
+    let read = || {
+        let found = tool(Family::Codex)
+            .trust_files(&Place {
+                folder: &work,
+                home: root.path(),
+                var: &|_| None,
+                command: "codex",
+            })
+            .expect("shown");
+        of_worktree(&work, &project, &found.files).expect("read")
+    };
+    let seen = read();
+    assert_eq!(seen.len(), 3);
+    assert_eq!(seen.iter().filter(|file| file.branch).count(), 2);
+    assert_eq!(still(&seen, &read()), Ok(()));
+    fs::remove_file(work.join(".codex/config.toml")).expect("remove only the worktree copy");
+    assert_eq!(read().len(), 2);
+    assert_eq!(still(&seen, &read()), Err(".codex/config.toml".into()));
 }

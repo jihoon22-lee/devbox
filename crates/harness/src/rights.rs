@@ -62,6 +62,56 @@ pub fn reach(family: Family, permission: &str) -> Option<Reach> {
         .map(|&(_, _, parent, child)| Reach { parent, child })
 }
 
+/// Additional grants can only raise the estimate for a child. Unknown modes still
+/// have no step, even if the parent can do everything. None means uncertain arguments.
+pub fn child(family: Family, permission: &str, arguments: Option<&[String]>) -> Option<Rights> {
+    let step = reach(family, permission)?.child;
+    Some(
+        if arguments.is_some_and(|args| known_arguments(family, args)) {
+            step
+        } else {
+            Rights::All
+        },
+    )
+}
+
+fn known_arguments(family: Family, arguments: &[String]) -> bool {
+    use Family::*;
+    let valued: &[&str] = match family {
+        Claude => &[
+            "--model",
+            "--effort",
+            "--fallback-model",
+            "--append-system-prompt",
+        ],
+        Antigravity => &["--model", "--effort"],
+        OpenCode => &["--model"],
+        Pi | Omp => &["--model", "--thinking"],
+        Codex | Synthetic | Registered => &[],
+    };
+    let mut words = arguments.iter().map(String::as_str);
+    while let Some(word) = words.next() {
+        if matches!(
+            (family, word),
+            (Claude, "--verbose") | (Codex, "--no-alt-screen")
+        ) {
+            continue;
+        }
+        let (flag, value) = match word.split_once('=') {
+            Some((flag, value)) => (flag, Some(value)),
+            None => (word, words.next()),
+        };
+        // A second option must never disappear into the first one's value.
+        if !valued.contains(&flag)
+            || value
+                .is_none_or(|v| v.is_empty() || v.starts_with('-') || v.contains(['*', '?', '~']))
+        {
+            return false;
+        }
+    }
+    true
+}
+
 /// The lowest version whose calls of Devbox's tools were checked. Empty for a tool the user
 /// registered: no version is, and [`crate::adapter::older`] then says that it cannot tell.
 pub fn delegates_from(family: Family) -> &'static str {
@@ -178,6 +228,24 @@ mod tests {
             assert_eq!(reach(family, value), agreed, "{family:?} {value}");
         }
         assert!(Reads < Edits && Edits < All);
+    }
+
+    #[test]
+    fn a_profile_can_only_raise_the_child_step() {
+        for (family, mode, option, value) in [
+            (Claude, "default", "--model", "chosen"),
+            (Antigravity, "plan", "--effort", "high"),
+            (OpenCode, "ask", "--model", "chosen"),
+            (Omp, "always-ask", "--thinking", "high"),
+        ] {
+            let known = [option.into(), value.into()];
+            assert_eq!(child(family, mode, Some(&known)), Some(Reads));
+            let other = ["--unknown".into()];
+            assert_eq!(child(family, mode, Some(&other)), Some(All));
+            assert_eq!(child(family, mode, None), Some(All));
+            assert_eq!(child(family, "unknown", Some(&other)), None);
+            assert_eq!(reach(family, mode).expect("mode").parent, Reads);
+        }
     }
 
     #[test]

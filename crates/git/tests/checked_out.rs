@@ -150,3 +150,32 @@ async fn only_a_commit_and_a_name_are_looked_up() {
     // Not a pattern.
     assert_eq!(read(root, "*.txt").await, Ok(Vec::new()));
 }
+
+#[tokio::test]
+async fn checking_a_commit_never_starts_an_external_filter() {
+    let repo = repo();
+    let root = repo.path();
+    write(root, ".gitattributes", b"deep/note.txt filter=owned\n");
+    write(root, "deep/note.txt", b"plain\n");
+    commit(root);
+    git(
+        root,
+        &["config", "filter.owned.smudge", "touch filter-ran && cat"],
+    );
+    // The project and index need not select the same filter as the branch.
+    write(root, ".gitattributes", b"deep/note.txt -filter\n");
+    git(root, &["add", ".gitattributes"]);
+    for dir in [root, &root.join("deep")] {
+        let result = read(dir, "deep/note.txt").await;
+        assert!(!root.join("filter-ran").exists());
+        assert!(result.is_err());
+    }
+    assert!(read(root, "file.txt").await.is_ok());
+    git(root, &["config", "--unset", "filter.owned.smudge"]);
+    git(
+        root,
+        &["config", "filter.owned.process", "touch filter-ran"],
+    );
+    assert!(read(root, "deep").await.is_err());
+    assert!(!root.join("filter-ran").exists());
+}

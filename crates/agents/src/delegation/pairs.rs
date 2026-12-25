@@ -7,19 +7,43 @@ use super::{
 use crate::{
     AgentsError, AgentsService, TrustAnswer,
     chat::trust::{FolderId, ToOpen, Trust, name},
+    command_path::{executable, plain_launch, program_of, search_path, tool_path},
     error::project_trust_failure,
     profile,
-    service::Result,
 };
 use devbox_harness::{
     adapter::{self, FolderSettings},
     model::SettingKey,
-    rights::reach,
+    rights::child,
 };
 use devbox_protocol::{Fail, Internal};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use tokio::time::timeout;
+
+type Inspection = Result<(Rights, Seen), (Recheck, Fail<AgentsError>)>;
+
+/// An assignment-prefixed line runs under bash with the inherited PATH. An explicit
+/// PATH on the line wins over that, including when env starts the program.
+fn behind_prefix(program: &str, path: Option<&str>, wrapper: Option<&Path>) -> Option<PathBuf> {
+    if program_of(program)? != program {
+        return None;
+    }
+    if Path::new(program).is_absolute() {
+        return Some(program.into());
+    }
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let path = match (path, wrapper) {
+        (Some(value), _) => value.into(),
+        (None, Some(wrapper)) => tool_path(wrapper, &inherited),
+        (None, None) => inherited,
+    };
+    // A relative or empty entry can select a different program in each new worktree.
+    if std::env::split_paths(&path).any(|entry| !entry.is_absolute()) {
+        return None;
+    }
+    search_path(program, &path)
+}
 
 fn permission_error() -> Fail<AgentsError> {
     AgentsError::SettingUnknown {
@@ -61,7 +85,7 @@ impl AgentsService {
         &self,
         choice: &PairChoice,
         trust: Option<&TrustAnswer>,
-    ) -> Result<(Rights, Seen)> {
+    ) -> Inspection {
         self.inspect_pair(
             &choice.profile,
             &choice.place,
@@ -70,7 +94,6 @@ impl AgentsService {
             None,
         )
         .await
-        .map_err(|(_, error)| error)
     }
 
     pub(crate) async fn recheck(&self, stored: &StoredPair) -> Option<Recheck> {
@@ -94,7 +117,7 @@ impl AgentsService {
         permission: Option<&str>,
         answer: Option<&TrustAnswer>,
         stored: Option<&StoredPair>,
-    ) -> std::result::Result<(Rights, Seen), (Recheck, Fail<AgentsError>)> {
+    ) -> Inspection {
         use Recheck::*;
         let before = stored.map(|stored| &stored.seen);
         let changed = |reason| (reason, AgentsError::InvalidInput.into());
@@ -113,15 +136,35 @@ impl AgentsService {
                 .into(),
             )
         })?;
-        let program = self
+        let found = self
             .resolve_chat_tool(&profile)
             .await
             .map_err(|e| (Profile, e))?;
+        let launch = plain_launch(&profile.command);
+        let direct = found.as_ref().map(|tool| tool.program.as_path());
+        let program = match &launch {
+            Some(line) if line.prefixed && profile.acp.is_none() => {
+                behind_prefix(&line.words[0], line.path.as_deref(), direct)
+            }
+            None if program_of(&profile.command) == Some("env") => None,
+            _ => direct.map(Path::to_owned),
+        }
+        .filter(|path| executable(path).unwrap_or(false))
+        .ok_or_else(|| changed(Profile))?;
+        let real_program = tokio::fs::canonicalize(&program)
+            .await
+            .map_err(|_| changed(Profile))?;
+        let arguments = launch
+            .as_ref()
+            .filter(|line| !line.prefixed && profile.acp.is_none())
+            .map(|line| &line.words[1..]);
         // The command includes environment assignments. Neither it nor the ACP arguments
         // belong in a row. A label or a new version of the same tool changes nothing.
         let encoded = serde_json::to_vec(&(
             family,
-            program.map(|tool| tool.program),
+            direct,
+            program,
+            real_program,
             &profile.command,
             &profile.acp,
             &profile.prompt_arg,
@@ -224,8 +267,7 @@ impl AgentsService {
 
         let step = permission
             .filter(|value| offered.iter().any(|choice| choice.value == *value))
-            .and_then(|value| reach(family, value))
-            .map(|rights| rights.child)
+            .and_then(|value| child(family, value, arguments))
             .ok_or_else(|| (Permission, permission_error()))?;
         if stored.is_some_and(|old| old.unknown() || old.pair.step != step || old.pair.cap < step) {
             return Err((Permission, permission_error()));

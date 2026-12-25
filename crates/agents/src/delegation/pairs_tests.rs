@@ -83,7 +83,7 @@ async fn project(svc: &AgentsService, root: &Path) -> PairChoice {
 
 async fn confirm(svc: &AgentsService, choice: PairChoice, answer: TrustChoice) -> StoredPair {
     let (step, seen) = match svc.look(&choice, None).await {
-        Err(Fail::Domain(AgentsError::FolderTrust { digest, .. })) => svc
+        Err((Recheck::Settings, Fail::Domain(AgentsError::FolderTrust { digest, .. }))) => svc
             .look(&choice, Some(&TrustAnswer { digest, answer }))
             .await
             .expect("accepted"),
@@ -243,7 +243,8 @@ async fn a_branch_brings_its_own_settings() {
 async fn a_secret_of_the_profile_is_not_stored() {
     let mut f = Fixture::new();
     let mut profile = profile::resolve(&[], "claude").expect("profile");
-    profile.command = "TOKEN=s3cr3t claude".into();
+    let program = f.svc.paths.home.join("fixture-bin/agent-cli");
+    profile.command = format!("TOKEN=s3cr3t {}", program.display());
     Arc::get_mut(&mut f.svc)
         .expect("service")
         .profiles
@@ -296,7 +297,7 @@ async fn a_secret_of_the_profile_is_not_stored() {
         .profiles
         .last_mut()
         .expect("profile");
-    profile.command = "TOKEN=another claude".into();
+    profile.command = format!("TOKEN=another {}", program.display());
     assert_eq!(f.svc.recheck(&saved).await, Some(Recheck::Profile));
 }
 
@@ -353,7 +354,7 @@ async fn no_chat_or_no_permission_means_no_target() {
 
 #[tokio::test]
 async fn a_directory_on_the_branch_has_the_checkout_hash() {
-    use super::settings_hash::{at_branch, of_folder, still};
+    use super::settings_hash::{at_branch, of_worktree, still};
     let owned = tempfile::tempdir().expect("folder");
     let root = owned.path();
     git(root, &["init", "-b", "main"]);
@@ -369,13 +370,117 @@ async fn a_directory_on_the_branch_has_the_checkout_hash() {
     assert_eq!(seen.len(), 2);
     assert_ne!(seen[0].hash, seen[1].hash);
     let work = root.join("work");
-    let found = of_folder(&[(name.clone(), work.join(&name))]).expect("worktree");
+    let found = of_worktree(&work, root, &[work.join(&name)]).expect("worktree");
     assert_eq!(still(&seen, &found), Ok(()));
     let new = ".pi/settings.json";
-    let extra = of_folder(&[(new.into(), work.join(new))]).expect("other file");
+    let extra = of_worktree(&work, root, &[work.join(new)]).expect("other file");
     assert_eq!(still(&seen, &extra), Err(new.into()));
     symlink("other", root.join(&name).join("link")).expect("link");
     git(root, &["add", ".pi/extensions/link"]);
     git(root, &["commit", "-qm", "link"]);
     assert!(at_branch(root, "main", &source).await.is_none());
+}
+
+#[tokio::test]
+async fn a_profile_can_give_more_than_its_permission_name() {
+    let owned = tempfile::tempdir().expect("folder");
+    write(owned.path(), "x", "{}");
+    for (args, expected) in [
+        ("--allowedTools Edit", Rights::All),
+        ("--settings x", Rights::All),
+        ("--model y", Rights::Reads),
+        ("--model=y --effort high", Rights::Reads),
+        ("--model y --new-option", Rights::All),
+        ("--model --allowedTools Edit", Rights::All),
+    ] {
+        let mut f = Fixture::new();
+        let mut profile = profile::resolve(&[], "claude").expect("profile");
+        profile.command = format!("claude {args}");
+        Arc::get_mut(&mut f.svc)
+            .expect("service")
+            .profiles
+            .push(profile);
+        let mut saved = confirm(
+            &f.svc,
+            choice(owned.path(), "claude", "default"),
+            TrustChoice::Use,
+        )
+        .await;
+        assert_eq!(saved.pair.step, expected, "{args}");
+        if expected == Rights::All {
+            saved.pair.step = Rights::Reads;
+            saved.pair.cap = Rights::Reads;
+            assert_eq!(f.svc.recheck(&saved).await, Some(Recheck::Permission));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_prefixed_command_identifies_the_program_it_will_run() {
+    let mut f = Fixture::new();
+    let root = tempfile::tempdir().expect("folder");
+    let bin = root.path().join("bin");
+    fs::create_dir(&bin).expect("bin");
+    let program = bin.join("owned-agent");
+    let mut profile = profile::resolve(&[], "claude").expect("profile");
+    profile.command = format!("TOKEN=private PATH={} owned-agent", bin.display());
+    Arc::get_mut(&mut f.svc)
+        .expect("service")
+        .profiles
+        .push(profile);
+    let target = choice(root.path(), "claude", "default");
+    let first = bin.join("one");
+    let second = bin.join("two");
+    for file in [&first, &second] {
+        devbox_test_support::write_executable(file, "#!/bin/sh\ntouch \"$0.invoked\"\n");
+    }
+    symlink(&first, &program).expect("first");
+    let saved = confirm(&f.svc, target.clone(), TrustChoice::Use).await;
+    fs::remove_file(&program).expect("unlink");
+    symlink(&second, &program).expect("second");
+    assert_eq!(f.svc.recheck(&saved).await, Some(Recheck::Profile));
+    fs::remove_file(&program).expect("gone");
+    assert!(f.svc.look(&target, None).await.is_err());
+    assert!(!bin.join("owned-agent.invoked").exists());
+}
+
+#[tokio::test]
+async fn unreadable_settings_and_a_missing_branch_have_different_reasons() {
+    let f = Fixture::new();
+    let owned = tempfile::tempdir().expect("folder");
+    let root = owned.path();
+    let target = project(&f.svc, root).await;
+    let file = write(root, CLAUDE, "{}");
+    confirm(&f.svc, target.clone(), TrustChoice::Use).await;
+    fs::write(file, vec![0; 1024 * 1024 + 1]).expect("big");
+    let settings = f.svc.look(&target, None).await.expect_err("settings");
+    git(root, &["branch", "-D", "base"]);
+    let project = f.svc.look(&target, None).await.expect_err("project");
+    assert_eq!(settings.0, Recheck::Settings);
+    assert_eq!(project.0, Recheck::Project);
+}
+
+#[tokio::test]
+async fn an_external_checkout_filter_refuses_the_settings_without_starting_it() {
+    let f = Fixture::new();
+    let owned = tempfile::tempdir().expect("folder");
+    let root = owned.path();
+    write(root, CLAUDE, "{}");
+    write(
+        root,
+        ".gitattributes",
+        ".claude/settings.json filter=fixture\n",
+    );
+    let target = project(&f.svc, root).await;
+    let saved = confirm(&f.svc, target.clone(), TrustChoice::Use).await;
+    git(
+        root,
+        &["config", "filter.fixture.smudge", "touch ran && cat"],
+    );
+    assert_eq!(
+        f.svc.look(&target, None).await.expect_err("filter").0,
+        Recheck::Settings
+    );
+    assert_eq!(f.svc.recheck(&saved).await, Some(Recheck::Settings));
+    assert!(!root.join("ran").exists());
 }

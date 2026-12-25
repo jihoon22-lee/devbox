@@ -2,7 +2,7 @@
 
 use crate::{
     GitError,
-    run::{MAX_OUTPUT, git_bytes, resolve},
+    run::{MAX_OUTPUT, git, git_bytes, output, resolve},
 };
 use std::path::Path;
 
@@ -70,6 +70,7 @@ pub async fn checked_out(
     // Both the blob and the checkout attributes belong to this commit. Each filtered
     // blob has its own output bound, even when its length changes in conversion.
     let attributes = format!("--attr-source={oid}");
+    check_filters(repo, &attributes, &paths).await?;
     for path in paths {
         let bytes = git_bytes(
             repo,
@@ -89,4 +90,57 @@ pub async fn checked_out(
         });
     }
     Ok(files)
+}
+
+/// Ask under the very same attribute source as cat-file, before converting any blob.
+/// An older Git rejecting that option fails the read before a driver can run.
+async fn check_filters(repo: &Path, attributes: &str, paths: &[&str]) -> Result<(), GitError> {
+    // check-attr, unlike ls-tree --full-tree, takes names relative to the working directory.
+    let up = git(repo, &["rev-parse", "--show-cdup"]).await?;
+    let root = repo.join(up.trim_end_matches('\n'));
+    let (status, keys, _) = output(
+        &root,
+        &[
+            "config",
+            "--null",
+            "--name-only",
+            "--get-regexp",
+            r"^filter\..*\.(process|smudge)$",
+        ],
+    )
+    .await?;
+    if !matches!(status, 0 | 1) {
+        return Err(GitError::InvalidOutput);
+    }
+    // Even "unspecified" can be the name of a driver. Compare the answer with the
+    // configured names, including those containing a dot, instead of guessing by spelling.
+    let drivers = keys
+        .split_terminator('\0')
+        .map(|key| {
+            let key = key.strip_prefix("filter.").ok_or(GitError::InvalidOutput)?;
+            key.rsplit_once('.')
+                .map(|(name, _)| name)
+                .ok_or(GitError::InvalidOutput)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    for chunk in paths.chunks(128) {
+        let mut args = vec![attributes, "check-attr", "-z", "filter", "--"];
+        args.extend_from_slice(chunk);
+        let out = git_bytes(&root, &args, MAX_OUTPUT).await?;
+        let text = std::str::from_utf8(&out).map_err(|_| GitError::InvalidEncoding)?;
+        let mut fields = text.split_terminator('\0');
+        for path in chunk {
+            if fields.next() != Some(*path) || fields.next() != Some("filter") {
+                return Err(GitError::InvalidOutput);
+            }
+            let value = fields.next().ok_or(GitError::InvalidOutput)?;
+            if drivers.contains(&value) {
+                return Err(GitError::InvalidOutput);
+            }
+        }
+        if fields.next().is_some() {
+            return Err(GitError::InvalidOutput);
+        }
+    }
+    Ok(())
 }

@@ -1,6 +1,7 @@
 //! The contents, under exactly the names used in the folder trust question.
 
 use super::store::SeenFile;
+use crate::chat::trust::name;
 use devbox_git::checked_out::checked_out;
 use sha2::{Digest, Sha256};
 use std::{
@@ -31,25 +32,32 @@ fn digest(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
 
+#[repr(u8)]
+enum Kind {
+    File = b'f',
+    Link = b'l',
+}
+
 #[derive(Default)]
 struct Directory {
     size: usize,
-    entries: BTreeMap<PathBuf, String>,
+    entries: BTreeMap<PathBuf, (Kind, String)>,
 }
 
 impl Directory {
-    fn add(&mut self, path: &Path, data: &[u8]) -> Option<()> {
+    fn add(&mut self, path: &Path, kind: Kind, data: &[u8]) -> Option<()> {
         if data.len() > FILE || self.entries.len() >= FILES || data.len() > TOTAL - self.size {
             return None;
         }
         self.size += data.len();
-        self.entries.insert(path.to_owned(), digest(data));
+        self.entries.insert(path.to_owned(), (kind, digest(data)));
         Some(())
     }
 
     fn finish(self) -> String {
         let mut hash = Sha256::new();
-        for (path, contents) in self.entries {
+        for (path, (kind, contents)) in self.entries {
+            hash.update([kind as u8]);
             hash.update(path.as_os_str().as_bytes());
             hash.update([0]);
             hash.update(contents);
@@ -82,10 +90,11 @@ fn of_name(path: &Path) -> Option<String> {
         } else if kind.is_symlink() {
             directory.add(
                 relative,
+                Kind::Link,
                 fs::read_link(full.as_path()).ok()?.as_os_str().as_bytes(),
             )?;
         } else if kind.is_file() {
-            directory.add(relative, &bytes(&full, TOTAL - directory.size)?)?;
+            directory.add(relative, Kind::File, &bytes(&full, TOTAL - directory.size)?)?;
         } else {
             return None;
         }
@@ -107,6 +116,27 @@ pub(crate) fn of_folder(files: &[(String, PathBuf)]) -> Option<Vec<SeenFile>> {
     }
     seen.sort_by(|a, b| a.name.cmp(&b.name));
     Some(seen)
+}
+
+/// Use for the final check of a linked worktree. The main checkout and the worktree
+/// can contribute the same trust name. Only the latter can supply a branch copy.
+pub(crate) fn of_worktree(work: &Path, project: &Path, shown: &[PathBuf]) -> Option<Vec<SeenFile>> {
+    if shown.len() > NAMES {
+        return None;
+    }
+    shown
+        .iter()
+        .map(|path| {
+            let branch = path.starts_with(work);
+            // A branch entry is relative to its own checkout, even inside the project.
+            let root = if branch { work } else { project };
+            Some(SeenFile {
+                name: name(path, root, root)?,
+                branch,
+                hash: of_name(path)?,
+            })
+        })
+        .collect()
 }
 
 pub(crate) async fn at_branch(
@@ -134,7 +164,7 @@ pub(crate) async fn at_branch(
                 let mut directory = Directory::default();
                 for file in contents {
                     let relative = Path::new(&file.path).strip_prefix(name).ok()?;
-                    directory.add(relative, &file.bytes)?;
+                    directory.add(relative, Kind::File, &file.bytes)?;
                 }
                 directory.finish()
             }
@@ -151,18 +181,13 @@ pub(crate) async fn at_branch(
 
 /// An uncommitted file may be absent. A file the branch brings must be present as confirmed.
 pub(crate) fn still(seen: &[SeenFile], found: &[SeenFile]) -> Result<(), String> {
-    let contains = |files: &[SeenFile], target: &SeenFile| {
-        files
-            .iter()
-            .any(|file| file.name == target.name && file.hash == target.hash)
-    };
     for file in found {
-        if !contains(seen, file) {
+        if !seen.contains(file) {
             return Err(file.name.clone());
         }
     }
     for file in seen {
-        if file.branch && !contains(found, file) {
+        if file.branch && !found.contains(file) {
             return Err(file.name.clone());
         }
     }

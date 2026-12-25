@@ -1,8 +1,7 @@
 //! Schema 7 adds only empty tables. The old rows are still the old daemon's.
 use super::*;
 
-#[test]
-fn the_seventh_schema_keeps_every_row() {
+fn old_database() -> OwnedDb {
     let six = &crate::MIGRATIONS[..6];
     let owned = OwnedDb {
         root: tempfile::tempdir().expect("folder"),
@@ -14,20 +13,58 @@ fn the_seventh_schema_keeps_every_row() {
         INSERT INTO agents_chats(id,generation,applied_seq,change,body) VALUES ('a',1,1,1,'bad');
         INSERT INTO agents_items VALUES ('a',1,'k',1,'command',0,'{oops');
         INSERT INTO agents_presets VALUES ('p','test',2,' body ');").expect("old rows");
-    let rows = |db: &Connection| {
-        db.prepare(
-            "SELECT id,body FROM agents_tasks UNION ALL SELECT id,body FROM agents_chats
+    owned
+}
+
+fn rows(db: &Connection) -> Vec<(String, String)> {
+    db.prepare(
+        "SELECT id,body FROM agents_tasks UNION ALL SELECT id,body FROM agents_chats
             UNION ALL SELECT key,body FROM agents_items UNION ALL SELECT id,body FROM agents_presets
             ORDER BY 1,2",
-        )
-        .expect("query")
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .expect("rows")
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .expect("values")
-    };
+    )
+    .expect("query")
+    .query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })
+    .expect("rows")
+    .collect::<rusqlite::Result<Vec<_>>>()
+    .expect("values")
+}
+
+#[test]
+fn a_failed_seventh_migration_keeps_the_sixth_schema() {
+    let owned = old_database();
+    let db = owned.connect();
+    db.execute_batch(
+        "CREATE TABLE agents_news(old TEXT); INSERT INTO agents_news VALUES ('keep');",
+    )
+    .expect("collision");
+    let before = rows(&db);
+    drop(db);
+    assert!(owned.open(crate::MIGRATIONS).is_err());
+    let db = owned.connect();
+    assert_eq!(count(&db, AGENTS_VERSION), 6);
+    assert_eq!(rows(&db), before);
+    assert_eq!(
+        count(&db, "SELECT count(*) FROM agents_news WHERE old='keep'"),
+        1
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM sqlite_master WHERE name IN
+        ('agents_lines','agents_delegation','agents_children','agents_calls',
+         'agents_delegation_line','agents_children_line')"
+        ),
+        0
+    );
+}
+
+#[test]
+fn the_seventh_schema_keeps_every_row() {
+    let six = &crate::MIGRATIONS[..6];
+    let owned = old_database();
+    let db = owned.connect();
     let before = rows(&db);
     assert_eq!(before.len(), 5);
     drop(db);
