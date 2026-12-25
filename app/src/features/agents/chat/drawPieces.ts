@@ -43,11 +43,15 @@ function arm(gave = false) {
     if (typed !== before && !gave) return arm(true);
     stop = undefined;
     const all = [...waiting.keys()];
-    for (const draw of performance.now() - typed < TYPES ? all.slice(0, 1) : all) {
-      waiting.delete(draw);
-      draw();
+    try {
+      for (const draw of performance.now() - typed < TYPES ? all.slice(0, 1) : all) {
+        waiting.delete(draw);
+        draw();
+      }
+    } finally {
+      // Also when one of them threw: the others are drawn in the next frame.
+      if (waiting.size && !stop) arm();
     }
-    if (waiting.size && !stop) arm();
   });
   stop = () => cancelAnimationFrame(asked);
 }

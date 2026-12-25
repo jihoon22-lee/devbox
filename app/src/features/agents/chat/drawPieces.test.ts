@@ -123,6 +123,21 @@ it("while_nobody_types_every_piece_is_drawn_as_it_comes_however_long_a_drawing_t
   expect(slow!.drawn).toHaveLength(20);
 });
 
+it("a drawing that throws holds up no other one, and its error comes out", () => {
+  const [one, other, last] = conversations(3);
+  drawPieces(one!.draw);
+  drawPieces(() => {
+    throw new Error("broken");
+  });
+  drawPieces(other!.draw);
+  drawPieces(last!.draw);
+  expect(() => vi.advanceTimersByTime(FRAME)).toThrow("broken");
+  vi.advanceTimersByTime(FRAME);
+  expect([one, other, last].map((each) => each!.drawn.length)).toEqual([1, 1, 1]);
+  // It is not tried again by itself.
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it("a conversation that was closed is not drawn", () => {
   const [one, other] = conversations(2);
   const cancel = drawPieces(one!.draw);
