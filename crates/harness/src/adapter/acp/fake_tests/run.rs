@@ -144,6 +144,19 @@ impl Folders {
             })
             .collect()
     }
+
+    /// The same once no more than `left` of them run, or after two seconds: one that was killed
+    /// is still there for a moment.
+    pub fn processes_left(&self, left: usize) -> Vec<u32> {
+        let limit = Instant::now() + Duration::from_secs(2);
+        loop {
+            let found = self.processes();
+            if found.len() <= left || Instant::now() >= limit {
+                return found;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 impl Drop for Folders {

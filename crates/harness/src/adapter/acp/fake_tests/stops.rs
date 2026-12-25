@@ -191,7 +191,7 @@ fn a_cancel_has_the_recorded_order() {
         pipe.send(&[pipe.prompt(3, "run: sleep 60")]);
         pipe.until(is_request);
         assert_eq!(stop(&mut pipe, 3), recorded_stop(family, 2));
-        assert_eq!(folders.processes().len(), 1, "only the fake");
+        assert_eq!(folders.processes_left(1).len(), 1, "only the fake");
     }
 }
 
