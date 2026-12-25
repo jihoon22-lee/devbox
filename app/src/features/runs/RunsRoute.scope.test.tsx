@@ -197,7 +197,7 @@ test("a definition dialog keeps its text across a scope switch and saves to the 
   expect(wire.request("runtime.define").params).toMatchObject({ projectId: "p" });
 });
 
-test("in every project a new definition first asks which one, and the scope stays", async () => {
+test("in every project a new definition first asks where, and the scope stays", async () => {
   useCurrentProject.setState({ id: undefined, unlinked: false });
   const wire = new RunWire();
   wire.projects = projects;
@@ -205,8 +205,10 @@ test("in every project a new definition first asks which one, and the scope stay
   await userEvent.click(list().getByRole("button", { name: "작업 추가 ▾" }));
   expect(screen.queryByRole("menuitem", { name: "자동 감지 제안" })).toBeNull();
   await userEvent.click(await screen.findByRole("menuitem", { name: "직접 추가" }));
-  const dialog = await screen.findByRole("dialog", { name: "작업을 둘 프로젝트" });
-  await userEvent.selectOptions(await within(dialog).findByRole("combobox", { name: "프로젝트" }), "b");
+  const dialog = await screen.findByRole("dialog", { name: "작업을 둘 곳" });
+  const places = within(dialog).getByRole("combobox", { name: "작업을 둘 곳" });
+  await within(places).findByRole("option", { name: "family" });
+  await userEvent.selectOptions(places, "family");
   await userEvent.click(within(dialog).getByRole("button", { name: "계속" }));
   await userEvent.type(await screen.findByLabelText("작업 이름 (식별자)"), "lint");
   expect(wire.request("runtime.list", -1).params).toMatchObject({ projectId: "b" });

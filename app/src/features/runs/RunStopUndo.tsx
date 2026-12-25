@@ -8,7 +8,7 @@ import { useRpcMutation } from "../../rpc/query";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { Banner, useToasts } from "../../ui";
 import { isProjectTrustError, useProjectTrust } from "../projects/useProjectTrust";
-import { ownerOf, projectOf } from "./owner";
+import { ownedBy, ownerOf, projectOf } from "./owner";
 
 interface UndoRequest {
   run: Run;
@@ -63,10 +63,8 @@ export function RunStopUndo() {
             return;
           await attempt();
         }
-        const owner = ownerOf(current.run);
-        const list = owner.kind === "personal" ? { owner } : { projectId: owner.id };
         await Promise.all([
-          qc.invalidateQueries({ queryKey: ["runtime.list", { ...list, cursor: null }] }),
+          qc.invalidateQueries({ queryKey: ["runtime.list", { ...ownedBy(ownerOf(current.run)), cursor: null }] }),
           qc.invalidateQueries({ queryKey: ["runtime.get", { runId: current.run.id }] }),
         ]);
         useToasts.getState().push({ tone: "ok", title: `${current.run.defId} 다시 시작됨` });

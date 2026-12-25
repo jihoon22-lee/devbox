@@ -50,6 +50,12 @@ export interface RowName {
   repeated: boolean;
 }
 
+/** What a list calls an owner: a project by its name, or by its ID while the name is not known. */
+export function ownerName(owner: RunOwner, projects: readonly OwnerProject[]): string {
+  if (owner.kind === "personal") return "개인";
+  return projects.find((project) => project.id === owner.id)?.name ?? owner.id;
+}
+
 /** Names that tell the rows of one list apart: the ID, then the owner, its folder or the process. */
 export function rowNames(
   rows: readonly OverviewRow[],

@@ -27,6 +27,14 @@ test("new and suggested definitions default to the project file, preserving exis
   ).toBe("project");
   expect(initialDefinitionForm({ ...service, source: "thisPc" }).saveTo).toBe("thisPc");
 });
+test("a personal definition is kept on this PC, starts without a name and needs a folder", () => {
+  const form = initialDefinitionForm(undefined, undefined, true);
+  expect(form).toMatchObject({ id: "", saveTo: "thisPc", target: "linux", worktree: "" });
+  Object.assign(form, { id: "backup", command: "true" });
+  expect(() => buildDefinition(form, true)).toThrow("실행 폴더를 선택해 주세요.");
+  form.cwd = "/home/me";
+  expect(buildDefinition(form, true)).toMatchObject({ id: "backup", cwd: "/home/me", target: "linux", worktree: null });
+});
 test("editing preserves every service setting and the existing identifier", () => {
   const form = initialDefinitionForm(service);
   expect(form.saveTo).toBe("project");

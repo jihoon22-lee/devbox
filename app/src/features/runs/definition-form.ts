@@ -34,19 +34,24 @@ export interface DefinitionForm {
   missed: MissedPolicy;
   saveTo: SaveTo;
 }
-export function buildChecked(form: DefinitionForm, editing: boolean, defs: Definition[]) {
+export function buildChecked(form: DefinitionForm, editing: boolean, defs: Definition[], personal = false) {
   if (!editing && defs.some(({ def }) => def.id === form.id))
     throw new Error(`‘${form.id}’ 정의가 이미 있습니다. 다른 이름을 입력하거나 목록에서 기존 정의를 수정하세요.`);
-  return buildDefinition(form);
+  return buildDefinition(form, personal);
 }
 
-export function initialDefinitionForm(definition?: Definition, suggestion?: Suggestion): DefinitionForm {
+export function initialDefinitionForm(
+  definition?: Definition,
+  suggestion?: Suggestion,
+  personal = false,
+): DefinitionForm {
   const def = definition?.def;
   const executable = def && def.kind !== "schedule" ? def : undefined;
   const service = def?.kind === "service" ? def : undefined;
   const schedule = def?.kind === "schedule" ? def : undefined;
   return {
-    id: def?.id ?? suggestion?.id ?? crypto.randomUUID(),
+    // A made-up name would be all there is to tell a personal task by.
+    id: def?.id ?? suggestion?.id ?? (personal ? "" : crypto.randomUUID()),
     kind: def?.kind ?? suggestion?.kind ?? "task",
     command: executable?.command ?? suggestion?.command ?? "",
     cwd: executable?.cwd ?? "",
@@ -65,7 +70,7 @@ export function initialDefinitionForm(definition?: Definition, suggestion?: Sugg
     cron: schedule?.cron ?? "",
     tz: schedule?.tz ?? "",
     missed: schedule?.missed ?? "skip",
-    saveTo: definition?.source === "thisPc" ? "thisPc" : "project",
+    saveTo: personal || definition?.source === "thisPc" ? "thisPc" : "project",
   };
 }
 const items = (value: string) =>
@@ -77,7 +82,7 @@ function integer(value: string, label: string, max = 4294967295): number {
   if (!/^\d+$/.test(value) || Number(value) > max) throw new Error(`${label}: 0부터 ${max}까지 정수를 입력하세요.`);
   return Number(value);
 }
-export function buildDefinition(form: DefinitionForm): RunDef {
+export function buildDefinition(form: DefinitionForm, personal = false): RunDef {
   const { id, kind } = form;
   if (!id.trim() || new TextEncoder().encode(id).length > 128 || id.includes("\0"))
     throw new Error("작업 이름은 빈칸이 아닌 128바이트 이내로 입력하세요.");
@@ -93,6 +98,7 @@ export function buildDefinition(form: DefinitionForm): RunDef {
     };
   }
   if (!form.command.trim()) throw new Error("명령을 입력하세요.");
+  if (personal && !form.cwd) throw new Error("실행 폴더를 선택해 주세요.");
   const entries = form.env.map(({ key, value }) => [key.trim(), value] as const);
   const names = entries.map(([key]) => key);
   if (names.some((name) => !name || /[=\0]/.test(name)) || new Set(names).size !== names.length)

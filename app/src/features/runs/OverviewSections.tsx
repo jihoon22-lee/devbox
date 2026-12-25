@@ -64,6 +64,7 @@ export function OverviewSections({
   const toggle = useExpandedRows((state) => state.toggle);
   const unread = new Map(data.unavailable.map((item) => [ownerKey(item.owner), item.reason.kind]));
   const owner = (row: OverviewRow) => {
+    if (row.owner.kind === "personal") return "개인";
     const item = projects.find((item) => item.id === projectOf(row.owner));
     const name = item ? projectLabel(item, projects, home) : projectOf(row.owner);
     return scope.kind === "all" || (item && name !== item.name) ? name : undefined;

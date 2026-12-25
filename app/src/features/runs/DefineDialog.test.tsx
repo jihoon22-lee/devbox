@@ -1,11 +1,13 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { DefineRun, DefinitionList } from "../../rpc/gen/rpc";
+import type { DefineRun, Definition, DefinitionList, RunOwner } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { ProjectWire } from "../projects/test-wire";
 import { DefineDialog } from "./DefineDialog";
 
+const project: RunOwner = { kind: "project", id: "project-1" };
+const personal: RunOwner = { kind: "personal" };
 const emptyList: DefinitionList = {
   rev: "1",
   defs: [],
@@ -19,7 +21,7 @@ async function openDialog() {
   const wire = new ProjectWire();
   render(
     <RpcProvider client={wire.client}>
-      <DefineDialog projectId="project-1" onClose={() => {}} />
+      <DefineDialog owner={project} onClose={() => {}} />
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.requests("runtime.list")).toHaveLength(1));
@@ -125,7 +127,7 @@ test("existing task preserves its settings when changing save source", async () 
   };
   render(
     <RpcProvider client={wire.client}>
-      <DefineDialog projectId="project-1" definition={{ source: "thisPc", def }} onClose={() => {}} />
+      <DefineDialog owner={project} definition={{ source: "thisPc", def }} onClose={() => {}} />
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.requests("runtime.list")).toHaveLength(1));
@@ -151,7 +153,7 @@ test("authoritative same-revision refresh updates trust after a successful proje
   const wire = new ProjectWire();
   render(
     <RpcProvider client={wire.client}>
-      <DefineDialog projectId="project-1" onClose={() => {}} />
+      <DefineDialog owner={project} onClose={() => {}} />
       <TrustProbe />
     </RpcProvider>,
   );
@@ -195,7 +197,7 @@ async function openSuggestion(existing: string, manual = false) {
   const wire = new ProjectWire();
   render(
     <RpcProvider client={wire.client}>
-      <DefineDialog projectId="project-1" suggestion={manual ? undefined : suggestion} onClose={() => {}} />
+      <DefineDialog owner={project} suggestion={manual ? undefined : suggestion} onClose={() => {}} />
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.requests("runtime.list")).toHaveLength(1));
@@ -239,7 +241,7 @@ test("a new definition is not saved before the list is read, or after reading it
   const wire = new ProjectWire();
   render(
     <RpcProvider client={wire.client}>
-      <DefineDialog projectId="project-1" suggestion={suggestion} onClose={() => {}} />
+      <DefineDialog owner={project} suggestion={suggestion} onClose={() => {}} />
     </RpcProvider>,
   );
   await waitFor(() => expect(wire.requests("runtime.list")).toHaveLength(1));
@@ -262,7 +264,7 @@ test("a list read before the dialog opened does not let a new definition be save
   const page = (open: boolean) => (
     <RpcProvider client={wire.client}>
       <TrustProbe />
-      {open && <DefineDialog projectId="project-1" suggestion={suggestion} onClose={() => {}} />}
+      {open && <DefineDialog owner={project} suggestion={suggestion} onClose={() => {}} />}
     </RpcProvider>
   );
   const view = render(page(false));
@@ -305,4 +307,163 @@ test("a manual create stays editable when another writer has saved that id", asy
   expect(await screen.findByRole("alert")).toHaveTextContent("build");
   expect(name).not.toHaveAttribute("readonly");
   expect(screen.getByRole("textbox", { name: "명령" })).toHaveValue("echo hello");
+});
+
+const commandField = () => screen.getByRole("textbox", { name: "명령" });
+const nameField = () => screen.getByRole("textbox", { name: "작업 이름 (식별자)" });
+const save = () => userEvent.click(screen.getByRole("button", { name: "저장" }));
+const backup: Definition = {
+  source: "thisPc",
+  def: {
+    kind: "task",
+    id: "backup",
+    command: "tar cf notes.tar notes",
+    cwd: "/home/me/notes",
+    worktree: null,
+    target: "linux",
+    env: {},
+    secrets: [],
+    dependsOn: [],
+  },
+};
+async function openPersonal(definition?: Definition, defs: Definition[] = definition ? [definition] : []) {
+  const wire = new ProjectWire();
+  render(
+    <RpcProvider client={wire.client}>
+      <DefineDialog owner={personal} definition={definition} onClose={() => {}} />
+    </RpcProvider>,
+  );
+  await waitFor(() => expect(wire.requests("runtime.list")).toHaveLength(1));
+  await act(async () => wire.reply("runtime.list", { ...emptyList, defs }));
+  return wire;
+}
+/** Picks a folder by typing it into the chooser and pressing Enter. */
+async function chooseFolder(path: string, button = "폴더 선택…") {
+  await userEvent.click(screen.getByRole("button", { name: button }));
+  const field = await screen.findByRole("textbox", { name: "폴더" });
+  await userEvent.clear(field);
+  await userEvent.type(field, `${path}{Enter}`);
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "폴더" })).not.toBeInTheDocument());
+}
+async function refuse(wire: ProjectWire, code: string, detail?: unknown) {
+  const { id } = wire.request("runtime.define", -1);
+  await act(async () => wire.deliver({ type: "response", id, error: { code, detail } }));
+}
+
+test("a personal window leaves out what only a project has and starts without a name", async () => {
+  const wire = await openPersonal();
+  const dialog = screen.getByRole("dialog", { name: "개인 작업 추가" });
+  expect(dialog).toHaveAccessibleDescription("이 PC에만 저장하고, 고른 폴더에서 실행합니다.");
+  expect(wire.request("runtime.list").params).toEqual({ owner: personal, cursor: null });
+  expect(nameField()).toHaveValue("");
+  expect(screen.getByRole("group", { name: "실행 폴더" })).toBeVisible();
+  for (const label of ["실행 대상", "작업 폴더 참조", "저장 위치", "작업 폴더"])
+    expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
+});
+
+test("a personal task is saved with its folder, and the next save expects what the daemon kept", async () => {
+  const wire = await openPersonal();
+  await userEvent.type(nameField(), "backup");
+  await userEvent.type(commandField(), "tar cf notes.tar notes");
+  await save();
+  expect(await screen.findByText("실행 폴더를 선택해 주세요.")).toBeVisible();
+  expect(wire.requests("runtime.define")).toHaveLength(0);
+
+  // Enter in the chooser picks the folder; it does not save the task behind it.
+  await chooseFolder("/home/me/link");
+  expect(wire.requests("runtime.define")).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "폴더 바꾸기" })).toHaveFocus();
+  expect(screen.getByText("/home/me/link")).toBeVisible();
+
+  await save();
+  await waitFor(() => expect(wire.requests("runtime.define")).toHaveLength(1));
+  const first = wire.request("runtime.define").params;
+  expect(first).toEqual({ owner: personal, expect: "absent", def: { ...backup.def, cwd: "/home/me/link" }, saveTo: "thisPc" });
+  await act(async () => wire.reply("runtime.define", { rev: "2", definition: backup }));
+  expect(await screen.findByRole("heading", { name: "개인 작업 수정" })).toBeVisible();
+  expect(screen.getByText("/home/me/notes")).toBeVisible();
+
+  await userEvent.type(commandField(), " -v");
+  await save();
+  await waitFor(() => expect(wire.requests("runtime.define")).toHaveLength(2));
+  expect(wire.request("runtime.define", 1).params).toEqual({
+    owner: personal,
+    def: { ...backup.def, command: "tar cf notes.tar notes -v" },
+    saveTo: "thisPc",
+    expect: { existing: backup },
+  });
+});
+
+test("an edit expects the definition the window opened with, not the list that came later", async () => {
+  const changed = { ...backup, def: { ...backup.def, command: "changed meanwhile" } } as Definition;
+  const wire = await openPersonal(backup, [changed]);
+  await userEvent.type(commandField(), " -v");
+  await save();
+  await waitFor(() => expect(wire.requests("runtime.define")).toHaveLength(1));
+  expect(wire.request("runtime.define").params).toMatchObject({ expect: { existing: backup } });
+  await refuse(wire, "runtime.definition_changed");
+  expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent(
+    "실행 정의가 바뀌었습니다.",
+  );
+  expect(commandField()).toHaveValue("tar cf notes.tar notes -v");
+});
+
+test.each([
+  ["runtime.definition_exists", { id: "backup" }, "‘backup’ 정의가 이미 있습니다."],
+  ["runtime.definition_limit", { limit: 200 }, "개인 작업은 200개까지 둘 수 있습니다."],
+  ["runtime.folder_invalid", { path: "/gone" }, "폴더를 열 수 없습니다."],
+  ["runtime.folder_private", { path: "/data" }, "Devbox가 쓰는 폴더에서는 실행할 수 없습니다."],
+  ["runtime.folder_changed", { id: "backup", path: "/gone" }, "‘backup’의 폴더가 없거나 다른 곳을 가리킵니다."],
+])("a save refused with %s keeps the window and what was typed", async (code, detail, text) => {
+  const wire = await openPersonal();
+  await userEvent.type(nameField(), "backup");
+  await userEvent.type(commandField(), "tar cf notes.tar notes");
+  await chooseFolder("/gone");
+  await save();
+  await waitFor(() => expect(wire.requests("runtime.define")).toHaveLength(1));
+  await refuse(wire, code, detail);
+  const dialog = within(screen.getByRole("dialog", { name: "개인 작업 추가" }));
+  expect(await dialog.findByRole("alert")).toHaveTextContent(text);
+  expect(commandField()).toHaveValue("tar cf notes.tar notes");
+  expect(dialog.getByText("/gone")).toBeVisible();
+  // The name can be changed, and the next press is a new request.
+  await userEvent.type(nameField(), "-2");
+  await save();
+  await waitFor(() => expect(wire.requests("runtime.define")).toHaveLength(2));
+  const again = wire.request("runtime.define", 1).params as DefineRun;
+  expect(again.def.id).toBe("backup-2");
+  expect(again.expect).toBe("absent");
+});
+
+test("a save cut off by a disconnect is sent once and what was typed stays", async () => {
+  const wire = await openPersonal();
+  await userEvent.type(nameField(), "backup");
+  await userEvent.type(commandField(), "tar cf notes.tar notes");
+  await chooseFolder("/home/me/notes");
+  await save();
+  await waitFor(() => expect(wire.requests("runtime.define")).toHaveLength(1));
+  await act(async () => wire.close());
+  await screen.findByRole("alert");
+  await act(async () => wire.connect());
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
+  await waitFor(() => expect(wire.requests("runtime.list").length).toBeGreaterThan(1));
+  expect(wire.requests("runtime.define")).toHaveLength(1);
+  expect(commandField()).toHaveValue("tar cf notes.tar notes");
+});
+
+test("a personal schedule picks among the personal tasks and asks for no folder", async () => {
+  const wire = await openPersonal(undefined, [backup]);
+  await userEvent.type(nameField(), "nightly");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "종류" }), "schedule");
+  expect(screen.queryByRole("group", { name: "실행 폴더" })).not.toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "예약할 작업" }), "backup");
+  await userEvent.type(screen.getByRole("textbox", { name: "예약 식" }), "0 9 * * *");
+  await save();
+  await waitFor(() => expect(wire.requests("runtime.define")).toHaveLength(1));
+  expect(wire.request("runtime.define").params).toEqual({
+    owner: personal,
+    expect: "absent",
+    def: { kind: "schedule", id: "nightly", task: "backup", cron: "0 9 * * *", tz: null, missed: "skip" },
+    saveTo: "thisPc",
+  });
 });
