@@ -193,8 +193,7 @@ async fn a_command_that_leans_on_the_folder_is_refused_before_a_start() {
 /// The user would be asked about one folder, and Pi would run what stands in another one.
 #[tokio::test]
 async fn a_command_that_starts_pi_somewhere_else_is_refused_before_a_start() {
-    let said =
-        "대화로 열려면 프로필의 명령에 설치한 도구의 실행 파일을 직접 지정하세요.";
+    let said = "대화로 열려면 프로필의 명령에 설치한 도구의 실행 파일을 직접 지정하세요.";
     let mut rpc = RpcChat::new(PI);
     let elsewhere = rpc.chat.folder.join("sub");
     put(&elsewhere, PI.file);
@@ -232,5 +231,41 @@ async fn the_version_that_worked_is_remembered() {
             (&json!("ready"), &json!(version)),
             "{ready}"
         );
+    }
+}
+
+#[tokio::test]
+async fn a_nested_launcher_is_refused_before_probe_start_or_reopen() {
+    for tool in BOTH {
+        let mut rpc = RpcChat::new(tool);
+        rpc.set_up(json!({}));
+        rpc.profile(tool.profile);
+        rpc.chat
+            .fake("npx", "#!/bin/sh\ntouch \"$HOME/npx-ran\"\nexit 1\n");
+        rpc.chat.daemon.launch();
+        let client = rpc.chat.daemon.client().await;
+        let mut request = rpc.request("hi");
+        request["profile"] = json!("other");
+        let id = start(&client, request).await;
+        state(&client, &id, "idle").await;
+        let hosts = rpc.chat.hosts();
+        drop(client);
+        rpc.chat.terminate(PATIENCE).await;
+        rpc.profile(&format!("env A=1 nice -n 5 n'px' {}", tool.profile));
+        rpc.chat.relaunch();
+        let client = rpc.chat.daemon.client().await;
+        on_again(&client, &id, 1).await;
+        let answer = ask(&client, "other").await;
+        assert_eq!(answer["state"], "terminal", "{tool:?} {answer}");
+        let mut request = rpc.request("again");
+        request["profile"] = json!("other");
+        let reopen = json!({"id":id,"generation":1,"askAgain":true});
+        for (method, params) in [("agents.start", request), ("agents.reopen", reopen)] {
+            let (code, _) = refused(&client, method, params).await;
+            assert_eq!(code, "agents.chat_unsupported");
+        }
+        assert_eq!(rpc.chat.hosts(), hosts);
+        assert_eq!(conversation(&client, &id).await["generation"], 1);
+        assert!(!rpc.chat.daemon.home.path().join("npx-ran").exists());
     }
 }

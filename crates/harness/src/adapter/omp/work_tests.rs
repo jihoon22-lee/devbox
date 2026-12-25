@@ -74,6 +74,20 @@ fn backgrounded(drive: &mut Drive, tool: &str, id: &str, state: &str) -> Vec<Eve
 }
 
 #[test]
+fn only_background_tasks_are_subagents() {
+    for (tool, expected) in [("task", true), ("bash", false)] {
+        let mut drive = listed();
+        let events = backgrounded(&mut drive, tool, "one", "running");
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, Event::Work(Some(work))
+            if work.iter().any(|item| item.id == "one" && item.subagent == expected)))
+        );
+    }
+}
+
+#[test]
 fn each_run_keeps_its_work_as_recorded() {
     let long = "python3 -c 'import time; time.sleep(75)'; echo finally";
     let long_work = format!("work [python3-1 {long:?} true]");

@@ -179,6 +179,30 @@ fn split(command: &str) -> Option<Vec<Word>> {
     quote.is_none().then_some(words)
 }
 
+/// A registered command is an argv, so do not consume prefixes or expand arguments.
+pub fn registered_words(command: &str) -> Option<Vec<String>> {
+    if command.contains(['\r', '\n']) {
+        return None;
+    }
+    let words = split(command)?;
+    if words.first()?.assignment {
+        return None;
+    }
+    words
+        .into_iter()
+        .enumerate()
+        .map(|(at, word)| {
+            if word.variable
+                || !word.paths.is_empty()
+                || !word.homes.is_empty() && (at != 0 || !word.text.starts_with("~/"))
+            {
+                return None;
+            }
+            Some(word.text)
+        })
+        .collect()
+}
+
 pub struct Invocation<'a> {
     /// The original command through its program, with quoting and assignments intact.
     pub prefix: &'a str,

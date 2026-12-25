@@ -4,6 +4,7 @@
 
 use crate::adapter::Place;
 use crate::adapter::checkout::{Seen, file_within, seen};
+use crate::profile::Invocation;
 use std::path::{Path, PathBuf};
 
 const MODES: [&str; 4] = ["always-ask", "always-ask-cached", "write", "yolo"];
@@ -25,10 +26,6 @@ fn unquoted(word: &str) -> &str {
         .unwrap_or(word)
 }
 
-fn words(command: &str) -> impl Iterator<Item = &str> {
-    command.split_whitespace().map(unquoted)
-}
-
 /// `name`, also with `=` and a value.
 fn is_flag(word: &str, name: &str) -> bool {
     word.strip_prefix(name)
@@ -37,56 +34,33 @@ fn is_flag(word: &str, name: &str) -> bool {
 
 /// The command ends approvals: a later `--approval-mode` loses to these words. `--plan-yolo` is
 /// not one: omp still asks under `--approval-mode always-ask`.
-pub(super) fn unasked(command: &str) -> bool {
-    let ending = ["--yolo", "--auto-approve"];
-    words(command).any(|word| ending.iter().any(|name| is_flag(word, name)))
+pub(super) fn unasked(args: &[String]) -> bool {
+    args.iter()
+        .any(|word| is_flag(word, "--yolo") || is_flag(word, "--auto-approve"))
 }
 
-/// `bash -c` runs the command, so a word it rewrites may hold any flag. The program's own word is
-/// not one of them.
-pub(super) fn rewritten(command: &str) -> bool {
-    let at = command.split_whitespace().position(|word| !assigns(word));
-    // An assignment may be joined to another command, as in `A=1;omp`.
-    let mut assigned = command.split_whitespace().take(at.unwrap_or(usize::MAX));
-    command.contains('\n')
-        || assigned.any(|word| word.contains([';', '&', '|']))
-        || command
-            .split_whitespace()
-            .map(unquoted)
-            .skip(at.map_or(usize::MAX, |at| at + 1))
-            .any(|word| {
-                word.starts_with(['~', '#']) || word.contains(|c| "$`\\\"';&|<>({*?[".contains(c))
-            })
-}
-
-/// The mode the words of the profile's command decide.
-pub(super) fn said(command: &str) -> Option<&'static str> {
-    if unasked(command) {
-        return Some("yolo");
-    }
-    named(command)
-}
-
-/// The value of the command's last `--approval-mode`.
-fn named(command: &str) -> Option<&'static str> {
+/// The value of the command's last --approval-mode, after removing shell quotes.
+pub(super) fn named(args: &[String]) -> Option<&'static str> {
     let mut said = None;
-    let mut words = words(command);
+    let mut words = args.iter().map(String::as_str);
     while let Some(word) = words.next() {
         if word == "--approval-mode" {
             said = Some(words.next().and_then(mode).unwrap_or(UNREAD));
         } else if let Some(value) = word.strip_prefix("--approval-mode=") {
-            said = Some(mode(unquoted(value)).unwrap_or(UNREAD));
+            said = Some(mode(value).unwrap_or(UNREAD));
         }
     }
     said
 }
 
 /// The command may make omp read other settings than the file we find.
-fn redirects(word: &str) -> bool {
-    let variable = ["PI_", "OMP_", "HOME="]
+fn redirects(line: &Invocation<'_>) -> bool {
+    line.assignments
         .iter()
-        .any(|start| word.starts_with(start));
-    is_flag(word, "--profile") || is_flag(word, "--config") || (variable && word.contains('='))
+        .any(|name| name == "HOME" || name.starts_with("PI_") || name.starts_with("OMP_"))
+        || line.words[1..]
+            .iter()
+            .any(|word| is_flag(word, "--profile") || is_flag(word, "--config"))
 }
 
 /// An `.env` omp loads may name settings files that are laid over the user's, or move the folder
@@ -110,7 +84,7 @@ fn moved(dotenv: &Path) -> bool {
 
 /// The mode the user's own settings file decides. `None` whenever the file could mean anything
 /// else.
-pub(super) fn written(place: &Place<'_>) -> Option<&'static str> {
+pub(super) fn written(place: &Place<'_>, line: &Invocation<'_>) -> Option<&'static str> {
     let others = [
         "OMP_PROFILE",
         "PI_PROFILE",
@@ -118,7 +92,7 @@ pub(super) fn written(place: &Place<'_>) -> Option<&'static str> {
         "PI_CONFIG_FILES",
         "OMP_CONFIG_FILES",
     ];
-    if words(place.command).any(redirects) || others.iter().any(|n| (place.var)(n).is_some()) {
+    if redirects(line) || others.iter().any(|n| (place.var)(n).is_some()) {
         return None;
     }
     let folder = agent(place);
@@ -135,8 +109,8 @@ pub(super) fn written(place: &Place<'_>) -> Option<&'static str> {
 
 /// [`CACHED`] where the command or the user's file plainly gives it, even one that is not to be
 /// trusted: no other mode asks more.
-pub(super) fn narrowest(place: &Place<'_>) -> Option<&'static str> {
-    [named(place.command), in_file(&agent(place))]
+pub(super) fn narrowest(place: &Place<'_>, args: &[String]) -> Option<&'static str> {
+    [named(args), in_file(&agent(place))]
         .contains(&Some(CACHED))
         .then_some(CACHED)
 }
@@ -194,16 +168,9 @@ fn parsed(text: &str) -> Option<&'static str> {
     mode(unquoted(value.trim()))
 }
 
-fn assigns(word: &str) -> bool {
-    word.split_once('=').is_some_and(|(name, _)| {
-        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-    })
-}
-
 /// The name of the program the command starts, for a text.
-pub(super) fn program(command: &str) -> String {
-    let started = command.split_whitespace().find(|word| !assigns(word));
-    let name = started.and_then(|word| unquoted(word).rsplit('/').next());
+pub(super) fn program(line: Option<&Invocation<'_>>) -> String {
+    let name = line.and_then(|line| line.words[0].rsplit('/').next());
     let plain = |c: char| c.is_alphanumeric() || "._-".contains(c);
     name.filter(|name| !name.is_empty() && name.chars().all(plain))
         .unwrap_or("omp")

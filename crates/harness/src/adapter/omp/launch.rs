@@ -7,6 +7,7 @@ use crate::adapter::rpc::Record;
 use crate::adapter::rpc::settings::flags;
 use crate::adapter::{FolderSettings, Open, Place};
 use crate::model::PermissionChoice;
+use crate::profile::invocation;
 use std::path::PathBuf;
 
 /// The record whose file the conversation is reopened from. `None` where it is made anew.
@@ -80,7 +81,9 @@ pub(super) fn permissions(
             "모든 일을 묻지 않고 합니다. 이 PC의 파일과 네트워크를 묻지 않고 씁니다.",
         ),
     ];
-    if own::unasked(command) || overridden(trust, shown) {
+    if invocation(command, None).is_some_and(|line| own::unasked(&line.words[1..]))
+        || overridden(trust, shown)
+    {
         choices.retain(|choice| choice.value == "yolo");
     }
     choices
@@ -89,7 +92,10 @@ pub(super) fn permissions(
 /// See `Tool::recall`. What cannot be read leaves the narrower side.
 pub(super) fn recall(open: &mut Open, place: &Place<'_>) {
     open.unsettled.clear();
-    open.program = own::program(place.command);
+    let parsed = invocation(place.command, None);
+    let line = parsed.as_ref();
+    let args = line.map_or(&[][..], |line| &line.words[1..]);
+    open.program = own::program(line);
     // A conversation without an instruction has no file, so one that may be there was used.
     if open.conversation.as_ref().is_some_and(|c| !c.used)
         && let Ok(Some(record)) = Record::of(open)
@@ -98,18 +104,19 @@ pub(super) fn recall(open: &mut Open, place: &Place<'_>) {
     {
         conversation.used = true;
     }
-    open.unsure = own::rewritten(place.command);
-    // A word of the command that ends approvals wins over whatever is chosen. Among rewritten
-    // words it may only be text, and a real one wins in omp anyway.
-    let mode = if !open.unsure && own::unasked(place.command) {
+    open.unsure = line.is_none_or(|line| line.unresolved);
+    // A literal flag overrides the selected mode. Text inside a prompt does not.
+    let mode = if own::unasked(args) {
         "yolo".to_owned()
     } else {
         let chosen = open.settings.permission.take();
         chosen.filter(|mode| !mode.is_empty()).unwrap_or_else(|| {
-            let said = || own::said(place.command).or_else(|| own::written(place));
-            let kept = (!open.unsure).then(said).flatten();
-            let kept = kept.or_else(|| own::narrowest(place));
-            kept.unwrap_or("always-ask").to_owned()
+            let kept = line
+                .filter(|line| !line.unresolved)
+                .and_then(|line| own::named(args).or_else(|| own::written(place, line)));
+            kept.or_else(|| own::narrowest(place, args))
+                .unwrap_or("always-ask")
+                .to_owned()
         })
     };
     open.settings.permission = Some(mode);

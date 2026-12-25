@@ -119,10 +119,6 @@ fn a_command_that_names_the_folder_it_starts_in_is_seen() {
         "/opt/omp/bin/omp --verbose",
         "~/.local/bin/omp",
         "$HOME/bin/omp",
-        "\"${HOME:-/a;b}/bin/omp\"",
-        "npx @oh-my-pi/cli --verbose",
-        "npx @mine/omp",
-        "npx --package=@x/omp omp",
         "PI_CODING_AGENT_DIR=~/.config/omp omp",
         "env PI_CONFIG_DIR=~/.config/omp omp",
         "nice /opt/omp",
@@ -130,9 +126,6 @@ fn a_command_that_names_the_folder_it_starts_in_is_seen() {
         "omp --model openai/gpt-5 --theme .dark",
         "omp --append-system-prompt 'say it . or not'",
         "omp ...",
-        // The dot is a command of the shell there.
-        ". ~/.nvm/nvm.sh; exec omp",
-        "true && . ~/.nvm/nvm.sh && omp",
     ];
     for command in whole {
         assert_eq!(misplaced(Family::Omp, command), None, "{command:?}");
@@ -146,6 +139,12 @@ fn a_command_that_starts_the_tool_somewhere_else_is_seen() {
         super::launch::unusable(family, &command.replace("TOOL", name))
     };
     let moving = [
+        "npx TOOL",
+        "timeout 30 TOOL",
+        "env PATH=.:/bin TOOL",
+        "nice -n 5 ./TOOL",
+        "TOOL --cwd=elsewhere",
+        "TOOL --worktree other",
         "cd sub && TOOL",
         "cd ./x && TOOL",
         "cd /srv/app; exec TOOL --verbose",
@@ -169,6 +168,9 @@ fn a_command_that_starts_the_tool_somewhere_else_is_seen() {
     ];
     // The old folder check alone passed these, but they are not simple tool invocations.
     let uncertain = [
+        ". ~/.nvm/nvm.sh; exec TOOL",
+        "true && . ~/.nvm/nvm.sh && TOOL",
+        "\"${HOME:-/a;b}/bin/TOOL\"",
         "env -u cd TOOL",
         "env -uC TOOL -C",
         "env --unset=C TOOL",
@@ -192,11 +194,7 @@ fn a_command_that_starts_the_tool_somewhere_else_is_seen() {
                 "{family:?} {command}"
             );
         }
-        for command in [
-            "TOOL",
-            "A=cd TOOL --append-system-prompt cd",
-            "env A=1 TOOL",
-        ] {
+        for command in ["TOOL", "A=cd TOOL --verbose", "env A=1 TOOL"] {
             assert_eq!(of(family, command, program), None, "{family:?} {command}");
         }
     }

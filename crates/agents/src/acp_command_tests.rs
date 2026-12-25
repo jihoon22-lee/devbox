@@ -63,7 +63,15 @@ fn the_program_is_a_name_an_absolute_path_or_one_of_the_home() {
             "{program}"
         );
     }
-    for program in ["./goose", "bin/goose", "../goose", "~other/goose", "~/"] {
+    for program in [
+        ".",
+        "..",
+        "./goose",
+        "bin/goose",
+        "../goose",
+        "~other/goose",
+        "~/",
+    ] {
         let told = read(&format!("hooks='none'\nacp=['{program}']")).expect_err(program);
         assert_eq!(
             told,
@@ -96,8 +104,8 @@ fn what_cannot_be_started_is_told() {
     for acp in [texts(32), long(4096), "acp=['goose','','$HOME','*']".into()] {
         assert!(read(&format!("hooks='none'\n{acp}")).is_ok(), "{acp:.40}");
     }
-    // Not a list of texts.
-    for acp in ["acp='goose acp'", "acp=[1]"] {
+    // Neither a literal command nor a list of texts.
+    for acp in ["acp='goose && other'", "acp=[1]"] {
         assert!(read(&format!("hooks='none'\n{acp}")).is_err(), "{acp}");
     }
 }
@@ -143,5 +151,27 @@ fn only_the_home_is_put_in_and_nothing_else_is_replaced() {
     assert_eq!(program("~/bin/goose"), "/home/u/bin/goose");
     for same in ["goose", "/opt/goose", "$HOME", "~", "goose*"] {
         assert_eq!(program(same), same);
+    }
+}
+
+#[test]
+fn registered_forms_preserve_exact_arguments_and_require_an_independent_program() {
+    for acp in [
+        r#"["npx", "my-tool", "two words", ""]"#,
+        r#"["npx", ["my-tool", "two words", ""]]"#,
+        r#""npx my-tool 'two words' ''""#,
+    ] {
+        let profile = read(&format!("hooks='none'\nacp={acp}")).expect("registered");
+        assert_eq!(
+            profile.acp.expect("command"),
+            ["npx", "my-tool", "two words", ""]
+        );
+    }
+    for acp in [
+        r#"["./npx", ["tool"]]"#,
+        r#""bin/npx tool""#,
+        r#""npx tool && other""#,
+    ] {
+        assert!(read(&format!("hooks='none'\nacp={acp}")).is_err(), "{acp}");
     }
 }

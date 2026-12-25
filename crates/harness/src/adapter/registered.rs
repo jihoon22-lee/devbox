@@ -39,6 +39,7 @@ impl Tool for Registered {
             compact: false,
             // That is how the protocol gives a command.
             slash_text: true,
+            stops_subagents: false,
             work: false,
         }
     }
@@ -55,6 +56,8 @@ impl Tool for Registered {
 
     fn trust_files(&self, _place: &Place<'_>) -> io::Result<TrustFiles> {
         Ok(TrustFiles {
+            unresolved: Vec::new(),
+            ask_each_time: false,
             files: Vec::new(),
             asks: true,
             without: false,

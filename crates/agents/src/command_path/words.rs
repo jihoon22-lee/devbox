@@ -194,7 +194,11 @@ pub(crate) fn end_reaches(command: &str, program: &str) -> bool {
 pub(crate) fn leans_on_folder(command: &str) -> bool {
     invocation(command, None).is_none_or(|line| {
         line.words[1..].iter().any(|word| {
-            matches!(word.as_str(), "." | "..") || word.starts_with("./") || word.starts_with("../")
+            let value = word
+                .strip_prefix('-')
+                .and_then(|option| option.split_once('='))
+                .map_or(word.as_str(), |(_, value)| value);
+            matches!(value, "." | "..") || value.starts_with("./") || value.starts_with("../")
         })
     })
 }

@@ -275,14 +275,9 @@ async fn a_command_that_leans_on_the_folder_opens_no_conversation() {
     let tasks = call(&client, "agents.list", json!({})).await;
     assert_eq!(tasks["items"].as_array().expect("tasks").len(), 1);
 
-    call(&client, "agents.reopen", reopening(&id, 1)).await;
-    task_when(&client, &id, |task| {
-        task["chat"]["generation"] == 2 && task["state"] == "failed"
-    })
-    .await;
-    let said = "이 명령은 시작한 폴더에 따라 달라져서 omp 대화에는 쓸 수 없습니다. 설정에서 전체 경로로 적어 주세요.";
-    let failure = rpc.chat.record().await["failure"].clone();
-    assert_eq!(failure, json!({"type":"start","text":said}));
+    let (code, _) = refused(&client, "agents.reopen", reopening(&id, 1)).await;
+    assert_eq!(code, "agents.chat_unsupported");
+    assert_eq!(conversation(&client, &id).await["generation"], 1);
     assert_eq!(rpc.starts().len(), 1);
 }
 

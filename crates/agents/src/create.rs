@@ -218,7 +218,7 @@ pub(crate) async fn agent_slugs(repo: &Path, worktree: bool) -> Result<HashSet<S
 
 #[test]
 fn ordinary_profiles_are_admitted_only_with_folder_independent_programs() {
-    use crate::profile::Hooks::{Antigravity, Claude, Codex, Opencode, Synthetic};
+    use crate::profile::Hooks::{Antigravity, Claude, Codex, Omp, Opencode, Pi, Synthetic};
     let mut failed = Vec::new();
     for (hooks, command, allowed) in [
         (Opencode, "opencode --log-level INFO --print-logs", true),
@@ -227,6 +227,24 @@ fn ordinary_profiles_are_admitted_only_with_folder_independent_programs() {
         (Antigravity, "env FOO=1 ~/bin/my-agy --model x", true),
         (Opencode, "${HOME}x/opencode", false),
         (Opencode, "${HOME}/bin/opencode", true),
+        (Pi, "nice -n 5 pi --model x", true),
+        (Pi, "~/bin/my-pi --model x", true),
+        (Omp, "env A=1 ~/bin/my-omp --model x", true),
+        (Omp, "omp --extension /opt/plugin.ts", true),
+        (Pi, "./pi", false),
+        (Omp, "bin/omp", false),
+        (Pi, "env PATH=./bin:/usr/bin pi", false),
+        (Omp, "nice -n 5 ./omp", false),
+        (Pi, "npx @earendil-works/pi-coding-agent", false),
+        (Omp, "npx @oh-my-pi/cli", false),
+        (Pi, "timeout 20 pi", false),
+        (Omp, "sh -c omp", false),
+        (Pi, "my-pi python3.13", false),
+        (Omp, "my-omp /bin/n'px'", false),
+        (Pi, "pi --cwd=/other", false),
+        (Omp, "omp --c'wd' /other", false),
+        (Omp, "omp --extension ./mine.ts", false),
+        (Omp, "omp --extension=../mine.ts", false),
         (Opencode, "npx opencode-ai", false),
         (Opencode, "env -i opencode", false),
         (Opencode, "env - opencode", false),
@@ -365,6 +383,7 @@ fn ordinary_profiles_are_admitted_only_with_folder_independent_programs() {
             hooks,
             waiting_patterns: vec![],
             prompt_arg: None,
+            acp: None,
         };
         if chat_admit(&profile, &ChosenSettings::default(), "hello").is_ok() != allowed {
             failed.push((command, allowed));

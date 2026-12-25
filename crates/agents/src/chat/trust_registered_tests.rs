@@ -178,3 +178,30 @@ async fn the_alert_speaks_of_the_folder_and_not_of_settings() {
     let words = "이 폴더에서 이 도구를 쓸지 확인해야 이어 갑니다";
     assert_eq!((told.as_deref(), left), (Some(words), false));
 }
+
+#[tokio::test]
+async fn a_registered_npx_command_warns_about_local_programs_and_binds_each_argument() {
+    let here = Here::new();
+    here.write("w/README.md", "");
+    let folder = here.at("w");
+    for program in ["npx", "/opt/bin/npx"] {
+        let first = texts(&[program, "one tool"]);
+        let other = texts(&[program, "one", "tool"]);
+        let open = |acp| ToOpen {
+            profile: "mine",
+            acp: Some(acp),
+            ..to_open(Family::Registered, &folder, &folder, "terminal")
+        };
+        let question = asks(here.ask(open(&first), None, false).await);
+        assert!(
+            question
+                .note
+                .as_deref()
+                .expect("npx warning")
+                .contains("작업 폴더에 같은 이름의 프로그램이 있으면 그것이 실행됩니다")
+        );
+        let given = answer(&question, TrustChoice::Use);
+        ready(here.ask(open(&first), given, false).await);
+        asks(here.ask(open(&other), None, false).await);
+    }
+}

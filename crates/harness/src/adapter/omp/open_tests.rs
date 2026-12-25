@@ -228,6 +228,15 @@ fn a_choice_that_cannot_be_kept_is_not_offered() {
         assert_eq!(offered(trust, &shown, "omp"), all, "{shown:?}");
     }
     assert_eq!(offered(NotAsked, &[], "omp --yolo-x"), all);
+    assert_eq!(
+        offered(
+            NotAsked,
+            &[],
+            "omp --append-system-prompt 'never use --yolo here'"
+        ),
+        all
+    );
+    assert_eq!(offered(NotAsked, &[], "omp --auto-'approve'"), ["yolo"]);
     // omp still asks with it.
     assert_eq!(offered(NotAsked, &[], "omp --plan-yolo"), all);
     for (trust, shown, command) in [

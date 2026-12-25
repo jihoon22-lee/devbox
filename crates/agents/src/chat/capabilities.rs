@@ -557,6 +557,7 @@ mod tests {
             (Family::Pi, "npx pi", false),
             (Family::Omp, "/usr/bin/omp", true),
             (Family::Omp, "env omp", false),
+            (Family::Omp, "npx omp", false),
             (Family::Registered, "goose", false),
         ];
         for (family, command, told) in cases {

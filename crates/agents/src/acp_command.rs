@@ -1,7 +1,31 @@
 //! `acp`: the program and the arguments a profile with `hooks = "none"` is started with as a
 //! conversation. No shell reads them: each text reaches the tool as it is written.
 use crate::profile::{Hooks, ProfileError, ToolProfile};
+use serde::{Deserialize, Deserializer, de};
 use std::path::Path;
+
+/// Normalize all spellings before validating, binding consent or launching the tool.
+pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+    input: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Command {
+        Words(Vec<String>),
+        Program(String, Vec<String>),
+        Line(String),
+    }
+    let Some(command) = Option::<Command>::deserialize(input)? else {
+        return Ok(None);
+    };
+    let words = match command {
+        Command::Words(words) => words,
+        Command::Program(program, args) => std::iter::once(program).chain(args).collect(),
+        Command::Line(line) => devbox_harness::profile::registered_words(&line)
+            .ok_or_else(|| de::Error::custom("acp must name one program with literal arguments"))?,
+    };
+    Ok(Some(words))
+}
 
 /// The most texts, the program among them.
 const MAX_TEXTS: usize = 32;
@@ -11,7 +35,7 @@ const MAX_TEXT: usize = 4 * 1024;
 /// A name to look up, or a path that says the same from any folder.
 fn startable(program: &str) -> bool {
     let inside_home = |rest: &str| !rest.is_empty();
-    !program.contains('/')
+    !program.contains('/') && !matches!(program, "." | "..")
         || program.starts_with('/')
         || program.strip_prefix("~/").is_some_and(inside_home)
 }

@@ -136,6 +136,20 @@ fn the_mode_of_the_command_is_told() {
     let home = home(Some("tools:\n  approvalMode: yolo\n"));
     for (command, chosen, expected) in [
         ("omp --yolo", None, "yolo"),
+        ("omp --approval-mode='write'", None, "write"),
+        ("omp --\"yolo\"", None, "yolo"),
+        ("omp --\\yolo", None, "yolo"),
+        ("omp --yo'lo'", Some("always-ask"), "yolo"),
+        (
+            "env A=1 nice -n 5 omp --approval-mode='write'",
+            None,
+            "write",
+        ),
+        (
+            "omp --append-system-prompt 'do not use --yolo here'",
+            Some("write"),
+            "write",
+        ),
         ("omp --yolo", Some("always-ask"), "yolo"),
         ("omp --approval-mode write", None, "write"),
         ("omp --approval-mode=write", None, "write"),
@@ -300,8 +314,6 @@ fn a_word_the_shell_rewrites_leaves_the_mode_unknown() {
     let commands = [
         "omp $FLAGS",
         "omp `flags`",
-        "omp --\\yolo",
-        "omp --\"yolo\"",
         "omp --yolo;",
         "omp x&",
         "omp |x",
@@ -315,7 +327,6 @@ fn a_word_the_shell_rewrites_leaves_the_mode_unknown() {
         "omp ~x",
         "omp #x",
         "omp -x\n--approval-mode write",
-        "omp --approval-mode='write'",
         "omp --approval-mode write $FLAGS",
     ];
     for command in commands {
@@ -345,7 +356,7 @@ fn a_word_the_shell_rewrites_leaves_the_mode_unknown() {
         }
     }
     // The program itself may be found through a variable, and a flag that is plain still counts.
-    assert_eq!(mode_with(home.path(), "A=$B $HOME/bin/omp", &[]), "yolo");
+    assert_eq!(mode_with(home.path(), "A=1 $HOME/bin/omp", &[]), "yolo");
     assert_eq!(mode_with(home.path(), "~/bin/omp", &[]), "yolo");
 }
 
@@ -372,7 +383,7 @@ fn the_narrowest_mode_the_user_wrote_is_kept() {
     fs::write(kept.path().join(".env"), "PI_CONFIG_FILES=/x/ask.yml\n").expect("a file");
     assert_eq!(mode_with(kept.path(), "omp", &[]), cached);
 
-    // Still not told: the command or another file may say otherwise.
+    // A quoted prompt is one literal word. The approval mode remains known.
     let step = Drive::ready(recalled(kept.path(), command, &[], open())).told(state(FRESH));
     let Some(Event::Reported(reported)) = step.events.get(1) else {
         panic!("{:?}", step.events);
@@ -382,13 +393,13 @@ fn the_narrowest_mode_the_user_wrote_is_kept() {
             .permission
             .as_ref()
             .and_then(|p| p.value.as_deref()),
-        None
+        Some(cached)
     );
 }
 
-/// The word may only be a part of a quoted text, and a real one wins in omp anyway.
+/// A quoted prompt cannot supply an option.
 #[test]
-fn a_yolo_among_rewritten_words_is_not_certain() {
+fn a_yolo_in_a_prompt_is_not_an_option() {
     let home = home(None);
     let command = "omp --append-system-prompt \"never use --yolo here\"";
     for (chosen, passed) in [(None, "always-ask"), (Some("write"), "write")] {
@@ -405,7 +416,7 @@ fn a_yolo_among_rewritten_words_is_not_certain() {
                 .permission
                 .as_ref()
                 .and_then(|p| p.value.as_deref()),
-            None
+            Some(passed)
         );
     }
     let command = "omp --approval-mode always-ask-cached \"not --yolo\"";

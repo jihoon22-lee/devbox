@@ -313,7 +313,10 @@ impl AgentsService {
         let name = open.answered_for()?;
         let mut given = None;
         let mut once = None;
-        let settings = if found.names.is_empty() && !found.files.asks && found.files.unresolved.is_empty() {
+        let settings = if found.names.is_empty()
+            && !found.files.asks
+            && found.files.unresolved.is_empty()
+        {
             FolderSettings::NotAsked
         } else {
             let digest = found.digest(&name)?;
@@ -357,7 +360,19 @@ impl AgentsService {
             match choice {
                 Some(TrustChoice::Use) => FolderSettings::Use,
                 Some(TrustChoice::Without) => FolderSettings::Without,
-                None => return Ok(Trust::Ask(found.question(digest))),
+                None => {
+                    let mut question = found.question(digest);
+                    if let Some([program, ..]) = open.acp
+                        && Path::new(program)
+                            .file_name()
+                            .is_some_and(|name| name == "npx")
+                    {
+                        question.note.get_or_insert_default().push_str(
+                            " npx로 시작합니다. 작업 폴더에 같은 이름의 프로그램이 있으면 그것이 실행됩니다.",
+                        );
+                    }
+                    return Ok(Trust::Ask(question));
+                }
             }
         };
         let shown = found.files.files;

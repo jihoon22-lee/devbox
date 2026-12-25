@@ -103,6 +103,7 @@ impl Tool for Pi {
             steer: true,
             compact: true,
             slash_text: true,
+            stops_subagents: false,
             work: false,
         }
     }

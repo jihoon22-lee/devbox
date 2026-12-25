@@ -61,6 +61,7 @@ pub struct ToolProfile {
     /// How a conversation starts a tool that speaks the Agent Client Protocol: its program and
     /// arguments (see `acp_command`). Without it the tool runs only in a terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "crate::acp_command::deserialize")]
     #[ts(optional)]
     pub acp: Option<Vec<String>>,
 }

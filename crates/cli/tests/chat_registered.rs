@@ -256,3 +256,31 @@ async fn the_check_asks_for_the_handshake_alone() {
     let missing = json!({"state":"missing","command":"goose"});
     assert_eq!(ask(true).await, missing);
 }
+
+#[tokio::test]
+async fn registered_npx_waits_for_consent_to_its_exact_words() {
+    for command in [
+        r#"["npx", ["acp", "two words"]]"#,
+        r#""npx acp 'two words'""#,
+    ] {
+        let mut acp = AcpChat::new(REGISTERED);
+        let fake = acp.program();
+        std::fs::copy(&fake, fake.with_file_name("npx")).expect("private npx");
+        let config = GOOSE.replace("['goose','acp','$HOME','a  *']", command);
+        acp.chat.daemon.write_config(&config);
+        acp.chat.daemon.launch();
+        let client = acp.chat.daemon.client().await;
+        let request = acp.request("hi");
+        let question = asked(&client, "agents.start", request.clone()).await;
+        assert!(
+            question["note"]
+                .as_str()
+                .expect("warning")
+                .contains("작업 폴더에 같은 이름의 프로그램이 있으면 그것이 실행됩니다")
+        );
+        assert!(acp.starts().is_empty());
+        let id = start(&client, with(&request, &question, "use")).await;
+        state(&client, &id, "idle").await;
+        assert_eq!(own_texts(&acp.starts()), [json!(["acp", "two words"])]);
+    }
+}
