@@ -65,7 +65,7 @@ def summarize(step, rows, children, bridges, scans=()):
     alive = [b for b in bridges if b['first'] < end and (b['gone'] is None or b['gone'] >= start)]
     return {'phase': step['phase'], 'kind': step['kind'], 'seconds': round(seconds, 3), 'children': len(polled),
             'childTimes': [round(c['first'] - start, 3) for c in polled], 'childArgs': sorted({' '.join(c['args'] or []) for c in polled}),
-            'bridgeBytes': moved, 'bridgeRate': round(moved / seconds, 1) if seconds > 0 else 0.0,
+            'bridgeBytes': moved, 'bridgeRate': moved / seconds if seconds > 0 else 0.0,
             'bridgePerSecond': bins, 'bridges': len(alive), 'reaped': reaped, 'samples': len(inside),
             'maxStepSeconds': max_step([r[0] for r in rows], start, end), 'childReads': sum(1 for s in scans if start <= s < end),
             'maxChildGapSeconds': max_step(list(scans), start, end),
@@ -155,8 +155,8 @@ def judge(phases, reference):
         row = phases.get(name)
         if row is None:
             continue
-        share = round(row['bridgeRate'] / reference, 3)
-        shares[name] = share
+        share = row['bridgeRate'] / reference
+        shares[name] = round(share, 3)
         problems = []
         if kind == 'visible' and command:
             active = active_seconds(row, reference)

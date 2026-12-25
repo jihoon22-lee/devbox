@@ -293,6 +293,18 @@ class A8Window(unittest.TestCase):
         world.drop.add('restore')
         self.assertEqual(agent.ask('restore', 5)[1]['event'], 'expired')
 
+    def test_bridge_threshold_uses_the_unrounded_share(self):
+        for name, expected in [('H1', [a8_decision.LEAK]), ('S1', [])]:
+            row = a8_phase(name, rate=250.4, per=[300, 0, 300, 0, 300, 0, 300, 0])
+            _, kinds, shares = a8_decision.judge({name: row}, 1000)
+            self.assertEqual(kinds, expected)
+            self.assertEqual(shares[name], 0.25)
+
+    def test_bridge_rate_survives_summarize_before_comparison(self):
+        step = {'phase': 'H1', 'kind': 'hidden', 'observe': (0, 25)}
+        row = a8_decision.summarize(step, [(1, 0, 6251, 0, 0)], [], [])
+        self.assertEqual(a8_decision.judge({'H1': row}, 1000)[1], [a8_decision.LEAK])
+
     def test_decision_passes_on_the_bridge_bytes_with_no_docker_child_at_all(self):
         status, reason, details = a8_decision.decide(a8_ctx())
         self.assertEqual((status, reason), ('PASS', None))

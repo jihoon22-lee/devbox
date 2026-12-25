@@ -556,7 +556,7 @@ def run(session, win, unit_state, clock=time, proc=PROC, sampler=Sampler):
                          lastInputs=[rel(at - ms / 1000.0) for at, ms in g['checks'] if isinstance(ms, (int, float)) and not isinstance(ms, bool)])
                     for g in (gate.rows if gate else [])]
     row['idleWaitedSeconds'] = round(gate.waited, 3) if gate else 0.0
-    row['phases'] = ctx['phases']
+    row['phases'] = {name: dict(phase, bridgeRate=round(phase['bridgeRate'], 1)) for name, phase in ctx['phases'].items()}
     row['samples'] = {'columns': ['t', 'dockerAlive', 'bridgeBytes', 'daemonCminflt', 'daemonCticks'],
                       'rows': [[rel(r[0])] + r[1:] for r in samples.rows], 'count': samples.count, 'errors': samples.errors,
                       'firstError': samples.first_error, 'daemonChanged': ctx['daemonChanged']}
@@ -577,7 +577,7 @@ def conclude(session, row, ctx):
     status, reason, details = decide(ctx)
     row.update(status=status, reason=reason, **details)
     dump(session.evidence / 'cases' / 'A8.json', row)
-    compact = {name: {key: phase.get(key) for key in ('children', 'bridgeRate')} for name, phase in ctx['phases'].items()}
+    compact = {name: {key: phase.get(key) for key in ('children', 'bridgeRate')} for name, phase in row.get('phases', {}).items()}
     for name, share in details['bridgeShares'].items():
         compact.setdefault(name, {})['bridgeShare'] = share
     final = row.get('final') or {}
