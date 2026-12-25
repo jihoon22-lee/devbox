@@ -31,7 +31,8 @@ pub(crate) fn chat_family(profile: &ToolProfile) -> Option<Family> {
         Hooks::Antigravity => Some(Family::Antigravity),
         Hooks::Pi => Some(Family::Pi),
         Hooks::Omp => Some(Family::Omp),
-        Hooks::None => None,
+        // Any tool that speaks the protocol, once the user says how it is started.
+        Hooks::None => profile.acp.as_ref().map(|_| Family::Registered),
     }
 }
 
@@ -57,6 +58,11 @@ pub struct ToolProfile {
     /// Without it the prompt is not passed.
     #[serde(default, alias = "prompt_arg")]
     pub prompt_arg: Option<String>,
+    /// How a conversation starts a tool that speaks the Agent Client Protocol: its program and
+    /// arguments (see `acp_command`). Without it the tool runs only in a terminal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub acp: Option<Vec<String>>,
 }
 
 impl ToolProfile {
@@ -88,6 +94,7 @@ pub fn builtin() -> Vec<ToolProfile> {
         hooks,
         waiting_patterns: Vec::new(),
         prompt_arg: None,
+        acp: None,
     };
     vec![
         profile("claude", "Claude Code", "claude", Hooks::Claude),
@@ -230,6 +237,7 @@ mod tests {
             hooks: Hooks::Codex,
             waiting_patterns: vec!["first".into()],
             prompt_arg: None,
+            acp: None,
         };
         let mut second = first.clone();
         second.command = "second".into();
@@ -467,6 +475,11 @@ pub enum ProfileError {
         profile: String,
         reason: &'static str,
     },
+    #[error("invalid acp for profile {profile}: {reason}")]
+    Acp {
+        profile: String,
+        reason: &'static str,
+    },
 }
 /// The waiting patterns of each profile, by id: those of its tool family, then its own
 /// `waiting_patterns`. A profile's own patterns add to its family's and never replace them.
@@ -486,6 +499,7 @@ pub(crate) fn compiled(
         .iter()
         .map(|p| {
             crate::prompt_arg::check(p)?;
+            crate::acp_command::check(p)?;
             let regex = |text: &str| {
                 regex::Regex::new(text).map_err(|source| ProfileError::WaitingPattern {
                     profile: p.id.clone(),

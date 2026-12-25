@@ -1,6 +1,6 @@
 import type { ChatSupport } from "../../../rpc/gen/rpc";
 import { chatReady } from "../test-fixtures";
-import { blocksStart, firstMode } from "./chatMode";
+import { blocksStart, firstMode, rightsText } from "./chatMode";
 
 const sandbox = (rights: boolean) => chatReady({ ignored: [{ name: "--sandbox", rights }] });
 
@@ -24,4 +24,10 @@ test("an answer still to come chooses nothing, and a question that failed choose
   expect(firstMode(undefined, false)).toBeUndefined();
   expect(firstMode(undefined, true)).toBe("cli");
   expect(blocksStart("chat", undefined)).toBe(false);
+});
+
+test("a tool the user registered keeps the permissions of its own settings, and that is said", () => {
+  const own = "이 도구의 권한은 도구 자신의 설정을 따릅니다. Devbox는 도구가 묻는 것만 보입니다.";
+  expect(rightsText(chatReady(), "none")).toBe(own);
+  expect(rightsText(chatReady(), "codex")).toBeUndefined();
 });

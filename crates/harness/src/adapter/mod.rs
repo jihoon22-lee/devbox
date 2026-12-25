@@ -23,6 +23,7 @@ pub mod omp;
 pub mod opencode;
 pub mod pi;
 mod probe;
+pub mod registered;
 pub mod rpc;
 pub mod synthetic;
 #[cfg(test)]
@@ -182,6 +183,8 @@ pub struct IgnoredOption {
 pub struct TrustFiles {
     /// Settings files of the folder the tool may run or take permissions from. Absolute paths.
     pub files: Vec<PathBuf>,
+    /// The user is asked also when no file is named: nobody knows which ones the tool reads.
+    pub asks: bool,
     /// The tool can be opened without them.
     pub without: bool,
     /// Command words whose paths could not be resolved. They are not files in the work folder.

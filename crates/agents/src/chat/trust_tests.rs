@@ -94,6 +94,7 @@ impl Here {
 fn to_open<'a>(family: Family, work: &'a Path, owner: &'a Path, command: &'a str) -> ToOpen<'a> {
     ToOpen {
         family,
+        profile: "mine",
         work,
         owner,
         command,
@@ -143,6 +144,50 @@ async fn a_folder_without_settings_files_is_not_asked_about() {
     });
     assert_eq!(ready(here.look("w", stale).await), none);
     assert!(here.rows().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_registered_tool_is_asked_about_once_in_every_folder() {
+    let here = Here::new();
+    for folder in ["w", "other"] {
+        here.write(&format!("{folder}/README.md"), "");
+    }
+    let (work, other) = (here.at("w"), here.at("other"));
+    let open = |profile, folder| ToOpen {
+        profile,
+        ..to_open(Family::Registered, folder, folder, "goose")
+    };
+    // Not a file of the folder is known to matter, and none is named.
+    let question = asks(here.ask(open("goose", &work), None, false).await);
+    assert_eq!(question.folder, work.display().to_string());
+    assert_eq!((question.files.len(), question.more), (0, 0));
+    assert!(!question.without);
+    let note = "Devbox는 이 도구가 폴더의 어떤 설정을 쓰는지 모릅니다. 믿는 폴더에서만 쓰세요.";
+    assert_eq!(question.note.as_deref(), Some(note));
+    let without = answer(&question, TrustChoice::Without);
+    let refused = here.ask(open("goose", &work), without, false).await;
+    let invalid = |asked: &Asked| matches!(asked, Err(Fail::Domain(AgentsError::InvalidInput)));
+    assert!(invalid(&refused), "{refused:?}");
+
+    let used = (FolderSettings::Use, vec![]);
+    let given = answer(&question, TrustChoice::Use);
+    let first = ready(here.ask(open("goose", &work), given, false).await);
+    assert_eq!(first, used);
+    here.write("w/.goosehints", "new");
+    assert_eq!(
+        ready(here.ask(open("goose", &work), None, false).await),
+        used
+    );
+    asks(here.ask(open("goose", &other), None, false).await);
+    // The answer is for this tool: a profile named like a known one shares nothing with it.
+    asks(here.ask(open("claude", &work), None, false).await);
+    let tools: Vec<_> = here
+        .rows()
+        .await
+        .into_iter()
+        .map(|[tool, ..]| tool)
+        .collect();
+    assert_eq!(tools, ["registered:goose"]);
 }
 
 #[tokio::test]

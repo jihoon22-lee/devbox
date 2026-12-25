@@ -334,3 +334,13 @@ test.each([
 ])("the effort %j is called %s", (value, text) => {
   expect(effortText(value)).toBe(text);
 });
+
+test("a tool the user registered decides its permissions itself, and its record is not looked into", () => {
+  const goose = toolText("registered:goose");
+  expect(view("permission", { permissions: [] }, goose).message).toBe(
+    "이 도구의 권한은 도구 자신의 설정을 따릅니다. Devbox는 도구가 묻는 것만 보입니다.",
+  );
+  expect(goose.history).toBe(false);
+  // The id of a profile may be that of a known tool.
+  expect(toolText("registered:claude")).toEqual(goose);
+});

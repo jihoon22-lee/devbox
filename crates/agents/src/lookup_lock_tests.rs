@@ -52,6 +52,7 @@ async fn held_fixture() -> (Fixture, Arc<Held>) {
         hooks: crate::profile::Hooks::None,
         waiting_patterns: vec![],
         prompt_arg: None,
+        acp: None,
     }];
     (f, held.expect("held probe"))
 }

@@ -6,12 +6,14 @@
     fake-acp.py --as TOOL        --dir D --version
     fake-acp.py --as opencode    --dir D models --standalone
     fake-acp.py --as antigravity --dir D models
+    fake-acp.py --as plain       --dir D [ANYTHING]
 
 It is started through a link or a two-line script named opencode or agy: the adapter knows OpenCode by that name.
 D holds fake.json, read at the start, which changes what happens: version, signedOut, delays {method: seconds},
 errors {method: {code, message, data}}, lacks [what OpenCode does not say of itself in a _meta] and failedLists (so
-many lists of the models fail first). The fake writes received.jsonl (how each process was started and every line it
-got) and conversations.json there. Several processes may share D.
+many lists of the models fail first). What the plain tool reads there is in fake_plain.py. The fake writes
+received.jsonl (how each process was started and every line it got) and conversations.json there. Several processes
+may share D.
 The OPTIONS of agy are --dangerously-skip-permissions, --sandbox and those a conversation drops without a word:
 --model M, --effort E and --mode M.
 The text of an instruction says what the "model" does: see fake_turns.py, or fake_words.py with "words": true in
@@ -29,11 +31,12 @@ import time
 import traceback
 
 sys.dont_write_bytecode = True  # the folder is a part of the repository
+from fake_plain import PlainAnswers  # noqa: E402
 from fake_talk import new_id, now  # noqa: E402
 from fake_turns import AntigravityTalk, OpenCodeTalk  # noqa: E402
 from fake_words import speaking  # noqa: E402
 
-VERSIONS = {"opencode": "2.6.3", "antigravity": "1.6.3"}
+VERSIONS = {"opencode": "2.6.3", "antigravity": "1.6.3", "plain": "1.2.0"}
 SKIP = "--dangerously-skip-permissions"
 VARIABLES = ("OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_CONFIG_CONTENT")
 DROPPED = ("--model", "--effort", "--mode")
@@ -470,6 +473,10 @@ class Antigravity(Fake):
         self.greet(request, id, {"sessionId": id})
 
 
+class Plain(PlainAnswers, Fake):
+    """A tool that a user registered."""
+
+
 def pair_name(name, effort):
     return f"{name} ({'XHigh' if effort == 'xhigh' else effort.capitalize()})"
 
@@ -479,7 +486,7 @@ def version(folder, tool):
 
 
 def tool_of(folder, name):
-    tool = {"opencode": OpenCode, "antigravity": Antigravity}[name]
+    tool = {"opencode": OpenCode, "antigravity": Antigravity, "plain": Plain}[name]
     return speaking(tool) if folder.words else tool
 
 
@@ -546,6 +553,8 @@ def run(words):
     if words == ["--version"]:
         print(version(folder, tool))
         return 0
+    if tool == "plain":  # its arguments are the user's own
+        serve(folder, tool, skips)
     if words == {"opencode": ["models", "--standalone"], "antigravity": ["models"]}[tool]:
         return list_models(folder, tool)
     if words == {"opencode": ["acp"], "antigravity": ["acp", "--process-per-session"]}[tool]:

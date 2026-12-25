@@ -184,6 +184,74 @@ fn what_the_tool_did_not_say_does_not_work() {
     }
 }
 
+/// What a registered tool that says this of itself can do.
+fn registered(reply: &Value) -> Probed {
+    done(told(Family::Registered, reply).1)
+}
+
+#[test]
+fn a_registered_tool_is_asked_for_nothing_but_the_handshake() {
+    let family = Family::Registered;
+    let (arguments, mut probe) = tool(family).probe("9.9.9");
+    assert_eq!(arguments, [""; 0]);
+    assert_eq!(tool(family).probe_limit().as_secs(), 10);
+    let ProbeStep::Write(lines) = probe.step(ProbeInput::Started) else {
+        panic!("not a write");
+    };
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].contains(r#""method":"initialize""#));
+
+    let agent = json!({"name": "goose", "title": "Goose ACP", "version": "1.2.0"});
+    let rows = [
+        (json!({}), Support::No),
+        (json!({"loadSession": false}), Support::No),
+        (json!({"loadSession": true}), Support::Yes),
+        (json!({"sessionCapabilities": {"resume": {}}}), Support::Yes),
+        (
+            json!({"sessionCapabilities": {"resume": null}}),
+            Support::No,
+        ),
+    ];
+    for (abilities, resume) in rows {
+        let reply = json!({
+            "protocolVersion": 1, "agentInfo": agent, "agentCapabilities": abilities,
+        });
+        let Probed::Ready {
+            name,
+            version,
+            models,
+            support,
+        } = registered(&reply)
+        else {
+            panic!("not ready: {abilities}");
+        };
+        assert_eq!(name.as_deref(), Some("Goose ACP"));
+        assert_eq!((version.as_deref(), models), (Some("1.2.0"), None));
+        assert!(
+            support.contains(&(SupportItem::Resume, resume)),
+            "{abilities}"
+        );
+        // Nothing else is known to work before it was seen.
+        let mut others = support
+            .iter()
+            .filter(|(item, _)| *item != SupportItem::Resume);
+        assert!(others.all(|(_, support)| *support != Support::Yes));
+    }
+
+    let name = |agent: Value| match registered(&json!({"protocolVersion": 1, "agentInfo": agent})) {
+        Probed::Ready { name, .. } => name,
+        probed => panic!("not ready: {probed:?}"),
+    };
+    assert_eq!(name(json!({"name": "goose"})).as_deref(), Some("goose"));
+    assert_eq!(
+        name(json!({"name": "goose", "title": " "})).as_deref(),
+        Some("goose")
+    );
+    assert_eq!(name(Value::Null), None);
+    let other = registered(&json!({"protocolVersion": 2, "agentInfo": agent}));
+    assert_eq!(other, failed("Devbox가 아는 ACP 판이 아닙니다."));
+}
+
 #[test]
 fn the_models_come_from_a_run_of_their_own() {
     let models = |family, out: &str| match ran(family, Some(0), out, "Fetching...") {

@@ -111,6 +111,7 @@ idle_stop_minutes = 60
 | `hooks` | 예 | devbox가 작업 실행마다 붙이는 연결. 아래 표 |
 | `waitingPatterns` | 아니요 | 입력 대기 화면을 알아볼 Rust 정규식 목록. `hooks`를 따라 붙는 기본 패턴에 더해진다. `waiting_patterns`로 써도 된다 |
 | `promptArg` | 아니요 | `hooks`가 `none`이나 `omp`인 도구에 지시문을 명령 인자로 넘기는 방법. 아래 "지시문 인자". `prompt_arg`로 써도 된다 |
+| `acp` | 아니요 | `hooks`가 `none`인 도구를 대화로 시작하는 명령. 프로그램과 인자의 배열이다. 아래 "대화로 쓸 ACP 도구" |
 
 | `hooks` | 실행할 때 붙이는 것 | 지시문 | 재개 |
 |---|---|---|---|
@@ -143,6 +144,18 @@ idle_stop_minutes = 60
 - Antigravity의 대화에서는 명령의 `--agent`, `--sandbox`, `--dangerously-skip-permissions`가 걸린다. `--model`, `--effort`, `--mode` 같은 다른 선택지는 무시되고 시작 창이 이름을 보여 준다. `--dangerously-skip-permissions`가 있으면 대화에서 권한을 고를 수 없다.
 - OpenCode의 대화에서는 명령에 `--log-level`과 `--print-logs`만 적을 수 있다. 다른 선택지가 있으면 도구가 시작되지 않고 까닭이 보인다. `opencode` 앞에는 환경 변수 대입, 선택지 없는 `env`, `exec`, `command`, `nice`(숫자 조정 가능)를 쓸 수 있다. 직접 만든 스크립트로 감싸거나 명령에서 OpenCode의 설정 위치(`OPENCODE_CONFIG` 등)를 바꾸면 [실행 전에 묻기]와 [설정 없이 시작]이 없다. Devbox가 정한 것이 도구에 닿는지 알 수 없어서다.
 - 대화를 시작할 때 도구에 물은 결과는 명령의 첫 단어가 도구 실행 파일(`codex`, `claude`, `agy`, `opencode`)이면 그 파일이 바뀔 때까지 기억한다. `env …`처럼 첫 낱말이 도구가 아니면 뒤의 실행 파일이 바뀐 것을 알 수 없어 5분만 기억하고, 버전을 따로 읽지 않는다. 그 전에 다시 확인하려면 [다시 확인]을 누른다.
+
+#### 대화로 쓸 ACP 도구
+
+표준 입출력으로 ACP(Agent Client Protocol)를 말하는 도구는 `acp`에 그 명령을 적으면 대화로도 쓴다. `acp`는 `hooks = "none"`인 도구에만 쓸 수 있다. `acp`가 없는 도구는 터미널로만 시작한다. 터미널 작업은 `acp`가 있어도 `command`로 시작한다.
+
+- `acp`의 첫째는 프로그램이다. 이름이면 도구 경로 찾기로 찾고, 절대 경로나 `~/…`이면 그 파일만 확인한다. 상대 경로는 쓸 수 없다. 나머지는 인자다.
+- 셸을 거치지 않는다. 인자는 적힌 글자 그대로 넘기므로 `$HOME`이나 `*`도 그 글자다. devbox가 더하는 인자는 없다.
+- 프로그램까지 32개, 하나에 4 KiB까지 적는다. 제어 문자는 쓸 수 없다. 어긋나면 그 프로필은 설정 오류로 빠진다.
+- 새 작업 창에서 도구를 고르면 빈 폴더에서 이 명령을 띄워 `initialize`만 묻고 끝낸다(10초까지). 도구가 밝힌 이름과 버전, 기능이 창에 보인다. 밝히지 않은 것은 "확인 필요"나 "안 되는 것"이다. 답은 5분 동안 기억한다. 그 전에 다시 물으려면 [다시 확인]을 누른다.
+- 도구가 지난 대화를 다시 여는 기능(`session/resume`이나 `session/load`)을 밝히지 않았으면, 도구가 끝난 뒤 그 대화를 이어 갈 수 없다. 처음 지시를 저절로 다시 보내지 않는다.
+- 권한은 도구 자신의 설정을 따른다. 대화에서 바꿀 수 없다.
+- 답한 폴더와 확인한 버전은 프로필의 `id`로 기억한다. 같은 `id`에 다른 도구를 적으면 그 기억을 물려받으므로 새 `id`를 쓴다.
 
 #### 지시문 인자
 
@@ -239,6 +252,14 @@ label = "내 CLI"
 command = "my-cli"
 hooks = "none"
 promptArg = "--prompt="
+
+# 터미널 작업은 `goose`로, 대화는 `goose acp`로 시작한다
+[[agents.profiles]]
+id = "goose"
+label = "Goose"
+command = "goose"
+hooks = "none"
+acp = ["goose", "acp"]
 ```
 
 ### MCP

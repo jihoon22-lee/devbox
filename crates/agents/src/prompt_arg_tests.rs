@@ -10,6 +10,7 @@ fn profile(hooks: Hooks, prompt_arg: Option<&str>) -> ToolProfile {
         hooks,
         waiting_patterns: vec![],
         prompt_arg: prompt_arg.map(str::to_owned),
+        acp: None,
     }
 }
 

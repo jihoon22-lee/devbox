@@ -167,6 +167,7 @@ impl Tool for Synthetic {
             ask_each_time: false,
             unresolved: Vec::new(),
             files,
+            asks: false,
             without: !fixed(place.command),
             note: read(place.folder.join(".synthetic/note.txt"))?,
         })

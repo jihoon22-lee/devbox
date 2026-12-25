@@ -178,6 +178,7 @@ fn the_tool_says_how_it_is_run_and_set() {
             ask_each_time: false,
             unresolved: Vec::new(),
             files: vec![],
+            asks: false,
             without: true,
             note: None
         }
@@ -189,6 +190,7 @@ fn the_tool_says_how_it_is_run_and_set() {
         ask_each_time: false,
         unresolved: Vec::new(),
         files: vec![config],
+        asks: false,
         without: true,
         note: None,
     };

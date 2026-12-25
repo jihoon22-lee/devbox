@@ -4,16 +4,17 @@ import type {
   ChatFailure,
   ChatFileChange,
   ChatItemBody,
+  ChatRequest,
   NoticeCode,
   OpenFailure,
   PauseReason,
   PendingState,
-  RequestState,
   SettingKey,
 } from "../../../rpc/gen/rpc";
 import { failureLabel } from "../model";
 import type { ChatStatus } from "./chatStatus";
 import { towardValue } from "./settingView";
+import { toolText } from "./toolText";
 
 /** Code units of an open text that are drawn. */
 export const TAIL = 64 * 1024;
@@ -44,10 +45,10 @@ export const INCOMPLETE = "내용을 모두 보일 수 없어 거절만 할 수 
 type Words = { title: string; next?: string; text?: string };
 
 /** `popout`: a popout window has [주 창에서 열기] where the main window has the buttons of a new task. */
-function openText(why: OpenFailure, tool: string, popout?: boolean): Words {
+function openText(why: OpenFailure, tool: string, popout: boolean | undefined, signIn: string): Words {
   switch (why.type) {
     case "signIn":
-      return { title: `${tool}에 로그인하지 않았습니다`, next: "새 터미널에서 로그인한 뒤 [재연결]을 누르세요." };
+      return { title: `${tool}에 로그인하지 않았습니다`, next: signIn };
     case "gone":
       return {
         title: "도구에 이 대화의 기록이 없습니다",
@@ -90,7 +91,7 @@ function openText(why: OpenFailure, tool: string, popout?: boolean): Words {
   }
 }
 
-export function failureText(failure: ChatFailure, tool: string, popout?: boolean): Words {
+export function failureText(failure: ChatFailure, tool: string, popout?: boolean, signIn = toolText("").signIn): Words {
   switch (failure.type) {
     case "start":
       return { title: "대화를 시작하지 못했습니다", next: "[재연결]을 누르세요.", text: failure.text };
@@ -105,7 +106,7 @@ export function failureText(failure: ChatFailure, tool: string, popout?: boolean
         next: "[재연결]하면 이 대화를 이어서 엽니다. 지시는 저절로 보내지 않습니다.",
       };
     case "open":
-      return openText(failure.why, tool, popout);
+      return openText(failure.why, tool, popout, signIn);
   }
 }
 
@@ -161,7 +162,7 @@ export function statusText(
         return "도구를 꺼 두었습니다. 지시를 보내면 이 대화를 이어서 엽니다.";
     }
   };
-  if (row === 5 && chat?.failure) return failureText(chat.failure, at.tool, at.popout);
+  if (row === 5 && chat?.failure) return failureText(chat.failure, at.tool, at.popout, toolText(chat.tool).signIn);
   if (row === 5) return { title: failureLabel(at.reason, true) };
   if (row === 16 && chat) {
     const { key, value, message } = setting("refused")!;
@@ -262,15 +263,25 @@ const DONE: Record<ChatChoice, string> = {
 };
 
 export const ANSWERING = "답을 보내는 중…";
+/** What the tool calls the choice of its own that was made. */
+function pickedLabel({ options, state }: ChatRequest): string | undefined {
+  if (!options || state.type !== "answered" || state.answer.type !== "fields") return undefined;
+  const [picked] = state.answer.fields;
+  return options.find(({ value }) => value === picked?.values[0])?.label;
+}
 /** What became of a request. */
-export function stateLine(state: RequestState): string {
+export function stateLine(request: ChatRequest): string {
+  const { state } = request;
   switch (state.type) {
     case "open":
       return "답을 기다립니다";
     case "answering":
       return ANSWERING;
-    case "answered":
-      return state.answer.type === "choice" ? DONE[state.answer.choice] : "답함";
+    case "answered": {
+      if (state.answer.type === "choice") return DONE[state.answer.choice];
+      const picked = pickedLabel(request);
+      return picked ? `답함: ${picked}` : "답함";
+    }
     case "gone":
       return "답하지 않고 끝난 요청입니다";
   }

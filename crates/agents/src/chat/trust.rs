@@ -119,6 +119,8 @@ impl fmt::Display for FolderId {
 /// is the profile's, and `permission` the one the tool would be opened with.
 pub(crate) struct ToOpen<'a> {
     pub family: Family,
+    /// The id of the profile.
+    pub profile: &'a str,
     pub work: &'a Path,
     pub owner: &'a Path,
     pub command: &'a str,
@@ -285,10 +287,10 @@ impl AgentsService {
         ask_again: bool,
     ) -> Result<Trust> {
         let tool = adapter::tool(open.family);
-        let name = tool_name(open.family);
+        let name = tool_name(open.family, open.profile);
         let mut given = None;
         let mut once = None;
-        let settings = if found.names.is_empty() && found.files.unresolved.is_empty() {
+        let settings = if found.names.is_empty() && !found.files.asks && found.files.unresolved.is_empty() {
             FolderSettings::NotAsked
         } else {
             let digest = found.digest(&name)?;
@@ -388,7 +390,7 @@ impl AgentsService {
     ) -> Result<Trust> {
         let (profile, family) = self.chat_profile(task, original)?;
         // A changed profile must not cost the user a running conversation.
-        if super::launch::ends_elsewhere(family, &profile.command) {
+        if super::launch::unusable(family, &profile.command).is_some() {
             return Err(AgentsError::ChatUnsupported {
                 tool: profile.label,
             }
@@ -409,6 +411,7 @@ impl AgentsService {
         };
         let open = ToOpen {
             family,
+            profile: &profile.id,
             work,
             owner: &owner,
             command: &profile.command,

@@ -1,11 +1,7 @@
 //! `agents.capabilities`, and what the daemon remembers of the tools it asked. A tool is asked
 //! without a conversation; one question runs at a time for one command and program file.
 
-use super::{
-    launch::{tool_line, unusable},
-    probe, store as chats,
-    wire::*,
-};
+use super::{command::tool_line, launch::unusable, probe, store as chats, wire::*};
 use crate::{
     command_path::{ResolvedCommand, plain_words, program_of, version},
     model::AgentsError,
@@ -122,12 +118,18 @@ fn starts_the_tool(family: Family, command: &str) -> bool {
     name.is_some_and(|name| match family {
         // The scripted tool is run by an interpreter.
         Family::Synthetic => name != "env",
+        // Nobody knows what its program is, nor whether it takes `--version`.
+        Family::Registered => false,
         family => name == program_name(family).as_str(),
     })
 }
 
 /// What a conversation drops of the profile's command. `None` when it cannot be read as words.
 pub(super) fn ignored(family: Family, command: &str) -> Option<Vec<IgnoredOption>> {
+    // It starts what the profile's `acp` says, all of it.
+    if family == Family::Registered {
+        return Some(Vec::new());
+    }
     let words = plain_words(command)?;
     let name = program_name(family);
     let tool = |word: &String| word.rsplit('/').next() == Some(name.as_str());
@@ -164,8 +166,11 @@ async fn key_of(profile: &ToolProfile, family: Family, found: Option<ResolvedCom
         None => None,
     };
     Key {
-        family: tool_name(family),
-        command: profile.command.clone(),
+        family: tool_name(family, &profile.id),
+        command: match &profile.acp {
+            Some(texts) => format!("{texts:?}"),
+            None => profile.command.clone(),
+        },
         program,
     }
 }
@@ -201,7 +206,7 @@ impl AgentsService {
                 });
             }
         }
-        let found = match self.resolve_tool_with(&profile, p.fresh).await {
+        let found = match self.resolve_chat_tool_with(&profile, p.fresh).await {
             Ok(found) => found,
             Err(Fail::Domain(AgentsError::ToolMissing { command })) => {
                 return Ok(ChatSupport::Missing { command });
@@ -218,20 +223,22 @@ impl AgentsService {
         // What a panic said could quote the tool, so it is not logged.
         let gone = |_| Fail::Internal("ask a tool: the question was not answered".into());
         let probed = asked.await.map_err(gone)??;
-        let (version, models, support) = match probed {
+        let (told_name, version, models, support) = match probed {
             Probed::Ready {
+                name,
                 version,
                 models,
                 support,
-            } => (version, models, support),
+            } => (name, version, models, support),
             Probed::SignIn => return Ok(ChatSupport::SignIn),
             Probed::Old { version, needs } => return Ok(ChatSupport::Old { version, needs }),
             Probed::Failed { message } => return Ok(ChatSupport::Failed { message }),
         };
         let tool = adapter::tool(family);
-        let name = tool_name(family);
+        let name = tool_name(family, &profile.id);
         let worked = self.db.read(move |c| chats::worked(c, &name)).await;
         Ok(ChatSupport::Ready {
+            name: told_name,
             version,
             worked: worked.internal("read the version that worked")?,
             models,
@@ -443,8 +450,8 @@ mod tests {
     #[test]
     fn what_follows_the_tools_own_word_is_looked_at() {
         const PROMPTS: &str = "--permission-prompt-tool";
-        use Family::{Antigravity, Claude, Codex, OpenCode};
-        let cases: [(Family, &str, Option<&[&str]>); 27] = [
+        use Family::{Antigravity, Claude, Codex, OpenCode, Registered};
+        let cases: [(Family, &str, Option<&[&str]>); 28] = [
             (Claude, "claude hi", Some(&["hi"])),
             (Claude, "/opt/claude 'fix it' --verbose", Some(&["fix it"])),
             (Claude, "~/.local/bin/claude 'fix it'", Some(&["fix it"])),
@@ -499,6 +506,7 @@ mod tests {
                 Some(&["--mode"]),
             ),
             (OpenCode, "opencode --model x", Some(&[])),
+            (Registered, "goose --mode \"$X\"", Some(&[])),
         ];
         for (family, command, expected) in cases {
             let found = ignored(family, command);
@@ -548,6 +556,7 @@ mod tests {
             (Family::Pi, "npx pi", false),
             (Family::Omp, "/usr/bin/omp", true),
             (Family::Omp, "env omp", false),
+            (Family::Registered, "goose", false),
         ];
         for (family, command, told) in cases {
             let profile: ToolProfile = serde_json::from_value(serde_json::json!({

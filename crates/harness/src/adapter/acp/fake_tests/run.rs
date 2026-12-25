@@ -38,6 +38,7 @@ impl Folders {
     fn program(&self) -> PathBuf {
         let name = match self.family {
             Family::OpenCode => "opencode",
+            Family::Registered => "goose",
             _ => "agy",
         };
         self.root.path().join("bin").join(name)
@@ -47,6 +48,7 @@ impl Folders {
     fn words(&self) -> Vec<String> {
         let tool = match self.family {
             Family::OpenCode => "opencode",
+            Family::Registered => "plain",
             _ => "antigravity",
         };
         let dir = self.root.path().join("fake");

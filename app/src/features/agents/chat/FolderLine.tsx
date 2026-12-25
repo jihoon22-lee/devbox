@@ -10,6 +10,7 @@ import { useAgentResult } from "../detail/data";
 import { type AgentTask, ownWorktree } from "../model";
 import s from "./Chat.module.css";
 import type { Feed } from "./feed";
+import { toolText } from "./toolText";
 import { useAskFirst } from "./useAskFirst";
 import { useConversation } from "./useFeed";
 import { ignoreHeld, useHeadSaid } from "./useHeadSaid";
@@ -28,7 +29,7 @@ function changeBlocked(chat: ChatConversation): string | undefined {
 function useFolderPart(feed: Feed) {
   const held = useRef<ReturnType<typeof part>>(undefined);
   const part = (chat: NonNullable<ReturnType<Feed["conversation"]>>) => ({
-    settings: chat.folderSettings,
+    settings: toolText(chat.tool).folder ? chat.folderSettings : null,
     blocked: changeBlocked(chat),
     generation: chat.generation,
     turn: chat.turn?.id,

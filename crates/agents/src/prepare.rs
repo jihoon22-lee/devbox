@@ -103,16 +103,37 @@ impl AgentsService {
         &self,
         profile: &ToolProfile,
     ) -> Result<Option<ResolvedCommand>> {
-        self.resolve_tool_with(profile, false).await
+        self.resolve_program(profile.lookup_program(), false).await
     }
 
     /// The same decision for a start and for an explicit, fresh capabilities check.
-    pub(crate) async fn resolve_tool_with(
+    pub(crate) async fn resolve_chat_tool(
+        &self,
+        profile: &ToolProfile,
+    ) -> Result<Option<ResolvedCommand>> {
+        self.resolve_chat_tool_with(profile, false).await
+    }
+
+    pub(crate) async fn resolve_chat_tool_with(
         &self,
         profile: &ToolProfile,
         fresh: bool,
     ) -> Result<Option<ResolvedCommand>> {
-        let Some(program) = profile.lookup_program() else {
+        let program = match profile.acp.as_deref() {
+            Some(own) => own
+                .first()
+                .map(|program| crate::acp_command::program(program, &self.paths.home)),
+            None => profile.lookup_program(),
+        };
+        self.resolve_program(program, fresh).await
+    }
+
+    async fn resolve_program(
+        &self,
+        program: Option<String>,
+        fresh: bool,
+    ) -> Result<Option<ResolvedCommand>> {
+        let Some(program) = program else {
             return Ok(None);
         };
         // systemd gives the daemon the settings env file's PATH, which new panes start with.

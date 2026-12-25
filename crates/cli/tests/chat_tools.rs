@@ -1,4 +1,4 @@
-//! What each of the six tools has to do in a conversation: ten columns, looked at with a real
+//! What each tool has to do in a conversation: ten columns, looked at with a real
 //! daemon, real hosts and the scripted tool of each. What a test of one tool shows already is
 //! named in the table and not written a second time, and of what a tool cannot do the answer is
 //! looked at that says so.
@@ -9,25 +9,8 @@ use Cell::*;
 use devbox_cli::client::Client;
 use serde_json::{Value, json};
 use support::{
-    acp::{ANTIGRAVITY, Acp, AcpChat, OPENCODE},
-    chat::*,
-    claude::Claude,
-    codex::Codex,
-    hosts::gone,
-    rpc::{OMP, PI, Rpc, RpcChat},
-    settings::*,
-    shown::*,
+    acp::REGISTERED, chat::*, hosts::gone, scripted::*, settings::*, shown::*, trust::*,
 };
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Tool {
-    Claude,
-    Codex,
-    OpenCode,
-    Antigravity,
-    Pi,
-    Omp,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Cell {
@@ -45,6 +28,7 @@ const ACP: &str = include_str!("chat_acp.rs");
 const ACP_FOLDER: &str = include_str!("chat_acp_folder.rs");
 const RPC: &str = include_str!("chat_rpc.rs");
 const RPC_FOLDER: &str = include_str!("chat_rpc_folder.rs");
+const OWN: &str = include_str!("chat_registered.rs");
 
 /// 1. Two instructions go one after the other, once each.
 /// 2. The tool does not start before the settings of the folder are answered for.
@@ -57,7 +41,7 @@ const RPC_FOLDER: &str = include_str!("chat_rpc_folder.rs");
 /// 9. The model changes, the conversation is compacted and says how full the context is.
 /// 10. What still runs is named before the end, and nothing is left after it.
 #[rustfmt::skip]
-const TABLE: [(Tool, [Cell; 10]); 6] = [
+const TABLE: [(Tool, [Cell; 10]); 7] = [
     (Tool::Claude, [
         Runs,
         In(CLAUDE, "a_folder_is_asked_about_before_claude_starts"),
@@ -107,6 +91,14 @@ const TABLE: [(Tool, [Cell; 10]); 6] = [
         Runs,
         In(RPC, "a_service_omp_left_is_named_before_the_end"),
     ]),
+    (Tool::Registered, [
+        Runs,
+        In(OWN, "nothing_starts_before_the_folder_is_answered_for"),
+        In(OWN, "what_it_asks_is_answered_in_its_own_words"),
+        Runs, Cannot, Runs, Runs,
+        In(OWN, "a_killed_tool_goes_on_only_where_it_said_it_can"),
+        Cannot, Cannot,
+    ]),
 ];
 
 /// The tools a column runs with, and whether they can do what it is about.
@@ -128,96 +120,12 @@ fn every_test_the_table_names_is_there() {
     }
 }
 
-/// The scripted Codex has one model of its own, which leaves nothing to change to.
-fn codex_model(id: &str, usual: bool) -> Value {
-    json!({"id":id,"model":id,"displayName":id,"hidden":false,"isDefault":usual,
-        "defaultReasoningEffort":"medium",
-        "supportedReasoningEfforts":[{"reasoningEffort":"medium","description":""}]})
-}
-
-/// A daemon with the scripted tool.
-enum Scripted {
-    Claude(Claude),
-    Codex(Codex),
-    Acp(AcpChat),
-    Rpc(RpcChat),
-}
-
-impl Scripted {
-    fn launched(tool: Tool) -> Self {
-        let acp = |tool: Acp| Self::Acp(AcpChat::launched(tool, json!({})));
-        let rpc = |tool: Rpc| Self::Rpc(RpcChat::launched(tool, json!({})));
-        match tool {
-            Tool::Claude => Self::Claude(Claude::launched(json!({}))),
-            Tool::Codex => {
-                let models = [codex_model("m1", true), codex_model("m2", false)];
-                Self::Codex(Codex::launched(json!({"models":models})))
-            }
-            Tool::OpenCode => acp(OPENCODE),
-            Tool::Antigravity => acp(ANTIGRAVITY),
-            Tool::Pi => rpc(PI),
-            Tool::Omp => rpc(OMP),
-        }
+/// The folder of a registered tool is always asked about.
+async fn start(client: &Client, request: Value) -> String {
+    if request["profile"] == REGISTERED.profile {
+        return start_with(client, &request, "use").await;
     }
-
-    fn chat(&self) -> &Chat {
-        match self {
-            Self::Claude(one) => &one.chat,
-            Self::Codex(one) => &one.chat,
-            Self::Acp(one) => &one.chat,
-            Self::Rpc(one) => &one.chat,
-        }
-    }
-
-    async fn restart(&mut self) -> Client {
-        let chat = match self {
-            Self::Claude(one) => &mut one.chat,
-            Self::Codex(one) => &mut one.chat,
-            Self::Acp(one) => &mut one.chat,
-            Self::Rpc(one) => &mut one.chat,
-        };
-        chat.terminate(PATIENCE).await;
-        chat.relaunch();
-        chat.daemon.client().await
-    }
-
-    /// A start with the permission that has the tool ask, where it has one.
-    fn request(&self, prompt: &str) -> Value {
-        match self {
-            Self::Claude(one) => one.request(prompt),
-            Self::Codex(one) => one.request(prompt),
-            Self::Acp(one) => one.asking(prompt),
-            Self::Rpc(one) => one.request(prompt),
-        }
-    }
-
-    fn received(&self) -> Vec<Value> {
-        match self {
-            Self::Claude(one) => one.received(),
-            Self::Codex(one) => one.received(),
-            Self::Acp(one) => one.received(),
-            Self::Rpc(one) => one.received(),
-        }
-    }
-
-    /// The text of each instruction the tool was given, in their order.
-    fn told(&self) -> Vec<String> {
-        match self {
-            Self::Claude(one) => one.told(),
-            Self::Codex(one) => one.told(),
-            Self::Acp(one) => one.told(),
-            Self::Rpc(one) => one.told(),
-        }
-    }
-
-    fn tools(&self) -> Vec<i32> {
-        match self {
-            Self::Claude(one) => one.tools(),
-            Self::Codex(one) => one.servers(),
-            Self::Acp(one) => one.tools(),
-            Self::Rpc(one) => one.tools(),
-        }
-    }
+    support::chat::start(client, request).await
 }
 
 async fn answer(client: &Client, id: &str, shown: &Value, answer: Value) {
@@ -242,7 +150,11 @@ fn refusal(shown: &Value) -> &str {
 async fn allow(tool: Tool, client: &Client, id: &str) {
     if tool != Tool::Pi {
         let shown = card(client, id).await;
-        answer(client, id, &shown, choice("allowOnce")).await;
+        let allow = match tool {
+            Tool::Registered => own(&shown, "Allow"),
+            _ => choice("allowOnce"),
+        };
+        answer(client, id, &shown, allow).await;
     }
 }
 
@@ -375,6 +287,7 @@ fn heard(tool: Tool) -> (&'static str, Value) {
             "/data",
             json!({"days":7,"db":"sqlite","extra":["logs"],"note":"내 말"}),
         ),
+        Tool::Registered => ("/line/result/content", json!({"pm":"bun"})),
     }
 }
 
@@ -394,6 +307,7 @@ fn cancelled(tool: Tool) -> Value {
         Tool::Antigravity => answer("answered: null"),
         Tool::Pi => answer("confirmed: false"),
         Tool::Omp => answer("answers: {}"),
+        Tool::Registered => answer("not answered"),
     }
 }
 
@@ -445,7 +359,7 @@ async fn a_question_is_answered_as_given_and_can_be_cancelled() {
 
 #[tokio::test]
 async fn a_steer_goes_into_the_turn_and_a_reservation_behind_it() {
-    for (tool, _) in column(5) {
+    for (tool, can) in column(5) {
         let run = Scripted::launched(tool);
         let client = run.chat().daemon.client().await;
         let (id, first) = long(&run, tool, &client, 4).await;
@@ -453,7 +367,18 @@ async fn a_steer_goes_into_the_turn_and_a_reservation_behind_it() {
         let read = conversation_when(&client, &id, open).await;
         let turn = read["turn"]["id"].as_str().expect("turn");
         submit(&client, &id, "later", "queue").await;
-        submit(&client, &id, "aside", &format!("steer:{turn}")).await;
+        let steer = format!("steer:{turn}");
+        if !can {
+            assert_eq!(read["features"]["steer"], false, "{tool:?}");
+            let aside = submission(&id, "aside", text("aside"), &steer);
+            let (code, _) = refused(&client, "agents.submit", aside).await;
+            assert_eq!(code, "agents.steer_unavailable", "{tool:?}");
+            accepted_as(run.chat(), "later").await;
+            state(&client, &id, "idle").await;
+            assert_eq!(run.told(), [&first, "later"], "{tool:?}");
+            continue;
+        }
+        submit(&client, &id, "aside", &steer).await;
         accepted_as(run.chat(), "later").await;
         state(&client, &id, "idle").await;
         assert_eq!(run.told(), [&first, "aside", "later"], "{tool:?}");
@@ -522,11 +447,23 @@ async fn an_answer_goes_on_when_only_the_daemon_starts_again() {
 
 #[tokio::test]
 async fn the_model_changes_and_the_conversation_is_compacted() {
-    for (tool, _) in column(9) {
+    for (tool, can) in column(9) {
         let run = Scripted::launched(tool);
         let client = run.chat().daemon.client().await;
         let id = start(&client, run.request("hi")).await;
         state(&client, &id, "idle").await;
+        if !can {
+            // It told of no models, and nothing says how full it is.
+            let read = conversation(&client, &id).await;
+            let none = ["models", "context"].map(|name| &read[name]);
+            assert_eq!(none, [&Value::Null; 2], "{tool:?} {read}");
+            assert_eq!(read["features"]["compact"], false, "{tool:?}");
+            let compact = json!({"id":id,"generation":read["generation"]});
+            let (code, _) = refused(&client, "agents.compact", compact).await;
+            assert_eq!(code, "agents.compact_unavailable", "{tool:?}");
+            assert_eq!(run.told(), ["hi"], "{tool:?}");
+            continue;
+        }
         let listed = |read: &Value| read["models"].is_array();
         let read = conversation_when(&client, &id, listed).await;
         let models = read["models"].as_array().expect("models");
@@ -563,19 +500,22 @@ async fn what_is_left_is_named_before_the_end() {
     for (tool, can) in column(10) {
         let run = Scripted::launched(tool);
         let client = run.chat().daemon.client().await;
-        // Codex has a word for it. In Pi it is a command that nobody waits for.
+        // Codex has a word for it. For the others it is a command that nobody waits for.
         let words = if can {
             "stay: 27"
         } else {
             "run: sleep 27 > /dev/null 2>&1 &"
         };
         let id = start(&client, run.request(words)).await;
+        if !can {
+            allow(tool, &client, &id).await;
+        }
         state(&client, &id, "idle").await;
         until("it runs", || run.chat().processes("27").len() == 1).await;
         let read = conversation(&client, &id).await;
         assert_eq!(read["features"]["work"], can, "{tool:?}");
         if !can {
-            // Pi does not tell it, so the conversation cannot show it. The processes do.
+            // It does not tell it, so the conversation cannot show it. The processes do.
             assert_eq!(read["work"], Value::Null, "{tool:?}");
         }
         let left = still_runs(&client, "agents.close", &id).await;

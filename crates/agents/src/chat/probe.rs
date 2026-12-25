@@ -2,9 +2,8 @@
 //! process group is left. What it started in a session of its own ends by itself: the daemon of
 //! omp about three seconds later, apart from the one of the user's conversations.
 
-use super::launch::ToolLine;
+use super::command::{ToolLine, with};
 use crate::bounded::{self, Group};
-use crate::plan::sh_quote;
 use devbox_core::log::place_only;
 use devbox_harness::{
     adapter::{Probe, ProbeInput, ProbeStep, Probed},
@@ -41,7 +40,7 @@ const FILES_OUTPUT: usize = 64 * 1024;
 const MAX_FILE: u64 = 8 * 1024 * 1024;
 const MAX_OUTPUT: usize = 1024 * 1024;
 
-/// One probe within `limit`. `line` is the profile's command without arguments, since what a
+/// One probe within `limit`. `line` is the profile's tool without our arguments, since what a
 /// probe runs a second time takes others than the `arguments` of the first. `folder` is Devbox's
 /// own one for this and is made when it is not there.
 /// Once `stop` is done the probe is given up, and the tool ends as after any other.
@@ -144,12 +143,7 @@ pub(super) struct Shell<'a> {
 
 impl Shell<'_> {
     pub(super) fn command(&self, arguments: &[String]) -> Command {
-        let mut script = self.line.tool.clone();
-        for argument in arguments {
-            script.push(' ');
-            script.push_str(&sh_quote(argument));
-        }
-        let mut command = host::shell(&script);
+        let mut command = host::command(&with(&self.line.tool, arguments));
         command.current_dir(self.folder);
         command.envs(self.variables.iter().map(|(name, value)| (name, value)));
         if let Some(path) = &self.line.path {

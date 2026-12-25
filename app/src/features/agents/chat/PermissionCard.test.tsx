@@ -564,3 +564,53 @@ describe("what is asked scrolls in a low pane", () => {
     expect(box(1)).toHaveFocus();
   });
 });
+
+describe("the choices of a tool the user registered", () => {
+  const options = [
+    { value: "0", label: "Allow", refuses: false },
+    { value: "1", label: "Ask the captain", refuses: false },
+    { value: "2", label: "No, thanks", refuses: true },
+  ];
+  const named = (over: Partial<Body> = {}, shown?: string) => card(1, { answers: ["refuse"], options, ...over }, shown);
+  const chosen = (value: string) => ({ type: "fields", fields: [{ name: "option", values: [value] }] });
+  /** Without the [복사] every row has. */
+  const names = (position: number) =>
+    within(box(position) as HTMLElement)
+      .getAllByRole("button")
+      .map((each) => each.textContent)
+      .filter((name) => name !== "복사");
+
+  test("have the tool's own words, and the one that is pressed is sent", async () => {
+    const chat = await mount([named()]);
+    expect(names(1)).toEqual(["Allow", "Ask the captain", "No, thanks"]);
+    await later(600);
+    await press(button("Ask the captain"));
+    expect(chat.sent()[0]).toMatchObject({ params: { request: "r1", answer: chosen("1") } });
+  });
+
+  test("allow nothing before all of the change is shown, and refuse at once", async () => {
+    const chat = await mount([named({ ask: changes(file(plus(2001))) })]);
+    await later(600);
+    expectOff(button("Allow"));
+    await press(button("Ask the captain"));
+    expect(chat.sent()).toHaveLength(0);
+    expectOn(button("No, thanks"));
+    await press(button("No, thanks"));
+    expect(chat.sent()[0]).toMatchObject({ params: { answer: chosen("2") } });
+  });
+
+  test("leave the common refusal where none of them refuses or not all can be shown", async () => {
+    await mount([
+      named({ options: options.slice(0, 2) }),
+      card(2, { answers: ["refuse"], options, ask: permission({ subject: "" }) }),
+    ]);
+    expect(names(1)).toEqual(["Allow", "Ask the captain", "거절"]);
+    expect(names(2)).toEqual(["거절"]);
+  });
+
+  test("are named once one was chosen", async () => {
+    const answer = chosen("1") as Extract<RequestState, { type: "answered" }>["answer"];
+    await mount([named({ state: { type: "answered", answer } })]);
+    expect(within(box(1) as HTMLElement).getByText("답함: Ask the captain")).toBeInTheDocument();
+  });
+});

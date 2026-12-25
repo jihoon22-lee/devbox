@@ -313,6 +313,7 @@ impl Session {
             about: card.about,
             ask: card.ask,
             answers: card.answers,
+            options: Vec::new(),
             complete: card.complete,
             state: RequestState::Open,
         });

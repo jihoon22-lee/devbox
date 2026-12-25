@@ -4,6 +4,7 @@
 mod background;
 mod fields;
 mod pipe;
+mod registered;
 mod run;
 mod stops;
 mod words;

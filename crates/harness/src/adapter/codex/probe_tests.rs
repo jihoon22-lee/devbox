@@ -148,6 +148,7 @@ fn ready_has_the_shown_models_and_no_mail_address() {
     assert_eq!(
         probed,
         Probed::Ready {
+            name: None,
             version: Some("0.180.0".into()),
             models: Some(vec![ChatModel {
                 value: "shown".into(),

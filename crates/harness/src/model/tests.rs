@@ -76,6 +76,7 @@ pub(super) fn permission(files: Vec<ChatFile>) -> ChatRequest {
             ChatChoice::AllowChat,
             ChatChoice::Refuse,
         ],
+        options: Vec::new(),
         complete: true,
         state: RequestState::Open,
     }

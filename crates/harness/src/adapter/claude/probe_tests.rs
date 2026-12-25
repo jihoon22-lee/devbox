@@ -106,6 +106,7 @@ fn the_answer_says_which_of_the_four_it_is() {
             version,
             models,
             support,
+            ..
         }) = step
         else {
             panic!("{account}: {step:?}");

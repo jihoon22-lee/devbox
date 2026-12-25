@@ -110,6 +110,9 @@ fn written_out(body: &ChatItemBody) -> Vec<&str> {
         },
         _ => {}
     }
+    if let ChatItemBody::Request(request) = body {
+        texts.extend(request.options.iter().map(|own| own.label.as_str()));
+    }
     texts
 }
 

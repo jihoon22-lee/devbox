@@ -216,6 +216,7 @@ impl Probing {
         };
         let models = self.models.take().flatten();
         ProbeStep::Done(Probed::Ready {
+            name: None,
             version,
             models: models.map(|all| lists::models(&all, Some(&standing), self.asks.efforts)),
             support: self.asks.support.to_vec(),

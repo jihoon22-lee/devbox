@@ -1,5 +1,6 @@
 import type { ChatFileChange, ChatItemBody, NoticeCode } from "../../../rpc/gen/rpc";
-import { changeText, failureText, noticeText, openTail, rowName, startAgain, TAIL } from "./chatText";
+import { conversation } from "../test-fixtures";
+import { changeText, failureText, noticeText, openTail, rowName, startAgain, statusText, TAIL } from "./chatText";
 
 test.each<[ChatFileChange, string]>([
   [{ type: "add" }, "추가"],
@@ -99,4 +100,17 @@ test("settings the tool did not take can be chosen anew, also in a popout", () =
   const next = "모델이나 권한을 다시 고른 뒤 [재연결]을 누르세요.";
   for (const popout of [false, true]) expect(failureText(failure, "Codex", popout).next).toBe(next);
   expect(startAgain(failure)).toBe(true);
+});
+
+test("who is not signed in to a tool the user registered is told in words that fit any tool", () => {
+  const failed = (tool: string) => {
+    const chat = conversation("c", { tool, failure: { type: "open", why: { type: "signIn" } } });
+    const status = { row: 5, actions: [], primary: undefined } as unknown as Parameters<typeof statusText>[0];
+    return statusText(status, { chat, reason: null, tool: "Goose", preparing: false });
+  };
+  expect(failed("registered:goose")).toEqual({
+    title: "Goose에 로그인하지 않았습니다",
+    next: "터미널에서 이 도구에 로그인한 뒤 다시 시도해 주세요.",
+  });
+  expect(failed("codex")!.next).toBe("새 터미널에서 로그인한 뒤 [재연결]을 누르세요.");
 });

@@ -32,6 +32,14 @@ pub async fn card(client: &Client, id: &str) -> Value {
     items.into_iter().find(|item| open(item)).expect("card")
 }
 
+/// The answer that picks the option the tool gave this name.
+pub fn own(card: &Value, label: &str) -> Value {
+    let options = card["body"]["options"].as_array().expect("options");
+    let found = options.iter().find(|option| option["label"] == label);
+    let value = &found.expect(label)["value"];
+    json!({"type":"fields","fields":[{"name":"option","values":[value]}]})
+}
+
 pub fn response(id: &str, card: &Value, choice: &str) -> Value {
     json!({"id":id,"generation":1,"request":card["body"]["id"],"shown":card["shown"],
         "answer":{"type":"choice","choice":choice}})

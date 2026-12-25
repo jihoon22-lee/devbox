@@ -59,6 +59,9 @@ pub enum ProbeStep {
 pub enum Probed {
     /// The tool got through its initialization.
     Ready {
+        /// Only of a tool Devbox does not know by name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
         #[serde(default)]
         version: Option<String>,
         /// `None`: the tool did not say.

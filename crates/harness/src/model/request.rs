@@ -7,6 +7,8 @@ use ts_rs::TS;
 
 const MAX_FIELDS: usize = 50;
 const MAX_OPTIONS: usize = 200;
+/// How many options of its own an approval shows.
+const MAX_OWN: usize = 20;
 const MAX_VALUE: usize = 64 * 1024;
 /// All the text of a question's fields together. Each limit above holds for one text, and fifty
 /// fields of two hundred options would still add up to more than the app's connection carries.
@@ -22,9 +24,27 @@ pub struct ChatRequest {
     pub about: Option<String>,
     pub ask: ChatAsk,
     pub answers: Vec<ChatChoice>,
+    /// Of an approval that is answered in the tool's own words: these stand in for the choices
+    /// that allow. `ChatAnswer::Fields` with the one field `option` picks one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<ToolOption>>", optional)]
+    pub options: Vec<ToolOption>,
     /// Everything asked is here. If not, an approval or a question can only be refused.
     pub complete: bool,
     pub state: RequestState,
+}
+
+/// The name of the answer that picks a [`ToolOption`].
+pub const OPTION: &str = "option";
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ToolOption {
+    /// What an answer names it by.
+    pub value: String,
+    pub label: String,
+    /// The tool says that it refuses. What it does not say may allow, also for good.
+    pub refuses: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -163,7 +183,25 @@ impl ChatRequest {
     pub fn shown(&self) -> String {
         let asked = (&self.about, &self.ask, &self.answers, self.complete);
         // Strings, booleans and lists of them always serialize.
-        sha256_hex(&serde_json::to_vec(&asked).unwrap_or_default())
+        let mut shown = serde_json::to_vec(&asked).unwrap_or_default();
+        // One without them keeps the name it always had.
+        if !self.options.is_empty() {
+            shown.extend(serde_json::to_vec(&self.options).unwrap_or_default());
+        }
+        sha256_hex(&shown)
+    }
+
+    /// Whether this answer refuses, in our words or in those of the tool.
+    pub fn refused_by(&self, answer: &ChatAnswer) -> bool {
+        match answer {
+            ChatAnswer::Choice { choice } => {
+                matches!(choice, ChatChoice::Refuse | ChatChoice::RefuseAndStop)
+            }
+            ChatAnswer::Fields { fields } => {
+                let mut refusing = self.options.iter().filter(|option| option.refuses);
+                refusing.any(|option| check_option(std::slice::from_ref(option), fields).is_ok())
+            }
+        }
     }
 
     pub(super) fn bound(&mut self) {
@@ -197,8 +235,11 @@ impl ChatRequest {
                 bound_fields(fields) | cut
             }
         };
-        self.complete &= !cut;
+        let own = self.options.iter_mut();
+        let cut = own.fold(cut, |cut, own| cut_end(&mut own.label, MAX_NAME) | cut);
+        self.complete &= !cut && self.options.len() <= MAX_OWN;
         if !self.complete {
+            self.options.clear();
             self.answers
                 .retain(|a| matches!(a, ChatChoice::Refuse | ChatChoice::RefuseAndStop));
         }
@@ -293,8 +334,20 @@ pub fn check_answer(request: &ChatRequest, answer: &ChatAnswer) -> Result<(), St
             ChatAsk::Question { fields, .. } if request.complete && !fields.is_empty() => {
                 check_fields(fields, given)
             }
+            ChatAsk::Permission { .. } if request.complete && !request.options.is_empty() => {
+                check_option(&request.options, given)
+            }
             _ => wrong("fields"),
         },
+    }
+}
+
+fn check_option(options: &[ToolOption], given: &[FieldAnswer]) -> Result<(), String> {
+    let listed = |value: &String| options.iter().any(|option| option.value == *value);
+    match given {
+        [answer] if answer.name != OPTION => Err(answer.name.clone()),
+        [answer] if matches!(answer.values.as_slice(), [one] if listed(one)) => Ok(()),
+        _ => Err(OPTION.to_owned()),
     }
 }
 

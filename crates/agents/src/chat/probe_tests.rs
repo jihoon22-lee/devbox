@@ -1,6 +1,6 @@
 //! The runner against owned scripts and the two scripted tools.
 
-use super::launch::ToolLine;
+use super::command::ToolLine;
 use super::probe::{Shell, run, run_until};
 use crate::plan::sh_quote;
 use devbox_harness::adapter::{self, *};
@@ -32,7 +32,10 @@ impl Owned {
         let tool = sh_quote(&program.display().to_string());
         Self {
             dir,
-            line: ToolLine { tool, path: None },
+            line: ToolLine {
+                tool: tool.into(),
+                path: None,
+            },
         }
     }
 
@@ -444,7 +447,8 @@ async fn codex(setup: &str, before: &str) -> (Probed, TempDir) {
             "CODEX_HOME={} python3 -I {} {before}",
             quoted(dir.path()),
             quoted(&fake)
-        ),
+        )
+        .into(),
         path: None,
     };
     let codex = adapter::tool(Family::Codex);
@@ -516,7 +520,7 @@ async fn synthetic(script: &str) -> Probed {
     let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../harness/fixtures/synthetic/tool.py");
     let quoted = |path: &Path| sh_quote(&path.display().to_string());
     let line = ToolLine {
-        tool: format!("python3 {} {}", quoted(&tool), quoted(&path)),
+        tool: format!("python3 {} {}", quoted(&tool), quoted(&path)).into(),
         path: None,
     };
     let (arguments, probe) = adapter::tool(Family::Synthetic).probe("0.0.0");
@@ -531,6 +535,7 @@ async fn the_synthetic_tool_answers_as_its_script_says() {
         version,
         models,
         support,
+        ..
     } = probed
     else {
         panic!("not ready: {probed:?}");

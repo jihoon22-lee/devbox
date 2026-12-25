@@ -1,5 +1,5 @@
 import { createContext, type ReactNode, useContext, useLayoutEffect, useRef } from "react";
-import type { ChatAnswer, ChatChoice, ChatField, ChatItemBody, TimelineItem } from "../../../rpc/gen/rpc";
+import type { ChatAnswer, ChatChoice, ChatField, ChatItemBody, TimelineItem, ToolOption } from "../../../rpc/gen/rpc";
 import { toAnswer } from "./answer";
 import c from "./Card.module.css";
 import { AskedContext, CardButton } from "./CardButton";
@@ -45,7 +45,7 @@ export function Answers(props: Props): ReactNode {
   return (
     <>
       <Fields body={body} />
-      <p className={s.note}>{stateLine(body.state)}</p>
+      <p className={s.note}>{stateLine(body)}</p>
       {/* Every answer has to name what was shown, a refusal too. The daemon always says it. */}
       {open && <p className={s.note}>이 요청에는 여기서 답할 수 없습니다.</p>}
     </>
@@ -85,35 +85,41 @@ function Buttons({ item, body, hold, seen, shown, card }: Props & { shown: strin
     };
   }, []);
 
-  const press = (answer: ChatAnswer, allows: boolean) => {
+  /** `key`: which button it is, for the time it has stood still. */
+  const press = (key: string, answer: ChatAnswer, allows: boolean) => {
     if (off) return;
     if (allows) {
       if (!yes || hold || stopping || seen?.() === false) return;
-      if (!still.stood(answer.type === "choice" ? answer.choice : "send")) return;
+      if (!still.stood(key)) return;
     }
     card.answer({ request: id, shown }, answer);
   };
-  const button = (choice: ChatChoice) => {
-    const allows = !refuses(choice);
-    return (
-      <CardButton
-        key={choice}
-        off={off || (allows && (stopping || !!hold))}
-        waits={allows && waits}
-        data-allow={allows ? choice : undefined}
-        onClick={() => press({ type: "choice", choice }, allows)}
-      >
-        {choiceLabel(choice)}
-      </CardButton>
-    );
-  };
+  const button = (key: string, label: string, allows: boolean, answer: ChatAnswer) => (
+    <CardButton
+      key={key}
+      off={off || (allows && (stopping || !!hold))}
+      waits={allows && waits}
+      data-allow={allows ? key : undefined}
+      onClick={() => press(key, answer, allows)}
+    >
+      {label}
+    </CardButton>
+  );
+  const choose = (choice: ChatChoice) =>
+    button(choice, choiceLabel(choice), !refuses(choice), { type: "choice", choice });
+  /** In the tool's own words. Whatever it does not call a refusal is held back like a yes. */
+  const pick = ({ value, label, refuses: no }: ToolOption) =>
+    button(`option:${value}`, label, !no, { type: "fields", fields: [{ name: "option", values: [value] }] });
   const fields = fieldsOf(body);
+  const own = yes ? (body.options ?? []) : [];
   const offered = yes ? answers : answers.filter(refuses);
+  // One refusal is enough, and the tool's own says what it does.
+  const common = own.some((option) => option.refuses) ? offered.filter((choice) => !refuses(choice)) : offered;
   return (
     // Where [요청 보기] leads to: no button gets the focus by itself.
     <div ref={box} role="group" aria-labelledby={asked && `${asked}title`} tabIndex={-1} data-answers>
       {!yes && <Fields body={body} />}
-      <p className={s.note}>{locked ? ANSWERING : stateLine(body.state)}</p>
+      <p className={s.note}>{locked ? ANSWERING : stateLine(body)}</p>
       {!yes && <p className={s.note}>{INCOMPLETE}</p>}
       {yes && fields.length > 0 ? (
         <QuestionForm
@@ -123,13 +129,14 @@ function Buttons({ item, body, hold, seen, shown, card }: Props & { shown: strin
           waits={waits}
           invalid={card.invalid}
           buttonKey={`${id}:send`}
-          onSend={(values) => press(toAnswer(fields, values), true)}
+          onSend={(values) => press("send", toAnswer(fields, values), true)}
         >
-          {offered.map(button)}
+          {offered.map(choose)}
         </QuestionForm>
       ) : (
         <div className={c.answers}>
-          {offered.map(button)}
+          {own.map(pick)}
+          {common.map(choose)}
           {hold && yes && <span className={s.note}>{hold}</span>}
         </div>
       )}

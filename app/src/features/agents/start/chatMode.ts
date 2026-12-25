@@ -1,4 +1,5 @@
 import type { AgentMode, ChatSupport, Hooks } from "../../../rpc/gen/rpc";
+import { OWN_RIGHTS } from "../chat/toolText";
 
 export type Ready = Extract<ChatSupport, { state: "ready" }>;
 
@@ -8,6 +9,8 @@ const limitsRights = ({ ignored }: Ready) => !ignored || ignored.some((option) =
 /** What a conversation does with the rights the profile's command names; nothing where that is not known. */
 export function rightsText(support: Ready, hooks: Hooks): string | undefined {
   const { ignored } = support;
+  // The user registered the tool.
+  if (hooks === "none") return OWN_RIGHTS;
   // Claude Code goes on with all that is not named here, so nothing dropped says nothing is lost.
   if (hooks === "claude" && !ignored?.length) return undefined;
   if (limitsRights(support)) return "대화에는 명령에 적은 권한이 아니라 Devbox가 정한 권한을 씁니다.";

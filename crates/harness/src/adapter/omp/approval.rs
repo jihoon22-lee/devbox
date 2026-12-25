@@ -256,6 +256,7 @@ fn cut(ask: &ChatAsk) -> bool {
         about: None,
         ask: ask.clone(),
         answers: Vec::new(),
+        options: Vec::new(),
         complete: true,
         state: RequestState::Open,
     });

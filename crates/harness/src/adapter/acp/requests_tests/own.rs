@@ -1,0 +1,132 @@
+//! Approvals that are answered with the tool's own options.
+
+use super::*;
+use crate::adapter::registered::Registered;
+use crate::model::{OPTION, ToolOption};
+
+fn offered(options: Value) -> (Talk, ChatRequest, Step) {
+    let mut talk = asked(&Registered);
+    let step = talk.line(&permission(json!(7), shell("c", "ls"), options));
+    let card = card(&step.events);
+    (talk, card, step)
+}
+
+fn picks(request: &str, name: &str, values: &[&str]) -> Input<'static> {
+    let values = values.iter().map(ToString::to_string).collect();
+    let name = name.into();
+    Input::Do(Command::Answer {
+        request: request.into(),
+        answer: ChatAnswer::Fields {
+            fields: vec![FieldAnswer { name, values }],
+        },
+    })
+}
+
+#[test]
+fn every_option_has_the_name_the_tool_gave_it() {
+    let options = json!([
+        {"optionId": "a", "kind": "allow_always", "name": "Always allow ls"},
+        {"optionId": "b", "kind": "ask_captain", "name": "Ask the captain"},
+        {"optionId": "c", "name": "Hm\u{202e}"},
+        {"optionId": "d", "kind": "reject_always", "name": "Never"},
+        {"optionId": "e", "kind": "reject_once", "name": "Not now"},
+    ]);
+    let wanted = [
+        ("Always allow ls", false),
+        ("Ask the captain", false),
+        ("Hm\\u{202e}", false),
+        ("Never", true),
+        ("Not now", true),
+    ];
+    let wanted: Vec<ToolOption> = (0..)
+        .zip(wanted)
+        .map(|(at, (label, refuses)): (u32, _)| ToolOption {
+            value: at.to_string(),
+            label: label.into(),
+            refuses,
+        })
+        .collect();
+    for (value, id) in [("0", "a"), ("1", "b"), ("2", "c"), ("3", "d"), ("4", "e")] {
+        let (mut talk, card, _) = offered(options.clone());
+        assert!(card.complete);
+        assert_eq!(card.options, wanted);
+        // None of them is our "once".
+        assert_eq!(card.answers, [Refuse]);
+        assert!(!talk.saved().contains("captain"));
+        let step = talk.feed(picks(&card.id, OPTION, &[value]));
+        assert_eq!(sent(&step), [selected(7, id)]);
+    }
+    let (mut talk, card, _) = offered(options);
+    for wrong in [
+        picks(&card.id, OPTION, &["5"]),
+        picks(&card.id, OPTION, &["01"]),
+        picks(&card.id, OPTION, &[]),
+        picks(&card.id, OPTION, &["0", "1"]),
+        picks(&card.id, "other", &["0"]),
+        answer(&card.id, AllowOnce),
+    ] {
+        let step = talk.feed(wrong);
+        assert_eq!(sent(&step), [Value::Null; 0]);
+        assert_eq!(step.events, [failed_answer(&card.id)]);
+    }
+    let step = talk.feed(answer(&card.id, Refuse));
+    assert_eq!(sent(&step), [selected(7, "e")]);
+}
+
+#[test]
+fn what_cannot_be_shown_or_sent_back_can_only_be_refused() {
+    let one = |id: &str, name: &str| json!({"optionId": id, "kind": "allow_once", "name": name});
+    let long = "x".repeat(257);
+    for options in [
+        json!([]),
+        json!(null),
+        json!([one("a", "A"), one("a", "B")]),
+        json!([one("a", "A"), one("b", " ")]),
+        json!([one("a", "A"), {"optionId": "b", "kind": "allow_once"}]),
+        json!([one("a", "A"), {"name": "B", "kind": "allow_once"}]),
+        json!([one("a", "A"), one(&long, "B")]),
+        json!([one("a", "A"), "b"]),
+        json!([one("a", "A"), one("b", &"y".repeat(5000))]),
+        json!(
+            (0..21)
+                .map(|n| one(&n.to_string(), "A"))
+                .collect::<Vec<_>>()
+        ),
+    ] {
+        let (mut talk, card, _) = offered(options.clone());
+        assert!(!card.complete, "{options}");
+        assert_eq!((card.options.len(), &card.answers[..]), (0, &[Refuse][..]));
+        let step = talk.feed(picks(&card.id, OPTION, &["0"]));
+        assert_eq!(step.events, [failed_answer(&card.id)]);
+        assert_eq!(sent(&talk.feed(answer(&card.id, Refuse))), [cancelled(7)]);
+    }
+}
+
+#[test]
+fn a_refusal_of_the_tools_own_refuses_the_call() {
+    let options = json!([
+        {"optionId": "a", "kind": "allow_once", "name": "Yes"},
+        {"optionId": "n", "kind": "reject_always", "name": "Never"},
+    ]);
+    for (value, status) in [("0", ItemStatus::Failed), ("1", ItemStatus::Refused)] {
+        let mut talk = asked(&Registered);
+        let mut call = shell("c", "ls");
+        let ask = permission(json!(7), call.clone(), options.clone());
+        call["sessionUpdate"] = json!("tool_call");
+        update(&mut talk, call);
+        let card = card(&talk.line(&ask).events);
+        talk.feed(picks(&card.id, OPTION, &[value]));
+        let over =
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "c", "status": "failed"});
+        let events = update(&mut talk, over);
+        let ended = events.iter().find_map(|event| match event {
+            Event::Item(ItemUpdate {
+                body: ChatItemBody::Command { status, .. } | ChatItemBody::Tool { status, .. },
+                ..
+            }) => Some(*status),
+            Event::Closed { status, .. } => Some(*status),
+            _ => None,
+        });
+        assert_eq!(ended, Some(status), "{events:?}");
+    }
+}

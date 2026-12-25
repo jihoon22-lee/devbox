@@ -72,6 +72,7 @@ fn a_refused_command() {
             reason: Some("경로: /fixture/work/marker".into()),
         },
         answers: ONCE.to_vec(),
+        options: Vec::new(),
         complete: true,
         state: RequestState::Open,
     };

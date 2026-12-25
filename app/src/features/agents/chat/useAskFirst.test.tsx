@@ -190,6 +190,27 @@ test("the folder question names the folder, its files and the tool's sentence", 
   expect(wire.sent[1]!.answers).toEqual({ trust: { digest: "d1", answer: "without" } });
 });
 
+test("a folder is asked about where nobody knows what the tool reads in it", async () => {
+  const note = "Devbox는 이 도구가 폴더의 어떤 설정을 쓰는지 모릅니다. 믿는 폴더에서만 쓰세요.";
+  const chat = mount();
+  const { wire, reject } = start(chat, "시작", {});
+  await reject(trust({ files: [], without: false, note }));
+  const shown = within(screen.getByRole("dialog", { name: "이 폴더에서 이 도구를 쓸까요?" }));
+  for (const text of [
+    "/home/u/repo",
+    note,
+    "답은 이 폴더에 저장하고 다시 묻지 않습니다.",
+    "이 프로젝트에서 만드는 작업 폴더에도 같은 답을 씁니다.",
+  ])
+    expect(shown.getByText(text)).toBeInTheDocument();
+  // Nothing is said of files that nobody has seen.
+  expect(dialog().textContent).not.toMatch(/파일/);
+  expect(shown.queryByRole("list")).toBeNull();
+  expect(shown.queryByRole("button", { name: /설정 없이/ })).toBeNull();
+  await press("이 폴더에서 시작");
+  expect(wire.sent[1]!.answers).toEqual({ trust: { digest: "d1", answer: "use" } });
+});
+
 test("what still runs is listed, also what could not be told", async () => {
   const chat = mount();
   const { reject } = start(chat, "세션 끝내기");

@@ -124,6 +124,7 @@ fn every_request_gives_this_card() {
                 Some(_) => ALL.to_vec(),
                 None => ONCE.to_vec(),
             },
+            options: Vec::new(),
             complete: true,
             state: RequestState::Open,
         };

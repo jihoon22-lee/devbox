@@ -125,6 +125,7 @@ fn the_state_the_models_and_the_version_are_asked() {
         assert_eq!(tool(family).probe("9.9.9").0, arguments);
         assert_eq!(tool(family).probe_limit().as_secs(), limit);
         let ready = |version: Option<&str>| Probed::Ready {
+            name: None,
             version: version.map(Into::into),
             models: Some(models(family)),
             support: tool(family).support().to_vec(),

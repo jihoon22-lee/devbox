@@ -79,6 +79,12 @@ test.each<[FolderSettings | null, string | null, string[]]>([
   expect(buttons()).toEqual(names);
 });
 
+test("of a tool the user registered nobody can say which settings it uses", async () => {
+  const chat = await mount({ tool: "registered:goose", folderSettings: "use" });
+  expect(chat.view.container).not.toHaveTextContent("도구 설정");
+  expect(buttons()).toEqual(["여기서 터미널 열기"]);
+});
+
 test("asking again about the folder asks as changing does", async () => {
   const chat = await mount({ folderSettings: "notAsked", generation: 2 });
   await press("폴더 설정 다시 확인");

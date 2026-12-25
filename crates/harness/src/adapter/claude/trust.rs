@@ -104,6 +104,7 @@ pub(super) fn files_within(place: &Place<'_>, max_entries: usize) -> io::Result<
     let note: Vec<&str> = scheduled.into_iter().chain(guide).chain(unclear).collect();
     Ok(TrustFiles {
         files: search.found.into_iter().collect(),
+        asks: false,
         without,
         ask_each_time,
         unresolved: named.unresolved,

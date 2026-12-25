@@ -105,6 +105,7 @@ fn a_command_is_asked_and_answered() {
                 reason: Some("why\n계속 허용하면 똑같은 명령을 다시 묻지 않습니다.".into()),
             },
             answers: all.iter().map(|(choice, _)| *choice).collect(),
+            options: Vec::new(),
             complete: true,
             state: RequestState::Open,
         };

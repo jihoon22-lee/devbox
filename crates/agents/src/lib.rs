@@ -161,6 +161,7 @@ mod tool_lifecycle;
 
 mod lifecycle;
 
+mod acp_command;
 mod action_cleanup;
 mod actions;
 mod cleanup;
