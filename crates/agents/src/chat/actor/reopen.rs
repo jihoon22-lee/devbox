@@ -6,7 +6,7 @@ use super::{
     attach::runs,
     end_host::{Ended, gone},
     records::Answered,
-    wake::Wake,
+    wake::{Resume, Wake},
 };
 use crate::{
     chat::{
@@ -70,7 +70,7 @@ impl Actor {
         let (chat, task) = self.row().await?;
         let folder = work_folder(&task).await?;
         let ticket = wake.and_then(|wake| wake.ticket.clone());
-        let resume = wake.is_some_and(|wake| wake.resume);
+        let resume = wake.is_some_and(|wake| wake.resume.is_some());
         let fresh = uuid::Uuid::new_v4().hyphenated().to_string();
         let staged = self
             .staged
@@ -110,6 +110,8 @@ impl Actor {
                     // The previous end kept these changes for this generation.
                     settings::over(&mut chat.record);
                     if resume {
+                        chat.record.capacity_pause = None;
+                        // Earlier records used the ordinary pause for both.
                         chat.record
                             .paused
                             .take_if(|why| matches!(why, PauseReason::Seats | PauseReason::Folder));
@@ -311,6 +313,10 @@ impl Actor {
     /// before are gone. What else an earlier generation left running is the user's and is not
     /// looked at.
     pub(super) async fn clear_way(&mut self, why: ReopenFor) -> Result<()> {
+        self.clear_for(why, None).await
+    }
+
+    pub(super) async fn clear_for(&mut self, why: ReopenFor, retry: Option<&Resume>) -> Result<()> {
         let (chat, task) = self.row().await?;
         work_folder(&task).await?;
         self.nobody_else(&chat).await?;
@@ -322,7 +328,7 @@ impl Actor {
                 self.attach(&Scopes::NotAsked).await;
             }
         }
-        if let Err(error) = self.end_tool().await {
+        if let Err(error) = self.end_checked(retry).await {
             if matches!(error, Fail::Domain(AgentsError::WorkRunning { .. })) {
                 return Err(error);
             }
@@ -432,7 +438,10 @@ impl Actor {
             .map(str::to_owned);
         // A request that is let through answers the folder's question, so that stop is over.
         let lifted = |why: &PauseReason| *why == PauseReason::Trust && sends != Sends::Settled;
-        let mut paused = record.paused.filter(|why| !lifted(why));
+        let mut paused = record
+            .paused
+            .filter(|why| !lifted(why))
+            .or(record.capacity_pause);
         match sends {
             Sends::Nothing => return false,
             Sends::Now => direct = Some(String::new()),
@@ -486,6 +495,10 @@ impl Actor {
         mut ask: Ask<T>,
         reply: oneshot::Sender<Result<T>>,
     ) {
+        let answers = (ask.sends == Sends::Waiting).then(|| Resume {
+            trust: ask.trust.clone(),
+            confirmed: ask.ends.clone(),
+        });
         if ask.sends != Sends::Nothing {
             ask = match self.way_for(ask).await {
                 Ok(ask) => ask,
@@ -497,7 +510,12 @@ impl Actor {
         }
         let read = ask.answer.clone();
         let answer = self.asked(ask).await;
-        let retry = self.wake.as_ref().is_some_and(|wake| wake.resume);
+        let retry = if let Some(wake) = self.wake.as_mut().filter(|wake| wake.resume.is_some()) {
+            wake.resume = answers;
+            true
+        } else {
+            false
+        };
         let opening = if std::mem::take(&mut self.open_wanted) {
             self.reopen_as(ReopenFor::Instruction, false).await
         } else if retry && let Some(ends) = self.reopen_wanted.take() {

@@ -165,11 +165,21 @@ async fn a_direct_send_that_never_opens_keeps_no_seat() {
     }
 }
 
-async fn reserved(direct: bool) {
+#[path = "continue_tests.rs"]
+mod revision_tests;
+
+async fn reserved(direct: bool, trust: bool) {
     let f = family().await;
     let mut actor = child(&f, ChatProcess::On).await;
     let _host = hosted(&f, &mut actor, true, true).await;
     asked(&f, "a", "reserved", SubmitHow::Queue).await;
+    if trust {
+        f.write("a", |_, chat, _| {
+            chat.record.paused = Some(PauseReason::Trust);
+            Ok(())
+        })
+        .await;
+    }
     waiting(&f, false).await;
     f.apply("c", vec![started("busy")]).await;
     actor.commit(true).await;
@@ -177,10 +187,11 @@ async fn reserved(direct: bool) {
     rest(&f, "c").await;
     let paths = f.svc.paths.clone();
     if direct {
-        actor
-            .asked(Ask::submit(send("a"), Default::default(), paths.clone()))
+        let ask = actor
+            .way_for(Ask::submit(send("a"), Default::default(), paths.clone()))
             .await
-            .expect("direct");
+            .expect("trust");
+        actor.asked(ask).await.expect("direct");
         let ends = actor.reopen_wanted.take().expect("retry");
         actor
             .reopen_as(ReopenFor::Setting, ends)
@@ -263,12 +274,12 @@ async fn reserved(direct: bool) {
 
 #[tokio::test]
 async fn cancelling_the_setting_keeps_the_reservation_stopped() {
-    reserved(false).await;
+    reserved(false, false).await;
 }
 
 #[tokio::test]
 async fn a_direct_turn_keeps_the_reservation_stopped() {
-    reserved(true).await;
+    reserved(true, false).await;
 }
 
 #[tokio::test]
@@ -364,7 +375,7 @@ async fn only_continue_lifts_the_seat_pause_in_the_new_generation() {
     });
     cleared.reached().await;
     let row = f.row("a").await;
-    assert_eq!(row.record.paused, Some(PauseReason::Seats));
+    assert_eq!(row.record.capacity_pause, Some(PauseReason::Seats));
     assert_eq!(row.record.blocked_reopen, Some(PauseReason::Seats));
     cleared.release();
     let q = answer.await.expect("reply").expect("continue");

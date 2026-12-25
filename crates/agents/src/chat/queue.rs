@@ -27,7 +27,9 @@ const SENT: i64 = 1 << 40;
 
 /// Stops for `reason`, unless stopped already. Only `Returned` gives way to a later reason.
 pub(crate) fn stop(record: &mut ChatRecord, reason: PauseReason) {
-    if matches!(record.paused, None | Some(PauseReason::Returned)) {
+    if matches!(reason, PauseReason::Seats | PauseReason::Folder) {
+        record.capacity_pause = Some(reason);
+    } else if matches!(record.paused, None | Some(PauseReason::Returned)) {
         record.paused = Some(reason);
     }
 }
@@ -60,8 +62,12 @@ pub fn pause(
 pub(super) fn end_empty_stop(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::Result<()> {
     use PauseReason::{Trust, User};
     let ends = !matches!(chat.record.paused, None | Some(Trust | User));
-    if ends && chats::unfinished(tx, &chat.id)?.is_empty() {
-        chat.record.paused = None;
+    if (ends || chat.record.capacity_pause.is_some()) && chats::unfinished(tx, &chat.id)?.is_empty()
+    {
+        chat.record.capacity_pause = None;
+        if ends {
+            chat.record.paused = None;
+        }
     }
     Ok(())
 }
@@ -128,7 +134,7 @@ pub(super) fn chat_queue(tx: &Transaction<'_>, chat: &ChatRow) -> rusqlite::Resu
     let unknown = items
         .iter()
         .any(|row| row.state == InstructionState::Unknown);
-    let stored = chat.record.paused;
+    let stored = chat.record.paused.or(chat.record.capacity_pause);
     // While a changed setting asks about the folder. An earlier stop is the user's to end as well.
     let asks = settings::asks_trust(&chat.record);
     let blocked = chat.record.blocked_reopen;
@@ -257,7 +263,8 @@ fn decide_over(
     let record = &chat.record;
     // What needs no body first: most writes end here while an answer streams. A changed setting
     // does not wait for reservations that are stopped.
-    let stopped = record.paused.is_some() && record.direct.is_none() && setting.is_none();
+    let paused = record.paused.or(record.capacity_pause);
+    let stopped = paused.is_some() && record.direct.is_none() && setting.is_none();
     if record.turn.is_some() || record.awaiting_turn.is_some() || stopped {
         return Ok(Decided::Nothing);
     }
@@ -282,7 +289,7 @@ fn decide_over(
         turn: record.turn.is_some(),
         requests: chats::open_requests(tx, &chat.id)?.len(),
         sending,
-        paused: record.paused,
+        paused,
         unknown,
         queue: &queue,
         direct,
@@ -386,8 +393,10 @@ pub(super) fn change(
                 return Err(AgentsError::ChatOff {}.into());
             }
             let paused = chat.record.paused;
+            let capacity = chat.record.capacity_pause;
             if chat.record.blocked_reopen.is_none() {
                 chat.record.paused = None;
+                chat.record.capacity_pause = None;
             }
             if task.delegated_by.is_some() {
                 let next = decide_over(tx, chat, task, false, settings::setting(&chat.record))?;
@@ -395,6 +404,7 @@ pub(super) fn change(
                     && let Err(full) = again::room(tx, &chat.id)?
                 {
                     chat.record.paused = paused;
+                    chat.record.capacity_pause = capacity;
                     return Err(AgentsError::from(full).into());
                 }
             }

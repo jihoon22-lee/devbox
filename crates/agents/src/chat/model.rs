@@ -343,6 +343,10 @@ pub struct ChatRecord {
     /// A setting cannot reopen yet. The user's reservation pause is independent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked_reopen: Option<PauseReason>,
+    /// Reservations that lost capacity wait for Continue, even after a
+    /// separate folder question or pending setting has been resolved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capacity_pause: Option<PauseReason>,
     pub paused: Option<PauseReason>,
     /// An instruction that goes out ahead of the reservations.
     pub direct: Option<String>,

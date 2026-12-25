@@ -16,11 +16,17 @@ use rusqlite::{Transaction, params};
 use std::sync::Arc;
 use tokio::{runtime::Handle, task::JoinHandle};
 
+#[derive(Default)]
+pub(super) struct Resume {
+    pub(super) trust: Option<crate::TrustAnswer>,
+    pub(super) confirmed: Option<String>,
+}
+
 pub(super) struct Wake {
     svc: Arc<AgentsService>,
     runtime: Handle,
     generation: u32,
-    pub(super) resume: bool,
+    pub(super) resume: Option<Resume>,
     pub(super) ticket: Option<String>,
     task: String,
 }
@@ -45,7 +51,7 @@ impl Wake {
             svc: svc.clone(),
             runtime,
             generation: chat.generation,
-            resume: false,
+            resume: None,
             ticket: Some(ticket),
             task: chat.id.clone(),
         })
@@ -69,7 +75,7 @@ impl Wake {
             return Ok(None);
         }
         let mut wake = Self::mark(tx, svc, chat, runtime.clone()).internal("claim retry")?;
-        wake.resume = sends == Sends::Waiting;
+        wake.resume = (sends == Sends::Waiting).then(Resume::default);
         Ok(Some(wake))
     }
 
@@ -211,16 +217,19 @@ impl Actor {
         stop_running: bool,
         wake: Option<&Wake>,
     ) -> Result<(ChatRow, AgentTask)> {
-        if why == ReopenFor::Setting && wake.is_some_and(|wake| wake.resume) {
-            self.trusted(None, false).await?;
-            if !stop_running {
-                let (_, task) = self.row().await?;
-                self.svc.may_end(&task, None).await?;
-            }
-        }
+        let retry = wake
+            .and_then(|wake| wake.resume.as_ref())
+            .filter(|_| why == ReopenFor::Setting);
+        let stop_running = if let Some(retry) = retry {
+            self.trusted(retry.trust.clone(), false).await?;
+            let (_, task) = self.row().await?;
+            self.svc.may_end(&task, retry.confirmed.as_deref()).await?
+        } else {
+            stop_running
+        };
         // Ordinary off submissions have already cleared the way before storing.
         if why != ReopenFor::Instruction || wake.is_some() {
-            let cleared = self.clear_way(why).await;
+            let cleared = self.clear_for(why, retry).await;
             let stays = matches!(cleared, Err(Fail::Domain(AgentsError::OldProcess {})));
             if !(stays && stop_running) {
                 cleared?;
