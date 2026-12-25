@@ -4,6 +4,7 @@ import { highlightTree, tagHighlighter, tags } from "@lezer/highlight";
 import type { CSSProperties } from "react";
 import { loadLanguage } from "../../../../ui/code/languages";
 import { codeColors } from "../../../../ui/code/theme";
+import { own } from "./own";
 
 /** The parser gets no more than this: from the first line past a limit on, the code stays without colour. */
 const LINES = 5000;
@@ -58,6 +59,8 @@ export function colouredPart(code: string): string {
 /** The code from `from` to `to`, cut into coloured and plain runs. The tree may end before `to`. */
 export function paint(tree: Tree, code: string, from: number, to: number): Segment[] {
   const out: Segment[] = [];
+  const part = own(code.slice(from, to));
+  const cut = (a: number, b: number) => part.slice(a - from, b - from);
   let done = from;
   const end = Math.min(to, tree.length);
   if (end > from)
@@ -65,13 +68,13 @@ export function paint(tree: Tree, code: string, from: number, to: number): Segme
       tree,
       highlighter,
       (a, b, classes) => {
-        if (a > done) out.push(code.slice(done, a));
-        out.push({ text: code.slice(a, b), classes });
+        if (a > done) out.push(cut(done, a));
+        out.push({ text: cut(a, b), classes });
         done = b;
       },
       from,
       end,
     );
-  if (done < to) out.push(code.slice(done, to));
+  if (done < to) out.push(cut(done, to));
   return out;
 }

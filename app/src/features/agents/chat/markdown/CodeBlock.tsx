@@ -6,6 +6,7 @@ import { cutText } from "../chatText";
 import { useOpened } from "../opened";
 import { codeParser, colouredPart, paint, parseCode, type Segment, tokenStyle } from "./highlight";
 import s from "./Markdown.module.css";
+import { own } from "./own";
 
 const FOLD_OVER = 40;
 const FOLDED = 30;
@@ -64,7 +65,7 @@ function usePainted(code: string, parser: Parser | undefined, open: boolean): Se
       }
       // The newline after a group belongs to it.
       const end = Math.min(code.length, to + 1);
-      if (index >= groups.length) groups.push(tree ? paint(tree, code, from, end) : [code.slice(from, end)]);
+      if (index >= groups.length) groups.push(tree ? paint(tree, code, from, end) : [own(code.slice(from, end))]);
       from = to + 1;
     }
     last.current = { parser, code, parsed, tree, groups };

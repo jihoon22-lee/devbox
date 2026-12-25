@@ -1,6 +1,8 @@
 // Splits an answer before it is parsed, so that one huge block never has to be parsed again as it grows.
 // The lines are read the way `@lezer/markdown` reads them: the pieces must give the blocks of the whole text.
 
+import { own } from "./own";
+
 export type Piece =
   | { kind: "markdown"; from: number; to: number }
   | { kind: "code"; from: number; to: number; info: string; body: number; bodyEnd: number; closed: boolean }
@@ -420,7 +422,7 @@ function read(state: State, text: string, from: number, to: number, long: number
   if (opened) {
     if (at === from && trimmed[0] === opened.mark) {
       segment(state, "markdown", from);
-      state.code = { from, body: next, mark: opened.mark, length: opened.length, info: opened.info };
+      state.code = { from, body: next, mark: opened.mark, length: opened.length, info: own(opened.info) };
     } else {
       const base = !found.quote && (isItem || nested) ? state.list.width : 0;
       state.fence = { mark: opened.mark, length: opened.length, base, quote: found.quote };

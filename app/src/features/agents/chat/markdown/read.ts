@@ -2,6 +2,7 @@
 import { type SyntaxNode, type Tree, TreeFragment } from "@lezer/common";
 import { type Cut, cut, type Piece, source } from "./cut";
 import { hold } from "./hold";
+import { own } from "./own";
 import { parser } from "./parser";
 
 /** The names of reference links (lower case, single spaces) and their addresses. */
@@ -138,7 +139,7 @@ function sameUpTo(before: string, after: string): number {
 
 function* markdown(piece: Piece, text: string, held: boolean, prior: Part | undefined): Generator<void, Part> {
   let content = source(text, piece);
-  if (held) content = hold(content);
+  content = own(held ? hold(content) : content);
   if (prior?.source === content) return { ...prior, piece, held };
 
   const changed = prior ? sameUpTo(prior.source, content) : 0;
@@ -260,7 +261,7 @@ function code(piece: Piece & { kind: "code" }, text: string, held: boolean, prio
   const same = old?.kind === "code" && old.info === piece.info && old.closed === piece.closed && old.code === body;
   const block: Block = same
     ? old
-    : { kind: "code", key: String(piece.from), info: piece.info, code: body, closed: piece.closed };
+    : { kind: "code", key: String(piece.from), info: piece.info, code: own(body), closed: piece.closed };
   return part(piece, held, "", [entry(block, piece.from, piece.to)]);
 }
 
@@ -273,7 +274,9 @@ function plain(piece: Piece, text: string, prior: Part | undefined): Part {
     if (to < piece.to && last >= 0xd800 && last < 0xdc00) to--;
     const old = prior?.entries[entries.length];
     entries.push(
-      old && old.to === to ? old : entry({ kind: "text", key: String(from), text: text.slice(from, to) }, from, to),
+      old && old.to === to
+        ? old
+        : entry({ kind: "text", key: String(from), text: own(text.slice(from, to)) }, from, to),
     );
     from = to;
   }
@@ -388,7 +391,7 @@ export function* readSlowly(text: string, open: boolean, before?: Reading, long?
     else if (piece.kind === "code") now = code(piece, text, held, prior);
     else if (piece.kind === "plain") now = plain(piece, text, prior);
     // Its own blocks are text, shown only when what stands before it is no table.
-    else now = { ...plain(piece, text, prior), source: text.slice(piece.from, piece.to), table: prior?.table };
+    else now = { ...plain(piece, text, prior), source: own(text.slice(piece.from, piece.to)), table: prior?.table };
     parts.push(now);
     yield;
   }
