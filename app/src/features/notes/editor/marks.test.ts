@@ -103,6 +103,7 @@ test.each([
   ["wiki links", "[[노트]] [[노트|이름]] [[노트|]] ![[끼움]]", "노트 이름 노트 ![[끼움]]"],
   ["a wiki link in the text of a link", "[보통 [[안쪽]] 링크](x.md)", "보통 [[안쪽]] 링크"],
   ["an address as the text", "[https://e.com](b.md) [https://e.com][이름]", "https://e.com [https://e.com][이름]"],
+  ["a wiki link in brackets", "[참고: [[노트]]] [[[노트]]][이름]", "[참고: 노트] [노트][이름]"],
   ["a citation", "답 [[1]](https://a.b)", "답 [1]"],
   ["items", "글¦\n\n- 가\n  * 나\n\t- 다\n\n+ 라", "글\n\n•가\n•나\n•다\n\n•라"],
   ["numbers stay", "글¦\n\n1. 가\n   - 나", "글\n\n1. 가\n•나"],
@@ -137,6 +138,12 @@ test.each([
   ["front matter", "---\n# a: **1**\n---\n# 제목", "---\n# a: **1**\n---\n제목"],
 ])("%s", (_, marked, text) => {
   expect(seen(marked)).toBe(text);
+});
+
+test("what is nested deeper than anybody writes stays as it is written", () => {
+  const deep = `${"- ".repeat(103)}글`;
+  expect(seen(deep)).toBe(`${"•".repeat(100)}- - - 글`);
+  expect(lineLook(deep, "글")).toContain("--note-indent: 2406px");
 });
 
 test("a list is indented by its depth, a quote has a line on its left", () => {

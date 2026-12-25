@@ -33,12 +33,16 @@ const afterBlanks = (text: string, at: number) => {
   return end;
 };
 
+/** Nobody nests lists this deep, but one line of `- - - …` can. What is deeper stays as it is written. */
+const DEEPEST = 100;
+
 /** Reads the lines of one note. The nodes given for a line are the quotes and items around it, outermost first. */
 export class LineStarts {
   private readonly widths = new Map<number, number>();
   constructor(private readonly doc: Text) {}
 
-  read(line: Line, containers: readonly SyntaxNode[]): LineStart {
+  read(line: Line, around: readonly SyntaxNode[]): LineStart {
+    const containers = around.slice(0, DEEPEST);
     const { starts } = this.starts(line, containers);
     const quotes: number[] = [];
     let columns = 0;

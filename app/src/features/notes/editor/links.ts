@@ -27,6 +27,22 @@ interface Written {
   wiki?: string;
 }
 
+const NAMED: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"' };
+/** An address without what Markdown needs around and in it: `<a b>` is `a b`, `\_` is `_` and `&amp;` is `&`. */
+const plain = (href: string) =>
+  href
+    .replace(/^<(.*)>$/s, "$1")
+    .replace(
+      /\\([!-/:-@[-`{-~])|&(?:(amp|lt|gt|quot)|#(\d{1,7})|#[xX]([\da-fA-F]{1,6}));/g,
+      (_, escaped?: string, name?: string, decimal?: string, hex?: string) => {
+        if (escaped ?? name) return escaped ?? NAMED[name ?? ""] ?? "";
+        const code = decimal ? Number(decimal) : Number.parseInt(hex ?? "", 16);
+        // What is no character, as Markdown has it.
+        const none = !code || code > 0x10ffff || (code >= 0xd800 && code < 0xe000);
+        return none ? "\ufffd" : String.fromCodePoint(code);
+      },
+    );
+
 const read = (state: EditorState, node: SyntaxNode): Written | undefined => {
   const { name, from, to } = node;
   if (name === "WikiLink") {
@@ -43,7 +59,7 @@ const read = (state: EditorState, node: SyntaxNode): Written | undefined => {
   if (name !== "Link" || !opening || !closing) return undefined;
   const text = state.sliceDoc(opening.to, closing.from);
   const url = addressOf(node);
-  if (url) return { from, to, text, href: slice(url) };
+  if (url) return { from, to, text, href: plain(slice(url)) };
   const reference = node.getChild("LinkLabel");
   const label = (reference && slice(reference).slice(1, -1).trim()) || text;
   // `[^1]` is a footnote.
@@ -75,14 +91,16 @@ function defined(state: EditorState, label: string): string | undefined {
   const wanted = nameOf(label);
   let from = 0;
   for (const text of state.doc.iterLines()) {
-    const [, before = "", name] = /^([^[]*)\[((?:[^[\]\\]|\\.)+)\]:/.exec(text) ?? [];
-    const at = from + before.length;
+    const line = from;
     from += text.length + 1;
+    if (!text.includes("]:")) continue;
+    const [, before = "", name] = /^([^[]*)\[((?:[^[\]\\]|\\.)+)\]:/.exec(text) ?? [];
     if (name === undefined || nameOf(name) !== wanted) continue;
+    const at = line + before.length;
     const tree = ensureSyntaxTree(state, Math.min(state.doc.length, from), 200) ?? syntaxTree(state);
     for (let node: SyntaxNode | null = tree.resolveInner(at, 1); node; node = node.parent) {
       const url = node.name === "LinkReference" && node.from === at && node.getChild("URL");
-      if (url) return state.sliceDoc(url.from, url.to);
+      if (url) return plain(state.sliceDoc(url.from, url.to));
     }
   }
   return undefined;
@@ -92,10 +110,9 @@ const openable = (link: NoteLink) => (followable(link) ? link : null);
 
 /** Where an address leads; null when it is nothing that can be opened. */
 function address(href: string): TextLink | null {
-  const plain = href.replace(/^<(.*)>$/s, "$1").replace(/\\([!-/:-@[-`{-~])/g, "$1");
-  if (/^https?:\/\//i.test(plain)) return { kind: "web", href: plain };
-  const devbox = readDevboxLink(plain);
-  return devbox ? { kind: "devbox", link: devbox } : openable({ kind: "md", href: plain });
+  if (/^https?:\/\//i.test(href)) return { kind: "web", href };
+  const devbox = readDevboxLink(href);
+  return devbox ? { kind: "devbox", link: devbox } : openable({ kind: "md", href });
 }
 
 /** Where the link leads. What a definition gives wins over the note of that name, as in what is read. */

@@ -138,7 +138,7 @@ for (const how of ["composed", "typed", "pasted"]) {
       expect
         .soft({ note, text: now.text, starts: now.starts, ends: now.ends })
         .toEqual({ note, text: want.replace("X", text), starts: composed, ends: composed });
-      if (how === "typed") expect.soft(await call(editor, "undoOnce")).toBe(note);
+      if (how !== "composed") expect.soft(await call(editor, "undoOnce")).toBe(note);
       expect.soft(await editor.undoAll()).toBe(note);
     }
     expect((await editor.read()).failed).toBe(0);
@@ -261,6 +261,31 @@ for (const [head, next, above, below] of HEADS) {
     expect((await editor.read()).failed).toBe(0);
   });
 }
+
+test("a page up or down lands where the text of a line begins or ends", async ({ editor }) => {
+  await editor.open("");
+  const rows = Array.from({ length: 90 }, (_, row) => `- **굵은** 글 ${row + 10} **끝**`);
+  const places: [start: string, there: RegExp][] = [
+    [`¦${rows[0]}`, /^- ¦\*\*굵은\*\* 글 (\d\d) \*\*끝\*\*$/],
+    [`${rows[0]}¦`, /^- \*\*굵은\*\* 글 (\d\d) \*\*끝\*\*¦$/],
+  ];
+  for (const [start, there] of places) {
+    await call(editor, "put", [start, ...rows.slice(1)].join("\n"));
+    const row = async (key: string) => {
+      await press(editor, key);
+      return Number(there.exec((await line(editor)) ?? "")?.[1]);
+    };
+    const [first, second, back] = [await row("PageDown"), await row("PageDown"), await row("PageUp")];
+    expect(first).toBeGreaterThan(15);
+    expect(second).toBeGreaterThan(first);
+    expect(back).toBeLessThan(second);
+    expect(back).toBeGreaterThan(10);
+  }
+  // Whole lines, from the start of one to that of another.
+  await call(editor, "put", `¦${rows.join("\n")}`);
+  await press(editor, "Shift+PageDown");
+  expect(await call(editor, "marked")).toMatch(/^¦- [^¦]+\n¦- [^¦]+$/);
+});
 
 /** What keys do where the text of a line begins or the line before it ends. */
 const KEYS: [from: string, keys: string, to: string][] = [

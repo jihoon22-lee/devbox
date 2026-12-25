@@ -31,7 +31,7 @@ import {
 import type { Command, DecorationSet, EditorView } from "@codemirror/view";
 import { frontEnd } from "../markdown/front";
 import { front } from "./front";
-import { handlers, keys } from "./guard";
+import { filter, handlers, keys } from "./guard";
 import { drawing, leads } from "./marks";
 import { placed } from "./touch";
 
@@ -333,6 +333,24 @@ export const caret: Extension = [
       { key: "Mod-Delete", run: forward(deleteGroupForward) },
     ]),
   ),
+  // A paste brings the room along, and one undo takes both back.
+  filter((tr) => {
+    const gap = tr.isUserEvent("input.paste") && tr.docChanged ? room(tr.startState) : null;
+    if (!gap) return tr;
+    const at = tr.startState.selection.main.head;
+    let [here, breaks] = [true, false];
+    tr.changes.iterChanges((from, to, _start, _end, text) => {
+      here &&= from === at && to === at;
+      breaks = !text.line(1).length;
+    });
+    // A picture finds its place by itself.
+    if (!here) return tr;
+    const changes = [
+      { from: at, insert: breaks ? "" : gap.before },
+      { from: tr.changes.mapPos(at, 1), insert: gap.after },
+    ];
+    return [tr, { changes, sequential: true }];
+  }),
   handlers({
     keydown(event, view) {
       const { keyCode, code, isComposing, ctrlKey, altKey, metaKey } = event;
@@ -340,11 +358,6 @@ export const caret: Extension = [
     },
     beforeinput(event, view) {
       if (event.inputType === "insertText" && !event.isComposing) makeRoom(view);
-    },
-    paste(event, view) {
-      const data = event.clipboardData;
-      // A picture finds its place by itself.
-      if (data?.getData("text/plain") && ![...data.files].some(({ type }) => type.startsWith("image/"))) makeRoom(view);
     },
     mousedown(event, view) {
       const { button, detail, shiftKey, ctrlKey, altKey, metaKey } = event;

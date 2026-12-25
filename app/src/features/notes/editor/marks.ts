@@ -245,8 +245,9 @@ function draw(
         mark(from, to, open);
       } else if (name === "Escape") mark(from, from + 1, open);
       else if (name === "WikiLink") {
-        // The text of a Markdown link shows it as it is written.
-        for (let outer = node.parent; outer; outer = outer.parent) if (outer.name === "Link") return true;
+        // The text of a link with an address shows it as it is written. Any brackets are a link for the parser.
+        for (let outer = node.parent; outer; outer = outer.parent)
+          if (outer.name === "Link" && addressOf(outer)) return true;
         const [opening, closing] = node.getChildren("WikiLinkMark");
         if (!opening || !closing || !SEEN.test(doc.sliceString(opening.to, closing.from))) return true;
         add(link, from, to);

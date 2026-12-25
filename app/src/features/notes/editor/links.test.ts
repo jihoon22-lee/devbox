@@ -78,6 +78,32 @@ test.each<[string, string, unknown]>([
   ["an address in angle brackets", "[글¦](<b c.md>)", ["[글](<b c.md>)", { kind: "md", href: "b c.md" }]],
   ["an escaped address", "[글¦](a\\_b.md)", ["[글](a\\_b.md)", { kind: "md", href: "a_b.md" }]],
   [
+    "characters written out in an address",
+    "[글¦](https://e.com/?a=1&amp;b=&#50;&c=&#x33;&copy;)",
+    ["[글](https://e.com/?a=1&amp;b=&#50;&c=&#x33;&copy;)", { kind: "web", href: "https://e.com/?a=1&b=2&c=3&copy;" }],
+  ],
+  [
+    "one that is escaped",
+    "[글¦](https://e.com/\\&amp;)",
+    ["[글](https://e.com/\\&amp;)", { kind: "web", href: "https://e.com/&amp;" }],
+  ],
+  [
+    "numbers that are no character",
+    "[글¦](https://e.com/&#0;&#xd800;)",
+    ["[글](https://e.com/&#0;&#xd800;)", { kind: "web", href: "https://e.com/\ufffd\ufffd" }],
+  ],
+  ["another scheme with a character written out", "[글¦](&#106;avascript:a)", null],
+  [
+    "a definition with a character written out",
+    "[글¦][a]\n\n[a]: https://e.com/?a&amp;b",
+    ["[글][a]", { kind: "web", href: "https://e.com/?a&b" }],
+  ],
+  [
+    "an address in the text is what is seen",
+    "https://e.c¦om/?a&amp;b\\_c",
+    ["https://e.com/?a&amp;b\\_c", { kind: "web", href: "https://e.com/?a&amp;b\\_c" }],
+  ],
+  [
     "a link with an address as its text",
     "[https://e.c¦om](https://e.org)",
     ["[https://e.com](https://e.org)", { kind: "web", href: "https://e.org" }],
