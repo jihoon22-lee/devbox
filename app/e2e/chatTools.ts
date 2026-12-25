@@ -242,14 +242,23 @@ function claude(lines: ClaudeLine[]): Received[] {
 
 interface AcpLine {
   folder?: string;
-  line?: { method?: string; result?: object; params?: { prompt?: { text: string }[] } };
+  arguments?: string[];
+  opencode?: { OPENCODE_CONFIG_PROJECT_DISABLE?: string; OPENCODE_CONFIG_CONTENT?: string };
+  line?: { method?: string; result?: object; params?: { configId?: string; prompt?: { text: string }[] } };
 }
 
 const writeWords = (folder: string, commands: typeof COMMANDS) =>
   writeFileSync(join(folder, "fake.json"), JSON.stringify({ words: true, commands }));
 
 /** OpenCode and Antigravity. What goes into an answer of Antigravity is a prompt like any other. */
-function acp({ line }: AcpLine): Received[] {
+function acp({ arguments: args, opencode, line }: AcpLine): Received[] {
+  // OpenCode receives the chosen permission in the environment of the reopened process.
+  if (
+    args?.at(-1) === "acp" &&
+    opencode?.OPENCODE_CONFIG_PROJECT_DISABLE === "1" &&
+    opencode.OPENCODE_CONFIG_CONTENT?.includes('"effect":"ask"')
+  )
+    return [{ what: "setting", key: "permission" }];
   // Without a method it is an answer to what the tool asked.
   if (line?.result) return [{ what: "answer" }];
   switch (line?.method) {
@@ -258,6 +267,13 @@ function acp({ line }: AcpLine): Received[] {
       return [{ what: "open" }];
     case "session/cancel":
       return [{ what: "interrupt" }];
+    case "session/set_config_option": {
+      const key = line.params?.configId;
+      if (key === "mode") return [{ what: "setting", key: "permission" }];
+      if (key === "model") return [{ what: "setting", key }];
+      if (key === "effort" || key === "thought_level") return [{ what: "setting", key: "effort" }];
+      return [];
+    }
     case "session/prompt":
     case "_session/steering": {
       const text = line.params!.prompt!.map((part) => part.text).join("\n");
