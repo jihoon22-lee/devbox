@@ -1,4 +1,4 @@
-import { draftOf } from "../detail/drafts";
+import { draftOf, storedEdits } from "../detail/drafts";
 import { isEdited, useQueueEdits } from "./queueEditing";
 import { forgetNumbers, returns } from "./submission";
 
@@ -8,8 +8,9 @@ import { forgetNumbers, returns } from "./submission";
  */
 export function forgetEnded(task: string): void {
   const { edits, set } = useQueueEdits.getState();
-  const edit = edits[task];
-  if (draftOf(task).text || returns(task).length > 0 || (edit && isEdited(edit))) return;
-  if (edit) set(task);
+  // Another window may have gone on with the same edit. This one is not told.
+  const edited = [edits[task], storedEdits()[task]].some((edit) => edit && isEdited(edit));
+  if (draftOf(task).text || returns(task).length > 0 || edited) return;
+  if (edits[task]) set(task);
   forgetNumbers(task);
 }

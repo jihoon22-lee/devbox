@@ -2,7 +2,7 @@ import { act, render, waitFor } from "@testing-library/react";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { ProjectWire } from "../../projects/test-wire";
 import { AgentDataProvider } from "../AgentData";
-import { draftOf, useDrafts } from "../detail/drafts";
+import { draftOf, storedEdits, storeEdit, useDrafts } from "../detail/drafts";
 import { task } from "../test-fixtures";
 import { forgetEnded } from "./forgetEnded";
 import { useQueueEdits } from "./queueEditing";
@@ -43,6 +43,14 @@ test.each([
   forgetEnded("ended");
   expect(kept()).toBe(before);
   expect(outAs("ended", "보낸 글")).toBeDefined();
+});
+
+test("a reservation that was edited in another window stays", () => {
+  edit("예약한 글");
+  // The other window goes on writing. This one is not told.
+  storeEdit("ended", { instruction: "i", original: "예약한 글", text: "저기서 고친 글" });
+  forgetEnded("ended");
+  expect(storedEdits().ended?.text).toBe("저기서 고친 글");
 });
 
 test("a task is forgotten once the list has it as ended", async () => {
