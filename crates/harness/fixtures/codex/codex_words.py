@@ -10,6 +10,9 @@ import sys
 import threading
 import time
 
+sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+import asker  # noqa: E402
+
 # A piece of what `say:` sends at once.
 SAY_CHUNK = 64 * 1024
 
@@ -76,7 +79,7 @@ class Words:
     def act(self, turn, params):
         text = self.said(turn, params)
         verb, separator, rest = text.partition(": ")
-        verb = verb if separator or text in ("ask", "compact", "images") else None
+        verb = verb if separator or text in ("ask", "compact", "images", "tools") else None
         status = "completed"
         if verb == "run":
             status = self.command(turn, rest)
@@ -107,11 +110,23 @@ class Words:
             self.stay(turn, rest)
         elif verb == "say":
             status = self.say(turn, rest)
+        elif verb in asker.WORDS:
+            status = self.asked_word(turn, verb, rest)
         if turn["stop"].is_set():
             return "interrupted"
-        if status == "completed":
+        if status == "completed" and verb not in asker.WORDS:
             self.answer(turn, "echo: " + text)
         return status
+
+    def asked_word(self, turn, verb, rest):
+        """A word of `asker.py`: its answer is the answer of the turn."""
+        work = asker.Work(self.asker, verb, rest)
+        while not work.done.wait(0.02):
+            if turn["stop"].is_set():
+                work.cancel()
+                return "interrupted"
+        self.answer(turn, work.text)
+        return "completed"
 
     def questions(self, turn):
         options = [{"label": label, "description": ""} for label in ("빨강", "파랑")]

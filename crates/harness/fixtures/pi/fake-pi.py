@@ -31,6 +31,7 @@ import uuid
 # The fixtures folder holds no compiled files.
 sys.dont_write_bytecode = True
 from fake_words import Aborted, Kept, Words, block, placed  # noqa: E402
+import asker  # noqa: E402  (its folder is on the path by now)
 
 VERSION = "1.10.0"
 LEVELS = ["off", "minimal", "low", "medium", "high"]
@@ -62,6 +63,7 @@ class Arguments:
     def __init__(self, args):
         self.session_id = self.session = self.model = self.thinking = self.mode = None
         self.keep = True
+        self.extensions, self.no_extensions = [], False
         given = iter(args)
         other = False
         for arg in given:
@@ -77,6 +79,10 @@ class Arguments:
                 self.mode = next(given, None)
             elif arg in ("--continue", "--resume"):
                 other = True
+            elif arg in ("-e", "--extension"):
+                self.extensions.append(next(given, ""))
+            elif arg == "--no-extensions":
+                self.no_extensions = True
             elif arg == "--no-session":
                 self.keep = False
         if other and self.session_id:
@@ -107,6 +113,7 @@ class Fake(Kept):
         self.abort_ids = []
         self.command = None
         self.answers = {}
+        self.asker = asker.Injected("socket")
 
     # The conversation and its file.
 
@@ -514,6 +521,12 @@ def serve():
     if given.mode is None and given.session_id:
         keep({"terminal": args})
         return fake.terminal()
+    # With `--no-extensions` our file loads and nothing connects what it registers.
+    servers = {}
+    for path in () if given.no_extensions else given.extensions:
+        if os.path.isfile(path):
+            servers.update(asker.from_extension(path))
+    fake.asker.take(servers)
     for request in fake.script.get("openDialogs", []):
         fake.dialog(**request)
         # As the recorded tool: a question without a time is not waited for.

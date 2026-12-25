@@ -36,6 +36,7 @@ import time
 sys.dont_write_bytecode = True
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from codex_words import Threads, Words  # noqa: E402
+import asker  # noqa: E402  (its folder is on the path by now)
 
 VERSION = "0.180.0"
 MODELS = [{
@@ -92,6 +93,8 @@ class Server(Words, Threads):
         self.asked = 0
         self.commands = {}
         self.queued_compaction = False
+        # What it says to a server on a stop is not recorded.
+        self.asker = asker.Injected("pipe", cancels=False)
 
     # Lines out.
     def send(self, message):
@@ -174,6 +177,7 @@ class Server(Words, Threads):
     def open_thread(self, params, thread):
         config = params.get("config", {})
         profile = params.get("permissions")
+        self.asker.take(config.get("mcp_servers", {}), base=asker.CODEX_ENV)
         thread.update({
             "approvalPolicy": params.get("approvalPolicy", "on-request"),
             "approvalsReviewer": params.get("approvalsReviewer", "user"),

@@ -36,6 +36,7 @@ import time
 # Nothing is to appear beside the fixtures.
 sys.dont_write_bytecode = True
 from words import Words, now_ms  # noqa: E402
+import asker  # noqa: E402  (`words` has put its folder on the path)
 
 FLOOD_CHUNK = 16 * 1024
 # The items an `append` can add to.
@@ -92,6 +93,7 @@ class Tool(Words):
         self.stream = None  # the answer that a steer adds to
         self.stays = {}  # commands that outlive their turn, by process
         self.held = {}  # the lock of each conversation it has open
+        self.asker = asker.Injected("socket")
         self.typed = None  # whether a user types to it, once a line has come
 
     def load(self, path, conversation=None):
@@ -274,6 +276,7 @@ class Tool(Words):
             self.folder = asked.get("folder") or self.folder
             wanted = conversation["id"] if conversation else asked["fresh"]
             self.load(self.state_of(wanted), wanted)
+        self.take_delegate(asked.get("delegate"))
         reported = asked.get("reported", {}).get("model")
         known = conversation is None or conversation["id"] == self.state["conversation"]
         replaced = conversation is not None and not known

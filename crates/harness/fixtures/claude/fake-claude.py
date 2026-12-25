@@ -26,6 +26,7 @@ sys.dont_write_bytecode = True  # the folder is a part of the repository
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))  # also under `-I`
 from fake_model import BY_USER, Model, Turn, kill, new_id, now  # noqa: E402
 from fake_words import Kept, Words, pictures  # noqa: E402
+import asker  # noqa: E402  (its folder is on the path by now)
 
 VERSION = "2.1.357"
 MODES = ("acceptEdits", "auto", "bypassPermissions", "default", "dontAsk", "plan")
@@ -42,6 +43,24 @@ def options(arguments):
             name = None if equals else name
         elif name:
             found[name], name = word, None
+    return found
+
+
+def servers_of(arguments):
+    """The servers of every `--mcp-config`, which add up: each is JSON or a file with it."""
+    found = {}
+    for number, word in enumerate(arguments):
+        name, equals, value = word.partition("=")
+        if name != "--mcp-config":
+            continue
+        value = value if equals else "".join(arguments[number + 1:number + 2])
+        try:
+            if not value.startswith("{"):
+                with open(value, encoding="utf-8") as file:
+                    value = file.read()
+            found.update(json.loads(value).get("mcpServers", {}))
+        except (OSError, ValueError):
+            print(f"Invalid MCP configuration: {value}", file=sys.stderr)
     return found
 
 
@@ -62,6 +81,7 @@ class Fake(Kept, Model):
         self.auto_in_plan = True  # until useAutoModeDuringPlan is set to false
         self.queue, self.ended, self.requests, self.rules, self.tasks = [], [], {}, [], {}
         self.processes = []  # every command that was started
+        self.asker = asker.Injected("socket")
         self.turn, self.running = None, None  # running: the command in the foreground and its call
         self.eof = self.failed = self.greeted = False
         self.results = self.output = self.told_output = 0
@@ -278,6 +298,7 @@ class Fake(Kept, Model):
         if "--resume" not in self.given and there:
             return f"Error: Session ID {self.session} is already in use."
         self.hold()
+        self.asker.take(servers_of(sys.argv[1:]))
         worker = threading.Thread(target=self.work, daemon=True)
         worker.start()
         for line in sys.stdin.buffer:

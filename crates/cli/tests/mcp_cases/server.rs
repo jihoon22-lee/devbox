@@ -94,3 +94,31 @@ impl Drop for Server {
 pub fn record(text: &str) -> String {
     format!("2026-10-20T01:02:03.004Z\to\t{text}\n")
 }
+
+/// The names and their order, letter by letter: the delegation server adds nothing to this one.
+#[test]
+fn the_general_server_lists_what_it_always_did() {
+    use super::mcp_support::{Mcp, names};
+    const READ: [&str; 7] = [
+        "devbox_projects",
+        "devbox_agents",
+        "devbox_runs",
+        "devbox_logs",
+        "devbox_problems",
+        "devbox_notes_search",
+        "devbox_note_read",
+    ];
+    let written = [
+        &READ[..],
+        &["devbox_note_add", "devbox_agent_send", "devbox_run_task"],
+    ]
+    .concat();
+    for (config, wanted) in [("", &READ[..]), ("[mcp]\nwrite=true\n", &written[..])] {
+        let d = TestDaemon::fixture();
+        d.write_config(config);
+        let mut mcp = Mcp::start(&d);
+        let list = mcp.call(serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}));
+        assert_eq!(names(&list), wanted);
+        mcp.finish();
+    }
+}

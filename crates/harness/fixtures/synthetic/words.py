@@ -11,6 +11,9 @@ import sys
 import tempfile
 import time
 
+sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+import asker  # noqa: E402
+
 # A piece of what `say:` sends at once.
 SAY_CHUNK = 64 * 1024
 
@@ -49,10 +52,23 @@ class Words:
     def answer(self, key, turn, text, open_=False):
         self.item(key, turn, {"kind": "answer", "text": text, "questions": []}, open_)
 
+    def take_delegate(self, given):
+        """`Open.delegate`: {"server", "program", "arguments"}."""
+        servers = {given["server"]: {"command": given["program"], "args": given["arguments"]}} if given else {}
+        self.asker.take(servers, cwd=self.folder)
+
+    def asked_word(self, turn, verb, rest):
+        """A word of `asker.py`: its answer is the answer of the turn."""
+        work = asker.Work(self.asker, verb, rest, self.folder)
+        if self.listen(turn, done=work.done.is_set):
+            self.answer(f"{turn}-answer", turn, work.text)
+        else:
+            work.cancel()
+
     def word(self, turn, text):
         self.emit("turnStarted", {"turn": turn, "by": "user", "quiet": False})
         verb, separator, rest = text.partition(": ")
-        verb = verb if separator or text in ("ask", "compact", "images") else None
+        verb = verb if separator or text in ("ask", "compact", "images", "tools") else None
         end = {"type": "completed"}
         if verb == "run":
             self.run_word(turn, rest)
@@ -79,10 +95,12 @@ class Words:
             self.stay_word(turn, rest)
         elif verb == "say":
             self.say_word(turn, rest)
+        elif verb in asker.WORDS:
+            self.asked_word(turn, verb, rest)
         self.stream = None
         if self.turn != turn:
             return
-        if end["type"] == "completed":
+        if end["type"] == "completed" and verb not in asker.WORDS:
             self.answer(f"{turn}-answer", turn, f"echo: {text}")
         self.emit("turnEnded", {"turn": turn, "end": end})
         if verb == "stay":

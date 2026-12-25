@@ -25,8 +25,11 @@ import sys
 import time
 from types import SimpleNamespace
 
-from fake_talk import Failed, new_id, now, words
+from fake_talk import Failed, Stopped, new_id, now, words
 from fake_turns import AntigravityTalk, OpenCodeTalk
+
+sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+import asker  # noqa: E402
 
 SAY_CHUNK = 64 * 1024  # what `say:` sends at once
 REFUSED = "이 모델을 쓸 수 없습니다"
@@ -67,11 +70,24 @@ class Words:
         if text == "/compact":  # not a word: Devbox compacts with it
             return super().play(text)
         verb, colon, rest = text.partition(": ")
+        if verb in asker.WORDS and (colon or text == "tools"):
+            return self.asked_word(verb, rest)
         if colon or text in ("ask", "compact", "images"):
             word = getattr(self, f"word_{verb}", None)
             if word:
                 word(rest)
         self.say(f"echo: {text}")
+
+    def asked_word(self, verb, rest):
+        """A word of `asker.py`: its answer is the answer of the turn."""
+        work = asker.Work(self.asker, verb, rest, self.folder, **self.SHELL)
+        try:
+            while not work.done.is_set():
+                self.pause(0.02)
+        except Stopped:
+            work.cancel()
+            raise
+        self.say(work.text)
 
     def word_run(self, command):
         self.shell(filled(command))
@@ -129,6 +145,8 @@ class Words:
 
 
 class OpenCodeWords(Words, OpenCodeTalk):
+    SERVER = "child"
+    SHELL = {"apart": True}
     QUESTION = ("색", "어느 색입니까?", {"빨강": "", "파랑": ""})
 
     def change(self, path, old, new, piece, asks):
@@ -158,6 +176,8 @@ class OpenCodeWords(Words, OpenCodeTalk):
 
 
 class AntigravityWords(Words, AntigravityTalk):
+    SERVER = "pipe"
+    SHELL = {"terminal": True}
     QUESTION = ("색", ["빨강", "파랑"])
 
     def change(self, path, old, new, piece, asks):
@@ -216,10 +236,24 @@ class Record:
         return {**self.START, "cwd": talk["folder"], "title": talk["title"], "texts": texts, "turns": turns,
                 "updatedAt": written}
 
+    def receive(self, request, method, params):
+        self.offered = params.get("mcpServers", [])  # what this way of opening gives
+        super().receive(request, method, params)
+
     def open(self, conversation, reading=False):
         if not reading:
             self.hold(conversation)
+        before = getattr(self.talks.get(conversation), "asker", None)
         super().open(conversation)
+        if before:
+            before.close()
+        talk = self.talks[conversation]
+        if not hasattr(talk, "SERVER"):  # without the words nothing uses them
+            return
+        talk.asker = asker.Injected(talk.SERVER)
+        given = {one["name"]: {**one, "env": {each["name"]: each["value"] for each in one.get("env", [])}}
+                 for one in self.offered if "command" in one}
+        talk.asker.take(given, cwd=talk.folder)
 
     def hold(self, conversation):
         """Keeps the conversation while this process has it. One that another process has is opened all the same, as

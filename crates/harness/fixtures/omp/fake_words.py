@@ -26,6 +26,9 @@ import uuid
 
 from fake_omp_tools import Aborted, block, stamp
 
+sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+import asker  # noqa: E402
+
 SAY_CHUNK = 64 * 1024  # what `say:` sends at once
 REFUSED = "이 모델을 쓸 수 없습니다"
 CONTEXT = {"tokens": 120000, "contextWindow": 258000, "percent": 46.5}
@@ -164,6 +167,8 @@ class Words:
         if not self.words:
             return super().act(text)
         verb, colon, rest = text.partition(": ")
+        if verb in asker.WORDS and (colon or text == "tools"):
+            return self.asked_word(verb, rest)
         word = getattr(self, f"word_{verb}", None) if colon or text in ("ask", "compact", "images") else None
         error = word(rest) if word else None
         if not error:
@@ -192,6 +197,16 @@ class Words:
             raise Aborted("told")
         self.turn_end("stop")
         self.event("turn_start")
+
+    def asked_word(self, verb, rest):
+        """A word of `asker.py`: its answer is the answer of the run."""
+        work = asker.Work(self.host, verb, rest)
+        while not work.done.is_set():
+            with self.changed:
+                if self.changed.wait_for(lambda: self.aborted or self.closed, 0.02):
+                    work.cancel()
+                    raise Aborted
+        self.say(work.text)
 
     def word_run(self, command):
         self.shell(filled(command))

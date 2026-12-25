@@ -1,6 +1,7 @@
 //! One fake tool as a real process behind its own adapter.
 
 mod acp;
+mod asked;
 mod programs;
 mod rpc;
 mod talks;
@@ -133,6 +134,27 @@ fn lines_of(stdout: ChildStdout) -> Receiver<String> {
     lines
 }
 
+/// What the test answers in the host's place: the lines to write back.
+type Heard = Box<dyn FnMut(&Value) -> Option<Vec<Value>>>;
+
+/// What a test puts between the adapter and the tool: more arguments, a change of each line that
+/// is written, and the lines it answers itself in place of the adapter.
+pub struct Hook {
+    pub extra: Vec<String>,
+    pub sent: Box<dyn Fn(&mut Value)>,
+    pub heard: Heard,
+}
+
+impl Default for Hook {
+    fn default() -> Self {
+        Self {
+            extra: Vec::new(),
+            sent: Box::new(|_| {}),
+            heard: Box::new(|_| None),
+        }
+    }
+}
+
 pub struct Live {
     pub adapter: Box<dyn Adapter>,
     pub child: Child,
@@ -145,6 +167,7 @@ pub struct Live {
     pub saved: String,
     /// Whether it ends what it started at the end of its input, and leaves it on a signal.
     by_input: bool,
+    hook: Hook,
 }
 
 impl Drop for Live {
@@ -171,6 +194,15 @@ impl Drop for Live {
 
 impl Live {
     pub fn open(place: &Place, fresh: &str, conversation: Option<Conversation>) -> Self {
+        Self::hooked(place, fresh, conversation, Hook::default())
+    }
+
+    pub fn hooked(
+        place: &Place,
+        fresh: &str,
+        conversation: Option<Conversation>,
+        hook: Hook,
+    ) -> Self {
         let adapter_of = tool(place.family);
         let mut open = Open {
             generation: 1,
@@ -200,6 +232,7 @@ impl Live {
             process.args(adapter_of.arguments(&open));
         }
         let mut child = process
+            .args(&hook.extra)
             .current_dir(place.folder())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -215,6 +248,7 @@ impl Live {
             sent: 0,
             saved: String::new(),
             by_input: matches!(place.family, Family::Pi | Family::Omp),
+            hook,
         };
         live.step(Input::Started);
         live
@@ -226,10 +260,49 @@ impl Live {
         while let Some(step) = queue.pop_front() {
             self.events.extend(step.events);
             for write in step.writes {
-                let stdin = self.stdin.as_mut().expect("stdin");
-                stdin.write_all(&write.bytes).expect("write");
+                let text = String::from_utf8(write.bytes).expect("lines");
+                for line in text.lines() {
+                    match serde_json::from_str::<Value>(line) {
+                        Ok(mut value) => {
+                            (self.hook.sent)(&mut value);
+                            self.write(&value);
+                        }
+                        Err(_) => self.raw(line),
+                    }
+                }
                 queue.push_back(self.adapter.step(Input::Wrote(write.id)));
             }
+        }
+    }
+
+    fn raw(&mut self, line: &str) {
+        let stdin = self.stdin.as_mut().expect("stdin");
+        writeln!(stdin, "{line}").expect("write");
+    }
+
+    pub fn write(&mut self, line: &Value) {
+        self.raw(&line.to_string());
+    }
+
+    /// A line of the tool, to the adapter or to the hook.
+    fn take(&mut self, line: &str) {
+        let value = serde_json::from_str::<Value>(line).ok();
+        if let Some(replies) = value.and_then(|value| (self.hook.heard)(&value)) {
+            for reply in replies {
+                self.write(&reply);
+            }
+            return;
+        }
+        self.step(Input::Line {
+            stream: Stream::Out,
+            bytes: line.as_bytes(),
+        });
+    }
+
+    /// Takes a line if one comes in this time.
+    pub fn pump(&mut self, patience: Duration) {
+        if let Ok(line) = self.lines.recv_timeout(patience) {
+            self.take(&line);
         }
     }
 
@@ -250,10 +323,7 @@ impl Live {
             let line = self.lines.recv_timeout(PATIENCE.min(left));
             let line = line.unwrap_or_else(|_| panic!("no {what}: {seen:?}"));
             assert!(!left.is_zero(), "no {what} in time");
-            self.step(Input::Line {
-                stream: Stream::Out,
-                bytes: line.as_bytes(),
-            });
+            self.take(&line);
         }
     }
 

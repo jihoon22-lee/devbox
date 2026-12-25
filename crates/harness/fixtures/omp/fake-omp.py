@@ -37,6 +37,7 @@ import uuid
 sys.dont_write_bytecode = True
 from fake_omp_tools import LIMIT, Aborted, Tools, block, stamp  # noqa: E402
 from fake_words import Kept, Words, placed  # noqa: E402
+import asker  # noqa: E402  (its folder is on the path by now)
 
 VERSION = "omp/19.8.0"
 EFFORTS = ["minimal", "low", "medium", "high", "xhigh"]
@@ -107,6 +108,7 @@ class Fake(Kept, Tools):
         # A steer is kept as the command that carried it; `put_in` still owe their result.
         self.steers, self.put_in, self.stops, self.answers, self.jobs = [], [], [], {}, {}
         self.approved, self.current, self.numbered = set(), None, 0
+        self.host = asker.Host(self.send)
 
     # The conversation and its file.
 
@@ -413,6 +415,14 @@ class Fake(Kept, Tools):
                     return {"text": text}
         return {}
 
+    def set_host_tools(self, asked):
+        names = [tool["name"] for tool in asked.get("tools", [])]
+        taken = next((name for name in names if name in ("bash", "edit", "read", "write")), None)
+        if taken:  # one of its own tools (`omp-basic-1:83`)
+            return self.response(asked, error=f'RPC host tool "{taken}" conflicts with an existing tool')
+        self.host.tools = names
+        self.response(asked, {"toolNames": names})
+
     def take(self, asked):
         kind = asked.get("type")
         time.sleep(self.script.get("delays", {}).get(kind, 0))
@@ -428,7 +438,7 @@ class Fake(Kept, Tools):
             "get_last_assistant_text": self.last_text}
         does = {"set_model": self.set_model, "set_thinking_level": self.set_level,
                 "prompt": self.prompt, "abort_and_restore_queue": self.stop,
-                "compact": self.compact}
+                "compact": self.compact, "set_host_tools": self.set_host_tools}
         if kind in reads:
             with self.lock:
                 self.response(asked, reads[kind]())
@@ -539,6 +549,8 @@ def serve():
                     lines.join()
                     stopping = False
                 fake.answered(line)
+            elif line.get("type") == "host_tool_result":
+                fake.host.result(line)
             else:
                 stopping = stopping or line.get("type") == "abort_and_restore_queue"
                 lines.put(line)
