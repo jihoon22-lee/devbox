@@ -149,7 +149,7 @@ fn our_refusal_is_for_this_once_whatever_the_tool_calls_its_own() {
     }
 }
 
-/// The card of a call as the protocol has it: it knows no `name`.
+/// A registered tool offering one approval option.
 fn unnamed(mut call: Value) -> ChatRequest {
     call["toolCallId"] = json!("c");
     let yes = json!([{"optionId": "yes", "kind": "allow_once", "name": "Yes"}]);
@@ -325,5 +325,57 @@ fn escaped_paths_use_the_original_folder_and_file_names() {
         assert!(!parts(&same).3.unwrap_or_default().contains("경로: "));
         call["locations"] = json!([{"path": LITERAL}]);
         ambiguous(call, 1);
+    }
+}
+
+#[test]
+fn review_refusal_needs_a_unique_id_even_among_unknown_options() {
+    let once = json!({"optionId":"n","kind":"reject_once","name":"No"});
+    for other in [
+        json!({"optionId":"n","kind":"unknown","name":"Maybe"}),
+        json!({"optionId":"n","kind":"reject_always","name":"Never"}),
+        json!({"optionId":"n","name":"Other"}),
+    ] {
+        for options in [json!([once, other]), json!([other, once])] {
+            let (mut talk, card, _) = offered(options);
+            assert!(!card.complete);
+            assert_eq!(sent(&talk.feed(answer(&card.id, Refuse))), [cancelled(7)]);
+        }
+    }
+    // Two spellings of the same id still give the peer only one value.
+    let mut talk = asked(&Registered);
+    let line = br#"{"id":7,"method":"session/request_permission","params":{"sessionId":"n1","toolCall":{"name":"delete","rawInput":{}},"options":[{"optionId":"\u006e","kind":"reject_once","name":"No"},{"optionId":"n","name":"Other"}]}}"#;
+    let request = card(&talk.raw(line).events);
+    assert_eq!(
+        sent(&talk.feed(answer(&request.id, Refuse))),
+        [cancelled(7)]
+    );
+}
+
+#[test]
+fn review_named_calls_still_show_the_target() {
+    let mut call = json!({"name":"delete","title":"Remove backup","rawInput":{},
+        "locations":[{"path":"/backup"}]});
+    let card = unnamed(call.clone());
+    assert!(card.complete);
+    assert!(parts(&card).1.contains("delete"));
+    assert_eq!(parts(&card).3, Some("Remove backup\n경로: /backup"));
+    for field in ["name", "title"] {
+        let mut large = call.clone();
+        large[field] = json!("x".repeat(65537));
+        let card = unnamed(large);
+        assert!(!card.complete);
+        assert!(card.options.is_empty());
+    }
+    for locations in [
+        json!([{}]),
+        json!([{"path":""}]),
+        json!([{"path":INVISIBLE},{"path":LITERAL}]),
+        json!([{"path":"x".repeat(65536)}]),
+    ] {
+        call["locations"] = locations;
+        let card = unnamed(call.clone());
+        assert!(!card.complete);
+        assert!(card.options.is_empty());
     }
 }

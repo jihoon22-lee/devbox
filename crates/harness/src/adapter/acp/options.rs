@@ -2,9 +2,10 @@
 
 use super::wire::{Fields, MAX_REQUEST_ID, field, read};
 use crate::model::text::visible;
-use crate::model::{FieldAnswer, OPTION, ToolOption};
+use crate::model::{FieldAnswer, MAX_OWN, OPTION, ToolOption};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
+use std::collections::HashMap;
 
 /// An option that is sent back when the user picks it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -23,43 +24,48 @@ pub(super) struct Options {
     pub own: Option<Vec<(Own, String)>>,
 }
 
-fn kind(option: &Fields) -> String {
-    field(option, "kind").unwrap_or_default()
-}
-
-/// The id, unless it is too long to keep.
-fn id(option: &Fields) -> Option<String> {
-    field(option, "optionId").filter(|id: &String| id.len() <= MAX_REQUEST_ID)
-}
-
 impl Options {
     pub fn read(params: &Fields) -> Self {
         let given: Vec<Box<RawValue>> = field(params, "options").unwrap_or_default();
-        let options: Vec<Fields> = given.iter().filter_map(|option| read(option)).collect();
-        let ids = |wanted: &'static str| {
-            let matching = options.iter().filter(move |option| kind(option) == wanted);
-            matching.map(id)
-        };
-        let named = |option: &Fields, name: &String| {
-            field::<String>(option, "optionId").as_ref() == Some(name)
-        };
-        // An id that means two things may be taken for either.
-        let only = |id: &String| options.iter().filter(|option| named(option, id)).count() == 1;
-        let allows = |id: &String| {
-            let mut allowing = options.iter().filter(|o| kind(o).starts_with("allow"));
-            allowing.any(|option| named(option, id))
-        };
-        let own = |option: &Fields| {
-            let id = id(option).filter(only)?;
-            let name: String = field(option, "name")?;
-            let refuses = matches!(kind(option).as_str(), "reject_once" | "reject_always");
-            (!name.trim().is_empty()).then(|| (Own { id, refuses }, visible(&name)))
-        };
-        let own: Vec<_> = options.iter().filter_map(own).collect();
+        let fits = given.len() <= MAX_OWN;
+        let mut counts = HashMap::new();
+        let mut rejects = Vec::new();
+        let mut allow = Vec::new();
+        let mut own = Vec::new();
+        for raw in &given {
+            let Some(option) = read::<Fields>(raw) else {
+                continue;
+            };
+            let id = field::<String>(&option, "optionId").filter(|id| id.len() <= MAX_REQUEST_ID);
+            let kind = field::<String>(&option, "kind").unwrap_or_default();
+            if let Some(id) = &id {
+                *counts.entry(id.clone()).or_insert(0usize) += 1;
+                if kind == "reject_once" {
+                    rejects.push(id.clone());
+                }
+            }
+            // Even an option we cannot show may share the id of a refusal.
+            if !fits {
+                continue;
+            }
+            if kind == "allow_once" {
+                allow.push(id.clone());
+            }
+            if let (Some(id), Some(name)) = (id, field::<String>(&option, "name"))
+                && !name.trim().is_empty()
+            {
+                let refuses = matches!(kind.as_str(), "reject_once" | "reject_always");
+                own.push((Own { id, refuses }, visible(&name)));
+            }
+        }
+        let unique = |id: &String| counts.get(id) == Some(&1);
+        let complete = !own.is_empty()
+            && own.len() == given.len()
+            && own.iter().all(|(option, _)| unique(&option.id));
         Self {
-            allow: ids("allow_once").map(|id| id.filter(only)).collect(),
-            reject: ids("reject_once").flatten().find(|id| !allows(id)),
-            own: (!own.is_empty() && own.len() == given.len()).then_some(own),
+            allow: allow.into_iter().map(|id| id.filter(unique)).collect(),
+            reject: rejects.into_iter().find(unique),
+            own: complete.then_some(own),
         }
     }
 }
@@ -86,4 +92,24 @@ pub(super) fn picked<'a>(own: &'a [Own], fields: &[FieldAnswer]) -> Option<&'a O
     let mut own = own.iter().enumerate();
     let found = own.find(|(at, _)| name == OPTION && at.to_string() == *value);
     found.map(|(_, own)| own)
+}
+
+#[test]
+fn review_large_lists_keep_only_an_unambiguous_refusal() {
+    use serde_json::json;
+    for kind in ["unknown", "allow_once"] {
+        let mut options: Vec<_> = (0..500)
+            .map(|i| json!({"optionId":i.to_string(),"kind":kind,"name":"More"}))
+            .collect();
+        options.push(json!({"optionId":"n","kind":"reject_once","name":"No"}));
+        let read = |options: &[_]| {
+            Options::read(&serde_json::from_value(json!({"options":options})).expect("options"))
+        };
+        let large = read(&options);
+        assert!(large.own.is_none());
+        assert!(large.allow.is_empty());
+        assert_eq!(large.reject.as_deref(), Some("n"));
+        options.push(json!({"optionId":"n","name":"Other"}));
+        assert!(read(&options).reject.is_none());
+    }
 }

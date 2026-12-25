@@ -28,7 +28,11 @@ impl Session {
         // Without a name an empty input says as little as none.
         let bare = input.is_empty() && (call.input.is_none() || call.name.is_none());
         let shown = if bare && call.diffs.is_empty() {
-            let title = call.title.as_ref().or(call.name.as_ref());
+            let title = if self.part.own_options() {
+                call.name.as_ref().or(call.title.as_ref())
+            } else {
+                call.title.as_ref().or(call.name.as_ref())
+            };
             subject = title.map_or_else(String::new, |title| visible(title));
             false
         } else {
@@ -136,7 +140,8 @@ impl Session {
             all && stands && (name.is_none() || call.input.is_some())
         };
         reason.extend(texts.iter().map(|text| visible(text)));
-        if call.name.is_none() {
+        let show_target = call.name.is_none() || self.part.own_options();
+        if show_target {
             let title = visible(call.title.as_deref().unwrap_or_default());
             // Only where it stands by itself: a word of a command says nothing of the tool.
             let stands = subject == title
@@ -148,7 +153,7 @@ impl Session {
             }
         }
         let mut reason = reason.join("\n");
-        if call.name.is_none() && reason.len() <= MAX_OUTPUT {
+        if show_target && reason.len() <= MAX_OUTPUT {
             self.add_places(&mut reason, input, &mut paths, places);
         }
         // A literal escape and an invisible character can give distinct names the same label.

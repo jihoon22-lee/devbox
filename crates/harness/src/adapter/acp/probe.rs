@@ -45,6 +45,7 @@ impl Probing {
         }
         let told = match result {
             Ok(result) => Initialized::read(&result),
+            Err(error) if error.code == wire::SIGN_IN => return ProbeStep::Done(Probed::SignIn),
             Err(error) => return failed(&error.message),
         };
         match judge(self.part, &told) {

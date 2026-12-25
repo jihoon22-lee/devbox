@@ -318,7 +318,7 @@ pub(super) struct PermissionRequest {
     pub unreadable: bool,
     /// The texts of its `content`.
     pub texts: Vec<String>,
-    /// The paths of its `locations`, when it has no name.
+    /// The paths of its `locations` for registered tools and unnamed calls.
     pub places: Vec<String>,
     /// The `_meta` of its `toolCall`.
     pub meta: Option<Box<RawValue>>,
@@ -333,7 +333,7 @@ fn optional<T: DeserializeOwned>(fields: &Fields, name: &str, unreadable: &mut b
     read
 }
 
-pub(super) fn permission(params: Option<&RawValue>) -> PermissionRequest {
+pub(super) fn permission(params: Option<&RawValue>, registered: bool) -> PermissionRequest {
     let params: Fields = params.and_then(read).unwrap_or_default();
     let mut unreadable = false;
     let tool: Option<Fields> = optional(&params, "toolCall", &mut unreadable);
@@ -372,13 +372,14 @@ pub(super) fn permission(params: Option<&RawValue>) -> PermissionRequest {
             _ => unreadable = true,
         }
     }
-    // Without a name what the call is has to be told by all the rest.
-    let places = call
-        .name
-        .is_none()
-        .then(|| optional::<Vec<Fields>>(&tool, "locations", &mut unreadable));
-    let places = places.flatten().unwrap_or_default();
-    let places: Vec<Option<String>> = places.iter().map(|place| field(place, "path")).collect();
+    // A registered tool's name does not tell us where it will act.
+    let places = if registered || call.name.is_none() {
+        optional::<Vec<Fields>>(&tool, "locations", &mut unreadable).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let path = |p: &Fields| field::<String>(p, "path").filter(|path| !path.trim().is_empty());
+    let places: Vec<_> = places.iter().map(path).collect();
     unreadable |= places.contains(&None);
     PermissionRequest {
         options: Options::read(&params),

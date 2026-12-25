@@ -337,3 +337,11 @@ fn a_list_that_failed_is_asked_for_once_more() {
     let probed = done(end(probe.as_mut(), Some(1), "", sign_in));
     assert_eq!(probed, Probed::SignIn);
 }
+
+#[test]
+fn review_registered_initialize_can_require_sign_in() {
+    let (_, mut probe) = tool(Family::Registered).probe("9.9.9");
+    probe.step(ProbeInput::Started);
+    let error = json!({"id":1,"error":{"code":-32000,"message":"Authentication required"}});
+    assert_eq!(done(given(probe.as_mut(), &error)), Probed::SignIn);
+}

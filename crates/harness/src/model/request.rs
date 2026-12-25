@@ -8,7 +8,7 @@ use ts_rs::TS;
 const MAX_FIELDS: usize = 50;
 const MAX_OPTIONS: usize = 200;
 /// How many options of its own an approval shows.
-const MAX_OWN: usize = 20;
+pub(crate) const MAX_OWN: usize = 20;
 const MAX_VALUE: usize = 64 * 1024;
 /// All the text of a question's fields together. Each limit above holds for one text, and fifty
 /// fields of two hundred options would still add up to more than the app's connection carries.

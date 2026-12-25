@@ -163,7 +163,7 @@ impl Session {
             };
             UserRequest::Question(form)
         } else {
-            UserRequest::Approval(Box::new(wire::permission(params)))
+            UserRequest::Approval(Box::new(wire::permission(params, self.part.own_options())))
         };
         if mended {
             request.doubt();
