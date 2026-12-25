@@ -163,9 +163,13 @@ class Tools:
             code = job.process.returncode
             update(call, job.output, {})
             text = job.output + (f"\n\n[exit code {code}]" if code else "")
-            return text, {}, code != 0
+            return text, self.status(code), code != 0
 
         self.tool("bash", args, work)
+
+    def status(self, _code):
+        """The details of a command that is over."""
+        return {}
 
     def keep(self, call, args, job, why):
         """Puts a running command into the background. Its result comes as a turn of its own."""
@@ -245,28 +249,31 @@ class Tools:
                 self.event("agent_end", messages=[], isTerminal=True, yielded=True)
                 self.event("session_settled")
 
-    def patch(self, path):
-        args = {"path": path, "content": "patched\n"}
+    def patch(self, path, text="patched\n"):
+        args = {"path": path, "content": text}
 
         def work(call):
             self.started(call, "write", args)
-            title = f"Allow tool: write\nPath: {path}\nContent:\npatched\n"
+            title = f"Allow tool: write\nPath: {path}\nContent:\n{text}"
             # "write" asks only for commands.
             allowed = self.allowed("write", call, title)
             if not allowed:
                 return self.refused("write", allowed)
             with open(path, "w", encoding="utf-8") as file:
-                file.write("patched\n")
+                file.write(text)
             return f"Successfully wrote to {path}", {}, False
 
         self.tool("write", args, work)
 
+    def form(self):
+        return FORM
+
     def ask(self):
-        args = {"html": FORM}
+        args = {"html": self.form()}
         given = {}
 
         def work(call):
-            answer = self.dialog("form", html=FORM)
+            answer = self.dialog("form", **args)
             self.started(call, "ask", args)
             line = answer.get()
             if self.aborted or line.get("cancelled"):

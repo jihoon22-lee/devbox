@@ -202,3 +202,9 @@ fn a_conversation_is_stopped_and_opened_again() {
     let marker = std::fs::read_to_string(sandbox.path("work").join("marker")).expect("a marker");
     assert_eq!(marker, "x\n");
 }
+
+/// What it does for one is in `words.rs`.
+#[test]
+fn the_words_are_said_in_the_lines_of_the_recorded_tool() {
+    say_words(FAKE, Family::Pi, "pi/1.10.0");
+}

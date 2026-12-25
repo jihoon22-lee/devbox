@@ -10,6 +10,7 @@ What it gets goes to `fake-received.jsonl` in the same folder.
 The text of an instruction picks what a run does: "run: <command>", "patch: <file>", "ask",
 "slow: <seconds>", "fail: <400|500>", "retry: <text that waits behind it>", "compact",
 "/hello"; anything else is echoed.
+With `"words": true` in fake.json the words are those of the screen tests (see fake_words.py).
 """
 
 import json
@@ -21,6 +22,10 @@ import sys
 import threading
 import time
 import uuid
+
+# The fixtures folder holds no compiled files.
+sys.dont_write_bytecode = True
+from fake_words import Aborted, Words, block, placed  # noqa: E402
 
 VERSION = "1.10.0"
 LEVELS = ["off", "minimal", "low", "medium", "high"]
@@ -35,10 +40,6 @@ def stamp():
 def usage():
     return {"input": 1000, "output": 40, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 1040,
             "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0}}
-
-
-def block(text):
-    return [{"type": "text", "text": text}]
 
 
 def model_of(provider, name):
@@ -76,10 +77,6 @@ class Arguments:
         if other and self.session_id:
             sys.stderr.write("--session-id cannot be used with --continue or --resume\n")
             sys.exit(1)
-
-
-class Aborted(Exception):
-    pass
 
 
 class Fake:
@@ -165,7 +162,8 @@ class Fake:
                 "provider": "mock", "model": "mock-a", "usage": usage()}
         self.event("message_start", message={**head, "stopReason": "pending", "timestamp": stamp()})
         if update:
-            update()
+            # A stop changes how it ends.
+            fields.update(update() or {})
         message = {**head, "content": content, "stopReason": stop, "timestamp": stamp(), **fields}
         self.event("message_end", message=message)
         self.remember(message)
@@ -211,6 +209,9 @@ class Fake:
         self.event("turn_start")
 
     def shell(self, command):
+        self.tool("bash", {"command": command}, self.running_of(command))
+
+    def running_of(self, command):
         def work(call):
             with self.lock:
                 if self.aborted.is_set():
@@ -227,7 +228,7 @@ class Fake:
             said = {"output": output, "truncated": False, "exit_code": code}
             return {"content": block(output), "structuredContent": said, "details": {}}, code != 0
 
-        self.tool("bash", {"command": command}, work)
+        return work
 
     def kill(self):
         with self.lock:
@@ -318,8 +319,10 @@ class Fake:
                 for text in steered:
                     self.message("user", block(text))
                 self.say(f"echo: {steered[-1]}")
-        except Aborted:
-            self.assistant([], "aborted")
+        except Aborted as stopped:
+            # An answer that was cut has said it itself.
+            if not stopped.args:
+                self.assistant([], "aborted")
             self.turn_end("aborted")
         aborted = self.aborted.is_set()
         self.event("agent_end", messages=[], willRetry=False)
@@ -353,6 +356,24 @@ class Fake:
         self.aborted.clear()
         self.response(asked, {"disposition": "started"})
         threading.Thread(target=self.run, args=(text,), daemon=True).start()
+
+    def commands(self):
+        source = {"path": "fake", "source": "local", "scope": "user", "origin": "top-level"}
+        return [{"name": "hello", "description": "Says hello", "source": "extension",
+                 "sourceInfo": source}]
+
+    def set_model(self, asked):
+        wanted = (asked.get("provider"), asked.get("modelId"))
+        found = [m for m in self.models if (m["provider"], m["id"]) == wanted]
+        if not found:
+            return self.response(asked, error="Model not found: %s/%s" % wanted)
+        self.model = found[0]
+        self.response(asked, self.model)
+
+    def close(self):
+        """Its input has ended."""
+        self.aborted.set()
+        self.kill()
 
     def state(self):
         data = {"thinkingLevel": self.level, "isStreaming": self.running,
@@ -397,20 +418,13 @@ class Fake:
         elif kind == "get_available_models":
             self.response(asked, {"models": self.models})
         elif kind == "get_commands":
-            source = {"path": "fake", "source": "local", "scope": "user", "origin": "top-level"}
-            self.response(asked, {"commands": [{"name": "hello", "description": "Says hello",
-                                                "source": "extension", "sourceInfo": source}]})
+            self.response(asked, {"commands": self.commands()})
         elif kind == "get_session_stats":
             self.response(asked, self.stats())
         elif kind == "get_last_assistant_text":
             self.response(asked, self.last_text())
         elif kind == "set_model":
-            wanted = (asked.get("provider"), asked.get("modelId"))
-            found = [m for m in self.models if (m["provider"], m["id"]) == wanted]
-            if not found:
-                return self.response(asked, error="Model not found: %s/%s" % wanted)
-            self.model = found[0]
-            self.response(asked, self.model)
+            self.set_model(asked)
         elif kind == "set_thinking_level":
             level = asked.get("level") if asked.get("level") in LEVELS else "off"
             if level != self.level:
@@ -441,6 +455,10 @@ class Fake:
             self.response(asked, error=f"Unknown command: {kind}")
 
 
+class Scripted(Words, Fake):
+    """With the words of the screen tests, when fake.json says so."""
+
+
 def serve():
     args = sys.argv[1:]
     home = os.environ["PI_CODING_AGENT_DIR"]
@@ -456,13 +474,14 @@ def serve():
     if "dies" in script:
         sys.stderr.write(script["dies"] + "\n")
         sys.exit(1)
-    fake = Fake(home, script, Arguments(args))
+    fake = Scripted(home, script, Arguments(args))
     received = open(os.path.join(home, "fake-received.jsonl"), "a", encoding="utf-8")
 
     def keep(entry):
-        received.write(json.dumps(entry) + "\n")
+        received.write(json.dumps(placed(script, entry)) + "\n")
         received.flush()
 
+    fake.keep = keep
     keep({"args": args, "cwd": os.getcwd(), "env": sorted(os.environ)})
     for request in fake.script.get("openDialogs", []):
         fake.dialog(**request)
@@ -493,8 +512,7 @@ def serve():
             else:
                 lines.put(line)
     finally:
-        fake.aborted.set()
-        fake.kill()
+        fake.close()
 
 
 if __name__ == "__main__":

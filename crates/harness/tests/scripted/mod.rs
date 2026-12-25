@@ -254,6 +254,85 @@ impl Run {
     }
 }
 
+fn card(event: &Event) -> Option<&ChatRequest> {
+    match event {
+        Event::Item(ItemUpdate {
+            body: ChatItemBody::Request(card),
+            ..
+        }) => Some(card),
+        _ => None,
+    }
+}
+
+/// What lets a request go on: the first of its choices, or the first option of its first field.
+fn allowed(card: &ChatRequest) -> ChatAnswer {
+    match &card.ask {
+        ChatAsk::Question { fields, .. } if !fields.is_empty() => ChatAnswer::Fields {
+            fields: vec![FieldAnswer {
+                name: fields[0].name.clone(),
+                values: vec![fields[0].options[0].value.clone()],
+            }],
+        },
+        _ => ChatAnswer::Choice {
+            choice: card.answers[0],
+        },
+    }
+}
+
+/// Opens the tool, says the words of the screen tests, lets it go on with each, and compares the
+/// lines it says them in with the recorded ones.
+pub fn say_words(script: &str, family: Family, traces: &str) {
+    let sandbox = Sandbox::new();
+    let work = sandbox.path("work");
+    std::fs::write(
+        sandbox.path("agent").join("fake.json"),
+        r#"{"words": true}"#,
+    )
+    .expect("a script");
+    let say = r#"{"head": "머리", "tail": ["꼬리"], "every": 1}"#;
+    std::fs::write(work.join("say.json"), say).expect("what it says");
+    let open = Open {
+        generation: 1,
+        folder: work,
+        fresh: "a1111111-2222-4333-8444-555555555555".into(),
+        client: "0.0.0".into(),
+        ..Open::default()
+    };
+    let mut run = Run::start(script, family, &sandbox, open);
+    run.until(|event| matches!(event, Event::Opened { .. }));
+    for word in [
+        "run: echo hi",
+        "patch: a.txt",
+        "patch: a.txt",
+        "ask",
+        "slow: 0.4",
+        "compact",
+        "many: 2",
+        "say: say.json",
+        "fail: 망가졌습니다",
+        // Last: omp tells of its end in a turn of its own.
+        "stay: 30",
+    ] {
+        run.instruct(word, word);
+        loop {
+            let events = run.until(|event| ended(event) || card(event).is_some());
+            let Some(card) = events.iter().find_map(card) else {
+                break;
+            };
+            run.give(Input::Do(Command::Answer {
+                request: card.id.clone(),
+                answer: allowed(card),
+            }));
+        }
+    }
+    let mut seen: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for line in &run.heard {
+        seen.entry(kind(line)).or_default().extend(fields(line));
+    }
+    compare(&seen, traces, &[]);
+    assert_eq!(run.end(), Some(0));
+}
+
 pub fn ended(event: &Event) -> bool {
     matches!(event, Event::TurnEnded { .. })
 }

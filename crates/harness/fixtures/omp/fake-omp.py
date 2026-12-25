@@ -11,6 +11,7 @@ The text of an instruction picks what a run does: "run: <command>", "patch: <fil
 "back: <command>", "/jobs kill <id>", "serve: <command>", "slow: <seconds>",
 "fail: <400|500>", "retry: <text that waits behind it>", "compact", "/hello"; anything else
 is echoed.
+With `"words": true` in fake.json the words are those of the screen tests (see fake_words.py).
 
 What a run does with tools is in `fake_omp_tools.py`.
 
@@ -31,6 +32,7 @@ import uuid
 # The fixtures folder holds no compiled files.
 sys.dont_write_bytecode = True
 from fake_omp_tools import LIMIT, Aborted, Tools, block, stamp  # noqa: E402
+from fake_words import Words, placed  # noqa: E402
 
 VERSION = "omp/19.8.0"
 EFFORTS = ["minimal", "low", "medium", "high", "xhigh"]
@@ -201,7 +203,8 @@ class Fake(Tools):
         self.event("message_start", messageId=number,
                    message={**head, "content": [], "stopReason": "stop", "timestamp": stamp()})
         if stream:
-            stream()
+            # A stop changes how it ends.
+            fields.update(stream() or {})
         message = {**head, "stopReason": stop, "timestamp": stamp(), **fields}
         self.event("message_end", message=message, messageId=number)
         self.remember(message)
@@ -285,9 +288,11 @@ class Fake(Tools):
                     self.message("user", block(text), steering=True, attribution="user")
                 self.queued()
                 self.say(f"echo: {texts[-1]}")
-        except Aborted:
+        except Aborted as stopped:
             status = "aborted"
-            self.assistant([], "aborted", errorMessage="Interrupted by user")
+            # An answer that was cut has said it itself.
+            if not stopped.args:
+                self.assistant([], "aborted", errorMessage="Interrupted by user")
             self.turn_end("aborted")
         self.finish(asked, status, error)
 
@@ -366,6 +371,13 @@ class Fake(Tools):
                 job.kill()
                 job.done.wait(LIMIT)
 
+    def commands(self):
+        return [{"name": "jobs", "description": "Show background jobs", "source": "builtin"},
+                {"name": "hello", "description": "Says hello", "source": "extension"}]
+
+    def context(self):
+        return CONTEXT
+
     def state(self):
         data = {"thinkingLevel": "high" if self.level == "auto" else self.level,
                 "configuredThinkingLevel": self.level, "thinkingLevels": LEVELS,
@@ -377,7 +389,7 @@ class Fake(Tools):
                 "isSettled": not (self.running or self.jobs),
                 "queuedMessages": {"steering": self.waiting(), "followUp": [],
                                    "liveSteered": 0},
-                "messageCount": len(self.messages), "contextUsage": CONTEXT}
+                "messageCount": len(self.messages), "contextUsage": self.context()}
         if self.model:
             data["model"] = self.model
         return data
@@ -391,7 +403,7 @@ class Fake(Tools):
                 "totalMessages": len(roles),
                 "tokens": {"input": 1000 * said, "output": 40 * said, "reasoning": 0,
                            "cacheRead": 0, "cacheWrite": 0, "total": 1040 * said},
-                "cost": 0, "premiumRequests": 0, "contextUsage": CONTEXT}
+                "cost": 0, "premiumRequests": 0, "contextUsage": self.context()}
 
     def last_text(self):
         for message in reversed(self.messages):
@@ -449,6 +461,10 @@ class Fake(Tools):
         self.response(asked, result)
 
 
+class Scripted(Words, Fake):
+    """With the words of the screen tests, when fake.json says so."""
+
+
 def serve():
     args = sys.argv[1:]
     signal.signal(signal.SIGTERM, lambda *_: os._exit(143))
@@ -468,7 +484,7 @@ def serve():
     received = open(os.path.join(home, "fake-received.jsonl"), "a", encoding="utf-8")
 
     def keep(entry):
-        received.write(json.dumps(entry) + "\n")
+        received.write(json.dumps(placed(script, entry)) + "\n")
         received.flush()
 
     daemon = {name: value for name, value in os.environ.items() if name.startswith("OMP_DAEMON_")}
@@ -477,7 +493,8 @@ def serve():
         fail_start(script["dies"] + "\n")
     if not script.get("signedIn", True):
         fail_start(NO_MODEL)
-    fake = Fake(home, script, given)
+    fake = Scripted(home, script, given)
+    fake.record = keep
     if given.get("--mode") == "rpc-ui":
         fake.event("ready", protocolVersion=1, supportedProtocolVersions=[1, 2],
                    maxFrameBytes=1048576, maxReassembledFrameBytes=67108864,
@@ -493,9 +510,7 @@ def serve():
                 answer.get()
         if fake.held:
             fake.event("notice", level="warning", message=fake.held, source="session-persistence")
-        fake.event("available_commands_update", commands=[
-            {"name": "jobs", "description": "Show background jobs", "source": "builtin"},
-            {"name": "hello", "description": "Says hello", "source": "extension"}])
+        fake.event("available_commands_update", commands=fake.commands())
         while True:
             fake.take(lines.get())
 

@@ -406,3 +406,9 @@ fn a_refused_command_does_not_run() {
     assert_eq!(run.end(), Some(0));
     assert!(!sandbox.path("work").join("marker").exists());
 }
+
+/// What it does for one is in `words.rs`.
+#[test]
+fn the_words_are_said_in_the_lines_of_the_recorded_tool() {
+    say_words(FAKE, Family::Omp, "omp/19.8.0");
+}
