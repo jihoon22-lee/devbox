@@ -32,6 +32,10 @@ interface Props {
   onDeleted?(ids: string[]): void;
 }
 
+interface Question extends Props {
+  onRecheck(ids: string[]): void;
+}
+
 export const IN_BACKUPS = "앞서 만든 Devbox 백업에는 이 기록이 그대로 있습니다.";
 const CLEAN_FIRST = "작업 폴더와 브랜치를 앱에서 정리할 수 없습니다. 먼저 정리하는 것이 좋습니다.";
 const RUNS = "[실행]의 기록";
@@ -39,6 +43,7 @@ const WHY: Record<Exclude<KeptReason, "missing">, string> = {
   open: "아직 열려 있어 지우지 않았습니다.",
   ending: "도구를 끝내는 중입니다. 잠시 뒤 다시 하세요.",
   cleaning: "작업 폴더 정리가 끝나지 않았습니다.",
+  cleanupUnconfirmed: "작업 폴더 정리가 남아 지우지 않았습니다. 다시 확인해 주세요.",
 };
 /** What a question about a task that was deleted meanwhile, as in another window, is answered with. */
 const GONE = ["agents.task_deleted", "agents.not_found"];
@@ -55,6 +60,8 @@ interface Outcome {
   /** What is still to be deleted. */
   rest: string[];
   kept: KeptHistory[];
+  /** Only warnings visible at the original press may be repeated on a retry. */
+  confirmed: ReadonlySet<string>;
   /** Of `rest`, those that may be gone. */
   unsure: number;
   failure?: RpcError;
@@ -68,7 +75,7 @@ function useDelete(onDeleted: Props["onDeleted"], onDone: () => void) {
   const running = useRef(false);
   const [busy, setBusy] = useState<{ done: number; total: number }>();
   const [outcome, setOutcome] = useState<Outcome>();
-  const run = async (ids: string[]) => {
+  const run = async (ids: string[], confirmed: ReadonlySet<string>) => {
     if (running.current) return;
     running.current = true;
     const gone = new Set<string>();
@@ -87,7 +94,11 @@ function useDelete(onDeleted: Props["onDeleted"], onDone: () => void) {
       setBusy({ done: at, total: ids.length });
       const part = ids.slice(at, at + DELETED_AT_ONCE);
       try {
-        const answer = await remove.mutateAsync({ ids: part });
+        const confirmedCleanup = part.filter((id) => confirmed.has(id));
+        const answer = await remove.mutateAsync({
+          ids: part,
+          confirmedCleanup: confirmedCleanup.length ? confirmedCleanup : undefined,
+        });
         kept.push(...answer.kept.filter((each) => !isMissing(each)));
         took(
           answer.deleted,
@@ -107,7 +118,7 @@ function useDelete(onDeleted: Props["onDeleted"], onDone: () => void) {
     setBusy(undefined);
     const rest = ids.filter((id) => !gone.has(id));
     if (!rest.length) return onDone();
-    setOutcome((before) => ({ gone: (before?.gone ?? 0) + gone.size, rest, kept, unsure, failure }));
+    setOutcome((before) => ({ gone: (before?.gone ?? 0) + gone.size, rest, kept, confirmed, unsure, failure }));
   };
   return { busy, outcome, run };
 }
@@ -146,13 +157,16 @@ function Ask({
   items,
   onClose,
   onDeleted,
+  onRecheck,
+  confirmed,
   title,
   verb,
   waits,
   problem,
   warning,
   stays,
-}: Props & {
+}: Question & {
+  confirmed: string[];
   title: string;
   /** On the button, and while it is done. */
   verb: [string, string];
@@ -169,7 +183,9 @@ function Ask({
   const held = outcome ? undefined : waits;
   const leave = () => !busy && onClose();
   const press = () => {
-    if (!busy && !held) void run(outcome?.rest ?? items.map((item) => item.id));
+    if (busy || held) return;
+    if (outcome?.kept.some(({ reason }) => reason === "cleanupUnconfirmed")) return onRecheck(outcome.rest);
+    void run(outcome?.rest ?? items.map((item) => item.id), outcome?.confirmed ?? new Set(confirmed));
   };
   const progress = busy && `${verb[1]}${busy.total > 1 ? ` ${busy.done} / ${busy.total}` : ""}`;
   return (
@@ -230,7 +246,7 @@ function Ask({
   );
 }
 
-function AskOne({ item, ...rest }: Props & { item: Past }) {
+function AskOne({ item, ...rest }: Question & { item: Past }) {
   const { data, error, isFetchedAfterMount, refetch } = useRpcQuery("agents.past", { id: item.id }, { staleTime: 0 });
   const tool = inOneLine(toolLabel(useAgentSummary()?.profiles.data?.items, item.profile));
   const imported = isImported(item);
@@ -270,6 +286,7 @@ function AskOne({ item, ...rest }: Props & { item: Past }) {
   return (
     <Ask
       {...rest}
+      confirmed={cleanup ? [item.id] : []}
       title={`${imported ? "이 대화의 연결을 해제할까요?" : "이 기록을 지울까요?"} — ${inOneLine(item.title)}`}
       verb={imported ? ["연결 해제", "연결을 해제하는 중…"] : ["기록 지우기", "지우는 중…"]}
       waits={error ? "남는 것을 확인한 뒤에 지울 수 있습니다." : past ? undefined : "남는 것을 확인하는 중…"}
@@ -331,8 +348,8 @@ function useCleanups(items: Past[]) {
   return {
     total: ids.length,
     looked: ids.filter((id) => answers[id]).length,
-    left: having("left").length,
-    unread: unread.length,
+    left: having("left"),
+    unread: new Set(unread),
     again: () => {
       setAnswers((all) => Object.fromEntries(Object.entries(all).filter(([, answer]) => answer !== "unread")));
       setAsked(unread);
@@ -340,30 +357,39 @@ function useCleanups(items: Past[]) {
   };
 }
 
-function AskMany(props: Props) {
+function AskMany(props: Question) {
   const { total, looked, left, unread, again } = useCleanups(props.items);
   const known = looked === total;
+  const items = props.items.filter(({ id }) => !unread.has(id));
   return (
     <Ask
       {...props}
-      title={`${props.items.length}개의 기록을 지울까요?`}
-      verb={["기록 지우기", "지우는 중…"]}
-      waits={known ? undefined : `정리가 남은 작업을 확인하는 중… ${looked} / ${total}`}
+      items={items}
+      confirmed={left}
+      title={`${items.length}개의 기록을 지울까요?`}
+      verb={[known ? `기록 ${items.length}개 지우기` : "기록 지우기", "지우는 중…"]}
+      waits={
+        !known
+          ? `정리가 남은 작업을 확인하는 중… ${looked} / ${total}`
+          : !items.length
+            ? "작업 폴더 정리가 남았는지 다시 확인해 주세요."
+            : undefined
+      }
       warning={
         known &&
-        left > 0 && (
+        left.length > 0 && (
           <p className={agents.problem}>
-            작업 폴더 정리가 남은 작업이 {left}개 있습니다. 지우면 그 {CLEAN_FIRST}
+            작업 폴더 정리가 남은 작업이 {left.length}개 있습니다. 지우면 그 {CLEAN_FIRST}
           </p>
         )
       }
       problem={
         known &&
-        unread > 0 && (
+        unread.size > 0 && (
           <p role="alert">
-            {unread}개는 작업 폴더 정리가 남았는지 확인하지 못했습니다.{" "}
+            {unread.size}개는 작업 폴더 정리가 남았는지 확인하지 못했습니다. 이번에는 제외합니다.{" "}
             <Button size="sm" onClick={again}>
-              다시 시도
+              다시 확인
             </Button>
           </p>
         )
@@ -375,9 +401,17 @@ function AskMany(props: Props) {
 
 /** Asks, then deletes. `items` stay the ones that were asked about. */
 export function DeleteHistory(props: Props) {
-  const [items] = useState(props.items);
-  const [only] = items;
-  return items.length === 1 ? <AskOne {...props} items={items} item={only!} /> : <AskMany {...props} items={items} />;
+  const [{ items, round }, setQuestion] = useState({ items: props.items, round: 0 });
+  const onRecheck = (ids: string[]) => {
+    const rest = new Set(ids);
+    setQuestion({ items: items.filter(({ id }) => rest.has(id)), round: round + 1 });
+  };
+  const question = { ...props, items, onRecheck };
+  return items.length === 1 ? (
+    <AskOne key={round} {...question} item={items[0]!} />
+  ) : (
+    <AskMany key={round} {...question} />
+  );
 }
 
 /** Of a closed task. An open one has none. */

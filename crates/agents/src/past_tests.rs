@@ -346,7 +346,13 @@ async fn a_program_left_in_the_terminal_keeps_the_conversation_there() {
     // Without its record nothing would say that the program has the conversation.
     let delete = async || {
         let ids = vec!["a".into()];
-        let answer = f.svc.delete_history(DeleteHistory { ids }).await;
+        let answer = f
+            .svc
+            .delete_history(DeleteHistory {
+                ids,
+                confirmed_cleanup: vec![],
+            })
+            .await;
         answer.expect("an answer")
     };
     let kept = KeptHistory {

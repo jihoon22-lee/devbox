@@ -43,13 +43,18 @@ export function forget(ids: string[]): void {
  * Forgets what was deleted while this window did not hear of it. Only what the daemon says it deleted: a task it does
  * not know may be one of another Devbox.
  */
-async function askDeleted(client: RpcClient): Promise<void> {
+async function askDeleted(own: NonNullable<typeof session>): Promise<void> {
+  const { client } = own;
+  const connection = client.welcomeCount;
+  const deleted: string[] = [];
   const kept = [...new Set([...draftTasks(), ...placeTasks(), ...submitTasks(), ...seenTasks()])];
   try {
     for (let at = 0; at < kept.length; at += ASKED_AT_ONCE) {
       const { ids } = await client.call("agents.deleted", { ids: kept.slice(at, at + ASKED_AT_ONCE) });
-      if (ids.length && session?.client === client) forget(ids);
+      if (session !== own || client.state !== "ready" || client.welcomeCount !== connection) return;
+      deleted.push(...ids);
     }
+    if (deleted.length) forget(deleted);
   } catch {
     // All of it stays. The next connection asks again.
   }
@@ -70,7 +75,7 @@ export function useForget(): void {
       () => {
         // After a lost connection every query is read again anyway.
         if (!rpc.restoring) readAgain(qc);
-        void askDeleted(client);
+        void askDeleted(own);
       },
       { resyncOnSubscribe: true },
     );

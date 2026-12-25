@@ -138,6 +138,8 @@ impl AgentsService {
 }
 
 #[cfg(test)]
+mod consent_tests;
+#[cfg(test)]
 mod delete_tests;
 #[cfg(test)]
 mod index_tests;

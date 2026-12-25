@@ -16,6 +16,7 @@ import { ChatTab } from "../chat/ChatTab";
 import { requestHandled, useDueRequest } from "../chat/requested";
 import { TaskFilesProvider } from "../chat/taskFiles";
 import { forgetJump, useJump } from "../chat/useJumpTo";
+import { DeleteMenu } from "../history/DeleteHistory";
 import { useAgentsData } from "../hooks";
 import { type AgentTask, isChat, stateLabel, taskFolder, taskPlace, toolLabel } from "../model";
 import { useAgentsUi } from "../ui";
@@ -119,7 +120,13 @@ export function AgentDetail({
   if (!task) return <EmptyState title="에이전트 작업을 불러오는 중…" />;
   // A conversation can still be read.
   if (task.closedHow === "archived" && !talk)
-    return <EmptyState title="목록에서 정리한 작업입니다" body="작업 파일과 Git 브랜치를 보존했습니다." />;
+    return (
+      <EmptyState
+        title="목록에서 정리한 작업입니다"
+        body="작업 파일과 Git 브랜치를 보존했습니다."
+        action={<DeleteMenu task={task} />}
+      />
+    );
   // Asks the composer for the focus: the conversation's in its tab, or the one under the tabs.
   const instruct = () => {
     if (chat) setTab("chat");

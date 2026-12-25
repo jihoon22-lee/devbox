@@ -100,6 +100,7 @@ async fn only_the_app_searches_and_deletes_past_tasks() {
     let one = json!({"id":"past"});
     let days = json!({"days":30});
     let moves = json!({"id":"past","generation":1,"stopRunning":false});
+    let set = json!({"days":30,"expect":null,"count":0});
     for kind in [ClientKind::Cli, ClientKind::Mcp] {
         let other = bounded(Client::connect(&d.socket, kind, &d.instance))
             .await
@@ -112,7 +113,7 @@ async fn only_the_app_searches_and_deletes_past_tasks() {
             ("agents.history_delete", &ids),
             ("agents.deleted", &ids),
             ("agents.history_keep", &days),
-            ("agents.history_keep_set", &days),
+            ("agents.history_keep_set", &set),
         ] {
             let result = bounded(other.raw_call(method, params, None)).await;
             assert!(
@@ -153,7 +154,7 @@ async fn only_the_app_searches_and_deletes_past_tasks() {
     // Nobody else chose a time above.
     for (method, params, chosen) in [
         ("agents.history_keep", json!({}), Value::Null),
-        ("agents.history_keep_set", days, json!(30)),
+        ("agents.history_keep_set", set, json!(30)),
         ("agents.history_keep", json!({}), json!(30)),
     ] {
         let reply = renderer(&d, method, params).await;

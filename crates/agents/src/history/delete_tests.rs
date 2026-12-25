@@ -127,7 +127,10 @@ async fn look(f: &Fixture, id: &str) {
 
 pub(super) async fn delete(f: &Fixture, ids: &[&str]) -> DeletedHistory {
     let ids = ids.iter().map(|id| (*id).to_owned()).collect();
-    let asked = f.svc.delete_history(DeleteHistory { ids });
+    let asked = f.svc.delete_history(DeleteHistory {
+        ids,
+        confirmed_cleanup: vec![],
+    });
     soon(asked).await.expect("delete")
 }
 
@@ -504,7 +507,13 @@ async fn each_task_counts_once_and_every_window_is_told() {
     );
     let unknown = new_id();
     for ids in [vec![], (0..201).map(|_| new_id()).collect::<Vec<_>>()] {
-        let refused = f.svc.delete_history(DeleteHistory { ids }).await;
+        let refused = f
+            .svc
+            .delete_history(DeleteHistory {
+                ids,
+                confirmed_cleanup: vec![],
+            })
+            .await;
         assert!(matches!(
             refused,
             Err(Fail::Domain(AgentsError::InvalidInput))
@@ -553,7 +562,10 @@ async fn a_broken_task_does_not_stop_the_others() {
         .write(move |tx| tx.execute("UPDATE agents_tasks SET body='{' WHERE id=?1", [broken]));
     write.await.expect("break");
     let mut told = f.svc.hub.subscribe(AgentsHistoryDeletedTopic::NAME);
-    let asked = DeleteHistory { ids: ids.clone() };
+    let asked = DeleteHistory {
+        ids: ids.clone(),
+        confirmed_cleanup: vec![],
+    };
     let answer = f.svc.delete_history(asked).await;
     assert!(matches!(answer, Err(Fail::Internal(_))), "{answer:?}");
     let asked = GetDeleted { ids: ids.clone() };

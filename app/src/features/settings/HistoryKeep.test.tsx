@@ -69,7 +69,10 @@ test("a_shorter_time_shows_the_number_first", async () => {
   fireEvent.click(confirm());
   fireEvent.click(confirm());
   await asked(1, SET);
-  expect(wire.request(SET)).toMatchObject({ params: { days: 30 }, clientRequestId: expect.any(String) });
+  expect(wire.request(SET)).toMatchObject({
+    params: { days: 30, expect: null, count: 12 },
+    clientRequestId: expect.any(String),
+  });
   await reply(SET, keep(30, 12, 3));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(shown()).toBe("30일");
@@ -124,14 +127,14 @@ test("a_longer_time_asks_nothing", async () => {
   expect(section().getByRole("status")).toHaveTextContent("보관 기간을 바꾸는 중…");
   await reply(GET, keep(30, 7));
   await asked(1, SET);
-  expect(wire.request(SET).params).toEqual({ days: 90 });
+  expect(wire.request(SET).params).toEqual({ days: 90, expect: 30 });
   // Pressed while it is on its way: not another one.
   await choose("180일");
   await reply(SET, keep(90, 1));
   await waitFor(() => expect(shown()).toBe("90일"));
   await choose("직접 지울 때까지");
   await asked(2, SET);
-  expect(wire.request(SET, -1).params).toEqual({ days: null });
+  expect(wire.request(SET, -1).params).toEqual({ days: null, expect: 90 });
   await reply(SET, keep(null));
   await waitFor(() => expect(shown()).toBe("직접 지울 때까지"));
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -147,6 +150,42 @@ test("a time that is not longer any more is not taken without a question", async
   expect(shown()).toBe("직접 지울 때까지");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(wire.requests(SET)).toHaveLength(0);
+});
+
+test("a change after the last read rejects an apparent extension", async () => {
+  const { wire, asked, reply } = await mount(30);
+  await choose("90일");
+  await asked(2);
+  await reply(GET, keep(30));
+  await asked(1, SET);
+  await act(async () =>
+    wire.deliver({ type: "response", id: wire.request(SET).id, error: { code: "agents.state_changed" } }),
+  );
+  await asked(3);
+  await reply(GET, keep(null));
+  await waitFor(() => expect(shown()).toBe("직접 지울 때까지"));
+  expect(await section().findByText(/다른 창에서 보관 기간을 바꿨습니다/)).toBeInTheDocument();
+  expect(wire.requests(SET)).toHaveLength(1);
+});
+
+test("a higher count asks again with the new numbers", async () => {
+  const { wire, asked, reply } = await mount(180);
+  await choose("30일");
+  await asked(2);
+  await reply(GET, keep(180, 2, 2));
+  await dialog().findByText(/기록 2개를 지우고/);
+  fireEvent.click(confirm());
+  await asked(1, SET);
+  await reply(SET, keep(180, 3, 1));
+  expect(await dialog().findByText(/기록 3개를 지우고/)).toBeInTheDocument();
+  expect(dialog().getByText(/브랜치가 남은 1개/)).toBeInTheDocument();
+  expect(shown()).toBe("180일");
+  expect(wire.requests(SET)).toHaveLength(1);
+  fireEvent.click(confirm());
+  await asked(2, SET);
+  expect(wire.request(SET, -1).params).toEqual({ days: 30, expect: 180, count: 3 });
+  await reply(SET, keep(30, 3, 1));
+  await waitFor(() => expect(shown()).toBe("30일"));
 });
 
 test("the choice of another window that was faster is shown", async () => {

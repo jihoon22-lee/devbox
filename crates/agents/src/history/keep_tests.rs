@@ -27,9 +27,14 @@ async fn keep(f: &Fixture, days: Option<u32>) -> HistoryKeep {
 }
 
 async fn choose(f: &Fixture, days: Option<u32>) -> HistoryKeep {
-    soon(f.svc.set_history_keep(SetKeep { days }))
-        .await
-        .expect("choose")
+    let preview = keep(f, days).await;
+    soon(f.svc.set_history_keep(SetKeep {
+        days,
+        expect: preview.days,
+        count: Some(preview.count),
+    }))
+    .await
+    .expect("choose")
 }
 
 fn kept(days: Option<u32>, count: u32, skipped: u32) -> HistoryKeep {
@@ -371,9 +376,17 @@ async fn a_longer_time_is_stored_before_it_is_counted() {
         written.await.expect("sql");
     };
     for (days, stored) in [(30, 90), (180, 180), (90, 180)] {
+        let expect = keep(&f, None).await.days;
         write("ALTER TABLE agents_tasks RENAME TO away").await;
         let days = Some(days);
-        let answer = f.svc.set_history_keep(SetKeep { days }).await;
+        let answer = f
+            .svc
+            .set_history_keep(SetKeep {
+                days,
+                expect,
+                count: Some(0),
+            })
+            .await;
         assert!(answer.is_err(), "it cannot be counted: {answer:?}");
         write("ALTER TABLE away RENAME TO agents_tasks").await;
         assert_eq!(keep(&f, None).await.days, Some(stored), "{days:?}");
@@ -420,9 +433,17 @@ async fn the_choice_that_came_last_stays() {
         // Git waits until somebody writes to it.
         let refs = repo.join(".git/packed-refs");
         mkfifo(&refs, Mode::S_IRUSR | Mode::S_IWUSR).expect("owned FIFO");
+        let expect = before.last().copied().flatten();
         let set = |days| {
             let svc = f.svc.clone();
-            tokio::spawn(async move { svc.set_history_keep(SetKeep { days }).await })
+            tokio::spawn(async move {
+                svc.set_history_keep(SetKeep {
+                    days,
+                    expect,
+                    count: Some(1),
+                })
+                .await
+            })
         };
         let first = set(Some(30));
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -438,10 +459,13 @@ async fn the_choice_that_came_last_stays() {
         let _open = open.expect("owned FIFO");
 
         let said = format!("{before:?} {last:?}");
-        for answer in [second, first] {
-            let answer = soon(answer).await.expect("run").expect("choose");
-            assert_eq!(answer, kept(last, 0, 0), "{said}");
-        }
+        let answer = soon(second).await.expect("run").expect("choose");
+        assert_eq!(answer, kept(last, 0, 0), "{said}");
+        let stale = soon(first).await.expect("run");
+        assert!(
+            matches!(stale, Err(Fail::Domain(AgentsError::StateChanged { .. }))),
+            "{said}: {stale:?}"
+        );
         assert_eq!(keep(&f, None).await.days, last, "{said}");
         hourly(&f, now).await;
         assert_eq!(left(&f).await.len(), 1, "{said}");
@@ -481,7 +505,13 @@ async fn only_what_is_offered_can_be_chosen() {
         let days = Some(days);
         for refused in [
             f.svc.history_keep(GetKeep { days }).await,
-            f.svc.set_history_keep(SetKeep { days }).await,
+            f.svc
+                .set_history_keep(SetKeep {
+                    days,
+                    expect: Some(180),
+                    count: Some(0),
+                })
+                .await,
         ] {
             assert!(matches!(
                 refused,

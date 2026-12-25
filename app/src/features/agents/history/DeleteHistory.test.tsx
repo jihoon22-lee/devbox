@@ -199,19 +199,72 @@ test("of several, those with a cleanup left are counted first", async () => {
   expect(stays()).toEqual(["작업 폴더", "브랜치", "도구가 가진 대화 기록", RUNS]);
   // One that could not be read is said, and read again on request.
   expect(within(dialog()).getByRole("alert")).toHaveTextContent("1개는 작업 폴더 정리가 남았는지 확인하지 못했습니다.");
-  fireEvent.click(button("다시 시도"));
+  expect(locked("기록 5개 지우기")).toBe(false);
+  fireEvent.click(button("다시 확인"));
   await waitFor(() => expect(asked()).toEqual(["1", "2", "5", "6", "6"]));
   await answer(4, { result: linked({ cleanup: true }) });
   expect(within(dialog()).getByText(/^작업 폴더 정리가 남은 작업이 2개 있습니다\./)).toBeInTheDocument();
   expect(within(dialog()).queryByRole("alert")).toBeNull();
-  expect(locked("기록 지우기")).toBe(false);
+  expect(locked("기록 6개 지우기")).toBe(false);
+  fireEvent.click(button("기록 6개 지우기"));
+  await waitFor(() => expect(wire.requests("agents.history_delete")).toHaveLength(1));
+  expect(wire.request("agents.history_delete").params).toMatchObject({ confirmedCleanup: ["1", "6"] });
+});
+
+test("pressing delete leaves out unread checks and sends only the warnings shown", async () => {
+  const { wire, sent, onDeleted } = await ask([
+    entry("a", { location: "worktree" }),
+    entry("b", { location: "worktree" }),
+    entry("c"),
+  ]);
+  await act(async () =>
+    wire.deliver({ type: "response", id: wire.request("agents.past").id, result: linked({ cleanup: true }) }),
+  );
+  await act(async () => wire.fail("agents.past"));
+  const send = within(dialog()).getByRole("button", { name: /기록.*지우기/ });
+  fireEvent.click(send);
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  expect(sent()[0]!.params).toEqual({ ids: ["a", "c"], confirmedCleanup: ["a"] });
+  await act(async () => wire.reply("agents.history_delete", { deleted: ["a", "c"], kept: [] }));
+  await waitFor(() => expect(onDeleted).toHaveBeenCalledWith(["a", "c"]));
+});
+
+test("all unread leaves nothing to delete until checked again", async () => {
+  const { wire, sent } = await ask([entry("a", { location: "worktree" }), entry("b", { location: "worktree" })]);
+  for (const request of wire.requests("agents.past")) {
+    await act(async () => wire.deliver({ type: "response", id: request.id, error: { code: "internal" } }));
+  }
+  expect(within(dialog()).getByRole("alert")).toHaveTextContent(/2개는.*제외/);
+  expect(locked("기록 0개 지우기")).toBe(true);
+  fireEvent.click(button("기록 0개 지우기"));
+  expect(sent()).toHaveLength(0);
+});
+
+test("a newly available cleanup needs a warning before retry", async () => {
+  const { wire, sent } = await ask([entry("a", { location: "worktree" })]);
+  await act(async () => wire.reply("agents.past", linked()));
+  await waitFor(() => expect(locked("기록 지우기")).toBe(false));
+  fireEvent.click(button("기록 지우기"));
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  await act(async () =>
+    wire.reply("agents.history_delete", { deleted: [], kept: [{ id: "a", reason: "cleanupUnconfirmed" }] }),
+  );
+  await within(dialog()).findByText(/작업 폴더 정리가 남아/);
+  fireEvent.click(button("다시 시도"));
+  await waitFor(() => expect(wire.requests("agents.past")).toHaveLength(2));
+  await act(async () => wire.reply("agents.past", linked({ cleanup: true })));
+  await within(dialog()).findByText(LEFT);
+  expect(sent()).toHaveLength(1);
+  fireEvent.click(button("기록 지우기"));
+  await waitFor(() => expect(sent()).toHaveLength(2));
+  expect(sent()[1]!.params).toEqual({ ids: ["a"], confirmedCleanup: ["a"] });
 });
 
 test("why some stayed is said with their number, and only what is deleted loses its draft", async () => {
   const ids = ["gone", "o1", "o2", "e", "c", "m"];
   for (const id of ids) useDrafts.getState().set(id, `${id} 글`);
   const { wire, onClose, onDeleted, sent } = await ask(ids.map((id) => entry(id)));
-  fireEvent.click(button("기록 지우기"));
+  fireEvent.click(button("기록 6개 지우기"));
   await waitFor(() => expect(sent()).toHaveLength(1));
   await act(async () =>
     wire.reply("agents.history_delete", {
@@ -264,7 +317,7 @@ test("many_are_sent_in_parts", async () => {
   expect(bar.getByText("450개 선택")).toBeInTheDocument();
   await userEvent.click(bar.getByRole("button", { name: "기록 지우기" }));
   expect(dialog()).toHaveAccessibleName("450개의 기록을 지울까요?");
-  await userEvent.click(button("기록 지우기"));
+  await userEvent.click(button("기록 450개 지우기"));
   await waitFor(() => expect(sent()).toHaveLength(1));
   expect(within(dialog()).getByRole("status")).toHaveTextContent("지우는 중… 0 / 450");
   await act(async () => wire.reply("agents.history_delete", { deleted: ids(0, 200), kept: [] }));
@@ -285,7 +338,7 @@ test("many_are_sent_in_parts", async () => {
   expect(check("지난 작업 r200").checked).toBe(true);
   // The next try is sent in the same way.
   await userEvent.click(bar.getByRole("button", { name: "기록 지우기" }));
-  await userEvent.click(button("기록 지우기"));
+  await userEvent.click(button("기록 250개 지우기"));
   await waitFor(() => expect(sent()).toHaveLength(3));
   await act(async () => wire.reply("agents.history_delete", { deleted: ids(200, 400), kept: [] }));
   await waitFor(() => expect(sent()).toHaveLength(4));
@@ -302,7 +355,7 @@ test("many_are_sent_in_parts", async () => {
 
 test("what may be gone after a lost answer is not said to be there", async () => {
   const { wire, sent, onClose } = await ask([entry("1"), entry("2"), entry("3")]);
-  fireEvent.click(button("기록 지우기"));
+  fireEvent.click(button("기록 3개 지우기"));
   await waitFor(() => expect(sent()).toHaveLength(1));
   await act(async () => wire.close());
   const said = within(dialog());
@@ -364,7 +417,8 @@ test("a deletion does not disturb a word that is being composed", async () => {
 const openTask = async (each: AgentTask) => {
   const { wire } = await renderAgents([], { gets: [each] });
   await act(async () => void openTarget({ kind: "agent", id: each.id }));
-  await screen.findByRole("article", { name: "에이전트 작업 상세" });
+  if (each.closedHow === "archived") await screen.findByText("목록에서 정리한 작업입니다");
+  else await screen.findByRole("article", { name: "에이전트 작업 상세" });
   await settle();
   return wire;
 };
@@ -390,6 +444,7 @@ test.each([
 test.each([
   ["a conversation", { ...chatTask("c", "closed"), closedHow: "ended" as const }, "기록 지우기"],
   ["a terminal", { ...task("c", "closed"), closedHow: "ended" as const }, "기록 지우기"],
+  ["an archived terminal", { ...task("c", "closed"), closedHow: "archived" as const }, "기록 지우기"],
   ["one that went on in a terminal", { ...task("c", "closed"), wasChat: true }, "기록 지우기"],
   ["an imported one", { ...chatTask("c", "closed"), closedHow: "imported" as never }, "연결 해제"],
 ])("a closed task can be deleted in its tab: %s", async (_, each, label) => {

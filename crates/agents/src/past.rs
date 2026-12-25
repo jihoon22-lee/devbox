@@ -474,14 +474,18 @@ impl AgentsService {
             }
             _ => None,
         };
-        // The app offers those of the tasks that ended in it alone.
-        let offered =
-            task.state == AgentState::Closed && task.closed_how != Some(CloseHow::Archived);
         PastLeaves {
             folder,
             branch,
             record,
-            cleanup: offered && self.owned_worktree(task).await.is_ok(),
+            cleanup: self.cleanup_available(task).await,
         }
+    }
+
+    /// The same question before confirmation and under the deletion lock.
+    pub(crate) async fn cleanup_available(&self, task: &AgentTask) -> bool {
+        task.state == AgentState::Closed
+            && task.closed_how != Some(CloseHow::Archived)
+            && self.owned_worktree(task).await.is_ok()
     }
 }

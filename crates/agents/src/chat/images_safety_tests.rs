@@ -30,7 +30,13 @@ async fn a_late_piece_does_not_bring_a_deleted_task_back() {
 
     let writing = f.svc.chats.images.lock().await;
     let (svc, ids) = (f.svc.clone(), vec![task.clone()]);
-    let deletion = tokio::spawn(async move { svc.delete_history(DeleteHistory { ids }).await });
+    let deletion = tokio::spawn(async move {
+        svc.delete_history(DeleteHistory {
+            ids,
+            confirmed_cleanup: vec![],
+        })
+        .await
+    });
     let soon = Duration::from_secs(30);
     let gone = tokio::time::timeout(soon, async {
         while !rows(&f, &task).await.is_empty() {

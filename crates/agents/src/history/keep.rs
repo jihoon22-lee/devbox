@@ -61,6 +61,13 @@ pub struct HistoryKeep {
 pub struct SetKeep {
     /// 30, 90 or 180. `None`: until the user deletes them.
     pub days: Option<u32>,
+    // The choice shown in this window. An explicit null means manual deletion.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub expect: Option<u32>,
+    // How many deletions the window confirmed. Required for a shorter time.
+    #[serde(default)]
+    #[ts(optional)]
+    pub count: Option<u32>,
 }
 
 /// The row of `agents_keep` as it is: the days, and when the daily deletion was last done for
@@ -189,31 +196,50 @@ impl AgentsService {
     /// Deletes nothing yet: the next hour does, for the new choice. The answer tells the choice
     /// that is stored then.
     pub async fn set_history_keep(&self, p: SetKeep) -> Result<HistoryKeep> {
-        offered(p.days)?;
-        let days = p.days;
+        let SetKeep {
+            days,
+            expect,
+            count,
+        } = p;
+        offered(days)?;
         let before = self.stored_choice().await?;
-        let kept_for = |days: Option<u32>| days.unwrap_or(u32::MAX);
-        if kept_for(days) >= kept_for(before.chosen().map(|before| before.days)) {
-            // Counting can take long, and a run goes on for the old choice until then.
-            let write = self.db.write(move |tx| Chosen::store(tx, days)).await;
-            write.internal("choose how long past tasks are kept")?;
-            return self.count_old(days, days).await;
-        }
-        // Nothing is chosen that deletes more than could be said.
-        let keep = self.count_old(days, days).await?;
+        let shorter = days.unwrap_or(u32::MAX) < expect.unwrap_or(u32::MAX);
+        // Count before shortening. Store an extension first so the old rule stops immediately.
+        let preview = if shorter && before.chosen().map(|choice| choice.days) == expect {
+            let confirmed = count.ok_or(AgentsError::InvalidInput)?;
+            let now = self.count_old(expect, days).await?;
+            Some((now, confirmed))
+        } else {
+            None
+        };
         let write = self.db.write_checked(move |tx| {
-            // What the user, or another window, chose since then counts.
-            if Stored::read(tx)? != before {
-                return Ok(Err(()));
+            let current = Stored::read(tx)?;
+            // Also catch a choice of the same number of days while Git was counting.
+            if current != before || current.chosen().map(|choice| choice.days) != expect {
+                return Ok(Err(None));
             }
-            Chosen::store(tx, days).map(Ok)
+            if let Some((now, confirmed)) = &preview
+                && now.count > *confirmed
+            {
+                return Ok(Err(Some(now.clone())));
+            }
+            Chosen::store(tx, days)?;
+            Ok(Ok(preview.map(|(now, _)| HistoryKeep { days, ..now })))
         });
         match write
             .await
             .internal("choose how long past tasks are kept")?
         {
-            Ok(_) => Ok(keep),
-            Err(()) => self.history_keep(GetKeep::default()).await,
+            Ok((Some(chosen), _)) => Ok(chosen),
+            Ok((None, _)) => self.count_old(days, days).await,
+            Err(Some(again)) => Ok(again),
+            // The shared state_changed error has no Git comparison for this choice.
+            Err(None) => Err(AgentsError::StateChanged {
+                head: String::new(),
+                base: String::new(),
+                unmerged: 0,
+            }
+            .into()),
         }
     }
 
@@ -246,7 +272,7 @@ impl AgentsService {
                     };
                     // Whether a terminal still runs is asked when it is deleted.
                     let goes =
-                        is_old(&task, limit_ms) && blocked(tx, &task, false, false)?.is_none();
+                        is_old(&task, limit_ms) && blocked(tx, &task, false, false, false)?.is_none();
                     Ok(goes.then_some(Left {
                         id: task.id,
                         folder: task.worktree_path,
@@ -363,7 +389,7 @@ impl AgentsService {
                     (!is_old(task, limit_ms)).then_some(Spared::Kept)
                 })
             };
-            match self.delete_unless(&id, spared).await {
+            match self.delete_unless(&id, false, spared).await {
                 Ok(Ok(())) => deleted.push(id),
                 Ok(Err(Spared::Kept)) => {}
                 Ok(Err(Spared::ChosenAnew)) => break,

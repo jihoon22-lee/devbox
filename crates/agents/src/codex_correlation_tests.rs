@@ -216,7 +216,13 @@ async fn a_deleted_neighbour_does_not_give_away_its_conversation() {
     assert!(f.svc.refresh_binding(&task, false).await.is_err());
 
     let ids = vec![id.clone()];
-    let answer = f.svc.delete_history(crate::DeleteHistory { ids }).await;
+    let answer = f
+        .svc
+        .delete_history(crate::DeleteHistory {
+            ids,
+            confirmed_cleanup: vec![],
+        })
+        .await;
     assert_eq!(answer.expect("deleted").deleted, [id]);
     let found = f.svc.refresh_binding(&task, false).await;
     assert!(found.is_err(), "{found:?}");

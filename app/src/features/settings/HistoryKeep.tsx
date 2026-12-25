@@ -28,7 +28,7 @@ function AskShorter({
   busy: boolean;
   /** Why it was not changed. */
   problem?: RpcError;
-  onConfirm(): void;
+  onConfirm(count: number): void;
   onClose(): void;
 }) {
   const id = useId();
@@ -59,7 +59,7 @@ function AskShorter({
             aria-disabled={busy || !!waits || undefined}
             aria-describedby={waits ? `${id}-waits` : undefined}
             onKeyDown={ignoreHeld}
-            onClick={() => !busy && !waits && onConfirm()}
+            onClick={() => !busy && counted && onConfirm(counted.count)}
           >
             {busy ? "바꾸는 중…" : "보관 기간 바꾸기"}
           </Button>
@@ -71,7 +71,7 @@ function AskShorter({
       </p>
       {counted && (
         <>
-          <p>
+          <p aria-live="polite">
             끝난 지 {days}일이 지난 기록 {counted.count}개를 지우고, 앞으로 매일 확인해 지웁니다. 되돌릴 수 없습니다.
           </p>
           {counted.skipped > 0 && <p>작업 폴더나 브랜치가 남은 {counted.skipped}개는 지우지 않습니다.</p>}
@@ -101,7 +101,7 @@ export function HistoryKeep() {
   const store = useRpcMutation("agents.history_keep_set");
   const changing = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [asked, setAsked] = useState<number>();
+  const [asked, setAsked] = useState<{ days: number; expect: Days }>();
   const [problem, setProblem] = useState<RpcError>();
   const [notice, setNotice] = useState("");
   /** One change after the other. */
@@ -115,33 +115,41 @@ export function HistoryKeep() {
     changing.current = false;
     setBusy(false);
   };
-  const set = async (days: Days) => {
+  const set = async (days: Days, expect: Days, count?: number) => {
     try {
-      const now = await store.mutateAsync({ days });
+      const now = await store.mutateAsync({ days, expect, count });
+      if (now.days === expect && count !== undefined && now.count > count) {
+        // The rule is unchanged. These are the new numbers for the proposed days only.
+        qc.setQueryData(["agents.history_keep", { days }], now);
+        return;
+      }
       qc.setQueryData(["agents.history_keep", {}], now);
       if (now.days !== days) setNotice(CHANGED);
     } catch (error) {
       // A longer time is stored before its tasks are counted.
       const now = await keep.refetch();
-      if (now.error || now.data?.days !== days) return setProblem(asRpcError(error));
+      const failure = asRpcError(error);
+      if (failure.code === "agents.state_changed") setNotice(CHANGED);
+      else if (now.error || now.data?.days !== days) return setProblem(failure);
     }
     setAsked(undefined);
   };
   const choose = (days: Days) => {
     if (!keep.data || days === keep.data.days || changing.current) return;
-    if (days !== null && isShorter(days, keep.data.days)) {
+    const expect = keep.data.days;
+    if (days !== null && isShorter(days, expect)) {
       setProblem(undefined);
       setNotice("");
-      return setAsked(days);
+      return setAsked({ days, expect });
     }
     void once(async () => {
       if (days !== null) {
         // The time that is longer than what is seen here may be shorter than what another window chose.
         const { data, error } = await keep.refetch();
         if (error || !data) return;
-        if (isShorter(days, data.days)) return setNotice(CHANGED);
+        if (data.days !== expect) return setNotice(CHANGED);
       }
-      await set(days);
+      await set(days, expect);
     });
   };
   const failed = keep.error ?? (asked === undefined ? problem : undefined);
@@ -188,10 +196,10 @@ export function HistoryKeep() {
       {keep.error && <Button onClick={() => void keep.refetch()}>다시 시도</Button>}
       {asked !== undefined && (
         <AskShorter
-          days={asked}
+          days={asked.days}
           busy={busy}
           problem={problem}
-          onConfirm={() => void once(() => set(asked))}
+          onConfirm={(count) => void once(() => set(asked.days, asked.expect, count))}
           onClose={() => {
             setAsked(undefined);
             setProblem(undefined);

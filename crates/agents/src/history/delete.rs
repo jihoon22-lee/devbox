@@ -36,6 +36,10 @@ const ASKED_AT_ONCE: usize = 500;
 pub struct DeleteHistory {
     /// 1 to 200 tasks. One that is named twice counts once.
     pub ids: Vec<String>,
+    // Of those tasks, the ones whose cleanup warning was shown before confirmation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub confirmed_cleanup: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -62,6 +66,8 @@ pub enum KeptReason {
     Ending,
     /// Its work folder is there because cleaning it up failed.
     Cleaning,
+    /// Its work folder can still be cleaned up, and the user has not been told.
+    CleanupUnconfirmed,
     /// There is no such task.
     Missing,
 }
@@ -87,6 +93,7 @@ pub(crate) fn blocked(
     task: &AgentTask,
     folder_left: bool,
     runs: bool,
+    cleanup_unconfirmed: bool,
 ) -> rusqlite::Result<Option<KeptReason>> {
     let tool = task.chat.as_ref().map(|chat| chat.process);
     Ok(if task.state != AgentState::Closed {
@@ -95,6 +102,8 @@ pub(crate) fn blocked(
         Some(KeptReason::Ending)
     } else if folder_left && task.cleanup_error.is_some() {
         Some(KeptReason::Cleaning)
+    } else if cleanup_unconfirmed {
+        Some(KeptReason::CleanupUnconfirmed)
     } else {
         None
     })
@@ -168,8 +177,9 @@ impl AgentsService {
             kept: vec![],
         };
         let mut failure = None;
+        let confirmed: HashSet<_> = p.confirmed_cleanup.into_iter().collect();
         for id in distinct(p.ids, DELETED_AT_ONCE)? {
-            match self.delete_one(&id).await {
+            match self.delete_one(&id, confirmed.contains(&id)).await {
                 Ok(Ok(())) => answer.deleted.push(id),
                 Ok(Err(reason)) => answer.kept.push(KeptHistory { id, reason }),
                 // One that cannot be read must not keep the others.
@@ -208,8 +218,13 @@ impl AgentsService {
 
     /// Deletes the record of one closed task, or says why it stays. One that was deleted before
     /// is deleted. The caller tells the windows.
-    pub(crate) async fn delete_one(&self, id: &str) -> Result<std::result::Result<(), KeptReason>> {
-        self.delete_unless(id, |_, _| Ok(None)).await
+    pub(crate) async fn delete_one(
+        &self,
+        id: &str,
+        confirmed_cleanup: bool,
+    ) -> Result<std::result::Result<(), KeptReason>> {
+        self.delete_unless(id, confirmed_cleanup, |_, _| Ok(None))
+            .await
     }
 
     /// The same, but the caller may have a reason of its own to keep the task. It is asked for in
@@ -217,6 +232,7 @@ impl AgentsService {
     pub(super) async fn delete_unless<R: From<KeptReason> + Send + 'static>(
         &self,
         id: &str,
+        confirmed_cleanup: bool,
         kept: impl FnOnce(&Transaction<'_>, &AgentTask) -> rusqlite::Result<Option<R>> + Send + 'static,
     ) -> Result<std::result::Result<(), R>> {
         // Not while its folder is cleaned up, it is reviewed or closed.
@@ -233,6 +249,12 @@ impl AgentsService {
             }
             _ => false,
         };
+        let cleanup_unconfirmed = match &task {
+            Some(task) if !confirmed_cleanup && task.worktree_path.is_some() => {
+                self.cleanup_available(task).await
+            }
+            _ => false,
+        };
         let folder_left = match task.and_then(|task| task.worktree_path) {
             Some(path) => !is_gone(tokio::fs::symlink_metadata(path).await),
             None => false,
@@ -246,7 +268,7 @@ impl AgentsService {
                         let before = store::is_deleted(tx, &asked)?;
                         return Ok(Err((!before).then_some(KeptReason::Missing.into())));
                     };
-                    let reason = match blocked(tx, &task, folder_left, runs)? {
+                    let reason = match blocked(tx, &task, folder_left, runs, cleanup_unconfirmed)? {
                         Some(reason) => Some(reason.into()),
                         None => kept(tx, &task)?,
                     };

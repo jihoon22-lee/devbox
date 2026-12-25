@@ -153,8 +153,50 @@ test("asks for 500 at once, and for nothing when nothing is held", async () => {
   await asked(2);
   const sizes = wire.requests("agents.deleted").map(({ params }) => (params as { ids: string[] }).ids.length);
   expect(sizes).toEqual([500, 1]);
+  expect(JSON.parse(stored("devbox.agentDrafts")).state.text).toHaveProperty("t3");
+  await act(async () => wire.reply("agents.deleted", { ids: [] }));
   expect(JSON.parse(stored("devbox.agentDrafts")).state.text).not.toHaveProperty("t3");
   expect(Object.keys(JSON.parse(stored("devbox.agentDrafts")).state.text)).toHaveLength(500);
+});
+
+test("a failed second batch leaves all 501 drafts alone", async () => {
+  const text = Object.fromEntries(Array.from({ length: 501 }, (_, i) => [`t${i}`, "글"]));
+  const before = JSON.stringify({ state: { text, marks: {} }, version: 0 });
+  localStorage.setItem("devbox.agentDrafts", before);
+  const { wire, asked } = mount();
+  await asked(1);
+  await act(async () => wire.reply("agents.deleted", { ids: ["t3"] }));
+  await asked(2);
+  await act(async () => wire.fail("agents.deleted"));
+  expect(JSON.parse(stored("devbox.agentDrafts")).state.text).toHaveProperty("t3");
+  expect(stored("devbox.agentDrafts")).toBe(before);
+});
+
+test("a reconnect answer from a connection that just closed is ignored", async () => {
+  keep("just-closed");
+  const { wire, asked } = mount();
+  await asked(1);
+  await act(async () => {
+    wire.reply("agents.deleted", { ids: ["just-closed"] });
+    wire.close();
+  });
+  expectKept("just-closed");
+});
+
+test("forgetting keeps the latest marks from another window", () => {
+  const old = `sha256:${"0".repeat(64)}`;
+  const fresh = `sha256:${"1".repeat(64)}`;
+  useSeen.getState().mark("gone", "a", old);
+  useSeen.getState().mark("other", "b", old);
+  const saved = JSON.parse(stored("devbox.agentSeen"));
+  saved.state.entries[JSON.stringify(["other", "b"])] = fresh;
+  saved.state.entries[JSON.stringify(["new", "c"])] = fresh;
+  saved.state.entries.invalid = fresh;
+  localStorage.setItem("devbox.agentSeen", JSON.stringify(saved));
+  forget(["gone"]);
+  const remaining = { [JSON.stringify(["other", "b"])]: fresh, [JSON.stringify(["new", "c"])]: fresh };
+  expect(JSON.parse(stored("devbox.agentSeen")).state.entries).toEqual(remaining);
+  expect(useSeen.getState().entries).toEqual(remaining);
 });
 
 test("what is written in another task is not touched", async () => {
