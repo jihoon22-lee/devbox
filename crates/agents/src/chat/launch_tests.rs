@@ -350,6 +350,7 @@ fn a_command_no_conversation_can_be_opened_with_says_why() {
     assert_eq!(unusable(Family::Pi, "./pi"), None);
     let elsewhere = unusable(Family::Pi, "cd ~/src && pi").expect("a reason");
     assert!(elsewhere.contains("다른 폴더"), "{elsewhere}");
+    assert_eq!(why("cd /srv/x && omp"), Some(elsewhere));
     assert_eq!(unusable(Family::Claude, "cd ~/src && claude"), None);
 }
 

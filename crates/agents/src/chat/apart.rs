@@ -14,22 +14,22 @@ use std::{
 };
 
 pub(super) const MISPLACED: &str = "이 명령은 시작한 폴더에 따라 달라져서 omp 대화에는 쓸 수 없습니다. 설정에서 전체 경로로 적어 주세요.";
-pub(super) const ELSEWHERE: &str = "이 명령은 Pi를 다른 폴더에서 시작해서 대화에는 쓸 수 없습니다. 설정에서 폴더를 옮기는 부분(cd 등)을 빼고, 대화할 폴더는 시작할 때 고르세요.";
+pub(super) const ELSEWHERE: &str = "이 명령은 도구를 다른 폴더에서 시작해서 대화에는 쓸 수 없습니다. 설정에서 폴더를 옮기는 부분(cd 등)을 빼고, 대화할 폴더는 시작할 때 고르세요.";
 
 /// Why the tool would not find with `command` what the conversation is about, as the sentence for
 /// the screen.
 pub(super) fn misplaced(family: Family, command: &str) -> Option<&'static str> {
     use FolderSettings::{NotAsked, Use, Without};
-    if family == Family::Pi {
-        // It works where it is started and takes no other word for it: the user would be asked
-        // about the settings of one folder, and Pi would run those of another.
-        return (!end_reaches(command, &program_name(family))).then_some(ELSEWHERE);
-    }
     let tool = adapter::tool(family);
     let apart = [Use, Without, NotAsked].map(|trust| tool.start_apart(trust));
+    let apart = apart.contains(&true);
+    // Pi works where it is started and takes no other word for it: the user would be asked about
+    // the settings of one folder, and Pi would run those of another.
+    if (apart || family == Family::Pi) && !end_reaches(command, &program_name(family)) {
+        return Some(ELSEWHERE);
+    }
     // In the empty folder the command would name something else than in the work folder.
-    let leans = || leans_on_folder(command) || !end_reaches(command, &program_name(family));
-    (apart.contains(&true) && leans()).then_some(MISPLACED)
+    (apart && leans_on_folder(command)).then_some(MISPLACED)
 }
 
 /// `<data_dir>/agent-apart`, made when it is missing and checked when it is there. Nothing in it

@@ -163,7 +163,7 @@ async fn a_command_that_leans_on_the_folder_is_refused_before_a_start() {
 /// The user would be asked about one folder, and Pi would run what stands in another one.
 #[tokio::test]
 async fn a_command_that_starts_pi_somewhere_else_is_refused_before_a_start() {
-    let said = "이 명령은 Pi를 다른 폴더에서 시작해서 대화에는 쓸 수 없습니다. 설정에서 폴더를 옮기는 부분(cd 등)을 빼고, 대화할 폴더는 시작할 때 고르세요.";
+    let said = "이 명령은 도구를 다른 폴더에서 시작해서 대화에는 쓸 수 없습니다. 설정에서 폴더를 옮기는 부분(cd 등)을 빼고, 대화할 폴더는 시작할 때 고르세요.";
     let mut rpc = RpcChat::new(PI);
     let elsewhere = rpc.chat.folder.join("sub");
     put(&elsewhere, PI.file);
