@@ -82,12 +82,16 @@ async fn a_steering_reply_after_its_turn_leaves_the_next_instruction_free() {
     tool.step(Input::Wrote(new.writes[0].id));
     reply(tool, new, json!({"sessionId": "n1"}));
 
-    let text = |s: &str| ChatContent::Text { text: s.into() };
+    let text = |s: &str| ChatContent::Text {
+        text: s.into(),
+        images: vec![],
+    };
     asked(&f, "a", "first", SubmitHow::Send).await;
     let first = send_next(&f, "a").await.expect("first");
     let prompt = tool.step(Input::Do(Command::Instruct {
         id: first,
         content: text("first"),
+        images: vec![],
         settings: Default::default(),
     }));
     let wrote = tool.step(Input::Wrote(prompt.writes[0].id));

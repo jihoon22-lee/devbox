@@ -245,6 +245,7 @@ async fn a_late_start_does_not_bring_it_back() {
         prompt: "처음".into(),
         request: Some(start().request),
         chat: None,
+        once: None,
         carried: None,
     };
     refused(f.svc.reserve(new).await);

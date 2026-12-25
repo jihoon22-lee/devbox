@@ -9,7 +9,7 @@ pub(crate) use users::{cli_id, free, holder, last_user, mentioned};
 
 use crate::{
     chat::{
-        launch::{call_tool, place},
+        launch::{call_tool, place, unusable},
         model::ChatRecord,
         procs,
         store::{self as chats, ReadChat},
@@ -425,7 +425,8 @@ impl AgentsService {
             Err(Fail::Domain(AgentsError::ProfileNotFound { .. })) => return true,
             Err(_) => return false,
         };
-        tool_name(family, &profile.id) == name
+        unusable(family, &profile.command).is_none()
+            && tool_name(family, &profile.id) == name
             && !(family == Family::Registered && self.reopens_nothing(&profile).await)
     }
 
@@ -438,7 +439,9 @@ impl AgentsService {
         let Ok((profile, family)) = self.chat_profile(task, &record.tool) else {
             return Kept::Unknown;
         };
-        if tool_name(family, &profile.id) != record.tool {
+        if unusable(family, &profile.command).is_some()
+            || tool_name(family, &profile.id) != record.tool
+        {
             return Kept::Unknown;
         }
         let conversation = conversation.clone();

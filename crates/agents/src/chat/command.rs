@@ -2,7 +2,7 @@
 //! registered it, as a program with arguments that no shell reads.
 
 use crate::{
-    command_path::{ResolvedCommand, plain_words, program_of, tool_path},
+    command_path::{ResolvedCommand, program_of, tool_path},
     plan::sh_quote,
     profile::ToolProfile,
     reserve::program_name,
@@ -120,16 +120,24 @@ pub(super) fn action(family: Family, command: &str) -> bool {
     }
     let actions = devbox_harness::adapter::tool(family).action_words();
     devbox_harness::profile::invocation(command, None).is_none_or(|line| {
-        line.words[1..].iter().any(|word| actions.contains(&word.as_str()))
+        line.words[1..]
+            .iter()
+            .any(|word| actions.contains(&word.as_str()))
     })
 }
 
 /// Reading requires a known program and known options, even when a chat could open.
 pub(super) fn reader(family: Family, command: &str) -> bool {
-    let Some(words) = plain_words(command) else {
+    if super::launch::unusable(family, command).is_some() {
+        return false;
+    }
+    let Some(line) = devbox_harness::profile::invocation(command, None) else {
         return false;
     };
-    let Some((program, args)) = words.split_first() else {
+    if line.wrapped || line.unresolved {
+        return false;
+    }
+    let Some((program, args)) = line.words.split_first() else {
         return false;
     };
     let name = program_name(family);

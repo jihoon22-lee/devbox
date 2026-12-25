@@ -20,6 +20,7 @@ const TAKES: ChatFeatures = ChatFeatures {
     steer: true,
     compact: true,
     slash_text: true,
+    stops_subagents: false,
     work: true,
     images: true,
 };

@@ -268,7 +268,7 @@ async fn a_profile_action_is_never_run_for_a_conversation() {
         assert!(acp.starts().is_empty(), "{profile}");
         assert_eq!(listed, json!({"state":"no","reason":"failed"}));
         assert!(take.is_err() && started.is_err());
-        assert_eq!(support["state"], "failed");
+        assert_eq!(support["state"], "terminal");
     }
 }
 

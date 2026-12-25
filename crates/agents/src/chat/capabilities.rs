@@ -367,7 +367,7 @@ impl AgentsService {
         family: Family,
         ask: PastAsk,
     ) -> Result<std::result::Result<PastFound, ImportRefusal>> {
-        if unusable(family, &profile.command).is_some() || !super::command::reader(family, &profile.command) {
+        if !super::command::reader(family, &profile.command) {
             return Ok(Err(ImportRefusal::Failed));
         }
         let found = self.resolve_chat_tool(profile).await?;

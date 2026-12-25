@@ -378,6 +378,30 @@ async fn a_new_generation_forgets_how_the_last_one_was_opened() {
 }
 
 #[test]
+fn terminal_profiles_are_never_eligible_for_a_history_reader() {
+    for (family, command) in [
+        (Family::Codex, "codex --cd /elsewhere"),
+        (Family::OpenCode, "opencode run"),
+        (Family::OpenCode, "nice opencode"),
+        (Family::OpenCode, "opencode --unknown"),
+        (Family::Claude, "./claude"),
+        (Family::Codex, "codex --model resume"),
+    ] {
+        assert!(!super::command::reader(family, command), "{command}");
+    }
+    for command in [
+        "opencode",
+        "env ACCOUNT=mine opencode",
+        "ACCOUNT=$HOME/mine opencode",
+    ] {
+        assert!(
+            super::command::reader(Family::OpenCode, command),
+            "{command}"
+        );
+    }
+}
+
+#[test]
 fn capabilities_and_chat_refuse_known_actions() {
     for (family, command) in [
         (Family::Codex, "other codex"),

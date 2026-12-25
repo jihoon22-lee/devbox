@@ -4,7 +4,7 @@
 
 use crate::{
     chat::{
-        launch::{call_tool, place},
+        launch::{call_tool, place, unusable},
         model::{ChatProcess, ChatRecord, ChatSummary, StoredItem},
         store::{self as chats, ChatRow},
     },
@@ -288,6 +288,11 @@ impl AgentsService {
             return Err(AgentsError::InvalidInput.into());
         }
         let (profile, family) = self.import_tool(&p.profile)?;
+        if unusable(family, &profile.command).is_some() {
+            return Ok(ImportCandidates::No {
+                reason: ImportRefusal::Failed,
+            });
+        }
         let alone = match adapter::tool(family).importing() {
             Importing::List { alone } => alone,
             Importing::ById => return Ok(ImportCandidates::ById),
@@ -338,6 +343,9 @@ impl AgentsService {
             return Err(AgentsError::InvalidInput.into());
         }
         let (profile, family) = self.import_tool(&p.profile)?;
+        if unusable(family, &profile.command).is_some() {
+            return Err(refused(ImportRefusal::Failed));
+        }
         let importing = adapter::tool(family).importing();
         match importing {
             Importing::Changes => return Err(refused(ImportRefusal::Changes)),
