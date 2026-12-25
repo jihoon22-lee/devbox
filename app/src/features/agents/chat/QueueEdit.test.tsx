@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import type { ChatContent, ChatQueue, QueueChange, QueuedInstruction } from "../../../rpc/gen/rpc";
 import { PaneContext } from "../../../workbench/pane";
 import { usePreferences } from "../../settings/preferences";
-import { useDrafts, useSending } from "../detail/drafts";
+import { composingDrafts, useDrafts, useSending } from "../detail/drafts";
 import { chatTask, conversation } from "../test-fixtures";
 import { ChatTab } from "./ChatTab";
 import { contentOf } from "./content";
@@ -438,6 +438,19 @@ test.each(["in a pane", "in a window of its own"])("switching_tasks_keeps_the_ed
   // It came back by itself: nobody pressed [고치기] now.
   expect(field()).not.toHaveFocus();
   expect(offered()).toEqual(["저장", "취소"]);
+});
+
+test("the box says while a syllable is being composed in it, also when it goes away in between", async () => {
+  await editing();
+  const composing = () => [...composingDrafts];
+  fireEvent.compositionStart(field());
+  expect(composing()).toEqual(["c/i"]);
+  fireEvent.compositionEnd(field());
+  expect(composing()).toEqual([]);
+  fireEvent.compositionStart(field());
+  press("취소");
+  noField();
+  expect(composing()).toEqual([]);
 });
 
 /** What a window that is loaded again reads. */

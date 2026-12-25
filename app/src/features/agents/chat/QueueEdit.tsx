@@ -1,4 +1,4 @@
-import { type ReactNode, useContext, useLayoutEffect, useRef } from "react";
+import { type ReactNode, useContext, useEffect, useLayoutEffect, useRef } from "react";
 import type { RpcError } from "../../../rpc/client";
 import { messageText } from "../../../rpc/messages";
 import { useRpcMutation } from "../../../rpc/query";
@@ -7,7 +7,7 @@ import { TextArea } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
 import { usePreferences } from "../../settings/preferences";
 import { isModifier, keysText } from "../detail/composeKey";
-import { markSending, useSending } from "../detail/drafts";
+import { composingDrafts, markSending, useSending } from "../detail/drafts";
 import { useComposeKeys } from "../detail/useComposeKeys";
 import type { AgentTask } from "../model";
 import s from "./Chat.module.css";
@@ -130,6 +130,7 @@ function Box({ feed, id, edit }: { feed: Feed; id: string; edit: QueueEditing })
     pressed.current = false;
     if (place.state === "open" || replaces) void save();
   });
+  useEffect(() => () => void composingDrafts.delete(key), [key]);
   const press = () => {
     pressed.current = true;
     submit();
@@ -165,6 +166,14 @@ function Box({ feed, id, edit }: { feed: Feed; id: string; edit: QueueEditing })
         onKeyDown={(event) => {
           if (!isModifier(event)) pressed.current = false;
           field.onKeyDown(event);
+        }}
+        onCompositionStart={(event) => {
+          composingDrafts.add(key);
+          field.onCompositionStart(event);
+        }}
+        onCompositionEnd={(event) => {
+          composingDrafts.delete(key);
+          field.onCompositionEnd(event);
         }}
       />
       {savable && failure && <p role="alert">{messageText(failure.code, failure.detail, failure.diagnosticId)}</p>}

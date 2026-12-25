@@ -8,7 +8,7 @@ import { forgetNumbers, returns } from "./submission";
  */
 export function forgetEnded(task: string): void {
   const { edits, set } = useQueueEdits.getState();
-  // Another window may have gone on with the same edit. This one is not told.
+  // An edit that was begun in another window is only in the storage.
   const edited = [edits[task], storedEdits()[task]].some((edit) => edit && isEdited(edit));
   if (draftOf(task).text || returns(task).length > 0 || edited) return;
   if (edits[task]) set(task);

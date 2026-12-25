@@ -52,10 +52,11 @@ export interface QueueEditing {
   /** The command it was reserved as. */
   command?: string;
 }
+type Edits = Record<string, QueueEditing>;
 /** What is written and not sent, as it is stored. */
 interface Stored extends Drafts {
   /** One for each task, once there was one. */
-  edits?: Record<string, QueueEditing>;
+  edits?: Edits;
 }
 /** What is behind `/name` at the start of a text, "" if nothing is. Nothing if the text starts with another word. */
 export function behindName(text: string, name: string): string | undefined {
@@ -66,6 +67,8 @@ export function behindName(text: string, name: string): string | undefined {
 export const firstWord = (text: string, marked?: string): string =>
   marked !== undefined && behindName(text, marked) !== undefined ? `/${marked}` : (/^\S*/.exec(text)?.[0] ?? "");
 export const sameMark = (a?: Mark, b?: Mark) => a?.name === b?.name && a?.origin === b?.origin && !a?.late === !b?.late;
+export const sameEdit = (a?: QueueEditing, b?: QueueEditing) =>
+  a?.instruction === b?.instruction && a?.original === b?.original && a?.text === b?.text && a?.command === b?.command;
 
 /** The mark that holds for `text`. A first word like a command that nothing is known of was not typed here. */
 function markOf(text: string, stored: Mark | undefined): Mark {
@@ -90,8 +93,8 @@ function markMap(value: unknown): Record<string, Mark> {
   }
   return marks;
 }
-function editMap(value: unknown): Record<string, QueueEditing> {
-  const edits: Record<string, QueueEditing> = {};
+function editMap(value: unknown): Edits {
+  const edits: Edits = {};
   for (const [id, edit] of Object.entries((value ?? {}) as Record<string, Partial<QueueEditing> | null>)) {
     const { instruction, original, text, command } = edit ?? {};
     if (typeof instruction !== "string" || typeof original !== "string" || typeof text !== "string") continue;
@@ -203,11 +206,11 @@ function store(id: string, { text, marks }: Drafts) {
 }
 
 export const storedEdits = () => stored()?.edits ?? {};
-/** `closed`: the instruction whose edit has ended. Another one may be edited in another window. */
-export function storeEdit(task: string, edit: QueueEditing | undefined, closed?: string) {
+/** `closed`: the edit that has ended. What another window stored since stays. */
+export function storeEdit(task: string, edit: QueueEditing | undefined, closed?: QueueEditing) {
   const { text, marks } = useDrafts.getState();
   const { edits = {}, ...others } = stored() ?? { text, marks };
-  if (!edit && edits[task]?.instruction !== closed) return;
+  if (!edit && !sameEdit(edits[task], closed)) return;
   const state: Stored = { ...others, edits: edit ? { ...edits, [task]: edit } : without(edits, task) };
   void kept.setItem(NAME, { state, version: 0 });
 }
@@ -218,6 +221,12 @@ export function draftOf(task: string): Draft {
   const own = (text[task] ?? "").replace(/\r\n?/g, "\n");
   const { name, origin, late } = markOf(own, marks[task]);
   return { text: own, command: name, origin, late, version: revisions[task] ?? 0 };
+}
+
+let edited = (_before: Edits, _after: Edits) => {};
+/** `follow` is told what another window did to the stored edits. */
+export function followEdits(follow: typeof edited) {
+  edited = follow;
 }
 
 // Every window shows the same drafts, so that a text sent in one is not sent again from another. A box
@@ -243,6 +252,7 @@ window.addEventListener("storage", (event) => {
     changed = true;
   }
   if (changed) useDrafts.setState(next);
+  edited(before.edits ?? {}, after.edits ?? {});
 });
 
 /**

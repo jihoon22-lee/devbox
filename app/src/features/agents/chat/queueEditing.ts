@@ -1,10 +1,21 @@
 import { create } from "zustand";
 import type { ChatContent, QueuedInstruction } from "../../../rpc/gen/rpc";
-import { type QueueEditing, storedEdits, storeEdit, useSending } from "../detail/drafts";
+import {
+  composingDrafts,
+  followEdits,
+  type QueueEditing,
+  sameEdit,
+  storedEdits,
+  storeEdit,
+  useSending,
+} from "../detail/drafts";
 import { contentKey, contentOf, contentText } from "./content";
 import type { Feed } from "./feed";
 
 export type { QueueEditing };
+
+/** The tasks whose edit was begun or written on in this window. The others it found as it was loaded. */
+const own = new Set<string>();
 
 /** One for each task. Stored beside the drafts, so that what was written is there again after a reload. */
 export const useQueueEdits = create<{
@@ -15,15 +26,37 @@ export const useQueueEdits = create<{
   set: (task, edit) => {
     const { [task]: before, ...others } = get().edits;
     set({ edits: edit ? { ...others, [task]: edit } : others });
-    if (edit || before) storeEdit(task, edit, before?.instruction);
+    if (edit) own.add(task);
+    else own.delete(task);
+    if (edit || before) storeEdit(task, edit, before);
   },
 }));
 
 /** Whether something was written that is nowhere else. */
 export const isEdited = (edit: QueueEditing) => contentKey(contentOf(edit)) !== edit.original;
 
-/** Under which `useSending` holds the save of an edit. */
+/** Under which `useSending` holds the save of an edit, and `composingDrafts` its box. */
 export const savingKey = (task: string, instruction: string) => `${task}/${instruction}`;
+
+// What another window does to an edit that this one holds as it was stored is taken over, as with a draft. But one that
+// is this window's own stays when the other one closes it or goes on with another instruction: the text may be nowhere
+// else. An edit that was begun elsewhere is not shown.
+followEdits((before, after) => {
+  const { edits } = useQueueEdits.getState();
+  const next = { ...edits };
+  for (const [task, held] of Object.entries(edits)) {
+    const now = after[task];
+    const key = savingKey(task, held.instruction);
+    if (!sameEdit(held, before[task]) || sameEdit(held, now)) continue;
+    if (own.has(task) && now?.instruction !== held.instruction) {
+      if (!storedEdits()[task]) storeEdit(task, held);
+    } else if (!composingDrafts.has(key) && !useSending.getState().keys[key]) {
+      if (now) next[task] = now;
+      else delete next[task];
+    }
+  }
+  useQueueEdits.setState({ edits: next });
+});
 
 /** Whether no other instruction can be edited now: what was written is nowhere else, or it is being saved. */
 export function useEditLocked(task: string): boolean {

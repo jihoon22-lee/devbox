@@ -130,12 +130,43 @@ describe("an edit that is not finished", () => {
   /** A window that is opened now, or loaded again, on the same storage. */
   async function anew() {
     vi.resetModules();
-    const [{ useQueueEdits: edits }, { useDrafts }] = await Promise.all([
+    const add = vi.spyOn(window, "addEventListener");
+    const [{ useQueueEdits: edits }, { useDrafts, composingDrafts, useSending }] = await Promise.all([
       import("./queueEditing"),
       import("../detail/drafts"),
     ]);
-    return { edits, drafts: useDrafts, held: () => edits.getState().edits };
+    const heard = add.mock.calls.flatMap(([type, listener]) => (type === "storage" ? [listener] : []));
+    add.mockRestore();
+    // Only `does` tells it something, and only of another window.
+    for (const each of heard) window.removeEventListener("storage", each);
+    const tell = (event: StorageEvent) => {
+      for (const each of heard as ((event: StorageEvent) => void)[]) each(event);
+    };
+    const { set } = edits.getState();
+    return { edits, set, tell, drafts: useDrafts, composingDrafts, useSending, held: () => edits.getState().edits };
   }
+  type Opened = Awaited<ReturnType<typeof anew>>;
+  /** What `by` stores is told to the `others`, and what they store then to `by`. */
+  function does(by: Opened, act: () => void, ...others: Opened[]) {
+    const oldValue = localStorage.getItem("devbox.agentDrafts");
+    act();
+    const newValue = localStorage.getItem("devbox.agentDrafts");
+    if (oldValue === newValue) return;
+    const event = new StorageEvent("storage", { key: "devbox.agentDrafts", oldValue, newValue });
+    for (const each of others) {
+      const rest = [by, ...others].filter((other) => other !== each);
+      does(each, () => each.tell(event), ...rest);
+    }
+  }
+  /** One window edits, and another was opened meanwhile. */
+  async function two() {
+    const first = await anew();
+    first.set("a", edit);
+    const second = await anew();
+    expect(second.held()).toEqual({ a: edit });
+    return [first, second] as const;
+  }
+  const longer = editing("고친 글을 더 길게");
   beforeEach(() => localStorage.clear());
 
   test("is there again after a reload, as the text of the writing box is", async () => {
@@ -165,6 +196,73 @@ describe("an edit that is not finished", () => {
     there.edits.getState().set("a", second);
     here.edits.getState().set("a");
     expect((await anew()).held()).toEqual({ a: second, c: edit });
+  });
+
+  test("is not lost when a window that was opened meanwhile closes its box", async () => {
+    const [first, second] = await two();
+    does(first, () => first.set("a", longer), second);
+    expect(second.held()).toEqual({ a: longer });
+    does(second, () => second.set("a"), first);
+    expect([first.held(), second.held()]).toEqual([{ a: longer }, {}]);
+    // The first one is loaded again before the next letter.
+    expect((await anew()).held()).toEqual({ a: longer });
+  });
+
+  test("is not lost either when that window was not told of the last letters yet", async () => {
+    const [first, second] = await two();
+    first.set("a", longer);
+    second.set("a");
+    expect((await anew()).held()).toEqual({ a: longer });
+  });
+
+  test("is not offered any more by a window that was opened meanwhile, once it is saved", async () => {
+    const [first, second] = await two();
+    does(first, () => first.set("a", longer), second);
+    does(first, () => first.set("a"), second);
+    expect(second.held()).toEqual({});
+    expect((await anew()).held()).toEqual({});
+  });
+
+  test("goes on to another instruction in a window that only shows it", async () => {
+    const [first, second] = await two();
+    const other = editing("둘째", { instruction: "j" });
+    does(first, () => first.set("a", other), second);
+    expect(second.held()).toEqual({ a: other });
+    // One that is begun later is shown where it was begun.
+    does(first, () => first.set("b", edit), second);
+    expect(second.held()).toEqual({ a: other });
+  });
+
+  test("stays open where it was begun as well, whatever becomes of the other one", async () => {
+    const [first, second] = await two();
+    second.set("a", edit);
+    does(first, () => first.set("a"), second);
+    expect(second.held()).toEqual({ a: edit });
+    expect((await anew()).held()).toEqual({ a: edit });
+    const other = editing("둘째", { instruction: "j" });
+    does(first, () => first.set("a", other), second);
+    expect([first.held(), second.held()]).toEqual([{ a: other }, { a: edit }]);
+  });
+
+  test("keeps what was written here when the other window writes on in a text of its own", async () => {
+    const [first, second] = await two();
+    const mine = editing("여기서 고친 글");
+    second.set("a", mine);
+    first.set("a", longer);
+    does(first, () => first.set("a", editing("더 길게 고친 글")), second);
+    expect(second.held()).toEqual({ a: mine });
+  });
+
+  test("is not changed under a syllable that is being composed, or while it is being saved", async () => {
+    const [first, second] = await two();
+    second.composingDrafts.add("a/i");
+    does(first, () => first.set("a", longer), second);
+    expect(second.held()).toEqual({ a: edit });
+    second.composingDrafts.clear();
+    const third = await anew();
+    third.useSending.setState({ keys: { "a/i": true } });
+    does(first, () => first.set("a"), third);
+    expect(third.held()).toEqual({ a: longer });
   });
 
   test("that was not stored as one is left out", async () => {
