@@ -10,6 +10,7 @@ use crate::definition::{Definition, Dir, Filter, Op, Sort, View, ViewType, numbe
 use crate::properties::CellValue;
 
 pub(crate) struct TypedRow {
+    pub rev: Option<String>,
     pub path: String,
     pub id: Option<String>,
     pub title: String,

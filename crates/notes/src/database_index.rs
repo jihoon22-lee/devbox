@@ -44,6 +44,7 @@ pub(crate) struct IndexedDatabase {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct IndexedRow {
+    pub hash: String,
     pub path: String,
     pub title: String,
     pub record: RowRecord,
@@ -176,7 +177,9 @@ pub(crate) struct Seen {
 pub(crate) fn seen(tx: &Transaction<'_>, path: &str) -> rusqlite::Result<Seen> {
     tx.query_row(
         "SELECT (SELECT json_array(id, title, data) FROM notes_databases WHERE path = ?1),
-                (SELECT json_array(database, row, title, data) FROM notes_rows WHERE path = ?1),
+                (SELECT json_array(database, row, title, data, CASE WHEN row IS NULL THEN
+                    (SELECT hash FROM notes_files WHERE path = ?1) END)
+                 FROM notes_rows WHERE path = ?1),
                 EXISTS(SELECT 1 FROM notes_files WHERE path = ?1 AND unread)",
         [path],
         |r| {
@@ -268,7 +271,7 @@ fn rows(
     database: &str,
 ) -> rusqlite::Result<Vec<IndexedRow>> {
     let mut st = tx.prepare(&format!(
-        "SELECT path, title, data FROM notes_rows WHERE database = ?2 AND {OUTSIDE} ORDER BY path"
+        "SELECT path, notes_rows.title, data, hash FROM notes_rows JOIN notes_files USING(path) WHERE database = ?2 AND {OUTSIDE} ORDER BY path"
     ))?;
     let mut rows: Vec<IndexedRow> = st
         .query_map(params![templates, database], indexed_row)?
@@ -289,6 +292,7 @@ fn rows(
 
 fn indexed_row(r: &Row<'_>) -> rusqlite::Result<IndexedRow> {
     Ok(IndexedRow {
+        hash: r.get(3)?,
         path: r.get(0)?,
         title: r.get(1)?,
         record: from_json(r, 2)?,
@@ -396,7 +400,7 @@ impl NoteIndex {
                 let row = tx
                     .query_row(
                         &format!(
-                            "SELECT path, title, data FROM notes_rows WHERE path = ?2 AND {OUTSIDE}"
+                            "SELECT path, notes_rows.title, data, hash FROM notes_rows JOIN notes_files USING(path) WHERE path = ?2 AND {OUTSIDE}"
                         ),
                         params![templates, path],
                         indexed_row,

@@ -16,7 +16,7 @@ function pending() {
   return { resolve, promise };
 }
 const method = "notes.database_view";
-const row = (id: string): Row => ({ id, title: id, path: id + ".md", cells: {}, problem: null });
+const row = (id: string): Row => ({ id, title: id, path: id + ".md", rev: null, cells: {}, problem: null });
 function page(id: string, nextCursor: string | null = null): DatabaseView {
   return {
     rev: "1",

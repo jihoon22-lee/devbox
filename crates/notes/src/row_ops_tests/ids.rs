@@ -29,7 +29,10 @@ async fn a_row_without_an_id_gets_one_with_its_first_change() -> T {
     let database = shown(&n).await;
     let first = |path: &str, was: Option<&str>| {
         let was = was.map(|was| CellValue::Text(was.into()));
-        request(&database, path, None, set("s", was, text("done")))
+        UpdateRow {
+            rev: Some(n.file_rev(path)),
+            ..request(&database, path, None, set("s", was, text("done")))
+        }
     };
     // The value and the ID are written together.
     let answer = send(&n, first("재시작 후 점검.md", Some("todo")))
@@ -93,7 +96,11 @@ async fn a_new_id_is_not_guessed_from_half_an_index() -> T {
     ])
     .await;
     let database = shown(&n).await;
-    let first = |path| request(&database, path, None, set("s", text("todo"), text("done")));
+    let rev = n.file_rev("r.md");
+    let first = |path| UpdateRow {
+        rev: Some(rev.clone()),
+        ..request(&database, path, None, set("s", text("todo"), text("done")))
+    };
 
     // An ID that is written but not indexed is used: the index catches up first.
     trouble(
@@ -150,7 +157,10 @@ async fn a_copied_row_becomes_a_new_row() -> T {
     ])
     .await;
     let database = shown(&n).await;
-    let new_id = |path, row| request(&database, path, row, RowChange::NewId);
+    let new_id = |path, row: Option<&str>| UpdateRow {
+        rev: row.is_none().then(|| n.file_rev(path)),
+        ..request(&database, path, row, RowChange::NewId)
+    };
     let original = n.identity("check.md");
     let mut p = new_id("check 2.md", Some("check"));
     p.view = Some("doing".into());
@@ -197,5 +207,69 @@ async fn a_copied_row_becomes_a_new_row() -> T {
             problem: FrontProblem::Twice { .. }
         }
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn revision_protects_an_unnamed_row_across_retries() -> T {
+    let old = row("ops", "s: todo\n");
+    let n = fixture(&[("db.md", &ops()), ("r.md", &old)]).await;
+    let mut p = request(
+        &shown(&n).await,
+        "r.md",
+        None,
+        set("s", text("todo"), text("done")),
+    );
+    assert_eq!(domain(send(&n, p.clone()).await), NotesError::InvalidInput);
+    p.rev = all(&n).await.groups[0].rows[0].rev.clone();
+    assert_eq!(p.rev, Some(n.file_rev("r.md")));
+    let at = RowAt::Path {
+        path: "r.md".into(),
+    };
+    assert_eq!(
+        n.svc
+            .row(RowParams { at })
+            .await
+            .expect("note")
+            .row
+            .expect("row")
+            .rev,
+        p.rev
+    );
+    let path = n.vault().join("r.md");
+    let other = format!("{old}other\n");
+    let replacement = other.clone();
+    after_read(&n, move || {
+        std::fs::write(&path, &replacement).expect("replace")
+    });
+    assert_eq!(domain(send(&n, p).await), changed(ChangedPart::Row, None));
+    assert_eq!(n.read("r.md"), other);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_replaced_unnamed_row_is_not_sent_to_a_holder() -> T {
+    let old = row("ops", "s: todo\n");
+    let n = fixture(&[("db.md", &ops()), ("r.md", &old)]).await;
+    let mut p = request(
+        &shown(&n).await,
+        "r.md",
+        None,
+        set("s", text("todo"), text("done")),
+    );
+    p.rev = Some(n.file_rev("r.md"));
+    let _open = n
+        .open_note("r.md", "w1", Some((1, &format!("{old}draft"))))
+        .await;
+    let mut rx = n.hub.subscribe("notes.rewrite_request");
+    let other = format!("{old}other");
+    n.write("r.md", &other);
+    assert_eq!(domain(send(&n, p).await), changed(ChangedPart::Row, None));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(10), rx.recv())
+            .await
+            .is_err()
+    );
+    assert_eq!(n.read("r.md"), other);
     Ok(())
 }

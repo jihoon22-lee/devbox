@@ -12,7 +12,7 @@ const method = "notes.row_create";
 const made = { path: "점검.md", id: "점검" };
 const answer = (title = "점검") => ({
   database: "ops",
-  row: { path: made.path, id: made.id, title, cells: {}, problem: null },
+  row: { path: made.path, id: made.id, title, rev: null, cells: {}, problem: null },
 });
 const fail = (code: ConstructorParameters<typeof RpcError>[0], detail?: unknown): never => {
   throw new RpcError(code, detail);
@@ -23,7 +23,7 @@ beforeEach(() => {
   wire = new NotesWire();
   wire.handlers["notes.database_view"] = () => {
     const data = databasePage("ops.md", "all");
-    data.groups[0]!.rows = [{ path: made.path, id: made.id, title: "점검", cells: {}, problem: null }];
+    data.groups[0]!.rows = [{ path: made.path, id: made.id, title: "점검", rev: null, cells: {}, problem: null }];
     data.groups[0]!.count = data.total = data.count = 1;
     return data;
   };

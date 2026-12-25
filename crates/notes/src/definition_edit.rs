@@ -28,7 +28,9 @@ impl NotesService {
             return Err(changed(ChangedPart::Definition));
         }
         let done = |saved: &str| edit(&p, Some(saved)).is_ok_and(|text| text == saved);
-        let text = self.edit_shown(&p.path, |text| edit(&p, text), done).await;
+        let text = self
+            .edit_shown(&p.path, None, |text| edit(&p, text), done)
+            .await;
         let text = match text {
             // The page is as it was shown, so only a window's unsaved text is not. Reading
             // the page again would show nothing new.

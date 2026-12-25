@@ -62,6 +62,8 @@ pub struct RowGroup {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Row {
+    /// Documents' hash of the original file bytes, only for rows without an ID.
+    pub rev: Option<String>,
     pub path: String,
     pub id: Option<String>,
     pub title: String,
@@ -150,6 +152,8 @@ pub struct ShownDatabase {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateRow {
+    /// The shown Row.rev, required without an ID.
+    pub rev: Option<String>,
     pub database: ShownDatabase,
     pub path: String,
     /// The row ID that was shown. `null` when the row had none.
@@ -303,6 +307,8 @@ pub struct CreateRow {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct AttachRow {
+    /// DiskRev.hash of the selected note.
+    pub rev: String,
     pub database: ShownDatabase,
     pub path: String,
     pub id: String,

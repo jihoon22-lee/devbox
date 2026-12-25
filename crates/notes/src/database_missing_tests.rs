@@ -128,6 +128,7 @@ async fn a_shared_id_names_at_most_twenty_notes() -> T {
     assert_eq!(paths(last.row.expect("row").problem).len(), 20);
     let definition = listed.definition.expect("definition");
     let refused = n.svc.row_update(UpdateRow {
+        rev: None,
         database: ShownDatabase {
             path: "db.md".into(),
             id: definition.id,

@@ -20,6 +20,7 @@ const row = (title: string, value: string | null = "doing"): Row => ({
   path: title + ".md",
   title,
   id: title,
+  rev: null,
   cells: { state: { value, issue: null } },
   problem: null,
 });

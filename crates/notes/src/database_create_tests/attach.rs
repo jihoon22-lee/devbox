@@ -3,8 +3,15 @@ use super::*;
 use crate::row_ops_tests::window::{edited, next, reply};
 use crate::row_ops_tests::{after_read, saved};
 
-fn request(database: &ShownDatabase, path: &str, id: &str, seen: &[SeenValue]) -> AttachRow {
+fn request(
+    n: &Nx,
+    database: &ShownDatabase,
+    path: &str,
+    id: &str,
+    seen: &[SeenValue],
+) -> AttachRow {
     AttachRow {
+        rev: n.file_rev(path),
         database: database.clone(),
         path: path.into(),
         id: id.into(),
@@ -18,7 +25,7 @@ pub(super) async fn attach(
     id: &str,
     seen: &[SeenValue],
 ) -> R<RowMade> {
-    let made = n.svc.row_attach(request(database, path, id, seen));
+    let made = n.svc.row_attach(request(n, database, path, id, seen));
     let made = tokio::time::timeout(WAIT, made).await;
     made.expect("an answer in time")
 }
@@ -80,11 +87,15 @@ async fn attaching_shows_what_is_there_first() -> T {
         assert_eq!(n.read("r.md"), after);
         let listed = view(&n, "db.md", None).await;
         assert!(listed.groups[0].rows.iter().any(|row| row.path == "r.md"));
-        // Asked again after a lost answer, whatever values it has by now.
+        // A repeat with a fresh revision requires a single unambiguous row.
         n.write("r.md", after.replace(line, &format!("{line}w: 글\n")));
         let written = n.identity("r.md");
         let answer = attach(&n, &ops, "r.md", "r", &[]).await;
-        assert_eq!(answer.expect("there"), made("r.md", "r"));
+        if after.contains("w: [null]") {
+            assert_eq!(domain(answer), already("ops"), "duplicate w");
+        } else {
+            assert_eq!(answer.expect("there"), made("r.md", "r"));
+        }
         assert_eq!(n.identity("r.md"), written);
     }
     let answer = attach(&n, &ops, "crlf.md", "crlf", &[]).await;
@@ -116,7 +127,7 @@ async fn attaching_shows_what_is_there_first() -> T {
         (values.replace("12", "13"), true),
         (values.replace("{x: 1}", "{x: 2}"), true),
         (values.replace("num: 12\n", ""), true),
-        // Only written otherwise, or the text below is another: they were seen.
+        // With a fresh file revision, the same values need no further review.
         (values.replace("'글' # 뒤", "\"글\""), false),
         (values.replace("odd: 3", "odd: 4"), false),
         ("odd: 3\n".into(), false),
@@ -184,7 +195,14 @@ async fn attaching_shows_what_is_there_first() -> T {
     std::fs::remove_file(n.vault().join("bom.md"))?;
     for path in ["crlf.md", "bom.md", "none/x.md"] {
         let refused = domain(attach(&n, &ops, path, "x", &[]).await);
-        assert_eq!(refused, NotesError::NotFound, "{path}");
+        assert_eq!(
+            refused,
+            NotesError::StateChanged {
+                what: ChangedPart::Row,
+                current: None
+            },
+            "{path}"
+        );
         assert!(!n.vault().join(path).exists());
     }
     assert!(!n.vault().join("none").exists());
@@ -263,7 +281,7 @@ async fn an_open_note_is_attached_by_its_window() -> T {
     let values = asked(attach(&n, &ops, "r.md", "r", &[]).await);
     assert_eq!(values, [seen("w", text("새 글"), "새 글")]);
 
-    let (svc, p) = (n.svc.clone(), request(&ops, "r.md", "r", &values));
+    let (svc, p) = (n.svc.clone(), request(&n, &ops, "r.md", "r", &values));
     let task = tokio::spawn(async move { svc.row_attach(p).await });
     let request = next(&mut rx).await;
     let new = draft.replace("---\n본문", "devbox-row: ops/r\n---\n본문");
@@ -286,7 +304,7 @@ async fn a_window_that_saves_no_row_has_attached_nothing() -> T {
     let ops = shown(&n, "db.md").await;
     let open = n.open_note("r.md", "w1", Some((1, draft))).await;
     let mut rx = n.hub.subscribe("notes.rewrite_request");
-    let (svc, p) = (n.svc.clone(), request(&ops, "r.md", "r", &[]));
+    let (svc, p) = (n.svc.clone(), request(&n, &ops, "r.md", "r", &[]));
     let task = tokio::spawn(async move { svc.row_attach(p).await });
     let request = next(&mut rx).await;
     saved(&n, &open, 2, &open, "본문\n쓰던 글!").await;
@@ -294,5 +312,32 @@ async fn a_window_that_saves_no_row_has_attached_nothing() -> T {
     let answer = tokio::time::timeout(WAIT, task).await??;
     assert_eq!(domain(answer), NotesError::OpenUnsaved);
     assert_eq!(n.read("r.md"), "본문\n쓰던 글!");
+    Ok(())
+}
+
+#[tokio::test]
+async fn revision_protects_attachment_consent_across_the_id_wait() -> T {
+    let n = fixture(&[("db.md", &ops()), ("r.md", "---\nw: yes\n---\n")]).await;
+    let db = shown(&n, "db.md").await;
+    let values = asked(attach(&n, &db, "r.md", "r", &[]).await);
+    let p = request(&n, &db, "r.md", "r", &values);
+    let held = n.svc.s.ids.lock().await;
+    let task = n.svc.row_attach(p);
+    tokio::pin!(task);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(10), &mut task)
+            .await
+            .is_err()
+    );
+    n.write("r.md", "replacement\n");
+    drop(held);
+    assert_eq!(
+        domain(task.await),
+        NotesError::StateChanged {
+            what: ChangedPart::Row,
+            current: None
+        }
+    );
+    assert_eq!(n.read("r.md"), "replacement\n");
     Ok(())
 }

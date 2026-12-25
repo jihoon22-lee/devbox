@@ -53,6 +53,11 @@ impl Nx {
         std::fs::create_dir_all(path.parent().expect("fixture parent")).expect("fixture dir");
         std::fs::write(path, text).expect("write fixture note");
     }
+    pub fn file_rev(&self, rel: &str) -> String {
+        vault::read_note(&self.vault(), rel)
+            .map(|(hash, _)| hash)
+            .unwrap_or_default()
+    }
     pub fn read(&self, rel: &str) -> String {
         std::fs::read_to_string(self.vault().join(rel)).expect("read fixture note")
     }

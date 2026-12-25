@@ -31,6 +31,7 @@ pub(crate) fn type_row(fields: &[&Field], row: IndexedRow) -> TypedRow {
         }
     }
     TypedRow {
+        rev: row.record.row.is_none().then_some(row.hash),
         path: row.path,
         id: row.record.row,
         title: row.title,
@@ -150,6 +151,7 @@ impl NotesService {
                     return Ok(none);
                 };
                 IndexedRow {
+                    hash: note.hash,
                     path,
                     title: note.title,
                     record,
@@ -368,6 +370,7 @@ impl NotesService {
                     if record.database == database && record.row.as_deref() == Some(id) =>
                 {
                     return Ok(Some(IndexedRow {
+                        hash: note.hash,
                         path,
                         title: note.title,
                         record,

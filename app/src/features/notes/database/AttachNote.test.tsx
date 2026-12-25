@@ -50,7 +50,7 @@ async function show(total = 1, multi = false) {
             count: 1,
             more: false,
             option: null,
-            rows: [{ id: "b", path: "other.md", title: "기존", problem: null, cells: {} }],
+            rows: [{ id: "b", path: "other.md", title: "기존", problem: null, rev: null, cells: {} }],
           },
         ]}
       />
@@ -68,7 +68,7 @@ test("templates and known rows are locked and an empty note is attached once", a
     expect(screen.getByRole("button", { name })).toHaveAttribute("aria-disabled", "true");
   fireEvent.click(add);
   await waitFor(() => expect(added).toHaveBeenCalledOnce());
-  expect(wire.requests(method)).toEqual([{ database, ...made, seen: [] }]);
+  expect(wire.requests(method)).toEqual([{ database, ...made, rev: expect.any(String), seen: [] }]);
 });
 test("a row outside the loaded view also gets the membership label", async () => {
   wire.handlers["notes.row"] = () => ({ database: "ops", row: made });

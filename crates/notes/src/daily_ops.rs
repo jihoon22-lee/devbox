@@ -51,6 +51,10 @@ struct Edit<'a> {
     key: DocKey,
 }
 
+struct DatabaseEdit<'a> {
+    rev: Option<&'a str>,
+}
+
 impl NotesService {
     /// This PC's name (`[pc] name`, else the host name).
     pub async fn pc_name(&self) -> String {
@@ -179,8 +183,14 @@ impl NotesService {
         edit: impl Fn(Option<&str>) -> R<String>,
         done: impl Fn(&str, &str) -> bool,
     ) -> R<DiskRev> {
-        self.edit_note_inner(path, edit, done, None::<&AppendGuard<AppendResponseNote>>)
-            .await
+        self.edit_note_inner(
+            path,
+            edit,
+            done,
+            None::<&AppendGuard<AppendResponseNote>>,
+            None,
+        )
+        .await
     }
     /// [`Self::edit_note`] whose outcome `guard` keeps in the receipt.
     pub(crate) async fn edit_note_once<I: Intent>(
@@ -190,7 +200,24 @@ impl NotesService {
         done: impl Fn(&str, &str) -> bool,
         guard: &AppendGuard<I>,
     ) -> R<DiskRev> {
-        self.edit_note_inner(path, edit, done, Some(guard)).await
+        self.edit_note_inner(path, edit, done, Some(guard), None)
+            .await
+    }
+    pub(crate) async fn edit_database_note(
+        &self,
+        path: &str,
+        rev: Option<&str>,
+        edit: impl Fn(Option<&str>) -> R<String>,
+        done: impl Fn(&str, &str) -> bool,
+    ) -> R<DiskRev> {
+        self.edit_note_inner(
+            path,
+            edit,
+            done,
+            None::<&AppendGuard<AppendResponseNote>>,
+            Some(DatabaseEdit { rev }),
+        )
+        .await
     }
     async fn edit_note_inner<I: Intent>(
         &self,
@@ -198,6 +225,7 @@ impl NotesService {
         edit: impl Fn(Option<&str>) -> R<String>,
         done: impl Fn(&str, &str) -> bool,
         guard: Option<&AppendGuard<I>>,
+        database: Option<DatabaseEdit<'_>>,
     ) -> R<DiskRev> {
         let at = Edit {
             path,
@@ -210,6 +238,12 @@ impl NotesService {
             let state = self.s.docs.edit_state(&at.key).await.map_err(docs_fail)?;
             let disk = self.s.docs.read_disk(&at.key, DocKind::Note).await;
             let disk = disk.map_err(docs_fail)?;
+            // Recheck the exact read used for this attempt, even for an open draft.
+            if let Some(expected) = database.as_ref().and_then(|db| db.rev)
+                && disk.rev.as_ref().map(|rev| rev.hash.as_str()) != Some(expected)
+            {
+                return Err(crate::row_ops::changed(crate::ChangedPart::Row));
+            }
             if let Some(guard) = guard {
                 guard.validate(disk.rev.as_ref()).await?;
             }

@@ -38,6 +38,7 @@ export function databasePage(path: string, view: unknown): DatabaseView {
     id: String(index),
     title: "노트 " + index,
     path: index + ".md",
+    rev: null,
     cells: {},
     problem: null,
   }));

@@ -4,7 +4,7 @@ import type { Field, NoteHit, RowMade, SeenValue } from "../../../rpc/gen/rpc";
 import { useRpcQuery } from "../../../rpc/query";
 import { Button, Dialog } from "../../../ui";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
-import { stem } from "../notePaths";
+import { noteKey, stem } from "../notePaths";
 import s from "../notes.module.css";
 import { readAgain, settleNote } from "../rewrite";
 import { useNoteSearch } from "../useNoteSearch";
@@ -47,6 +47,7 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total, r
   const templates = useRpcQuery("notes.templates", {});
   const folder = templates.data?.folder;
   const [chosen, choose] = useState<NoteHit>();
+  const selected = useRef<Promise<string> | undefined>(undefined);
   const [id, setId] = useState("");
   const [seen, show] = useState<SeenValue[]>([]);
   const [snapshot, advance] = useState(0);
@@ -115,7 +116,13 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total, r
     if (action.composing.current || !chosen || locked || !validId(id)) return;
     const { path } = chosen;
     let current = id;
-    const send = () => action.client.call("notes.row_attach", { path, id: current, database, seen }, requestId());
+    const revision = selected.current;
+    const send = async () =>
+      action.client.call(
+        "notes.row_attach",
+        { path, id: current, database, seen, rev: (await revision) ?? "" },
+        requestId(),
+      );
     void action.run(
       async () => {
         await settleNote(path);
@@ -139,6 +146,12 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total, r
   const select = (next?: NoteHit) => {
     if (action.locked) return;
     choose(next);
+    selected.current = next
+      ? client.call("documents.read", { key: noteKey(next.path) }).then(
+          (disk) => (disk.key.path === next.path ? (disk.rev?.hash ?? "") : ""),
+          () => "",
+        )
+      : undefined;
     setId(next ? creationId(next.title || stem(next.path), "row") : "");
     show([]);
     action.tell("");

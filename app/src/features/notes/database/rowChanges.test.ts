@@ -97,6 +97,7 @@ test("the first ID follows the note into both a queued request and an earlier re
       database,
       path: change.path,
       row,
+      rev: row === null ? expect.any(String) : null,
       view: "work",
       change: { kind: "set", key: i ? "after" : "state", was: "doing", value: "done" },
     })),

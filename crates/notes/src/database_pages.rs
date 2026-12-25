@@ -88,6 +88,7 @@ pub(crate) fn wire(row: TypedRow, shown: Option<&BTreeSet<&str>>) -> Row {
         .map(|(key, (cell, _))| (key, cell))
         .collect();
     Row {
+        rev: row.rev,
         path: row.path,
         id: row.id,
         title: row.title,

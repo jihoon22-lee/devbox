@@ -93,6 +93,7 @@ fn request(
     change: RowChange,
 ) -> UpdateRow {
     UpdateRow {
+        rev: None,
         database: database.clone(),
         path: path.into(),
         row: row.map(Into::into),

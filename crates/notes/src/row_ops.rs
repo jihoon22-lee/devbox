@@ -51,6 +51,10 @@ impl NotesService {
         if !vault::valid_note_path(&p.path) {
             return Err(NotesError::OutOfVault.into());
         }
+        let rev = match p.row {
+            None => Some(p.rev.as_deref().ok_or(NotesError::InvalidInput)?),
+            Some(_) => None,
+        };
         let kept = p.row.clone().filter(|_| p.change != RowChange::NewId);
         let scanned = self.s.first_scan_ended.load(Ordering::SeqCst);
         // Until the answer. Before anything is read, for the wait may be a long one, and
@@ -89,7 +93,7 @@ impl NotesService {
         };
         let edit = |text: Option<&str>| wanted.edit(text);
         let done = |saved: &str| wanted.is_saved(saved);
-        let text = self.edit_shown(&p.path, edit, done).await?;
+        let text = self.edit_shown(&p.path, rev, edit, done).await?;
         let view = p.view.as_deref();
         let view = view.and_then(|id| definition.views.iter().find(|view| view.id == id));
         wanted.answer(&definition, view, p.path, &text)
@@ -100,6 +104,7 @@ impl NotesService {
     pub(crate) async fn edit_shown(
         &self,
         path: &str,
+        rev: Option<&str>,
         edit: impl Fn(Option<&str>) -> R<String>,
         done: impl Fn(&str) -> bool,
     ) -> R<String> {
@@ -108,8 +113,9 @@ impl NotesService {
         let keep = |text: &str, unchanged| {
             *last.lock().expect("note text") = (text.to_owned(), unchanged);
         };
-        self.edit_note(
+        self.edit_database_note(
             path,
+            rev,
             |text| {
                 let new = edit(text)?;
                 keep(&new, text == Some(new.as_str()));
@@ -201,6 +207,7 @@ impl Wanted<'_> {
         let title = title_of(&frontmatter::parse(text).0, &path);
         let fields: Vec<&Field> = definition.fields.iter().collect();
         let row = IndexedRow {
+            hash: String::new(),
             path: path.clone(),
             title,
             record,

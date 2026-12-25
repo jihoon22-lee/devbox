@@ -476,6 +476,7 @@ async function run(
       return await client.call("notes.row_update", {
         path,
         row: change.row,
+        rev: change.row === null ? ((await change.evidence?.revision)?.hash ?? null) : null,
         database: change.database,
         view: view ?? null,
         change: item.newId ? { kind: "new_id" } : { kind: "set", key: field.key, was, value },

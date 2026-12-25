@@ -13,6 +13,7 @@ const rows: Row[] = Array.from({ length: 1000 }, (_, i) => ({
   id: String(i),
   title: "행 " + i,
   path: i + ".md",
+  rev: null,
   cells: { url: { value: "https://example.com", issue: null } },
   problem: null,
 }));

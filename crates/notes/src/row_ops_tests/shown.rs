@@ -92,7 +92,16 @@ async fn what_was_shown_must_still_be_there() -> T {
     let problem = RowProblem::SameId { paths };
     let shared = domain(send(&n, r("same-1.md", "s")).await);
     assert_eq!(shared, NotesError::RowProblem { problem });
-    let bad = domain(send(&n, request(&database, "bad.md", None, done())).await);
+    let bad = domain(
+        send(
+            &n,
+            UpdateRow {
+                rev: Some(n.file_rev("bad.md")),
+                ..request(&database, "bad.md", None, done())
+            },
+        )
+        .await,
+    );
     let problem = RowProblem::BadRowId;
     assert_eq!(bad, NotesError::RowProblem { problem });
     assert_eq!(n.read("bad.md"), row("ops/a b", "s: todo\n"));

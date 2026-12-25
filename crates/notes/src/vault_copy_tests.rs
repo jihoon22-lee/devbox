@@ -122,6 +122,7 @@ async fn change(n: &Nx, path: &str, change: &str) {
 }
 async fn set(n: &Nx, database: &str, path: &str, row: &str, key: &str, value: &str) {
     let changed = n.svc.row_update(UpdateRow {
+        rev: None,
         database: shown(n, database).await,
         path: path.into(),
         row: Some(row.into()),
@@ -204,6 +205,7 @@ async fn a_copied_vault_answers_every_view_the_same() -> T {
         .await?;
     assert_eq!(moved.state, RenameState::Done);
     let attached = n.svc.row_attach(AttachRow {
+        rev: n.file_rev("메모.md"),
         database: shown(&n, ASSETS).await,
         path: "메모.md".into(),
         id: "memo".into(),
@@ -286,6 +288,7 @@ async fn a_folder_copied_inside_the_vault_is_a_named_problem() -> T {
                 value: Some(CellValue::Text("1".into())),
             };
             let refused = n.svc.row_update(UpdateRow {
+                rev: None,
                 database: database.clone(),
                 path: path.into(),
                 row: Some("a".into()),

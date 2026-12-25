@@ -117,6 +117,7 @@ async fn an_open_row_without_an_id_gets_one_from_its_window() -> T {
     let draft = DRAFT.replace("ops/r1", "ops");
     let (n, open, mut rx, mut p) = opened(&draft).await;
     p.row = None;
+    p.rev = Some(n.file_rev("r.md"));
     let task = start(&n, p.clone());
     let asked = next(&mut rx).await;
     let text_now = edited(&draft, &asked);
@@ -142,6 +143,7 @@ async fn an_open_row_without_an_id_gets_one_from_its_window() -> T {
         .journal(journal)
         .await
         .map_err(|e| format!("{e:?}"))?;
+    p.rev = Some(n.file_rev("r.md"));
     let task = start(&n, p);
     let asked = next(&mut rx).await;
     let whole = edited(&format!("{half}!"), &asked);

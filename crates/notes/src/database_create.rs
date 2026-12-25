@@ -84,7 +84,7 @@ impl NotesService {
             seen: &p.seen,
         };
         let edit = |text: Option<&str>| wanted.edit(text);
-        self.edit_shown(&p.path, edit, |saved| wanted.is_in(saved))
+        self.edit_shown(&p.path, Some(&p.rev), edit, |saved| wanted.is_in(saved))
             .await?;
         let (path, id) = (p.path, p.id);
         Ok(RowMade { path, id })
@@ -177,7 +177,10 @@ impl Attached<'_> {
 
     fn is_in(&self, text: &str) -> bool {
         read_row(text).is_some_and(|row| {
-            row.database == self.definition.id && row.row.as_deref() == Some(self.id)
+            self.taken.is_none()
+                && row.problem.is_none()
+                && row.database == self.definition.id
+                && row.row.as_deref() == Some(self.id)
         })
     }
 

@@ -17,6 +17,7 @@ const row = (id: number) => ({
   title: "행 " + id,
   path: id + ".md",
   problem: null,
+  rev: null,
   cells: { data: { value: fresh ? "20" : "12", issue: null } },
 });
 const key = (key: string, ctrlKey = false) => fireEvent.keyDown(document.activeElement!, { key, ctrlKey });

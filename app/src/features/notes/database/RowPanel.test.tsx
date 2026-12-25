@@ -70,6 +70,7 @@ beforeEach(() => {
       id: "a",
       title: "점검",
       problem: null,
+      rev: null,
       cells: { state: { value: "doing", issue: null }, due: { value: "2026-12-30", issue: null } },
     },
   };

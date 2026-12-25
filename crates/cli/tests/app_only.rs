@@ -512,6 +512,8 @@ async fn a_shell_client_cannot_make_a_database_or_a_row() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
+    use sha2::{Digest, Sha256};
+    let rev = format!("{:x}", Sha256::digest(b"old note\n"));
     let mut there = vec!["old.md"];
     let mut database = Value::Null;
     for (method, params, made, path) in [
@@ -529,7 +531,7 @@ async fn a_shell_client_cannot_make_a_database_or_a_row() {
         ),
         (
             "notes.row_attach",
-            json!({"id":"r2","path":"old.md","seen":[]}),
+            json!({"id":"r2","path":"old.md","rev":rev,"seen":[]}),
             json!({"path":"old.md","id":"r2"}),
             "old.md",
         ),

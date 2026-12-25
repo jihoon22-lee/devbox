@@ -221,6 +221,7 @@ const FIELDS: &str = r#""fields":[
 fn row(definition: &Definition, path: &str, title: &str, front: &str) -> TypedRow {
     let text = format!("---\ndevbox-row: ops{front}\n---\n");
     let indexed = IndexedRow {
+        hash: String::new(),
         path: path.into(),
         title: title.into(),
         record: read_row(&text).expect("row"),
