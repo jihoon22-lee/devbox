@@ -8,7 +8,9 @@ import { visibleTrustText as visible } from "../../projects/visibleTrustText";
 import { BoardView } from "./BoardView";
 import { ChangeNotes } from "./ChangeNotes";
 import s from "./database.module.css";
+import { type Goal, NewTitle } from "./newTitle";
 import { ProblemPage } from "./ProblemPage";
+import { RowActions } from "./RowActions";
 import { TableView } from "./TableView";
 import { useDatabase } from "./useDatabase";
 import { ViewTabs } from "./ViewTabs";
@@ -39,6 +41,7 @@ function Warnings({ incomplete }: { incomplete: Incomplete }) {
 }
 
 function Database(props: Props) {
+  const [goal, select] = useState<Goal>();
   const [chosen, choose] = useKept<string | undefined>("db-view", undefined);
   const { loaded, error, loading, more, reload } = useDatabase(props.path, chosen, (fallback) => {
     useToasts.getState().push({ tone: "warn", title: `고른 보기가 없어져 ‘${visible(fallback.name)}’를 보입니다.` });
@@ -63,9 +66,28 @@ function Database(props: Props) {
   const columns = view?.columns.flatMap((key) => fields.filter((field) => field.key === key)) ?? [];
   return (
     <div className={s.block} aria-busy={loading}>
-      {(view || (!answer && previous.length > 0)) && (
-        <ViewTabs views={views ?? previous} active={view?.id ?? chosen} answer={answer} onSelect={choose} />
-      )}
+      <div className={s.viewLine}>
+        {(view || (!answer && previous.length > 0)) && (
+          <ViewTabs
+            views={views ?? previous}
+            active={view?.id ?? chosen}
+            answer={answer}
+            onSelect={(id) => {
+              select(undefined);
+              choose(id);
+            }}
+          />
+        )}
+        <RowActions
+          key={props.path}
+          loaded={loaded}
+          blocked={!!error}
+          loading={loading}
+          more={loadMore}
+          reload={reload}
+          select={select}
+        />
+      </div>
       {showError && (
         <div role="alert">
           {loaded && <div>최신 내용을 읽지 못했습니다. 앞서 읽은 값을 보입니다.</div>}
@@ -127,14 +149,16 @@ function Database(props: Props) {
           ) : answer.count === 0 ? (
             <div>필터에 맞는 행이 없습니다. 전체 {answer.total}개.</div>
           ) : (
-            <TableView
-              key={view.id}
-              view={view.id}
-              fields={columns}
-              groups={loaded.groups}
-              more={loadMore}
-              onOpen={props.onOpen}
-            />
+            <NewTitle.Provider value={goal}>
+              <TableView
+                key={view.id}
+                view={view.id}
+                fields={columns}
+                groups={loaded.groups}
+                more={loadMore}
+                onOpen={props.onOpen}
+              />
+            </NewTitle.Provider>
           )
         ) : (
           <div>보기가 없습니다.</div>

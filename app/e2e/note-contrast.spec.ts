@@ -365,6 +365,14 @@ for (const theme of THEMES)
     );
     await expectVisibleBox(page, read.locator("input[type=checkbox]").nth(0), "an open box, read");
     await expectVisibleBox(page, read.locator("input[type=checkbox]").nth(1), "a ticked box, read");
+    const create = read.getByRole("button", { name: "새 행", exact: true });
+    const attach = read.getByRole("button", { name: "기존 노트 추가…" });
+    expectReadable(await look(create), "create row");
+    expectReadable(await look(attach), "attach note");
+    await create.click();
+    const rowDialog = page.getByRole("dialog", { name: "새 행" });
+    expectReadable(await look(rowDialog.getByRole("textbox", { name: "제목" })), "row title");
+    await rowDialog.getByRole("button", { name: "취소" }).click();
     await read.getByRole("tab", { name: "보드" }).click();
     const board = read.getByRole("region", { name: "데이터베이스의 보드" });
     const card = board.getByRole("button", { name: "점검" });

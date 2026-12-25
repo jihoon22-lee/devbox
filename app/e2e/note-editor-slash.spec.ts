@@ -18,9 +18,9 @@ const TABLE = "¦|  |  |⏎|---|---|⏎|  |  |";
 test("a slash opens the list where a block can begin", async ({ editor }) => {
   await editor.open("");
   for (const [note, count] of [
-    ["¦", 17],
-    ["가⏎⏎¦⏎⏎나", 17],
-    ["가⏎¦⏎나", 17],
+    ["¦", 18],
+    ["가⏎⏎¦⏎⏎나", 18],
+    ["가⏎¦⏎나", 18],
     // A rule cannot be in an item.
     ["- ¦", 16],
     ["- 가⏎  1. ¦", 16],
@@ -30,6 +30,49 @@ test("a slash opens the list where a block can begin", async ({ editor }) => {
     await editor.ime.type("/");
     await expect(list(editor).getByRole("option"), note).toHaveCount(count);
     expect(await marked(editor)).toBe(note.replace("¦", "/¦"));
+  }
+});
+
+test("a database at the last slash leaves a line below and undoes in one step", async ({ editor }) => {
+  const { page, ime } = editor;
+  await editor.open("", { views: true });
+  const offer = async () => {
+    await ime.type("/데이터");
+    await expect(chosen(editor)).toHaveText("데이터베이스");
+    await page.keyboard.press("Enter");
+    return page.getByRole("dialog", { name: "새 데이터베이스" });
+  };
+  await put(editor, "앞⏎⏎¦");
+  const dialog = await offer();
+  await expect(dialog.getByLabel("이름")).toHaveValue("note");
+  await expect(dialog.getByRole("combobox")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "취소" }).click();
+  await expect(list(editor)).toHaveCount(0);
+  expect((await editor.read()).text).toBe("앞\n\n/데이터");
+  await put(editor, "앞⏎⏎¦");
+  await offer();
+  await dialog.getByRole("textbox", { name: "ID", exact: true }).fill("ops");
+  const insert = dialog.getByRole("button", { name: "넣기" });
+  await call(editor, "holdIdCheck", true);
+  await insert.click();
+  await expect(insert).toHaveAttribute("aria-disabled", "true");
+  await expect(insert).toBeFocused();
+  await call(editor, "holdIdCheck", false);
+  const box = page.locator(".cm-note-database");
+  await expect(box).toBeVisible();
+  await expect.poll(() => box.evaluate((node) => node.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press("Escape");
+  const inserted = (await editor.read()).text;
+  expect(inserted).toContain('"id": "ops"');
+  expect(inserted.endsWith("\n```\n")).toBe(true);
+  expect(await marked(editor)).toBe(inLine(inserted) + "¦");
+  await page.keyboard.press("Control+z");
+  expect((await editor.read()).text).toBe("앞\n\n/데이터");
+  for (const note of ["- ¦", inLine(inserted) + "¦"]) {
+    await put(editor, note);
+    await ime.type("/");
+    await expect(list(editor)).toBeVisible();
+    expect(await names(editor)).not.toContain("데이터베이스");
   }
 });
 

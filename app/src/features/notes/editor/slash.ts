@@ -4,17 +4,19 @@ import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { type EditorState, type Extension, Prec, StateEffect, type Transaction } from "@codemirror/state";
 import { EditorView, showTooltip, type Tooltip, type TooltipView } from "@codemirror/view";
 import { closeSyllable, composing, heldSinceComposing, quiet, whenQuiet } from "../../documents/composition";
-import type { BlockEntry } from "../blocks/entries";
+import { type BlockEntry, blockEntries } from "../blocks/entries";
 import { insertable, lead, place, type Spot, whyNone } from "../blocks/insert";
 import type { Refusal } from "../blocks/plan";
 import { refused } from "../blocks/run";
 import { searchEntries } from "../blocks/search";
 import { summaryMarks } from "../blocks/summary";
 import { around, unitAt } from "../blocks/unit";
+import { defaultDefinition, validId } from "../database/defaultDefinition";
 import type { SyntaxNode } from "../markdown/language";
+import { enterAt } from "./blocks";
 import { textStart } from "./caret";
 import { bodyStart, front } from "./front";
-import { bubble, field, handlers, keys, later, on } from "./guard";
+import { bubble, field, handlers, keys, later, noteHost, on } from "./guard";
 import { enterTable } from "./table/keys";
 
 interface Menu {
@@ -168,6 +170,66 @@ function leave(view: EditorView, forget = false) {
   if (menuOf(view)) view.dispatch({ effects: close.of(forget) });
 }
 
+// A dialog may stay open while an earlier line changes. Never replace a different slash word.
+const rememberDatabase = StateEffect.define<Spot>();
+const destination = field<{ original: Spot; from: number; to: number } | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const effect of tr.effects)
+      if (effect.is(rememberDatabase)) {
+        const original = effect.value;
+        const { from, to } = original.at === "below" ? original.unit : original;
+        return { original, from, to };
+      }
+    if (!value || !tr.docChanged) return value;
+    const from = tr.changes.mapPos(value.from, 1),
+      to = tr.changes.mapPos(value.to, -1);
+    if (
+      from > to ||
+      to - from !== value.to - value.from ||
+      !tr.startState.doc.slice(value.from, value.to).eq(tr.newDoc.slice(from, to))
+    )
+      return null;
+    return { ...value, from, to };
+  },
+  empty: null,
+  moved: () => null,
+});
+
+export function insertDatabase(view: EditorView, original: Spot, id: string) {
+  const { state } = view;
+  const target = state.field(destination, false);
+  if (!target || target.original !== original || state.readOnly || !quiet(view) || !validId(id)) return false;
+  const { from, to } = target;
+  let spot: Spot;
+  if (original.at === "below") {
+    const unit = unitAt(state, from);
+    if (!unit || unit === "unread" || unit.from !== from || unit.to !== to) return false;
+    spot = { at: "below", unit };
+  } else {
+    if (original.at === "slash" && !begins(state, from)) return false;
+    spot = { at: original.at, from, to };
+  }
+  const entry = blockEntries.find((e) => e.id === "database")!;
+  const lines = ["```devbox-db", ...defaultDefinition(id).trimEnd().split("\n"), "```"];
+  const placed = place(state, spot, { ...entry, lines });
+  if (!placed || !placed.top) return false;
+  const start = state.changes(placed.changes).apply(state.doc).lineAt(placed.start).from;
+  const change = state.update({
+    changes: placed.changes,
+    selection: { anchor: start },
+    userEvent: "input.block",
+    annotations: isolateHistory.of("full"),
+    scrollIntoView: true,
+  });
+  if (!change.docChanged) return false;
+  later(view, () => {
+    if (view.dom.isConnected && view.state.doc === change.newDoc && quiet(view)) enterAt(view, start, true);
+  });
+  view.dispatch(change);
+  return true;
+}
+
 /** Puts in the block that is chosen. While a syllable is open that is ended first. */
 function pick(view: EditorView, id: string | undefined) {
   if (!quiet(view)) {
@@ -177,6 +239,11 @@ function pick(view: EditorView, id: string | undefined) {
   const menu = menuOf(view);
   const entry = menu?.list.find((one) => one.id === id);
   if (!menu || !entry) return;
+  if (entry.id === "database") {
+    view.state.facet(noteHost)?.newDatabase(menu.spot);
+    view.dispatch({ effects: [close.of(true), rememberDatabase.of(menu.spot)] });
+    return;
+  }
   const placed = place(view.state, menu.spot, entry);
   view.focus();
   if (!placed) {
@@ -375,6 +442,7 @@ const listKeys = ["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"];
 export const slash: Extension = [
   front,
   summaryMarks,
+  destination,
   slashField,
   Prec.highest(keys(listKeys.map((key) => ({ key, run: (view) => pressed(view, key) })))),
   handlers({

@@ -35,7 +35,16 @@ function whole(state: EditorState, from: number, to: number): [string, number][]
   const ground = groundOf(note.slice(0, line), note.slice(line, from), note.slice(to));
   if (!ground) return [];
   const tries = [false, true].flatMap((below) => [false, true].map((above) => [above, below] as const));
+  const body = note.slice(front);
+  const exists = noteParser
+    .parse(body)
+    .topNode.getChildren("FencedCode")
+    .some((node) => {
+      const info = node.getChild("CodeInfo");
+      return info && /^devbox-db(?:\s|$)/.test(body.slice(info.from, info.to));
+    });
   return blockEntries.flatMap((entry) => {
+    if (entry.id === "database" && exists) return [];
     const made = fitting(ground, entry, tries, ({ text }) => frontEnd(Text.of(text.split("\n"))) === front);
     return made ? [[entry.id, made.start] as [string, number]] : [];
   });

@@ -255,6 +255,7 @@ describe("on the screen", () => {
           EditorView.contentAttributes.of({ tabindex: "0" }),
           noteHost.of({
             database: createSlot(),
+            newDatabase() {},
             source() {},
             render: async () => document.createDocumentFragment(),
             copy() {},

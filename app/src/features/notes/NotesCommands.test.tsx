@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { useCommands } from "../../shell/commands";
@@ -190,4 +190,14 @@ test("a daily note opens to be written when it was just made, and else like any 
   await daily("daily/2026-10-25.md", false);
   expect(useNoteViews.getState()).toMatchObject({ modes: { "daily/2026-10-24.md": "edit" }, last: "read" });
   expect(useNoteViews.getState().modes["daily/2026-10-25.md"]).toBeUndefined();
+});
+
+test("the palette opens the creation dialog without making a file", async () => {
+  show();
+  await ready();
+  const command = useCommands.getState().items.get("notes.newDatabase");
+  expect(command?.label).toBe("노트: 새 데이터베이스");
+  act(() => command?.run());
+  expect(await screen.findByRole("dialog", { name: "새 데이터베이스" })).toBeVisible();
+  expect(wire.requests("notes.database_create")).toHaveLength(0);
 });

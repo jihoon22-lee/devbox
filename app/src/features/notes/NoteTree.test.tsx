@@ -22,11 +22,12 @@ afterEach(() => {
 });
 
 const templateAsked = vi.fn();
+const databaseAsked = vi.fn();
 
 function show(wire: NotesWire) {
   return render(
     <RpcProvider client={wire.client}>
-      <NoteTree onTemplate={templateAsked} />
+      <NoteTree onDatabase={databaseAsked} onTemplate={templateAsked} />
     </RpcProvider>,
   );
 }
@@ -237,6 +238,8 @@ test("the menu of a folder makes a note there, plain or from a template", async 
   await waitFor(() =>
     expect(wire.requests("notes.create")).toEqual([{ folder: "운영", title: "새 노트", template: null }]),
   );
+  await menu("새 데이터베이스…");
+  await waitFor(() => expect(databaseAsked).toHaveBeenCalledWith("운영"));
   await menu("여기에 템플릿으로 만들기…");
   await waitFor(() => expect(templateAsked).toHaveBeenCalledWith("운영"));
   expect(wire.requests("notes.create")).toHaveLength(1);

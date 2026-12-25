@@ -35,7 +35,13 @@ const rowKey = (row: ListRow) =>
  * Favourites, recent notes and the folder tree of the vault, in one list. Dragging a note onto a folder
  * (or the empty area for the root) moves it.
  */
-export function NoteTree({ onTemplate }: { onTemplate(folder: string): void }) {
+export function NoteTree({
+  onTemplate,
+  onDatabase,
+}: {
+  onTemplate(folder: string): void;
+  onDatabase(folder: string): void;
+}) {
   const { client } = useRpcSession();
   const tree = useNoteTree();
   const { vault, favorites, recent } = useVaultNotes();
@@ -127,6 +133,7 @@ export function NoteTree({ onTemplate }: { onTemplate(folder: string): void }) {
   };
   const folderMenu = (folder: string) => [
     { label: "여기에 새 노트", onSelect: () => void createNote(client, folder) },
+    { label: "새 데이터베이스…", afterClose: true, onSelect: () => onDatabase(folder) },
     { label: "여기에 템플릿으로 만들기…", afterClose: true, onSelect: () => onTemplate(folder) },
   ];
   const treeRow = (row: TreeRow) => (

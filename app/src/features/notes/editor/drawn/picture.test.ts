@@ -30,6 +30,7 @@ const state = (id: string, render: (text: string) => Promise<DocumentFragment>, 
       documentId.of(id),
       noteHost.of({
         database: createSlot(),
+        newDatabase() {},
         source() {},
         docId: () => id,
         render,

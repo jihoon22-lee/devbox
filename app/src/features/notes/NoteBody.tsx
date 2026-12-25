@@ -1,11 +1,22 @@
-import { type CSSProperties, type Ref, useCallback, useImperativeHandle, useLayoutEffect, useRef } from "react";
+import {
+  type CSSProperties,
+  type Ref,
+  useCallback,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { SplitPane, useToasts } from "../../ui";
 import { useNarrow } from "../../ui/useNarrow";
 import type { Target } from "../../workbench/target";
 import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
+import { visibleTrustText as visible } from "../projects/visibleTrustText";
 import { BlockMenu, type BlockMenuRef } from "./BlockMenu";
+import type { Spot } from "./blocks/insert";
+import { CreateDatabase } from "./database/CreateDatabase";
 import { DatabaseBlock } from "./database/DatabaseBlock";
 import { RowPanel } from "./database/RowPanel";
 import rowStyles from "./database/rowPanel.module.css";
@@ -13,8 +24,9 @@ import { useDatabaseSlot } from "./database/slot";
 import { noteFront, useRow } from "./database/useRow";
 import { editLayer } from "./editor";
 import { maybeRow } from "./editor/drawn/properties";
+import { insertDatabase } from "./editor/slash";
 import { NoteEditor } from "./NoteEditor";
-import { noteKey } from "./notePaths";
+import { noteKey, stem } from "./notePaths";
 import { requestPlace } from "./notePlace";
 import s from "./notes.module.css";
 import { type NoteMode, useNoteViews } from "./noteViews";
@@ -62,6 +74,7 @@ export function NoteBody({
   onOpenTarget?(target: Target, show?: "behind"): void;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const [placing, place] = useState<{ spot: Spot; id: string }>();
   const narrow = useNarrow(box, 640);
   const wide = useNoteViews((views) => views.wide);
   const docId = useDocuments((docs) => docs.find(noteKey(path))?.id);
@@ -69,6 +82,7 @@ export function NoteBody({
   const { row, reload } = useRow(path, maybeRow(front));
   const screen = useNoteScreen(path, docId, wanted, failed);
   const { reading, rendering, reader } = screen;
+  if (placing && (placing.id !== docId || screen.mode !== "edit")) place(undefined);
   const { slot, show, editor } = useDatabaseSlot(path, screen.docId);
   const text = () => useDocuments.getState().find(noteKey(path))?.text ?? "";
   // While the reader is still on screen it would consume the editor's request.
@@ -150,6 +164,9 @@ export function NoteBody({
                 isRow={!!row?.row}
                 database={editor}
                 onSource={sourceAt}
+                onNewDatabase={(spot) => {
+                  if (docId) place({ spot, id: docId });
+                }}
                 path={path}
                 candidates={candidates}
                 hidden={reading}
@@ -209,6 +226,16 @@ export function NoteBody({
       {slot &&
         show &&
         createPortal(<DatabaseBlock path={path} text={text} onOpen={onOpen} onSource={source} />, slot.host)}
+      {placing && placing.id === docId && screen.mode === "edit" && (
+        <CreateDatabase
+          name={visible(candidates.find((item) => item.path === path)?.title.trim() || stem(path))}
+          onClose={() => place(undefined)}
+          insert={(id) => {
+            const view = activeEditors.get(placing.id);
+            return !!view && insertDatabase(view, placing.spot, id);
+          }}
+        />
+      )}
       {choice}
       <BlockMenu ref={blockMenu} path={path} view={() => (docId ? activeEditors.get(docId) : undefined)} />
     </div>

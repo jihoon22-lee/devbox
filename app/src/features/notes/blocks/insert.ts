@@ -1,5 +1,6 @@
 /** Putting a new block into a note, only where it reads as that block and all the rest reads as before. */
-import type { ChangeSet, ChangeSpec, EditorState, Text } from "@codemirror/state";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import { ChangeSet, type ChangeSpec, type EditorState, type Text } from "@codemirror/state";
 import { bodyStart } from "../editor/front";
 import { frontEnd } from "../markdown/front";
 import type { SyntaxNode } from "../markdown/language";
@@ -122,6 +123,7 @@ export function fitting(
   tries: readonly Gaps[],
   allowed: (made: Written) => boolean,
 ): Written | null {
+  if (entry.id === "database" && !ground.read.some(isHere)) return null;
   const wanted = joined(swapped(ground.read, entry.sees ? [entry.sees] : []));
   const wantedTyped = joined(swapped(ground.read, seesTyped(entry)));
   for (const gaps of tries) {
@@ -252,13 +254,32 @@ function marks(state: EditorState, at: number): Edit[] {
   ];
 }
 
+/** Only top-level fences count. Do not assume the unparsed tail is free. */
+function databaseAllowed(state: EditorState, spot: Spot, ground: Ground, wait = 200) {
+  if (!ground.read.some(isHere) || (spot.at === "below" && spot.unit.item)) return false;
+  const tree = ensureSyntaxTree(state, state.doc.length, wait) ?? syntaxTree(state);
+  if (tree.length < state.doc.length) return false;
+  const start = bodyStart(state);
+  for (const node of tree.topNode.getChildren("FencedCode")) {
+    if (node.from < start) continue;
+    const info = node.getChild("CodeInfo");
+    if (info && /^devbox-db(?:\s|$)/.test(state.sliceDoc(info.from, Math.min(info.to, info.from + 10)))) return false;
+  }
+  return true;
+}
+
 /** The block at the spot with its blank lines, where it can stand there; the cursor goes to where one types on. */
 export function place(state: EditorState, spot: Spot, entry: BlockEntry): Placed | null {
   const ground = groundAt(state, spot);
   if (!ground || typeof ground === "string") return null;
+  if (entry.id === "database" && !databaseAllowed(state, spot, ground)) return null;
   const found = fit(state, spot, entry, ground);
   if (!found) return null;
-  const { set, made } = found;
+  const { made } = found;
+  let set = found.set;
+  if (entry.id === "database" && placeOf(state, spot).to === state.doc.length && !made.put.endsWith("\n")) {
+    set = set.compose(ChangeSet.of({ from: set.newLength, insert: "\n" }, set.newLength));
+  }
   const { before, from } = placeOf(state, spot);
   const start = spot.at === "below" ? from + 1 + made.over.length + before.length : from + made.over.length;
   const placed: Placed = { changes: set, start, cursor: start + made.at, top: ground.read.some(isHere) };
@@ -278,6 +299,7 @@ export function insertable(state: EditorState, spot: Spot, wait?: number): Reado
   if (!ground || typeof ground === "string") return new Set();
   const seen = new Map<string, boolean>();
   const can = (entry: BlockEntry) => {
+    if (entry.id === "database" && !databaseAllowed(state, spot, ground, wait)) return false;
     const kind = JSON.stringify(entry.sees).replace(/Heading\d/, "");
     const known = seen.get(kind) ?? !!fit(state, spot, entry, ground);
     seen.set(kind, known);

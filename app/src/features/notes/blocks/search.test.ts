@@ -20,6 +20,7 @@ test("without a word all blocks are there in the order of the list", () => {
     "안내",
     "접는 안내",
     "표",
+    "데이터베이스",
     "코드",
     "다이어그램",
     "구분선",
@@ -30,8 +31,8 @@ test("without a word all blocks are there in the order of the list", () => {
 });
 
 test.each<[string, string[]]>([
-  ["ㅍ", ["table"]],
-  ["표", ["table"]],
+  ["ㅍ", ["table", "database"]],
+  ["표", ["table", "database"]],
   // By its name first, then by a word to look for.
   ["목록", ["number", "bullet"]],
   ["제목2", ["h2"]],

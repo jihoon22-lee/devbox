@@ -31,11 +31,13 @@ import {
 import type { MenuItem } from "../../../ui";
 import { codeColors } from "../../../ui/code/theme";
 import { documentId, layerFailed, layerSlot } from "../../documents/editorLayer";
+import type { Spot } from "../blocks/insert";
 import type { DatabaseSlot } from "../database/slot";
 import type { TextLink } from "./links";
 
 export interface NoteHost {
   database: DatabaseSlot;
+  newDatabase(spot: Spot): void;
   source(pos: number): void;
   docId(): string | undefined;
   render(markdown: string, signal?: AbortSignal): Promise<DocumentFragment>;

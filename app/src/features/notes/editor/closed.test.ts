@@ -165,6 +165,7 @@ function mounted(text = doc) {
   const first = database.host.appendChild(document.createElement("button"));
   const host = {
     database,
+    newDatabase() {},
     source,
     docId: () => "note",
     render: async () => document.createDocumentFragment(),

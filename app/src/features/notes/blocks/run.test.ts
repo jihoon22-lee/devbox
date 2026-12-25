@@ -40,6 +40,7 @@ function mount(marked: string, more: Extension = [], first: Extension = language
         keymap.of(defaultKeymap),
         noteHost.of({
           database: createSlot(),
+          newDatabase() {},
           source() {},
           render: async () => document.createDocumentFragment(),
           copy() {},

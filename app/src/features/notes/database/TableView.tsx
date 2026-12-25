@@ -5,6 +5,7 @@ import { useKeptRef } from "../../../workbench/kept";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
 import { CellText, Issue } from "./CellText";
 import s from "./database.module.css";
+import { useNewTitle } from "./newTitle";
 import { rowReason, shortTitle } from "./texts";
 import { type LoadedGroup, rowKey } from "./useDatabase";
 
@@ -39,6 +40,7 @@ export function TableView({ view, fields, groups, more, onOpen }: Props) {
   const count = groups.reduce((sum, g) => sum + g.count, 0);
   const columns = useMemo(() => [undefined, ...fields], [fields]);
   const [picked, pick] = useState<Selection>();
+  useNewTitle(rows, pick, root);
   const focus = useRef<HTMLElement | null>(null);
   const end = useRef(false);
   const found = picked ? rows.findIndex((row) => rowKey(row) === picked.id) : -1;

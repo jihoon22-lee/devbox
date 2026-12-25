@@ -1,0 +1,106 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import { RpcError } from "../../../rpc/client";
+import { useRpcSession } from "../../../rpc/RpcProvider";
+import { startedHere } from "../../../workbench/input";
+import { visibleTrustText as visible } from "../../projects/visibleTrustText";
+import { errorText } from "../actions";
+import { checkOnce, once } from "./once";
+
+export const unsureText = "만들어졌는지 확인하지 못했습니다.";
+export function failure(error: unknown) {
+  return visible(errorText(error));
+}
+export function requestId() {
+  return { clientRequestId: crypto.randomUUID() };
+}
+export async function lookup<T>(request: Promise<T>) {
+  try {
+    return await request;
+  } catch (error) {
+    if (error instanceof RpcError && error.code === "notes.not_found") return null;
+    throw error;
+  }
+}
+export interface Taken {
+  path: string;
+  free: string;
+}
+export function collision(error: RpcError) {
+  if (error.code !== "notes.id_taken") return;
+  return error.detail as Taken;
+}
+
+/** Keep the exact check that belongs to a lost answer. Rechecking never repeats a write. */
+export function useCreation<T>(
+  done: (result: T, here: () => boolean) => Promise<void> | void,
+  refused: (error: RpcError) => void,
+) {
+  const { client, state } = useRpcSession();
+  const [busy, wait] = useState(false);
+  const [message, tell] = useState("");
+  const composing = useRef(false);
+  const composition = {
+    onCompositionStart() {
+      composing.current = true;
+    },
+    onCompositionEnd() {
+      composing.current = false;
+    },
+  };
+  const pending = useRef<() => Promise<T | null>>(undefined);
+  const alive = useRef(true);
+  const sending = useRef(false);
+  const lost = useRef(false);
+  useLayoutEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const run = async (send?: () => Promise<T>, verify = pending.current) => {
+    if (!verify || sending.current || state !== "ready" || !!send === !!pending.current) return;
+    const stayed = startedHere();
+    const check = () => {
+      lost.current = true;
+      return verify();
+    };
+    sending.current = true;
+    wait(true);
+    tell("");
+    try {
+      let result = send ? await once(client, send, check) : await checkOnce(client, check);
+      if ("refused" in result && lost.current && collision(result.refused)) {
+        const previous = result;
+        result = await checkOnce(client, check);
+        if ("absent" in result) result = previous;
+      }
+      pending.current = undefined;
+      if ("done" in result) {
+        const live = alive.current;
+        await done(result.done, () => live && stayed());
+      } else if ("unsure" in result) {
+        pending.current = verify;
+        tell(unsureText);
+      } else if ("refused" in result) refused(result.refused);
+      else tell("만들지 못했습니다.");
+    } finally {
+      sending.current = false;
+      wait(false);
+    }
+  };
+  const unsure = !!pending.current;
+  return {
+    composing,
+    composition,
+    client,
+    busy,
+    offline: state !== "ready",
+    locked: busy || unsure,
+    unsure,
+    lost,
+    run,
+    tell,
+    message,
+    alive,
+  };
+}

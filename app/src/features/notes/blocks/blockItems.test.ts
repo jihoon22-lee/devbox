@@ -21,6 +21,7 @@ function menuOf(marked: string, needle?: string, more: Extension = []) {
   const copy = vi.fn();
   const host = {
     database: createSlot(),
+    newDatabase() {},
     source() {},
     render: async () => document.createDocumentFragment(),
     copy,

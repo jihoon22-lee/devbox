@@ -35,6 +35,7 @@ import { useNoteViews } from "../../src/features/notes/noteViews";
 import { pasteImage } from "../../src/features/notes/pasteImage";
 import { databasePage, drawLines, NotesWire } from "../../src/features/notes/test-wire";
 import { ViewSwitch } from "../../src/features/notes/ViewSwitch";
+import { RpcError } from "../../src/rpc/client";
 import { RpcProvider } from "../../src/rpc/RpcProvider";
 import { ToastHost } from "../../src/ui";
 import { codeColors } from "../../src/ui/code/theme";
@@ -150,7 +151,15 @@ const image = () => {
   canvas.getContext("2d")?.fillRect(0, 0, 280, 120);
   return '<img alt="그림" src="' + canvas.toDataURL() + '">';
 };
-wire.handlers["notes.database_view"] = ({ view }) => databasePage(key.path, view);
+let idCheck: Promise<void> | undefined;
+let releaseId: (() => void) | undefined;
+wire.handlers["notes.database_view"] = async ({ view, at }) => {
+  if ((at as { by: string }).by === "id") {
+    await idCheck;
+    throw new RpcError("notes.not_found");
+  }
+  return databasePage(key.path, view);
+};
 wire.handlers["notes.render"] = (params) =>
   String(params.text).includes("~~~devbox-db")
     ? { html: '<pre><code class="language-devbox-db"></code></pre>', mermaid: [] }
@@ -221,6 +230,7 @@ const extensions = [
   held,
   noteHost.of({
     database: createSlot(),
+    newDatabase() {},
     source() {},
     docId: () => useDocuments.getState().find(key)?.id,
     async render() {
@@ -309,6 +319,16 @@ const noteEditor = {
     });
   },
   storedText: () => useDocuments.getState().find(key)?.text,
+  holdIdCheck(hold: boolean) {
+    if (hold)
+      idCheck = new Promise<void>((resolve) => {
+        releaseId = resolve;
+      });
+    else {
+      releaseId?.();
+      idCheck = undefined;
+    }
+  },
   databaseInput() {
     const host = editor().contentDOM.querySelector("[data-database-host]")!;
     const input = document.createElement("input");

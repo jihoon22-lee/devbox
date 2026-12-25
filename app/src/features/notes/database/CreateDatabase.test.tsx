@@ -1,0 +1,143 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { RpcError } from "../../../rpc/client";
+import { RpcProvider } from "../../../rpc/RpcProvider";
+import { watchInput } from "../../../workbench/input";
+import * as open from "../../../workbench/open";
+import { resetWorkbench } from "../../../workbench/store";
+import { noteTarget } from "../notePaths";
+import { NotesWire } from "../test-wire";
+import { CreateDatabase } from "./CreateDatabase";
+
+const method = "notes.database_create";
+const made = { path: "운영/점검.md", id: "ops" };
+let wire: NotesWire;
+const close = vi.fn();
+beforeEach(() => {
+  resetWorkbench();
+  close.mockClear();
+  wire = new NotesWire();
+  wire.handlers[method] = () => made;
+  wire.tree = [{ dir: true, path: "운영", title: "" }];
+  vi.spyOn(open, "openTarget");
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+async function show(insert?: (id: string) => boolean) {
+  render(
+    <RpcProvider client={wire.client}>
+      {insert ? (
+        <CreateDatabase name="점검" onClose={close} insert={insert} />
+      ) : (
+        <CreateDatabase folder="운영" onClose={close} />
+      )}
+    </RpcProvider>,
+  );
+  await screen.findByRole("dialog");
+  const name = screen.getByRole("textbox", { name: "이름" });
+  const id = screen.getByRole("textbox", { name: "ID" });
+  const submit = screen.getByRole("button", { name: insert ? "넣기" : "만들기" });
+  await waitFor(() => expect(wire.client.state).toBe("ready"));
+  return { name, id, submit };
+}
+const change = (node: HTMLElement, value: string) => fireEvent.change(node, { target: { value } });
+test("the ID follows the name up to a manual edit and a taken ID is never replaced silently", async () => {
+  wire.handlers[method] = () => {
+    throw new RpcError("notes.id_taken", { path: "운영/점검.md", free: "ops-2" });
+  };
+  const { name, id, submit } = await show();
+  change(name, "운영 점검");
+  expect(id).toHaveValue("운영-점검");
+  change(id, "_bad");
+  change(name, "점검");
+  fireEvent.click(submit);
+  expect(wire.requests(method)).toHaveLength(0);
+  change(id, "ops");
+  fireEvent.click(submit);
+  const use = await screen.findByRole("button", { name: "‘ops-2’ 쓰기" });
+  expect(wire.requests(method)).toEqual([{ folder: "운영", id: "ops", name: "점검" }]);
+  fireEvent.click(use);
+  expect(id).toHaveValue("ops-2");
+  expect(wire.requests(method)).toHaveLength(1);
+  wire.handlers[method] = () => ({ ...made, id: "ops-2" });
+  fireEvent.click(submit);
+  await waitFor(() => expect(open.openTarget).toHaveBeenCalledWith(noteTarget(made.path), {}));
+});
+test.each(["made", "absent", "unknown"])("a lost creation reply checks the database ID, %s", async (outcome) => {
+  wire.handlers[method] = () => {
+    throw new RpcError("internal");
+  };
+  wire.handlers["notes.database_view"] = () => {
+    if (outcome === "made") return made;
+    throw new RpcError(outcome === "absent" ? "notes.not_found" : "internal");
+  };
+  const { name, id, submit } = await show();
+  change(name, "점검");
+  change(id, "ops");
+  fireEvent.click(submit);
+  if (outcome === "absent") {
+    await screen.findByText("만들지 못했습니다.");
+    expect(submit).toHaveAttribute("aria-disabled", "false");
+  } else {
+    if (outcome === "unknown") {
+      const check = await screen.findByRole("button", { name: "다시 확인" });
+      expect(submit).toHaveAttribute("aria-disabled", "true");
+      wire.handlers["notes.database_view"] = () => made;
+      fireEvent.click(check);
+    }
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  }
+  expect(wire.requests(method)).toHaveLength(1);
+  expect(wire.requests("notes.database_view")[0]).toMatchObject({ at: { by: "id", id: "ops" } });
+});
+test("leaving while creating opens the result behind", async () => {
+  const stop = watchInput(window);
+  try {
+    let resolve!: (value: unknown) => void;
+    wire.handlers[method] = () =>
+      new Promise((done) => {
+        resolve = done;
+      });
+    const { name, submit } = await show();
+    change(name, "ops");
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    const other = document.body.appendChild(document.createElement("textarea"));
+    fireEvent.keyDown(other, { key: "a" });
+    other.remove();
+    await act(async () => resolve(made));
+    expect(wire.requests(method)).toHaveLength(1);
+    expect(open.openTarget).toHaveBeenCalledWith(noteTarget(made.path), { show: "behind" });
+  } finally {
+    stop();
+  }
+});
+test("the slash checks availability and keeps the window if placement changed", async () => {
+  const insert = vi.fn(() => false);
+  const { submit, name } = await show(insert);
+  expect(name).toHaveValue("점검");
+  expect(screen.queryByRole("combobox")).toBeNull();
+  wire.handlers["notes.database_view"] = () => {
+    throw new RpcError("notes.not_found");
+  };
+  fireEvent.click(submit);
+  await screen.findByText("그 자리에 넣을 수 없습니다. 창을 닫고 다시 해 주세요.");
+  expect(insert).toHaveBeenCalledWith("점검");
+  expect(wire.requests(method)).toHaveLength(0);
+});
+
+test("composition Enter does not submit or discard the name", async () => {
+  const { name, submit } = await show();
+  fireEvent.compositionStart(name);
+  change(name, "점검");
+  fireEvent.keyDown(name, { key: "Enter", isComposing: true, keyCode: 229 });
+  fireEvent.submit(name.closest("form")!);
+  expect(wire.requests(method)).toHaveLength(0);
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(name);
+  fireEvent.click(submit);
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(wire.requests(method)).toHaveLength(1);
+});

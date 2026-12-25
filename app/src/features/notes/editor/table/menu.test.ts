@@ -22,6 +22,7 @@ function make(doc = text) {
       editLayer,
       noteHost.of({
         database: createSlot(),
+        newDatabase() {},
         source() {},
         docId: () => "a",
         say,

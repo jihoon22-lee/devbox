@@ -9,6 +9,7 @@ import { whenQuiet } from "../documents/composition";
 import { EDITABLE, EditorHost } from "../documents/EditorHost";
 import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
+import type { Spot } from "./blocks/insert";
 import { createSlot, type DatabaseSlot } from "./database/slot";
 import { devboxHref } from "./devboxLinks";
 import { hiddenAt } from "./editor/blocks";
@@ -45,6 +46,7 @@ export function NoteEditor({
   database,
   isRow = false,
   onSource,
+  onNewDatabase,
   onMenu,
   goTo,
   arrived: seen = true,
@@ -60,6 +62,7 @@ export function NoteEditor({
   isRow?: boolean;
   database?: DatabaseSlot;
   onSource?(pos: number): void;
+  onNewDatabase?(spot: Spot): void;
   /** A link of the text is opened that does not lead to the web. */
   onFollow?(link: NoteLink): void;
   /** The menu of a block is opened at a point of the screen. */
@@ -74,12 +77,14 @@ export function NoteEditor({
   const current = useRef(path);
   const items = useRef(candidates);
   const source = useRef(onSource);
+  const createDatabase = useRef(onNewDatabase);
   const followed = useRef(onFollow);
   const opened = useRef(onMenu);
   useLayoutEffect(() => {
     current.current = path;
     items.current = candidates;
     source.current = onSource;
+    createDatabase.current = onNewDatabase;
     followed.current = onFollow;
     opened.current = onMenu;
   });
@@ -137,6 +142,7 @@ export function NoteEditor({
       rowNote,
       noteHost.of({
         database: database ?? createSlot(),
+        newDatabase: (spot) => createDatabase.current?.(spot),
         source: (pos) => source.current?.(pos),
         docId: () => useDocuments.getState().find(noteKey(current.current))?.id,
         async render(text, signal) {

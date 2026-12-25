@@ -57,6 +57,7 @@ function mount(extension: Extension, doc = "one\ntwo", id = "doc-1") {
   const told: unknown[] = [];
   const host = {
     database: createSlot(),
+    newDatabase() {},
     source() {},
     render: async () => document.createDocumentFragment(),
     copy() {},
@@ -431,6 +432,7 @@ test("leaves the document whose state failed, not the one the screen shows by th
         // What a screen answers: the note it is on.
         noteHost.of({
           database: createSlot(),
+          newDatabase() {},
           source() {},
           render: async () => document.createDocumentFragment(),
           copy() {},
