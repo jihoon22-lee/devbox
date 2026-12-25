@@ -429,12 +429,8 @@ test("looking changes nothing", async ({ page, stack }) => {
     await change(page, "편집");
     await expect(page.getByRole("status", { name: "저장 상태" })).toHaveAttribute("data-state", "Clean");
     expect(existsSync(journals) ? readdirSync(journals) : [], path).toEqual([]);
-    // Reload this path even when the tab was opened as a preview.
-    await page.evaluate((path) => {
-      const url = new URL(location.href);
-      url.searchParams.set("path", path);
-      history.replaceState(history.state, "", url);
-    }, path);
+    // Keep the tab before reloading. The workbench omits previews from its saved layout.
+    await go(page, path);
     await page.reload();
     await expect(
       page.locator(`[data-pane-target*="${path}"]`).getByRole("textbox", { name: "노트 편집기" }),
