@@ -4,6 +4,8 @@
 .chunk,
 .part[data-full] {
   content-visibility: auto;
+  /* Without it the frame of a focused link, which is so wide, is cut off at the side. */
+  overflow-clip-margin: 3px;
 }
 /* One list drawn in two chunks reads as one. */
 .chunk[data-goes-on] > :last-child {
