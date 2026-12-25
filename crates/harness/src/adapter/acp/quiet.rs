@@ -234,10 +234,14 @@ impl Session {
         // Ours may have lost its end: `/compact` holds one from its start.
         let turns = &self.state.turns;
         let noticed = quiet.by_tool && (turns.compaction.is_some() || turns.retrying);
-        if self.asks_in(turn) || self.calls_in(turn) || noticed {
+        let refused = self.turn_refused();
+        // The model went on past a command that still runs then: it outlives the turn. After a
+        // refusal no end sign comes.
+        let past_commands = quiet.by_tool && (quiet.signed || refused);
+        if self.asks_in(turn) || self.calls_in(turn, past_commands) || noticed {
             return None;
         }
-        let stopped = self.stopping() || self.turn_refused();
+        let stopped = self.stopping() || refused;
         if !quiet.by_tool {
             return quiet.lost.then_some(LOST_END);
         }

@@ -1,6 +1,7 @@
 //! `fake-acp.py` run as a process: that it speaks like the recorded tools, and the two adapters
 //! against it.
 
+mod background;
 mod fields;
 mod pipe;
 mod run;

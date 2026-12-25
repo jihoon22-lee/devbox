@@ -14,6 +14,15 @@ fn fail(talk: &mut Talk, id: &Value, message: &str) -> Step {
     talk.line(&json!({"id": id, "error": {"code": -32603, "message": message}}))
 }
 
+fn refuse(talk: &mut Talk, request: &str) -> Step {
+    talk.feed(Input::Do(Command::Answer {
+        request: request.into(),
+        answer: ChatAnswer::Choice {
+            choice: ChatChoice::RefuseAndStop,
+        },
+    }))
+}
+
 fn compaction(talk: &mut Talk, status: &str) -> Vec<Event> {
     let compaction =
         json!({"sessionUpdate": "compaction_update", "compactionId": "1", "status": status});
@@ -125,6 +134,49 @@ fn a_call_that_moves_takes_the_end_sign_back() {
         call(&mut talk, "c1", "completed", Value::Null);
         assert_eq!(talk.wake(), secs(20), "{status}");
     }
+}
+
+/// It outlives its turn. That the model went on past it is said by the end sign, and a refusal ends
+/// the turn without one.
+#[test]
+fn a_command_that_goes_on_holds_no_end_back() {
+    let mut talk = selfrun(&Antigravity);
+    call(&mut talk, "c1", "in_progress", Value::Null);
+    assert_eq!(talk.wake(), None);
+    usage(&mut talk, Value::Null);
+    assert_eq!(talk.wake(), secs(2));
+    let events = wake(&mut talk).events;
+    assert_eq!(turns(&events), [ended("g1-t1", TurnEnd::Completed)]);
+    let closed = |event: &Event| matches!(event, Event::Closed { .. });
+    assert!(!events.iter().any(closed), "{events:?}");
+    let events = call(&mut talk, "c1", "completed", Value::Null);
+    assert!(
+        matches!(&events[..], [Event::Item(item)] if item.key == "g1-t1/2" && !item.open),
+        "{events:?}"
+    );
+
+    let mut talk = selfrun(&Antigravity);
+    call(&mut talk, "c1", "in_progress", Value::Null);
+    permission(&mut talk, 2);
+    refuse(&mut talk, "g1-r1");
+    call(&mut talk, "c2", "failed", Value::Null);
+    assert_eq!(talk.wake(), secs(2));
+    assert_eq!(
+        turns(&wake(&mut talk).events),
+        [ended("g1-t1", TurnEnd::Interrupted)]
+    );
+
+    // What is no command ends before the model goes on.
+    let mut talk = selfrun(&Antigravity);
+    let tool = json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "t1",
+        "status": "in_progress",
+        "rawInput": {"a": 1},
+    });
+    update(&mut talk, tool);
+    usage(&mut talk, Value::Null);
+    assert_eq!(talk.wake(), None);
 }
 
 #[test]

@@ -35,6 +35,12 @@ pub(super) struct Held {
     body: Option<ChatItemBody>,
 }
 
+impl Held {
+    fn is_command(&self) -> bool {
+        matches!(self.body, Some(ChatItemBody::Command { .. }))
+    }
+}
+
 impl Session {
     pub(super) fn call(&mut self, step: &mut Step, call: ToolCall) {
         let id = short_id(&call.id);
@@ -196,15 +202,18 @@ impl Session {
         })
     }
 
-    /// A call of this turn is not over, and does not go on after it.
-    pub(super) fn calls_in(&self, turn: &str) -> bool {
+    /// A call of this turn is not over, and does not go on after it. `past_commands`: those that
+    /// still run do, too.
+    pub(super) fn calls_in(&self, turn: &str, past_commands: bool) -> bool {
         let mut calls = self.state.turns.calls.iter();
-        calls.any(|held| held.turn == turn && held.lasting.is_none())
+        calls.any(|held| {
+            let goes_on = held.lasting.is_some() || past_commands && held.is_command();
+            held.turn == turn && !goes_on
+        })
     }
 
     pub(super) fn has_command(&self) -> bool {
-        let mut calls = self.state.turns.calls.iter();
-        calls.any(|held| matches!(held.body, Some(ChatItemBody::Command { .. })))
+        self.state.turns.calls.iter().any(Held::is_command)
     }
 
     /// Closes the calls of a subagent that is over.
@@ -442,8 +451,7 @@ impl Session {
                 timers.push((held.id.clone(), line.clone(), held.turn.clone()));
                 return false;
             }
-            let command = matches!(held.body, Some(ChatItemBody::Command { .. }));
-            if command && !stops {
+            if held.is_command() && !stops {
                 return true;
             }
             // A plan is never open, and what was not shown has nothing to close.
