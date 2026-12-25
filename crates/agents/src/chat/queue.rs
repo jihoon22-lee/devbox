@@ -11,6 +11,7 @@ use super::{
     submit::{Refusal, check_content, check_room},
 };
 use crate::{
+    delegation::again,
     model::{AgentTask, AgentsError},
     service::{AgentsService, Result, now_ms},
     state::AgentState,
@@ -39,8 +40,8 @@ pub fn pause(
     chat: &mut ChatRow,
     reason: PauseReason,
 ) -> rusqlite::Result<()> {
-    use PauseReason::{Ended, Restarted, User};
-    if matches!(reason, Ended | Restarted | User) {
+    use PauseReason::{Ended, Folder, Restarted, Seats, User};
+    if matches!(reason, Ended | Restarted | User | Seats | Folder) {
         reserve_direct(tx, chat)?;
     }
     let direct = chat.record.direct.as_deref();
@@ -59,7 +60,11 @@ pub fn pause(
 pub(super) fn end_empty_stop(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::Result<()> {
     use PauseReason::{Trust, User};
     let ends = !matches!(chat.record.paused, None | Some(Trust | User));
-    if ends && chats::unfinished(tx, &chat.id)?.is_empty() {
+    let reopening = matches!(
+        chat.record.paused,
+        Some(PauseReason::Seats | PauseReason::Folder)
+    ) && settings::setting(&chat.record) == Some(PendingSetting::Reopen);
+    if ends && !reopening && chats::unfinished(tx, &chat.id)?.is_empty() {
         chat.record.paused = None;
     }
     Ok(())
@@ -156,11 +161,38 @@ pub(super) enum Decided {
 /// What [`next_step`] says of the stored conversation. `held`: the task is being ended.
 pub(super) fn decide(
     tx: &Transaction<'_>,
-    chat: &ChatRow,
+    chat: &mut ChatRow,
     task: &AgentTask,
     held: bool,
 ) -> rusqlite::Result<Decided> {
-    decide_over(tx, chat, task, held, settings::setting(&chat.record))
+    let next = decide_over(tx, chat, task, held, settings::setting(&chat.record))?;
+    if !matches!(next, Decided::Open | Decided::Send(_) | Decided::Reopen) {
+        return Ok(next);
+    }
+    // A deferred setting must not cause another attempt on every write.
+    if chat.record.direct.is_none()
+        && matches!(
+            chat.record.paused,
+            Some(PauseReason::Seats | PauseReason::Folder)
+        )
+    {
+        return Ok(Decided::Nothing);
+    }
+    // A direct instruction was admitted by submit. Its seat lasts through opening.
+    if chat.record.direct.is_none() {
+        if let Err(full) = again::room(tx, &chat.id)? {
+            stop(&mut chat.record, full.pause());
+            return Ok(Decided::Nothing);
+        }
+        if matches!(next, Decided::Open) && task.delegated_by.is_some() {
+            // Keep the same reservation busy until the next generation is stored.
+            chat.record.direct = chats::unfinished(tx, &chat.id)?
+                .into_iter()
+                .find(|row| row.state == InstructionState::Queued && row.stored.is_some())
+                .map(|row| row.id);
+        }
+    }
+    Ok(next)
 }
 
 /// Whether an instruction goes out as soon as no changed setting is in its way.
@@ -170,7 +202,11 @@ pub(super) fn follows(
     task: &AgentTask,
 ) -> rusqlite::Result<bool> {
     let next = decide_over(tx, chat, task, false, None)?;
-    Ok(matches!(next, Decided::Send(_) | Decided::Open))
+    // While a setting is on its way this forecast also makes the task Running.
+    Ok(matches!(next, Decided::Send(_) | Decided::Open)
+        && (chat.record.direct.is_some()
+            || task.delegated_by.is_none()
+            || again::room(tx, &chat.id)?.is_ok()))
 }
 
 fn decide_over(
@@ -311,7 +347,14 @@ pub(super) fn change(
             if task.state == AgentState::Failed {
                 return Err(AgentsError::ChatOff {}.into());
             }
-            chat.record.paused = None;
+            let paused = chat.record.paused.take();
+            let next = decide_over(tx, chat, task, false, settings::setting(&chat.record))?;
+            if matches!(next, Decided::Open | Decided::Send(_) | Decided::Reopen)
+                && let Err(full) = again::room(tx, &chat.id)?
+            {
+                chat.record.paused = paused;
+                return Err(AgentsError::from(full).into());
+            }
         }
         QueueChange::Settle {
             instruction,

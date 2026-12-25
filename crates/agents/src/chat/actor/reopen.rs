@@ -17,9 +17,12 @@ use crate::{
         queue::{pause, view},
         reopen::{ReopenFor, Standing, may_open},
         restore::Scopes,
+        settings,
         store::{self as chats, ChatRow, ReadChat},
+        wire::SettingChange,
         write::ChatWrite,
     },
+    delegation::again,
     model::{AgentTask, AgentsError, Attention},
     past::free,
     service::{Result, now_ms},
@@ -63,17 +66,37 @@ impl Actor {
         let (chat, task) = self.row().await?;
         let folder = work_folder(&task).await?;
         let fresh = uuid::Uuid::new_v4().hyphenated().to_string();
+        let staged = self
+            .staged
+            .take()
+            .filter(|_| why == Some(ReopenFor::Setting) && self.inbox.held());
         let raised = self
             .svc
             .chat_write(&self.id, chat.generation, move |tx, chat, task| {
                 // Another task may have come to it since the way was cleared.
                 unheld(tx, chat)?;
                 if why.is_some() {
+                    again::room(tx, &chat.id)
+                        .internal("check delegated task")?
+                        .map_err(AgentsError::from)?;
                     let over = Change::Over {
                         at_ms: now_ms(),
                         asked: true,
                     };
                     apply(tx, chat, task, vec![over])?;
+                }
+                if let Some(request) = staged {
+                    if request.version != chat.record.settings_version {
+                        return Err(AgentsError::SettingsChanged {
+                            version: chat.record.settings_version,
+                        }
+                        .into());
+                    }
+                    // Cancelling an idle tool's pending change keeps its existing value.
+                    let SettingChange::Set { key, value } = request.change else {
+                        return Err(AgentsError::InvalidInput.into());
+                    };
+                    settings::change(&mut chat.record, key, value, now_ms());
                 }
                 raise_generation(chat, folder, fresh);
                 // Nothing is opened before that question is answered.
@@ -192,6 +215,7 @@ impl Actor {
         stop_running: bool,
         reply: oneshot::Sender<Result<()>>,
     ) {
+        let staged = self.staged.is_some();
         let raised = match self.may_reopen(None, why).await {
             Ok(_) => self.reopen_as(why, stop_running).await,
             Err(error) => Err(error),
@@ -202,7 +226,7 @@ impl Actor {
                 self.svc.at(Fault::ReopenStored).await;
                 self.host(chat, task).await;
             }
-            Err(error) if why == ReopenFor::Setting => {
+            Err(error) if why == ReopenFor::Setting && !staged => {
                 self.log_failure(&error);
                 self.put_off().await;
                 let _ = reply.send(Ok(()));
@@ -255,6 +279,16 @@ impl Actor {
         self.svc.chat_profile(&task, &chat.record.tool)?;
         let standing = self.standing(&chat, &task).await?;
         may_open(why, &standing, now_ms())?;
+        // Refuse before ending a live tool. Raise checks again in the write.
+        if task.delegated_by.is_some() && chat.record.process != ChatProcess::Off {
+            let id = self.id.clone();
+            self.svc
+                .db
+                .read(move |tx| again::room(tx, &id))
+                .await
+                .internal("check delegated task")?
+                .map_err(AgentsError::from)?;
+        }
         self.nobody_else(&chat).await?;
         work_folder(&task).await?;
         Ok(self.link.is_some() || chat.record.process != ChatProcess::Off)
@@ -510,7 +544,12 @@ impl Actor {
             // It is stored: refused, the window would forget its number and send it once more.
             Err(error) => {
                 self.log_failure(&error);
-                let held = self.hold_back(read).await;
+                let reason = match error {
+                    Fail::Domain(AgentsError::SeatsFull { .. }) => PauseReason::Seats,
+                    Fail::Domain(AgentsError::FolderShared { .. }) => PauseReason::Folder,
+                    _ => PauseReason::Ended,
+                };
+                let held = self.hold_back_for(read, reason).await;
                 let _ = reply.send(held.map_or(answer, Ok));
             }
         }
@@ -522,6 +561,14 @@ impl Actor {
         &mut self,
         read: Arc<Answered<T>>,
     ) -> Option<T> {
+        self.hold_back_for(read, PauseReason::Ended).await
+    }
+
+    async fn hold_back_for<T: Send + 'static>(
+        &mut self,
+        read: Arc<Answered<T>>,
+        reason: PauseReason,
+    ) -> Option<T> {
         let (chat, _) = match self.row().await {
             Ok(row) => row,
             Err(error) => {
@@ -532,7 +579,7 @@ impl Actor {
         let stored = self
             .svc
             .chat_write(&self.id, chat.generation, move |tx, chat, _| {
-                pause(tx, chat, PauseReason::Ended).internal("pause instructions")?;
+                pause(tx, chat, reason).internal("pause instructions")?;
                 read(tx, chat).internal("read the answer")
             })
             .await;

@@ -224,6 +224,9 @@ impl Chats {
 }
 
 #[cfg(test)]
+#[path = "../delegation/again_tests.rs"]
+mod again_tests;
+#[cfg(test)]
 mod apart_tests;
 #[cfg(test)]
 mod apply_end_tests;

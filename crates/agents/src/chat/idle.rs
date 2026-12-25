@@ -59,6 +59,8 @@ pub(crate) struct IdleFacts<'a> {
     pub waiting: usize,
     /// A changed setting has not reached the tool.
     pub pending: bool,
+    /// The other side of a delegation is still working.
+    pub partner: bool,
     pub running: &'a StillRunning,
     pub version: Option<&'a str>,
     /// `Tool::resume_proven`.
@@ -80,6 +82,7 @@ impl<'a> IdleFacts<'a> {
         let waits = |row: &&InstructionRow| row.state != InstructionState::Refused;
         Self {
             quiet,
+            partner: false,
             turn: record.turn.is_some()
                 || record.awaiting_turn.is_some()
                 || record.compacting.is_some(),
@@ -101,6 +104,7 @@ pub(crate) fn may_stop(facts: &IdleFacts<'_>, limit: Duration) -> bool {
         && facts.requests == 0
         && facts.waiting == 0
         && !facts.pending
+        && !facts.partner
         && facts.running.none()
         && facts.conversation_used
         && facts

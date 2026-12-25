@@ -95,7 +95,10 @@ impl Actor {
         match taken {
             Taken::Message(message) => self.handle(message).await,
             // What could not go out meanwhile goes now.
-            Taken::LetGo => self.commit(true).await,
+            Taken::LetGo => {
+                self.staged = None;
+                self.commit(true).await;
+            }
         }
     }
 

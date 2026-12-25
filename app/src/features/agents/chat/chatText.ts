@@ -243,6 +243,8 @@ const PAUSED: Record<Exclude<PauseReason, "trust">, string> = {
   returned: "보내지 못한 지시가 있어 보낼 지시를 멈췄습니다",
   unknown: "전달을 확인하지 못한 지시가 있어 보낼 지시를 멈췄습니다",
   setting: "바꾼 설정이 적용되지 않아 보낼 지시를 멈췄습니다",
+  seats: "함께 실행할 수 있는 맡긴 작업이 차서 예약을 멈췄습니다",
+  folder: "같은 폴더에서 다른 작업이 실행 중이라 예약을 멈췄습니다",
 };
 
 export function pausedText(reason: PauseReason, tool: string): string {

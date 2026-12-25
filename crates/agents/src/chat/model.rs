@@ -271,6 +271,8 @@ pub enum PauseReason {
     Unknown,
     Trust,
     Setting,
+    Seats,
+    Folder,
 }
 
 /// The stored body of a conversation.

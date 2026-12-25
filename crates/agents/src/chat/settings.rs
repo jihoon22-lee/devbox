@@ -476,8 +476,12 @@ pub(super) fn configure(
     if back {
         unpick(&mut chat.record, key);
     }
-    if !held && reopens(tx, chat, key)? {
-        chat.record = before;
+    if reopens(tx, chat, key)? {
+        let room = crate::delegation::again::room(tx, &chat.id)?;
+        if !held || room.is_err() {
+            chat.record = before;
+        }
+        room.map_err(AgentsError::from)?;
     }
     Ok(())
 }

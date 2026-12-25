@@ -34,6 +34,7 @@ pub(super) fn compact(
     if !linked || !features_of(&chat.record).compact || !idle(tx, chat)? {
         return Err(AgentsError::CompactUnavailable {}.into());
     }
+    crate::delegation::again::room(tx, &chat.id)?.map_err(AgentsError::from)?;
     chat.record.compacting = Some(now_ms());
     Ok(Some(Command::Compact))
 }

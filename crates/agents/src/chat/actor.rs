@@ -215,6 +215,8 @@ pub(super) struct Actor {
     /// The last write found a setting that needs the tool opened again, and whether that write
     /// came with a yes to the end of what runs.
     reopen_wanted: Option<bool>,
+    /// A held child's choice is committed with its generation, once there is room.
+    staged: Option<ConfigureChat>,
     /// What waits is not stopped yet after a restart: nothing is done before it is.
     unstopped: bool,
     rest: Rest,
@@ -237,6 +239,7 @@ impl Actor {
             admitted: None,
             once: None,
             reopen_wanted: None,
+            staged: None,
             unstopped: false,
             rest: Rest::new(),
         }

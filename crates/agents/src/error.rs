@@ -53,6 +53,8 @@ domain_error! {
         ConfirmFolderSettings {} = "agents.confirm_folder_settings",
         // A send while the tool is answering or about to.
         TurnRunning {} = "agents.turn_running",
+        SeatsFull { running: Vec<crate::TaskRef>, limit: u32 } = "agents.seats_full",
+        FolderShared { task: crate::TaskRef } = "agents.folder_shared",
         // The answer to steer is over.
         TurnOver {} = "agents.turn_over",
         SteerUnavailable {} = "agents.steer_unavailable",

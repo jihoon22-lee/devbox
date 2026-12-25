@@ -138,6 +138,8 @@ test.each<[PauseReason, string, boolean]>([
   ["unknown", "전달을 확인하지 못한 지시가 있어 보낼 지시를 멈췄습니다", false],
   ["trust", "폴더의 도구 설정을 확인해야 이어 갑니다", true],
   ["setting", "바꾼 설정이 적용되지 않아 보낼 지시를 멈췄습니다", false],
+  ["seats", "함께 실행할 수 있는 맡긴 작업이 차서 예약을 멈췄습니다", true],
+  ["folder", "같은 폴더에서 다른 작업이 실행 중이라 예약을 멈췄습니다", true],
 ])("stopped by %s, while something waits for it", async (reason, text, resumes) => {
   const chat = await list(queue([row("q")], reason));
   expect(screen.getByText(text)).toBeInTheDocument();

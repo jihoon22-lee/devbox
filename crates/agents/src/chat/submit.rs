@@ -8,6 +8,7 @@ use super::{
     store::{self as chats, ChatRow, InstructionRow, content_hash},
 };
 use crate::{
+    delegation::again,
     limits::{self, INPUT_BYTES},
     model::{AgentTask, AgentsError},
     service::{AgentsService, Result, now_ms},
@@ -161,6 +162,7 @@ pub(super) fn submit(
             if busy {
                 return Err(AgentsError::TurnRunning {}.into());
             }
+            again::room(tx, &chat.id)?.map_err(AgentsError::from)?;
         }
         SubmitHow::Queue => check_room(tx, &chat.id, &p.content, None)?,
         SubmitHow::Steer { turn } => {

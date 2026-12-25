@@ -189,6 +189,14 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     title: "그 사이 대화가 다시 열렸습니다",
     action: "지금 내용을 확인하고 다시 보내세요.",
   },
+  "agents.seats_full": {
+    title: "함께 실행할 수 있는 맡긴 작업이 모두 실행 중입니다",
+    action: "하나를 중단하거나 끝나기를 기다린 뒤 다시 하세요.",
+  },
+  "agents.folder_shared": (d) => ({
+    title: `${field(field(d, "task"), "title") ?? "다른"} 작업이 같은 폴더에서 실행 중입니다`,
+    action: "끝난 뒤 다시 하거나, 맡긴 대화의 [작업 위임]에서 이 대상이 폴더를 함께 바꿔도 된다고 확인하세요.",
+  }),
   "agents.chat_off": { title: "도구가 종료된 상태입니다", action: "[재연결]한 뒤 다시 보내세요." },
   "agents.chat_open": { title: "이미 연결된 대화입니다", action: "그대로 이어서 보내세요." },
   "agents.old_process": {
