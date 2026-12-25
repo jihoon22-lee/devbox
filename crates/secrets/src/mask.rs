@@ -163,6 +163,27 @@ impl Known {
     }
 }
 
+/// JSON and URL escapes read together, with the original byte range of each character.
+/// An invalid URL byte interrupts the reading without hiding valid text on either side.
+pub fn decoded_chars(text: &str) -> Vec<(char, Range<usize>)> {
+    let reading = Reading::whole(text);
+    let mut chars = Vec::new();
+    let mut at = 0;
+    for chunk in reading.bytes.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            let end = at + c.len_utf8();
+            chars.push((c, reading.place(at..end)));
+            at = end;
+        }
+        if !chunk.invalid().is_empty() {
+            let end = at + chunk.invalid().len();
+            chars.push((char::REPLACEMENT_CHARACTER, reading.place(at..end)));
+            at = end;
+        }
+    }
+    chars
+}
+
 /// How a value may be written in a log: as it is, inside JSON and inside Rust's `Debug`, without
 /// the quotes around it. An empty value has no form.
 pub fn forms(value: &[u8]) -> Vec<Zeroizing<Vec<u8>>> {

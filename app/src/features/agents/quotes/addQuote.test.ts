@@ -5,7 +5,7 @@ import { draftOf, useDrafts } from "../detail/drafts";
 import { INPUT_BYTES, MASK_BYTES, QUOTES } from "../limits";
 import { chatTask, task } from "../test-fixtures";
 import { addQuote } from "./addQuote";
-import { bytesOf, hashOf, type QuoteSource } from "./quote";
+import { bytesOf, hashOf, instructionOf, type QuoteSource, terminalText } from "./quote";
 
 const SECRET = "owned-secret-value";
 const diff: QuoteSource = { kind: "diff", path: "src/a.rs", side: "new", from: 10, to: 11, task: "a" };
@@ -31,7 +31,7 @@ beforeEach(() => {
   useDrafts.setState({ text: {}, marks: {}, revisions: {} });
 });
 
-test("a quote is stored masked, with the hash of what was picked", async () => {
+test("a masked quote cannot be compared with the original", async () => {
   const { client } = daemon();
   const raw = `a\nkey = ${SECRET}`;
   expect(await addQuote(client, chatTask("a"), { source: diff, raw })).toBe("added");
@@ -41,12 +41,13 @@ test("a quote is stored masked, with the hash of what was picked", async () => {
     source: diff,
     text: "a\nkey = [REDACTED]",
     masked: 1,
-    hash: await hashOf(raw),
+    changed: "unknown",
     note: "",
     atMs: expect.any(Number),
   });
   expect(kept()).not.toContain(SECRET);
   expect(kept()).toContain("[REDACTED]");
+  expect(kept()).not.toContain(await hashOf(raw));
 });
 
 test("only what can be read again has a hash", async () => {
@@ -180,16 +181,21 @@ test("a task whose record is deleted meanwhile gets nothing", async () => {
   state.wait = new Promise((resolve) => {
     go = resolve;
   });
-  const adding = addQuote(client, chatTask("deleted"), { source: diff, raw: "글" });
-  useParts.getState().forget(["deleted"]);
+  const adding = [chatTask("deleted"), task("deleted-cli")].map((target) =>
+    addQuote(client, target, { source: diff, raw: "글" }),
+  );
+  useParts.getState().forget(["deleted", "deleted-cli"]);
   go();
-  expect(await adding).toBe("closed");
+  expect(await Promise.all(adding)).toEqual(["closed", "closed"]);
+  expect(localStorage.getItem("devbox.agentDrafts") ?? "").not.toContain("deleted");
   expect(localStorage.getItem("devbox.agentParts") ?? "").not.toContain("deleted");
 });
 
 test("a quote without a text is not made", async () => {
   const { client } = daemon();
-  expect(await addQuote(client, chatTask("a"), { source: diff, raw: "\n " })).toBe("failed");
+  for (const target of [chatTask("a"), task("c")])
+    expect(await addQuote(client, target, { source: diff, raw: "\n " })).toBe("failed");
+  expect(draftOf("c").text).toBe("");
   expect(partsOf("a").quotes).toEqual([]);
 });
 
@@ -203,4 +209,76 @@ test("a task in a terminal gets the text it always got, masked", async () => {
   expect(partsOf("c").quotes).toEqual([]);
   expect(await addQuote(client, task("c"), { source, raw: "a".repeat(INPUT_BYTES) })).toBe("tooLong");
   expect(draftOf("c").text).toBe(draft);
+});
+
+test.each(["", "글\n", "글"])("a CLI draft fits exactly after %j", async (before) => {
+  const { client } = daemon();
+  useDrafts.getState().set("c", before);
+  const start = before === "글" ? "글\n" : before;
+  const raw = "a".repeat(INPUT_BYTES - bytesOf(start + terminalText(build, ""), []));
+  expect(await addQuote(client, task("c"), { source: build, raw })).toBe("added");
+  expect(bytesOf(draftOf("c").text, [])).toBe(INPUT_BYTES);
+});
+
+test("an exact path or note root containing a secret refuses the whole quote", async () => {
+  const path = `dir/${SECRET}.txt`;
+  const sources: QuoteSource[] = [
+    { ...diff, path },
+    { kind: "file", path, task: "a" },
+    { kind: "file", path, from: 2, to: 3 },
+    { kind: "turn", path, task: "a", turn: "2" },
+    { kind: "note", path, root: "/notes", from: 1, to: 2 },
+    { kind: "note", path: "ok.md", root: `/${SECRET}`, from: 1, to: 2 },
+  ];
+  const before = kept();
+  for (const source of sources) {
+    for (const target of [chatTask("a"), task("c")]) {
+      const { call, client } = daemon();
+      expect(await addQuote(client, target, { source, raw: "본문" })).toBe("path");
+      expect(call).toHaveBeenCalledTimes(1);
+      const request = call.mock.calls[0]![1].text;
+      expect(request).toContain("본문");
+      if ("path" in source) expect(request).toContain(source.path);
+      if (source.kind === "note") expect(request).toContain(source.root);
+      expect(kept()).toBe(before);
+    }
+  }
+});
+
+test("both drafts keep only masked names and the declared fields of a selection", async () => {
+  const { call, client } = daemon();
+  const range = { ...diff, text: SECRET };
+  const terminal = { ...build, text: SECRET };
+  const file = { kind: "file" as const, path: `${SECRET}.txt`, text: SECRET };
+  for (const target of [chatTask("a"), task("c")]) {
+    expect(await addQuote(client, target, { source: range, raw: SECRET })).toBe("added");
+    expect(await addQuote(client, target, { source: file, raw: "본문" })).toBe("added");
+    expect(await addQuote(client, target, { source: terminal, raw: "본문" })).toBe("added");
+  }
+  expect(call).toHaveBeenCalledTimes(6);
+  const quotes = partsOf("a").quotes;
+  expect(quotes[0]!.source).toEqual(diff);
+  expect(quotes[1]!.source).toEqual({ kind: "file", path: "[REDACTED].txt" });
+  expect(quotes[1]!.masked).toBe(1);
+  expect(quotes[2]!.source).toEqual(build);
+  for (const text of [kept(), instructionOf("글", quotes), draftOf("c").text]) {
+    expect(text).not.toContain(SECRET);
+    expect(text).toContain("[REDACTED].txt");
+    expect(text).not.toContain(await hashOf(SECRET));
+  }
+});
+
+test("a mask across fields cannot turn the body into a path or a name", async () => {
+  const { client, call } = daemon();
+  call.mockResolvedValueOnce({ text: "[REDACTED]", count: 1 });
+  const before = kept();
+  expect(await addQuote(client, chatTask("a"), { source: build, raw: SECRET })).toBe("failed");
+  expect(kept()).toBe(before);
+});
+
+test("the whole masking request has one byte limit", async () => {
+  const { client, call } = daemon();
+  const source: QuoteSource = { kind: "note", root: "n".repeat(MASK_BYTES - 4), path: "a.md", from: 1, to: 1 };
+  expect(await addQuote(client, chatTask("a"), { source, raw: "글" })).toBe("tooLong");
+  expect(call).not.toHaveBeenCalled();
 });

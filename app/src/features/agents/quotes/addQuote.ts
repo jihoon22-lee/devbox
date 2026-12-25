@@ -1,19 +1,20 @@
 // The one way a quote gets into a draft: masked by the daemon, or not at all.
 import { type RpcClient, RpcError } from "../../../rpc/client";
 import type { MaskedText } from "../../../rpc/gen/rpc";
-import { useParts } from "../chat/parts/parts";
-import { draftOf, useDrafts } from "../detail/drafts";
+import { useParts, wasDeleted } from "../chat/parts/parts";
+import { appended, draftOf, useDrafts } from "../detail/drafts";
 import { INPUT_BYTES, MASK_BYTES, QUOTES } from "../limits";
 import { type AgentTask, isChat } from "../model";
 import { bytesOf, canChange, hashOf, type Quote, type QuoteSource, terminalText } from "./quote";
 
-export type QuoteAnswer = "added" | "closed" | "tooLong" | "full" | "locked" | "failed";
+export type QuoteAnswer = "added" | "closed" | "tooLong" | "full" | "locked" | "path" | "failed";
 
 /** What the caller shows for an answer. After `failed` it can be tried again. */
 export const QUOTE_REFUSED: Record<Exclude<QuoteAnswer, "added" | "closed">, string> = {
   tooLong: "글과 인용을 합쳐 64 KiB까지 보낼 수 있습니다.",
   full: "인용은 20개까지 넣을 수 있습니다.",
   locked: "비밀 저장소가 잠겨 있어 인용하지 않았습니다. 설정의 [비밀]에서 잠금을 푼 뒤 다시 하세요.",
+  path: "파일이나 폴더의 경로에 가려야 할 내용이 있어 인용하지 않았습니다.",
   failed: "비밀이 있는지 확인하지 못해 인용하지 않았습니다.",
 };
 
@@ -21,27 +22,70 @@ type Picked = { source: QuoteSource; raw: string } | { source: QuoteSource; mask
 
 const bytes = (text: string) => bytesOf(text, []);
 
-/**
- * The quote with all of it masked, a title too: a terminal's can be the command that was typed. What was picked is only
- * in the memory of this window, for its hash.
- */
-async function quoteOf(client: RpcClient, from: Picked): Promise<Quote> {
-  const { source } = from;
-  const mask = (text: string) => client.call("secrets.mask", { text });
-  const [{ text, count }, title, hash] = await Promise.all([
-    "raw" in from ? mask(from.raw) : from.masked,
-    "title" in source ? mask(source.title) : undefined,
-    "raw" in from && canChange(source) ? hashOf(from.raw) : undefined,
-  ]);
-  return {
+/** A selected range can carry the original text as an extra field. Copy only the source itself. */
+function sourceOf(source: QuoteSource): QuoteSource {
+  const { kind } = source;
+  switch (kind) {
+    case "file": {
+      const { path, from, to, task } = source;
+      return { kind, path, from, to, task };
+    }
+    case "diff": {
+      const { path, side, from, to, task } = source;
+      return { kind, path, side, from, to, task };
+    }
+    case "turn": {
+      const { path, turn, task } = source;
+      return { kind, path, turn, task };
+    }
+    case "note": {
+      const { path, root, from, to } = source;
+      return { kind, path, root, from, to };
+    }
+    case "terminal":
+    case "log":
+      return { kind, title: source.title };
+  }
+}
+
+/** A fresh boundary outside token alphabets. If masking consumes a boundary the whole request fails. */
+function separator(): string {
+  const random = crypto.getRandomValues(new Uint16Array(8));
+  return String.fromCharCode(...random.map((n) => 0xe000 + (n % 0x1900)));
+}
+
+async function quoteOf(client: RpcClient, from: Picked): Promise<Quote | "path" | "failed" | "tooLong"> {
+  const source = sourceOf(from.source);
+  const fields = ["title" in source ? source.title : source.path];
+  if (source.kind === "note") fields.push(source.root);
+  const raw = "raw" in from ? from.raw : undefined;
+  if (raw !== undefined) fields.push(raw);
+  const boundary = separator();
+  const request = fields.join(boundary);
+  if (bytes(request) > MASK_BYTES) return "tooLong";
+  const answer = await client.call("secrets.mask", { text: request });
+  const checked = answer.text.split(boundary);
+  if (checked.length !== fields.length) return "failed";
+  const label = checked[0]!;
+  if ("title" in source) source.title = label;
+  else if (source.kind === "file" && source.from === undefined && source.to === undefined && source.task === undefined)
+    source.path = label;
+  else if (source.path !== label || (source.kind === "note" && source.root !== checked[1])) return "path";
+
+  const quote: Quote = {
     id: crypto.randomUUID(),
-    source: "title" in source && title ? { ...source, title: title.text } : source,
-    text,
-    masked: count + (title?.count ?? 0),
-    ...(hash !== undefined && { hash }),
+    source,
+    text: "masked" in from ? from.masked.text : checked.at(-1)!,
+    masked: answer.count + ("masked" in from ? from.masked.count : 0),
     note: "",
     atMs: Date.now(),
   };
+  // A hash of the original could disclose a short value even after its text was masked.
+  if (canChange(source)) {
+    if (quote.masked || raw === undefined) quote.changed = "unknown";
+    else quote.hash = await hashOf(raw);
+  }
+  return quote;
 }
 
 /**
@@ -49,24 +93,24 @@ async function quoteOf(client: RpcClient, from: Picked): Promise<Quote> {
  */
 export async function addQuote(client: RpcClient, task: AgentTask, from: Picked): Promise<QuoteAnswer> {
   if (task.state === "closed") return "closed";
-  const asked = ["raw" in from ? from.raw : "", "title" in from.source ? from.source.title : ""];
-  if (asked.some((text) => bytes(text) > MASK_BYTES)) return "tooLong";
   let quote: Quote;
   try {
-    quote = await quoteOf(client, from);
+    const result = await quoteOf(client, from);
+    if (typeof result === "string") return result;
+    quote = result;
   } catch (error) {
     return error instanceof RpcError && error.code === "secrets_locked" ? "locked" : "failed";
   }
   // The draft and its quotes as they are now, not as they were when the text was picked.
-  const draft = draftOf(task.id).text;
+  if (wasDeleted(task.id)) return "closed";
+  if (!quote.text.trim()) return "failed";
   if (!isChat(task)) {
     const text = terminalText(quote.source, quote.text);
-    if (bytes(`${draft}\n${text}`) > INPUT_BYTES) return "tooLong";
+    if (bytes(appended(useDrafts.getState().text[task.id] ?? "", text)) > INPUT_BYTES) return "tooLong";
     useDrafts.getState().append(task.id, text);
     return "added";
   }
-  // Where a text was picked from says nothing without the text.
-  if (!quote.text.trim()) return "failed";
+  const draft = draftOf(task.id).text;
   // Nobody is asked for a task whose record was deleted meanwhile.
   let answer: QuoteAnswer = "closed";
   useParts.getState().change(task.id, (now) => {

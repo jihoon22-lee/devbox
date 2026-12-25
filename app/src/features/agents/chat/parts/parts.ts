@@ -14,10 +14,23 @@ type Parts = Record<string, DraftParts>;
 
 const KEY = "devbox.agentParts";
 const NONE: DraftParts = { images: [], pending: [], quotes: [] };
-/** The tasks whose last change the storage did not take: only this window has it. */
-const unsaved = new Set<string>();
+/** Shared state at the last failed write. Only IDs added here since then can be recovered. */
+const unsaved = new Map<string, DraftParts>();
 /** The tasks whose records were deleted: a late answer brings nothing back for them. */
 const deleted = new Set<string>();
+export const wasDeleted = (task: string) => deleted.has(task);
+
+function recovered(shared: DraftParts, base: DraftParts, held = NONE): DraftParts {
+  function merge<T extends { id: string }>(current: T[], before: T[], local: T[]) {
+    const known = new Set([...before, ...current].map(({ id }) => id));
+    return [...current, ...local.filter(({ id }) => !known.has(id))];
+  }
+  return {
+    images: merge(shared.images, base.images, held.images),
+    pending: merge(shared.pending, base.pending, held.pending),
+    quotes: merge(shared.quotes, base.quotes, held.quotes),
+  };
+}
 
 type Shape = Record<string, unknown>;
 const isShape = (value: unknown): value is Shape => !!value && typeof value === "object" && !Array.isArray(value);
@@ -56,7 +69,7 @@ const isQuote = (value: unknown): value is Quote =>
   isShape(value) &&
   texts(value, "id", "text", "note", ...given(value, "hash")) &&
   numbers(value, "masked", "atMs") &&
-  [undefined, "changed", "gone"].includes(value.changed as Quote["changed"]) &&
+  [undefined, "changed", "gone", "unknown"].includes(value.changed as Quote["changed"]) &&
   isSource(value.source);
 
 const listOf = <T>(value: unknown, is: (each: unknown) => each is T): T[] =>
@@ -86,7 +99,7 @@ function parsed(raw: string | null): Parts | undefined {
 }
 function stored(): Parts | undefined {
   try {
-    return parsed(localStorage.getItem(KEY));
+    return parsed(localStorage.getItem(KEY)) ?? {};
   } catch {
     return undefined;
   }
@@ -120,13 +133,17 @@ export const useParts = create<{
   change: (task, change) => {
     if (deleted.has(task)) return;
     const held = get().parts;
-    const all = stored() ?? held;
-    const now = (unsaved.has(task) ? held : all)[task] ?? NONE;
+    const all = stored();
+    const base = unsaved.get(task);
+    const shared = (all ?? held)[task] ?? NONE;
+    const now = all && base ? recovered(shared, base, held[task]) : shared;
     const { images, pending, quotes } = change(now);
     const next = { images, pending, quotes };
     if (!same(next, now)) {
-      if (store(withOwn(all, task, next))) unsaved.delete(task);
-      else unsaved.add(task);
+      if (all && store(withOwn(all, task, next))) unsaved.delete(task);
+      else unsaved.set(task, all ? shared : (base ?? shared));
+    } else if (base && all) {
+      unsaved.set(task, shared);
     }
     if (!same(next, held[task])) set({ parts: withOwn(held, task, next) });
   },
@@ -138,7 +155,10 @@ export const useParts = create<{
     })),
   forget: (tasks) => {
     const gone = new Set(tasks);
-    for (const task of gone) deleted.add(task);
+    for (const task of gone) {
+      deleted.add(task);
+      unsaved.delete(task);
+    }
     const all = stored();
     if (all && tasks.some((task) => task in all)) store(without(all, gone));
     set({ parts: without(get().parts, gone) });

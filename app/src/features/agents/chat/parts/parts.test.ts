@@ -189,3 +189,39 @@ test("nothing is left of tasks whose records were deleted, and nothing late come
   expect(Object.keys(stored())).toEqual(["stays"]);
   expect(partsOf("gone")).toEqual(parts({}));
 });
+
+test("after a failed write only unsaved additions join the other window's current task", async () => {
+  const { change, sent } = useParts.getState();
+  change("a", add("first"));
+  const popout = await otherWindow();
+  const before = stored();
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("full");
+  });
+  change("a", add("second"));
+  popout.useParts.getState().sent("a", { images: [], quotes: ["first"] });
+  popout.useParts.getState().change("a", add("third"));
+  told(before, stored());
+  sent("a", { images: [], quotes: ["second"] });
+  expect(ids("a")).toEqual(["third"]);
+  expect(stored().a).toEqual(partsOf("a"));
+});
+
+test("an unsaved addition survives alongside new shared parts, without reviving sent ones", async () => {
+  const { change } = useParts.getState();
+  change("a", (now) => ({ ...now, images: [image("sent")] }));
+  const popout = await otherWindow();
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("full");
+  });
+  change("a", (now) => ({ ...now, images: [...now.images, image("mine")], pending: [{ id: "p", name: "p" }] }));
+  popout.useParts.getState().change("a", () => parts({ images: [image("theirs")] }));
+  change("a", add("last"));
+  expect(stored().a).toEqual(
+    parts({
+      images: [image("theirs"), image("mine")],
+      pending: [{ id: "p", name: "p" }],
+      quotes: [quote("last")],
+    }),
+  );
+});

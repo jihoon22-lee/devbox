@@ -22,12 +22,13 @@ export interface Quote {
   text: string;
   /** The places in it that were masked. */
   masked: number;
-  /** `hashOf` the text before it was masked. Only of a source whose lines can be read again. */
+  /** `hashOf` the original lines, only when they can be read again and nothing was masked. */
   hash?: string;
   /** What the user says about it. */
   note: string;
   atMs: number;
-  changed?: "changed" | "gone";
+  /** `unknown`: the lines can change, but there is no safe comparison with the original. */
+  changed?: "changed" | "gone" | "unknown";
 }
 
 const lines = (from: number, to = from) => (from === to ? `${from}줄` : `${from}–${to}줄`);

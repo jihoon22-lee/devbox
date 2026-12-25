@@ -2,11 +2,11 @@ use super::state::Services;
 use devbox_protocol::{CommonError, Ctx, DispatchError, Fail, StreamOpened};
 use devbox_secrets::{
     MASK_BYTES, MaskText, MaskedText, SecretsError, SecretsService,
-    mask::{Known, MASK},
+    mask::{Known, MASK, decoded_chars},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use std::{iter::Peekable, ops::Range, str::CharIndices, sync::Arc};
+use std::{ops::Range, sync::Arc};
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct RunSecretRequest {
@@ -109,73 +109,126 @@ pub(crate) async fn dispatch(
         })),
     }
 }
-/// `text` without colour codes and other control characters, which would hide a stored value from
-/// the search, and where the characters of `found` are in what is left. Tabs and line feeds stay. A
-/// sequence goes whole, as where the app shows a log.
-fn plain(text: &str, found: &[Range<usize>]) -> (String, Vec<Range<usize>>) {
-    const ESC: char = '\x1b';
-    // Up to `last`. Another sequence may begin before.
-    let skip = |rest: &mut Peekable<CharIndices>, last: fn(char) -> bool| {
-        while rest
-            .next_if(|(_, c)| *c != ESC)
-            .is_some_and(|(_, c)| !last(c))
-        {}
+type Letter = (char, Range<usize>);
+const ESC: char = '\x1b';
+
+/// Only a complete sequence is formatting. On a bad prefix leave all following characters to the caller.
+fn sequence(input: &[Letter]) -> Option<usize> {
+    let (kind, mut at) = match input[0].0 {
+        ESC => (input.get(1)?.0, 2),
+        c @ '\u{80}'..='\u{9f}' => (char::from_u32(c as u32 - 0x40)?, 1),
+        _ => return None,
     };
-    let mut out = String::with_capacity(text.len());
-    let mut places = Vec::new();
-    let mut rest = text.char_indices().peekable();
-    while let Some((at, c)) = rest.next() {
-        let kind = match c {
-            ESC => rest.next_if(|(_, c)| *c != ESC).map(|(_, c)| c),
-            // One character for ESC and another one.
-            '\u{80}'..='\u{9f}' => char::from_u32(c as u32 - 0x40),
-            _ => {
-                if !c.is_control() || matches!(c, '\t' | '\n') {
-                    let next = found.partition_point(|place| place.end <= at);
-                    if found.get(next).is_some_and(|place| place.start <= at) {
-                        places.push(out.len()..out.len() + c.len_utf8());
-                    }
-                    out.push(c);
-                }
-                continue;
+    match kind {
+        '[' => {
+            while matches!(input.get(at)?.0, '0'..='?') {
+                at += 1;
             }
-        };
-        match kind {
-            Some('[') => skip(&mut rest, |c| ('@'..='~').contains(&c)),
-            Some(' '..='/') => skip(&mut rest, |c| !(' '..='/').contains(&c)),
-            // A title, a link or the like. The ESC of its end is taken out as the next sequence.
-            Some(']' | 'P' | 'X' | '^' | '_') => {
-                skip(&mut rest, |c| matches!(c, '\x07' | '\u{9c}'))
+            while matches!(input.get(at)?.0, ' '..='/') {
+                at += 1;
             }
-            _ => {}
+            ('@'..='~').contains(&input.get(at)?.0).then_some(at + 1)
+        }
+        ' '..='/' => {
+            while matches!(input.get(at)?.0, ' '..='/') {
+                at += 1;
+            }
+            ('0'..='~').contains(&input.get(at)?.0).then_some(at + 1)
+        }
+        ']' | 'P' | 'X' | '^' | '_' => loop {
+            match input.get(at)?.0 {
+                '\x07' if kind == ']' => return Some(at + 1),
+                '\u{9c}' => return Some(at + 1),
+                ESC if input.get(at + 1)?.0 == '\\' => return Some(at + 2),
+                c if c.is_control() => return None,
+                _ => at += 1,
+            }
+        },
+        // A lone ESC before an ordinary letter is not a command.
+        '7' | '8' | '=' | '>' | 'D' | 'E' | 'H' | 'M' | 'N' | 'O' | 'Z' | '\\' | 'c' => Some(at),
+        _ => None,
+    }
+}
+
+/// Each byte in a search view remembers the full original character or escape that supplied it.
+#[derive(Default)]
+struct View {
+    text: String,
+    places: Vec<Range<usize>>,
+}
+impl View {
+    fn push(&mut self, c: char, place: &Range<usize>) {
+        self.text.push(c);
+        self.places.resize(self.text.len(), place.clone());
+    }
+
+    fn find(&self, known: &Known, found: &mut Vec<Range<usize>>) {
+        found.extend(
+            known
+                .find(&self.text)
+                .into_iter()
+                .map(|part| self.places[part.start].start..self.places[part.end - 1].end),
+        );
+    }
+}
+
+fn unformatted(mut input: &[Letter], mut keep: impl FnMut(char, &Range<usize>)) {
+    while let Some((c, place)) = input.first() {
+        if let Some(len) = sequence(input) {
+            input = &input[len..];
+        } else {
+            keep(*c, place);
+            input = &input[1..];
         }
     }
-    (out, places)
 }
-/// The plain text, masked. It is searched as it came as well: a value may have a control character
-/// of its own, and a sequence may take the first character of a value with it.
+
+/// Search the original, the text without terminal formatting (a value may itself contain a
+/// control), and one reading that also joins across controls, including escaped ones.
 fn mask_plain(known: &Known, text: &str) -> MaskedText {
-    let (text, mut places) = plain(text, &known.find(text));
-    places.extend(known.find(&text));
-    places.sort_unstable_by_key(|place| place.start);
-    let mut out = String::with_capacity(text.len());
+    let mut found = known.find(text);
+    let mut visible = View::default();
+    {
+        let original: Vec<_> = text
+            .char_indices()
+            .map(|(at, c)| (c, at..at + c.len_utf8()))
+            .collect();
+        let mut plain = View::default();
+        unformatted(&original, |c, place| {
+            plain.push(c, place);
+            if !c.is_control() || matches!(c, '\t' | '\n') {
+                visible.push(c, place);
+            }
+        });
+        plain.find(known, &mut found);
+    }
+    let mut joined = View::default();
+    unformatted(&decoded_chars(text), |c, place| {
+        if !c.is_control() {
+            joined.push(c, place);
+        }
+    });
+    joined.find(known, &mut found);
+
+    // Project the union into what is shown. Even disjoint matches can touch after cleanup.
+    found.sort_unstable_by_key(|place| place.start);
+    let mut out = String::with_capacity(visible.text.len());
     let (mut from, mut count) = (0, 0);
-    for place in places {
-        // Places that touch are one.
-        if count == 0 || place.start > from {
-            out.push_str(&text[from..place.start]);
+    for place in found {
+        let start = visible.places.partition_point(|p| p.end <= place.start);
+        let end = visible.places.partition_point(|p| p.start < place.end);
+        if start == end {
+            continue;
+        }
+        if count == 0 || start > from {
+            out.push_str(&visible.text[from..start]);
             out.push_str(MASK);
             count += 1;
         }
-        from = from.max(place.end);
+        from = from.max(end);
     }
-    out.push_str(&text[from..]);
-    // Beside a masked place a token can have edges it did not have before.
-    let more = known.mask(&out);
-    MaskedText {
-        text: more.text,
-        count: count + more.count,
-    }
+    out.push_str(&visible.text[from..]);
+    MaskedText { text: out, count }
 }
 /// Neither the text nor a value reaches a log or an error.
 async fn masked(secrets: &SecretsService, p: MaskText) -> Result<MaskedText, Fail<SecretsError>> {

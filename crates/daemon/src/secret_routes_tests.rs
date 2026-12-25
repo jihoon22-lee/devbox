@@ -96,10 +96,7 @@ async fn a_colour_code_does_not_hide_a_secret() {
         "\x1b]8;;https://example.test\x07",
         "\x1b]0;title\x1b\\",
         "\x1b(B",
-        // One that is cut by the next.
         "\x1b\x1b[31m",
-        "\x1b[3\x1b[31m",
-        "\x1b]0;title\x1b[31m",
         "\0",
         "\r",
         "\x08\x7f",
@@ -133,7 +130,7 @@ async fn what_is_taken_out_does_not_hide_a_secret() {
 async fn an_answer_has_no_control_character_but_tabs_and_line_feeds() {
     let store = store(&[]).await;
     let text = "\x1b[1mok\x1b[0m\ta\r\nb\rc\x7f\u{85}\u{9c}\0\x1b[";
-    assert_eq!(mask(&store, text).await, ("ok\ta\nbc".into(), 0));
+    assert_eq!(mask(&store, text).await, ("ok\ta\nbc[".into(), 0));
     assert_eq!(mask(&store, "한글 😀\n").await, ("한글 😀\n".into(), 0));
 }
 
@@ -188,4 +185,34 @@ async fn a_locked_store_without_a_value_still_masks_known_tokens() {
         answer,
         Ok(json!({ "text": format!("t={MASK}"), "count": 1 }))
     );
+}
+
+#[tokio::test]
+async fn the_same_search_sees_escapes_colours_and_line_breaks() {
+    let store = store(&[SECRET, "one\u{1}two-three"]).await;
+    for text in [
+        r"owned-\u001b[31mmask-value",
+        "owned-%00mask-value",
+        "owned-\nmask-value",
+        "owned-\tmask-value",
+        "owned-\x1bmask-value",
+        "one\u{1}two-\x1b[31mthree",
+        r"ow%6Eed-\u001b[31mmas\tk-%76alue",
+    ] {
+        assert_eq!(
+            mask(&store, &format!("한 {text} 끝")).await,
+            (format!("한 {MASK} 끝"), 1),
+            "{text:?}"
+        );
+    }
+    let near = r"owned-\u001b[31mmask-valux %00";
+    assert_eq!(mask(&store, near).await, (near.into(), 0));
+}
+
+#[tokio::test]
+async fn incomplete_sequences_lose_only_the_escape() {
+    let store = store(&[]).await;
+    let text = "\x1b[31m색\x1b[0m\t문자\r\n\x1b한글\x1b\n\x1b\t\x1b[3\x1b[31m끝\x1b]0;title\x1b[0m\n다음\x1b]미완성";
+    let plain = "색\t문자\n한글\n\t[3끝]0;title\n다음]미완성";
+    assert_eq!(mask(&store, text).await, (plain.into(), 0));
 }

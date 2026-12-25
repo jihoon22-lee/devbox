@@ -2,6 +2,10 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { omit, safeStorage, stringMap } from "./storage";
 
+export function appended(previous: string, text: string): string {
+  return `${previous}${previous && !previous.endsWith("\n") ? "\n" : ""}${text}`;
+}
+
 /** Whether `draft` ends with `text` as words of their own, not with the end of a longer word. */
 export const endsIn = (draft: string, text: string) =>
   draft.endsWith(text) && /(^|\s)$/.test(draft.slice(0, draft.length - text.length));
@@ -164,8 +168,7 @@ export const useDrafts = create<
           else put(id, text, mark);
         },
         append: (id, text) => {
-          const previous = get().text[id] ?? "";
-          get().set(id, `${previous}${previous && !previous.endsWith("\n") ? "\n" : ""}${text}`, true);
+          get().set(id, appended(get().text[id] ?? "", text), true);
         },
         appendOnce: (id, text) => {
           if (!(get().text[id] ?? "").includes(text)) get().append(id, text);
