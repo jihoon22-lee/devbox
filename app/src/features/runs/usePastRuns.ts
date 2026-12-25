@@ -41,6 +41,7 @@ export function usePastRuns(
   defId: string,
 ): {
   runs: Run[];
+  older: Set<string>;
   more: boolean;
   loadMore(): void;
   loading: boolean;
@@ -89,6 +90,7 @@ export function usePastRuns(
   };
   return {
     runs: held.runs,
+    older: new Set(held.runs.slice(held.first?.items.length ?? 0).map((item) => item.id)),
     more: !!held.cursor,
     loadMore,
     loading: first.isFetching || loading,

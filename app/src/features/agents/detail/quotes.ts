@@ -12,6 +12,6 @@ export function addQuote(agentId: string, text: string): "added" | "closed" | "t
   const gap = !before || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
   const next = `${before}${gap}${text}`;
   if (new TextEncoder().encode(next).length > MAX_BYTES) return "tooLong";
-  drafts.set(agentId, next);
+  drafts.set(agentId, next, true);
   return "added";
 }

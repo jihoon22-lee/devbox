@@ -15,19 +15,26 @@ export function useLogQuote(rows: readonly LogRow[], projectId?: string) {
   const [quoting, setQuoting] = useState<PickedLog | null>(null);
   // A popout would write every task's draft from its own old copy.
   const available = mainWindow();
+  const menuPick = useRef<PickedLog | null>(null);
+  const host = useRef<HTMLDivElement | null>(null);
   const quote = () => {
     const range = visible.current;
     const shown = range ? rows.slice(range.start, range.end + 1) : [];
-    const picked = selection.picked() ?? capLines(shown.filter((row): row is LogLine => !("gap" in row)));
+    const native = host.current ? selection.native(host.current) : [];
+    const picked =
+      selection.picked() ?? capLines(native.length ? native : shown.filter((row): row is LogLine => !("gap" in row)));
     if (picked.lines.length) setQuoting(picked);
   };
   return {
     selection,
+    host,
     visible,
     getSelection: (element: HTMLElement) => {
       const lines = selection.all();
+      const native = selection.native(element);
+      menuPick.current = lines.length ? capLines(lines) : native.length ? capLines(native) : null;
       // Over several lines a browser selection goes wrong: the virtual list removes rows and reuses them.
-      if (lines.length <= 1 && lines.length <= element.querySelectorAll("[data-picked]").length) {
+      if (native.length && (!lines.length || (lines.length === 1 && lines[0] === native[0] && native.length === 1))) {
         const browser = window.getSelection();
         if (browser && element.contains(browser.anchorNode) && element.contains(browser.focusNode)) {
           const text = browser.toString();
@@ -38,7 +45,17 @@ export function useLogQuote(rows: readonly LogRow[], projectId?: string) {
     },
     items: [
       { label: "변환 도구로 보내기", onSelect: (text: string) => void sendToTransforms(text, "log") },
-      ...(available ? [{ label: "대화에 인용", onSelect: quote }] : []),
+      ...(available
+        ? [
+            {
+              label: "대화에 인용",
+              onSelect: () => {
+                const picked = menuPick.current;
+                if (picked?.lines.length) setQuoting(picked);
+              },
+            },
+          ]
+        : []),
     ],
     button: available && (
       <Button

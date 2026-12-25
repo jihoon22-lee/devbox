@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { LogSource } from "../../rpc/gen/rpc";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
+import { usePageVisible } from "../../shell/visibility";
 import { Button, EmptyState, ErrorState } from "../../ui";
 import { type Scope, scopeOf, useCurrentProject } from "../projects/store";
 import { LogView } from "./LogView";
@@ -25,7 +26,12 @@ function ScopedBottomLogs({ scope, onOpenCode }: { scope: Scope; onOpenCode?: Op
   // Unlinked work has no latest run to fall back on: it shows its pins only.
   const fallback = !pinned?.length && scope.kind !== "unlinked";
   const params = { projectId: projectId ?? null, limit: 1 };
-  const recent = useRpcQuery("runtime.runs", params, { enabled: fallback });
+  const visible = usePageVisible();
+  const recent = useRpcQuery("runtime.runs", params, { enabled: fallback && visible });
+  // On return, wait for the latest ID before reopening a potentially obsolete stream.
+  const [resting, setResting] = useState(!visible);
+  if (!visible && !resting) setResting(true);
+  if (visible && resting && !recent.isFetching) setResting(false);
   useTopicInvalidation("runtime.changed", [["runtime.runs", params]]);
   const latest = recent.data?.items[0];
   const sources: LogSource[] = pinned?.length ? pinned : fallback && latest ? [{ kind: "run", runId: latest.id }] : [];
@@ -41,6 +47,7 @@ function ScopedBottomLogs({ scope, onOpenCode }: { scope: Scope; onOpenCode?: Op
     <div className={s.bottom}>
       <LogView
         fill
+        paused={fallback && resting}
         extraTools={
           <div className={s.toolbar}>
             {pinned?.length ? (

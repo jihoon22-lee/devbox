@@ -225,6 +225,7 @@ export class LogDecoder {
 
 /** Each row enters and leaves the ring at most once. Only published views copy the retained references. */
 export class LiveLogBuffer {
+  constructor(private accept?: (line: LogLine) => boolean) {}
   private decoder = new LogDecoder();
   private rows: ({ line: LogLine; length: number } | undefined)[] = [];
   private head = 0;
@@ -239,6 +240,7 @@ export class LiveLogBuffer {
     this.decoder.finish();
   }
   private append = (line: LogLine) => {
+    if (this.accept && !this.accept(line)) return;
     this.published = undefined;
     const length = logLength(line);
     while (this.count && (this.count === MAX_LOG_LINES || this.length + length > MAX_LOG_LENGTH)) {

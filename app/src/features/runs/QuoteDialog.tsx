@@ -1,8 +1,10 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { RpcError } from "../../rpc/client";
-import type { LogQuote } from "../../rpc/gen/rpc";
+import type { LogQuote, Methods } from "../../rpc/gen/rpc";
 import { messageFor } from "../../rpc/messages";
 import { useRpc } from "../../rpc/RpcProvider";
+import { isInvalidationPending } from "../../rpc/revisions";
 import { Button, Dialog, useToasts } from "../../ui";
 import { openTarget } from "../../workbench/open";
 import { useAgentSummary } from "../agents/AgentData";
@@ -94,6 +96,7 @@ export function QuoteDialog({
 }) {
   const { quote, error, retry, projectId: sourceProject } = useQuote(picked);
   const agents = useAgentSummary();
+  const qc = useQueryClient();
   const [chosen, setChosen] = useState<string>();
   const [refused, setRefused] = useState<keyof typeof REFUSED>();
   const { open, target, options, name } = useTargets(sourceProject ?? projectId, chosen);
@@ -101,12 +104,18 @@ export function QuoteDialog({
   // move the paste to another task.
   if (quote && chosen === undefined && open[0]) setChosen(open[0].id);
   const paste = () => {
-    if (!quote || !chosen) return;
-    const result = !target || target.state === "closed" ? "closed" : addQuote(chosen, quote.text);
+    if (!quote || !chosen || !agents?.list.data || agents.list.error || agents.list.isFetching) return;
+    // A completed query can already have replaced the list before React paints it.
+    const key = ["agents.list", { includeClosedHours: 24 }];
+    if (isInvalidationPending(qc, key)) return;
+    const latest = qc.getQueryState<Methods["agents.list"]["result"]>(key);
+    if (latest && (latest.status !== "success" || latest.fetchStatus !== "idle" || latest.isInvalidated)) return;
+    const verified = (latest?.data ?? agents.list.data).items.find((item) => item.id === chosen);
+    const result = !verified || verified.state === "closed" ? "closed" : addQuote(chosen, quote.text);
     if (result !== "added") return setRefused(result);
     useToasts.getState().push({
       tone: "ok",
-      title: `‘${target!.title}’의 초안에 붙였습니다`,
+      title: `‘${verified!.title}’의 초안에 붙였습니다`,
       action: { label: "열기", run: () => openTarget({ kind: "agent", id: chosen }) },
     });
     onClose();
@@ -123,7 +132,11 @@ export function QuoteDialog({
         <>
           <Button onClick={onClose}>닫기</Button>
           {quote && (
-            <Button variant="primary" disabled={!chosen || !agents?.list.data} onClick={paste}>
+            <Button
+              variant="primary"
+              disabled={!target || !agents?.list.data || !!agents.list.error || agents.list.isFetching}
+              onClick={paste}
+            >
               초안에 붙이기
             </Button>
           )}
@@ -139,7 +152,7 @@ export function QuoteDialog({
       {!quote && error === undefined && <p role="status">비밀을 가리는 중…</p>}
       {quote && (
         <>
-          {!agents?.list.data ? (
+          {!agents?.list.data || agents.list.error ? (
             agents?.list.error ? (
               <QueryError query={agents.list} />
             ) : (
@@ -151,12 +164,17 @@ export function QuoteDialog({
             <label>
               에이전트 작업{" "}
               <select
-                value={chosen}
+                value={target?.id ?? ""}
                 onChange={(event) => {
                   setChosen(event.target.value);
                   setRefused(undefined);
                 }}
               >
+                {!target && (
+                  <option disabled value="">
+                    에이전트 작업을 다시 선택하세요
+                  </option>
+                )}
                 {options.map((task) => (
                   <option key={task.id} value={task.id}>
                     {name(task)}

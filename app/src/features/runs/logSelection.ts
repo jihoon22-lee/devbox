@@ -91,10 +91,14 @@ export function useLogSelection(rows: readonly LogRow[]) {
     previous.current = rows;
     if (before === rows) return;
     const ends = [before.find(isLine), before.findLast(isLine)];
-    if (ends.some((line) => line && rows.includes(line))) return;
+    if (
+      ends.some((line) => line && rows.includes(line)) &&
+      (!pick || range.length || (!pick.last && rows.includes(pick.anchor)))
+    )
+      return;
     release.current?.();
     setPick(null);
-  }, [rows]);
+  }, [rows, pick, range]);
   const extend = (anchor: LogLine, end: LogLine) => {
     const up = latest.current.indexOf(end) < latest.current.indexOf(anchor);
     const first = up ? end : anchor;
@@ -140,6 +144,24 @@ export function useLogSelection(rows: readonly LogRow[]) {
     release.current = stop;
   };
   return {
+    /** Resolve a browser range before the virtual list recycles any of its elements. */
+    native: (element: HTMLElement) => {
+      const selection = window.getSelection();
+      if (
+        !selection?.rangeCount ||
+        selection.isCollapsed ||
+        !element.contains(selection.anchorNode) ||
+        !element.contains(selection.focusNode)
+      )
+        return [];
+      const browser = selection.getRangeAt(0);
+      const selected = new Set(
+        [...element.querySelectorAll<HTMLElement>("[data-line]")]
+          .filter((node) => browser.intersectsNode(node))
+          .map((node) => Number(node.dataset.line)),
+      );
+      return linesOf(rows).filter((line) => selected.has(ids.get(line) ?? -1));
+    },
     /** Every picked line, past the limits of a quote. */
     all: () => range,
     picked: (): PickedLog | null => (range.length ? capLines(range) : null),
@@ -203,7 +225,17 @@ export async function describeSources(
   const projectId = found[0]?.projectId;
   return {
     // The daemon takes no control characters, and a file's path may hold some.
-    titles: found.map(({ source, title }) => ({ source, title: title.replace(/\p{Cc}/gu, "\uFFFD") })),
+    titles: found.map(({ source, title }) => {
+      const same = found.filter((item) => item.title === title);
+      if (source.kind === "run" && same.length > 1) {
+        const short = source.runId.slice(0, 8);
+        const collision = same.some(
+          (item) => item.source !== source && item.source.kind === "run" && item.source.runId.startsWith(short),
+        );
+        title += ` · ${collision ? source.runId : short}`;
+      }
+      return { source, title: title.replace(/\p{Cc}/gu, "\uFFFD") };
+    }),
     projectId: found.every((one) => one.projectId === projectId) ? projectId : undefined,
   };
 }

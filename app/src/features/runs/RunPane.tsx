@@ -3,6 +3,7 @@ import type { LogSource } from "../../rpc/gen/rpc";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { useRpc } from "../../rpc/RpcProvider";
 import { useStartSource } from "../../shell/startSource";
+import { usePageVisible } from "../../shell/visibility";
 import { Button, EmptyState, useToasts } from "../../ui";
 import { useKept } from "../../workbench/kept";
 import { findPane, retarget } from "../../workbench/layout";
@@ -52,7 +53,8 @@ export function useLogActions(owner: PinOwner | null | undefined) {
 
 export function RunPane({ id }: { id: string }) {
   const { key: paneKey, active } = usePane();
-  const detail = useRpcQuery("runtime.get", { runId: id });
+  const visible = usePageVisible();
+  const detail = useRpcQuery("runtime.get", { runId: id }, { enabled: visible });
   const missing = detail.error?.code === "runtime.run_not_found";
   const run = !missing && detail.data?.run.id === id ? detail.data.run : undefined;
   // A retarget keeps the pane's head while the other run of the same definition loads.

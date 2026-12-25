@@ -2,7 +2,7 @@ import { useCallback, useId, useRef } from "react";
 import type { Run } from "../../rpc/gen/rpc";
 import { Button } from "../../ui";
 import s from "./RunsPage.module.css";
-import { resultLabel } from "./runPresentation";
+import { liveRun, resultLabel } from "./runPresentation";
 import { usePastRuns } from "./usePastRuns";
 
 /**
@@ -35,7 +35,7 @@ export function PastRunPicker({
     },
     [],
   );
-  const runs = [...past.runs];
+  const runs = past.runs.map((item) => (shown?.id === item.id ? shown : item));
   // The shown run stays an option when it is older than what was read, so the value stays valid.
   if (shown && !runs.some((item) => item.id === shown.id)) {
     const at = runs.findIndex((item) => item.startedMs < shown.startedMs);
@@ -58,7 +58,7 @@ export function PastRunPicker({
             {runs.map((item) => (
               <option key={item.id} value={item.id}>
                 {/* Runs started in the same second differ by their id. */}
-                {`${new Date(item.startedMs).toLocaleString("ko-KR")} · ${resultLabel(item)} · ${item.id.slice(0, 8)}`}
+                {`${new Date(item.startedMs).toLocaleString("ko-KR")} · ${item.id !== shown?.id && liveRun(item) && past.older.has(item.id) ? "마지막 확인 당시 " : ""}${resultLabel(item)} · ${item.id.slice(0, 8)}`}
               </option>
             ))}
           </select>

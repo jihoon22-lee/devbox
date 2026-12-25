@@ -207,3 +207,43 @@ test("a container read that does not reach a kept line shows that lines are miss
   act(() => handlers().onData(new TextEncoder().encode(`${JSON.stringify(at(3, "three"))}\n`), vi.fn()));
   expect(result.current.lines).toEqual([at(1, "one"), { gap: true }, at(3, "three")]);
 });
+
+test.each([false, true])(
+  "container replay preserves unseen older stderr and duplicate counts, overlap %s",
+  (overlap) => {
+    const src = { kind: "container", id: "test" } as const;
+    const old = { ...row("same"), src, stream: "stdout", ts: "T2" } as const;
+    const earlier = { ...old, stream: "stderr", ts: "T1" } as const;
+    const kept = { current: { key: logKey([src], {}), rows: [old, old], top: 0 } };
+    const { result } = renderHook(() => useLogLines([src], {}, 0, kept));
+    const send = (lines: unknown[]) =>
+      act(() => {
+        handlers().onData(new TextEncoder().encode(lines.map((l) => JSON.stringify(l) + "\n").join("")), vi.fn());
+        vi.advanceTimersByTime(20);
+      });
+    const later = { ...old, ts: "T3" };
+    send(overlap ? [earlier, old, old, old, later] : [earlier, later]);
+    const expected = overlap ? [old, old, earlier, old, later] : [old, old, { gap: true }, earlier, later];
+    expect(result.current.lines).toEqual(expected);
+    send([old, earlier]);
+    expect(result.current.lines).toEqual([...expected, old, earlier]);
+  },
+);
+
+test("suspension keeps the displayed position until replay catches up", async () => {
+  const { result, rerender } = renderHook((paused: boolean) => useLogLines([source], {}, 0, undefined, paused), {
+    initialProps: false,
+  });
+  const opened = await session.client.openStream.mock.results[0]!.value;
+  act(() => handlers().onData(frame("before"), vi.fn()));
+  rerender(true);
+  expect(opened.end).toHaveBeenCalledOnce();
+  act(() => handlers().onData(frame("hidden"), vi.fn()));
+  expect(result.current.lines).toEqual([row("before")]);
+  rerender(false);
+  act(() => handlers(1).onData(frame("older"), vi.fn()));
+  expect(result.current.lines).toEqual([row("before")]);
+  act(() => handlers(1).onData(frame("before"), vi.fn()));
+  expect(result.current.lines).toEqual([row("older"), row("before")]);
+  expect(session.client.openStream).toHaveBeenCalledTimes(2);
+});

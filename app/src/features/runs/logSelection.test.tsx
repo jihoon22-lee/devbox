@@ -349,3 +349,28 @@ it("leaves gap rows out and follows a buffer that drops lines in front", () => {
   rerender([d]);
   expect(result.current.picked()).toBeNull();
 });
+
+it("keeps the menu pick across rollover and resets the expired anchor", async () => {
+  const { wire, user } = await setup(numbered(10000));
+  await waitFor(() => expect(row(1)).toBeVisible());
+  await user.dblClick(row(1));
+  fireEvent.contextMenu(row(1));
+  deliver(wire, numbered(2, 10001));
+  await waitFor(() => expect(screen.queryByText("line 1", { exact: true })).toBeNull());
+  await user.click(screen.getByRole("menuitem", { name: "대화에 인용" }));
+  expect((await quoted(wire)).lines.map((l) => l.text)).toEqual(["line 1"]);
+  await user.click(screen.getByRole("button", { name: "닫기" }));
+  await user.keyboard("{Shift>}");
+  await user.click(row(6));
+  await user.keyboard("{/Shift}");
+  expect(pickedRows()).toHaveLength(1);
+});
+it("quotes a native range by row identity", async () => {
+  const { wire, user } = await setup(numbered(10));
+  const range = document.createRange();
+  range.selectNodeContents(row(4));
+  window.getSelection()!.addRange(range);
+  fireEvent.contextMenu(row(4));
+  await user.click(screen.getByRole("menuitem", { name: "대화에 인용" }));
+  expect((await quoted(wire)).lines.map((l) => l.text)).toEqual(["line 4"]);
+});

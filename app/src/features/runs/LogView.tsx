@@ -19,6 +19,7 @@ import { useLogLines } from "./useLogLines";
 export interface LogViewProps {
   sources: LogSource[];
   fill?: boolean;
+  paused?: boolean;
   extraTools?: ReactNode;
   projectId?: string;
   onPinSources?: (sources: LogSource[]) => void;
@@ -44,6 +45,7 @@ export function LogView({ sources, ...options }: LogViewProps) {
 function LogSession({
   sources: initialSources,
   fill = false,
+  paused,
   extraTools,
   projectId,
   onOpenLocation,
@@ -56,7 +58,7 @@ function LogSession({
   useEffect(() => onSourcesChange?.(sources), [sources, onSourcesChange]);
   const [retry, setRetry] = useState(0);
   const kept = useKeptRef<KeptLog | undefined>("log-lines", undefined);
-  const live = useLogLines(sources, filter, retry, kept);
+  const live = useLogLines(sources, filter, retry, kept, paused);
   const [search, setSearch] = useState<SearchWindow | null>(null);
   const place = useKeptLog(
     kept,
@@ -232,6 +234,7 @@ function LogSession({
     <section className={fill ? `${s.view} ${s.fill}` : s.view} aria-label="실행 로그">
       {!fill && tools}
       <div
+        ref={quote.host}
         className={s.interior}
         data-has-lines={lines.length > 0}
         inert={fill && toolsOpen}

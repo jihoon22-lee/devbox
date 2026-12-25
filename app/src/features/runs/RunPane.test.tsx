@@ -338,3 +338,15 @@ test("ten runtime changes read nothing for the name of a hidden tab", async () =
   for (let rev = 2; rev < 12; rev += 1) await act(async () => wire.changed(String(rev)));
   expect(reads()).toHaveLength(before);
 });
+
+test("older options mark live states as last seen and follow the shown detail", async () => {
+  const wire = new RunWire();
+  wire.history = Array.from({ length: 102 }, (_, i) => ({ ...runFixture, id: "r" + i, startedMs: 102 - i }));
+  wire.records = { r0: wire.history[0]!, r101: ended("r101", 1) };
+  await open(wire, "r0");
+  await userEvent.click(await pane().findByRole("button", { name: "이전 실행 더 보기" }));
+  const select = await pane().findByRole("combobox", { name: "지난 실행" });
+  expect(await within(select).findByText(/ · r100$/)).toHaveTextContent("마지막 확인");
+  await userEvent.selectOptions(select, "r101");
+  await waitFor(() => expect(within(select).getByText(/ · r101$/)).toHaveTextContent("종료 코드 0"));
+});

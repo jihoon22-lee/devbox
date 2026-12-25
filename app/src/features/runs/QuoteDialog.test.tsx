@@ -5,7 +5,7 @@ import { RpcError } from "../../rpc/client";
 import type { LogLine } from "../../rpc/gen/rpc";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { useToasts } from "../../ui";
-import { useDrafts } from "../agents/detail/drafts";
+import { draftOf, takeSent, useDrafts } from "../agents/detail/drafts";
 import { ProjectWire, projects } from "../projects/test-wire";
 import { sourceTitles } from "./logSelection";
 import { QuoteDialog } from "./QuoteDialog";
@@ -217,6 +217,8 @@ describe("source titles", () => {
     const titles = await sourceTitles(wire.client, [runLine("r1"), boxLine, line("z"), runLine("r1")]);
     expect(titles.map((title) => title.title)).toEqual(["web 실행", "컨테이너 app-db-1", "/owned/app.log"]);
     expect(call).toHaveBeenCalledTimes(2);
+    const mixed = await sourceTitles(wire.client, [runLine("abcdef01-long"), runLine("abcdef02-long")]);
+    expect(mixed.map((t) => t.title)).toEqual(["web 실행 · abcdef01", "web 실행 · abcdef02"]);
   });
 
   it("falls back to the run's ID after 2 seconds", async () => {
@@ -231,4 +233,38 @@ describe("source titles", () => {
       vi.useRealTimers();
     }
   });
+});
+
+it("keeps only the quote when a pending submission is accepted", async () => {
+  const id = "task-one-id";
+  useDrafts.getState().set(id, "original");
+  const sent = draftOf(id);
+  const { wire, user } = setup();
+  await answered(wire);
+  await user.click(paste());
+  takeSent(id, sent.text, sent.version);
+  expect(draftOf(id).text).toBe(answer.text);
+});
+it("blocks a cached error and makes the sole replacement selectable", async () => {
+  const { wire, user, rerender } = setup();
+  await answered(wire);
+  const stale = listed([task("task-one-id", "old")]);
+  const refetch = vi.fn();
+  agents.value = { ...stale, list: { ...stale.list, error: new RpcError("internal"), refetch } };
+  rerender();
+  expect(paste()).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "다시 확인" }));
+  expect(refetch).toHaveBeenCalled();
+  agents.value = { tasks: [], list: { data: { items: [] }, error: new RpcError("internal"), refetch } };
+  rerender();
+  expect(screen.queryByText(/열린 에이전트 작업이 없습니다/)).toBeNull();
+  expect(paste()).toBeDisabled();
+  agents.value = listed([task("other", "new")]);
+  rerender();
+  expect(paste()).toBeDisabled();
+  const select = screen.getByRole("combobox");
+  expect(select).toHaveValue("");
+  await user.selectOptions(select, "other");
+  await user.click(paste());
+  expect(useDrafts.getState().text).toEqual({ other: answer.text });
 });
