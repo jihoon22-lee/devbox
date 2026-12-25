@@ -11,6 +11,8 @@ import type { Feed } from "./feed";
 import { ListProvider } from "./listHandle";
 import { OpenedContext, openedOf } from "./opened";
 import { PastBar } from "./PastBar";
+import p from "./parts/Parts.module.css";
+import { useDropFiles } from "./parts/useDropFiles";
 import { QueueList } from "./QueueList";
 import { AnsweringContext } from "./RequestCard";
 import { RequestedLine } from "./RequestedLine";
@@ -20,6 +22,7 @@ import { StatusLine } from "./StatusLine";
 import { StillRunning } from "./StillRunning";
 import { showFocused } from "./showFocused";
 import { ToComposerContext } from "./toComposer";
+import { shown } from "./unseen";
 import { useFeed } from "./useFeed";
 import { useJumpTo } from "./useJumpTo";
 
@@ -45,6 +48,7 @@ export function ChatTab({
   const task = useMemo(() => (isChat(whole) ? whole : { ...whole, state: "closed" as const }), [whole]);
   const feed = useFeed(task.id);
   const profiles = useRpcQuery("agents.profiles", {}).data?.items;
+  const drop = useDropFiles(task, feed);
   const closed = task.state === "closed";
   /** How often something here led to the composer. */
   const [composed, setComposed] = useState(0);
@@ -69,7 +73,8 @@ export function ChatTab({
     toComposer();
   };
   return (
-    <div className={s.chat} data-chat={task.id} onKeyDown={leaveList}>
+    <div className={`${s.chat} ${p.pane}`} data-chat={task.id} onKeyDown={leaveList} {...drop.props}>
+      {drop.over && <div className={p.drop}>여기에 놓으면 {shown(task.title)}에 넣습니다</div>}
       <Spoken>
         <ListProvider>
           <ToComposerContext.Provider value={toComposer}>

@@ -5,6 +5,7 @@ use devbox_protocol::message::ClientKind;
 pub(crate) const APP_ONLY: &[&str] = &[
     "agents.attach",
     "agents.attachment",
+    "agents.attachments",
     "agents.attachment_remove",
     "agents.capabilities",
     "agents.close",

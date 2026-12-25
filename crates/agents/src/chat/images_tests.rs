@@ -144,6 +144,33 @@ pub(super) async fn sql(f: &Fixture, sql: String) {
 }
 
 #[tokio::test]
+async fn only_waiting_images_are_listed() {
+    let f = Fixture::new();
+    let task = conversation(&f).await;
+    let waiting = |id: String| f.svc.attachments(crate::GetAgent { id });
+    let missing = new_id();
+    refused(
+        waiting(missing.clone()).await,
+        AgentsError::NotFound { id: missing },
+    );
+    small(&f, &conversation(&f).await).await;
+    let used = small(&f, &task).await;
+    sql(
+        &f,
+        format!("UPDATE agents_images SET used=1 WHERE id='{used}'"),
+    )
+    .await;
+    let partial = uuid();
+    let first = piece(&task, &partial, "p.png", &png(PIECE_BYTES + 1), 0);
+    assert!(f.svc.attach(first).await.expect("piece").done.is_none());
+    let mut expected = [small(&f, &task).await, partial];
+    expected.sort();
+    let mut images = waiting(task).await.expect("waiting").images;
+    images.sort();
+    assert_eq!(images, expected);
+}
+
+#[tokio::test]
 async fn a_piece_sent_twice_is_stored_once() {
     let f = Fixture::new();
     let task = conversation(&f).await;

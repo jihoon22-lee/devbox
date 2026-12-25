@@ -3,6 +3,7 @@ import type { ChatConversation, TimelineItem } from "../../../rpc/gen/rpc";
 import { useRpc } from "../../../rpc/RpcProvider";
 import { usePageVisible } from "../../../shell/visibility";
 import { awaitsApproval } from "./awaits";
+import { textKey } from "./content";
 import { type Feed, feedOf } from "./feed";
 
 /** The feed of a conversation, held while this is drawn and the window can be seen. */
@@ -18,6 +19,19 @@ export function useFeed(id: string): Feed {
 function usePart<T>(feed: Feed, what: Parameters<Feed["subscribe"]>[0], get: () => T): T {
   const subscribe = useCallback((run: () => void) => feed.subscribe(what, run), [feed, what]);
   return useSyncExternalStore(subscribe, get);
+}
+
+export function usePictureTurn(feed: Feed, turn: string | null) {
+  return usePart(
+    feed,
+    "rows",
+    () =>
+      !!turn &&
+      feed.positions().some((position) => {
+        const item = feed.row(position);
+        return item?.turn === turn && item.body.kind === "user" && !!item.body.images?.length;
+      }),
+  );
 }
 
 export const usePositions = (feed: Feed): readonly number[] => usePart(feed, "rows", () => feed.positions());
@@ -66,7 +80,12 @@ export function sentTextOf(feed: Feed, instruction: string): string | undefined 
     return body?.kind === "user" && body.instruction === instruction;
   });
   const body = at === undefined ? undefined : bodyAt(at);
-  return body?.kind === "user" ? body.text : undefined;
+  return body?.kind === "user"
+    ? textKey(
+        body.text,
+        body.images?.map((i) => i.id),
+      )
+    : undefined;
 }
 export const useSentText = (feed: Feed, instruction: string) =>
   usePart(feed, "rows", () => sentTextOf(feed, instruction));

@@ -9,7 +9,7 @@ import {
   storeEdit,
   useSending,
 } from "../detail/drafts";
-import { contentKey, contentOf, contentText } from "./content";
+import { contentKey, contentOf, contentText, textKey } from "./content";
 import type { Feed } from "./feed";
 
 export type { QueueEditing };
@@ -102,7 +102,7 @@ export function editPlace(
   }
   switch (gone) {
     case "sent":
-      return { state: sentText === contentText(mine) ? "saved" : "sent" };
+      return { state: sentText === textKey(contentText(mine), edit.images) ? "saved" : "sent" };
     case "notSent":
       return { state: "removed" };
     case "reading":

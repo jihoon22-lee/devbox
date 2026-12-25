@@ -15,6 +15,7 @@ import { pausedText } from "./chatText";
 import { contentKey, contentText } from "./content";
 import type { Feed } from "./feed";
 import { OpenedContext, openedOf } from "./opened";
+import { Images } from "./parts/ImageView";
 import q from "./Queue.module.css";
 import { QueueEdit } from "./QueueEdit";
 import { QueueItem } from "./QueueItem";
@@ -188,9 +189,13 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
     edit: ({ id: instruction, content }) => {
       focused.current = instruction;
       const command = content.type === "command" ? content.name : undefined;
-      useQueueEdits
-        .getState()
-        .set(id, { instruction, original: contentKey(content), text: contentText(content), command });
+      useQueueEdits.getState().set(id, {
+        instruction,
+        original: contentKey(content),
+        text: contentText(content),
+        command,
+        images: content.type === "text" ? content.images : undefined,
+      });
     },
     focused,
     passed,
@@ -266,9 +271,10 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
                   {rows(ahead)}
                   <QueueEdit feed={feed} task={task} />
                   {rows(behind)}
-                  {lost.map(({ instruction, text, fate }) => (
+                  {lost.map(({ instruction, text, fate, images }) => (
                     <QueueRow key={instruction} instruction={instruction}>
                       <div className={s.text}>{text}</div>
+                      <Images task={id} images={images} />
                       {fate === "reading" ? (
                         <p className={s.note}>지시가 어떻게 되었는지 확인하는 중…</p>
                       ) : (

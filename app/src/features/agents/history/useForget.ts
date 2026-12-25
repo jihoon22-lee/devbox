@@ -7,6 +7,7 @@ import { AGENT_KEYS } from "../AgentData";
 import { dropFeeds } from "../chat/feed";
 import { dropOpened } from "../chat/opened";
 import { partTasks, useParts } from "../chat/parts/parts";
+import { dropUploads, uploadTasks } from "../chat/parts/upload";
 import { dropPlaces, placeTasks } from "../chat/places";
 import { useQueueEdits } from "../chat/queueEditing";
 import { dropSubmits, submitTasks } from "../chat/submission";
@@ -29,6 +30,7 @@ export function forget(ids: string[]): void {
   const filled = useAgentsUi.getState().draft;
   if (filled?.past && tasks.has(filled.past.task)) useAgentsUi.setState({ draft: undefined });
   dropDrafts(tasks);
+  dropUploads(ids);
   useParts.getState().forget(ids);
   useQueueEdits.setState(({ edits }) => ({ edits: omit(edits, tasks) }));
   dropSubmits(tasks);
@@ -58,7 +60,15 @@ async function askDeleted(own: NonNullable<typeof session>): Promise<void> {
     d?.past ? [d.past.task] : [],
   );
   const kept = [
-    ...new Set([...starts, ...draftTasks(), ...partTasks(), ...placeTasks(), ...submitTasks(), ...seenTasks()]),
+    ...new Set([
+      ...starts,
+      ...draftTasks(),
+      ...partTasks(),
+      ...uploadTasks(),
+      ...placeTasks(),
+      ...submitTasks(),
+      ...seenTasks(),
+    ]),
   ];
   try {
     for (let at = 0; at < kept.length; at += ASKED_AT_ONCE) {

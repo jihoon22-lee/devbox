@@ -2,8 +2,11 @@ import { RpcError } from "../../../rpc/client";
 import type { ChatContent, QueuedInstruction, SubmitInstruction } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
 import { type Draft, draftOf, endsIn, putLast, takeSent, useDrafts } from "../detail/drafts";
+import { instructionOf } from "../quotes/quote";
 import { contentKey, contentOf } from "./content";
 import type { Feed } from "./feed";
+import { partsOf, useParts } from "./parts/parts";
+import { dropUploads, uploadTasks } from "./parts/upload";
 import type { SendHow } from "./useSend";
 
 /**
@@ -16,9 +19,15 @@ export interface Submission {
   requestId: string;
   how: SendHow;
 }
-type Sent = Submission & { task: string; hash: string };
+interface SentParts {
+  images: string[];
+  quotes: string[];
+  draftHash: string;
+}
+type Sent = Submission & { task: string; hash: string; parts?: SentParts };
 /** A text on its way back to the draft, with the name of the command it was. */
 interface Back {
+  images?: string[];
   text: string;
   command?: string;
 }
@@ -66,6 +75,7 @@ function write(book: Book) {
 
 /** What a window that is opened anew starts without. For tests, which share one module. */
 export const forgetWindow = () => {
+  dropUploads(uploadTasks());
   mine.clear();
   firstSent.clear();
   asked.clear();
@@ -99,11 +109,11 @@ export const outAs = (task: string, key: string) => heldFor(read(), task, textHa
  * The number and way to send a content with: those of the unanswered request for it, if there is one.
  * `key` is its `contentKey`: a text and a command that read the same are two requests.
  */
-export function submission(task: string, key: string, how: Submission["how"]): Submission {
+export function submission(task: string, key: string, how: Submission["how"], parts?: SentParts): Submission {
   const book = read();
   const hash = textHash(key);
   const held = heldFor(book, task, hash);
-  const next: Sent = held ?? { task, hash, how, requestId: crypto.randomUUID() };
+  const next: Sent = held ?? { task, hash, how, parts, requestId: crypto.randomUUID() };
   if (!held) write({ ...book, sent: latest([...book.sent, next]) });
   mine.set(next.requestId, next);
   return { requestId: next.requestId, how: next.how };
@@ -135,7 +145,7 @@ export function forgetNumbers(task: string): void {
 export function known(
   task: string,
   ids: string[],
-): { requestId: string; hash: string; first?: { text: string; version: number } }[] {
+): { requestId: string; hash: string; parts?: SentParts; first?: { text: string; version: number } }[] {
   const book = read();
   const seen = new Set(ids);
   const found = new Map<string, Sent>();
@@ -143,19 +153,19 @@ export function known(
     if (entry.task === task && seen.has(entry.requestId)) found.set(entry.requestId, entry);
   const sent = book.sent.filter((entry) => !found.has(entry.requestId));
   if (sent.length !== book.sent.length) write({ ...book, sent });
-  return [...found.values()].map(({ requestId, hash }) => {
+  return [...found.values()].map(({ requestId, hash, parts }) => {
     const first = firstSent.get(requestId);
     mine.delete(requestId);
     firstSent.delete(requestId);
-    return { requestId, hash, first };
+    return { requestId, hash, first, parts };
   });
 }
 
 /** Kept before the daemon is asked to take an instruction back: afterwards its text is nowhere else. */
-export function returning(task: string, instruction: string, text: string, command?: string): void {
+export function returning(task: string, instruction: string, text: string, command?: string, images?: string[]): void {
   const book = read();
   const back = book.back.filter((entry) => entry.task !== task || entry.instruction !== instruction);
-  write({ ...book, back: [...back, { task, instruction, text, command }] });
+  write({ ...book, back: [...back, { task, instruction, text, command, images }] });
   asked.add(instruction);
 }
 
@@ -167,14 +177,14 @@ export function returned(task: string, instruction: string): Back | undefined {
   const found = book.back.find((entry) => entry.task === task && entry.instruction === instruction);
   if (found) write({ ...book, back: book.back.filter((entry) => entry !== found) });
   asked.delete(instruction);
-  return found && { text: found.text, command: found.command };
+  return found && { text: found.text, command: found.command, images: found.images };
 }
 
 /** The texts of this task that are still on their way. */
 export function returns(task: string): (Back & { instruction: string })[] {
   return read()
     .back.filter((entry) => entry.task === task)
-    .map(({ instruction, text, command }) => ({ instruction, text, command }));
+    .map(({ instruction, text, command, images }) => ({ instruction, text, command, images }));
 }
 
 /** The tasks a request or a text of is on its way. */
@@ -200,7 +210,18 @@ export function dropSubmits(tasks: ReadonlySet<string>): void {
  * The one way a text comes back into the draft: from the queue, or because it did not go. Only an empty draft can take
  * it as a command.
  */
-export function intoDraft(task: string, text: string, command?: string): void {
+export function intoDraft(task: string, text: string, command?: string, images?: string[]): void {
+  // A queue row holds only IDs. The visible picture fills in the metadata before sending is allowed.
+  if (images?.length)
+    useParts.getState().change(task, (now) => ({
+      ...now,
+      images: [
+        ...now.images,
+        ...images
+          .filter((id) => !now.images.some((i) => i.id === id))
+          .map((id) => ({ id, name: "그림", size: 0, mime: "" })),
+      ],
+    }));
   const drafts = useDrafts.getState();
   if (drafts.text[task]?.trim()) putLast(task, text);
   else drafts.write(task, text, command === undefined ? { origin: "outside" } : { name: command, origin: "typed" });
@@ -228,18 +249,28 @@ export const withKept = (said: string, kept?: Kept) =>
   kept === "behind" ? `${said} 앞의 글은 지금 쓰던 글 끝에 넣었습니다.` : said;
 
 const plain = ({ text }: Draft) => contentOf({ text });
+function withParts(task: string, content: ChatContent): ChatContent {
+  if (content.type === "command") return content;
+  const { images, quotes } = partsOf(task);
+  return {
+    ...content,
+    text: instructionOf(content.text, quotes),
+    ...(images.length && { images: images.map((i) => i.id) }),
+  };
+}
 /**
  * Whether the draft went out as a text that has no answer yet, and only a list that came later marked it. The next
  * press repeats that text then: it may have arrived, and as a command it would be a second instruction.
  */
 export const isOutAsText = (task: string, draft = draftOf(task)) =>
-  !!draft.late && !!outAs(task, contentKey(plain(draft)));
+  !!draft.late && !!outAs(task, contentKey(withParts(task, plain(draft))));
 
 /** What a draft can have gone out as. */
 export const written = (draft: Draft): ChatContent[] =>
   draft.late ? [contentOf(draft), plain(draft)] : [contentOf(draft)];
 
 export interface Outgoing {
+  parts?: SentParts;
   content: ChatContent;
   /** The draft it was taken from. */
   text: string;
@@ -249,7 +280,12 @@ export interface Outgoing {
 export function outgoing(task: string): Outgoing {
   const draft = draftOf(task);
   const content = isOutAsText(task, draft) ? plain(draft) : contentOf(draft);
-  return { content, text: draft.text.trim(), version: draft.version };
+  const { images, quotes } = partsOf(task);
+  const parts =
+    images.length || quotes.length
+      ? { images: images.map((i) => i.id), quotes: quotes.map((q) => q.id), draftHash: textHash(contentKey(content)) }
+      : undefined;
+  return { content: withParts(task, content), text: draft.text.trim(), version: draft.version, parts };
 }
 
 const startsWith = (draft: string, text: string) => draft.startsWith(text) && /^(\s|$)/.test(draft.slice(text.length));
@@ -270,10 +306,10 @@ export function keep(
   if (startsWith(now, text) || endsIn(now, text)) return undefined;
   const command = content.type === "command" ? content.name : undefined;
   if (requestId === undefined) {
-    intoDraft(feed.id, text, command);
+    intoDraft(feed.id, text, command, content.type === "text" ? content.images : undefined);
     return now ? "behind" : undefined;
   }
-  returning(feed.id, requestId, text, command);
+  returning(feed.id, requestId, text, command, content.type === "text" ? content.images : undefined);
   return "listed";
 }
 
@@ -297,8 +333,9 @@ export async function post(
     version = draftOf(task).version;
   }
   const before = outAs(task, contentKey(content));
-  const sent = submission(task, contentKey(content), how);
+  const sent = submission(task, contentKey(content), how, out.parts);
   const { requestId } = sent;
+  const sentParts = mine.get(requestId)?.parts;
   if (before === undefined) firstSent.set(requestId, { text: out.text, version });
   // The same words written again, or found by another window, may be meant as a second instruction.
   const anew = before !== undefined && firstSent.get(requestId)?.version !== version;
@@ -318,6 +355,7 @@ export async function post(
     }
     answered();
     const why = row.state === "withdrawn" ? "withdrawn" : anew && row.state === "accepted" ? "repeated" : undefined;
+    if (sentParts && why !== "withdrawn") useParts.getState().sent(task, sentParts);
     if (why) return { notice: { why, kept: keep(feed, out) } };
     takeSent(task, out.text, version);
     return { how: sent.how };

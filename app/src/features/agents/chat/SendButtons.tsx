@@ -56,7 +56,11 @@ export function SendButtons({
       <Button
         type="submit"
         variant={variant}
-        disabled={off || compose.state !== "open" || !written}
+        disabled={!compose.reason && (off || compose.state !== "open" || !written)}
+        aria-disabled={compose.reason ? true : undefined}
+        onClick={(event) => {
+          if (compose.reason) event.preventDefault();
+        }}
         title={compose.how === "send" && held ? `멈춰 있는 전송 예약 ${held}개보다 먼저 보냅니다` : undefined}
       >
         {sending === "send" ? (
@@ -71,12 +75,16 @@ export function SendButtons({
       </Button>
       {/* There before anything is written: buttons that come with the first letter would make the box narrower. */}
       {steer !== undefined && (
-        <PassingButton off={off || !written} title={toolText(tool).steer} onClick={() => onSteer(steer)}>
+        <PassingButton
+          off={off || !written || !!compose.reason}
+          title={toolText(tool).steer}
+          onClick={() => onSteer(steer)}
+        >
           {typeof sending === "object" ? "개입하는 중…" : "지금 개입"}
         </PassingButton>
       )}
       {instead !== undefined && (
-        <PassingButton off={off || !written} onClick={() => onInstead(instead)}>
+        <PassingButton off={off || !written || !!compose.reason} onClick={() => onInstead(instead)}>
           중단하고 보내기
         </PassingButton>
       )}

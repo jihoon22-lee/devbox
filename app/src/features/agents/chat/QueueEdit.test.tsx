@@ -82,6 +82,17 @@ async function editing(items = [row("i"), row("j")], first = "i의 글") {
   });
 }
 
+test("an edit keeps the pictures unless the user removes them", async () => {
+  const content: ChatContent = { type: "text", text: "i의 글", images: ["a", "b"] };
+  const wire = await editing([row("i", { content })]);
+  write("새 글");
+  expect(contentOf(useQueueEdits.getState().edits.c!)).toEqual({ ...content, text: "새 글" });
+  fireEvent.click(edited().getAllByText("빼기")[0]!);
+  press("저장");
+  await wire.asked(1);
+  expect(wire.changes()[0]).toMatchObject({ content: { type: "text", text: "새 글", images: ["b"] } });
+});
+
 test("a press opens the box with the cursor at its end, and [저장] sends the text once", async () => {
   const chat = await editing();
   expect(field()).toHaveValue("i의 글");

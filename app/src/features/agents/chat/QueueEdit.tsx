@@ -13,6 +13,7 @@ import type { AgentTask } from "../model";
 import s from "./Chat.module.css";
 import { contentKey, contentOf, contentText } from "./content";
 import type { Feed } from "./feed";
+import { Images } from "./parts/ImageView";
 import q from "./Queue.module.css";
 import { type EditPlace, editPlace, type QueueEditing, savingKey, useQueueEdits } from "./queueEditing";
 import { QueueRow, useQueueWork } from "./queueParts";
@@ -139,7 +140,8 @@ function Box({ feed, id, edit }: { feed: Feed; id: string; edit: QueueEditing })
     const mine = held();
     if (!mine) return;
     const content = contentOf(mine);
-    if (mine.text.trim()) intoDraft(id, mine.text, content.type === "command" ? content.name : undefined);
+    if (mine.text.trim() || mine.images?.length)
+      intoDraft(id, mine.text, content.type === "command" ? content.name : undefined, mine.images);
     close();
     toComposer();
   };
@@ -155,6 +157,16 @@ function Box({ feed, id, edit }: { feed: Feed; id: string; edit: QueueEditing })
       <div role="status" className={q.place}>
         {placeText(place)}
       </div>
+      <Images
+        task={id}
+        images={edit.images}
+        off={saving}
+        remove={(at) => {
+          const mine = held();
+          if (mine && !useSending.getState().keys[key])
+            useQueueEdits.getState().set(id, { ...mine, images: mine.images?.filter((_, i) => i !== at) });
+        }}
+      />
       <TextArea
         {...field}
         ref={box}

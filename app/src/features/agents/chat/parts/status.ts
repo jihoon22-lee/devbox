@@ -1,0 +1,30 @@
+import { partsOf, useParts, wasDeleted } from "./parts";
+import { imageLimit, uploadsOf, useFiles } from "./upload";
+
+/** A press can precede the storage event of another window. Never send a different selection silently. */
+function currentParts(task: string) {
+  const shown = partsOf(task);
+  useParts.getState().change(task, (now) => now);
+  return shown === partsOf(task);
+}
+export function partsStatus(task: string) {
+  const { pending, images, quotes } = partsOf(task);
+  const picks = uploadsOf(task);
+  if (imageLimit(images) || picks.some((row) => !row.outside && row.state === "failed")) return "failed";
+  if (pending.length || images.some((i) => !i.size) || picks.some((p) => !p.outside || p.quoting)) return "loading";
+  return images.length || quotes.length ? "ready" : "none";
+}
+export function canPost(task: string, command: boolean, joining = false) {
+  if (wasDeleted(task) || !currentParts(task)) return false;
+  const parts = partsStatus(task);
+  if (parts === "failed" || parts === "loading") return false;
+  return !(command && parts !== "none") && !(joining && partsOf(task).images.length);
+}
+export function subscribeParts(run: () => void) {
+  const parts = useParts.subscribe(run);
+  const files = useFiles.subscribe(run);
+  return () => {
+    parts();
+    files();
+  };
+}

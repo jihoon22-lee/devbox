@@ -1,4 +1,4 @@
-import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { RpcClient } from "../../../rpc/client";
 import { useRpc } from "../../../rpc/RpcProvider";
 import { ConfirmDialog } from "../../../ui";
@@ -12,6 +12,8 @@ import { ChatEditor, type ChatEditorHandle } from "./ChatEditor";
 import { commandSource } from "./commandSource";
 import type { Feed } from "./feed";
 import { searchOf } from "./folderSearch";
+import { FileButton, PartsRow } from "./parts/PartsRow";
+import { useTakeFiles } from "./parts/useDropFiles";
 import { pathSource } from "./pathSource";
 import { useRequested } from "./requested";
 import { SendButtons } from "./SendButtons";
@@ -54,6 +56,7 @@ export function Composer({
 }): ReactNode {
   const { id } = task;
   const client = useRpc();
+  const take = useTakeFiles(task, feed);
   const { compose } = useChatStatus(feed, task);
   const { send, stopFirst, busy, sending, refusal, dialogs } = useSend(feed, task);
   const enterSends = usePreferences((preferences) => preferences.enterSends);
@@ -74,6 +77,13 @@ export function Composer({
 
   /** What the last press of a button or a key does once the editor has every letter: what it said at the press. */
   const pressed = useRef<() => void>(undefined);
+  // A picker or a preview would take the focus away with the syllable still in the input method.
+  const holdFiles = (event: MouseEvent) => {
+    if (editor.current?.composing() && event.target instanceof Element && event.target.closest("[data-parts]")) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
   const press = (run: () => void) => {
     pressed.current = run;
     editor.current?.submit();
@@ -98,6 +108,8 @@ export function Composer({
     <>
       <form
         className={detail.compose}
+        onMouseDownCapture={holdFiles}
+        onClickCapture={holdFiles}
         onSubmit={(event) => {
           event.preventDefault();
           pressSend(sendNow);
@@ -107,7 +119,9 @@ export function Composer({
           if (!isModifier(event) && !event.repeat) pressed.current = sendNow;
         }}
       >
+        <PartsRow key={`parts-${id}`} task={task} disabled={busy} />
         <ChatEditor
+          onFiles={take}
           key={id}
           ref={editor}
           task={id}
@@ -123,6 +137,7 @@ export function Composer({
         >
           {suggesting && <SuggestLine now={suggesting} task={task} tool={tool} popout={popout} />}
         </ChatEditor>
+        <FileButton key={`files-${id}`} take={take} />
         <SendButtons
           task={task}
           feed={feed}
@@ -131,6 +146,7 @@ export function Composer({
           onSteer={(turn) => pressSend(() => sendAs({ steer: turn }))}
           onInstead={(turn) => press(() => setAsked({ task: id, turn }))}
         />
+        {compose.reason && <p>{compose.reason}</p>}
         {refusal && <p role="alert">{refusal}</p>}
       </form>
       {/* Outside the form: a key pressed in a dialog is not one pressed in the box. */}

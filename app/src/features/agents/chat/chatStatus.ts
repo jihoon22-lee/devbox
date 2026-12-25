@@ -18,6 +18,8 @@ export interface StatusInput {
   /** Something is written, and it is marked as a command. */
   text: boolean;
   command: boolean;
+  parts?: "none" | "ready" | "loading" | "failed";
+  images?: boolean;
 }
 export type StatusAction = "retry" | "newTask" | "inTerminal" | "reopen" | "stop" | "cancelSetting" | "confirmSetting";
 export interface ChatStatus {
@@ -32,6 +34,7 @@ export interface ChatStatus {
     /** The turn an instruction can be added to, and the one that can be stopped to send it instead, once one is written. */
     steer?: string;
     instead?: string;
+    reason?: string;
   };
   /** `queue`: going on with it. `check`: looking for an instruction whose delivery is not confirmed. */
   primary: "status" | "request" | "queue" | "check" | "compose" | null;
@@ -54,7 +57,17 @@ export function resumable({ queue }: ChatConversation, failed: boolean): boolean
  * What an open conversation is doing and what can be done with it now. The status line, the queue, the
  * requests and the composer all draw this answer: none of them decides for itself.
  */
-export function chatStatus({ closed, failed, read, chat, waited, text, command }: StatusInput): ChatStatus {
+export function chatStatus({
+  closed,
+  failed,
+  read,
+  chat,
+  waited,
+  text,
+  command,
+  parts = "none",
+  images = parts !== "none",
+}: StatusInput): ChatStatus {
   if (closed) return { row: 1, actions: [], compose: { state: "none", how: "send" }, primary: null };
   const locked = (row: number, ...actions: StatusAction[]): ChatStatus => ({
     row,
@@ -77,12 +90,27 @@ export function chatStatus({ closed, failed, read, chat, waited, text, command }
 
   /** With nothing written, going on with a queue that was stopped comes before writing. */
   const next = resumable(chat, failed) && !text ? "queue" : "compose";
+  const reason =
+    command && parts !== "none"
+      ? "명령에는 그림과 인용을 함께 보낼 수 없습니다. 빼거나 명령 표시를 떼세요."
+      : parts === "loading"
+        ? "그림을 올리는 중입니다"
+        : parts === "failed"
+          ? "올리지 못한 그림을 빼거나 다시 넣으세요"
+          : images && !text
+            ? "그림과 함께 보낼 글을 쓰세요"
+            : undefined;
   const open = (
     row: number,
     actions: StatusAction[] = [],
     primary: ChatStatus["primary"] = next,
     compose: Partial<ChatStatus["compose"]> = {},
-  ): ChatStatus => ({ row, actions, compose: { state: "open", how: "queue", ...compose }, primary });
+  ): ChatStatus => ({
+    row,
+    actions,
+    compose: { state: reason ? "locked" : "open", how: "queue", ...compose, ...(reason && { reason }) },
+    primary,
+  });
   /** The tool gives no sign: opening it again is what helps. */
   const quiet = (since: number) => waited(since) > QUIET_MS;
   const waits = (row: number, since: number) => (quiet(since) ? open(row, ["reopen"], "status") : open(row));
@@ -95,10 +123,12 @@ export function chatStatus({ closed, failed, read, chat, waited, text, command }
       return waited(chat.stopping) > STOP_MS ? open(8, ["reopen", ...stop], "status") : open(9, stop);
     }
     if (compacting !== null) return open(10, ["stop"]);
-    const joins = {
-      steer: !command && chat.features.steer ? turn.id : undefined,
-      instead: turn.id,
-    };
+    const joins = images
+      ? {}
+      : {
+          steer: !command && chat.features.steer ? turn.id : undefined,
+          instead: turn.id,
+        };
     return requests.length ? open(11, ["stop"], "request", joins) : open(12, ["stop"], next, joins);
   }
   if (compacting !== null) return waits(13, compacting);

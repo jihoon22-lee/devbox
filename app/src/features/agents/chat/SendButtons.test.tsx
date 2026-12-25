@@ -39,7 +39,7 @@ test.each([
 test("a text can wait, join the answer, or take its place, in this order", async () => {
   const chat = await mount({ state: answering });
   // All are there before the first letter: none comes then and makes the box narrower.
-  expect(labels()).toEqual(["전송 예약 Ctrl+Enter", "지금 개입", "중단하고 보내기"]);
+  expect(labels()).toEqual(["파일 넣기", "전송 예약 Ctrl+Enter", "지금 개입", "중단하고 보내기"]);
   for (const each of [steer()!, instead()!]) {
     expect(each).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(each);
@@ -48,7 +48,7 @@ test("a text can wait, join the answer, or take its place, in this order", async
   expect(chat.wire.requests("agents.submit")).toHaveLength(0);
   expect(screen.queryByRole("dialog")).toBeNull();
   chat.type("이것도");
-  expect(labels()).toEqual(["전송 예약 Ctrl+Enter", "지금 개입", "중단하고 보내기"]);
+  expect(labels()).toEqual(["파일 넣기", "전송 예약 Ctrl+Enter", "지금 개입", "중단하고 보내기"]);
   for (const each of [steer()!, instead()!]) expect(each).not.toHaveAttribute("aria-disabled");
   fireEvent.click(steer()!);
   await chat.sent(1);
@@ -58,7 +58,7 @@ test("a text can wait, join the answer, or take its place, in this order", async
   // The tool takes nothing while it answers.
   chat.show({ state: { turn } });
   chat.type("그럼");
-  expect(labels()).toEqual(["전송 예약 Ctrl+Enter", "중단하고 보내기"]);
+  expect(labels()).toEqual(["파일 넣기", "전송 예약 Ctrl+Enter", "중단하고 보내기"]);
   // Nor is there anything to join.
   for (const state of [{ features }, { features, turn, compacting: 1 }, { features, turn, stopping: Date.now() }]) {
     chat.show({ state });
@@ -185,7 +185,7 @@ test("a_steer_too_late_keeps_the_text", async () => {
   expect(boxText()).toBe("보탤 글");
   expect(screen.getByRole("alert")).toHaveTextContent("개입하려던 답변이 이미 끝났습니다");
   expect(button(/^보내기/)).toBeEnabled();
-  expect(labels()).toHaveLength(1);
+  expect(labels()).toEqual(["파일 넣기", "보내기 Ctrl+Enter"]);
   // It does not wait in the queue instead.
   expect(chat.wire.requests("agents.submit")).toHaveLength(1);
 });
@@ -478,12 +478,12 @@ describe("[중단하고 보내기]", () => {
     chat.type("대신 할 일");
     await ask();
     await confirm();
-    expect(labels()).toEqual(["중단하고 보내는 중…"]);
+    expect(labels()).toEqual(["파일 넣기", "중단하고 보내는 중…"]);
     expect(button(/^중단하고 보내는 중…$/)).toBeDisabled();
     chat.press();
     await act(async () => chat.wire.reply("agents.interrupt", {}));
     chat.show({ state: { turn, stopping: Date.now(), interrupting: true } });
-    expect(labels()).toEqual(["중단하고 보내는 중…"]);
+    expect(labels()).toEqual(["파일 넣기", "중단하고 보내는 중…"]);
     chat.type("고친 글");
     expect(chat.wire.requests("agents.submit")).toHaveLength(0);
     chat.show({});

@@ -167,6 +167,15 @@ export const useParts = create<{
 
 export const partsOf = (task: string): DraftParts => useParts.getState().parts[task] ?? NONE;
 
+/** Read after the list from the daemon arrives. A failed read is not an empty draft. */
+export function storedParts(task: string): DraftParts | undefined {
+  const all = stored();
+  if (!all) return;
+  const base = unsaved.get(task);
+  const shared = all[task] ?? NONE;
+  return base ? recovered(shared, base, partsOf(task)) : shared;
+}
+
 /** The tasks something is kept for here or in the storage. */
 export const partTasks = (): string[] => [useParts.getState().parts, stored() ?? {}].flatMap((all) => Object.keys(all));
 

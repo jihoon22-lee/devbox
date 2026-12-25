@@ -13,7 +13,7 @@ use super::{image_folder::Folder, submit::Refusal, takes_input};
 use crate::{
     create::is_task_id,
     history::{DAY_MS, HOUR_MS, doubt},
-    model::{AgentTask, AgentsError},
+    model::{AgentTask, AgentsError, GetAgent},
     service::{AgentsService, Result, now_ms},
     store,
 };
@@ -96,6 +96,12 @@ pub struct AttachmentData {
     pub image: ChatImage,
     /// In base64.
     pub data: String,
+}
+
+/// Whole and partial images that no instruction has yet.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct WaitingImages {
+    pub images: Vec<String>,
 }
 
 /// Why an image is not taken.
@@ -373,6 +379,24 @@ impl AgentsService {
             mime: mime.to_owned(),
             size: p.size,
         })
+    }
+
+    pub async fn attachments(&self, p: GetAgent) -> Result<WaitingImages> {
+        let id = p.id.clone();
+        let read = self.db.read(move |tx| {
+            if store::get(tx, &id)?.is_none() {
+                return Ok(None);
+            }
+            let images = tx
+                .prepare("SELECT id FROM agents_images WHERE chat=?1 AND used=0")?
+                .query_map([id], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(Some(WaitingImages { images }))
+        });
+        Ok(read
+            .await
+            .internal("read waiting images")?
+            .ok_or(AgentsError::NotFound { id: p.id })?)
     }
 
     /// An image of a conversation, closed or not.

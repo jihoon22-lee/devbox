@@ -203,7 +203,9 @@ async fn only_the_app_hands_over_images() {
         "id":id,"image":image,"name":"a.png","size":8,"sha256":"0".repeat(64),"offset":0,
         "data":"iVBORw0KGgo="
     });
+    let task = json!({"id":id});
     let methods = [
+        ("agents.attachments", &task, "agents.not_found"),
         ("agents.attach", &piece, "agents.not_found"),
         ("agents.attachment", &named, "agents.image_missing"),
         ("agents.attachment_remove", &named, ""),

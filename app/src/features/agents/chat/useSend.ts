@@ -7,6 +7,8 @@ import { type AgentTask, ownWorktree } from "../model";
 import { contentKey } from "./content";
 import type { Feed } from "./feed";
 import { useList } from "./listHandle";
+import { useParts } from "./parts/parts";
+import { canPost } from "./parts/status";
 import { forgetMessage, lastRun, stopAndSend, useStopAndSend } from "./stopAndSend";
 import { known, type Notice, outgoing, post, returned, textHash, unsentText, written } from "./submission";
 import { useAskFirst } from "./useAskFirst";
@@ -29,8 +31,9 @@ function useArrived(
   useEffect(() => {
     if (onItsWay) return;
     const ids = [...(queue?.items.map((item) => item.id) ?? []), ...delivered];
-    for (const { requestId, hash, first } of known(task, ids)) {
-      if (written(draftOf(task)).some((content) => textHash(contentKey(content)) === hash))
+    for (const { requestId, hash, first, parts } of known(task, ids)) {
+      if (parts) useParts.getState().sent(task, parts);
+      if (written(draftOf(task)).some((content) => textHash(contentKey(content)) === (parts?.draftHash ?? hash)))
         useDrafts.getState().set(task, "");
       else if (first) takeSent(task, first.text, first.version);
       returned(task, requestId);
@@ -90,6 +93,7 @@ export function useSend(
     if (generation === undefined || state !== "ready" || useSending.getState().keys[id]) return;
     if (!draftOf(id).text.trim()) return;
     const draft = outgoing(id);
+    if (!canPost(id, draft.content.type === "command", typeof how === "object")) return;
     // A name with nothing behind it got its mark only as this was pressed.
     if (typeof how === "object" && draft.content.type === "command") return;
     markSending(id, true);

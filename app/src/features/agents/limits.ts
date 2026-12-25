@@ -4,6 +4,9 @@
 export const INPUT_BYTES = 64 * 1024;
 /** Bytes of a text that is masked at once. */
 export const MASK_BYTES = 256 * 1024;
+export const IMAGE_BYTES = 10 * 1024 * 1024;
+export const IMAGE_COUNT = 8;
+export const PIECE_BYTES = 512 * 1024;
 /** Quotes beside one draft. Only the app counts them. */
 export const QUOTES = 20;
 

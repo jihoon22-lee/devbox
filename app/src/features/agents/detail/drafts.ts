@@ -54,6 +54,7 @@ interface Drafts {
 export interface QueueEditing {
   instruction: string;
   original: string;
+  images?: string[];
   text: string;
   /** The command it was reserved as. */
   command?: string;
@@ -102,9 +103,16 @@ function markMap(value: unknown): Record<string, Mark> {
 function editMap(value: unknown): Edits {
   const edits: Edits = {};
   for (const [id, edit] of Object.entries((value ?? {}) as Record<string, Partial<QueueEditing> | null>)) {
-    const { instruction, original, text, command } = edit ?? {};
+    const { instruction, original, text, command, images } = edit ?? {};
     if (typeof instruction !== "string" || typeof original !== "string" || typeof text !== "string") continue;
-    edits[id] = { instruction, original, text, ...(typeof command === "string" && { command }) };
+    if (images !== undefined && (!Array.isArray(images) || !images.every((id) => typeof id === "string"))) continue;
+    edits[id] = {
+      instruction,
+      original,
+      text,
+      ...(images && { images }),
+      ...(typeof command === "string" && { command }),
+    };
   }
   return edits;
 }
