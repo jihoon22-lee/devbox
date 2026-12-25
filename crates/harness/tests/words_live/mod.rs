@@ -70,8 +70,9 @@ impl Place {
     pub fn record(&self) -> Vec<Value> {
         let name = match self.family {
             Family::Synthetic => "script.json.received.jsonl",
-            Family::Codex | Family::Claude => "fake-received.jsonl",
+            Family::Codex | Family::Claude | Family::Pi | Family::Omp => "fake-received.jsonl",
             Family::OpenCode | Family::Antigravity => "received.jsonl",
+            Family::Registered => unreachable!("it speaks no words"),
         };
         std::fs::read_to_string(self.home.path().join(name))
             .expect("record")
@@ -150,6 +151,15 @@ impl Live {
                 process = acp::process(place, adapter_of, &mut open);
                 &mut process
             }
+            Family::Pi | Family::Omp => process
+                .arg("-B")
+                .arg(fixtures().join(match place.family {
+                    Family::Pi => "pi/fake-pi.py",
+                    _ => "omp/fake-omp.py",
+                }))
+                .args(adapter_of.arguments(&open))
+                .env("PI_CODING_AGENT_DIR", place.home.path()),
+            Family::Registered => unreachable!("it speaks no words"),
         };
         let mut child = process
             .current_dir(place.folder())

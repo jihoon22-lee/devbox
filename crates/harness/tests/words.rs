@@ -172,6 +172,11 @@ fn transcript(family: Family) -> Vec<(&'static str, Vec<String>)> {
                     Family::Claude => &[true],
                     // The same, but it can go without an answer.
                     Family::OpenCode | Family::Antigravity => &[false],
+                    // An extension of Pi asks, and one dialog is one question.
+                    Family::Pi => &[true],
+                    // omp sends a form off with whatever is filled in.
+                    Family::Omp => &[false, false],
+                    Family::Registered => unreachable!("it speaks no words"),
                 };
                 assert_eq!(required(&before), wanted, "{family:?}");
             }
