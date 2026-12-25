@@ -8,7 +8,7 @@ import { atEnd, endTop, follows, type Scroll } from "./follow";
 import type { JumpTo, ListHandle } from "./listHandle";
 import type { Place } from "./places";
 import { ReadingLine } from "./readingLine";
-import { answersIn, insideOf, positionOf, rowAt, topIn } from "./rowPlace";
+import { answersIn, childrenOf, insideOf, positionOf, rowAt, topIn } from "./rowPlace";
 import type { SelectedRows } from "./useSelectedRows";
 
 type Virtual = Virtualizer<HTMLDivElement, HTMLDivElement>;
@@ -497,13 +497,17 @@ export class ListScroll implements ListHandle {
   private layOut(): HTMLElement[] {
     const box = this.box!;
     const { top, bottom, height } = box.getBoundingClientRect();
-    const near = [...box.querySelectorAll<HTMLElement>("[data-chunk]")].filter((chunk) => {
-      const at = chunk.getBoundingClientRect();
-      return at.bottom > top - height && at.top < bottom + height;
-    });
-    // `auto` contains them as well: without it their margins would collapse.
-    for (const { style } of near) Object.assign(style, { contentVisibility: "visible", contain: "content" });
-    return near;
+    const near = (boxes: HTMLElement[]) => {
+      const found = boxes.filter((each) => {
+        const at = each.getBoundingClientRect();
+        return at.bottom > top - height && at.top < bottom + height;
+      });
+      // `auto` contains them as well: without it their margins would collapse.
+      for (const { style } of found) Object.assign(style, { contentVisibility: "visible", contain: "content" });
+      return found;
+    };
+    const parts = near([...box.querySelectorAll<HTMLElement>("[data-part]")]);
+    return [...parts, ...near(parts.flatMap(childrenOf))];
   }
 
   private watch() {

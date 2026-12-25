@@ -145,6 +145,7 @@ export function sizedList({ width, height, row }: { width: number; height: numbe
   const heightOf = (el: Element) => {
     if (isList(el)) return view.height;
     if (el.hasAttribute("data-chunk")) return view.row;
+    if (el.hasAttribute("data-part")) return el.childElementCount * view.row;
     const drawn = el.hasAttribute("data-index") ? el.querySelector<HTMLElement>("[data-row]") : el;
     if (!(drawn instanceof HTMLElement) || !drawn.dataset.row) return 0;
     const chunks = Math.max(1, drawn.querySelectorAll("[data-chunk]").length);
@@ -161,7 +162,8 @@ export function sizedList({ width, height, row }: { width: number; height: numbe
     return heightOf(this);
   });
   vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) {
-    return Number(this.dataset.chunk ?? 0) * view.row;
+    const first = "part" in this.dataset ? (this.firstElementChild as HTMLElement) : this;
+    return Number(first.dataset.chunk ?? 0) * view.row;
   });
   vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
     const rows = this.querySelector<HTMLElement>(":scope > div");

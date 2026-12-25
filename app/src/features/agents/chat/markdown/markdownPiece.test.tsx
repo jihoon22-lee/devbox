@@ -32,6 +32,39 @@ it("a_piece_does_not_go_through_all_of_a_long_answer", () => {
   // The others stayed, one beside the other.
   expect(after.length).toBe(2401);
   expect(before.every((chunk, index) => chunk === after[index])).toBe(true);
-  expect(new Set(after.map((chunk) => chunk.parentElement)).size).toBe(1);
   expect(made.count).toBeLessThan(400);
+});
+
+it("the_browser_goes_through_few_boxes_of_a_long_answer", () => {
+  const text = Array.from({ length: 1200 }, (_, i) => `문단 ${i}\n\n\`\`\`\nx = ${i};\n\`\`\`\n\n`).join("");
+  const view = render(<Markdown text={text} open keep="1:text" />);
+  const markdown = view.container.firstElementChild!;
+  // Each of them is left out as a whole while it is not on screen. The last one still takes chunks.
+  const parts = () => [...markdown.children];
+  expect(parts()).toHaveLength(48);
+  expect(parts().map((part) => part.childElementCount)).toEqual(Array(48).fill(50));
+  expect(parts().filter((part) => !part.matches("[data-full]"))).toEqual([parts().at(-1)]);
+  const last = parts().at(-1)!;
+  view.rerender(<Markdown text={`${text}다음 글`} open keep="1:text" />);
+  expect(parts()).toHaveLength(49);
+  expect(parts()[47]).toBe(last);
+  expect(last).toHaveAttribute("data-full");
+});
+
+it("a short answer has no box around its chunks that could be left out", () => {
+  const view = render(<Markdown text={"문단\n\n```\nx\n```\n\n끝"} open={false} keep="1:text" />);
+  expect(view.container.querySelectorAll("[data-chunk]")).toHaveLength(3);
+  expect(view.container.querySelector("[data-full]")).toBeNull();
+});
+
+it("a list that goes on in the next part has no space between the two", () => {
+  const code = Array.from({ length: 49 }, (_, i) => `\`\`\`\nx = ${i};\n\`\`\`\n`).join("");
+  const items = (count: number) => Array.from({ length: count }, (_, i) => `- 항목 ${i}\n`).join("");
+  const view = render(<Markdown text={`${code}${items(41)}`} open keep="1:text" />);
+  const chunk = (index: number) => view.container.querySelector(`[data-chunk="${index}"]`)!;
+  expect(chunk(49).parentElement).not.toBe(chunk(50).parentElement);
+  expect(chunk(49)).toHaveAttribute("data-goes-on");
+  expect(chunk(48)).not.toHaveAttribute("data-goes-on");
+  expect(chunk(50)).toHaveAttribute("data-continued");
+  expect(chunk(50)).not.toHaveAttribute("data-goes-on");
 });

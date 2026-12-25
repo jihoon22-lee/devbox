@@ -1,11 +1,12 @@
 .markdown {
   overflow-wrap: anywhere;
 }
-.chunk {
+.chunk,
+.part[data-full] {
   content-visibility: auto;
 }
 /* One list drawn in two chunks reads as one. */
-.chunk:has(+ [data-continued]) > :last-child {
+.chunk[data-goes-on] > :last-child {
   margin-bottom: 0;
 }
 .chunk[data-continued] > :first-child {

@@ -4,20 +4,26 @@ import s from "./Markdown.module.css";
 import type { Block } from "./read";
 import { useReading } from "./useReading";
 
+/** It goes on with the list of the chunk before it. */
+const continues = (chunk: readonly Block[] | undefined) => {
+  const first = chunk?.[0];
+  return first?.kind === "items" && !first.first;
+};
+
 /** Drawn again only when its blocks changed: a chunk whose blocks stayed is the same array. */
 const Chunk = memo(function Chunk({
   chunk,
   index,
+  goesOn,
   keep,
   onPath,
-}: ChunkContext & { chunk: readonly Block[]; index: number }) {
-  const [first] = chunk;
+}: ChunkContext & { chunk: readonly Block[]; index: number; goesOn: boolean }) {
   return (
     <div
       className={s.chunk}
       data-chunk={index}
-      // It goes on the list of the chunk before it.
-      data-continued={(first?.kind === "items" && !first.first) || undefined}
+      data-continued={continues(chunk) || undefined}
+      data-goes-on={goesOn || undefined}
       style={{ containIntrinsicSize: `auto ${guessedHeight(chunk)}px` }}
     >
       {drawChunk(chunk, index, { keep, onPath })}
@@ -25,7 +31,7 @@ const Chunk = memo(function Chunk({
   );
 });
 
-/** So many chunks are gone through together. */
+/** So many chunks are gone through together, by React and by the browser. */
 const TOGETHER = 50;
 
 interface Part {
@@ -40,22 +46,46 @@ interface Part {
 }
 
 const samePart = (before: Part, after: Part) => {
-  for (let index = after.from; index < after.from + TOGETHER; index++)
-    if (before.chunks[index] !== after.chunks[index]) return false;
+  const end = after.from + TOGETHER;
+  for (let index = after.from; index < end; index++) if (before.chunks[index] !== after.chunks[index]) return false;
+  const [was, next] = [before.chunks[end], after.chunks[end]];
+  if (!was !== !next || continues(was) !== continues(next)) return false;
   const { growing, open, keep, onPath } = after;
   return before.growing === growing && before.open === open && before.keep === keep && before.onPath === onPath;
 };
 
-/** A long answer has thousands of chunks: each piece of its text would have React go through all of them. */
-const Chunks = memo(
-  ({ chunks, from, growing, open, keep, onPath }: Part) =>
-    chunks.slice(from, from + TOGETHER).map((chunk, at) => (
-      <GrowingContext.Provider key={from + at} value={open && (from + at === growing || chunk[0]?.kind === "table")}>
-        <Chunk chunk={chunk} index={from + at} keep={keep} onPath={onPath} />
-      </GrowingContext.Provider>
-    )),
-  samePart,
-);
+/**
+ * A long answer has thousands of chunks: each piece of its text would have React and the browser go through all of
+ * them. A part that takes no more chunks is one box that the browser leaves out as a whole while it is not on screen.
+ */
+const Chunks = memo(({ chunks, from, growing, open, keep, onPath }: Part) => {
+  const own = chunks.slice(from, from + TOGETHER);
+  const full = chunks.length > from + TOGETHER;
+  return (
+    <div
+      className={s.part}
+      data-part
+      data-full={full || undefined}
+      style={
+        full
+          ? { containIntrinsicSize: `auto ${own.reduce((sum, chunk) => sum + guessedHeight(chunk), 0)}px` }
+          : undefined
+      }
+    >
+      {own.map((chunk, at) => (
+        <GrowingContext.Provider key={from + at} value={open && (from + at === growing || chunk[0]?.kind === "table")}>
+          <Chunk
+            chunk={chunk}
+            index={from + at}
+            goesOn={continues(chunks[from + at + 1])}
+            keep={keep}
+            onPath={onPath}
+          />
+        </GrowingContext.Provider>
+      ))}
+    </div>
+  );
+}, samePart);
 
 export function Markdown({
   text,

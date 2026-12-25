@@ -19,24 +19,26 @@ export function topIn(el: HTMLElement) {
   return top;
 }
 
-const chunksOf = (row: HTMLElement) => [...row.querySelectorAll<HTMLElement>("[data-chunk]")];
+export const childrenOf = (el: Element | null | undefined) => [...(el?.children ?? [])] as HTMLElement[];
+/** The parts of the text of the row. Each holds some of its pieces. A search through a long text would take long. */
+const partsOf = (row: HTMLElement) => childrenOf(row.querySelector("[data-part]")?.parentElement);
 
-/**
- * The piece of the text at a distance from the top of the row. It is asked for at every drawing of the list and a
- * long answer has thousands of pieces, one below the other: only a few of them are measured.
- */
-export function chunkAt(row: HTMLElement, inside: number): HTMLElement | undefined {
-  const chunks = chunksOf(row);
+/** The one at a distance from the top of the row. They stand one below the other: only a few of them are measured. */
+function boxAt(boxes: HTMLElement[], inside: number): HTMLElement | undefined {
   let from = 0;
-  let to = chunks.length - 1;
+  let to = boxes.length - 1;
   while (from < to) {
     const middle = (from + to) >> 1;
-    const chunk = chunks[middle]!;
-    if (topIn(chunk) + chunk.offsetHeight > inside) to = middle;
+    const box = boxes[middle]!;
+    if (topIn(box) + box.offsetHeight > inside) to = middle;
     else from = middle + 1;
   }
-  return chunks[from];
+  return boxes[from];
 }
+
+/** The piece of the text at a distance from the top of the row. It is asked for at every drawing of the list. */
+export const chunkAt = (row: HTMLElement, inside: number): HTMLElement | undefined =>
+  boxAt(childrenOf(boxAt(partsOf(row), inside)), inside);
 
 /**
  * How far below the top of the row a kept place is. What was open in it then may be folded now, so it is
@@ -44,15 +46,17 @@ export function chunkAt(row: HTMLElement, inside: number): HTMLElement | undefin
  */
 export function insideOf(row: HTMLElement, { chunk, offset }: Pick<Place, "chunk" | "offset">): number | undefined {
   if (chunk === undefined) return Math.min(offset, row.offsetHeight);
-  const chunks = chunksOf(row);
+  const parts = partsOf(row);
   // A fold that is closed has no text to wait for.
-  if (!chunks.length && !row.querySelector("button[aria-expanded='false']")) return undefined;
-  const found = chunks.find((each) => each.dataset.chunk === String(chunk));
+  if (!parts.length && !row.querySelector("button[aria-expanded='false']")) return undefined;
+  const number = (each: Element | null) => Number((each as HTMLElement | null)?.dataset.chunk);
+  const part = parts.findLast((each) => number(each.firstElementChild) <= chunk);
+  const found = childrenOf(part).find((each) => number(each) === chunk);
   // The text is another one now, or it is folded.
   if (!found) return 0;
   const top = topIn(found);
   // What stands below the text belongs to the last piece.
-  return found === chunks.at(-1)
+  return found === parts.at(-1)?.lastElementChild
     ? Math.min(top + offset, row.offsetHeight)
     : top + Math.min(offset, found.offsetHeight);
 }
