@@ -348,6 +348,9 @@ fn a_command_no_conversation_can_be_opened_with_says_why() {
     let misplaced = why("./omp").expect("a reason");
     assert!(misplaced.contains("시작한 폴더"), "{misplaced}");
     assert_eq!(unusable(Family::Pi, "./pi"), None);
+    let elsewhere = unusable(Family::Pi, "cd ~/src && pi").expect("a reason");
+    assert!(elsewhere.contains("다른 폴더"), "{elsewhere}");
+    assert_eq!(unusable(Family::Claude, "cd ~/src && claude"), None);
 }
 
 /// How the generation before was opened says nothing about the files that are there now.

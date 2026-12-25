@@ -1,4 +1,4 @@
-use super::apart::{line, misplaced, ready};
+use super::apart::{ELSEWHERE, MISPLACED, line, misplaced, ready};
 use devbox_harness::adapter::Family;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 
@@ -102,15 +102,20 @@ fn a_command_that_names_the_folder_it_starts_in_is_seen() {
         "direnv exec \".\" omp",
         "cd ./x && omp",
         "bin/omp --x \"$HOME/y\"",
+        "nice bin/omp",
+        "env -u X bin/omp",
         "omp --append-system-prompt \"$(cat x)\" ./notes.md",
         ". ./env.sh; exec omp",
     ];
     for command in leaning {
-        assert!(misplaced(Family::Omp, command), "{command:?}");
+        let why = misplaced(Family::Omp, command);
+        assert_eq!(why, Some(MISPLACED), "{command:?}");
         // The others start in the work folder, where the words mean what they do in a terminal.
-        for family in [Family::Pi, Family::Claude, Family::Antigravity] {
-            assert!(!misplaced(family, command), "{family:?} {command:?}");
+        for family in [Family::Claude, Family::Antigravity] {
+            assert_eq!(misplaced(family, command), None, "{family:?} {command:?}");
         }
+        let moves = command.starts_with("cd ").then_some(ELSEWHERE);
+        assert_eq!(misplaced(Family::Pi, command), moves, "{command:?}");
     }
     let whole = [
         "omp",
@@ -119,6 +124,8 @@ fn a_command_that_names_the_folder_it_starts_in_is_seen() {
         "$HOME/bin/omp",
         "\"${HOME:-/a;b}/bin/omp\"",
         "npx @oh-my-pi/cli --verbose",
+        "npx @mine/omp",
+        "nice /opt/omp",
         "nice omp --extension /srv/mine.ts",
         "omp --model openai/gpt-5 --theme .dark",
         "omp --append-system-prompt 'say it . or not'",
@@ -128,6 +135,54 @@ fn a_command_that_names_the_folder_it_starts_in_is_seen() {
         "true && . ~/.nvm/nvm.sh && omp",
     ];
     for command in whole {
-        assert!(!misplaced(Family::Omp, command), "{command:?}");
+        assert_eq!(misplaced(Family::Omp, command), None, "{command:?}");
+    }
+}
+
+/// Pi would run what stands in the other folder with the answer for the first one, and omp would
+/// load the `.env` of it. Claude Code opens like that: so it was decided.
+#[test]
+fn a_command_that_starts_the_tool_somewhere_else_is_seen() {
+    let of = |family, command: &str, name: &str| misplaced(family, &command.replace("TOOL", name));
+    let moving = [
+        "cd sub && TOOL",
+        "cd /srv/app; exec TOOL --verbose",
+        "cd \"$HOME/src\" && TOOL",
+        "true && 'cd' sub && TOOL",
+        "A=1 command cd sub && TOOL",
+        "if [ -d sub ]; then cd sub; fi; TOOL",
+        "pushd sub > /dev/null; TOOL",
+        "(cd sub; make); TOOL",
+        "env -C sub TOOL",
+        "env -Csub TOOL",
+        "/usr/bin/env -iC sub TOOL",
+        "nice env -u X --unset Y -C sub TOOL",
+        "env --chdir sub TOOL",
+        "env -i --chdir=sub A=1 TOOL",
+        "env --ch=sub TOOL",
+    ];
+    for command in moving {
+        assert_eq!(of(Family::Pi, command, "pi"), Some(ELSEWHERE), "{command}");
+        assert_eq!(
+            of(Family::Omp, command, "omp"),
+            Some(MISPLACED),
+            "{command}"
+        );
+        assert_eq!(of(Family::Claude, command, "claude"), None, "{command}");
+    }
+    let staying = [
+        "TOOL",
+        "A=cd TOOL --append-system-prompt cd",
+        "env -u cd TOOL",
+        "env -uC TOOL -C",
+        "env --unset=C TOOL",
+        "env A=1 TOOL --chdir",
+        "echo 'cd sub' && TOOL",
+        "make -C /srv/app && TOOL",
+        "zoxide add cd; TOOL",
+    ];
+    for command in staying {
+        assert_eq!(of(Family::Pi, command, "pi"), None, "{command}");
+        assert_eq!(of(Family::Omp, command, "omp"), None, "{command}");
     }
 }

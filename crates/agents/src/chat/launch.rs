@@ -104,7 +104,7 @@ pub(crate) fn unusable(family: Family, command: &str) -> Option<&'static str> {
     if ends_elsewhere(family, command) {
         return Some(CHAINED);
     }
-    apart::misplaced(family, command).then_some(apart::MISPLACED)
+    apart::misplaced(family, command)
 }
 
 /// Said of a command that [`ends_elsewhere`].

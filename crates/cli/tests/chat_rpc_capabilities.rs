@@ -6,7 +6,7 @@ mod support;
 use devbox_cli::client::Client;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
-use support::{chat::*, rpc::*, settings::*};
+use support::{chat::*, rpc::*, settings::*, trust::*};
 
 async fn ask(client: &Client, profile: &str) -> Value {
     let params = json!({"profile":profile,"fresh":true});
@@ -156,6 +156,25 @@ async fn a_command_that_leans_on_the_folder_is_refused_before_a_start() {
         }
         assert_eq!(rpc.starts().len(), usize::from(tool != OMP));
     }
+}
+
+/// The user would be asked about one folder, and Pi would run what stands in another one.
+#[tokio::test]
+async fn a_command_that_starts_pi_somewhere_else_is_refused_before_a_start() {
+    let said = "이 명령은 Pi를 다른 폴더에서 시작해서 대화에는 쓸 수 없습니다. 설정에서 폴더를 옮기는 부분(cd 등)을 빼고, 대화할 폴더는 시작할 때 고르세요.";
+    let mut rpc = RpcChat::new(PI);
+    let elsewhere = rpc.chat.folder.join("sub");
+    put(&elsewhere, PI.file);
+    rpc.profile(&format!("cd {} && pi", elsewhere.display()));
+    rpc.chat.daemon.launch();
+    let client = rpc.chat.daemon.client().await;
+    let answer = ask(&client, "other").await;
+    assert_eq!(answer, json!({"state":"failed","message":said}));
+    let mut request = rpc.request("hi");
+    request["profile"] = json!("other");
+    let (code, _) = refused(&client, "agents.start", request).await;
+    assert_eq!(code, "agents.chat_unsupported");
+    assert_eq!(rpc.starts(), Vec::<Value>::new());
 }
 
 /// Neither says its version through the pipes, so it is read beside the conversation.
