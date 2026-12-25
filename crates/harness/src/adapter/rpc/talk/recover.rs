@@ -6,9 +6,9 @@ use crate::adapter::{Event, Step, TurnEnd};
 use crate::model::text::{clean, sha256_hex};
 use crate::model::{ChatItemBody, NoticeCode, NoticeLevel};
 
-/// For a steer of a stopped turn that the tool may or may not have put into the conversation.
+/// For an instruction or a steer that the tool may or may not have put into the conversation.
 const UNSURE: &str =
-    "이어 말한 지시가 전달됐는지 확인하지 못했습니다. 답에 반영되지 않았으면 다시 보내세요.";
+    "보낸 지시가 전달됐는지 확인하지 못했습니다. 답에 반영되지 않았으면 다시 보내세요.";
 
 /// What an answer is known by. The tool trims the one it gives as its last and may join its blocks
 /// in another way, so space does not count.
@@ -35,7 +35,7 @@ impl Talk {
         self.answered = Some(mark(&clean(text)));
     }
 
-    /// Says of these steers that it is not known whether they arrived. They are not returned:
+    /// Says of these instructions that it is not known whether they arrived. They are not returned:
     /// sending one again could run it twice.
     pub fn unsure(&mut self, step: &mut Step, rest: Vec<String>) {
         if !rest.is_empty() {
@@ -47,9 +47,9 @@ impl Talk {
     }
 
     /// Ends a turn whose end was lost. `last` is the text of the tool's last answer. Nothing
-    /// names what the turn was given, so it is told as unsure.
-    /// `emptied`: nothing stands in the tool's queue any more, so what waited there is too. `kept`: a command of the turn goes on in the background and stays open,
-    /// so the end is not a quiet one.
+    /// names what the turn was given, so it is told as unsure. `emptied`: nothing stands in the
+    /// tool's queue any more, so what waited there is told as unsure too. `kept`: a command of the
+    /// turn goes on in the background and stays open, so the end is not a quiet one.
     pub fn recover(&mut self, step: &mut Step, last: Option<&str>, emptied: bool, kept: bool) {
         let Some(turn) = &mut self.turn else {
             return;

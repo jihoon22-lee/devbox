@@ -146,6 +146,10 @@ fn an_error_of_the_tool_is_told_in_its_words() {
     let mut talk = answered(&Antigravity, opening());
     talk.error(-32000, "Authentication required");
     assert_eq!(talk.failure(), &OpenFailure::SignIn);
+    // Also one that asks for it before anything else.
+    let mut talk = Talk::start(&Registered, opening());
+    talk.error(-32000, "Authentication required");
+    assert_eq!(talk.failure(), &OpenFailure::SignIn);
 }
 
 #[test]

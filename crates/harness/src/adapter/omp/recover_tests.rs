@@ -159,7 +159,7 @@ fn assert_said(said: &[String], expected: &[&str]) {
     assert!(same, "\n got {said:#?}\nwant {expected:#?}");
 }
 
-const UNSURE: &str = "… notice Warning Tool 이어 말한 지시가 …";
+const UNSURE: &str = "… notice Warning Tool 보낸 지시가 …";
 
 #[test]
 fn a_turn_whose_end_was_lost_is_found_out() {

@@ -82,7 +82,8 @@ class Arguments:
 class Fake:
     def __init__(self, home, script, args):
         self.home, self.script = home, script
-        self.lock = threading.Lock()
+        # Of the output and of what the commands and the run both change.
+        self.lock = threading.RLock()
         self.models = [model_of(m["provider"], m["id"]) for m in self.script.get(
             "models", [{"provider": "mock", "id": "mock-a"}, {"provider": "mock", "id": "mock-b"}])]
         self.model = None
@@ -314,7 +315,12 @@ class Fake:
         self.message("user", block(text))
         try:
             self.act(text)
-            for steered in iter(self.take_steers, []):
+            while True:
+                # Under one lock, so that no steer comes between the last look and the end.
+                with self.lock:
+                    steered = self.take_steers()
+                    if not steered:
+                        return self.finish()
                 self.event("turn_start")
                 for text in steered:
                     self.message("user", block(text))
@@ -324,30 +330,36 @@ class Fake:
             if not stopped.args:
                 self.assistant([], "aborted")
             self.turn_end("aborted")
-        aborted = self.aborted.is_set()
-        self.event("agent_end", messages=[], willRetry=False)
-        self.running = False
-        self.event("agent_settled", aborted=aborted)
-        for asked in self.abort_ids:
-            self.response(asked)
-        self.abort_ids = []
+        self.finish()
+
+    def finish(self):
+        with self.lock:
+            aborted = self.aborted.is_set()
+            self.event("agent_end", messages=[], willRetry=False)
+            self.running = False
+            self.event("agent_settled", aborted=aborted)
+            for asked in self.abort_ids:
+                self.response(asked)
+            self.abort_ids = []
 
     def take_steers(self):
-        taken, self.steers = self.steers, []
-        if taken:
-            self.event("queue_update", steering=[], followUp=[])
+        with self.lock:
+            taken, self.steers = self.steers, []
+            if taken:
+                self.event("queue_update", steering=[], followUp=[])
         return taken
 
     # Commands.
 
     def prompt(self, asked):
         text = asked.get("message", "")
-        if self.running:
-            if asked.get("streamingBehavior") != "steer":
-                return self.response(asked, error=BUSY)
-            self.steers.append(text)
-            self.event("queue_update", steering=list(self.steers), followUp=[])
-            return self.response(asked, {"disposition": "queued"})
+        with self.lock:
+            if self.running:
+                if asked.get("streamingBehavior") != "steer":
+                    return self.response(asked, error=BUSY)
+                self.steers.append(text)
+                self.event("queue_update", steering=list(self.steers), followUp=[])
+                return self.response(asked, {"disposition": "queued"})
         if text == "/hello":
             self.event("extension_ui_request", id=str(uuid.uuid4()), method="notify",
                        message="hello handled", notifyType="info")
@@ -434,14 +446,16 @@ class Fake:
         elif kind == "prompt":
             self.prompt(asked)
         elif kind == "clear_queue":
-            given, self.steers = self.steers, []
-            self.event("queue_update", steering=[], followUp=[])
-            self.response(asked, {"steering": given, "followUp": []})
+            with self.lock:
+                given, self.steers = self.steers, []
+                self.event("queue_update", steering=[], followUp=[])
+                self.response(asked, {"steering": given, "followUp": []})
         elif kind == "abort":
-            if not self.running:
-                return self.response(asked)
-            self.abort_ids.append(asked)
-            self.aborted.set()
+            with self.lock:
+                if not self.running:
+                    return self.response(asked)
+                self.abort_ids.append(asked)
+                self.aborted.set()
             self.kill()
         elif kind == "compact":
             self.event("compaction_start", reason="manual")

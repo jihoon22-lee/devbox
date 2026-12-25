@@ -3,12 +3,15 @@
 use super::{Session, State, items};
 use crate::adapter::rpc::items::ToolLine;
 use crate::adapter::rpc::pipe::Why;
-use crate::adapter::rpc::wire::{Line, odd};
+use crate::adapter::rpc::wire::{Line, odd, said};
 use crate::adapter::rpc::{command, message, text, turned_down};
 use crate::adapter::{ChatContent, Event, Step, TurnBy, TurnEnd};
+use crate::model::text::sha256_hex;
 use serde::Deserialize;
 use serde_json::json;
 
+/// How many unanswered prompts are known by their text.
+const KEPT: usize = 8;
 /// What Pi answers when a run it started by itself crossed our instruction.
 const BUSY: [&str; 2] = [
     "Agent is already processing",
@@ -54,19 +57,21 @@ struct Disposition {
     disposition: String,
 }
 
-/// A message, as far as the opening needs it.
+/// A message, as far as the opening and a held instruction need it.
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct Messaged {
+pub(super) struct Messaged {
     #[serde(deserialize_with = "odd")]
-    message: Role,
+    pub message: Message,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct Role {
+pub(super) struct Message {
     #[serde(deserialize_with = "odd")]
-    role: String,
+    pub role: String,
+    #[serde(deserialize_with = "said")]
+    pub content: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -86,22 +91,38 @@ impl Session {
             instruction,
             command: command(content),
         };
-        let fields = json!({"message": text(content)});
-        self.0.pipe.ask(step, why, "prompt", fields);
+        let text = text(content);
+        let hash = sha256_hex(text.as_bytes());
+        let number = self
+            .0
+            .pipe
+            .ask(step, why, "prompt", json!({"message": text}));
+        self.0.sent.insert(number, hash);
+        // Those whose responses were lost stay behind.
+        if self.0.sent.len() > KEPT {
+            self.0.sent.pop_first();
+        }
     }
 
     /// The response of a `prompt`.
     pub(super) fn prompted(
         &mut self,
         step: &mut Step,
+        number: u64,
         instruction: String,
         line: &Line<'_>,
         error: Option<&str>,
     ) {
+        self.0.sent.remove(&number);
+        let held = self.0.held.take_if(|held| held.number == number);
         if let Some(error) = error {
+            // The turn that was opened for it is of a run of Pi's own.
             step.events.push(turned_down(instruction, error, &BUSY));
         } else if line.read::<Accepting>().data.disposition == "started" {
-            self.started(step, instruction);
+            match self.0.talk.turn.as_mut().filter(|_| held.is_some()) {
+                Some(turn) => turn.first = Some(instruction),
+                None => self.started(step, instruction),
+            }
         } else {
             // An extension has handled it: there is no turn.
             step.events.push(Event::Accepted {
@@ -113,6 +134,7 @@ impl Session {
 
     /// Pi says it started a run for this instruction, before the `agent_start` of that run.
     fn started(&mut self, step: &mut Step, instruction: String) {
+        self.unheld(step);
         let talk = &mut self.0.talk;
         talk.start(step, TurnBy::User, false, Some(instruction));
         if let Some(turn) = &mut talk.turn {
@@ -194,20 +216,12 @@ impl Session {
                 step.events.push(Event::Returned { instruction });
             }
         }
-        // What stood in the queue and was not given back cannot be told apart from what ran.
-        // After lost lines it may also have been given back by an answer that was among them.
-        let unheard = self.0.talk.handed.doubted();
+        // What stood in the queue and was not given back cannot be told apart from what ran, so
+        // it is not known whether it arrived.
         if self.0.talk.turn.is_none() {
             let rest = self.0.talk.handed.rest();
-            if unheard {
-                self.0.talk.unsure(step, rest.clone());
-            }
+            self.0.talk.unsure(step, rest.clone());
             for instruction in rest {
-                if !unheard {
-                    step.events.push(Event::Accepted {
-                        instruction: instruction.clone(),
-                    });
-                }
                 step.events.push(Event::Finished { instruction });
             }
         }
@@ -299,6 +313,9 @@ impl Session {
             let below = self.0.pipe.lost_state().unwrap_or(u64::MAX);
             self.begun_unseen(step, below);
         }
+        if line.kind == "message_start" && self.held_said(step, line) {
+            return;
+        }
         let talk = &mut self.0.talk;
         if opening {
             // Only what is there to be seen: Pi has no turn of ours yet.
@@ -361,6 +378,7 @@ impl Session {
     /// Pi has nothing more to do by itself: `agent_end` may be followed by a retry, a compaction
     /// or what is left in its queue.
     fn settled(&mut self, step: &mut Step, line: &Line<'_>) {
+        self.unheld(step);
         let talk = &mut self.0.talk;
         // A quiet turn ends with the response of its command.
         if talk.turn.as_ref().is_some_and(|turn| !turn.quiet) {

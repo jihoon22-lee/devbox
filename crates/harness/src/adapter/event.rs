@@ -59,7 +59,8 @@ pub enum Event {
     Returned {
         instruction: String,
     },
-    /// Done without a turn.
+    /// Done without a turn. It also follows the `Accepted` of one of which it is not known whether
+    /// it arrived, when no turn is open to end it.
     Finished {
         instruction: String,
     },

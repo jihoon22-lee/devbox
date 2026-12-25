@@ -75,7 +75,6 @@ impl Session {
         }
         match (pending, reply) {
             (Pending::Initialize, Ok(result)) => self.initialized(step, &result),
-            (Pending::Initialize, Err(error)) => self.refused_opening(step, &error),
             (Pending::List, reply) => self.listed(step, reply.ok().as_deref()),
             (Pending::New | Pending::Resume | Pending::Load, Ok(result)) => {
                 self.opened(step, &SessionReply::read(&result));
@@ -84,12 +83,12 @@ impl Session {
             (Pending::Resume | Pending::Load, Err(error)) if error.empty => {
                 self.opened(step, &SessionReply::default());
             }
-            (Pending::New | Pending::Resume | Pending::Load, Err(error))
+            (Pending::Initialize | Pending::New | Pending::Resume | Pending::Load, Err(error))
                 if error.code == SIGN_IN =>
             {
                 self.fail(step, OpenFailure::SignIn);
             }
-            (Pending::New, Err(error)) => self.refused_opening(step, &error),
+            (Pending::Initialize | Pending::New, Err(error)) => self.refused_opening(step, &error),
             (Pending::Resume | Pending::Load, Err(error)) => self.not_resumed(step, &error),
             (Pending::Set { key, value }, reply) => self.set_answered(step, key, &value, reply),
             // Not of the opening.

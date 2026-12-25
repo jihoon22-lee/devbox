@@ -183,7 +183,7 @@ impl Session {
 
     fn response(&mut self, step: &mut Step, line: &Line<'_>) {
         let head: Head = line.read();
-        let Some((_, why)) = self.0.pipe.answered(&head.id) else {
+        let Some((number, why)) = self.0.pipe.answered(&head.id) else {
             return;
         };
         let error = (!head.success).then_some(head.error.as_str());
@@ -222,7 +222,9 @@ impl Session {
                 lists::commands(step, data::<Commands>(line).commands);
             }
             Why::Stats if head.success => lists::totals(step, line),
-            Why::Prompt { instruction, .. } => self.prompted(step, instruction, line, error),
+            Why::Prompt { instruction, .. } => {
+                self.prompted(step, number, instruction, line, error);
+            }
             Why::Steer { instruction, .. } => self.steered(step, instruction, line, error),
             Why::Queue if head.success => self.given_back(step, line),
             Why::Compact => self.compacted(step, error),

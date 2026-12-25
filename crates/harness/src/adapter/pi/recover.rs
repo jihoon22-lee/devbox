@@ -1,14 +1,27 @@
 //! What is asked after lines were lost, or after a command of an extension, and what follows
 //! from the answers.
 
+use super::turn::Messaged;
 use super::{Phase, Session, State};
 use crate::adapter::rpc::left::Left;
 use crate::adapter::rpc::pipe::{After, Why};
 use crate::adapter::rpc::settings::ToolState;
 use crate::adapter::rpc::wire::{Line, odd};
 use crate::adapter::{Event, Step, TurnBy, TurnEnd};
-use serde::Deserialize;
+use crate::model::text::sha256_hex;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+/// The instruction that seems to have started the turn whose start was lost.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Held {
+    /// Of its `prompt`.
+    pub number: u64,
+    pub instruction: String,
+    /// Of its text.
+    pub hash: String,
+}
 
 /// What a response says of the conversation, or of its last answer.
 #[derive(Default, Deserialize)]
@@ -122,30 +135,84 @@ impl Session {
     }
 
     /// Opens the turn whose start was lost. Only a prompt with a number below `below` can have
-    /// started it.
+    /// started it. The run may also be one of Pi's own that crossed it: its response can still
+    /// come and turn it down, so until a line names it, it only waits.
     pub(super) fn begun_unseen(&mut self, step: &mut Step, below: u64) {
+        let State {
+            talk,
+            dialogs,
+            pipe,
+            sent,
+            held,
+            ..
+        } = &mut self.0;
         let prompt = |why: &Why| matches!(why, Why::Prompt { .. });
-        let asked = self.0.pipe.give_up_before(below, prompt);
-        let steered = |why: &Why| matches!(why, Why::Steer { .. });
-        let (by, first) = match asked {
-            Some(Why::Prompt { instruction, .. }) => (TurnBy::User, Some(instruction)),
-            _ if self.0.pipe.waits(steered) || self.0.talk.handed.any() => (TurnBy::User, None),
-            _ => (TurnBy::Tool, None),
-        };
-        self.0.talk.start(step, by, false, first);
-        if let Some(turn) = &self.0.talk.turn {
-            self.0.dialogs.found(&turn.id);
+        let oldest = pipe.oldest(prompt).filter(|(number, _)| *number < below);
+        if let Some((number, Why::Prompt { instruction, .. })) = oldest {
+            let instruction = instruction.clone();
+            talk.start(step, TurnBy::User, false, None);
+            *held = Some(Held {
+                number,
+                instruction: instruction.clone(),
+                hash: sent.remove(&number).unwrap_or_default(),
+            });
+            step.events.push(Event::Waiting { instruction });
+        } else {
+            let steered = |why: &Why| matches!(why, Why::Steer { .. });
+            let by = if pipe.waits(steered) || talk.handed.any() {
+                TurnBy::User
+            } else {
+                TurnBy::Tool
+            };
+            talk.start(step, by, false, None);
         }
+        if let Some(turn) = &talk.turn {
+            dialogs.found(&turn.id);
+        }
+    }
+
+    /// Whether this `message_start` is the message of the held instruction, which has arrived
+    /// then.
+    pub(super) fn held_said(&mut self, step: &mut Step, line: &Line<'_>) -> bool {
+        let Some(held) = &self.0.held else {
+            return false;
+        };
+        let message = line.read::<Messaged>().message;
+        if message.role != "user" || sha256_hex(message.content.as_bytes()) != held.hash {
+            return false;
+        }
+        if let Some(instruction) = self.let_go() {
+            step.events.push(Event::Accepted { instruction });
+        }
+        true
+    }
+
+    /// The turn of the held instruction ends and nothing has named it.
+    pub(super) fn unheld(&mut self, step: &mut Step) {
+        let instruction = self.let_go();
+        self.0.talk.unsure(step, instruction.into_iter().collect());
+    }
+
+    /// Gives the held instruction. Its response will say nothing any more.
+    fn let_go(&mut self) -> Option<String> {
+        let held = self.0.held.take()?;
+        self.0.pipe.named(held.number);
+        Some(held.instruction)
     }
 
     /// The response of `get_last_assistant_text`, asked for a turn that had ended unheard.
     pub(super) fn last_said(&mut self, step: &mut Step, line: &Line<'_>, success: bool) {
+        let held = self.let_go();
         let State {
             talk,
             dialogs,
             pipe,
             ..
         } = &mut self.0;
+        // So that one notice tells of all that is unsure here.
+        if let Some(turn) = talk.turn.as_mut().filter(|_| held.is_some()) {
+            turn.first = held;
+        }
         let Some(turn) = &talk.turn else {
             return;
         };

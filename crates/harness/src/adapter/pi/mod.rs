@@ -40,7 +40,9 @@ use super::{
     Probe, ProcessStep, Saved, Step, Stream, Support, SupportItem, Tool, TrustFiles, WriteKind,
 };
 use crate::model::{Applies, PermissionChoice, SettingKey};
+use recover::Held;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -210,6 +212,11 @@ struct State {
     /// Instructions without a turn that the next state finishes.
     #[serde(default)]
     unfinished: Vec<String>,
+    /// The hashes of the prompts that are not answered, by the number of their command.
+    #[serde(default)]
+    sent: BTreeMap<u64, String>,
+    #[serde(default)]
+    held: Option<Held>,
     #[serde(default)]
     left: Option<Left>,
     /// The input of the tool is being closed.
@@ -233,6 +240,8 @@ impl State {
             dialogs: Dialogs::default(),
             session: String::new(),
             unfinished: Vec::new(),
+            sent: BTreeMap::new(),
+            held: None,
             left: None,
             closed: false,
         }
@@ -395,6 +404,7 @@ impl Session {
                 // Else a later steer of the same text would be taken for this one.
                 Event::Returned { instruction } => {
                     self.0.talk.handed.forget(instruction);
+                    self.0.held.take_if(|held| held.instruction == *instruction);
                 }
                 // Else what is asked from now on would be cancelled unseen.
                 Event::InterruptFailed { turn } => self.go_on(turn),

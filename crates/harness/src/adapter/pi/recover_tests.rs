@@ -266,17 +266,20 @@ fn a_turn_whose_end_was_lost_is_found_out() {
             "{started:?}"
         );
         events.extend(run.play(if late { 20..=68 } else { 14..=68 }));
+        // No line that names the instruction was heard.
+        let instruction = "i4".into();
+        assert_eq!(started[1], Event::Waiting { instruction });
         let first = &events[&14];
-        let from = usize::from(late);
-        assert_eq!(first[from], accepted("i4"), "{first:?}");
         assert!(
-            matches!(&first[from + 1], Event::Item(update)
+            matches!(&first[if late { 2 } else { 0 }], Event::Item(update)
                 if matches!(update.body, ChatItemBody::Thinking { .. })),
             "{first:?}"
         );
         let end = TurnEnd::Completed;
         let turn = run.turn.clone();
-        assert!(events[&64].contains(&Event::TurnEnded { turn, end }));
+        let over = &events[&64];
+        assert!(matches!(over[0], Event::Item(_)), "{over:?}");
+        assert_eq!(over[1..], [accepted("i4"), Event::TurnEnded { turn, end }]);
     }
 
     // One line too long to read: the turn goes on.
@@ -426,9 +429,8 @@ fn what_was_steered_into_a_lost_turn_is_settled() {
     let told = ChatItemBody::Notice {
         level: NoticeLevel::Warning,
         code: NoticeCode::Tool,
-        text:
-            "이어 말한 지시가 전달됐는지 확인하지 못했습니다. 답에 반영되지 않았으면 다시 보내세요."
-                .into(),
+        text: "보낸 지시가 전달됐는지 확인하지 못했습니다. 답에 반영되지 않았으면 다시 보내세요."
+            .into(),
     };
     assert_eq!(notice.body, told);
     assert_eq!(*steered, accepted("s24"));
