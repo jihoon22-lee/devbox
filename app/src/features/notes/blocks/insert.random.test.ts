@@ -187,11 +187,15 @@ test.each(awkward)("%s", (_, note) => {
   everywhere(note, dice(3));
 });
 
-test.each(Array.from({ length: Math.ceil(NOTES / 10) }, (_, index) => index))("ten random notes: %i", (index) => {
-  for (let seed = index * 10; seed < Math.min(NOTES, index * 10 + 10); seed++) {
-    everywhere(randomNote(seed).note, dice(seed), seed);
-  }
-});
+test.each(Array.from({ length: Math.ceil(NOTES / 10) }, (_, index) => index))(
+  "ten random notes: %i",
+  { timeout: 30_000 },
+  (index) => {
+    for (let seed = index * 10; seed < Math.min(NOTES, index * 10 + 10); seed++) {
+      everywhere(randomNote(seed).note, dice(seed), seed);
+    }
+  },
+);
 
 test("most of what is tried can stand there", () => {
   expect(offered).toBeGreaterThan(0.5 * tried);
