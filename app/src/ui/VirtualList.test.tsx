@@ -79,6 +79,19 @@ test("a row known by its key keeps its place and its element while others come a
   view.rerender(list(items));
   expect(top).toBe(3 * 24 + 12);
   // The row at the top is gone itself: the one below it stays where it is.
-  view.rerender(list(items.filter((item) => item !== "row 3")));
+  const fewer = items.filter((item) => item !== "row 3");
+  view.rerender(list(fewer));
+  expect(top).toBe(2 * 24 + 12);
+  // It goes to the top itself: those below it stay, and the list does not go after it.
+  const toTop = (from: string[], item: string) => [item, ...from.filter((other) => other !== item)];
+  view.rerender(list(toTop(fewer, "row 2")));
+  expect(top).toBe(2 * 24 + 12);
+  // The same for the row right under the first one, where either of the two may have moved.
+  view.rerender(list(items));
+  top = 1 * 24 + 12;
+  view.rerender(list(toTop(items, "row 1")));
+  expect(top).toBe(1 * 24 + 12);
+  // One from below goes to the top: it comes above all that is on screen.
+  view.rerender(list(toTop(toTop(items, "row 1"), "row 50")));
   expect(top).toBe(2 * 24 + 12);
 });

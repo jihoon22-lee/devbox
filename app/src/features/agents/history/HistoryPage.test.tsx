@@ -73,15 +73,15 @@ test("one_question_after_typing", async () => {
 });
 
 test("a_composition_is_not_asked", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
   const { words, params } = await opened(page([]));
+  vi.useFakeTimers();
   const input = words();
-  type(input, "빌");
+  type(input, "비");
   await pass(60);
   fireEvent.compositionStart(input);
-  for (const syllable of ["빌ㄷ", "빌드"]) {
-    type(input, syllable);
-    await pass(400);
+  for (const typed of ["빌", "빌ㄷ", "빌드"]) {
+    type(input, typed);
+    await pass(300);
   }
   expect(params()).toHaveLength(1);
   expect(words()).toBe(input);
@@ -91,6 +91,28 @@ test("a_composition_is_not_asked", async () => {
   expect(params()).toHaveLength(1);
   await pass(100);
   expect(params().slice(1)).toEqual([{ text: "빌드" }]);
+});
+
+test("a syllable that stays open is asked after a longer rest, and not again at its end", async () => {
+  const { words, params, wire, ids } = await opened(page([]));
+  vi.useFakeTimers();
+  const input = words();
+  const written = vi.spyOn(input, "value", "set");
+  fireEvent.compositionStart(input);
+  type(input, "빌드");
+  await pass(390);
+  expect(params()).toHaveLength(1);
+  await pass(20);
+  expect(params().slice(1)).toEqual([{ text: "빌드" }]);
+  await act(async () => wire.reply("agents.history", page([entry("1")])));
+  await pass(20);
+  expect(ids()).toEqual(["1"]);
+  // What is written into a box from outside ends the syllable.
+  expect(words()).toBe(input);
+  expect(written).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(input, { data: "드" });
+  await pass(1000);
+  expect(params()).toHaveLength(2);
 });
 
 test("three_empty_pages_say_different_things", async () => {
@@ -133,6 +155,7 @@ test("a row says where, with what, when and why, and one line of what was found"
         profile: "codex",
         projectId: null,
         location: "directory",
+        workdir: "/fixture/\u202edevbox",
         closedHow: null,
       }),
     ]),
@@ -140,7 +163,7 @@ test("a row says where, with what, when and why, and one line of what was found"
   const [first, second] = ids().map((id) => document.querySelector<HTMLElement>(`[data-history="${id}"]`)!);
   expect(first).toHaveTextContent("<b>굵게</b>\\u{202e}뒤집기 devbox · Claude Code · 12월 23일 14:20 · 병합함");
   expect(first!.querySelector("b, [data-found]")).toBeNull();
-  expect(second).toHaveTextContent(/^터미널 일 .*devbox · Codex 터미널 · .* · 닫힘$/);
+  expect(second).toHaveTextContent(/^터미널 일 .*\\u\{202e\}devbox · Codex 터미널 · .* · 닫힘$/);
   type(words(), "빌드");
   await asked(2);
   const text = "먼저 빌드 를\n고친 뒤 빌드";

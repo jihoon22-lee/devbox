@@ -21,12 +21,14 @@ const ROW = 54;
 const FOUND_ROW = 72;
 const rowId = (entry: AgentHistoryEntry) => entry.id;
 
-/** What is asked for, once the typing rests. Never half a syllable. */
+/**
+ * What is asked for, once the typing rests. The last syllable of a word stays open until the next key, so an open one
+ * is asked as well, after a rest that is longer than what lies between the keys of one.
+ */
 function useRested(ask: HistoryAsk, composing: boolean): HistoryAsk {
   const [rested, setRested] = useState(ask);
   useEffect(() => {
-    if (composing) return;
-    const timer = setTimeout(() => setRested(ask), REST_MS);
+    const timer = setTimeout(() => setRested(ask), composing ? 400 : REST_MS);
     return () => clearTimeout(timer);
   }, [ask, composing]);
   return rested;

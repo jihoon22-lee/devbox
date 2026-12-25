@@ -18,7 +18,7 @@ export function HistoryRow({ entry, place, tool }: { entry: AgentHistoryEntry; p
     <button type="button" className={s.row} data-history={id} onClick={() => open(entry)}>
       <strong className={s.title}>{inOneLine(title)}</strong>{" "}
       <span className={s.facts}>
-        <span className={s.place}>{place}</span>
+        <span className={s.place}>{inOneLine(place)}</span>
         <span className={s.tool}>
           {" · "}
           {tool}

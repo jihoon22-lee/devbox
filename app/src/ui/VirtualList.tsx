@@ -2,6 +2,29 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { type ReactNode, type RefObject, useCallback, useLayoutEffect, useRef } from "react";
 import s from "./VirtualList.module.css";
 
+/**
+ * The places in the longest part of `places` that only rises. The rows there kept their order: the others moved past
+ * them. Where either of two may have moved it is the one that is further up now.
+ */
+function unmoved(places: number[]): Set<number> {
+  /** By length, where the rising part of that length begins that leaves the most room before it. */
+  const starts: number[] = [];
+  const next: (number | undefined)[] = [];
+  for (let at = places.length - 1; at >= 0; at--) {
+    let low = 0;
+    for (let high = starts.length; low < high; ) {
+      const middle = (low + high) >> 1;
+      if (places[starts[middle]!]! > places[at]!) low = middle + 1;
+      else high = middle;
+    }
+    next[at] = starts[low - 1];
+    starts[low] = at;
+  }
+  const kept = new Set<number>();
+  for (let at = starts.at(-1); at !== undefined; at = next[at]) kept.add(places[at]!);
+  return kept;
+}
+
 export function VirtualList<T>({
   items,
   renderItem,
@@ -51,10 +74,12 @@ export function VirtualList<T>({
     // At the very top the reader sees what comes.
     if (!itemKey || follow || before === items || el.scrollTop <= 0) return;
     const places = new Map(items.map((item, index) => [itemKey(item), index]));
-    // The first row on screen that is still there.
+    const after = before.map((item) => places.get(itemKey(item)));
+    const kept = unmoved(after.filter((place) => place !== undefined));
+    // The first row on screen that is still there and was not moved itself.
     for (let index = Math.floor((el.scrollTop + 1) / rowHeight); index < before.length; index++) {
-      const now = places.get(itemKey(before[index]!));
-      if (now === undefined) continue;
+      const now = after[index];
+      if (now === undefined || !kept.has(now)) continue;
       if (now !== index) el.scrollTop += (now - index) * rowHeight;
       return;
     }

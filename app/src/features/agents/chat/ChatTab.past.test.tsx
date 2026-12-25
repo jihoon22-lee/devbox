@@ -136,4 +136,7 @@ test("an imported conversation whose tool tells nothing says how it goes on", as
   await mountTab({}, imported, timelinePage([], 1), false, words);
   cleanup();
   await mountTab({}, closed, timelinePage([], 1), false, "아직 주고받은 내용이 없습니다");
+  cleanup();
+  // It goes on in a terminal: nobody can carry it on.
+  await mountTab({}, { ...moved(), imported: true }, timelinePage([], 1), false, "아직 주고받은 내용이 없습니다");
 });

@@ -1,12 +1,14 @@
 import { queryOptions, useQueries } from "@tanstack/react-query";
 import { useAgentSummary } from "../features/agents/AgentData";
+import { inOneLine } from "../features/agents/history/historyText";
 import { folderOf, stem } from "../features/notes/notePaths";
 import { useOptionalProjectData, useProjectList } from "../features/projects/ProjectData";
 import { ownerOf, projectOf } from "../features/runs/owner";
 import { useBells } from "../features/terminal/focus";
 import { linkName } from "../features/terminal/linkName";
 import { type Session, useSessions } from "../features/terminal/useSessions";
-import type { RpcClient } from "../rpc/client";
+import type { RpcClient, RpcError } from "../rpc/client";
+import type { AgentTask } from "../rpc/gen/rpc";
 import { useRpcSession } from "../rpc/RpcProvider";
 import { type Tab, targetsIn } from "./layout";
 import { shellOf, type Target, type TargetOf, targetKey } from "./target";
@@ -48,6 +50,24 @@ export const nameQuery = (client: RpcClient, target: TargetOf<"run" | "container
     networkMode: "always",
     retry: false,
   });
+
+/**
+ * A task that the list does not have. The question is the one of its pane, so that a new title and a deleted record
+ * change its tab too.
+ */
+const taskQuery = (client: RpcClient, id: string) =>
+  queryOptions<AgentTask, RpcError>({
+    queryKey: ["agents.get", { id }],
+    queryFn: ({ signal }) => client.call("agents.get", { id }, { signal }),
+    networkMode: "always",
+    retry: false,
+  });
+
+/** The task whose title names a target. */
+function taskOf(target: Target): string | undefined {
+  if (target.kind === "agent") return target.id;
+  return target.kind === "folder" && "task" in target ? target.task : undefined;
+}
 
 /** The name of a target without one of its own to read. */
 function labelOf(target: Target): Label {
@@ -104,7 +124,20 @@ export function useLabels(targets: Target[]): Map<string, Label> {
     target.kind === "source" || (target.kind === "document" && target.root !== "vault");
   const own = useProjectList((shells || targets.some(ofProject)) && !shared);
   const bells = useBells((state) => state.bells);
-  const tasks = useAgentSummary()?.tasks;
+  const agents = useAgentSummary();
+  const known = new Map(agents?.tasks.map((task) => [task.id, task.title]));
+  // Once the list is there: most tabs are of tasks that it has.
+  const unlisted = agents?.list.data
+    ? [...new Set(targets.flatMap((target) => taskOf(target) ?? []))].filter((id) => !known.has(id))
+    : [];
+  const past = useQueries({
+    queries: unlisted.map((id) => ({ ...taskQuery(client, id), enabled: state === "ready" })),
+  });
+  unlisted.forEach((id, index) => {
+    const { data, error } = past[index]!;
+    // What was read before a record was deleted names nothing any more.
+    if (data && error?.code !== "agents.not_found") known.set(id, data.title);
+  });
   return new Map(
     targets.map((target) => {
       const session = sessions.items.find((item) => item.id === shellOf(target));
@@ -114,10 +147,9 @@ export function useLabels(targets: Target[]): Map<string, Label> {
         const projectId = target.kind === "source" ? target.projectId : (target as TargetOf<"document">).root.slice(8);
         label = { ...label, project: linkName(shared ?? own, projectId) };
       }
-      // A task's pane and its folder go by the task's title, while the list has it.
-      const taskId = target.kind === "agent" ? target.id : target.kind === "folder" && "task" in target && target.task;
-      const task = taskId ? tasks?.find((item) => item.id === taskId) : undefined;
-      if (task) label = { title: target.kind === "folder" ? `${task.title} 폴더` : task.title };
+      // A task's pane and its folder go by the task's title.
+      const named = known.get(taskOf(target) ?? "");
+      if (named) label = { title: target.kind === "folder" ? `${inOneLine(named)} 폴더` : inOneLine(named) };
       const title = titles.get(targetKey(target));
       return [targetKey(target), title ? { ...label, title } : label];
     }),

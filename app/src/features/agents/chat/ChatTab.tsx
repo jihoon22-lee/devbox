@@ -78,7 +78,7 @@ export function ChatTab({
               <GoToFound feed={feed} />
               <OpenedContext.Provider value={openedOf(task.id)}>
                 <AnsweringContext.Provider value={answering}>
-                  <ChatList key={task.id} feed={feed} task={task} popout={popout} />
+                  <ChatList key={task.id} feed={feed} task={whole} popout={popout} />
                 </AnsweringContext.Provider>
               </OpenedContext.Provider>
               <div className={s.foot}>
