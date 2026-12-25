@@ -103,7 +103,8 @@ impl World<'_> {
             Side::Old => (&mv.from, &mv.old_keys),
             Side::New => (&mv.to, &mv.new_keys),
         };
-        if keys.iter().any(|k| k == key) {
+        // A rename may resume from a plan saved before exact Markdown keys existed.
+        if keys.iter().any(|k| k == key) || (exact && path_key(path).as_deref() == Some(key)) {
             c.push(path.clone());
         }
         if exact {

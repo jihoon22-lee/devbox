@@ -297,3 +297,89 @@ async fn a_resync_of_document_changes_reads_the_vault_again() -> T {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn review_subpage_markdown_resolves_and_links_back() {
+    let n = fixture(&[("C#.md", "[Plan](C%23/Plan.md)"), ("C#/Plan.md", "child")]).await;
+    let found = n
+        .svc
+        .resolve(ResolveLink {
+            target: "C%23/Plan.md".into(),
+            from: Some("C#.md".into()),
+            kind: LinkKind::Md,
+        })
+        .await
+        .expect("resolve");
+    assert_eq!(found.paths, ["C#/Plan.md"]);
+    let back = n
+        .svc
+        .backlinks(NotePath {
+            path: "C#/Plan.md".into(),
+        })
+        .await
+        .expect("backlinks");
+    assert_eq!(back.items.len(), 1);
+    assert_eq!(back.items[0].src, "C#.md");
+}
+
+#[tokio::test]
+async fn exact_markdown_keys_never_match_a_wiki_alias_or_another_case() {
+    let dir = ["[a]|".repeat(48), "z".repeat(170), "q".repeat(155)].join("/");
+    let child = format!("{dir}/Plan.md");
+    let dest = child
+        .replace('[', "%5B")
+        .replace(']', "%5D")
+        .replace('|', "%7C");
+    let parent = format!("[Plan]({dest})");
+    let n = fixture(&[
+        ("root.md", &parent),
+        (&child, "child"),
+        ("Plan.md", "one"),
+        ("plan.md", "two"),
+    ])
+    .await;
+    for (target, expected) in [
+        (dest.as_str(), child.as_str()),
+        ("Plan.md", "Plan.md"),
+        ("plan.md", "plan.md"),
+    ] {
+        let found = n
+            .svc
+            .resolve(ResolveLink {
+                target: target.into(),
+                kind: LinkKind::Md,
+                from: Some("root.md".into()),
+            })
+            .await
+            .expect("resolve");
+        assert_eq!(found.paths, [expected]);
+    }
+    assert!(links::normalize_link_key(&child).is_none());
+    assert!(links::normalize_link_key("md:Plan.md").is_none());
+    let back = n
+        .svc
+        .backlinks(NotePath { path: child })
+        .await
+        .expect("backlinks");
+    assert_eq!(back.items.len(), 1);
+}
+
+#[tokio::test]
+async fn schema_three_loses_only_the_derived_index_once() -> T {
+    let mut n = fixture(&[("C#/Plan.md", "child")]).await;
+    let db = devbox_core::IndexDb::open(&n.data.join("index.db"))?;
+    db.ensure_domain("notes", 3, NOTES_SCHEMA)?;
+    let (hash, _) = vault::read_note(&n.vault(), "C#/Plan.md").ok_or("fixture note")?;
+    db.write(move |tx| {
+        tx.execute(
+            "INSERT INTO notes_files VALUES ('C#/Plan.md', 'old', ?1)",
+            [hash],
+        )
+    })
+    .await?;
+    n.restart();
+    n.svc.rescan().await.map_err(|e| format!("{e:?}"))?;
+    n.restart();
+    assert_eq!(n.index_title("C#/Plan.md").await?, "Plan");
+    Ok(())
+}

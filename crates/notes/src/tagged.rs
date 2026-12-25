@@ -1,7 +1,7 @@
 //! `notes.with_tag`: the notes that carry a tag, in path order, 256 at a time.
 use crate::R;
 use crate::model::NotesError;
-use crate::service::{MAX_ROWS, NotesService};
+use crate::service::NotesService;
 use devbox_protocol::Internal;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -28,6 +28,17 @@ pub struct TaggedNotes {
     pub next_cursor: Option<String>,
 }
 
+impl TaggedNote {
+    /// Include JSON escaping and reserve space for the envelope and cursor.
+    pub(crate) fn page_size(&self) -> usize {
+        serde_json::to_string(self).expect("string fields").len()
+            + serde_json::to_string(&self.path)
+                .expect("string cursor")
+                .len()
+            + 128
+    }
+}
+
 /// Longest tag or cursor taken.
 const MAX_BYTES: usize = 4096;
 
@@ -41,17 +52,16 @@ impl NotesService {
         }
         let rev = self.rev().to_string();
         // One more than a page tells whether another follows.
-        let found = self.s.index.with_tag(p.tag, p.cursor, MAX_ROWS + 1).await;
-        let mut found = found.internal("read note index")?;
-        let more = found.len() > MAX_ROWS;
-        found.truncate(MAX_ROWS);
-        let next_cursor = found.last().filter(|_| more).map(|(path, _)| path.clone());
+        let (items, more) = self
+            .s
+            .index
+            .with_tag(p.tag, p.cursor)
+            .await
+            .internal("read note index")?;
+        let next_cursor = items.last().filter(|_| more).map(|item| item.path.clone());
         Ok(TaggedNotes {
             rev,
-            items: found
-                .into_iter()
-                .map(|(path, title)| TaggedNote { path, title })
-                .collect(),
+            items,
             next_cursor,
         })
     }

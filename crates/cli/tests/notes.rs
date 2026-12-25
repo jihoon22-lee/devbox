@@ -405,3 +405,41 @@ async fn daily_and_append_round_trip() {
     assert!(text.ends_with("<!-- /devbox:summary -->\n"), "{text}");
     d.stop();
 }
+
+#[tokio::test]
+async fn markdown_subpage_of_a_hash_name_resolves_and_links_back_over_rpc() {
+    use devbox_notes::{LinkKind, NotesResolve, ResolveLink};
+    let mut d = TestDaemon::fixture();
+    let vault = d.home.path().join("notes");
+    std::fs::create_dir_all(vault.join("C#")).expect("fixture vault");
+    std::fs::write(vault.join("C#.md"), "[Plan](C%23/Plan.md)").expect("parent");
+    std::fs::write(vault.join("C#/Plan.md"), "child").expect("child");
+    d.launch();
+    let client = d.client().await;
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let result = support::bounded(client.call::<NotesResolve>(&ResolveLink {
+            from: Some("C#.md".into()),
+            target: "C%23/Plan.md".into(),
+            kind: LinkKind::Md,
+        }))
+        .await
+        .expect("notes.resolve");
+        let back = support::bounded(client.call::<NotesBacklinks>(&NotePath {
+            path: "C#/Plan.md".into(),
+        }))
+        .await
+        .expect("notes.backlinks");
+        if !result.paths.is_empty() && !back.items.is_empty() {
+            assert_eq!(result.paths, ["C#/Plan.md"]);
+            assert_eq!(back.items.len(), 1);
+            assert_eq!(back.items[0].src, "C#.md");
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "first scan did not resolve the child and parent"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}

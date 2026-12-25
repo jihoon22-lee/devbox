@@ -304,3 +304,32 @@ async fn a_cursor_page_listed_before_the_vault_was_read_stays_incomplete() -> T 
     assert!(second.await.expect("second page").incomplete);
     Ok(())
 }
+
+#[tokio::test]
+async fn review_tag_pages_budget_the_serialized_titles_and_keep_the_cursor() -> T {
+    let n = fixture(&[]).await;
+    let notes = ["a.md", "b.md", "c.md"]
+        .into_iter()
+        .map(|path| {
+            let mut note = analyze(path, "h".into(), Some("---\ntags: [one]\n---\n"));
+            note.title = "\"".repeat(if path == "c.md" { 1024 * 1024 } else { 220_000 });
+            note
+        })
+        .collect();
+    n.svc.s.index.upsert(notes).await?;
+    let mut cursor = None;
+    let mut seen = Vec::new();
+    loop {
+        let got = page(&n, "one", cursor.as_deref()).await;
+        assert!(serde_json::to_vec(&got)?.len() <= crate::tree::PAGE_BYTES);
+        seen.extend(got.items.into_iter().map(|row| row.path));
+        cursor = got.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+        assert_eq!(cursor.as_ref(), seen.last());
+        assert!(seen.len() <= 3);
+    }
+    assert_eq!(seen, ["a.md", "b.md", "c.md"]);
+    Ok(())
+}
