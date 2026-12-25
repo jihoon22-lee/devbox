@@ -30,21 +30,24 @@ function begin(type: Field["type"] = "text", value: CellValue | null = null) {
 const box = () => screen.getByLabelText("항목");
 const type = (value: string) => fireEvent.change(box(), { target: { value } });
 const key = (key: string, shiftKey = false) => fireEvent.keyDown(document.activeElement!, { key, code: key, shiftKey });
-test.each(["swallowed", "passes", "after"])("a composing Enter (%s) saves only on the next press", (order) => {
-  const { save, cancel } = begin();
-  const input = box();
-  fireEvent.compositionStart(input);
-  type("완료");
-  if (order !== "after") fireEvent.keyDown(input, { key: "Process", code: "Enter", keyCode: 229 });
-  fireEvent.compositionEnd(input);
-  if (order === "passes") key("Enter");
-  fireEvent.keyUp(input, { code: "Enter" });
-  expect(save).not.toHaveBeenCalled();
-  expect(cancel).not.toHaveBeenCalled();
-  key("Enter");
-  fireEvent.blur(input);
-  expect(save).toHaveBeenCalledExactlyOnceWith("완료", "stay");
-});
+test.each(["swallowed", "passes", "after"])(
+  "a composing Enter (%s) saves once on the first ordinary press",
+  (order) => {
+    const { save, cancel } = begin();
+    const input = box();
+    fireEvent.compositionStart(input);
+    type("완료");
+    if (order !== "after") fireEvent.keyDown(input, { key: "Process", code: "Enter", keyCode: 229 });
+    fireEvent.compositionEnd(input);
+    if (order !== "swallowed") key("Enter");
+    fireEvent.keyUp(input, { code: "Enter" });
+    expect(save).toHaveBeenCalledTimes(order === "after" ? 1 : 0);
+    expect(cancel).not.toHaveBeenCalled();
+    key("Enter");
+    fireEvent.blur(input);
+    expect(save).toHaveBeenCalledExactlyOnceWith("완료", "stay");
+  },
+);
 test.each(["", "12", "12a"])("unmount with %s commits at most once, including StrictMode", (value) => {
   const { save, invalid, cancel, unmount } = begin("number");
   expect(save).not.toHaveBeenCalled();
@@ -148,4 +151,34 @@ test("Tab can choose the empty option and an untouched multi closes without writ
   fireEvent.pointerDown(document.body);
   expect(many.cancel).toHaveBeenCalledOnce();
   expect(many.save).not.toHaveBeenCalled();
+});
+
+test.each(["Enter", "Tab", "blur", "detach"])("a partial date is never a clear on %s", (how) => {
+  const { save, invalid, unmount } = begin("date", "2026-12-30");
+  const input = box();
+  Object.defineProperty(input, "validity", { value: { badInput: true } });
+  type("");
+  if (how === "Enter" || how === "Tab") {
+    key(how);
+    expect(input).toHaveFocus();
+    expect(screen.getByRole("alert")).toBeVisible();
+  }
+  if (how !== "detach") fireEvent.blur(input);
+  unmount();
+  expect(save).not.toHaveBeenCalled();
+  expect(invalid).toHaveBeenCalledOnce();
+});
+test.each(["select", "status", "multi"] as const)("%s cancels and Shift+Tab commits once", (type) => {
+  const current = type === "multi" ? ["done"] : "done";
+  const first = begin(type, current);
+  key("ArrowUp");
+  key("Escape");
+  first.unmount();
+  expect(first.cancel).toHaveBeenCalledOnce();
+  expect(first.save).not.toHaveBeenCalled();
+  const second = begin(type, current);
+  if (type === "multi") key(" ");
+  else key("ArrowUp");
+  key("Tab", true);
+  expect(second.save).toHaveBeenCalledExactlyOnceWith(type === "multi" ? ["done", "todo"] : "todo", "previous");
 });

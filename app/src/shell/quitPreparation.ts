@@ -1,5 +1,7 @@
 import type { DocumentsStore } from "../features/documents/store";
 
+import { finishCells } from "../features/notes/database/rowChanges";
+
 interface Preparation {
   round: number;
   owner: symbol;
@@ -59,6 +61,15 @@ export function createQuitPreparation(
           if (signal.aborted) return;
           // Mark a refusal before the ACK: the native rollback can arrive first.
           own.declined = true;
+          await ack(round, false);
+          return;
+        }
+        if (signal.aborted) return;
+        const cells = finishCells();
+        if (cells && !(await cells)) {
+          if (signal.aborted) return;
+          own.declined = true;
+          blocked();
           await ack(round, false);
           return;
         }

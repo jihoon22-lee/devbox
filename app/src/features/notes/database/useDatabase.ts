@@ -84,6 +84,7 @@ export function useDatabase(
   onFallback?: (view: View) => void,
 ): {
   loaded?: Loaded;
+  readAt: number;
   error: RpcError | null;
   loading: boolean;
   hold(on: boolean): void;
@@ -112,7 +113,7 @@ export function useDatabase(
   });
   const { data, isFetching, isSuccess, isFetchedAfterMount, refetch } = query;
   const latest = data && matches(data, view) ? data : undefined;
-  const [snapshot, freeze] = useState<{ key: typeof key; loaded: Loaded }>();
+  const [snapshot, freeze] = useState<{ key: typeof key; loaded: Loaded; readAt: number }>();
   const held = snapshot?.key === key ? snapshot.loaded : undefined;
   const loaded = held ?? latest;
   useLayoutEffect(() => {
@@ -135,9 +136,10 @@ export function useDatabase(
   });
   return {
     loaded,
+    readAt: held && snapshot ? snapshot.readAt : query.dataUpdatedAt,
     error: held ? null : query.error,
     hold(on) {
-      freeze(on && loaded ? { key, loaded } : undefined);
+      freeze(on && loaded ? { key, loaded, readAt: query.dataUpdatedAt } : undefined);
     },
     loading: query.isFetching,
     more(option) {

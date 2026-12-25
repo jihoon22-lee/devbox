@@ -33,7 +33,9 @@ export interface PendingChange {
   newId?: boolean;
   text?: string;
   current?: CellValue | null;
-  refusedAt?: DiskRev;
+  evidence?: RowEvidence;
+  needsRead?: boolean;
+  confirmedAt?: number;
 }
 type Change = Omit<PendingChange, "state">;
 type Reread = (updated: RowUpdated) => Promise<unknown>;
@@ -46,11 +48,52 @@ export function changeFor(
   key: string,
 ) {
   return Object.values(all).find(
-    (item) => item.database.id === database && item.field.key === key && item.row === row.id && item.path === row.path,
+    (item) =>
+      item.database.id === database &&
+      item.field.key === key &&
+      item.row === row.id &&
+      ((!!row.id && !item.newId) || item.path === row.path),
   );
 }
 const changes = () => useRowChanges.getState().changes;
 const queues = new Map<string, Promise<void>>();
+const controls = new Set<() => void>();
+export function registerCell(finish: () => void) {
+  controls.add(finish);
+  return () => {
+    controls.delete(finish);
+  };
+}
+
+/** Native close must finish the controls while their client is still alive. */
+export function finishCells(): Promise<boolean> | undefined {
+  if (!controls.size && !queues.size && !Object.keys(changes()).length) return;
+  for (const finish of [...controls]) {
+    controls.delete(finish);
+    finish();
+  }
+  return drainCells();
+}
+async function drainCells() {
+  while (queues.size) {
+    if (Object.values(changes()).some((item) => item.state === "checking")) break;
+    await Promise.all([...queues.values()]);
+  }
+  const kept = Object.values(changes())[0];
+  if (!kept) return controls.size === 0;
+  useToasts.getState().push({
+    tone: "warn",
+    title:
+      visible(kept.title) +
+      " · " +
+      visible(kept.field.name) +
+      " · " +
+      (kept.text ??
+        (kept.current !== undefined ? "다른 곳에서 이 값을 먼저 바꿨습니다." : "저장하지 않은 값이 있습니다.")),
+  });
+  return false;
+}
+
 const unsaved = "이 노트를 편집하는 창이 답하지 않았습니다. 그 창에서 저장한 뒤 다시 시도해 주세요.";
 const removed = "속성이나 선택지가 그사이 바뀌어 저장하지 않았습니다.";
 
@@ -184,12 +227,51 @@ async function revision(client: RpcClient, path: string): Promise<DiskRev | unde
     // An unavailable baseline cannot authorize a retry.
   }
 }
-async function refuse(client: RpcClient, key: string, change: Change, error: unknown) {
-  if (change.row === null) change.refusedAt = await revision(client, change.path);
+export interface RowEvidence {
+  database: string;
+  path: string;
+  revision: Promise<DiskRev | undefined>;
+  assigned?: string;
+}
+const openRows = new Set<RowEvidence>();
+export function beginRow(client: RpcClient, database: string, path: string): RowEvidence {
+  return { database, path, revision: revision(client, path) };
+}
+export function watchRow(evidence: RowEvidence) {
+  openRows.add(evidence);
+  return () => {
+    openRows.delete(evidence);
+  };
+}
+
+async function handOff(original: RowEvidence, id: string) {
+  const before = await original.revision;
+  if (!before) return;
+  const drafts = new Set(openRows);
+  for (const item of Object.values(changes())) {
+    if (item.row === null && item.evidence && item.state !== "unsure") drafts.add(item.evidence);
+  }
+  for (const draft of drafts) {
+    if (draft.path === original.path && draft.database === original.database && sameRev(before, await draft.revision))
+      draft.assigned = id;
+  }
+  for (const [key, item] of Object.entries(changes())) {
+    if (
+      item.row === null &&
+      item.path === original.path &&
+      item.database.id === original.database &&
+      item.evidence?.assigned === id &&
+      drafts.has(item.evidence)
+    )
+      put(key, { ...item, row: id });
+  }
+}
+
+function refuse(key: string, change: Change, error: unknown) {
   const e = error instanceof RpcError ? error : new RpcError("internal");
   const detail = e.detail as { what?: string; current?: CellValue | null } | undefined;
   if (e.code === "notes.state_changed" && detail?.what === "value" && detail.current !== undefined) {
-    put(key, { ...change, state: "refused", current: detail.current });
+    put(key, { ...change, state: "refused", current: detail.current, confirmedAt: Date.now() });
     return;
   }
   const reason = messageFor(e.code, e.detail);
@@ -208,20 +290,7 @@ async function saved(key: string, change: Change, answer: RowUpdated, reread: Re
     }
   };
   const fresh = await read();
-  // Include changes made against the old list while the refresh was pending.
-  if (change.row === null && answer.path === change.path) {
-    for (const [other, item] of Object.entries(changes())) {
-      if (
-        item.path === change.path &&
-        item.database.id === change.database.id &&
-        item.database.path === change.database.path &&
-        item.database.fieldsRev === change.database.fieldsRev &&
-        item.row === null &&
-        item.state !== "unsure"
-      )
-        put(other, { ...item, row: answer.row });
-    }
-  }
+  if (change.row === null && answer.path === change.path && change.evidence) await handOff(change.evidence, answer.row);
   clear(key);
   const push = useToasts.getState().push;
   if (!fresh)
@@ -239,8 +308,9 @@ async function saved(key: string, change: Change, answer: RowUpdated, reread: Re
   }
 }
 
-async function run(client: RpcClient, key: string, reread: Reread, mode: "send" | "retry" | "check") {
-  const item = changes()[key]!;
+async function run(client: RpcClient, key: string, reread: Reread, mode: "send" | "retry" | "check" | "read") {
+  const item = changes()[key];
+  if (!item) return;
   const { path, field, value, was, title, view } = item;
   const change: Change = {
     path,
@@ -250,11 +320,14 @@ async function run(client: RpcClient, key: string, reread: Reread, mode: "send" 
     title,
     view,
     database: item.database,
-    row: item.row,
+    row: item.row ?? item.evidence?.assigned ?? null,
+    evidence: item.evidence,
     newId: item.newId,
   };
   let reason = unsure;
   const uncertain = () => put(key, { ...change, state: "unsure", text: reason });
+  const unverified = () => put(key, { ...change, state: "unsure", needsRead: true, text: moved });
+  if (change.row === null && mode !== "check") await settleNote(path);
   // An unresolved first ID cannot be borrowed from the occupant of this path.
   if (
     mode === "send" &&
@@ -269,19 +342,11 @@ async function run(client: RpcClient, key: string, reread: Reread, mode: "send" 
     )
   )
     return uncertain();
-  if (mode === "retry") {
+  if (mode === "retry" || mode === "read") {
     try {
-      if (change.row === null) await settleNote(path);
       const answer = await lookup(client, path);
-      if (
-        !sameRow(change, answer) ||
-        (change.row === null &&
-          (!item.refusedAt ||
-            !matches({ ...change, value: was }, answer.row) ||
-            !sameRev(item.refusedAt, await revision(client, path))))
-      ) {
-        reason = moved;
-        return uncertain();
+      if (!sameRow(change, answer) || (change.row === null && !matches({ ...change, value: was }, answer.row))) {
+        return unverified();
       }
       const { definition, page } = answer;
       if (!canRetry(item, definition.fields)) {
@@ -290,12 +355,23 @@ async function run(client: RpcClient, key: string, reread: Reread, mode: "send" 
       }
       change.database = { ...change.database, path: page.path, fieldsRev: definition.fieldsRev };
       if (!item.newId) change.field = definition.fields.find((f) => f.key === field.key)!;
-      put(key, { ...change, state: "sending" });
-    } catch (error) {
-      if (error instanceof RpcError && error.code === "notes.not_found") reason = moved;
-      return uncertain();
+    } catch {
+      return unverified();
     }
   }
+  // Check the original file after any row lookup, immediately before sending.
+  if (change.row === null && mode !== "check") {
+    const evidence = change.evidence;
+    if (!evidence && mode !== "send") return unverified();
+    if (evidence && (evidence.path !== path || evidence.database !== change.database.id)) return unverified();
+    const before = await evidence?.revision;
+    const current = beginRow(client, change.database.id, path);
+    const latest = await current.revision;
+    if (!latest || (evidence && !sameRev(before, latest))) return unverified();
+    change.evidence ??= current;
+  }
+  if (mode === "read") return put(key, { ...change, state: "refused", text: "다시 읽었습니다." });
+  if (mode === "retry" || (change.row === null && mode === "send")) put(key, { ...change, state: "sending" });
   const check = async (): Promise<RowUpdated | null> => {
     const answer = await lookup(client, path);
     if (!sameRow(change, answer) || !answer.row.id) {
@@ -308,7 +384,7 @@ async function run(client: RpcClient, key: string, reread: Reread, mode: "send" 
     return { path, row: answer.row.id, value, left: null };
   };
   const send = async () => {
-    if (mode !== "retry" || change.row !== null) await settleNote(path);
+    if (change.row !== null) await settleNote(path);
     try {
       return await client.call("notes.row_update", {
         path,
@@ -325,7 +401,7 @@ async function run(client: RpcClient, key: string, reread: Reread, mode: "send" 
   };
   const result = mode === "check" ? await checkOnce(client, check) : await once(client, send, check);
   if ("done" in result) await saved(key, change, result.done, reread);
-  else if ("refused" in result) await refuse(client, key, change, result.refused);
+  else if ("refused" in result) refuse(key, change, result.refused);
   else if ("unsure" in result) uncertain();
   else put(key, { ...change, state: "refused", text: "바꾸지 못했습니다." });
 }
@@ -335,7 +411,7 @@ async function enqueue(
   key: string,
   change: Change,
   reread: Reread,
-  mode: "send" | "retry" | "check",
+  mode: "send" | "retry" | "check" | "read",
 ) {
   const { path } = change;
   put(key, { ...change, state: mode === "check" ? "checking" : "sending" });
@@ -350,6 +426,7 @@ async function enqueue(
 }
 
 export async function changeValue(client: RpcClient, change: Change, reread: Reread): Promise<void> {
+  if (change.evidence?.assigned) change = { ...change, row: change.evidence.assigned };
   if (
     (!change.newId && sameValue(change.was, change.value)) ||
     changeFor(changes(), change.database.id, { path: change.path, id: change.row }, change.field.key)
@@ -357,6 +434,8 @@ export async function changeValue(client: RpcClient, change: Change, reread: Rer
     return;
   // Keep an older occupant's notice reachable even when its path has been reused.
   const key = unusedKey(change.path, change.field.key);
+  if (change.row === null && !change.evidence && queues.has(change.path))
+    change = { ...change, evidence: beginRow(client, change.database.id, change.path) };
   // A connection can drop after an editor opens. Keep that draft for an explicit retry.
   if (client.state !== "ready") {
     put(key, { ...change, state: "refused", text: "데몬에 연결되면 바꿀 수 있습니다." });
@@ -365,20 +444,35 @@ export async function changeValue(client: RpcClient, change: Change, reread: Rer
   await enqueue(client, key, change, reread, "send");
 }
 
+/** Keep the same slot, including its original identity, until the repair has actually succeeded. */
+export async function repairChange(client: RpcClient, key: string, value: CellValue | null, reread: Reread) {
+  const item = changes()[key];
+  if (item?.state !== "invalid") return;
+  if (sameValue(item.was, value)) return dropChange(key);
+  const { typed, state, ...change } = item;
+  if (client.state !== "ready") {
+    put(key, { ...change, value, state: "refused", text: "데몬에 연결되면 바꿀 수 있습니다." });
+    return;
+  }
+  await enqueue(client, key, { ...change, value }, reread, "retry");
+}
+
 export async function retryChange(client: RpcClient, key: string, reread: Reread, page?: string): Promise<void> {
   const item = changes()[key];
   if (!item || client.state !== "ready" || (item.state !== "refused" && item.state !== "unsure")) return;
-  const { current, text, state, ...change } = item;
+  const { current, text, state, needsRead, confirmedAt, ...change } = item;
   if (current !== undefined) change.was = current;
   await enqueue(
     client,
     key,
     change,
     reread,
-    state === "unsure"
-      ? "check"
-      : current !== undefined && item.row !== null && (!page || page === item.database.path)
-        ? "send"
-        : "retry",
+    needsRead
+      ? "read"
+      : state === "unsure"
+        ? "check"
+        : current !== undefined && item.row !== null && (!page || page === item.database.path)
+          ? "send"
+          : "retry",
   );
 }

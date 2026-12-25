@@ -10,7 +10,7 @@ import { sameValue } from "./cellInput";
 import s from "./database.module.css";
 import { IssueMenu } from "./IssueMenu";
 import { useNewTitle } from "./newTitle";
-import { changeFor, changeValue, keepInvalid, useRowChanges } from "./rowChanges";
+import { beginRow, changeFor, changeValue, keepInvalid, type RowEvidence, useRowChanges, watchRow } from "./rowChanges";
 import { rowReason, shortTitle } from "./texts";
 import { type LoadedGroup, rowKey } from "./useDatabase";
 
@@ -34,6 +34,8 @@ interface Editing {
   client: RpcClient;
   database: ShownDatabase;
   offline: boolean;
+  readAt?: number;
+  evidence?: RowEvidence;
   hold(on: boolean): void;
   reread(): Promise<unknown>;
 }
@@ -66,8 +68,12 @@ export function TableView({ view, fields, groups, more, onOpen, edit }: Props) {
   const lock = session?.edit;
   useLayoutEffect(() => {
     if (!lock) return;
+    const unwatch = lock.evidence && watchRow(lock.evidence);
     lock.hold(true);
-    return () => lock.hold(false);
+    return () => {
+      unwatch?.();
+      lock.hold(false);
+    };
   }, [lock]);
   const found = picked ? rows.findIndex((row) => rowKey(row) === picked.id) : -1;
   const index = found < 0 ? Math.min(picked?.index ?? 0, rows.length - 1) : found;
@@ -273,7 +279,12 @@ export function TableView({ view, fields, groups, more, onOpen, edit }: Props) {
                     selected={selected}
                     edit={edit}
                     session={session?.index === item.index && session.key === name ? session : undefined}
-                    begin={(mode, active) => setSession({ index: item.index, key: name, mode, edit: active })}
+                    begin={(mode, active) => {
+                      const evidence =
+                        active.evidence ??
+                        (row.id === null ? beginRow(active.client, active.database.id, row.path) : undefined);
+                      setSession({ index: item.index, key: name, mode, edit: { ...active, evidence } });
+                    }}
                     select={() => {
                       if (!selected) pick({ id: identity, index: item.index, key: name });
                     }}
@@ -324,6 +335,7 @@ function GridCell({ row, view, field, column, selected, edit, session, select, b
   const issue = !!(row.problem || cell?.issue);
   const change = active && {
     database: active.database,
+    evidence: active.evidence,
     view,
     path: row.path,
     row: row.id,
@@ -350,7 +362,14 @@ function GridCell({ row, view, field, column, selected, edit, session, select, b
     if (field.type === "checkbox") save(was === "true" ? "false" : "true");
     else begin("edit", active);
   }
-  const shown = sending && !pending.newId ? { value: pending.value, issue: null } : cell;
+  const confirmed =
+    pending?.current !== undefined && pending.confirmedAt !== undefined && (edit?.readAt ?? 0) <= pending.confirmedAt;
+  const shown =
+    sending && !pending.newId
+      ? { value: pending.value, issue: null }
+      : confirmed
+        ? { value: pending.current ?? null, issue: null }
+        : cell;
   return (
     <div
       role="gridcell"
@@ -420,6 +439,7 @@ function GridCell({ row, view, field, column, selected, edit, session, select, b
               field={field}
               cell={session.mode === "empty" ? undefined : cell}
               label={title + " · " + visible(field.name)}
+              onUnchanged={finish}
               onSave={save}
               onCancel={() => finish("stay")}
               onInvalid={(typed) => {

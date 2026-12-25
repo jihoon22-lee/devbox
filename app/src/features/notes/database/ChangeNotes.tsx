@@ -4,14 +4,13 @@ import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button } from "../../../ui";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
 import { CellEditor } from "./CellEditor";
-import { sameValue } from "./cellInput";
 import s from "./database.module.css";
 import {
   canRetry,
-  changeValue,
   dropChange,
   keepInvalid,
   reconcileRow,
+  repairChange,
   retryChange,
   useRowChanges,
   valueName,
@@ -66,18 +65,20 @@ export function ChangeNotes({
           return (
             <div key={key}>
               <span>
+                {title} · {name}
+              </span>
+              <span>
                 ‘{visible(draft)}’는 {why} 저장하지 않았습니다.
               </span>
               {repair === key ? (
                 <CellEditor
                   field={item.field}
-                  label={name}
-                  cell={{ value: draft, issue: null }}
+                  label={title + " · " + name}
+                  cell={{ value: item.field.type === "date" ? item.was : draft, issue: null }}
                   onCancel={() => edit(undefined)}
                   onSave={(next) => {
                     edit(undefined);
-                    dropChange(key);
-                    if (!sameValue(item.was, next)) void changeValue(client, { ...change, value: next }, reread);
+                    void repairChange(client, key, next, reread);
                   }}
                   onInvalid={(typed) => {
                     edit(undefined);
@@ -110,7 +111,13 @@ export function ChangeNotes({
         const checking = item.state === "checking";
         const unsure = item.state === "unsure";
         const actionable = verified && (unsure || canRetry(item, fields));
-        const label = unsure ? "다시 확인" : current !== undefined ? `‘${next}’으로 바꾸기` : "다시 시도";
+        const label = item.needsRead
+          ? "다시 읽기"
+          : unsure
+            ? "다시 확인"
+            : current !== undefined
+              ? `‘${next}’으로 바꾸기`
+              : "다시 시도";
         const message = item.newId
           ? `‘${title}’의 새 행 ID · ${checking ? "저장됐는지 확인하는 중" : item.text}`
           : current !== undefined
@@ -128,7 +135,10 @@ export function ChangeNotes({
                     size="sm"
                     aria-disabled={offline}
                     onClick={() => {
-                      if (!offline) void retryChange(client, key, reread, path);
+                      if (!offline) {
+                        if (item.needsRead) void reread();
+                        void retryChange(client, key, reread, path);
+                      }
                     }}
                   >
                     {label}

@@ -8,6 +8,7 @@ export interface EditorProps {
   cell: Cell | undefined;
   label: string;
   onSave(value: CellValue | null, then: "stay" | "next" | "previous"): void;
+  onUnchanged?(then: "stay" | "next" | "previous"): void;
   onInvalid(typed: string): void;
   onCancel(): void;
 }

@@ -6,7 +6,7 @@ import { useDocuments } from "../../documents/store";
 import { noteKey } from "../notePaths";
 import { NotesWire } from "../test-wire";
 import { once } from "./once";
-import { changeValue, dropChange, retryChange, useRowChanges } from "./rowChanges";
+import { changeValue, dropChange, keepInvalid, repairChange, retryChange, useRowChanges } from "./rowChanges";
 
 function pending<T>() {
   let resolve!: (value: T) => void;
@@ -46,6 +46,7 @@ beforeEach(async () => {
   wire = new NotesWire();
   wire.client.start();
   await Promise.resolve();
+  wire.docs.write(noteKey(change.path), "original");
   wire.handlers["notes.row_update"] = () => updated;
   wire.handlers["notes.row"] = () => read("doing");
 });
@@ -68,10 +69,10 @@ test("one press saves the latest typing, writes once and reads the open note bef
   const waiting = pending<void>();
   const task = changeValue(wire.client, change, () => waiting.promise);
   await changeValue(wire.client, change, refresh);
-  await vi.waitFor(() => expect(wire.requests("documents.read")).toHaveLength(1));
+  await vi.waitFor(() => expect(wire.requests("documents.read")).toHaveLength(2));
   expect(
     wire.sent.map((m) => m.method).filter((m) => ["documents.save", "notes.row_update", "documents.read"].includes(m)),
-  ).toEqual(["documents.save", "notes.row_update", "documents.read"]);
+  ).toEqual(["documents.save", "documents.read", "notes.row_update", "documents.read"]);
   expect(first()?.state).toBe("sending");
   waiting.resolve();
   await task;
@@ -324,6 +325,7 @@ test.each(["busy", "override", "changed body", "missing revision"])(
     const current = scenario === "override" ? null : "doing";
     const document = "---\ndevbox-row: ops\n" + (current ? "state: doing\n" : "") + "---\n원본";
     if (scenario !== "missing revision") wire.docs.write(note, document);
+    else wire.docs.files.clear();
     const unassigned = read(current);
     wire.handlers["notes.row"] = () => ({ ...unassigned, row: { ...unassigned.row, id: null } });
     wire.handlers["notes.row_update"] = () => {
@@ -333,12 +335,12 @@ test.each(["busy", "override", "changed body", "missing revision"])(
     };
     await changeValue(wire.client, change, refresh);
     const refused = key();
-    expect(first()).toMatchObject({ state: "refused", row: null });
+    expect(first()).toMatchObject({ state: scenario === "missing revision" ? "unsure" : "refused", row: null });
     wire.docs.write(note, scenario === "changed body" ? document + " 수정" : document);
     wire.handlers["notes.row_update"] = () => updated;
     await retryChange(wire.client, refused, refresh);
     if (scenario === "changed body" || scenario === "missing revision") {
-      expect(writes()).toHaveLength(1);
+      expect(writes()).toHaveLength(scenario === "missing revision" ? 0 : 1);
       expect(first()).toMatchObject({ row: null, state: "unsure", value: "done" });
     } else {
       expect(writes()).toHaveLength(2);
@@ -347,3 +349,27 @@ test.each(["busy", "override", "changed body", "missing revision"])(
     }
   },
 );
+
+test("retrying a corrected value never targets an identified replacement", async () => {
+  keepInvalid(known, "bad");
+  const other = read("doing");
+  wire.handlers["notes.row"] = () => ({ ...other, row: { ...other.row, id: "other" } });
+  await repairChange(wire.client, key(), "done", refresh);
+  expect(writes()).toHaveLength(0);
+  expect(first()).toMatchObject({ needsRead: true, row: "new", value: "done" });
+});
+
+test("the last read before an ID-less retry catches replacement during row lookup", async () => {
+  wire.handlers["notes.row_update"] = () => {
+    throw new RpcError("notes.busy");
+  };
+  await changeValue(wire.client, change, refresh);
+  wire.handlers["notes.row"] = () => {
+    wire.docs.write(noteKey(change.path), "replacement");
+    const prior = read("doing");
+    return { ...prior, row: { ...prior.row, id: null } };
+  };
+  await retryChange(wire.client, key(), refresh);
+  expect(writes()).toHaveLength(1);
+  expect(first()).toMatchObject({ value: "done", needsRead: true });
+});

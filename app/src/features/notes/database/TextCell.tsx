@@ -3,6 +3,7 @@ import { watchKeys } from "../../documents/composition";
 import type { EditorProps } from "./CellEditor";
 import { readInput } from "./cellInput";
 import s from "./database.module.css";
+import { registerCell } from "./rowChanges";
 
 type Input = HTMLTextAreaElement | HTMLInputElement;
 function grow(input: Input) {
@@ -18,7 +19,7 @@ export function TextCell(props: EditorProps) {
   const root = useRef<HTMLDivElement>(null);
   const keys = useRef<ReturnType<typeof watchKeys>>(undefined);
   const done = useRef(false);
-  const touched = useRef(false);
+  const displayed = useRef("");
   const latest = useRef(props);
   useLayoutEffect(() => {
     latest.current = props;
@@ -27,39 +28,47 @@ export function TextCell(props: EditorProps) {
     if (done.current) return;
     const typed = input.value;
     const actions = latest.current;
-    if (leaving && !touched.current) {
+    const partial = input.validity.badInput;
+    if (!partial && typed === displayed.current) {
       done.current = true;
-      actions.onCancel();
+      if (!leaving && actions.onUnchanged) actions.onUnchanged(then);
+      else actions.onCancel();
       return;
     }
-    const result = readInput(actions.field, typed);
+    const result = partial ? { problem: "날짜를 끝까지 적어 주세요." } : readInput(actions.field, typed);
     if ("problem" in result && !leaving) {
       warn(result.problem);
       return;
     }
     done.current = true;
-    if ("problem" in result) actions.onInvalid(typed);
+    if ("problem" in result) actions.onInvalid(partial ? "입력 중인 날짜" : typed);
     else actions.onSave(result.value, then);
   }, []);
   useLayoutEffect(() => {
     const input = root.current!.querySelector<Input>("textarea,input")!;
+    displayed.current = input.value;
     const watch = watchKeys(input);
     keys.current = watch;
     input.focus({ preventScroll: true });
     if (input.type !== "date") input.select();
     grow(input);
+    const unregister = registerCell(() => {
+      // Blur commits the last composed syllable before reading the native control.
+      input.blur();
+      finish(input, "stay", true);
+    });
     return () => {
+      unregister();
       watch.stop();
       // React does not bubble a blur for a detached field. StrictMode also cleans up an untouched mount.
-      if (touched.current && input.value !== initial) finish(input, "stay", true);
+      if (input.validity.badInput || input.value !== displayed.current) finish(input, "stay", true);
     };
-  }, [initial, finish]);
+  }, [finish]);
   const attrs = {
     "aria-label": label,
     "aria-invalid": !!error,
     defaultValue: initial,
     onChange: (event: React.ChangeEvent<Input>) => {
-      touched.current = true;
       grow(event.currentTarget);
       warn("");
     },

@@ -451,13 +451,16 @@ withDaemon(
     const definition = {
       version: 1,
       id: "ops",
-      fields: [{ type: "text", name: "메모", key: "memo" }],
+      fields: [
+        { type: "text", name: "메모", key: "memo" },
+        { type: "date", name: "날짜", key: "day" },
+      ],
       views: [
         {
           id: "all",
           name: "전체",
           type: "table",
-          columns: ["memo"],
+          columns: ["memo", "day"],
           filters: [],
           sort: [{ key: "title", dir: "asc" }],
         },
@@ -466,9 +469,10 @@ withDaemon(
     const file = join(folder, "ops.md");
     let source = "본문\n\n~~~devbox-db\n" + JSON.stringify(definition) + "\n~~~\n";
     writeFileSync(file, source);
-    const row = (n: number) => "---\ntitle: 점검" + String(n).padStart(2, "0") + "\ndevbox-row: ops/r" + n + "\n---\n";
+    const row = (n: number) =>
+      "---\ntitle: 점검" + String(n).padStart(2, "0") + "\ndevbox-row: ops/r" + n + "\nday: 2026-12-30\n---\n";
     for (let i = 0; i < 55; i++) writeFileSync(join(folder, "row" + i + ".md"), row(i));
-    const saved: string[] = [];
+    const saved: unknown[] = [];
     let reads = 0;
     let received = false;
     page.on("websocket", (socket) => {
@@ -482,7 +486,7 @@ withDaemon(
       socket.on("framesent", ({ payload }) => {
         if (typeof payload === "string" || payload[4] !== 0) return;
         const request = JSON.parse(new TextDecoder().decode(decodeFrame(payload).body));
-        if (request.method === "notes.row_update") saved.push(request.params.change.value);
+        if (request.method === "notes.row_update") saved.push(request.params);
       });
     });
     await page.goto(at("/notes", stack.gatewayUrl) + "&path=ops.md");
@@ -498,7 +502,8 @@ withDaemon(
       await cell.dblclick();
       const input = grid.getByRole("textbox");
       await expect(input).toBeFocused();
-      await input.evaluate((el) => {
+      const control = await input.elementHandle();
+      await control.evaluate((el) => {
         for (const name of ["compositionstart", "compositionend"])
           el.addEventListener(name, () => {
             el.setAttribute(name, String(Number(el.getAttribute(name)) + 1));
@@ -522,21 +527,62 @@ withDaemon(
         await expect.poll(() => received).toBe(true);
       }
       await expect(input).toBeFocused();
-      await ime.enter("passes");
+      const order = (["swallowed", "passes", "after"] as const)[i]!;
+      await ime.enter(order);
       if (i === 2) await expect(page.getByText("앞에 새 글", { exact: true })).toBeVisible();
-      await expect(input).toHaveValue(word);
-      const counts = await input.evaluate((el) =>
+      if (order !== "after") await expect(input).toHaveValue(word);
+      const counts = await control.evaluate((el) =>
         ["compositionstart", "compositionend"].map((name) => Number(el.getAttribute(name))),
       );
       expect(counts[0]).toBeGreaterThan(0);
       expect(counts[0]).toBe(counts[1]);
-      expect(saved).toHaveLength(i);
-      await page.keyboard.press("Enter");
-      await expect.poll(() => saved).toEqual(words.slice(0, i + 1));
+      await control.dispose();
+      if (order === "after") await expect.poll(() => saved.length).toBe(i + 1);
+      else {
+        expect(saved).toHaveLength(i);
+        await page.keyboard.press("Enter");
+      }
+      await expect.poll(() => saved.length).toBe(i + 1);
+      expect(saved[i]).toMatchObject({
+        path: "row0.md",
+        row: "r0",
+        change: { kind: "set", key: "memo", was: words[i - 1] ?? null, value: word },
+      });
       await expect(cell).toContainText(word);
       await expect(cell).not.toContainText("저장하는 중");
       expect(readFileSync(file, "utf8")).toBe(source);
+      if (order === "after") {
+        await cell.focus();
+        await page.keyboard.press("Enter");
+        await expect(input).toHaveValue(word);
+        await input.press("Escape");
+        expect(saved).toHaveLength(i + 1);
+      }
+      const memo = readFileSync(join(folder, "row0.md"), "utf8").match(/^memo: ["']?([^"'\n]+)["']?$/m);
+      expect(memo?.[1]).toBe(word);
     }
+    const dateCell = grid.getByRole("row").filter({ hasText: "점검00" }).getByRole("gridcell").nth(2);
+    await dateCell.dblclick();
+    const date = grid.locator('input[type="date"]');
+    await expect(date).toHaveValue("2026-12-30");
+    await date.press("Backspace");
+    expect(await date.evaluate((el) => (el as HTMLInputElement).validity.badInput)).toBe(true);
+    await date.press("Enter");
+    await expect(date).toBeFocused();
+    await expect(grid.getByRole("alert")).toBeVisible();
+    expect(saved).toHaveLength(3);
+    await date.press("Escape");
+    await dateCell.dblclick();
+    await date.fill("");
+    await date.press("Enter");
+    await expect.poll(() => saved.length).toBe(4);
+    expect(saved[3]).toMatchObject({
+      path: "row0.md",
+      row: "r0",
+      change: { kind: "set", key: "day", was: "2026-12-30", value: null },
+    });
+    await expect(dateCell).not.toContainText("저장하는 중");
+    expect(readFileSync(join(folder, "row0.md"), "utf8")).toMatch(/^day: *$/m);
     await page.getByRole("button", { name: "원문", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "노트 편집기" })).toContainText("앞에 새 글");
     expect(readFileSync(file, "utf8")).toBe(source);

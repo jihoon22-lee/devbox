@@ -6,6 +6,7 @@ import { visibleTrustText as visible } from "../../projects/visibleTrustText";
 import type { EditorProps } from "./CellEditor";
 import { sameValue } from "./cellInput";
 import s from "./database.module.css";
+import { registerCell } from "./rowChanges";
 
 interface Props {
   label: string;
@@ -21,6 +22,7 @@ export function OptionList({ label, field, value, at, onChoose, onClose, editor 
   const id = useId();
   const [query, search] = useState("");
   const multi = field.type === "multi";
+  const editing = !!editor;
   const [initial] = useState(() => (Array.isArray(editor?.value) ? editor.value : value ? [value] : []));
   const [selected, select] = useState(initial);
   const choices = field.options ?? [];
@@ -85,16 +87,19 @@ export function OptionList({ label, field, value, at, onChoose, onClose, editor 
     if (active) document.getElementById(active)?.scrollIntoView?.({ block: "nearest" });
   }, [active]);
   useLayoutEffect(() => {
+    const leave = () => finish(multi && !sameValue(initial, draft.current) ? "stay" : "cancel");
+    const unregister = editing ? registerCell(leave) : undefined;
     const outside = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node) && !watch.current?.composing())
         finish(multi && !sameValue(initial, draft.current) ? "stay" : "cancel");
     };
     document.addEventListener("pointerdown", outside, true);
     return () => {
+      unregister?.();
       document.removeEventListener("pointerdown", outside, true);
       if (multi && !sameValue(initial, draft.current)) finish("stay");
     };
-  }, [multi, initial, finish]);
+  }, [multi, initial, finish, editing]);
   return createPortal(
     <div
       className={s.options}

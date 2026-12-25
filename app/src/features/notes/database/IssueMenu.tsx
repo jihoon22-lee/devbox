@@ -1,11 +1,11 @@
 import { useState } from "react";
 import type { RpcClient } from "../../../rpc/client";
 import type { Cell, Field, Row } from "../../../rpc/gen/rpc";
-import { Button, ConfirmDialog, Dialog } from "../../../ui";
+import { Button, ConfirmDialog, Dialog, useToasts } from "../../../ui";
 import { useDocuments } from "../../documents/store";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
 import { noteKey } from "../notePaths";
-import { requestPlace } from "../notePlace";
+import { forgetPlace, requestPlace } from "../notePlace";
 import { useNoteViews } from "../noteViews";
 import { valueName } from "./rowChanges";
 import { cellReason, rowReason } from "./texts";
@@ -31,22 +31,25 @@ async function openSource({ client, row, field, cell, onOpen }: Props) {
     (await client.call("documents.read", { key }).catch(() => null))?.text ??
     "";
   const lines = text.split("\n");
-  const property = problem ? "devbox-row" : field?.key;
-  const index =
-    problem?.kind === "twice"
-      ? problem.second - 1
-      : cell?.issue?.kind === "unread"
-        ? cell.issue.line - 1
-        : lines.findIndex(
-            (line) =>
-              line
-                .split(":", 1)[0]
-                ?.trim()
-                .replace(/^['"]|['"]$/g, "") === property,
-          );
-  const at = lines.slice(0, Math.max(0, index)).reduce((n, line) => n + line.length + 1, 0);
+  const property = problem?.kind === "twice" ? problem.key : problem ? "devbox-row" : field?.key;
+  const end = lines.findIndex((line, i) => i > 0 && line.trimEnd() === "---");
+  const atProperty = (line: string) =>
+    property !== undefined &&
+    line
+      .match(/^(?:"([^"]+)"|'([^']+)'|([^:\s]+))\s*:/)
+      ?.slice(1)
+      .includes(property);
+  const suggested =
+    problem?.kind === "twice" ? problem.second : cell?.issue?.kind === "unread" ? cell.issue.line : undefined;
+  const index = suggested ? suggested - 1 : lines.slice(0, Math.max(0, end)).findIndex((line) => !!atProperty(line));
   useNoteViews.getState().choose(path, "source");
-  requestPlace(path, { at });
+  if (lines[0]?.trimEnd() === "---" && index > 0 && index < end && atProperty(lines[index]!)) {
+    const at = lines.slice(0, index).reduce((n, line) => n + line.length + 1, 0);
+    requestPlace(path, { at });
+  } else {
+    forgetPlace(path);
+    useToasts.getState().push({ tone: "warn", title: "속성이 적힌 줄을 찾지 못했습니다. 원문을 확인해 주세요." });
+  }
   onOpen(path);
 }
 
