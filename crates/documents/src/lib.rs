@@ -15,6 +15,7 @@ mod journal;
 mod lease;
 mod ledger;
 mod model;
+mod note_edit;
 mod policy_scope;
 mod rename;
 mod scope;

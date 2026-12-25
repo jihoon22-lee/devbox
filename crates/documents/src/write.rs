@@ -63,10 +63,18 @@ pub(crate) fn write_checked(
         // The output limit can be much smaller than the file being shortened.
         Contents::Text { .. } => crate::CODE_LIMIT,
     };
-    let current = sys::read_at(&r.dir, &r.name, read_limit).map_err(sys_fail)?;
+    // An exclusive create needs only an existence check. RENAME_NOREPLACE
+    // arbitrates a race after resolution, without opening the other entry.
+    let current = match (expect, &base) {
+        (Expect::Absent, _) if r.kind.is_some() => return Err(DocumentsError::Exists.into()),
+        (Expect::Absent, _) => None,
+        (Expect::Present, Some(base)) => {
+            base.read(&r.dir, &r.name, read_limit).map_err(sys_fail)?
+        }
+        (Expect::Present, None) => sys::read_at(&r.dir, &r.name, read_limit).map_err(sys_fail)?,
+    };
     let base = match (expect, current.as_ref()) {
-        (Expect::Absent, Some(_)) => return Err(DocumentsError::Exists.into()),
-        (Expect::Absent, None) => None,
+        (Expect::Absent, _) => None,
         (Expect::Present, None) => return Err(DocumentsError::Conflict { rev: None }.into()),
         (Expect::Present, Some(cur)) => match base {
             Some(base) if base.matches(&cur.rev) => Some(base),

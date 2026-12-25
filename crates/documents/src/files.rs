@@ -21,6 +21,18 @@ pub struct EditState {
 impl DocumentsService {
     /// Checks the exact holder's save encoding before a domain asks it to change its buffer.
     pub async fn validate_note_rewrite(&self, key: &DocKey, lease_id: &str, text: &str) -> R<()> {
+        self.encoded_note_rewrite(key, lease_id, text)
+            .await
+            .map(drop)
+    }
+
+    /// Bytes the current lease would save, including the file's own line endings.
+    pub async fn encoded_note_rewrite(
+        &self,
+        key: &DocKey,
+        lease_id: &str,
+        text: &str,
+    ) -> R<(Vec<u8>, Option<DiskRev>)> {
         let _namespace = self.s.namespace.read().await;
         let (lease, _guard) = self.lock_lease(lease_id).await?;
         if lease.key != *key || lease.kind != DocKind::Note {
@@ -33,19 +45,19 @@ impl DocumentsService {
         blocking(move || {
             let current = match located {
                 Located::At(r) if r.key == lease.key => {
-                    sys::read_at(&r.dir, &r.name, crate::NOTE_LIMIT).map_err(sys_fail)?
+                    sys::read_note_at(&r.dir, &r.name).map_err(sys_fail)?
                 }
                 Located::Missing(k) if k == lease.key => None,
                 _ => return Err(DocumentsError::Conflict { rev: None }.into()),
             };
-            encode_checked(
+            let bytes = encode_checked(
                 &text,
                 crate::NOTE_LIMIT,
                 Some((lease.eol, lease.bom)),
                 current.as_ref(),
                 max_wire,
             )?;
-            Ok(())
+            Ok((bytes, current.map(|file| file.rev)))
         })
         .await
     }
@@ -241,6 +253,22 @@ impl DocumentsService {
             Located::At(r) => r.key,
             Located::Missing(k) => k,
         };
+        self.state_at(key).await
+    }
+
+    /// Never consult the journal of a file reached through an alias.
+    pub async fn exact_note_state(&self, key: &DocKey) -> R<EditState> {
+        let _namespace = self.s.namespace.read().await;
+        let located = self.locate(key.clone(), false, true).await?;
+        match located {
+            Located::At(r) if r.key == *key && r.kind != Some(FileType::Symlink) => {}
+            Located::Missing(k) if k == *key => {}
+            _ => return Err(DocumentsError::OutOfScope.into()),
+        }
+        self.state_at(key.clone()).await
+    }
+
+    async fn state_at(&self, key: DocKey) -> R<EditState> {
         let lease_id = self.s.leases.holder(&key);
         let s = self.s.clone();
         let journal = blocking(move || s.journals.load(&key).internal("read document journal"))

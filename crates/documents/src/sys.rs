@@ -19,6 +19,8 @@ const BOM: &[u8] = b"\xEF\xBB\xBF";
 /// Display never includes a path or document text.
 #[derive(Debug, thiserror::Error)]
 pub enum SysError {
+    #[error("note too large")]
+    NoteTooLarge,
     #[error("document changed on disk")]
     Conflict(Option<DiskRev>),
     #[error("target already exists")]
@@ -86,6 +88,20 @@ pub(crate) fn rev_of(hash: String, size: u64, stat: &Stat) -> DiskRev {
 
 /// Reads a regular file without following a final symlink. `Ok(None)` = absent.
 pub fn read_at(dir: &OwnedFd, name: &str, limit: u64) -> Result<Option<DiskFile>, SysError> {
+    read_file(dir, name, limit, false)
+}
+
+/// Notes refuse an unverified, oversized revision instead of hashing to EOF.
+pub(crate) fn read_note_at(dir: &OwnedFd, name: &str) -> Result<Option<DiskFile>, SysError> {
+    read_file(dir, name, crate::NOTE_LIMIT, true)
+}
+
+fn read_file(
+    dir: &OwnedFd,
+    name: &str,
+    limit: u64,
+    bounded: bool,
+) -> Result<Option<DiskFile>, SysError> {
     let flags =
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY;
     let fd = match openat(dir, name, flags, Mode::empty()) {
@@ -101,12 +117,20 @@ pub fn read_at(dir: &OwnedFd, name: &str, limit: u64) -> Result<Option<DiskFile>
     let (mut hasher, mut kept, mut total) = (Sha256::new(), Vec::new(), 0_u64);
     let mut buf = vec![0_u8; 64 * 1024];
     loop {
-        let n = file.read(&mut buf)?;
+        let take = if bounded {
+            (limit + 1 - total).min(buf.len() as u64) as usize
+        } else {
+            buf.len()
+        };
+        let n = file.read(&mut buf[..take])?;
         if n == 0 {
             break;
         }
         hasher.update(&buf[..n]);
         total += n as u64;
+        if bounded && total > limit {
+            return Err(SysError::NoteTooLarge);
+        }
         if total <= limit {
             kept.extend_from_slice(&buf[..n]);
         } else if !kept.is_empty() {
@@ -197,17 +221,31 @@ pub struct Probe<'a> {
 pub(crate) enum WriteBase {
     Content(DiskRev),
     Selected(DiskRev),
+    Note(DiskRev),
 }
 impl WriteBase {
+    pub(crate) fn read(
+        &self,
+        dir: &OwnedFd,
+        name: &str,
+        limit: u64,
+    ) -> Result<Option<DiskFile>, SysError> {
+        match self {
+            Self::Note(_) => read_note_at(dir, name),
+            _ => read_at(dir, name, limit),
+        }
+    }
     pub(crate) fn matches(&self, observed: &DiskRev) -> bool {
         match self {
-            Self::Content(base) => base.same_content(observed),
+            Self::Content(base) | Self::Note(base) => base.same_content(observed),
             Self::Selected(base) => base.ino == observed.ino && base.same_content(observed),
         }
     }
     fn removable_after_undo(&self, staged: &DiskRev, returned: &DiskRev) -> bool {
         match self {
-            Self::Content(base) => returned.hash == staged.hash || returned.same_content(base),
+            Self::Content(base) | Self::Note(base) => {
+                returned.hash == staged.hash || returned.same_content(base)
+            }
             Self::Selected(_) => returned.ino == staged.ino && returned.same_content(staged),
         }
     }
@@ -293,7 +331,7 @@ pub fn atomic_replace(
         if let Some(hook) = probe.after_exchange {
             hook(dir_path, &tmp);
         }
-        if matches!(read_at(dir, &tmp, 0), Ok(Some(f)) if base.matches(&f.rev)) {
+        if matches!(base.read(dir, &tmp, 0), Ok(Some(f)) if base.matches(&f.rev)) {
             unlinkat(dir, tmp.as_str(), AtFlags::empty())?;
         } else {
             // An external write raced the check (or could not be verified): undo.
@@ -302,7 +340,7 @@ pub fn atomic_replace(
                 hook(dir_path, &tmp);
             }
             let kept = if undone
-                && matches!(read_at(dir, &tmp, 0), Ok(Some(f)) if base.removable_after_undo(&rev, &f.rev))
+                && matches!(base.read(dir, &tmp, 0), Ok(Some(f)) if base.removable_after_undo(&rev, &f.rev))
             {
                 unlinkat(dir, tmp.as_str(), AtFlags::empty()).map_err(SysError::from)
             } else {
@@ -311,7 +349,7 @@ pub fn atomic_replace(
             let _ = fsync(dir);
             kept?;
             ledger.remove(entry)?;
-            let now = read_at(dir, name, 0).ok().flatten().map(|f| f.rev);
+            let now = base.read(dir, name, 0).ok().flatten().map(|f| f.rev);
             return Err(SysError::Conflict(now));
         }
     }

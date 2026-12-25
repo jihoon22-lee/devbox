@@ -159,17 +159,26 @@ impl WriteScope {
     }
     /// Resolves a document, following a final symlink whose target stays in scope.
     pub fn resolve(&self, key: &DocKey, create: bool) -> Result<Resolved, ScopeError> {
-        self.resolve_with(key, create, true)
+        self.resolve_with(key, create, true, false)
     }
     /// Resolves the entry itself (a final symlink is moved, not followed).
     pub fn resolve_entry(&self, key: &DocKey, create: bool) -> Result<Resolved, ScopeError> {
-        self.resolve_with(key, create, false)
+        self.resolve_with(key, create, false, false)
     }
+    /// Like resolve_entry, with no redirect through a parent even when creating folders.
+    pub(crate) fn resolve_exact(&self, key: &DocKey, create: bool) -> Result<Resolved, ScopeError> {
+        if is_internal(&key.path) {
+            return Err(ScopeError::OutOfScope);
+        }
+        self.resolve_with(key, create, false, true)
+    }
+
     fn resolve_with(
         &self,
         key: &DocKey,
         create: bool,
         follow: bool,
+        exact: bool,
     ) -> Result<Resolved, ScopeError> {
         validate(key)?;
         let root = self.root(&key.root).ok_or(ScopeError::OutOfScope)?;
@@ -183,6 +192,9 @@ impl WriteScope {
                 path.push('/');
             }
             path.push_str(&name);
+            if exact && (key.root != id || key.path != path) {
+                return Err(ScopeError::OutOfScope);
+            }
             let key = DocKey { root: id, path };
             let dir = match open_chain(&root, &parents, create) {
                 Err(ScopeError::NoFolder) => return Err(ScopeError::Missing(key)),

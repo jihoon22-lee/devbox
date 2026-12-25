@@ -492,3 +492,27 @@ async fn can_write_tries_the_nearest_folder_and_leaves_nothing_there() -> T {
     assert!(above.map_err(|e| format!("{e:?}"))?);
     Ok(())
 }
+
+#[tokio::test]
+async fn exact_note_bounds_initial_read_and_cas_recheck() -> T {
+    let fx = Fx::new();
+    let key = key("a.md");
+    fx.write("a.md", "base");
+    let (disk, _) = fx.svc.read_exact_note(&key).await.expect("read");
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .open(fx.vault.join("a.md"))?;
+    file.set_len(NOTE_LIMIT * 8)?;
+    let large = DocumentsError::TooLarge { limit: NOTE_LIMIT };
+    assert_eq!(domain(fx.svc.read_exact_note(&key).await), large);
+    assert_eq!(
+        domain(fx.svc.write_exact_note(&key, disk.rev, "next").await),
+        large
+    );
+    assert_eq!(
+        domain(fx.svc.write_exact_note(&key, None, "new").await),
+        DocumentsError::Exists
+    );
+    assert_eq!(file.metadata()?.len(), NOTE_LIMIT * 8);
+    Ok(())
+}

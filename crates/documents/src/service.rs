@@ -101,6 +101,10 @@ pub(crate) fn scope_fail(e: ScopeError) -> Fail<DocumentsError> {
 pub(crate) fn sys_fail(e: SysError) -> Fail<DocumentsError> {
     match e {
         SysError::Conflict(rev) => DocumentsError::Conflict { rev }.into(),
+        SysError::NoteTooLarge => DocumentsError::TooLarge {
+            limit: crate::NOTE_LIMIT,
+        }
+        .into(),
         SysError::Exists => DocumentsError::Exists.into(),
         SysError::NotFound => DocumentsError::NotFound.into(),
         SysError::Unsupported => DocumentsError::Unsupported.into(),
