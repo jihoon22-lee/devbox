@@ -51,7 +51,7 @@ export const workFolderRequired = (d: unknown) => ({
 /** A conversation asked of a tool that only runs in a terminal. */
 export const chatUnsupported = (d: unknown) => ({
   title: `${toolLabel(d)}는 대화로 시작할 수 없습니다`,
-  action: "터미널로 시작하세요.",
+  action: "새 작업은 [터미널]로 시작하세요. 기존 대화에서는 주 창의 [여기서 터미널 열기]를 누르세요.",
 });
 /** A first instruction devbox would paste into the tool, which the tool would run as a command. */
 export const firstInstructionCommand = (d: unknown) => ({

@@ -176,6 +176,7 @@ fn the_tool_says_how_it_is_run_and_set() {
         tool.trust_files(&place).expect("look"),
         TrustFiles {
             ask_each_time: false,
+            unresolved: Vec::new(),
             files: vec![],
             without: true,
             note: None
@@ -186,6 +187,7 @@ fn the_tool_says_how_it_is_run_and_set() {
     std::fs::write(&config, "{}").expect("write");
     let mut found = TrustFiles {
         ask_each_time: false,
+        unresolved: Vec::new(),
         files: vec![config],
         without: true,
         note: None,

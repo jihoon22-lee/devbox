@@ -238,6 +238,9 @@ impl Actor {
             if std::mem::take(&mut self.reopen_wanted) && !stop.is_cancelled() {
                 self.open_for_setting().await;
             }
+            // A one-time answer may cross only the immediate dispatch above. A cancelled
+            // or deferred opening must not lend it to a later request.
+            self.once = None;
             let rests_at = self.rests_at();
             let Some(link) = &mut self.link else {
                 let at = self.watch.as_ref().map(|watch| match watch {

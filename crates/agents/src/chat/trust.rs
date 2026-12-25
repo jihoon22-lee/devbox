@@ -171,8 +171,14 @@ impl Found {
     }
 
     fn digest(&self, tool: &str) -> Result<String> {
-        let shown = serde_json::to_vec(&(tool, &self.owner, &self.id, &self.names))
-            .internal("encode settings files")?;
+        let folder = (tool, &self.owner, &self.id, &self.names);
+        // Unresolved words have their own identity, independent of the prospective work folder.
+        let shown = if self.files.unresolved.is_empty() {
+            serde_json::to_vec(&folder)
+        } else {
+            serde_json::to_vec(&(folder, &self.files.unresolved))
+        }
+        .internal("encode settings files")?;
         Ok(format!("{:x}", Sha256::digest(shown)))
     }
 
@@ -187,10 +193,12 @@ impl Found {
     }
 
     fn question(self, digest: String) -> AskTrust {
+        let count = self.files.unresolved.len() + self.names.len();
+        let listed = self.files.unresolved.iter().chain(&self.names);
         AskTrust {
             folder: visible(&self.owner),
-            more: u32::try_from(self.names.len().saturating_sub(NAMED)).unwrap_or(u32::MAX),
-            files: self.names.iter().take(NAMED).map(|n| visible(n)).collect(),
+            more: u32::try_from(count.saturating_sub(NAMED)).unwrap_or(u32::MAX),
+            files: listed.take(NAMED).map(|n| visible(n)).collect(),
             digest,
             without: self.files.without,
             note: self.files.note,
@@ -272,7 +280,7 @@ impl AgentsService {
         let name = tool_name(open.family);
         let mut given = None;
         let mut once = None;
-        let settings = if found.names.is_empty() {
+        let settings = if found.names.is_empty() && found.files.unresolved.is_empty() {
             FolderSettings::NotAsked
         } else {
             let digest = found.digest(&name)?;
@@ -362,6 +370,13 @@ impl AgentsService {
         last: bool,
     ) -> Result<Trust> {
         let (profile, family) = self.chat_profile(task)?;
+        // A changed profile must not cost the user a running conversation.
+        if super::launch::ends_elsewhere(family, &profile.command) {
+            return Err(AgentsError::ChatUnsupported {
+                tool: profile.label,
+            }
+            .into());
+        }
         let owner = match task.location {
             TaskLocation::Managed => self.work_root().await?,
             TaskLocation::Worktree => {

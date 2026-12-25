@@ -310,14 +310,15 @@ fn a_command_that_is_not_plain_is_asked_about() {
         assert!(!trust.without, "{command}");
         let from = command.find("--settings").or_else(|| command.find("--mcp"));
         let written = &command[from.expect("an option")..];
-        assert_eq!(listed(&root, &trust), [format!("w/{written}")], "{command}");
+        assert!(trust.files.is_empty());
+        assert_eq!(trust.unresolved, [written], "{command}");
     }
     // One entry for each option, also for one that stands before the tool.
     let command = "X=--plugin-dir claude --settings b";
     let trust = look(&root, "w", command).expect("readable");
     assert_eq!(
-        listed(&root, &trust),
-        ["w/--plugin-dir claude --settings b", "w/--settings b"]
+        trust.unresolved,
+        ["--settings b", "--plugin-dir claude --settings b"]
     );
 }
 
@@ -329,6 +330,9 @@ fn a_long_value_in_the_command_is_cut() {
     let shown = |command: &str| {
         let trust = look(&root, "w", command).expect("readable");
         assert!(!trust.without, "{command}");
+        if let [word] = &trust.unresolved[..] {
+            return word.clone();
+        }
         let [shown] = &listed(&root, &trust)[..] else {
             panic!("{command}");
         };
@@ -338,7 +342,7 @@ fn a_long_value_in_the_command_is_cut() {
     assert_eq!(start.chars().count(), 80);
     for option in ["--settings ", "--settings=", "--mcp-config  "] {
         let whole = shown(&format!("claude {option}{start}"));
-        assert_eq!(whole, format!("w/{option}{start}"));
+        assert_eq!(whole, format!("{option}{start}"));
         let cut = |key: &str| shown(&format!("claude {option}{start}: \"{key}\"}}'"));
         let one = cut("key-1");
         let option = option.trim_end_matches([' ', '=']);

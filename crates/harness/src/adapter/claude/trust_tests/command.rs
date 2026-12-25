@@ -107,7 +107,7 @@ fn a_folder_the_command_adds_is_asked_about() {
         (
             "claude --add-dir \"$X\"",
             false,
-            vec!["w/--add-dir \"$X\"".into()],
+            vec!["--add-dir \"$X\"".into()],
         ),
     ];
     for (command, without, listed) in rows {
@@ -117,7 +117,11 @@ fn a_folder_the_command_adds_is_asked_about() {
             let file = file.strip_prefix(&root).unwrap_or(file);
             file.to_str().expect("UTF-8").to_owned()
         });
-        assert_eq!(named.collect::<Vec<_>>(), listed, "{command}");
+        assert_eq!(
+            named.chain(trust.unresolved).collect::<Vec<_>>(),
+            listed,
+            "{command}"
+        );
     }
     // What it says of the other options stays.
     let trust = look(&root, "w", None, "claude --add-dir sub --settings=own.json");
@@ -202,11 +206,13 @@ fn plugins_of_an_added_folder_cannot_be_left_out() {
 fn literal_added_folders_are_searched_by_their_real_name() {
     let (_keep, root) = root();
     fs::create_dir_all(root.join("w")).expect("folder");
+    fs::create_dir_all(root.join("home")).expect("home");
     let file = "공유 폴더/.claude/settings.json";
     write(&root, file, PLUGINS);
     for command in [
         "claude  --add-dir   '../공유 폴더'",
         "claude --agents '{}' --add-dir '../공유 폴더'",
+        r#"nice -n 5 claude --add-dir "$HOME/../공유 폴더""#,
         r#"claude --add-dir="../공유 폴더""#,
         r#"claude --add-dir ../공유\ 폴더"#,
         r#"env A=1 claude --add"-dir" ../공유\ 폴더"#,

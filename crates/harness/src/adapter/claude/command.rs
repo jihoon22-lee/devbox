@@ -29,7 +29,7 @@ const MAX_SHOWN: usize = 80;
 pub(super) struct Named {
     /// The command names something that `--setting-sources user` may not leave out.
     pub(super) any: bool,
-    pub(super) unresolved: bool,
+    pub(super) unresolved: Vec<String>,
     /// What to show the user as it is.
     pub(super) there: Vec<PathBuf>,
     /// The folders it adds, wherever they are.
@@ -52,17 +52,15 @@ pub(super) fn named(place: &Place<'_>) -> io::Result<Named> {
                     continue;
                 }
                 named.any = true;
-                named.unresolved = true;
-                named.there.push(place.folder.join(cut(option, written)));
+                named.unresolved.push(cut(option, written));
             }
         }
         if !named.any && parsed.as_ref().is_some_and(|line| line.unresolved) {
             named.any = true;
-            named.unresolved = true;
-            named.there.push(place.folder.join(format!(
+            named.unresolved.push(format!(
                 "설정 경로 ({})",
                 &sha256_hex(place.command.as_bytes())[..16]
-            )));
+            ));
         }
         return Ok(named);
     };

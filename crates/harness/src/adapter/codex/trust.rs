@@ -40,6 +40,7 @@ pub(super) fn files(place: &Place<'_>) -> io::Result<TrustFiles> {
     }
     Ok(TrustFiles {
         ask_each_time: false,
+        unresolved: Vec::new(),
         files: found.into_iter().collect(),
         without: true,
         note: None,

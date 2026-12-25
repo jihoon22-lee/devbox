@@ -1,6 +1,7 @@
 //! Conversation admission and consent across changes to the working folder or generation.
 
 use super::*;
+use support::settings::{configure, conversation, conversation_when, lift, set, settled};
 
 fn profile(claude: &mut Claude, command: &str) {
     let config = format!(
@@ -39,4 +40,78 @@ async fn a_relative_path_never_launches_the_project_program() {
     assert_eq!(code, "agents.chat_unsupported");
     assert_eq!(answer["state"], "terminal");
     assert!(claude.starts().is_empty());
+}
+
+const UNRESOLVED: &str = r#"claude --add-dir="./$MORE""#;
+
+#[tokio::test]
+async fn a_managed_start_needs_just_one_answer_for_the_unresolved_word() {
+    let mut claude = Claude::new();
+    profile(&mut claude, UNRESOLVED);
+    let client = claude.chat.daemon.client().await;
+    let mut request = claude.request("hi");
+    request["target"] = json!({"kind":"managed","projectId":null});
+    let first = asked(&client, "agents.start", request.clone()).await;
+    let id = start(&client, with(&request, &first, "use")).await;
+    let task = task_when(&client, &id, |task| {
+        matches!(task["state"].as_str(), Some("idle" | "failed"))
+    })
+    .await;
+    assert_eq!(
+        task["state"],
+        "idle",
+        "{:?}",
+        claude.chat.record().await["failure"]
+    );
+    kill_hosts(&claude).await;
+    off(&client, &id).await;
+    let next = asked(&client, "agents.reopen", reopening(&id, 1)).await;
+    assert_eq!(first["files"], next["files"]);
+    assert_eq!(first["digest"], next["digest"]);
+    assert_eq!(claude.starts().len(), 1);
+}
+
+#[tokio::test]
+async fn continuing_a_waiting_permission_uses_its_one_time_answer() {
+    let mut claude = Claude::new();
+    profile(&mut claude, UNRESOLVED);
+    let client = claude.chat.daemon.client().await;
+    let mut request = claude.request("slow: 180 go");
+    request["settings"] = json!({"permission":"plan"});
+    let id = start_with(&client, &request, "use").await;
+    turn_open(&claude.chat).await;
+    submit(&client, &id, "A", "queue").await;
+    configure(
+        &client,
+        &id,
+        set("permission", Value::Null),
+        json!({"widen":true}),
+    )
+    .await;
+    lift(&claude.chat.folder.join("go"));
+    conversation_when(&client, &id, |read| read["queue"]["paused"] == "trust").await;
+    let resume = json!({"id":id,"generation":1,"change":{"type":"resume"}});
+    let first = asked(&client, "agents.queue", resume.clone()).await;
+    put(&claude.chat.folder, ".claude/settings.json");
+    let question = asked(&client, "agents.queue", with(&resume, &first, "use")).await;
+    assert_ne!(question["digest"], first["digest"]);
+    assert_eq!(claude.starts().len(), 1);
+    call(&client, "agents.queue", with(&resume, &question, "use")).await;
+    let read = conversation_when(&client, &id, |read| {
+        read["generation"] == 2 || read["queue"]["paused"] == "trust"
+    })
+    .await;
+    assert_eq!(read["generation"], 2, "{:?}", read["pending"]);
+    claude
+        .chat
+        .rows_when(|rows| rows.contains(&"A:accepted".to_owned()))
+        .await;
+    let read = conversation(&client, &id).await;
+    assert!(settled(&read), "{read}");
+    assert_eq!(claude.told(), ["slow: 180 go", "A"]);
+    assert_eq!(claude.starts().len(), 2);
+    state(&client, &id, "idle").await;
+    let again = json!({"id":id,"generation":2,"askAgain":true});
+    asked(&client, "agents.reopen", again).await;
+    assert_eq!(claude.starts().len(), 2);
 }

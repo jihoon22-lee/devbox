@@ -98,14 +98,15 @@ pub(super) fn files_within(place: &Place<'_>, max_entries: usize) -> io::Result<
         without &= search.added(folder);
     }
     let guide = (without && !search.found.is_empty()).then_some(NO_GUIDE);
-    let unclear = named
-        .unresolved
+    let ask_each_time = !named.unresolved.is_empty();
+    let unclear = ask_each_time
         .then_some("명령에 적은 파일이나 폴더의 설정을 확인할 수 없어 대화를 열 때마다 묻습니다.");
     let note: Vec<&str> = scheduled.into_iter().chain(guide).chain(unclear).collect();
     Ok(TrustFiles {
         files: search.found.into_iter().collect(),
         without,
-        ask_each_time: named.unresolved,
+        ask_each_time,
+        unresolved: named.unresolved,
         note: (!note.is_empty()).then(|| note.join(" ")),
     })
 }

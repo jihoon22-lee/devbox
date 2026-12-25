@@ -384,8 +384,9 @@ async fn a_command_whose_end_is_not_the_tools_starts_nothing() {
     let client = claude.chat.daemon.client().await;
     let id = start(&client, claude.request("hi")).await;
     state(&client, &id, "idle").await;
-    kill_hosts(&claude).await;
-    off(&client, &id).await;
+    let hosts = claude.chat.hosts();
+    assert_eq!(hosts.len(), 1);
+    let history = claude.history();
     drop(client);
     claude.chat.terminate(PATIENCE).await;
     let chained = |id: &str, hooks: &str| {
@@ -403,24 +404,37 @@ async fn a_command_whose_end_is_not_the_tools_starts_nothing() {
     claude.chat.relaunch();
     let client = claude.chat.daemon.client().await;
 
-    let said =
+    let reason =
         "명령이 도구로 끝나는지, 작업 폴더에서 실행되는지 확인할 수 없습니다. [터미널]에서 여세요.";
     for profile in ["claude", "other"] {
         let answer = call(&client, "agents.capabilities", json!({"profile":profile})).await;
-        assert_eq!(answer, json!({"state":"terminal","message":said}));
+        assert_eq!(answer, json!({"state":"terminal","message":reason}));
     }
     let (code, _) = refused(&client, "agents.start", claude.request("hi")).await;
     assert_eq!(code, "agents.chat_unsupported");
     let tasks = call(&client, "agents.list", json!({})).await;
     assert_eq!(tasks["items"].as_array().expect("tasks").len(), 1);
 
-    reopen(&client, &id, 1).await;
-    task_when(&client, &id, |task| {
-        task["chat"]["generation"] == 2 && task["state"] == "failed"
-    })
-    .await;
-    let failure = claude.chat.record().await["failure"].clone();
-    assert_eq!(failure, json!({"type":"start","text":said}));
+    on_again(&client, &id, 1).await;
+    for has_settings in [false, true] {
+        if has_settings {
+            put(&claude.chat.folder, ".claude/settings.json");
+        }
+        let change = json!({"id":id, "generation":1, "askAgain":true});
+        let (code, _) = refused(&client, "agents.reopen", change).await;
+        assert_eq!(code, "agents.chat_unsupported");
+    }
+    let change = support::settings::set("permission", json!("bypassPermissions"));
+    let params =
+        support::settings::configuration(&client, &id, change, json!({"widen":true})).await;
+    let (code, _) = refused(&client, "agents.configure", params).await;
+    assert_eq!(code, "agents.chat_unsupported");
+    assert_eq!(claude.chat.hosts(), hosts);
+    let now = get(&client, &id).await;
+    assert_eq!(now["chat"]["generation"], 1);
+    assert_eq!(now["chat"]["process"], "on");
+    assert_eq!(claude.history(), history);
+    assert_eq!(said(&client, &id).await, exchange("hi", "echo: hi"));
     assert_eq!(claude.starts().len(), 1);
 }
 
