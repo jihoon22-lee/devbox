@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { RpcClient } from "../../rpc/client";
 import type { DocKey, DocPolicy, TextEdit } from "../../rpc/gen/rpc";
+import { type DocumentEditor, updateDocument } from "./diskReload";
 import { deletedEdit, pendingJournal } from "./drafts";
 import {
   browserTimers,
@@ -11,12 +12,11 @@ import {
   type SavedDocument,
   type Timers,
 } from "./effects";
-import { type CloseChoice, closedDoc, type Doc, type DocEvent, type Draft, reduce, sameRev } from "./machine";
+import { type CloseChoice, closedDoc, type Doc, type DocEvent, type Draft, sameRev } from "./machine";
 import { indexedDbJournal, keyId, type OfflineJournal } from "./offlineJournal";
 import { windowId } from "./windowId";
 
 export type DocumentsClient = Pick<RpcClient, "state" | "call" | "subscribe" | "onState">;
-type ApplyText = (id: string, text: string, edits?: readonly TextEdit[]) => void;
 export interface DocumentsDeps {
   journal?: OfflineJournal;
   windowId?: string;
@@ -127,7 +127,7 @@ export interface DocumentsStore {
   discard(key: DocKey): void;
   take(key: DocKey): void;
   /** An editor that owns per-document `EditorState`s receives undoable text replacements here. */
-  registerEditor(apply: ApplyText): () => void;
+  registerEditor(editor: DocumentEditor): () => void;
   /** Actual save ACK, carrying the exact submitted sequence and text. */
   subscribeSaved(listener: (ack: SavedDocument) => void): () => void;
   /** Resolves once no effect is running (tests and shutdown). */
@@ -149,7 +149,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
   // Rolling back a window close must not revive a handoff from before it started.
   let closeRound = 0;
   const savedListeners = new Set<(ack: SavedDocument) => void>();
-  const editors = new Set<ApplyText>();
+  const editors = new Set<DocumentEditor>();
   const releasing = new Map<string, { leaseId: string }>();
 
   const unlocked = (id: string) => {
@@ -170,7 +170,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
     // The displayed read-only base can match the notification while differing
     // from the incoming claim. Compare this refresh with the offered bytes.
     const receiving = event.type === "external" && doc.state === "ReadOnly" && runner?.receivingHandoff(id);
-    const step = reduce(doc, receiving ? { type: "resync" } : event);
+    const step = updateDocument(doc, receiving ? { type: "resync" } : event, editors, get);
     let closingDocs = get().closingDocs;
     if (lock === "reclaiming" || lock === "claimFailed") {
       // The runner already filters stale claims, including replies after moves and disconnects.
@@ -458,7 +458,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
           }
         },
         applyText: (id, text) => {
-          for (const apply of editors) apply(id, text);
+          for (const editor of editors) editor.apply(id, text);
         },
       });
       runner = own;
@@ -572,7 +572,7 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
       if (!doc) return;
       dispatch(doc.id, { type: "edit", text, rewrite: true });
       if (get().docs[doc.id]?.text !== text) return;
-      for (const apply of editors) apply(doc.id, text, edits);
+      for (const editor of editors) editor.apply(doc.id, text, edits);
     },
     save: (key) => byKey(key, { type: "save" }),
     close: (key, choice) => byKey(key, { type: "close", choice }),
@@ -580,10 +580,10 @@ export const useDocuments = create<DocumentsStore>((set, get) => {
     restore: (key) => byKey(key, { type: "restore" }),
     discard: (key) => byKey(key, { type: "discard" }),
     take: (key) => byKey(key, { type: "take" }),
-    registerEditor(apply) {
-      editors.add(apply);
+    registerEditor(editor) {
+      editors.add(editor);
       return () => {
-        editors.delete(apply);
+        editors.delete(editor);
       };
     },
     subscribeSaved(listener) {

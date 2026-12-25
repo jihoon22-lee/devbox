@@ -192,8 +192,8 @@ function changesTo(state: EditorState, text: string, composed = false, edits?: r
   return waiting ? waiting.compose(more) : more;
 }
 
-/** An ambiguous rewrite must wait before the store accepts it and starts a save. */
-export function needsQuiet(view: EditorView, text: string, edits: readonly TextEdit[]): boolean {
+/** An ambiguous rewrite or disk reload must wait before the store accepts it. */
+export function needsQuiet(view: EditorView, text: string, edits?: readonly TextEdit[]): boolean {
   return !quiet(view) && changesTo(view.state, text, true, edits) === undefined;
 }
 

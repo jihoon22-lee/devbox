@@ -7,9 +7,12 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { StrictMode } from "react";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { DocPolicy } from "../../rpc/gen/rpc";
+import { editLayer } from "../notes/editor";
+import { noteLanguage } from "../notes/markdown/language";
+import { composing } from "./composition";
 import { EditorHost } from "./EditorHost";
 import { cacheEditor, editorSaves, editorStates } from "./editorStates";
-import { memoryJournal } from "./offlineJournal";
+import { keyId, memoryJournal } from "./offlineJournal";
 import { useDocuments } from "./store";
 import { FakeDocumentsDaemon } from "./test-daemon";
 
@@ -91,6 +94,149 @@ test("each document keeps its own undo history across switches (AU-K1)", () => {
   expect(docs().find(b)?.text).toBe("beta three");
   rendered.rerender(<EditorHost docKey={b} />);
   expect(editor().view.state.doc.toString()).toBe("beta three");
+});
+
+const side = "가\n".repeat(4100);
+const left = "[[Old]]\n" + side;
+const right = "\n" + side + "[[Old]]";
+const base = left + "가" + right;
+const external = "가\n" + base.replaceAll("Old", "New");
+const mine = left + "각" + right;
+const pass = (ms: number) =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+    await docs().settled();
+  });
+const host = (key: typeof a) => <EditorHost docKey={key} languageSupport={noteLanguage} layer={editLayer} />;
+function syllable(view: EditorView, first: boolean) {
+  act(() => {
+    if (first) view.contentDOM.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    view.dispatch({
+      changes: { from: left.length, to: left.length + (first ? 0 : 1), insert: first ? "가" : "각" },
+      selection: { anchor: left.length + 1 },
+      userEvent: first ? "input.type.compose.start" : "input.type.compose",
+    });
+  });
+}
+
+async function pendingDisk() {
+  const rev = daemon.write(a, left + right);
+  daemon.emit("documents.changed", { key: a, rev });
+  await docs().settled();
+  const mounted = render(host(a));
+  await pass(0);
+  const { view } = editor();
+  syllable(view, true);
+  await pass(1100);
+  expect(composing(view)).toBe(true);
+  expect(docs().find(a)?.state).toBe("Clean");
+  expect(daemon.files.get(keyId(a))?.text === base).toBe(true);
+  const old = docs().find(a)!.diskRev;
+  daemon.calls.length = 0;
+  const incoming = daemon.write(a, external);
+  act(() => daemon.emit("documents.changed", { key: a, rev: incoming }));
+  await pass(0);
+  expect(view.state.doc.toString() === base).toBe(true);
+  return { mounted, view, old, incoming, waiting: docs().find(a)! };
+}
+
+test.each(["Ctrl+S", "autosave", "switch", "close", "journal"] as const)(
+  "an ambiguous disk reload cannot be overwritten during composition: %s",
+  async (mode) => {
+    vi.useFakeTimers();
+    try {
+      const { mounted, view, old, incoming, waiting } = await pendingDisk();
+      syllable(view, false);
+      if (mode === "switch") {
+        mounted.rerender(host(b));
+        await pass(0);
+        mounted.rerender(host(a));
+      } else if (mode === "close") {
+        await act(async () => {
+          expect(await docs().prepareWindowClose()).toBe(false);
+        });
+      } else if (mode === "Ctrl+S") {
+        fireEvent.keyDown(view.contentDOM, { key: "s", code: "KeyS", keyCode: 83, ctrlKey: true });
+      } else if (mode === "autosave") {
+        await pass(1100);
+      }
+      await pass(350);
+      expect(daemon.count("documents.save")).toBe(0);
+      const journal = daemon.journals.get(keyId(a));
+      expect(journal?.baseRev).toEqual(old);
+      expect(journal?.text === mine).toBe(true);
+      if (composing(view))
+        act(() => {
+          view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+        });
+      await pass(1100);
+      act(() => docs().save(a));
+      await pass(0);
+      expect(daemon.count("documents.save")).toBe(0);
+      expect(daemon.files.get(keyId(a))?.text === external).toBe(true);
+      expect(waiting.diskRev).toEqual(old);
+      expect(waiting.text === base).toBe(true);
+      const doc = docs().find(a)!;
+      expect(doc.state).toBe("Conflict");
+      expect(doc.diskRev).toEqual(old);
+      expect(doc.conflictRev).toEqual(incoming);
+      expect(doc.disk?.text === external && doc.text === mine).toBe(true);
+      expect(view.state.doc.toString() === mine).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+test.each(["end", "switch"] as const)("a clean pending disk revision reaches the editor after %s", async (mode) => {
+  vi.useFakeTimers();
+  try {
+    const { mounted, view, old, incoming, waiting } = await pendingDisk();
+    fireEvent.keyDown(view.contentDOM, { key: "s", code: "KeyS", keyCode: 83, ctrlKey: true });
+    await pass(0);
+    expect(docs().find(a)?.diskRev).toEqual(old);
+    if (mode === "switch") mounted.rerender(host(b));
+    else
+      act(() => {
+        view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+      });
+    await pass(0);
+    if (mode === "switch") {
+      expect(editorStates.get(waiting.id)?.doc.toString() === external).toBe(true);
+      mounted.rerender(host(a));
+      await pass(0);
+    }
+    expect(view.state.doc.toString() === external).toBe(true);
+    expect(docs().find(a)?.diskRev).toEqual(incoming);
+    expect(waiting.diskRev).toEqual(old);
+    expect(daemon.count("documents.save")).toBe(0);
+    type(view, "!");
+    await pass(1100);
+    const [save] = daemon.of("documents.save");
+    expect(save?.baseRev).toEqual(incoming);
+    expect(save?.text === external + "!").toBe(true);
+    expect(daemon.files.get(keyId(a))?.text === external + "!").toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a disk change reverted during composition cancels the earlier reload", async () => {
+  vi.useFakeTimers();
+  try {
+    const { view, old } = await pendingDisk();
+    const rev = daemon.write(a, base);
+    act(() => daemon.emit("documents.changed", { key: a, rev }));
+    await pass(0);
+    act(() => {
+      view.contentDOM.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    });
+    await pass(0);
+    expect(view.state.doc.toString() === base).toBe(true);
+    expect(docs().find(a)?.diskRev?.hash).toBe(old?.hash);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("typing with 20 tabs does not stringify the 19 inactive buffers", async () => {

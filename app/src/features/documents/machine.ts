@@ -38,6 +38,7 @@ export interface Doc {
   /** A missing base after deletion still requires consent after a lease transfer or recovery. */
   deletedRev?: DiskRev;
   pendingExternal: (DiskRev | null)[];
+  pendingReload?: { rev: DiskRev; text: string };
   conflictRev?: DiskRev | null;
   mergeDraft?: { text: string; rev: Doc["conflictRev"]; editSeq: number };
   disk?: { rev: DiskRev | null; text: string | null; readOnly?: ReadOnly };
@@ -182,6 +183,8 @@ function loseLease(d: Doc, reason: LeaseLoss): Step {
 
 function edit(d: Doc, text: string, rewrite?: boolean): Step {
   if (!EDITING.has(d.state) && d.state !== "Clean") return out(d);
+  const disk = d.pendingReload;
+  if (disk) d = { ...d, state: "Conflict", conflictRev: disk.rev, disk, pendingReload: undefined };
   const state = d.state === "Clean" ? "Dirty" : d.state;
   const typed = d.typed || !rewrite;
   const next = { ...d, text, state, typed, editSeq: drafts.nextSeq(d), closeRequested: false };

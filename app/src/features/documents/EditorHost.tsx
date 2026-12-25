@@ -4,6 +4,7 @@ import { EditorView } from "@codemirror/view";
 import { useCallback, useLayoutEffect, useRef } from "react";
 import type { DocKey } from "../../rpc/gen/rpc";
 import { codeColors } from "../../ui/code/theme";
+import { whenQuiet } from "./composition";
 import {
   documentExtensions,
   editing,
@@ -26,7 +27,7 @@ import {
 } from "./editorStates";
 import type { DocState } from "./machine";
 import { keyId } from "./offlineJournal";
-import { bringIn, flushOutside, fullText, heldChanges } from "./outsideText";
+import { bringIn, flushOutside, fullText, heldChanges, needsQuiet } from "./outsideText";
 import { useDocuments } from "./store";
 
 export interface EditorHostProps {
@@ -149,9 +150,16 @@ export function EditorHost({
       restoring.current = false;
     };
     created.scrollDOM.addEventListener("scroll", scrolled);
-    const off = useDocuments.getState().registerEditor((target, text, edits) => {
-      // Inactive states track store text through the session-level state pool.
-      if (target === active.current) bringIn(created, text, edits);
+    const off = useDocuments.getState().registerEditor({
+      apply(target, text, edits) {
+        if (target === active.current) bringIn(created, text, edits);
+      },
+      deferReload(target, text, resume) {
+        if (target !== active.current || !needsQuiet(created, text)) return false;
+        // On a tab switch the inactive state takes the reload through the session pool.
+        whenQuiet(created, resume, resume);
+        return true;
+      },
     });
     return () => {
       off();
