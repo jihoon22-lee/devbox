@@ -16,7 +16,10 @@ use crate::{
     store,
     tracker::{Binding, Resources},
 };
-use devbox_harness::adapter::ChatContent;
+use devbox_harness::{
+    adapter::ChatContent,
+    model::{ReportedPermission, SettingKey},
+};
 use serde_json::json;
 use std::process::Command;
 
@@ -99,50 +102,20 @@ async fn the_terminal_takes_over_one_conversation() {
 
 #[tokio::test]
 async fn the_terminal_gets_only_the_permission_of_its_conversation() {
-    for (name, permission, actual, flag) in [
-        (
-            "codex",
-            "read-only",
-            None,
-            Some("-a on-request -s read-only"),
-        ),
-        (
-            "codex",
-            "workspace",
-            None,
-            Some("-a on-request -s workspace-write"),
-        ),
-        (
-            "codex",
-            "full",
-            None,
-            Some("-a never -s danger-full-access"),
-        ),
+    let read = Some(("read-only", "-a on-request -s read-only"));
+    let write = Some(("workspace", "-a on-request -s workspace-write"));
+    let full = Some(("full", "-a never -s danger-full-access"));
+    let edits = Some(("acceptEdits", "--permission-mode=acceptEdits"));
+    let ask = Some(("always-ask", "--approval-mode always-ask"));
+    for (name, permission, actual, expected) in [
+        ("codex", "read-only", None, read),
+        ("codex", "workspace", None, write),
+        ("codex", "full", None, full),
         ("codex", "future", None, None),
-        (
-            "codex",
-            "full",
-            Some("read-only"),
-            Some("-a on-request -s read-only"),
-        ),
-        (
-            "codex",
-            "workspace",
-            Some("full"),
-            Some("-a on-request -s workspace-write"),
-        ),
-        (
-            "claude",
-            "acceptEdits",
-            None,
-            Some("--permission-mode=acceptEdits"),
-        ),
-        (
-            "omp",
-            "always-ask",
-            None,
-            Some("--approval-mode always-ask"),
-        ),
+        ("codex", "full", Some("read-only"), read),
+        ("codex", "workspace", Some("full"), write),
+        ("claude", "acceptEdits", None, edits),
+        ("omp", "always-ask", None, ask),
         ("opencode", "ask", None, None),
         ("antigravity", "plan", None, None),
         ("pi", "unasked", None, None),
@@ -158,11 +131,12 @@ async fn the_terminal_gets_only_the_permission_of_its_conversation() {
             .f
             .write(id, move |_, chat, _| {
                 chat.record.chosen.permission = Some(permission.into());
-                chat.record.reported.permission =
-                    actual.map(|value: &str| devbox_harness::model::ReportedPermission {
-                        value: Some(value.into()),
-                        detail: value.into(),
-                    });
+                chat.record.opening = chat.record.chosen.clone();
+                super::settings::opened(&mut chat.record, 1);
+                chat.record.reported.permission = actual.map(|value: &str| ReportedPermission {
+                    value: Some(value.into()),
+                    detail: value.into(),
+                });
                 Ok(())
             })
             .await;
@@ -171,17 +145,123 @@ async fn the_terminal_gets_only_the_permission_of_its_conversation() {
         place.answers(&moved.task, "hello").await;
         let starts = place.starts(&tool);
         let line = starts.last().expect("command");
-        if let Some(flag) = flag {
+        if let Some((sent, flag)) = expected {
             assert!(line.contains(flag), "{line}");
             assert!(answer.get("uncarriedPermission").is_none());
+            assert_eq!(answer["carriedPermission"], sent);
         } else {
             assert_eq!(answer["uncarriedPermission"], permission);
+            assert!(answer.get("carriedPermission").is_none());
             assert!(
                 !line.split_whitespace().any(|arg| arg == permission),
                 "{line}"
             );
         }
     }
+}
+
+/// A wider choice still waits for an instruction (Codex) or a new opening (Claude and omp).
+/// Stopping the tool clears waiting changes but keeps the choice for a future chat.
+async fn terminal_permission(
+    name: &str,
+    before: Option<&'static str>,
+    wider: &'static str,
+    flag: Option<&str>,
+) {
+    let place = Place::new().await;
+    let tool = TOOLS
+        .into_iter()
+        .find(|tool| tool.id == name)
+        .expect("tool");
+    place.chat("a", &tool).await;
+    place
+        .f
+        .write("a", move |_, chat, _| {
+            let record = &mut chat.record;
+            record.chosen.permission = before.map(Into::into);
+            record.opening = record.chosen.clone();
+            super::settings::opened(record, 1);
+            if record.tool == "codex" {
+                record.reported.permission = Some(ReportedPermission {
+                    value: None,
+                    detail: "on-request · readOnly · auto_review".into(),
+                });
+            }
+            record.process = super::model::ChatProcess::On;
+            super::settings::change(record, SettingKey::Permission, Some(wider.into()), 2);
+            super::settings::over(record);
+            record.process = super::model::ChatProcess::Off;
+            Ok(())
+        })
+        .await;
+    let moved = place.moves("a").await.expect("moved");
+    place.answers(&moved.task, "hello").await;
+    place.types(&moved.task, "exit");
+    place.state("a", AgentState::Review).await;
+    let again = place.f.svc.resume("a").await.expect("resumed");
+    place.answers(&again, "again").await;
+    let starts = place.starts(&tool);
+    assert_eq!(starts.len(), 2);
+    for line in starts {
+        let wide = ["danger-full-access", "bypassPermissions", "yolo"];
+        assert!(!wide.iter().any(|word| line.contains(word)), "{line}");
+        if let Some(flag) = flag {
+            assert!(line.contains(flag), "{line}");
+        } else {
+            assert!(
+                !line
+                    .split_whitespace()
+                    .any(|word| matches!(word, "-a" | "-s")),
+                "{line}"
+            );
+        }
+    }
+    let answer = serde_json::to_value(moved).expect("answer");
+    assert_eq!(answer["carriedPermission"], json!(before));
+    assert_eq!(
+        answer["uncarriedPermission"],
+        json!(before.is_none().then_some(wider))
+    );
+}
+
+#[tokio::test]
+async fn terminal_permission_stays_narrow_on_move_and_retry() {
+    let read = Some("-a on-request -s read-only");
+    let plan = Some("--permission-mode=plan");
+    let ask = Some("--approval-mode always-ask");
+    for (name, before, wider, flag) in [
+        ("codex", Some("read-only"), "full", read),
+        ("codex", None, "full", None),
+        ("claude", Some("plan"), "bypassPermissions", plan),
+        ("omp", Some("always-ask"), "yolo", ask),
+    ] {
+        terminal_permission(name, before, wider, flag).await;
+    }
+}
+
+#[test]
+fn terminal_permission_never_uses_an_attempted_opening_or_a_refused_setting() {
+    use super::{settings, to_terminal::permission_args};
+    let mut record = had("claude", TALK).expect("chat");
+    record.opening.permission = Some("bypassPermissions".into());
+    record.chosen = record.opening.clone();
+    assert_eq!(permission_args(&record), None);
+
+    record.opening.permission = Some("plan".into());
+    record.chosen = record.opening.clone();
+    settings::opened(&mut record, 1);
+    record.process = super::model::ChatProcess::On;
+    settings::change(
+        &mut record,
+        SettingKey::Permission,
+        Some("acceptEdits".into()),
+        2,
+    );
+    settings::ask(&mut record, 3).expect("asked");
+    let plan = vec!["--permission-mode=plan".to_owned()];
+    assert_eq!(permission_args(&record), Some(plan.clone()));
+    settings::refused(&mut record, SettingKey::Permission, "no".into(), 4);
+    assert_eq!(permission_args(&record), Some(plan));
 }
 
 /// The work folder that Devbox made for a conversation has the connection beside it from then on.

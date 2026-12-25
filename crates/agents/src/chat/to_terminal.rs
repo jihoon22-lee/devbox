@@ -53,7 +53,11 @@ pub struct MovedToTerminal {
     /// for reuse. Keep them in the window until copied or dismissed. Losing the reply loses that
     /// opportunity.
     pub withdrawn: Vec<ChatContent>,
-    // The explicit permission that the terminal command cannot take, for the window to name.
+    // What the resume command passes, including a narrower level than the pending choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub carried_permission: Option<String>,
+    // An explicit choice for which no permission could be passed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub uncarried_permission: Option<String>,
@@ -78,25 +82,34 @@ pub(crate) fn original_chat(
     Ok(same.then_some(chat))
 }
 
-/// Do not turn a wider choice still waiting for an instruction into a wider launch.
-pub(crate) fn permission_args(record: &ChatRecord) -> Option<Vec<String>> {
-    let chosen = record.chosen.permission.as_deref()?;
-    let tool = crate::reserve::named_tool(&record.tool)?;
-    let args = tool.cli_permission(chosen)?;
-    let reported = record
+/// A choice alone cannot grant rights. `carried` is set at Opened or acceptance of an
+/// instruction. `opening` can still be an unsuccessful attempt, and a report can be unnamed
+/// (for example Codex with an automatic reviewer).
+fn terminal_permission(record: &ChatRecord) -> Option<(&str, Vec<String>)> {
+    let carried = record
+        .carried
+        .as_ref()
+        .and_then(|s| s.permission.as_deref());
+    let chosen = record.chosen.permission.as_deref().or(carried)?;
+    let confirmed = record
         .reported
         .permission
         .as_ref()
-        .and_then(|p| p.value.as_deref());
-    if let Some(actual) = reported
-        && actual != chosen
-    {
+        .and_then(|p| p.value.as_deref())
+        .or(carried)?;
+    let tool = crate::reserve::named_tool(&record.tool)?;
+    let args = tool.cli_permission(confirmed)?;
+    if chosen != confirmed {
         let levels = tool.permissions(devbox_harness::adapter::FolderSettings::Without, &[], "");
-        if super::settings::widens(&levels, Some(actual), Some(chosen)) {
-            return tool.cli_permission(actual);
+        if !super::settings::widens(&levels, Some(confirmed), Some(chosen)) {
+            return Some((chosen, tool.cli_permission(chosen)?));
         }
     }
-    Some(args)
+    Some((confirmed, args))
+}
+
+pub(crate) fn permission_args(record: &ChatRecord) -> Option<Vec<String>> {
+    terminal_permission(record).map(|(_, args)| args)
 }
 
 /// A conversation that its terminal program can open.
@@ -234,12 +247,13 @@ fn put_moved(tx: &Transaction<'_>, p: &ToTerminal, launch: String, codex: bool) 
     if let ReadChat::Found(now) = chats::read(tx, &p.id)? {
         chat = *now;
     }
+    let carried_permission = terminal_permission(&chat.record).map(|(level, _)| level.to_owned());
     let uncarried_permission = chat
         .record
         .chosen
         .permission
         .clone()
-        .filter(|_| permission_args(&chat.record).is_none());
+        .filter(|_| carried_permission.is_none());
     Ok(Ok(Moved {
         timeline: TimelineChanged {
             id: p.id.clone(),
@@ -250,6 +264,7 @@ fn put_moved(tx: &Transaction<'_>, p: &ToTerminal, launch: String, codex: bool) 
         answer: MovedToTerminal {
             task,
             withdrawn,
+            carried_permission,
             uncarried_permission,
         },
     }))
