@@ -17,6 +17,7 @@ export interface TaskFiles {
   open(path: string, line?: number): void;
   /** Shows that file in [변경]. Only a task with a base branch has it. */
   review?(path: string): void;
+  turn?(id: string): void;
 }
 interface Ways extends TaskFiles {
   /** A path in an answer was pressed. It is looked at only now. */
@@ -67,16 +68,21 @@ async function copyPath(path: string) {
 export function TaskFilesProvider({
   task,
   show,
+  turn,
   children,
 }: {
   task: AgentTask;
   /** Shows the file in that tab of the task. */
   show(tab: "files" | "changes", path: string, line?: number): void;
+  turn?(id: string): void;
   children: ReactNode;
 }): ReactNode {
   const client = useRpc();
   const latest = useRef(show);
   latest.current = show;
+  const selectTurn = useRef(turn);
+  selectTurn.current = turn;
+  const hasTurns = !!turn;
   const shown = useRef(false);
   useEffect(() => {
     shown.current = true;
@@ -120,9 +126,10 @@ export function TaskFilesProvider({
     return {
       inside: within,
       open,
+      turn: hasTurns ? (id) => selectTurn.current?.(id) : undefined,
       review: baseBranch === null ? undefined : (path) => latest.current("changes", path),
       press: (path, line) => void press(path, line),
     };
-  }, [client, id, workdir, location, projectId, baseBranch]);
+  }, [client, id, workdir, location, projectId, baseBranch, hasTurns]);
   return <TaskFilesContext.Provider value={ways}>{children}</TaskFilesContext.Provider>;
 }

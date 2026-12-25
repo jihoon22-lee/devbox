@@ -35,6 +35,7 @@ mod submit;
 mod timeline;
 pub mod to_terminal;
 pub(crate) mod trust;
+pub mod turn_changes;
 pub mod wire;
 pub(crate) mod work;
 mod write;
@@ -286,6 +287,8 @@ mod to_terminal_tests;
 mod trust_registered_tests;
 #[cfg(test)]
 mod trust_tests;
+#[cfg(test)]
+mod turn_changes_tests;
 #[cfg(test)]
 mod wire_tests;
 #[cfg(test)]

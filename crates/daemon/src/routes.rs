@@ -274,6 +274,9 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_agents::AgentsTimeline, _, _>(|s, _, p| async move {
             s.agents.timeline(p).await
         })
+        .register::<devbox_agents::AgentsTurnChanges, _, _>(|s, _, p| async move {
+            s.agents.turn_changes(p).await
+        })
         .register::<devbox_agents::AgentsSubmit, _, _>(
             |s, _, p| async move { s.agents.submit(p).await },
         )

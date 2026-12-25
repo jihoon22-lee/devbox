@@ -23,6 +23,7 @@ pub use chat::idle::ConversationSettings;
 pub use chat::images::{AttachPiece, AttachState, AttachmentData, GetAttachment, ImageRefusal};
 pub use chat::model::*;
 pub use chat::to_terminal::{MovedToTerminal, ToTerminal};
+pub use chat::turn_changes::{GetTurnChanges, TurnChanges, TurnFile, TurnStep};
 pub use chat::wire::*;
 pub use close::CloseAgent;
 use devbox_core::Migration;
@@ -110,6 +111,7 @@ method!(pub AgentsGitStats = "agents.git_stats", query, devbox_protocol::system:
 method!(pub AgentsResources = "agents.resources", query, devbox_protocol::system::PingParams => AgentResources, AgentsError);
 method!(pub AgentsSetTitle = "agents.set_title", mutation, SetAgentTitle => AgentTask, AgentsError);
 method!(pub AgentsClose = "agents.close", mutation(always), CloseAgent => AgentTask, AgentsError);
+method!(pub AgentsTurnChanges = "agents.turn_changes", query, GetTurnChanges => TurnChanges, AgentsError);
 method!(pub AgentsTimeline = "agents.timeline", query, GetTimeline => ChatTimeline, AgentsError);
 method!(pub AgentsSubmit = "agents.submit", mutation, SubmitInstruction => QueuedInstruction, AgentsError);
 method!(pub AgentsQueue = "agents.queue", mutation, ChangeQueue => ChatQueue, AgentsError);
@@ -167,6 +169,7 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsSetTitle>();
     e.method::<AgentsClose>();
     e.method::<AgentsTimeline>();
+    e.method::<AgentsTurnChanges>();
     e.method::<AgentsSubmit>();
     e.method::<AgentsQueue>();
     e.method::<AgentsRespond>();

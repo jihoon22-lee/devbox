@@ -107,6 +107,7 @@ async fn only_the_app_searches_and_deletes_past_tasks() {
         for (method, params) in [
             ("agents.history", &words),
             ("agents.past", &one),
+            ("agents.turn_changes", &one),
             ("agents.to_terminal", &moves),
             ("agents.history_delete", &ids),
             ("agents.deleted", &ids),

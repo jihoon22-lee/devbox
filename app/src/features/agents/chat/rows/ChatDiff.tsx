@@ -68,12 +68,14 @@ export function ChatDiff({
   keep,
   lines,
   wrap,
+  omission,
 }: {
   file: ChatFile;
   keep: string;
   /** How many lines are drawn. Without it: 40, and [모두 보기]. */
   lines?: number;
   wrap?: boolean;
+  omission?: ReactNode;
 }): ReactNode {
   const [all, setAll] = useOpened(`${keep}:all`, false);
   const { diff, leftOut } = file;
@@ -84,7 +86,7 @@ export function ChatDiff({
   const limit = lines ?? (all ? total : SHOWN);
   return (
     <>
-      <LeftOut bytes={leftOut} />
+      {omission ?? <LeftOut bytes={leftOut} />}
       {!diff && !leftOut && <Empty {...file} />}
       {total > 0 && (
         <div className={s.diff} data-long={limit > SHOWN || undefined} data-wrap={wrap || undefined}>

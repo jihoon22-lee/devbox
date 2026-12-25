@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useRpcQuery } from "../../../rpc/query";
 import { useStartSource } from "../../../shell/startSource";
 import { Button, EmptyState, Tabs, useToasts } from "../../../ui";
-import { useKeptScroll } from "../../../workbench/kept";
+import { useKept, useKeptScroll } from "../../../workbench/kept";
 import { usePane } from "../../../workbench/pane";
 import { FolderView } from "../../folders/FolderView";
 import { type OpenRequest, openRequest } from "../../folders/openRequest";
@@ -29,6 +29,7 @@ import { holdUser } from "./holdUser";
 import { InstructionsTab } from "./InstructionsTab";
 import { MissingTask } from "./MissingTask";
 import { QueryError } from "./QueryError";
+import { type Review, ReviewTab } from "./ReviewTab";
 import { RunTab, useAgentRuns } from "./RunTab";
 import { TaskFold, UnfoldButton, useTaskFold } from "./TaskFold";
 import { TerminalTab } from "./TerminalTab";
@@ -75,6 +76,7 @@ export function AgentDetail({
   const tabs = task ? tabsOf(task) : [];
   const tab = storedTab && tabs.some((item) => item.id === storedTab) ? storedTab : (tabs[0]?.id ?? "terminal");
   const setTab = (next: string) => useAgentsUi.getState().setDetailTab(id, next);
+  const [review, setReview] = useKept<Review | undefined>(`review:${id}`, undefined);
   const [focus, setFocus] = useState<number>();
   /** The last file a row of the conversation led to, and the tab that shows it. */
   const [asked, setAsked] = useState<{ tab: string; open: OpenRequest }>();
@@ -146,6 +148,7 @@ export function AgentDetail({
     setFocus(undefined);
   };
   const showFile = (next: "files" | "changes", path: string, line?: number) => {
+    if (next === "changes") setReview(undefined);
     setAsked({ tab: next, open: openRequest(path, line) });
     selectTab(next);
   };
@@ -234,7 +237,18 @@ export function AgentDetail({
         aria-label={tabs.find((item) => item.id === tab)?.label}
       >
         {tab === talk && (
-          <TaskFilesProvider task={task} show={showFile}>
+          <TaskFilesProvider
+            task={task}
+            show={showFile}
+            turn={
+              chat
+                ? (turn) => {
+                    setReview({ turn });
+                    selectTab("changes");
+                  }
+                : undefined
+            }
+          >
             <ChatTab task={task} focusRequest={focus} popout={popout} />
           </TaskFilesProvider>
         )}
@@ -246,18 +260,21 @@ export function AgentDetail({
           />
         )}
         {tab === "files" && folderView("files")}
-        {tab === "changes" &&
-          (task.baseBranch === null ? (
-            folderView("changes")
-          ) : (
-            <ChangesTab
-              agentId={id}
-              closed={task.state === "closed"}
-              worktreePath={task.worktreePath}
-              open={asked?.tab === "changes" ? asked.open : undefined}
-              onQuote={instruct}
-            />
-          ))}
+        {tab === "changes" && (
+          <ReviewTab task={task} choice={review} choose={setReview} show={showFile}>
+            {task.baseBranch === null ? (
+              folderView("changes")
+            ) : (
+              <ChangesTab
+                agentId={id}
+                closed={task.state === "closed"}
+                worktreePath={task.worktreePath}
+                open={asked?.tab === "changes" ? asked.open : undefined}
+                onQuote={instruct}
+              />
+            )}
+          </ReviewTab>
+        )}
         {tab === "commits" && <CommitsTab agentId={id} />}
         {tab === "run" && <RunTab task={task} onInstruct={instruct} />}
         {tab === "instructions" && <InstructionsTab task={task} />}

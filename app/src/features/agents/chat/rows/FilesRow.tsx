@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { ChatFile, ChatItemBody, ItemStatus, TimelineItem } from "../../../../rpc/gen/rpc";
 import { Button } from "../../../../ui";
+import { composing } from "../../../../workbench/input";
 import s from "../Chat.module.css";
 import { changeText } from "../chatText";
 import { Copy } from "../markdown/CodeBlock";
@@ -62,11 +63,13 @@ interface FileProps {
   status: ItemStatus;
   awaits: boolean;
   keep: string;
+  beside?: ReactNode;
 }
-function FileFold({ file, status, awaits, keep }: FileProps) {
+function FileFold({ file, status, awaits, keep, beside }: FileProps) {
   return (
     <Fold
       keep={keep}
+      beside={beside}
       head={
         <>
           <Change change={file.change} /> <ShortPath path={file.path} /> <Counts files={[file]} />{" "}
@@ -98,12 +101,28 @@ export function FilesRow({
   // The tool may name another file while it works: what is being read stays open under the line of all.
   const [reading] = useOpened(`${keep}:0`, false);
   const [first] = files;
+  const { turn } = useTaskFiles();
+  const id = item.turn;
+  const beside = id !== null && turn && (
+    <Button
+      size="sm"
+      onMouseDown={(event) => {
+        if (composing()) event.preventDefault();
+      }}
+      onClick={() => {
+        if (!composing()) turn(id);
+      }}
+    >
+      이 회차의 변경
+    </Button>
+  );
   if (first && files.length + more === 1)
-    return <FileFold file={first} status={status} awaits={awaits} keep={`${keep}:0`} />;
+    return <FileFold beside={beside} file={first} status={status} awaits={awaits} keep={`${keep}:0`} />;
   return (
     <Fold
       keep={keep}
       first={reading}
+      beside={beside}
       head={
         <>
           <span className={s.main}>파일 {files.length + more}개</span> {first && <ShortPath path={first.path} />}{" "}
