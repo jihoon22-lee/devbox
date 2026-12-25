@@ -305,7 +305,7 @@ pub struct ChatRecord {
     /// answered for them: it is opened again before anything else goes out. Not whether they also
     /// said yes to the end of what still runs, which holds for the moment it was given alone.
     pub folder_changed: bool,
-    /// An instruction was held back for the files of the folder since the open tool was opened.
+    /// The open tool was not given something for the files of the folder ([`Self::hold_folder`]).
     pub folder_held: bool,
     /// How the generation before was opened when its tool read settings that nobody could find.
     pub unfound: Option<UsedTrust>,
@@ -376,6 +376,12 @@ impl ChatRecord {
         self.stopping = None;
         self.interrupting = false;
         self.stop_answers.clear();
+    }
+
+    /// Other files were there than the open tool was opened with, and it may have taken them. One
+    /// that has ended meanwhile says nothing about the next.
+    pub(super) fn hold_folder(&mut self) {
+        self.folder_held = self.process != ChatProcess::Off;
     }
 
     /// Takes the stop back once nothing that asked for it is left.

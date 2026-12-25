@@ -10,6 +10,7 @@ use crate::{
         model::{ChatProcess, ChatRecord, UsedTrust},
         wire::CompactChat,
     },
+    model::AgentsError,
     reserve::named_tool,
     service::{Result, now_ms},
 };
@@ -146,10 +147,34 @@ impl Actor {
         if let Some(open) = open
             && !self.finds_the_same(&open).await
         {
+            let generation = request.generation;
+            self.mark(generation, ChatRecord::hold_folder).await?;
             // Also with an answer: this tool was opened before it. Only without any file there is
-            // nothing to ask about, and nothing more that could run.
+            // nothing to ask about.
             self.trusted(None, true).await?;
+            if keeps(&self.row().await?.0.record) {
+                // It is opened again now, and the next try goes to the new one.
+                let again = |record: &mut ChatRecord| record.folder_changed = true;
+                self.mark(generation, again).await?;
+                return Err(AgentsError::CompactUnavailable {}.into());
+            }
         }
         self.asked(Ask::compact(request)).await
+    }
+
+    /// Stores `mark` in the record of this generation.
+    async fn mark(&mut self, generation: u32, mark: fn(&mut ChatRecord)) -> Result<()> {
+        self.asked(Ask {
+            act: Box::new(move |_, chat, _, _| {
+                mark(&mut chat.record);
+                Ok(None)
+            }),
+            answer: Arc::new(|_, _| Ok(())),
+            sends: Sends::Nothing,
+            generation,
+            trust: None,
+            ends: None,
+        })
+        .await
     }
 }

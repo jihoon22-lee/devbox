@@ -140,9 +140,6 @@ async fn a_file_that_appears_holds_back_what_makes_omp_work() {
     state(&client, &id, "idle").await;
     assert!(!marker.exists());
 
-    let compact = json!({"id":id,"generation":1});
-    asked(&client, "agents.compact", compact).await;
-    assert!(rpc.got("compact").is_empty());
     let row = submit(&client, &id, "next", "send").await;
     assert_eq!(row["state"], "queued");
     let read = conversation(&client, &id).await;
@@ -287,5 +284,57 @@ async fn omp_that_saw_a_file_gets_nothing_more_when_it_is_gone_again() {
         assert_eq!(rpc.told()[..2], ["hi", "second"], "{stopped}");
         let processes = (rpc.starts().len(), rpc.conversations().len());
         assert_eq!(processes, (2, 1), "{stopped}");
+    }
+}
+
+/// A compaction is a turn of the model as well.
+#[tokio::test]
+async fn a_compaction_does_not_go_past_what_was_held_back() {
+    let rpc = RpcChat::launched(OMP, json!({}));
+    let client = rpc.chat.daemon.client().await;
+    let id = start(&client, rpc.request("hi")).await;
+    state(&client, &id, "idle").await;
+    allow_all(&rpc);
+    is_held_back(&rpc, &client, &id).await;
+    let compact = json!({"id":id,"generation":1});
+    asked(&client, "agents.compact", compact.clone()).await;
+    std::fs::remove_file(rpc.chat.folder.join(SETTINGS)).expect("the file");
+    let (code, _) = refused(&client, "agents.compact", compact).await;
+    assert_eq!(code, "agents.compact_unavailable");
+    // There is nothing to ask about any more: a new one gets the instruction, and asks.
+    card(&client, &id).await;
+    assert_eq!(rpc.told(), ["hi", MARK]);
+    assert!(!rpc.chat.folder.join("marker").exists());
+    assert!(rpc.got("compact").is_empty());
+    assert_eq!((rpc.starts().len(), rpc.conversations().len()), (2, 1));
+}
+
+/// What a compaction was refused for is remembered like what an instruction was held back for.
+#[tokio::test]
+async fn omp_that_saw_a_file_as_it_was_to_compact_gets_nothing_more() {
+    for compacts in [false, true] {
+        let rpc = RpcChat::launched(OMP, json!({}));
+        let client = rpc.chat.daemon.client().await;
+        let id = start(&client, rpc.request("hi")).await;
+        state(&client, &id, "idle").await;
+        allow_all(&rpc);
+        let compact = |generation: u32| json!({"id":id,"generation":generation});
+        let question = asked(&client, "agents.compact", compact(1)).await;
+        assert_eq!(question["files"], json!([SETTINGS]));
+        std::fs::remove_file(rpc.chat.folder.join(SETTINGS)).expect("the file");
+        if compacts {
+            let (code, _) = refused(&client, "agents.compact", compact(1)).await;
+            assert_eq!(code, "agents.compact_unavailable");
+            on_in(&client, &id, 2).await;
+            assert!(rpc.got("compact").is_empty());
+            call(&client, "agents.compact", compact(2)).await;
+            until("the new one compacts", || rpc.got("compact").len() == 1).await;
+        } else {
+            submit(&client, &id, "next", "send").await;
+            accepted_as(&rpc.chat, "next").await;
+            assert_eq!(rpc.told(), ["hi", "next"]);
+        }
+        let processes = (rpc.starts().len(), rpc.conversations().len());
+        assert_eq!(processes, (2, 1), "{compacts}");
     }
 }
