@@ -3,6 +3,9 @@ import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { useRpcQuery } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { usePageVisible } from "../../../shell/visibility";
+import { useToasts } from "../../../ui";
+import { answerParcel, sendToNote } from "../../notes/sendToNote";
+import { SelectionMenu } from "../../tools/transforms/SelectionMenu";
 import { QueryError } from "../detail/QueryError";
 import { type AgentTask, toolLabel } from "../model";
 import s from "./Chat.module.css";
@@ -21,6 +24,14 @@ export { type ListHandle, useList } from "./listHandle";
 
 /** The list stood still this long: the place is kept. */
 const STILL_MS = 1000;
+
+async function copySelection(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    useToasts.getState().push({ tone: "warn", title: "클립보드에 복사하지 못했습니다" });
+  }
+}
 
 /** The heights the rows had, of use while the list is as wide and as large as then. */
 interface Sizes {
@@ -45,7 +56,7 @@ export function ChatList({ feed, task, popout = false }: { feed: Feed; task: Age
   const [, redraw] = useReducer((count: number) => count + 1, 0);
   const box = useRef<HTMLDivElement>(null);
   const selected = useSelectedRows(box);
-  useCopiedRows(box, feed, openedOf(task.id));
+  const picked = useCopiedRows(box, feed, openedOf(task.id));
   const [scroll] = useState(
     () =>
       new ListScroll(
@@ -128,9 +139,19 @@ export function ChatList({ feed, task, popout = false }: { feed: Feed; task: Age
   useAsList(scroll);
 
   const tool = toolLabel(profiles, task.profile);
-  const rows = useMemo(() => ({ workdir: task.workdir, tool }), [task.workdir, tool]);
+  const { id, title, workdir } = task;
+  const rows = useMemo(() => ({ id, title, workdir, tool }), [id, title, workdir, tool]);
   return (
-    <div className={s.items}>
+    <SelectionMenu
+      className={s.items}
+      label="대화 선택 영역"
+      tabIndex={-1}
+      getSelection={picked}
+      items={[
+        { label: "복사", onSelect: copySelection },
+        { label: "노트로 보내기", onSelect: (text) => sendToNote(answerParcel(rows, text)) },
+      ]}
+    >
       <div
         ref={box}
         className={s.log}
@@ -205,6 +226,6 @@ export function ChatList({ feed, task, popout = false }: { feed: Feed; task: Age
           }}
         />
       )}
-    </div>
+    </SelectionMenu>
   );
 }

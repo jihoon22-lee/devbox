@@ -1,8 +1,10 @@
-/** Lines picked in a log go into a note as they were shown, with the real daemon and the real selection. */
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+/** Sending logs and conversation text with the real daemon and browser selection. */
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
+import { log, openChat } from "./chatScreen";
 import { Ime } from "./ime";
+import { startChat, useWords } from "./measure";
 import { expect, test } from "./support";
 
 test.use({ runtimeEnabled: true });
@@ -33,6 +35,40 @@ async function send(page: Page, on: Locator) {
   await page.getByRole("menuitem", { name: "노트로 보내기" }).click();
   await expect(field(page)).not.toHaveValue("");
 }
+
+test.describe("conversation", () => {
+  test.use({ runtimeEnabled: false });
+
+  test("a selection and the whole answer share a preview, and only the confirmed text is written", async ({
+    page,
+    stack,
+  }) => {
+    useWords(stack);
+    const title = "대화 기록";
+    const prompt = "**요약** 한 줄";
+    const id = await startChat(stack, join(stack.home, "chat-note"), title, prompt);
+    await openChat(page, stack, id);
+    const answer = log(page).getByRole("article", { name: "Chat Fake" });
+    const word = answer.getByText("요약", { exact: true });
+    const file = join(stack.home, "notes", `${title}.md`);
+    await word.selectText();
+    await send(page, word);
+    expect(await field(page).inputValue()).toMatch(/\n\n요약$/);
+    await dialog(page).getByRole("button", { name: "닫기" }).click();
+    await answer.hover();
+    await answer.getByRole("button", { name: "노트로 보내기" }).click();
+    await expect(field(page)).not.toHaveValue("");
+    const preview = await field(page).inputValue();
+    expect(preview).toContain(`[${title}](devbox:task/${id})`);
+    expect(preview.endsWith(`\n\necho: ${prompt}`)).toBe(true);
+    expect(existsSync(file)).toBe(false);
+    const confirmed = `${preview}\n\n다시 확인`;
+    await field(page).fill(confirmed);
+    await dialog(page).getByRole("button", { name: "넣기" }).click();
+    await expect(page.getByText(`‘${title}.md’에 넣었습니다.`)).toBeVisible();
+    expect(times(readFileSync(file, "utf8"), confirmed)).toBe(1);
+  });
+});
 
 test("the lines picked in a log go into the note that was chosen, once, and link to their run", async ({
   page,

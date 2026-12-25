@@ -1,6 +1,7 @@
 import { createContext, memo, type ReactNode, useContext, useId } from "react";
 import type { ChatItemBody, TimelineItem } from "../../../rpc/gen/rpc";
-import { useToasts } from "../../../ui";
+import { Button, useToasts } from "../../../ui";
+import { answerParcel, sendToNote } from "../../notes/sendToNote";
 import { AskedContext, askedBy } from "./CardButton";
 import s from "./Chat.module.css";
 import { rowName } from "./chatText";
@@ -13,7 +14,7 @@ import { RowBoundary } from "./RowBoundary";
 import { useAwaits, useIsLastAnswer, useRow } from "./useFeed";
 
 /** What the rows of one list have in common. */
-export const RowsContext = createContext({ workdir: "", tool: "" });
+export const RowsContext = createContext({ id: "", title: "", workdir: "", tool: "" });
 
 function below(item: TimelineItem): ReactNode {
   const { body } = item;
@@ -33,9 +34,11 @@ export const ChatRow = memo(
     const item = useRow(feed, position);
     const asks = useIsLastAnswer(feed, position);
     const awaits = useAwaits(feed, position);
-    const { workdir, tool } = useContext(RowsContext);
+    const task = useContext(RowsContext);
+    const { workdir, tool } = task;
     const id = useId();
     if (!item) return null;
+    const whole = () => rowText(item.body, true, feed.row(position - 1)?.body);
     return (
       // Takes the focus of a button that goes away, and of a jump to the row.
       <article
@@ -62,11 +65,14 @@ export const ChatRow = memo(
           </AskedContext.Provider>
         </div>
         {!OURS.has(item.body.kind) && (
-          <Copy
-            className={s.copy}
-            text={() => rowText(item.body, true, feed.row(position - 1)?.body)}
-            onFail={copyFailed}
-          />
+          <div className={s.copy}>
+            <Copy text={whole} onFail={copyFailed} />
+            {item.body.kind === "answer" && !item.open && (
+              <Button size="sm" onClick={() => sendToNote(answerParcel(task, whole()))}>
+                노트로 보내기
+              </Button>
+            )}
+          </div>
         )}
       </article>
     );

@@ -97,6 +97,19 @@ function textInside(list: HTMLElement, range: Range): string {
   return inside.toString();
 }
 
+/** Make side-by-side text one line until the browser has finished reading it. */
+function prepareCopy(box: HTMLElement) {
+  box.dataset.copying = "";
+  requestAnimationFrame(() => delete box.dataset.copying);
+}
+
+function copiedText(box: HTMLElement, selection: Selection, feed: Feed, opened: ReadonlyMap<string, unknown>) {
+  return selectedText(box, selection, (position) => {
+    const item = feed.row(position);
+    return item && shownText(item, opened, feed.row(position - 1)?.body);
+  });
+}
+
 /**
  * Copies a selection over several rows. The browser would copy only what is drawn. It tells of a copy
  * where the selection starts, which may be above the list, so the whole document is listened to.
@@ -105,7 +118,7 @@ export function useCopiedRows(
   list: RefObject<HTMLElement | null>,
   feed: Feed,
   opened: ReadonlyMap<string, unknown>,
-): void {
+): () => string {
   useEffect(() => {
     /** Whether every row of a selection that goes beyond the list, at one side of it or at both, is drawn. */
     const allDrawn = (box: HTMLElement, first: number | undefined, last: number | undefined) => {
@@ -124,18 +137,12 @@ export function useCopiedRows(
       if (!textInside(box, range)) return;
       const first = rowOf(box, range.startContainer);
       const last = rowOf(box, range.endContainer);
-      // Its style makes one line of what stands beside each other. The browser reads the text after
-      // this event, and paints after the next frame has begun.
-      box.dataset.copying = "";
-      requestAnimationFrame(() => delete box.dataset.copying);
+      prepareCopy(box);
       if (first !== undefined && first === last) return;
       try {
         if ((first === undefined || last === undefined) && allDrawn(box, first, last)) return;
         event.preventDefault();
-        const text = selectedText(box, selection, (position) => {
-          const item = feed.row(position);
-          return item && shownText(item, opened, feed.row(position - 1)?.body);
-        });
+        const text = copiedText(box, selection, feed, opened);
         if (text === undefined) throw new Error("Rows between the ends are not drawn");
         event.clipboardData.setData("text/plain", text);
       } catch {
@@ -146,6 +153,21 @@ export function useCopiedRows(
     document.addEventListener("copy", copy);
     return () => document.removeEventListener("copy", copy);
   }, [list, feed, opened]);
+
+  // The menu needs the same text now, before focus moves. Both ends must belong to this conversation.
+  return () => {
+    const box = list.current;
+    const selection = getSelection();
+    if (!box || !selection || selection.isCollapsed) return "";
+    if (rowOf(box, selection.anchorNode) === undefined || rowOf(box, selection.focusNode) === undefined) return "";
+    prepareCopy(box);
+    try {
+      return copiedText(box, selection, feed, opened) ?? selection.toString();
+    } catch {
+      useToasts.getState().push({ tone: "warn", title: "고른 대화 내용을 모두 읽지 못했습니다" });
+      return "";
+    }
+  };
 }
 
 /** What Ctrl+A selects by itself: a field that is written in. */

@@ -5,6 +5,7 @@ export function SelectionMenu({
   children,
   getSelection,
   items,
+  tabIndex = 0,
   label,
   className,
   dataKeyscope,
@@ -12,11 +13,12 @@ export function SelectionMenu({
   children: ReactNode;
   getSelection: (element: HTMLElement) => string;
   items: { label: string; onSelect: (text: string) => void }[];
+  tabIndex?: number;
   label: string;
   className?: string;
   dataKeyscope?: string;
 }) {
-  const [selection, setSelection] = useState<{ text: string; x: number; y: number } | null>(null);
+  const [selection, setSelection] = useState<{ text: string; items: typeof items; x: number; y: number } | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
@@ -53,6 +55,7 @@ export function SelectionMenu({
     const scale = Number(document.documentElement.style.zoom) || 1;
     setSelection({
       text,
+      items,
       x: Math.max(0, Math.min(x / scale, window.innerWidth / scale - 220)),
       y: Math.max(0, Math.min(y / scale, window.innerHeight / scale - 8 - items.length * 40)),
     });
@@ -62,7 +65,7 @@ export function SelectionMenu({
       ref={host}
       role="group"
       aria-label={label}
-      tabIndex={0}
+      tabIndex={tabIndex}
       className={className}
       data-keyscope={dataKeyscope}
       onContextMenu={(event) => open(event, event.clientX, event.clientY)}
@@ -92,7 +95,7 @@ export function SelectionMenu({
           className={s.menu}
           style={{ left: selection.x, top: selection.y }}
         >
-          {items.map((item) => (
+          {selection.items.map((item) => (
             <button
               key={item.label}
               role="menuitem"

@@ -1,5 +1,6 @@
-import { act, cleanup, createEvent, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useToasts } from "../../../ui";
+import { useSendToNote } from "../../notes/sendToNote";
 import { openedOf } from "./opened";
 import { answerRow, answerRows, mountList, row, sizedList, timelinePage } from "./testing";
 
@@ -15,6 +16,7 @@ beforeEach(() => {
 afterEach(() => {
   getSelection()?.removeAllRanges();
   cleanup();
+  useSendToNote.setState({ parcel: undefined });
 });
 
 type Chat = Awaited<ReturnType<typeof mountList>>;
@@ -133,6 +135,35 @@ test("a selection across rows is copied whole and in order, also where nothing i
   expect(getSelection()!.toString()).not.toBe("");
   expect(copy()).toContain("r100\n\nr101\n\nr102");
   expect(refused()).toEqual([]);
+});
+
+test("the note gets the copy across rows as it stood when the menu opened", async () => {
+  const chat = await mountList(page([answerRow(1), command(2), ...answerRows(3, 60)], 1));
+  await chat.scrollTo(0);
+  fireEvent.click(rowOf(chat, 2)!.querySelector("button[aria-expanded]")!);
+  await select(textOf(chat, 1), 1, textOf(chat, 1), 2);
+  await chat.scrollTo(end(60));
+  expect(rowOf(chat, 2)).toBeNull();
+  await select(textOf(chat, 1), 1, textOf(chat, 60), 2);
+  const copied = copy();
+  expect(copied).toContain("1\n\n$ c2\no2\n\nr3");
+  fireEvent.contextMenu(chat.log());
+  const send = await screen.findByRole("menuitem", { name: "노트로 보내기" });
+  getSelection()!.removeAllRanges();
+  fireEvent.click(send);
+  await waitFor(() => expect(useSendToNote.getState().parcel?.text).toBe(copied));
+  expect(await useSendToNote.getState().parcel?.sources).toEqual([{ kind: "task", id: "a", label: "작업 a" }]);
+});
+
+test("the note takes only the selected letters in one row and nothing from outside the list", async () => {
+  const chat = await mountList(page([answerRow(1)], 1));
+  const first = textOf(chat, 1);
+  await select(first, 0, screen.getByLabelText("작성칸"), 0);
+  expect(fireEvent.contextMenu(chat.log())).toBe(true);
+  await select(first, 1, first, 2);
+  fireEvent.keyDown(chat.log(), { key: "F10", shiftKey: true });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "노트로 보내기" }));
+  await waitFor(() => expect(useSendToNote.getState().parcel?.text).toBe("1"));
 });
 
 test("an end row that is cut on the screen says so at the place of the cut", async () => {
@@ -326,7 +357,7 @@ test("a row is copied with one press, and it is said on the button", async () =>
   vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
   try {
     const chat = await mountList(page([command(1)], 1));
-    const button = () => rowOf(chat, 1)!.querySelector<HTMLElement>(":scope > button")!;
+    const button = () => within(rowOf(chat, 1)!).getByRole("button", { name: /^복사/ });
     expect(button()).toHaveTextContent(/^복사$/);
     await act(async () => fireEvent.click(button(), { detail: 1 }));
     expect(writeText).toHaveBeenCalledWith("$ c1\no1");
@@ -355,5 +386,7 @@ test("rows of our own words have no button to copy them", async () => {
       1,
     ),
   );
-  expect([1, 2, 3, 4].map((at) => rowOf(chat, at)!.querySelectorAll(":scope > button").length)).toEqual([0, 0, 0, 1]);
+  expect([1, 2, 3, 4].map((at) => within(rowOf(chat, at)!).queryAllByRole("button", { name: "복사" }).length)).toEqual([
+    0, 0, 0, 1,
+  ]);
 });
