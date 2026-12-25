@@ -132,6 +132,10 @@ test("a conversation keeps its parts in the smallest window and in half a pane",
             await expectReach(card.getByRole("button", { name, exact: true }), `[${name}] over a draft of ${lines}`);
         }
         await composer.fill("");
+        // Scrolling to the answers can itself resume following. Leave the end again to test the way back.
+        await list.press("Home");
+        await end.click();
+        await expect(list).toHaveAttribute("data-following", "true");
       } else {
         const [words, ask] = [await box(chat.getByText(/^답을 기다리는 요청/)), await box(request)];
         expect(ask.y, "[요청 보기] under its words").toBeGreaterThanOrEqual(words.y + words.height - 0.5);
@@ -158,6 +162,7 @@ test("a conversation keeps its parts in the smallest window and in half a pane",
 
   await composer.focus();
   await page.keyboard.press("Shift+Tab");
+  await expect(request).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(answers).toBeFocused();
   await page.keyboard.press("Tab");
