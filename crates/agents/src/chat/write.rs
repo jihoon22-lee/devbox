@@ -155,6 +155,31 @@ fn write<T>(
     }))
 }
 
+/// Before any actor starts, settle every interrupted opening in the same
+/// transaction that returns its seat. There are no listeners at startup.
+pub(crate) fn restore_wakes(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    let mut stmt = tx.prepare(
+        "SELECT c.task,a.generation FROM agents_children c JOIN agents_chats a ON a.id=c.task
+         WHERE c.waking IS NOT NULL",
+    )?;
+    let rows = stmt
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, generation) in rows {
+        match write(tx, &id, generation, |tx, chat, task| {
+            super::apply::abandoned(tx, chat, task, PauseReason::Restarted)
+        })? {
+            Ok(_) | Err(Stop::Over | Stop::Unreadable) => {}
+            Err(Stop::Panicked | Stop::Failed(_)) => return Err(rusqlite::Error::InvalidQuery),
+        }
+    }
+    tx.execute(
+        "UPDATE agents_children SET waking=NULL WHERE waking IS NOT NULL",
+        [],
+    )?;
+    Ok(())
+}
+
 impl AgentsService {
     /// Every write of a conversation. The task and the conversation are read again in one
     /// transaction and given to `f`; what changed is stored and announced after the commit.

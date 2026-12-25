@@ -3,7 +3,7 @@
 use super::{
     actor::{ActorMessage, Ask, Sends},
     model::*,
-    queue::{mark_sending, view},
+    queue::{mark_sending, stop, view},
     send_images,
     store::{self as chats, ChatRow, InstructionRow, content_hash},
 };
@@ -209,8 +209,9 @@ pub(super) fn submit(
     chats::put_instruction(tx, chat, &row)?;
     send_images::keep(tx, &p.content)?;
     if p.how == SubmitHow::Send {
-        chat.record.blocked_reopen = None;
         chat.record.direct = Some(row.id);
+    } else if let Some(reason) = chat.record.blocked_reopen {
+        stop(&mut chat.record, reason);
     }
     Ok(None)
 }

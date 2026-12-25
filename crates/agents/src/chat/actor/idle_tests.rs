@@ -152,7 +152,10 @@ pub(super) async fn hosted(f: &Fixture, actor: &mut Actor, opened: bool, ends: b
     };
     let mut adapter = adapter::tool(Family::Synthetic).open(open.clone());
     if opened {
-        let bytes = said("opened", r#"{"conversation":"c","version":"1.0.0"}"#);
+        let bytes = said(
+            "opened",
+            r#"{"conversation":"c","version":"1.0.0","replaced":false}"#,
+        );
         let stream = Stream::Out;
         adapter.step(Input::Line {
             stream,

@@ -21,7 +21,7 @@ use devbox_protocol::Fail;
 use rusqlite::StatementStatus;
 use tokio::sync::{mpsc, oneshot};
 
-async fn child(f: &Fixture, process: ChatProcess) -> Actor {
+pub(super) async fn child(f: &Fixture, process: ChatProcess) -> Actor {
     let dir = f.svc.paths.home.join("a");
     std::fs::create_dir_all(&dir).expect("folder");
     f.write("a", move |_, chat, task| {
@@ -38,7 +38,7 @@ async fn child(f: &Fixture, process: ChatProcess) -> Actor {
     Actor::new(f.svc.clone(), "a".into(), mpsc::unbounded_channel().1)
 }
 
-fn resume() -> ChangeQueue {
+pub(super) fn resume() -> ChangeQueue {
     ChangeQueue {
         id: "a".into(),
         generation: 1,
@@ -49,7 +49,7 @@ fn resume() -> ChangeQueue {
     }
 }
 
-async fn waiting(f: &Fixture, trust: bool) {
+pub(super) async fn waiting(f: &Fixture, trust: bool) {
     f.write("a", move |_, chat, _| {
         settings_tests::changed(&mut chat.record, SettingKey::Permission, Some("wide"));
         if trust {
@@ -60,7 +60,7 @@ async fn waiting(f: &Fixture, trust: bool) {
     .await;
 }
 
-async fn next(f: &Fixture) -> Decided {
+pub(super) async fn next(f: &Fixture) -> Decided {
     f.write("a", |tx, chat, task| decide(tx, chat, task, false))
         .await
 }
@@ -149,7 +149,7 @@ async fn a_setting_alone_can_be_retried_or_cancelled() {
     for off in [false, true] {
         for cancel in [true, false] {
             let f = family().await;
-            let _actor = child(&f, ChatProcess::On).await;
+            let mut actor = child(&f, ChatProcess::On).await;
             waiting(&f, false).await;
             f.apply("c", vec![started("busy")]).await;
             assert!(matches!(next(&f).await, Decided::Nothing));
@@ -178,14 +178,19 @@ async fn a_setting_alone_can_be_retried_or_cancelled() {
                 assert_eq!(queue(&f, "a").await.paused, None);
                 assert!(matches!(next(&f).await, Decided::Nothing));
             } else {
-                changed(&f, "a", QueueChange::Resume)
+                actor
+                    .asked(Ask::change(
+                        resume(),
+                        Default::default(),
+                        f.svc.paths.clone(),
+                    ))
                     .await
                     .expect("continue");
-                if off {
-                    assert!(matches!(next(&f).await, Decided::Open));
-                } else {
-                    assert!(matches!(next(&f).await, Decided::Reopen));
-                }
+                assert_eq!(actor.open_wanted, off);
+                assert_eq!(actor.reopen_wanted.is_some(), !off);
+                assert!(actor.wake.is_some());
+                assert_eq!(queue(&f, "a").await, q);
+                assert!(matches!(next(&f).await, Decided::Nothing));
             }
         }
     }
@@ -194,7 +199,7 @@ async fn a_setting_alone_can_be_retried_or_cancelled() {
 #[tokio::test]
 async fn a_user_pause_is_separate_from_a_blocked_setting() {
     let f = family().await;
-    let _actor = child(&f, ChatProcess::On).await;
+    let mut actor = child(&f, ChatProcess::On).await;
     editing(&f).await;
     asked(&f, "a", "reserved", SubmitHow::Queue).await;
     changed(&f, "a", QueueChange::Pause).await.expect("pause");
@@ -208,11 +213,20 @@ async fn a_user_pause_is_separate_from_a_blocked_setting() {
     })
     .await;
     assert!(matches!(next(&f).await, Decided::Nothing));
-    changed(&f, "a", QueueChange::Resume)
+    actor
+        .asked(Ask::change(
+            resume(),
+            Default::default(),
+            f.svc.paths.clone(),
+        ))
         .await
         .expect("continue setting");
-    assert!(matches!(next(&f).await, Decided::Reopen));
-    assert_eq!(queue(&f, "a").await.paused, Some(PauseReason::User));
+    let ends = actor.reopen_wanted.take().expect("retry");
+    let (row, _) = actor
+        .reopen_as(ReopenFor::Setting, ends)
+        .await
+        .expect("reopen");
+    assert_eq!(row.record.paused, Some(PauseReason::User));
 }
 
 #[tokio::test]
@@ -259,17 +273,16 @@ async fn a_setting_holds_the_last_seat_across_shutdown() {
     actor.commit(true).await;
     assert_eq!(actor.reopen_wanted, None);
     let (reply, answer) = oneshot::channel();
-    actor
-        .handle(ActorMessage::Queue {
-            request: resume(),
-            reply,
-        })
-        .await;
-    answer.await.expect("reply").expect("continue");
-    let ends = actor.reopen_wanted.take().expect("reopening wanted");
     let cleared = f.svc.gate.stop(Fault::ReopenCleared);
     let stored = f.svc.gate.stop(Fault::ReopenStored);
-    let opening = tokio::spawn(async move { actor.open_for_setting(ends).await });
+    let opening = tokio::spawn(async move {
+        actor
+            .handle(ActorMessage::Queue {
+                request: resume(),
+                reply,
+            })
+            .await;
+    });
     cleared.reached().await;
     let row = f.row("a").await;
     assert_eq!(row.record.process, ChatProcess::Off);
@@ -278,7 +291,10 @@ async fn a_setting_holds_the_last_seat_across_shutdown() {
         submit(&f, "c").await,
         Err(AgentsError::SeatsFull { .. })
     ));
+    assert_eq!(queue(&f, "a").await, blocked);
     cleared.release();
+    let resumed = answer.await.expect("reply").expect("continue");
+    assert!(!resumed.reopening);
     stored.reached().await;
     let row = f.row("a").await;
     assert_eq!(row.generation, 2);

@@ -289,10 +289,7 @@ pub(crate) fn give_back(
 }
 
 pub(crate) fn restore(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    tx.execute(
-        "UPDATE agents_children SET waking=NULL WHERE waking IS NOT NULL",
-        [],
-    )?;
+    crate::chat::restore_wakes(tx)?;
     let mut stmt = tx.prepare("SELECT DISTINCT parent FROM agents_children WHERE state='held'")?;
     let parents = stmt
         .query_map([], |r| r.get::<_, String>(0))?

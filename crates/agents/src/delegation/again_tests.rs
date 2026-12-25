@@ -242,7 +242,13 @@ async fn a_put_off_reopening_waits() {
     changed(&f, "a", QueueChange::Resume)
         .await
         .expect("continue");
-    assert!(matches!(next().await, Decided::Reopen));
+    // The forecast permits a retry, but a later write has no ticket of its own.
+    assert!(
+        f.write("a", |tx, chat, task| super::queue::retry(tx, chat, task))
+            .await
+    );
+    assert!(matches!(next().await, Decided::Nothing));
+    assert!(queue(&f, "a").await.reopening);
 }
 
 #[tokio::test]

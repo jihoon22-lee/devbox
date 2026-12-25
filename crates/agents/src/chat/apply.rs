@@ -159,6 +159,22 @@ pub(crate) fn apply_then(
         .internal("apply conversation")
 }
 
+/// A lost ticket cannot leave a direct instruction or forecast running.
+pub(super) fn abandoned(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    task: &mut AgentTask,
+    reason: PauseReason,
+) -> Result<()> {
+    if chat.record.process == ChatProcess::Off
+        || chat.record.direct.is_some()
+        || reason == PauseReason::Restarted
+    {
+        queue::pause(tx, chat, reason).internal("pause instructions")?;
+    }
+    apply(tx, chat, task, Vec::new())
+}
+
 /// Stops the reservations because the daemon starts. What was not told for one of them is told.
 pub(super) fn restarted(
     tx: &Transaction<'_>,

@@ -44,6 +44,7 @@ mod write;
 
 pub(crate) use submit::reads_as_command;
 pub use write::ChatWrite;
+pub(crate) use write::restore_wakes;
 
 use crate::{
     model::{AgentMode, AgentTask, AgentsError},

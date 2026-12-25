@@ -166,6 +166,9 @@ pub(super) fn decide(
     task: &AgentTask,
     held: bool,
 ) -> rusqlite::Result<Decided> {
+    if chat.record.blocked_reopen.is_some() {
+        return Ok(Decided::Nothing);
+    }
     let setting = settings::setting(&chat.record);
     let next = decide_over(tx, chat, task, held, setting)?;
     if !matches!(next, Decided::Open | Decided::Send(_) | Decided::Reopen) {
@@ -176,7 +179,7 @@ pub(super) fn decide(
         && let Err(full) = again::room(tx, &chat.id)?
     {
         if setting == Some(PendingSetting::Reopen) {
-            chat.record.blocked_reopen = Some(full.pause());
+            block_reopening(tx, chat, full.pause())?;
         } else {
             stop(&mut chat.record, full.pause());
         }
@@ -185,12 +188,42 @@ pub(super) fn decide(
     Ok(next)
 }
 
+/// A setting and the reservations behind it each need their own stop.
+/// Cancellation or a direct send can end only the setting's stop.
+pub(super) fn block_reopening(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    reason: PauseReason,
+) -> rusqlite::Result<()> {
+    chat.record.blocked_reopen.get_or_insert(reason);
+    pause(tx, chat, reason)
+}
+
+/// Only the actor admitting Send or Continue may use this forecast to claim a ticket.
+pub(super) fn retry(
+    tx: &Transaction<'_>,
+    chat: &ChatRow,
+    task: &AgentTask,
+) -> rusqlite::Result<bool> {
+    let setting = settings::setting(&chat.record);
+    Ok(matches!(
+        decide_over(tx, chat, task, false, setting)?,
+        Decided::Open | Decided::Reopen
+    ))
+}
+
 /// Whether an instruction goes out as soon as no changed setting is in its way.
 pub(super) fn follows(
     tx: &Transaction<'_>,
     chat: &ChatRow,
     task: &AgentTask,
 ) -> rusqlite::Result<bool> {
+    // An off child holds its place through the ticket until the new generation.
+    if chat.record.blocked_reopen.is_some()
+        || (task.delegated_by.is_some() && chat.record.process == ChatProcess::Off)
+    {
+        return Ok(false);
+    }
     let next = decide_over(tx, chat, task, false, None)?;
     // While a setting is on its way this forecast also makes the task Running.
     Ok(matches!(next, Decided::Send(_) | Decided::Open)
@@ -210,11 +243,7 @@ fn decide_over(
     // What needs no body first: most writes end here while an answer streams. A changed setting
     // does not wait for reservations that are stopped.
     let stopped = record.paused.is_some() && record.direct.is_none() && setting.is_none();
-    if record.turn.is_some()
-        || record.awaiting_turn.is_some()
-        || stopped
-        || record.blocked_reopen.is_some()
-    {
+    if record.turn.is_some() || record.awaiting_turn.is_some() || stopped {
         return Ok(Decided::Nothing);
     }
     let sending = record.compacting.is_some() || chats::sending(tx, &chat.id)?;
@@ -342,8 +371,7 @@ pub(super) fn change(
                 return Err(AgentsError::ChatOff {}.into());
             }
             let paused = chat.record.paused;
-            let blocked = chat.record.blocked_reopen.take();
-            if blocked.is_none() {
+            if chat.record.blocked_reopen.is_none() {
                 chat.record.paused = None;
             }
             if task.delegated_by.is_some() {
@@ -352,7 +380,6 @@ pub(super) fn change(
                     && let Err(full) = again::room(tx, &chat.id)?
                 {
                     chat.record.paused = paused;
-                    chat.record.blocked_reopen = blocked;
                     return Err(AgentsError::from(full).into());
                 }
             }

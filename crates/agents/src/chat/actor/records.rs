@@ -330,6 +330,7 @@ impl Actor {
         // The connection goes into the write to give the adapter the instruction there. An ask
         // may be turned down, so then it goes only when it can take one.
         let asking = ask.is_some();
+        let sends = ask.as_ref().map_or(Sends::Nothing, |ask| ask.sends);
         let ends = ask.as_ref().is_some_and(Ask::ends_what_runs);
         let mut link = self
             .link
@@ -338,8 +339,7 @@ impl Actor {
         let held = self.inbox.held();
         let mut baseline = None;
         if let Some(link) = &mut link {
-            let sends = ask.as_ref().is_some_and(|ask| ask.sends != Sends::Nothing);
-            if send && !held && self.may_instruct(link, sends).await {
+            if send && !held && self.may_instruct(link, sends != Sends::Nothing).await {
                 let read = self.svc.processes(&self.id, generation).await;
                 baseline = read.ok().map(|processes| processes.now);
             }
@@ -358,7 +358,6 @@ impl Actor {
             .chat_write(&self.id, generation, move |tx, chat, task| {
                 svc.reached(Fault::StorePanic);
                 let mut command = None;
-                let mut sends = false;
                 let mut answer = None;
                 let mut went = Went::default();
                 if let Some(ask) = ask {
@@ -370,7 +369,6 @@ impl Actor {
                         }
                         Err(Refusal::Sql(error)) => return Err(error).internal("store an ask"),
                     }
-                    sends = ask.sends != Sends::Nothing;
                     answer = Some(ask.answer);
                 }
                 let changes = link
@@ -421,7 +419,7 @@ impl Actor {
                     if let Some(adapter) = &link.adapter {
                         chat.adapter = Some(adapter.save());
                     }
-                } else if sends {
+                } else if sends != Sends::Nothing {
                     // Nothing could write it: what would have to go out now is not taken,
                     // unless the tool is off and opened again for it.
                     match decide(tx, chat, task, held).internal("read instructions")? {
@@ -431,9 +429,13 @@ impl Actor {
                         Decided::Nothing | Decided::Set | Decided::Reopen => {}
                     }
                 }
-                if (went.open || went.reopen) && task.delegated_by.is_some() {
+                if !held && let Some(wake) = Wake::retry(tx, &svc, chat, task, sends, &runtime)? {
+                    went.open = chat.record.process == ChatProcess::Off;
+                    went.reopen = !went.open;
+                    went.wake = Some(wake);
+                } else if (went.open || went.reopen) && task.delegated_by.is_some() {
                     went.wake =
-                        Some(Wake::mark(tx, &svc, &id, runtime).internal("claim reopening")?);
+                        Some(Wake::mark(tx, &svc, chat, runtime).internal("claim reopening")?);
                 }
                 let answer = answer
                     .map(|answer| answer(tx, chat))

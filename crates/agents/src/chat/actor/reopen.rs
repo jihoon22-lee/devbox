@@ -65,10 +65,12 @@ impl Actor {
     pub(super) async fn raise(
         &mut self,
         why: Option<ReopenFor>,
-        ticket: Option<String>,
+        wake: Option<&Wake>,
     ) -> Result<(ChatRow, AgentTask)> {
         let (chat, task) = self.row().await?;
         let folder = work_folder(&task).await?;
+        let ticket = wake.and_then(|wake| wake.ticket.clone());
+        let resume = wake.is_some_and(|wake| wake.resume);
         let fresh = uuid::Uuid::new_v4().hyphenated().to_string();
         let staged = self
             .staged
@@ -104,7 +106,15 @@ impl Actor {
                     };
                     settings::change(&mut chat.record, key, value, now_ms());
                 }
-                chat.record.blocked_reopen = None;
+                if chat.record.blocked_reopen.take().is_some() {
+                    // The previous end kept these changes for this generation.
+                    settings::over(&mut chat.record);
+                    if resume {
+                        chat.record
+                            .paused
+                            .take_if(|why| matches!(why, PauseReason::Seats | PauseReason::Folder));
+                    }
+                }
                 chat.record.folder_changed = false;
                 raise_generation(chat, folder, fresh);
                 // Nothing is opened before that question is answered.
@@ -510,15 +520,35 @@ impl Actor {
         }
         let read = ask.answer.clone();
         let answer = self.asked(ask).await;
-        if !std::mem::take(&mut self.open_wanted) {
+        let retry = self.wake.as_ref().is_some_and(|wake| wake.resume);
+        let opening = if std::mem::take(&mut self.open_wanted) {
+            self.reopen_as(ReopenFor::Instruction, false).await
+        } else if retry && let Some(ends) = self.reopen_wanted.take() {
+            self.reopen_as(ReopenFor::Setting, ends).await
+        } else {
             let _ = reply.send(answer);
             return;
-        }
-        match self.reopen_as(ReopenFor::Instruction, false).await {
+        };
+        match opening {
             Ok((chat, task)) => {
+                let answer = if retry {
+                    self.svc
+                        .db
+                        .read({
+                            let chat = chat.clone();
+                            move |tx| read(tx, &chat)
+                        })
+                        .await
+                        .internal("read resumed queue")
+                } else {
+                    answer
+                };
                 let _ = reply.send(answer);
                 self.svc.at(Fault::ReopenStored).await;
                 self.host(chat, task).await;
+            }
+            Err(error) if retry => {
+                let _ = reply.send(Err(error));
             }
             // It is stored: refused, the window would forget its number and send it once more.
             Err(error) => {

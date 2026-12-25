@@ -7,7 +7,7 @@ use crate::{
         conversation::permissions,
         fault::Fault,
         model::{ChatProcess, PauseReason},
-        queue::{pause, stop},
+        queue::{block_reopening, pause, stop},
         reopen::ReopenFor,
         settings,
         store::ChatRow,
@@ -96,7 +96,7 @@ impl Actor {
                     } else {
                         PauseReason::Folder
                     };
-                    chat.record.blocked_reopen = Some(reason);
+                    block_reopening(tx, chat, reason).internal("pause reservations")?;
                     apply(tx, chat, task, Vec::new())
                 })
                 .await;
@@ -112,6 +112,9 @@ impl Actor {
     /// gone meanwhile the reservations stop as after any end of it.
     pub(super) async fn put_off(&mut self) {
         self.wait_for_the_user(|tx, chat, task| {
+            if chat.record.blocked_reopen.is_some() {
+                return Ok(());
+            }
             let at_ms = now_ms();
             settings::put_off(&mut chat.record, at_ms);
             if chat.record.process == ChatProcess::Off {

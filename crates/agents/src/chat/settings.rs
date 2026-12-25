@@ -479,7 +479,8 @@ pub(super) fn configure(
     if back {
         unpick(&mut chat.record, key);
     }
-    if chat.record.blocked_reopen.is_some()
+    if back
+        && chat.record.blocked_reopen.is_some()
         && !chat.record.folder_changed
         && !chat
             .record

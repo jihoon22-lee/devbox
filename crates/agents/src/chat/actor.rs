@@ -14,6 +14,8 @@ mod link;
 mod records;
 mod reopen;
 #[cfg(test)]
+mod retry_open_tests;
+#[cfg(test)]
 mod retry_tests;
 mod setting;
 mod trust;

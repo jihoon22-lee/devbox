@@ -1,23 +1,27 @@
 //! A claim spans the gap between a committed decision and the next generation.
 //! Only the claiming attempt can give it back, even if cancellation races a retry.
-use super::Actor;
+use super::{Actor, Sends};
 use crate::{
     AgentsError, AgentsService,
-    chat::{fault::Fault, reopen::ReopenFor, store::ChatRow, write::ChatWrite},
+    chat::{
+        apply::abandoned, fault::Fault, model::PauseReason, queue, reopen::ReopenFor,
+        store::ChatRow, write::ChatWrite,
+    },
     delegation::again,
     model::AgentTask,
     service::Result,
 };
-use devbox_core::Db;
 use devbox_protocol::{Fail, Internal};
 use rusqlite::{Transaction, params};
-use tokio::runtime::Handle;
+use std::sync::Arc;
+use tokio::{runtime::Handle, task::JoinHandle};
 
 pub(super) struct Wake {
-    db: Db,
+    svc: Arc<AgentsService>,
     runtime: Handle,
-    background: tokio_util::task::TaskTracker,
-    ticket: Option<String>,
+    generation: u32,
+    pub(super) resume: bool,
+    pub(super) ticket: Option<String>,
     task: String,
 }
 
@@ -25,59 +29,114 @@ impl Wake {
     /// Called in the write that checked room, also for a queued opening.
     pub(super) fn mark(
         tx: &Transaction<'_>,
-        svc: &AgentsService,
-        task: &str,
+        svc: &Arc<AgentsService>,
+        chat: &ChatRow,
         runtime: Handle,
     ) -> rusqlite::Result<Self> {
         let ticket = uuid::Uuid::new_v4().to_string();
         let marked = tx.execute(
             "UPDATE agents_children SET waking=?2 WHERE task=?1 AND state='bound'",
-            params![task, ticket],
+            params![chat.id, ticket],
         )?;
         if marked != 1 {
             return Err(rusqlite::Error::QueryReturnedNoRows);
         }
         Ok(Self {
-            db: svc.db.clone(),
+            svc: svc.clone(),
             runtime,
-            background: svc.background.clone(),
+            generation: chat.generation,
+            resume: false,
             ticket: Some(ticket),
-            task: task.into(),
+            task: chat.id.clone(),
         })
     }
 
-    pub(super) fn ticket(&self) -> Option<String> {
-        self.ticket.clone()
+    /// The ask checked room in this write. Only its ticket can pass the block.
+    /// Continue also lifts the capacity pause when the generation commits.
+    pub(super) fn retry(
+        tx: &Transaction<'_>,
+        svc: &Arc<AgentsService>,
+        chat: &ChatRow,
+        task: &AgentTask,
+        sends: Sends,
+        runtime: &Handle,
+    ) -> Result<Option<Self>> {
+        if chat.record.blocked_reopen.is_none()
+            || !matches!(sends, Sends::Now | Sends::Waiting)
+            || (sends == Sends::Now && chat.record.direct.is_none())
+            || !queue::retry(tx, chat, task).internal("read reopening")?
+        {
+            return Ok(None);
+        }
+        let mut wake = Self::mark(tx, svc, chat, runtime.clone()).internal("claim retry")?;
+        wake.resume = sends == Sends::Waiting;
+        Ok(Some(wake))
+    }
+
+    fn clear(tx: &Transaction<'_>, id: &str, ticket: &str) -> rusqlite::Result<bool> {
+        Ok(tx.execute(
+            "UPDATE agents_children SET waking=NULL WHERE task=?1 AND waking=?2",
+            [id, ticket],
+        )? == 1)
     }
 
     /// Starting takes over in this same write. A lost claim cannot start a tool.
     pub(super) fn finish(tx: &Transaction<'_>, id: &str, ticket: &str) -> rusqlite::Result<()> {
-        if tx.execute(
-            "UPDATE agents_children SET waking=NULL WHERE task=?1 AND waking=?2",
-            [id, ticket],
-        )? != 1
-        {
+        if !Self::clear(tx, id, ticket)? {
             return Err(rusqlite::Error::QueryReturnedNoRows);
         }
         Ok(())
     }
 
-    async fn release(db: Db, id: String, ticket: String) -> Result<()> {
-        db.write(move |tx| {
-            tx.execute(
-                "UPDATE agents_children SET waking=NULL WHERE task=?1 AND waking=?2",
-                [id, ticket],
-            )
-        })
-        .await
-        .internal("release reopening")?;
-        Ok(())
+    async fn release_once(
+        svc: &AgentsService,
+        id: &str,
+        generation: u32,
+        ticket: String,
+    ) -> Result<()> {
+        let result = svc
+            .chat_write(id, generation, move |tx, chat, task| {
+                if Self::clear(tx, &chat.id, &ticket).internal("release reopening")? {
+                    abandoned(tx, chat, task, PauseReason::Ended)?;
+                }
+                Ok(())
+            })
+            .await?;
+        match result {
+            ChatWrite::Done(()) | ChatWrite::Over => Ok(()),
+            _ => Err(Fail::Internal("release reopening".into())),
+        }
+    }
+
+    fn release(&mut self) -> Option<JoinHandle<Result<()>>> {
+        let ticket = self.ticket.take()?;
+        let svc = self.svc.clone();
+        let id = self.task.clone();
+        let generation = self.generation;
+        // If the actor disappears while awaiting cancellation, the tracked task
+        // still observes both attempts. A stale ticket cannot touch a later retry.
+        Some(self.svc.background.spawn_on(
+            async move {
+                let attempt = || Self::release_once(&svc, &id, generation, ticket.clone());
+                if attempt().await.is_err()
+                    && let Err(error) = attempt().await
+                {
+                    let code = match &error {
+                        Fail::Domain(code) => code.to_string(),
+                        Fail::Internal(_) => "internal".to_owned(),
+                    };
+                    tracing::error!(%code, "could not release reopening");
+                    return Err(error);
+                }
+                Ok(())
+            },
+            &self.runtime,
+        ))
     }
 
     pub(super) async fn cancel(mut self) -> Result<()> {
-        if let Some(ticket) = self.ticket() {
-            Self::release(self.db.clone(), self.task.clone(), ticket).await?;
-            self.ticket = None;
+        if let Some(release) = self.release() {
+            release.await.internal("join reopening release")??;
         }
         Ok(())
     }
@@ -85,13 +144,7 @@ impl Wake {
 
 impl Drop for Wake {
     fn drop(&mut self) {
-        // The actor or even the receiver of a committed write can be dropped.
-        if let Some(ticket) = self.ticket.take() {
-            self.background.spawn_on(
-                Self::release(self.db.clone(), self.task.clone(), ticket),
-                &self.runtime,
-            );
-        }
+        drop(self.release());
     }
 }
 
@@ -117,7 +170,7 @@ impl Actor {
                 again::room(tx, &chat.id)
                     .internal("check delegated task")?
                     .map_err(AgentsError::from)?;
-                Wake::mark(tx, &svc, &chat.id, runtime).internal("claim reopening")
+                Wake::mark(tx, &svc, chat, runtime).internal("claim reopening")
             })
             .await?;
         match claimed {
@@ -158,6 +211,13 @@ impl Actor {
         stop_running: bool,
         wake: Option<&Wake>,
     ) -> Result<(ChatRow, AgentTask)> {
+        if why == ReopenFor::Setting && wake.is_some_and(|wake| wake.resume) {
+            self.trusted(None, false).await?;
+            if !stop_running {
+                let (_, task) = self.row().await?;
+                self.svc.may_end(&task, None).await?;
+            }
+        }
         // Ordinary off submissions have already cleared the way before storing.
         if why != ReopenFor::Instruction || wake.is_some() {
             let cleared = self.clear_way(why).await;
@@ -176,6 +236,6 @@ impl Actor {
         if wake.is_some() && self.svc.stop.is_cancelled() {
             return Err(AgentsError::ChatOff {}.into());
         }
-        self.raise(Some(why), wake.and_then(Wake::ticket)).await
+        self.raise(Some(why), wake).await
     }
 }
