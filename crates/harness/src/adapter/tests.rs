@@ -2,6 +2,7 @@
 //! those of `Writes` are beside it.
 
 mod answers;
+mod guide;
 mod told;
 mod traces;
 mod writes;
