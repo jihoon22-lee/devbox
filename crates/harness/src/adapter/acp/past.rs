@@ -124,7 +124,12 @@ impl Reading {
     fn request(&mut self, method: &str, params: &Value, asked: Asked) -> PastStep {
         self.request += 1;
         self.asked = asked;
-        PastStep::Write(vec![wire::request(self.request, method, params)])
+        let lines = vec![wire::request(self.request, method, params)];
+        if params.get("cwd").is_some() {
+            PastStep::WriteFolder(lines)
+        } else {
+            PastStep::Write(lines)
+        }
     }
 
     fn line(&mut self, line: &[u8]) -> Result<PastStep, PastRefusal> {

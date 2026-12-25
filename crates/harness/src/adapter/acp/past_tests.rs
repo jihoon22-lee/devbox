@@ -57,13 +57,15 @@ impl Read {
 
     /// The method of the only line of this step.
     fn wrote(&mut self, step: PastStep) -> String {
-        let PastStep::Write(lines) = step else {
+        let names_folder = matches!(step, PastStep::WriteFolder(_));
+        let (PastStep::Write(lines) | PastStep::WriteFolder(lines)) = step else {
             panic!("not a write: {step:?}");
         };
         let [line] = lines.as_slice() else {
             panic!("not one line: {lines:?}");
         };
         let line: Value = serde_json::from_str(line).expect("JSON");
+        assert_eq!(names_folder, line["params"].get("cwd").is_some());
         self.written.push(line.clone());
         line["method"].as_str().expect("a method").to_owned()
     }

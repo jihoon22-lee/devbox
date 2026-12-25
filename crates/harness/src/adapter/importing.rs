@@ -43,6 +43,8 @@ pub trait PastReader: Send {
 pub enum PastStep {
     /// Lines for the tool. None: wait.
     Write(Vec<String>),
+    /// These requests name the selected folder. Check its settings before sending them.
+    WriteFolder(Vec<String>),
     /// Resolve the folders of a page, or of the one conversation the user chose.
     Check(Vec<PastTalk>, Option<String>),
     Done(Result<PastFound, PastRefusal>),
@@ -83,6 +85,7 @@ pub struct PastItem {
 pub enum PastRefusal {
     NotFound,
     OtherFolder,
+    FolderSettings,
     SignIn,
     Failed,
 }

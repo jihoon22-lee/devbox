@@ -5,6 +5,7 @@
 //! The conversations of a tool are read the same way, with the limits of [`READ`].
 
 use super::command::{ToolLine, with};
+use super::trust::ToOpen;
 use crate::bounded::{self, Group};
 use devbox_core::log::place_only;
 use devbox_harness::{
@@ -93,6 +94,7 @@ pub(super) async fn run_until(
 /// Reads conversations of a tool. What goes wrong here says nothing about them: `Failed`.
 pub(super) async fn read_past(
     service: &crate::service::AgentsService,
+    recheck: Option<&ToOpen<'_>>,
     shell: Shell<'_>,
     arguments: &[String],
     mut reader: Box<dyn PastReader>,
@@ -107,7 +109,7 @@ pub(super) async fn read_past(
     let tool = shell.begin(arguments, output, stop.as_mut()).await;
     let mut tool = tool.ok_or(PastRefusal::Failed)?;
     let read = tokio::select! {
-        read = tool.read(service,reader.as_mut(), deadline) => read,
+        read = tool.read(service, recheck, reader.as_mut(), deadline) => read,
         () = &mut stop => Err(PastRefusal::Failed),
     };
     tool.end().await;
@@ -446,6 +448,7 @@ impl Running {
     async fn read(
         &mut self,
         service: &crate::service::AgentsService,
+        recheck: Option<&ToOpen<'_>>,
         reader: &mut dyn PastReader,
         deadline: Instant,
     ) -> Result<PastFound, PastRefusal> {
@@ -459,6 +462,17 @@ impl Running {
             let lines = match step {
                 PastStep::Done(read) => return read,
                 PastStep::Write(lines) => lines,
+                PastStep::WriteFolder(lines) => {
+                    if let Some(open) = recheck
+                        && !matches!(
+                            timeout_at(deadline, service.recheck_read(open)).await,
+                            Ok(Ok(true))
+                        )
+                    {
+                        return Err(PastRefusal::FolderSettings);
+                    }
+                    lines
+                }
                 PastStep::Check(mut talks, next) => {
                     // A page usually has just one folder. Never reuse a check across replies.
                     let mut checked = std::collections::HashMap::<PathBuf, PathBuf>::new();
@@ -492,7 +506,7 @@ impl Running {
                 None if self.line.over => return Err(PastRefusal::Failed),
                 None => match step_of(reader, ProbeInput::Ended { stderr: "" }) {
                     PastStep::Done(read) => return read,
-                    PastStep::Write(_) | PastStep::Check(..) => return Err(PastRefusal::Failed),
+                    _ => return Err(PastRefusal::Failed),
                 },
             };
         }

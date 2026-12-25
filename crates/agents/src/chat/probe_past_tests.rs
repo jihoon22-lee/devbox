@@ -73,6 +73,7 @@ async fn read(owned: &Owned, limits: ReadLimits) -> (Result<PastFound, PastRefus
     let shell = shell(owned, &folder);
     let read = read_past(
         &Fixture::new().svc,
+        None,
         shell,
         &[],
         Box::new(reader),
@@ -154,6 +155,7 @@ async fn a_daemon_that_stops_ends_the_tool() {
     let folder = owned.folder();
     let read = read_past(
         &Fixture::new().svc,
+        None,
         shell(&owned, &folder),
         &[],
         Box::new(reader),
@@ -171,6 +173,7 @@ async fn a_daemon_that_stops_ends_the_tool() {
     let folder = owned.folder();
     let read = read_past(
         &Fixture::new().svc,
+        None,
         shell(&owned, &folder),
         &[],
         reader,

@@ -97,7 +97,7 @@ pub enum ImportRefusal {
     NotFound,
     /// It was held in another folder than the one asked for.
     OtherFolder,
-    /// The tool or profile cannot reliably exclude folder settings, even if none are present.
+    /// The reader cannot exclude settings for which the folder has no matching approval.
     FolderSettings,
     SignIn,
     Failed,
@@ -108,6 +108,7 @@ impl From<PastRefusal> for ImportRefusal {
         match refusal {
             PastRefusal::NotFound => Self::NotFound,
             PastRefusal::OtherFolder => Self::OtherFolder,
+            PastRefusal::FolderSettings => Self::FolderSettings,
             PastRefusal::SignIn => Self::SignIn,
             PastRefusal::Failed => Self::Failed,
         }

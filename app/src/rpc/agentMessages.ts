@@ -371,7 +371,7 @@ export const AGENT_MESSAGES: Messages<Domain> = {
     title: "이 대화를 가져올 수 없습니다",
     action:
       field(d, "reason") === "folderSettings"
-        ? "이 폴더의 도구 설정을 빼고 읽을 수 없어 도구를 시작하지 않았습니다. 폴더의 설정 파일과 프로필의 명령을 확인하세요."
+        ? "이 도구로 대화를 열 때 폴더 설정을 확인한 뒤 다시 가져오세요. 믿는 설정만 허용하세요."
         : "대화와 폴더를 확인하고 다시 가져오세요.",
   }),
   "agents.folder_invalid": (d) => ({

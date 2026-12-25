@@ -14,7 +14,7 @@ use support::{
 };
 
 /// The tools that tell which conversations there are.
-const LISTING: [Tool; 2] = [Tool::Codex, Tool::OpenCode];
+const LISTING: [Tool; 3] = [Tool::Codex, Tool::OpenCode, Tool::Antigravity];
 
 /// All that a tool may be asked for while it is read.
 const READING: [&str; 7] = [
@@ -240,7 +240,7 @@ async fn antigravity_is_read_only_after_a_yes() {
     let (mut other, asked) = one.answering("busy");
     let before = one.record();
     let listed = one.candidates().await;
-    assert_eq!(listed, json!({"state":"no","reason":"folderSettings"}));
+    assert_eq!(listed["items"][0]["id"], "busy");
     let asked_already = one.starts();
     // Also of one that was not picked from the list.
     for id in ["busy", "still"] {
@@ -259,19 +259,19 @@ async fn antigravity_is_read_only_after_a_yes() {
     assert_eq!(one.tasks().await, 0);
 
     other.finishes(&asked);
-    for id in ["busy", "still"] {
-        assert_eq!(
-            refused(&one.client, "agents.import_session", one.import(id)).await,
-            reason("folderSettings")
-        );
+    for (count, id) in ["busy", "still"].into_iter().enumerate() {
+        let imported = one.imported(id).await;
+        assert_eq!(one.sent("session/load"), count + 1);
+        let items = items_of(&one, &imported["task"]).await;
+        assert_eq!(items[0]["body"]["text"], format!("{id} 물음"));
+        assert_eq!(items.len(), [6, 3][count], "{items:?}");
     }
-    assert_eq!((one.starts(), one.sent("session/load")), (asked_already, 0));
     assert!(other.runs());
 }
 
 #[tokio::test]
 async fn our_own_running_conversation_is_not_read_again() {
-    for tool in [Tool::Codex, Tool::OpenCode, Tool::Antigravity] {
+    for tool in LISTING {
         let one = Outside::new(tool, &[]).await;
         let id = start(&one.client, one.scripted.request("run: echo 하나")).await;
         state(&one.client, &id, "waiting").await;
@@ -514,7 +514,7 @@ async fn removing_the_link_keeps_the_original() {
 
 #[tokio::test]
 async fn a_tool_folder_is_checked_before_reading_items() {
-    for tool in LISTING {
+    for tool in [Tool::Codex, Tool::OpenCode] {
         let one = Outside::new(tool, &[]).await;
         let alias = one.chat().daemon.home.path().join("alias");
         std::os::unix::fs::symlink(&one.chat().folder, &alias).expect("owned link");

@@ -108,9 +108,8 @@ pub(crate) fn unusable(family: Family, command: &str) -> Option<&'static str> {
         return Some(CHAINED);
     }
     apart::misplaced(family, command).or_else(|| {
-        (!super::command::direct(family,command)).then_some(
-            "프로필의 명령으로 대화를 열 수 없습니다. 도구 이름과 지원하는 선택지만 남기거나 [터미널]에서 여세요."
-        )
+        super::command::action(family, command)
+            .then_some("프로필의 명령에서 지시나 하위 명령을 빼거나 [터미널]에서 여세요.")
     })
         .or_else(|| adapter::rpc::overrides::terminal(family, command, &variable))
 }

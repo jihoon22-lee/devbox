@@ -360,43 +360,53 @@ impl AgentsService {
         Ok(probed)
     }
 
-    /// Reads conversations of a tool. It runs in the folder in which it is asked what it can do
-    /// and without the settings files of the one the conversations are of: nobody has agreed to
-    /// those. Where they cannot be left out no process is started.
+    /// Reads from the probe folder. No new folder answer is stored.
     pub(crate) async fn read_past(
         self: &Arc<Self>,
         profile: &ToolProfile,
         family: Family,
         ask: PastAsk,
     ) -> Result<std::result::Result<PastFound, ImportRefusal>> {
-        let (PastAsk::List { folder, .. } | PastAsk::One { folder, .. }) = &ask;
-        let open = ToOpen {
-            family,
-            profile: &profile.id,
-            acp: profile.acp.as_deref(),
-            work: folder,
-            owner: folder,
-            command: &profile.command,
-            permission: None,
-        };
-        let Some(variables) = self.without_folder(open).await? else {
-            return Ok(Err(ImportRefusal::FolderSettings));
-        };
-        if unusable(family, &profile.command).is_some() {
+        if unusable(family, &profile.command).is_some() || !super::command::reader(family, &profile.command) {
             return Ok(Err(ImportRefusal::Failed));
         }
         let found = self.resolve_chat_tool(profile).await?;
+        let (PastAsk::List { folder, .. } | PastAsk::One { folder, .. }) = &ask;
+        let work = folder.clone();
         let Some((arguments, reader)) = adapter::tool(family).read_past(ask) else {
             return Ok(Err(ImportRefusal::Failed));
         };
         let line = tool_line(profile, found, &[]);
+        let profile = profile.clone();
         let service = self.clone();
         // A window that closes leaves no tool behind that nobody waits for.
         let reading = self.background.spawn(async move {
             let folder = service.paths.data_dir.join("agent-probe");
             let stop = service.stop.cancelled();
-            let shell = probe::Shell::of(&line, &folder, variables);
-            probe::read_past(&service, shell, &arguments, reader, probe::READ, stop).await
+            let open = ToOpen {
+                family,
+                profile: &profile.id,
+                acp: profile.acp.as_deref(),
+                work: &work,
+                owner: &work,
+                command: &profile.command,
+                permission: None,
+            };
+            let Ok(Some(settings)) = service.read_settings(&open).await else {
+                return Err(devbox_harness::adapter::PastRefusal::FolderSettings);
+            };
+            let shell = probe::Shell::of(&line, &folder, settings.variables);
+            let recheck = settings.recheck.then_some(&open);
+            probe::read_past(
+                &service,
+                recheck,
+                shell,
+                &arguments,
+                reader,
+                probe::READ,
+                stop,
+            )
+            .await
         });
         // What a panic said could quote a conversation, so it is not logged.
         let gone = |_| Fail::Internal("read past conversations: the tool gave no answer".into());

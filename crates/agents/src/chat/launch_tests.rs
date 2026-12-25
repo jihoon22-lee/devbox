@@ -382,17 +382,36 @@ fn capabilities_and_import_refuse_actions_and_free_words() {
     for (family, command) in [
         (Family::OpenCode, "opencode run"),
         (Family::OpenCode, "opencode 'do something'"),
-        (Family::OpenCode, "opencode --unknown"),
+        (Family::OpenCode, "nice opencode run"),
+        (Family::OpenCode, "true && opencode run"),
+        (Family::OpenCode, "opencode --unknown run"),
+        (Family::Codex, "env ACCOUNT=x codex exec"),
+        (Family::Codex, "CODEX_HOME=$HOME/one codex exec"),
         (Family::Codex, "codex exec"),
         (Family::Codex, "codex --model model prompt"),
         (Family::Codex, "codex --model"),
         (Family::Codex, "codex --"),
-        (Family::Codex, "other codex"),
         (Family::Claude, "claude -p"),
         (Family::Antigravity, "agy --prompt=x"),
         (Family::Pi, "pi prompt"),
         (Family::Omp, "omp run"),
     ] {
         assert!(unusable(family, command).is_some(), "{command}");
+    }
+}
+
+#[test]
+fn capabilities_and_chat_keep_account_profiles_and_options() {
+    for (family, command) in [
+        (Family::OpenCode, "opencode --unknown"),
+        (Family::Codex, "VAR=x codex"),
+        (Family::Codex, "env VAR=x codex"),
+        (Family::Codex, "other codex"),
+        (Family::Codex, "nice codex --model x"),
+        (Family::Codex, "codex --config model=x"),
+        (Family::Antigravity, "nice agy --mode plan"),
+        (Family::Pi, "pi --extension ./mine.ts"),
+    ] {
+        assert_eq!(unusable(family, command), None, "{command}");
     }
 }

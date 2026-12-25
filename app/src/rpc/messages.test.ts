@@ -35,7 +35,7 @@ test("agent errors use actual generated file details and terminal codes", () => 
 });
 
 test("a conversation that is not imported names the folder's settings when they are why", () => {
-  expect(messageFor("agents.import_refused", { reason: "folderSettings" }).action).toContain("도구 설정을 빼고");
+  expect(messageFor("agents.import_refused", { reason: "folderSettings" }).action).toContain("폴더 설정을 확인");
   expect(messageFor("agents.import_refused", { reason: "notFound" }).action).toBe(
     "대화와 폴더를 확인하고 다시 가져오세요.",
   );
