@@ -125,10 +125,10 @@ accept 채널의 실행 파일은 `~/.local/share/devbox-accept/bin/devbox`이�
 
 ## 백업과 다른 PC로 옮기기
 
-- 비밀: 설정 → 비밀의 [복구 문자열 보기]로 복구 문자열을 안전한 곳에 보관한다. 비밀 값은 이 PC의 `devbox.db`에 암호화해 두고, 그 키는 Windows DPAPI(현재 사용자)로 봉인한다. 키를 풀 수 없으면 [복구 문자열 입력]으로 되살리거나 비밀 값을 다시 입력한다. 복구 문자열은 그 키를 쓰는 `devbox.db`에서만 받아들이고(키 id 비교) 다른 `devbox.db`에서는 거절한다. 그래서 새 PC에서는 비밀 이름이 `config.toml`로 따라와도 값은 다시 입력한다.
+- 비밀: 설정 → 비밀의 [복구 문자열 보기]로 복구 문자열을 안전한 곳에 보관한다. 비밀 값은 이 PC의 `devbox.db`에 암호화해 두고, 그 키는 Windows DPAPI(현재 사용자)로 봉인한다. 키를 풀 수 없으면 [복구 문자열 입력]으로 되살리거나 비밀 값을 다시 입력한다. 복구 문자열은 그 키를 쓰는 `devbox.db`에서만 받아들이고(키 id 비교) 다른 `devbox.db`에서는 거절한다. 그래서 `devbox.db`를 옮기지 않은 새 PC에서는 비밀 이름이 `config.toml`로 따라와도 값은 다시 입력한다.
 - 설정: `config.toml`을 여러 PC에서 함께 쓰려면 파일을 복사하거나 `~/.config/devbox` 폴더를 Git으로 관리한다. 심볼릭 링크는 쓰지 않는다. `config.toml`이 링크면 앱에서 비밀 값과 활동 기록 규칙을 저장하지 못하고, `~/.config/devbox`나 그 위 폴더가 링크면 WSL 쪽 설정이 실패한다([설정 파일 안내](docs/config.md)). 폴더를 Git으로 관리하면 PC별 설정 `config.local.toml`, 동시 쓰기 잠금 `.config.toml.lock`(지우지 않는다), devbox가 만드는 `prod/` 같은 하위 폴더를 ignore에 넣는다.
 - 노트: vault(기본 `~/notes`)는 Git으로 관리한다.
-- `~/.local/share/devbox/prod/devbox.db`(비밀 값·활동 기록 등)는 PC별 데이터다. 이 파일을 새 PC로 옮기면 개인 작업·서비스·예약도 함께 옮겨지고, 사용하던 예약은 새 PC에서도 때가 되면 실행한다. 폴더 위치가 다르면 [수정]에서 실행 폴더를 다시 골라야 한다. 실행 폴더를 바꾼 작업을 쓰는 예약은 [확인하기]로 다시 확인한다.
+- `~/.local/share/devbox/prod/devbox.db`(비밀 값·활동 기록 등)는 PC별 데이터다. 새 PC로 옮기면 개인 작업·서비스·예약도 함께 옮겨지고, 폴더 위치가 다르면 실행 폴더를 다시 골라야 한다. 데몬이 켜진 채로 복사하면 기록이 없어지거나 파일이 깨질 수 있으니 [사용 안내](docs/guide.md#다른-pc로-옮기기)의 순서대로 옮긴다.
 - 백업으로 되돌릴 때는 `devbox-pre-1.1.0.db`를 복사하지 말고 옮긴다. 남아 있으면 다시 업데이트할 때 새 백업을 만들지 않는다. 먼저 앱을 종료하고 `systemctl --user stop devbox@prod.socket devbox@prod.service`로 데몬을 멈춘 뒤, 지금의 `devbox.db`, `devbox.db-wal`, `devbox.db-shm`을 함께 다른 폴더로 옮긴다. `-wal`이 남으면 되돌린 파일에 업데이트한 뒤의 기록이 다시 들어간다. 백업의 위치와 전체 순서는 [사용 안내](docs/guide.md#105로-돌아가기)에 있다.
 
 ## 앱 업데이트
