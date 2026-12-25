@@ -18,6 +18,7 @@ method!(pub Set = "secrets.set", mutation, SetSecret => devbox_protocol::Done, S
 method!(pub Delete = "secrets.delete", mutation(always), Name => devbox_protocol::Done, SecretsError);
 method!(pub ExportKey = "secrets.export_key", query, Empty => Recovery, SecretsError);
 method!(pub ImportKey = "secrets.import_key", mutation, Recovery => devbox_protocol::Done, SecretsError);
+method!(pub SecretsMask = "secrets.mask", query, MaskText => MaskedText, SecretsError);
 pub fn export<X: Exporter>(x: &mut X) {
     x.method::<Status>();
     x.method::<Reset>();
@@ -26,6 +27,7 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<Delete>();
     x.method::<ExportKey>();
     x.method::<ImportKey>();
+    x.method::<SecretsMask>();
 }
 pub type R<T> = Result<T, devbox_protocol::Fail<SecretsError>>;
 #[cfg(test)]

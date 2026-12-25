@@ -47,6 +47,7 @@ pub(crate) const APP_ONLY: &[&str] = &[
     "notes.row_update",
     // What a personal schedule runs is what the user confirmed in the app.
     "runtime.schedule_use",
+    "secrets.mask",
 ];
 
 /// Topics whose events carry the text of a conversation or say which past tasks were deleted.
@@ -123,7 +124,7 @@ mod tests {
         let areas = ["agents.", "folders.", "runtime.schedule_"];
         let decided = declared
             .iter()
-            .filter(|method| areas.iter().any(|area| method.starts_with(area)));
+            .filter(|method| **method == "secrets.mask" || areas.iter().any(|area| method.starts_with(area)));
         for method in decided {
             let listed = APP_ONLY.iter().chain(SHARED).filter(|m| *m == method);
             assert_eq!(listed.count(), 1, "decide who may call {method}");

@@ -1,0 +1,164 @@
+// The images and the quotes beside each draft. Every window shares the storage, so each change starts from what is
+// stored now and leaves the other tasks as they are. The bytes of an image are never in here.
+import { create } from "zustand";
+import type { ChatImage } from "../../../../rpc/gen/rpc";
+import type { Quote, QuoteSource } from "../../quotes/quote";
+
+export interface DraftParts {
+  images: ChatImage[];
+  /** What some window began to upload and did not end. */
+  pending: { id: string; name: string }[];
+  quotes: Quote[];
+}
+type Parts = Record<string, DraftParts>;
+
+const KEY = "devbox.agentParts";
+const NONE: DraftParts = { images: [], pending: [], quotes: [] };
+/** The tasks whose last change the storage did not take: only this window has it. */
+const unsaved = new Set<string>();
+/** The tasks whose records were deleted: a late answer brings nothing back for them. */
+const deleted = new Set<string>();
+
+type Shape = Record<string, unknown>;
+const isShape = (value: unknown): value is Shape => !!value && typeof value === "object" && !Array.isArray(value);
+const texts = (value: Shape, ...keys: string[]) => keys.every((key) => typeof value[key] === "string");
+const numbers = (value: Shape, ...keys: string[]) => keys.every((key) => typeof value[key] === "number");
+/** The keys of `keys` that are there. */
+const given = (value: Shape, ...keys: string[]) => keys.filter((key) => value[key] !== undefined);
+
+const isImage = (value: unknown): value is ChatImage =>
+  isShape(value) && texts(value, "id", "name", "mime") && numbers(value, "size");
+const isPending = (value: unknown): value is DraftParts["pending"][number] =>
+  isShape(value) && texts(value, "id", "name");
+function isSource(value: unknown): value is QuoteSource {
+  if (!isShape(value)) return false;
+  switch (value.kind) {
+    case "file":
+      return (
+        texts(value, "path", ...given(value, "task")) && numbers(value, ...given(value, "from"), ...given(value, "to"))
+      );
+    case "diff":
+      return (
+        texts(value, "path", "task") && numbers(value, "from", "to") && (value.side === "old" || value.side === "new")
+      );
+    case "turn":
+      return texts(value, "path", "turn", "task");
+    case "note":
+      return texts(value, "root", "path") && numbers(value, "from", "to");
+    case "terminal":
+    case "log":
+      return texts(value, "title");
+    default:
+      return false;
+  }
+}
+const isQuote = (value: unknown): value is Quote =>
+  isShape(value) &&
+  texts(value, "id", "text", "note", ...given(value, "hash")) &&
+  numbers(value, "masked", "atMs") &&
+  [undefined, "changed", "gone"].includes(value.changed as Quote["changed"]) &&
+  isSource(value.source);
+
+const listOf = <T>(value: unknown, is: (each: unknown) => each is T): T[] =>
+  Array.isArray(value) ? value.filter(is) : [];
+const isEmpty = ({ images, pending, quotes }: DraftParts) => !images.length && !pending.length && !quotes.length;
+const same = (a = NONE, b = NONE) => JSON.stringify(a) === JSON.stringify(b);
+
+/** `undefined`: nothing that can be read. */
+function parsed(raw: string | null): Parts | undefined {
+  try {
+    const all: unknown = JSON.parse(raw ?? "null");
+    if (!isShape(all)) return undefined;
+    const parts: Parts = {};
+    for (const [task, value] of Object.entries(all)) {
+      if (!isShape(value)) continue;
+      const own = {
+        images: listOf(value.images, isImage),
+        pending: listOf(value.pending, isPending),
+        quotes: listOf(value.quotes, isQuote),
+      };
+      if (!isEmpty(own)) parts[task] = own;
+    }
+    return parts;
+  } catch {
+    return undefined;
+  }
+}
+function stored(): Parts | undefined {
+  try {
+    return parsed(localStorage.getItem(KEY));
+  } catch {
+    return undefined;
+  }
+}
+/** Whether the storage took them. */
+function store(parts: Parts): boolean {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(parts));
+    return true;
+  } catch {
+    return false;
+  }
+}
+function withOwn(parts: Parts, task: string, own: DraftParts): Parts {
+  const { [task]: _, ...others } = parts;
+  return isEmpty(own) ? others : { ...others, [task]: own };
+}
+const without = (parts: Parts, tasks: ReadonlySet<string>): Parts =>
+  Object.fromEntries(Object.entries(parts).filter(([task]) => !tasks.has(task)));
+
+export const useParts = create<{
+  parts: Parts;
+  /** `now` is what is stored now, also by another window. */
+  change(task: string, change: (now: DraftParts) => DraftParts): void;
+  /** Takes away what went out with an instruction that was accepted. What was added since stays. */
+  sent(task: string, gone: { images: string[]; quotes: string[] }): void;
+  /** Takes away all of these tasks for good. Their records were deleted. */
+  forget(tasks: string[]): void;
+}>()((set, get) => ({
+  parts: stored() ?? {},
+  change: (task, change) => {
+    if (deleted.has(task)) return;
+    const held = get().parts;
+    const all = stored() ?? held;
+    const now = (unsaved.has(task) ? held : all)[task] ?? NONE;
+    const { images, pending, quotes } = change(now);
+    const next = { images, pending, quotes };
+    if (!same(next, now)) {
+      if (store(withOwn(all, task, next))) unsaved.delete(task);
+      else unsaved.add(task);
+    }
+    if (!same(next, held[task])) set({ parts: withOwn(held, task, next) });
+  },
+  sent: (task, gone) =>
+    get().change(task, ({ images, pending, quotes }) => ({
+      images: images.filter(({ id }) => !gone.images.includes(id)),
+      pending,
+      quotes: quotes.filter(({ id }) => !gone.quotes.includes(id)),
+    })),
+  forget: (tasks) => {
+    const gone = new Set(tasks);
+    for (const task of gone) deleted.add(task);
+    const all = stored();
+    if (all && tasks.some((task) => task in all)) store(without(all, gone));
+    set({ parts: without(get().parts, gone) });
+  },
+}));
+
+export const partsOf = (task: string): DraftParts => useParts.getState().parts[task] ?? NONE;
+
+/** The tasks something is kept for here or in the storage. */
+export const partTasks = (): string[] => [useParts.getState().parts, stored() ?? {}].flatMap((all) => Object.keys(all));
+
+// A window takes over a change only while it holds what was stored before: what was put in here wins.
+window.addEventListener("storage", (event) => {
+  if (event.key !== KEY) return;
+  const before = parsed(event.oldValue) ?? {};
+  const after = parsed(event.newValue) ?? {};
+  let { parts } = useParts.getState();
+  for (const task of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (deleted.has(task) || same(before[task], after[task]) || !same(parts[task], before[task])) continue;
+    parts = withOwn(parts, task, after[task] ?? NONE);
+  }
+  if (parts !== useParts.getState().parts) useParts.setState({ parts });
+});

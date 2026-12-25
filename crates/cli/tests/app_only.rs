@@ -207,6 +207,50 @@ async fn only_the_app_hands_over_images() {
     }
 }
 
+/// The answer tells whether a text is a stored value.
+#[tokio::test]
+async fn only_the_app_masks_a_text() {
+    let d = fixture();
+    let app = bounded(Client::connect(&d.socket, ClientKind::App, &d.instance))
+        .await
+        .expect("fixture client");
+    let key = devbox_secrets::crypto::Key::from_bytes([7; 32]);
+    for (method, params) in [
+        ("secrets.bootstrap", json!({"keyId":key.id(),"blob":[1]})),
+        ("secrets.unlock", json!({"key":vec![7; 32]})),
+        (
+            "secrets.set",
+            json!({"name":"TOKEN","value":"owned-secret-value"}),
+        ),
+    ] {
+        let done = bounded(app.raw_call(method, params, None)).await;
+        assert!(done.is_ok(), "{method}: {done:?}");
+    }
+    let text = json!({"text":"picked owned-\u{1b}[31msecret-value"});
+    for kind in [ClientKind::Cli, ClientKind::Mcp] {
+        let other = bounded(Client::connect(&d.socket, kind, &d.instance))
+            .await
+            .expect("fixture client");
+        let result = bounded(other.raw_call("secrets.mask", &text, None)).await;
+        assert!(
+            matches!(&result, Err(ClientError::Rpc { code, .. }) if code == "method_not_found"),
+            "{kind:?}: {result:?}"
+        );
+    }
+    let reply = renderer(&d, "secrets.mask", text).await;
+    let ServerMessage::Response {
+        result: Some(masked),
+        ..
+    } = &reply
+    else {
+        panic!("{reply:?}");
+    };
+    let masked: Value = serde_json::from_str(masked.get()).expect("masked");
+    assert_eq!(masked, json!({"text":"picked [REDACTED]","count":1}));
+    let log = std::fs::read_to_string(d.home.path().join("stderr.log")).expect("daemon log");
+    assert!(!log.contains("picked") && !log.contains("secret-value"));
+}
+
 /// One Hello and one subscription on `channel`.
 async fn subscribe(d: &TestDaemon, client: ClientKind, channel: u32, topic: &str) -> ServerMessage {
     let stream = tokio::net::UnixStream::connect(&d.socket)

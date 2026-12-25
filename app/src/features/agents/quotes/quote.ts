@@ -1,0 +1,91 @@
+// What is picked somewhere and goes along with an instruction: where it is from and its text, in which the stored
+// secrets are masked. Pure.
+import { shown } from "../chat/unseen";
+import { fenced, quoteForPrompt } from "../detail/quote";
+
+export type QuoteSource =
+  /**
+   * `task`: the file was seen in the folder of that task. With neither lines nor a task it is a file that was put in,
+   * and `path` is only its name.
+   */
+  | { kind: "file"; path: string; from?: number; to?: number; task?: string }
+  | { kind: "diff"; path: string; side: "old" | "new"; from: number; to: number; task: string }
+  | { kind: "turn"; path: string; turn: string; task: string }
+  | { kind: "note"; root: string; path: string; from: number; to: number }
+  | { kind: "terminal"; title: string }
+  | { kind: "log"; title: string };
+
+export interface Quote {
+  id: string;
+  source: QuoteSource;
+  /** The masked text. */
+  text: string;
+  /** The places in it that were masked. */
+  masked: number;
+  /** `hashOf` the text before it was masked. Only of a source whose lines can be read again. */
+  hash?: string;
+  /** What the user says about it. */
+  note: string;
+  atMs: number;
+  changed?: "changed" | "gone";
+}
+
+const lines = (from: number, to = from) => (from === to ? `${from}줄` : `${from}–${to}줄`);
+
+/** Where a quote is from, in one line. Others gave the names, so what is hidden in them is shown by its number. */
+export function sourceText(source: QuoteSource): string {
+  switch (source.kind) {
+    case "file": {
+      const { path, from, to } = source;
+      return from === undefined ? shown(path) : `${shown(path)} ${lines(from, to)}`;
+    }
+    case "diff":
+      return `${shown(source.path)} ${lines(source.from, source.to)}(변경 ${source.side === "old" ? "전" : "뒤"})`;
+    case "turn":
+      return `${shown(source.path)}(도구가 알린 편집)`;
+    case "note":
+      return `노트 ${shown(source.path)} ${lines(source.from, source.to)}`;
+    case "terminal":
+      return `터미널 ${shown(source.title)}`;
+    case "log":
+      return `로그 ${shown(source.title)}`;
+  }
+}
+
+/** Whether the lines of a source can be read again and may be others then. */
+export function canChange(source: QuoteSource): boolean {
+  if (source.kind === "file") return source.from !== undefined;
+  return source.kind === "note" || (source.kind === "diff" && source.side === "new");
+}
+
+/** The one text that is sent: what the user wrote, then each quote with what the user says about it. */
+export function instructionOf(text: string, quotes: Quote[]): string {
+  if (!quotes.length) return text;
+  const parts = quotes.map(({ source, text, note }, at) =>
+    [`[인용 ${at + 1}] ${sourceText(source)}`, fenced(text), note.trim()].filter(Boolean).join("\n"),
+  );
+  return [text.trimEnd(), ...parts].filter(Boolean).join("\n\n");
+}
+
+/** Quotes alone say nothing: a word of the user goes with them. */
+export const canSend = (text: string, quotes: Quote[]): boolean =>
+  !!text.trim() || quotes.some(({ note }) => note.trim());
+
+export const bytesOf = (text: string, quotes: Quote[]): number =>
+  new TextEncoder().encode(instructionOf(text, quotes)).length;
+
+/** A quote as text, for the draft of a task in a terminal. */
+export function terminalText(source: QuoteSource, text: string): string {
+  if ("from" in source && source.from !== undefined) {
+    const { path, from, to = from } = source;
+    const side = source.kind === "diff" ? source.side : "new";
+    return quoteForPrompt(shown(path), { side, from, to, text });
+  }
+  return `${sourceText(source)}:\n${fenced(text)}\n`;
+}
+
+/** The SHA-256 of a text, in hexadecimal digits. */
+export async function hashOf(text: string): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
