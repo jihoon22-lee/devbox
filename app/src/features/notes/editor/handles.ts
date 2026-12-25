@@ -9,6 +9,7 @@ import { moveTo } from "../blocks/move";
 import type { Planned } from "../blocks/plan";
 import { blockItems, refused, runBlock, type SeenBlock, seenNow } from "../blocks/run";
 import { siblings, type Unit, unitAt } from "../blocks/unit";
+import { hiddenFolds } from "./blocks";
 import { textStart } from "./caret";
 import { later, noteHost, on, plugin } from "./guard";
 import { openInsertAt, spotAt } from "./slash";
@@ -32,6 +33,13 @@ export function nearest(count: number, heightOf: (index: number) => number, y: n
     else low = middle + 1;
   }
   return low;
+}
+
+/** The boundaries of `among` that are seen. Of those in hidden text only the last one is, below the folded line. */
+export function seams(state: EditorState, among: readonly Unit[]): number[] {
+  const hidden = hiddenFolds(state);
+  const covered = (unit?: Unit) => !!unit && hidden.some(({ from, to }) => from < unit.from && unit.from <= to);
+  return Array.from({ length: among.length + 1 }, (_, index) => index).filter((index) => !covered(among[index]));
 }
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -76,6 +84,7 @@ interface Press {
   drags: boolean;
   /** What the block can go in front of. Not while a syllable is open: the text may change when it closes. */
   among: Unit[] | null;
+  seams: readonly number[];
   /** What a release does at each boundary that the pointer came to: the first is above all of `among`. */
   plans: Map<number, Planned>;
   at: number;
@@ -177,6 +186,7 @@ class Handle implements PluginValue {
       seen: seenNow(view.state, unit),
       drags: false,
       among: null,
+      seams: [],
       plans: new Map(),
       at: 0,
       scrolls: false,
@@ -233,6 +243,7 @@ class Handle implements PluginValue {
   private begin(press: Press) {
     if (this.press !== press) return;
     press.among = siblings(this.view.state, press.unit);
+    press.seams = seams(this.view.state, press.among);
     if (!press.among.length) press.plans.set(0, { refused: "unread" });
     this.aim();
     this.scroll();
@@ -267,8 +278,9 @@ class Handle implements PluginValue {
   private aim() {
     const { press, view, dom } = this;
     if (!press?.among) return;
-    const { among, plans, unit, now } = press;
-    const at = nearest(among.length + 1, (index) => this.boundary(among, index), now - view.documentTop);
+    const { among, seams, plans, unit, now } = press;
+    const height = (index: number) => this.boundary(among, seams[index] ?? 0);
+    const at = seams[nearest(seams.length, height, now - view.documentTop)] ?? 0;
     const plan = plans.get(at) ?? moveTo(view.state, unit, among[at] ?? null);
     plans.set(at, plan);
     press.at = at;

@@ -158,12 +158,13 @@ test("a line copied whole goes below the front matter a note ends with", async (
 });
 
 test("a note just opened shows no mark until something is typed or pressed", async ({ editor }) => {
+  // The properties are one line, which is none of the text.
   await editor.open(`${FRONT}# 큰 **제목**\n\n글`);
-  expect((await editor.read()).shown).toBe(`${FRONT}큰 제목\n\n글`);
+  expect((await editor.read()).shown).toBe("큰 제목\n\n글");
   await call(editor, "focus");
-  expect((await editor.read()).shown).toBe(`${FRONT}큰 제목\n\n글`);
+  expect((await editor.read()).shown).toBe("큰 제목\n\n글");
   await press(editor, "ArrowRight");
-  expect((await editor.read()).shown).toBe(`${FRONT}# 큰 제목\n\n글`);
+  expect((await editor.read()).shown).toBe("# 큰 제목\n\n글");
 });
 
 test("a note just opened shows its first mark before a key deletes from it", async ({ editor }) => {

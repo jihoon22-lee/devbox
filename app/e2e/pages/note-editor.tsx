@@ -11,6 +11,7 @@ import { layerSlot } from "../../src/features/documents/editorLayer";
 import { activeEditors } from "../../src/features/documents/editorStates";
 import { keyId, memoryJournal } from "../../src/features/documents/offlineJournal";
 import { useDocuments } from "../../src/features/documents/store";
+import { folds } from "../../src/features/notes/editor/folds";
 import {
   field,
   filter,
@@ -154,14 +155,8 @@ function editor(): EditorView {
   return view;
 }
 
-/** What `[[` finds. */
-const candidates = [
-  { path: "배포 절차.md", title: "배포 절차" },
-  { path: "배포 기록.md", title: "배포 기록" },
-];
-
 /** The body of a note with the buttons of its views. A fake `notes.render` draws what is read. */
-function Views({ path }: { path: string }) {
+function Views({ path, notes = ["배포 절차", "배포 기록"] }: { path: string; notes?: readonly string[] }) {
   const { mode, failed } = useNoteMode(path);
   return (
     <RpcProvider client={wire.client}>
@@ -169,7 +164,7 @@ function Views({ path }: { path: string }) {
         <ViewSwitch mode={mode} off={() => undefined} onChoose={(next) => useNoteViews.getState().choose(path, next)} />
         <NoteBody
           path={path}
-          candidates={candidates}
+          candidates={notes.map((title) => ({ path: `${title}.md`, title }))}
           mode={mode}
           failed={failed}
           preview={false}
@@ -193,6 +188,8 @@ interface Options {
   views?: boolean;
   /** The app has just made this note. Only with `views`. */
   made?: boolean;
+  /** The names that `[[` offers. Only with `views`. */
+  notes?: readonly string[];
 }
 const followed: TextLink[] = [];
 const counted = new WeakSet<EditorView>();
@@ -200,6 +197,7 @@ let transactions = 0;
 /** One object for all notes, as in the app. */
 const extensions = [
   placed,
+  folds,
   noteHost.of({
     docId: () => useDocuments.getState().find(key)?.id,
     leave() {},
@@ -222,7 +220,7 @@ async function show(note: typeof key | undefined) {
   root.render(
     note &&
       (views ? (
-        <Views path={note.path} />
+        <Views path={note.path} notes={shownWith.notes} />
       ) : (
         <EditorHost
           docKey={note}

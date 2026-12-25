@@ -17,7 +17,10 @@ import {
   THEMES,
 } from "./themes";
 
-const NOTE = `글
+const NOTE = `---
+tags: [하나, 둘]
+---
+글
 
 # 첫째
 ## 둘째
@@ -78,6 +81,28 @@ for (const theme of THEMES)
       expectReadable(await look(heading), `heading ${index + 1}`);
       expect(await sizeOf(heading)).toBe(size);
     }
+    const properties = find(".cm-note-properties");
+    await expect(properties).toHaveText("속성tags [하나, 둘]");
+    for (const [name, element] of [
+      ["the properties", properties],
+      ["their name", properties.locator("span")],
+    ] as const)
+      expectReadable(await look(element), name);
+    const second = find(".cm-note-h2");
+    const fold = second.locator(".cm-note-fold");
+    for (const state of ["unfolded", "hovered", "folded"]) {
+      if (state === "unfolded") await second.hover({ position: { x: 60, y: 24 } });
+      else if (state === "hovered") await fold.hover();
+      else {
+        await fold.click();
+        await page.mouse.move(0, 0);
+      }
+      await expect(fold).toBeVisible();
+      const fill = backdrop((await look(fold)).layers);
+      const line = await fold.locator("path").evaluate((node) => getComputedStyle(node).stroke);
+      expectVisibleMark(line, fill, fill, `the button to fold, ${state}`);
+    }
+    await fold.click();
     for (const name of ["strong", "code", "link", "bullet"])
       expectReadable(await look(find(`.cm-note-${name}`).first()), name);
     await expect(find(".cm-note-mark").filter({ hasText: "1." })).toHaveCount(1);

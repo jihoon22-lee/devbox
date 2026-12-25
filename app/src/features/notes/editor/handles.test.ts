@@ -8,9 +8,12 @@ import { watchComposition } from "../../documents/composition";
 import { moveTo } from "../blocks/move";
 import { refusalText } from "../blocks/plan";
 import { inLine, lines } from "../blocks/test-notes";
+import { siblings, unitAt } from "../blocks/unit";
 import { noteLanguage } from "../markdown/language";
+import { blocks } from "./blocks";
+import { foldAt, folding } from "./folds";
 import { guard, noteHost } from "./guard";
-import { handles, nearest } from "./handles";
+import { handles, nearest, seams } from "./handles";
 import { slash } from "./slash";
 
 vi.mock("../blocks/move", async (real) => {
@@ -52,6 +55,7 @@ function mount(note: string, { readOnly = false, parsed = true } = {}) {
         locked.of(EditorState.readOnly.of(readOnly)),
         history(),
         slash,
+        blocks,
         handles,
       ],
     }),
@@ -264,6 +268,18 @@ test.each([
   drag(mounted, needle, to, part);
   release();
   expect(mounted.text()).toBe(want);
+});
+
+test("nothing is dropped between two blocks that are hidden, only below all of them", () => {
+  const { view } = mount("글⏎⏎# 가⏎하나⏎⏎둘⏎⏎# 나⏎셋⏎");
+  const { state } = view;
+  const unit = unitAt(state, 0);
+  const all = unit && unit !== "unread" ? siblings(state, unit) : [];
+  expect(all.length).toBe(6);
+  expect(seams(state, all)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+  view.dispatch(folding(state, foldAt(state, 3) ?? expect.fail("no fold"), true));
+  // In front of the first text, of the folded heading, of the next one, of its text, and at the end.
+  expect(seams(view.state, all)).toEqual([0, 1, 4, 5, 6]);
 });
 
 test("each boundary is asked for once", () => {

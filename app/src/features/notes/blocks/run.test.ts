@@ -5,13 +5,15 @@ import { EditorView, keymap } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
 import { watchComposition } from "../../documents/composition";
 import { blockKeys } from "../editor/blockKeys";
+import { blocks, hiddenFolds } from "../editor/blocks";
+import { foldAt, folding } from "../editor/folds";
 import { noteHost } from "../editor/guard";
 import { noteLanguage } from "../markdown/language";
-import { duplicate, move, remove } from "./move";
+import { duplicate, move, moveTo, remove } from "./move";
 import { refusalText } from "./plan";
 import { runBlock, type SeenBlock } from "./run";
 import { lines } from "./test-notes";
-import type { Unit } from "./unit";
+import { siblings, type Unit } from "./unit";
 
 const language = await noteLanguage();
 const views: EditorView[] = [];
@@ -187,6 +189,28 @@ test.each<[string, string, (state: EditorState, unit: Unit) => ReturnType<typeof
   const { view, read } = mount(marked);
   runBlock(view, command, { docId: "note", from: 4, text: "둘" });
   expect(read()).toBe(want);
+});
+
+const up = (state: EditorState, unit: Unit) => move(state, unit, -1);
+/** In front of the heading `# 나`. */
+const below = (state: EditorState, unit: Unit) =>
+  moveTo(state, unit, siblings(state, unit).find(({ from }) => state.doc.lineAt(from).text === "# 나") ?? null);
+const FOLDED = "글⏎⏎# 가⏎하나⏎⏎둘⏎⏎# 나⏎셋⏎⏎넷¦⏎";
+/** The lines whose text is hidden. */
+const closed = (state: EditorState) => hiddenFolds(state).map(({ at }) => state.doc.lineAt(at).text);
+test.each<[string, string, typeof up, string, string[]]>([
+  ["글", "a text that would be hidden there shows it", below, "# 가⏎하나⏎⏎둘⏎⏎글⏎⏎# 나⏎셋⏎⏎넷¦⏎", []],
+  ["# 가", "the folded line alone goes, unfolded", down, "글⏎⏎하나⏎# 가⏎⏎둘⏎⏎# 나⏎셋⏎⏎넷¦⏎", []],
+  // A heading ends what is hidden, and is seen.
+  ["# 나", "a heading goes up into it", up, "글⏎⏎# 가⏎하나⏎⏎# 나⏎⏎둘⏎⏎셋⏎⏎넷¦⏎", ["# 가"]],
+  ["글", "a text above it goes away", remove, "# 가⏎하나⏎⏎둘⏎⏎# 나⏎셋⏎⏎넷¦⏎", ["# 가"]],
+])("beside a folded heading, %s: %s", (text, _, command, want, stays) => {
+  const { view, read } = mount(FOLDED, blocks);
+  view.dispatch(folding(view.state, foldAt(view.state, 3) ?? expect.fail("no fold"), true));
+  expect(closed(view.state)).toEqual(["# 가"]);
+  runBlock(view, command, { docId: "note", from: lines(FOLDED).indexOf(text), text });
+  expect(read()).toBe(want);
+  expect(closed(view.state)).toEqual(stays);
 });
 
 const levelKeys = ["Tab", "Shift-Tab", "Ctrl-]", "Ctrl-["];

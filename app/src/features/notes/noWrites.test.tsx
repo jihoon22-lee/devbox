@@ -8,6 +8,7 @@ import { RpcProvider } from "../../rpc/RpcProvider";
 import { ToastHost, TooltipProvider } from "../../ui";
 import { memoryJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
+import { drawnAt, hiddenFolds } from "./editor/blocks";
 import { linkAt } from "./editor/links";
 import { NoteView } from "./NoteView";
 import { noteKey } from "./notePaths";
@@ -39,10 +40,14 @@ afterEach(cleanup);
 const linked = new Set<string>();
 const menus = new Set<string>();
 const lists = new Set<string>();
+const folded = new Set<string>();
+const opened = new Set<string>();
 afterAll(() => {
   expect([...linked]).toContain("links.md");
   expect(NOTES.filter((name) => !menus.has(name))).toEqual(["empty.md"]);
   expect(NOTES.filter((name) => !lists.has(name))).toEqual([]);
+  expect([...folded].length).toBeGreaterThan(3);
+  expect([...opened]).toContain("front.md");
 });
 
 const editor = () => screen.getByRole("textbox", { name: "노트 편집기", hidden: true });
@@ -85,6 +90,40 @@ async function visitList(view: EditorView): Promise<boolean> {
   expect(screen.getByRole("option", { selected: true })).toHaveTextContent("제목 2단계");
   fireEvent.keyDown(input, { key: "Escape" });
   expect(field()).toBeNull();
+  return true;
+}
+
+/** Folds every heading, goes over the note, and unfolds them. Answers whether there was one. */
+function visitFolds(view: EditorView): boolean {
+  const buttons = () => [...view.dom.querySelectorAll<HTMLElement>(".cm-note-fold")];
+  const press = (label: string) => {
+    for (const button of buttons()) if (button.ariaLabel === label) fireEvent.click(button);
+  };
+  if (!buttons().length) return false;
+  act(() => view.dispatch({ selection: { anchor: 0 } }));
+  // From the last one up: each of them is on the screen when it is folded.
+  for (const button of buttons().reverse()) if (button.isConnected) fireEvent.click(button);
+  expect(hiddenFolds(view.state)).not.toEqual([]);
+  visitLines(view);
+  for (const key of ["ArrowDown", "ArrowUp", "End", "ArrowRight", "ArrowLeft"])
+    for (const { from } of hiddenFolds(view.state)) {
+      act(() => view.dispatch({ selection: { anchor: from } }));
+      fireEvent.keyDown(view.contentDOM, { key });
+    }
+  act(() => view.dispatch({ selection: { anchor: 0 } }));
+  while (hiddenFolds(view.state).length) press("펴기");
+  return true;
+}
+
+/** Opens the properties with a click, and closes them again. Answers whether there are any. */
+function visitProperties(view: EditorView): boolean {
+  act(() => view.dispatch({ selection: { anchor: view.state.doc.length } }));
+  const line = view.dom.querySelector(".cm-note-properties");
+  if (!line) return false;
+  fireEvent.click(line);
+  expect(drawnAt(view.state, 0)).toBeNull();
+  act(() => view.dispatch({ selection: { anchor: view.state.doc.length } }));
+  expect(drawnAt(view.state, 0)).not.toBeNull();
   return true;
 }
 
@@ -131,6 +170,8 @@ test.each(NOTES)("looking at %s writes nothing", async (name) => {
     choose("편집");
     visitLines(view);
     if (visitLink(view)) linked.add(name);
+    if (visitFolds(view)) folded.add(name);
+    if (visitProperties(view)) opened.add(name);
     if (!round && (await visitBlocks(view))) menus.add(name);
     if (!round && (await visitList(view))) lists.add(name);
     choose("원문");

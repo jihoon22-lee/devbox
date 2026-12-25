@@ -1,8 +1,10 @@
 /** Runs a command on the block that is selected, or on the one a handle or a menu was opened for. */
-import type { EditorState, Line } from "@codemirror/state";
+import type { EditorState, Line, StateEffect, TransactionSpec } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { MenuItem } from "../../../ui";
 import { composing, heldSinceComposing } from "../../documents/composition";
+import { foldsOver, hiddenFolds } from "../editor/blocks";
+import { foldAt, folding, setFold } from "../editor/folds";
 import { noteHost } from "../editor/guard";
 import type { SyntaxNode } from "../markdown/language";
 import { toggleTask } from "../taskBox";
@@ -54,6 +56,17 @@ export function refused(view: EditorView, why: Refusal): true {
 }
 
 /**
+ * Unfolds what a block that is moved would be hidden in. A heading comes unfolded itself, whichever of two
+ * that change places is taken out of the text. `at`: where the block is then.
+ */
+function shown(state: EditorState, spec: TransactionSpec, { kind }: Unit, at: number): StateEffect<unknown>[] {
+  if (!spec.userEvent?.startsWith("move")) return [];
+  return foldsOver(state.update(spec).state, at)
+    .filter((fold) => fold.at !== at || kind.startsWith("ATX"))
+    .map((fold) => setFold.of({ at: fold.at, closed: false }));
+}
+
+/**
  * Makes the one change that `command` plans, or says why it is not made. Always true: the key is never left to
  * another command. `seen`: the command was not called from the text, so the cursor stays where it is.
  */
@@ -74,19 +87,31 @@ export function runBlock(
   if (!unit) return true;
   const planned = command(state, unit);
   if ("refused" in planned) return refused(view, planned.refused);
-  const { spec, at } = planned;
+  const { spec } = planned;
+  const set = state.changes(spec.changes);
+  const at = planned.at ?? set.mapPos(unit.from, 1);
+  const effects = shown(state, spec, unit, at);
   if (!seen) {
-    view.dispatch(spec);
+    view.dispatch({ ...spec, effects });
     return true;
   }
-  const set = state.changes(spec.changes);
   view.dispatch({
     ...spec,
     selection: spec.userEvent?.startsWith("move") ? spec.selection : held(state, set),
     scrollIntoView: false,
-    effects: EditorView.scrollIntoView(at ?? set.mapPos(unit.from, 1)),
+    effects: [...effects, EditorView.scrollIntoView(at)],
   });
   return true;
+}
+
+/** Folds the block, or unfolds it. Nothing of the note is changed, so this is done to one that is only read too. */
+function runFold(view: EditorView, seen: SeenBlock, closed: boolean) {
+  const { state } = view;
+  const { docId, from, text } = seen;
+  const same = state.facet(noteHost)?.docId() === docId && state.sliceDoc(from, from + text.length) === text;
+  const fold = same ? foldAt(state, from) : null;
+  if (!fold) refused(view, "changed");
+  else view.dispatch(folding(state, fold, closed));
 }
 
 /** The box of a task. */
@@ -114,9 +139,17 @@ export function blockItems(view: EditorView, unit: Unit): MenuItem[] {
     const spec = box && toggleTask(state, box.from);
     return spec ? { spec } : { refused: "still" };
   };
+  const fold = unit.item ? null : foldAt(state, unit.from);
+  const hides = hiddenFolds(state).some(({ at }) => at === unit.from);
+  const foldItem: MenuItem = {
+    label: hides ? "펴기" : "접기",
+    shortcut: ["Ctrl", "Shift", hides ? "]" : "["],
+    onSelect: () => runFold(view, seen, !hides),
+  };
   const kinds = kindsFor(state, unit).map((kind) => item(nameOf(kind), (state, unit) => convert(state, unit, kind)));
   return [
     ...(kinds.length ? [{ label: "유형 바꾸기", items: kinds, onSelect() {} }] : []),
+    ...(fold ? [foldItem] : []),
     ...going("위로 옮기기", (state, unit) => move(state, unit, -1), ["Alt", "↑"]),
     ...going("아래로 옮기기", (state, unit) => move(state, unit, 1), ["Alt", "↓"]),
     ...(unit.item ? going("들여쓰기", (state, unit) => level(state, unit, 1), ["Tab"]) : []),

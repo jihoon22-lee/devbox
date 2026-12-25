@@ -1,4 +1,5 @@
-import { language } from "@codemirror/language";
+import { forceParsing, language } from "@codemirror/language";
+import type { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, type MockInstance, test, vi } from "vitest";
@@ -7,6 +8,9 @@ import { ToastHost, useToasts } from "../../ui";
 import { memoryJournal } from "../documents/offlineJournal";
 import { useDocuments } from "../documents/store";
 import { useOpenDocument } from "../documents/useOpenDocument";
+import { editLayer } from "./editor";
+import { hiddenFolds } from "./editor/blocks";
+import { foldAt, folding } from "./editor/folds";
 import { noteHost } from "./editor/guard";
 import { placed } from "./editor/touch";
 import { noteLanguage } from "./markdown/language";
@@ -26,9 +30,9 @@ const TEXT = "# 첫째\n\n본문\n\n## 둘째\n\n끝\n";
 let wire: NotesWire;
 let scrolled: MockInstance<typeof EditorView.scrollIntoView>;
 
-function Open({ path }: { path: string }) {
+function Open({ path, layer }: { path: string; layer?: Extension }) {
   useOpenDocument(noteKey(path), { kind: "note" });
-  return <NoteEditor path={path} candidates={[]} />;
+  return <NoteEditor path={path} candidates={[]} layer={layer} />;
 }
 beforeEach(() => {
   wire = new NotesWire();
@@ -39,14 +43,14 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const Session = ({ path }: { path: string }) => (
+const Session = ({ path, layer }: { path: string; layer?: Extension }) => (
   <RpcProvider client={wire.client}>
     <NotesSession journal={memoryJournal()} windowId="main" />
-    <Open path={path} />
+    <Open path={path} layer={layer} />
     <ToastHost />
   </RpcProvider>
 );
-const show = (path = "a.md") => render(<Session path={path} />);
+const show = (path = "a.md", layer?: Extension) => render(<Session path={path} layer={layer} />);
 
 test("a place asked before the note shows is gone to when its text is there, and only once", async () => {
   requestPlace("a.md", { heading: "둘째" });
@@ -55,6 +59,24 @@ test("a place asked before the note shows is gone to when its text is there, and
   expect(usePlaces.getState().places).toEqual({});
   expect(scrolled).toHaveBeenCalledTimes(1);
   expect(useToasts.getState().items).toEqual([]);
+});
+
+test("a place in folded text is unfolded, and any other leaves the cursor and the folds", async () => {
+  show("a.md", editLayer);
+  const content = await screen.findByRole("textbox", { name: "노트 편집기" });
+  await waitFor(() => expect(content).toHaveAttribute("aria-readonly", "false"));
+  const view = EditorView.findFromDOM(content)!;
+  act(() => void forceParsing(view, TEXT.length, 5000));
+  act(() => view.dispatch(folding(view.state, foldAt(view.state, 0)!, true)));
+  expect(hiddenFolds(view.state)).toHaveLength(1);
+  act(() => requestPlace("a.md", { heading: "첫째" }));
+  await waitFor(() => expect(scrolled).toHaveBeenCalledWith(0, { y: "start" }));
+  expect(view.state.selection.main.head).toBe(2);
+  expect(hiddenFolds(view.state)).toHaveLength(1);
+  act(() => requestPlace("a.md", { heading: "둘째" }));
+  await waitFor(() => expect(scrolled).toHaveBeenCalledWith(TEXT.indexOf("## 둘째"), { y: "start" }));
+  expect(view.state.selection.main.head).toBe(TEXT.indexOf("## 둘째"));
+  expect(hiddenFolds(view.state)).toEqual([]);
 });
 
 test("a heading that is not there is said and the note stays where it was", async () => {

@@ -3,6 +3,7 @@ import { EditorView } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
 import type { MenuItem } from "../../../ui";
 import { watchComposition } from "../../documents/composition";
+import { blocks, hiddenFolds } from "../editor/blocks";
 import { noteHost } from "../editor/guard";
 import { refusalText } from "./plan";
 import { blockItems } from "./run";
@@ -80,6 +81,22 @@ test.each([
   ["a table", "| 가 |⏎|---|⏎| 1¦ |⏎", ["복제", "삭제"]],
 ])("what cannot be done is not in the menu of %s", (_, marked, want) => {
   expect(labels(menuOf(marked).items)).toEqual(want);
+});
+
+test("a heading is folded and unfolded in its menu, and the cursor in it goes to its end", () => {
+  const { view, choose, read, items } = menuOf("## 제목⏎본¦문⏎⏎- 가⏎", "제목", blocks);
+  expect(items.find(({ label }) => label === "접기")?.shortcut).toEqual(["Ctrl", "Shift", "["]);
+  choose("접기");
+  expect(read()).toBe("## 제목¦⏎본문⏎⏎- 가⏎");
+  expect(hiddenFolds(view.state).map(({ from, to }) => [from, to])).toEqual([[5, 13]]);
+  const again = blockItems(view, blockIn(view.state, "제목"));
+  expect(labels(again)).not.toContain("접기");
+  expect(again.find(({ label }) => label === "펴기")?.shortcut).toEqual(["Ctrl", "Shift", "]"]);
+  again.find(({ label }) => label === "펴기")?.onSelect();
+  expect(hiddenFolds(view.state)).toEqual([]);
+  // What has nothing to hide is not folded.
+  expect(labels(menuOf("## 제¦목⏎⏎# 다음⏎", undefined, blocks).items)).not.toContain("접기");
+  expect(labels(menuOf("- 가¦⏎  - 나⏎", undefined, blocks).items)).not.toContain("접기");
 });
 
 test("a kind the block has already is not offered", () => {

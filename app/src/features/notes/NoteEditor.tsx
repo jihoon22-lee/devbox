@@ -9,6 +9,8 @@ import { EDITABLE, EditorHost } from "../documents/EditorHost";
 import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
 import { devboxHref } from "./devboxLinks";
+import { hiddenFolds } from "./editor/blocks";
+import { folds } from "./editor/folds";
 import { noteHost } from "./editor/guard";
 import { start } from "./editor/touch";
 import type { NoteLink } from "./linkTarget";
@@ -87,12 +89,20 @@ export function NoteEditor({
         useToasts.getState().push({ tone: "warn", title: `‘${to.heading}’ 제목을 찾지 못했습니다.` });
     }
     if (at === undefined) return;
-    if (goTo) goTo(at);
-    else view?.dispatch({ effects: EditorView.scrollIntoView(at, { y: "start" }) });
+    if (goTo) return goTo(at);
+    const place = at;
+    // The cursor stays, but for a place that is folded: that opens where the cursor is.
+    const hidden = view && hiddenFolds(view.state).some(({ from, to }) => from < place && place <= to);
+    view?.dispatch({
+      selection: hidden ? { anchor: at } : undefined,
+      effects: EditorView.scrollIntoView(at, { y: "start" }),
+    });
   };
   usePlace(path, !!view && arrived && seen && (!named || !!outline), go);
   const extensions = useMemo<Extension>(
     () => [
+      // Here, so that the source view does not unfold the note.
+      folds,
       noteHost.of({
         docId: () => useDocuments.getState().find(noteKey(current.current))?.id,
         // `EditorHost` tells of the failure.

@@ -97,7 +97,7 @@ const moved = (range: SelectionRange, head: number, extend: boolean) =>
     : EditorSelection.cursor(head, range.assoc, range.bidiLevel ?? undefined, range.goalColumn);
 
 /** Runs a command of CodeMirror's, then puts each cursor where it may stand. */
-const settled =
+export const settled =
   (command: Command, extend: boolean): Command =>
   (view) => {
     const drawn = drawnNow(view);
@@ -244,6 +244,12 @@ const upToMarks =
     // Keeps what it is given. Still a view, because CodeMirror asks one for the ranges that go as a whole.
     const asked: EditorView = Object.create(view, { dispatch: { value: (tr: Transaction) => made.push(tr) } });
     if (!drawn || at === undefined || !command(asked)) return false;
+    // Beside folded text the deletion has become one that shows it: `foldRules.ts`.
+    const shows = made.find(({ docChanged }) => !docChanged);
+    if (shows) {
+      view.dispatch(shows);
+      return true;
+    }
     let [from, to] = [at, at];
     for (const { changes } of made) changes.iterChangedRanges((first, last) => ([from, to] = [first, last]));
     const [first, last] = [from, to];
