@@ -5,8 +5,9 @@
 use super::command::named;
 use super::config_folder;
 use super::git::GitWays;
-use crate::adapter::checkout::{Seen, is_file, present, seen, through_proc};
+use crate::adapter::checkout::{Seen, is_file, present, seen, small_file, through_proc};
 use crate::adapter::{Place, TrustFiles};
+use serde_json::Value;
 use std::collections::{BTreeSet, VecDeque};
 use std::ffi::OsStr;
 use std::fs;
@@ -92,10 +93,10 @@ pub(super) fn files_within(place: &Place<'_>, max_entries: usize) -> io::Result<
     let scheduled = search.found.contains(&schedule).then_some(SCHEDULED);
     let named = named(place)?;
     search.found.extend(named.there);
+    let mut without = !named.any;
     for folder in &named.added {
-        search.added(folder);
+        without &= search.added(folder);
     }
-    let without = !named.any;
     let guide = (without && !search.found.is_empty()).then_some(NO_GUIDE);
     let note: Vec<&str> = scheduled.into_iter().chain(guide).collect();
     Ok(TrustFiles {
@@ -123,6 +124,21 @@ fn root_of(folder: &Path) -> io::Result<Option<&Path>> {
         }
     }
     Ok(None)
+}
+
+/// Whether a settings file of an added folder gives the tool plugins, which is all it takes from
+/// there. An error for one that cannot be read as settings.
+fn names_plugins(file: &Path) -> io::Result<bool> {
+    if seen(file)? == Seen::Unsure {
+        return Err(io::Error::other("a link that leads nowhere from here"));
+    }
+    let text = small_file(file)?.unwrap_or_default();
+    if text.trim_ascii().is_empty() {
+        return Ok(false);
+    }
+    let settings: Value = serde_json::from_slice(&text)?;
+    let keys = ["enabledPlugins", "extraKnownMarketplaces"];
+    Ok(keys.iter().any(|key| settings.get(key).is_some()))
 }
 
 struct Search {
@@ -201,17 +217,41 @@ impl Search {
     }
 
     /// What a folder gives that the command adds. One that cannot be looked at counts as found.
-    fn added(&mut self, named: &Path) {
+    /// Whether all of it can be left out: nobody has seen that `--setting-sources user` does that
+    /// with the plugins its settings name, and what was not looked at may name some.
+    fn added(&mut self, named: &Path) -> bool {
         let looked = match seen(named) {
-            Ok(Seen::Absent) => return,
+            Ok(Seen::Absent) => return true,
             // Under its real path: `../x` is another folder for each folder the tool starts in.
             Ok(Seen::There) => fs::canonicalize(named).ok(),
             Ok(Seen::Unsure) | Err(_) => None,
         };
-        let folder = looked.as_deref().unwrap_or(named);
-        if looked.is_none() || self.dot_claude(folder, false, false).is_err() {
-            self.found.insert(folder.join(".claude"));
+        let Some(folder) = looked else {
+            self.found.insert(named.join(".claude"));
+            return false;
+        };
+        let claude = folder.join(".claude");
+        if self.dot_claude(&folder, false, false).is_err() {
+            self.found.insert(claude.clone());
         }
+        let real = fs::canonicalize(&claude);
+        if self.own_names.contains(&claude) || real.is_ok_and(|real| self.own.contains(&real)) {
+            return true;
+        }
+        let mut without = true;
+        for name in ["settings.json", "settings.local.json"] {
+            let file = claude.join(name);
+            let plugins = names_plugins(&file);
+            if matches!(plugins, Ok(false)) {
+                continue;
+            }
+            without = false;
+            // The whole folder may be there already as one that cannot be looked at.
+            if plugins.is_ok() || !self.found.contains(&claude) {
+                self.found.insert(file);
+            }
+        }
+        without
     }
 
     /// Every `*.md` at any depth, following links. A real folder is entered once, so that a link

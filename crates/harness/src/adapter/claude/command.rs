@@ -27,7 +27,7 @@ const MAX_SHOWN: usize = 80;
 
 #[derive(Default)]
 pub(super) struct Named {
-    /// The command names something of the folder that `--setting-sources user` does not leave out.
+    /// The command names something that `--setting-sources user` may not leave out.
     pub(super) any: bool,
     /// What to show the user as it is.
     pub(super) there: Vec<PathBuf>,
@@ -48,7 +48,7 @@ pub(super) fn named(place: &Place<'_>) -> io::Result<Named> {
                 if option == AGENTS && is_json(&written[option.len()..]) {
                     continue;
                 }
-                named.any |= option != ADD_DIR;
+                named.any = true;
                 named.there.push(place.folder.join(cut(option, written)));
             }
         }

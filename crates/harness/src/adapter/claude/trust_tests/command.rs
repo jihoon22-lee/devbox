@@ -2,6 +2,8 @@
 
 use super::*;
 
+const PLUGINS: &str = r#"{"enabledPlugins": {"p@m": true}}"#;
+
 #[test]
 fn a_file_the_command_names_cannot_be_left_out() {
     let (_keep, root) = root();
@@ -50,7 +52,7 @@ fn a_file_the_command_names_cannot_be_left_out() {
 }
 
 /// The tool reads the skills, commands and agents of a folder it is given, and not when only the
-/// user's own settings are used: these can be left out.
+/// user's own settings are used: these can be left out. What was not looked into cannot.
 #[test]
 fn a_folder_the_command_adds_is_asked_about() {
     let (_keep, root) = root();
@@ -59,46 +61,58 @@ fn a_folder_the_command_adds_is_asked_about() {
     eight(&root, "home/more");
     write(&root, "plain/.claude/settings.json", "");
     write(&root, "home/.claude/skills/own/SKILL.md", "");
+    write(&root, "home/.claude/settings.json", PLUGINS);
     write(&root, "file", "");
     link(&root, "w/link", "shared");
     link(&root, "w/gone", "nowhere");
     let three = [SKILL, COMMAND, AGENT];
     let shared = below(&[("shared", &three)]);
     let whole = format!("claude --add-dir={}", root.join("shared").display());
-    let rows: [(&str, Vec<String>); 15] = [
-        ("claude", vec![]),
-        ("claude --model opus", vec![]),
-        ("claude --add-dir ../shared", shared.clone()),
-        ("claude --add-dir=../shared", shared.clone()),
-        (&whole, shared.clone()),
+    let rows: [(&str, bool, Vec<String>); 15] = [
+        ("claude", true, vec![]),
+        ("claude --model opus", true, vec![]),
+        ("claude --add-dir ../shared", true, shared.clone()),
+        ("claude --add-dir=../shared", true, shared.clone()),
+        (&whole, true, shared.clone()),
         // The same folder by whatever name, once.
-        ("claude --add-dir ../shared link ../w/link/.", shared),
+        ("claude --add-dir ../shared link ../w/link/.", true, shared),
         (
             "claude --add-dir sub ../shared --model ~/more",
+            true,
             below(&[("shared", &three), ("w/sub", &three)]),
         ),
         (
             "claude --add-dir sub --add-dir ~/more",
+            true,
             below(&[("home/more", &three), ("w/sub", &three)]),
         ),
         // Nothing there, none of the three in it, no folder.
-        ("claude --add-dir missing", vec![]),
-        ("claude --add-dir ../plain", vec![]),
-        ("claude --add-dir ../file", vec![]),
+        ("claude --add-dir missing", true, vec![]),
+        ("claude --add-dir ../plain", true, vec![]),
+        ("claude --add-dir ../file", true, vec![]),
         // The user's own, which the tool reads anyway.
-        ("claude --add-dir ../home", vec![]),
+        ("claude --add-dir ../home", true, vec![]),
         // Not to be looked into from here.
-        ("claude --add-dir gone", vec!["w/gone/.claude".into()]),
+        (
+            "claude --add-dir gone",
+            false,
+            vec!["w/gone/.claude".into()],
+        ),
         (
             "claude --add-dir /proc/self/cwd/x",
+            false,
             vec!["/proc/self/cwd/x/.claude".into()],
         ),
         // Not worked out, as for the other options.
-        ("claude --add-dir \"$X\"", vec!["w/--add-dir \"$X\"".into()]),
+        (
+            "claude --add-dir \"$X\"",
+            false,
+            vec!["w/--add-dir \"$X\"".into()],
+        ),
     ];
-    for (command, listed) in rows {
+    for (command, without, listed) in rows {
         let trust = look(&root, "w", None, command);
-        assert!(trust.without, "{command}");
+        assert_eq!(trust.without, without, "{command}");
         let named = trust.files.iter().map(|file| {
             let file = file.strip_prefix(&root).unwrap_or(file);
             file.to_str().expect("UTF-8").to_owned()
@@ -115,7 +129,12 @@ fn a_folder_the_command_adds_is_asked_about() {
 fn an_added_folder_that_cannot_be_read_counts_as_found() {
     let (_keep, root) = root();
     fs::create_dir_all(root.join("w")).expect("folder");
-    for closed in ["away", "away/.claude", "away/.claude/skills"] {
+    for (closed, without) in [
+        ("away", false),
+        ("away/.claude", false),
+        // Its settings were read.
+        ("away/.claude/skills", true),
+    ] {
         eight(&root, "away");
         let folder = root.join(closed);
         let mode = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode));
@@ -125,8 +144,56 @@ fn an_added_folder_that_cannot_be_read_counts_as_found() {
         let trust = look(&root, "w", None, "claude --add-dir ../away");
         mode(0o700).expect("opened");
         if refused {
-            assert!(trust.without, "{closed}");
+            assert_eq!(trust.without, without, "{closed}");
             assert_eq!(relative(&root, &trust), ["away/.claude"], "{closed}");
         }
+    }
+}
+
+/// The tool takes plugins from the settings of an added folder. Nobody has seen that it leaves
+/// them out with only the user's own settings.
+#[test]
+fn plugins_of_an_added_folder_cannot_be_left_out() {
+    let texts = [
+        (PLUGINS, true),
+        (r#"{"model": "x", "extraKnownMarketplaces": {}}"#, true),
+        (r#"{"enabled\u0050lugins": {}}"#, true),
+        // Not to be read as the settings they are.
+        (r#"{"enabledPlugins": {}} // mine"#, true),
+        ("{", true),
+        (r#"{"model": "x", "hooks": {"enabledPlugins": 1}}"#, false),
+        ("{}", false),
+        ("", false),
+        (" \n", false),
+    ];
+    for name in ["settings.json", "settings.local.json"] {
+        let (_keep, root) = root();
+        fs::create_dir_all(root.join("w")).expect("folder");
+        let file = format!("more/.claude/{name}");
+        for (text, asked) in texts {
+            write(&root, &file, text);
+            let trust = look(&root, "w", None, "claude --add-dir ../more");
+            assert_eq!(trust.without, !asked, "{name} {text}");
+            let listed = if asked { vec![file.clone()] } else { vec![] };
+            assert_eq!(relative(&root, &trust), listed, "{name} {text}");
+        }
+        let unread = |what: &str| {
+            let trust = look(&root, "w", None, "claude --add-dir ../more");
+            assert!(!trust.without, "{name} {what}");
+            assert_eq!(relative(&root, &trust), [&*file], "{name} {what}");
+        };
+        let path = root.join(&file);
+        let mode = |mode| fs::set_permissions(&path, fs::Permissions::from_mode(mode));
+        mode(0o000).expect("closed");
+        // Root reads it anyway.
+        if fs::read(&path).is_err() {
+            unread("closed");
+        }
+        fs::remove_file(&path).expect("removed");
+        link(&root, &file, "nowhere");
+        unread("a link to nothing");
+        fs::remove_file(&path).expect("removed");
+        fs::create_dir(&path).expect("folder");
+        unread("a folder");
     }
 }
