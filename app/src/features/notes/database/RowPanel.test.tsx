@@ -493,3 +493,14 @@ test("a renamed row keeps its invalid draft and its replacement never inherits i
   expect(changes()[0]).toBe(item);
   expect(writes()).toHaveLength(0);
 });
+
+test("untouched multi repair in header moves backwards without clearing", async () => {
+  multi(["doing", "완료", "다른 값"], true);
+  await open(note.replace("state: doing", "state: [doing, 완료, 다른 값]"));
+  fireEvent.click(within(await ready()).getByRole("button", { name: /상태.*확인 필요/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "다른 값으로 고치기" }));
+  await act(async () => {
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Tab", shiftKey: true });
+  });
+  expect(writes()).toHaveLength(0);
+});

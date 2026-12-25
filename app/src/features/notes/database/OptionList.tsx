@@ -15,7 +15,7 @@ interface Props {
   at: DOMRect;
   onChoose(value: string | null): void;
   onClose(): void;
-  editor?: { value: CellValue | null; onSave: EditorProps["onSave"] };
+  editor?: { value: CellValue | null; onSave: EditorProps["onSave"]; onUnchanged?: EditorProps["onUnchanged"] };
 }
 export function OptionList({ label, field, value, at, onChoose, onClose, editor }: Props): ReactNode {
   const root = useRef<HTMLDivElement>(null);
@@ -57,10 +57,11 @@ export function OptionList({ label, field, value, at, onChoose, onClose, editor 
       done.current = true;
       const { editor, onChoose, onClose } = actions.current;
       if (kind === "cancel") onClose();
+      else if (multi && editor?.onUnchanged && draft.current === initial) editor.onUnchanged(kind);
       else if (editor) editor.onSave(multi ? (draft.current.length ? draft.current : null) : (choice ?? null), kind);
       else onChoose(choice ?? null);
     },
-    [multi],
+    [multi, initial],
   );
   function choose(item: string | null) {
     if (!multi) {

@@ -5,7 +5,7 @@ import type { Cell, CellValue, Field, FieldType, Row, ShownDatabase } from "../.
 import { useKeptRef } from "../../../workbench/kept";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
 import { CellEditor } from "./CellEditor";
-import { CellText, Issue } from "./CellText";
+import { CellText, Issue, webAddress } from "./CellText";
 import { sameValue } from "./cellInput";
 import s from "./database.module.css";
 import { IssueMenu } from "./IssueMenu";
@@ -402,9 +402,11 @@ function GridCell({
     else begin("edit", active, cell);
   }
   const shown = sending && !pending.newId ? { value: pending.value, issue: null } : cell;
+  const web = field && webAddress(field, shown);
   return (
     <div
       role="gridcell"
+      aria-keyshortcuts={web ? "Control+Enter" : undefined}
       aria-colindex={column + 1}
       aria-selected={selected}
       aria-disabled={locked || undefined}
@@ -432,11 +434,14 @@ function GridCell({
         if (event.key === "Enter" || event.key === "F2" || (event.key === " " && field?.type === "checkbox")) {
           event.preventDefault();
           event.stopPropagation();
-          start();
+          if (event.repeat) return;
+          if (web && event.ctrlKey && event.key === "Enter")
+            event.currentTarget.querySelector<HTMLButtonElement>("[data-open-web]")?.click();
+          else start();
         } else if (field && (event.key === "Delete" || event.key === "Backspace")) {
           event.preventDefault();
           event.stopPropagation();
-          if (!locked && !issue) save(null);
+          if (!event.repeat && !locked && !issue) save(null);
         }
       }}
     >
@@ -465,6 +470,7 @@ function GridCell({
           field && (
             <CellEditor
               field={field}
+              replacement={session.mode === "empty"}
               cell={session.mode === "empty" ? undefined : cell}
               label={title + " · " + visible(field.name)}
               onUnchanged={finish}

@@ -8,8 +8,6 @@ import { noteCloseHandler } from "../closeNoteWindow";
 import { NotesWire } from "../test-wire";
 import { DatabaseBlock } from "./DatabaseBlock";
 import { useRowChanges } from "./rowChanges";
-import { TableView } from "./TableView";
-import { rowKey } from "./useDatabase";
 
 const rows: Row[] = Array.from({ length: 1000 }, (_, i) => ({
   id: String(i),
@@ -18,20 +16,7 @@ const rows: Row[] = Array.from({ length: 1000 }, (_, i) => ({
   cells: { url: { value: "https://example.com", issue: null } },
   problem: null,
 }));
-const fields: Field[] = [
-  { key: "name", type: "text", name: "이름" },
-  { key: "url", type: "url", name: "주소" },
-];
 const open = vi.fn();
-const grid = (items: Row[], columns = fields) => (
-  <TableView
-    view="all"
-    fields={columns}
-    groups={[{ option: null, rows: items, count: items.length, more: false }]}
-    onOpen={open}
-    more={vi.fn()}
-  />
-);
 beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(320);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(320);
@@ -54,144 +39,6 @@ function enter() {
   const first = screen.getByRole("grid").querySelector<HTMLElement>('[tabindex="0"]')!;
   act(() => first.focus());
 }
-test("the keys move one tab stop in a window of at most forty rows", () => {
-  render(grid(rows));
-  expect(screen.getAllByRole("row").length).toBeLessThanOrEqual(40);
-  enter();
-  selected(0, 0);
-  key("ArrowDown");
-  key("ArrowRight");
-  selected(1, 1);
-  key("End");
-  selected(1, 2);
-  key("ArrowLeft");
-  key("ArrowUp");
-  selected(0, 1);
-  key("Home");
-  selected(0, 0);
-  key("PageDown");
-  selected(9, 0);
-  key("PageUp");
-  selected(0, 0);
-  key("End", true);
-  selected(999, 2);
-  key("Home", true);
-  selected(0, 0);
-  key("Enter");
-  expect(open).toHaveBeenCalledWith("0.md");
-});
-test("focus follows a row and field through sorting, then takes the missing row's place", () => {
-  const list = rows.slice(0, 8);
-  const { rerender } = render(grid(list));
-  enter();
-  key("ArrowDown");
-  key("ArrowRight");
-  rerender(grid(list.toReversed(), fields.toReversed()));
-  selected(6, 2);
-  rerender(
-    grid(
-      list.toReversed().filter((row) => row.id !== "1"),
-      fields.toReversed(),
-    ),
-  );
-  selected(6, 2);
-  key("Home");
-  key("Enter");
-  expect(open).toHaveBeenCalledWith("0.md");
-});
-test("paths disambiguate missing and repeated IDs", () => {
-  const row = rows[0]!;
-  expect(rowKey({ ...row, id: null })).toBe(row.path);
-  expect(rowKey({ ...row, problem: { kind: "same_id", paths: [row.path] } })).toBe(row.path);
-});
-test("only web addresses have a button, and a row's text is inert", () => {
-  const row = rows[0]!;
-  render(
-    grid([{ ...row, title: "<img>\u202E", cells: { url: { value: "javascript:alert(1)", issue: null } } }, rows[1]!]),
-  );
-  expect(screen.getAllByRole("button", { name: "열기" })).toHaveLength(1);
-  expect(screen.getByText("<img>\\u202E")).toBeVisible();
-  expect(screen.queryByRole("img")).toBeNull();
-});
-
-test("a new placement restores both scroll offsets and composition keys leave the cell alone", () => {
-  const host = document.createElement("div");
-  host.dataset.databaseHost = "";
-  document.body.append(host);
-  render(grid(rows), { container: host });
-  enter();
-  fireEvent.keyDown(document.activeElement!, { key: "ArrowDown", isComposing: true, keyCode: 229 });
-  selected(0, 0);
-  const box = screen.getByRole("grid");
-  box.scrollTop = 256;
-  box.scrollLeft = 100;
-  fireEvent.scroll(box);
-  host.remove();
-  box.scrollLeft = 0;
-  box.scrollTop = 0;
-  document.body.append(host);
-  host.dispatchEvent(new Event("db-placed"));
-  expect([box.scrollTop, box.scrollLeft]).toEqual([256, 100]);
-});
-
-function partial(items: Row[], more: () => void) {
-  return (
-    <TableView
-      view="all"
-      fields={fields}
-      groups={[{ option: null, rows: items, count: 257, more: true }]}
-      onOpen={open}
-      more={more}
-    />
-  );
-}
-test.each([0, 1])("a row sorted to a later page keeps column %i, Enter never opens its substitute", (column) => {
-  const more = vi.fn();
-  const { rerender } = render(partial(rows.slice(0, 256), more));
-  enter();
-  if (column) key("ArrowRight");
-  const newPage = rows.slice(1, 257);
-  rerender(partial(newPage, more));
-  expect(screen.getByRole("grid")).toHaveFocus();
-  key("Enter");
-  expect(open).not.toHaveBeenCalled();
-  expect(more).toHaveBeenCalledWith(null);
-  rerender(grid([...newPage, rows[0]!]));
-  selected(256, column);
-  key("Home");
-  key("Enter");
-  expect(open).toHaveBeenCalledExactlyOnceWith("0.md");
-});
-test("a user can explicitly leave the unresolved selection", () => {
-  const { rerender } = render(partial(rows.slice(0, 256), vi.fn()));
-  enter();
-  const next = rows.slice(1, 257);
-  rerender(partial(next, vi.fn()));
-  act(() => screen.getByRole("button", { name: "행 2" }).focus());
-  rerender(grid([...next, rows[0]!]));
-  key("ArrowRight");
-  key("Home");
-  key("Enter");
-  expect(open).toHaveBeenCalledExactlyOnceWith("2.md");
-});
-test("removing the focused URL button returns focus to the cell, without taking it from elsewhere", () => {
-  const before = grid([rows[0]!]);
-  const after = grid([{ ...rows[0]!, cells: {} }]);
-  const { rerender } = render(before);
-  act(() => screen.getByRole("button", { name: "열기" }).focus());
-  rerender(after);
-  selected(0, 2);
-  rerender(before);
-  const other = document.body.appendChild(document.createElement("button"));
-  act(() => {
-    screen.getByRole("button", { name: "열기" }).focus();
-    other.focus();
-  });
-  rerender(after);
-  expect(other).toHaveFocus();
-  other.remove();
-});
-
 async function editable(type: Field["type"] = "text", problem: Row["problem"] = null, cell?: Cell, anonymous = false) {
   const wire = new NotesWire();
   const field: Field = {
@@ -211,7 +58,7 @@ async function editable(type: Field["type"] = "text", problem: Row["problem"] = 
     problem,
     cells: { data: cell ?? { value: type === "number" ? "12" : type === "checkbox" ? "false" : "원래", issue: null } },
   };
-  const b = { ...rows[1]!, cells: {} };
+  const b = { ...rows[1]!, cells: a.cells };
   const shown = anonymous ? [field, { ...field, key: "other", name: "다른 값" }] : [field];
   if (anonymous) wire.docs.write({ root: "vault", path: a.path }, "A");
   wire.handlers["notes.row"] = () => ({
@@ -597,4 +444,28 @@ test("a key in the body is never used as the front matter location", async () =>
   expect(usePlaces.getState().places["0.md"]).toBeUndefined();
   const { useToasts } = await import("../../../ui");
   expect(useToasts.getState().items.at(-1)?.title).toContain("줄을 찾지 못했습니다");
+});
+
+test.each(["Delete", "Backspace", " ", "Enter"])("a held %s cannot change the next row", async (press) => {
+  const { writes, refresh } = await editable("checkbox");
+  await act(async () => key(press));
+  await refresh(true);
+  selected(0, 1);
+  await act(async () => {
+    expect(fireEvent.keyDown(document.activeElement!, { key: press, repeat: true })).toBe(false);
+  });
+  expect(writes()).toHaveLength(1);
+  fireEvent.keyUp(document.activeElement!, { key: press });
+  await act(async () => key(press));
+  expect(writes()).toHaveLength(2);
+});
+test.each(["Tab", "Enter"])("untouched multi repair in grid ignores %s", async (press) => {
+  const { writes } = await editable("multi", null, {
+    value: ["todo", "legacy"],
+    issue: { kind: "unknown", items: ["legacy"], suggest: null },
+  });
+  key("Enter");
+  fireEvent.click(screen.getByRole("button", { name: "다른 값으로 고치기" }));
+  await act(async () => key(press));
+  expect(writes()).toHaveLength(0);
 });

@@ -84,6 +84,10 @@ export function RowValue({ field, row, database, pending, reload, onSource, hold
         onClick={start}
         onKeyDown={(e) => {
           if (blocked || e.nativeEvent.isComposing || e.keyCode === 229) return;
+          if (e.repeat && ["Enter", " ", "F2", "Backspace", "Delete"].includes(e.key)) {
+            e.preventDefault();
+            return;
+          }
           if (e.key === "F2") {
             e.preventDefault();
             start();
@@ -113,6 +117,7 @@ export function RowValue({ field, row, database, pending, reload, onSource, hold
         session && (
           <CellEditor
             field={field}
+            replacement={session.mode === "empty"}
             cell={session.mode === "empty" ? undefined : cell}
             label={label}
             onSave={save}

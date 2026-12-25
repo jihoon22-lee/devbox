@@ -13,6 +13,16 @@ export function Issue({ reason }: { reason: string }) {
   );
 }
 
+export function webAddress(field: Field, cell?: Cell) {
+  const value = cell?.value;
+  return !cell?.issue &&
+    field.type === "url" &&
+    typeof value === "string" &&
+    /^https?:\/\//i.test(value) &&
+    URL.canParse(value)
+    ? value
+    : undefined;
+}
 export function CellText({ field, cell }: { field: Field; cell?: Cell }) {
   const value = cell?.value;
   if (cell?.issue) {
@@ -44,14 +54,20 @@ export function CellText({ field, cell }: { field: Field; cell?: Cell }) {
   if (value == null) return null;
   const name = (item: string) => field.options?.find((o) => o.value === item)?.name ?? item;
   const text = visible((Array.isArray(value) ? value.map(name).join(", ") : name(value)).replace(/\r?\n/g, " "));
-  const web = field.type === "url" && typeof value === "string" && /^https?:\/\//i.test(value) && URL.canParse(value);
+  const web = webAddress(field, cell);
   return (
     <>
       <span className={s.cut} title={shortTitle(text)}>
         {text}
       </span>
       {web && (
-        <button type="button" tabIndex={-1} onClick={() => void openExternal(value)}>
+        <button
+          type="button"
+          data-open-web=""
+          title="열기 (Ctrl+Enter)"
+          tabIndex={-1}
+          onClick={() => void openExternal(web)}
+        >
           열기
         </button>
       )}

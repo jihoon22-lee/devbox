@@ -5,6 +5,7 @@ import { TextCell } from "./TextCell";
 
 export interface EditorProps {
   field: Field;
+  replacement?: boolean;
   cell: Cell | undefined;
   label: string;
   onSave(value: CellValue | null, then: "stay" | "next" | "previous"): void;
@@ -35,7 +36,7 @@ export function CellEditor(props: EditorProps): ReactNode {
           value={typeof value === "string" ? value : null}
           onClose={props.onCancel}
           onChoose={(v) => props.onSave(v, "stay")}
-          editor={{ value, onSave: props.onSave }}
+          editor={{ value, onSave: props.onSave, onUnchanged: props.replacement ? props.onUnchanged : undefined }}
         />
       )}
     </>
