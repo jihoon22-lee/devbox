@@ -167,6 +167,40 @@ async fn an_empty_value_and_a_name_without_one_are_passed_over() {
 }
 
 #[tokio::test]
+async fn a_value_cut_in_its_middle_is_masked_before_the_sign_of_the_cut() {
+    let store = store(&["owned stored value", "k\"ey of/the vault\nsecond line"]).await;
+    for (text, expected) in [
+        ("log in with owned stored v…", "log in with [REDACTED]…"),
+        ("log in with owned st…", "log in with [REDACTED]…"),
+        ("owned stored value…", "[REDACTED]…"),
+        // Escaped, and a line of a longer value.
+        ("?q=owned%20stored%20v…", "?q=[REDACTED]…"),
+        (r#"{"t":"k\"ey of\/the…"#, r#"{"t":"[REDACTED]…"#),
+        ("then second li…", "then [REDACTED]…"),
+    ] {
+        assert_eq!(mask(&store.open, text).await, (expected.into(), 1));
+        assert_eq!(mask(&store.open, expected).await, (expected.into(), 0));
+    }
+}
+
+#[tokio::test]
+async fn an_ordinary_cut_text_stays_as_it_is() {
+    let store = store(&["owned stored value", "hunter2"]).await;
+    for text in [
+        "fix the storage of the vault that is owned by the other te…",
+        // Seven letters and fewer are too often an ordinary word.
+        "log in with owned s…",
+        "log in with hunt…",
+        // Not cut there.
+        "log in with owned stored v",
+        "log in with owned stored v… and more",
+        "…",
+    ] {
+        assert_eq!(mask(&store.open, text).await, (text.into(), 0));
+    }
+}
+
+#[tokio::test]
 async fn a_masked_text_stays_as_it_is() {
     let jwt = "aaaaaaaaaa.bbbbbbbbbb.cccccccccc";
     // Parts of the mask itself, one that ends at its edge, and values that touch or cut a token.

@@ -91,6 +91,25 @@ async fn commits_match_the_exact_email_and_the_calendar_day() {
     }
 }
 
+fn task(id: &str, title: &str, state: &str, closed: Option<i64>) -> devbox_agents::AgentTask {
+    serde_json::from_value(serde_json::json!({
+        "id": id, "projectId": null, "title": title, "profile": "claude", "baseBranch": null,
+        "branch": null, "worktreePath": null, "location": "managed", "workdir": "/owned",
+        "sessionId": null, "terminalId": null, "state": state, "reason": null,
+        "attention": null, "port": 20000, "prompt": "", "followUps": [], "tokens": null,
+        "prUrl": null, "closedHow": null, "createdMs": 0, "updatedMs": 0, "closedMs": closed
+    }))
+    .expect("fixture task")
+}
+async fn put(s: &Services, rows: Vec<devbox_agents::AgentTask>) {
+    s.db.write(move |tx| {
+        rows.iter()
+            .try_for_each(|row| devbox_agents::store::put(tx, row))
+    })
+    .await
+    .expect("fixture tasks");
+}
+
 #[tokio::test]
 async fn a_stored_value_in_a_title_does_not_reach_the_note() {
     use crate::insert_note_tests::{fixture, lock_secrets};
@@ -98,16 +117,6 @@ async fn a_stored_value_in_a_title_does_not_reach_the_note() {
     use devbox_notes::{InsertSummary, NotesError};
     let (_home, mut s) = fixture(&["owned stored value"]).await;
     let now = chrono::Local::now();
-    let task = |id: &str, title: &str, state: &str, closed: Option<i64>| {
-        serde_json::from_value::<devbox_agents::AgentTask>(serde_json::json!({
-            "id": id, "projectId": null, "title": title, "profile": "claude", "baseBranch": null,
-            "branch": null, "worktreePath": null, "location": "managed", "workdir": "/owned",
-            "sessionId": null, "terminalId": null, "state": state, "reason": null,
-            "attention": null, "port": 20000, "prompt": "", "followUps": [], "tokens": null,
-            "prUrl": null, "closedHow": null, "createdMs": 0, "updatedMs": 0, "closedMs": closed
-        }))
-        .expect("fixture task")
-    };
     let rows = [
         task("open", "use owned stored value", "idle", None),
         // On the one line it becomes in the note.
@@ -118,12 +127,7 @@ async fn a_stored_value_in_a_title_does_not_reach_the_note() {
             Some(now.timestamp_millis()),
         ),
     ];
-    s.db.write(move |tx| {
-        rows.iter()
-            .try_for_each(|row| devbox_agents::store::put(tx, row))
-    })
-    .await
-    .expect("fixture tasks");
+    put(&s, rows.into()).await;
     let ask = InsertSummary { date: None };
     let inserted = insert_at(s.clone(), ask.clone(), now)
         .await
@@ -148,4 +152,51 @@ async fn a_stored_value_in_a_title_does_not_reach_the_note() {
         refused.err()
     );
     assert_eq!(std::fs::read_to_string(&file).expect("daily note"), text);
+}
+
+#[tokio::test]
+async fn a_value_cut_at_the_end_of_a_title_does_not_reach_the_note() {
+    use crate::insert_note_tests::fixture;
+    use devbox_notes::{InsertPlace, InsertSource, InsertSummary, PreviewInsert};
+    let (_home, s) = fixture(&["owned stored value"]).await;
+    // As a start without a title cuts its instruction.
+    let cut = |prompt: &str| prompt.chars().take(59).chain(['…']).collect::<String>();
+    let title = cut("log in to the test machine with the password owned stored value and look");
+    assert!(title.ends_with(" owned stored v…"), "{title}");
+    let ordinary = cut("look at the storage of the test machine that is owned by the other team");
+    let now = chrono::Local::now();
+    let rows = vec![
+        task("open", &title, "idle", None),
+        task("done", &title, "closed", Some(now.timestamp_millis())),
+        task("other", &ordinary, "idle", None),
+    ];
+    put(&s, rows).await;
+    let ask = InsertSummary { date: None };
+    let inserted = crate::summary::insert_at(s.clone(), ask, now).await;
+    let file = s.notes.vault().join(inserted.expect("insert").path);
+    let mut texts = vec![std::fs::read_to_string(&file).expect("daily note")];
+    assert!(
+        texts[0].contains(&format!("[{ordinary}](devbox:task/other)")),
+        "{texts:?}"
+    );
+    // The name of [관련 작업 연결], and the source of an answer.
+    let source = InsertSource::Task {
+        id: "open".into(),
+        label: title.clone(),
+    };
+    for (text, sources) in [(title.as_str(), vec![]), ("an answer", vec![source])] {
+        let ask = PreviewInsert {
+            place: InsertPlace::Existing {
+                path: "chosen.md".into(),
+            },
+            text: text.into(),
+            sources,
+        };
+        let shown = crate::insert_note::preview(s.clone(), ask).await;
+        texts.push(shown.expect("preview").text);
+    }
+    for text in texts {
+        assert!(text.contains("password "), "{text}");
+        assert!(!text.contains("password owned"), "{text}");
+    }
 }

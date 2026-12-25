@@ -13,8 +13,10 @@ use zeroize::Zeroizing;
 
 /// All stored values together: as much as one run may be given.
 const MAX_VALUES: usize = 1024 * 1024;
-/// A shorter line of a value is too often an ordinary word.
-const MIN_LINE: usize = 8;
+/// A shorter line or beginning of a value is too often an ordinary word.
+const MIN_PART: usize = 8;
+/// What stands for the rest at the end of a text that was cut, as the title of a task is.
+pub const CUT: char = '…';
 const LINE_BREAKS: [char; 2] = ['\n', '\r'];
 
 // Deliberately no Debug implementation: the text is the user's.
@@ -61,6 +63,7 @@ impl Known {
     /// escapes. A value is found as it is, in its `forms`, and with any of its letters written as
     /// JSON or a URL escapes them. A NUL, a colour code or another control character inside a value
     /// hides it: the caller removes or refuses them first. Only matches wholly inside an existing marker are ignored.
+    /// Before a `CUT` at the end the beginning of a value is enough.
     pub fn find(&self, text: &str) -> Vec<Range<usize>> {
         let blank = |out: &mut String, len| out.extend(std::iter::repeat_n('\0', len));
         // No value, no token and no edge of a key has a NUL in it: what is blank is never part of a
@@ -77,7 +80,8 @@ impl Known {
         // each original span before merging touching matches.
         let markers: Vec<_> = text.match_indices(MASK).map(|(at, _)| at).collect();
         for reading in readings(text) {
-            for at in self.0.find(&reading.bytes) {
+            let found = self.0.find(&reading.bytes).into_iter();
+            for at in found.chain(self.cut_value(&reading.bytes)) {
                 let mut place = reading.place(at);
                 let before = markers.partition_point(|start| *start <= place.start);
                 if before > 0 && place.start < markers[before - 1] + MASK.len() {
@@ -103,6 +107,11 @@ impl Known {
             new = patterns::tokens(&rest).collect();
         }
         joined(found)
+    }
+
+    fn cut_value(&self, text: &[u8]) -> Option<Range<usize>> {
+        let kept = text.strip_suffix(CUT.encode_utf8(&mut [0; 4]).as_bytes())?;
+        Some(self.0.begun(kept)).filter(|part| part.len() >= MIN_PART)
     }
 
     /// `text` with `MASK` in each place of `find`. Masking the result again changes nothing.
@@ -162,7 +171,7 @@ fn matcher(values: &[Zeroizing<Vec<u8>>]) -> Option<Matcher> {
         }
         // It may also hold only some lines of the value, with another indentation.
         let lines = text.split(LINE_BREAKS).map(str::trim);
-        for line in lines.filter(|line| line.len() >= MIN_LINE) {
+        for line in lines.filter(|line| line.len() >= MIN_PART) {
             patterns.extend(forms(line.as_bytes()));
         }
     }
