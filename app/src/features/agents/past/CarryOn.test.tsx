@@ -249,6 +249,7 @@ test("an open continuation forgets a deleted source but keeps my writing", async
     wire.reply("agents.get", {
       ...chatTask(id, "closed"),
       profile: "codex",
+      imported: true,
       title: "지운 제목",
       workdir: "/forgotten",
     });
@@ -260,6 +261,8 @@ test("an open continuation forgets a deleted source but keeps my writing", async
   fireEvent.change(screen.getByLabelText("지시문"), { target: { value: "내 지시" } });
   fireEvent.change(screen.getByLabelText("제목"), { target: { value: "내 제목" } });
   expect(localStorage.getItem("devbox.startDraft")).not.toMatch(/지운 제목|\/forgotten/);
+  fireEvent.click(button("시작"));
+  await screen.findByText("다른 곳에서 이 대화를 닫았습니까?");
   act(() => forget([id]));
   await waitFor(() => expect(screen.queryByText("지운 제목")).toBeNull());
   expect(screen.getByLabelText("지시문")).toHaveValue("내 지시");
@@ -267,6 +270,17 @@ test("an open continuation forgets a deleted source but keeps my writing", async
   expect(localStorage.getItem("devbox.startDraft")).not.toMatch(/source-model|past|forgotten|지운 제목/);
   fireEvent.click(button("시작"));
   expect(wire.requests("agents.start")).toHaveLength(0);
+  expect(screen.queryByText("다른 곳에서 이 대화를 닫았습니까?")).toBeNull();
+  expect(button("비우기")).toBeEnabled();
+  fireEvent.click(screen.getByLabelText("독립 폴더"));
+  await waitFor(() => expect(button("시작")).toBeEnabled());
+  fireEvent.click(button("시작"));
+  await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
+  expect(wire.request("agents.start").params).toMatchObject({
+    target: { kind: "managed" },
+    prompt: "내 지시",
+    title: "내 제목",
+  });
 });
 
 test("an_imported_talk_asks_once", async () => {

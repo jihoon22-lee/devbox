@@ -45,7 +45,8 @@ export function useStart(
 ) {
   const session = useRpcSession();
   const earlier = useEarlier(draft);
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<string>();
+  if (confirm !== undefined && confirm !== draft.past?.task) setConfirm(undefined);
   const qc = useQueryClient();
   const projects = useProjectData();
   const profiles = useRpcQuery("agents.profiles", {});
@@ -95,8 +96,8 @@ export function useStart(
     if (inFlight.current || !ready || !profile) return;
     const { mode, settings } = way;
     if (way.asking || !mode) return waiting.hold();
-    if ((draft.past || draft.handover) && (composing() || !ownsDraft())) return;
-    if (draft.past && (draft.past.alone || source.data?.imported) && !alone) return setConfirm(true);
+    if (((draft.past || draft.handover) && composing()) || !ownsDraft()) return;
+    if (draft.past && (draft.past.alone || source.data?.imported) && !alone) return setConfirm(draft.past.task);
     inFlight.current = true;
     // What is sent is what is stored, so the same draft sends the same request again. A link to a
     // project the list no longer has is dropped, but not from a request that may have arrived.
@@ -156,7 +157,7 @@ export function useStart(
         if (error.code === "agents.confirm_alone") {
           create.reset();
           record({ past: { ...sent.past, alone: true } }, sent.requestId);
-          setConfirm(true);
+          setConfirm(sent.past.task);
         }
         if (onHeld && error.code === "agents.conversation_held") {
           const { task } = error.detail as { task: string };
@@ -182,7 +183,7 @@ export function useStart(
     createElement(AloneDialog, {
       tool: earlier.chat.tool,
       onAnswer: (yes: boolean) => {
-        setConfirm(false);
+        setConfirm(undefined);
         if (yes) void submit(true);
       },
     });
@@ -207,7 +208,7 @@ export function useStart(
     /** The request is on its way: nothing in the form changes, and it stays open. */
     sending: create.isPending || receiver.checking,
     /** A question before the start is open. */
-    asking: trust.pending || ask.asking || confirm,
+    asking: trust.pending || ask.asking || !!confirm,
     notice: trust.notice,
     /** The refusal says nothing about what the form holds now. */
     forget: create.reset,

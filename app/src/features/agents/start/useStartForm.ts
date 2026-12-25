@@ -1,4 +1,3 @@
-import { hashKey } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRpcQuery } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
@@ -6,12 +5,21 @@ import type { StartSource } from "../../../shell/startSource";
 import { scopeOf, useCurrentProject } from "../../projects/store";
 import { useParts, wasDeleted } from "../chat/parts/parts";
 import type { AgentDraft } from "../ui";
-import { detached, forgetStart, readStart, type StartDraft, useStartDraft } from "./startDraft";
+import {
+  acceptStoredStart,
+  detached,
+  forgetStart,
+  readStart,
+  type StartDraft,
+  sameStart,
+  saveStart,
+  useStartDraft,
+} from "./startDraft";
 import { defaultPlace, placeWithoutShell, unknownFolder } from "./startPlace";
 
 export interface Opening {
   stored?: StartDraft;
-  replaced?: StartDraft;
+  base?: StartDraft;
   filled?: AgentDraft;
   source: StartSource | null;
 }
@@ -46,18 +54,17 @@ export function useStartForm(opening: Opening, replacing: boolean) {
   const [problem, setProblem] = useState(initial.ask ? ASKING : "");
   const latest = useRef(draft);
   const stored = useRef(!!opening.stored);
-  const base = useRef(opening.stored ?? opening.replaced);
+  const base = useRef(opening.base);
   const [conflict, setConflict] = useState<StartDraft>();
   const id = draft.past?.task ?? "";
   const deleted = useParts(() => !!id && wasDeleted(id));
   const source = useRpcQuery("agents.get", { id }, { enabled: !!id && !deleted });
   const gone = deleted || source.error?.code === "agents.not_found" || source.error?.code === "agents.task_deleted";
   const ownsDraft = (ask = true) => {
-    const { past, handover } = latest.current;
-    if (!past && !handover) return true;
+    const { past } = latest.current;
     if (past && wasDeleted(past.task)) return false;
     const saved = readStart();
-    if (!saved || hashKey([saved]) === hashKey([base.current])) return true;
+    if (!saved || sameStart(saved, base.current)) return true;
     if (ask) setConflict(saved);
     return false;
   };
@@ -65,7 +72,8 @@ export function useStartForm(opening: Opening, replacing: boolean) {
     if (sent.requestId === latest.current.requestId && ownsDraft(false)) useStartDraft.getState().clear();
   };
   const cancelHandover = () => {
-    if (base.current?.handover) clearSent(base.current);
+    const saved = useStartDraft.getState().draft;
+    if (saved?.handover) clearSent(saved);
   };
   // The number of the shell lookup whose answer may still be used.
   const lookup = useRef(0);
@@ -75,10 +83,7 @@ export function useStartForm(opening: Opening, replacing: boolean) {
     latest.current = next;
     setDraft(next);
     stored.current = store;
-    if (store) {
-      useStartDraft.getState().save(next);
-      base.current = next;
-    }
+    if (store && saveStart(next, base.current)) base.current = next;
   };
   /**
    * What the start itself notes about the draft: no change of the user's. What is said of a request
@@ -119,13 +124,14 @@ export function useStartForm(opening: Opening, replacing: boolean) {
     if (choice === "cancel") return;
     if (choice === "keep") {
       if (saved) {
+        acceptStoredStart();
         base.current = saved;
         set(saved, false);
         stored.current = true;
       }
       return;
     }
-    if (saved && hashKey([saved]) !== hashKey([conflict])) {
+    if (saved && !sameStart(saved, conflict)) {
       setConflict(saved);
       return;
     }
@@ -136,7 +142,7 @@ export function useStartForm(opening: Opening, replacing: boolean) {
   useLayoutEffect(() => {
     if (!id || !gone || latest.current.past?.task !== id) return;
     forgetStart(new Set([id]));
-    base.current = readStart();
+    if (base.current?.past?.task === id) base.current = readStart();
     setConflict(undefined);
     set(detached(latest.current), false);
     setProblem("앞의 작업을 찾을 수 없습니다. 폴더를 다시 선택하세요.");
@@ -166,8 +172,7 @@ export function useStartForm(opening: Opening, replacing: boolean) {
   /** Back to where a form without a draft would start. */
   const reset = () => {
     if (!ownsDraft()) return;
-    useStartDraft.getState().clear();
-    base.current = undefined;
+    if (saveStart(undefined, base.current)) base.current = undefined;
     const next = firstDraft({ source: opening.source });
     set(next.draft, false);
     lookup.current++;

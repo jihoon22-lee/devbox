@@ -70,7 +70,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("deletion while offline detaches a saved continuation without losing user text", async () => {
+test.each([false, true])("deletion while offline detaches a saved continuation, failed write %s", async (failed) => {
   useStartDraft.getState().save({
     kind: "directory",
     requestId: "r",
@@ -84,12 +84,28 @@ test("deletion while offline detaches a saved continuation without losing user t
     profile: "codex",
     chosen: { codex: { model: "source-model" } },
   });
+  if (failed) {
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("storage full");
+    });
+    try {
+      useStartDraft.getState().save({ ...useStartDraft.getState().draft!, prompt: "내 지시 추가" });
+    } finally {
+      write.mockRestore();
+    }
+  }
   const { wire, asked } = mount();
   await asked(1);
   expect(wire.request("agents.deleted").params).toEqual({ ids: ["offline"] });
   await act(async () => wire.reply("agents.deleted", { ids: ["offline"] }));
   const draft = useStartDraft.getState().draft;
-  expect(draft).toMatchObject({ title: "내 제목", prompt: "내 지시", kind: "directory", path: "", profile: null });
+  expect(draft).toMatchObject({
+    title: "내 제목",
+    prompt: failed ? "내 지시 추가" : "내 지시",
+    kind: "directory",
+    path: "",
+    profile: null,
+  });
   expect(stored("devbox.startDraft")).not.toMatch(/offline|source-model|past/);
   useStartDraft.getState().clear();
 });

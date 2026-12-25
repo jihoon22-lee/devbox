@@ -51,16 +51,11 @@ export function NewTaskDialog(props: Props) {
   ) : null;
 }
 
-function NewTaskForm({
-  open,
-  onOpenChange,
-  onCreated,
-  opening,
-  replacing,
-}: Props & { opening: Opening; replacing: boolean }) {
+function NewTaskForm(props: Props & { opening: Opening; replacing: boolean }) {
+  const { open, onOpenChange, onCreated, opening, replacing } = props;
   const uid = useId();
-  const { draft, problem, update, record, reset, source, ownsDraft, conflict, resolve, clearSent, cancelHandover } =
-    useStartForm(opening, replacing);
+  const form = useStartForm(opening, replacing);
+  const { draft, problem, update, reset, conflict, resolve, cancelHandover } = form;
   const { kind, prompt, title, past, handover } = draft;
   const guarded = !!(past || handover);
   const rules = inProject(kind);
@@ -80,12 +75,8 @@ function NewTaskForm({
     onOpenChange(false);
   };
   const start = useStart(draft, (task) => started(task.id), {
+    ...form,
     onHeld: started,
-    source,
-    ownsDraft,
-    clearSent,
-    record,
-    update,
     valid: !badTitle && !branch.problem,
   });
   const { projects, profiles, project, profile, way, refusal, sending } = start;

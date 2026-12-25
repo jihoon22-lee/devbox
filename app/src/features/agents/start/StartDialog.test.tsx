@@ -245,6 +245,35 @@ test("after a lost answer, closing and reloading, [시작] sends the same reques
   expect(await start(wire, 3)).toEqual(first);
 });
 
+test.each(["", "첫 글"])("a failed draft write reopens the local text over %j", async (prefix) => {
+  await open();
+  if (prefix) fireEvent.change(prompt(), { target: { value: prefix } });
+  const before = localStorage.getItem(STORAGE);
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("storage full");
+  });
+  try {
+    fireEvent.change(prompt(), { target: { value: "첫 글 뒤" } });
+    fireEvent.change(prompt(), { target: { value: "첫 글 뒤에 쓴 지시" } });
+    expect(localStorage.getItem(STORAGE)).toBe(before);
+    fireEvent.click(screen.getByRole("button", { name: "닫기" }));
+    act(() => useAgentsUi.getState().setCreating(true, undefined, null));
+    expect(prompt()).toHaveValue("첫 글 뒤에 쓴 지시");
+    expect(screen.queryByText("쓰던 초안을 바꿀까요?")).toBeNull();
+  } finally {
+    write.mockRestore();
+  }
+  const local = useStartDraft.getState().draft!;
+  const other = JSON.stringify({ state: { draft: { ...local, prompt: "다른 창에서 쓴 글" } }, version: 0 });
+  localStorage.setItem(STORAGE, other);
+  act(() => window.dispatchEvent(new StorageEvent("storage", { key: STORAGE, newValue: other })));
+  fireEvent.change(prompt(), { target: { value: "여기서 더 쓴 지시" } });
+  expect(await screen.findByText("쓰던 초안을 바꿀까요?")).toBeVisible();
+  expect(localStorage.getItem(STORAGE)).toBe(other);
+  fireEvent.click(screen.getByRole("button", { name: "바꾸기" }));
+  expect(stored().prompt).toBe("여기서 더 쓴 지시");
+});
+
 test("the request survives a reload of the window", async () => {
   const before = await open();
   await userEvent.type(prompt(), "fix it");

@@ -1,3 +1,4 @@
+import { hashKey } from "@tanstack/react-query";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { AgentMode, ChosenSettings } from "../../../rpc/gen/rpc";
@@ -94,6 +95,24 @@ function parseStartDraft(value: unknown): StartDraft | undefined {
 
 const STORAGE_KEY = "devbox.startDraft";
 
+// Failed writes belong to this window. Only a successful write advances its shared snapshot.
+let unsaved: { base?: StartDraft; stored?: StartDraft } | undefined;
+
+export function sameStart(a?: StartDraft, b?: StartDraft) {
+  return hashKey([a]) === hashKey([b]);
+}
+
+export function startSnapshot() {
+  if (unsaved) return unsaved;
+  const saved = readStart();
+  return { base: saved, stored: saved };
+}
+
+export function acceptStoredStart() {
+  unsaved = undefined;
+  void useStartDraft.persist.rehydrate();
+}
+
 /** The unfinished new task, kept on this PC until it starts or is emptied. */
 export const useStartDraft = create<{ draft?: StartDraft; save(draft: StartDraft): void; clear(): void }>()(
   persist(
@@ -104,11 +123,21 @@ export const useStartDraft = create<{ draft?: StartDraft; save(draft: StartDraft
     }),
     {
       name: STORAGE_KEY,
-      storage: safeStorage,
+      storage: {
+        ...safeStorage!,
+        setItem(name, value) {
+          try {
+            localStorage.setItem(name, JSON.stringify(value));
+            unsaved = undefined;
+          } catch {
+            unsaved = { base: readStart(), stored: useStartDraft.getState().draft };
+          }
+        },
+      },
       partialize: (state) => ({ draft: state.draft }),
       merge: (saved, current) => ({
         ...current,
-        draft: parseStartDraft((saved as { draft?: unknown } | null)?.draft),
+        draft: unsaved ? unsaved.stored : parseStartDraft((saved as { draft?: unknown } | null)?.draft),
       }),
     },
   ),
@@ -120,8 +149,15 @@ export function readStart(): StartDraft | undefined {
     const raw = localStorage.getItem(STORAGE_KEY);
     return raw ? parseStartDraft(JSON.parse(raw)?.state?.draft) : undefined;
   } catch {
-    return useStartDraft.getState().draft;
+    return unsaved ? unsaved.base : useStartDraft.getState().draft;
   }
+}
+
+export function saveStart(draft: StartDraft | undefined, base: StartDraft | undefined) {
+  if (draft) useStartDraft.getState().save(draft);
+  else useStartDraft.getState().clear();
+  if (unsaved) unsaved.base = base;
+  return !unsaved;
 }
 
 /** Leave only what was written by hand. The next start needs a new folder and request. */
@@ -141,11 +177,18 @@ export function detached(draft: Pick<StartDraft, "title" | "prompt">): StartDraf
 
 export function forgetStart(ids: ReadonlySet<string>) {
   const saved = readStart();
-  if (saved?.past && ids.has(saved.past.task)) useStartDraft.getState().save(detached(saved));
-  else {
-    const past = useStartDraft.getState().draft?.past;
-    if (past && ids.has(past.task)) void useStartDraft.persist.rehydrate();
+  const local = unsaved?.stored;
+  if (unsaved && local?.past && ids.has(local.past.task)) unsaved.stored = detached(local);
+  if (saved?.past && ids.has(saved.past.task)) {
+    if (!unsaved || sameStart(saved, unsaved.base)) {
+      saveStart(unsaved ? unsaved.stored : detached(saved), saved);
+      return;
+    }
+    // Another window's draft must lose its own reference without replacing our local revision.
+    void safeStorage!.setItem(STORAGE_KEY, { state: { draft: detached(saved) }, version: 0 });
   }
+  const past = useStartDraft.getState().draft?.past;
+  if (past && ids.has(past.task)) void useStartDraft.persist.rehydrate();
 }
 
 // Another window (a note popout) writes the same key. Only the next opening reads it: an open form

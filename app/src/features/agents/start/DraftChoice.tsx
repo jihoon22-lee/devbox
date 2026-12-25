@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { Button, Dialog } from "../../../ui";
 import { useAgentsUi } from "../ui";
-import { readStart } from "./startDraft";
+import { startSnapshot } from "./startDraft";
 import type { Opening } from "./useStartForm";
 
 /** Decides what the form starts from: a written draft is not replaced without asking. */
@@ -17,7 +17,7 @@ export function DraftChoice({
   // Read once: from here on the form is the user's.
   const [asked] = useState(() => {
     const { draft, source } = useAgentsUi.getState();
-    return { filled: draft, source: source ?? null, stored: readStart() };
+    return { filled: draft, source: source ?? null, ...startSnapshot() };
   });
   const conflicts =
     !!asked.filled &&
@@ -33,10 +33,7 @@ export function DraftChoice({
       />
     ) : null;
   const stored = !asked.filled || choice === "keep" ? asked.stored : undefined;
-  return children(
-    { ...asked, stored, replaced: choice === "replace" ? asked.stored : undefined },
-    choice === "replace",
-  );
+  return children({ ...asked, stored }, choice === "replace");
 }
 
 export function DraftQuestion({ onClose, keep, replace }: { onClose(): void; keep(): void; replace(): void }) {
