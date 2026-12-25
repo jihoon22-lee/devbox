@@ -6,6 +6,7 @@ import { useRpcSession } from "../../../rpc/RpcProvider";
 import { AGENT_KEYS } from "../AgentData";
 import { dropFeeds } from "../chat/feed";
 import { dropOpened } from "../chat/opened";
+import { partTasks, useParts } from "../chat/parts/parts";
 import { dropPlaces, placeTasks } from "../chat/places";
 import { useQueueEdits } from "../chat/queueEditing";
 import { dropSubmits, submitTasks } from "../chat/submission";
@@ -24,6 +25,7 @@ const readAgain = (qc: QueryClient) => void invalidateIfNewer(qc, [...AGENT_KEYS
 export function forget(ids: string[]): void {
   const tasks = new Set(ids);
   dropDrafts(tasks);
+  useParts.getState().forget(ids);
   useQueueEdits.setState(({ edits }) => ({ edits: omit(edits, tasks) }));
   dropSubmits(tasks);
   dropPlaces(tasks);
@@ -47,7 +49,7 @@ async function askDeleted(own: NonNullable<typeof session>): Promise<void> {
   const { client } = own;
   const connection = client.welcomeCount;
   const deleted: string[] = [];
-  const kept = [...new Set([...draftTasks(), ...placeTasks(), ...submitTasks(), ...seenTasks()])];
+  const kept = [...new Set([...draftTasks(), ...partTasks(), ...placeTasks(), ...submitTasks(), ...seenTasks()])];
   try {
     for (let at = 0; at < kept.length; at += ASKED_AT_ONCE) {
       const { ids } = await client.call("agents.deleted", { ids: kept.slice(at, at + ASKED_AT_ONCE) });

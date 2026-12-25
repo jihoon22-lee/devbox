@@ -5,6 +5,7 @@ import { useCurrentProject } from "../../projects/store";
 import { ProjectWire } from "../../projects/test-wire";
 import { feedOf } from "../chat/feed";
 import { openedOf } from "../chat/opened";
+import { type DraftParts, useParts } from "../chat/parts/parts";
 import { readPlace, savePlace } from "../chat/places";
 import { useQueueEdits } from "../chat/queueEditing";
 import { forgetWindow, outAs, returning, returns, submission } from "../chat/submission";
@@ -49,6 +50,7 @@ beforeEach(() => {
   forgetWindow();
   useDrafts.setState({ text: {}, marks: {}, revisions: {}, added: {} });
   useQueueEdits.setState({ edits: {} });
+  useParts.setState({ parts: {} });
   useSeen.setState({ entries: {} });
   useAgentsUi.setState({ detailTabs: {} });
   useAgentsUi.getState().resetFilter();
@@ -123,6 +125,48 @@ test("drafts_go_with_the_record", async () => {
   await act(async () => wire.reply("agents.deleted", { ids: ["gone-2"] }));
   expectGone("gone-2");
   expectKept("stays");
+});
+
+test.each(["notice", "restart"])("quotes_go_with_the_record (%s)", async (way) => {
+  const saved = `parts-${way}`;
+  const local = `unsaved-${way}`;
+  const other = "keep-parts";
+  const parts = (id: string): DraftParts => ({
+    images: [{ id, name: `${id}.png`, mime: "image/png", size: 5 }],
+    pending: [],
+    quotes: [{ id, source: { kind: "terminal", title: id }, text: id, masked: 0, note: "", atMs: 1 }],
+  });
+  const add = (id: string) => useParts.getState().change(id, () => parts(id));
+  add(other);
+  add(saved);
+  if (way === "restart") {
+    // Only storage knows this task. It has no text draft.
+    useParts.setState({ parts: { [other]: parts(other) } });
+  }
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("full");
+  });
+  add(local);
+  expect(useParts.getState().parts[local]).toEqual(parts(local));
+  expect(JSON.parse(stored("devbox.agentParts"))).toEqual({ [saved]: parts(saved), [other]: parts(other) });
+  const { wire, asked } = mount();
+  const ids = [saved, local];
+  if (way === "restart") {
+    await asked(1);
+    const request = wire.request("agents.deleted").params as { ids: string[] };
+    expect(request.ids.sort()).toEqual([saved, local, other].sort());
+    await act(async () => wire.reply("agents.deleted", { ids }));
+  } else {
+    await settle();
+    await tell(wire, ids);
+  }
+  const remaining = { [other]: parts(other) };
+  expect(useParts.getState().parts).toEqual(remaining);
+  expect(JSON.parse(stored("devbox.agentParts"))).toEqual(remaining);
+  // A selection made before deletion may arrive after the notice or reply.
+  for (const id of ids) add(id);
+  expect(useParts.getState().parts).toEqual(remaining);
+  expect(JSON.parse(stored("devbox.agentParts"))).toEqual(remaining);
 });
 
 test("nothing goes when the question fails, and it is asked again", async () => {
