@@ -110,6 +110,22 @@ impl Live {
             .map_err(|_| Fail::Internal("list projects".into()))?
             .items)
     }
+    /// A title comes from an instruction or a user: stored values in it are masked as in a text
+    /// that goes into a note.
+    async fn mask_titles(&self, titles: Vec<&mut String>) -> R<()> {
+        if titles.is_empty() {
+            return Ok(());
+        }
+        let known = super::insert_note::known(&self.s).await?;
+        for title in titles {
+            let mut mask = |text: &str| {
+                let masked = known.mask(text);
+                (masked.text, masked.count)
+            };
+            *title = devbox_notes::masked_label(title, &mut mask).0;
+        }
+        Ok(())
+    }
 }
 impl SummarySources for Live {
     async fn activity_ms(&self, day: &Day) -> R<i64> {
@@ -120,7 +136,7 @@ impl SummarySources for Live {
     async fn closed_tasks(&self, hours: u32) -> R<Vec<ClosedTask>> {
         let tasks = self.s.agents.all_tasks(Some(hours)).await;
         let tasks = tasks.map_err(|_| Fail::Internal("read agent tasks".into()))?;
-        Ok(tasks
+        let mut tasks: Vec<ClosedTask> = tasks
             .into_iter()
             .filter_map(|t| {
                 Some(ClosedTask {
@@ -131,7 +147,10 @@ impl SummarySources for Live {
                     pr_url: t.pr_url,
                 })
             })
-            .collect())
+            .collect();
+        self.mask_titles(tasks.iter_mut().map(|t| &mut t.title).collect())
+            .await?;
+        Ok(tasks)
     }
     async fn open_tasks(&self) -> R<Vec<OpenTask>> {
         let projects = self.projects().await?;
@@ -147,7 +166,7 @@ impl SummarySources for Live {
             .all_tasks(Some(0))
             .await
             .map_err(|_| Fail::Internal("read open agent tasks".into()))?;
-        Ok(tasks
+        let mut tasks: Vec<OpenTask> = tasks
             .into_iter()
             .filter(|t| t.state != AgentState::Closed)
             .map(|t| OpenTask {
@@ -158,7 +177,10 @@ impl SummarySources for Live {
                 branch: t.branch,
                 updated_ms: t.updated_ms,
             })
-            .collect())
+            .collect();
+        self.mask_titles(tasks.iter_mut().map(|t| &mut t.title).collect())
+            .await?;
+        Ok(tasks)
     }
     async fn commits(&self, day: &Day) -> R<Commits> {
         let projects = self.projects().await?;

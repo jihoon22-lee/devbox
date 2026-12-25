@@ -148,9 +148,10 @@ fn one_line(label: &str) -> String {
     words.join(" ")
 }
 
-/// Masked twice: as it came, where a stored value with line breaks of its own is found, then as
-/// the one line it becomes, where one with blanks is.
-fn masked_label(label: &str, mask: &mut impl FnMut(&str) -> (String, u32)) -> (String, u32) {
+/// A name on one line, and how many places `mask` replaced. Masked twice: as it came, where a
+/// stored value with line breaks of its own is found, then as the one line it becomes, where one
+/// with blanks is.
+pub fn masked_label(label: &str, mask: &mut impl FnMut(&str) -> (String, u32)) -> (String, u32) {
     let (label, first) = mask(label);
     let (line, second) = mask(&one_line(&label));
     (line, first + second)

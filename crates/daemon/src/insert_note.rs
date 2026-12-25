@@ -7,7 +7,8 @@ use devbox_protocol::{Fail, Internal};
 use devbox_secrets::{SecretsError, mask::Known};
 use std::sync::Arc;
 
-async fn known(s: &Services) -> Result<Known, Fail<NotesError>> {
+/// The values stored now. Refused while they cannot be read: no text passes as searched.
+pub(super) async fn known(s: &Services) -> Result<Known, Fail<NotesError>> {
     s.secrets.known().await.map_err(|error| match error {
         Fail::Domain(SecretsError::Locked | SecretsError::KeyMismatch) => {
             NotesError::SecretsLocked.into()

@@ -13,7 +13,7 @@ use tracing::field::{Field, Visit};
 use tracing::span;
 
 /// Services whose secret store holds `values` under a fixture key, so no key store is asked.
-async fn fixture(values: &[&str]) -> (tempfile::TempDir, Arc<Services>) {
+pub(super) async fn fixture(values: &[&str]) -> (tempfile::TempDir, Arc<Services>) {
     let home = tempfile::tempdir().expect("owned fixture home");
     std::fs::create_dir(home.path().join("notes")).expect("owned vault");
     std::fs::write(home.path().join("notes/chosen.md"), "original note\n").expect("owned note");
@@ -100,7 +100,7 @@ async fn store(s: &Services, name: &str, value: &str) {
         .await
         .expect("fixture value");
 }
-fn lock_secrets(s: &mut Arc<Services>) {
+pub(super) fn lock_secrets(s: &mut Arc<Services>) {
     let locked = SecretsService::new(s.db.clone(), s.paths.clone());
     Arc::get_mut(s).expect("sole owner").secrets = Arc::new(locked);
 }
