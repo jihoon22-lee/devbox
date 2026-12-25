@@ -41,7 +41,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   open.mockClear();
-  useRowChanges.setState({ changes: {} });
+  useRowChanges.setState({ changes: {}, confirmed: {}, blocked: undefined });
 });
 const key = (key: string, ctrlKey = false) => fireEvent.keyDown(document.activeElement!, { key, ctrlKey });
 function selected(index: number, col: number) {
@@ -533,7 +533,7 @@ test.each(["close", "quit"])("%s finishes composition and waits for a delayed ro
     expect(done).toHaveBeenCalledOnce();
     expect(blocked).not.toHaveBeenCalled();
   } finally {
-    quit.dispose();
+    act(() => quit.dispose());
     useDocuments.setState({ windowClosing: false });
   }
 });

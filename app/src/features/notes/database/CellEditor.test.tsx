@@ -156,8 +156,7 @@ test("Tab can choose the empty option and an untouched multi closes without writ
 test.each(["Enter", "Tab", "blur", "detach"])("a partial date is never a clear on %s", (how) => {
   const { save, invalid, unmount } = begin("date", "2026-12-30");
   const input = box();
-  Object.defineProperty(input, "validity", { value: { badInput: true } });
-  type("");
+  type("2028-02-");
   if (how === "Enter" || how === "Tab") {
     key(how);
     expect(input).toHaveFocus();
@@ -166,7 +165,18 @@ test.each(["Enter", "Tab", "blur", "detach"])("a partial date is never a clear o
   if (how !== "detach") fireEvent.blur(input);
   unmount();
   expect(save).not.toHaveBeenCalled();
-  expect(invalid).toHaveBeenCalledOnce();
+  expect(invalid).toHaveBeenCalledExactlyOnceWith("2028-02-");
+});
+test("the calendar opens on request and supplies the chosen date", () => {
+  const { save } = begin("date", "2026-12-30");
+  const native = document.querySelector<HTMLInputElement>('input[type="date"]')!;
+  native.showPicker = vi.fn();
+  fireEvent.click(screen.getByRole("button", { name: "달력 열기" }));
+  expect(native.showPicker).toHaveBeenCalledOnce();
+  fireEvent.change(native, { target: { value: "2028-02-29" } });
+  expect(box()).toHaveValue("2028-02-29");
+  key("Enter");
+  expect(save).toHaveBeenCalledExactlyOnceWith("2028-02-29", "stay");
 });
 test.each(["select", "status", "multi"] as const)("%s cancels and Shift+Tab commits once", (type) => {
   const current = type === "multi" ? ["done"] : "done";

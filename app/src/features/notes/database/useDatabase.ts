@@ -5,7 +5,10 @@ import type { DatabaseView, Row, RowGroup, View, ViewParams } from "../../../rpc
 import { useTopicInvalidation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 
+import { readStamp } from "./rowChanges";
+
 export interface LoadedGroup {
+  readAt?: number[];
   option: string | null;
   count: number;
   rows: Row[];
@@ -18,6 +21,7 @@ export interface Loaded {
 export const rowKey = (row: Row): string => (row.id && row.problem?.kind !== "same_id" ? row.id : row.path);
 
 interface Pages extends LoadedGroup {
+  readAt: number[];
   cursor: string | null;
   pages: number;
 }
@@ -30,8 +34,8 @@ function matches(data: Reply, view: string | undefined): data is Snapshot {
   return "answer" in data && (view === undefined || data.answer.view === null || data.answer.view === view);
 }
 const method = "notes.database_view";
-function first({ option, count, rows, nextCursor }: RowGroup): Pages {
-  return { option, count, rows, cursor: nextCursor, more: !!nextCursor, pages: 1 };
+function first({ option, count, rows, nextCursor }: RowGroup, at: number): Pages {
+  return { option, count, rows, readAt: rows.map(() => at), cursor: nextCursor, more: !!nextCursor, pages: 1 };
 }
 
 async function read(
@@ -47,23 +51,26 @@ async function read(
     try {
       // A next-page request can start with the cached prefix. A refresh builds a new snapshot off screen.
       const previous = attempt === 1 && extra !== undefined ? old : undefined;
+      const at = readStamp();
       const answer = previous?.answer ?? (await ask(null));
       if (params.view !== null && answer.view !== null && params.view !== answer.view) {
         const fallback = answer.definition?.views.find((item) => item.id === answer.view);
         if (!fallback) throw new RpcError("internal");
         return { fallback };
       }
-      const groups = previous?.groups.slice() ?? answer.groups.map(first);
+      const groups = previous?.groups.slice() ?? answer.groups.map((g) => first(g, at));
       for (const [index, group] of groups.entries()) {
         const wanted = old?.answer.view === answer.view ? (depth.get(group.option) ?? 1) : 1;
         if (!group.cursor || group.pages >= wanted) continue;
-        const next = { ...group, rows: group.rows.slice() };
+        const next = { ...group, rows: group.rows.slice(), readAt: group.readAt.slice() };
         while (next.cursor && next.pages < wanted) {
+          const stamp = readStamp();
           const page = await ask(next.cursor);
           const part = page.groups[0];
           if (!part || part.option !== next.option || page.view !== answer.view || page.rev !== answer.rev)
             throw new RpcError("notes.stale_cursor");
           next.rows.push(...part.rows);
+          next.readAt.push(...part.rows.map(() => stamp));
           next.pages++;
           next.cursor = part.nextCursor;
           next.more = !!next.cursor;
@@ -84,7 +91,6 @@ export function useDatabase(
   onFallback?: (view: View) => void,
 ): {
   loaded?: Loaded;
-  readAt: number;
   error: RpcError | null;
   loading: boolean;
   hold(on: boolean): void;
@@ -113,7 +119,7 @@ export function useDatabase(
   });
   const { data, isFetching, isSuccess, isFetchedAfterMount, refetch } = query;
   const latest = data && matches(data, view) ? data : undefined;
-  const [snapshot, freeze] = useState<{ key: typeof key; loaded: Loaded; readAt: number }>();
+  const [snapshot, freeze] = useState<{ key: typeof key; loaded: Loaded }>();
   const held = snapshot?.key === key ? snapshot.loaded : undefined;
   const loaded = held ?? latest;
   useLayoutEffect(() => {
@@ -136,10 +142,9 @@ export function useDatabase(
   });
   return {
     loaded,
-    readAt: held && snapshot ? snapshot.readAt : query.dataUpdatedAt,
     error: held ? null : query.error,
     hold(on) {
-      freeze(on && loaded ? { key, loaded, readAt: query.dataUpdatedAt } : undefined);
+      freeze(on && loaded ? { key, loaded } : undefined);
     },
     loading: query.isFetching,
     more(option) {

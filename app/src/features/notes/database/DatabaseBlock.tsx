@@ -43,7 +43,7 @@ function Warnings({ incomplete }: { incomplete: Incomplete }) {
 function Database(props: Props) {
   const [goal, select] = useState<Goal>();
   const [chosen, choose] = useKept<string | undefined>("db-view", undefined);
-  const { loaded, readAt, error, loading, more, reload, hold } = useDatabase(props.path, chosen, (fallback) => {
+  const { loaded, error, loading, more, reload, hold } = useDatabase(props.path, chosen, (fallback) => {
     useToasts.getState().push({ tone: "warn", title: `고른 보기가 없어져 ‘${visible(fallback.name)}’를 보입니다.` });
     choose(fallback.id);
   });
@@ -156,10 +156,13 @@ function Database(props: Props) {
                   answer.definition
                     ? {
                         client,
-                        readAt,
                         hold,
                         reread: reload,
-                        database: { path: answer.path, id: answer.definition.id, fieldsRev: answer.definition.fieldsRev },
+                        database: {
+                          path: answer.path,
+                          id: answer.definition.id,
+                          fieldsRev: answer.definition.fieldsRev,
+                        },
                         offline: state !== "ready",
                       }
                     : undefined

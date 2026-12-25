@@ -1,6 +1,6 @@
 import type { DocumentsStore } from "../features/documents/store";
 
-import { finishCells } from "../features/notes/database/rowChanges";
+import { cellsReady, finishCells, releaseCells } from "../features/notes/database/rowChanges";
 
 interface Preparation {
   round: number;
@@ -24,6 +24,7 @@ export function createQuitPreparation(
   function release(own: Preparation) {
     if (active !== own) return;
     active = undefined;
+    releaseCells(own.owner);
     if (own.acquired) documents.cancelWindowClose(own.owner);
   }
   function cancel(round: number) {
@@ -65,7 +66,7 @@ export function createQuitPreparation(
           return;
         }
         if (signal.aborted) return;
-        const cells = finishCells();
+        const cells = finishCells(own.owner);
         if (cells && !(await cells)) {
           if (signal.aborted) return;
           own.declined = true;
@@ -86,12 +87,18 @@ export function createQuitPreparation(
           if (signal.aborted) release(own);
         }
         if (signal.aborted) return;
+        if (own.acquired && !cellsReady()) {
+          documents.cancelWindowClose(own.owner);
+          own.acquired = false;
+        }
         await ack(round, own.acquired);
         if (!signal.aborted && !own.acquired) blocked();
       } catch {
         if (signal.aborted) return;
         blocked();
         await ack(round, false).catch(() => {});
+      } finally {
+        if (!own.acquired) releaseCells(own.owner);
       }
     },
     cancel,

@@ -17,7 +17,7 @@ import { followPress } from "../../../workbench/press";
 import { BoardCard, CardText, cellOf, titleOf } from "./BoardCard";
 import s from "./database.module.css";
 import { OptionList } from "./OptionList";
-import { changeValue, valueName } from "./rowChanges";
+import { changeValue, useRowChanges, valueName } from "./rowChanges";
 import { type LoadedGroup, rowKey } from "./useDatabase";
 
 const WIDTH = 264;
@@ -185,7 +185,8 @@ function useBoardDrag(groups: LoadedGroup[], offline: boolean, move: (held: Held
 
 export function BoardView({ failed, view, database, field, fields, groups, more, onOpen, reread }: Props) {
   const { client, state } = useRpcSession();
-  const offline = state !== "ready";
+  const closing = useRowChanges((s) => s.frozen);
+  const offline = state !== "ready" || closing;
   const [picked, pick] = useState<Selection>();
   const [list, show] = useState<Held & { at: DOMRect }>();
   const focus = useRef(false);
@@ -321,7 +322,7 @@ export function BoardView({ failed, view, database, field, fields, groups, more,
   }
   return (
     <>
-      {offline && <div role="status">데몬에 연결되면 바꿀 수 있습니다.</div>}
+      {offline && !closing && <div role="status">데몬에 연결되면 바꿀 수 있습니다.</div>}
       <div
         role="region"
         data-board=""

@@ -337,3 +337,15 @@
   text-decoration: line-through;
   cursor: default;
 }
+
+.dateInput {
+  display: flex;
+  position: relative;
+  align-items: center;
+}
+.dateInput .calendar {
+  position: absolute;
+  pointer-events: none;
+  opacity: 0;
+  inset: 0;
+}

@@ -6,7 +6,7 @@ import { visibleTrustText as visible } from "../../projects/visibleTrustText";
 import type { EditorProps } from "./CellEditor";
 import { sameValue } from "./cellInput";
 import s from "./database.module.css";
-import { registerCell } from "./rowChanges";
+import { registerCell, useRowChanges } from "./rowChanges";
 
 interface Props {
   label: string;
@@ -23,6 +23,7 @@ export function OptionList({ label, field, value, at, onChoose, onClose, editor 
   const [query, search] = useState("");
   const multi = field.type === "multi";
   const editing = !!editor;
+  const frozen = useRowChanges((s) => s.frozen);
   const [initial] = useState(() => (Array.isArray(editor?.value) ? editor.value : value ? [value] : []));
   const [selected, select] = useState(initial);
   const choices = field.options ?? [];
@@ -102,6 +103,7 @@ export function OptionList({ label, field, value, at, onChoose, onClose, editor 
   }, [multi, initial, finish, editing]);
   return createPortal(
     <div
+      inert={frozen}
       className={s.options}
       ref={root}
       onBlur={(event) => {

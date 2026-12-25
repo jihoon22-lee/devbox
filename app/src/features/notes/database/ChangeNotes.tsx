@@ -35,6 +35,7 @@ export function ChangeNotes({
   reread: () => Promise<unknown>;
 }) {
   const { client, state } = useRpcSession();
+  const frozen = useRowChanges((s) => s.frozen);
   const changes = useRowChanges((s) => s.changes);
   const [repair, edit] = useState<string>();
   const [all, expand] = useState(false);
@@ -46,7 +47,7 @@ export function ChangeNotes({
     }
   }, [verified, id, groups, shown, changes, client, state]);
   if (!lines.length) return null;
-  const offline = state !== "ready";
+  const offline = state !== "ready" || frozen;
   return (
     <div aria-live="polite" className={s.changes}>
       {lines.slice(0, all ? undefined : 3).map(([key, item]) => {
@@ -74,7 +75,7 @@ export function ChangeNotes({
                 <CellEditor
                   field={item.field}
                   label={title + " · " + name}
-                  cell={{ value: item.field.type === "date" ? item.was : draft, issue: null }}
+                  cell={{ value: draft, issue: null }}
                   onCancel={() => edit(undefined)}
                   onSave={(next) => {
                     edit(undefined);

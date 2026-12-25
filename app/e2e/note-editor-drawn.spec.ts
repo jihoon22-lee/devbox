@@ -563,15 +563,19 @@ withDaemon(
     }
     const dateCell = grid.getByRole("row").filter({ hasText: "점검00" }).getByRole("gridcell").nth(2);
     await dateCell.dblclick();
-    const date = grid.locator('input[type="date"]');
+    const date = grid.getByPlaceholder("2026-12-24");
     await expect(date).toHaveValue("2026-12-30");
-    await date.press("Backspace");
-    expect(await date.evaluate((el) => (el as HTMLInputElement).validity.badInput)).toBe(true);
+    await date.fill("2028-02-");
     await date.press("Enter");
     await expect(date).toBeFocused();
     await expect(grid.getByRole("alert")).toBeVisible();
     expect(saved).toHaveLength(3);
-    await date.press("Escape");
+    await date.blur();
+    await page.getByRole("button", { name: "다시 고치기" }).click();
+    const repair = page.getByPlaceholder("2026-12-24");
+    await expect(repair).toHaveValue("2028-02-");
+    await repair.press("Escape");
+    await page.getByRole("button", { name: "버리기", exact: true }).click();
     await dateCell.dblclick();
     await date.fill("");
     await date.press("Enter");

@@ -373,3 +373,15 @@ test("the last read before an ID-less retry catches replacement during row looku
   expect(writes()).toHaveLength(1);
   expect(first()).toMatchObject({ value: "done", needsRead: true });
 });
+
+test("rereading an unverified ID-less draft never saves the current body", async () => {
+  const note = noteKey(change.path);
+  off = docs().connect(wire.client, { journal: memoryJournal(), windowId: "main" });
+  docs().open(note, { kind: "note" });
+  await docs().settled();
+  docs().edit(note, "unsaved");
+  useRowChanges.setState({ changes: { draft: { ...change, state: "unsure", needsRead: true } } });
+  await retryChange(wire.client, "draft", refresh);
+  expect(wire.requests("documents.save")).toHaveLength(0);
+  expect(writes()).toHaveLength(0);
+});

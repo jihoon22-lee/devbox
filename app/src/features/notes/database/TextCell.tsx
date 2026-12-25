@@ -1,9 +1,10 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { Button } from "../../../ui";
 import { watchKeys } from "../../documents/composition";
 import type { EditorProps } from "./CellEditor";
 import { readInput } from "./cellInput";
 import s from "./database.module.css";
-import { registerCell } from "./rowChanges";
+import { registerCell, useRowChanges } from "./rowChanges";
 
 type Input = HTMLTextAreaElement | HTMLInputElement;
 function grow(input: Input) {
@@ -18,6 +19,8 @@ export function TextCell(props: EditorProps) {
   const [error, warn] = useState("");
   const root = useRef<HTMLDivElement>(null);
   const keys = useRef<ReturnType<typeof watchKeys>>(undefined);
+  const calendar = useRef<HTMLInputElement>(null);
+  const frozen = useRowChanges((s) => s.frozen);
   const done = useRef(false);
   const displayed = useRef("");
   const latest = useRef(props);
@@ -28,20 +31,19 @@ export function TextCell(props: EditorProps) {
     if (done.current) return;
     const typed = input.value;
     const actions = latest.current;
-    const partial = input.validity.badInput;
-    if (!partial && typed === displayed.current) {
+    if (typed === displayed.current) {
       done.current = true;
       if (!leaving && actions.onUnchanged) actions.onUnchanged(then);
       else actions.onCancel();
       return;
     }
-    const result = partial ? { problem: "날짜를 끝까지 적어 주세요." } : readInput(actions.field, typed);
+    const result = readInput(actions.field, typed);
     if ("problem" in result && !leaving) {
       warn(result.problem);
       return;
     }
     done.current = true;
-    if ("problem" in result) actions.onInvalid(partial ? "입력 중인 날짜" : typed);
+    if ("problem" in result) actions.onInvalid(typed);
     else actions.onSave(result.value, then);
   }, []);
   useLayoutEffect(() => {
@@ -50,7 +52,7 @@ export function TextCell(props: EditorProps) {
     const watch = watchKeys(input);
     keys.current = watch;
     input.focus({ preventScroll: true });
-    if (input.type !== "date") input.select();
+    input.select();
     grow(input);
     const unregister = registerCell(() => {
       // Blur commits the last composed syllable before reading the native control.
@@ -61,13 +63,14 @@ export function TextCell(props: EditorProps) {
       unregister();
       watch.stop();
       // React does not bubble a blur for a detached field. StrictMode also cleans up an untouched mount.
-      if (input.validity.badInput || input.value !== displayed.current) finish(input, "stay", true);
+      if (input.value !== displayed.current) finish(input, "stay", true);
     };
   }, [finish]);
   const attrs = {
     "aria-label": label,
     "aria-invalid": !!error,
     defaultValue: initial,
+    readOnly: frozen,
     onChange: (event: React.ChangeEvent<Input>) => {
       grow(event.currentTarget);
       warn("");
@@ -101,7 +104,42 @@ export function TextCell(props: EditorProps) {
       {field.type === "text" || field.type === "url" ? (
         <textarea rows={1} {...attrs} />
       ) : field.type === "date" ? (
-        <input type="date" {...attrs} />
+        <div className={s.dateInput}>
+          <input type="text" placeholder="2026-12-24" {...attrs} />
+          <Button
+            size="sm"
+            aria-label="달력 열기"
+            aria-disabled={frozen}
+            tabIndex={-1}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              const picker = calendar.current;
+              if (frozen || !picker) return;
+              picker.value = root.current?.querySelector("input")?.value ?? "";
+              try {
+                picker.showPicker();
+              } catch {
+                warn("달력을 열지 못했습니다. 날짜를 직접 적어 주세요.");
+              }
+            }}
+          >
+            ▾
+          </Button>
+          <input
+            ref={calendar}
+            type="date"
+            tabIndex={-1}
+            aria-hidden="true"
+            className={s.calendar}
+            onChange={(e) => {
+              const input = root.current?.querySelector("input");
+              if (!input || frozen) return;
+              input.value = e.target.value;
+              warn("");
+              input.focus();
+            }}
+          />
+        </div>
       ) : (
         <input inputMode="decimal" {...attrs} />
       )}

@@ -10,7 +10,17 @@ import { sameValue } from "./cellInput";
 import s from "./database.module.css";
 import { IssueMenu } from "./IssueMenu";
 import { useNewTitle } from "./newTitle";
-import { beginRow, changeFor, changeValue, keepInvalid, type RowEvidence, useRowChanges, watchRow } from "./rowChanges";
+import {
+  beginRow,
+  cellKey,
+  changeFor,
+  changeValue,
+  forgetConfirmed,
+  keepInvalid,
+  type RowEvidence,
+  useRowChanges,
+  watchRow,
+} from "./rowChanges";
 import { rowReason, shortTitle } from "./texts";
 import { type LoadedGroup, rowKey } from "./useDatabase";
 
@@ -34,7 +44,6 @@ interface Editing {
   client: RpcClient;
   database: ShownDatabase;
   offline: boolean;
-  readAt?: number;
   evidence?: RowEvidence;
   hold(on: boolean): void;
   reread(): Promise<unknown>;
@@ -58,6 +67,7 @@ export function TableView({ view, fields, groups, more, onOpen, edit }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const saved = useKeptRef("db-scroll:" + view, { top: 0, left: 0 });
   const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
+  const stamps = useMemo(() => groups.flatMap((group) => group.readAt ?? group.rows.map(() => 0)), [groups]);
   const count = groups.reduce((sum, g) => sum + g.count, 0);
   const columns = useMemo(() => [undefined, ...fields], [fields]);
   const [picked, pick] = useState<Selection>();
@@ -273,6 +283,7 @@ export function TableView({ view, fields, groups, more, onOpen, edit }: Props) {
                   <GridCell
                     key={name}
                     row={row}
+                    stamp={stamps[item.index] ?? 0}
                     field={field}
                     column={n}
                     view={view}
@@ -311,6 +322,7 @@ export function TableView({ view, fields, groups, more, onOpen, edit }: Props) {
 
 const idField: Field = { type: "text", name: "행 ID", key: "devbox-row" };
 interface GridCellProps {
+  stamp: number;
   row: Row;
   view: string;
   field?: Field;
@@ -323,15 +335,39 @@ interface GridCellProps {
   finish(then: "stay" | "next" | "previous"): void;
   onOpen(path: string): void;
 }
-function GridCell({ row, view, field, column, selected, edit, session, select, begin, finish, onOpen }: GridCellProps) {
+function GridCell({
+  row,
+  stamp,
+  view,
+  field,
+  column,
+  selected,
+  edit,
+  session,
+  select,
+  begin,
+  finish,
+  onOpen,
+}: GridCellProps) {
   const active = session?.edit ?? edit;
   const title = visible(row.title || row.path.split("/").at(-1) || row.path);
-  const cell = field && Object.hasOwn(row.cells, field.key) ? row.cells[field.key] : undefined;
+  const identity = cellKey(edit?.database.id ?? "", row.id, row.path, field?.key ?? "title");
+  const confirmed = useRowChanges((state) => state.confirmed[identity]);
+  const frozen = useRowChanges((state) => state.frozen);
+  useEffect(() => {
+    if (confirmed && stamp > confirmed.at) forgetConfirmed(identity, stamp);
+  }, [identity, stamp, confirmed]);
+  const cell =
+    confirmed && stamp <= confirmed.at
+      ? { value: confirmed.value, issue: null }
+      : field && Object.hasOwn(row.cells, field.key)
+        ? row.cells[field.key]
+        : undefined;
   const was = cell?.value ?? null;
   const key = row.problem ? idField.key : (field?.key ?? "title");
   const pending = useRowChanges((state) => edit && changeFor(state.changes, edit.database.id, row, key));
   const sending = pending?.state === "sending" || pending?.state === "checking";
-  const locked = !!pending || !!edit?.offline;
+  const locked = frozen || !!pending || !!edit?.offline;
   const issue = !!(row.problem || cell?.issue);
   const change = active && {
     database: active.database,
@@ -349,7 +385,7 @@ function GridCell({ row, view, field, column, selected, edit, session, select, b
     void changeValue(active.client, { ...change, value }, active.reread);
   }
   function start() {
-    if (session) return;
+    if (session || useRowChanges.getState().frozen) return;
     if (issue && active) {
       begin("issue", active);
       return;
@@ -362,14 +398,7 @@ function GridCell({ row, view, field, column, selected, edit, session, select, b
     if (field.type === "checkbox") save(was === "true" ? "false" : "true");
     else begin("edit", active);
   }
-  const confirmed =
-    pending?.current !== undefined && pending.confirmedAt !== undefined && (edit?.readAt ?? 0) <= pending.confirmedAt;
-  const shown =
-    sending && !pending.newId
-      ? { value: pending.value, issue: null }
-      : confirmed
-        ? { value: pending.current ?? null, issue: null }
-        : cell;
+  const shown = sending && !pending.newId ? { value: pending.value, issue: null } : cell;
   return (
     <div
       role="gridcell"
@@ -415,7 +444,7 @@ function GridCell({ row, view, field, column, selected, edit, session, select, b
             field={field}
             cell={cell}
             row={row}
-            offline={!!edit?.offline || !!pending}
+            offline={locked}
             onOpen={onOpen}
             onClose={() => finish("stay")}
             onEdit={(empty) => begin(empty ? "empty" : "edit", active)}

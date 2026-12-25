@@ -35,11 +35,34 @@ export interface PendingChange {
   current?: CellValue | null;
   evidence?: RowEvidence;
   needsRead?: boolean;
-  confirmedAt?: number;
 }
 type Change = Omit<PendingChange, "state">;
 type Reread = (updated: RowUpdated) => Promise<unknown>;
-export const useRowChanges = create<{ changes: Record<string, PendingChange> }>(() => ({ changes: {} }));
+interface Confirmed {
+  value: CellValue | null;
+  at: number;
+}
+interface State {
+  changes: Record<string, PendingChange>;
+  confirmed: Record<string, Confirmed>;
+  frozen: boolean;
+  blocked?: { key: string; item: PendingChange; disconnected: boolean };
+}
+export const useRowChanges = create<State>(() => ({ changes: {}, confirmed: {}, frozen: false }));
+let sequence = 0;
+export const readStamp = () => ++sequence;
+export const cellKey = (database: string, id: string | null, path: string, key: string) =>
+  JSON.stringify([database, id, id === null ? path : null, key]);
+function confirm(change: Change, value: CellValue | null) {
+  const key = cellKey(change.database.id, change.row, change.path, change.field.key);
+  useRowChanges.setState(({ confirmed }) => ({ confirmed: { ...confirmed, [key]: { value, at: readStamp() } } }));
+}
+export function forgetConfirmed(key: string, at: number) {
+  const confirmed = { ...useRowChanges.getState().confirmed };
+  if (!confirmed[key] || confirmed[key].at >= at) return;
+  delete confirmed[key];
+  useRowChanges.setState({ confirmed });
+}
 export const changeKey = (path: string, key: string) => JSON.stringify([path, key]);
 export function changeFor(
   all: Record<string, PendingChange>,
@@ -65,35 +88,50 @@ export function registerCell(finish: () => void) {
   };
 }
 
-/** Native close must finish the controls while their client is still alive. */
-export function finishCells(): Promise<boolean> | undefined {
-  if (!controls.size && !queues.size && !Object.keys(changes()).length) return;
+const owners = new Set<symbol>();
+const jobs = new Map<AbortController, RpcClient>();
+export function releaseCells(owner: symbol) {
+  if (owners.delete(owner) && !owners.size) useRowChanges.setState({ frozen: false });
+}
+export function cellsReady() {
+  return !controls.size && !queues.size && !Object.keys(changes()).length;
+}
+
+/** Flush synchronously before taking the lock. Document preparation may take a user decision. */
+export function finishCells(owner: symbol): Promise<boolean> | undefined {
   for (const finish of [...controls]) {
     controls.delete(finish);
     finish();
   }
-  return drainCells();
+  owners.add(owner);
+  useRowChanges.setState({ frozen: true });
+  if (!cellsReady()) return drainCells();
 }
 async function drainCells() {
-  while (queues.size) {
-    if (Object.values(changes()).some((item) => item.state === "checking")) break;
-    await Promise.all([...queues.values()]);
-  }
-  const kept = Object.values(changes())[0];
-  if (!kept) return controls.size === 0;
-  useToasts.getState().push({
-    tone: "warn",
-    title:
-      visible(kept.title) +
-      " · " +
-      visible(kept.field.name) +
-      " · " +
-      (kept.text ??
-        (kept.current !== undefined ? "다른 곳에서 이 값을 먼저 바꿨습니다." : "저장하지 않은 값이 있습니다.")),
+  let disconnected = false;
+  const subscriptions = Array.from(jobs, ([controller, client]) => {
+    const stop = () => {
+      disconnected = true;
+      controller.abort();
+    };
+    if (client.state !== "ready") stop();
+    return client.onState((state) => {
+      if (state !== "ready") stop();
+    });
   });
-  return false;
+  try {
+    await Promise.all([...queues.values()]);
+  } finally {
+    for (const off of subscriptions) off();
+  }
+  const kept = Object.entries(changes())[0];
+  if (kept) {
+    const [key, item] = kept;
+    useRowChanges.setState({ blocked: { key, item, disconnected } });
+  }
+  if (disconnected) useToasts.getState().push({ tone: "warn", title: "연결이 끊겨 닫지 않았습니다." });
+  return !disconnected && cellsReady();
 }
-
 const unsaved = "이 노트를 편집하는 창이 답하지 않았습니다. 그 창에서 저장한 뒤 다시 시도해 주세요.";
 const removed = "속성이나 선택지가 그사이 바뀌어 저장하지 않았습니다.";
 
@@ -271,7 +309,8 @@ function refuse(key: string, change: Change, error: unknown) {
   const e = error instanceof RpcError ? error : new RpcError("internal");
   const detail = e.detail as { what?: string; current?: CellValue | null } | undefined;
   if (e.code === "notes.state_changed" && detail?.what === "value" && detail.current !== undefined) {
-    put(key, { ...change, state: "refused", current: detail.current, confirmedAt: Date.now() });
+    confirm(change, detail.current);
+    put(key, { ...change, state: "refused", current: detail.current });
     return;
   }
   const reason = messageFor(e.code, e.detail);
@@ -281,6 +320,8 @@ function refuse(key: string, change: Change, error: unknown) {
 }
 
 async function saved(key: string, change: Change, answer: RowUpdated, reread: Reread) {
+  const prior = cellKey(change.database.id, change.row, change.path, change.field.key);
+  if (useRowChanges.getState().confirmed[prior]) forgetConfirmed(prior, readStamp());
   readAgain(change.path);
   const read = async () => {
     try {
@@ -308,7 +349,13 @@ async function saved(key: string, change: Change, answer: RowUpdated, reread: Re
   }
 }
 
-async function run(client: RpcClient, key: string, reread: Reread, mode: "send" | "retry" | "check" | "read") {
+async function run(
+  client: RpcClient,
+  key: string,
+  reread: Reread,
+  mode: "send" | "retry" | "check" | "read",
+  signal: AbortSignal,
+) {
   const item = changes()[key];
   if (!item) return;
   const { path, field, value, was, title, view } = item;
@@ -327,7 +374,9 @@ async function run(client: RpcClient, key: string, reread: Reread, mode: "send" 
   let reason = unsure;
   const uncertain = () => put(key, { ...change, state: "unsure", text: reason });
   const unverified = () => put(key, { ...change, state: "unsure", needsRead: true, text: moved });
-  if (change.row === null && mode !== "check") await settleNote(path);
+  const offline = () => put(key, { ...change, state: "refused", text: "데몬에 연결되면 바꿀 수 있습니다." });
+  if (signal.aborted) return mode === "check" ? uncertain() : offline();
+  if (change.row === null && (mode === "send" || mode === "retry")) await settleNote(path);
   // An unresolved first ID cannot be borrowed from the occupant of this path.
   if (
     mode === "send" &&
@@ -385,6 +434,7 @@ async function run(client: RpcClient, key: string, reread: Reread, mode: "send" 
   };
   const send = async () => {
     if (change.row !== null) await settleNote(path);
+    if (signal.aborted) throw new RpcError("connection_lost");
     try {
       return await client.call("notes.row_update", {
         path,
@@ -399,7 +449,7 @@ async function run(client: RpcClient, key: string, reread: Reread, mode: "send" 
       throw error;
     }
   };
-  const result = mode === "check" ? await checkOnce(client, check) : await once(client, send, check);
+  const result = mode === "check" ? await checkOnce(client, check, signal) : await once(client, send, check, signal);
   if ("done" in result) await saved(key, change, result.done, reread);
   else if ("refused" in result) refuse(key, change, result.refused);
   else if ("unsure" in result) uncertain();
@@ -416,16 +466,20 @@ async function enqueue(
   const { path } = change;
   put(key, { ...change, state: mode === "check" ? "checking" : "sending" });
   const previous = queues.get(path) ?? Promise.resolve();
-  const task = previous.then(() => run(client, key, reread, mode));
+  const controller = new AbortController();
+  jobs.set(controller, client);
+  const task = previous.then(() => run(client, key, reread, mode, controller.signal));
   queues.set(path, task);
   try {
     await task;
   } finally {
+    jobs.delete(controller);
     if (queues.get(path) === task) queues.delete(path);
   }
 }
 
 export async function changeValue(client: RpcClient, change: Change, reread: Reread): Promise<void> {
+  if (owners.size) return;
   if (change.evidence?.assigned) change = { ...change, row: change.evidence.assigned };
   if (
     (!change.newId && sameValue(change.was, change.value)) ||
@@ -447,7 +501,7 @@ export async function changeValue(client: RpcClient, change: Change, reread: Rer
 /** Keep the same slot, including its original identity, until the repair has actually succeeded. */
 export async function repairChange(client: RpcClient, key: string, value: CellValue | null, reread: Reread) {
   const item = changes()[key];
-  if (item?.state !== "invalid") return;
+  if (owners.size || item?.state !== "invalid") return;
   if (sameValue(item.was, value)) return dropChange(key);
   const { typed, state, ...change } = item;
   if (client.state !== "ready") {
@@ -459,8 +513,8 @@ export async function repairChange(client: RpcClient, key: string, value: CellVa
 
 export async function retryChange(client: RpcClient, key: string, reread: Reread, page?: string): Promise<void> {
   const item = changes()[key];
-  if (!item || client.state !== "ready" || (item.state !== "refused" && item.state !== "unsure")) return;
-  const { current, text, state, needsRead, confirmedAt, ...change } = item;
+  if (owners.size || !item || client.state !== "ready" || (item.state !== "refused" && item.state !== "unsure")) return;
+  const { current, text, state, needsRead, ...change } = item;
   if (current !== undefined) change.was = current;
   await enqueue(
     client,
