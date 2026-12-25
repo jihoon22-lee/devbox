@@ -647,9 +647,22 @@ describe("the choices of a tool the user registered", () => {
     expect(screen.queryByText(LINE)).toBeNull();
   });
 
-  test("are named once one was chosen", async () => {
-    const answer = chosen("1") as Extract<RequestState, { type: "answered" }>["answer"];
-    await mount([named({ state: { type: "answered", answer } })]);
-    expect(within(box(1) as HTMLElement).getByText("답함: Ask the captain")).toBeInTheDocument();
+  test("are named as the tool's once one was chosen", async () => {
+    const answered = (value: string): RequestState => ({
+      type: "answered",
+      answer: chosen(value) as Extract<RequestState, { type: "answered" }>["answer"],
+    });
+    await mount([
+      named({ state: answered("1") }),
+      card(2, { answers: ["refuse"], options, state: answered("2") }),
+      card(3, { answers: ["refuse"], options, state: refused }),
+    ]);
+    const lines = [
+      "도구의 단추로 답함: Ask the captain (거절이라고 밝히지 않은 답)",
+      "도구의 단추로 거절함: No, thanks",
+      "거절함",
+    ];
+    for (const [at, line] of lines.entries())
+      expect(within(box(at + 1) as HTMLElement).getByText(line)).toBeInTheDocument();
   });
 });

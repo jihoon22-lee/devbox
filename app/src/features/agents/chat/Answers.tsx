@@ -1,5 +1,6 @@
 import { createContext, type ReactNode, useContext, useId, useLayoutEffect, useRef } from "react";
 import type { ChatAnswer, ChatChoice, ChatField, ChatItemBody, TimelineItem, ToolOption } from "../../../rpc/gen/rpc";
+import frame from "./Answers.module.css";
 import { toAnswer } from "./answer";
 import c from "./Card.module.css";
 import { AskedContext, CardButton } from "./CardButton";
@@ -136,7 +137,7 @@ function Buttons({ item, body, hold, seen, shown, card }: Props & { shown: strin
         <>
           {/* Apart from ours: a tool may call an option that allows [거절]. */}
           {own.length > 0 && (
-            <div role="group" aria-labelledby={uid}>
+            <div role="group" aria-labelledby={uid} className={frame.own}>
               <p id={uid} className={s.note}>
                 {OWN_WORDS}
               </p>

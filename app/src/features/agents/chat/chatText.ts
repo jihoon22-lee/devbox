@@ -10,6 +10,7 @@ import type {
   PauseReason,
   PendingState,
   SettingKey,
+  ToolOption,
 } from "../../../rpc/gen/rpc";
 import { failureLabel } from "../model";
 import type { ChatStatus } from "./chatStatus";
@@ -277,11 +278,11 @@ const DONE: Record<ChatChoice, string> = {
 };
 
 export const ANSWERING = "답을 보내는 중…";
-/** What the tool calls the choice of its own that was made. */
-function pickedLabel({ options, state }: ChatRequest): string | undefined {
+/** The choice of the tool's own that was made. */
+function pickedOption({ options, state }: ChatRequest): ToolOption | undefined {
   if (!options || state.type !== "answered" || state.answer.type !== "fields") return undefined;
   const [picked] = state.answer.fields;
-  return options.find(({ value }) => value === picked?.values[0])?.label;
+  return options.find(({ value }) => value === picked?.values[0]);
 }
 /** What became of a request. */
 export function stateLine(request: ChatRequest): string {
@@ -293,8 +294,12 @@ export function stateLine(request: ChatRequest): string {
       return ANSWERING;
     case "answered": {
       if (state.answer.type === "choice") return DONE[state.answer.choice];
-      const picked = pickedLabel(request);
-      return picked ? `답함: ${picked}` : "답함";
+      const picked = pickedOption(request);
+      if (!picked) return "답함";
+      // A tool may call an option that allows [거절]: the words alone do not say what was answered.
+      return picked.refuses
+        ? `도구의 단추로 거절함: ${picked.label}`
+        : `도구의 단추로 답함: ${picked.label} (거절이라고 밝히지 않은 답)`;
     }
     case "gone":
       return "답하지 않고 끝난 요청입니다";

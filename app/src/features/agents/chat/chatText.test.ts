@@ -8,6 +8,7 @@ import {
   pausedText,
   rowName,
   startAgain,
+  stateLine,
   statusText,
   TAIL,
 } from "./chatText";
@@ -110,6 +111,35 @@ test("settings the tool did not take can be chosen anew, also in a popout", () =
   const next = "모델이나 권한을 다시 고른 뒤 [재연결]을 누르세요.";
   for (const popout of [false, true]) expect(failureText(failure, "Codex", popout).next).toBe(next);
   expect(startAgain(failure)).toBe(true);
+});
+
+test.each([
+  [
+    "a tool's option that allows and is called like our refusal",
+    "0",
+    "도구의 단추로 답함: 거절 (거절이라고 밝히지 않은 답)",
+  ],
+  ["a tool's option that refuses", "1", "도구의 단추로 거절함: Never"],
+  ["ours", undefined, "거절함"],
+])("whose button answered is told: %s", (_, value, line) => {
+  const body: Extract<ChatItemBody, { kind: "request" }> = {
+    kind: "request",
+    id: "q",
+    ask: { type: "permission", action: "command", subject: "ls", files: [] },
+    answers: ["refuse"],
+    options: [
+      { value: "0", label: "거절", refuses: false },
+      { value: "1", label: "Never", refuses: true },
+    ],
+    complete: true,
+    state: {
+      type: "answered",
+      answer: value
+        ? { type: "fields", fields: [{ name: "option", values: [value] }] }
+        : { type: "choice", choice: "refuse" },
+    },
+  };
+  expect(stateLine(body)).toBe(line);
 });
 
 test("of a tool the user registered the folder waits, not settings nobody knows of", () => {
