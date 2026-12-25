@@ -8,10 +8,19 @@ export type QuoteSource =
    * `task`: the file was seen in the folder of that task. With neither lines nor a task it is a file that was put in,
    * and `path` is only its name.
    */
-  | { kind: "file"; path: string; from?: number; to?: number; task?: string }
-  | { kind: "diff"; path: string; side: "old" | "new"; from: number; to: number; task: string }
-  | { kind: "turn"; path: string; turn: string; task: string }
-  | { kind: "note"; root: string; path: string; from: number; to: number }
+  | { kind: "file"; path: string; from?: number; to?: number; task?: string; view?: string }
+  | {
+      kind: "diff";
+      path: string;
+      side: "old" | "new";
+      from: number;
+      to: number;
+      task?: string;
+      view?: string;
+      prefix?: string;
+    }
+  | { kind: "turn"; path: string; turn: string; task: string; side?: "old" | "new"; from?: number; to?: number }
+  | { kind: "note"; root: string; path: string; from: number; to: number; startColumn?: number; endColumn?: number }
   | { kind: "terminal"; title: string }
   | { kind: "log"; title: string };
 
@@ -26,6 +35,8 @@ export interface Quote {
   hash?: string;
   /** What the user says about it. */
   note: string;
+  /** A delayed send only clears the comment that went out. */
+  edit?: string;
   atMs: number;
   /** `unknown`: the lines can change, but there is no safe comparison with the original. */
   changed?: "changed" | "gone" | "unknown";
@@ -43,7 +54,7 @@ export function sourceText(source: QuoteSource): string {
     case "diff":
       return `${shown(source.path)} ${lines(source.from, source.to)}(변경 ${source.side === "old" ? "전" : "뒤"})`;
     case "turn":
-      return `${shown(source.path)}(도구가 알린 편집)`;
+      return `${shown(source.path)}${source.from === undefined ? "" : " " + lines(source.from, source.to)}(도구가 알린 편집${source.side ? (source.side === "old" ? " 전" : " 뒤") : ""})`;
     case "note":
       return `노트 ${shown(source.path)} ${lines(source.from, source.to)}`;
     case "terminal":
@@ -79,7 +90,7 @@ export const bytesOf = (text: string, quotes: Quote[]): number =>
 export function terminalText(source: QuoteSource, text: string): string {
   if ("from" in source && source.from !== undefined) {
     const { path, from, to = from } = source;
-    const side = source.kind === "diff" ? source.side : "new";
+    const side = source.kind === "diff" || source.kind === "turn" ? (source.side ?? "new") : "new";
     return quoteForPrompt(shown(path), { side, from, to, text });
   }
   return `${sourceText(source)}:\n${fenced(text)}\n`;

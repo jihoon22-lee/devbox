@@ -29,6 +29,7 @@ import { insertDatabase } from "./editor/slash";
 import { NoteEditor } from "./NoteEditor";
 import { noteKey, stem } from "./notePaths";
 import { requestPlace } from "./notePlace";
+import { NoteSelection } from "./NoteSelection";
 import s from "./notes.module.css";
 import { type NoteMode, useNoteViews } from "./noteViews";
 import { Preview } from "./Preview";
@@ -45,6 +46,7 @@ const NO_HEADINGS = "읽기 보기에서는 이 노트의 제목 자리를 알 �
  * them in a narrow pane. The editor stays mounted in the reading view: it holds the text and its undo.
  */
 export function NoteBody({
+  popout = false,
   selected,
   path,
   candidates,
@@ -59,6 +61,7 @@ export function NoteBody({
   onOpenTarget,
 }: {
   /** Reads the source of what is selected in the view on the screen; empty when nothing is. */
+  popout?: boolean;
   selected?: Ref<() => string>;
   path: string;
   candidates: WikiCandidate[];
@@ -162,6 +165,7 @@ export function NoteBody({
           )}
           <div className={rowStyles.bodyArea}>
             <div className={s.views} style={reading ? { display: "none" } : undefined}>
+              <NoteSelection path={path} popout={popout} edit={screen.mode === "edit"}>
               <NoteEditor
                 isRow={!!row?.row}
                 database={editor}
@@ -180,6 +184,7 @@ export function NoteBody({
                 goTo={reading ? goTo : undefined}
                 arrived={!reading || !!rendering.drawing}
               />
+              </NoteSelection>
             </div>
             {reading && (
               <ReadView

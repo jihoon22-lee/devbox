@@ -1,3 +1,6 @@
+import { draftOf } from "../../detail/drafts";
+import { INPUT_BYTES } from "../../limits";
+import { bytesOf, canSend } from "../../quotes/quote";
 import { checking, subscribeSubmissions } from "../submission";
 import { partsOf, useParts, wasDeleted } from "./parts";
 import { imageLimit, uploadsOf, useFiles } from "./upload";
@@ -8,9 +11,13 @@ function currentParts(task: string) {
   useParts.getState().change(task, (now) => now);
   return shown === partsOf(task);
 }
+export function written(task: string) {
+  return canSend(draftOf(task).text, partsOf(task).quotes);
+}
 export function partsStatus(task: string) {
   const { pending, images, quotes } = partsOf(task);
   const picks = uploadsOf(task);
+  if (quotes.length && bytesOf(draftOf(task).text, quotes) > INPUT_BYTES) return "tooLong";
   if (imageLimit(images) || picks.some((row) => !row.outside && row.state === "failed")) return "failed";
   if (picks.some((p) => p.quoting)) return "masking";
   if (pending.length || images.some((i) => !i.size) || picks.some((p) => !p.outside)) return "loading";

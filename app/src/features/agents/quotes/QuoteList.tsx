@@ -1,17 +1,56 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import s from "../chat/parts/Parts.module.css";
 import { useParts } from "../chat/parts/parts";
 import { PassingButton } from "../chat/toComposer";
 import { shown } from "../chat/unseen";
-import { sourceText } from "./quote";
+import { useDrafts } from "../detail/drafts";
+import { INPUT_BYTES, QUOTES } from "../limits";
+import { QuoteBody } from "./QuoteDialog";
+import { bytesOf, type Quote, sourceText } from "./quote";
 
 export function QuoteList({ task, disabled }: { task: string; disabled: boolean }): ReactNode {
   const quotes = useParts((state) => state.parts[task]?.quotes);
-  return quotes?.map(({ id, source, text, masked }) => (
-    <div className={s.item} key={id} data-quote={id}>
+  const text = useDrafts((state) => state.text[task] ?? "");
+  const bytes = bytesOf(text, quotes ?? []);
+  return (
+    <>
+      {quotes?.map((quote) => (
+        <QuoteRow key={quote.id} task={task} quote={quote} disabled={disabled} />
+      ))}
+      {(bytes >= INPUT_BYTES * 0.9 || (quotes?.length ?? 0) >= QUOTES * 0.9) && (
+        <p role="status">
+          남은 양 {Math.max(0, INPUT_BYTES - bytes)} B · 인용 {Math.max(0, QUOTES - (quotes?.length ?? 0))}개
+        </p>
+      )}
+    </>
+  );
+}
+function QuoteRow({ task, quote, disabled }: { task: string; quote: Quote; disabled: boolean }) {
+  const [expanded, expand] = useState(false);
+  const { id, source, text, masked, note } = quote;
+  const change = (note: string) =>
+    useParts.getState().change(task, (now) => ({
+      ...now,
+      quotes: now.quotes.map((q) => (q.id === id ? { ...q, note, edit: crypto.randomUUID() } : q)),
+    }));
+  return (
+    <div className={s.item} data-quote={id}>
       <strong>{sourceText(source)}</strong>
-      <span className={s.line}>{shown(text.split("\n", 1)[0]!)}</span>
-      {!!masked && <span>비밀 {masked}곳을 가렸습니다</span>}
+      <button type="button" aria-expanded={expanded} className={s.line} onClick={() => expand(!expanded)}>
+        {shown(text.split("\n", 1)[0]!) || "전체 보기"}
+      </button>
+      {expanded ? <QuoteBody quote={quote} /> : !!masked && <span>비밀 {masked}곳을 가렸습니다</span>}
+      <textarea
+        aria-label="이 부분에 대한 의견"
+        placeholder="이 부분에 대한 의견"
+        rows={1}
+        value={note}
+        readOnly={disabled}
+        aria-disabled={disabled || undefined}
+        onChange={(event) => {
+          if (!disabled) change(event.target.value);
+        }}
+      />
       <PassingButton
         size="sm"
         off={disabled}
@@ -20,5 +59,5 @@ export function QuoteList({ task, disabled }: { task: string; disabled: boolean 
         빼기
       </PassingButton>
     </div>
-  ));
+  );
 }

@@ -6,6 +6,7 @@ import { useDrafts } from "../detail/drafts";
 import type { AgentTask } from "../model";
 import { reservedOf } from "./chatStatus";
 import type { Feed } from "./feed";
+import { useParts } from "./parts/parts";
 import { useStopAndSend } from "./stopAndSend";
 import { PassingButton } from "./toComposer";
 import { toolText } from "./toolText";
@@ -37,7 +38,8 @@ export function SendButtons({
 }): ReactNode {
   const { compose, primary } = useChatStatus(feed, task);
   const tool = useConversation(feed, (now) => now.tool) ?? "";
-  const written = useDrafts(({ text }) => !!text[task.id]?.trim());
+  const commented = useParts((state) => state.parts[task.id]?.quotes.some((q) => q.note.trim()));
+  const written = useDrafts(({ text }) => !!text[task.id]?.trim()) || commented;
   const { running } = useStopAndSend(task.id);
   const { state } = useRpcSession();
   const enterSends = usePreferences((preferences) => preferences.enterSends);

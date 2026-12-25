@@ -151,6 +151,23 @@ test("a note save the daemon refuses says 저장 실패 and why, without a retry
   expect(editor()).toHaveTextContent("long alpha body");
 });
 
+test("only the selected note text goes to the quote preview", async () => {
+  show();
+  await userEvent.click(await screen.findByRole("button", { name: "Alpha" }));
+  await waitFor(() => expect(editor()).toHaveTextContent("alpha body"));
+  const view = EditorView.findFromDOM(editor())!;
+  act(() => view.dispatch({ selection: { anchor: 1, head: 5 } }));
+  fireEvent.contextMenu(editor());
+  expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    "변환 도구로 보내기",
+    "대화에 인용",
+  ]);
+  fireEvent.click(screen.getByRole("menuitem", { name: "대화에 인용" }));
+  await waitFor(() => expect(wire.requests("secrets.mask")).toHaveLength(1));
+  expect(wire.requests("secrets.mask")[0]).toMatchObject({ text: expect.stringMatching(/lpha$/) });
+  expect(screen.getByRole("dialog")).not.toHaveTextContent("lpha");
+});
+
 test("note selection opens a draft agent task without executing it", async () => {
   show();
   await userEvent.click(await screen.findByRole("button", { name: "Alpha" }));

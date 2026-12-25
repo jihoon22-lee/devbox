@@ -80,7 +80,13 @@ export function Composer({
   /** What the last press of a button or a key does once the editor has every letter: what it said at the press. */
   const pressed = useRef<() => void>(undefined);
   // A picker or a preview would take the focus away with the syllable still in the input method.
+  const composingComment = useRef<HTMLElement>(null);
   const holdFiles = (event: MouseEvent) => {
+    if (composingComment.current?.isConnected && event.target !== composingComment.current) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (editor.current?.composing() && event.target instanceof Element && event.target.closest("[data-parts]")) {
       event.preventDefault();
       event.stopPropagation();
@@ -118,11 +124,18 @@ export function Composer({
     <>
       <form
         className={detail.compose}
+        onCompositionStartCapture={(event) => {
+          if (event.target instanceof HTMLElement && event.target.closest("[data-quote]"))
+            composingComment.current = event.target;
+        }}
+        onCompositionEndCapture={() => {
+          composingComment.current = null;
+        }}
         onMouseDownCapture={holdFiles}
         onClickCapture={holdFiles}
         onSubmit={(event) => {
           event.preventDefault();
-          pressSend(sendNow);
+          if (!composingComment.current?.isConnected) pressSend(sendNow);
         }}
         onKeyDownCapture={(event) => {
           // Whether this key sends is for the editor to say. One that is held never does.

@@ -27,20 +27,20 @@ function sourceOf(source: QuoteSource): QuoteSource {
   const { kind } = source;
   switch (kind) {
     case "file": {
-      const { path, from, to, task } = source;
-      return { kind, path, from, to, task };
+      const { path, from, to, task, view } = source;
+      return { kind, path, from, to, task, view };
     }
     case "diff": {
-      const { path, side, from, to, task } = source;
-      return { kind, path, side, from, to, task };
+      const { path, side, from, to, task, view, prefix } = source;
+      return { kind, path, side, from, to, task, view, prefix };
     }
     case "turn": {
-      const { path, turn, task } = source;
-      return { kind, path, turn, task };
+      const { path, turn, task, side, from, to } = source;
+      return { kind, path, turn, task, side, from, to };
     }
     case "note": {
-      const { path, root, from, to } = source;
-      return { kind, path, root, from, to };
+      const { path, root, from, to, startColumn, endColumn } = source;
+      return { kind, path, root, from, to, startColumn, endColumn };
     }
     case "terminal":
     case "log":
@@ -58,6 +58,7 @@ async function quoteOf(client: RpcClient, from: Picked): Promise<Quote | "path" 
   const source = sourceOf(from.source);
   const fields = ["title" in source ? source.title : source.path];
   if (source.kind === "note") fields.push(source.root);
+  if (source.kind === "diff" && source.prefix) fields.push(source.prefix);
   const raw = "raw" in from ? from.raw : undefined;
   if (raw !== undefined) fields.push(raw);
   const boundary = separator();
@@ -70,7 +71,12 @@ async function quoteOf(client: RpcClient, from: Picked): Promise<Quote | "path" 
   if ("title" in source) source.title = label;
   else if (source.kind === "file" && source.from === undefined && source.to === undefined && source.task === undefined)
     source.path = label;
-  else if (source.path !== label || (source.kind === "note" && source.root !== checked[1])) return "path";
+  else if (
+    source.path !== label ||
+    (source.kind === "note" && source.root !== checked[1]) ||
+    (source.kind === "diff" && source.prefix && source.prefix !== checked[1])
+  )
+    return "path";
 
   const quote: Quote = {
     id: crypto.randomUUID(),
@@ -93,6 +99,14 @@ async function quoteOf(client: RpcClient, from: Picked): Promise<Quote | "path" 
  */
 export async function addQuote(client: RpcClient, task: AgentTask, from: Picked): Promise<QuoteAnswer> {
   if (task.state === "closed") return "closed";
+  const quote = await prepareQuote(client, from);
+  return typeof quote === "string" ? quote : putQuote(task, quote);
+}
+
+export async function prepareQuote(
+  client: RpcClient,
+  from: Picked,
+): Promise<Quote | Exclude<QuoteAnswer, "closed" | "added" | "full">> {
   let quote: Quote;
   try {
     const result = await quoteOf(client, from);
@@ -101,9 +115,15 @@ export async function addQuote(client: RpcClient, task: AgentTask, from: Picked)
   } catch (error) {
     return error instanceof RpcError && error.code === "secrets_locked" ? "locked" : "failed";
   }
+  return quote.text.trim() ? quote : "failed";
+}
+
+/** Insert exactly the masked selection that was previewed. */
+export function putQuote(task: AgentTask, quote: Quote): QuoteAnswer {
+  if (task.state === "closed") return "closed";
   // The draft and its quotes as they are now, not as they were when the text was picked.
   if (wasDeleted(task.id)) return "closed";
-  if (!quote.text.trim()) return "failed";
+
   if (!isChat(task)) {
     const text = terminalText(quote.source, quote.text);
     if (bytes(appended(useDrafts.getState().text[task.id] ?? "", text)) > INPUT_BYTES) return "tooLong";

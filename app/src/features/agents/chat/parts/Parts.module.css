@@ -18,7 +18,18 @@
 .item {
   padding-block: var(--space-1);
 }
+.quote {
+  width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .line {
+  text-align: left;
+  color: inherit;
+  background: none;
+  cursor: pointer;
+  min-width: 4em;
+  border: 0;
   flex: 1;
   overflow: hidden;
   white-space: nowrap;

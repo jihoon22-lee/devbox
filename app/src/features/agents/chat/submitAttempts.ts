@@ -3,6 +3,7 @@ import type { SendHow } from "./useSend";
 export interface SentParts {
   images: string[];
   quotes: string[];
+  edits?: Record<string, string | undefined>;
 }
 export interface Attempt {
   task: string;

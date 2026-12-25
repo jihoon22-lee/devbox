@@ -48,16 +48,24 @@ function isSource(value: unknown): value is QuoteSource {
   switch (value.kind) {
     case "file":
       return (
-        texts(value, "path", ...given(value, "task")) && numbers(value, ...given(value, "from"), ...given(value, "to"))
+        texts(value, "path", ...given(value, "task", "view")) &&
+        numbers(value, ...given(value, "from"), ...given(value, "to"))
       );
     case "diff":
       return (
-        texts(value, "path", "task") && numbers(value, "from", "to") && (value.side === "old" || value.side === "new")
+        texts(value, "path", ...given(value, "task", "view", "prefix")) &&
+        (typeof value.task === "string" || typeof value.view === "string") &&
+        numbers(value, "from", "to") &&
+        (value.side === "old" || value.side === "new")
       );
     case "turn":
-      return texts(value, "path", "turn", "task");
+      return (
+        texts(value, "path", "turn", "task") &&
+        numbers(value, ...given(value, "from", "to")) &&
+        [undefined, "old", "new"].includes(value.side as string | undefined)
+      );
     case "note":
-      return texts(value, "root", "path") && numbers(value, "from", "to");
+      return texts(value, "root", "path") && numbers(value, "from", "to", ...given(value, "startColumn", "endColumn"));
     case "terminal":
     case "log":
       return texts(value, "title");
@@ -67,7 +75,7 @@ function isSource(value: unknown): value is QuoteSource {
 }
 const isQuote = (value: unknown): value is Quote =>
   isShape(value) &&
-  texts(value, "id", "text", "note", ...given(value, "hash")) &&
+  texts(value, "id", "text", "note", ...given(value, "hash", "edit")) &&
   numbers(value, "masked", "atMs") &&
   [undefined, "changed", "gone", "unknown"].includes(value.changed as Quote["changed"]) &&
   isSource(value.source);
@@ -125,7 +133,7 @@ export const useParts = create<{
   /** `now` is what is stored now, also by another window. */
   change(task: string, change: (now: DraftParts) => DraftParts, requireStorage?: boolean): void;
   /** Takes away what went out with an instruction that was accepted. What was added since stays. */
-  sent(task: string, gone: { images: string[]; quotes: string[] }): void;
+  sent(task: string, gone: { images: string[]; quotes: string[]; edits?: Record<string, string | undefined> }): void;
   /** Takes away all of these tasks for good. Their records were deleted. */
   forget(tasks: string[]): void;
 }>()((set, get) => ({
@@ -152,7 +160,7 @@ export const useParts = create<{
     get().change(task, ({ images, pending, quotes }) => ({
       images: images.filter(({ id }) => !gone.images.includes(id)),
       pending,
-      quotes: quotes.filter(({ id }) => !gone.quotes.includes(id)),
+      quotes: quotes.filter(({ id, edit }) => !gone.quotes.includes(id) || (gone.edits && gone.edits[id] !== edit)),
     })),
   forget: (tasks) => {
     const gone = new Set(tasks);

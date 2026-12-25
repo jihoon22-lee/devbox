@@ -7,8 +7,10 @@ import { Terminal } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "react";
 import { useRpc } from "../../rpc/RpcProvider";
 import { openExternal } from "../../shell/external";
+import { mainWindow } from "../../shell/mainWindow";
 import { pageVisible } from "../../shell/visibility";
 import { Button, useToasts } from "../../ui";
+import { QuoteDialog } from "../agents/quotes/QuoteDialog";
 import { storedFontSize, usePreferences } from "../settings/preferences";
 import { sendToTransforms } from "../tools/transforms/handoff";
 import { SelectionMenu } from "../tools/transforms/SelectionMenu";
@@ -50,6 +52,8 @@ export function TerminalView({
   mayFocus,
 }: TerminalViewProps) {
   const client = useRpc();
+  const title = useRef(id);
+  const [quote, pick] = useState<{ id: string; title: string; raw: string }>();
   const host = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<LinkState | "recovering">("connecting");
   const [searching, setSearching] = useState(false);
@@ -63,6 +67,7 @@ export function TerminalView({
   useEffect(() => {
     const el = host.current;
     if (!el) return;
+    title.current = id;
     let disposed = false;
     let opened = false;
     setState("connecting");
@@ -137,8 +142,11 @@ export function TerminalView({
       term.onBell(() => {
         if (!disposed) callbacks.current.onBell?.();
       }),
-      term.onTitleChange((title) => {
-        if (!disposed) callbacks.current.onTitle?.(title);
+      term.onTitleChange((next) => {
+        if (!disposed) {
+          title.current = next || id;
+          callbacks.current.onTitle?.(next);
+        }
       }),
     ];
     const pasteTarget = () =>
@@ -263,54 +271,68 @@ export function TerminalView({
   }, [focusRequest, preview]);
   const validScale = scale !== undefined && Number.isFinite(scale) && scale > 0 ? scale : undefined;
   return (
-    <SelectionMenu
-      className={s.wrap}
-      dataKeyscope="terminal"
-      label="터미널 선택 작업"
-      getSelection={() => (termRef.current?.hasSelection() ? termRef.current.getSelection() : "")}
-      items={TRANSFORM_ITEMS}
-    >
-      <div
-        className={s.viewport}
-        style={
-          validScale
-            ? {
-                transform: `scale(${validScale})`,
-                transformOrigin: "0 0",
-                width: `${100 / validScale}%`,
-                height: `${100 / validScale}%`,
-              }
-            : undefined
-        }
+    <>
+      <SelectionMenu
+        className={s.wrap}
+        dataKeyscope="terminal"
+        label="터미널 선택 작업"
+        getSelection={() => (termRef.current?.hasSelection() ? termRef.current.getSelection() : "")}
+        items={[
+          ...TRANSFORM_ITEMS,
+          ...(mainWindow()
+            ? [{ label: "대화에 인용", onSelect: (raw: string) => pick({ id, title: title.current, raw }) }]
+            : []),
+        ]}
       >
-        <div ref={host} className={s.term} />
-      </div>
-      {searching && (
-        <TerminalSearch
-          addon={searchRef.current}
-          onClose={() => {
-            setSearching(false);
-            if (!preview) termRef.current?.focus();
-          }}
+        <div
+          className={s.viewport}
+          style={
+            validScale
+              ? {
+                  transform: `scale(${validScale})`,
+                  transformOrigin: "0 0",
+                  width: `${100 / validScale}%`,
+                  height: `${100 / validScale}%`,
+                }
+              : undefined
+          }
+        >
+          <div ref={host} className={s.term} />
+        </div>
+        {searching && (
+          <TerminalSearch
+            addon={searchRef.current}
+            onClose={() => {
+              setSearching(false);
+              if (!preview) termRef.current?.focus();
+            }}
+          />
+        )}
+        {state !== "live" && (
+          <div className={s.overlay} role="status">
+            {state === "connecting" && "연결 중"}
+            {state === "recovering" && "다시 연결 중 · 입력 전송 안 됨"}
+            {state === "lost" && "연결 끊김 · 입력 전송 안 됨"}
+            {state === "ended" && (
+              <>
+                터미널이 끝났습니다
+                {onClose && (
+                  <Button size="sm" onClick={onClose}>
+                    닫기
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </SelectionMenu>
+      {quote?.id === id && (
+        <QuoteDialog
+          source={{ kind: "terminal", title: quote.title }}
+          raw={quote.raw}
+          onClose={() => pick(undefined)}
         />
       )}
-      {state !== "live" && (
-        <div className={s.overlay} role="status">
-          {state === "connecting" && "연결 중"}
-          {state === "recovering" && "다시 연결 중 · 입력 전송 안 됨"}
-          {state === "lost" && "연결 끊김 · 입력 전송 안 됨"}
-          {state === "ended" && (
-            <>
-              터미널이 끝났습니다
-              {onClose && (
-                <Button size="sm" onClick={onClose}>
-                  닫기
-                </Button>
-              )}
-            </>
-          )}
-        </div>
-      )}
-    </SelectionMenu>
+    </>
   );
 }

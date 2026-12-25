@@ -18,7 +18,8 @@ export function SelectionMenu({
   className?: string;
   dataKeyscope?: string;
 }) {
-  const [selection, setSelection] = useState<{ text: string; items: typeof items; x: number; y: number } | null>(null);
+  const [selection, setSelection] = useState<{ text: string; x: number; y: number; items: typeof items } | null>(null);
+  const composing = useRef(false);
   const host = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
@@ -47,6 +48,7 @@ export function SelectionMenu({
     buttons.at(next % buttons.length)?.focus();
   };
   const open = (event: { preventDefault(): void; stopPropagation(): void }, x: number, y: number) => {
+    if (composing.current) return;
     const text = host.current ? getSelection(host.current) : "";
     if (!text) return;
     event.preventDefault();
@@ -68,8 +70,15 @@ export function SelectionMenu({
       tabIndex={tabIndex}
       className={className}
       data-keyscope={dataKeyscope}
+      onCompositionStartCapture={() => {
+        composing.current = true;
+      }}
+      onCompositionEndCapture={() => {
+        composing.current = false;
+      }}
       onContextMenu={(event) => open(event, event.clientX, event.clientY)}
       onKeyDownCapture={(event) => {
+        if (event.nativeEvent.isComposing || composing.current) return;
         if (selection) {
           if (event.key === "Escape") {
             event.preventDefault();
@@ -98,6 +107,7 @@ export function SelectionMenu({
           {selection.items.map((item) => (
             <button
               key={item.label}
+              tabIndex={-1}
               role="menuitem"
               type="button"
               onClick={() => {

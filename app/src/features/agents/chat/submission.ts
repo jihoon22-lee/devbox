@@ -375,8 +375,9 @@ export function outgoing(task: string): Outgoing {
   const draft = draftOf(task);
   const content = isOutAsText(task, draft) ? plain(draft) : contentOf(draft);
   const { images, quotes } = partsOf(task);
-  const parts =
+  const parts: SentParts | undefined =
     images.length || quotes.length ? { images: images.map((i) => i.id), quotes: quotes.map((q) => q.id) } : undefined;
+  if (parts && quotes.length) parts.edits = Object.fromEntries(quotes.map((q) => [q.id, q.edit]));
   return { content: withParts(task, content), text: draft.text.trim(), version: draft.version, parts };
 }
 

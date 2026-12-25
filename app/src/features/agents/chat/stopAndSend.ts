@@ -1,9 +1,9 @@
 import { create } from "zustand";
 import type { RpcClient } from "../../../rpc/client";
-import { draftOf, markSending, useSending } from "../detail/drafts";
+import { markSending, useSending } from "../detail/drafts";
 import { contentKey } from "./content";
 import type { Feed } from "./feed";
-import { canPost } from "./parts/status";
+import { canPost, written } from "./parts/status";
 import { keep, outAs, outgoing, post, unsentText, withKept } from "./submission";
 
 /** How long the answer may take to end. */
@@ -61,7 +61,7 @@ export async function stopAndSend(client: RpcClient, feed: Feed, turn: string): 
   if (useSending.getState().keys[task]) return;
   put(task, IDLE);
   const generation = feed.conversation()?.generation;
-  if (generation === undefined || !draftOf(task).text.trim()) return;
+  if (generation === undefined || !written(task)) return;
   const draft = outgoing(task);
   if (!canPost(task, draft.content.type === "command", true)) return;
   const listed = new Set(feed.conversation()?.queue.items.map(({ id }) => id));

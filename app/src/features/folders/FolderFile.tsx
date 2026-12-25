@@ -1,8 +1,11 @@
+import { useState } from "react";
 import type { RpcError } from "../../rpc/client";
 import type { ReadOnlyReason } from "../../rpc/gen/rpc";
 import { useRpcQuery } from "../../rpc/query";
 import { CodeView } from "../../ui/code/CodeView";
 import { useKeptScroll } from "../../workbench/kept";
+import type { AgentTask } from "../agents/model";
+import { QuoteButton } from "../agents/quotes/QuoteDialog";
 import { FolderProblem } from "./FolderProblem";
 import s from "./Folders.module.css";
 
@@ -13,17 +16,22 @@ const UNREADABLE: Partial<Record<ReadOnlyReason, string>> = {
 };
 
 export function FolderFile({
+  task,
+  onQuote,
   view,
   path,
   lost,
   reveal,
 }: {
+  task?: AgentTask;
+  onQuote?(): void;
   view: string;
   path: string;
   lost: (cause: RpcError) => void;
   reveal?: { line: number; version: number };
 }) {
   const file = useRpcQuery("folders.read", { view, path }, { staleTime: 0 });
+  const [range, select] = useState<{ from: number; to: number; text: string }>();
   const reason = file.data?.unreadable;
   const scrollRef = useKeptScroll(`file:${path}`);
   return (
@@ -36,17 +44,37 @@ export function FolderFile({
       {file.error && <FolderProblem error={file.error} lost={lost} />}
       {reason && <p className={s.note}>{UNREADABLE[reason] ?? "볼 수 없는 파일입니다."}</p>}
       {file.data && !reason && (
-        <div className={s.code}>
-          <CodeView
-            value={file.data.text ?? ""}
-            language={path.slice(path.lastIndexOf("/") + 1)}
-            ariaLabel={path}
-            readOnly
-            scrollRef={scrollRef}
-            // Not in the text of an earlier look: the one that replaces it would lose the line again.
-            reveal={file.isFetchedAfterMount ? reveal : undefined}
-          />
-        </div>
+        <>
+          {range && (
+            <div>
+              <QuoteButton
+                key={JSON.stringify([view, path, range.from, range.to])}
+                task={task}
+                raw={range.text}
+                onQuote={onQuote}
+                source={{
+                  kind: "file",
+                  path,
+                  from: range.from,
+                  to: range.to,
+                  ...(task ? { task: task.id } : { view }),
+                }}
+              />
+            </div>
+          )}
+          <div className={s.code}>
+            <CodeView
+              value={file.data.text ?? ""}
+              language={path.slice(path.lastIndexOf("/") + 1)}
+              ariaLabel={path}
+              onSelectLines={select}
+              readOnly
+              scrollRef={scrollRef}
+              // Not in the text of an earlier look: the one that replaces it would lose the line again.
+              reveal={file.isFetchedAfterMount ? reveal : undefined}
+            />
+          </div>
+        </>
       )}
     </>
   );

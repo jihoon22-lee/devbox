@@ -2,12 +2,12 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useSyncExternalStor
 import type { ChatQueue } from "../../../rpc/gen/rpc";
 import { useRpc, useRpcSession } from "../../../rpc/RpcProvider";
 import { useKept } from "../../../workbench/kept";
-import { draftOf, markSending, takeSent, useSending } from "../detail/drafts";
+import { markSending, takeSent, useSending } from "../detail/drafts";
 import { type AgentTask, ownWorktree } from "../model";
 import type { Feed } from "./feed";
 import { useList } from "./listHandle";
 import { useParts } from "./parts/parts";
-import { canPost } from "./parts/status";
+import { canPost, written } from "./parts/status";
 import { forgetMessage, lastRun, stopAndSend, useStopAndSend } from "./stopAndSend";
 import {
   known,
@@ -114,7 +114,7 @@ export function useSend(
   const send = (how: SendHow) => {
     const generation = feed.conversation()?.generation;
     if (generation === undefined || state !== "ready" || useSending.getState().keys[id]) return;
-    if (!draftOf(id).text.trim()) return;
+    if (!written(id)) return;
     // Expiry in another window can precede the timer that paints the warning.
     if (!uncertain && unknownRequests(id).some((key) => ["reading", "unsure"].includes(feed.gone(key)))) return;
     const draft = outgoing(id);

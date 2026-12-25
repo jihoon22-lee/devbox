@@ -72,12 +72,24 @@ it("opens only for an xterm selection, supports keyboard and sends its captured 
   mock.selection = "1700000000";
   host.focus();
   fireEvent.keyDown(host, { key: "F10", shiftKey: true });
-  expect(screen.getByRole("menuitem")).toHaveFocus();
+  expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    "변환 도구로 보내기",
+    "대화에 인용",
+  ]);
+  expect(screen.getByRole("menuitem", { name: "변환 도구로 보내기" })).toHaveFocus();
   mock.selection = "changed after open";
-  fireEvent.click(screen.getByRole("menuitem"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "변환 도구로 보내기" }));
   expect(useTransformHandoff.getState().pending).toMatchObject({ text: "1700000000", source: "terminal" });
   expect(navigate).toHaveBeenCalledWith({ view: "transforms", tool: "timestamp" });
   view.unmount();
   expect(mock.dispose).toHaveBeenCalled();
   stop();
+  window.history.replaceState(null, "", "/popout/terminal/test");
+  try {
+    render(<TerminalView id="popout" />);
+    fireEvent.contextMenu(screen.getByRole("group", { name: "터미널 선택 작업" }));
+    expect(screen.getByRole("menuitem")).toHaveTextContent("변환 도구로 보내기");
+  } finally {
+    window.history.replaceState(null, "", "/");
+  }
 });

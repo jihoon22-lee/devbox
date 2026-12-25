@@ -1,5 +1,15 @@
 import type { DiffRange } from "../../../ui/diff";
 
+/** A turn difference need not carry line numbers. Never infer numbers from its displayed rows. */
+export function turnQuote(
+  where: { task: string; turn: string; path: string },
+  selection: DiffRange | { text: string },
+) {
+  const { task, turn, path } = where;
+  const range = "side" in selection ? { side: selection.side, from: selection.from, to: selection.to } : {};
+  return { source: { kind: "turn" as const, task, turn, path, ...range }, raw: selection.text };
+}
+
 /** `text` in a fence that is longer than any in it. */
 export function fenced(text: string): string {
   let longest = 2;

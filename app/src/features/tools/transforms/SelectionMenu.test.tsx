@@ -3,11 +3,41 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { SelectionMenu } from "./SelectionMenu";
 
+it("keeps composition in the editor and the captured text on the second item", async () => {
+  const send = vi.fn();
+  const quote = vi.fn();
+  render(
+    <SelectionMenu
+      label="선택 영역"
+      getSelection={() => "글"}
+      items={[
+        { label: "변환 도구로 보내기", onSelect: send },
+        { label: "대화에 인용", onSelect: quote },
+      ]}
+    >
+      <textarea />
+    </SelectionMenu>,
+  );
+  const box = screen.getByRole("textbox");
+  box.focus();
+  fireEvent.compositionStart(box);
+  fireEvent.keyDown(box, { key: "ContextMenu", isComposing: true });
+  fireEvent.contextMenu(box);
+  expect(box).toHaveFocus();
+  expect(screen.queryByRole("menu")).toBeNull();
+  fireEvent.compositionEnd(box);
+  fireEvent.keyDown(box, { key: "ContextMenu" });
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  expect(quote).toHaveBeenCalledWith("글");
+  expect(send).not.toHaveBeenCalled();
+  expect(box).toHaveFocus();
+});
+
 it("opens by Shift+F10, focuses the action, sends the captured selection and closes", async () => {
   const send = vi.fn();
   const get = vi.fn(() => "selected");
   render(
-    <SelectionMenu label="선택 영역" getSelection={get} items={[{ label: "보내기", onSelect: send }]}>
+    <SelectionMenu label="선택 영역" getSelection={get} items={[{ label: "변환 도구로 보내기", onSelect: send }]}>
       <span>content</span>
     </SelectionMenu>,
   );
@@ -23,7 +53,7 @@ it("opens by Shift+F10, focuses the action, sends the captured selection and clo
 it("supports ContextMenu and Escape with focus restored, and ignores empty selections", () => {
   const get = vi.fn(() => "selected");
   render(
-    <SelectionMenu label="선택 영역" getSelection={get} items={[{ label: "보내기", onSelect: vi.fn() }]}>
+    <SelectionMenu label="선택 영역" getSelection={get} items={[{ label: "변환 도구로 보내기", onSelect: vi.fn() }]}>
       <span>content</span>
     </SelectionMenu>,
   );
@@ -39,7 +69,11 @@ it("supports ContextMenu and Escape with focus restored, and ignores empty selec
 });
 it("dismisses on outside pointer input", () => {
   render(
-    <SelectionMenu label="선택 영역" getSelection={() => "selected"} items={[{ label: "보내기", onSelect: vi.fn() }]}>
+    <SelectionMenu
+      label="선택 영역"
+      getSelection={() => "selected"}
+      items={[{ label: "변환 도구로 보내기", onSelect: vi.fn() }]}
+    >
       <span>content</span>
     </SelectionMenu>,
   );
@@ -56,7 +90,11 @@ it("scales menu coordinates and viewport bounds by root UI zoom", () => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
     render(
-      <SelectionMenu label="선택 영역" getSelection={() => "selected"} items={[{ label: "보내기", onSelect: vi.fn() }]}>
+      <SelectionMenu
+        label="선택 영역"
+        getSelection={() => "selected"}
+        items={[{ label: "변환 도구로 보내기", onSelect: vi.fn() }]}
+      >
         <span>content</span>
       </SelectionMenu>,
     );

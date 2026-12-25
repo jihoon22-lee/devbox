@@ -174,6 +174,8 @@ export function AgentDetail({
     <div className={s.folder}>
       <FolderView
         target={{ task: id }}
+        task={task}
+        onQuote={instruct}
         only={only}
         canRegister={canRegister}
         // A look at the conversation in between keeps the file. [변경] opens the folder anew, which may have
@@ -273,6 +275,7 @@ export function AgentDetail({
               folderView("changes")
             ) : (
               <ChangesTab
+                task={task}
                 agentId={id}
                 closed={task.state === "closed"}
                 worktreePath={task.worktreePath}
