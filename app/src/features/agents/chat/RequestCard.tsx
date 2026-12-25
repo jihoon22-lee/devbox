@@ -6,6 +6,7 @@ import { useRpcMutation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { useKept } from "../../../workbench/kept";
 import { Answers, type CardAnswering, CardContext, type Request } from "./Answers";
+import c from "./Card.module.css";
 import { AskedContext } from "./CardButton";
 import s from "./Chat.module.css";
 import { cardTitle } from "./cardRules";
@@ -144,7 +145,7 @@ function Card({ item, body, children }: { item: TimelineItem; body: Request; chi
   }, [over, opened, position]);
   const elsewhere = failure?.code === "agents.request_closed" && (type === "answering" || type === "answered");
   return (
-    <div className={s.card} data-request={body.id}>
+    <div className={c.card} data-request={body.id}>
       {chat && type === "open" ? (
         <Answerable item={item} chat={chat} failure={failure} onFailure={setFailure}>
           {children}

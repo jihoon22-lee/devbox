@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ChatConversation, ChatQueue, PauseReason, QueuedInstruction, TimelineItem } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
+import buttonStyles from "../../../ui/Button.module.css";
 import { ProjectWire } from "../../projects/test-wire";
 import { draftOf, useDrafts, useSending } from "../detail/drafts";
 import type { AgentTask } from "../model";
@@ -73,6 +74,29 @@ const names = (text: string) =>
 const press = (name: string, text?: string) =>
   fireEvent.click((text ? item(text) : screen).getByRole("button", { name }));
 
+const FIRST = "전달 확인 안 됨. 먼저 [도구 기록에서 확인]을 누르세요. 저절로 다시 보내지 않습니다.";
+const LATER = "전달 확인 안 됨. 답변이 끝난 뒤 먼저 [도구 기록에서 확인]을 누르세요. 저절로 다시 보내지 않습니다.";
+const UNSURE = "전달 확인 안 됨. 저절로 다시 보내지 않습니다.";
+
+test("a number shows in which order the reserved ones go out", async () => {
+  const chat = await list(
+    queue([
+      row("a"),
+      row("s", { state: "sending" }),
+      row("u", { state: "unknown" }),
+      row("b"),
+      row("r", { state: "refused" }),
+    ]),
+  );
+  const numbers = () =>
+    screen.getAllByRole("listitem").map((each) => each.querySelector("[data-order]")?.textContent ?? "");
+  // The unconfirmed one is first in the list and does not go out by itself, nor does the refused one.
+  expect(numbers()).toEqual(["", "1", "", "2", ""]);
+  chat.show({ ...queue([row("d"), row("a"), row("b")]), direct: "d" });
+  // This one says itself that it is the first.
+  expect(numbers()).toEqual(["", "1", "2"]);
+});
+
 test("each unfinished instruction says where it is and what can be done", async () => {
   const chat = await list(
     queue([
@@ -86,8 +110,8 @@ test("each unfinished instruction says where it is and what can be done", async 
   expect(names("q의 글")).toEqual(["고치기", "지우기"]);
   expect(names("s의 글")).toEqual([]);
   expect(item("s의 글").getByText("보내는 중")).toBeInTheDocument();
-  expect(names("u의 글")).toEqual(["전달됨으로 표시", "초안으로 되돌리기", "도구 기록에서 확인"]);
-  expect(item("u의 글").getByText("전달 확인 안 됨. 저절로 다시 보내지 않습니다.")).toBeInTheDocument();
+  expect(names("u의 글")).toEqual(["도구 기록에서 확인", "전달됨으로 표시", "초안으로 되돌리기"]);
+  expect(item("u의 글").getByText(FIRST)).toBeInTheDocument();
   expect(names("r의 글")).toEqual(["전송 예약", "고치기", "초안으로 되돌리기", "지우기"]);
   expect(item("r의 글").getByText("도구가 거절했습니다: 너무 깁니다")).toBeInTheDocument();
   expect(item("/review src").getByText("명령")).toBeInTheDocument();
@@ -104,27 +128,36 @@ test("each unfinished instruction says where it is and what can be done", async 
 });
 
 test.each<[PauseReason, string, boolean]>([
-  ["user", "예약을 멈췄습니다", true],
-  ["interrupted", "중단해서 예약을 멈췄습니다", true],
-  ["failed", "답변이 실패해 예약을 멈췄습니다", true],
-  ["restarted", "Devbox가 다시 시작되어 예약을 멈췄습니다", true],
-  ["ended", "도구가 종료되어 예약을 멈췄습니다", true],
-  ["replaced", "새 대화로 바뀌어 예약을 멈췄습니다", true],
-  ["returned", "보내지 못한 지시가 있어 예약을 멈췄습니다", true],
-  ["unknown", "전달을 확인하지 못한 지시가 있어 예약을 멈췄습니다", false],
+  ["user", "보낼 지시를 멈췄습니다", true],
+  ["interrupted", "중단해서 보낼 지시를 멈췄습니다", true],
+  ["failed", "답변이 실패해 보낼 지시를 멈췄습니다", true],
+  ["restarted", "Devbox가 다시 시작되어 보낼 지시를 멈췄습니다", true],
+  ["ended", "도구가 종료되어 보낼 지시를 멈췄습니다", true],
+  ["replaced", "새 대화로 바뀌어 보낼 지시를 멈췄습니다", true],
+  ["returned", "보내지 못한 지시가 있어 보낼 지시를 멈췄습니다", true],
+  ["unknown", "전달을 확인하지 못한 지시가 있어 보낼 지시를 멈췄습니다", false],
   ["trust", "폴더의 도구 설정을 확인해야 이어 갑니다", true],
-  ["setting", "바꾼 설정이 적용되지 않아 예약을 멈췄습니다", false],
-])("stopped by %s, also with nothing waiting", async (reason, text, resumes) => {
-  const chat = await list(queue([], reason));
+  ["setting", "바꾼 설정이 적용되지 않아 보낼 지시를 멈췄습니다", false],
+])("stopped by %s, while something waits for it", async (reason, text, resumes) => {
+  const chat = await list(queue([row("q")], reason));
   expect(screen.getByText(text)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "계속" }) !== null).toBe(resumes);
-  if (!resumes) return;
-  press("계속");
-  await chat.asked({ type: "resume" });
+  if (resumes) {
+    press("계속");
+    await chat.asked({ type: "resume" });
+  }
+  // With nothing reserved nothing was stopped. Only the question about the folder still waits for an answer.
+  for (const items of [[], [row("u", { state: "unknown" })], [row("r", { state: "refused" })]]) {
+    chat.show(queue(items, reason));
+    expect(screen.queryByText(text) !== null).toBe(reason === "trust");
+    expect(screen.queryByRole("button", { name: /^계속/ }) !== null).toBe(reason === "trust");
+  }
+  chat.show({ ...queue([row("q")], reason), direct: "q" });
+  expect(screen.queryByText(text) !== null).toBe(reason === "trust");
 });
 
 test("a failed task has nothing to resume, and a queue at rest shows nothing", async () => {
-  await list(queue([], "ended"), chatTask("c", "failed"));
+  await list(queue([row("q")], "ended"), chatTask("c", "failed"));
   expect(screen.queryByRole("button", { name: "계속" })).not.toBeInTheDocument();
   cleanup();
   const chat = await list(queue([]));
@@ -201,11 +234,44 @@ test("the head counts what is reserved, and stops it or goes on", async () => {
   // The daemon sends the first one at that moment: it goes, and the rest stays.
   await act(async () => chat.wire.reply("agents.queue", queue([row("b")], "user")));
   chat.show(queue([row("a", { state: "sending" }), row("b")], "user"));
-  expect(within(queueRef()).getByText("전송 예약 1개")).toBeInTheDocument();
+  expect(within(queueRef()).getByText("전송 예약 1개", { selector: "[data-count]" })).toBeInTheDocument();
   expect(names("a의 글")).toEqual([]);
   expect(names("b의 글")).toEqual(["고치기", "지우기"]);
   expect(screen.queryByRole("button", { name: "예약 멈추기" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "계속" })).toBeInTheDocument();
+});
+
+describe("the one line that a low pane has for the list while a request waits", () => {
+  const fold = () => within(queueRef()).getByRole("button", { name: /^전송 예약 \d개$/ });
+  /** `Queue.module.css` hides the list of a section that says so. */
+  const folded = () => queueRef().hasAttribute("data-folded");
+
+  test("opens on a press, and closes on the next", async () => {
+    await list(queue([row("a"), row("b")]));
+    expect(fold()).toHaveTextContent("전송 예약 2개");
+    expect(fold()).toHaveAttribute("aria-expanded", "false");
+    expect(document.getElementById(fold().getAttribute("aria-controls")!)).toBe(screen.getByRole("list"));
+    expect(folded()).toBe(true);
+    fireEvent.click(fold());
+    expect(fold()).toHaveAttribute("aria-expanded", "true");
+    expect(folded()).toBe(false);
+    fireEvent.click(fold());
+    expect(folded()).toBe(true);
+  });
+
+  test("what the user has to settle, or writes in, is not folded away", async () => {
+    const chat = await list(queue([row("a"), row("u", { state: "unknown" })]));
+    expect(folded()).toBe(false);
+    expect(screen.queryByRole("button", { name: /^전송 예약 \d개$/ })).toBeNull();
+    chat.show(queue([row("a"), row("r", { state: "refused" })]));
+    expect(folded()).toBe(false);
+    chat.show(queue([row("a"), row("b")]));
+    expect(folded()).toBe(true);
+    press("고치기", "a의 글");
+    expect(folded()).toBe(false);
+    press("취소");
+    expect(folded()).toBe(true);
+  });
 });
 
 test("with nothing reserved there is nothing to stop", async () => {
@@ -269,19 +335,24 @@ test("a conversation that cannot be opened again lets every instruction be copie
   );
   expect(names("a의 글")).toContain("복사");
   expect(names("/review x")).not.toContain("도구 기록에서 확인");
+  expect(item("/review x").getByText(UNSURE)).toBeInTheDocument();
   await act(async () => press("복사", "/review x"));
   expect(writeText).toHaveBeenCalledWith("/review x");
   vi.unstubAllGlobals();
 });
 
+const TWO = "첫 줄\n둘째 줄";
 test("a long instruction shows its start, and all of it on a press", async () => {
   const long = `${"가".repeat(700)} 끝`;
-  await list(queue([row("a", { content: { type: "text", text: long } }), row("b")]));
+  const lines = row("l", { content: { type: "text", text: TWO } });
+  await list(queue([row("a", { content: { type: "text", text: long } }), row("b"), lines]));
   expect(screen.queryByText(long)).not.toBeInTheDocument();
   expect(names("b의 글")).not.toContain("모두 보기");
-  fireEvent.click(screen.getByRole("button", { name: "모두 보기" }));
+  // What stands on another line is not on the one that shows.
+  expect(names(TWO.replace("\n", " "))).toContain("모두 보기");
+  fireEvent.click(screen.getAllByRole("button", { name: "모두 보기" })[0]!);
   expect(screen.getByText(long)).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "모두 보기" })).not.toBeInTheDocument();
+  expect(names(long)).not.toContain("모두 보기");
 });
 
 test("the focus of a deleted instruction goes to the next one, and from the last one to the composer", async () => {
@@ -327,6 +398,9 @@ test.each<[string, Partial<ChatConversation>, boolean]>([
 ])("the record can be looked at when the tool rests: %s", async (_name, state, can) => {
   const wire = await mountTab({ ...state, queue: queue([row("u", { state: "unknown" })], "unknown") });
   const button = item("u의 글").getByRole("button", { name: checks });
+  expect(item("u의 글").getByText(can ? FIRST : LATER)).toBeInTheDocument();
+  // The way forward, but not while it cannot be taken.
+  expect(button.classList.contains(buttonStyles.primary!)).toBe(can);
   expect(button).toHaveAttribute(
     "title",
     can
@@ -402,6 +476,9 @@ describe("checking_ends_with_an_answer", () => {
     expect(item("u의 글").getByText(LOOKING)).toBeInTheDocument();
     await act(async () => vi.advanceTimersByTime(1500));
     expect(item("u의 글").getByText(NOT_FOUND)).toBeInTheDocument();
+    // Looking again would find no more, and the other one is still to be looked for.
+    expect(item("u의 글").getByText(UNSURE)).toBeInTheDocument();
+    expect(item("v의 글").getByText(FIRST)).toBeInTheDocument();
     expect(item("v의 글").queryByText(NOT_FOUND)).not.toBeInTheDocument();
     sentNothing(wire);
     press("전달됨으로 표시", "u의 글");
@@ -450,6 +527,7 @@ test.each([
   vi.mocked(toolText).mockImplementation((tool) => ({ ...realText(tool), ...own }));
   await list(queue([row("u", { state: "unknown" })], "unknown"));
   expect(names("u의 글")).toEqual(["전달됨으로 표시", "초안으로 되돌리기"]);
+  expect(item("u의 글").getByText(UNSURE)).toBeInTheDocument();
   expect(
     item("u의 글").getByText(`이 도구의 기록으로는 확인할 수 없습니다. 대화와 작업 폴더를 보고 정하세요.${more}`),
   ).toBeInTheDocument();

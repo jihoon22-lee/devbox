@@ -14,12 +14,17 @@ import type { ButtonProps } from "../../../ui/Button";
 import s from "./Chat.module.css";
 import { contentText } from "./content";
 import { useOpened } from "./opened";
+import q from "./Queue.module.css";
 import { PassingButton, ToComposerContext } from "./toComposer";
 
 /** What the rows of the queue share. */
 export interface QueueWork {
   /** `ChatStatus.row`. */
   status: number;
+  /** The instructions that go out one after the other. */
+  reserved: string[];
+  /** The one that is to be looked for before anything else. */
+  first?: string;
   /** Presses are ignored: there is no connection, or one is on its way, which is `busy`. */
   off: boolean;
   busy?: string;
@@ -89,48 +94,59 @@ function startOf(text: string): string {
   return `${text.slice(0, end)}…`;
 }
 
-/** The first three lines of an instruction, or all of it, and what is under it. `children` gets the ID of the text. */
+/**
+ * An instruction on one line: when its turn comes, its beginning or all of it, and what can be done with it.
+ * `children` gets the ID of the text.
+ */
 export function QueueText({
   instruction,
   content,
+  says,
   children,
 }: {
   instruction: string;
   content: ChatContent;
+  /** Where it is, in a word or two. */
+  says?: string;
   children(text: string): ReactNode;
 }) {
+  const order = useQueueWork().reserved.indexOf(instruction) + 1;
   const id = useId();
   const [all, setAll] = useOpened(`queue:${instruction}`, false);
   const [over, setOver] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const text = contentText(content);
   const start = startOf(text);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Another text can be higher in a box of the same size.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Another text can be longer in a box of the same size.
   useLayoutEffect(() => {
     const el = box.current;
     if (!el || all) return;
-    const measure = () => setOver(el.scrollHeight > el.clientHeight + 1);
+    const measure = () => setOver(el.scrollWidth > el.clientWidth + 1);
     measure();
     const sizes = new ResizeObserver(measure);
     sizes.observe(el);
     return () => sizes.disconnect();
   }, [all, start]);
   return (
-    <>
-      <div className={s.reserved}>
-        {content.type === "command" && <span className={s.state}>명령</span>}
-        <div ref={box} id={id} className={all ? s.whole : s.start}>
-          {all ? text : start}
-        </div>
+    <div className={q.row}>
+      {order > 0 && (
+        <span className={s.state} data-order>
+          {order}
+        </span>
+      )}
+      {content.type === "command" && <span className={s.state}>명령</span>}
+      <div ref={box} id={id} className={all ? q.whole : q.start}>
+        {all ? text : start}
       </div>
-      <div className={s.status}>
-        {!all && (over || start !== text) && (
+      {says && <span className={s.state}>{says}</span>}
+      <div className={q.ways}>
+        {!all && (over || start !== text || text.trim().includes("\n")) && (
           <PassingButton size="sm" aria-describedby={id} onClick={() => setAll(true)}>
             모두 보기
           </PassingButton>
         )}
         {children(id)}
       </div>
-    </>
+    </div>
   );
 }

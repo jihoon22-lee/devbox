@@ -8,6 +8,7 @@ import { Button } from "../../../ui";
 import s from "./Chat.module.css";
 import type { Feed } from "./feed";
 import { OpenedContext, useOpened } from "./opened";
+import q from "./Queue.module.css";
 import { Fold } from "./rows/Fold";
 import { commandLine, firstLine } from "./rows/summary";
 import { asRpcError } from "./submission";
@@ -91,7 +92,7 @@ function List({ feed, tool, work }: { feed: Feed; tool: string; work: ChatWork[]
     };
   }, []);
   return (
-    <section ref={section} className={s.queue} aria-label={`도구가 띄운 작업 · ${tool}`}>
+    <section ref={section} className={q.queue} data-queue aria-label={`도구가 띄운 작업 · ${tool}`}>
       <Fold keep={FOLD} first={!turn} head={<span className={s.main}>도구가 띄운 작업 {work.length}개</span>}>
         {() => (
           <ul>

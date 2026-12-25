@@ -10,10 +10,14 @@
   container-type: size;
   overflow: hidden auto;
 }
+/* It gives way: what can be written, and what is asked, stays in view. */
 .about {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
   flex-direction: column;
+  min-height: 0;
+  max-height: 50cqh;
+  overflow: auto;
 }
 .about > * {
   flex: none;
@@ -110,6 +114,12 @@
   min-height: 0;
   overflow: auto;
   position: relative;
+}
+/* At least as high as the writing box: all else in it scrolls. */
+.talk {
+  flex: 1 0 auto;
+  min-height: auto;
+  overflow: visible;
 }
 .folder {
   box-sizing: border-box;
@@ -263,14 +273,10 @@
     min-height: 0;
   }
 }
-/* A low pane, such as the smallest window at 150%. */
-@container (height <= 540px) {
+/* Half a pane of a window of 1280x800, and one alone in it: there would be little room for the messages. */
+@container (height < 760px) {
   .detail .unfold {
     display: inline-flex;
-  }
-  .about {
-    max-height: 50cqh;
-    overflow: auto;
   }
   /* It gives way to the buttons and to what went wrong under it. */
   .about[data-open] > .header {
@@ -278,21 +284,18 @@
     min-height: 64px;
     overflow: auto;
   }
-  .compose {
-    row-gap: 4px;
-    padding-block: 4px;
-  }
   /* What went wrong stays, also what could not be cleaned up. */
   .about:not([data-open]) > .header:not(:has(> .cleanup)),
   .about:not([data-open]) > .header > :not(.cleanup),
   .about:not([data-open]) > .actions {
     display: none;
   }
-  /* As high as its parts have to be, so that nothing is cut off inside. */
-  .talk {
-    flex: 1 0 auto;
-    min-height: auto;
-    overflow: visible;
+}
+/* A low one, such as the smallest window at 150%. */
+@container (height <= 540px) {
+  .compose {
+    row-gap: 4px;
+    padding-block: 4px;
   }
 }
 @media (forced-colors: active) {

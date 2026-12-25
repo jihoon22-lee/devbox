@@ -13,6 +13,7 @@ import type { AgentTask } from "../model";
 import s from "./Chat.module.css";
 import { contentKey, contentOf, contentText } from "./content";
 import type { Feed } from "./feed";
+import q from "./Queue.module.css";
 import { type EditPlace, editPlace, type QueueEditing, savingKey, useQueueEdits } from "./queueEditing";
 import { QueueRow, useQueueWork } from "./queueParts";
 import { asRpcError, intoDraft, returned } from "./submission";
@@ -150,7 +151,7 @@ function Box({ feed, id, edit }: { feed: Feed; id: string; edit: QueueEditing })
   const warns = place.state === "open" && row?.state === "queued" && !queue?.paused && queue?.direct !== instruction;
   return (
     <QueueRow instruction={instruction}>
-      <div role="status" className={s.place}>
+      <div role="status" className={q.place}>
         {placeText(place)}
       </div>
       <TextArea

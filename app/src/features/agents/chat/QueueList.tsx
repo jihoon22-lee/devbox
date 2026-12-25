@@ -1,18 +1,20 @@
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { RpcError } from "../../../rpc/client";
 import type { ChatQueue, QueueChange, QueuedInstruction } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
 import { useRpcMutation } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
+import { Button } from "../../../ui";
 import { useKept } from "../../../workbench/kept";
 import { useAgentResult } from "../detail/data";
 import { type AgentTask, ownWorktree } from "../model";
 import s from "./Chat.module.css";
-import { resumable } from "./chatStatus";
+import { holdsBack, reservedOf, resumable } from "./chatStatus";
 import { pausedText } from "./chatText";
 import { contentKey, contentText } from "./content";
 import type { Feed } from "./feed";
 import { OpenedContext, openedOf } from "./opened";
+import q from "./Queue.module.css";
 import { QueueEdit } from "./QueueEdit";
 import { QueueItem } from "./QueueItem";
 import { queueOrder, useQueueEdits } from "./queueEditing";
@@ -90,7 +92,7 @@ function LostNote({ off, restore, close }: { off: boolean; restore(): void; clos
 
 function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: ChatQueue }) {
   const { id } = task;
-  const { paused, items, direct } = queue;
+  const { paused, items } = queue;
   const { primary, row: status } = useChatStatus(feed, task);
   const resumes = useConversation(feed, (now) => resumable(now, hasFailed(task, now)));
   const queued = useRpcMutation("agents.queue");
@@ -99,6 +101,9 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
   const ask = useAskFirst();
   const { state } = useRpcSession();
   const [failure, setFailure] = useKept<RpcError | undefined>(`chat.queue:${id}`, undefined);
+  const listId = useId();
+  /** The user opened the line that a low pane has for the list while a request waits. */
+  const [opened, setOpened] = useState(false);
   /** The button whose press is on its way. */
   const [busy, setBusy] = useState<string>();
   // The texts on their way back are in the storage, which tells nobody.
@@ -136,8 +141,16 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
     const of = generation();
     return ask.run("계속", (answers) => change({ type: "resume" }, answers, of), ownWorktree(task));
   };
+  const reserved = reservedOf(queue).map((item) => item.id);
+  const unsure = items.filter((item) => item.state === "unknown");
   const work: QueueWork = {
     status,
+    reserved,
+    // One that was not found is for the user to settle.
+    first:
+      primary === "check"
+        ? unsure.find((item) => check?.state !== "notFound" || check.instruction !== item.id)?.id
+        : undefined,
     off,
     busy,
     press,
@@ -175,23 +188,48 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
 
   const rows = (some: QueuedInstruction[]) =>
     some.map((item) => <QueueItem key={item.id} feed={feed} task={task} item={item} />);
-  const reserved = items.filter((item) => item.state === "queued" && item.id !== direct).length;
   const listed = !!items.length || !!lost.length || edited !== undefined;
   // The rows themselves say what else became of a check.
   const checks = check?.state === "reading" || check?.state === "left";
-  const shown = !!paused || listed || !!failure || checks;
+  // Said only while it holds something back.
+  const stopped = holdsBack(queue) ? paused : null;
+  const shown = !!stopped || listed || !!failure || checks;
+  /** Nothing in the list has to be settled or is being written. */
+  const folds =
+    reserved.length > 0 &&
+    !failure &&
+    !checks &&
+    !lost.length &&
+    edited === undefined &&
+    !items.some((item) => item.state === "unknown" || item.state === "refused");
   // The question stays drawn when the list empties meanwhile.
   return (
     <>
       {shown && (
         <QueueContext.Provider value={work}>
           <OpenedContext.Provider value={openedOf(id)}>
-            <section className={s.queue} aria-label="예약 목록">
-              {(!!paused || reserved > 0) && (
+            <section
+              className={q.queue}
+              data-queue
+              aria-label="예약 목록"
+              data-folded={(folds && !opened) || undefined}
+            >
+              {folds && (
+                <Button
+                  size="sm"
+                  className={q.fold}
+                  aria-expanded={opened}
+                  aria-controls={listId}
+                  onClick={() => setOpened(!opened)}
+                >
+                  전송 예약 {reserved.length}개
+                </Button>
+              )}
+              {(!!stopped || reserved.length > 0) && (
                 <div className={s.status}>
-                  {reserved > 0 && <span>전송 예약 {reserved}개</span>}
-                  {paused && <span>{pausedText(paused)}</span>}
-                  {paused && resumes && (
+                  {reserved.length > 0 && <span data-count>전송 예약 {reserved.length}개</span>}
+                  {stopped && <span>{pausedText(stopped)}</span>}
+                  {stopped && resumes && (
                     <QueueButton
                       key="resume"
                       variant={primary === "queue" ? "primary" : undefined}
@@ -200,7 +238,7 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
                       run={resume}
                     />
                   )}
-                  {!paused && (
+                  {!stopped && (
                     <QueueButton
                       key="pause"
                       name="예약 멈추기"
@@ -211,7 +249,7 @@ function Queue({ task, feed, queue }: { task: AgentTask; feed: Feed; queue: Chat
                 </div>
               )}
               {listed && (
-                <ul ref={list} aria-label="전송 예약">
+                <ul ref={list} id={listId} aria-label="전송 예약">
                   {/* Three places that stay: rows that come and go never move the box somebody writes in. */}
                   {rows(ahead)}
                   <QueueEdit feed={feed} task={task} />

@@ -1,7 +1,8 @@
 import { createContext, type ReactNode, useContext, useLayoutEffect, useRef } from "react";
 import type { ChatAnswer, ChatChoice, ChatField, ChatItemBody, TimelineItem } from "../../../rpc/gen/rpc";
 import { toAnswer } from "./answer";
-import { CardButton } from "./CardButton";
+import c from "./Card.module.css";
+import { AskedContext, CardButton } from "./CardButton";
 import s from "./Chat.module.css";
 import { allowed, refuses } from "./cardRules";
 import { ANSWERING, choiceLabel, INCOMPLETE, stateLine } from "./chatText";
@@ -69,9 +70,18 @@ function Buttons({ item, body, hold, shown, card }: Props & { shown: string; car
   const { id, answers } = body;
   const yes = allowed(body, shown);
   const box = useRef<HTMLDivElement>(null);
+  const asked = useContext(AskedContext);
   const { still, waits } = useStillness(box);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Counted again when a yes comes back.
   useLayoutEffect(() => still.again(), [still, locked, hold]);
+
+  useLayoutEffect(() => {
+    const el = box.current!;
+    // Runs while the box is still in the document. A focus of its buttons is their own to pass on.
+    return () => {
+      if (document.activeElement === el) el.closest<HTMLElement>("[data-row]")?.focus();
+    };
+  }, []);
 
   const press = (answer: ChatAnswer, allows: boolean) => {
     if (off) return;
@@ -95,7 +105,8 @@ function Buttons({ item, body, hold, shown, card }: Props & { shown: string; car
   const fields = fieldsOf(body);
   const offered = yes ? answers : answers.filter(refuses);
   return (
-    <div ref={box}>
+    // Where [요청 보기] leads to: no button gets the focus by itself.
+    <div ref={box} role="group" aria-labelledby={asked && `${asked}title`} tabIndex={-1} data-answers>
       {!yes && <Fields body={body} />}
       <p className={s.note}>{locked ? ANSWERING : stateLine(body.state)}</p>
       {!yes && <p className={s.note}>{INCOMPLETE}</p>}
@@ -112,7 +123,7 @@ function Buttons({ item, body, hold, shown, card }: Props & { shown: string; car
           {offered.map(button)}
         </QuestionForm>
       ) : (
-        <div className={s.answers}>
+        <div className={c.answers}>
           {offered.map(button)}
           {hold && yes && <span className={s.note}>{hold}</span>}
         </div>

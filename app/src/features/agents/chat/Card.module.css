@@ -1,0 +1,108 @@
+/*
+ * A request in the conversation: what is asked, and the ways to answer. The form of its questions also stands under an
+ * answer. What is asked is not to be pushed out of sight: every blank and every line shows, and nothing scrolls sideways.
+ */
+.card {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+[data-card="waiting"] .card {
+  padding: var(--space-2);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-md);
+}
+/* [복사] stands at its end. */
+.card h3 {
+  margin: 0;
+  padding-right: calc(2 * var(--space-8));
+  font-size: inherit;
+}
+.answers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+}
+.answers:last-child {
+  margin-bottom: 0;
+}
+/* Where [요청 보기] leads to. */
+[data-answers]:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+.question {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+.question > .answers {
+  margin-top: 0;
+}
+.question fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.question legend {
+  margin-bottom: var(--space-1);
+  padding: 0;
+}
+/* A choice: its mark, its name and what is said of it. */
+.question fieldset label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+  min-height: var(--control-sm);
+  overflow-wrap: anywhere;
+}
+.question fieldset label > span {
+  margin: 0;
+}
+.question input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+/* A field stands under its name, as in the other forms, and looks as `ui/TextArea`. */
+.question input:not([type="radio"], [type="checkbox"]) {
+  width: 100%;
+  min-height: var(--control-md);
+  margin-top: var(--space-1);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-0);
+  color: var(--fg);
+  font: inherit;
+}
+.question input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+/*
+ * The smallest window at 150%. A card is no higher than the list, which `Chat.module.css` makes the container: what is
+ * asked scrolls, and the answers stand under it.
+ */
+@container (height <= 440px) {
+  [data-card="waiting"] .approval {
+    display: flex;
+    flex-direction: column;
+    /* Without the room around the card and its frame. */
+    max-height: calc(100cqh - 4 * var(--space-2) - 3px);
+  }
+  .approval > * {
+    flex: none;
+  }
+  .approval > .asked {
+    flex: 0 1 auto;
+    min-height: 2lh;
+    overflow: auto;
+  }
+  .approval .answers {
+    margin-top: var(--space-1);
+  }
+}

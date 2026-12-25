@@ -5,6 +5,7 @@ import s from "./Chat.module.css";
 import { contentText } from "./content";
 import type { Feed } from "./feed";
 import { Copy } from "./markdown/CodeBlock";
+import q from "./Queue.module.css";
 import { useEditLocked } from "./queueEditing";
 import { QueueButton, QueueRow, QueueText, useQueueWork } from "./queueParts";
 import { changeInstead } from "./queueReturns";
@@ -15,21 +16,15 @@ import { useConversation } from "./useFeed";
 
 const NO_RECORD = "이 도구의 기록으로는 확인할 수 없습니다. 대화와 작업 폴더를 보고 정하세요.";
 
-function stateText({ state, reason }: QueuedInstruction): string | undefined {
-  switch (state) {
-    case "sending":
-      return "보내는 중";
-    case "unknown":
-      return "전달 확인 안 됨. 저절로 다시 보내지 않습니다.";
-    case "refused":
-      return `도구가 거절했습니다${reason ? `: ${reason}` : ""}`;
-  }
-}
+/** `look`: what comes before anything else, if there is a way to find out whether it arrived. */
+const unsureText = (look = "") => `전달 확인 안 됨.${look} 저절로 다시 보내지 않습니다.`;
+const LOOK = " 먼저 [도구 기록에서 확인]을 누르세요.";
+const LOOK_LATER = " 답변이 끝난 뒤 먼저 [도구 기록에서 확인]을 누르세요.";
 
 /** One instruction that is not finished: where it is, and what can be done with it now. */
 export function QueueItem({ feed, task, item }: { feed: Feed; task: AgentTask; item: QueuedInstruction }): ReactNode {
-  const { id, state, version, content } = item;
-  const { status, off, change, takeBack, check, edit } = useQueueWork();
+  const { id, state, version, content, reason } = item;
+  const { status, first, off, change, takeBack, check, edit } = useQueueWork();
   const direct = useConversation(feed, (now) => now.queue.direct === id);
   const { history, resend } = toolText(useConversation(feed, (now) => now.tool) ?? "");
   const locked = useEditLocked(task.id);
@@ -39,12 +34,31 @@ export function QueueItem({ feed, task, item }: { feed: Feed; task: AgentTask; i
   const unknown = state === "unknown";
   const refused = state === "refused";
   const editable = refused || state === "queued";
-  const says = stateText(item) ?? (direct && (status >= 17 && status <= 20 ? "설정이 걸리면 보냄" : "먼저 보냄"));
+  const next = status >= 17 && status <= 20 ? "설정이 걸리면 보냄" : "먼저 보냄";
+  const says = state === "sending" ? "보내는 중" : state === "queued" && direct ? next : undefined;
+  // Where the conversation cannot go on, [재연결] of the status line does the same.
+  const looks = unknown && history && status > 6;
+  const look = !looks || found === "reading" || found === "notFound" ? "" : status < 21 ? LOOK_LATER : LOOK;
   const finish = (next: QueueChange) => () => changeInstead(task.id, id, () => change(next));
   const buttons = (about: string) => {
     const shared = { at: id, off: found === "reading", "aria-describedby": about };
     return (
       <>
+        {looks && (
+          <QueueButton
+            {...shared}
+            name="도구 기록에서 확인"
+            waits="확인하는 중…"
+            variant={first === id ? "primary" : undefined}
+            off={status < 21 || checked?.state === "reading"}
+            title={
+              status < 21
+                ? "답변이 끝난 뒤 확인할 수 있습니다"
+                : "도구를 다시 열어 그 기록에 이 지시가 있는지 봅니다. 지시는 보내지 않습니다."
+            }
+            run={() => check(id)}
+          />
+        )}
         {unknown && (
           <QueueButton
             {...shared}
@@ -84,21 +98,6 @@ export function QueueItem({ feed, task, item }: { feed: Feed; task: AgentTask; i
             run={finish({ type: "remove", instruction: id, version })}
           />
         )}
-        {/* Where the conversation cannot go on, [재연결] of the status line does the same. */}
-        {unknown && history && status > 6 && (
-          <QueueButton
-            {...shared}
-            name="도구 기록에서 확인"
-            waits="확인하는 중…"
-            off={status < 21 || checked?.state === "reading"}
-            title={
-              status < 21
-                ? "답변이 끝난 뒤 확인할 수 있습니다"
-                : "도구를 다시 열어 그 기록에 이 지시가 있는지 봅니다. 지시는 보내지 않습니다."
-            }
-            run={() => check(id)}
-          />
-        )}
         {/* Only the first instruction of the conversation goes into the new task that is offered instead. */}
         {status === 4 && <Copy text={contentText(content)} />}
       </>
@@ -106,14 +105,11 @@ export function QueueItem({ feed, task, item }: { feed: Feed; task: AgentTask; i
   };
   return (
     <QueueRow instruction={id}>
-      <QueueText instruction={id} content={content}>
-        {(about) => (
-          <>
-            {says && <span>{says}</span>}
-            {buttons(about)}
-          </>
-        )}
+      <QueueText instruction={id} content={content} says={says}>
+        {buttons}
       </QueueText>
+      {unknown && <p className={q.unsure}>{unsureText(look)}</p>}
+      {refused && <p className={s.note}>{`도구가 거절했습니다${reason ? `: ${reason}` : ""}`}</p>}
       {unknown && !history && <p className={s.note}>{resend ? `${NO_RECORD} ${resend}` : NO_RECORD}</p>}
       {unknown && (
         // There before its words are: not every screen reader reads a box that comes with them.

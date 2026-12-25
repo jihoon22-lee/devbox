@@ -1,6 +1,7 @@
 import { type ReactNode, useId, useRef, useState } from "react";
 import type { ChatField } from "../../../rpc/gen/rpc";
 import { type FieldValues, firstValues, missing } from "./answer";
+import c from "./Card.module.css";
 import { CardButton } from "./CardButton";
 import s from "./Chat.module.css";
 import { useOpened } from "./opened";
@@ -73,7 +74,7 @@ export function QuestionForm({
   if (lacking) said.current = lacking;
 
   return (
-    <div className={s.question}>
+    <div className={c.question}>
       {fields.map((field, index) => {
         const label = field.label || field.name;
         const wrong = invalid === field.name || undefined;
@@ -146,7 +147,7 @@ export function QuestionForm({
           {said.current.label || said.current.name} 칸을 채우세요.
         </p>
       )}
-      <div className={s.answers}>
+      <div className={c.answers}>
         <CardButton
           key={buttonKey}
           off={disabled || !!lacking}

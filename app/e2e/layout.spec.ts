@@ -1,24 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator } from "@playwright/test";
-import { startChat, useWords } from "./measure";
+import { at, type Box, box, inside } from "./boxes";
 import { near, pixelsOf, type Rgba } from "./pixels";
 import { expect, showScale, test } from "./support";
 
-type Box = { x: number; y: number; width: number; height: number };
 // The smallest main window (tauri.conf.json minWidth/minHeight); 150% leaves 640×400 CSS px.
 const WINDOW = { width: 960, height: 600 };
 const LONG = "customer-portal-billing-reconciliation-service-with-an-extremely-long-project-name";
 test.use({ viewport: WINDOW });
 
-const at = (path: string, gateway: string) =>
-  `${path}${path.includes("?") ? "&" : "?"}gateway=${encodeURIComponent(gateway)}`;
-async function box(locator: Locator): Promise<Box> {
-  const found = await locator.boundingBox();
-  if (!found) throw new Error("no box");
-  return found;
-}
 /** Opening a popup hides its trigger from role queries. Read both current rectangles in the
  * same frame via aria-controls, since content may reflow while Playwright waits to click. */
 async function popupBoxes(popup: Locator) {
@@ -38,22 +30,6 @@ function expectInside(content: Box, label: string) {
   expect(content.y, `${label}: top edge`).toBeGreaterThanOrEqual(-0.5);
   expect(content.x + content.width, `${label}: right edge`).toBeLessThanOrEqual(WINDOW.width + 0.5);
   expect(content.y + content.height, `${label}: bottom edge`).toBeLessThanOrEqual(WINDOW.height + 0.5);
-}
-/** All of `content` shows in `frame`. */
-async function inside(content: Locator, frame: Locator, label: string) {
-  const [a, b] = [await box(content), await box(frame)];
-  expect(a.x, `${label}: left`).toBeGreaterThanOrEqual(b.x - 0.5);
-  expect(a.x + a.width, `${label}: right`).toBeLessThanOrEqual(b.x + b.width + 0.5);
-  expect(a.y, `${label}: top`).toBeGreaterThanOrEqual(b.y - 0.5);
-  expect(a.y + a.height, `${label}: bottom`).toBeLessThanOrEqual(b.y + b.height + 0.5);
-}
-/** The middle of `node` shows, and nothing lies over it. */
-async function expectHit(node: Locator, label: string) {
-  const hit = await node.evaluate((element) => {
-    const { x, y, width, height } = element.getBoundingClientRect();
-    return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
-  });
-  expect(hit, `${label} can be seen`).toBe(true);
 }
 /** Opened under (or, flipped, over) its trigger within 8 px, and inside the window. */
 function expectBeside(content: Box, trigger: Box, label: string) {
@@ -453,139 +429,4 @@ test("split panes keep their controls inside at each UI scale", async ({ page, s
   await page.mouse.wheel(0, 200);
   await expect.poll(async () => (await scrolled()).at).toBeGreaterThan(0);
   expectInside(await box(page.getByRole("button", { name: "새 탭", exact: true })), "[새 탭] beside a full row");
-});
-
-test("a conversation keeps its parts in the smallest window and in half a pane", async ({ page, stack }) => {
-  test.slow();
-  useWords(stack);
-  const folder = join(stack.home, "talk");
-  const id = await startChat(stack, folder, "Small talk", "run: touch a.txt");
-  mkdirSync(join(stack.home, "notes"), { recursive: true });
-  writeFileSync(join(stack.home, "notes", "beside.md"), "beside\n");
-  const chat = page.locator(`[data-workbench] [data-pane-target="agent:${id}"]`);
-  const note = page.locator('[data-workbench] [data-pane-target^="document:"]');
-  const list = chat.getByRole("log", { name: "대화" });
-  const card = list.getByRole("article", { name: "승인 요청" });
-  const request = chat.getByRole("button", { name: "요청 보기" });
-  const composer = chat.getByRole("textbox", { name: "에이전트에게 보낼 지시" });
-  const queue = chat.getByRole("list", { name: "전송 예약" });
-  const send = chat.getByRole("button", { name: /^전송 예약/ });
-  const about = chat.getByRole("button", { name: "작업 정보" });
-  const more = chat.getByRole("button", { name: "더 보기", exact: true });
-  const url = at(`/agents?id=${id}&renderer=dom`, stack.gatewayUrl);
-
-  await showScale(page, url, 1);
-  await expect(request).toBeVisible();
-  for (const [index, text] of ["first", "second"].entries()) {
-    await composer.click();
-    await page.keyboard.type(text);
-    await page.keyboard.press("Control+Enter");
-    await expect(queue.getByRole("listitem")).toHaveCount(index + 1);
-  }
-
-  for (const scale of [1, 1.5]) {
-    await test.step(`UI scale ${scale * 100}%`, async () => {
-      await showScale(page, url, scale);
-      await expect(queue.getByRole("listitem")).toHaveCount(2);
-      await expect(card).toBeVisible();
-      await expect(about).toHaveAttribute("aria-expanded", "false");
-      await expect(more).toBeHidden();
-      expect((await box(list)).height, "list").toBeGreaterThanOrEqual(64 * scale - 0.5);
-      for (const [part, name] of [
-        [request, "[요청 보기]"],
-        [composer, "composer"],
-        [send, "[전송 예약]"],
-      ] as const)
-        await inside(part, chat, name);
-      for (const part of [list, queue, chat.getByRole("region", { name: "예약 목록" }), composer.locator("..")])
-        expect(await part.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
-
-      await composer.focus();
-      await page.keyboard.press("Shift+Tab");
-      await expect(request).toBeFocused();
-      await page.keyboard.press("Enter");
-      await expect(card).toBeFocused();
-      const [shown, frame] = [await box(card), await box(list)];
-      expect(shown.y, "card: top").toBeGreaterThanOrEqual(frame.y - 0.5);
-      expect(shown.y, "card: top").toBeLessThan(frame.y + frame.height);
-      await page.keyboard.press("Tab");
-      const first = card.getByRole("button").first();
-      await expect(first).toBeFocused();
-      await inside(first, list, "first button of the card");
-      await page.keyboard.press("Escape");
-      await expect(composer).toBeFocused();
-
-      await about.focus();
-      await page.keyboard.press("Enter");
-      await expect(about).toBeFocused();
-      await expect(more).toBeVisible();
-      await expectHit(more, "[더 보기]");
-      await about.press("Enter");
-      await expect(more).toBeHidden();
-
-      await page.getByRole("navigation", { name: "섹션" }).getByRole("button", { name: "노트", exact: true }).click();
-      const notes = page.getByRole("complementary", { name: "목록" });
-      await notes.getByRole("button", { name: "beside 메뉴", exact: true }).click();
-      await page.getByRole("menuitem", { name: "현재 칸 오른쪽으로" }).click();
-      await expect(note.getByRole("textbox", { name: "노트 편집기" })).toBeVisible();
-      await inside(composer, chat, "composer in half a pane");
-      await inside(send, chat, "[전송 예약] in half a pane");
-      const [field, button] = [await box(composer), await box(send)];
-      expect(button.y, "[전송 예약] under the composer").toBeGreaterThanOrEqual(field.y + field.height - 0.5);
-      const [words, ask] = [await box(chat.getByText(/^답을 기다리는 요청/)), await box(request)];
-      expect(ask.y, "[요청 보기] under its words").toBeGreaterThanOrEqual(words.y + words.height - 0.5);
-
-      // What is said of a locked button covers none, whichever way the focus goes.
-      const head = chat.getByRole("group", { name: "대화 설정" }).locator("..");
-      await head.getByRole("button", { name: "문맥 압축" }).press("Enter");
-      await inside(head.getByText("답변이 끝난 뒤에 쓸 수 있습니다."), head, "what is said in the head");
-      const buttons = await head.getByRole("button").all();
-      for (const key of ["Tab", "Shift+Tab"]) {
-        await buttons[0]!.focus();
-        for (const each of buttons) {
-          await expect(each).toBeFocused();
-          await expectHit(each, `${await each.textContent()} after ${key}`);
-          await page.keyboard.press(key);
-        }
-        buttons.reverse();
-      }
-      await note.getByRole("button", { name: /칸 닫기$/ }).click();
-      await expect(note).toBeHidden();
-    });
-  }
-
-  await composer.focus();
-  await page.keyboard.press("Shift+Tab");
-  await page.keyboard.press("Enter");
-  await expect(card).toBeFocused();
-  await page.keyboard.press("Tab");
-  const allow = card.getByRole("button", { name: "이번만 허용" });
-  await expect(allow).toBeFocused();
-  // Held back until it has stood for a while.
-  await expect(allow).not.toHaveAttribute("aria-disabled");
-  await page.keyboard.press("Enter");
-  await expect.poll(() => existsSync(join(folder, "a.txt"))).toBe(true);
-});
-
-test("in a low pane the keyboard stops a growing answer", async ({ page, stack }) => {
-  useWords(stack);
-  const id = await startChat(stack, join(stack.home, "talk"), "Small talk", "slow: 240");
-  const chat = page.locator(`[data-workbench] [data-pane-target="agent:${id}"]`);
-  const about = chat.getByRole("button", { name: "작업 정보" });
-  await showScale(page, at(`/agents?id=${id}&renderer=dom`, stack.gatewayUrl), 1.5);
-  // Another height does not lose the focus.
-  await about.focus();
-  await page.setViewportSize({ ...WINDOW, height: 1080 });
-  await expect(chat.getByRole("button", { name: "제목 고치기" })).toBeFocused();
-  await page.setViewportSize(WINDOW);
-  await expect(about).toBeFocused();
-  const list = chat.getByRole("log", { name: "대화" });
-  const stop = chat.getByRole("button", { name: "중단", exact: true });
-  await chat.getByRole("textbox", { name: "에이전트에게 보낼 지시" }).focus();
-  await page.keyboard.press("Shift+Tab");
-  await expect(list).not.toHaveText((await list.textContent())!);
-  await expect(stop).toBeFocused();
-  await expectHit(stop, "[중단]");
-  await page.keyboard.press("Enter");
-  await expect(list.getByText("답변을 중단했습니다")).toBeVisible();
 });

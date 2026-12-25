@@ -114,7 +114,7 @@ test("a conversation outlives the daemon and ends with what it started", async (
   await stack.stopDaemon();
   await expect(page.getByText("다시 연결 중", { exact: true })).toBeVisible();
   await stack.startDaemon();
-  await expect(queue).toContainText("Devbox가 다시 시작되어 예약을 멈췄습니다");
+  await expect(queue).toContainText("Devbox가 다시 시작되어 보낼 지시를 멈췄습니다");
   expect(agentHosts(stack.instance).map(({ pid, started }) => [pid, started])).toEqual([[host?.pid, host?.started]]);
   writeFileSync(go, "");
   await expect(log.getByText("half done", { exact: true })).toHaveCount(1);
@@ -124,6 +124,8 @@ test("a conversation outlives the daemon and ends with what it started", async (
   await expect(queue).toHaveCount(0);
 
   // What the tool left running is named before it ends.
+  // A pane of this height folds the head of the task away.
+  await detail.getByRole("button", { name: "작업 정보" }).click();
   await detail.getByRole("button", { name: "더 보기" }).click();
   await page.getByRole("menuitem", { name: "세션 끝내기", exact: true }).click();
   const end = page.getByRole("dialog", { name: "세션 끝내기 · first", exact: true });
