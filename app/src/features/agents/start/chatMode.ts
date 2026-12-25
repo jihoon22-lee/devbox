@@ -16,7 +16,7 @@ import { SETTINGS } from "./choices";
 export type Ready = Extract<ChatSupport, { state: "ready" }>;
 
 /** Whether a conversation would not have the rights the profile's command names, as far as is known. */
-const limitsRights = ({ ignored }: Ready) => !ignored || ignored.some((option) => option.rights);
+export const limitsRights = ({ ignored }: Ready) => !ignored || ignored.some((option) => option.rights);
 
 /** What is known of the rights a conversation has, above all of those the profile's command names. */
 export function rightsText(support: Ready, hooks: Hooks): string | undefined {

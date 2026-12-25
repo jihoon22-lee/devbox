@@ -249,7 +249,8 @@ function NewTaskForm({
                   support={support}
                   choice={choice}
                   disabled={sending}
-                  onChoose={pick}
+                  // A value goes with its way: without it, it is lost when the tool cannot be asked.
+                  onChoose={(patch) => pick({ mode: "chat", ...patch })}
                 />
               )
             }

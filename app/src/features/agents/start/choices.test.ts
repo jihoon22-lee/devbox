@@ -6,9 +6,9 @@ import {
   lastChoice,
   parseChoices,
   rememberChoice,
+  rememberStart,
   type StartChoice,
   settingsOf,
-  startedWith,
 } from "./choices";
 import { type StartDraft, useStartDraft } from "./startDraft";
 
@@ -89,8 +89,9 @@ describe("the order of the values", () => {
     expect(choiceOf(draft(), "codex", ready())).toEqual({ mode: "chat" });
     expect(choiceOf(draft(), "codex")).toEqual(all);
     expect(choiceOf(draft(), "codex", { state: "signIn" })).toEqual(all);
-    // The tool did not answer.
-    expect(choiceOf(draft(), "codex", ready({ models: null }))).toEqual(all);
+    // Without its models the tool still has a list of permissions.
+    const unread = ready({ models: null });
+    expect(choiceOf(draft(), "codex", unread)).toEqual({ mode: "chat", model: "old", effort: "max" });
     // The effort goes by the model that is left, which is the tool's own.
     rememberChoice(undefined, "codex", { model: "old", effort: "high" });
     expect(choiceOf(draft(), "codex", ready())).toEqual({ effort: "high" });
@@ -121,24 +122,71 @@ test.each<[string, StartChoice, Parameters<typeof gone>[1], string | undefined]>
   ["a tool without a list of permissions", { permission: "ask" }, ready({ permissions: [] }), "permission"],
   ["a tool that lets no model be chosen", { model: "a" }, ready({ models: [] }), "model"],
   ["an effort where the tool's own model is not told", { effort: "max" }, ready({ models: [MODELS[1]!] }), undefined],
-  ["a tool that did not answer", { model: "old", permission: "old" }, ready({ models: null }), undefined],
+  ["models that were not told", { model: "old", effort: "max" }, ready({ models: null }), undefined],
+  ["the permission where no models were told", { permission: "old" }, ready({ models: null }), "permission"],
   ["a tool that is asked, or could not be", { model: "old", permission: "old" }, undefined, undefined],
   ["a tool that is not signed in", { model: "old" }, { state: "signIn" }, undefined],
 ])("which value is gone: %s", (_, choice, support, key) => {
   expect(gone(choice, support)).toBe(key);
 });
 
-test("what a start leaves behind", () => {
-  rememberChoice("p", "codex", { mode: "chat", model: "a", permission: "ask" });
+describe("what a start leaves behind", () => {
   const project = draft({ kind: "project", projectId: "p" });
-  const chosen = { ...project, ...choose(project, "codex", { mode: "cli", permission: "all" }) };
-  // A terminal used none of the values, so those of the last conversation stay.
-  expect(startedWith(chosen, "codex", "cli", undefined)).toEqual({ mode: "cli", model: "a", permission: "ask" });
-  expect(startedWith(project, "codex", "chat", { model: "b" })).toEqual({ mode: "chat", model: "b" });
-  // Nobody chose the way: the tool's answer decides again the next time.
-  expect(startedWith(draft({ mode: "chat", modeFilled: true }), "codex", "chat", undefined)).toEqual({});
-  expect(settingsOf({ mode: "chat" })).toBeUndefined();
-  expect(settingsOf({ mode: "chat", effort: "low" })).toEqual({ effort: "low" });
+  const inPlace = (key: string) => localStorage.getItem(`devbox.startChoices${key}`);
+
+  test("a conversation leaves its values, and with them its way", () => {
+    rememberStart(project, "codex", "chat", { permission: "ask" });
+    expect(lastChoice("p", "codex")).toEqual({ mode: "chat", permission: "ask" });
+    expect(lastChoice(undefined, "codex")).toEqual({});
+    // Nobody chose this way: the tool's answer decides again the next time.
+    rememberStart(draft({ mode: "chat", modeFilled: true }), "codex", "chat", undefined);
+    expect(lastChoice(undefined, "codex")).toEqual({});
+    // The conversation that was started last counts as chosen, also in a place that had none yet.
+    rememberChoice(undefined, "claude", { mode: "chat" });
+    rememberStart(project, "claude", "chat", undefined);
+    rememberChoice(undefined, "claude", { mode: "cli", permission: "all" });
+    expect(lastChoice("p", "claude")).toEqual({ mode: "chat" });
+  });
+
+  test("a conversation that nobody chose leaves no terminal of another place", () => {
+    const filled = { ...project, mode: "chat" as const, modeFilled: true };
+    rememberChoice(undefined, "codex", { mode: "cli" });
+    rememberStart(filled, "codex", "chat", undefined);
+    expect(lastChoice("p", "codex")).toEqual({});
+    // One that was chosen in this place stays.
+    rememberChoice("p", "codex", { mode: "cli" });
+    rememberStart(filled, "codex", "chat", undefined);
+    expect(lastChoice("p", "codex")).toEqual({ mode: "cli" });
+  });
+
+  test("a terminal leaves nothing of another place, which was not seen", () => {
+    rememberChoice(undefined, "codex", { mode: "chat", permission: "all" });
+    rememberStart(project, "codex", "cli", undefined);
+    expect(inPlace(".p")).toBeNull();
+    rememberStart({ ...project, ...choose(project, "codex", { mode: "cli" }) }, "codex", "cli", undefined);
+    expect(inPlace(".p")).toBe(JSON.stringify({ codex: { mode: "cli" } }));
+    // The permission was narrowed since: a conversation in the project goes by that.
+    rememberChoice(undefined, "codex", { mode: "chat", permission: "ask" });
+    expect(lastChoice("p", "codex")).toEqual({ mode: "cli", permission: "ask" });
+  });
+
+  test("a terminal used none of the values, so those of the place's last conversation stay", () => {
+    rememberChoice(undefined, "codex", { permission: "all" });
+    rememberChoice("p", "codex", { mode: "chat", model: "a", permission: "ask" });
+    const chosen = { ...project, ...choose(project, "codex", { mode: "cli", permission: "all" }) };
+    rememberStart(chosen, "codex", "cli", undefined);
+    expect(lastChoice("p", "codex")).toEqual({ mode: "cli", model: "a", permission: "ask" });
+    // Also where it left all of them to the tool.
+    rememberChoice("p", "codex", { mode: "chat" });
+    rememberStart(chosen, "codex", "cli", undefined);
+    expect(lastChoice("p", "codex")).toEqual({ mode: "cli" });
+  });
+
+  test("only a conversation takes values, and none at all are not sent", () => {
+    expect(settingsOf({ mode: "chat" })).toBeUndefined();
+    expect(settingsOf({ mode: "chat", effort: "low" })).toEqual({ effort: "low" });
+    expect(settingsOf({ mode: "cli", effort: "low" })).toBeUndefined();
+  });
 });
 
 test.each(["not json", "[]", "3", JSON.stringify({ codex: { model: 3 } }), JSON.stringify({ codex: "x" })])(

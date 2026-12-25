@@ -7,7 +7,7 @@ import { AgentCommands } from "../AgentCommands";
 import { AgentDataProvider } from "../AgentData";
 import { chatReady, chatTask, profiles, task } from "../test-fixtures";
 import { type AgentDraft, useAgentsUi } from "../ui";
-import { choose, rememberChoice, type StartChoice } from "./choices";
+import { choose, lastChoice, rememberChoice, type StartChoice } from "./choices";
 import { StartSettings } from "./StartSettings";
 import { emptyForm, openStart, pickProject, pickTool, radio, startButton } from "./start-chat";
 import { StartWire } from "./start-wire";
@@ -157,17 +157,60 @@ test("a_value_that_is_gone_stops_the_start", async () => {
 
 test.each<[string, ChatSupport | "failed"]>([
   ["the tool could not be asked", "failed"],
-  ["the tool did not answer", lists({ models: null, permissions: [] })],
+  ["the tool did not tell its models", lists({ models: null })],
 ])("an_unread_list_still_sends_a_narrow_permission: %s", async (_, support) => {
-  const stored = { ...draft(), profile: "claude", prompt: "p" };
-  useStartDraft.getState().save({ ...stored, ...choose(stored, "claude", { mode: "chat", permission: "ask" }) });
+  // The conversation was never pressed: it followed from the tool's answer.
+  const first = await openStart(lists(), { prompt: "p" });
+  await waitFor(() => expect(radio("대화")).toBeChecked());
+  unfold();
+  await pick("권한", "묻고 실행");
+  first.view.unmount();
+
   const { wire } = await openStart(null);
   await act(async () =>
     support === "failed" ? wire.fail("agents.capabilities") : wire.reply("agents.capabilities", support),
   );
-  await waitFor(() => expect(summary()).toHaveTextContent("권한 ask"));
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  expect(summary()).toHaveTextContent(support === "failed" ? "권한 ask" : "권한 묻고 실행");
   expect(screen.queryByText(/지금 고를 수 없습니다/)).toBeNull();
   expect(await send(wire)).toMatchObject({ mode: "chat", settings: { permission: "ask" } });
+});
+
+test("a permission that is gone stops the start also where no models were told", async () => {
+  const stored = { ...draft(), profile: "claude", prompt: "p" };
+  useStartDraft.getState().save({ ...stored, ...choose(stored, "claude", { mode: "chat", permission: "ask" }) });
+  const { wire } = await openStart(lists({ models: null, permissions: [] }));
+  expect(await screen.findByText("ask는 지금 고를 수 없습니다. 다시 고르세요.")).toBeInTheDocument();
+  expect(startButton()).toBeDisabled();
+  expect(wire.starts()).toEqual([]);
+});
+
+test("the last values go with their way, also when the tool cannot be asked the next time", async () => {
+  const first = await openStart(lists(), { prompt: "p" });
+  await waitFor(() => expect(radio("대화")).toBeChecked());
+  unfold();
+  await pick("권한", "묻고 실행");
+  await send(first.wire);
+  await act(async () => first.wire.reply("agents.start", task("t")));
+  await waitFor(() => expect(useStartDraft.getState().draft).toBeUndefined());
+  first.view.unmount();
+
+  const { wire } = await openStart(null, { prompt: "q" });
+  await act(async () => wire.fail("agents.capabilities"));
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  expect(summary()).toHaveTextContent("권한 ask");
+  expect(await send(wire)).toMatchObject({ mode: "chat", settings: { permission: "ask" } });
+});
+
+test("a terminal in a project keeps no permission of another place", async () => {
+  rememberChoice(undefined, "claude", { mode: "chat", permission: "all" });
+  useStartDraft.getState().save(draft({ kind: "project", projectId: "a", prompt: "p" }));
+  const { wire } = await openStart(lists());
+  await userEvent.click(radio("터미널"));
+  expect(summary()).not.toHaveTextContent("권한");
+  await send(wire);
+  await act(async () => wire.reply("agents.start", task("t")));
+  await waitFor(() => expect(localStorage.getItem("devbox.startChoices.a")).toBe('{"claude":{"mode":"cli"}}'));
 });
 
 function draft(over: Partial<StartDraft> = {}): StartDraft {
@@ -195,16 +238,18 @@ test.each(PLACES.flatMap(([kind, name]) => (["chat", "cli"] as const).map((mode)
   "project_fields_are_only_for_a_project: %s, %s",
   async (name, mode, kind) => {
     useStartDraft.getState().save(draft({ kind, path: "/home/me/x", projectId: "a", prompt: "p" }));
-    const { wire } = await openStart(lists());
+    const { wire } = await openStart(lists(), undefined, false);
     const rules = kind === "project" || kind === "worktree";
-    wire.answers["projects.prompts"] = () => ({ result: { items: [] } });
+    wire.answers["projects.prompts"] = () => ({ result: { items: [{ name: "고치기", body: "고쳐 줘" }] } });
+    await act(async () => wire.reply("projects.list", { rev: "1", items: projects }));
     await userEvent.click(radio(mode === "chat" ? "대화" : "터미널"));
     unfold();
     expect(screen.getByRole("radio", { name })).toBeChecked();
     // Everywhere the same.
     for (const label of ["도구", "지시문", "제목"]) expect(screen.getByLabelText(label)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "폴더 바꾸기" }) !== null).toBe(kind === "directory");
-    expect(wire.requests("projects.prompts").length > 0).toBe(rules);
+    if (rules) expect(await screen.findByRole("button", { name: "템플릿: 고치기" })).toBeEnabled();
+    else expect(screen.queryByRole("button", { name: /템플릿/ })).toBeNull();
     for (const label of ["모델", "추론 수준", "권한"])
       expect(screen.queryByRole("button", { name: new RegExp(`^${label} `) }) !== null).toBe(mode === "chat");
     expect(/권한/.test(summary().textContent!)).toBe(mode === "chat");
@@ -228,12 +273,11 @@ test("a_place_keeps_its_own_last_values", async () => {
   await waitFor(() => expect(values()).toEqual(["도구 설정대로", "낮음", "묻고 실행"]));
   await send(wire);
   await act(async () => wire.reply("agents.start", task("t")));
-  const kept = (key: string) => JSON.parse(localStorage.getItem(key)!);
-  await waitFor(() =>
-    expect(kept("devbox.startChoices.a")).toEqual({ claude: { mode: "chat", effort: "low", permission: "ask" } }),
-  );
-  expect(kept("devbox.startChoices")).toEqual({ claude: { mode: "chat", permission: "ask" } });
-  expect(kept("devbox.startChoices.b")).toEqual({ claude: { mode: "chat", permission: "all", model: "b" } });
+  const own = { mode: "chat", effort: "low", permission: "ask" };
+  await waitFor(() => expect(lastChoice("a", "claude")).toEqual(own));
+  expect(Object.keys(JSON.parse(localStorage.getItem("devbox.startChoices.a")!))).toEqual(["claude"]);
+  expect(lastChoice(undefined, "claude")).toEqual({ mode: "chat", permission: "ask" });
+  expect(lastChoice("b", "claude")).toEqual({ mode: "chat", permission: "all", model: "b" });
 });
 
 test("another project empties the branches of the first", async () => {
@@ -357,6 +401,50 @@ describe("a held start goes on only in the way it was pressed for", () => {
     const sent = await send(wire);
     expect(sent).toMatchObject({ mode: "cli" });
     expect(sent).not.toHaveProperty("settings");
+  });
+});
+
+describe("the answer first says that a conversation leaves out rights of the command", () => {
+  const rights = "대화에는 명령에 적은 권한이 아니라 Devbox가 정한 권한을 씁니다.";
+  test.each<[string, StartChoice]>([
+    ["alone", { mode: "chat" }],
+    ["with values", { mode: "chat", permission: "ask" }],
+  ])("a last conversation does not go out unseen: %s", async (_, last) => {
+    rememberChoice(undefined, "claude", last);
+    const { wire } = await openStart(null, { prompt: "p" });
+    await userEvent.click(startButton());
+    await act(async () => wire.reply("agents.capabilities", LIMITED));
+    expect((await screen.findByText(rights)).closest('[role="status"]')).toBeInTheDocument();
+    expect(startButton()).toBeEnabled();
+    expect(wire.starts()).toEqual([]);
+    // It has been read now.
+    expect(radio("대화")).toBeChecked();
+    expect(await send(wire)).toMatchObject({ mode: "chat" });
+  });
+
+  test("a conversation that was chosen in this form goes out", async () => {
+    const stored = { ...draft(), profile: "claude", prompt: "p" };
+    useStartDraft.getState().save({ ...stored, ...choose(stored, "claude", { mode: "chat", permission: "ask" }) });
+    const { wire } = await openStart(null);
+    await userEvent.click(startButton());
+    expect(wire.starts()).toEqual([]);
+    await act(async () => wire.reply("agents.capabilities", LIMITED));
+    await waitFor(() => expect(wire.starts()).toHaveLength(1));
+    expect(wire.starts()[0]).toMatchObject({ mode: "chat", settings: { permission: "ask" } });
+  });
+
+  test("a start pressed while the same words were already there goes out", async () => {
+    rememberChoice(undefined, "claude", { mode: "chat" });
+    const { wire } = await openStart(LIMITED, { prompt: "p" });
+    await screen.findByText(rights);
+    // Asked once more, with the former answer still in view.
+    wire.capabilities = null;
+    await pickTool("Codex");
+    await pickTool("Claude Code");
+    await userEvent.click(startButton());
+    expect(wire.starts()).toEqual([]);
+    await act(async () => wire.reply("agents.capabilities", LIMITED));
+    await waitFor(() => expect(wire.starts()).toHaveLength(1));
   });
 });
 

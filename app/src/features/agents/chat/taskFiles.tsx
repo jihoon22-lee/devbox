@@ -8,7 +8,7 @@ import { useToasts } from "../../../ui";
 import { validCodeKey } from "../../source/editor/location";
 import { openFile } from "../../source/openFile";
 import type { AgentTask } from "../model";
-import { shown } from "./unseen";
+import { numbered } from "./unseen";
 
 export interface TaskFiles {
   /** The path as seen from the work folder. `undefined`: outside of it, or a name that cannot be opened. */
@@ -37,7 +37,7 @@ function resolved(path: string): string[] {
 
 export function inside(workdir: string, path: string): string | undefined {
   // `\u{` is how the daemon writes a character that is not seen: the real name is another one.
-  if (ELSEWHERE.test(path) || path.includes("\\u{") || shown(path) !== path) return undefined;
+  if (ELSEWHERE.test(path) || path.includes("\\u{") || numbered(path) !== path) return undefined;
   const folder = resolved(workdir);
   const parts = resolved(path.startsWith("/") ? path : `${workdir}/${path}`);
   if (folder.some((part, at) => parts[at] !== part)) return undefined;
@@ -51,7 +51,7 @@ export const useTaskFiles = (): TaskFiles => useContext(TaskFilesContext);
 export const usePressPath = () => useContext(TaskFilesContext).press;
 
 /** What is copied: a line break that is pasted into a shell would run what stands before it. */
-export const copied = shown;
+export const copied = numbered;
 
 async function copyPath(path: string) {
   const { push } = useToasts.getState();

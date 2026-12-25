@@ -9,7 +9,7 @@ import { Button } from "../../../ui";
 import s from "../Agents.module.css";
 import { AcpCommand } from "../chat/AcpCommand";
 import { PI_UNASKED } from "../chat/toolText";
-import { blocksStart, firstMode, type Ready, rightsText } from "./chatMode";
+import { blocksStart, firstMode, limitsRights, type Ready, rightsText } from "./chatMode";
 import {
   choiceOf,
   chosenMode,
@@ -76,6 +76,8 @@ export function useStartMode(selected: ToolProfile | undefined, draft: StartDraf
     asking: !mode || (!sent && !chosen && query.isFetching) || (pi && (query.isFetching || seen !== answer)),
     checking: query.isFetching,
     failed,
+    /** The answer names rights that a conversation leaves out, and nobody chose one in this form. */
+    warns: !sent && support?.state === "ready" && limitsRights(support) && chosenMode(draft, tool) !== "chat",
     /** Asks the tool again; the answer takes the place of the remembered one. */
     recheck: async () => {
       const queryKey = ["agents.capabilities", params];
@@ -100,6 +102,8 @@ interface Held {
   /** The way and the values that were shown. */
   mode: AgentMode | undefined;
   values: string;
+  /** Whether it was already said that a conversation leaves out rights. */
+  warned: boolean;
 }
 const NO_VALUES = "{}";
 
@@ -113,15 +117,17 @@ function asShown(held: Held, mode: AgentMode | undefined, values: string): boole
 
 /**
  * A [시작] pressed while the tool is still asked. It holds for what was on the screen: a change drops
- * it, and so does an answer that blocks, that brings another way or other values, or a question that fails.
+ * it, and so does an answer that blocks, that brings another way or other values, that first says which
+ * rights a last conversation leaves out, or a question that fails.
  */
 export function useHeldStart(
-  { asking, failed, mode, choice }: Pick<ReturnType<typeof useStartMode>, "asking" | "failed" | "mode" | "choice">,
+  way: Pick<ReturnType<typeof useStartMode>, "asking" | "failed" | "mode" | "choice" | "warns">,
   draft: StartDraft,
   profile: string | undefined,
   ready: boolean,
   start: () => void,
 ) {
+  const { asking, failed, mode, choice, warns } = way;
   const [held, setHeld] = useState<Held>();
   const values = JSON.stringify(parseSettings(choice));
   useEffect(() => {
@@ -129,9 +135,10 @@ export function useHeldStart(
     const same = held.draft === draft && held.profile === profile && asShown(held, mode, values);
     if (same && ready && asking) return;
     setHeld(undefined);
-    if (same && ready && !failed) start();
+    const unread = mode === "chat" && warns && !held.warned;
+    if (same && ready && !failed && !unread) start();
   });
-  return { held: !!held, hold: () => setHeld({ draft, profile, mode, values }) };
+  return { held: !!held, hold: () => setHeld({ draft, profile, mode, values, warned: warns }) };
 }
 
 /** The options of the profile's command that a conversation drops, above all those about rights. */
@@ -201,7 +208,7 @@ export function ModeField({
   disabled,
   onPick,
 }: {
-  state: Omit<ReturnType<typeof useStartMode>, "choice" | "settings" | "missing">;
+  state: Omit<ReturnType<typeof useStartMode>, "choice" | "settings" | "missing" | "warns">;
   profile: ToolProfile;
   disabled: boolean;
   onPick: (mode: AgentMode) => void;

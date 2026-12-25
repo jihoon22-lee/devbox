@@ -9,7 +9,7 @@ import { agentTaskKeys } from "../AgentData";
 import { useAskFirst } from "../chat/useAskFirst";
 import { rememberProfile } from "../lastProfile";
 import type { AgentTask } from "../model";
-import { placeOf, rememberChoice, startedWith } from "./choices";
+import { placeOf, rememberStart } from "./choices";
 import { useHeldStart, useStartMode } from "./ModeField";
 import { type StartDraft, useStartDraft } from "./startDraft";
 import { inProject, startTarget } from "./startPlace";
@@ -94,7 +94,7 @@ export function useStart(draft: StartDraft, onStarted: (task: AgentTask) => void
       if (!task) return;
       // What was answered on the way (trust, sign-in) is not among it.
       rememberProfile(placeOf(sent), sent.profile);
-      rememberChoice(placeOf(sent), sent.profile, startedWith(sent, sent.profile, mode, settings));
+      rememberStart(sent, sent.profile, mode, settings);
       useStartDraft.getState().clear();
       // A mutation result has no list revision. Cache only its own detail, then
       // refresh the authoritative list without treating refresh failure as create failure.

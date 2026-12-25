@@ -48,6 +48,12 @@ export const HIDDEN = new RegExp(
 
 export const codeOf = (code: number) => `\\u{${code.toString(16)}}`;
 
+const byNumber = (char: string) => codeOf(char.codePointAt(0)!);
+
+const IN_A_NAME = new RegExp(`[\\t\\n]|${HIDDEN.source}`, "gu");
+/** A name or a value that others gave. It stands in one line, so a tab and a line feed are shown as well. */
+export const shown = (text: string) => text.replace(IN_A_NAME, byNumber);
+
 const UNSEEN = new RegExp(`[${UNSEEN_CLASS}]`, "gu");
-/** A name or a value that others gave, each such character by its number. */
-export const shown = (text: string) => text.replace(UNSEEN, (char) => codeOf(char.codePointAt(0)!));
+/** Each unseen character by its number, also one that joins: of a path, every character counts. */
+export const numbered = (text: string) => text.replace(UNSEEN, byNumber);

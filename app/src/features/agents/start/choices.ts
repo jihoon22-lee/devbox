@@ -60,21 +60,29 @@ function stored(projectId: string | undefined): Record<string, KeptChoice> {
 }
 
 /**
- * The values of the last start with `tool`: of the project's own, else of a start without a project. They
- * are taken together. A cell the project's last start left to the tool is not filled from another place.
+ * The last start with `tool`: the project's own, else one without a project. The three values are taken
+ * together. A cell the project's last conversation left to the tool is not filled from another place.
  */
 export function lastChoice(projectId: string | undefined, tool: string): StartChoice {
-  const kept = (projectId && entryOf(stored(projectId), tool)) || entryOf(stored(undefined), tool);
-  return kept ? { ...(kept.mode && { mode: kept.mode }), ...parseSettings(kept) } : {};
+  const general = entryOf(stored(undefined), tool);
+  const own = (projectId && entryOf(stored(projectId), tool)) || general;
+  // Where only a terminal was started, nothing was said of the values.
+  const values = own && SETTINGS.some((key) => key in own) ? own : general;
+  return { ...(own?.mode && { mode: own.mode }), ...parseSettings(values) };
+}
+
+function write(projectId: string | undefined, tool: string, entry: KeptChoice): void {
+  try {
+    localStorage.setItem(keyOf(projectId), JSON.stringify({ ...stored(projectId), [tool]: entry }));
+  } catch {
+    /* Preference storage is optional. */
+  }
 }
 
 /** Kept for this place only: what is allowed in one project is not brought to the others. */
 export function rememberChoice(projectId: string | undefined, tool: string, choice: StartChoice): void {
-  try {
-    localStorage.setItem(keyOf(projectId), JSON.stringify({ ...stored(projectId), [tool]: choice }));
-  } catch {
-    /* Preference storage is optional. */
-  }
+  const { mode, model = null, effort = null, permission = null } = choice;
+  write(projectId, tool, { mode, model, effort, permission });
 }
 
 /** The project whose last values a start goes by. */
@@ -82,8 +90,10 @@ export const placeOf = (draft: StartDraft) => (inProject(draft.kind) ? (draft.pr
 
 /** Whether a tool that has answered lists `value`. What is not known speaks against nothing. */
 function listed(support: ChatSupport | undefined, key: SettingKey, value: string, model: string | undefined): boolean {
-  if (support?.state !== "ready" || !support.models) return true;
+  if (support?.state !== "ready") return true;
+  // The daemon knows these also where the tool did not tell its models.
   if (key === "permission") return support.permissions.some((choice) => choice.value === value);
+  if (!support.models) return true;
   if (key === "model") return support.models.some((each) => each.value === value);
   const used = support.models.find((each) => (model === undefined ? each.isDefault : each.value === model));
   return !used || used.efforts.includes(value);
@@ -142,17 +152,23 @@ export function settingsOf(choice: StartChoice): ChosenSettings | undefined {
   return choice.mode === "chat" && Object.keys(settings).length ? settings : undefined;
 }
 
-/**
- * What the place remembers of a start. A terminal used none of the values, so those of the last
- * conversation stay. A way that nobody chose is not kept: the tool's answer decides again.
- */
-export function startedWith(
+/** Keeps for its place what a start was made with, and nothing of another place that was not in view. */
+export function rememberStart(
   draft: StartDraft,
   tool: string,
   mode: AgentMode,
   settings: ChosenSettings | undefined,
-): StartChoice {
-  const last = lastChoice(placeOf(draft), tool);
-  const chosen = chosenMode(draft, tool) ?? last.mode;
-  return { ...(chosen && { mode: chosen }), ...(mode === "chat" ? settings : parseSettings(last)) };
+): void {
+  const place = placeOf(draft);
+  const own = entryOf(stored(place), tool);
+  const pressed = chosenMode(draft, tool);
+  if (mode === "chat") {
+    // Values go with their way: without it they are lost when the tool cannot be asked. A way that
+    // nobody chose is not kept: the tool's answer decides again.
+    const meant = settings || pressed || lastChoice(place, tool).mode === mode;
+    rememberChoice(place, tool, { ...settings, mode: meant ? mode : own?.mode });
+  } else if (pressed) {
+    // A terminal used none of the values, so those of the place's last conversation stay.
+    write(place, tool, { ...own, mode });
+  }
 }
