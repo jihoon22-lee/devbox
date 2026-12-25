@@ -8,13 +8,17 @@ import {
   cursorLineUp,
   cursorPageDown,
   cursorPageUp,
+  deleteCharBackward,
+  deleteCharForward,
+  deleteGroupBackward,
+  deleteGroupForward,
   selectDocStart,
   selectLineDown,
   selectLineUp,
   selectPageDown,
   selectPageUp,
 } from "@codemirror/commands";
-import { insertNewlineContinueMarkupCommand } from "@codemirror/lang-markdown";
+import { deleteMarkupBackward, insertNewlineContinueMarkupCommand } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import {
   EditorSelection,
@@ -227,6 +231,52 @@ const remove: Command = (view) => {
   return true;
 };
 
+/** Deletes as `command` does, but only up to a mark that was hidden. Right in front of one it shows the mark. */
+const upToMarks =
+  (command: Command): Command =>
+  (view) => {
+    const { state } = view;
+    const drawn = drawnNow(view);
+    const at = cursor(state);
+    const made: Transaction[] = [];
+    // Keeps what it is given. Still a view, because CodeMirror asks one for the ranges that go as a whole.
+    const asked: EditorView = Object.create(view, { dispatch: { value: (tr: Transaction) => made.push(tr) } });
+    if (!drawn || at === undefined || !command(asked)) return false;
+    let [from, to] = [at, at];
+    for (const { changes } of made) changes.iterChangedRanges((first, last) => ([from, to] = [first, last]));
+    const [first, last] = [from, to];
+    drawn.between(first, last, (begin, end, { spec }) => {
+      if (!spec.hidden || end <= first || begin >= last) return;
+      if (end <= at) from = Math.max(from, end);
+      else if (begin >= at) to = Math.min(to, begin);
+    });
+    if (from === to) view.dispatch({ selection: { anchor: at }, userEvent: "select" });
+    else
+      view.dispatch({
+        changes: { from, to },
+        userEvent: `delete.${from < at ? "back" : "for"}ward`,
+        scrollIntoView: true,
+      });
+    return true;
+  };
+
+/** Where the text begins, every key that deletes backward does what Backspace does there. */
+const backward =
+  (command: Command): Command =>
+  (view) => {
+    const { state } = view;
+    const at = cursor(state);
+    if (at === undefined) return false;
+    if (backspace(view)) return true;
+    if (at > state.doc.lineAt(at).from && at === textStart(state, at))
+      return deleteMarkupBackward(view) || deleteCharBackward(view);
+    return upToMarks(command)(view);
+  };
+const forward =
+  (command: Command): Command =>
+  (view) =>
+    remove(view) || upToMarks(command)(view);
+
 /** Text goes on at the first character of these. Before any other block it would become a part of it. */
 const GOES_ON = /^(Paragraph|ATXHeading\d|SetextHeading\d|BulletList|OrderedList|Blockquote)$/;
 
@@ -276,8 +326,11 @@ export const caret: Extension = [
       { key: "PageDown", run: settled(cursorPageDown, false), shift: settled(selectPageDown, true) },
       { key: "Mod-Home", run: settled(cursorDocStart, false), shift: settled(selectDocStart, true) },
       { key: "Enter", run: enter },
-      { key: "Backspace", run: backspace },
-      { key: "Delete", run: remove },
+      { key: "Backspace", run: backspace, shift: backward(deleteCharBackward) },
+      { key: "Mod-Backspace", run: backward(deleteGroupBackward) },
+      // With Shift it is the browser's key to cut, which takes the whole line.
+      { key: "Delete", run: forward(deleteCharForward) },
+      { key: "Mod-Delete", run: forward(deleteGroupForward) },
     ]),
   ),
   handlers({

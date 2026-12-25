@@ -154,6 +154,16 @@ test("a note just opened shows no mark until something is typed or pressed", asy
   expect((await editor.read()).shown).toBe(`${FRONT}# 큰 제목\n\n글`);
 });
 
+test("a note just opened shows its first mark before a key deletes from it", async ({ editor }) => {
+  for (const key of ["Delete", "Control+Delete"]) {
+    await editor.open("**굵은** 글");
+    await call(editor, "focus");
+    await press(editor, key);
+    expect(await marked(editor)).toBe("¦**굵은** 글");
+    expect((await editor.read()).shown).toBe("**굵은** 글");
+  }
+});
+
 test("the first word of a note just made goes below its title", async ({ editor }) => {
   await editor.open("# 새 노트\n\n", { views: true, made: true });
   await call(editor, "focus");
@@ -289,6 +299,23 @@ const KEYS: [from: string, keys: string, to: string][] = [
   ["글¦⏎**굵은** 글", "Delete", "글¦**굵은** 글"],
   ["- 가⏎  이어진¦⏎  줄", "Delete", "- 가⏎  이어진¦줄"],
   ["1. 가¦⏎2. 나⏎3. 다", "Delete", "1. 가¦나⏎3. 다"],
+  // The other keys that delete: what Backspace and Delete do where text begins or ends, else up to a hidden mark.
+  ["- [x] ¦끝낸 일", "Control+Backspace", "- ¦끝낸 일"],
+  ["- [x] ¦끝낸 일", "Shift+Backspace", "- ¦끝낸 일"],
+  ["## ¦제목", "Control+Backspace", "¦제목"],
+  ["- 가⏎- ¦나", "Control+Backspace", "- 가⏎  ¦나"],
+  ["- 가⏎- ¦나", "Shift+Backspace", "- 가⏎  ¦나"],
+  ["> ¦글", "Control+Backspace", "¦글"],
+  ["- 가⏎¦나", "Control+Backspace", "- 가¦나"],
+  ["앞 **굵은 글** ¦뒤", "Control+Backspace", "앞 **굵은 글**¦뒤"],
+  ["앞 [이름](https://e.com/a) ¦뒤", "Control+Backspace", "앞 [이름](https://e.com/a)¦뒤"],
+  ["앞 `코드`.¦ 뒤", "Control+Backspace", "앞 `코드`¦ 뒤"],
+  ["앞 가나¦ 뒤", "Control+Backspace", "앞 ¦ 뒤"],
+  ["앞¦ **굵은 글** 뒤", "Control+Delete", "앞¦**굵은 글** 뒤"],
+  ["앞¦ 가나 뒤", "Control+Delete", "앞¦ 뒤"],
+  ["글¦⏎## 제목", "Control+Delete", "글¦제목"],
+  ["글¦⏎**굵은** 글", "Control+Delete", "글¦**굵은** 글"],
+  ["앞⏎글¦⏎## 제목", "Shift+Delete", "앞⏎¦## 제목"],
   ["- 글⏎⏎  둘째 문단¦", "Home", "- 글⏎⏎  ¦둘째 문단"],
   ["- 글⏎⏎  둘째 문단¦", "Home Home", "- 글⏎⏎¦  둘째 문단"],
   ["글¦⏎⏎- 가", "Control+Home", "¦글⏎⏎- 가"],
