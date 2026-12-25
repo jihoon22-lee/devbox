@@ -19,7 +19,6 @@ import {
 import type { LoadedGroup } from "./useDatabase";
 
 export function ChangeNotes({
-  path,
   fields,
   groups,
   id,
@@ -28,7 +27,6 @@ export function ChangeNotes({
   verified,
   onlyRow,
 }: {
-  path: string;
   fields: Field[];
   shown: string[];
   verified: boolean;
@@ -158,7 +156,7 @@ export function ChangeNotes({
                     onClick={() => {
                       if (!offline) {
                         if (item.needsRead) void reread();
-                        void retryChange(client, key, reread, path);
+                        void retryChange(client, key, reread);
                       }
                     }}
                   >

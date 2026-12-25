@@ -153,7 +153,6 @@ export function RowPanel({ answer, front, reload, onOpen, onSource }: Props) {
       {page && (
         <ChangeNotes
           onlyRow={row}
-          path={page.path}
           id={id}
           fields={fields}
           shown={fields.map((f) => f.key)}

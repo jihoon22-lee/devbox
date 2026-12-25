@@ -212,7 +212,7 @@ function sameRow(
   const { row, database, page, definition, problem } = answer;
   return (
     !!row &&
-    row.path === change.path &&
+    ((!!change.row && !change.newId) || row.path === change.path) &&
     row.id === change.row &&
     (change.newId ? row.problem?.kind === "same_id" : !row.problem) &&
     database === change.database.id &&
@@ -224,7 +224,13 @@ function sameRow(
 
 const moved = messageFor("notes.state_changed", { what: "row" }).title;
 export const unsure = "저장됐는지 확인하지 못했습니다.";
-const lookup = (client: RpcClient, path: string) => client.call("notes.row", { at: { by: "path", path } });
+const lookup = (client: RpcClient, change: Change) =>
+  client.call("notes.row", {
+    at:
+      change.row && !change.newId
+        ? { by: "id", database: change.database.id, id: change.row }
+        : { by: "path", path: change.path },
+  });
 
 /** A cached view is only a hint. Only the current file can settle a late save. */
 export async function reconcileRow(
@@ -236,12 +242,9 @@ export async function reconcileRow(
 ) {
   if (item.newId) return;
   if (item.text !== unsaved || !item.row || !shown.includes(item.field.key)) return;
-  if (
-    !groups.some((g) => g.rows.some((r) => r.id === item.row && r.path === item.path && !r.problem && matches(item, r)))
-  )
-    return;
+  if (!groups.some((g) => g.rows.some((r) => r.id === item.row && !r.problem && matches(item, r)))) return;
   try {
-    const answer = await lookup(client, item.path);
+    const answer = await lookup(client, item);
     if (changes()[key] !== item || !sameRow(item, answer) || !canRetry(item, answer.definition.fields)) return;
     if (matches(item, answer.row)) dropChange(key);
   } catch {
@@ -372,7 +375,8 @@ async function run(
 ) {
   const item = changes()[key];
   if (!item) return;
-  const { path, field, value, was, title, view } = item;
+  let { path } = item;
+  const { field, value, was, title, view } = item;
   const change: Change = {
     path,
     field,
@@ -407,17 +411,28 @@ async function run(
     return uncertain();
   if (mode === "retry" || mode === "read") {
     try {
-      const answer = await lookup(client, path);
-      if (!sameRow(change, answer) || (change.row === null && !matches({ ...change, value: was }, answer.row))) {
-        return unverified();
-      }
+      const answer = await lookup(client, change);
+      if (!sameRow(change, answer)) return unverified();
+      path = answer.row.path;
+      change.path = path;
       const { definition, page } = answer;
       if (!canRetry(item, definition.fields)) {
         put(key, { ...change, state: "refused", text: removed });
         return;
       }
       change.database = { ...change.database, path: page.path, fieldsRev: definition.fieldsRev };
-      if (!item.newId) change.field = definition.fields.find((f) => f.key === field.key)!;
+      if (!item.newId) {
+        change.field = definition.fields.find((f) => f.key === field.key)!;
+        if (!matches({ ...change, value: was }, answer.row)) {
+          const cell = answer.row.cells[field.key];
+          if (change.row === null || cell?.issue) return unverified();
+          return refuse(
+            key,
+            change,
+            new RpcError("notes.state_changed", { what: "value", current: cell?.value ?? null }),
+          );
+        }
+      }
     } catch {
       return unverified();
     }
@@ -436,16 +451,23 @@ async function run(
   if (mode === "read") return put(key, { ...change, state: "refused", text: "다시 읽었습니다." });
   if (mode === "retry" || (change.row === null && mode === "send")) put(key, { ...change, state: "sending" });
   const check = async (): Promise<RowUpdated | null> => {
-    const answer = await lookup(client, path);
-    if (!sameRow(change, answer) || !answer.row.id) {
+    const answer = await lookup(client, change);
+    if (!sameRow(change, answer)) {
       reason = moved;
       throw new RpcError("internal");
     }
     // new_id has no caller-chosen replacement. A read cannot prove which request assigned it.
     if (item.newId) throw new RpcError("internal");
     if (!canRetry(item, answer.definition.fields)) throw new RpcError("internal");
+    change.path = answer.row.path;
+    if (!answer.row.id) {
+      const before = await change.evidence?.revision;
+      if (before && matches({ ...change, value: was }, answer.row) && sameRev(before, await revision(client, path)))
+        return null;
+      throw new RpcError("internal");
+    }
     if (!matches(change, answer.row)) return null;
-    return { path, row: answer.row.id, value, left: null };
+    return { path: answer.row.path, row: answer.row.id, value, left: null };
   };
   const send = async () => {
     if (change.row !== null) await settleNote(path);
@@ -484,18 +506,19 @@ async function enqueue(
   reread: Reread,
   mode: "send" | "retry" | "check" | "read",
 ) {
-  const { path } = change;
+  // Ordinary rows keep one queue even when their verified path changes.
+  const queue = change.row && !change.newId ? JSON.stringify([change.database.id, change.row]) : change.path;
   put(key, { ...change, state: mode === "check" ? "checking" : "sending" });
-  const previous = queues.get(path) ?? Promise.resolve();
+  const previous = queues.get(queue) ?? Promise.resolve();
   const controller = new AbortController();
   jobs.set(controller, client);
   const task = previous.then(() => run(client, key, reread, mode, controller.signal));
-  queues.set(path, task);
+  queues.set(queue, task);
   try {
     await task;
   } finally {
     jobs.delete(controller);
-    if (queues.get(path) === task) queues.delete(path);
+    if (queues.get(queue) === task) queues.delete(queue);
   }
 }
 
@@ -532,22 +555,10 @@ export async function repairChange(client: RpcClient, key: string, value: CellVa
   await enqueue(client, key, { ...change, value }, reread, "retry");
 }
 
-export async function retryChange(client: RpcClient, key: string, reread: Reread, page?: string): Promise<void> {
+export async function retryChange(client: RpcClient, key: string, reread: Reread): Promise<void> {
   const item = changes()[key];
   if (owners.size || !item || client.state !== "ready" || (item.state !== "refused" && item.state !== "unsure")) return;
   const { current, text, state, needsRead, ...change } = item;
   if (current !== undefined) change.was = current;
-  await enqueue(
-    client,
-    key,
-    change,
-    reread,
-    needsRead
-      ? "read"
-      : state === "unsure"
-        ? "check"
-        : current !== undefined && item.row !== null && (!page || page === item.database.path)
-          ? "send"
-          : "retry",
-  );
+  await enqueue(client, key, change, reread, needsRead ? "read" : state === "unsure" ? "check" : "retry");
 }

@@ -117,7 +117,6 @@ function Database(props: Props) {
       {view?.type === "table" && state !== "ready" && <div role="status">데몬에 연결되면 바꿀 수 있습니다.</div>}
       <ChangeNotes
         shown={[...(view?.columns ?? []), ...(view?.groupBy ? [view.groupBy] : [])]}
-        path={props.path}
         fields={fields}
         groups={loaded?.groups}
         id={answer?.id}

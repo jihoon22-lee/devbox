@@ -58,7 +58,7 @@ async function editable(type: Field["type"] = "text", problem: Row["problem"] = 
     problem,
     cells: { data: cell ?? { value: type === "number" ? "12" : type === "checkbox" ? "false" : "원래", issue: null } },
   };
-  const b = { ...rows[1]!, cells: a.cells };
+  const b = { ...rows[1]!, cells: type === "checkbox" && !cell ? a.cells : {} };
   const shown = anonymous ? [field, { ...field, key: "other", name: "다른 값" }] : [field];
   if (anonymous) wire.docs.write({ root: "vault", path: a.path }, "A");
   wire.handlers["notes.row"] = () => ({

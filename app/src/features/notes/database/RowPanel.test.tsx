@@ -492,6 +492,24 @@ test("a renamed row keeps its invalid draft and its replacement never inherits i
   expect(screen.queryByText(/not-a-day/)).toBeNull();
   expect(changes()[0]).toBe(item);
   expect(writes()).toHaveLength(0);
+  wire.handlers["notes.row"] = ({ at }) => ({
+    ...answer,
+    row: { ...answer.row!, ...((at as { by: string }).by === "id" ? { path: "moved.md" } : { id: "b" }) },
+  });
+  wire.handlers["notes.row_update"] = () => ({ path: "moved.md", row: "a", value: "2026-12-31", left: null });
+  rerender(ui("a", "moved.md"));
+  fireEvent.click(screen.getByRole("button", { name: "다시 고치기" }));
+  const date = screen.getByPlaceholderText("2026-12-24");
+  fireEvent.change(date, { target: { value: "2026-12-31" } });
+  fireEvent.keyDown(date, { key: "Enter" });
+  await waitFor(() =>
+    expect(writes()[0]).toMatchObject({
+      path: "moved.md",
+      row: "a",
+      change: { was: "2026-12-30", value: "2026-12-31" },
+    }),
+  );
+  await waitFor(() => expect(changes()).toHaveLength(0));
 });
 
 test("untouched multi repair in header moves backwards without clearing", async () => {

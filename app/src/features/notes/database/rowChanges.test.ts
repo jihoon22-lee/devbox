@@ -113,8 +113,9 @@ test("a changed value waits for explicit consent, including a null current value
   await changeValue(wire.client, known, refresh);
   expect(first()).toMatchObject({ state: "refused", current: null, value: "done", was: "doing" });
   wire.handlers["notes.row_update"] = () => updated;
+  wire.handlers["notes.row"] = () => read(null);
   await retryChange(wire.client, key(), refresh);
-  expect(wire.requests("notes.row")).toHaveLength(0);
+  expect(wire.requests("notes.row")).toEqual([{ at: { by: "id", database: "ops", id: "new" } }]);
   expect(writes()[1]).toMatchObject({ change: { was: null, value: "done" } });
   expect(first()).toBeUndefined();
 });
@@ -133,7 +134,7 @@ test.each([
     expect(first()?.value).toBe("done");
     wire.handlers["notes.row_update"] = () => updated;
     await retryChange(wire.client, key(), refresh);
-    expect(wire.requests("notes.row")).toEqual([{ at: { by: "path", path: change.path } }]);
+    expect(wire.requests("notes.row")).toEqual([{ at: { by: "id", database: "ops", id: "new" } }]);
     expect(writes()[1]).toMatchObject({
       database: { ...database, fieldsRev: "2" },
       row: "new",
@@ -384,4 +385,45 @@ test("rereading an unverified ID-less draft never saves the current body", async
   await retryChange(wire.client, "draft", refresh);
   expect(wire.requests("documents.save")).toHaveLength(0);
   expect(writes()).toHaveLength(0);
+});
+
+test.each(["invalid", "refused"])("an identified %s draft follows the verified ID after rename", async (kind) => {
+  const moved = { ...updated, path: "moved.md" };
+  const occupant = read("doing");
+  wire.handlers["notes.row"] = ({ at }) =>
+    (at as { by: string }).by === "id"
+      ? { ...occupant, row: { ...occupant.row, path: moved.path } }
+      : { ...occupant, row: { ...occupant.row, id: "replacement" } };
+  if (kind === "invalid") keepInvalid(known, "bad");
+  else {
+    wire.handlers["notes.row_update"] = () => {
+      throw new RpcError("notes.busy");
+    };
+    await changeValue(wire.client, known, refresh);
+  }
+  wire.handlers["notes.row_update"] = () => moved;
+  if (kind === "invalid") await repairChange(wire.client, key(), "done", refresh);
+  else await retryChange(wire.client, key(), refresh);
+  expect(writes().at(-1)).toMatchObject({ path: moved.path, row: "new", change: { was: "doing", value: "done" } });
+  expect(first()).toBeUndefined();
+});
+test("an absent first write on an unchanged anonymous row permits explicit retry", async () => {
+  const file = noteKey(change.path);
+  const rev = wire.docs.write(file, "same");
+  const record = read("doing");
+  wire.handlers["notes.row"] = () => ({ ...record, row: { ...record.row, id: null, rev } });
+  wire.handlers["notes.row_update"] = () => {
+    throw new RpcError("internal");
+  };
+  await changeValue(
+    wire.client,
+    { ...change, evidence: { database: "ops", path: change.path, revision: Promise.resolve(rev) } },
+    refresh,
+  );
+  expect(first()?.state).toBe("refused");
+  expect(writes()).toHaveLength(1);
+  wire.handlers["notes.row_update"] = () => updated;
+  await retryChange(wire.client, key(), refresh);
+  expect(writes()).toHaveLength(2);
+  expect(first()).toBeUndefined();
 });

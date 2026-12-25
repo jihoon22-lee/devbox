@@ -276,6 +276,7 @@ test("an offscreen refusal remains across remounts, with three lines until expan
   expect(screen.getAllByText("‘진행 중’으로 바꾸기")).toHaveLength(3);
   fireEvent.click(screen.getByText("외 2개"));
   expect(screen.getAllByText("그대로 두기")).toHaveLength(5);
+  wire.handlers["notes.row"] = () => occupant(row("4", "done"));
   fireEvent.click(screen.getAllByText("‘진행 중’으로 바꾸기")[4]!);
   await waitFor(() => expect(writes()[5]).toMatchObject({ path: "4.md", change: { was: "done", value: "doing" } }));
 });
