@@ -1,6 +1,9 @@
 import type { Methods } from "../../rpc/gen/rpc";
 import { shortFolder } from "../../shell/homePath";
 import type { Scope } from "../projects/store";
+import { hold } from "./chat/markdown/hold";
+import { plainText } from "./chat/markdown/plain";
+
 export type AgentTask = Methods["agents.get"]["result"];
 export type ToolProfile = Methods["agents.profiles"]["result"]["items"][number];
 const inProject = (location: AgentTask["location"]) => location === "project" || location === "worktree";
@@ -191,10 +194,20 @@ const RESTATED: Partial<Record<AgentTask["state"], string>> = {
   idle: "다음 지시를 기다립니다",
   waiting: "입력을 기다립니다",
 };
+/** How the daemon ends a line it cut. */
+const CUT = "… (생략)";
+/** The first line of an answer without its marks. A cut may lie between two of them. */
+function answerNote(message: string) {
+  const cut = message.endsWith(CUT);
+  const text = plainText(cut ? hold(message.slice(0, -CUT.length)) : message, message.length);
+  return text ? text + (cut ? CUT : "") : message;
+}
 /** The task's attention message, or nothing when it only restates the state. */
 export function attentionNote(task: AgentTask) {
-  const message = task.attention?.message;
-  return message && message !== RESTATED[task.state] ? message : undefined;
+  const { kind, message } = task.attention ?? {};
+  if (!message || message === RESTATED[task.state]) return undefined;
+  // Only this kind is an answer. In another one a command stands as it will run.
+  return kind === "idle" ? answerNote(message) : message;
 }
 /** The tool's name from the profile list, or the task's profile id while the list is missing or lacks it. */
 export function toolLabel(profiles: ToolProfile[] | undefined, profile: string) {

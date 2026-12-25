@@ -1,5 +1,6 @@
 import {
   attentionCount,
+  attentionNote,
   branchNameProblem,
   DEFAULT_AGENT_FILTER,
   failureLabel,
@@ -242,4 +243,42 @@ test("why a conversation failed is worded for a conversation", () => {
   expect(failureLabel("open_failed", true)).toBe("대화를 시작하지 못했습니다");
   expect(failureLabel("setup:2", true)).toBe("준비 명령이 실패했습니다");
   expect(failureLabel("session_lost")).toBe("WSL이 멈춰 세션이 끊겼습니다");
+});
+
+describe("attentionNote", () => {
+  const noteOf = (kind: string, message: string) =>
+    attentionNote({ ...chatTask("a"), attention: { kind, message, atMs: 1 } });
+
+  test.each([
+    ["`renew()`가 **끝난 시각**을 읽습니다", "renew()가 끝난 시각을 읽습니다"],
+    ["## [결과](https://a.test/x)", "결과"],
+    ["- 하나를 고쳤습니다", "하나를 고쳤습니다"],
+    ["2 * 3 = 6, a_b_c", "2 * 3 = 6, a_b_c"],
+  ])("an answer is read without its marks: %s", (message, text) => {
+    expect(noteOf("idle", message)).toBe(text);
+  });
+
+  // The daemon cuts a long first line, also between two marks.
+  test.each([
+    ["고친 곳은 **굵은 글… (생략)", "고친 곳은 굵은 글… (생략)"],
+    ["고친 곳은 `src/a.ts… (생략)", "고친 곳은 src/a.ts… (생략)"],
+    ["자세한 것은 [문서](https://a.te… (생략)", "자세한 것은 문서… (생략)"],
+  ])("one that was cut in a mark as well: %s", (message, text) => {
+    expect(noteOf("idle", message)).toBe(text);
+  });
+
+  test("what is no answer stays as it is: a command is read as it will run", () => {
+    const command = "명령 실행을 승인해 주세요: rm -- **/*.log `pwd`";
+    expect(noteOf("input", command)).toBe(command);
+    expect(noteOf("failed", "답변을 끝내지 못했습니다: *x*")).toBe("답변을 끝내지 못했습니다: *x*");
+  });
+
+  test("one of marks alone is not left out", () => {
+    expect(noteOf("idle", "---")).toBe("---");
+  });
+
+  test("the words of the state itself are none", () => {
+    expect(noteOf("idle", "다음 지시를 기다립니다")).toBeUndefined();
+    expect(attentionNote(chatTask("a"))).toBeUndefined();
+  });
 });
