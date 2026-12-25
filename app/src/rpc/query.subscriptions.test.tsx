@@ -566,3 +566,31 @@ test("synchronous ACK sees the first member and shared filters are removed by me
   expect(direct).toHaveBeenCalledExactlyOnceWith("3", { projectId: "p", rev: "3" });
   off();
 });
+
+test("when filters one member, but a reconnect refreshes both", async () => {
+  const { wire, show } = await ready();
+  function Watch() {
+    useTopicInvalidation("runtime.changed", [["runtime.runs", { projectId: "p" }]], () => false);
+    useTopicInvalidation("runtime.changed", [["runtime.runs", { projectId: "q" }]]);
+    return null;
+  }
+  show(
+    <>
+      <Recent projectId="p" />
+      <Recent projectId="q" />
+      <Watch />
+    </>,
+  );
+  await wire.ack(wire.runtime);
+  const count = (id: string) =>
+    wire.requests("runtime.runs").filter((r) => (r.params as { projectId: string }).projectId === id).length;
+  const before = count("p");
+  await step(() => wire.event("2"));
+  expect(count("p")).toBe(before);
+  expect(count("q")).toBe(before + 1);
+  await step(() => wire.close());
+  await step(() => wire.connect());
+  await wire.ack(wire.runtime);
+  expect(count("p")).toBe(before + 1);
+  expect(count("q")).toBe(before + 2);
+});

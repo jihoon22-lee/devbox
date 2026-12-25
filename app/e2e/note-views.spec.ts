@@ -259,7 +259,9 @@ test("eighteen places scrolled to in the editor and in the reading view are ther
 });
 
 test("[읽기] in the middle of a word shows the word", async ({ page, stack }) => {
-  write(stack, "낱말.md", "# 제목\n\n둘째 \n");
+  const definition = readFileSync(resolve("../crates/notes/tests/fixtures/default-definition.txt"), "utf8");
+  const before = "# 제목\n\n~~~devbox-db\n" + definition + "~~~\n\n둘째 ";
+  write(stack, "낱말.md", before + "\n");
   await open(page, stack, "낱말.md");
   await editor(page).focus();
   await page.keyboard.press("Control+End");
@@ -268,7 +270,8 @@ test("[읽기] in the middle of a word shows the word", async ({ page, stack }) 
   await ime.type("하나", { finish: false });
   await choose(page, "읽기");
   await expect(reading(page)).toContainText("둘째 하나");
-  expect((await held(page)).text).toBe("# 제목\n\n둘째 하나\n");
+  await expect(reading(page)).toContainText("행이 없습니다.");
+  expect((await held(page)).text).toBe(before + "하나\n");
 });
 
 test("one line break is a new line in every view and in the split", async ({ page, stack }) => {
@@ -545,4 +548,50 @@ test("an attachment and every blocked or missing picture are the same in editing
   await choose(page, "읽기");
   expect(await content(reading(page))).toEqual(edited);
   expect(external).toEqual([]);
+});
+
+test("a database follows the files in the reading view without writing them", async ({ page, stack }) => {
+  const definition = readFileSync(resolve("../crates/notes/tests/fixtures/default-definition.txt"), "utf8");
+  const source = "# 운영\n\n~~~devbox-db\n" + definition + "~~~\n";
+  const db = write(stack, "운영.md", source);
+  const note = (id: string, status: string) =>
+    `---\ntitle: 점검 ${id}\ndevbox-row: ops/${id}\nstatus: ${status}\n---\n본문 ${id}\n`;
+  const files = ["c", "a", "b"].map((id) => write(stack, id + ".md", note(id, "todo")));
+  const hashes = () => [db, ...files].map((file) => createHash("sha256").update(readFileSync(file)).digest("hex"));
+  const before = hashes();
+  await open(page, stack, "운영.md");
+  await choose(page, "읽기");
+  const grid = reading(page).getByRole("grid");
+  const titles = grid.getByRole("button");
+  await expect(titles).toHaveText(["점검 a", "점검 b", "점검 c"]);
+  const first = grid.getByRole("row").nth(1);
+  await first.getByRole("gridcell").nth(1).focus();
+  // Time the DOM update itself. The last Playwright poll can precede the one-second deadline.
+  const timing = await first.evaluateHandle((row) => {
+    const seen = { at: 0 };
+    const observer = new MutationObserver(() => {
+      if (!row.textContent?.includes("완료")) return;
+      seen.at = Date.now();
+      observer.disconnect();
+    });
+    observer.observe(row, { subtree: true, characterData: true, childList: true });
+    return seen;
+  });
+  const wrote = Date.now();
+  write(stack, "a.md", note("a", "done"));
+  await expect(first).toContainText("완료");
+  const elapsed = (await timing.evaluate((seen) => seen.at)) - wrote;
+  expect(elapsed).toBeGreaterThanOrEqual(0);
+  expect.soft(elapsed).toBeLessThanOrEqual(1000);
+  await expect(first.getByRole("gridcell").nth(1)).toBeFocused();
+  write(stack, "a.md", note("a", "todo"));
+  await expect(first).toContainText("할 일");
+  await reading(page).focus();
+  write(stack, "운영.md", source.replace('"version": 1', '"version": !'));
+  await expect(reading(page)).toContainText(/JSON으로 읽을 수 없습니다\. \(\d+번째 줄\)/);
+  write(stack, "운영.md", source);
+  await expect(titles).toHaveText(["점검 a", "점검 b", "점검 c"]);
+  await titles.nth(1).click();
+  await expect(reading(page)).toContainText("본문 b");
+  expect(hashes()).toEqual(before);
 });

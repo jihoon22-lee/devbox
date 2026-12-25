@@ -1,0 +1,136 @@
+import { Component, type ReactNode, useEffect } from "react";
+import type { Incomplete } from "../../../rpc/gen/rpc";
+import { messageFor } from "../../../rpc/messages";
+import { useRpcSession } from "../../../rpc/RpcProvider";
+import { Button, useToasts } from "../../../ui";
+import { useKept } from "../../../workbench/kept";
+import { visibleTrustText as visible } from "../../projects/visibleTrustText";
+import s from "./database.module.css";
+import { ProblemPage } from "./ProblemPage";
+import { TableView } from "./TableView";
+import { useDatabase } from "./useDatabase";
+import { ViewTabs } from "./ViewTabs";
+
+interface Props {
+  path: string;
+  text: () => string;
+  onOpen(path: string, show?: "behind"): void;
+  onSource(line: number): void;
+}
+
+function Warnings({ incomplete }: { incomplete: Incomplete }) {
+  const { scanning, failed, unread, unreadPaths } = incomplete;
+  return (
+    <div role="status">
+      {scanning && <div>노트를 읽는 중입니다. 아직 보이지 않는 행이 있을 수 있습니다.</div>}
+      {failed && <div>읽지 못한 폴더나 노트가 있거나 노트가 2만 개를 넘어 빠진 행이 있을 수 있습니다.</div>}
+      {unread > 0 && (
+        <>
+          <div>글로 읽지 못한 노트 {unread}개는 확인하지 못했습니다.</div>
+          {unreadPaths.slice(0, 5).map((path) => (
+            <div key={path}>{visible(path)}</div>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Database(props: Props) {
+  const [chosen, choose] = useKept<string | undefined>("db-view", undefined);
+  const { loaded, error, loading, more, reload } = useDatabase(props.path, chosen);
+  const { state } = useRpcSession();
+  const answer = loaded?.answer;
+  const view = answer?.definition?.views.find((view) => view.id === answer.view);
+  useEffect(() => {
+    if (chosen !== undefined && view && view.id !== chosen) {
+      useToasts.getState().push({ tone: "warn", title: `고른 보기가 없어져 ‘${visible(view.name)}’를 보입니다.` });
+      choose(view.id);
+    }
+  }, [view, chosen, choose]);
+  if (error?.code === "notes.not_found") return <div>노트가 저장되면 데이터베이스가 보입니다.</div>;
+  const showError = error && state === "ready" && error.code !== "connection_lost";
+  const fields = answer?.definition?.fields ?? [];
+  const columns = view?.columns.flatMap((key) => fields.filter((field) => field.key === key)) ?? [];
+  return (
+    <div className={s.block} aria-busy={loading}>
+      {showError && (
+        <div role="alert">
+          {loaded && <div>최신 내용을 읽지 못했습니다. 앞서 읽은 값을 보입니다.</div>}
+          {error.code === "internal" ? (
+            <div>노트 가운데 읽지 못한 것이 있어 답하지 못했습니다.</div>
+          ) : (
+            !loaded && <div>{messageFor(error.code, error.detail).title}</div>
+          )}
+          <Button
+            size="sm"
+            aria-disabled={loading}
+            onClick={() => {
+              if (!loading) void reload();
+            }}
+          >
+            다시 읽기
+          </Button>
+        </div>
+      )}
+      {!answer && loading && <div role="status">읽는 중…</div>}
+      {answer?.incomplete && <Warnings incomplete={answer.incomplete} />}
+      {answer?.problem ? (
+        <ProblemPage {...props} problem={answer.problem} id={answer.id} />
+      ) : (
+        answer &&
+        loaded &&
+        (view ? (
+          <>
+            <ViewTabs answer={answer} view={view} onSelect={choose} />
+            {answer.total === 0 ? (
+              <div>행이 없습니다.</div>
+            ) : answer.count === 0 ? (
+              <div>필터에 맞는 행이 없습니다. 전체 {answer.total}개.</div>
+            ) : (
+              <TableView
+                key={view.id}
+                view={view.id}
+                fields={columns}
+                groups={loaded.groups}
+                more={(option) => {
+                  if (!error && !loading) more(option);
+                }}
+                onOpen={props.onOpen}
+              />
+            )}
+          </>
+        ) : (
+          <div>보기가 없습니다.</div>
+        ))
+      )}
+    </div>
+  );
+}
+
+class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? (
+      <div role="alert">
+        이 보기를 그리지 못했습니다.{" "}
+        <Button size="sm" onClick={() => this.setState({ failed: false })}>
+          다시 그리기
+        </Button>
+      </div>
+    ) : (
+      this.props.children
+    );
+  }
+}
+
+export function DatabaseBlock(props: Props): ReactNode {
+  return (
+    <Boundary key={props.path}>
+      <Database {...props} />
+    </Boundary>
+  );
+}

@@ -57,7 +57,7 @@ pie
 ~~~
 
 ~~~devbox-db
-{"id":"ops"}
+{"version":1,"id":"ops","fields":[{"key":"day","name":"날짜","type":"date"}],"views":[{"id":"all","name":"전체","type":"table","columns":["day"],"filters":[],"sort":[]}]}
 ~~~
 
 ---
@@ -87,6 +87,7 @@ for (const theme of THEMES)
     test.slow();
     mkdirSync(join(stack.home, "notes"), { recursive: true });
     writeFileSync(join(stack.home, "notes/contrast.md"), NOTE);
+    writeFileSync(join(stack.home, "notes/row.md"), "---\ntitle: 점검\ndevbox-row: ops/a\nday: no-date\n---\n");
     await page.setViewportSize({ width: 1100, height: 900 });
     await showTheme(page, `${at("/notes", stack.gatewayUrl)}&path=contrast.md`, theme);
     const views = page.getByRole("group", { name: "노트 보기" });
@@ -320,6 +321,19 @@ for (const theme of THEMES)
       fill: getComputedStyle(document.body).backgroundColor,
     }));
     expect(contrast(parse(color), parse(fill)), "a rule, read").toBeGreaterThanOrEqual(3);
+    const grid = read.getByRole("grid");
+    const selected = grid.getByRole("gridcell", { selected: true });
+    await expect(selected).toBeVisible();
+    expectReadable(await look(grid.getByRole("columnheader", { name: "제목" })), "database heading");
+    expectReadable(await look(selected.getByRole("button")), "selected title");
+    expectReadable(await look(grid.getByText("확인 필요", { exact: true })), "cell issue");
+    const outline = await selected.evaluate((node) => getComputedStyle(node).outlineColor);
+    expectVisibleMark(
+      outline,
+      backdrop((await look(selected)).layers),
+      backdrop((await look(grid)).layers),
+      "selected cell",
+    );
     await expectVisibleBox(page, read.locator("input[type=checkbox]").nth(0), "an open box, read");
     await expectVisibleBox(page, read.locator("input[type=checkbox]").nth(1), "a ticked box, read");
   });

@@ -1,13 +1,17 @@
 import { type CSSProperties, type Ref, useCallback, useImperativeHandle, useLayoutEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { SplitPane, useToasts } from "../../ui";
 import { useNarrow } from "../../ui/useNarrow";
 import type { Target } from "../../workbench/target";
 import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
 import { BlockMenu, type BlockMenuRef } from "./BlockMenu";
+import { DatabaseBlock } from "./database/DatabaseBlock";
+import { useDatabaseSlot } from "./database/slot";
 import { editLayer } from "./editor";
 import { NoteEditor } from "./NoteEditor";
 import { noteKey } from "./notePaths";
+import { requestPlace } from "./notePlace";
 import s from "./notes.module.css";
 import { type NoteMode, useNoteViews } from "./noteViews";
 import { Preview } from "./Preview";
@@ -59,6 +63,25 @@ export function NoteBody({
   const docId = useDocuments((docs) => docs.find(noteKey(path))?.id);
   const screen = useNoteScreen(path, docId, wanted, failed);
   const { reading, rendering, reader } = screen;
+  const { slot, show } = useDatabaseSlot(path);
+  const text = () => useDocuments.getState().find(noteKey(path))?.text ?? "";
+  // While the reader is still on screen it would consume the editor's request.
+  const pendingSource = useRef<{ path: string; at: number }>(undefined);
+  useLayoutEffect(() => {
+    const pending = pendingSource.current;
+    if (!pending) return;
+    if (pending.path === path && screen.mode === "source") requestPlace(path, { at: pending.at });
+    if (pending.path !== path || screen.mode === "source") pendingSource.current = undefined;
+  }, [path, screen.mode]);
+  const source = (line: number) => {
+    const doc = docId ? activeEditors.get(docId)?.state.doc : undefined;
+    const at = doc?.line(Math.min(doc.lines, Math.max(1, line))).from ?? 0;
+    if (screen.mode === "source") requestPlace(path, { at });
+    else {
+      pendingSource.current = { path, at };
+      useNoteViews.getState().choose(path, "source");
+    }
+  };
   const split = preview && !reading;
   useImperativeHandle(selected, () => () => {
     if (reading) return reader.current?.picked() ?? "";
@@ -110,6 +133,7 @@ export function NoteBody({
             <ReadView
               key={screen.docId}
               ref={reader}
+              database={slot}
               path={path}
               rendering={rendering}
               kept={screen.kept}
@@ -120,7 +144,16 @@ export function NoteBody({
           )}
         </div>
         {/* Its own for each note: a popout must not keep showing the former one. */}
-        {split ? <Preview key={path} path={path} onOpenNote={onOpen} onOpenTarget={onOpenTarget} /> : null}
+        {split ? (
+          <Preview
+            database={slot}
+            besideEditor={screen.mode === "edit"}
+            key={path}
+            path={path}
+            onOpenNote={onOpen}
+            onOpenTarget={onOpenTarget}
+          />
+        ) : null}
       </SplitPane>
       {(outline || backlinks) && (
         <SidePanel
@@ -139,6 +172,9 @@ export function NoteBody({
           }
         />
       )}
+      {slot &&
+        show &&
+        createPortal(<DatabaseBlock path={path} text={text} onOpen={onOpen} onSource={source} />, slot.host)}
       {choice}
       <BlockMenu ref={blockMenu} path={path} view={() => (docId ? activeEditors.get(docId) : undefined)} />
     </div>

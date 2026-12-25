@@ -2,6 +2,7 @@ import { type KeyboardEvent, type MouseEvent, type Ref, useLayoutEffect, useRef 
 import type { RenderedNote } from "../../rpc/gen/rpc";
 import { openExternal } from "../../shell/external";
 import c from "./callouts.module.css";
+import { type DatabaseSlot, placeDatabase } from "./database/slot";
 import { drawDiagram } from "./diagram";
 import { dressCallouts, foldCallout } from "./dressCallouts";
 import type { NoteLink } from "./linkTarget";
@@ -31,6 +32,8 @@ async function drawMermaid(host: HTMLElement, sources: string[], current: () => 
 /** Shared inert HTML/Mermaid renderer; callers own data loading and relative links. */
 export function RenderedPreview({
   result,
+  database,
+  besideEditor = false,
   error,
   label = "미리보기",
   callouts = false,
@@ -43,6 +46,8 @@ export function RenderedPreview({
   scrollRef,
 }: {
   result?: RenderedNote;
+  database?: DatabaseSlot;
+  besideEditor?: boolean;
   error?: string;
   label?: string;
   /** Draws the callouts of a note. In a project file they are quotes. */
@@ -66,32 +71,57 @@ export function RenderedPreview({
   useLayoutEffect(() => {
     drawn.current = onDrawn;
   });
+  const release = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(
+    () => () => {
+      release.current?.();
+      release.current = undefined;
+    },
+    [],
+  );
+  const off = locked !== undefined || !onTask;
+  const setBoxes = useRef(() => {});
+  useLayoutEffect(() => {
+    setBoxes.current = () => {
+      for (const box of host.current?.querySelectorAll<HTMLInputElement>("input[data-task]") ?? []) {
+        if (box.closest("[data-database-host]")) continue;
+        box.disabled = off;
+        box.title = locked ?? "";
+      }
+    };
+    setBoxes.current();
+  }, [off, locked]);
   useLayoutEffect(() => {
     const el = host.current;
     if (!el) return;
-    if (!result) {
-      el.replaceChildren();
-      return;
-    }
-    const content = sanitizePreview(result.html);
-    const blocks = liftMarks(content);
-    if (callouts) dressCallouts(content);
-    el.replaceChildren(content);
-    drawn.current?.(blocks);
     let live = true;
-    void drawMermaid(el, result.mermaid, () => live);
+    const draw = () => {
+      if (!live || el.querySelector("[data-database-host]")?.contains(document.activeElement)) return;
+      el.removeEventListener("focusout", leave);
+      release.current?.();
+      release.current = undefined;
+      if (!result) {
+        el.replaceChildren();
+        return;
+      }
+      const content = sanitizePreview(result.html);
+      const blocks = liftMarks(content);
+      if (callouts) dressCallouts(content);
+      el.replaceChildren(content);
+      if (database) release.current = placeDatabase(el, blocks, database, besideEditor);
+      drawn.current?.(blocks);
+      setBoxes.current();
+      void drawMermaid(el, result.mermaid, () => live);
+    };
+    // focusout precedes focusin. A move to another cell must leave this drawing intact.
+    const leave = () => queueMicrotask(draw);
+    el.addEventListener("focusout", leave);
+    draw();
     return () => {
       live = false;
+      el.removeEventListener("focusout", leave);
     };
-  }, [result, callouts]);
-  const off = locked !== undefined || !onTask;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new drawing has new boxes.
-  useLayoutEffect(() => {
-    for (const box of host.current?.querySelectorAll<HTMLInputElement>("input[data-task]") ?? []) {
-      box.disabled = off;
-      box.title = locked ?? "";
-    }
-  }, [result, off, locked]);
+  }, [result, callouts, database, besideEditor]);
   const follow = (link: Element) => {
     const target = link.getAttribute("data-wiki");
     if (target !== null) {
@@ -109,6 +139,7 @@ export function RenderedPreview({
   };
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
     const box = event.target as HTMLInputElement;
+    if (box.closest("[data-database-host]")) return;
     if (box.matches("input[data-task]")) {
       if (!onTask?.(Number(box.dataset.task), box.checked)) event.preventDefault();
       return;
@@ -122,6 +153,7 @@ export function RenderedPreview({
     follow(link);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if ((event.target as Element).closest?.("[data-database-host]")) return;
     const link = (event.target as Element).closest?.("a[data-href], a[data-wiki]");
     if (!link || event.key !== "Enter") return;
     event.preventDefault();

@@ -1,0 +1,119 @@
+import { useEffect, useMemo, useState } from "react";
+import { useDocuments } from "../../documents/store";
+import { noteKey } from "../notePaths";
+import type { ReadBlock } from "../readMarks";
+
+export interface DatabaseSlot {
+  readonly host: HTMLElement;
+  claim(box: HTMLElement, from: "editor" | "read", told: (waiting: boolean) => void): () => void;
+  readonly placed: boolean;
+}
+
+interface Claim {
+  box: HTMLElement;
+  from: "editor" | "read";
+  told(waiting: boolean): void;
+}
+
+export function createSlot(start?: () => void): DatabaseSlot {
+  const host = document.createElement("div");
+  host.dataset.databaseHost = "";
+  const claims = new Set<Claim>();
+  let placed = false;
+  let owner: Claim | undefined;
+  function place() {
+    const next = [...claims].find((item) => item.from === "editor") ?? claims.values().next().value;
+    if (owner === next) return;
+    host.remove();
+    if (owner && claims.has(owner)) owner.told(true);
+    owner = next;
+    if (!owner) return;
+    owner.told(false);
+    owner.box.append(host);
+    host.dispatchEvent(new Event("db-placed"));
+    if (!placed) {
+      placed = true;
+      start?.();
+    }
+  }
+  return {
+    host,
+    get placed() {
+      return placed;
+    },
+    claim(box, from, told) {
+      const claim = { box, from, told };
+      claims.add(claim);
+      place();
+      if (owner !== claim) told(true);
+      return () => {
+        claims.delete(claim);
+        place();
+      };
+    },
+  };
+}
+
+// The cheap fence check runs after the same quiet interval as the outline.
+// The renderer decides which fences really are top-level blocks.
+const fence = /^ {0,3}(?:`{3,}|~{3,})[ \t]*devbox-db(?:\s|$)/m;
+export function useDatabaseSlot(path: string) {
+  const [started, setStarted] = useState<DatabaseSlot>();
+  const [present, setPresent] = useState<string>();
+  const { slot, key } = useMemo(() => {
+    const current = createSlot(() => setStarted(current));
+    return { slot: current, key: noteKey(path) };
+  }, [path]);
+  useEffect(() => {
+    const text = () => useDocuments.getState().find(key)?.text;
+    let last = text();
+    const check = () => {
+      const hasFence = !!last && fence.test(last);
+      if (!hasFence && slot.host.contains(document.activeElement)) {
+        slot.host.addEventListener("focusout", leave, { once: true });
+        return;
+      }
+      setPresent(hasFence ? path : undefined);
+    };
+    const leave = () =>
+      queueMicrotask(() => {
+        if (live) check();
+      });
+    let live = true;
+    check();
+    let timer: ReturnType<typeof setTimeout>;
+    const off = useDocuments.subscribe(() => {
+      const now = text();
+      if (last === now) return;
+      const first = last === undefined;
+      last = now;
+      clearTimeout(timer);
+      if (first) check();
+      else timer = setTimeout(check, 300);
+    });
+    return () => {
+      live = false;
+      slot.host.removeEventListener("focusout", leave);
+      off();
+      clearTimeout(timer);
+    };
+  }, [path, key, slot]);
+  return { slot: present === path ? slot : undefined, show: present === path && started === slot };
+}
+
+export function placeDatabase(root: HTMLElement, blocks: ReadBlock[], slot: DatabaseSlot, besideEditor: boolean) {
+  const pre = root.querySelector(":scope > pre > code.language-devbox-db")?.parentElement;
+  if (!pre) return;
+  const box = document.createElement("div");
+  const block = blocks.find((block) => block.element === pre);
+  if (block) block.element = box;
+  pre.replaceWith(box);
+  const told = (waiting: boolean) => {
+    box.textContent = waiting ? "데이터베이스는 편집 화면에 보입니다." : "";
+  };
+  if (besideEditor) {
+    told(true);
+    return;
+  }
+  return slot.claim(box, "read", told);
+}

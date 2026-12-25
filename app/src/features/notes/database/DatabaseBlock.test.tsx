@@ -1,0 +1,124 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { RpcError } from "../../../rpc/client";
+import { RpcProvider } from "../../../rpc/RpcProvider";
+import { RenderedPreview } from "../RenderedPreview";
+import { NotesWire } from "../test-wire";
+import { DatabaseBlock } from "./DatabaseBlock";
+import { createSlot } from "./slot";
+
+afterEach(cleanup);
+const code = '<pre><code class="language-devbox-db">definition</code></pre>';
+test("only the first direct fence gets the host and drawing waits for focus to leave", async () => {
+  const slot = createSlot();
+  const task = vi.fn();
+  const preview = (text: string, besideEditor = false) => (
+    <RenderedPreview
+      database={slot}
+      besideEditor={besideEditor}
+      onTask={task}
+      result={{
+        html: `<blockquote>${code}</blockquote><ul><li>${code}</li></ul>${code}${code}<p>${text}</p>`,
+        mermaid: [],
+      }}
+    />
+  );
+  const { rerender } = render(preview("old"));
+  expect(screen.getAllByText("definition")).toHaveLength(3);
+  const input = document.createElement("input");
+  input.dataset.task = "0";
+  input.type = "checkbox";
+  slot.host.append(input);
+  input.focus();
+  fireEvent.click(input);
+  expect(task).not.toHaveBeenCalled();
+  rerender(preview("new"));
+  expect(input).toHaveFocus();
+  expect(screen.getByText("old")).toBeInTheDocument();
+  await act(async () => input.blur());
+  expect(screen.getByText("new")).toBeInTheDocument();
+  expect(slot.host).toContainElement(input);
+  rerender(preview("edit", true));
+  expect(screen.getByText("데이터베이스는 편집 화면에 보입니다.")).toBeVisible();
+  expect(slot.host.isConnected).toBe(false);
+});
+const show = (wire: NotesWire) => {
+  const source = vi.fn(),
+    open = vi.fn();
+  render(
+    <RpcProvider client={wire.client}>
+      <DatabaseBlock path="ops.md" text={() => "a\nb\nc\nd\ne\nf\ng\nh\ni"} onOpen={open} onSource={source} />
+    </RpcProvider>,
+  );
+  return { source, open };
+};
+test("a missing definition is read on the next save, and a broken one points to source", async () => {
+  const wire = new NotesWire();
+  wire.handlers["notes.database_view"] = () => {
+    throw new RpcError("notes.not_found");
+  };
+  const { source } = show(wire);
+  await screen.findByText("노트가 저장되면 데이터베이스가 보입니다.");
+  wire.handlers["notes.database_view"] = () => ({
+    problem: { kind: "bad_json", line: 5, paths: [] },
+    view: null,
+    groups: [],
+  });
+  act(() => wire.emit("notes.changed", { rev: "2", paths: ["ops.md"], databases: false }));
+  await screen.findByText("JSON으로 읽을 수 없습니다. (5번째 줄)");
+  expect(screen.getByText("5 e")).toHaveAttribute("data-problem");
+  expect(screen.queryByText("1 a")).toBeNull();
+  expect(screen.queryByText("9 i")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "원문에서 고치기" }));
+  expect(source).toHaveBeenCalledWith(5);
+});
+test("an internal failure offers a retry, a duplicate offers only links to other pages", async () => {
+  const wire = new NotesWire();
+  wire.handlers["notes.database_view"] = () => {
+    throw new RpcError("internal");
+  };
+  const { open } = show(wire);
+  await screen.findByText("노트 가운데 읽지 못한 것이 있어 답하지 못했습니다.");
+  wire.handlers["notes.database_view"] = () => ({
+    id: "ops",
+    path: "ops.md",
+    problem: { kind: "same_id", paths: ["ops.md", ...Array.from({ length: 19 }, (_, i) => i + ".md")] },
+    view: null,
+    groups: [],
+  });
+  fireEvent.click(screen.getByRole("button", { name: "다시 읽기" }));
+  await waitFor(() => expect(screen.getByText(/20개/)).toBeVisible());
+  expect(screen.queryByText("원문에서 고치기")).toBeNull();
+  expect(screen.queryByText("ops.md")).toBeNull();
+  fireEvent.click(screen.getByText("2.md"));
+  expect(open).toHaveBeenCalledWith("2.md");
+});
+
+test("the selected view, filtered count and partial answers follow the daemon", async () => {
+  const wire = new NotesWire();
+  const names = [
+    { id: "all", name: "전체", filters: [], columns: [] },
+    { id: "mine", name: "내 일", filters: [{}], columns: [] },
+  ];
+  let missing = false;
+  wire.handlers["notes.database_view"] = ({ view }) => ({
+    view: missing ? "all" : (view ?? "all"),
+    definition: { views: missing ? names.slice(0, 1) : names },
+    total: 40,
+    count: 0,
+    groups: [],
+    incomplete: { scanning: true, failed: true, unread: 7, unreadPaths: ["a", "b", "c", "d", "e", "f", "g"] },
+  });
+  show(wire);
+  fireEvent.click(await screen.findByRole("tab", { name: "내 일" }));
+  await screen.findByText("40개 중 0개");
+  expect(screen.getByText("필터에 맞는 행이 없습니다. 전체 40개.")).toBeVisible();
+  expect(screen.getByText(/노트를 읽는 중입니다/)).toBeVisible();
+  expect(screen.getByText(/2만 개/)).toBeVisible();
+  expect(screen.getByText(/글로 읽지 못한 노트 7개/)).toBeVisible();
+  expect(screen.getByText("e")).toBeVisible();
+  expect(screen.queryByText("f")).toBeNull();
+  missing = true;
+  act(() => wire.emit("notes.changed", { rev: "2", paths: [], databases: true }));
+  await waitFor(() => expect(wire.requests("notes.database_view").at(-1)?.view).toBe("all"));
+  expect(await screen.findByRole("tab", { selected: true })).toHaveTextContent("전체");
+});
