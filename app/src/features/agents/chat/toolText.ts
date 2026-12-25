@@ -1,5 +1,8 @@
 import type { ChatConversation, PermissionLock } from "../../../rpc/gen/rpc";
 
+/** What is known of the permissions: of a conversation, or before one starts. */
+export type Rights = Pick<ChatConversation, "permissionLockedBy" | "reported" | "chosen" | "carried">;
+
 /** What the screen says differently for each tool. */
 export interface ToolText {
   /** Of the commands that need the tool's own screen. */
@@ -15,9 +18,9 @@ export interface ToolText {
   /** Whether it is known which settings of a folder the tool reads, so that they can be spoken of. */
   folder: boolean;
   /** Why no permission can be chosen. One tool may have more than one reason. */
-  permission(chat: ChatConversation): string;
+  permission(chat: Rights): string;
   /** What has to be known while no permission is chosen: that the tool runs without asking. */
-  asConfigured(chat: ChatConversation): string | undefined;
+  asConfigured(chat: Rights): string | undefined;
 }
 
 const COMMON: ToolText = {
@@ -31,7 +34,7 @@ const COMMON: ToolText = {
 };
 const READ_AFTER = "쓰던 글이나 도는 명령이 끝나면 이 지시를 읽습니다.";
 /** By what keeps a permission from being chosen. Nothing where one can be. */
-const locked = ({ permissionLockedBy }: ChatConversation, words: Record<PermissionLock, string>) =>
+const locked = ({ permissionLockedBy }: Rights, words: Record<PermissionLock, string>) =>
   permissionLockedBy ? words[permissionLockedBy] : undefined;
 /** Said of a conversation, and before one is started. */
 export const PI_UNASKED = "Pi에는 실행 전에 묻는 방식이 없습니다. 이 PC의 파일과 네트워크를 묻지 않고 씁니다.";

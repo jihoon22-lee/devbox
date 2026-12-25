@@ -68,6 +68,7 @@ export function useStartForm(opening: Opening, replacing: boolean) {
     }
     record({
       sent: undefined,
+      sentSettings: undefined,
       ...(latest.current.reused ? { requestId: crypto.randomUUID(), reused: false } : {}),
       ...patch,
     });

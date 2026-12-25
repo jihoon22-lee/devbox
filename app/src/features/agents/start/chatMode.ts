@@ -1,5 +1,17 @@
-import type { AgentMode, ChatSupport, Hooks } from "../../../rpc/gen/rpc";
+import type {
+  AgentMode,
+  AgentPreset,
+  ChatSupport,
+  ChosenSettings,
+  Hooks,
+  SettingKey,
+  ToolProfile,
+} from "../../../rpc/gen/rpc";
+import { AS_SET, effortText } from "../chat/settingView";
 import { OWN_RIGHTS, PI_UNASKED } from "../chat/toolText";
+import { shown } from "../chat/unseen";
+import { toolLabel } from "../model";
+import { SETTINGS } from "./choices";
 
 export type Ready = Extract<ChatSupport, { state: "ready" }>;
 
@@ -29,4 +41,35 @@ export function firstMode(support: ChatSupport | undefined, failed: boolean): Ag
 /** A conversation is chosen and the tool is not ready for one. */
 export function blocksStart(mode: AgentMode, support: ChatSupport | undefined): boolean {
   return mode === "chat" && !!support && support.state !== "ready";
+}
+
+export const FIELD: Record<SettingKey, string> = { model: "모델", effort: "추론 수준", permission: "권한" };
+
+/** The name of a value. One that the tool does not list, or has not told of, is called as it is. */
+export function valueName(key: SettingKey, value: string | undefined, support: ChatSupport | undefined): string {
+  if (value === undefined) return AS_SET;
+  if (key === "effort") return shown(effortText(value));
+  const ready = support?.state === "ready" ? support : undefined;
+  const list = key === "model" ? ready?.models : ready?.permissions;
+  return shown(list?.find((each) => each.value === value)?.label ?? value);
+}
+
+/** The three values in one line. The permission is always among them. */
+export const settingsLine = (settings: ChosenSettings, support: ChatSupport | undefined): string =>
+  SETTINGS.map((key) => `${FIELD[key]} ${valueName(key, settings[key], support)}`).join(" · ");
+
+/** What a start profile holds. */
+export type StartValues = Pick<AgentPreset, "profile" | "mode" | "settings">;
+export const NO_TOOL = "도구를 찾을 수 없음";
+
+/** The tool, the way and the values in one line. */
+export function startText(
+  { profile, mode, settings }: StartValues,
+  profiles: ToolProfile[] | undefined,
+  support: ChatSupport | undefined,
+): string {
+  const label = shown(toolLabel(profiles, profile));
+  // Only a list that was read can say so.
+  const tool = profiles && !profiles.some(({ id }) => id === profile) ? `${label}(${NO_TOOL})` : label;
+  return mode === "chat" ? `${tool} · 대화 · ${settingsLine(settings, support)}` : `${tool} · 터미널`;
 }

@@ -1,31 +1,32 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useRef } from "react";
-import { RpcError } from "../../rpc/client";
+import { useCallback, useId, useRef } from "react";
 import { messageFor } from "../../rpc/messages";
-import { useRpcMutation, useRpcQuery } from "../../rpc/query";
-import { useRpcSession } from "../../rpc/RpcProvider";
+import { useRpcQuery } from "../../rpc/query";
 import { Button, Dialog, Select, TextArea } from "../../ui";
-import { isRegisteredProject, ProjectDataBoundary, useProjectData } from "../projects/ProjectData";
-import { useProjectTrust } from "../projects/useProjectTrust";
+import { ProjectDataBoundary } from "../projects/ProjectData";
 import { usePreferences } from "../settings/preferences";
-import { agentTaskKeys } from "./AgentData";
 import s from "./Agents.module.css";
 import { useBranchName } from "./BranchName";
-import { useAskFirst } from "./chat/useAskFirst";
 import { useComposeKeys } from "./detail/useComposeKeys";
-import { rememberProfile } from "./lastProfile";
+import type { AgentTask } from "./model";
+import { settingsLine } from "./start/chatMode";
+import { choose, type StartChoice } from "./start/choices";
 import { DraftChoice } from "./start/DraftChoice";
 import { LocationField } from "./start/LocationField";
-import { ModeField, useHeldStart, useStartMode } from "./start/ModeField";
+import { ModeField } from "./start/ModeField";
 import { MoreFields, titleProblem } from "./start/MoreFields";
 import { NoteNotice } from "./start/NoteNotice";
-import { useStartDraft } from "./start/startDraft";
-import { inProject, startTarget } from "./start/startPlace";
-import { sendAs, toolOf } from "./start/startSend";
+import { PresetMenu } from "./start/PresetMenu";
+import { StartSettings } from "./start/StartSettings";
+import { inProject } from "./start/startPlace";
+import { toolOf } from "./start/startSend";
+import { useStart } from "./start/useStart";
 import { type Opening, useStartForm } from "./start/useStartForm";
 import { TemplateButtons } from "./TemplateButtons";
 
 const LOST = "시작했는지 확인하지 못했습니다. 연결된 뒤 [시작]을 다시 누르면, 이미 시작한 작업은 그대로 엽니다.";
+
+/** What a start profile does not name is the tool's own setting, not what was chosen before. */
+const EMPTY: Partial<StartChoice> = { model: undefined, effort: undefined, permission: undefined };
 
 interface Props {
   open: boolean;
@@ -50,34 +51,9 @@ function NewTaskForm({
   replacing,
 }: Props & { opening: Opening; replacing: boolean }) {
   const uid = useId();
-  const session = useRpcSession();
-  const projects = useProjectData();
-  const profiles = useRpcQuery("agents.profiles", {});
   const { draft, problem, update, record, reset } = useStartForm(opening, replacing);
   const { kind, prompt, title } = draft;
   const rules = inProject(kind);
-  const project = projects.data?.items.find((p) => p.id === draft.projectId);
-  // Only a list that was read can say so.
-  const removed = !!projects.data && !projects.isError && !project;
-  const options = profiles.data?.items ?? [];
-  const profile = toolOf(options, draft, projects.data?.items ?? []);
-  const prompts = useRpcQuery("projects.prompts", { id: project?.id ?? "" }, { enabled: rules && !!project });
-  const create = useRpcMutation("agents.start");
-  const target = `${kind}:${draft.projectId}`;
-  const trust = useProjectTrust(target);
-  const ask = useAskFirst();
-  const way = useStartMode(profile, draft);
-  const mounted = useRef(true);
-  const current = useRef(target);
-  current.current = target;
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  const qc = useQueryClient();
-  const inFlight = useRef(false);
   const instruction = useRef<HTMLTextAreaElement>(null);
   const focusInstruction = useCallback(() => instruction.current?.focus(), []);
   const showEnd = () => {
@@ -89,91 +65,51 @@ function NewTaskForm({
   };
   const badTitle = titleProblem(title);
   const branch = useBranchName(title, kind === "worktree", draft.branch, (next) => update({ branch: next }));
-  // A request that may have arrived is sent again also when its project was removed since.
-  const again = removed && !!draft.sent;
-  const placed = rules ? (!!project && !projects.isError) || again : kind !== "directory" || draft.path !== "";
-  const ready =
-    session.state === "ready" &&
-    placed &&
-    !!profile &&
-    !badTitle &&
-    !branch.problem &&
-    !way.blocked &&
-    !profiles.isError;
-  const submit = async () => {
-    if (inFlight.current || !ready || !profile) return;
-    const { mode } = way;
-    if (way.asking || !mode) return waiting.hold();
-    inFlight.current = true;
-    // What is sent is what is stored, so the same draft sends the same request again. A link to a
-    // project the list no longer has is dropped, but not from a request that may have arrived.
-    const sent = {
-      ...draft,
-      profile: profile.id,
-      projectId: !rules && !draft.sent && removed ? null : draft.projectId,
-    };
-    record({ profile: sent.profile, projectId: sent.projectId });
-    try {
-      // A project removed since cannot be asked about: the daemon finds the task of the request first.
-      if (rules && project) {
-        const id = sent.projectId!;
-        const worktree = sent.kind === "worktree";
-        if (!(await trust.ensure({ id, operation: "create", agentId: null, worktrees: [], worktree }))) return;
-        if (!mounted.current || current.current !== target || !isRegisteredProject(qc, id)) return;
-      }
-      const request = {
-        requestId: sent.requestId,
-        target: startTarget(sent),
-        title: sent.title.trim() || null,
-        profile: sent.profile,
-        prompt: sent.prompt,
-        mode,
-      };
-      const result = await ask.run(
-        "시작",
-        (answers) => sendAs(record, mode, () => create.mutateAsync({ ...request, ...answers })),
-        sent.kind === "worktree" ? {} : undefined,
-      );
-      if (!result) return;
-      rememberProfile(rules ? sent.projectId! : undefined, sent.profile);
-      useStartDraft.getState().clear();
-      // A mutation result has no list revision. Cache only its own detail, then
-      // refresh the authoritative list without treating refresh failure as create failure.
-      qc.setQueryData(["agents.get", { id: result.id }], result);
-      for (const queryKey of agentTaskKeys(result.id)) void qc.invalidateQueries({ queryKey }).catch(() => {});
-      onCreated(result.id);
-      onOpenChange(false);
-    } catch (error) {
-      // The number already made a task with other content. It is kept, so a press without a change
-      // cannot start a second one.
-      if (error instanceof RpcError && error.code === "agents.request_reused") record({ reused: true }, sent.requestId);
-    } finally {
-      inFlight.current = false;
-    }
+  const started = (task: AgentTask) => {
+    onCreated(task.id);
+    onOpenChange(false);
   };
-  const waiting = useHeldStart(way, draft, profile?.id, ready, () => void submit());
-  const starting = create.isPending || waiting.held;
-  const keys = useComposeKeys(target, () => void submit());
+  const start = useStart(draft, started, { record, valid: !badTitle && !branch.problem });
+  const { projects, profiles, project, profile, way, refusal, sending } = start;
+  const options = profiles.data?.items ?? [];
+  const prompts = useRpcQuery("projects.prompts", { id: project?.id ?? "" }, { enabled: rules && !!project });
+  const keys = useComposeKeys(`${kind}:${draft.projectId}`, start.start);
   const enterSends = usePreferences((preferences) => preferences.enterSends);
   const change: typeof update = (patch) => {
     // A refusal of the folder does not describe another one.
-    if (patch.kind !== undefined || patch.path !== undefined) create.reset();
-    // A way chosen or filled for one tool says nothing about the tool another place brings.
-    const next = toolOf(options, { ...draft, ...patch }, projects.data?.items ?? []);
-    update(next === profile ? patch : { ...patch, mode: undefined });
+    if (patch.kind !== undefined || patch.path !== undefined) start.forget();
+    const { projectId } = patch;
+    update({
+      ...patch,
+      // The way a task filled says nothing about the tool another place brings.
+      ...(toolOf(options, { ...draft, ...patch }, projects.data?.items ?? []) !== profile && { mode: undefined }),
+      // The branches of one project are none of another's.
+      ...(projectId !== undefined &&
+        draft.projectId &&
+        projectId !== draft.projectId && { baseBranch: "", branch: null }),
+    });
   };
+  const pick = (patch: Partial<StartChoice>, tool = profile?.id) => {
+    if (!tool) return;
+    // A value that was refused is not the one that is chosen now.
+    start.forget();
+    // With the tool: another place must not bring one with other values.
+    update({ ...choose(draft, tool, patch), profile: tool });
+  };
+  const { mode, choice, support } = way;
+  // While the tool is asked, last values are already there to be read.
+  const told = mode === "chat" || (!mode && !!(choice.model ?? choice.effort ?? choice.permission));
   const queryError = profiles.error ?? (rules ? (projects.error ?? prompts.error) : null);
-  const error = create.error ?? queryError;
+  const error = refusal ?? queryError;
   const message = error && messageFor(error.code, error.detail);
   // Some codes have a title only.
   const said = message && [message.title, message.action].filter(Boolean).join(" ");
   const folderRefused =
-    kind === "directory" &&
-    (create.error?.code === "agents.folder_invalid" || create.error?.code === "agents.folder_private");
+    kind === "directory" && (refusal?.code === "agents.folder_invalid" || refusal?.code === "agents.folder_private");
   // [닫기], Esc and a click outside: ignored while the request is in flight, else they also drop a trust check.
   const close = (value: boolean) => {
-    if (!create.isPending) {
-      trust.cancel();
+    if (!sending) {
+      start.cancel();
       onOpenChange(value);
     }
   };
@@ -191,24 +127,20 @@ function NewTaskForm({
         footer={
           <>
             <Button
-              disabled={create.isPending || trust.pending || ask.asking}
+              disabled={sending || start.asking}
               onClick={() => {
-                trust.cancel();
-                create.reset();
+                start.cancel();
+                start.forget();
                 reset();
               }}
             >
               비우기
             </Button>
-            <Button disabled={create.isPending} onClick={() => close(false)}>
+            <Button disabled={sending} onClick={() => close(false)}>
               닫기
             </Button>
-            <Button
-              variant="primary"
-              disabled={!ready || starting || trust.pending || ask.asking}
-              onClick={keys.submit}
-            >
-              {starting ? "시작 중…" : "시작"}
+            <Button variant="primary" disabled={!start.ready || start.pending || start.asking} onClick={keys.submit}>
+              {start.pending ? "시작 중…" : "시작"}
             </Button>
           </>
         }
@@ -230,37 +162,42 @@ function NewTaskForm({
               )
             ) {
               event.preventDefault();
-              if (!event.repeat) void submit();
+              if (!event.repeat) start.start();
             }
           }}
         >
-          <div className={`${s.field} ${s.half}`}>
-            <label htmlFor={`${uid}-tool`}>도구</label>
-            <Select
-              id={`${uid}-tool`}
-              className={s.control}
-              label="도구"
-              value={profile?.id ?? ""}
-              // A way chosen for one tool says nothing about another.
-              onChange={(id) => update({ profile: id, mode: undefined })}
-              disabled={create.isPending}
-              options={options.map((p) => ({ value: p.id, label: p.label }))}
-            />
+          <div className={s.tool}>
+            <div className={`${s.field} ${s.half}`}>
+              <label htmlFor={`${uid}-tool`}>도구</label>
+              <Select
+                id={`${uid}-tool`}
+                className={s.control}
+                label="도구"
+                value={profile?.id ?? ""}
+                onChange={(id) => {
+                  start.forget();
+                  // The way a task filled is that of its own tool.
+                  update({ profile: id, mode: undefined });
+                }}
+                disabled={sending}
+                options={options.map((p) => ({ value: p.id, label: p.label }))}
+              />
+            </div>
+            {profiles.data && (
+              <PresetMenu
+                profiles={options}
+                values={profile && mode && { profile: profile.id, mode, settings: way.settings ?? {} }}
+                disabled={sending}
+                onPick={(preset) => pick({ ...EMPTY, ...preset.settings, mode: preset.mode }, preset.profile)}
+              />
+            )}
           </div>
-          {profile && (
-            <ModeField
-              state={way}
-              profile={profile}
-              disabled={create.isPending}
-              // With the tool: a change of project must not carry the choice to another one.
-              onPick={(mode) => update({ mode, modeFilled: false, profile: profile.id })}
-            />
-          )}
+          {profile && <ModeField state={way} profile={profile} disabled={sending} onPick={(mode) => pick({ mode })} />}
           {profiles.data?.items.length === 0 && <p>사용할 도구가 없습니다. 설정에서 에이전트 도구를 확인해 주세요.</p>}
           <LocationField
             draft={draft}
             onChange={change}
-            disabled={create.isPending}
+            disabled={sending}
             problem={problem}
             refused={folderRefused ? (said ?? undefined) : undefined}
             draftProject={opening.stored?.projectId ?? opening.filled?.projectId ?? null}
@@ -269,7 +206,7 @@ function NewTaskForm({
           {rules && (
             <TemplateButtons
               templates={prompts.data?.items ?? []}
-              disabled={!project || create.isPending}
+              disabled={!project || sending}
               title={title}
               baseBranch={kind === "worktree" ? draft.baseBranch : ""}
               branch={branch.send}
@@ -297,18 +234,35 @@ function NewTaskForm({
               <p role="status">이 작업에는 작업 폴더가 없어 첫 지시를 보내지 않습니다. 터미널에 직접 입력해 주세요.</p>
             )}
           </div>
-          <MoreFields draft={draft} onChange={update} titleProblem={badTitle} branch={branch} refusal={create.error} />
+          <MoreFields
+            draft={draft}
+            onChange={update}
+            titleProblem={badTitle}
+            branch={branch}
+            refusal={refusal ?? null}
+            line={told ? settingsLine(choice, support) : undefined}
+            settings={
+              mode === "chat" &&
+              profile && (
+                <StartSettings
+                  tool={profile.hooks === "none" ? `registered:${profile.id}` : profile.hooks}
+                  support={support}
+                  choice={choice}
+                  disabled={sending}
+                  onChoose={pick}
+                />
+              )
+            }
+            missing={!!way.missing}
+          />
           {(!profiles.data || (rules && !projects.data)) && !queryError && (
             <p role="status">프로젝트와 도구를 불러오는 중…</p>
           )}
-          {trust.notice && <p role="alert">{trust.notice}</p>}
-          {!folderRefused && !ask.asking && said && (
-            <p role="alert">{create.error?.code === "connection_lost" ? LOST : said}</p>
-          )}
+          {start.notice && <p role="alert">{start.notice}</p>}
+          {!folderRefused && said && <p role="alert">{refusal?.code === "connection_lost" ? LOST : said}</p>}
         </form>
       </Dialog>
-      {trust.dialog}
-      {ask.dialogs}
+      {start.dialogs}
     </>
   );
 }

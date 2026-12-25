@@ -3,6 +3,7 @@ import { ChevronDown, Lock } from "lucide-react";
 import { type ReactNode, useRef } from "react";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button, ChoiceMenu } from "../../../ui";
+import type { ButtonProps } from "../../../ui/Button";
 import type { AgentTask } from "../model";
 import s from "./Chat.module.css";
 import { SETTING } from "./chatText";
@@ -23,6 +24,49 @@ function useSettingView(feed: Feed, key: SettingKey): SettingView | undefined {
   });
 }
 
+/** The button that opens the list of a setting. Without choices the list says why. `off`: it waits. */
+export function SettingMenu({
+  name,
+  view: { choices, chosen, message },
+  told,
+  off,
+  onChoose,
+  children,
+  ...button
+}: {
+  name: string;
+  view: Pick<SettingView, "choices" | "chosen" | "message">;
+  /** Above the message. */
+  told?: string;
+  off: boolean;
+  onChoose(value: string | null): void;
+} & Omit<ButtonProps, "onPointerDown" | "onKeyDown" | "name">) {
+  const locked = !choices.length;
+  return (
+    <ChoiceMenu
+      label={name}
+      choices={choices}
+      value={chosen}
+      onChoose={onChoose}
+      message={[told, message].filter(Boolean).join("\n") || undefined}
+      trigger={
+        <Button
+          aria-description={locked ? message : undefined}
+          {...button}
+          // Not `disabled`, which takes the focus away.
+          aria-disabled={off || undefined}
+          onPointerDown={(event) => off && event.preventDefault()}
+          // Only what opens the list: the shortcuts of the app still work.
+          onKeyDown={(event) => off && OPENS.includes(event.key) && event.preventDefault()}
+        >
+          <span>{children}</span>
+          {locked ? <Lock size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
+        </Button>
+      }
+    />
+  );
+}
+
 /** The button of a setting, and its list. */
 function Choices({
   feed,
@@ -40,36 +84,21 @@ function Choices({
   const { choose, busy, dialogs } = useConfigure(feed, task);
   const name = SETTING[setting];
   const text = `${name}: ${settingText(view)}`;
-  const off = busy || state !== "ready";
-  const { message } = view;
-  const locked = !view.choices.length;
-  const told = setting === "permission" && detail ? `도구가 말한 권한: ${detail}` : undefined;
   return (
     <>
-      <ChoiceMenu
-        label={name}
-        choices={view.choices}
-        value={view.chosen}
+      <SettingMenu
+        name={name}
+        view={view}
+        told={setting === "permission" && detail ? `도구가 말한 권한: ${detail}` : undefined}
+        off={busy || state !== "ready"}
         onChoose={(value) => choose(setting, value)}
-        message={[told, message].filter(Boolean).join("\n") || undefined}
-        trigger={
-          <Button
-            size="sm"
-            variant="ghost"
-            className={s.setting}
-            title={text}
-            aria-description={locked ? message : undefined}
-            // Not `disabled`, which takes the focus away.
-            aria-disabled={off || undefined}
-            onPointerDown={(event) => off && event.preventDefault()}
-            // Only what opens the list: the shortcuts of the app still work.
-            onKeyDown={(event) => off && OPENS.includes(event.key) && event.preventDefault()}
-          >
-            <span>{text}</span>
-            {locked ? <Lock size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
-          </Button>
-        }
-      />
+        size="sm"
+        variant="ghost"
+        className={s.setting}
+        title={text}
+      >
+        {text}
+      </SettingMenu>
       {dialogs}
     </>
   );

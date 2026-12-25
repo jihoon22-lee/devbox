@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import type { RpcError } from "../../../rpc/client";
 import type { AgentMode, ChatSupport, ToolProfile } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
@@ -10,27 +10,45 @@ import s from "../Agents.module.css";
 import { AcpCommand } from "../chat/AcpCommand";
 import { PI_UNASKED } from "../chat/toolText";
 import { blocksStart, firstMode, type Ready, rightsText } from "./chatMode";
+import {
+  choiceOf,
+  chosenMode,
+  gone,
+  lastChoice,
+  parseSettings,
+  placeOf,
+  type StartChoice,
+  settingsOf,
+} from "./choices";
 import type { StartDraft } from "./startDraft";
 import { ToolFacts } from "./ToolFacts";
 
 /** How the chosen tool is run: what it answered about conversations, and the way that follows from it. */
-export function useStartMode(tool: ToolProfile | undefined, draft: StartDraft) {
-  const profile = tool?.id;
+export function useStartMode(selected: ToolProfile | undefined, draft: StartDraft) {
+  const profile = selected?.id;
   // A request on its way to the daemon stays as it was, whatever the tool answers now.
   const sent = draft.profile === profile ? draft.sent : undefined;
-  const picked = draft.mode;
   const client = useRpc();
   const qc = useQueryClient();
   const params = { profile: profile ?? "" };
   const query = useRpcQuery("agents.capabilities", params, { enabled: !!profile, staleTime: 0 });
   const failed = query.isError;
   const support = failed ? undefined : query.data;
-  const mode = sent ?? (support?.state === "terminal" ? "cli" : (picked ?? firstMode(support, failed)));
-  // A terminal that was filled needs no answer of the tool's.
-  const chosen = !!picked && !(draft.modeFilled && picked === "chat");
+  const tool = profile ?? "";
+  const place = placeOf(draft);
+  // Read once for a place and a tool: a start in another window changes nothing in an open form.
+  const last = useMemo(() => lastChoice(place, tool), [place, tool]);
+  const kept = sent ? { ...draft.sentSettings, mode: sent } : choiceOf(draft, tool, support, last);
+  const mode = !sent && support?.state === "terminal" ? "cli" : (kept.mode ?? firstMode(support, failed));
+  const choice: StartChoice = { ...kept, ...(mode && { mode }) };
+  const settings = settingsOf(choice);
+  // A terminal needs no answer of the tool's, and a conversation that was chosen here only for its values.
+  const chosen = kept.mode === "cli" || (chosenMode(draft, tool) === "chat" && !settings);
+  // A request that may have arrived is sent again as it was.
+  const missing = !sent && mode === "chat" ? gone(choice, support) : undefined;
   // Pi cannot ask for approval. Give its warning and the fresh answer time on screen together,
   // including when the user picked Chat by hand while the connection was being checked.
-  const pi = tool?.hooks === "pi" && !sent && mode === "chat";
+  const pi = selected?.hooks === "pi" && !sent && mode === "chat";
   const answer = pi && !query.isFetching && support?.state === "ready" ? support : undefined;
   const [seen, setSeen] = useState<ChatSupport>();
   useEffect(() => {
@@ -49,7 +67,11 @@ export function useStartMode(tool: ToolProfile | undefined, draft: StartDraft) {
     support,
     error: query.error,
     mode,
-    blocked: !sent && !!mode && blocksStart(mode, support),
+    choice,
+    settings,
+    /** The chosen value the tool does not list any more. */
+    missing,
+    blocked: !!missing || (!sent && !!mode && blocksStart(mode, support)),
     /** A start without a choice of the user's waits for the answer. */
     asking: !mode || (!sent && !chosen && query.isFetching) || (pi && (query.isFetching || seen !== answer)),
     checking: query.isFetching,
@@ -77,21 +99,23 @@ export function useStartMode(tool: ToolProfile | undefined, draft: StartDraft) {
  * it, and so does an answer that blocks or a question that fails.
  */
 export function useHeldStart(
-  { asking, failed }: { asking: boolean; failed: boolean },
+  { asking, failed, mode, choice }: Pick<ReturnType<typeof useStartMode>, "asking" | "failed" | "mode" | "choice">,
   draft: StartDraft,
   profile: string | undefined,
   ready: boolean,
   start: () => void,
 ) {
-  const [held, setHeld] = useState<{ draft: StartDraft; profile: string | undefined }>();
+  const [held, setHeld] = useState<{ draft: StartDraft; profile: string | undefined; values: string }>();
+  const values = JSON.stringify(parseSettings(choice));
   useEffect(() => {
     if (!held) return;
-    const same = held.draft === draft && held.profile === profile;
+    // The answer may take a last value away that was shown. A terminal takes none of them.
+    const same = held.draft === draft && held.profile === profile && (mode === "cli" || held.values === values);
     if (same && ready && asking) return;
     setHeld(undefined);
     if (same && ready && !failed) start();
   });
-  return { held: !!held, hold: () => setHeld({ draft, profile }) };
+  return { held: !!held, hold: () => setHeld({ draft, profile, values }) };
 }
 
 /** The options of the profile's command that a conversation drops, above all those about rights. */
@@ -161,7 +185,7 @@ export function ModeField({
   disabled,
   onPick,
 }: {
-  state: ReturnType<typeof useStartMode>;
+  state: Omit<ReturnType<typeof useStartMode>, "choice" | "settings" | "missing">;
   profile: ToolProfile;
   disabled: boolean;
   onPick: (mode: AgentMode) => void;

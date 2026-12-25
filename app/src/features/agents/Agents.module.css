@@ -174,6 +174,16 @@
 .half {
   width: calc(50% - var(--space-1));
 }
+/* The start profiles stand beside the tool. */
+.tool {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+.tool > button {
+  height: var(--control-lg);
+}
 .form p {
   margin: 0;
 }
@@ -262,4 +272,29 @@
 }
 .more > :not(summary) {
   margin-top: var(--space-2);
+}
+/* The values a conversation starts with, beside the name of the folded section. */
+.line {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.settings {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+/* A long name ends in an ellipsis; the title holds all of it. */
+.settings .setting {
+  justify-content: space-between;
+}
+.setting > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.setting > svg {
+  flex: none;
 }

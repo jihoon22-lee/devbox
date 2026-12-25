@@ -1,8 +1,9 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { AgentMode } from "../../../rpc/gen/rpc";
+import type { AgentMode, ChosenSettings } from "../../../rpc/gen/rpc";
 import type { NoteTaskInfo } from "../../notes/noteTask";
 import { safeStorage } from "../detail/storage";
+import { choose, type KeptChoice, parseChoices, parseSettings } from "./choices";
 
 /** Everything the new task form holds. */
 export interface StartDraft {
@@ -18,12 +19,16 @@ export interface StartDraft {
   baseBranch: string;
   /** The edited branch name; `null` while it follows the title. */
   branch: string | null;
-  /** Only when chosen by hand or filled from a task: else the tool's answer decides. */
+  /** What was chosen by hand, by the profile of its tool. */
+  chosen?: Record<string, KeptChoice>;
+  /** The way of the task that filled the form. It holds for the first tool and waits for its answer. */
   mode?: AgentMode;
-  /** `mode` came from a task, not from a choice: it holds for the first tool and waits for its answer. */
+  /** With `mode`. A draft of an earlier version also has a chosen one there. */
   modeFilled?: boolean;
   /** The way of a request whose answer did not arrive. Until the form changes, a retry sends it again. */
   sent?: AgentMode;
+  /** The values that went with it. */
+  sentSettings?: ChosenSettings;
   /** The number already made another task: the next change takes a new one. */
   reused?: boolean;
   truncated?: boolean;
@@ -50,8 +55,12 @@ function parseStartDraft(value: unknown): StartDraft | undefined {
   if (!["projectId", "profile", "branch"].every(optional)) return;
   if (!KINDS.includes(draft.kind as string)) return;
   if (![draft.mode, draft.sent].every((way) => [undefined, "cli", "chat"].includes(way as string | undefined))) return;
-  // What it says of its note is not worth the text.
-  return { ...(value as StartDraft), note: isNote(draft.note) ? draft.note : undefined };
+  // Choices of another shape count as none: what the user wrote is not lost with them.
+  const read = { ...(value as StartDraft), note: isNote(draft.note) ? draft.note : undefined };
+  if (draft.chosen !== undefined) read.chosen = parseChoices(draft.chosen);
+  if (draft.sentSettings !== undefined) read.sentSettings = parseSettings(draft.sentSettings);
+  const { mode, modeFilled, profile } = read;
+  return mode && !modeFilled && profile ? { ...read, ...choose(read, profile, { mode }) } : read;
 }
 
 const STORAGE_KEY = "devbox.startDraft";
