@@ -199,7 +199,7 @@ describe("what is under the line", () => {
   test("an output that was cut says so", () => {
     const view = draw(command({ output: out("끝", 2048) }));
     press();
-    expect(view.text()).toContain("가운데 2KB를 줄였습니다");
+    expect(view.text()).toContain("2KB를 줄였습니다");
   });
 
   test("a tool: its input with breaks between, its output", () => {
@@ -422,7 +422,7 @@ describe("ChatDiff", () => {
     const view = change("@@ -1 +1 @@\n-one\n+ONE\n", { leftOut: 2048 });
     expect(numbered(view)).toBe(false);
     expect(drawn(view)).toEqual(["-one", "+ONE"]);
-    expect(view.container).toHaveTextContent("가운데 2KB를 줄였습니다");
+    expect(view.container).toHaveTextContent("2KB를 줄였습니다");
   });
 
   test("a change without a text says what that means", () => {
@@ -438,7 +438,7 @@ describe("ChatDiff", () => {
     expect(said({ change: { type: "move", to: "b" } })).toBe("");
     expect(said({ change: { type: "edit" } })).toBe("변경 내용을 받지 못했습니다");
     // Taken out whole: neither empty nor missing.
-    expect(said({ change: { type: "add" }, leftOut: 1024 })).toBe("가운데 1KB를 줄였습니다");
+    expect(said({ change: { type: "add" }, leftOut: 1024 })).toBe("1KB를 줄였습니다");
   });
 
   test("one that has not come yet is not called missing", () => {
