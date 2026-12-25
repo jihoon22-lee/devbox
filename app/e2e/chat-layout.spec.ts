@@ -244,10 +244,25 @@ test("in the smallest window at 150% a command and its answers are in view toget
   expect((await box(list)).height, "messages").toBeCloseTo(room, 0);
 
   // A command too long for the list scrolls inside the card.
-  const { list: longList, card: longCard } = partsOf(page, long);
+  const { chat: longChat, list: longList, card: longCard } = partsOf(page, long);
   await showScale(page, at(`/agents?id=${long}&renderer=dom`, stack.gatewayUrl), 1.5);
   const allow = longCard.getByRole("button", { name: "이번만 허용", exact: true });
   await expect(allow).toBeVisible();
+  // The request line makes the log a size container. Its scrolling prompt then
+  // adds a hint, and the virtual list measures the row again before following it.
+  await expect(longChat.getByText("답을 기다리는 요청 1개")).toBeVisible();
+  const held = longCard.getByText("끝까지 내려 본 뒤 허용할 수 있습니다.");
+  await expect(held).toBeVisible();
+  await expect(longList).toHaveAttribute("data-following", "true");
+  await expect
+    .poll(() =>
+      longList.evaluate((list) => {
+        const last = list.querySelector<HTMLElement>("[data-index]:last-child")!;
+        const measured = last.parentElement!.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom;
+        return Math.max(Math.abs(measured), list.scrollHeight - list.scrollTop - list.clientHeight);
+      }),
+    )
+    .toBeLessThanOrEqual(1);
   await inside(longCard, longList, "the whole card");
   const command = longCard.locator("[data-asked]");
   const scrolls = await command.evaluate((node) => ({
@@ -258,8 +273,6 @@ test("in the smallest window at 150% a command and its answers are in view toget
   expect(scrolls.height, "lines of it in view").toBeGreaterThan(32);
   await inside(allow, longList, "[이번만 허용] of a long command");
   // Nothing is allowed that was not in view: its end comes first.
-  const held = longCard.getByText("끝까지 내려 본 뒤 허용할 수 있습니다.");
-  await expect(held).toBeVisible();
   await expect(allow).toHaveAttribute("aria-disabled", "true");
   await longCard.locator("[data-answers]").focus();
   await page.keyboard.press("Shift+Tab");
