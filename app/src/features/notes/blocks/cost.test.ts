@@ -1,6 +1,8 @@
 import type { EditorState } from "@codemirror/state";
 import { afterEach, expect, test, vi } from "vitest";
 import { noteParser } from "../markdown/language";
+import { convert } from "./convert";
+import { level } from "./level";
 import { duplicate, move, moveTo, remove } from "./move";
 import { blockIn, open } from "./test-notes";
 import type { Unit } from "./unit";
@@ -36,6 +38,8 @@ test.each<[string, string, (state: EditorState, unit: Unit) => ReturnType<typeof
   ],
   ["copying", "둘째", duplicate, [["# 제목", "|---|"]], 1],
   ["deleting", "아홉째", remove, [["일곱째", "열째"]], 1],
+  ["indenting", "나", (state, unit) => level(state, unit, 1), [["앞", "# 표 아래"]], 1],
+  ["changing the kind", "둘째", (state, unit) => convert(state, unit, "h1"), [["# 제목", "|---|"]], 1],
 ])("%s reads no more than the blocks around it", (_, block, command, parts, tries) => {
   const state = open(note);
   const unit = blockIn(state, block);

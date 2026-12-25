@@ -76,7 +76,8 @@ function hiddenAt(state: EditorState, drawn: DecorationSet, pos: number): Hidden
 }
 const drawnNow = (view: EditorView) => view.plugin(drawing)?.decorations;
 
-function inCode(state: EditorState, pos: number): boolean {
+/** In code or in the front matter, where a letter is only a letter. */
+export function inCode(state: EditorState, pos: number): boolean {
   if (pos < (state.field(front, false) ?? frontEnd(state.doc))) return true;
   const { to } = state.doc.lineAt(pos);
   const tree = ensureSyntaxTree(state, to, 50) ?? syntaxTree(state);

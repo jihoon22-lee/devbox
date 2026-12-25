@@ -54,14 +54,15 @@ function mount(marked: string, more: Extension = [], first: Extension = language
   return { view, say, sent, read };
 }
 
-const codes = { ArrowUp: 38, ArrowDown: 40, Enter: 13, Backspace: 8, K: 75 };
+const codes = { ArrowUp: 38, ArrowDown: 40, Enter: 13, Backspace: 8, Tab: 9, K: 75, "]": 221, "[": 219 };
+const places: Record<string, string> = { K: "KeyK", "]": "BracketRight", "[": "BracketLeft" };
 /** Presses `Alt-ArrowUp` and the like. Whether the editor kept the key for itself. */
 function press(view: EditorView, name: string): boolean {
   const parts = name.split("-");
   const key = parts.at(-1) as keyof typeof codes;
   const event = new KeyboardEvent("keydown", {
     key,
-    code: key === "K" ? "KeyK" : key,
+    code: places[key] ?? key,
     keyCode: codes[key],
     altKey: parts.includes("Alt"),
     shiftKey: parts.includes("Shift"),
@@ -186,6 +187,53 @@ test.each<[string, string, (state: EditorState, unit: Unit) => ReturnType<typeof
   const { view, read } = mount(marked);
   runBlock(view, command, { docId: "note", from: 4, text: "둘" });
   expect(read()).toBe(want);
+});
+
+const levelKeys = ["Tab", "Shift-Tab", "Ctrl-]", "Ctrl-["];
+
+test.each([
+  ["Tab", "- 가⏎  - 나⏎    - ¦다⏎  - 라⏎", "- 가⏎  - 나⏎    - ¦다⏎  - 라⏎"],
+  ["Tab", "- 가⏎  - 나⏎  - ¦다⏎", "- 가⏎  - 나⏎    - ¦다⏎"],
+  ["Ctrl-]", "- 가⏎  - 나⏎  - ¦다⏎", "- 가⏎  - 나⏎    - ¦다⏎"],
+  ["Shift-Tab", "- 가⏎  - 나⏎  - ¦다⏎", "- 가⏎  - 나⏎- ¦다⏎"],
+  ["Ctrl-[", "- 가⏎  - 나⏎  - ¦다⏎", "- 가⏎  - 나⏎- ¦다⏎"],
+])("%s on a list item: %s", (key, marked, want) => {
+  const { view, say, read } = mount(marked);
+  expect(press(view, key)).toBe(true);
+  expect(read()).toBe(want);
+  expect(say).not.toHaveBeenCalled();
+});
+
+test("on many items or in a note that is only read the keys for the level do nothing", () => {
+  const read = mount("- 가⏎- ¦나⏎", EditorState.readOnly.of(true));
+  const many = mount("- 가⏎- 하¦나⏎- 둘¦⏎");
+  for (const key of levelKeys) {
+    expect(press(read.view, key), key).toBe(true);
+    expect(press(many.view, key), key).toBe(true);
+  }
+  expect(read.sent).not.toHaveBeenCalled();
+  expect(read.say).not.toHaveBeenCalled();
+  expect(many.sent).not.toHaveBeenCalled();
+  expect(many.say.mock.calls).toEqual(levelKeys.map(() => [refusalText.many, true]));
+});
+
+test.each([
+  ["text", "하¦나⏎"],
+  ["a blank line", "- 가⏎¦⏎글⏎"],
+  ["a list in a quote", "> - 가⏎> - ¦나⏎"],
+  ["the code in an item", "- 가⏎- 나⏎  ```⏎  코¦드⏎  ```⏎"],
+])("in %s the keys for the level are those of the source view", (_, marked) => {
+  const { view, say, read, sent } = mount(marked);
+  // Without a command the browser moves the focus.
+  expect(press(view, "Tab")).toBe(false);
+  expect(press(view, "Shift-Tab")).toBe(false);
+  expect(sent).not.toHaveBeenCalled();
+  expect(press(view, "Ctrl-]")).toBe(true);
+  const { number } = view.state.doc.lineAt(view.state.selection.main.head);
+  expect(read().split("⏎")[number - 1]).toBe(`  ${marked.split("⏎")[number - 1]}`);
+  expect(press(view, "Ctrl-[")).toBe(true);
+  expect(read()).toBe(marked);
+  expect(say).not.toHaveBeenCalled();
 });
 
 test.each([

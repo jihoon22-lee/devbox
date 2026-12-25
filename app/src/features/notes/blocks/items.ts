@@ -1,9 +1,9 @@
 /** The marks and numbers of list items, and the lines that hang under them. */
-import { ChangeSet, type Text } from "@codemirror/state";
+import { ChangeSet, type EditorState, type Text } from "@codemirror/state";
 import { columnOf, gapEnd } from "../editor/touch";
 import type { SyntaxNode } from "../markdown/language";
 import { CODE, dedented } from "./shape";
-import { inside, type Unit } from "./unit";
+import { inside, siblings, type Unit } from "./unit";
 
 export interface Edit {
   from: number;
@@ -107,6 +107,13 @@ export function counts(doc: Text, items: readonly Unit[]): boolean {
   return (
     first !== undefined && items.every((item, index) => Number(markOf(doc, item)?.number) === Number(first) + index)
   );
+}
+
+/** The mark of an item that comes behind `last`: its bullet, or the next number. */
+export function markBehind(state: EditorState, last: Unit): string {
+  const mark = markOf(state.doc, last);
+  if (mark?.number === undefined) return mark?.text ?? "-";
+  return numbered(mark, counts(state.doc, siblings(state, last)) ? Number(mark.number) + 1 : mark.number);
 }
 
 /** Numbers `items` on from `number`. */

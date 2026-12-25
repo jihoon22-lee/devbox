@@ -1,4 +1,4 @@
-/** Moving, copying and deleting blocks of the edit view by key. */
+/** Moving, copying, indenting and deleting blocks of the edit view by key. */
 import { call, type EditorPage, expect, test } from "./editor-page";
 
 const inLine = (text: string) => text.replaceAll("\n", "⏎");
@@ -22,6 +22,11 @@ const KEYS: [string, string, string][] = [
   [LIST, "Shift+Alt+ArrowUp", "1. 가⏎2. 나¦⏎   - 안⏎3. 나⏎   - 안⏎4. 다⏎"],
   [LIST, "Control+Shift+K", "1. 가⏎2. ¦다⏎"],
   [TIGHT, "Alt+ArrowUp", "| 가 |⏎|---|⏎| 1¦ |⏎⏎글⏎"],
+  [LIST, "Tab", "1. 가⏎   1. 나¦⏎      - 안⏎2. 다⏎"],
+  [LIST, "Control+]", "1. 가⏎   1. 나¦⏎      - 안⏎2. 다⏎"],
+  ["- 가¦⏎", "Enter Tab", "- 가⏎  - ¦⏎"],
+  ["- 가⏎  - ¦나⏎  - 다⏎", "Shift+Tab", "- 가⏎- ¦나⏎  - 다⏎"],
+  ["- 가⏎  - ¦나⏎  - 다⏎", "Control+[", "- 가⏎- ¦나⏎  - 다⏎"],
   ["# 제¦목⏎본문⏎", "Shift+Alt+ArrowDown", "# 제목⏎⏎# ¦제목⏎본문⏎"],
   ["하나⏎¦⏎둘⏎", "Alt+ArrowUp Shift+Alt+ArrowDown Control+Shift+K", "하나⏎¦⏎둘⏎"],
   ["- [ ] 할 일¦⏎", "Control+Enter", "- [x] 할 일¦⏎"],
@@ -40,6 +45,27 @@ test("each key changes the one block and leaves the cursor at its letter", async
   expect((await editor.read()).failed).toBe(0);
 });
 
+test("Tab leaves the editor from text, and from a list right after Esc", async ({ editor }) => {
+  const content = editor.page.locator(".cm-content");
+  for (const [note, keys] of [
+    ["글¦⏎", "Tab"],
+    ["- 가⏎- 나¦⏎", "Escape Tab"],
+    ["- 가⏎  - 나¦⏎", "Escape Shift+Tab"],
+  ] as const) {
+    await editor.open("", { views: true });
+    await call(editor, "put", lines(note));
+    await expect(content).toBeFocused();
+    await press(editor, keys);
+    await expect(content, `${keys} in ${note}`).not.toBeFocused();
+    expect(await marked(editor)).toBe(note);
+  }
+  // In a list, too, the bubble of a link is a key away.
+  await editor.open("", { views: true });
+  await call(editor, "put", "- [이름¦](https://e.com)");
+  await press(editor, "Escape Tab");
+  await expect(editor.page.getByRole("button", { name: "열기" })).toBeFocused();
+});
+
 test("a key moves the block right after the Enter that ended a syllable, and not before", async ({ editor }) => {
   await editor.open("");
   await call(editor, "put", lines("하나⏎⏎둘¦⏎"));
@@ -55,7 +81,7 @@ test("no key changes a note that is only read", async ({ editor }) => {
   const note = lines("하나⏎⏎둘⏎이어서⏎");
   await editor.open(note, { readOnly: true });
   await editor.page.locator(".cm-line", { hasText: "이어서" }).click();
-  await press(editor, "Alt+ArrowUp Alt+ArrowDown Shift+Alt+ArrowDown Control+Shift+K Control+Enter");
+  await press(editor, "Alt+ArrowUp Alt+ArrowDown Shift+Alt+ArrowDown Control+Shift+K Control+Enter Control+]");
   expect((await editor.read()).text).toBe(note);
 });
 

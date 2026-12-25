@@ -42,7 +42,7 @@ function bare(line: string): string {
   while (to > from && isBlank(line[to - 1])) to--;
   return line.slice(from, to);
 }
-const bareLines = (text: string) => text.split("\n").map(bare).join("\n");
+export const bareLines = (text: string) => text.split("\n").map(bare).join("\n");
 
 /** The text of a `#` heading. */
 export function titleOf(line: string): string {
@@ -187,3 +187,30 @@ function listed(shape: Shape): Entry[] {
 
 /** Each list item and each other block in order: how deep it is, in which kind of list, and its own blocks. */
 export const entries = (text: string): Entry[] => listed(shape(text));
+
+/** No node has this name. */
+const HERE: Shape = ["here"];
+
+/**
+ * The entries of a text with others in the place of those of a block: `by` gets the one that begins on the
+ * line at `at` with all that is under it. Null when there is none.
+ */
+export function entriesWith(text: string, at: number, item: boolean, by: (own: Entry[]) => Entry[]): Entry[] | null {
+  let size = 0;
+  const marked = replaced(shape(text), at, item, (own) => {
+    size = listed(["Document", item ? ["BulletList", own] : own]).length;
+    return [item ? ["ListItem", HERE] : HERE, own];
+  });
+  if (!marked) return null;
+  const all = listed(marked);
+  const index = all.findIndex(([, , own]) => own.includes(JSON.stringify(HERE)));
+  all.splice(index, size + 1, ...by(all.slice(index + 1, index + 1 + size)));
+  return all;
+}
+
+/** Whether a text has these entries. */
+export const reads = (text: string, wanted: Entry[] | null) =>
+  !!wanted && JSON.stringify(entries(text)) === JSON.stringify(wanted);
+
+/** The entries of a block by itself. */
+export const entriesOf = (block: Shape): Entry[] => listed(["Document", block]);

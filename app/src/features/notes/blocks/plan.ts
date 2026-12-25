@@ -68,6 +68,8 @@ export function checked(
 ): Planned {
   const { doc } = state;
   const set = state.changes(changes);
+  // There would be no part to read again.
+  if (set.empty) return { refused: "still" };
   const after = set.apply(doc);
   const body = frontEnd(doc);
   if (frontEnd(after) !== (body && set.mapPos(body, -1))) return { refused: "frontMade" };

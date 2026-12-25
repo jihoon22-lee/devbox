@@ -17,7 +17,7 @@ export interface SeenBlock {
 const TO_SOURCE: ReadonlySet<Refusal> = new Set(["openFence", "sameLine", "many", "differs"]);
 
 /** The one block with all that is selected. Blank lines around it, and the line after three clicks, do not count. */
-function selected(state: EditorState): Unit | null | "unread" | "many" {
+export function selected(state: EditorState): Unit | null | "unread" | "many" {
   const { doc, selection } = state;
   const from = Math.min(...selection.ranges.map((range) => range.from));
   const to = Math.max(...selection.ranges.map((range) => range.to));
