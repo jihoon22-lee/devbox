@@ -545,6 +545,7 @@ fn the_version_check_puts_the_cli_folder_where_the_start_script_does() {
 fn a_plain_command_is_read_as_the_words_of_its_program() {
     for (command, words) in [
         ("codex", &["codex"][..]),
+        ("$HOME/bin/codex", &["~/bin/codex"]),
         ("codex '$x'", &["codex", "$x"]),
         ("codex a\\ b", &["codex", "a b"]),
         ("FOO=1 codex --search", &["codex", "--search"]),
@@ -577,7 +578,6 @@ fn a_command_the_shell_would_change_is_not_read() {
         "! codex",
         "codex # note",
         "codex\ntrue",
-        "$HOME/bin/codex",
         "codex \"`x`\"",
         "codex 'open",
         "env -i codex",

@@ -1,13 +1,19 @@
 //! The literal words of a conversation profile. Admission, the probe and the folder question
 //! must agree on which program is run and which words it receives.
 
-#[derive(Default)]
+use std::iter::Peekable;
+use std::path::Path;
+use std::str::CharIndices;
+
+#[derive(Clone, Default)]
 struct Word {
     text: String,
     assignment: bool,
     end: usize,
-    home: bool,
     variable: bool,
+    /// Offsets of real shell expansions. Quoted or escaped lookalikes do not count.
+    homes: Vec<usize>,
+    paths: Vec<usize>,
 }
 
 fn name(text: &str) -> bool {
@@ -15,8 +21,102 @@ fn name(text: &str) -> bool {
         && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Only one simple command. No operators, substitutions, globs or splitting. A quoted variable
-/// after a fixed path prefix can change the path, but cannot introduce another option.
+impl Word {
+    fn path_start(&self) -> bool {
+        match self.text.strip_prefix("PATH=") {
+            Some(path) => path.is_empty() || path.ends_with(':'),
+            None => self.text.is_empty() || self.text.ends_with('='),
+        }
+    }
+
+    fn home(&mut self) {
+        self.homes.push(self.text.len());
+        self.text.push('~');
+    }
+
+    fn expansion(&mut self, chars: &mut Peekable<CharIndices<'_>>, quoted: bool) -> Option<()> {
+        let braced = chars.next_if(|(_, c)| *c == '{').is_some();
+        let mut var = String::new();
+        while let Some((_, c)) = chars.next_if(|(_, c)| c.is_ascii_alphanumeric() || *c == '_') {
+            var.push(c);
+        }
+        if !name(&var) || braced && chars.next()?.1 != '}' {
+            return None;
+        }
+        match var.as_str() {
+            "HOME" if self.path_start() => self.home(),
+            "PATH" if self.text.starts_with("PATH=") && self.path_start() => {
+                self.paths.push(self.text.len());
+                self.text.push_str("$PATH");
+            }
+            // This cannot introduce a new option. Its path still needs one-time consent.
+            _ if quoted
+                && (self.text.contains('/') && !self.text.starts_with('-')
+                    || self.text.starts_with("--add-dir=")
+                    || self.text.starts_with("--settings=")) =>
+            {
+                self.variable = true;
+                self.text.push('$');
+                self.text.push_str(&var);
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
+    fn check_assignment(&self) -> Option<()> {
+        if self.variable || self.text.starts_with("PATH+=") {
+            return None;
+        }
+        // Bash expands later assignments using an earlier HOME. A relative or multi-entry
+        // value would turn an apparently absolute PATH into a folder-dependent lookup.
+        if let Some(home) = self.text.strip_prefix("HOME=") {
+            let under_home =
+                self.homes.contains(&"HOME=".len()) && (home == "~" || home.starts_with("~/"));
+            if home.contains(':') || !(home.starts_with('/') || under_home) {
+                return None;
+            }
+        }
+        if let Some(path) = self.text.strip_prefix("PATH=") {
+            let mut at = "PATH=".len();
+            for entry in path.split(':') {
+                let absolute = entry.starts_with('/')
+                    || self.homes.contains(&at) && (entry == "~" || entry.starts_with("~/"))
+                    || self.paths.contains(&at) && entry == "$PATH";
+                if !absolute {
+                    return None;
+                }
+                at += entry.len() + 1;
+            }
+        }
+        Some(())
+    }
+
+    fn program(&self) -> Option<&str> {
+        let text = self.text.as_str();
+        let relative = text.contains('/') && !text.starts_with('/') && !self.homes.contains(&0);
+        if self.variable
+            || relative
+            || text.starts_with('-')
+            || text.is_empty()
+            || text.contains('=')
+        {
+            return None;
+        }
+        text.rsplit('/').next().filter(|name| !name.is_empty())
+    }
+
+    fn expanded(mut self, home: Option<&Path>) -> Option<String> {
+        if let Some(home) = home {
+            for at in self.homes.into_iter().rev() {
+                self.text.replace_range(at..at + 1, home.to_str()?);
+            }
+        }
+        Some(self.text)
+    }
+}
+
+/// Only one simple command. No operators, substitutions, globs or splitting.
 fn split(command: &str) -> Option<Vec<Word>> {
     let mut words = Vec::new();
     let mut chars = command.char_indices().peekable();
@@ -48,37 +148,19 @@ fn split(command: &str) -> Option<Vec<Word>> {
                 quoted = true;
                 word.text.push(next);
             }
-            '$' if quote == Some('"')
-                && (word.text.contains('/') && !word.text.starts_with('-')
-                    || word.text.starts_with("--add-dir=")
-                    || word.text.starts_with("--settings=")) =>
-            {
-                let mut var = String::new();
-                while let Some((_, c)) =
-                    chars.next_if(|(_, c)| c.is_ascii_alphanumeric() || *c == '_')
-                {
-                    var.push(c);
-                }
-                if !name(&var) {
-                    return None;
-                }
-                word.variable = true;
-                word.text.push('$');
-                word.text.push_str(&var);
-            }
-            '$' | '`' => return None,
+            '$' => word.expansion(&mut chars, quote == Some('"'))?,
+            '`' => return None,
             _ if quote.is_some() => word.text.push(c),
             '\'' | '"' => {
                 quote = Some(c);
                 quoted = true;
             }
             '#' if first => return None,
-            '~' if first => {
-                if chars.peek()?.1 != '/' {
+            '~' if first || word.assignment && word.path_start() => {
+                if chars.peek().is_some_and(|(_, c)| !"/: \t".contains(*c)) {
                     return None;
                 }
-                word.home = true;
-                word.text.push(c);
+                word.home();
             }
             _ if ";&|<>(){}[]!*?\n".contains(c) => return None,
             _ => {
@@ -103,47 +185,59 @@ pub struct Invocation<'a> {
     pub unresolved: bool,
 }
 
-/// Read past leading assignments and optionless env. A wrapper with options may choose another
-/// folder or even a different program.
-pub fn invocation<'a>(command: &'a str, home: Option<&std::path::Path>) -> Option<Invocation<'a>> {
+/// Read past shell assignments, optionless env, exec, and nice with an optional adjustment.
+pub fn invocation<'a>(command: &'a str, home: Option<&Path>) -> Option<Invocation<'a>> {
     let mut words = split(command)?.into_iter().peekable();
-    while words
-        .next_if(|word| word.assignment && !word.variable)
-        .is_some()
-    {}
-    while words
-        .next_if(|word| matches!(word.text.as_str(), "env" | "/usr/bin/env" | "/bin/env"))
-        .is_some()
-    {
-        while words
-            .next_if(|word| {
-                !word.variable && !word.text.starts_with('-') && word.text.contains('=')
-            })
-            .is_some()
-        {}
-        if words.peek()?.text.starts_with('-') {
-            return None;
+    while let Some(word) = words.next_if(|word| word.assignment) {
+        word.check_assignment()?;
+    }
+    loop {
+        match words.peek()?.program()? {
+            "env" => {
+                words.next();
+                while let Some(word) =
+                    words.next_if(|word| !word.text.starts_with('-') && word.text.contains('='))
+                {
+                    word.check_assignment()?;
+                }
+            }
+            "exec" | "command" => {
+                words.next();
+            }
+            "nice" => {
+                words.next();
+                if words.next_if(|word| word.text == "-n").is_some() {
+                    words.next()?.text.parse::<i32>().ok()?;
+                }
+            }
+            _ => break,
         }
     }
     let program = words.peek()?;
-    if program.variable || program.text.is_empty() {
-        return None;
+    let mut end = program.end;
+    if program.program()? == "npx" {
+        // The package is part of the launch prefix, including for a settings-free probe.
+        let mut rest = words
+            .clone()
+            .skip(1)
+            .skip_while(|word| matches!(word.text.as_str(), "-y" | "--yes"));
+        let package = rest.next()?;
+        if !package.text.starts_with('@') {
+            package.program()?;
+        }
+        if package.variable || package.text.contains('=') {
+            return None;
+        }
+        end = package.end;
     }
-    let prefix = &command[..program.end];
     let mut unresolved = false;
     let mut result = Vec::new();
     for word in words {
         unresolved |= word.variable;
-        result.push(match (home, word.home) {
-            (Some(home), true) => home
-                .join(word.text[2..].trim_start_matches('/'))
-                .to_str()?
-                .to_owned(),
-            _ => word.text,
-        });
+        result.push(word.expanded(home)?);
     }
     Some(Invocation {
-        prefix,
+        prefix: &command[..end],
         words: result,
         unresolved,
     })

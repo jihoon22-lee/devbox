@@ -247,7 +247,6 @@ fn arguments_that_would_not_reach_the_tool_are_seen() {
         "claude --c\\d dir",
         "claude $ARGS",
         ". ~/.nvm/nvm.sh; exec claude",
-        "my-wrapper --x",
         "claude --x \"$(cat a; true)\" && true",
         "claude `a; b`",
         "claude --settings <(a | b)",
@@ -262,6 +261,7 @@ fn arguments_that_would_not_reach_the_tool_are_seen() {
     let reaching = [
         "claude",
         "env A=1 /opt/claude --x",
+        "my-wrapper --x",
         "claude --append-system-prompt 'a && b; c | d & e # f\ng'",
         "claude --append-system-prompt \"a && b; \\\"c | d & e # f\ng\"",
         "claude a\\&b a#b \\; \\# c",

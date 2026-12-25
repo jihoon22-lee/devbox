@@ -1,5 +1,7 @@
 //! Conversations with Claude Code, with a real daemon, real hosts and `fake-claude.py`.
 
+#[path = "chat_claude/profiles.rs"]
+mod profiles;
 mod support;
 
 use devbox_cli::client::Client;

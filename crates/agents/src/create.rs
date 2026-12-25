@@ -213,3 +213,74 @@ pub(crate) async fn agent_slugs(repo: &Path, worktree: bool) -> Result<HashSet<S
         })
         .collect())
 }
+
+#[test]
+fn ordinary_profiles_are_admitted_only_with_folder_independent_programs() {
+    use crate::profile::Hooks::{Claude, Codex};
+    let mut failed = Vec::new();
+    for (hooks, command, allowed) in [
+        (Claude, "claude", true),
+        (Claude, "/opt/bin/claude", true),
+        (Claude, "'/opt/my tools/claude'", true),
+        (Claude, "~/bin/claude", true),
+        (Claude, "$HOME/bin/claude", true),
+        (Claude, r#""${HOME}/my tools/claude""#, true),
+        (Claude, r#""$HOME"/bin/claude"#, true),
+        (Claude, "VAR=x claude", true),
+        (Claude, "env VAR=x claude", true),
+        (Claude, r#"env CLAUDE_CONFIG_DIR="$HOME/w" claude"#, true),
+        (Claude, "CLAUDE_CONFIG_DIR=${HOME}/w claude", true),
+        (Claude, "CLAUDE_CONFIG_DIR=~/w claude", true),
+        (Claude, "exec claude", true),
+        (Claude, "nice -n 5 claude", true),
+        (Claude, "npx -y @anthropic-ai/claude-code", true),
+        (Claude, "my-launcher --verbose", true),
+        (Claude, "PATH=/opt/bin:$PATH claude", true),
+        (Claude, r#"env PATH="$HOME/tools:${PATH}" claude"#, true),
+        (Claude, "PATH=~/bin:${HOME}/bin:/bin claude", true),
+        (Claude, "env PATH=/usr/bin:/bin claude", true),
+        (Codex, "codex -cweb_search=live", true),
+        (Codex, "codex -cfoo.cwd=here", true),
+        (Codex, "codex -Cdir", false),
+        (Claude, "claude -wdir", false),
+        (Claude, "PATH=local:/bin claude", false),
+        (Claude, "HOME=. PATH=$HOME/bin:/bin claude", false),
+        (Claude, "HOME=. PATH=~/bin claude", false),
+        (Claude, "PATH=/bin=$PATH claude", false),
+        (Claude, "env PATH=./bin:/opt/tools claude", false),
+        (Claude, "env 'PATH=/bin::/opt/bin' claude", false),
+        (Claude, "env PATH=:/bin claude", false),
+        (Claude, "PATH=/bin: claude", false),
+        (Claude, "PATH= claude", false),
+        (Claude, "PATH=/bin:$OTHER claude", false),
+        (Claude, "PATH=$PATH/bin claude", false),
+        (Claude, "PATH='$PATH' claude", false),
+        (Claude, r#"PATH="~/bin" claude"#, false),
+        (Claude, "PATH+=:./bin claude", false),
+        (Claude, "env PATH=/usr/bin env PATH=. claude", false),
+        (Claude, "env PATH=/bin nice -n 5 ./claude", false),
+        (Claude, "exec bin/claude", false),
+        (Claude, "./claude", false),
+        (Claude, "bin/claude", false),
+        (Claude, "'$HOME/bin/claude'", false),
+        (Claude, "env --chdir=other claude", false),
+        (Claude, "cd sub && claude", false),
+        (Claude, "nice -n 5 env -Csub claude", false),
+        (Claude, "npx --prefix other claude", false),
+        (Claude, "my-launcher --cwd other", false),
+        (Claude, "bash -c 'cd x && claude'", false),
+    ] {
+        let profile = ToolProfile {
+            id: "p".into(),
+            label: "p".into(),
+            command: command.into(),
+            hooks,
+            waiting_patterns: vec![],
+            prompt_arg: None,
+        };
+        if chat_admit(&profile, &ChosenSettings::default(), "hello").is_ok() != allowed {
+            failed.push((command, allowed));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}

@@ -447,7 +447,7 @@ mod tests {
                 "npx @anthropic-ai/claude-code --permission-prompt-tool x",
                 Some(&[PROMPTS]),
             ),
-            (Claude, "claude --settings \"$HOME/x.json\"", None),
+            (Claude, "claude --settings \"$HOME/x.json\"", Some(&[])),
             (Codex, "codex --sandbox x", Some(&["--sandbox"])),
             (Codex, "npx codex --sandbox x", Some(&["--sandbox"])),
             // The word may be the value of an option of the tool's.
