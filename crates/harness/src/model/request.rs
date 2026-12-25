@@ -135,6 +135,10 @@ pub struct ChatField {
     /// A value outside `options` may be typed.
     pub other: bool,
     pub secret: bool,
+    /// Of a text that is not secret: it may have several lines.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub multiline: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]

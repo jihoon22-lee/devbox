@@ -127,6 +127,10 @@ export class Stack {
   readonly opencodeHome = join(this.home, "opencode");
   /** The same with `agy`, of the profile "Antigravity Fake". */
   readonly antigravityHome = join(this.home, "antigravity");
+  /** The script `pi` of the profile "Pi Fake", which is also its `PI_CODING_AGENT_DIR`. */
+  readonly piHome = join(this.home, "pi");
+  /** The same with `omp`, of the profile "Omp Fake". */
+  readonly ompHome = join(this.home, "omp");
   private readonly web: ReturnType<typeof endpoints>;
   private readonly workerCache?: ViteCache;
   private ownCache?: ViteCache;
@@ -212,16 +216,25 @@ export class Stack {
       };
       const codex = fake("codex");
       const claude = fake("claude");
-      const acp = quoted(resolve("../crates/harness/fixtures/acp/fake-acp.py"));
-      const script = (program: string, as: string, folder: string) => {
+      const script = (folder: string, program: string, lines: string) => {
         mkdirSync(folder);
         const path = join(fakeBin, program);
-        const call = `exec python3 -B ${acp} --as ${as} --dir ${quoted(folder)} "$@"`;
-        writeFileSync(path, `#!/bin/sh\n${call}\n`, { mode: 0o700 });
+        writeFileSync(path, `#!/bin/sh\n${lines} "$@"\n`, { mode: 0o700 });
         return quoted(path);
       };
-      const opencode = script("opencode", "opencode", this.opencodeHome);
-      const antigravity = script("agy", "antigravity", this.antigravityHome);
+      const acp = (folder: string, program: string, as: string) => {
+        const fake = quoted(resolve("../crates/harness/fixtures/acp/fake-acp.py"));
+        return script(folder, program, `exec python3 -B ${fake} --as ${as} --dir ${quoted(folder)}`);
+      };
+      const opencode = acp(this.opencodeHome, "opencode", "opencode");
+      const antigravity = acp(this.antigravityHome, "agy", "antigravity");
+      // Both read the same variable: each script sets its own.
+      const rpc = (folder: string, program: string) => {
+        const fake = quoted(resolve(`../crates/harness/fixtures/${program}/fake-${program}.py`));
+        return script(folder, program, `export PI_CODING_AGENT_DIR=${quoted(folder)}\nexec python3 -B ${fake}`);
+      };
+      const pi = rpc(this.piHome, "pi");
+      const omp = rpc(this.ompHome, "omp");
       writeFileSync(
         join(config, "config.toml"),
         `[[agents.profiles]]\nid="fake"\nlabel="Fake"\ncommand=${JSON.stringify(command)}\nhooks="claude"\n` +
@@ -229,7 +242,9 @@ export class Stack {
           `[[agents.profiles]]\nid="codex-fake"\nlabel="Codex Fake"\ncommand=${JSON.stringify(codex)}\nhooks="codex"\n` +
           `[[agents.profiles]]\nid="claude-fake"\nlabel="Claude Fake"\ncommand=${JSON.stringify(claude)}\nhooks="claude"\n` +
           `[[agents.profiles]]\nid="opencode-fake"\nlabel="OpenCode Fake"\ncommand=${JSON.stringify(opencode)}\nhooks="opencode"\n` +
-          `[[agents.profiles]]\nid="antigravity-fake"\nlabel="Antigravity Fake"\ncommand=${JSON.stringify(antigravity)}\nhooks="antigravity"\n`,
+          `[[agents.profiles]]\nid="antigravity-fake"\nlabel="Antigravity Fake"\ncommand=${JSON.stringify(antigravity)}\nhooks="antigravity"\n` +
+          `[[agents.profiles]]\nid="pi-fake"\nlabel="Pi Fake"\ncommand=${JSON.stringify(pi)}\nhooks="pi"\n` +
+          `[[agents.profiles]]\nid="omp-fake"\nlabel="Omp Fake"\ncommand=${JSON.stringify(omp)}\nhooks="omp"\n`,
       );
       if (options.runtime) this.runtime = new RuntimeResources(this.instance, this.env);
     } catch (error) {

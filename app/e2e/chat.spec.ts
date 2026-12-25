@@ -249,7 +249,7 @@ for (const tool of CHAT_TOOLS) {
     const second = "run: touch b.txt; for i in $(seq 100); do [ -e go ] && break; sleep 0.1; done";
     const id = await begin(stack, tool, folder, "one", first);
     const cards = (window: Page) => log(window).locator("[data-request]");
-    const allow = (window: Page) => log(window).getByRole("button", { name: "이번만 허용", exact: true });
+    const allow = (window: Page) => log(window).getByRole("button", { name: tool.card.allow, exact: true });
     const received = () => tool.received(stack, folder);
 
     const popup = await step("the same card in two windows", async () => {
@@ -266,10 +266,10 @@ for (const tool of CHAT_TOOLS) {
       await send(page, second);
       await expect(queue(page)).toContainText("touch b.txt");
       await allow(popup).focus();
-      const pressed = await pressTooSoon(popup, "이번만 허용");
+      const pressed = await pressTooSoon(popup, tool.card.allow);
       await tool.refuse(page);
       const buttons = await pressed();
-      expect(buttons).toContain("이번만 허용");
+      expect(buttons).toContain(tool.card.allow);
       await expect(allow(popup)).toBeVisible();
       expect(answers(received())).toBe(1);
       expect(existsSync(join(folder, "b.txt"))).toBe(false);
@@ -281,7 +281,7 @@ for (const tool of CHAT_TOOLS) {
       await expect.poll(() => existsSync(join(folder, "b.txt"))).toBe(true);
       expect(answers(received())).toBe(2);
       expect(existsSync(join(folder, "a.txt"))).toBe(false);
-      await expect(cards(page).last()).toContainText("허용함");
+      await expect(cards(page).last()).toContainText(tool.card.allowed);
     });
 
     const bell = page.getByRole("button", { name: /^알림 \d+개$/ });
@@ -304,7 +304,7 @@ for (const tool of CHAT_TOOLS) {
       await expect(
         log(page)
           .getByRole("article")
-          .filter({ has: page.getByRole("group", { name: /색/ }) }),
+          .filter({ has: page.getByRole("group", { name: tool.card.question }) }),
       ).toBeFocused();
       await page.keyboard.press("Tab");
       await page.keyboard.press("Space");

@@ -394,6 +394,7 @@ impl Form {
             _ => {
                 field.kind = FieldKind::Text;
                 field.secret = kind == Kind::Password;
+                field.multiline = kind == Kind::Area;
                 // It goes back as it is, so it has to be all visible.
                 self.hidden |= value.as_ref().is_some_and(|v| visible(v) != *v);
                 field.preset = value.into_iter().collect();

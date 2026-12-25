@@ -5,6 +5,7 @@ import { RpcProvider } from "../../../rpc/RpcProvider";
 import buttonStyles from "../../../ui/Button.module.css";
 import { PaneContext } from "../../../workbench/pane";
 import { ProjectWire } from "../../projects/test-wire";
+import { usePreferences } from "../../settings/preferences";
 import { useDrafts } from "../detail/drafts";
 import { chatTask, conversation } from "../test-fixtures";
 import { ChatTab } from "./ChatTab";
@@ -12,6 +13,7 @@ import { fakeLayout } from "./test-layout";
 import { sizedList } from "./testing";
 
 let now = 1000;
+let place: ReturnType<typeof fakeLayout>;
 /** `ms` after the frame that shows what has just been drawn: a card counts from there. */
 const later = async (ms: number) => {
   await act(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done, 1))));
@@ -20,9 +22,10 @@ const later = async (ms: number) => {
 beforeEach(() => {
   now = 1000;
   vi.spyOn(performance, "now").mockImplementation(() => now);
-  fakeLayout();
+  place = fakeLayout();
   sizedList({ width: 800, height: 600, row: 100 });
   useDrafts.setState({ text: {}, revisions: {} });
+  usePreferences.setState({ enterSends: false });
   localStorage.clear();
 });
 afterEach(() => {
@@ -103,6 +106,73 @@ test("an_enter_in_a_field_sends_nothing", async () => {
   expect(chat.sent()).toHaveLength(1);
   expect(chat.sent()[0]).toMatchObject({
     params: { request: "r1", shown: "s1", answer: { type: "fields", fields: [{ name: "이름", values: ["한글"] }] } },
+  });
+});
+
+describe("a field of several lines", () => {
+  const lines = (over: Partial<ChatField> = {}) =>
+    question([field("memo", { label: "메모", multiline: true, ...over })]);
+  const box = () => screen.getByLabelText<HTMLTextAreaElement>(/^메모/);
+  const write = (value: string) => fireEvent.change(box(), { target: { value } });
+  const press = (over: object = {}) => act(async () => fireEvent.keyDown(box(), { key: "Enter", ...over }));
+
+  test("keeps its lines, from the tool and back", async () => {
+    const chat = await mount([lines({ preset: ["첫 줄\n둘째 줄"] })]);
+    expect(box().tagName).toBe("TEXTAREA");
+    expect(box()).toHaveValue("첫 줄\n둘째 줄");
+    write("첫 줄\n둘째 줄\n셋째 줄");
+    await act(async () => fireEvent.click(send()));
+    expect(chat.sent()[0]).toMatchObject({
+      params: { answer: { fields: [{ name: "memo", values: ["첫 줄\n둘째 줄\n셋째 줄"] }] } },
+    });
+  });
+
+  test("Enter breaks the line, also where it sends an instruction, and Ctrl+Enter sends", async () => {
+    usePreferences.setState({ enterSends: true });
+    const chat = await mount([lines()]);
+    write("한 줄");
+    // The browser puts the line in: nothing keeps it from that.
+    expect(fireEvent.keyDown(box(), { key: "Enter" })).toBe(true);
+    fireEvent.keyUp(box(), { key: "Enter" });
+    expect(chat.sent()).toHaveLength(0);
+    await press({ ctrlKey: true });
+    expect(chat.sent()).toHaveLength(1);
+    expect(screen.getByText("Enter 줄바꿈, Ctrl+Enter 답 보내기")).toBeVisible();
+  });
+
+  test("Ctrl+Enter in the middle of a syllable sends it whole", async () => {
+    const chat = await mount([lines()]);
+    fireEvent.compositionStart(box());
+    write("한");
+    await press({ ctrlKey: true, isComposing: true, keyCode: 229 });
+    expect(chat.sent()).toHaveLength(0);
+    write("한글");
+    fireEvent.compositionEnd(box());
+    await waitFor(() => expect(chat.sent()).toHaveLength(1));
+    expect(chat.sent()[0]).toMatchObject({ params: { answer: { fields: [{ values: ["한글"] }] } } });
+  });
+
+  test("Ctrl+Enter sends nothing that the button would not", async () => {
+    // Its own name: what was written in "memo" is kept.
+    const chat = await mount([lines({ name: "must", required: true })]);
+    expect(box()).toHaveValue("");
+    await press({ ctrlKey: true });
+    fireEvent.keyUp(box(), { key: "Enter" });
+    expect(chat.sent()).toHaveLength(0);
+    write("답");
+    // Too soon after the button has moved.
+    place.y += 40;
+    await press({ ctrlKey: true });
+    fireEvent.keyUp(box(), { key: "Enter" });
+    expect(chat.sent()).toHaveLength(0);
+    await later(600);
+    await press({ ctrlKey: true });
+    expect(chat.sent()).toHaveLength(1);
+  });
+
+  test("a secret one stays hidden", async () => {
+    await mount([lines({ secret: true })]);
+    expect(box()).toHaveAttribute("type", "password");
   });
 });
 

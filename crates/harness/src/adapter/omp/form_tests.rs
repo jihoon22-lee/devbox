@@ -40,7 +40,7 @@ fn read(card: &ChatRequest) -> (&str, &[ChatField]) {
     }
 }
 
-/// `name: Kind "label" [value label, …] =preset other secret`
+/// `name: Kind "label" [value label, …] =preset other secret lines`
 fn field(field: &ChatField) -> String {
     let mut line = format!("{}: {:?} {:?}", field.name, field.kind, field.label);
     let options: Vec<String> = field
@@ -59,6 +59,9 @@ fn field(field: &ChatField) -> String {
     }
     if field.secret {
         line += " secret";
+    }
+    if field.multiline {
+        line += " lines";
     }
     assert!(!field.required);
     line
@@ -139,7 +142,7 @@ fn html_becomes_fields() {
         (
             "<label>T <textarea name=t>\n<b>x</b> &amp; y\n</textarea></label>",
             "",
-            &["t: Text \"T\" =<b>x</b> & y\n"],
+            &["t: Text \"T\" =<b>x</b> & y\n lines"],
         ),
         (
             "<p>Q</p><script>w(\"<input name=evil>\")</script><!-- <input name=c> --><button>Go</button><input type=hidden name=h value=1><input name=a>",
@@ -407,7 +410,7 @@ fn each_form_is_read_as_recorded() {
         "db: One \"Database\" [sqlite \"SQLite\", redis \"Redis\"] =sqlite other",
         "extra: Many \"Extras\" [logs \"Logs\", metrics \"Metrics\"] other",
         "days: Number \"Days\" =30",
-        "note: Text \"Note\"",
+        "note: Text \"Note\" lines",
     ];
     let recorded_answer = |name: &str, line| (line, recorded(name, line));
     let cancelled = |name: &str, line: usize, asked: usize| {

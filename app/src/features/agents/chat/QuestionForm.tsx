@@ -1,5 +1,8 @@
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
 import type { ChatField } from "../../../rpc/gen/rpc";
+import { TextArea } from "../../../ui";
+import { keysText } from "../detail/composeKey";
+import { useComposeKeys } from "../detail/useComposeKeys";
 import { type FieldValues, firstValues, missing } from "./answer";
 import c from "./Card.module.css";
 import { CardButton } from "./CardButton";
@@ -18,6 +21,12 @@ const choosing = (field: ChatField) => field.kind === "one" || field.kind === "m
 function choices(field: ChatField) {
   const more = field.other ? field.preset.filter((value) => !field.options.some((o) => o.value === value)) : [];
   return [...field.options, ...more.map((value) => ({ value, label: value, description: undefined }))];
+}
+
+/** Enter breaks the line here, also for who sends instructions with it: a card is not sent off by habit. */
+function Lines({ id, onSend, ...props }: ComponentProps<typeof TextArea> & { id: string; onSend(): void }) {
+  const { field } = useComposeKeys(id, onSend, () => false);
+  return <TextArea {...props} {...field} id={id} aria-describedby={`${id}keys`} maxRows={8} />;
 }
 
 /**
@@ -72,6 +81,9 @@ export function QuestionForm({
   const lacking = fields.find((field) => field.name === missing(fields, values));
   const said = useRef(lacking);
   if (lacking) said.current = lacking;
+  const answers = useRef<HTMLDivElement>(null);
+  // By a click, so that a key sends nothing that the button would not.
+  const pressSend = () => answers.current?.querySelector<HTMLElement>('[data-allow="send"]')?.click();
 
   return (
     <div className={c.question}>
@@ -79,6 +91,13 @@ export function QuestionForm({
         const label = field.label || field.name;
         const wrong = invalid === field.name || undefined;
         const required = field.required && <span className={s.note}>필수</span>;
+        const lines = field.multiline && !field.secret;
+        const input = {
+          "aria-required": field.required || undefined,
+          "aria-invalid": wrong,
+          value: picked(field)[0] ?? "",
+          onChange: (event: { target: { value: string } }) => set(field, [event.target.value]),
+        };
         return (
           <div key={field.name}>
             {choosing(field) ? (
@@ -125,17 +144,23 @@ export function QuestionForm({
                 {label}
                 {/* The field says it itself. */}
                 {required && <span aria-hidden>{required}</span>}
-                <input
-                  aria-required={field.required || undefined}
-                  // A number input drops what it cannot read and changes under the wheel.
-                  type={field.secret ? "password" : field.kind === "number" ? "text" : field.kind}
-                  inputMode={field.kind === "number" ? "decimal" : undefined}
-                  autoComplete="off"
-                  aria-invalid={wrong}
-                  value={picked(field)[0] ?? ""}
-                  onChange={(event) => set(field, [event.target.value])}
-                />
+                {lines ? (
+                  <Lines {...input} id={`${id}${index}`} onSend={pressSend} />
+                ) : (
+                  <input
+                    {...input}
+                    // A number input drops what it cannot read and changes under the wheel.
+                    type={field.secret ? "password" : field.kind === "number" ? "text" : field.kind}
+                    inputMode={field.kind === "number" ? "decimal" : undefined}
+                    autoComplete="off"
+                  />
+                )}
               </label>
+            )}
+            {lines && (
+              <p id={`${id}${index}keys`} className={s.note}>
+                {keysText(false, "답 보내기")}
+              </p>
             )}
             {wrong && <p className={s.note}>이 칸의 답이 맞지 않습니다.</p>}
           </div>
@@ -147,7 +172,7 @@ export function QuestionForm({
           {said.current.label || said.current.name} 칸을 채우세요.
         </p>
       )}
-      <div className={c.answers}>
+      <div ref={answers} className={c.answers}>
         <CardButton
           key={buttonKey}
           off={disabled || !!lacking}

@@ -10,14 +10,21 @@ export interface ComposeFieldProps {
   onCompositionEnd(event: CompositionEvent<HTMLTextAreaElement>): void;
 }
 
-/** `composeKeys` for a `<textarea>`. A change of `target` drops what was pressed or waiting for the old one. */
-export function useComposeKeys(target: string, send: () => void): { field: ComposeFieldProps; submit(): void } {
+/**
+ * `composeKeys` for a `<textarea>`. A change of `target` drops what was pressed or waiting for the old one.
+ * `enterSends`: for a box in which Enter does not do what the user has set for instructions.
+ */
+export function useComposeKeys(
+  target: string,
+  send: () => void,
+  enterSends = () => usePreferences.getState().enterSends,
+): { field: ComposeFieldProps; submit(): void } {
   // A send that waited runs as the screen is then, not as it was at the press.
   const latest = useRef(send);
   latest.current = send;
   const [keys] = useState(() =>
     composeKeys({
-      enterSends: () => usePreferences.getState().enterSends,
+      enterSends,
       send: () => latest.current(),
     }),
   );

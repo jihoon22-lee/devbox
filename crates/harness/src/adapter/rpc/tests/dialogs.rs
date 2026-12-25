@@ -127,6 +127,7 @@ fn each_dialog_is_drawn_and_answered() {
     };
     let filled = ChatField {
         preset: vec!["prefill".into()],
+        multiline: true,
         ..field("답", FieldKind::Text)
     };
     let refuse = vec![ChatChoice::Refuse];
@@ -390,7 +391,9 @@ fn a_secret_field_is_secret() {
     for method in ["input", "editor"] {
         let line = json!({"type": "extension_ui_request", "id": "u1", "method": method,
             "title": "Key", "secret": true});
-        assert!(fields_of(line).1[0].secret, "{method}");
+        let field = &fields_of(line).1[0];
+        // What hides a text has one line.
+        assert!(field.secret && !field.multiline, "{method}");
     }
     let line = json!({"type": "extension_ui_request", "id": "u1", "method": "input",
         "title": "Name"});

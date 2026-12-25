@@ -195,6 +195,7 @@ pub fn card(asked: &Asked) -> Option<Card> {
             let filled = ChatField {
                 // Goes back to the tool as it is, like the value of an option.
                 preset: asked.prefill.iter().cloned().collect(),
+                multiline: !asked.secret,
                 ..field("답", FieldKind::Text)
             };
             (lines(&[title]), vec![filled])

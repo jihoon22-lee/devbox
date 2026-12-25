@@ -70,6 +70,21 @@ const OWN: Record<string, Partial<ToolText>> = {
         command: "프로필의 명령에 적힌 대로 묻지 않고 실행합니다.",
       }),
   },
+  pi: {
+    steer: "도는 도구가 끝나면 이 지시를 보탭니다.",
+    history: false,
+    asConfigured: () => "Pi에는 실행 전에 묻는 방식이 없습니다. 이 PC의 파일과 네트워크를 묻지 않고 씁니다.",
+  },
+  omp: {
+    steer: "바로 보탭니다. 도는 명령은 멈추지 않고 배경에서 이어집니다.",
+    history: false,
+    asConfigured: ({ reported: { permission } }) => {
+      // Not told yet.
+      if (!permission) return undefined;
+      if (!permission.value) return "이 폴더의 omp 설정이나 프로필의 명령에 따라 묻지 않고 실행할 수 있습니다.";
+      return permission.value === "yolo" ? "omp 설정대로 묻지 않고 실행합니다." : undefined;
+    },
+  },
 };
 
 /** Of a tool the user registered, whose permissions nobody can name. */

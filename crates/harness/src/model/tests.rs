@@ -317,6 +317,16 @@ fn requests_and_answers_come_back() {
             "options": [{"value": "v", "label": "l", "description": "d"}], "preset": ["v"],
             "required": true, "other": true, "secret": true}]}),
     );
+    // Said only where it is so: a card without one is named by what it always was.
+    let lines = ChatField {
+        multiline: true,
+        ..field("n", FieldKind::Text)
+    };
+    wire(
+        lines,
+        json!({"name": "n", "label": "n", "kind": "text", "options": [], "preset": [],
+            "required": false, "other": false, "secret": false, "multiline": true}),
+    );
 }
 
 #[test]
