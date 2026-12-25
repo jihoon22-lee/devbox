@@ -328,8 +328,11 @@ class Model:
             self.done(call, "User has approved your plan.", told, permission_decision=BY_USER)
         self.message(turn, {"type": "text"}, ["done" if answer else "not done"])
 
-    def do_slow(self, turn, seconds):
-        self.message(turn, {"type": "text"}, (f"chunk{n} " for n in range(int(float(seconds) * 10))), 0.1)
+    def do_slow(self, turn, given):
+        """`slow: <seconds> [<file>]`: until the file is there, after so many seconds at the latest."""
+        seconds, _, file = given.partition(" ")
+        chunks = (f"chunk{n} " for n in range(int(float(seconds) * 10)) if not (file and os.path.exists(file)))
+        self.message(turn, {"type": "text"}, chunks, 0.1)
 
     def do_fail(self, turn, code):
         code = int(code)

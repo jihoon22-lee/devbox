@@ -150,6 +150,9 @@ enum Pending {
         /// The requests closed since this was written.
         #[serde(default)]
         closed: Vec<String>,
+        /// A line was too long while the one before waited for its answer.
+        #[serde(default)]
+        again: bool,
     },
     /// The `interrupt` before closing.
     Stop,
@@ -404,7 +407,7 @@ impl Session {
                 }
                 self.ask_if_unsure(step);
             }
-            Some(Pending::Gap { closed }) => {
+            Some(Pending::Gap { closed, .. }) => {
                 let listed = answer.pending_permission_requests.as_deref();
                 self.gap_answered(step, &closed, listed, reply);
             }
@@ -529,11 +532,11 @@ impl Adapter for Session {
                 self.fail(&mut step, OpenFailure::Tool { message });
             }
             Input::Wake => self.waited(&mut step),
+            Input::Lost => self.ask_what_is_so(&mut step, false),
             // The dropped line may have been the end of a turn.
-            Input::Lost
-            | Input::TooLong {
+            Input::TooLong {
                 stream: Stream::Out,
-            } => self.ask_what_is_so(&mut step),
+            } => self.ask_what_is_so(&mut step, true),
             Input::TooLong {
                 stream: Stream::Err,
             } => {}

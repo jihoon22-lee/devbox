@@ -309,6 +309,34 @@ fn a_command_that_is_not_plain_is_asked_about() {
     );
 }
 
+/// It may hold a key: of a long one the question, and what is stored of the answer, has the start.
+#[test]
+fn a_long_value_in_the_command_is_cut() {
+    let (_keep, root) = root();
+    fs::create_dir_all(root.join("w")).expect("folder");
+    let shown = |command: &str| {
+        let trust = look(&root, "w", command).expect("readable");
+        assert!(!trust.without, "{command}");
+        let [shown] = &listed(&root, &trust)[..] else {
+            panic!("{command}");
+        };
+        shown.clone()
+    };
+    let start = format!("'{{\"{}\"", "가".repeat(76));
+    assert_eq!(start.chars().count(), 80);
+    for option in ["--settings ", "--settings=", "--mcp-config  "] {
+        let whole = shown(&format!("claude {option}{start}"));
+        assert_eq!(whole, format!("w/{option}{start}"));
+        let cut = |key: &str| shown(&format!("claude {option}{start}: \"{key}\"}}'"));
+        let one = cut("key-1");
+        assert!(one.starts_with(&format!("w/{option}{start}…")), "{one}");
+        assert!(!one.contains("key"), "{one}");
+        // Another value is another question.
+        assert_eq!(one, cut("key-1"));
+        assert_ne!(one, cut("key-2"));
+    }
+}
+
 #[test]
 fn a_line_separator_in_a_path_is_not_plain() {
     for separator in ['\u{2028}', '\u{2029}'] {

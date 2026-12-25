@@ -5,6 +5,7 @@
 
 use crate::adapter::Place;
 use crate::adapter::checkout::{Seen, seen};
+use crate::model::text::sha256_hex;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -20,6 +21,9 @@ const OPTIONS: [&str; 5] = [
     AGENTS,
     ADD_DIR,
 ];
+
+/// Characters of a value that are shown.
+const MAX_SHOWN: usize = 80;
 
 #[derive(Default)]
 pub(super) struct Named {
@@ -45,7 +49,7 @@ pub(super) fn named(place: &Place<'_>) -> io::Result<Named> {
                     continue;
                 }
                 named.any |= option != ADD_DIR;
-                named.there.push(place.folder.join(written));
+                named.there.push(place.folder.join(cut(option, written)));
             }
         }
         return Ok(named);
@@ -80,6 +84,19 @@ pub(super) fn named(place: &Place<'_>) -> io::Result<Named> {
         }
     }
     Ok(named)
+}
+
+/// The option and the start of what is written after it, which may hold a key and is shown and
+/// stored. The hash is of all of it: another text is another question.
+fn cut(option: &str, written: &str) -> String {
+    let after = &written[option.len()..];
+    let value = after.trim_start_matches(|c: char| c.is_whitespace() || c == '=');
+    let Some((end, _)) = value.char_indices().nth(MAX_SHOWN) else {
+        return written.to_owned();
+    };
+    let start = &written[..written.len() - value.len() + end];
+    let hash = sha256_hex(written.as_bytes());
+    format!("{start}… ({})", &hash[..16])
 }
 
 /// Whether the agents themselves follow, in quotes: without them the shell would take the text

@@ -88,8 +88,9 @@ async fn an_approval_is_answered_from_another_window() {
 async fn a_claude_conversation_survives_a_daemon_restart() {
     let mut claude = Claude::launched(json!({}));
     let client = claude.chat.daemon.client().await;
-    // A folder without Git, and no project was ever added.
-    let id = start(&client, claude.request("slow: 10")).await;
+    // A folder without Git, and no project was ever added. The answer goes on until there is `go`.
+    let asked = "slow: 120 go";
+    let id = start(&client, claude.request(asked)).await;
     turn_open(&claude.chat).await;
     let (hosts, tools) = (claude.chat.hosts(), claude.tools());
     assert_eq!((hosts.len(), tools.len()), (1, 1));
@@ -98,12 +99,19 @@ async fn a_claude_conversation_survives_a_daemon_restart() {
     assert!(!claude.history().contains("chunk"), "the turn was over");
     claude.chat.relaunch();
     let client = claude.chat.daemon.client().await;
+    std::fs::write(claude.chat.folder.join("go"), "").expect("go");
     let task = state(&client, &id, "idle").await;
     assert_eq!((claude.chat.hosts(), claude.tools()), (hosts, tools));
     assert_eq!((claude.starts().len(), claude.told().len()), (1, 1));
     assert_eq!(task["attention"]["seq"], 1, "{task}");
-    let answer: String = (0..100).map(|at| format!("chunk{at} ")).collect();
-    assert_eq!(said(&client, &id).await, exchange("slow: 10", &answer));
+    let said = said(&client, &id).await;
+    let chunks = said.iter().map(|(_, text)| text.matches("chunk").count());
+    let answer: String = (0..chunks.sum()).map(|at| format!("chunk{at} ")).collect();
+    assert_eq!(said, exchange(asked, &answer));
+    assert!(
+        claude.history().contains(&format!("\"{answer}\"")),
+        "all of it"
+    );
 }
 
 #[tokio::test]

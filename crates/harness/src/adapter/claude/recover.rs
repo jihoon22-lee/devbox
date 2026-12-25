@@ -4,38 +4,56 @@
 use super::turn::{GivenKind, GivenState};
 use super::{Pending, Session, wire, work};
 use crate::adapter::{Event, ProcessStep, Step, TurnBy, TurnEnd, WriteKind};
+use crate::model::SettingKey;
 use serde_json::json;
 
 impl Session {
     /// Lines are missing: asks the tool what is so now. Settles nothing before the answer.
-    pub(super) fn ask_what_is_so(&mut self, step: &mut Step) {
+    /// `too_long`: one line, and it may be the very answer. Asked for again and again it would
+    /// never end, so after the second such line in a row only `gap` stays.
+    pub(super) fn ask_what_is_so(&mut self, step: &mut Step, too_long: bool) {
         if !self.is_open() || self.0.left.is_some() || self.0.asked_to_end {
             return;
         }
         self.0.gap = true;
         // The lines that told the mode from before a plan may be the missing ones.
         self.0.before_plan = None;
-        self.question(step);
+        match self.asked_again().filter(|_| too_long) {
+            Some(true) => self.forget_asked(),
+            waited => self.question(step, waited.is_some()),
+        }
         self.set_again(step);
     }
 
     /// The tool's list of waiting requests opens a card that was closed while it still waited.
     pub(super) fn ask_about_requests(&mut self, step: &mut Step) {
         if self.is_open() && self.0.left.is_none() && !self.0.asked_to_end {
-            self.question(step);
+            self.question(step, self.asked_again() == Some(true));
         }
     }
 
-    fn question(&mut self, step: &mut Step) {
-        // Their answers may have been in the gap, and then they would never be asked again.
-        (self.0.pending).retain(|_, p| {
-            !matches!(
-                p,
-                Pending::Context(_) | Pending::Work(_) | Pending::Gap { .. }
-            )
-        });
+    /// The `again` of the question that waits for its answer.
+    fn asked_again(&self) -> Option<bool> {
+        self.0.pending.values().find_map(|pending| match pending {
+            Pending::Gap { again, .. } => Some(*again),
+            _ => None,
+        })
+    }
+
+    /// Their answers may have been in the gap, and then they would never be asked again.
+    fn forget_asked(&mut self) {
+        let asked = |p: &Pending| matches!(p, Pending::Context(_) | Pending::Work(_));
+        self.0.pending.retain(|_, pending| !asked(pending));
+    }
+
+    fn question(&mut self, step: &mut Step, again: bool) {
+        self.forget_asked();
+        (self.0.pending).retain(|_, pending| !matches!(pending, Pending::Gap { .. }));
         let request = json!({"subtype": "initialize", "hooks": null});
-        let pending = Pending::Gap { closed: Vec::new() };
+        let pending = Pending::Gap {
+            closed: Vec::new(),
+            again,
+        };
         let kind = WriteKind::Protocol {
             again: String::new(),
         };
@@ -45,14 +63,14 @@ impl Session {
     /// Asks again while only background work may be running and the turn may be over.
     pub(super) fn ask_if_unsure(&mut self, step: &mut Step) {
         if self.0.unsure && !self.0.asked_to_end {
-            self.question(step);
+            self.question(step, self.asked_again() == Some(true));
         }
     }
 
     /// A request closed after a question was written is not opened by its answer.
     pub(super) fn closed_request(&mut self, wire: &str) {
         for pending in self.0.pending.values_mut() {
-            if let Pending::Gap { closed } = pending {
+            if let Pending::Gap { closed, .. } = pending {
                 closed.push(wire.to_owned());
             }
         }
@@ -104,6 +122,12 @@ impl Session {
 
     fn settle(&mut self, step: &mut Step, answer: &wire::Initialized) {
         self.0.crons = work::crons(answer.work_in_flight.as_ref());
+        // A lost line may have told it, such as the one after an approved plan. A change that
+        // waits is told by its own answer.
+        let mut waiting = self.0.pending.values().filter_map(Pending::sets);
+        if !waiting.any(|key| key == SettingKey::Permission) {
+            self.tell_changed(step, None, answer.current_permission_mode.clone());
+        }
         if answer.session_state.as_deref() == Some("idle") {
             return self.settle_idle(step);
         }

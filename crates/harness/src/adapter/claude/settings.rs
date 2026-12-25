@@ -162,7 +162,12 @@ impl Session {
     }
 
     /// The values that differ from what was last told.
-    fn tell_changed(&mut self, step: &mut Step, model: Option<String>, mode: Option<String>) {
+    pub(super) fn tell_changed(
+        &mut self,
+        step: &mut Step,
+        model: Option<String>,
+        mode: Option<String>,
+    ) {
         let model = model.filter(|model| self.0.model.as_ref() != Some(model));
         let mode = mode.filter(|mode| self.0.mode.as_ref() != Some(mode));
         if model.is_none() && mode.is_none() {

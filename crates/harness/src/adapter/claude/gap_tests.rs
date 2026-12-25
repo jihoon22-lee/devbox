@@ -86,6 +86,80 @@ fn leaving_after_a_gap_returns_nothing_that_was_in_line() {
     }
 }
 
+/// The lost line may be the one that told that the plan is over and the tool goes on in another mode.
+#[test]
+fn the_answer_after_a_gap_tells_the_permission() {
+    let reported = |mode: &str| {
+        Event::Reported(ReportedSettings {
+            permission: Some(ReportedPermission {
+                value: Some(mode.into()),
+                detail: mode.into(),
+            }),
+            ..ReportedSettings::default()
+        })
+    };
+    let chose = Event::Chose {
+        key: SettingKey::Permission,
+        value: Some("default".into()),
+    };
+    let over = [reported("default"), chose, ended("g1-t2", TurnEnd::Quiet)];
+    check("e5_plan", &losing(&[52]), &[(52, over.to_vec())]);
+
+    let answered = |drive: &mut Drive, mode: &str| {
+        drive.input(Input::Lost);
+        let mut line = what_is_so(&last(drive, "initialize"), "idle", 0, &[]);
+        line["response"]["response"]["current_permission_mode"] = json!(mode);
+        drive.line(&line).events
+    };
+    let mut drive = opened_without_asking();
+    assert_eq!(answered(&mut drive, "plan"), [reported("plan")]);
+    assert_eq!(answered(&mut drive, "plan"), []);
+    // The answer to the change that waits tells it.
+    drive.command(Command::Set {
+        key: SettingKey::Permission,
+        value: Some("acceptEdits".into()),
+    });
+    assert_eq!(answered(&mut drive, "acceptEdits"), []);
+}
+
+/// The answer may itself be the line that is too long: asked for again and again, it would never
+/// end.
+#[test]
+fn the_question_after_a_gap_is_asked_once_more_at_most() {
+    let too_long = |drive: &mut Drive| {
+        let stream = Stream::Out;
+        subtypes(&drive.input(Input::TooLong { stream }))
+    };
+    let mut drive = opened();
+    drive.line(&requesting(&[]));
+    drive.line(&result());
+    drive.command(text("i"));
+    assert_eq!(too_long(&mut drive), ["initialize"]);
+    assert_eq!(too_long(&mut drive), ["initialize"]);
+    for _ in 0..2 {
+        assert_eq!(too_long(&mut drive), Vec::<String>::new());
+    }
+    // Lines are still known to be missing: one that names no instruction may answer ours.
+    let step = drive.line(&message_start());
+    assert_eq!(step.events, [started("g1-t2", TurnBy::User)]);
+    // What followed that turn is asked again.
+    assert_eq!(
+        subtypes(&drive.line(&result())),
+        ["get_context_usage", "initialize"]
+    );
+
+    // Other lines that are missing are asked about, and so is the next gap after an answer.
+    drive.line(&requesting(&[]));
+    assert_eq!(subtypes(&drive.input(Input::Lost)), ["initialize"]);
+    assert_eq!(
+        settle(&mut drive, "idle", &[]).events,
+        [ended("g1-t3", TurnEnd::Quiet)]
+    );
+    for wanted in [1, 1, 0] {
+        assert_eq!(too_long(&mut drive).len(), wanted);
+    }
+}
+
 #[test]
 fn an_answer_without_a_list_touches_no_card() {
     let mut drive = opened();

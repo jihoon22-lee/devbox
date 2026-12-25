@@ -255,6 +255,15 @@ fn always_allowing_covers_only_what_was_shown() {
             Some(("WebFetch", Some("domain:h"))),
         ),
         (("WebFetch", json!({"url": "http://h/"}), json!({})), None),
+        // It would be a rule for more than one domain.
+        (
+            (
+                "WebFetch",
+                json!({"url": "http://*.h/"}),
+                json!({"permission_suggestions": [rules("WebFetch", "domain:*.h")]}),
+            ),
+            None,
+        ),
         (
             (
                 "WebFetch",

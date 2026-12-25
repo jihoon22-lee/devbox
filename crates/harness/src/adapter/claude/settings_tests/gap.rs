@@ -1,6 +1,7 @@
 //! A `Set` whose lines may be missing.
 
 use super::*;
+use crate::adapter::claude::recover_tests::settle;
 
 /// What is set, the answers that came before the gap, and the line that goes out again.
 type Row<'a> = (SettingKey, Option<&'a str>, &'a [(&'a str, Value)], Value);
@@ -102,6 +103,7 @@ fn a_set_starts_again_only_once() {
         let stream = Stream::Out;
         assert_eq!(drive.input(Input::TooLong { stream }).events, []);
         assert_eq!(since(drive, from)[1..], *first);
+        settle(drive, "idle", &[]);
     };
     for (key, value) in [
         (SettingKey::Model, "sonnet"),
@@ -126,6 +128,7 @@ fn a_set_starts_again_only_once() {
             let wrote = since(&drive, from);
             assert_eq!(wrote.len(), 1, "{wrote:?}");
             assert_eq!(wrote[0]["subtype"], "initialize");
+            settle(&mut drive, "idle", &[]);
         }
     }
 

@@ -348,6 +348,12 @@ impl Run {
                     "apiProvider": "firstParty"},
             })
         });
+        // What the trace told of last, also on a line that is not fed.
+        let mut told = self.lines[..=self.at].iter().rev();
+        let mode = told.find_map(|(_, line)| line["msg"]["permissionMode"].as_str());
+        if let Some(mode) = mode {
+            body["current_permission_mode"] = json!(mode);
+        }
         body["session_state"] = json!("idle");
         // The schedules the trace told of last.
         let work = self.work_in_flight.clone();

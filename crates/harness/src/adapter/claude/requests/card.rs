@@ -172,7 +172,8 @@ fn always(
             })
         }
         Kind::Fetch => {
-            let host = domain(request).filter(|_| reason.is_none())?;
+            // With a `*` it would be a rule for more than the domain that was shown.
+            let host = domain(request).filter(|host| reason.is_none() && !host.contains('*'))?;
             let said =
                 format!("계속 허용하면 이 대화에서 {host}의 모든 주소를 묻지 않고 읽습니다.");
             Some((rule("WebFetch", Some(format!("domain:{host}"))), said))
