@@ -1,4 +1,5 @@
 import {
+  type AgentFilter,
   attentionCount,
   attentionNote,
   branchNameProblem,
@@ -58,7 +59,7 @@ test("filterTasks filters by project, profile, and state buckets", () => {
   const all = { kind: "all" } as const;
   const unlinked = { kind: "unlinked" } as const;
   const inA = { kind: "project", id: "a" } as const;
-  const only = { ...DEFAULT_AGENT_FILTER, currentScopeOnly: true };
+  const only = { ...DEFAULT_AGENT_FILTER, place: "current" as const };
   expect(isAgentFilterActive(DEFAULT_AGENT_FILTER, inA)).toBe(false);
   // Everything is in the scope "all": a kept choice filters nothing there.
   expect(isAgentFilterActive(only, all)).toBe(false);
@@ -80,6 +81,51 @@ test("filterTasks filters by project, profile, and state buckets", () => {
   ]);
   expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, state: "running" }, all).map((t) => t.id)).toEqual(["b1"]);
   expect(filterTasks(items, { ...DEFAULT_AGENT_FILTER, state: "failed" }, all).map((t) => t.id)).toEqual(["b3"]);
+});
+
+test("chats_and_terminals_share_one_list", () => {
+  const items = [
+    task("cli-run", "running", 3),
+    chatTask("chat-run", "running"),
+    { ...chatTask("chat-wait", "waiting"), updatedMs: 9 },
+    task("cli-wait", "waiting", 8),
+    chatTask("chat-idle", "idle"),
+    task("cli-fail", "failed", 1),
+  ];
+  const order = (list: typeof items) =>
+    groupByUrgency(list, 10).flatMap((group) => group.items.map((item) => [group.key, item.id]));
+  expect(order(items)).toEqual([
+    ["attention", "cli-wait"],
+    ["attention", "chat-wait"],
+    ["attention", "chat-idle"],
+    ["failed", "cli-fail"],
+    ["running", "cli-run"],
+    ["running", "chat-run"],
+  ]);
+  // The way it runs is no part of the order: with the two swapped every task keeps its place.
+  const swapped = items.map((item) => ({ ...item, mode: item.mode === "chat" ? ("cli" as const) : ("chat" as const) }));
+  expect(order(swapped)).toEqual(order(items));
+});
+
+test("three_filters_meet", () => {
+  const items = [
+    { ...chatTask("yes", "running"), projectId: "b", profile: "codex" },
+    { ...task("tool", "running"), projectId: "b", profile: "claude" },
+    { ...task("place", "running"), projectId: "a", profile: "codex" },
+    { ...task("state", "review"), projectId: "b", profile: "codex" },
+    { ...task("free", "running"), projectId: null, profile: "codex" },
+  ];
+  const inA = { kind: "project", id: "a" } as const;
+  const ids = (filter: Partial<AgentFilter>) =>
+    filterTasks(items, { ...DEFAULT_AGENT_FILTER, ...filter }, inA).map((item) => item.id);
+  expect(ids({ place: "project:b", profile: "codex", state: "running" })).toEqual(["yes"]);
+  // A chosen project is that one, whatever the scope is.
+  expect(ids({ place: "project:b" })).toEqual(["yes", "tool", "state"]);
+  expect(ids({ place: "unlinked", profile: "codex", state: "running" })).toEqual(["free"]);
+  expect(ids({ place: "current", profile: "codex", state: "running" })).toEqual(["place"]);
+  expect(ids({ place: "", profile: "codex", state: "running" })).toEqual(["yes", "place", "free"]);
+  for (const place of ["project:b", "unlinked"] as const)
+    expect(isAgentFilterActive({ ...DEFAULT_AGENT_FILTER, place }, { kind: "all" })).toBe(true);
 });
 
 test("counts attention and detects missing hooks of every hooked profile after 90 seconds", () => {

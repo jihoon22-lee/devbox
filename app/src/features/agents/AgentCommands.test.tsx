@@ -3,6 +3,7 @@ import { type ComponentProps, StrictMode } from "react";
 import { RpcProvider } from "../../rpc/RpcProvider";
 import { CommandPalette } from "../../shell/CommandPalette";
 import { useCommands } from "../../shell/commands";
+import { receiveMainNavigation } from "../../shell/openMain";
 import { useToasts } from "../../ui";
 import { activePane } from "../../workbench/layout";
 import { PaneContext } from "../../workbench/pane";
@@ -71,6 +72,49 @@ test("a popout forwards only global commands and shortcuts to the latest handler
   expect(second).toHaveBeenCalledTimes(4);
   expect(opened()).toBeUndefined();
   expect(useAgentsUi.getState().creating).toBe(false);
+});
+
+test("commands_are_the_same_in_three_places", () => {
+  data.tasks = [task("r"), task("w", "waiting"), chatTask("i")];
+  const named = ["agents.new", "agents.nextWaiting"];
+  const labels = () => named.map((id) => items().get(id)?.label);
+  const press = (index: number) =>
+    fireEvent.keyDown(window, { code: ["KeyN", "KeyJ"][index], ctrlKey: true, shiftKey: true });
+  /** What a command leads to: the form with the folder it starts from, or a task. */
+  const result = (run: () => void) => {
+    act(run);
+    const { creating, source } = useAgentsUi.getState();
+    act(() => useAgentsUi.getState().setCreating(false));
+    return creating ? { form: source } : opened();
+  };
+  const requests: unknown[] = [];
+  const popout = render(commands((request) => requests.push(request)));
+  const inPopout = labels();
+  named.forEach((id, index) => {
+    act(() => items().get(id)!.run());
+    press(index);
+  });
+  popout.unmount();
+
+  render(commands());
+  const stop = receiveMainNavigation(vi.fn(), vi.fn());
+  try {
+    expect(labels()).toEqual(["새 에이전트 작업", "다음 입력 대기"]);
+    expect(inPopout).toEqual(labels());
+    named.forEach((id, index) => {
+      const sent = requests.slice(index * 2, index * 2 + 2);
+      const led = [
+        result(() => press(index)),
+        result(() => items().get(id)!.run()),
+        ...sent.map((detail) =>
+          result(() => window.dispatchEvent(new CustomEvent("devbox://open-main", { detail, cancelable: true }))),
+        ),
+      ];
+      expect(led).toEqual(Array(4).fill(index === 0 ? { form: null } : "w"));
+    });
+  } finally {
+    stop();
+  }
 });
 
 test("switching to a popout removes task commands atomically and returning restores current local actions", () => {

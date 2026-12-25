@@ -108,6 +108,14 @@
   color: var(--fg-muted);
   font-size: var(--text-xs);
 }
+/* The way a task runs, beside its tool: only a terminal says it. */
+.mode {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: inherit;
+  white-space: nowrap;
+}
 /* The state mark: the icon carries the state colour, the name stays in text colour. */
 .state {
   display: inline-flex;
