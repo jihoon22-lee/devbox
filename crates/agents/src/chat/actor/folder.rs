@@ -25,10 +25,18 @@ fn reads_again(record: &ChatRecord) -> Option<&Open> {
     })
 }
 
-/// Whether the user has answered with `used` for other files than the open tool was opened with:
-/// it is to be opened again.
+/// Whether the open tool may still have what files said that the user has not answered for, also
+/// when they are gone again. It gets nothing more, and is to be opened again.
+pub(super) fn keeps(record: &ChatRecord) -> bool {
+    record.folder_held
+        && reads_again(record).is_some()
+        && named_tool(&record.tool).is_some_and(|tool| tool.keeps_folder())
+}
+
+/// Whether the user has answered with `used` for other files than the open tool was opened with or
+/// may have taken: it is to be opened again.
 pub(super) fn changed(record: &ChatRecord, used: &UsedTrust) -> bool {
-    reads_again(record).is_some_and(|open| !used.is_of(open))
+    keeps(record) || reads_again(record).is_some_and(|open| !used.is_of(open))
 }
 
 impl Actor {
@@ -38,6 +46,9 @@ impl Actor {
         let Ok((chat, task)) = self.row().await else {
             return false;
         };
+        if keeps(&chat.record) {
+            return false;
+        }
         let looked = self.svc.task_trust(
             (&task, &chat.record.tool),
             &open.folder,
@@ -136,7 +147,7 @@ impl Actor {
             && !self.finds_the_same(&open).await
         {
             // Also with an answer: this tool was opened before it. Only without any file there is
-            // nothing to ask about, and nothing that could run.
+            // nothing to ask about, and nothing more that could run.
             self.trusted(None, true).await?;
         }
         self.asked(Ask::compact(request)).await

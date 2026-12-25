@@ -312,6 +312,7 @@ pub(super) fn opened(record: &mut ChatRecord, at_ms: i64) {
 pub(super) fn over(record: &mut ChatRecord) {
     record.asked = None;
     record.folder_changed = false;
+    record.folder_held = false;
     let refused = |row: &PendingRow| row.shown.state == PendingState::Refused;
     record.pending.retain(refused);
 }

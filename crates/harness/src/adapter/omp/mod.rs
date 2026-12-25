@@ -129,9 +129,15 @@ impl Tool for Omp {
         trust != FolderSettings::Use
     }
 
-    /// What appears there counts for it at once, also a file that ends approvals.
-    fn reads_folder_again(&self, open: &Open) -> bool {
-        open.trust == FolderSettings::Use
+    /// It watches [`trust::SETTINGS`] whatever it was told as it was opened, and what appears
+    /// there counts at once: a file that ends approvals, and one that names extensions to load.
+    fn reads_folder_again(&self, _open: &Open) -> bool {
+        true
+    }
+
+    /// An extension it has loaded may stay.
+    fn keeps_folder(&self) -> bool {
+        true
     }
 
     fn helpers(&self) -> &'static [Helper] {

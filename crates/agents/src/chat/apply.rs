@@ -311,6 +311,8 @@ impl<'a, 't> Applying<'a, 't> {
                     // Nothing went wrong with it, and the question says why it waits.
                     self.not_sent = None;
                     queue::stop(&mut self.chat.record, PauseReason::Trust);
+                    // Not of the next one, when this one has ended meanwhile.
+                    self.chat.record.folder_held = self.chat.record.process == ChatProcess::On;
                     // With an answer already, the tool is opened again after its turn.
                     let answered = self.chat.record.folder_changed;
                     self.held_back = (!answered).then_some(at_ms);

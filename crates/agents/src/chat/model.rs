@@ -305,6 +305,8 @@ pub struct ChatRecord {
     /// answered for them: it is opened again before anything else goes out. Not whether they also
     /// said yes to the end of what still runs, which holds for the moment it was given alone.
     pub folder_changed: bool,
+    /// An instruction was held back for the files of the folder since the open tool was opened.
+    pub folder_held: bool,
     /// How the generation before was opened when its tool read settings that nobody could find.
     pub unfound: Option<UsedTrust>,
     /// `failure` was told in place of a `FolderFiles`.
@@ -394,9 +396,12 @@ pub struct UsedTrust {
 }
 
 impl UsedTrust {
-    /// Whether the tool that was opened with `open` finds nothing else.
+    /// Whether the tool that was opened with `open` finds nothing else. Where the files are left
+    /// out, so is what came since: with one that cannot be, `Without` is no answer.
     pub(super) fn is_of(&self, open: &Open) -> bool {
-        self.settings == open.trust && self.shown.iter().all(|file| open.shown.contains(file))
+        let known = |file| open.shown.contains(file);
+        self.settings == open.trust
+            && (open.trust == FolderSettings::Without || self.shown.iter().all(known))
     }
 }
 

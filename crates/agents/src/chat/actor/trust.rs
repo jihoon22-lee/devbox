@@ -95,6 +95,7 @@ impl Actor {
         }
         let stopped = record.paused == Some(PauseReason::Trust)
             || settings::asks_trust(&record)
+            || folder::keeps(&record)
             || Self::looks_first(ask.sends, &record);
         let mut changed = false;
         if opens || stopped {

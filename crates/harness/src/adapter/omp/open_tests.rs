@@ -199,16 +199,14 @@ fn the_tool_starts_apart_unless_the_folder_counts() {
     assert!(!Omp.start_apart(FolderSettings::Use));
 }
 
-/// Only then does it follow what appears in the folder while it runs.
+/// It follows the two settings files that appear while it runs, whatever it was told as it was
+/// opened: also with every flag that leaves something out.
 #[test]
-fn the_folder_is_read_again_where_its_settings_count() {
-    for (trust, again) in [
-        (FolderSettings::NotAsked, false),
-        (FolderSettings::Without, false),
-        (FolderSettings::Use, true),
-    ] {
+fn the_folder_is_read_again_in_every_conversation() {
+    use FolderSettings::{NotAsked, Use, Without};
+    for trust in [NotAsked, Without, Use] {
         let open = Open { trust, ..open() };
-        assert_eq!(Omp.reads_folder_again(&open), again, "{trust:?}");
+        assert!(Omp.reads_folder_again(&open), "{trust:?}");
     }
 }
 

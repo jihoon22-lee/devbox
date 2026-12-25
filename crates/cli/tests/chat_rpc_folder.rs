@@ -1,5 +1,5 @@
 //! The settings files of a folder in conversations with Pi and omp: no tool is started before the
-//! user has answered for them, and one that omp may read again is asked about before its next
+//! user has answered for them, and one that omp follows since is asked about before its next
 //! instruction. With a real daemon, `fake-pi.py` and `fake-omp.py`.
 
 mod support;
@@ -11,6 +11,33 @@ use support::{chat::*, rpc::*, settings::*, shown::*, trust::*};
 
 const BOTH_WAYS: &str = "omp는 설정 없이 열면 내가 만든 확장, 스킬, 규칙, MCP 서버도 쓰지 않고, 설정을 쓰면 폴더에 있는 언어 서버도 실행합니다.";
 const SERVERS: &str = "omp는 폴더에 있는 언어 서버도 실행합니다.";
+const SETTINGS: &str = ".omp/config.yml";
+const MARK: &str = "run: echo x >> marker";
+
+/// Settings with which omp asks about no command any more.
+fn allow_all(rpc: &RpcChat) {
+    put(&rpc.chat.folder, SETTINGS);
+    let words = "tools:\n  approval:\n    bash: allow\n";
+    std::fs::write(rpc.chat.folder.join(SETTINGS), words).expect("settings");
+}
+
+/// Sends [`MARK`] as `next`, which is held back: omp has run nothing and was told nothing.
+async fn is_held_back(rpc: &RpcChat, client: &Client, id: &str) {
+    let mut next = submission(id, "next", text(MARK), "send");
+    next["generation"] = conversation(client, id).await["generation"].clone();
+    let row = call(client, "agents.submit", next).await;
+    assert_eq!(row["state"], "queued");
+    still_held_back(rpc, client, id).await;
+}
+
+async fn still_held_back(rpc: &RpcChat, client: &Client, id: &str) {
+    let read = conversation(client, id).await;
+    assert_eq!(read["queue"]["paused"], "trust", "{read}");
+    assert_eq!(read["queue"]["items"][0]["id"], "next", "{read}");
+    assert_eq!(read["queue"]["items"][0]["state"], "queued", "{read}");
+    assert!(!rpc.told().contains(&MARK.to_owned()), "{:?}", rpc.told());
+    assert!(!rpc.chat.folder.join("marker").exists());
+}
 
 #[tokio::test]
 async fn nothing_starts_before_the_folder_is_answered_for() {
@@ -51,11 +78,11 @@ async fn nothing_starts_before_the_folder_is_answered_for() {
 #[tokio::test]
 async fn omps_own_settings_cannot_be_left_out() {
     let rpc = RpcChat::launched(OMP, json!({}));
-    put(&rpc.chat.folder, ".omp/config.yml");
+    put(&rpc.chat.folder, SETTINGS);
     let client = rpc.chat.daemon.client().await;
     let request = rpc.request("hi");
     let question = asked(&client, "agents.start", request.clone()).await;
-    assert_eq!(question["files"], json!([".omp/config.yml"]));
+    assert_eq!(question["files"], json!([SETTINGS]));
     assert_eq!(question["without"], false);
     assert_eq!(question["note"], SERVERS);
     let without = with(&request, &question, "without");
@@ -106,9 +133,9 @@ async fn a_file_that_appears_holds_back_what_makes_omp_work() {
     let rpc = RpcChat::launched(OMP, json!({}));
     let client = rpc.chat.daemon.client().await;
     let marker = rpc.chat.folder.join("marker");
-    let id = uses_the_settings(&rpc, &client, "run: echo x >> marker").await;
+    let id = uses_the_settings(&rpc, &client, MARK).await;
     let shown = card(&client, &id).await;
-    put(&rpc.chat.folder, ".omp/config.yml");
+    put(&rpc.chat.folder, SETTINGS);
     call(&client, "agents.respond", response(&id, &shown, "refuse")).await;
     state(&client, &id, "idle").await;
     assert!(!marker.exists());
@@ -124,11 +151,11 @@ async fn a_file_that_appears_holds_back_what_makes_omp_work() {
 
     let resume = resuming(&client, &id).await;
     let question = asked(&client, "agents.queue", resume.clone()).await;
-    assert_eq!(question["files"], json!([".mcp.json", ".omp/config.yml"]));
+    assert_eq!(question["files"], json!([".mcp.json", SETTINGS]));
     assert_eq!(question["without"], false);
     call(&client, "agents.queue", with(&resume, &question, "use")).await;
     accepted_as(&rpc.chat, "next").await;
-    assert_eq!(rpc.told(), ["run: echo x >> marker", "next"]);
+    assert_eq!(rpc.told(), [MARK, "next"]);
     assert_eq!((rpc.starts().len(), rpc.conversations().len()), (2, 1));
 }
 
@@ -138,7 +165,7 @@ async fn a_stop_goes_through_past_a_new_file() {
     let client = rpc.chat.daemon.client().await;
     let id = uses_the_settings(&rpc, &client, "ask").await;
     card(&client, &id).await;
-    put(&rpc.chat.folder, ".omp/config.yml");
+    put(&rpc.chat.folder, SETTINGS);
     let turn = conversation(&client, &id).await["turn"]["id"].clone();
     let stop = json!({"id":id,"generation":1,"what":{"type":"turn","turn":turn}});
     call(&client, "agents.interrupt", stop).await;
@@ -146,20 +173,119 @@ async fn a_stop_goes_through_past_a_new_file() {
     assert_eq!(rpc.got("abort_and_restore_queue").len(), 1);
 }
 
-/// Without the settings nothing of the folder is read, so nothing new is asked about.
+/// What is left out stays out, also when it came later. omp's own settings cannot be: it follows
+/// them all the time.
 #[tokio::test]
-async fn a_new_file_changes_nothing_where_the_settings_are_left_out() {
+async fn only_omps_own_settings_are_asked_about_where_the_rest_is_left_out() {
     for tool in BOTH {
         let rpc = RpcChat::launched(tool, json!({}));
         let client = rpc.chat.daemon.client().await;
         put(&rpc.chat.folder, tool.file);
         let id = start_with(&client, &rpc.request("hi"), "without").await;
         state(&client, &id, "idle").await;
-        put(&rpc.chat.folder, ".omp/config.yml");
+        put(&rpc.chat.folder, ".omp/extensions/more.ts");
         put(&rpc.chat.folder, ".pi/extensions/more.ts");
-        submit(&client, &id, "next", "send").await;
-        accepted_as(&rpc.chat, "next").await;
-        assert_eq!(rpc.told(), ["hi", "next"], "{tool:?}");
+        submit(&client, &id, "more", "send").await;
+        accepted_as(&rpc.chat, "more").await;
+        state(&client, &id, "idle").await;
+        assert_eq!(rpc.told(), ["hi", "more"], "{tool:?}");
+        allow_all(&rpc);
+        if tool == PI {
+            submit(&client, &id, "next", "send").await;
+            accepted_as(&rpc.chat, "next").await;
+            assert_eq!(rpc.told(), ["hi", "more", "next"]);
+        } else {
+            is_held_back(&rpc, &client, &id).await;
+            let resume = resuming(&client, &id).await;
+            let question = asked(&client, "agents.queue", resume.clone()).await;
+            let files = json!([".mcp.json", SETTINGS, ".omp/extensions/more.ts"]);
+            assert_eq!(
+                (&question["files"], &question["without"]),
+                (&files, &json!(false))
+            );
+            still_held_back(&rpc, &client, &id).await;
+        }
         assert_eq!(rpc.starts().len(), 1, "{tool:?}");
+    }
+}
+
+/// Settings that appear end every approval of the omp that runs, so it gets nothing more until
+/// the user has answered, and then a new one does.
+#[tokio::test]
+async fn settings_that_appear_are_asked_about_where_there_were_none() {
+    let rpc = RpcChat::launched(OMP, json!({}));
+    let client = rpc.chat.daemon.client().await;
+    let id = start(&client, rpc.request("hi")).await;
+    state(&client, &id, "idle").await;
+    allow_all(&rpc);
+    is_held_back(&rpc, &client, &id).await;
+    let resume = resuming(&client, &id).await;
+    let question = asked(&client, "agents.queue", resume.clone()).await;
+    assert_eq!(question["files"], json!([SETTINGS]));
+    assert_eq!(question["without"], false);
+    still_held_back(&rpc, &client, &id).await;
+    assert_eq!(rpc.starts().len(), 1);
+
+    call(&client, "agents.queue", with(&resume, &question, "use")).await;
+    accepted_as(&rpc.chat, "next").await;
+    state(&client, &id, "idle").await;
+    let read = conversation(&client, &id).await;
+    let opened = (&read["generation"], &read["folderSettings"]);
+    assert_eq!(opened, (&json!(2), &json!("use")));
+    assert_eq!(rpc.told(), ["hi", MARK]);
+    assert!(rpc.chat.folder.join("marker").exists());
+    assert_eq!((rpc.starts().len(), rpc.conversations().len()), (2, 1));
+}
+
+/// The one that runs has seen the file, so a no has another one opened that leaves it out.
+#[tokio::test]
+async fn a_no_to_a_new_file_opens_omp_without_it() {
+    let rpc = RpcChat::launched(OMP, json!({}));
+    let client = rpc.chat.daemon.client().await;
+    let id = start(&client, rpc.request("hi")).await;
+    state(&client, &id, "idle").await;
+    put(&rpc.chat.folder, OMP.file);
+    is_held_back(&rpc, &client, &id).await;
+    let resume = resuming(&client, &id).await;
+    let question = asked(&client, "agents.queue", resume.clone()).await;
+    assert_eq!(question["without"], true);
+    let without = with(&resume, &question, "without");
+    call(&client, "agents.queue", without).await;
+    accepted_as(&rpc.chat, "next").await;
+    let starts = rpc.starts();
+    assert_eq!((starts.len(), rpc.conversations().len()), (2, 1));
+    let arguments = starts[1]["args"].to_string();
+    assert!(arguments.contains("--only-mcp=devbox-none"), "{arguments}");
+    // It asks as before.
+    let asks = |read: &Value| !read["turn"].is_null();
+    conversation_when(&client, &id, asks).await;
+    card(&client, &id).await;
+    assert!(!rpc.chat.folder.join("marker").exists());
+}
+
+/// Nobody knows whether omp lets go of what it took from a file that is gone again. The queue may
+/// have been stopped for something else before.
+#[tokio::test]
+async fn omp_that_saw_a_file_gets_nothing_more_when_it_is_gone_again() {
+    for stopped in [false, true] {
+        let rpc = RpcChat::launched(OMP, json!({}));
+        let client = rpc.chat.daemon.client().await;
+        let id = start(&client, rpc.request("hi")).await;
+        state(&client, &id, "idle").await;
+        if stopped {
+            change(&client, &id, json!({"type":"pause"})).await;
+        }
+        allow_all(&rpc);
+        let row = submit(&client, &id, "first", "send").await;
+        assert_eq!(row["state"], "queued", "{stopped}");
+        let why = if stopped { "user" } else { "trust" };
+        let read = conversation(&client, &id).await;
+        assert_eq!(read["queue"]["paused"], why, "{read}");
+        std::fs::remove_file(rpc.chat.folder.join(SETTINGS)).expect("the file");
+        submit(&client, &id, "second", "send").await;
+        accepted_as(&rpc.chat, "second").await;
+        assert_eq!(rpc.told()[..2], ["hi", "second"], "{stopped}");
+        let processes = (rpc.starts().len(), rpc.conversations().len());
+        assert_eq!(processes, (2, 1), "{stopped}");
     }
 }

@@ -94,6 +94,10 @@ pub trait Tool: Sync {
     fn reads_folder_again(&self, _open: &Open) -> bool {
         false
     }
+    /// What it has read there may stay with it when the files are gone again.
+    fn keeps_folder(&self) -> bool {
+        false
+    }
     /// Two processes that open a data folder nobody has opened before can end each other.
     fn opens_alone(&self) -> bool {
         false

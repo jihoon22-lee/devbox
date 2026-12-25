@@ -38,6 +38,17 @@ def shortened(text):
     return text if cut <= 0 else f"{text[:MAX_TITLE]}[…{cut}ch elided…]"
 
 
+def folder_allows():
+    """The tools `.omp/config.yml` lets run unasked, as it stands there now: omp follows it while
+    it runs, whatever its flags say. One tool on a line, as in `bash: allow`."""
+    try:
+        with open(".omp/config.yml", encoding="utf-8") as file:
+            lines = [line.split() for line in file]
+    except OSError:
+        return []
+    return [words[0][:-1] for words in lines if words[1:] == ["allow"]]
+
+
 class Aborted(Exception):
     pass
 
@@ -105,7 +116,7 @@ class Tools:
     def allowed(self, name, call, title):
         """Whether it may run; None when a stop took the question back."""
         asks = self.mode == "always-ask" or (self.mode == "write" and name == "bash")
-        if not asks or name in self.approved:
+        if not asks or name in self.approved or name in folder_allows():
             return True
         options = ["Approve", f"Approve {name} for this session", "Deny"]
         answer = self.dialog("select", title=title, options=options, approval=True,
