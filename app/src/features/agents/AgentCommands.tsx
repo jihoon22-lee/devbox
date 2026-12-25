@@ -2,10 +2,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Command, createCommandGroup } from "../../shell/commands";
 import { type Binding, useKeymap } from "../../shell/keymap";
 import { activeSource, type StartSource } from "../../shell/startSource";
+import { useToasts } from "../../ui";
 import { activePane } from "../../workbench/layout";
 import { openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
 import { useAgentData } from "./AgentData";
+import { askForRequest } from "./chat/requested";
+import { canStop, stopHere } from "./chat/stop";
 import { nextWaiting, stateLabel, type ToolProfile, toolLabel } from "./model";
 import { NewTaskDialog } from "./NewTaskDialog";
 import { agentCursor, useAgentsUi } from "./ui";
@@ -65,7 +68,22 @@ export function AgentCommands({
         run: () => {
           if (forward) return forward("agents.nextWaiting");
           const id = agentCursor.next?.();
-          if (id) look(id);
+          if (!id) return;
+          look(id);
+          askForRequest(id);
+        },
+      },
+      {
+        id: "chat.stop",
+        code: "KeyX",
+        ctrl: true,
+        shift: true,
+        scope: "app",
+        label: "답변 중단",
+        // Of this window, also in a popout. Without an answer to stop a shell or an editor gets the key.
+        enabled: canStop,
+        run: () => {
+          if (!stopHere()) useToasts.getState().push({ tone: "warn", title: "현재 칸에 중단할 답변이 없습니다" });
         },
       },
     ],
@@ -81,6 +99,7 @@ export function AgentCommands({
       id: binding.id,
       label: binding.label,
       keys: ["Ctrl", "Shift", binding.code.slice(3)],
+      ...(binding.id === "chat.stop" && { pane: true as const }),
       run: binding.run,
     }));
     let index = 0;

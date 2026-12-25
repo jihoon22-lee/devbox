@@ -496,3 +496,15 @@ test("a burst of unsaved errors cannot hide a later delivery from another window
   expect(saved.items[0]).toMatchObject(remote);
   expect(saved.items.at(-1)?.key).toBe("local:98");
 });
+
+test("a saved notice keeps the place of its request only when it is one", async () => {
+  const valid = { kind: "agent", title: "작업", body: "", atMs: 1, read: false };
+  const items = [3, 0, "3", -1, 1.5, null, 2 ** 60].map((request, at) => ({ ...valid, key: `agent:${at}`, request }));
+  localStorage.setItem("devbox.notifications", JSON.stringify({ state: { items } }));
+  await useNotifications.persist.rehydrate();
+  const read = useNotifications.getState().items;
+  expect(read.map((item) => item.request)).toEqual([3, 0, undefined, undefined, undefined, undefined, undefined]);
+  expect("request" in read[2]!).toBe(false);
+  useNotifications.getState().markRead("agent:0");
+  expect(useNotifications.getState().items[0]).toMatchObject({ read: true, request: 3 });
+});

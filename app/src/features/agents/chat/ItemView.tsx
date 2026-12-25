@@ -1,19 +1,20 @@
-import { memo, type ReactNode, useContext } from "react";
-import type { ChatField, ChatFile, ChatOutput, ItemStatus, TimelineItem } from "../../../rpc/gen/rpc";
+import { type ReactNode, useContext } from "react";
+import type { ChatField, ItemStatus, TimelineItem } from "../../../rpc/gen/rpc";
 import { toDraft } from "./answer";
 import s from "./Chat.module.css";
-import { changeText, noticeText, openTail } from "./chatText";
+import { noticeText, openTail } from "./chatText";
+import { Markdown } from "./markdown/Markdown";
 import { QuestionForm } from "./QuestionForm";
-import { AnsweringContext, RequestCard } from "./RequestCard";
+import { AnsweringContext } from "./RequestCard";
+import { CommandRow } from "./rows/CommandRow";
+import { FilesRow } from "./rows/FilesRow";
+import { Fold, Status } from "./rows/Fold";
+import { Output } from "./rows/Output";
+import { firstLine, startsOpen } from "./rows/summary";
+import { ToolRow } from "./rows/ToolRow";
+import { usePressPath } from "./taskFiles";
 
-const STATUS: Record<ItemStatus, string> = {
-  running: "실행 중",
-  done: "완료",
-  failed: "실패",
-  refused: "거절됨",
-  stopped: "중단됨",
-};
-const COMPACTION: Record<ItemStatus, string> = {
+export const COMPACTION: Record<ItemStatus, string> = {
   running: "문맥을 압축하는 중…",
   done: "문맥을 압축했습니다",
   failed: "문맥을 압축하지 못했습니다",
@@ -21,56 +22,13 @@ const COMPACTION: Record<ItemStatus, string> = {
   stopped: "문맥 압축을 중단했습니다",
 };
 /** Text of the tool as characters. While it still grows, only its end is drawn. */
-function Text({ text, open, className = s.text }: { text: string; open: boolean; className?: string }) {
+function Text({ text, open }: { text: string; open: boolean }) {
   const end = open ? openTail(text) : { text, cut: false };
   return (
     <>
       {end.cut && <p className={s.note}>앞부분은 끝난 뒤에 보입니다</p>}
-      <div className={className}>{end.text}</div>
+      <div className={s.text}>{end.text}</div>
     </>
-  );
-}
-
-function LeftOut({ bytes }: { bytes: number }) {
-  return bytes > 0 ? <p className={s.note}>가운데 {Math.ceil(bytes / 1024)}KB를 줄였습니다</p> : null;
-}
-
-function Fold({ name, shown = false, children }: { name: string; shown?: boolean; children: ReactNode }) {
-  return (
-    <details open={shown}>
-      <summary>{name}</summary>
-      {children}
-    </details>
-  );
-}
-
-function Output({ output, open, shown }: { output: ChatOutput; open: boolean; shown?: boolean }) {
-  if (!output.text && !output.leftOut) return null;
-  return (
-    <Fold name="출력" shown={shown}>
-      <LeftOut bytes={output.leftOut} />
-      <Text text={output.text} open={open} className={s.code} />
-    </Fold>
-  );
-}
-
-function Files({ files }: { files: ChatFile[] }) {
-  return (
-    <ul className={s.files}>
-      {files.map((file, index) => (
-        <li key={index}>
-          <span>
-            {changeText(file.change)} {file.path}
-          </span>
-          {(file.diff || file.leftOut > 0) && (
-            <Fold name="변경 내용">
-              <LeftOut bytes={file.leftOut} />
-              <div className={s.code}>{file.diff}</div>
-            </Fold>
-          )}
-        </li>
-      ))}
-    </ul>
   );
 }
 
@@ -80,7 +38,7 @@ function Questions({ fields, position, asks }: { fields: ChatField[]; position: 
   if (asks && chat && fields.length > 0)
     return (
       <QuestionForm
-        keep={`chat.form:${chat.task}:a${position}`}
+        keep={`${position}:questions`}
         fields={fields}
         buttonKey={`a${position}`}
         onSend={(values) => chat.compose(toDraft(fields, values))}
@@ -94,84 +52,92 @@ function Questions({ fields, position, asks }: { fields: ChatField[]; position: 
   ));
 }
 
-function body(item: TimelineItem, workdir: string, asks: boolean): ReactNode {
+/** Nothing was thought that can be read: such a row takes no room. */
+export const isBlank = ({ open, body }: TimelineItem) => body.kind === "thinking" && !open && !body.text.trim();
+
+/** What a row says, by its kind. */
+export function ItemView({
+  item,
+  workdir,
+  asks,
+  awaits,
+  height,
+}: {
+  item: TimelineItem;
+  workdir: string;
+  /** This is the last answer: its questions can be answered. */
+  asks: boolean;
+  /** Its command or its change waits for the user's approval. */
+  awaits: boolean;
+  height?: number;
+}): ReactNode {
   const { body, open } = item;
+  const keep = `${item.position}:${body.kind}`;
+  const onPath = usePressPath();
   switch (body.kind) {
     case "user":
       return (
         <>
-          <strong>나</strong>
+          <strong className={s.who}>나</strong>
           <Text text={body.text} open={open} />
         </>
       );
     case "answer":
       return (
         <>
-          <Text text={body.text} open={open} />
+          <Markdown text={body.text} open={open} keep={keep} height={height} onPath={onPath} />
           <Questions fields={body.questions} position={item.position} asks={asks} />
         </>
       );
     case "thinking":
+      if (isBlank(item)) return null;
       return (
-        <Fold name="생각">
-          <Text text={body.text} open={open} />
+        <Fold
+          keep={keep}
+          head={
+            <>
+              <span className={s.main}>생각</span> <span className={s.about}>{firstLine(body.text)}</span>
+            </>
+          }
+        >
+          {() => <Markdown text={body.text} open={open} keep={keep} onPath={onPath} />}
         </Fold>
       );
     case "plan":
       return (
-        <Fold name="계획" shown>
-          <Text text={body.text} open={open} />
-        </Fold>
+        <>
+          <strong className={s.who}>계획</strong>
+          <Markdown text={body.text} open={open} keep={keep} height={height} softBreaks onPath={onPath} />
+        </>
       );
     case "command":
-      return (
-        <>
-          <div className={s.code}>{`$ ${body.command}`}</div>
-          {body.folder && body.folder !== workdir && <p className={s.note}>{body.folder}</p>}
-          <p className={s.status}>
-            <span>{STATUS[body.status]}</span>
-            {!!body.exitCode && <span>종료 코드 {body.exitCode}</span>}
-          </p>
-          <Output output={body.output} open={open} />
-        </>
-      );
+      return <CommandRow item={item} body={body} workdir={workdir} awaits={awaits} />;
     case "files":
-      return (
-        <>
-          <Files files={body.files} />
-          {body.more > 0 && <p className={s.note}>외 {body.more}개</p>}
-          <p className={s.status}>{STATUS[body.status]}</p>
-        </>
-      );
+      return <FilesRow item={item} body={body} awaits={awaits} />;
     case "tool":
-      return (
-        <>
-          <strong>{body.server ? `${body.server} · ${body.name}` : body.name}</strong>
-          <p className={s.status}>{STATUS[body.status]}</p>
-          {body.input && (
-            <Fold name="입력">
-              <div className={s.code}>{body.input}</div>
-            </Fold>
-          )}
-          <Output output={body.output} open={open} />
-        </>
-      );
+      return <ToolRow item={item} body={body} />;
     case "request":
-      return <RequestCard item={item} body={body} />;
+      // Its row draws a card, which reads more than the item.
+      return null;
     case "compaction":
       return <p className={s.note}>{COMPACTION[body.status]}</p>;
     case "preparation":
       return (
-        <>
-          <strong>준비 명령</strong>
-          <p className={s.status}>
-            <span>{STATUS[body.status]}</span>
-            {body.exitCode !== undefined && <span>종료 코드 {body.exitCode}</span>}
-          </p>
-          <Output output={body.output} open={open} shown />
-        </>
+        <Fold
+          keep={keep}
+          first={startsOpen(body)}
+          head={
+            <>
+              <span className={s.main}>준비 명령</span> <Status status={body.status} exitCode={body.exitCode} />
+            </>
+          }
+        >
+          {() => <Output output={body.output} growing={open} keep={`${item.position}:output`} label="출력" />}
+        </Fold>
       );
     case "notice":
+      // Nobody asked for what follows, so it has a heading of its own.
+      if (body.code === "startedByTool") return <h3 className={s.turn}>{noticeText(body)}</h3>;
       return (
         <p className={s.note} data-level={body.level}>
           {noticeText(body)}
@@ -181,17 +147,3 @@ function body(item: TimelineItem, workdir: string, asks: boolean): ReactNode {
       return <p className={s.note}>표시하지 않는 항목: {body.name}</p>;
   }
 }
-
-/** One row. Drawn again only when its row changes: a row that did not is the same object. */
-export const ItemView = memo(function ItemView({
-  item,
-  workdir,
-  asks,
-}: {
-  item: TimelineItem;
-  workdir: string;
-  /** This is the last answer: its questions can be answered. */
-  asks: boolean;
-}) {
-  return <>{body(item, workdir, asks)}</>;
-});

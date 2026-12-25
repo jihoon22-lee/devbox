@@ -14,6 +14,7 @@ const changes = {
   behind: 0,
   headOid: "h1",
   baseOid: "b1",
+  prefix: "",
   files: [{ path: "a.txt", oldPath: null, status: "modified", added: 1, removed: 1 }],
 };
 const patch = (text: string) => ({

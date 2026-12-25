@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ChatSupport } from "../../rpc/gen/rpc";
 import { projects } from "../projects/test-wire";
+import { fakeClock } from "./chat/test-layout";
 import { emptyForm, openStart, pickProject, radio, startButton } from "./start/start-chat";
 import { useStartDraft } from "./start/startDraft";
 import { chatReady, chatTask, task } from "./test-fixtures";
@@ -83,13 +84,16 @@ const folderTrust = {
 };
 
 test.each([["설정 없이 시작"], ["취소"]])("a folder with tool settings is asked about: [%s]", async (answer) => {
+  const { later } = fakeClock();
   const { wire } = await openStart(chatReady());
   await waitFor(() => expect(radio("대화")).toBeChecked());
   await userEvent.type(instruction(), "고쳐 줘");
   fireEvent.click(startButton());
   await waitFor(() => expect(wire.requests("agents.start")).toHaveLength(1));
   await act(async () => wire.deliver({ type: "response", id: wire.request("agents.start").id, error: folderTrust }));
-  await userEvent.click(await screen.findByRole("button", { name: answer }));
+  const button = await screen.findByRole("button", { name: answer });
+  await later();
+  await userEvent.click(button);
   if (answer === "취소") {
     await waitFor(() => expect(startButton()).toBeEnabled());
     expect(wire.requests("agents.start")).toHaveLength(1);
@@ -104,7 +108,7 @@ test.each([["설정 없이 시작"], ["취소"]])("a folder with tool settings i
 test.each([
   ["[같은 지시로 새 작업] on a closed conversation", repeatDraft({ ...chatTask("c", "closed"), prompt: "p" }), "대화"],
   ["[같은 지시로 새 작업] on a terminal task", repeatDraft(task("a", "closed")), "터미널"],
-  // What [터미널에서 새로 시작] fills (`ProcessLine`).
+  // What [터미널에서 새로 시작] fills (`StatusLine`).
   [
     "[터미널에서 새로 시작]",
     { prompt: "p", profile: "claude", mode: "cli", kind: "project", projectId: "a" },

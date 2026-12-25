@@ -1,32 +1,16 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Locator, Page } from "@playwright/test";
+import type { Locator } from "@playwright/test";
+import { at, type Box, box, inside } from "./boxes";
 import { near, pixelsOf, type Rgba } from "./pixels";
-import { expect, test } from "./support";
+import { expect, showScale, test } from "./support";
 
-type Box = { x: number; y: number; width: number; height: number };
 // The smallest main window (tauri.conf.json minWidth/minHeight); 150% leaves 640×400 CSS px.
 const WINDOW = { width: 960, height: 600 };
 const LONG = "customer-portal-billing-reconciliation-service-with-an-extremely-long-project-name";
 test.use({ viewport: WINDOW });
 
-const at = (path: string, gateway: string) =>
-  `${path}${path.includes("?") ? "&" : "?"}gateway=${encodeURIComponent(gateway)}`;
-/** Loads `url` at the UI scale the settings page stores (`setUiScale`: root zoom and `--ui-zoom`). */
-async function showScale(page: Page, url: string, scale: number) {
-  if (page.url() === "about:blank") await page.goto(url);
-  await page.evaluate((value) => localStorage.setItem("devbox.uiScale", String(value)), scale);
-  await page.goto(url);
-  await expect.poll(() => page.evaluate(() => document.documentElement.style.zoom)).toBe(String(scale));
-  await expect(page.getByText("데몬 연결됨")).toBeVisible();
-  await page.mouse.move(0, 0);
-}
-async function box(locator: Locator): Promise<Box> {
-  const found = await locator.boundingBox();
-  if (!found) throw new Error("no box");
-  return found;
-}
 /** Opening a popup hides its trigger from role queries. Read both current rectangles in the
  * same frame via aria-controls, since content may reflow while Playwright waits to click. */
 async function popupBoxes(popup: Locator) {
@@ -355,13 +339,6 @@ test("split panes keep their controls inside at each UI scale", async ({ page, s
     page.getByRole("navigation", { name: "섹션" }).getByRole("button", { name, exact: true });
   const tabs = page.getByRole("tablist", { name: "열린 탭" });
   const fold = () => expect(list).not.toBeInViewport();
-  const inside = async (content: Locator, frame: Locator, label: string) => {
-    const [a, b] = [await box(content), await box(frame)];
-    expect(a.x, `${label}: left`).toBeGreaterThanOrEqual(b.x - 0.5);
-    expect(a.x + a.width, `${label}: right`).toBeLessThanOrEqual(b.x + b.width + 0.5);
-    expect(a.y, `${label}: top`).toBeGreaterThanOrEqual(b.y - 0.5);
-    expect(a.y + a.height, `${label}: bottom`).toBeLessThanOrEqual(b.y + b.height + 0.5);
-  };
 
   await showScale(page, at(`/agents?id=${taskId}&renderer=dom`, stack.gatewayUrl), 1);
   await expect(agent).toBeVisible();

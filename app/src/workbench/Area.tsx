@@ -62,6 +62,8 @@ export function Area({ kinds = KINDS }: { kinds?: PaneKinds }) {
       <WatchWindow />
       <PaneCommands kinds={kinds} />
       <TabStrip tabs={layout.tabs} active={layout.active} kinds={kinds} labels={labels} ids={ids} />
+      {/* Before the panel: its style asks for the overlay that stands ahead of it. */}
+      <DropOverlay />
       {/* One parent for every tab: a pane merged into the shown tab stays the same element. */}
       <div
         ref={panel}
@@ -79,7 +81,6 @@ export function Area({ kinds = KINDS }: { kinds?: PaneKinds }) {
           </PaneContext.Provider>
         )}
       </div>
-      <DropOverlay />
       <MovePaneDialog tabs={layout.tabs} labels={labels} />
     </div>
   );

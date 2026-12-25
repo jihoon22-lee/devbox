@@ -7,21 +7,138 @@
 .chat {
   height: 100%;
 }
-.items {
-  flex: 1;
+/* All but the writing box, which stands under it and is always in view. What is too much scrolls here. */
+.upper {
+  display: flex;
+  flex: 1 1 0px;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden auto;
 }
-/* The offset parent of the rows. The list keeps the reader's place itself. */
-.log {
+/* The basis is a length: in a low pane the height of all rows would count as the least there has to be. */
+.items {
   position: relative;
+  flex: 1 1 0px;
+  min-height: 64px;
+}
+/* `overflow-anchor` stays on: the browser keeps the line when a part of the row on screen gets its height. */
+.log {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  overflow-anchor: none;
+}
+.log > .note {
   padding: 0 var(--space-3);
 }
+/*
+ * Each row is put at its place. A space between two rows must be inside one of them, or it is not measured.
+ * No part of the list is without a row: with the pointer there a selection would jump to the first one.
+ */
+.rows {
+  position: relative;
+  min-height: 100%;
+  overflow-y: clip;
+}
+.rows > div {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  padding: 0 var(--space-3);
+}
+.rows > div:last-child::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 100%;
+  height: 100vh;
+}
+/* What is not text of a row is not selected with it. `data-selectable`: text that can also be pressed. */
+.log button,
+.log .who,
+.state,
+.textHead {
+  user-select: none;
+}
+.log [data-selectable] {
+  user-select: text;
+}
+/* While a selection is copied: what stands side by side in a flex box would be copied as a line each. */
+.log[data-copying] .head {
+  display: block;
+}
+.log[data-copying] .path {
+  display: inline;
+}
+.over {
+  position: absolute;
+  top: var(--space-2);
+  left: 50%;
+  max-width: 90%;
+  padding: 0 var(--space-3);
+  transform: translateX(-50%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+}
+/* In the middle: at the right side it would lie on the buttons of a code block. */
+.end {
+  position: absolute;
+  left: 50%;
+  bottom: var(--space-3);
+  transform: translateX(-50%);
+  box-shadow: var(--shadow-1);
+}
+/* Wider than its text on both sides, so that the frame of a focus covers no letter. */
 .row {
-  padding: var(--space-2) 0;
+  position: relative;
+  margin: 0 calc(-1 * var(--space-2));
+  padding: var(--space-2);
   border-bottom: 1px solid var(--border);
+}
+/* Which box a jump or a press led to has to be seen. The list cuts off what is outside. */
+.row:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+/* On the line above the row, so that it covers no button and hardly any text. */
+.copy {
+  position: absolute;
+  top: calc(var(--control-sm) / -2);
+  right: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.rows > [data-index="0"] .copy {
+  top: 0;
+}
+/* In the corner of a card, beside its title. */
+.rows .row[data-card] > .copy {
+  top: var(--space-1);
+  right: var(--space-2);
+}
+.rows .row[data-card="waiting"] > .copy {
+  top: var(--space-3);
+  right: var(--space-4);
+}
+.row:hover > .copy,
+.row:focus-within > .copy {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .row > .copy {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+/* The user's own words. No Markdown of an answer can draw this, so an answer cannot pass for them. */
+.row[data-user] {
+  margin: 0;
+  background: var(--bg-2);
+  border-left: 3px solid var(--accent);
 }
 /* Text of the tool exactly as sent: line breaks kept, long words wrapped. */
 .text,
@@ -44,6 +161,7 @@
 .status {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
 }
 .files {
@@ -52,52 +170,413 @@
   list-style: none;
   overflow-wrap: anywhere;
 }
-.permission {
-  padding: 0 var(--space-3);
-}
-.queue {
-  max-height: 30%;
-  overflow: auto;
-  padding: var(--space-1) var(--space-3);
-  border-top: 1px solid var(--border);
-}
-.queue ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.queue li {
-  padding: var(--space-1) 0;
-}
-.process {
-  padding: var(--space-2) var(--space-3);
-  border-top: 1px solid var(--border);
-  overflow-wrap: anywhere;
-}
-.answers,
-.waiting {
+/* What a tool did: one line, and what is under it. */
+.line {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
 }
-.answers {
-  margin: var(--space-2) 0;
-}
-.waiting {
-  padding: var(--space-1) var(--space-3);
-  border-top: 1px solid var(--border);
-}
-.question fieldset {
-  margin: 0;
-  padding: 0;
+.head {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-1) 0;
   border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
 }
-.question label {
+.head > * {
+  flex: none;
+}
+.head > .main,
+.head > .about,
+.head > .path {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.head > .about,
+.head > .path,
+.head > .command {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+/* The name of what was done stays whole for longest. */
+.head > .about,
+.head > .path {
+  flex-shrink: 9999;
+}
+.head > .about {
+  color: var(--fg-muted);
+}
+/* The folders give way before the name of the file does. */
+.head > .path {
+  display: flex;
+}
+.path > span {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.path > span:first-child {
+  flex-shrink: 9999;
+}
+.state {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+.under {
+  padding-left: calc(14px + var(--space-2));
+}
+/* For a screen reader only. `display: none` would not be read. */
+.spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.textHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+.ways {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   margin: var(--space-1) 0;
+  font-size: var(--text-xs);
   overflow-wrap: anywhere;
+}
+.way {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.running {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.turn {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+/* A change that could not be read, as characters. */
+.raw {
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+.raw [data-kind] {
+  white-space: pre;
+}
+.diff[data-wrap] .raw [data-kind] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.raw [data-kind="add"] {
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+.raw [data-kind="del"] {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+.raw [data-kind="meta"] {
+  color: var(--fg-muted);
+}
+/* As wide as its longest line: a box that is left out of the drawing cuts off what stands over its side. */
+.diff:not([data-wrap]) [data-group] {
+  min-width: max-content;
+}
+/* A group that is off screen is not drawn, and has the height of its lines. */
+.diff[data-long] [data-group] {
+  content-visibility: auto;
+  contain-intrinsic-height: auto calc(var(--lines) * 1lh);
+}
+.permission {
+  padding: 0 var(--space-3);
+}
+/* The head: the settings, the context and the folder, side by side where there is room. */
+.top {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-xs);
+}
+/* What stands under one setting goes under all of them. */
+.settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-1);
+  min-width: 0;
+}
+.headPart {
+  min-width: 0;
+  max-width: 100%;
+}
+.headLine,
+.meter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+}
+.headLine {
+  padding: 0 var(--space-3);
+  overflow-wrap: anywhere;
+}
+/* Its width is told by the words beside it. */
+.bar {
+  width: 64px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--border-strong);
+}
+.bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.folder {
+  min-width: 0;
+}
+.said {
+  margin: 0;
+  padding: 0 var(--space-3);
+  color: var(--fg-muted);
+}
+/* As far in as the text of a button. */
+.settings > span {
+  padding: 0 var(--space-3);
+  overflow-wrap: anywhere;
+}
+.settings > .note {
+  order: 1;
+  width: 100%;
+  margin: 0;
+  padding: 0 var(--space-3);
+}
+/* A long name ends in an ellipsis; the title holds all of it. */
+.setting {
+  max-width: 100%;
+}
+.setting > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.setting > svg {
+  flex: none;
+}
+/* The buttons of a dialog, as its footer lays them out, and boxes that only a low pane has. */
+.buttons,
+.foot,
+.between,
+.between > div {
+  display: contents;
+}
+.process {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--border);
+}
+.process > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.process > .note {
+  width: 100%;
+}
+.waiting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-top: 1px solid var(--border);
+}
+/* Inside the form of `detail/Detail.module.css`. */
+.write {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 200px;
+  overflow-wrap: anywhere;
+}
+/* As `ui/TextArea`. What is inside is dressed in `editor/`. */
+.editor {
+  position: relative;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-0);
+  color: var(--fg);
+}
+/* Where the list of candidates is put. CodeMirror takes the zoom of the page from the size of this box, and gets it
+   rounded: were the height small or no whole number, the list would be some pixels off. It reaches upwards, where
+   nothing scrolls. */
+.list {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 240px;
+  pointer-events: none;
+}
+.editor:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.editor[data-as-text] :global(.cm-command) {
+  all: unset;
+}
+.suggest {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+/* The containers of `detail/Detail.module.css`. */
+@container (width <= 560px) {
+  .write,
+  .waiting > span {
+    flex-basis: 100%;
+  }
+}
+@container (height < 760px) {
+  /* One line, which is pushed sideways. What is said in it stands still under all of it and covers no button. */
+  .top {
+    display: grid;
+    grid-template-columns: repeat(3, max-content) minmax(0, 1fr);
+    overflow-x: auto;
+    scrollbar-width: thin;
+    white-space: nowrap;
+  }
+  .headPart {
+    display: contents;
+  }
+  .settings,
+  .headLine {
+    flex-wrap: nowrap;
+    grid-row: 1;
+  }
+  .settings > * {
+    flex: none;
+    max-width: none;
+  }
+  .settings > .note {
+    order: 0;
+    width: auto;
+  }
+  .said {
+    position: sticky;
+    left: 0;
+    grid-column: 1 / -1;
+    width: calc(100cqi - 2 * var(--space-2));
+    white-space: normal;
+  }
+  /* These scroll as one. The outer box grows from one line to what is in it: it gives way before `.upper` scrolls. */
+  .between {
+    display: flex;
+    flex: 1000 0 33px;
+    flex-direction: column;
+    min-height: 0;
+    max-height: max-content;
+  }
+  .between > div {
+    display: block;
+    max-height: 25cqh;
+    overflow: auto;
+  }
+}
+@container (height <= 540px) {
+  .process {
+    padding-block: var(--space-1);
+  }
+  /* Three lines. */
+  .write .editor :global(.cm-scroller) {
+    max-height: 72px;
+  }
+}
+/*
+ * The smallest window at 150%, while a request waits: the request gets the room. The settings go, and what stands
+ * under the messages is one line. What has the focus stays until it goes elsewhere.
+ */
+@container (height <= 440px) {
+  .upper:has(> .foot > .waiting) > .top:not(:focus-within, :has([aria-expanded="true"])) {
+    display: none;
+  }
+  /* For the height of its card. */
+  .upper:has(> .foot > .waiting) .log {
+    container-type: size;
+  }
+  .upper:has(> .foot > .waiting) > .foot {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-2);
+    padding: var(--space-1) var(--space-3);
+    border-top: 1px solid var(--border);
+  }
+  .upper:has(> .foot > .waiting) .between,
+  .upper:has(> .foot > .waiting) .between > div {
+    display: contents;
+  }
+  .upper:has(> .foot > .waiting) .process,
+  .upper:has(> .foot > .waiting) .waiting,
+  .upper:has(> .foot > .waiting) [data-queue] {
+    padding: 0;
+    border: 0;
+  }
+  .upper:has(> .foot > .waiting) .waiting > span {
+    flex-basis: auto;
+  }
+  /* What is not folded scrolls under the line. */
+  .upper:has(> .foot > .waiting) [data-queue]:not([data-folded], :has(> * > [aria-expanded="false"])) {
+    flex: 1 1 100%;
+    max-height: 25cqh;
+    overflow: auto;
+  }
+  .upper:has(> .foot > .waiting) [data-queue] > [aria-expanded] {
+    display: inline-flex;
+  }
+  .upper:has(> .foot > .waiting) [data-folded] > :not([aria-expanded], [role="status"], :focus-within),
+  .upper:has(> .foot > .waiting) [data-queue] [data-count] {
+    display: none;
+  }
 }

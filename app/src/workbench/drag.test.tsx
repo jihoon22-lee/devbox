@@ -262,6 +262,8 @@ test("a right press before the drag has begun opens the menu, and no drag starts
 /** An isolated panel also holds an editor's popups under the bottom shell. */
 test("the panel is isolated only while something is dragged", () => {
   const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "workbench.module.css"), "utf8");
+  // Such a rule on the area has the browser style every element in it again when one comes or goes.
+  expect(css).not.toContain(".area:has(");
   const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{[^{}]*isolation:\s*isolate/g)];
   expect(rules).toHaveLength(1);
   const selector = rules[0]![1]!.trim().replace(/\.([a-z][\w-]*)/g, (_, name: string) => `.${s[name]}`);

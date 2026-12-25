@@ -1,12 +1,19 @@
 import type {
   ChatChoice,
+  ChatConversation,
   ChatFailure,
   ChatFileChange,
   ChatItemBody,
   NoticeCode,
   OpenFailure,
   PauseReason,
+  PendingState,
+  RequestState,
+  SettingKey,
 } from "../../../rpc/gen/rpc";
+import { failureLabel } from "../model";
+import type { ChatStatus } from "./chatStatus";
+import { towardValue } from "./settingView";
 
 /** Code units of an open text that are drawn. */
 export const TAIL = 64 * 1024;
@@ -22,7 +29,20 @@ export function openTail(text: string): { text: string; cut: boolean } {
   return { text: text.slice(from), cut: true };
 }
 
-type Words = { title: string; next: string; text?: string };
+const counted = (value: number) => value.toLocaleString("ko-KR");
+/** Only the first or the last lines of a text are there. */
+export const cutText = (which: "처음" | "마지막", shown: number, rest: number) =>
+  `${which} ${counted(shown)}줄만 보입니다 · 나머지 ${counted(rest)}줄`;
+/** What the daemon took out of the middle of a text. `undefined`: nothing. */
+export const leftOutText = (bytes: number) =>
+  bytes > 0 ? `가운데 ${Math.ceil(bytes / 1024)}KB를 줄였습니다` : undefined;
+export const askerText = (asker: string) => `${asker}의 질문`;
+export const folderText = (folder: string) => `폴더: ${folder}`;
+/** An open request of which the card cannot show all. */
+export const INCOMPLETE = "내용을 모두 보일 수 없어 거절만 할 수 있습니다.";
+
+/** `next`: what to do about it. `text`: the tool's own words. */
+type Words = { title: string; next?: string; text?: string };
 
 /** `popout`: a popout window has [주 창에서 열기] where the main window has the buttons of a new task. */
 function openText(why: OpenFailure, tool: string, popout?: boolean): Words {
@@ -45,11 +65,10 @@ function openText(why: OpenFailure, tool: string, popout?: boolean): Words {
           ? "[재연결]을 누르세요. 다시 같으면 [주 창에서 열기]를 누르고 그 창에서 새로 시작하세요."
           : "[재연결]을 누르세요. 다시 같으면 [터미널에서 새로 시작]을 누르세요.",
       };
-    // No screen chooses a permission yet, so [재연결] would stop for the same reason.
     case "otherSettings":
       return {
         title: "도구가 고른 모델이나 권한을 쓰지 않아 멈췄습니다",
-        next: popout ? "[주 창에서 열기]를 누르고 그 창에서 새로 시작하세요." : "[터미널에서 새로 시작]을 누르세요.",
+        next: "모델이나 권한을 다시 고른 뒤 [재연결]을 누르세요.",
       };
     case "folderFiles":
       return {
@@ -96,10 +115,78 @@ export function startAgain(failure: ChatFailure): boolean {
   return failure.type === "open" && ["gone", "otherConversation", "otherSettings", "tooOld"].includes(failure.why.type);
 }
 
+export const SETTING: Record<SettingKey, string> = { model: "모델", effort: "추론", permission: "권한" };
+
+/** What the status line says of a conversation, by the row that `chatStatus` found. `undefined`: nothing. */
+export function statusText(
+  { row, actions }: ChatStatus,
+  {
+    chat,
+    ...at
+  }: { chat?: ChatConversation; reason: string | null; tool: string; preparing: boolean; popout?: boolean },
+): Words | undefined {
+  /** It took too long, or cannot go on: opening the tool again helps. */
+  const stuck = actions.includes("reopen");
+  const setting = (state: PendingState) => chat?.pending.find((pending) => pending.state === state);
+  const line = (): string | undefined => {
+    switch (row) {
+      case 3:
+        return "대화의 상태를 읽지 못했습니다";
+      case 6:
+        return "Devbox가 이 대화의 도구와 통신하지 못합니다. 내용은 볼 수 있습니다. [재연결]하면 그 도구를 끝내고 이 대화를 이어서 엽니다.";
+      case 7:
+        return at.preparing ? "준비 명령을 실행하는 중…" : "대화를 여는 중…";
+      case 8:
+        return "도구가 중단에 답하지 않습니다.";
+      case 9:
+        return "중단하는 중…";
+      case 10:
+        return "문맥을 압축하는 중…";
+      case 11:
+        return "답을 기다리는 중";
+      case 12:
+        return "답변 중";
+      case 13:
+        return stuck ? "도구가 압축을 시작했다는 표시가 없습니다." : "문맥을 압축하는 중…";
+      case 14:
+        return stuck ? "도구가 지시를 받았다는 표시가 없습니다." : "지시를 보내는 중…";
+      case 17:
+        return `${SETTING[setting("confirm")!.key]}을 바꾸려면 도구를 다시 열어야 합니다. 실행 중인 작업이 있어 기다립니다.`;
+      case 18:
+        return "폴더의 도구 설정을 확인해야 바꾼 설정을 적용합니다.";
+      case 19:
+        return "도구가 바꾼 설정에 답하지 않습니다.";
+      case 20:
+        return "바꾼 설정을 확인하는 중…";
+      case 21:
+        return "도구를 꺼 두었습니다. 지시를 보내면 이 대화를 이어서 엽니다.";
+    }
+  };
+  if (row === 5 && chat?.failure) return failureText(chat.failure, at.tool, at.popout);
+  if (row === 5) return { title: failureLabel(at.reason, true) };
+  if (row === 16 && chat) {
+    const { key, value, message } = setting("refused")!;
+    return {
+      title: `${SETTING[key]}을 ${towardValue(chat, key, value)} 바꾸지 못했습니다${message ? `: ${message}` : ""}`,
+      // The daemon sends nothing until then.
+      next: "보내려면 다른 값을 고르거나 [변경 취소]를 누르세요.",
+    };
+  }
+  if (row === 4)
+    return {
+      title: failureLabel(at.reason, true),
+      next: at.popout
+        ? "[주 창에서 열기]를 누르고 그 창에서 [같은 지시로 새 작업]을 누르세요."
+        : "[같은 지시로 새 작업]으로 다시 시작하세요.",
+    };
+  const title = line();
+  return title === undefined ? undefined : { title };
+}
+
 const NOTICE: Record<Exclude<NoticeCode, "tool">, string> = {
   newConversation: "도구에 이전 대화가 없어 새 대화로 시작했습니다",
-  startedByTool: "도구가 스스로 시작했습니다",
-  toolEnded: "도구가 답변 중에 종료되었습니다",
+  startedByTool: "도구가 스스로 시작함",
+  toolEnded: "답변 중에 도구가 종료되었습니다",
   outputLost: "Devbox가 꺼져 있는 동안의 출력 일부를 저장하지 못했습니다",
   lineTooLong: "너무 긴 출력 한 줄을 건너뛰었습니다",
   unknownRequest: "도구가 보낸 요청을 지원하지 않아 거절했습니다",
@@ -123,16 +210,16 @@ export function noticeText(body: Extract<ChatItemBody, { kind: "notice" }>): str
 }
 
 const PAUSED: Record<PauseReason, string> = {
-  user: "예약을 멈췄습니다",
-  interrupted: "중단해서 예약을 멈췄습니다",
-  failed: "답변이 실패해 예약을 멈췄습니다",
-  restarted: "Devbox가 다시 시작되어 예약을 멈췄습니다",
-  ended: "도구가 종료되어 예약을 멈췄습니다",
-  replaced: "새 대화로 바뀌어 예약을 멈췄습니다",
-  returned: "보내지 못한 지시가 있어 예약을 멈췄습니다",
-  unknown: "전달을 확인하지 못한 지시가 있어 예약을 멈췄습니다",
+  user: "보낼 지시를 멈췄습니다",
+  interrupted: "중단해서 보낼 지시를 멈췄습니다",
+  failed: "답변이 실패해 보낼 지시를 멈췄습니다",
+  restarted: "Devbox가 다시 시작되어 보낼 지시를 멈췄습니다",
+  ended: "도구가 종료되어 보낼 지시를 멈췄습니다",
+  replaced: "새 대화로 바뀌어 보낼 지시를 멈췄습니다",
+  returned: "보내지 못한 지시가 있어 보낼 지시를 멈췄습니다",
+  unknown: "전달을 확인하지 못한 지시가 있어 보낼 지시를 멈췄습니다",
   trust: "폴더의 도구 설정을 확인해야 이어 갑니다",
-  setting: "바꾼 설정이 적용되지 않아 예약을 멈췄습니다",
+  setting: "바꾼 설정이 적용되지 않아 보낼 지시를 멈췄습니다",
 };
 
 export function pausedText(reason: PauseReason): string {
@@ -165,4 +252,47 @@ const CHOICE: Record<ChatChoice, string> = {
 
 export function choiceLabel(choice: ChatChoice): string {
   return CHOICE[choice];
+}
+
+const DONE: Record<ChatChoice, string> = {
+  allowOnce: "허용함",
+  allowChat: "이 대화에서 계속 허용함",
+  refuse: "거절함",
+  refuseAndStop: "거절함",
+  accept: "답함",
+};
+
+export const ANSWERING = "답을 보내는 중…";
+/** What became of a request. */
+export function stateLine(state: RequestState): string {
+  switch (state.type) {
+    case "open":
+      return "답을 기다립니다";
+    case "answering":
+      return ANSWERING;
+    case "answered":
+      return state.answer.type === "choice" ? DONE[state.answer.choice] : "답함";
+    case "gone":
+      return "답하지 않고 끝난 요청입니다";
+  }
+}
+
+const ROW: Record<Exclude<ChatItemBody["kind"], "answer" | "request">, string> = {
+  user: "나",
+  thinking: "생각",
+  plan: "계획",
+  command: "명령",
+  files: "파일 변경",
+  tool: "도구 사용",
+  compaction: "문맥 압축",
+  preparation: "준비 명령",
+  notice: "알림",
+  hidden: "표시하지 않는 항목",
+};
+
+/** What a row is called. `tool`: the label of the tool that answers. */
+export function rowName(body: ChatItemBody, tool: string): string {
+  if (body.kind === "answer") return tool;
+  if (body.kind === "request") return body.ask.type === "permission" ? "승인 요청" : "질문";
+  return ROW[body.kind];
 }

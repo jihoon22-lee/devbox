@@ -1,166 +1,146 @@
-import { type ReactNode, useEffect } from "react";
-import type { RpcError } from "../../../rpc/client";
-import type { ChatConversation, TimelineItem } from "../../../rpc/gen/rpc";
-import { messageText } from "../../../rpc/messages";
-import { useRpcMutation } from "../../../rpc/query";
-import { useRpcSession } from "../../../rpc/RpcProvider";
-import { Button, Kbd } from "../../../ui";
-import { useKept } from "../../../workbench/kept";
-import { ComposeBox } from "../detail/ComposeBox";
-import { markSending, useDrafts, useSending } from "../detail/drafts";
-import { type AgentTask, ownWorktree } from "../model";
-import { asRpcError, known, pending, settled, submission, textHash, unanswered } from "./submission";
-import { useAskFirst } from "./useAskFirst";
+import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
+import type { RpcClient } from "../../../rpc/client";
+import { useRpc } from "../../../rpc/RpcProvider";
+import { ConfirmDialog } from "../../../ui";
+import { usePane } from "../../../workbench/pane";
+import { usePreferences } from "../../settings/preferences";
+import { isModifier, keysText } from "../detail/composeKey";
+import detail from "../detail/Detail.module.css";
+import { useDrafts } from "../detail/drafts";
+import type { AgentTask } from "../model";
+import { ChatEditor, type ChatEditorHandle } from "./ChatEditor";
+import { commandSource } from "./commandSource";
+import type { Feed } from "./feed";
+import { searchOf } from "./folderSearch";
+import { pathSource } from "./pathSource";
+import { useRequested } from "./requested";
+import { SendButtons } from "./SendButtons";
+import { SuggestLine } from "./SuggestLine";
+import { isOutAsText } from "./submission";
+import type { SuggestNow } from "./suggest";
+import { ToComposerContext } from "./toComposer";
+import { useChatStatus } from "./useChatStatus";
+import { useConversation } from "./useFeed";
+import { type SendHow, useSend } from "./useSend";
 
-/** Why the last press did not send. `requestId`: of a request that may still have arrived. */
-type Notice = { error: RpcError; requestId: string } | "withdrawn";
-
-/** Forgets the numbers the daemon is seen to have: those requests did arrive. */
-function useArrived(
-  task: string,
-  conversation: ChatConversation | undefined,
-  items: TimelineItem[],
-  setNotice: (next: (now: Notice | undefined) => Notice | undefined) => void,
-) {
-  useEffect(() => {
-    const ids = conversation?.queue.items.map((item) => item.id) ?? [];
-    for (const { body } of items) if (body.kind === "user" && body.instruction) ids.push(body.instruction);
-    for (const { requestId, hash } of known(task, ids)) {
-      const drafts = useDrafts.getState();
-      if (textHash((drafts.text[task] ?? "").trim()) === hash) drafts.set(task, "");
-      // What was said about the lost answer no longer holds.
-      setNotice((now) => (now && now !== "withdrawn" && now.requestId === requestId ? undefined : now));
-    }
-  }, [task, conversation, items, setNotice]);
-}
+const NONE: readonly string[] = [];
 
 /**
- * Where the instructions of an open conversation are written. One button says what a press does:
- * send now, or wait in the queue for the answer that is being made.
+ * The tool's commands, as the names that can be marked, and what is offered while a word is written: one of
+ * them, or a file of the task's folder.
  */
+function useCommands(feed: Feed, client: RpcClient, task: string) {
+  // The same array while the conversation is read again and again.
+  const commands = useConversation(feed, (now) => now.commands) ?? null;
+  const paths = useMemo(() => pathSource(searchOf(client, task)), [client, task]);
+  return useMemo(
+    () => ({ names: commands?.map(({ name }) => name) ?? NONE, suggest: [commandSource(commands), paths] }),
+    [commands, paths],
+  );
+}
+
+/** Where the instructions of an open conversation are written, with what can be done with the text now. */
 export function Composer({
   task,
-  conversation,
-  items,
+  feed,
   focusRequest,
+  popout,
 }: {
   task: AgentTask;
-  conversation?: ChatConversation;
-  items: TimelineItem[];
+  feed: Feed;
   focusRequest?: number;
+  popout?: boolean;
 }): ReactNode {
   const { id } = task;
-  const text = useDrafts((state) => state.text[id] ?? "");
-  const submit = useRpcMutation("agents.submit");
-  const interrupt = useRpcMutation("agents.interrupt");
-  const ask = useAskFirst();
-  const { state } = useRpcSession();
-  // Both kept by the pane, so that they are there after a look at another tab.
-  const [notice, setNotice] = useKept<Notice | undefined>(`chat.notice:${id}`, undefined);
-  const [unstopped, setUnstopped] = useKept<{ turn: string; error: RpcError } | undefined>(
-    `chat.stop:${id}`,
-    undefined,
-  );
-  // Outside this screen: after a look at another tab the same text is not offered again.
-  const sending = useSending((state) => !!state.keys[id]);
-  useArrived(id, conversation, items, setNotice);
+  const client = useRpc();
+  const { compose } = useChatStatus(feed, task);
+  const { send, stopFirst, busy, sending, refusal, dialogs } = useSend(feed, task);
+  const enterSends = usePreferences((preferences) => preferences.enterSends);
+  const { names, suggest } = useCommands(feed, client, id);
+  const tool = useConversation(feed, (now) => now.tool) ?? "";
+  const [suggesting, setSuggesting] = useState<SuggestNow>();
+  const outAsText = useDrafts(() => isOutAsText(id));
+  const editor = useRef<ChatEditorHandle>(null);
+  const toComposer = useContext(ToComposerContext);
+  const { focusRequest: opened, holdsFocus } = usePane();
+  const requested = useRequested(id);
+  // A conversation that was opened can be written in at once, as a shell can, unless a notice leads to a request.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Once it was gone there, the composer has no claim.
+  useEffect(() => {
+    if (opened !== undefined && !requested && holdsFocus()) editor.current?.focus();
+  }, [opened, holdsFocus]);
 
-  const turn = conversation?.turn;
-  const busy =
-    !!conversation &&
-    (!!turn || conversation.requests.length > 0 || conversation.sending !== null || conversation.compacting !== null);
-  // The process line says why.
-  const blocked =
-    !conversation ||
-    task.state === "failed" ||
-    conversation.process === "unknown" ||
-    conversation.process === "starting" ||
-    state !== "ready";
-  const send = (value: string) => {
-    const content = value.trim();
-    if (!conversation || blocked || !content || useSending.getState().keys[id]) return;
-    const drafts = useDrafts.getState();
-    if ((drafts.text[id] ?? "") !== value) drafts.set(id, value);
-    const revision = useDrafts.getState().revisions[id];
-    const { requestId, how } = submission(id, content, busy ? "queue" : "send");
-    markSending(id, true);
-    setNotice(undefined);
-    setUnstopped(undefined);
-    // Awaited: callbacks given to `mutate` are not called once the tab is hidden.
-    void (async () => {
-      try {
-        const row = await ask.run(
-          "보내기",
-          (answers) =>
-            submit.mutateAsync({
-              id,
-              requestId,
-              generation: conversation.generation,
-              content: { type: "text", text: content },
-              how: { type: how },
-              ...answers,
-            }),
-          ownWorktree(task),
-        );
-        // Cancelled: the text and its number stay for the next press.
-        if (!row) return;
-        settled(requestId);
-        if (row.state === "withdrawn") setNotice("withdrawn");
-        else if (useDrafts.getState().revisions[id] === revision) useDrafts.getState().set(id, "");
-      } catch (failed) {
-        const error = asRpcError(failed);
-        if (!unanswered(error)) settled(requestId);
-        // Seen to have arrived already: nothing is left to confirm.
-        else if (!pending(requestId)) return;
-        setNotice({ error, requestId });
-      } finally {
-        markSending(id, false);
-      }
-    })();
+  /** What the last press of a button or a key does once the editor has every letter: what it said at the press. */
+  const pressed = useRef<() => void>(undefined);
+  const press = (run: () => void) => {
+    pressed.current = run;
+    editor.current?.submit();
   };
-  const stop = async (of: string, generation: number) => {
-    setUnstopped(undefined);
-    try {
-      await interrupt.mutateAsync({ id, generation, what: { type: "turn", turn: of } });
-    } catch (failed) {
-      setUnstopped({ turn: of, error: asRpcError(failed) });
-    }
+  /** Of a button that sends: it goes grey, and the next thing to do is to write. */
+  const pressSend = (run: () => void) => {
+    press(run);
+    editor.current?.focus();
   };
-  const asked = interrupt.variables;
-  const stopping =
-    !!conversation?.interrupting ||
-    (interrupt.isPending && asked?.id === id && asked.what.type === "turn" && asked.what.turn === turn?.id);
+  const sendAs = (how: SendHow) => {
+    if (compose.state === "open") send(how);
+  };
+  const sendNow = () => sendAs(compose.how);
+  /** The turn to stop, of the task it was asked for. */
+  const [asked, setAsked] = useState<{ task: string; turn: string }>();
+  const agreed = (turn: string) => {
+    setAsked(undefined);
+    toComposer();
+    stopFirst(turn);
+  };
   return (
     <>
-      <ComposeBox
-        draftId={id}
-        placeholder="다음 지시를 쓰세요. Enter 줄바꿈, Ctrl+Enter 보내기"
-        focusRequest={focusRequest}
-        onSubmit={send}
+      <form
+        className={detail.compose}
+        onSubmit={(event) => {
+          event.preventDefault();
+          pressSend(sendNow);
+        }}
+        onKeyDownCapture={(event) => {
+          // Whether this key sends is for the editor to say. One that is held never does.
+          if (!isModifier(event) && !event.repeat) pressed.current = sendNow;
+        }}
       >
-        <Button type="submit" variant="primary" disabled={blocked || !text.trim() || sending}>
-          {busy ? "전송 예약" : "보내기"} <Kbd keys={["Ctrl", "Enter"]} />
-        </Button>
-        {turn && conversation && (
-          <Button disabled={stopping || state !== "ready"} onClick={() => void stop(turn.id, conversation.generation)}>
-            {stopping ? "중단하는 중…" : "중단"}
-          </Button>
-        )}
-        {notice && <p role="alert">{noticeLine(notice)}</p>}
-        {/* Not said over another answer. */}
-        {unstopped && (!turn || turn.id === unstopped.turn) && <p role="alert">{stopLine(unstopped.error)}</p>}
-      </ComposeBox>
+        <ChatEditor
+          key={id}
+          ref={editor}
+          task={id}
+          placeholder={`다음 지시를 쓰세요. ${keysText(enterSends, "보내기")}, / 명령, @ 파일`}
+          commands={names}
+          outAsText={outAsText}
+          suggest={suggest}
+          onSuggest={setSuggesting}
+          focusRequest={focusRequest}
+          onSubmit={() => pressed.current?.()}
+          // What came of a search for files is said also in a command.
+          besideCommand={suggesting?.source === "path"}
+        >
+          {suggesting && <SuggestLine now={suggesting} task={task} tool={tool} popout={popout} />}
+        </ChatEditor>
+        <SendButtons
+          task={task}
+          feed={feed}
+          busy={busy}
+          sending={sending}
+          onSteer={(turn) => pressSend(() => sendAs({ steer: turn }))}
+          onInstead={(turn) => press(() => setAsked({ task: id, turn }))}
+        />
+        {refusal && <p role="alert">{refusal}</p>}
+      </form>
       {/* Outside the form: a key pressed in a dialog is not one pressed in the box. */}
-      {ask.dialogs}
+      <ConfirmDialog
+        open={asked?.task === id}
+        title="중단하고 보낼까요?"
+        body="지금 답변을 중단하고, 끝난 것을 확인한 뒤 이 지시 하나를 보냅니다. 예약한 지시는 멈춘 채로 남습니다."
+        confirmLabel="중단하고 보내기"
+        onConfirm={() => asked && agreed(asked.turn)}
+        onCancel={() => setAsked(undefined)}
+      />
+      {dialogs}
     </>
   );
 }
-
-const failureText = (error: RpcError) => messageText(error.code, error.detail, error.diagnosticId);
-const noticeLine = (notice: Notice) =>
-  notice === "withdrawn"
-    ? "앞서 되돌린 지시라 보내지 않았습니다. 다시 누르면 새로 보냅니다."
-    : failureText(notice.error);
-// The daemon's words for `turn_over` are written for steering.
-const stopLine = (error: RpcError) =>
-  error.code === "agents.turn_over" ? "답변이 이미 끝났습니다" : failureText(error);

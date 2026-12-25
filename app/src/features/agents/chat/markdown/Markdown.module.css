@@ -1,0 +1,144 @@
+.markdown {
+  overflow-wrap: anywhere;
+}
+.chunk,
+.part[data-full] {
+  content-visibility: auto;
+  /* Without it the frame of a focused link, which is so wide, is cut off at the side. */
+  overflow-clip-margin: 3px;
+}
+/* One list drawn in two chunks reads as one. */
+.chunk[data-goes-on] > :last-child {
+  margin-bottom: 0;
+}
+.chunk[data-continued] > :first-child {
+  margin-top: 0;
+}
+/* Inside one box the margins of two items fold into one; across two boxes they would add up. */
+.chunk[data-continued] > :first-child > li:first-child > p {
+  margin-top: 0;
+}
+.markdown p,
+.markdown ul,
+.markdown ol,
+.markdown blockquote,
+.block {
+  margin: var(--space-2) 0;
+}
+.markdown h3,
+.markdown h4,
+.markdown h5,
+.markdown h6 {
+  margin: var(--space-3) 0 var(--space-2);
+  font-size: var(--text-md);
+}
+.markdown h3 {
+  font-size: var(--text-lg);
+}
+.markdown p,
+.markdown li,
+.markdown h3,
+.markdown h4,
+.markdown h5,
+.markdown h6,
+.markdown blockquote {
+  max-width: 52rem;
+}
+.markdown ul,
+.markdown ol {
+  padding-left: var(--space-6);
+}
+/* Numbers stand left of the items, and the chunk paints nothing outside its box. */
+.markdown ol {
+  padding-left: max(var(--space-6), calc(var(--digits, 1) * 1ch + 1.5ch));
+}
+.markdown li > p {
+  margin: var(--space-1) 0;
+}
+.markdown blockquote {
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--border-strong);
+  color: var(--fg-muted);
+}
+.soft p,
+.soft li,
+.soft h3,
+.soft h4,
+.soft h5,
+.soft h6 {
+  white-space: pre-line;
+}
+.text,
+.literal {
+  white-space: pre-wrap;
+}
+.code,
+.pre {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+.code {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+}
+/* Not text of the answer. That a table is cut can be selected: a copy of it must say so. */
+.head {
+  user-select: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+.pre {
+  margin: var(--space-1) 0;
+  padding: var(--space-2) var(--space-3);
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--term-fg);
+  /* Not the editor's background: on it the red of a removed line is below 4.5:1 in the dark theme. */
+  background: var(--bg-0);
+  line-height: var(--leading-code);
+  overflow-wrap: normal;
+}
+.scroll {
+  overflow-x: auto;
+}
+.table {
+  border-collapse: collapse;
+}
+.table th,
+.table td {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  /* A column is not squeezed to single letters: the box scrolls instead. */
+  overflow-wrap: break-word;
+}
+.link,
+.path {
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+  /* In a plan line breaks show; in a link they would push the host or the path away. */
+  white-space: normal;
+}
+.path {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+}
+.host {
+  color: var(--fg-muted);
+}
+.waiting {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}

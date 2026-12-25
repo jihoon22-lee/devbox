@@ -7,6 +7,7 @@ import { Button } from "../../ui/Button";
 import { goSection } from "../../workbench/history";
 import { applyLink, readLink } from "../../workbench/links";
 import { useAgentSummary } from "../agents/AgentData";
+import { askForRequest } from "../agents/chat/requested";
 import { failureLabel } from "../agents/model";
 import s from "./NotificationCenter.module.css";
 import { safeTarget, useNotifications } from "./store";
@@ -81,6 +82,7 @@ export function NotificationCenter() {
                   // Refused by a limit, or no pane at all: the bell takes the focus back as usual.
                   if (link) opened.current = applyLink(link) && !!link.target;
                   else goSection(target.to);
+                  if (link?.target?.kind === "agent") askForRequest(link.target.id);
                 }}
               >
                 <strong>

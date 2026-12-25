@@ -7,7 +7,7 @@ import { ChangesTab } from "./ChangesTab";
 import { useSeen } from "./seen";
 
 const file = { path: "a.txt", oldPath: null, status: "modified", added: 1, removed: 1 };
-const changes = { base: "main", ahead: 1, behind: 0, headOid: "h1", baseOid: "b1", files: [file] };
+const changes = { base: "main", ahead: 1, behind: 0, headOid: "h1", baseOid: "b1", prefix: "", files: [file] };
 const patch = (text: string, truncated = false) => ({
   patch: `diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-before\n+${text}\n`,
   truncated,

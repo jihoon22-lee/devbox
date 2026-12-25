@@ -3,6 +3,7 @@ import { RpcError } from "../../../rpc/client";
 import { messageText } from "../../../rpc/messages";
 import { useRpcMutation } from "../../../rpc/query";
 import { ConfirmDialog } from "../../../ui";
+import { closingNote } from "../chat/closingNote";
 import { useAskFirst } from "../chat/useAskFirst";
 import { type AgentTask, isChat } from "../model";
 import { useAgentResult } from "./data";
@@ -43,7 +44,7 @@ export function EndSession({ task, running, onClose }: { task: AgentTask; runnin
   };
   // A conversation has no terminal, and whether its tool runs or not the daemon may ask once more.
   const ends = isChat(task)
-    ? "이 대화를 끝냅니다. 답변 중이거나 도구가 실행해 둔 프로그램이 남아 있으면 먼저 보여 주고 다시 묻습니다. 끝낸 뒤에는 이 대화에 지시할 수 없습니다."
+    ? `이 대화를 끝냅니다. 답변 중이거나 도구가 실행해 둔 프로그램이 남아 있으면 먼저 보여 주고 다시 묻습니다. 끝낸 뒤에는 이 대화에 지시할 수 없습니다.${closingNote(task)}`
     : `${stopRunning ? "실행 중인 도구를 끝냅니다. " : ""}작업의 터미널과 그 안에서 실행 중인 프로그램도 함께 끝납니다.`;
   return (
     <>

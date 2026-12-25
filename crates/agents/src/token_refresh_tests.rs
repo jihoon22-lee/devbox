@@ -266,6 +266,7 @@ impl Fixture {
                 behind: 0,
                 head_oid: "head".into(),
                 base_oid: "base".into(),
+                prefix: String::new(),
                 files: vec![],
             },
             commits: vec![],

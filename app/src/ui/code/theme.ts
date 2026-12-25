@@ -1,9 +1,30 @@
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { EditorView, tooltips } from "@codemirror/view";
-import { tags } from "@lezer/highlight";
+import { type Tag, tags } from "@lezer/highlight";
+
+/** The colours of code, for the editor and for the code in an answer. */
+export const codeColors: readonly { name: string; tag: Tag | readonly Tag[]; style: Record<string, string> }[] = [
+  { name: "comment", tag: tags.comment, style: { color: "var(--fg-muted)", fontStyle: "italic" } },
+  { name: "keyword", tag: [tags.keyword, tags.operator, tags.modifier], style: { color: "var(--term-magenta)" } },
+  { name: "string", tag: [tags.string, tags.special(tags.string), tags.regexp], style: { color: "var(--term-green)" } },
+  { name: "number", tag: [tags.number, tags.bool, tags.null, tags.atom], style: { color: "var(--term-yellow)" } },
+  {
+    name: "function",
+    tag: [tags.function(tags.variableName), tags.function(tags.propertyName)],
+    style: { color: "var(--term-blue)" },
+  },
+  { name: "type", tag: [tags.typeName, tags.className, tags.namespace], style: { color: "var(--term-yellow)" } },
+  { name: "property", tag: [tags.propertyName, tags.attributeName], style: { color: "var(--term-cyan)" } },
+  { name: "tag", tag: tags.tagName, style: { color: "var(--term-red)" } },
+  { name: "heading", tag: tags.heading, style: { color: "var(--term-blue)", fontWeight: "bold" } },
+  { name: "link", tag: tags.link, style: { color: "var(--term-cyan)", textDecoration: "underline" } },
+  { name: "emphasis", tag: tags.emphasis, style: { fontStyle: "italic" } },
+  { name: "strong", tag: tags.strong, style: { fontWeight: "bold" } },
+  { name: "invalid", tag: tags.invalid, style: { color: "var(--term-red)", textDecoration: "underline" } },
+];
 
 // CSS variables remain live when the app switches between dark and light themes.
-// Keep every editor color here, sharing the existing terminal and UI tokens.
+// Keep every editor color in this file, sharing the existing terminal and UI tokens.
 export const codeTheme = [
   // "fixed" popups are misplaced by the UI zoom. "absolute" ones are not, but a pane cuts them off at
   // its edge, so they are laid out inside the editor's own box.
@@ -51,21 +72,5 @@ export const codeTheme = [
       backgroundColor: "var(--selection)",
     },
   }),
-  syntaxHighlighting(
-    HighlightStyle.define([
-      { tag: tags.comment, color: "var(--fg-muted)", fontStyle: "italic" },
-      { tag: [tags.keyword, tags.operator, tags.modifier], color: "var(--term-magenta)" },
-      { tag: [tags.string, tags.special(tags.string), tags.regexp], color: "var(--term-green)" },
-      { tag: [tags.number, tags.bool, tags.null, tags.atom], color: "var(--term-yellow)" },
-      { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "var(--term-blue)" },
-      { tag: [tags.typeName, tags.className, tags.namespace], color: "var(--term-yellow)" },
-      { tag: [tags.propertyName, tags.attributeName], color: "var(--term-cyan)" },
-      { tag: tags.tagName, color: "var(--term-red)" },
-      { tag: tags.heading, color: "var(--term-blue)", fontWeight: "bold" },
-      { tag: tags.link, color: "var(--term-cyan)", textDecoration: "underline" },
-      { tag: tags.emphasis, fontStyle: "italic" },
-      { tag: tags.strong, fontWeight: "bold" },
-      { tag: tags.invalid, color: "var(--term-red)", textDecoration: "underline" },
-    ]),
-  ),
+  syntaxHighlighting(HighlightStyle.define(codeColors.map(({ tag, style }) => ({ tag, ...style })))),
 ];

@@ -2,6 +2,7 @@ import type { QueryKey } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { useRpcQuery, useTopicInvalidation } from "../../rpc/query";
 import { usePageVisible } from "../../shell/visibility";
+import { forgetEnded } from "./chat/forgetEnded";
 import { type AgentTask, attentionCount, groupByUrgency, hookMissing, isChat, type ToolProfile } from "./model";
 
 export const AGENT_KEYS = [
@@ -70,6 +71,10 @@ function useSharedAgents() {
   useTopicInvalidation("agents.changed", AGENT_KEYS);
   const tasks = list.data?.items ?? [];
   const profileItems = profiles.data?.items ?? [];
+  const ended = JSON.stringify(tasks.filter((task) => task.state === "closed").map((task) => task.id));
+  useEffect(() => {
+    for (const id of JSON.parse(ended) as string[]) forgetEnded(id);
+  }, [ended]);
   const [now, setNow] = useState(Date.now);
   const deadline = nextDeadlineMs(tasks, profileItems, now);
   const visible = usePageVisible(deadline !== null);

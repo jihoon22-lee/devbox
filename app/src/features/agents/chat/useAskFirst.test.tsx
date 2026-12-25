@@ -1,7 +1,12 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { RpcError } from "../../../rpc/client";
-import { type FirstAnswers, useAskFirst } from "./useAskFirst";
+import { fakeClock } from "./test-layout";
+import { type FirstAnswers, useAskFirst, type Widening } from "./useAskFirst";
 
+let clock: ReturnType<typeof fakeClock>;
+beforeEach(() => {
+  clock = fakeClock();
+});
 afterEach(cleanup);
 
 const trust = (over: Record<string, unknown> = {}) =>
@@ -42,11 +47,11 @@ function mount() {
   return { hook, view, other: () => view.rerender(<Screen key="b" />) };
 }
 
-function start(screenOf: ReturnType<typeof mount>, verb: string, worktree?: { workdir?: string }) {
+function start(screenOf: ReturnType<typeof mount>, verb: string, worktree?: { workdir?: string }, widen?: Widening) {
   const wire = requests();
   const outcome: { value?: string; error?: unknown; done: boolean } = { done: false };
   act(() => {
-    void screenOf.hook.current!.run(verb, wire.send, worktree).then(
+    void screenOf.hook.current!.run(verb, wire.send, worktree, widen).then(
       (value) => Object.assign(outcome, { value, done: true }),
       (error) => Object.assign(outcome, { error, done: true }),
     );
@@ -55,7 +60,12 @@ function start(screenOf: ReturnType<typeof mount>, verb: string, worktree?: { wo
   return { wire, outcome, reject };
 }
 const dialog = () => screen.getByRole("dialog");
-const press = (name: string) => act(async () => within(dialog()).getByRole("button", { name }).click());
+const click = (name: string) => act(async () => within(dialog()).getByRole("button", { name }).click());
+/** Once the buttons have stood for a while. */
+const press = async (name: string) => {
+  await clock.later();
+  await click(name);
+};
 const cancel = () => within(dialog()).getByRole("button", { name: "취소" });
 
 test("two questions in a row are both answered in the last request", async () => {
@@ -98,7 +108,7 @@ test("a new list replaces the old one and waits for a new press", async () => {
   await reject(running());
   await press("모두 끝내고 폐기");
   // Locked while the answer is on its way.
-  expect(within(dialog()).getByRole("button", { name: "모두 끝내고 폐기" })).toBeDisabled();
+  expect(within(dialog()).getByRole("button", { name: "모두 끝내고 폐기" })).toHaveAttribute("aria-disabled", "true");
   await press("취소");
   expect(dialog()).toBeInTheDocument();
   await reject(running({ state: "s2", items: ["npm run dev"] }));
@@ -108,6 +118,32 @@ test("a new list replaces the old one and waits for a new press", async () => {
   expect(wire.sent).toHaveLength(2);
   await press("모두 끝내고 폐기");
   expect(wire.sent[2]!.answers).toEqual({ stopRunning: true, confirmed: "s2" });
+});
+
+test("the second click of a double click answers no question that has just come", async () => {
+  const chat = mount();
+  const { wire, reject } = start(chat, "보내기");
+  const early = async (name: string) => {
+    act(() => within(dialog()).getByRole("button", { name }).focus());
+    await click(name);
+    // Nor does the Enter after it.
+    expect(cancel()).toHaveFocus();
+    await clock.later(200);
+    await click(name);
+  };
+  await reject(trust());
+  await early("이 폴더의 설정을 쓰고 보내기");
+  await early("설정 없이 보내기");
+  expect(wire.sent).toHaveLength(1);
+  await press("설정 없이 보내기");
+  await reject(running());
+  await early("모두 끝내고 보내기");
+  expect(wire.sent).toHaveLength(2);
+  await press("모두 끝내고 보내기");
+  // Another list in the same place is read again.
+  await reject(running({ state: "s2" }));
+  await early("모두 끝내고 보내기");
+  expect(wire.sent).toHaveLength(3);
 });
 
 test("another error is thrown", async () => {
@@ -212,4 +248,93 @@ test("a folder that is no work folder says neither", async () => {
   await reject(trust());
   expect(within(dialog()).queryByText(SHARED)).toBeNull();
   expect(within(dialog()).queryByText(/이 작업의 작업 폴더/)).toBeNull();
+});
+
+describe("a permission that allows more", () => {
+  const widens = () => new RpcError("agents.setting_widens", {});
+  const more: Widening = { now: "읽기만", next: "모두 허용", note: "묻지 않고 씁니다", known: true };
+  const yes = () => within(dialog()).getByRole("button", { name: "권한 넓히기" });
+
+  test("is asked about first, and the last request has all the answers", async () => {
+    const chat = mount();
+    const { wire, outcome, reject } = start(chat, "적용", undefined, more);
+    expect(wire.sent[0]!.answers).toEqual({});
+    await reject(widens());
+    expect(screen.getByRole("dialog", { name: "권한을 넓힐까요?" })).toBeInTheDocument();
+    // Read out with the title: the focus is on [취소].
+    expect(dialog()).toHaveAccessibleDescription(
+      ["지금: 읽기만", "바꾼 뒤: 모두 허용", "묻지 않고 씁니다", "이 대화에만 적용합니다."].join("\n"),
+    );
+    expect(cancel()).toHaveFocus();
+    await press("권한 넓히기");
+    await reject(trust());
+    await press("이 폴더의 설정을 쓰고 적용");
+    await reject(running());
+    await press("모두 끝내고 적용");
+    expect(wire.sent[3]!.answers).toEqual({
+      widen: true,
+      trust: { digest: "d1", answer: "use" },
+      stopRunning: true,
+      confirmed: "s1",
+    });
+    await act(async () => wire.sent[3]!.resolve("done"));
+    expect(outcome.value).toBe("done");
+  });
+
+  test("a press meant for what stood there before allows nothing, nor does a held key", async () => {
+    const chat = mount();
+    const { wire, reject } = start(chat, "적용", undefined, more);
+    await reject(widens());
+    // The pointer takes the focus along: the next Enter would be a yes.
+    act(() => yes().focus());
+    await click("권한 넓히기");
+    expect(cancel()).toHaveFocus();
+    await clock.later(400);
+    expect(yes()).toHaveAttribute("aria-disabled", "true");
+    await click("권한 넓히기");
+    // It moved under the pointer: counted again.
+    clock.place.y = 300;
+    await clock.later(200);
+    await click("권한 넓히기");
+    expect(wire.sent).toHaveLength(1);
+    // Not cancelled, the browser would press the button.
+    for (const key of ["Enter", " "]) {
+      expect(fireEvent.keyDown(yes(), { key, repeat: true })).toBe(false);
+      expect(fireEvent.keyDown(cancel(), { key, repeat: true })).toBe(false);
+    }
+    await press("권한 넓히기");
+    expect(wire.sent[1]!.answers).toEqual({ widen: true });
+    // Its answer is on the way.
+    await press("권한 넓히기");
+    await press("취소");
+    expect(wire.sent).toHaveLength(2);
+    expect(dialog()).toBeInTheDocument();
+  });
+
+  test("one that cannot be compared is not called wider, and an open request is told of", async () => {
+    const chat = mount();
+    const { reject } = start(chat, "적용", undefined, { ...more, known: false, requests: true });
+    await reject(widens());
+    expect(screen.getByRole("dialog", { name: "권한을 바꿀까요?" })).toBeInTheDocument();
+    expect(within(dialog()).getByRole("button", { name: "권한 바꾸기" })).toBeInTheDocument();
+    expect(dialog()).toHaveAccessibleDescription(
+      [
+        "지금: 읽기만",
+        "지금 권한을 목록과 견줄 수 없어 확인합니다.",
+        "바꾼 뒤: 모두 허용",
+        "묻지 않고 씁니다",
+        "이 대화에만 적용합니다.",
+        "지금 답을 기다리는 요청에는 따로 답해야 합니다.",
+      ].join("\n"),
+    );
+  });
+
+  test("a request that did not say what it widens gets the refusal", async () => {
+    const chat = mount();
+    const { outcome, reject } = start(chat, "보내기");
+    const failure = widens();
+    await reject(failure);
+    expect(outcome.error).toBe(failure);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
 });

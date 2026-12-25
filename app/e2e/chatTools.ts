@@ -1,0 +1,193 @@
+/**
+ * The tools that the journeys of `chat.spec.ts` run with. A further tool is a further entry here and a profile in
+ * `support.ts`: the journeys stay as they are.
+ */
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Stack } from "./support";
+
+const SETTINGS = ["model", "effort", "permission"] as const;
+type SettingKey = (typeof SETTINGS)[number];
+type Settings = Partial<Record<SettingKey, string>>;
+
+export type Received =
+  | { what: "open" | "answer" | "interrupt" }
+  /** Another value than the tool had. It stands before what it came with. */
+  | { what: "setting"; key: SettingKey }
+  /** A command is `/<name> <arguments>` whatever the tool writes for it. */
+  | { what: "instruct" | "steer"; text: string; command: boolean };
+
+export interface ChatTool {
+  name: "synthetic" | "codex";
+  /** As the start form names it. */
+  profile: string;
+  /** Whether it may take a text that begins with `/` for a command, so that the daemon does not send one. */
+  slashText: boolean;
+  /** Its settings, by their names on the screen. */
+  settings: {
+    /** Its own model, and another one. */
+    first: string;
+    second: string;
+    refused: string;
+    /** Whether it refuses `refused` with the instruction, or as soon as it is chosen. */
+    refusedBy: "instruction" | "setting";
+    /** A reasoning of the models that it refuses as soon as it is chosen. */
+    refusedEffort?: string;
+    /** The permission it opens with, and one that allows more. */
+    narrow: string;
+    wide: string;
+    /** The button that confirms `wide`. Without it [권한 넓히기]. */
+    button?: "권한 바꾸기";
+  };
+  /** Writes the script of the tool, before it is started. */
+  prepare(stack: Stack): void;
+  /** What the tool was given, in the order it came. `folder`: only by the conversations in that work folder. */
+  received(stack: Stack, folder?: string): Received[];
+}
+
+/** What the tools say they can do, beside what a text asks for. */
+const COMMANDS = [
+  { name: "review", description: "바뀐 코드를 살펴본다" },
+  { name: "rename", description: "이름을 바꾼다" },
+];
+
+const [FIRST, SECOND, REFUSED] = ["Alpha", "Beta", "Gamma"] as const;
+/** The value that the fake tools refuse. */
+const REFUSES = "refused";
+const MODELS = [
+  { value: "alpha", label: FIRST, isDefault: true },
+  { value: "beta", label: SECOND, isDefault: false },
+  { value: REFUSES, label: REFUSED, isDefault: false },
+];
+const SYNTHETIC_MODELS = MODELS.map((model) => ({ ...model, efforts: ["low", REFUSES] }));
+const CODEX_MODELS = MODELS.map(({ value, label, isDefault }) => ({
+  id: value,
+  model: value,
+  displayName: label,
+  hidden: false,
+  supportedReasoningEfforts: [{ reasoningEffort: "medium", description: "" }],
+  defaultReasoningEffort: "medium",
+  isDefault,
+}));
+
+/** The lines a tool wrote down. The last one may still be on its way. */
+function linesOf<Line extends { folder?: string }>(path: string, folder: string | undefined): Line[] {
+  if (!existsSync(path)) return [];
+  const lines: Line[] = readFileSync(path, "utf8")
+    .split("\n")
+    .slice(0, -1)
+    .map((line) => JSON.parse(line));
+  return folder === undefined ? lines : lines.filter((line) => line.folder === folder);
+}
+
+interface SyntheticLine {
+  folder?: string;
+  open?: { settings: Settings };
+  command?: {
+    type: string;
+    content?: { type: string; text?: string; name?: string; args?: string };
+    settings?: Settings;
+    key?: SettingKey;
+    value?: string;
+  };
+}
+
+/** Of one conversation: this tool is told all its settings with each instruction. */
+function synthetic(lines: SyntheticLine[]): Received[] {
+  let held: Settings = {};
+  const told = (next: Settings): Received[] => {
+    const changed = SETTINGS.filter((key) => next[key] !== held[key]);
+    held = next;
+    return changed.map((key) => ({ what: "setting", key }));
+  };
+  return lines.flatMap(({ open, command }): Received[] => {
+    if (open) return [...told(open.settings), { what: "open" }];
+    if (command?.type === "answer" || command?.type === "interrupt") return [{ what: command.type }];
+    if (command?.type === "set") return told({ ...held, [command.key!]: command.value });
+    if (command?.type !== "instruct" && command?.type !== "steer") return [];
+    const { type, text, name, args } = command.content!;
+    const asked = type === "command";
+    return [
+      ...told(command.settings ?? held),
+      { what: command.type, text: asked ? `/${name} ${args}`.trimEnd() : text!, command: asked },
+    ];
+  });
+}
+
+interface CodexLine {
+  folder?: string;
+  line?: {
+    method?: string;
+    result?: object;
+    params?: { input?: { type: string; text?: string }[]; model?: string; effort?: string; approvalPolicy?: unknown };
+  };
+}
+
+function codex({ line }: CodexLine): Received[] {
+  // Without a method it is an answer to what Codex asked.
+  if (line?.result) return [{ what: "answer" }];
+  switch (line?.method) {
+    case "thread/start":
+    case "thread/resume":
+      return [{ what: "open" }];
+    case "turn/interrupt":
+      return [{ what: "interrupt" }];
+    case "turn/start":
+    case "turn/steer": {
+      const input = line.params!.input!;
+      const said = input.find(({ type }) => type === "text")!.text!;
+      // A command is a skill: its name is written `$<name>`.
+      const command = input.some(({ type }) => type === "skill");
+      const what = line.method === "turn/start" ? "instruct" : "steer";
+      const { model, effort, approvalPolicy } = line.params!;
+      // Codex is told only what changes.
+      const told = { model, effort, permission: approvalPolicy };
+      return [
+        ...SETTINGS.filter((key) => told[key] !== undefined).map((key) => ({ what: "setting" as const, key })),
+        { what, text: command ? said.replace(/^\$/, "/") : said, command },
+      ];
+    }
+  }
+  return [];
+}
+
+export const CHAT_TOOLS: ChatTool[] = [
+  {
+    name: "synthetic",
+    profile: "Chat Fake",
+    slashText: true,
+    settings: {
+      first: FIRST,
+      second: SECOND,
+      refused: REFUSED,
+      refusedBy: "instruction",
+      refusedEffort: REFUSES,
+      narrow: "읽기만",
+      wide: "모두 허용",
+    },
+    prepare: (stack) =>
+      writeFileSync(stack.chatScript, JSON.stringify([{ on: "words", commands: COMMANDS, models: SYNTHETIC_MODELS }])),
+    received: (stack, folder) => synthetic(linesOf<SyntheticLine>(`${stack.chatScript}.received.jsonl`, folder)),
+  },
+  {
+    name: "codex",
+    profile: "Codex Fake",
+    slashText: false,
+    settings: {
+      first: FIRST,
+      second: SECOND,
+      refused: REFUSED,
+      refusedBy: "instruction",
+      narrow: "폴더 안에서 쓰기",
+      wide: "모두 허용",
+    },
+    prepare: (stack) =>
+      writeFileSync(join(stack.codexHome, "fake.json"), JSON.stringify({ skills: COMMANDS, models: CODEX_MODELS })),
+    received: (stack, folder) =>
+      linesOf<CodexLine>(join(stack.codexHome, "fake-received.jsonl"), folder).flatMap(codex),
+  },
+];
+
+/** The instructions among what was received, in their order. */
+export const instructions = (received: Received[]) =>
+  received.flatMap((each) => (each.what === "instruct" ? [each.text] : []));

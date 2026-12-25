@@ -67,6 +67,7 @@ const changes = {
   behind: 0,
   headOid: "h",
   baseOid: "b",
+  prefix: "",
   files: [
     { path: "one.txt", oldPath: null, status: "modified", added: 1, removed: 0, binary: false },
     { path: "two.txt", oldPath: null, status: "modified", added: 1, removed: 0, binary: false },

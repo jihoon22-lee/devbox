@@ -1,3 +1,5 @@
+import { act } from "@testing-library/react";
+
 /**
  * jsdom lays nothing out and has no hit test. Here every element gets a place of its own at `y`,
  * and the hit test finds it there unless something is `covered`.
@@ -16,4 +18,19 @@ export function fakeLayout() {
     value: (x: number) => (screen.covered ? document.body : (elements[Math.floor(x / 10)] ?? null)),
   });
   return screen;
+}
+
+/**
+ * For buttons that take a press only after they have stood for a while (`useStillness`): a layout, and a clock
+ * that only `later` moves. It does so after the frame that shows what has just been drawn.
+ */
+export function fakeClock() {
+  let now = 1000;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const place = fakeLayout();
+  const later = async (ms = 600) => {
+    await act(() => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done, 1))));
+    now += ms;
+  };
+  return { place, later };
 }

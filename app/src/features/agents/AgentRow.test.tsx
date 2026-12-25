@@ -77,7 +77,7 @@ test("restated_attention_messages_leave_only_the_state", async () => {
         return (
           <div key={id}>
             <AgentRow task={item} selected={false} place="devbox" toolName="Claude Code" now={1000} />
-            <AgentHeader task={item} place="devbox" toolName="Claude Code" now={1000} />
+            <AgentHeader task={item} place="devbox" toolName="Claude Code" />
           </div>
         );
       })}
@@ -347,7 +347,6 @@ test("the header of a failed conversation says why once", async () => {
         }}
         place="devbox"
         toolName="Codex"
-        now={1000}
       />
     </RpcProvider>,
   );

@@ -16,6 +16,10 @@ export interface DiffRange {
   to: number;
   text: string;
 }
+const GROUP = 50;
+/** Lines in groups of 50, so that a box around each can be left out of the drawing while it is off screen. */
+export const groupsOf = <T>(lines: T[]): T[][] =>
+  Array.from({ length: Math.ceil(lines.length / GROUP) }, (_, at) => lines.slice(at * GROUP, (at + 1) * GROUP));
 /** Git quotes paths as C strings, including octal-escaped UTF-8 bytes. */
 function decodePath(path: string) {
   if (!path.startsWith('"')) return path.split("\t")[0] ?? "";

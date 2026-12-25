@@ -152,6 +152,7 @@ async fn closing_exiting_or_losing_the_session_forgets_the_approvals() {
                         behind: 0,
                         head_oid: "head".into(),
                         base_oid: "base".into(),
+                        prefix: String::new(),
                         files: vec![],
                     },
                     commits: vec![],

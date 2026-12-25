@@ -35,11 +35,14 @@ export function allowedWhileFocused(b: Binding, focus: "terminal" | "editor" | n
 export function useKeymap(bindings: Binding[]): void {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || document.querySelector(OPEN_POPUP)) return;
+      if (event.defaultPrevented) return;
       const focused = document.activeElement?.closest("[data-keyscope]")?.getAttribute("data-keyscope");
       const scope = focused === "terminal" || focused === "editor" ? focused : null;
       for (const binding of bindings)
-        if (matches(event, binding) && allowedWhileFocused(binding, scope) && (binding.enabled?.() ?? true)) {
+        if (matches(event, binding) && allowedWhileFocused(binding, scope)) {
+          // Only for a key of ours: it goes through the whole page, which a letter that is typed must not wait for.
+          if (document.querySelector(OPEN_POPUP)) return;
+          if (!(binding.enabled?.() ?? true)) continue;
           event.preventDefault();
           event.stopPropagation();
           binding.run();

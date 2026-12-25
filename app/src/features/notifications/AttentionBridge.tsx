@@ -121,7 +121,7 @@ function recordAttention(
   client: object,
   id: string,
   source: "live" | { batch: NoticeInput[] },
-  { atMs, seq, message }: { atMs?: number; seq?: number; message: string },
+  { atMs, seq, message, request }: { atMs?: number; seq?: number; message: string; request?: number },
   title: string,
   body: string,
 ) {
@@ -183,6 +183,7 @@ function recordAttention(
     title,
     body,
     attention: stamp,
+    request,
     target: { to: "/agents", search: { id, view: "list" } },
   };
   if (source === "live") store.push(notice);

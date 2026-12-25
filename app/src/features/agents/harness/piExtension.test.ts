@@ -311,14 +311,22 @@ test("pi stays running while devbox takes the trust report", async () => {
   const handlers = load();
   const reporting = child();
   spawn.mockReturnValueOnce(reporting);
-  const holding = () => process.getActiveResourcesInfo().filter((kind) => kind === "Timeout").length;
-  const before = holding();
-  const decision = Promise.resolve(handlers.get("project_trust")?.(asked, { hasUI: true }));
-  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
-  expect(holding()).toBe(before + 1);
-  reporting.emit("exit", 0);
-  await expect(decision).resolves.toEqual({ trusted: "undecided" });
-  expect(holding()).toBe(before);
+  // The timers made as the handler is called are the extension's own: the report follows later.
+  const made = vi.spyOn(globalThis, "setTimeout");
+  const cleared = vi.spyOn(globalThis, "clearTimeout");
+  try {
+    const decision = Promise.resolve(handlers.get("project_trust")?.(asked, { hasUI: true }));
+    const holds = made.mock.results.map(({ value }) => value as NodeJS.Timeout);
+    made.mockRestore();
+    expect(holds.map((hold) => hold.hasRef())).toEqual([true]);
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+    expect(cleared).not.toHaveBeenCalledWith(holds[0]);
+    reporting.emit("exit", 0);
+    await expect(decision).resolves.toEqual({ trusted: "undecided" });
+    expect(cleared).toHaveBeenCalledWith(holds[0]);
+  } finally {
+    vi.restoreAllMocks();
+  }
 });
 
 test("pi is held open until the trust report has ended or been given up on", async () => {

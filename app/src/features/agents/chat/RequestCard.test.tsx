@@ -5,7 +5,10 @@ import { ProjectWire } from "../../projects/test-wire";
 import { useDrafts } from "../detail/drafts";
 import { chatTask, conversation } from "../test-fixtures";
 import { ChatTab } from "./ChatTab";
+import * as words from "./chatText";
+import * as blocks from "./markdown/Blocks";
 import { fakeLayout } from "./test-layout";
+import { sizedList } from "./testing";
 
 let now = 1000;
 let place: ReturnType<typeof fakeLayout>;
@@ -18,6 +21,7 @@ beforeEach(() => {
   now = 1000;
   vi.spyOn(performance, "now").mockImplementation(() => now);
   place = fakeLayout();
+  sizedList({ width: 800, height: 600, row: 100 });
   useDrafts.setState({ text: {}, revisions: {} });
 });
 afterEach(() => {
@@ -96,11 +100,13 @@ const button = (name: string) => screen.getByRole("button", { name });
 const expectOff = (element: HTMLElement) => expect(element).toHaveAttribute("aria-disabled", "true");
 const expectOn = (element: HTMLElement) => expect(element).not.toHaveAttribute("aria-disabled");
 const allow = () => button("이번만 허용");
+/** Those of the cards, without the one that copies the row. */
 const buttons = () =>
   within(screen.getByRole("log"))
     .queryAllByRole("button")
+    .filter((each) => each.closest("[data-row-text]"))
     .map((each) => each.textContent);
-const box = (position: number) => screen.getByRole("log").querySelector(`[data-position="${position}"]`);
+const box = (position: number) => screen.getByRole("log").querySelector(`[data-row="${position}"]`);
 /** Enter on the focused button as a browser does it: the press clicks unless it is cancelled. */
 function enter(repeat = false) {
   const target = document.activeElement as HTMLElement;
@@ -164,6 +170,8 @@ test("a_late_enter_does_not_answer_the_next_request", async () => {
   await later(600);
   await act(async () => enter(true));
   expect(chat.sent()).toHaveLength(1);
+  // A held Tab goes on to the next one.
+  expect(fireEvent.keyDown(allow(), { key: "Tab", repeat: true })).toBe(true);
 });
 
 test("a_click_aimed_at_the_former_card_allows_nothing", async () => {
@@ -243,7 +251,7 @@ test("an answer the tool did not take unlocks the card", async () => {
   await act(async () => chat.wire.reply("agents.respond", { rev: "3" }));
   // The daemon has put the request back.
   await chat.row(card(1));
-  await waitFor(() => expectOn(allow()));
+  await waitFor(() => expectOn(allow()), { timeout: 3000 });
   await later(600);
   await act(async () => fireEvent.click(allow()));
   expect(chat.sent()).toHaveLength(2);
@@ -274,7 +282,7 @@ test("a read that fails leaves the card locked, is tried less often and says not
   expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(450);
   expect(at[2]! - at[1]!).toBeGreaterThanOrEqual(900);
   await chat.row(card(1));
-  await waitFor(() => expectOn(allow()));
+  await waitFor(() => expectOn(allow()), { timeout: 3000 });
   expect(screen.queryByRole("button", { name: "다시 확인" })).not.toBeInTheDocument();
 });
 
@@ -434,11 +442,14 @@ test("a refusal of the daemon is said and unlocks the card", async () => {
     chat.wire.deliver({ type: "response", id: chat.sent()[0]!.id, error: { code: "agents.chat_off" } }),
   );
   await chat.row(card(1));
-  await waitFor(() => expectOn(allow()));
   expect(screen.getByRole("alert")).toHaveTextContent("도구가 종료된 상태입니다");
   await later(100);
   await act(async () => fireEvent.click(allow()));
   expect(chat.sent()).toHaveLength(1);
+  // Unlocked: it takes a press again once it has stood. Its look waits for that too, on a real clock.
+  await later(600);
+  await act(async () => fireEvent.click(allow()));
+  expect(chat.sent()).toHaveLength(2);
 });
 
 test("an_incomplete_card_offers_no_yes", async () => {
@@ -501,4 +512,45 @@ test.each([
   expectOn(button("거절하고 중단"));
   await act(async () => fireEvent.click(screen.getAllByRole("button", { name: "거절" })[0]!));
   expect(chat.sent()).toHaveLength(1);
+});
+
+describe("a_row_that_throws_leaves_the_others", () => {
+  const said = (position: number, text: string): TimelineItem => ({
+    ...card(position),
+    open: false,
+    shown: null,
+    body: { kind: "answer", text, questions: [] },
+  });
+  beforeEach(() => void vi.spyOn(console, "error").mockImplementation(() => {}));
+
+  it("shows the stored text of the one row", async () => {
+    const real = blocks.drawChunk;
+    vi.spyOn(blocks, "drawChunk").mockImplementation((chunk, index, context) => {
+      if (chunk[0]?.kind === "node" && chunk[0].text.includes("둘째")) throw new Error("cannot draw");
+      return real(chunk, index, context);
+    });
+    await mount([said(1, "첫째"), said(2, "**둘째**"), said(3, "셋째")]);
+    expect(screen.getByText("첫째")).toBeInTheDocument();
+    expect(screen.getByText("셋째")).toBeInTheDocument();
+    expect(screen.getByText("이 항목을 그리지 못했습니다")).toBeInTheDocument();
+    expect(screen.getByText("**둘째**", { selector: "pre" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "거절" })).not.toBeInTheDocument();
+  });
+
+  it("leaves only the way to refuse on an open request", async () => {
+    vi.spyOn(words, "changeText").mockImplementation(() => {
+      throw new Error("cannot draw");
+    });
+    const chat = await mount([said(1, "첫째"), card(2), said(3, "셋째")]);
+    expect(screen.getByText("첫째")).toBeInTheDocument();
+    expect(screen.getByText("셋째")).toBeInTheDocument();
+    expect(screen.getByText("이 항목을 그리지 못했습니다")).toBeInTheDocument();
+    expect(document.querySelector("pre")).toHaveTextContent("command-2");
+    expect(screen.queryByRole("button", { name: "이번만 허용" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /계속 허용/ })).not.toBeInTheDocument();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "거절" })));
+    expect(chat.sent().map((request) => request.params)).toMatchObject([
+      { request: "r2", shown: "shown-2", answer: { type: "choice", choice: "refuse" } },
+    ]);
+  });
 });

@@ -13,6 +13,15 @@
   min-width: max-content;
   white-space: pre;
 }
+.wrap .line {
+  min-width: 0;
+  white-space: pre-wrap;
+}
+.wrap .line code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .line[data-kind="add"] {
   background: color-mix(in srgb, var(--ok) 12%, transparent);
 }
@@ -31,6 +40,11 @@
   border: 0;
   background: transparent;
   font: inherit;
+  user-select: none;
+}
+/* While a conversation copies a selection: a flex box would give a line for each part of a line. */
+[data-copying] .line {
+  display: block;
 }
 button.number {
   cursor: pointer;

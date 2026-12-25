@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pressAllow } from "./chatScreen";
 import { agentHosts } from "./pane-shutdown";
 import { expect, test } from "./support";
 
@@ -95,10 +96,7 @@ test("a conversation outlives the daemon and ends with what it started", async (
   await expect(log).toContainText("명령을 실행하려고 합니다");
   await expect(log).toContainText("echo hi");
   await expect(detail.getByRole("button", { name: "요청 보기", exact: true })).toBeVisible();
-  // A press within 500 ms is ignored. The app looks for a move each 100 ms, so it may count from later.
-  const shown = await page.evaluate(() => performance.now());
-  await page.waitForFunction((from) => performance.now() - from > 700, shown);
-  await log.getByRole("button", { name: "이번만 허용", exact: true }).click();
+  await pressAllow(log.getByRole("button", { name: "이번만 허용", exact: true }));
   await expect.poll(() => received().find((line) => line.spawned)).toBeDefined();
   const sleep = received().find((line) => line.spawned)?.spawned as number;
   const alive = running(sleep);
@@ -114,7 +112,7 @@ test("a conversation outlives the daemon and ends with what it started", async (
   await stack.stopDaemon();
   await expect(page.getByText("다시 연결 중", { exact: true })).toBeVisible();
   await stack.startDaemon();
-  await expect(queue).toContainText("Devbox가 다시 시작되어 예약을 멈췄습니다");
+  await expect(queue).toContainText("Devbox가 다시 시작되어 보낼 지시를 멈췄습니다");
   expect(agentHosts(stack.instance).map(({ pid, started }) => [pid, started])).toEqual([[host?.pid, host?.started]]);
   writeFileSync(go, "");
   await expect(log.getByText("half done", { exact: true })).toHaveCount(1);
@@ -124,6 +122,8 @@ test("a conversation outlives the daemon and ends with what it started", async (
   await expect(queue).toHaveCount(0);
 
   // What the tool left running is named before it ends.
+  // A pane of this height folds the head of the task away.
+  await detail.getByRole("button", { name: "작업 정보" }).click();
   await detail.getByRole("button", { name: "더 보기" }).click();
   await page.getByRole("menuitem", { name: "세션 끝내기", exact: true }).click();
   const end = page.getByRole("dialog", { name: "세션 끝내기 · first", exact: true });

@@ -1,14 +1,17 @@
-import { useState } from "react";
+import { type CSSProperties, useState } from "react";
 import s from "./DiffView.module.css";
-import { type DiffFile, type DiffRange, selectDiffRange } from "./diff";
+import { type DiffFile, type DiffRange, groupsOf, selectDiffRange } from "./diff";
 export function DiffView({
   file,
   onSelectLines,
   maxLines = 5000,
+  wrap,
 }: {
   file: DiffFile;
   onSelectLines?: (range: DiffRange) => void;
   maxLines?: number;
+  /** Breaks long lines instead of scrolling them sideways. */
+  wrap?: boolean;
 }) {
   const [anchor, setAnchor] = useState<{ side: "old" | "new"; line: number; identity: string }>();
   const identity = JSON.stringify([file.oldPath, file.newPath, file.hunks]);
@@ -30,7 +33,7 @@ export function DiffView({
   if (file.binary) return <p>바이너리 파일의 내용은 표시하지 않습니다.</p>;
   if (!all.length) return <p>표시할 텍스트 변경이 없습니다. 파일 이름·권한 또는 빈 파일의 변경을 확인하세요.</p>;
   return (
-    <div className={s.view} aria-label="파일 변경 내용">
+    <div className={wrap ? `${s.view} ${s.wrap}` : s.view} aria-label="파일 변경 내용">
       {file.hunks.map((hunk, hi) => {
         const rows = hunk.lines.slice(0, Math.max(0, limit - count));
         count += hunk.lines.length;
@@ -38,25 +41,31 @@ export function DiffView({
           rows.length > 0 && (
             <div key={`${hi}:${hunk.header}`}>
               <div className={s.header}>{hunk.header}</div>
-              {rows.map((line, i) => (
-                <div key={`${hi}:${i}`} className={s.line} data-kind={line.kind}>
-                  {(["old", "new"] as const).map((side) =>
-                    line[side] === undefined ? (
-                      <span key={side} className={s.number} />
-                    ) : (
-                      <button
-                        key={side}
-                        type="button"
-                        className={s.number}
-                        aria-label={`${side === "old" ? "변경 전" : "변경 후"} ${line[side]}줄`}
-                        onClick={(event) => select(side, line[side]!, event.shiftKey)}
-                      >
-                        {line[side]}
-                      </button>
-                    ),
-                  )}
-                  <span className={s.marker}>{line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "}</span>
-                  <code>{line.text}</code>
+              {groupsOf(rows).map((group, gi) => (
+                <div key={gi} data-group style={{ "--lines": group.length } as CSSProperties}>
+                  {group.map((line, i) => (
+                    <div key={i} className={s.line} data-kind={line.kind}>
+                      {(["old", "new"] as const).map((side) =>
+                        line[side] === undefined || !onSelectLines ? (
+                          <span key={side} className={s.number}>
+                            {line[side]}
+                          </span>
+                        ) : (
+                          <button
+                            key={side}
+                            type="button"
+                            className={s.number}
+                            aria-label={`${side === "old" ? "변경 전" : "변경 후"} ${line[side]}줄`}
+                            onClick={(event) => select(side, line[side]!, event.shiftKey)}
+                          >
+                            {line[side]}
+                          </button>
+                        ),
+                      )}
+                      <span className={s.marker}>{line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "}</span>
+                      <code>{line.text}</code>
+                    </div>
+                  ))}
                 </div>
               ))}
             </div>

@@ -1,21 +1,24 @@
-import { type ReactNode, useCallback, useMemo, useState } from "react";
-import type { ChatConversation } from "../../../rpc/gen/rpc";
-import { Button } from "../../../ui";
-import { appendLast, useDrafts } from "../detail/drafts";
-import type { AgentTask } from "../model";
+import { type KeyboardEvent, type ReactNode, useCallback, useMemo, useState } from "react";
+import { useRpcQuery } from "../../../rpc/query";
+import { putLast } from "../detail/drafts";
+import { type AgentTask, toolLabel } from "../model";
+import { Announcer } from "./Announcer";
 import s from "./Chat.module.css";
-import { ChatItems, useListedChat } from "./ChatItems";
+import { ChatHeader } from "./ChatHeader";
+import { ChatList } from "./ChatList";
 import { Composer } from "./Composer";
-import { ProcessLine } from "./ProcessLine";
+import { ListProvider } from "./listHandle";
+import { OpenedContext, openedOf } from "./opened";
 import { QueueList } from "./QueueList";
-
-/** The permission the tool says it works with. */
-function permissionLine(conversation: ChatConversation | undefined) {
-  const reported = conversation?.reported.permission;
-  if (!reported) return undefined;
-  const name = conversation.permissions.find((choice) => choice.value === reported.value)?.label;
-  return name ? `권한: ${name} · ${reported.detail}` : `권한: ${reported.detail}`;
-}
+import { AnsweringContext } from "./RequestCard";
+import { RequestedLine } from "./RequestedLine";
+import { RequestLine } from "./RequestLine";
+import { Spoken } from "./Spoken";
+import { StatusLine } from "./StatusLine";
+import { StillRunning } from "./StillRunning";
+import { showFocused } from "./showFocused";
+import { ToComposerContext } from "./toComposer";
+import { useFeed } from "./useFeed";
 
 export function ChatTab({
   task,
@@ -26,58 +29,75 @@ export function ChatTab({
   focusRequest?: number;
   popout?: boolean;
 }): ReactNode {
-  const chat = useListedChat(task.id);
-  const { view } = chat;
-  const permission = permissionLine(view.conversation);
+  // Read by the parts themselves: nothing of the conversation draws this whole tab again.
+  const feed = useFeed(task.id);
+  const profiles = useRpcQuery("agents.profiles", {}).data?.items;
   const closed = task.state === "closed";
-  const waiting = view.conversation?.requests ?? [];
-  /** Texts put into the draft: each one takes the reader to the composer. */
+  /** How often something here led to the composer. */
   const [composed, setComposed] = useState(0);
+  const toComposer = useCallback(() => setComposed((count) => count + 1), []);
   const compose = useCallback(
     (text: string) => {
-      const drafts = useDrafts.getState();
-      drafts.set(task.id, appendLast(drafts.text[task.id] ?? "", text));
-      setComposed((count) => count + 1);
+      putLast(task.id, text);
+      toComposer();
     },
-    [task.id],
+    [task.id, toComposer],
   );
-  const { conversation, reread } = view;
   const answering = useMemo(
-    () => (closed ? undefined : { task: task.id, conversation, reread, compose }),
-    [closed, task.id, conversation, reread, compose],
+    () => (closed ? undefined : { task: task.id, feed, compose }),
+    [closed, task.id, feed, compose],
   );
+  const leaveList = (event: KeyboardEvent) => {
+    if (closed || event.key !== "Escape" || event.defaultPrevented) return;
+    // This one ends a composition.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (!(event.target as Element).closest('[role="log"]')) return;
+    event.preventDefault();
+    toComposer();
+  };
   return (
-    <div className={s.chat}>
-      {permission && <p className={s.permission}>{permission}</p>}
-      <ChatItems chat={chat} workdir={task.workdir} answering={answering} />
-      <ProcessLine
-        task={task}
-        conversation={view.conversation}
-        preparing={view.items.some((item) => item.open && item.body.kind === "preparation")}
-        popout={popout}
-      />
-      {/* A closed task answers anything with `bad_state`. */}
-      {!closed && (
-        <>
-          {view.conversation && <QueueList task={task} conversation={view.conversation} gone={view.gone} />}
-          {/* Announced apart from what the tool is doing. The region is there before the first request, or
-              its coming would not be read out. */}
-          <div className={waiting.length > 0 ? s.waiting : undefined}>
-            <span role="status">{waiting.length > 0 && `답을 기다리는 요청 ${waiting.length}개`}</span>
-            {waiting.length > 0 && (
-              <Button size="sm" onClick={() => void chat.show(waiting[0]!)}>
-                요청 보기
-              </Button>
+    <div className={s.chat} data-chat={task.id} onKeyDown={leaveList}>
+      <Spoken>
+        <ListProvider>
+          <ToComposerContext.Provider value={toComposer}>
+            {/* Whatever stands here gives way: the writing box under it is always in view. */}
+            <div className={s.upper}>
+              <ChatHeader feed={feed} task={task} popout={popout} />
+              <RequestedLine feed={feed} />
+              <OpenedContext.Provider value={openedOf(task.id)}>
+                <AnsweringContext.Provider value={answering}>
+                  <ChatList key={task.id} feed={feed} task={task} popout={popout} />
+                </AnsweringContext.Provider>
+              </OpenedContext.Provider>
+              <div className={s.foot}>
+                {/* A low pane scrolls these together: the outer box gives way, the inner one is as high as may be. */}
+                <div className={s.between}>
+                  <div onFocus={showFocused}>
+                    {/* A closed task answers anything with `bad_state`. */}
+                    {!closed && (
+                      <OpenedContext.Provider value={openedOf(task.id)}>
+                        <StillRunning feed={feed} tool={toolLabel(profiles, task.profile)} />
+                      </OpenedContext.Provider>
+                    )}
+                    <StatusLine task={task} feed={feed} popout={popout} />
+                    {!closed && <QueueList task={task} feed={feed} />}
+                  </div>
+                </div>
+                {!closed && <RequestLine task={task} feed={feed} />}
+              </div>
+            </div>
+            {!closed && (
+              <Composer
+                task={task}
+                feed={feed}
+                focusRequest={focusRequest === undefined && !composed ? undefined : (focusRequest ?? 0) + composed}
+                popout={popout}
+              />
             )}
-          </div>
-          <Composer
-            task={task}
-            conversation={view.conversation}
-            items={view.items}
-            focusRequest={focusRequest === undefined && !composed ? undefined : (focusRequest ?? 0) + composed}
-          />
-        </>
-      )}
+          </ToComposerContext.Provider>
+        </ListProvider>
+      </Spoken>
+      <Announcer feed={feed} title={task.title} />
     </div>
   );
 }

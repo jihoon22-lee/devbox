@@ -363,6 +363,9 @@ fn records_written_before_schema_four_read_back_unchanged() {
             .body
             .replace(r#","location":"#, r#","mode":"cli","location":"#);
     }
+    for row in &mut expected.agents_closed_reviews {
+        row.body = row.body.replace(r#","files":"#, r#","prefix":"","files":"#);
+    }
     assert_eq!(unnumbered(dump(&rewritten)), unnumbered(expected));
 }
 

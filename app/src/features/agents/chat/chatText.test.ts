@@ -1,5 +1,5 @@
-import type { ChatFileChange, NoticeCode } from "../../../rpc/gen/rpc";
-import { changeText, noticeText, openTail, TAIL } from "./chatText";
+import type { ChatFileChange, ChatItemBody, NoticeCode } from "../../../rpc/gen/rpc";
+import { changeText, failureText, noticeText, openTail, rowName, startAgain, TAIL } from "./chatText";
 
 test.each<[ChatFileChange, string]>([
   [{ type: "add" }, "추가"],
@@ -14,8 +14,8 @@ test.each<[ChatFileChange, string]>([
 test.each<[NoticeCode, string]>([
   ["tool", "글"],
   ["newConversation", "도구에 이전 대화가 없어 새 대화로 시작했습니다"],
-  ["startedByTool", "도구가 스스로 시작했습니다"],
-  ["toolEnded", "도구가 답변 중에 종료되었습니다"],
+  ["startedByTool", "도구가 스스로 시작함"],
+  ["toolEnded", "답변 중에 도구가 종료되었습니다"],
   ["outputLost", "Devbox가 꺼져 있는 동안의 출력 일부를 저장하지 못했습니다"],
   ["lineTooLong", "너무 긴 출력 한 줄을 건너뛰었습니다"],
   ["unknownRequest", "도구가 보낸 요청을 지원하지 않아 거절했습니다: 글"],
@@ -53,4 +53,50 @@ test("the end of a long open text starts at a line, or else at a character", () 
   expect(openTail(long).text).toBe("b".repeat(TAIL - 1));
   // The only break ends the text: what stands before it is shown, not nothing.
   expect(openTail(`${"c".repeat(TAIL + 5)}\n`).text).toHaveLength(TAIL);
+});
+
+const output = { text: "", leftOut: 0 };
+test.each<[string, ChatItemBody]>([
+  ["나", { kind: "user", text: "" }],
+  ["Codex", { kind: "answer", text: "", questions: [] }],
+  ["생각", { kind: "thinking", text: "" }],
+  ["계획", { kind: "plan", text: "" }],
+  ["명령", { kind: "command", command: "ls", output, status: "done" }],
+  ["파일 변경", { kind: "files", files: [], more: 0, status: "done" }],
+  ["도구 사용", { kind: "tool", name: "search", input: "", output, status: "done" }],
+  [
+    "승인 요청",
+    {
+      kind: "request",
+      id: "q",
+      ask: { type: "permission", action: "command", subject: "ls", files: [] },
+      answers: [],
+      complete: true,
+      state: { type: "open" },
+    },
+  ],
+  [
+    "질문",
+    {
+      kind: "request",
+      id: "q",
+      ask: { type: "question", text: "?", fields: [] },
+      answers: [],
+      complete: true,
+      state: { type: "open" },
+    },
+  ],
+  ["문맥 압축", { kind: "compaction", status: "done" }],
+  ["준비 명령", { kind: "preparation", output, status: "done" }],
+  ["알림", { kind: "notice", level: "info", code: "tool", text: "" }],
+  ["표시하지 않는 항목", { kind: "hidden", name: "x" }],
+])("a row is named %s", (name, body) => {
+  expect(rowName(body, "Codex")).toBe(name);
+});
+
+test("settings the tool did not take can be chosen anew, also in a popout", () => {
+  const failure = { type: "open" as const, why: { type: "otherSettings" as const } };
+  const next = "모델이나 권한을 다시 고른 뒤 [재연결]을 누르세요.";
+  for (const popout of [false, true]) expect(failureText(failure, "Codex", popout).next).toBe(next);
+  expect(startAgain(failure)).toBe(true);
 });

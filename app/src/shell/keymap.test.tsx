@@ -51,6 +51,21 @@ test("modal editing and navigation stay inside dialog", () => {
   fireEvent.keyDown(input, { code: "KeyP", ctrlKey: true, shiftKey: true });
   expect(run).not.toHaveBeenCalled();
 });
+test("a key that no shortcut has does not look through the page", () => {
+  const run = vi.fn();
+  function Test() {
+    useKeymap([{ ...binding, run }]);
+    return <input />;
+  }
+  const input = render(<Test />).getByRole("textbox");
+  const looked = vi.spyOn(document, "querySelector");
+  // With long conversations on screen each letter would wait for it.
+  for (const code of ["KeyA", "Space", "KeyP"]) fireEvent.keyDown(input, { code });
+  expect(looked).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { code: "KeyP", ctrlKey: true, shiftKey: true });
+  expect(run).toHaveBeenCalledOnce();
+  looked.mockRestore();
+});
 test("capture owns allowed terminal chords even if the terminal stops propagation", () => {
   const run = vi.fn(),
     terminal = vi.fn();

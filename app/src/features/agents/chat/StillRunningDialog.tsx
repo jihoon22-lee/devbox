@@ -1,5 +1,5 @@
 import type { AgentsError } from "../../../rpc/gen/rpc";
-import { ConfirmDialog } from "../../../ui";
+import { AskDialog } from "./AskDialog";
 import s from "./Chat.module.css";
 
 /** What would end with the tool, before it does. */
@@ -20,17 +20,13 @@ export function StillRunningDialog({
 }) {
   const more = detail.total - detail.items.length;
   return (
-    <ConfirmDialog
-      open
+    <AskDialog
       title="아직 실행 중인 작업이 있습니다"
-      body={detail.turn ? "답변 중입니다. 계속하면 이 답변이 중단됩니다." : ""}
-      confirmLabel={`모두 끝내고 ${verb}`}
-      disabled={busy}
-      cancelDisabled={busy}
-      focusCancel={round}
-      onConfirm={onConfirm}
-      // The request is already sent: its answer would be hidden by closing now.
-      onCancel={() => !busy && onCancel()}
+      description={detail.turn ? "답변 중입니다. 계속하면 이 답변이 중단됩니다." : undefined}
+      yes={[{ key: "stop", label: `모두 끝내고 ${verb}`, variant: "danger", press: onConfirm }]}
+      round={round}
+      busy={busy}
+      onCancel={onCancel}
     >
       <ul className={s.text}>
         {detail.items.map((item, index) => (
@@ -40,6 +36,6 @@ export function StillRunningDialog({
       </ul>
       {more > 0 && <p>외 {more}개</p>}
       {!detail.known && <p>실행 중인 것을 모두 확인하지 못했습니다. 보이지 않는 작업도 함께 끝날 수 있습니다.</p>}
-    </ConfirmDialog>
+    </AskDialog>
   );
 }

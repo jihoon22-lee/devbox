@@ -381,6 +381,19 @@ pub(crate) fn plain(value: Option<&str>) -> bool {
     value.is_none_or(|value| value.len() <= 200 && !value.chars().any(char::is_control))
 }
 
+/// Whether the tool certainly works with the value from before the change of `key`. A `Set` that is
+/// out may have given it another one, and so may the opening that goes on. It holds only while no
+/// tool mixes `WithInstruction` with another way of changing inside one setting: a value chosen
+/// `WithInstruction` leaves no row, so `before` could be a value the tool does not have yet.
+fn has_before(record: &ChatRecord, key: SettingKey) -> bool {
+    use PendingState::{Confirm, Waiting};
+    let out = record.asked.as_ref().is_some_and(|asked| asked.key == key);
+    let mut rows = record.pending.iter().filter(|row| row.shown.key == key);
+    record.process == ChatProcess::On
+        && !out
+        && rows.any(|row| matches!(row.shown.state, Waiting | Confirm))
+}
+
 /// The tool is open and does nothing, and nothing is on its way to it.
 pub(super) fn idle(c: &Connection, chat: &ChatRow) -> rusqlite::Result<bool> {
     let record = &chat.record;
@@ -434,7 +447,10 @@ pub(super) fn configure(
             }
         }
     };
-    if key == SettingKey::Permission {
+    let back = matches!(p.change, SettingChange::Cancel { .. });
+    if back && has_before(record, key) {
+        // Nothing is sent, so the tool is allowed no more than it is now.
+    } else if key == SettingKey::Permission {
         let known = |value| offered.iter().any(|choice| choice.value == value);
         if !value.as_deref().is_none_or(known) {
             return Err(AgentsError::SettingUnknown { key }.into());
@@ -453,7 +469,7 @@ pub(super) fn configure(
     }
     let before = chat.record.clone();
     change(&mut chat.record, key, value, now_ms());
-    if matches!(p.change, SettingChange::Cancel { .. }) {
+    if back {
         unpick(&mut chat.record, key);
     }
     if !held && reopens(tx, chat, key)? {

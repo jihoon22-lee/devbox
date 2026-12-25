@@ -1,5 +1,5 @@
 import { useParams } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useRpcQuery } from "../../../rpc/query";
 import { useStartSource } from "../../../shell/startSource";
 import { Button, EmptyState, Tabs, useToasts } from "../../../ui";
@@ -8,12 +8,15 @@ import { closeTargets } from "../../../workbench/open";
 import { usePane } from "../../../workbench/pane";
 import { targetKey } from "../../../workbench/target";
 import { FolderView } from "../../folders/FolderView";
+import { type OpenRequest, openRequest } from "../../folders/openRequest";
 import { useProjectData } from "../../projects/ProjectData";
 import { openPopout } from "../../terminal/popout";
 import { takePane } from "../../terminal/shownPlaces";
 import { usePopoutTitle } from "../../terminal/usePopoutTitle";
 import { useSessions } from "../../terminal/useSessions";
 import { ChatTab } from "../chat/ChatTab";
+import { requestHandled, useDueRequest } from "../chat/requested";
+import { TaskFilesProvider } from "../chat/taskFiles";
 import { useAgentsData } from "../hooks";
 import { type AgentTask, isChat, stateLabel, taskFolder, taskPlace, toolLabel } from "../model";
 import { useAgentsUi } from "../ui";
@@ -27,6 +30,7 @@ import { holdUser } from "./holdUser";
 import { InstructionsTab } from "./InstructionsTab";
 import { QueryError } from "./QueryError";
 import { RunTab, useAgentRuns } from "./RunTab";
+import { TaskFold, UnfoldButton, useTaskFold } from "./TaskFold";
 import { TerminalTab } from "./TerminalTab";
 
 /** Commits and test runs compare with a base branch, so a task without one has neither. */
@@ -69,6 +73,8 @@ export function AgentDetail({
   const tab = storedTab && tabs.some((item) => item.id === storedTab) ? storedTab : (tabs[0]?.id ?? "terminal");
   const setTab = (next: string) => useAgentsUi.getState().setDetailTab(id, next);
   const [focus, setFocus] = useState<number>();
+  /** The last file a row of the conversation led to, and the tab that shows it. */
+  const [asked, setAsked] = useState<{ tab: string; open: OpenRequest }>();
   // Asked for by the buttons that point to the terminal; a tab picked by hand carries no request.
   const [terminalFocus, setTerminalFocus] = useState<number>();
   // The pane's own request: the shell takes it if it is still wanted, and it outdates the buttons'.
@@ -81,7 +87,16 @@ export function AgentDetail({
     setSeenFocus(paneFocus);
     setTerminalFocus(undefined);
   }
+  const requested = useDueRequest(id);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Once for each notice: the user may leave the tab again.
+  useLayoutEffect(() => {
+    if (!requested || !chat || tab === "chat") return;
+    setTab("chat");
+    // As `selectTab`: the composer that comes with the tab asks for no focus.
+    setFocus(undefined);
+  }, [requested, chat]);
   const contentScroll = useKeptScroll(`detail:${tab}`);
+  const fold = useTaskFold();
   usePopoutTitle(task ? `${task.title} · ${stateLabel(task.state, task.firstInstruction)}` : "에이전트 작업", popout);
   // Merging or discarding removes a work folder, so a closed one is no place to start from. A tidied
   // task keeps its files.
@@ -118,11 +133,17 @@ export function AgentDetail({
     setTerminalFocus((previous) => (previous ?? 0) + 1);
   };
   const selectTab = (next: string) => {
+    // Still waiting for an answer of the daemon: the user does not wait for it.
+    if (requested) requestHandled(id, requested.version);
     if (next === "terminal") takeTerminal();
     setTab(next);
     setTerminalFocus(undefined);
     // Or the composer would take the focus each time the conversation's tab comes back.
     setFocus(undefined);
+  };
+  const showFile = (next: "files" | "changes", path: string, line?: number) => {
+    setAsked({ tab: next, open: openRequest(path, line) });
+    selectTab(next);
   };
   const pressResume = () => {
     selectTab("terminal");
@@ -141,19 +162,22 @@ export function AgentDetail({
         target={{ task: id }}
         only={only}
         canRegister={canRegister}
+        // A look at the conversation in between keeps the file. [변경] opens the folder anew, which may have
+        // become a repository.
+        kept={chat && only === "files"}
+        open={asked?.tab === only ? asked.open : undefined}
         // Closing may remove a work folder; one that was kept opens as usual.
         goneText={folderGone ? "작업 폴더가 없거나 열 수 없습니다." : undefined}
       />
     </div>
   );
-  return (
-    <article className={s.detail} aria-label="에이전트 작업 상세">
+  const about = (
+    <>
       <AgentHeader
         task={task}
         place={taskPlace(task, projects.data?.items, home)}
         folder={taskFolder(task, home)}
         toolName={toolLabel(data.profiles.data?.items, task.profile)}
-        now={data.now}
         resource={data.resources.get(id)}
         behind={data.stats.get(id)?.behind}
         popout={popout}
@@ -173,30 +197,43 @@ export function AgentDetail({
           setTab("run");
         }}
       />
+    </>
+  );
+  return (
+    <article className={chat ? `${s.detail} ${s.conversation}` : s.detail} aria-label="에이전트 작업 상세">
+      {chat ? <TaskFold fold={fold}>{about}</TaskFold> : about}
       <Tabs
         items={tabs}
         active={tab}
         onSelect={selectTab}
         actions={
-          <Button
-            size="sm"
-            onClick={() =>
-              void openPopout("agent", id).catch(() =>
-                useToasts.getState().push({ tone: "danger", title: "새 창을 열지 못했습니다" }),
-              )
-            }
-          >
-            새 창으로
-          </Button>
+          <>
+            {chat && <UnfoldButton fold={fold} />}
+            <Button
+              size="sm"
+              onClick={() =>
+                void openPopout("agent", id).catch(() =>
+                  useToasts.getState().push({ tone: "danger", title: "새 창을 열지 못했습니다" }),
+                )
+              }
+            >
+              새 창으로
+            </Button>
+          </>
         }
       />
       <div
-        ref={contentScroll}
-        className={s.content}
+        // The conversation scrolls itself and keeps its own place.
+        ref={tab === "chat" ? undefined : contentScroll}
+        className={tab === "chat" ? `${s.content} ${s.talk}` : s.content}
         role="tabpanel"
         aria-label={tabs.find((item) => item.id === tab)?.label}
       >
-        {tab === "chat" && <ChatTab task={task} focusRequest={focus} popout={popout} />}
+        {tab === "chat" && (
+          <TaskFilesProvider task={task} show={showFile}>
+            <ChatTab task={task} focusRequest={focus} popout={popout} />
+          </TaskFilesProvider>
+        )}
         {tab === "terminal" && (
           <TerminalTab
             task={task}
@@ -213,6 +250,7 @@ export function AgentDetail({
               agentId={id}
               closed={task.state === "closed"}
               worktreePath={task.worktreePath}
+              open={asked?.tab === "changes" ? asked.open : undefined}
               onQuote={instruct}
             />
           ))}

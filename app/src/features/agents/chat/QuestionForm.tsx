@@ -1,9 +1,10 @@
 import { type ReactNode, useId, useRef, useState } from "react";
 import type { ChatField } from "../../../rpc/gen/rpc";
-import { useKept } from "../../../workbench/kept";
 import { type FieldValues, firstValues, missing } from "./answer";
+import c from "./Card.module.css";
 import { CardButton } from "./CardButton";
 import s from "./Chat.module.css";
+import { useOpened } from "./opened";
 
 /** What was picked or written, and what was typed beside the choices. */
 interface Form {
@@ -27,15 +28,18 @@ export function QuestionForm({
   keep,
   fields,
   disabled = false,
+  waits,
   invalid,
   buttonKey,
   onSend,
   children,
 }: {
-  /** Under this name the pane keeps what is written, except in secret fields. */
+  /** Under this name what is written is kept while the row is off screen, except in secret fields. */
   keep: string;
   fields: ChatField[];
   disabled?: boolean;
+  /** [답 보내기] was just drawn or moved. */
+  waits?: boolean;
   /** The field the daemon refused. */
   invalid?: string;
   buttonKey: string;
@@ -44,18 +48,20 @@ export function QuestionForm({
   children?: ReactNode;
 }): ReactNode {
   const id = useId();
-  const [kept, setKept] = useKept<Form>(keep, blank);
+  const [kept, setKept] = useOpened<Form>(keep, blank);
   // A secret lives in memory only, as long as the field is drawn.
   const [secret, setSecret] = useState<Form>(blank);
   const first = firstValues(fields);
   const form = (field: ChatField) => (field.secret ? secret : kept);
   const picked = (field: ChatField) => form(field).values[field.name] ?? first[field.name]!;
   const typed = (field: ChatField) => form(field).typed[field.name] ?? "";
-  const set = (field: ChatField, values: string[], other = typed(field)) =>
-    (field.secret ? setSecret : setKept)((now) => ({
+  const set = (field: ChatField, values: string[], other = typed(field)) => {
+    const now = form(field);
+    (field.secret ? setSecret : setKept)({
       values: { ...now.values, [field.name]: values },
       typed: { ...now.typed, [field.name]: other },
-    }));
+    });
+  };
   // Only what is on screen: a preset that is no choice is not sent unseen.
   const shown = (field: ChatField) => {
     if (!choosing(field)) return picked(field);
@@ -68,15 +74,18 @@ export function QuestionForm({
   if (lacking) said.current = lacking;
 
   return (
-    <div className={s.question}>
+    <div className={c.question}>
       {fields.map((field, index) => {
         const label = field.label || field.name;
         const wrong = invalid === field.name || undefined;
+        const required = field.required && <span className={s.note}>필수</span>;
         return (
           <div key={field.name}>
             {choosing(field) ? (
               <fieldset>
-                <legend>{label}</legend>
+                <legend>
+                  {label} {required}
+                </legend>
                 {choices(field).map((choice) => (
                   <label key={choice.value}>
                     <input
@@ -114,7 +123,10 @@ export function QuestionForm({
             ) : (
               <label>
                 {label}
+                {/* The field says it itself. */}
+                {required && <span aria-hidden>{required}</span>}
                 <input
+                  aria-required={field.required || undefined}
                   // A number input drops what it cannot read and changes under the wheel.
                   type={field.secret ? "password" : field.kind === "number" ? "text" : field.kind}
                   inputMode={field.kind === "number" ? "decimal" : undefined}
@@ -135,11 +147,11 @@ export function QuestionForm({
           {said.current.label || said.current.name} 칸을 채우세요.
         </p>
       )}
-      <div className={s.answers}>
+      <div className={c.answers}>
         <CardButton
           key={buttonKey}
-          variant="primary"
           off={disabled || !!lacking}
+          waits={waits}
           data-allow="send"
           onClick={() => onSend(values)}
         >

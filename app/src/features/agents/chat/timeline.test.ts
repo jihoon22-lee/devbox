@@ -1,5 +1,5 @@
 import type { ChatTimeline, TimelineItem } from "../../../rpc/gen/rpc";
-import { empty, type Timeline, trimmed, withChanges, withLive, withOlder } from "./timeline";
+import { empty, type Timeline, trimmed, withChanges, withLive, withNewer, withOlder } from "./timeline";
 
 const row = (position: number, over: Partial<TimelineItem> = {}): TimelineItem => ({
   position,
@@ -16,6 +16,7 @@ const held = (positions: number[], more = false): Timeline => ({
   items: positions.map((p) => row(p)),
   change: 5,
   more,
+  newer: false,
 });
 const positions = (timeline: Timeline) => timeline.items.map((item) => item.position);
 const text = (item: TimelineItem) => (item.body.kind === "answer" ? item.body.text : "");
@@ -58,7 +59,7 @@ test("with more rows in front, a change older than the first row is dropped", ()
 });
 
 test("pieces 2, 3 and 4 on a row at part 3 add only 4", () => {
-  const now: Timeline = { items: [row(1, { part: 3 }), row(2)], change: 1, more: false };
+  const now: Timeline = { items: [row(1, { part: 3 }), row(2)], change: 1, more: false, newer: false };
   const { next, missed } = withLive(now, [
     { position: 1, part: 2, text: "b" },
     { position: 1, part: 3, text: "c" },
@@ -71,7 +72,7 @@ test("pieces 2, 3 and 4 on a row at part 3 add only 4", () => {
 });
 
 test("a skipped piece marks the row as missed and leaves its text", () => {
-  const now: Timeline = { items: [row(1, { part: 4 })], change: 1, more: false };
+  const now: Timeline = { items: [row(1, { part: 4 })], change: 1, more: false, newer: false };
   const { next, missed } = withLive(now, [
     { position: 1, part: 6, text: "f" },
     { position: 1, part: 7, text: "g" },
@@ -85,7 +86,7 @@ test("output takes pieces too; a row without text and a row not held are left al
     body: { kind: "command", command: "ls", output: { text: "a", leftOut: 0 }, status: "running" },
   });
   const user = row(2, { body: { kind: "user", text: "hi" } });
-  const now: Timeline = { items: [command, user], change: 1, more: false };
+  const now: Timeline = { items: [command, user], change: 1, more: false, newer: false };
   const { next, missed } = withLive(now, [
     { position: 1, part: 1, text: "b" },
     { position: 2, part: 3, text: "x" },
@@ -98,8 +99,33 @@ test("output takes pieces too; a row without text and a row not held are left al
 
 test("trimming keeps the last rows and says there are more in front", () => {
   const now = held([1, 2, 3]);
-  expect(trimmed(now, 3)).toBe(now);
-  const cut = trimmed(now, 2);
+  expect(trimmed(now, 3, "older")).toBe(now);
+  const cut = trimmed(now, 2, "older");
   expect(positions(cut)).toEqual([2, 3]);
   expect(cut.more).toBe(true);
+});
+
+test("trimming from the newer side keeps the first rows and says there are more behind", () => {
+  const cut = trimmed(held([1, 2, 3]), 2, "newer");
+  expect(positions(cut)).toEqual([1, 2]);
+  expect(cut).toMatchObject({ more: false, newer: true });
+});
+
+test("newer rows join behind, and say whether the end is reached", () => {
+  const now = { ...held([3, 4], true), newer: true };
+  const some = withNewer(now, [row(4, { part: 2 }), row(5)], false);
+  expect(positions(some)).toEqual([3, 4, 5]);
+  // A row that is held is left to the changes, and no number moves.
+  expect(some.items[1]).toBe(now.items[1]);
+  expect(some).toMatchObject({ change: 5, more: true, newer: true });
+  expect(withNewer(some, [], true)).toMatchObject({ newer: false });
+  expect(withNewer(some, [row(5)], false)).toBe(some);
+});
+
+test("with rows missing behind, a change after the last held row is dropped", () => {
+  const now = { ...held([3, 4]), newer: true };
+  const next = withChanges(now, page([row(4, { part: 1 }), row(5)], 8));
+  expect(positions(next)).toEqual([3, 4]);
+  expect(next).toMatchObject({ change: 8, newer: true });
+  expect(next.items[1]?.part).toBe(1);
 });

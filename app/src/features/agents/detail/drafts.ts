@@ -2,94 +2,257 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { safeStorage, stringMap } from "./storage";
 
+/** Whether `draft` ends with `text` as words of their own, not with the end of a longer word. */
+export const endsIn = (draft: string, text: string) =>
+  draft.endsWith(text) && /(^|\s)$/.test(draft.slice(0, draft.length - text.length));
+
 /**
  * `draft` with `text` at its end, a blank line between. Unlike `appendOnce` only an end that is
  * `text` counts as already there: a short instruction is often part of a longer draft.
  */
 export function appendLast(draft: string, text: string): string {
-  if (draft.endsWith(text)) return draft;
+  if (endsIn(draft, text)) return draft;
   const before = draft.replace(/\n+$/, "");
   return before ? `${before}\n\n${text}` : text;
 }
 
+/** What is known of a draft's first word: the command it is marked as, and where the word came from. */
+export interface Mark {
+  name?: string;
+  origin: "typed" | "outside";
+  /**
+   * The name is from a list of commands that came after the text was written. That is no edit: the version
+   * stays, and neither the storage nor another window is told.
+   */
+  late?: boolean;
+}
+export interface Draft {
+  text: string;
+  /** The name it is marked with. */
+  command?: string;
+  origin: Mark["origin"];
+  late?: boolean;
+  /** Another one after each change, wherever it came from. */
+  version: number;
+}
+
 const NAME = "devbox.agentDrafts";
-/** The drafts this window is composing (Korean input) right now. */
+/** The drafts this window is composing (Korean input) in a text box right now. */
 export const composingDrafts = new Set<string>();
-/** While another window's drafts are taken over: they are stored already. */
-let following = false;
+
+interface Drafts {
+  text: Record<string, string>;
+  marks: Record<string, Mark>;
+}
+/** A reserved instruction that is being edited. `original`: the `contentKey` it had as the edit began. */
+export interface QueueEditing {
+  instruction: string;
+  original: string;
+  text: string;
+  /** The command it was reserved as. */
+  command?: string;
+}
+type Edits = Record<string, QueueEditing>;
+/** What is written and not sent, as it is stored. */
+interface Stored extends Drafts {
+  /** One for each task, once there was one. */
+  edits?: Edits;
+}
+/** What is behind `/name` at the start of a text, "" if nothing is. Nothing if the text starts with another word. */
+export function behindName(text: string, name: string): string | undefined {
+  const rest = text.startsWith(`/${name}`) ? text.slice(name.length + 1) : undefined;
+  return rest && !/^\s/.test(rest) ? undefined : rest;
+}
+/** The first word, or the whole name the text is `marked` with: a name can have spaces in it. */
+export const firstWord = (text: string, marked?: string): string =>
+  marked !== undefined && behindName(text, marked) !== undefined ? `/${marked}` : (/^\S*/.exec(text)?.[0] ?? "");
+export const sameMark = (a?: Mark, b?: Mark) => a?.name === b?.name && a?.origin === b?.origin && !a?.late === !b?.late;
+export const sameEdit = (a?: QueueEditing, b?: QueueEditing) =>
+  a?.instruction === b?.instruction && a?.original === b?.original && a?.text === b?.text && a?.command === b?.command;
+
+/** The mark that holds for `text`. A first word like a command that nothing is known of was not typed here. */
+function markOf(text: string, stored: Mark | undefined): Mark {
+  if (!text.startsWith("/")) return { origin: "typed" };
+  const { name, origin, late } = stored ?? { origin: "outside" };
+  return name !== undefined && behindName(text, name) !== undefined ? { name, origin, late } : { origin };
+}
+
+function without<T>(all: Record<string, T>, id: string): Record<string, T> {
+  const { [id]: _, ...others } = all;
+  return others;
+}
+const withMark = (marks: Record<string, Mark>, id: string, mark: Mark | undefined) =>
+  mark ? { ...marks, [id]: mark } : without(marks, id);
+
+function markMap(value: unknown): Record<string, Mark> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const marks: Record<string, Mark> = {};
+  for (const [id, mark] of Object.entries(value as Record<string, Partial<Mark> | null>)) {
+    if (mark?.origin !== "typed" && mark?.origin !== "outside") continue;
+    marks[id] = { origin: mark.origin, ...(typeof mark.name === "string" && !mark.late && { name: mark.name }) };
+  }
+  return marks;
+}
+function editMap(value: unknown): Edits {
+  const edits: Edits = {};
+  for (const [id, edit] of Object.entries((value ?? {}) as Record<string, Partial<QueueEditing> | null>)) {
+    const { instruction, original, text, command } = edit ?? {};
+    if (typeof instruction !== "string" || typeof original !== "string" || typeof text !== "string") continue;
+    edits[id] = { instruction, original, text, ...(typeof command === "string" && { command }) };
+  }
+  return edits;
+}
+/** Drafts stored before commands were marked have no `marks`. */
+function draftsIn(state: unknown): Drafts {
+  const { text, marks } = (state ?? {}) as { text?: unknown; marks?: unknown };
+  return { text: stringMap(text), marks: markMap(marks) };
+}
+function parsed(raw: string | null): Stored | undefined {
+  try {
+    if (raw === null) return undefined;
+    const state = (JSON.parse(raw) as { state?: { edits?: unknown } | null } | null)?.state;
+    return { ...draftsIn(state), edits: state?.edits ? editMap(state.edits) : undefined };
+  } catch {
+    return undefined;
+  }
+}
+
 // `safeStorage` always exists: its getter does not throw.
 const kept = safeStorage!;
-const storage: typeof kept = {
-  ...kept,
-  setItem: (name, value) => (following ? undefined : kept.setItem(name, value)),
-};
 
-export const useDrafts = create<{
-  text: Record<string, string>;
-  revisions: Record<string, number>;
-  set: (id: string, text: string) => void;
-  append: (id: string, text: string) => void;
-  /** `append`, unless the draft already holds `text`: asking again adds no second copy. */
-  appendOnce: (id: string, text: string) => void;
-}>()(
+export const useDrafts = create<
+  Drafts & {
+    revisions: Record<string, number>;
+    /** Since which version of a draft the app only put texts behind it. Not there after any other change. */
+    added: Record<string, number>;
+    /** The mark stays while the first word does. `added`: only something behind the draft is new. */
+    set: (id: string, text: string, added?: boolean) => void;
+    /** Of an editor, which knows the mark. */
+    write: (id: string, text: string, mark: Mark) => void;
+    append: (id: string, text: string) => void;
+    /** `append`, unless the draft already holds `text`: asking again adds no second copy. */
+    appendOnce: (id: string, text: string) => void;
+  }
+>()(
   persist(
-    (set, get) => ({
-      text: {},
-      revisions: {},
-      set: (id, text) =>
+    (set, get) => {
+      const put = (id: string, text: string, mark: Mark | undefined, more = false) => {
+        const { added, revisions } = get();
+        const version = revisions[id] ?? 0;
         set({
           text: { ...get().text, [id]: text },
-          revisions: { ...get().revisions, [id]: (get().revisions[id] ?? 0) + 1 },
-        }),
-      append: (id, text) => {
-        const previous = get().text[id] ?? "";
-        get().set(id, `${previous}${previous && !previous.endsWith("\n") ? "\n" : ""}${text}`);
-      },
-      appendOnce: (id, text) => {
-        if (!(get().text[id] ?? "").includes(text)) get().append(id, text);
-      },
-    }),
+          marks: withMark(get().marks, id, mark),
+          revisions: { ...revisions, [id]: version + 1 },
+          added: more ? { ...added, [id]: added[id] ?? version } : without(added, id),
+        });
+        store(id, get());
+      };
+      return {
+        text: {},
+        marks: {},
+        revisions: {},
+        added: {},
+        set: (id, text, added) => {
+          const name = get().marks[id]?.name;
+          const same = firstWord(text, name) === firstWord(get().text[id] ?? "", name);
+          put(id, text, same ? get().marks[id] : undefined, added);
+        },
+        write: (id, text, mark) => {
+          const now = draftOf(id);
+          // What another window sent, or still holds, must not look edited.
+          if (mark.late && now.origin === "typed" && now.text === text) set({ marks: withMark(get().marks, id, mark) });
+          else put(id, text, mark);
+        },
+        append: (id, text) => {
+          const previous = get().text[id] ?? "";
+          get().set(id, `${previous}${previous && !previous.endsWith("\n") ? "\n" : ""}${text}`, true);
+        },
+        appendOnce: (id, text) => {
+          if (!(get().text[id] ?? "").includes(text)) get().append(id, text);
+        },
+      };
+    },
     {
       name: NAME,
-      storage,
-      partialize: (state) => ({ text: state.text }),
-      merge: (saved, current) => ({ ...current, text: stringMap((saved as { text?: unknown } | null)?.text) }),
+      // Only `store` writes: all that this window holds would put back old texts of the other tasks.
+      storage: { ...kept, setItem: () => {} },
+      merge: (saved, current) => ({ ...current, ...draftsIn(saved) }),
     },
   ),
 );
 
-function storedDrafts(raw: string | null) {
+/** Nothing if the storage holds nothing that can be read. */
+function stored(): Stored | undefined {
   try {
-    return stringMap((JSON.parse(raw ?? "{}") as { state?: { text?: unknown } } | null)?.state?.text);
+    return parsed(localStorage.getItem(NAME));
   } catch {
-    return {};
+    return undefined;
   }
+}
+/** An empty draft is no entry: it would stay for good, of each task there ever was. */
+function filled<T>(all: Record<string, T>, text: Record<string, string>): Record<string, T> {
+  return Object.fromEntries(Object.entries(all).filter(([id]) => text[id]));
+}
+/** Changes what is stored of one draft and leaves the others as another window may have written them. */
+function store(id: string, { text, marks }: Drafts) {
+  const others = stored() ?? { text, marks };
+  const texts = { ...others.text, [id]: text[id] ?? "" };
+  const state: Stored = {
+    ...others,
+    text: filled(texts, texts),
+    marks: filled(withMark(others.marks, id, marks[id]), texts),
+  };
+  void kept.setItem(NAME, { state, version: 0 });
+}
+
+export const storedEdits = () => stored()?.edits ?? {};
+/** `closed`: the edit that has ended. What another window stored since stays. */
+export function storeEdit(task: string, edit: QueueEditing | undefined, closed?: QueueEditing) {
+  const { text, marks } = useDrafts.getState();
+  const { edits = {}, ...others } = stored() ?? { text, marks };
+  if (!edit && !sameEdit(edits[task], closed)) return;
+  const state: Stored = { ...others, edits: edit ? { ...edits, [task]: edit } : without(edits, task) };
+  void kept.setItem(NAME, { state, version: 0 });
+}
+
+/** The draft as an editor or a text box holds it. */
+export function draftOf(task: string): Draft {
+  const { text, marks, revisions } = useDrafts.getState();
+  const own = (text[task] ?? "").replace(/\r\n?/g, "\n");
+  const { name, origin, late } = markOf(own, marks[task]);
+  return { text: own, command: name, origin, late, version: revisions[task] ?? 0 };
+}
+
+let edited = (_before: Edits, _after: Edits) => {};
+/** `follow` is told what another window did to the stored edits. */
+export function followEdits(follow: typeof edited) {
+  edited = follow;
 }
 
 // Every window shows the same drafts, so that a text sent in one is not sent again from another. A box
 // takes over a change only while it holds what was stored before: what was written here wins.
 window.addEventListener("storage", (event) => {
   if (event.key !== NAME) return;
-  const before = storedDrafts(event.oldValue);
-  const after = storedDrafts(event.newValue);
-  const { text, revisions } = useDrafts.getState();
-  const next = { text: { ...text }, revisions: { ...revisions } };
+  const before = parsed(event.oldValue) ?? { text: {}, marks: {} };
+  const after = parsed(event.newValue) ?? { text: {}, marks: {} };
+  const { text, marks, revisions, added } = useDrafts.getState();
+  const next = { text: { ...text }, marks, revisions: { ...revisions }, added };
   let changed = false;
-  for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
-    const value = after[id] ?? "";
+  for (const id of new Set([...Object.keys(before.text), ...Object.keys(after.text)])) {
+    const was = before.text[id] ?? "";
+    const value = after.text[id] ?? "";
+    const mark = after.marks[id];
+    if (was === value && sameMark(before.marks[id], mark)) continue;
     const held = text[id] ?? "";
-    if (held === value || held !== (before[id] ?? "") || composingDrafts.has(id)) continue;
+    if (held !== was || composingDrafts.has(id) || (held === value && sameMark(marks[id], mark))) continue;
     next.text[id] = value;
+    next.marks = withMark(next.marks, id, mark);
     next.revisions[id] = (revisions[id] ?? 0) + 1;
+    next.added = without(next.added, id);
     changed = true;
   }
-  if (!changed) return;
-  following = true;
-  try {
-    useDrafts.setState(next);
-  } finally {
-    following = false;
-  }
+  if (changed) useDrafts.setState(next);
+  edited(before.edits ?? {}, after.edits ?? {});
 });
 
 /**
@@ -99,3 +262,27 @@ window.addEventListener("storage", (event) => {
 export const useSending = create<{ keys: Record<string, boolean> }>(() => ({ keys: {} }));
 export const markSending = (key: string, on: boolean) =>
   useSending.setState(({ keys }) => ({ keys: { ...keys, [key]: on } }));
+
+/** Puts a text at the end of the draft: one that did not go or was taken back, or an answer that is quoted. */
+export function putLast(task: string, text: string): void {
+  const drafts = useDrafts.getState();
+  const now = drafts.text[task] ?? "";
+  // A text on its way leaves the draft soon. The same words at its end are not this text.
+  const apart = useSending.getState().keys[task] && now.trim();
+  drafts.set(task, apart ? `${now.replace(/\n+$/, "")}\n\n${text}` : appendLast(now, text), true);
+}
+
+/**
+ * Takes `text`, which went out with the draft of `version`, from the draft. What the app put behind it since stays. A
+ * draft that was changed in any other way stays as it is.
+ */
+export function takeSent(task: string, text: string, version: number): void {
+  const drafts = useDrafts.getState();
+  const now = draftOf(task);
+  if (now.version === version) return drafts.set(task, "");
+  const since = drafts.added[task];
+  const held = now.text.trimStart();
+  if (since === undefined || since > version || !held.startsWith(text)) return;
+  // Not a command any more, as behind another text.
+  drafts.write(task, held.slice(text.length).replace(/^\s*\n/, ""), { origin: "outside" });
+}

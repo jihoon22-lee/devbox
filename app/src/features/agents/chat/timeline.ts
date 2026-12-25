@@ -1,12 +1,28 @@
 import type { ChatItemBody, ChatTimeline, LiveText, TimelineItem } from "../../../rpc/gen/rpc";
 
-/** The rows held of one conversation, in position order. `more`: there are older rows. */
+/**
+ * The rows held of one conversation, in position order and without a gap. `more`: there are older
+ * rows. `newer`: there may be rows behind the last one that were not read.
+ */
 export interface Timeline {
   items: TimelineItem[];
   change: number;
   more: boolean;
+  newer: boolean;
 }
-export const empty: Timeline = { items: [], change: 0, more: false };
+export const empty: Timeline = { items: [], change: 0, more: false, newer: false };
+
+const same = (a: TimelineItem, b: TimelineItem) => JSON.stringify(a) === JSON.stringify(b);
+
+/** `next` in place of `held`, a row whose content did not change staying the same object. */
+export function keeping(held: Timeline, next: Timeline): Timeline {
+  const rows = new Map(held.items.map((item) => [item.position, item]));
+  const items = next.items.map((item) => {
+    const before = rows.get(item.position);
+    return before && same(before, item) ? before : item;
+  });
+  return { ...next, items };
+}
 
 // The page's row wins, also with a lower `part`: a restarted daemon numbers the pieces again. A
 // row that did not change stays the same object, so it is not drawn again.
@@ -15,7 +31,7 @@ function merged(held: TimelineItem[], page: TimelineItem[]): TimelineItem[] {
   let changed = false;
   for (const item of page) {
     const before = rows.get(item.position);
-    if (before && JSON.stringify(before) === JSON.stringify(item)) continue;
+    if (before && same(before, item)) continue;
     rows.set(item.position, item);
     changed = true;
   }
@@ -29,18 +45,31 @@ export function withOlder(now: Timeline, page: ChatTimeline): Timeline {
   // Only a page that reaches the front knows whether there is more in front of it.
   const front = !first || (page.items[0]?.position ?? 0) <= first.position;
   const more = front ? page.more : now.more;
-  return items === now.items && more === now.more ? now : { items, change: now.change, more };
+  return items === now.items && more === now.more ? now : { ...now, items, more };
+}
+
+/**
+ * Rows that join directly behind the last held one. `end`: the conversation's end is read. Their
+ * `change` is not taken, and a row that is held is left to the changes.
+ */
+export function withNewer(now: Timeline, items: TimelineItem[], end: boolean): Timeline {
+  const last = now.items.at(-1)?.position ?? 0;
+  const behind = items.filter((item) => item.position > last);
+  const newer = !end;
+  if (!behind.length && newer === now.newer) return now;
+  return { ...now, items: behind.length ? [...now.items, ...behind] : now.items, newer };
 }
 
 /** New and changed rows. `page.more` only asks to read on, so it is not kept here. */
 export function withChanges(now: Timeline, page: ChatTimeline): Timeline {
-  // With rows missing in front, a change before the first held row would leave a gap.
+  // With rows missing in front or behind, a change out there would leave a gap.
   const from = now.more ? (now.items[0]?.position ?? 0) : 0;
+  const to = now.newer ? (now.items.at(-1)?.position ?? 0) : Number.POSITIVE_INFINITY;
   const items = merged(
     now.items,
-    page.items.filter((item) => item.position >= from),
+    page.items.filter((item) => item.position >= from && item.position <= to),
   );
-  return items === now.items && page.change === now.change ? now : { items, change: page.change, more: now.more };
+  return items === now.items && page.change === now.change ? now : { ...now, items, change: page.change };
 }
 
 // The kinds the daemon appends to (`ChatItemBody::append`). The daemon also bounds the text; its
@@ -81,7 +110,20 @@ export function withLive(now: Timeline, live: LiveText[]): { next: Timeline; mis
   return { next: items === now.items ? now : { ...now, items }, missed: [...missed] };
 }
 
-/** The last `keep` rows. */
-export function trimmed(now: Timeline, keep: number): Timeline {
-  return now.items.length <= keep ? now : { items: now.items.slice(-keep), change: now.change, more: true };
+/** At most `keep` rows: the others are let go on `side`. */
+export function trimmed(now: Timeline, keep: number, side: "older" | "newer"): Timeline {
+  if (now.items.length <= keep) return now;
+  return side === "older"
+    ? { ...now, items: now.items.slice(-keep), more: true }
+    : { ...now, items: now.items.slice(0, keep), newer: true };
+}
+
+/** At most `keep` rows around `at`: the ones farthest from the reader go first. */
+export function around(now: Timeline, at: number | "end", keep: number): Timeline {
+  const { length } = now.items;
+  if (length <= keep) return now;
+  if (at === "end") return trimmed(now, keep, "older");
+  const index = at - (now.items[0]?.position ?? 0);
+  const from = Math.max(0, Math.min(index - Math.floor(keep / 2), length - keep));
+  return trimmed(trimmed(now, length - from, "older"), keep, "newer");
 }

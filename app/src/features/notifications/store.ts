@@ -13,6 +13,8 @@ export interface Notice {
   body: string;
   // Occurrence on the daemon. atMs remains local delivery time for click/read guards.
   attention?: { atMs: number; seq?: number };
+  /** The place of the request it is about. Not in `attention`, which a read receipt replaces as a whole. */
+  request?: number;
   atMs: number;
   read: boolean;
   target?: NoticeTarget;
@@ -43,6 +45,7 @@ export function safeTarget(value: unknown): NoticeTarget | undefined {
   }
   return { to: to as NoticeTarget["to"], ...(Object.keys(cleaned).length ? { search: cleaned } : {}) };
 }
+const isPlace = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0;
 function occurrence(value: unknown): Notice["attention"] {
   if (!value || typeof value !== "object") return;
   const { atMs, seq } = value as Record<string, unknown>;
@@ -80,6 +83,7 @@ function notices(value: unknown): Notice[] {
       attention: item.kind === "agent" ? occurrence(item.attention) : undefined,
       read: item.read,
       ...(typeof item.id === "string" ? { id: item.id } : {}),
+      ...(isPlace(item.request) ? { request: item.request } : {}),
       target: safeTarget(item.target),
     });
     if (items.length === NOTICE_LIMIT) break;

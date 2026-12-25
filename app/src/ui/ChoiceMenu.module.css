@@ -1,0 +1,71 @@
+/* Radix gives the room in window pixels; the content is zoomed by the UI scale (global.css). */
+.content {
+  z-index: var(--z-popover);
+  min-width: 200px;
+  max-width: min(360px, calc(var(--radix-dropdown-menu-content-available-width) / var(--ui-zoom, 1)));
+  max-height: calc(var(--radix-dropdown-menu-content-available-height) / var(--ui-zoom, 1));
+  overflow: auto;
+  padding: var(--space-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-2);
+  color: var(--fg);
+  box-shadow: var(--shadow-2);
+  overflow-wrap: anywhere;
+}
+.message {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  white-space: pre-line;
+}
+.item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-height: var(--row-md);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  cursor: default;
+}
+.item[data-highlighted] {
+  background: var(--selection);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.check {
+  display: flex;
+  flex: none;
+  align-items: center;
+  width: 14px;
+  height: 1lh;
+}
+.words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.mark,
+.note {
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+@media (forced-colors: active) {
+  .content {
+    border-color: ButtonBorder;
+  }
+  /* No Canvas backplate, which would hide HighlightText (CommandPalette.module.css). */
+  .item[data-highlighted] {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+    outline-color: Highlight;
+    box-shadow: none;
+  }
+  .item[data-highlighted] .mark,
+  .item[data-highlighted] .note {
+    color: HighlightText;
+  }
+}

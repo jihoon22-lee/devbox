@@ -2,12 +2,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import type { ReactNode } from "react";
 import type { ChatField, TimelineItem } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
+import buttonStyles from "../../../ui/Button.module.css";
 import { PaneContext } from "../../../workbench/pane";
 import { ProjectWire } from "../../projects/test-wire";
 import { useDrafts } from "../detail/drafts";
 import { chatTask, conversation } from "../test-fixtures";
 import { ChatTab } from "./ChatTab";
 import { fakeLayout } from "./test-layout";
+import { sizedList } from "./testing";
 
 let now = 1000;
 /** `ms` after the frame that shows what has just been drawn: a card counts from there. */
@@ -19,6 +21,7 @@ beforeEach(() => {
   now = 1000;
   vi.spyOn(performance, "now").mockImplementation(() => now);
   fakeLayout();
+  sizedList({ width: 800, height: 600, row: 100 });
   useDrafts.setState({ text: {}, revisions: {} });
   localStorage.clear();
 });
@@ -88,6 +91,8 @@ const everything = () =>
 
 test("an_enter_in_a_field_sends_nothing", async () => {
   const chat = await mount([question([field("이름")])]);
+  // Nothing in a card looks like the way forward: that would urge the user to allow it.
+  expect(send()).not.toHaveClass(buttonStyles.primary as string);
   type("이름", "한글");
   const input = screen.getByLabelText("이름");
   expect(input.closest("form")).toBeNull();
@@ -159,11 +164,14 @@ test("a refused answer marks its field and keeps what was typed", async () => {
       more: false,
     }),
   );
-  await waitFor(() => expect(send()).not.toHaveAttribute("aria-disabled"));
   expect(screen.getByLabelText("나")).toHaveAttribute("aria-invalid", "true");
   expect(screen.getByLabelText("가")).not.toHaveAttribute("aria-invalid", "true");
   expect(screen.getByLabelText("나")).toHaveValue("x");
   expect(screen.getByRole("alert")).toHaveTextContent("답을 보내지 못했습니다");
+  // Unlocked: it takes a press again once it has stood. Its look waits for that too, on a real clock.
+  await later(600);
+  await act(async () => fireEvent.click(send()));
+  expect(chat.sent()).toHaveLength(2);
 });
 
 test("a secret is kept nowhere while the rest is kept for the pane", async () => {

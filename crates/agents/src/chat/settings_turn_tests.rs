@@ -6,7 +6,7 @@ use super::apply_fixture::*;
 use super::launch::raise_generation;
 use super::model::*;
 use super::queue::{Decided, chat_queue, decide, mark_sending, stop};
-use super::settings;
+use super::settings::{self, AskedSetting};
 use super::settings_tests::*;
 use super::store::ChatRow;
 use super::test_fixture::Fixture;
@@ -23,7 +23,7 @@ use devbox_harness::{
 };
 use rusqlite::Transaction;
 
-use PendingState::{Refused, Waiting};
+use PendingState::{Confirm, Refused, Waiting};
 use SettingKey::{Effort, Model, Permission};
 
 /// One write of the actor: the changes, and then what comes next.
@@ -224,6 +224,74 @@ async fn a_tool_that_has_ended_uses_no_permission() {
     // A running one has it already.
     was(ChatProcess::On, "narrow").await;
     configure(&f, "a", wide, false).await.expect("not wider");
+}
+
+/// The answer to taking back a permission that was changed to `narrow` over `before`, and the
+/// conversation after it. `beside`: what else holds then.
+async fn taken_back(
+    before: Option<&'static str>,
+    widen: bool,
+    beside: impl Fn(&mut ChatRecord) + Send + 'static,
+) -> (std::result::Result<(), AgentsError>, ChatRecord) {
+    let f = Fixture::new();
+    idle(&f, "a").await;
+    f.write("a", move |_, chat, _| {
+        let record = &mut chat.record;
+        record.chosen.permission = before.map(Into::into);
+        record.opening = record.chosen.clone();
+        changed(record, Permission, Some("narrow"));
+        beside(record);
+        Ok(())
+    })
+    .await;
+    let mut p = request("a", 1, SettingChange::Cancel { key: Permission });
+    p.widen = widen;
+    let answer = configure(&f, "a", p, false).await;
+    (answer, f.row("a").await.record)
+}
+
+fn asks(record: &mut ChatRecord, key: SettingKey, value: &str) {
+    record.asked = Some(AskedSetting {
+        key,
+        value: Some(value.into()),
+        at_ms: 6,
+    });
+}
+
+#[tokio::test]
+async fn a_permission_that_waits_is_taken_back_without_a_question() {
+    // Nobody can place the tool's own setting, nor one that is no longer offered. The tool has it.
+    for before in [None, Some("gone")] {
+        for state in [Waiting, Confirm] {
+            let (answer, record) = taken_back(before, false, move |record| {
+                record.pending[0].shown.state = state;
+                asks(record, Effort, "high");
+            })
+            .await;
+            answer.expect("taken back");
+            assert_eq!(rows(&record), [], "{before:?} {state:?}");
+            assert_eq!(record.chosen.permission.as_deref(), before);
+            assert_eq!(record.settings_version, 2);
+        }
+    }
+}
+
+#[tokio::test]
+async fn taking_back_asks_where_the_tool_may_allow_less_by_now() {
+    // One is on its way to it, and what is taken back would be sent after that.
+    let on_its_way = |record: &mut ChatRecord| asks(record, Permission, "plan");
+    // It is being opened, and nobody knows with which.
+    let starting = |record: &mut ChatRecord| record.process = ChatProcess::Starting;
+    for beside in [on_its_way, starting] {
+        let (answer, record) = taken_back(None, false, beside).await;
+        assert!(matches!(answer, Err(AgentsError::SettingWidens {})));
+        assert_eq!(record.chosen.permission.as_deref(), Some("narrow"));
+        let (answer, _) = taken_back(Some("gone"), true, beside).await;
+        assert!(matches!(answer, Err(AgentsError::SettingUnknown { .. })));
+    }
+    let (answer, record) = taken_back(None, true, on_its_way).await;
+    answer.expect("confirmed");
+    assert_eq!(rows(&record), [(Permission, None, Waiting, None)]);
 }
 
 /// A conversation whose folder is still being made, with the permission changed to `wide`.

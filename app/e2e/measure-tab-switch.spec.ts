@@ -1,14 +1,25 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { attachJson, livePane, outputShown, percentile, RUNS, sampleSets, WAIT_MS, WARMUP } from "./measure";
+import {
+  attachJson,
+  livePane,
+  outputShown,
+  percentile,
+  RUNS,
+  sampleSets,
+  startChat,
+  useWords,
+  WAIT_MS,
+  WARMUP,
+} from "./measure";
 import { expect, test } from "./support";
 
 // Compares builds, so it checks no limit and the normal E2E run skips it. Set DEVBOX_MEASURE=1 to run it.
 test.skip(!process.env.DEVBOX_MEASURE, "측정할 때만 실행한다");
 test.use({ runtimeEnabled: true });
 
-const TARGETS = ["shell", "agent", "note", "log"] as const;
+const TARGETS = ["shell", "agent", "note", "log", "chat"] as const;
 type Name = (typeof TARGETS)[number] | "anchor";
 
 /** What tells that a target is drawn: `text` is in sight inside `lines` (or `root` itself). */
@@ -19,6 +30,8 @@ interface Shown {
   /** A terminal is not drawn while its overlay says it is attaching. */
   terminal?: boolean;
   editable?: boolean;
+  /** A box that has to take text as well. */
+  composer?: string;
 }
 type Times = { drawn: number; focused?: number };
 
@@ -38,6 +51,11 @@ const section = (page: Page, label: string) =>
 async function lastPressOnSections(page: Page, name: Name) {
   if (name === "note") return section(page, "노트");
   if (name === "log") return section(page, "실행");
+  if (name === "chat") {
+    await section(page, "에이전트").click();
+    const list = page.getByRole("complementary", { name: "목록" });
+    return list.getByRole("button").filter({ has: page.getByText("Chat tab", { exact: true }) });
+  }
   if (name === "agent") {
     await section(page, "에이전트").click();
     const list = page.getByRole("complementary", { name: "목록" });
@@ -108,6 +126,7 @@ const timesAfterClick = (page: Page, shown: Shown, withFocus: boolean) =>
           if (!root) return;
           if (shown.terminal && root.querySelector('[role="status"]')) return;
           if (shown.editable && root.getAttribute("contenteditable") !== "true") return;
+          if (shown.composer && document.querySelector(shown.composer)?.matches(":disabled") !== false) return;
           const wantsFocus = withFocus && !seen.focused && root.contains(document.activeElement);
           if ((seen.drawn && !wantsFocus) || !inSight(root)) return;
           if (!seen.drawn) record("drawn");
@@ -161,6 +180,21 @@ test("time from the last press to an open target being shown again", async ({ pa
   stack.env.DEVBOX_NO_SCOPE = "1";
   await stack.startDaemon();
   await stack.waitingAgent();
+
+  // 1,000 items, and in sight at the end one closed answer of 100 KiB.
+  useWords(stack);
+  const chatFolder = join(stack.home, "chat-tab");
+  const chat = await startChat(stack, chatFolder, "Chat tab", "many: 1000");
+  const chatState = async () => (await stack.rpc("agents.get", { id: chat })).state;
+  await expect.poll(chatState, { timeout: 5 * 60_000 }).toBe("idle");
+  const answer = `${"A line of one closed answer of the measure.\n".repeat(2400)}tab-chat-answer`;
+  writeFileSync(join(chatFolder, "big.json"), JSON.stringify({ head: answer, tail: [], every: 0 }));
+  const { generation } = await stack.rpc("agents.conversation", { id: chat });
+  const content = { type: "text" as const, text: "say: big.json" };
+  const how = { type: "send" as const };
+  await stack.rpc("agents.submit", { id: chat, requestId: "tab-chat", generation, content, how });
+  const said = async () => JSON.stringify(await stack.rpc("agents.timeline", { id: chat }));
+  await expect.poll(said, { timeout: WAIT_MS }).toContain("echo: say: big.json");
 
   await page.addInitScript((id) => {
     localStorage.setItem("devbox.currentProject", JSON.stringify({ state: { id }, version: 0 }));
@@ -231,6 +265,15 @@ test("time from the last press to an open target being shown again", async ({ pa
   await page.getByRole("button", { name: "tab-log 로그", exact: true }).click();
   await ready("log");
 
+  const pane = `[data-pane-target="agent:${chat}"]`;
+  shown.chat = {
+    root: `${pane} [role="log"]`,
+    text: "echo: say: big.json",
+    composer: `${pane} [aria-label="에이전트에게 보낼 지시"]`,
+  };
+  await present("chat");
+  await ready("chat");
+
   const select = async (name: Name) => {
     const tabId = tabIds.get(name);
     if (!tabId) return lastPressOnSections(page, name);
@@ -245,6 +288,7 @@ test("time from the last press to an open target being shown again", async ({ pa
     agent: tabIds.has("agent"),
     note: false,
     log: false,
+    chat: false,
   };
   const measure = async () => {
     const times = {} as Record<(typeof TARGETS)[number], Times>;

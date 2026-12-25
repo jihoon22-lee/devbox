@@ -3,12 +3,20 @@ import userEvent from "@testing-library/user-event";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { TooltipProvider } from "../../../ui";
 import { ProjectWire } from "../../projects/test-wire";
+import { contentKey } from "../chat/content";
+import { useQueueEdits } from "../chat/queueEditing";
+import { returning } from "../chat/submission";
+import { fakeClock } from "../chat/test-layout";
 import type { AgentTask } from "../model";
 import { chatTask, task } from "../test-fixtures";
 import { AgentActions } from "./AgentActions";
 import { useDrafts } from "./drafts";
 
-beforeEach(() => useDrafts.setState({ text: {}, revisions: {} }));
+let later: ReturnType<typeof fakeClock>["later"];
+beforeEach(() => {
+  useDrafts.setState({ text: {}, revisions: {} });
+  ({ later } = fakeClock());
+});
 afterEach(cleanup);
 
 const worktree = (process: "on" | "off" = "on"): AgentTask => ({
@@ -23,7 +31,7 @@ const inPlace: AgentTask = {
   branch: null,
   worktreePath: null,
 };
-const changes = { base: "main", ahead: 1, behind: 0, headOid: "h1", baseOid: "b1", files: [] };
+const changes = { base: "main", ahead: 1, behind: 0, headOid: "h1", baseOid: "b1", prefix: "", files: [] };
 const busy = { state: "s1", turn: false, items: ["sleep 300"], total: 1, known: true };
 
 async function show(item: AgentTask, owned: { files: string[] } | null = null) {
@@ -80,6 +88,7 @@ test("a discard asks what still runs and repeats the reviewed request", async ()
   await refuse(wire, "agents.discard", "agents.work_running", busy);
   const asking = await screen.findByRole("dialog", { name: "아직 실행 중인 작업이 있습니다" });
   expect(within(asking).getByText("sleep 300")).toBeInTheDocument();
+  await later();
   await userEvent.click(within(asking).getByRole("button", { name: "모두 끝내고 폐기" }));
   expect(await sent(wire, "agents.discard", 2)).toEqual({ ...expected, stopRunning: true, confirmed: "s1" });
   await act(async () => wire.reply("agents.discard", { ...worktree("off"), state: "closed" }));
@@ -109,8 +118,16 @@ test("ending a conversation sends no confirmation first", async () => {
   expect(await sent(wire, "agents.close", 1)).toEqual({ id: "a1", stopRunning: false });
   await refuse(wire, "agents.close", "agents.work_running", busy);
   const asking = await screen.findByRole("dialog", { name: "아직 실행 중인 작업이 있습니다" });
+  await later();
   await userEvent.click(within(asking).getByRole("button", { name: "모두 끝내고 세션 끝내기" }));
   expect(await sent(wire, "agents.close", 2)).toEqual({ id: "a1", stopRunning: true, confirmed: "s1" });
+});
+
+test("ending a conversation tells of the reserved instructions that will not go out", async () => {
+  await show({ ...inPlace, chat: { ...inPlace.chat!, waiting: 2 } });
+  await fromMenu("세션 끝내기");
+  const confirm = await screen.findByRole("dialog", { name: "세션 끝내기 · 작업 a1" });
+  expect(confirm).toHaveAccessibleDescription(/지시할 수 없습니다\. 예약한 지시 2개는 보내지 않습니다\. 폴더와 파일은/);
 });
 
 test("a command-line task sends its merge without a confirmation of running work", async () => {
@@ -158,7 +175,9 @@ test("a discard that must be reviewed again closes the question about running wo
   await review(wire);
   await sent(wire, "agents.discard", 1);
   await refuse(wire, "agents.discard", "agents.work_running", busy);
-  await userEvent.click(await screen.findByRole("button", { name: "모두 끝내고 폐기" }));
+  const yes = await screen.findByRole("button", { name: "모두 끝내고 폐기" });
+  await later();
+  await userEvent.click(yes);
   await sent(wire, "agents.discard", 2);
   await refuse(wire, "agents.discard", "agents.state_changed", { head: "h2", base: "b", unmerged: 0 });
   await waitFor(() => expect(screen.queryByRole("button", { name: "모두 끝내고 폐기" })).toBeNull());
@@ -188,6 +207,56 @@ const rebase = async () => {
   await userEvent.click(within(confirm).getByRole("button", { name: "기준 반영" }));
 };
 
+const reviewed = async (wire: ProjectWire) => {
+  await fromMenu("폐기");
+  await waitFor(() => expect(wire.requests("agents.discard_check")).toHaveLength(1));
+  const clean = { headOid: "h1", unmergedCommits: 0, dirtyFiles: 0, fingerprint: "f" };
+  await act(async () => wire.reply("agents.discard_check", clean));
+};
+test.each([
+  ["폐기", "작업 폴더와 브랜치 삭제", reviewed, /브랜치를 지웁니다\.(.*) HEAD h1$/],
+  ["병합", "main에 병합 · 커밋 기록 유지", merge, /지시할 수 없습니다\.(.*)$/],
+  ["PR 만들기", "PR 만들기", pullRequest, /지시할 수 없습니다\.(.*)$/],
+  [
+    "세션 끝내기",
+    "세션 끝내기",
+    async () => fromMenu("세션 끝내기"),
+    /지시할 수 없습니다\.(.*) 폴더와 파일은/,
+    inPlace,
+  ],
+] as const)("[%s] tells of what goes with the list", async (_name, title, open, place, item = worktree()) => {
+  const edit = (text: string) =>
+    useQueueEdits.setState({
+      edits: { a1: { instruction: "i", original: contentKey({ type: "text", text: "글" }), text } },
+    });
+  const UNSURE = " 전달을 확인하지 못한 지시는 목록에서 사라집니다.";
+  const all: [Partial<NonNullable<AgentTask["chat"]>>, string, () => void][] = [
+    [{ waiting: 2 }, " 예약한 지시 2개는 보내지 않습니다.", () => {}],
+    [{ unknown: true }, UNSURE, () => {}],
+    // One whose answer was lost, or that was taken back without one.
+    [{}, UNSURE, () => returning("a1", "i", "글")],
+    [{}, " 고치던 예약의 글은 사라집니다.", () => edit("고친 글")],
+    [
+      { waiting: 1, unknown: true },
+      ` 예약한 지시 1개는 보내지 않습니다.${UNSURE} 고치던 예약의 글은 사라집니다.`,
+      () => edit("고친 글"),
+    ],
+    [{}, "", () => edit("글")],
+    [{}, "", () => {}],
+  ];
+  for (const [chat, said, prepare] of all) {
+    localStorage.clear();
+    useQueueEdits.setState({ edits: {} });
+    prepare();
+    const { wire } = await show({ ...item, chat: { ...item.chat!, ...chat } });
+    await open(wire);
+    const dialog = await screen.findByRole("dialog", { name: `${title} · 작업 a1` });
+    const words = document.getElementById(dialog.getAttribute("aria-describedby")!)!.textContent!;
+    expect(words.match(place)?.[1]).toBe(said);
+    cleanup();
+  }
+});
+
 test.each([
   ["agents.merge", "병합", merge],
   ["agents.pr", "PR 만들기", pullRequest],
@@ -198,6 +267,8 @@ test.each([
   const first = (await sent(wire, method, 1)) as object;
   expect(first).not.toHaveProperty("stopRunning");
   await refuse(wire, method, "agents.work_running", busy);
-  await userEvent.click(await screen.findByRole("button", { name: `모두 끝내고 ${verb}` }));
+  const yes = await screen.findByRole("button", { name: `모두 끝내고 ${verb}` });
+  await later();
+  await userEvent.click(yes);
   expect(await sent(wire, method, 2)).toEqual({ ...first, stopRunning: true, confirmed: "s1" });
 });
