@@ -108,12 +108,14 @@ fn every_gap_gives_these_events() {
     let second = "00000002-0000-4000-8000-000000000002";
     let work = vec![
         ChatWork {
+            subagent: false,
             id: "bc8v47gjc".into(),
             command: "sleep 6; echo bg".into(),
             turn: Some("g1-t1".into()),
             process: true,
         },
         ChatWork {
+            subagent: false,
             id: "cron:ec45631d".into(),
             command: "0 5 * * * · do it".into(),
             turn: None,

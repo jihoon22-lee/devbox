@@ -1,3 +1,4 @@
+import type { ChatConversation } from "../../../rpc/gen/rpc";
 import { inRegion } from "../../../workbench/regions";
 
 let offered: (() => void) | undefined;
@@ -17,4 +18,12 @@ export const canStop = (): boolean => !!offered && !inRegion("bottom");
 export function stopHere(): boolean {
   offered?.();
   return !!offered;
+}
+
+/** What else a stop will end, only while the tool says such work is running. */
+export function stopHint(chat: ChatConversation | undefined): string | undefined {
+  if (chat?.features.stopsSubagents && chat.work?.some((work) => work.subagent)) {
+    return "답변을 중단하면 도구가 따로 실행 중인 에이전트도 끝납니다. 따로 실행 중인 명령은 계속됩니다.";
+  }
+  return undefined;
 }

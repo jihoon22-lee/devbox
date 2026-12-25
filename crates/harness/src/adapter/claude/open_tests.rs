@@ -528,6 +528,7 @@ fn what_the_daemon_knows_of_claude_before_it_runs() {
     assert_eq!(
         claude.features(),
         ChatFeatures {
+            stops_subagents: true,
             steer: true,
             compact: true,
             slash_text: true,

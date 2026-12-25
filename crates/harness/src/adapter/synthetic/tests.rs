@@ -322,6 +322,7 @@ fn every_event_comes_in_as_a_line() {
         ),
         (
             Event::Work(Some(vec![ChatWork {
+                subagent: false,
                 id: s("w"),
                 command: s("c"),
                 turn: None,
@@ -334,6 +335,7 @@ fn every_event_comes_in_as_a_line() {
         ),
         (
             Event::Work(Some(vec![ChatWork {
+                subagent: false,
                 id: s("w"),
                 command: s("c"),
                 turn: None,
@@ -347,6 +349,7 @@ fn every_event_comes_in_as_a_line() {
         (Event::Work(None), event("work", Value::Null)),
         (
             Event::Features(ChatFeatures {
+                stops_subagents: false,
                 steer: true,
                 compact: false,
                 slash_text: true,

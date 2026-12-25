@@ -107,6 +107,7 @@ fn features_with(tool: &dyn Tool, support: &[(SupportItem, Support)]) -> ChatFea
     let yes = |item| support.contains(&(item, Support::Yes));
     let known = tool.features();
     ChatFeatures {
+        stops_subagents: known.stops_subagents,
         steer: known.steer && yes(SupportItem::Steer),
         compact: known.compact && yes(SupportItem::Compact),
         work: known.work && yes(SupportItem::Work),

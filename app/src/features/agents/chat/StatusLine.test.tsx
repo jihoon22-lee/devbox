@@ -534,3 +534,19 @@ test("a second draws nothing again until it changes what can be done", async () 
   expect(drawn).toHaveBeenCalledTimes(1);
   expect(drawn).toHaveBeenCalledWith(expect.objectContaining({ row: 14, actions: ["reopen"] }));
 });
+
+test("stop warns only while this tool also ends running subagents", async () => {
+  const features = { ...conversation("c", {}).features, stopsSubagents: true };
+  const work = [{ id: "a", command: "research", process: false, subagent: true }];
+  const wire = await mount({ turn, features, work });
+  expect(button("중단")).toHaveAttribute(
+    "title",
+    "답변을 중단하면 도구가 따로 실행 중인 에이전트도 끝납니다. 따로 실행 중인 명령은 계속됩니다.",
+  );
+  wire.show({ turn, work });
+  expect(button("중단")).not.toHaveAttribute("title");
+  wire.show({ turn, features, work: [{ id: "c", command: "sleep", process: true }] });
+  expect(button("중단")).not.toHaveAttribute("title");
+  wire.show({ turn, features, work: [] });
+  expect(button("중단")).not.toHaveAttribute("title");
+});

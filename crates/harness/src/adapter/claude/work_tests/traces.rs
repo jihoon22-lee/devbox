@@ -383,6 +383,8 @@ fn every_line_gives_these_events() {
             (37, &["TurnEnded g1-t1 Interrupted"]),
         ],
     );
+    let active = works(played.at(14));
+    assert!(active[0].as_ref().expect("work")[0].subagent);
     let answered = |event: &Event| {
         matches!(event, Event::Item(update)
             if !update.open && matches!(update.body, ChatItemBody::Answer { .. }))

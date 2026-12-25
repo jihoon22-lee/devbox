@@ -25,6 +25,7 @@ pub(super) struct Task {
     command: String,
     turn: Option<String>,
     process: bool,
+    subagent: bool,
     /// In the last list: it runs in the background.
     listed: bool,
     ambient: bool,
@@ -129,6 +130,7 @@ impl Session {
                 None => Task::new(id, said.description),
             };
             task.listed = true;
+            task.subagent |= said.task_type.as_deref() == Some("local_agent");
             task.ambient |= said.ambient == Some(true);
             tasks.push(task);
         }
@@ -175,6 +177,7 @@ impl Session {
             self.0.tasks.push(Task::new(id, said.description.clone()));
             self.0.tasks.len() - 1
         });
+        self.0.tasks[at].subagent |= said.task_type.as_deref() == Some("local_agent");
         self.0.tasks[at].ambient |= said.ambient == Some(true);
         // Told again, the item may have left its turn by now.
         if let Some(call) = said.tool_use_id
@@ -215,6 +218,9 @@ impl Session {
             if let ChatItemBody::Command { command, .. } = &**body {
                 task.command = bounded(command.clone());
                 task.process = true;
+            } else if matches!(&**body, ChatItemBody::Tool { name, server: None, .. } if name == "Agent")
+            {
+                task.subagent = true;
             }
         }
     }
@@ -445,12 +451,14 @@ impl Session {
             command: task.command.clone(),
             turn: task.turn.clone(),
             process: task.process,
+            subagent: task.subagent,
         });
         let crons = crons.iter().map(|cron| ChatWork {
             id: format!("{CRON}{}", cron.id),
             command: cron.command.clone(),
             turn: None,
             process: false,
+            subagent: false,
         });
         Some(tasks.chain(crons).collect())
     }

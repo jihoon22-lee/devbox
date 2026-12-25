@@ -14,6 +14,7 @@ mod checkout_tests;
 pub mod claude;
 pub mod codex;
 mod diff;
+mod features;
 mod probe;
 pub mod synthetic;
 #[cfg(test)]
@@ -21,6 +22,7 @@ pub(crate) mod tests;
 mod writes;
 
 pub use crate::wire::Stream;
+pub use features::{ChatFeatures, ChatWork};
 pub use probe::*;
 pub use writes::*;
 
@@ -161,17 +163,6 @@ pub enum Support {
     No,
     /// Not checked.
     Unknown,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(default, rename_all = "camelCase")]
-pub struct ChatFeatures {
-    pub steer: bool,
-    pub compact: bool,
-    /// The tool reads text that starts with "/" as a command.
-    pub slash_text: bool,
-    /// The tool tells which background work it has.
-    pub work: bool,
 }
 
 /// An option of the profile's command that a conversation does not use.
@@ -584,17 +575,4 @@ pub struct TokenCount {
 pub struct ChatCommand {
     pub name: String,
     pub description: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatWork {
-    pub id: String,
-    pub command: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub turn: Option<String>,
-    /// Only true for work also seen among the tool's processes.
-    #[serde(default)]
-    pub process: bool,
 }

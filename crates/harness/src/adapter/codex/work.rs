@@ -269,6 +269,7 @@ impl Session {
             .filter_map(|item| {
                 let background = item.background.as_ref()?;
                 Some(ChatWork {
+                    subagent: false,
                     id: background.process.clone(),
                     command: background.command.clone(),
                     turn: Some(item.turn.clone()),

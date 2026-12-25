@@ -49,6 +49,7 @@ impl Tool for Claude {
 
     fn features(&self) -> ChatFeatures {
         ChatFeatures {
+            stops_subagents: true,
             steer: true,
             compact: true,
             slash_text: true,

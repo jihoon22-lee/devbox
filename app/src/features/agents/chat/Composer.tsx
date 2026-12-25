@@ -16,6 +16,7 @@ import { pathSource } from "./pathSource";
 import { useRequested } from "./requested";
 import { SendButtons } from "./SendButtons";
 import { SuggestLine } from "./SuggestLine";
+import { stopHint } from "./stop";
 import { isOutAsText } from "./submission";
 import type { SuggestNow } from "./suggest";
 import { ToComposerContext } from "./toComposer";
@@ -58,6 +59,7 @@ export function Composer({
   const enterSends = usePreferences((preferences) => preferences.enterSends);
   const { names, suggest } = useCommands(feed, client, id);
   const tool = useConversation(feed, (now) => now.tool) ?? "";
+  const stopNote = useConversation(feed, stopHint);
   const [suggesting, setSuggesting] = useState<SuggestNow>();
   const outAsText = useDrafts(() => isOutAsText(id));
   const editor = useRef<ChatEditorHandle>(null);
@@ -135,7 +137,7 @@ export function Composer({
       <ConfirmDialog
         open={asked?.task === id}
         title="중단하고 보낼까요?"
-        body="지금 답변을 중단하고, 끝난 것을 확인한 뒤 이 지시 하나를 보냅니다. 예약한 지시는 멈춘 채로 남습니다."
+        body={`지금 답변을 중단하고, 끝난 것을 확인한 뒤 이 지시 하나를 보냅니다. 예약한 지시는 멈춘 채로 남습니다.${stopNote ? ` ${stopNote}` : ""}`}
         confirmLabel="중단하고 보내기"
         onConfirm={() => asked && agreed(asked.turn)}
         onCancel={() => setAsked(undefined)}

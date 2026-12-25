@@ -52,6 +52,7 @@ fn a_schedule_is_told_as_work() {
     ]});
     let drive = Drive::opened_with(open_of("/w"), answer, settings());
     let work = |id: &str, command: &str| ChatWork {
+        subagent: false,
         id: id.into(),
         command: command.into(),
         turn: None,

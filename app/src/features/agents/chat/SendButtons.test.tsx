@@ -447,6 +447,15 @@ describe("[중단하고 보내기]", () => {
   const confirm = async () =>
     act(async () => fireEvent.click(within(dialog()).getByRole("button", { name: "중단하고 보내기" })));
 
+  test("stop and send warns when this tool ends running subagents", async () => {
+    const work = [{ id: "a", command: "research", process: false, subagent: true }];
+    const chat = await mount({ state: { turn, work, features: { ...features, stopsSubagents: true } } });
+    chat.type("대신 할 일");
+    expect(await ask()).toHaveTextContent(
+      "답변을 중단하면 도구가 따로 실행 중인 에이전트도 끝납니다. 따로 실행 중인 명령은 계속됩니다.",
+    );
+  });
+
   test("asks first, and a cancelled one changes nothing", async () => {
     const chat = await mount({ state: answering });
     chat.type("대신 할 일");

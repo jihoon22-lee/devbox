@@ -12,6 +12,7 @@ use devbox_harness::adapter::{
 };
 
 const FEATURES: ChatFeatures = ChatFeatures {
+    stops_subagents: false,
     steer: true,
     compact: true,
     slash_text: true,

@@ -464,6 +464,7 @@ fn what_the_daemon_knows_of_codex_before_it_runs() {
     assert_eq!(
         codex.features(),
         ChatFeatures {
+            stops_subagents: false,
             steer: true,
             compact: true,
             slash_text: false,

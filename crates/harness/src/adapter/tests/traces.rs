@@ -357,6 +357,7 @@ fn what_a_tool_did_comes_written_out() {
     let waiting = |body| item("r", true, body);
     let work = |command: &str| {
         Event::Work(Some(vec![ChatWork {
+            subagent: false,
             id: "w".into(),
             command: command.into(),
             turn: None,

@@ -85,6 +85,7 @@ impl Tool for Synthetic {
 
     fn features(&self) -> ChatFeatures {
         ChatFeatures {
+            stops_subagents: false,
             steer: true,
             compact: true,
             slash_text: true,

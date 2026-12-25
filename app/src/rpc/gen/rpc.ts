@@ -200,7 +200,11 @@ slashText: boolean,
 /**
  * The tool tells which background work it has.
  */
-work: boolean, };
+work: boolean, 
+/**
+ * Interrupting the turn also ends subagents running in the background.
+ */
+stopsSubagents?: boolean, };
 export type ChatField = { name: string, label: string, kind: FieldKind, options: Array<FieldOption>, preset: Array<string>, required: boolean, 
 /**
  * A value outside `options` may be typed.
@@ -305,10 +309,13 @@ more: boolean, };
 export type ChatTurn = { id: string, by: TurnBy, startedMs: number, };
 export type ChatWork = { id: string, command: string, turn?: string, 
 /**
- * It is a process as well and seen among them. False for work inside the tool: a subagent, a
- * timer, and when that is not known: shown twice is better than hidden.
+ * Only true for work also seen among the tool's processes.
  */
-process: boolean, };
+process: boolean, 
+/**
+ * True only for work known to be a background subagent.
+ */
+subagent?: boolean, };
 export type Check = { id: string, status: Status, message: string, fix: string | null, };
 export type CheckRef = { id: string, };
 export type ChosenSettings = { model?: string, effort?: string, permission?: string, };

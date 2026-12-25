@@ -157,6 +157,7 @@ async fn a_new_generation_has_no_work_and_no_stop_of_the_old_one() {
     f.chat("a", AgentState::Idle).await;
     f.write("a", |_, chat, _| {
         chat.record.work = Some(vec![ChatWork {
+            subagent: false,
             id: "w".into(),
             command: "sleep".into(),
             turn: None,

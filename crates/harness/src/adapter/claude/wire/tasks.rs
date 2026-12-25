@@ -16,6 +16,8 @@ pub(in super::super) struct ListedTask {
     #[serde(default, deserialize_with = "loose")]
     pub task_id: Option<String>,
     #[serde(default, deserialize_with = "loose")]
+    pub task_type: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
     pub description: Option<String>,
     /// The tool runs it for itself.
     #[serde(default, deserialize_with = "loose")]
@@ -27,6 +29,8 @@ pub(in super::super) struct ListedTask {
 pub(in super::super) struct StartedTask {
     #[serde(default, deserialize_with = "loose")]
     pub task_id: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub task_type: Option<String>,
     #[serde(default, deserialize_with = "loose")]
     pub tool_use_id: Option<String>,
     /// The task of the subagent that runs it.
@@ -43,6 +47,7 @@ pub(in super::super) struct StartedTask {
 pub(in super::super) struct OverTask {
     #[serde(default, deserialize_with = "loose")]
     pub task_id: Option<String>,
+
     #[serde(default, deserialize_with = "loose")]
     pub tool_use_id: Option<String>,
     #[serde(default, deserialize_with = "loose")]
