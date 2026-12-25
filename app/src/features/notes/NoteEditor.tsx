@@ -3,7 +3,7 @@ import { EditorView } from "@codemirror/view";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRpcSession } from "../../rpc/RpcProvider";
 import { openExternal } from "../../shell/external";
-import { useToasts } from "../../ui";
+import { type MenuItem, useToasts } from "../../ui";
 import { usePane } from "../../workbench/pane";
 import { EDITABLE, EditorHost } from "../documents/EditorHost";
 import { activeEditors } from "../documents/editorStates";
@@ -34,6 +34,7 @@ export function NoteEditor({
   place: placed,
   onLayerFailed,
   onFollow,
+  onMenu,
   goTo,
   arrived: seen = true,
 }: {
@@ -47,6 +48,8 @@ export function NoteEditor({
   onLayerFailed?(error: unknown): void;
   /** A link of the text is opened that does not lead to the web. */
   onFollow?(link: NoteLink): void;
+  /** The menu of a block is opened at a point of the screen. */
+  onMenu?(at: { x: number; y: number }, items: MenuItem[]): void;
   /** Goes to a place of the text in the view that stands before the editor. */
   goTo?(at: number): void;
   /** Whether what is on the screen can go to a place yet. */
@@ -57,10 +60,12 @@ export function NoteEditor({
   const current = useRef(path);
   const items = useRef(candidates);
   const followed = useRef(onFollow);
+  const opened = useRef(onMenu);
   useEffect(() => {
     current.current = path;
     items.current = candidates;
     followed.current = onFollow;
+    opened.current = onMenu;
   });
   const said = useRef<number>(undefined);
   const { focusRequest, holdsFocus } = usePane();
@@ -96,6 +101,7 @@ export function NoteEditor({
           if (link.kind === "web") void openExternal(link.href);
           else followed.current?.(link.kind === "devbox" ? { kind: "md", href: devboxHref(link.link) } : link);
         },
+        menu: (at, items) => opened.current?.(at, items),
         say(title, toSource) {
           const { push, dismiss } = useToasts.getState();
           const over = () => said.current !== undefined && dismiss(said.current);

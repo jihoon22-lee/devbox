@@ -189,6 +189,8 @@ interface Options {
   made?: boolean;
 }
 const followed: TextLink[] = [];
+const counted = new WeakSet<EditorView>();
+let transactions = 0;
 /** One object for all notes, as in the app. */
 const extensions = [
   placed,
@@ -197,6 +199,7 @@ const extensions = [
     leave() {},
     follow: (link) => followed.push(link),
     say() {},
+    menu() {},
   }),
 ];
 const root = createRoot(document.getElementById("root") as HTMLElement);
@@ -238,7 +241,11 @@ async function show(note: typeof key | undefined) {
 const noteEditor = {
   async open(text: string, options: Options = {}) {
     shownWith = options;
-    if (options.zoom) document.documentElement.style.zoom = String(options.zoom);
+    if (options.zoom) {
+      // Both, as `setUiScale` has it.
+      document.documentElement.style.zoom = String(options.zoom);
+      document.documentElement.style.setProperty("--ui-zoom", String(options.zoom));
+    }
     if (opened++) key = { root: "vault", path: `note-${opened}.md` };
     else {
       daemon.write(other, "다른 노트");
@@ -286,6 +293,22 @@ const noteEditor = {
   },
   /** The links that were opened since this was asked last. */
   followed: () => followed.splice(0),
+  /** How many transactions the editor on screen has had since this was asked last. */
+  transactions() {
+    const view = editor();
+    if (!counted.has(view)) {
+      const { update } = view;
+      view.update = (all) => {
+        transactions += all.length;
+        update.call(view, all);
+      };
+      counted.add(view);
+      transactions = 0;
+    }
+    const had = transactions;
+    transactions = 0;
+    return had;
+  },
   /** Where the letter at `at` is on the screen. */
   letter(at: number) {
     const { left = 0, top = 0, bottom = 0 } = editor().coordsAtPos(at, 1) ?? {};

@@ -1,18 +1,18 @@
-/** The keys that move, copy, indent and delete a block, in the edit view only. */
+/** The keys that move, copy, indent and delete a block and that open its menu, in the edit view only. */
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { type EditorState, type Extension, Prec } from "@codemirror/state";
-import type { Command } from "@codemirror/view";
+import type { Command, EditorView } from "@codemirror/view";
 import { composing, heldSinceComposing } from "../../documents/composition";
 import { level } from "../blocks/level";
 import { duplicate, move, remove } from "../blocks/move";
 import type { Planned } from "../blocks/plan";
-import { runBlock, selected } from "../blocks/run";
+import { blockItems, boxOf, refused, runBlock, selected } from "../blocks/run";
 import { type Unit, unitAt } from "../blocks/unit";
 import { frontEnd } from "../markdown/front";
 import type { SyntaxNode } from "../markdown/language";
 import { toggleTask } from "../taskBox";
 import { inCode, textStart } from "./caret";
-import { keys } from "./guard";
+import { keys, later, noteHost, on } from "./guard";
 
 const block =
   (command: (state: EditorState, unit: Unit) => Planned): Command =>
@@ -47,7 +47,7 @@ const tick: Command = (view) => {
   const tree = ensureSyntaxTree(state, line.to, 50) ?? syntaxTree(state);
   let item: SyntaxNode | null = tree.resolveInner(Math.max(head, textStart(state, head)), -1);
   while (item && item.name !== "ListItem") item = item.parent;
-  const box = item?.getChild("Task")?.getChild("TaskMarker");
+  const box = boxOf(item);
   if (!box) return false;
   const change = state.readOnly || composing(view) || heldSinceComposing(view) ? null : toggleTask(state, box.from);
   if (change) view.dispatch(change);
@@ -61,6 +61,48 @@ const backspace: Command = ({ state }) => {
   return empty && !!head && head === line.from && !!line.length && head === frontEnd(state.doc);
 };
 
+/** Left of the line with the cursor and under it, or as near as the screen has it. */
+function underLine(view: EditorView, unit: Unit): { x: number; y: number } {
+  const { state } = view;
+  const line = state.doc.lineAt(Math.max(unit.from, Math.min(state.selection.main.head, unit.to)));
+  const { left, top, bottom } = view.scrollDOM.getBoundingClientRect();
+  const under = view.documentTop + view.lineBlockAt(line.from).bottom;
+  return { x: view.coordsAtPos(line.from, 1)?.left ?? left, y: Math.max(top, Math.min(under, bottom)) };
+}
+
+/** Opens the menu of the block that the cursor is in, or says why not. False when there is no block to open it for. */
+export function openBlockMenu(view: EditorView): boolean {
+  const { state } = view;
+  if (state.readOnly) return false;
+  if (composing(view) || heldSinceComposing(view)) return true;
+  const unit = selected(state);
+  if (!unit) return false;
+  if (unit === "unread" || unit === "many") return refused(view, unit);
+  if (unit.kind === "front") return refused(view, "front");
+  state.facet(noteHost)?.menu(underLine(view, unit), blockItems(view, unit));
+  return true;
+}
+
+/** The menu of the browser comes with the press of the key or, on Windows, right behind its release. */
+let awaited = () => {};
+const menuKey: Command = (view) => {
+  if (!openBlockMenu(view)) return false;
+  awaited();
+  const ends = [
+    on<MouseEvent>(view, document, "contextmenu", (event) => {
+      if (event.button !== 2) event.preventDefault();
+    }),
+    on<KeyboardEvent>(view, document, "keyup", ({ key }) => {
+      if (key === "ContextMenu" || key === "F10") later(view, awaited);
+    }),
+    on(view, window, "blur", () => awaited()),
+  ];
+  awaited = () => {
+    for (const off of ends.splice(0)) off();
+  };
+  return true;
+};
+
 export const blockKeys: Extension = Prec.high(
   keys([
     { key: "Alt-ArrowUp", run: block((state, unit) => move(state, unit, -1)), shift: block(duplicateAbove) },
@@ -71,6 +113,8 @@ export const blockKeys: Extension = Prec.high(
     { key: "Mod-]", run: leveled(1) },
     { key: "Mod-[", run: leveled(-1) },
     { key: "Mod-Enter", run: tick },
+    { key: "ContextMenu", run: menuKey },
+    { key: "Shift-F10", run: menuKey },
     { key: "Backspace", run: backspace, shift: backspace },
   ]),
 );

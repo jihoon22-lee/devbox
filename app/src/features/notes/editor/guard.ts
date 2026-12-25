@@ -26,6 +26,7 @@ import {
   type ViewUpdate,
   WidgetType,
 } from "@codemirror/view";
+import type { MenuItem } from "../../../ui";
 import { codeColors } from "../../../ui/code/theme";
 import { documentId, layerFailed, layerSlot } from "../../documents/editorLayer";
 import type { TextLink } from "./links";
@@ -36,6 +37,8 @@ export interface NoteHost {
   follow(link: TextLink): void;
   /** One notice at a time. `toSource`: with a button to the source view, for what can be done there. */
   say(text: string, toSource?: boolean): void;
+  /** Opens the menu of a block at a point of the screen. The focus comes back to the editor. */
+  menu(at: { x: number; y: number }, items: MenuItem[]): void;
 }
 
 export const noteHost = Facet.define<NoteHost, NoteHost | undefined>({ combine: (values) => values[0] });
@@ -223,9 +226,9 @@ export function on<E extends Event>(
   return off;
 }
 
-/** Runs `run` once what goes on now is over. */
-export function later(view: EditorView, run: () => void): void {
-  setTimeout(() => safely(view.state, run, undefined));
+/** Runs `run` once what goes on now is over, or in `wait` ms. */
+export function later(view: EditorView, run: () => void, wait = 0): void {
+  setTimeout(() => safely(view.state, run, undefined), wait);
 }
 
 /**

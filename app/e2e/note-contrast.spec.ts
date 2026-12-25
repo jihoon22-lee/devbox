@@ -119,6 +119,46 @@ for (const theme of THEMES)
       expectReadable(await look(open), `[열기] ${state}`);
     }
 
+    // The handle of a block, the line where a dragged one goes, and the menu of the block.
+    const grip = page.getByTitle("누르면 블록 메뉴, 끌면 옮기기");
+    const { x, y } = (await quote.boundingBox()) ?? { x: 0, y: 0 };
+    await page.mouse.move(x + 60, y + 10);
+    for (const state of ["resting", "hovered"]) {
+      if (state === "hovered") await grip.hover();
+      const fill = backdrop((await look(grip)).layers);
+      const dots = await grip.locator("path").evaluate((node) => getComputedStyle(node).stroke);
+      expectVisibleMark(dots, fill, fill, `the handle, ${state}`);
+    }
+    await page.mouse.down();
+    await page.mouse.move(x + 60, y - 40, { steps: 4 });
+    const drop = page.locator(".cm-note-drop");
+    await expect(drop).toBeVisible();
+    const { border: dropped, borderWidth } = await look(drop);
+    expect(borderWidth).toBe("2px");
+    expectVisibleMark(dropped, page0, page0, "the line where a block goes");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect(drop).toBeHidden();
+
+    // Opened from the palette, which had the focus.
+    await page.getByRole("button", { name: "명령 팔레트 열기" }).click();
+    await page.getByRole("combobox", { name: "명령 검색" }).fill("노트: 블록 메뉴");
+    await page.keyboard.press("Enter");
+    const menu = page.getByRole("menu", { name: "블록 메뉴" });
+    const items = menu.getByRole("menuitem");
+    await expect(menu).toBeVisible();
+    await expect(menu.locator(":focus, :scope:focus")).toHaveCount(1);
+    for (const item of await items.all()) expectReadable(await look(item), `the item ${await item.textContent()}`);
+    for (const keys of await menu.locator("kbd").all()) expectReadable(await look(keys), "the keys of an item");
+    await items.filter({ hasText: "삭제" }).hover();
+    expectReadable(await look(items.filter({ hasText: "삭제" })), "[삭제] hovered");
+    await items.filter({ hasText: "유형 바꾸기" }).hover();
+    const kind = page.getByRole("menuitem", { name: "제목 1단계" });
+    await expect(kind).toBeVisible();
+    expectReadable(await look(kind), "a kind of block");
+    await page.keyboard.press("Escape");
+    await expect(editor).toBeFocused();
+
     await views.getByRole("button", { name: "읽기", exact: true }).click();
     const read = page.getByRole("region", { name: "읽기" });
     await expect(read).toBeVisible({ timeout: 15_000 });

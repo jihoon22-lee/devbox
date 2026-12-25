@@ -1,0 +1,130 @@
+import { EditorState, type Extension, StateEffect } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { afterEach, expect, test, vi } from "vitest";
+import type { MenuItem } from "../../../ui";
+import { watchComposition } from "../../documents/composition";
+import { noteHost } from "../editor/guard";
+import { refusalText } from "./plan";
+import { blockItems } from "./run";
+import { blockIn, inLine, lines, open } from "./test-notes";
+
+const views: EditorView[] = [];
+afterEach(() => {
+  for (const view of views.splice(0)) view.destroy();
+});
+
+/** An editor with the note, and the menu of the block that `needle` is in, or of the one at the cursor. */
+function menuOf(marked: string, needle?: string, more: Extension = []) {
+  const say = vi.fn();
+  const host = { docId: () => "note", leave() {}, follow() {}, say, menu() {} };
+  const state = open(marked).update({
+    effects: StateEffect.appendConfig.of([watchComposition, noteHost.of(host), more]),
+  }).state;
+  const view = new EditorView({ parent: document.body, state });
+  views.push(view);
+  const items = blockItems(view, blockIn(view.state, needle));
+  const choose = (...path: string[]) => {
+    let [found, list]: [MenuItem | undefined, MenuItem[]] = [undefined, items];
+    for (const label of path) {
+      found = list.find((item) => item.label === label);
+      list = found?.items ?? [];
+    }
+    if (!found) throw new Error(`Not in the menu: ${path.join(" > ")}`);
+    found.onSelect();
+  };
+  const read = () => {
+    const { from, to } = view.state.selection.main;
+    const text = view.state.doc.toString();
+    return inLine(`${text.slice(0, from)}¦${from === to ? "" : `${text.slice(from, to)}¦`}${text.slice(to)}`);
+  };
+  return { view, say, items, choose, read };
+}
+const labels = (items: MenuItem[] | undefined) => items?.map(({ label }) => label);
+
+const TYPES = "유형 바꾸기";
+const [UP, DOWN, DEEPER, BACK] = ["위로 옮기기", "아래로 옮기기", "들여쓰기", "내어쓰기"];
+
+test("the menu of a text between two others has every command with its key", () => {
+  const { items } = menuOf("하나⏎⏎둘¦⏎⏎셋⏎");
+  expect(items.map(({ label, shortcut, danger }) => [label, shortcut?.join("+"), danger])).toEqual([
+    [TYPES, undefined, undefined],
+    [UP, "Alt+↑", undefined],
+    [DOWN, "Alt+↓", undefined],
+    ["복제", "Shift+Alt+↓", undefined],
+    ["삭제", "Ctrl+Shift+K", true],
+  ]);
+  expect(labels(items[0]?.items)).toEqual([
+    "제목 1단계",
+    "제목 2단계",
+    "제목 3단계",
+    "제목 4단계",
+    "제목 5단계",
+    "제목 6단계",
+    "글머리표",
+    "순서 있는 목록",
+    "할 일",
+    "인용",
+    "안내",
+    "코드",
+  ]);
+});
+
+test.each([
+  ["the first block", "하¦나⏎⏎둘⏎", [TYPES, DOWN, "복제", "삭제"]],
+  ["the last block", "하나⏎⏎둘¦⏎", [TYPES, UP, "복제", "삭제"]],
+  ["the only block", "하나¦⏎", [TYPES, "복제", "삭제"]],
+  ["the first item", "- 가¦⏎- 나⏎", [TYPES, DOWN, "복제", "삭제"]],
+  ["the last item", "- 가⏎- 나¦⏎", [TYPES, UP, DEEPER, "복제", "삭제"]],
+  ["an item in an item", "- 가⏎  - 나¦⏎", [TYPES, BACK, "복제", "삭제"]],
+  ["a task", "- [ ] 가¦⏎", [TYPES, "체크 전환", "복제", "삭제"]],
+  ["a table", "| 가 |⏎|---|⏎| 1¦ |⏎", ["복제", "삭제"]],
+])("what cannot be done is not in the menu of %s", (_, marked, want) => {
+  expect(labels(menuOf(marked).items)).toEqual(want);
+});
+
+test("a kind the block has already is not offered", () => {
+  const { items } = menuOf("## 제목¦⏎");
+  expect(labels(items[0]?.items)).toEqual(expect.arrayContaining(["본문", "제목 1단계", "제목 3단계"]));
+  expect(labels(items[0]?.items)).not.toContain("제목 2단계");
+});
+
+test.each<[string, string[], string, string]>([
+  ["하¦나⏎⏎둘⏎⏎셋⏎", [UP], "둘", "둘⏎⏎하¦나⏎⏎셋⏎"],
+  ["하나⏎⏎둘¦⏎⏎셋⏎", [DOWN], "둘", "하나⏎⏎셋⏎⏎둘¦⏎"],
+  ["하나¦⏎⏎둘⏎", ["복제"], "둘", "하나¦⏎⏎둘⏎⏎둘⏎"],
+  ["하나¦⏎⏎둘⏎", ["삭제"], "둘", "하나¦⏎"],
+  ["하나¦⏎⏎둘⏎", [TYPES, "제목 2단계"], "둘", "하나¦⏎⏎## 둘⏎"],
+  ["- 가¦⏎- 나⏎", [DEEPER], "나", "- 가¦⏎  - 나⏎"],
+  ["- 가¦⏎  - 나⏎", [BACK], "나", "- 가¦⏎- 나⏎"],
+  ["글¦⏎⏎- [ ] 할 일⏎", ["체크 전환"], "할 일", "글¦⏎⏎- [x] 할 일⏎"],
+])("%s and %s", (marked, path, needle, want) => {
+  const { choose, read, say } = menuOf(marked, needle);
+  choose(...path);
+  expect(read()).toBe(want);
+  expect(say).not.toHaveBeenCalled();
+});
+
+test("a block that has another text by now is left alone, whatever is chosen", () => {
+  const { view, items, read, say } = menuOf("- [ ] 가¦⏎- 나⏎", "가");
+  view.dispatch({ changes: { from: 7, insert: "!" }, selection: { anchor: 0 } });
+  const all = items.flatMap((item) => item.items ?? [item]);
+  expect(all.length).toBeGreaterThan(6);
+  for (const item of all) item.onSelect();
+  expect(read()).toBe("¦- [ ] 가!⏎- 나⏎");
+  expect(say.mock.calls).toEqual(all.map(() => [refusalText.changed, false]));
+});
+
+test("in a note that is only read by now nothing is done", () => {
+  const { items, read, say } = menuOf("하나¦⏎⏎둘⏎", "둘", EditorState.readOnly.of(true));
+  for (const item of items.flatMap((item) => item.items ?? [item])) item.onSelect();
+  expect(read()).toBe("하나¦⏎⏎둘⏎");
+  expect(say).not.toHaveBeenCalled();
+});
+
+test("why a block cannot be moved is said when it is chosen", () => {
+  const { items, choose, read, say } = menuOf("앞⏎⏎```⏎코드¦");
+  expect(labels(items)).toEqual([UP, DOWN, "복제", "삭제"]);
+  choose(UP);
+  expect(read()).toBe(inLine(lines("앞⏎⏎```⏎코드¦")));
+  expect(say.mock.calls).toEqual([[refusalText.openFence, true]]);
+});

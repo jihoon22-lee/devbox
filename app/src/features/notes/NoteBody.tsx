@@ -4,6 +4,7 @@ import { useNarrow } from "../../ui/useNarrow";
 import type { Target } from "../../workbench/target";
 import { activeEditors } from "../documents/editorStates";
 import { useDocuments } from "../documents/store";
+import { BlockMenu, type BlockMenuRef } from "./BlockMenu";
 import { editLayer } from "./editor";
 import { NoteEditor } from "./NoteEditor";
 import { noteKey } from "./notePaths";
@@ -66,6 +67,7 @@ export function NoteBody({
     return ranges.map(({ from, to }) => state?.sliceDoc(from, to)).join("\n");
   });
   const { follow, choice } = useNoteLinks(path, onOpen, onOpenTarget);
+  const blockMenu = useRef<BlockMenuRef>(null);
   const onLayerFailed = useCallback(() => {
     if (docId) useNoteViews.getState().fail(docId);
   }, [docId]);
@@ -99,6 +101,7 @@ export function NoteBody({
               place={screen.place}
               onLayerFailed={onLayerFailed}
               onFollow={follow}
+              onMenu={(at, items) => blockMenu.current?.open(at, items)}
               goTo={reading ? goTo : undefined}
               arrived={!reading || !!rendering.drawing}
             />
@@ -137,6 +140,7 @@ export function NoteBody({
         />
       )}
       {choice}
+      <BlockMenu ref={blockMenu} path={path} view={() => (docId ? activeEditors.get(docId) : undefined)} />
     </div>
   );
 }

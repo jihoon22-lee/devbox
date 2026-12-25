@@ -20,16 +20,28 @@ Object.defineProperties(Range.prototype, {
 });
 
 const AWKWARD = resolve(__dirname, "../../../../crates/notes/tests/fixtures/awkward");
+const NOTES = readdirSync(AWKWARD).filter((name) => name.endsWith(".md"));
 /** The text of the file as the editor has it: no byte order mark, one kind of line end. */
 const textOf = (name: string) =>
   readFileSync(resolve(AWKWARD, name), "utf8")
     .replace(/^\uFEFF/, "")
     .replace(/\r\n?/g, "\n");
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => {
+  localStorage.clear();
+  // Else CodeMirror finds every line flat, and the pointer is always over the same one.
+  const { getBoundingClientRect } = Element.prototype;
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    return this.classList.contains("cm-line") ? new DOMRect(0, 0, 600, 14) : getBoundingClientRect.call(this);
+  });
+});
 afterEach(cleanup);
 const linked = new Set<string>();
-afterAll(() => expect([...linked]).toContain("links.md"));
+const menus = new Set<string>();
+afterAll(() => {
+  expect([...linked]).toContain("links.md");
+  expect(NOTES.filter((name) => !menus.has(name))).toEqual(["empty.md"]);
+});
 
 const editor = () => screen.getByRole("textbox", { name: "노트 편집기", hidden: true });
 const views = () => within(screen.getByRole("group", { name: "노트 보기" }));
@@ -56,7 +68,25 @@ function visitLink(view: EditorView): boolean {
   return true;
 }
 
-test.each(readdirSync(AWKWARD).filter((name) => name.endsWith(".md")))("looking at %s writes nothing", async (name) => {
+/** Goes over every line with the pointer, and presses the last handle there is. Answers whether its menu opened. */
+async function visitBlocks(view: EditorView): Promise<boolean> {
+  const { doc } = view.state;
+  const menu = () => document.querySelector("[role=menu]");
+  for (let line = doc.lines; line > 0; line--) {
+    const pointer = { pointerId: 1, clientY: view.documentTop + view.lineBlockAt(doc.line(line).from).top + 1 };
+    fireEvent.pointerMove(view.contentDOM, pointer);
+    if (menu()) continue;
+    fireEvent.pointerDown(screen.getByTitle("누르면 블록 메뉴, 끌면 옮기기"), pointer);
+    fireEvent.pointerUp(document, pointer);
+  }
+  const opened = menu();
+  if (!opened) return false;
+  fireEvent.keyDown(opened, { key: "Escape" });
+  await waitFor(() => expect(menu()).toBeNull());
+  return true;
+}
+
+test.each(NOTES)("looking at %s writes nothing", async (name) => {
   const text = textOf(name);
   const wire = new NotesWire();
   wire.docs.write(noteKey("a.md"), text);
@@ -81,6 +111,7 @@ test.each(readdirSync(AWKWARD).filter((name) => name.endsWith(".md")))("looking 
     choose("편집");
     visitLines(view);
     if (visitLink(view)) linked.add(name);
+    if (!round && (await visitBlocks(view))) menus.add(name);
     choose("원문");
     visitLines(view);
     toggle("미리보기 분할");

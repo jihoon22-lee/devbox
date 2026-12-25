@@ -1,0 +1,311 @@
+import { forceParsing } from "@codemirror/language";
+import { Compartment, EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { MenuItem } from "../../../ui";
+import { moveTo } from "../blocks/move";
+import { refusalText } from "../blocks/plan";
+import { inLine, lines } from "../blocks/test-notes";
+import { noteLanguage } from "../markdown/language";
+import { guard, noteHost } from "./guard";
+import { handles, nearest } from "./handles";
+
+vi.mock("../blocks/move", async (real) => {
+  const all = await real<typeof import("../blocks/move")>();
+  return { ...all, moveTo: vi.fn(all.moveTo) };
+});
+
+// There is no layout here: each line is as high as CodeMirror guesses, and every letter is in one place.
+Object.defineProperties(Range.prototype, {
+  getClientRects: { configurable: true, value: () => [new DOMRect(60, 20, 8, 14)] },
+  getBoundingClientRect: { configurable: true, value: () => new DOMRect(60, 20, 8, 14) },
+});
+
+const language = await noteLanguage();
+const views: EditorView[] = [];
+beforeEach(() => void vi.mocked(moveTo).mockClear());
+afterEach(() => {
+  for (const view of views.splice(0)) view.destroy();
+});
+
+const locked = new Compartment();
+function mount(note: string, { readOnly = false, parsed = true } = {}) {
+  const menu = vi.fn<(at: { x: number; y: number }, items: MenuItem[]) => void>();
+  const say = vi.fn();
+  const leave = vi.fn();
+  const sent = vi.fn();
+  let docId = "note";
+  const view = new EditorView({
+    parent: document.body,
+    state: EditorState.create({
+      doc: lines(note),
+      extensions: [
+        guard,
+        language,
+        noteHost.of({ docId: () => docId, leave, follow() {}, say, menu }),
+        locked.of(EditorState.readOnly.of(readOnly)),
+        handles,
+      ],
+    }),
+    dispatchTransactions(transactions, view) {
+      sent();
+      view.update(transactions);
+    },
+  });
+  views.push(view);
+  if (parsed) forceParsing(view, view.state.doc.length, 5000);
+  sent.mockClear();
+  return {
+    view,
+    menu,
+    say,
+    leave,
+    sent,
+    text: () => inLine(view.state.doc.toString()),
+    other: () => void (docId = "other"),
+  };
+}
+type Mounted = ReturnType<typeof mount>;
+
+const handle = (view: EditorView) => view.scrollDOM.querySelector<HTMLElement>(".cm-note-handle") as HTMLElement;
+const grip = (view: EditorView) => handle(view).querySelector("button") as HTMLButtonElement;
+const line = (view: EditorView) => handle(view).querySelector<HTMLElement>(".cm-note-drop") as HTMLElement;
+const shown = async (view: EditorView) => {
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  return !!handle(view) && !handle(view).hidden;
+};
+/** Where the upper or the lower part of the line with `needle` is. */
+function heightOf(view: EditorView, needle: string, part: "upper" | "lower" = "upper"): number {
+  const at = view.state.doc.toString().indexOf(needle);
+  if (at < 0) throw new Error(`Not in the note: ${needle}`);
+  const { top, bottom } = view.lineBlockAt(at);
+  return view.documentTop + (part === "upper" ? top + 1 : bottom - 1);
+}
+const pointer = (type: string, clientY: number, more: PointerEventInit = {}) =>
+  new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, clientX: 80, clientY, ...more });
+const hover = (view: EditorView, needle: string) =>
+  view.contentDOM.dispatchEvent(pointer("pointermove", heightOf(view, needle)));
+
+/** Presses the handle of the block with `needle`. */
+function press({ view }: Mounted, needle: string) {
+  hover(view, needle);
+  grip(view).dispatchEvent(pointer("pointerdown", heightOf(view, needle), { buttons: 1 }));
+}
+function drag(mounted: Mounted, needle: string, to: string, part: "upper" | "lower" = "upper") {
+  press(mounted, needle);
+  move(mounted, to, part);
+}
+const move = ({ view }: Mounted, to: string, part: "upper" | "lower" = "upper") =>
+  document.dispatchEvent(pointer("pointermove", heightOf(view, to, part), { buttons: 1 }));
+const release = () => document.dispatchEvent(pointer("pointerup", 0));
+
+test("the nearest boundary is found, and each side of a tie goes to the upper one", () => {
+  const heights = [0, 10, 10, 40, 100];
+  const at = (y: number) => nearest(heights.length, (index) => heights[index] as number, y);
+  expect([-50, 4, 5, 6, 25, 26, 69, 71, 999].map(at)).toEqual([0, 0, 0, 1, 2, 3, 3, 4, 4]);
+  expect(nearest(1, () => 0, 50)).toBe(0);
+  const asked = vi.fn((index: number) => index * 20);
+  expect(nearest(10_000, asked, 100_001)).toBe(5000);
+  expect(asked.mock.calls.length).toBeLessThan(40);
+});
+
+test("the handle is beside the block under the pointer, and out of reach of keys and screen readers", async () => {
+  const { view } = mount("하나⏎⏎둘⏎이어서⏎");
+  expect(await shown(view)).toBe(false);
+  expect(view.contentDOM.contains(handle(view))).toBe(false);
+  expect(handle(view)).toHaveAttribute("aria-hidden", "true");
+  expect(grip(view).tabIndex).toBe(-1);
+  expect(grip(view).title).toBe("누르면 블록 메뉴, 끌면 옮기기");
+
+  hover(view, "이어서");
+  expect(await shown(view)).toBe(true);
+  // On the way to it, over the blank line, and with a button held to select text.
+  handle(view).dispatchEvent(pointer("pointermove", heightOf(view, "하나")));
+  expect(await shown(view)).toBe(true);
+  view.contentDOM.dispatchEvent(pointer("pointermove", heightOf(view, "\n둘") - 200, { buttons: 1 }));
+  expect(await shown(view)).toBe(true);
+  view.scrollDOM.dispatchEvent(new PointerEvent("pointerleave"));
+  expect(await shown(view)).toBe(false);
+});
+
+test("typing hides the handle until the pointer moves again", async () => {
+  const { view } = mount("하나⏎⏎둘⏎");
+  hover(view, "하나");
+  expect(await shown(view)).toBe(true);
+  view.dispatch({ changes: { from: 0, insert: "ㄱ" }, userEvent: "input.type" });
+  expect(await shown(view)).toBe(false);
+  hover(view, "하나");
+  expect(await shown(view)).toBe(true);
+});
+
+test.each([
+  ["on a blank line", "하나⏎⏎둘⏎", "\n둘", {}],
+  ["in the front matter", "---⏎title: 가⏎---⏎글⏎", "title", {}],
+  ["in a note that is only read", "하나⏎⏎둘⏎", "둘", { readOnly: true }],
+  ["where nothing is parsed yet", `${"글⏎⏎".repeat(60_000)}끝⏎`, "끝", { parsed: false }],
+])("there is no handle %s", async (_, note, needle, options) => {
+  const { view, menu } = mount(note, options);
+  hover(view, needle);
+  expect(await shown(view)).toBe(false);
+  grip(view)?.dispatchEvent(pointer("pointerdown", 0, { buttons: 1 }));
+  release();
+  expect(menu).not.toHaveBeenCalled();
+});
+
+test("a press that hardly moves opens the menu of the block and changes nothing", async () => {
+  const mounted = mount("하나⏎⏎둘⏎⏎셋⏎");
+  const { view, menu, sent, text } = mounted;
+  press(mounted, "둘");
+  const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  grip(view).dispatchEvent(down);
+  expect(down.defaultPrevented).toBe(true);
+  document.dispatchEvent(pointer("pointermove", heightOf(view, "둘") + 5, { buttons: 1 }));
+  expect(menu).not.toHaveBeenCalled();
+  release();
+  expect(menu).toHaveBeenCalledTimes(1);
+  expect(sent).not.toHaveBeenCalled();
+  const items = menu.mock.calls[0]?.[1] as MenuItem[];
+  items.find(({ label }) => label === "위로 옮기기")?.onSelect();
+  expect(text()).toBe("둘⏎⏎하나⏎⏎셋⏎");
+});
+
+test("only the main button takes hold of the handle", () => {
+  const mounted = mount("하나⏎⏎둘⏎");
+  hover(mounted.view, "둘");
+  grip(mounted.view).dispatchEvent(pointer("pointerdown", heightOf(mounted.view, "둘"), { button: 2, buttons: 2 }));
+  release();
+  expect(mounted.menu).not.toHaveBeenCalled();
+});
+
+test("a block is dropped at the line that is shown, and the cursor stays at its letter", async () => {
+  const mounted = mount("하나⏎⏎둘⏎⏎셋⏎⏎넷⏎");
+  const { view, text, menu } = mounted;
+  view.dispatch({ selection: { anchor: 5 } });
+  drag(mounted, "넷", "하나");
+  await shown(view);
+  expect(line(view).hidden).toBe(false);
+  release();
+  expect(text()).toBe("넷⏎⏎하나⏎⏎둘⏎⏎셋⏎");
+  expect(view.state.sliceDoc(view.state.selection.main.head - 1).startsWith("둘")).toBe(true);
+  expect(menu).not.toHaveBeenCalled();
+});
+
+// One drag to a mount: once the text has changed, CodeMirror measures it here and finds every line flat.
+test.each([
+  ["하나⏎⏎둘⏎⏎셋⏎", "하나", "셋", "lower", "둘⏎⏎셋⏎⏎하나⏎"],
+  ["하나⏎⏎둘⏎⏎셋⏎", "하나", "셋", "upper", "둘⏎⏎하나⏎⏎셋⏎"],
+  // An item stays in its list, however far it is dragged.
+  ["위⏎⏎1. 가⏎2. 나⏎   - 안⏎3. 다⏎⏎아래⏎", "가", "아래", "lower", "위⏎⏎1. 나⏎   - 안⏎2. 다⏎3. 가⏎⏎아래⏎"],
+  ["위⏎⏎1. 가⏎2. 나⏎   - 안⏎3. 다⏎⏎아래⏎", "안", "위", "upper", "위⏎⏎1. 가⏎2. 나⏎   - 안⏎3. 다⏎⏎아래⏎"],
+  ["위⏎⏎1. 가⏎2. 나⏎   - 안⏎3. 다⏎⏎아래⏎", "다", "위", "upper", "위⏎⏎1. 다⏎2. 가⏎3. 나⏎   - 안⏎⏎아래⏎"],
+] as const)("in %s, %s dragged to %s (%s)", (note, needle, to, part, want) => {
+  const mounted = mount(note);
+  drag(mounted, needle, to, part);
+  release();
+  expect(mounted.text()).toBe(want);
+});
+
+test("each boundary is asked for once", () => {
+  const mounted = mount("하나⏎⏎둘⏎⏎셋⏎⏎넷⏎");
+  press(mounted, "하나");
+  for (const to of ["둘", "셋", "넷", "셋", "둘", "넷", "셋"]) move(mounted, to);
+  // In front of the second, the third and the fourth block.
+  expect(moveTo).toHaveBeenCalledTimes(3);
+});
+
+test("where a block cannot go there is no line, and a release there says why", async () => {
+  const mounted = mount("하나⏎⏎둘⏎⏎```js⏎끝없는 코드⏎");
+  const { view, say, text } = mounted;
+  const before = text();
+  // Its own place: nothing to say.
+  drag(mounted, "하나", "하나", "lower");
+  document.dispatchEvent(pointer("pointermove", heightOf(view, "하나") + 6, { buttons: 1 }));
+  await shown(view);
+  expect(line(view).hidden).toBe(true);
+  expect(handle(view).dataset.drag).toBe("no");
+  release();
+  expect(handle(view).dataset.drag).toBeUndefined();
+  expect(say).not.toHaveBeenCalled();
+  drag(mounted, "하나", "끝없는", "lower");
+  await shown(view);
+  expect(line(view).hidden).toBe(true);
+  release();
+  expect(say).toHaveBeenCalledWith(refusalText.openFence, true);
+  expect(text()).toBe(before);
+});
+
+const key = (name: string) => new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true });
+const OUT: [string, (mounted: Mounted) => unknown][] = [
+  ["Esc", () => document.dispatchEvent(key("Escape"))],
+  ["the menu key", () => document.dispatchEvent(key("ContextMenu"))],
+  ["a cancelled pointer", () => document.dispatchEvent(pointer("pointercancel", 0))],
+  ["a window that loses the focus", () => window.dispatchEvent(new Event("blur"))],
+  ["a release that was not heard", () => document.dispatchEvent(pointer("pointermove", 0))],
+  ["a release with the right button down", () => document.dispatchEvent(pointer("pointermove", 0, { buttons: 2 }))],
+  ["a changed text", ({ view }) => view.dispatch({ changes: { from: view.state.doc.length, insert: "밖\n" } })],
+  [
+    "the loss of the right to edit",
+    ({ view }) => view.dispatch({ effects: locked.reconfigure(EditorState.readOnly.of(true)) }),
+  ],
+  ["another state", ({ view }) => view.setState(view.state)],
+  ["the end of the editor", ({ view }) => view.destroy()],
+];
+test.each(OUT)("%s ends a drag, and the block stays where it is", async (_, end) => {
+  const listeners: [string, unknown][] = [];
+  const mounted = mount("하나⏎⏎둘⏎⏎셋⏎");
+  for (const target of [document, window]) {
+    const { addEventListener: add, removeEventListener: remove } = target;
+    vi.spyOn(target, "addEventListener").mockImplementation((...args: unknown[]) => {
+      listeners.push([args[0] as string, args[1]]);
+      add.apply(target, args as never);
+    });
+    vi.spyOn(target, "removeEventListener").mockImplementation((...args: unknown[]) => {
+      const at = listeners.findIndex(([type, run]) => type === args[0] && run === args[1]);
+      if (at >= 0) listeners.splice(at, 1);
+      remove.apply(target, args as never);
+    });
+  }
+  const heard = () => listeners.map(([type]) => type).filter((type) => /^(pointer|keydown|blur)/.test(type));
+  drag(mounted, "셋", "하나");
+  await shown(mounted.view);
+  expect(line(mounted.view).hidden).toBe(false);
+  expect(heard()).toEqual(["pointermove", "pointerup", "pointercancel", "keydown", "blur"]);
+  end(mounted);
+  const after = mounted.text();
+  expect(after.startsWith("하나⏎⏎둘⏎⏎셋⏎")).toBe(true);
+  expect(heard()).toEqual([]);
+  if (mounted.view.scrollDOM.isConnected) {
+    await shown(mounted.view);
+    expect(line(mounted.view).hidden).toBe(true);
+    expect(handle(mounted.view).dataset.drag).toBeUndefined();
+  }
+  release();
+  expect(mounted.text()).toBe(after);
+  expect(mounted.menu).not.toHaveBeenCalled();
+  expect(mounted.leave).not.toHaveBeenCalled();
+});
+
+test("a press that ends before its release opens no menu", () => {
+  const mounted = mount("하나⏎⏎둘⏎");
+  press(mounted, "둘");
+  document.dispatchEvent(key("Escape"));
+  release();
+  expect(mounted.menu).not.toHaveBeenCalled();
+});
+
+test("the handle of a note that is no longer shown moves nothing", () => {
+  const mounted = mount("하나⏎⏎둘⏎");
+  drag(mounted, "둘", "하나");
+  mounted.other();
+  release();
+  expect(mounted.text()).toBe("하나⏎⏎둘⏎");
+  expect(mounted.say).toHaveBeenCalledWith(refusalText.changed, false);
+});
+
+test("nothing is left of the handle when the edit view goes", () => {
+  const { view } = mount("하나⏎");
+  expect(handle(view)).not.toBeNull();
+  const { scrollDOM } = view;
+  view.setState(EditorState.create({ doc: "하나" }));
+  expect(scrollDOM.querySelector(".cm-note-handle")).toBeNull();
+});

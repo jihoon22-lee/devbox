@@ -1,5 +1,6 @@
 import * as M from "@radix-ui/react-dropdown-menu";
-import { type ReactNode, useRef } from "react";
+import { ChevronRight } from "lucide-react";
+import { type MouseEvent, type ReactNode, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Kbd } from "./Kbd";
 import s from "./Menu.module.css";
@@ -10,14 +11,51 @@ export interface MenuItem {
   key?: string;
   /** Marks the item that stands for what is shown now. */
   current?: boolean;
+  /** Not called for an item with `items`. */
   onSelect: () => void;
+  /** A menu of its own, which the item opens. */
+  items?: MenuItem[];
   danger?: boolean;
   disabled?: boolean;
   shortcut?: string[];
   afterClose?: boolean;
 }
+/** The menu key must not bring up the browser's own menu over this one. */
+const keepOff = (event: MouseEvent) => event.preventDefault();
+
+function Items({ items, onChoose }: { items: MenuItem[]; onChoose: (item: MenuItem) => void }) {
+  return items.map((item) =>
+    item.items ? (
+      <M.Sub key={item.key ?? item.label}>
+        <M.SubTrigger className={s.item} disabled={item.disabled}>
+          <span>{item.label}</span>
+          <ChevronRight size={14} aria-hidden="true" />
+        </M.SubTrigger>
+        <M.Portal>
+          <M.SubContent className={s.content} onContextMenu={keepOff}>
+            <Items items={item.items} onChoose={onChoose} />
+          </M.SubContent>
+        </M.Portal>
+      </M.Sub>
+    ) : (
+      <M.Item
+        key={item.key ?? item.label}
+        aria-current={item.current ? "page" : undefined}
+        className={s.item}
+        data-danger={item.danger || undefined}
+        disabled={item.disabled}
+        onSelect={() => onChoose(item)}
+      >
+        <span>{item.label}</span>
+        {item.shortcut && <Kbd keys={item.shortcut} />}
+      </M.Item>
+    ),
+  );
+}
+
 export function Menu({
   trigger,
+  label,
   items,
   onCloseFocus,
   onOpenChange,
@@ -26,6 +64,8 @@ export function Menu({
 }: {
   /** Not used with `at`. */
   trigger?: ReactNode;
+  /** The name of the list. Without it the list has the name of its trigger. */
+  label?: string;
   items: MenuItem[];
   onCloseFocus?: () => void;
   onOpenChange?: (open: boolean) => void;
@@ -61,8 +101,8 @@ export function Menu({
           className={s.content}
           sideOffset={at ? 0 : 4}
           align={at ? "start" : "end"}
-          // The menu key must not bring up the browser's own menu over this one.
-          onContextMenu={(event) => event.preventDefault()}
+          {...(label && { "aria-label": label, "aria-labelledby": undefined })}
+          onContextMenu={keepOff}
           onCloseAutoFocus={(event) => {
             // The point is no place to come back to.
             if (onCloseFocus || at) event.preventDefault();
@@ -75,22 +115,13 @@ export function Menu({
             }
           }}
         >
-          {items.map((item) => (
-            <M.Item
-              key={item.key ?? item.label}
-              aria-current={item.current ? "page" : undefined}
-              className={s.item}
-              data-danger={item.danger || undefined}
-              disabled={item.disabled}
-              onSelect={() => {
-                if (item.afterClose) afterClose.current = item.onSelect;
-                else item.onSelect();
-              }}
-            >
-              <span>{item.label}</span>
-              {item.shortcut && <Kbd keys={item.shortcut} />}
-            </M.Item>
-          ))}
+          <Items
+            items={items}
+            onChoose={(item) => {
+              if (item.afterClose) afterClose.current = item.onSelect;
+              else item.onSelect();
+            }}
+          />
         </M.Content>
       </M.Portal>
     </M.Root>
