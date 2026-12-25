@@ -280,6 +280,14 @@ async fn a_yes_is_asked_for_again(since: Since) {
             // One that its own turn does not wait for.
             std::fs::write(&gate, "run: sleep 301 &").expect("told");
             until("it works again", || acp.chat.processes("301").len() == 1).await;
+            // The process can start before the daemon has stored the new turn. Wait for
+            // its command first, so the previous turn's idle state cannot satisfy this check.
+            items_when(&client, &id, |items| {
+                of_kind(items, "command")
+                    .iter()
+                    .any(|body| body["command"] == "sleep 301 &")
+            })
+            .await;
             state(&client, &id, "idle").await;
             "sleep 301"
         }
