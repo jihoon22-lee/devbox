@@ -456,55 +456,56 @@ for (const tool of CHAT_TOOLS) {
       const seen = await page.evaluate(() => performance.now());
       await page.waitForFunction((seen) => performance.now() - seen > 100, seen);
     };
+    const [first, second] = tool.commands.map((command) => command.name) as [string, string];
     const listStands = (...names: string[]) => stands(...names.map((name) => new RegExp(`^/${name}`)));
     const chosen = () => box.getAttribute("aria-activedescendant");
 
     await step("a command is picked", async () => {
       await page.keyboard.type("/");
-      await listStands("review", "rename");
+      await listStands(first, second);
       expect(await chosen()).toBe(await options.first().getAttribute("id"));
       await compose("이");
       await ime.enter("passes");
       expect(await composerText(page)).toBe("/이");
-      await listStands("rename");
+      await listStands(second);
       expect(await composerText(page)).toBe("/이");
       await page.keyboard.press("Enter");
-      expect(await composerText(page)).toBe("/rename ");
-      await expect(commandLine).toContainText("명령으로 보냅니다: /rename");
+      expect(await composerText(page)).toBe(`/${second} `);
+      await expect(commandLine).toContainText(`명령으로 보냅니다: /${second}`);
       await page.keyboard.type("a");
       await page.keyboard.press("Enter");
-      await arrives("/rename a");
-      expect(received().at(-1)).toEqual({ what: "instruct", text: "/rename a", command: true });
+      await arrives(`/${second} a`);
+      expect(received().at(-1)).toEqual({ what: "instruct", text: `/${second} a`, command: true });
     });
 
     await step("arrows and the mouse during a syllable", async () => {
       await page.keyboard.type("/");
-      await listStands("review", "rename");
+      await listStands(first, second);
       await compose("바");
       await ime.arrow("ArrowDown");
       expect(await composerText(page)).toBe("/바");
-      await listStands("review", "rename");
+      await listStands(first, second);
       await page.keyboard.press("ArrowUp");
       expect(await composerText(page)).toBe("/바");
       await expect(options).toHaveCount(2);
       await page.keyboard.press("Backspace");
       await compose("이");
-      await listStands("rename");
+      await listStands(second);
       await options.click();
       expect(await composerText(page)).toBe("/이");
       await ime.commit();
-      await listStands("rename");
+      await listStands(second);
       await options.click();
-      expect(await composerText(page)).toBe("/rename ");
+      expect(await composerText(page)).toBe(`/${second} `);
       await expect(box).toBeFocused();
       await page.keyboard.type("b");
       await page.keyboard.press("Enter");
-      await arrives("/rename b");
-      expect(received().at(-1)).toEqual({ what: "instruct", text: "/rename b", command: true });
+      await arrives(`/${second} b`);
+      expect(received().at(-1)).toEqual({ what: "instruct", text: `/${second} b`, command: true });
     });
 
     await step("a pasted line that looks like a command", async () => {
-      const line = "/review 12% 사용";
+      const line = `/${first} 12% 사용`;
       await box.evaluate((el, line) => {
         const clipboardData = new DataTransfer();
         clipboardData.setData("text/plain", line);
@@ -556,7 +557,7 @@ for (const tool of CHAT_TOOLS) {
       await showScale(page, chatUrl(stack, id), 1.25);
       await composer(page).focus();
       await page.keyboard.type("/");
-      await listStands("review", "rename");
+      await listStands(first, second);
       const list = (await page.locator(".cm-tooltip-autocomplete").boundingBox())!;
       const letter = await box.evaluate((el) => {
         const range = document.createRange();

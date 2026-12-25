@@ -521,11 +521,11 @@ class AntigravityTalk(Talk):
 
     def on_write(self, name):
         path, old = self.place(name)
-        given = {"Path": path, "Content": "fake\n", "Overwrite": True}
+        given = {"Path": path, "Content": "fake\n", "Overwrite": old is not None}
         call = self.tool("write_file", "edit", f"File {name}", given, [path])
         diff = {"type": "diff", "path": path, "newText": "fake\n"}
         if self.fake.folder.conversations()[self.id]["mode"] != "accept-edits":
-            self.permit(call, content=[diff])  # not told: whether the file is there
+            self.permit(call, content=[diff])  # not told: what the file held
         with open(path, "w", encoding="utf-8") as file:
             file.write("fake\n")
         diff = {**diff, **({} if old is None else {"oldText": old})}

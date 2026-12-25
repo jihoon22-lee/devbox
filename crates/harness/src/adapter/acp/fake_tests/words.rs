@@ -3,6 +3,21 @@
 
 use super::*;
 
+/// What the request says the last `patch:` does to the file.
+fn change_asked(run: &Run) -> ChatFileChange {
+    let asked = run.events.iter().rev().find_map(|event| match event {
+        Event::Item(update) => match &update.body {
+            ChatItemBody::Request(card) => match &card.ask {
+                ChatAsk::Permission { files, .. } => Some(files[0].change.clone()),
+                ChatAsk::Question { .. } => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    });
+    asked.expect("the request")
+}
+
 /// Says a word and answers what is asked for it.
 fn word(run: &mut Run, text: &str) -> TurnEnd {
     run.say(text);
@@ -50,13 +65,19 @@ fn the_words_are_said_in_the_lines_of_the_recorded_tool() {
             "say: say.json",
             "stay: 30",
         ];
+        let mut changes = Vec::new();
         for text in words {
             assert_eq!(
                 word(&mut run, text),
                 TurnEnd::Completed,
                 "{family:?} {text}"
             );
+            if text.starts_with("patch") {
+                changes.push(change_asked(&run));
+            }
         }
+        let wanted = [ChatFileChange::Add, ChatFileChange::Edit];
+        assert_eq!(changes, wanted, "{family:?}");
         let patched = folders.marker("a.txt");
         assert_eq!(patched.as_deref(), Some("patched\npatched\n"));
         let failed = word(&mut run, "fail: 망가졌습니다");
@@ -89,9 +110,15 @@ fn the_tool_offers_what_the_screen_tests_pick() {
     for family in BOTH {
         let opencode = family == Family::OpenCode;
         let command = |name: &str, about: &str| json!({"name": name, "description": about});
+        // As in `app/e2e/chatTools.ts`: OpenCode's `review` needs a terminal and is not offered.
+        let [first, second] = if opencode {
+            ["report", "browser"]
+        } else {
+            ["plan", "schedule"]
+        };
         let commands = [
-            command("review", "바뀐 코드를 살펴본다"),
-            command("rename", "이름을 바꾼다"),
+            command(first, "바뀐 코드를 살펴본다"),
+            command(second, "이름을 바꾼다"),
         ];
         let folders = Folders::new(family);
         folders.script(&json!({"words": true, "commands": commands}));

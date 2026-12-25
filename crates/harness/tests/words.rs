@@ -498,13 +498,15 @@ fn a_command_that_stays_is_one_piece_of_work_until_it_is_ended() {
         let work = work_after(&mut live, &events);
         assert_eq!(work.len(), 1, "{family:?}: {work:?}");
         let pid = spawned(&place);
-        assert_eq!(pid.is_some(), work[0].process, "{family:?}: {work:?}");
+        // A subagent and a schedule are no commands: see `acp.rs`.
+        let process = !matches!(family, Family::OpenCode | Family::Antigravity);
+        assert_eq!(work[0].process, process, "{family:?}: {work:?}");
+        assert_eq!(pid.is_some(), process, "{family:?}");
         assert!(pid.is_none_or(running), "{family:?}");
         live.command(Command::EndWork {
             work: work[0].id.clone(),
         });
         assert_eq!(live.work(), [], "{family:?}");
-        // A subagent and a schedule are no commands: see `acp.rs`.
         let Some(pid) = pid else { continue };
         let started = Instant::now();
         while running(pid) {

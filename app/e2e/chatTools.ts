@@ -21,11 +21,13 @@ export type Received =
   | { what: "instruct" | "steer"; text: string; command: boolean };
 
 export interface ChatTool {
-  name: "synthetic" | "codex" | "claude" | "opencode" | "antigravity";
+  name: "synthetic" | "codex" | "claude" | "antigravity" | "opencode";
   /** As the start form names it. */
   profile: string;
   /** Whether it may take a text that begins with `/` for a command, so that the daemon does not send one. */
   slashText: boolean;
+  /** The two commands it offers, in their order. */
+  commands: typeof COMMANDS;
   /** Its settings, by their names on the screen. */
   settings: {
     /** Its own model, and another one. */
@@ -51,10 +53,14 @@ export interface ChatTool {
 }
 
 /** What the tools say they can do, beside what a text asks for. */
-const COMMANDS = [
-  { name: "review", description: "바뀐 코드를 살펴본다" },
-  { name: "rename", description: "이름을 바꾼다" },
+const described = (first: string, second: string) => [
+  { name: first, description: "바뀐 코드를 살펴본다" },
+  { name: second, description: "이름을 바꾼다" },
 ];
+const COMMANDS = described("review", "rename");
+/** Of the names these two really have. OpenCode's `review` needs a terminal and is not offered. */
+const OPENCODE = described("report", "browser");
+const ANTIGRAVITY = described("plan", "schedule");
 
 const [FIRST, SECOND, REFUSED] = ["Alpha", "Beta", "Gamma"] as const;
 /** The value that the fake tools refuse. */
@@ -239,8 +245,8 @@ interface AcpLine {
   line?: { method?: string; result?: object; params?: { prompt?: { text: string }[] } };
 }
 
-const writeWords = (folder: string) =>
-  writeFileSync(join(folder, "fake.json"), JSON.stringify({ words: true, commands: COMMANDS }));
+const writeWords = (folder: string, commands: typeof COMMANDS) =>
+  writeFileSync(join(folder, "fake.json"), JSON.stringify({ words: true, commands }));
 
 /** OpenCode and Antigravity. What goes into an answer of Antigravity is a prompt like any other. */
 function acp({ line }: AcpLine): Received[] {
@@ -270,6 +276,7 @@ export const CHAT_TOOLS: ChatTool[] = [
     name: "synthetic",
     profile: "Chat Fake",
     slashText: true,
+    commands: COMMANDS,
     settings: {
       first: FIRST,
       second: SECOND,
@@ -288,6 +295,7 @@ export const CHAT_TOOLS: ChatTool[] = [
     name: "codex",
     profile: "Codex Fake",
     slashText: false,
+    commands: COMMANDS,
     settings: {
       first: FIRST,
       second: SECOND,
@@ -306,6 +314,7 @@ export const CHAT_TOOLS: ChatTool[] = [
     name: "claude",
     profile: "Claude Fake",
     slashText: true,
+    commands: COMMANDS,
     settings: {
       first: CLAUDE_MODELS[0],
       second: CLAUDE_MODELS[1],
@@ -323,20 +332,22 @@ export const CHAT_TOOLS: ChatTool[] = [
     received: (stack, folder) => claude(linesOf<ClaudeLine>(join(stack.claudeHome, "fake-received.jsonl"), folder)),
   },
   {
-    name: "opencode",
-    profile: "OpenCode Fake",
-    slashText: true,
-    prepare: (stack) => writeWords(stack.opencodeHome),
-    refuse: refuseAndStop,
-    received: (stack, folder) => linesOf<AcpLine>(join(stack.opencodeHome, "received.jsonl"), folder).flatMap(acp),
-  },
-  {
     name: "antigravity",
     profile: "Antigravity Fake",
     slashText: true,
-    prepare: (stack) => writeWords(stack.antigravityHome),
+    commands: ANTIGRAVITY,
+    prepare: (stack) => writeWords(stack.antigravityHome, ANTIGRAVITY),
     refuse: refuseAndStop,
     received: (stack, folder) => linesOf<AcpLine>(join(stack.antigravityHome, "received.jsonl"), folder).flatMap(acp),
+  },
+  {
+    name: "opencode",
+    profile: "OpenCode Fake",
+    slashText: true,
+    commands: OPENCODE,
+    prepare: (stack) => writeWords(stack.opencodeHome, OPENCODE),
+    refuse: refuseAndStop,
+    received: (stack, folder) => linesOf<AcpLine>(join(stack.opencodeHome, "received.jsonl"), folder).flatMap(acp),
   },
 ];
 

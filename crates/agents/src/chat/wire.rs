@@ -86,7 +86,7 @@ pub struct ChatConversation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum PermissionLock {
-    /// The profile's command, whatever is in the folder.
+    /// The profile's command or settings of this PC, whatever is in the folder.
     Command,
     /// The settings files of the folder.
     Folder,

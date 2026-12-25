@@ -142,7 +142,7 @@ class AntigravityWords(Words, AntigravityTalk):
             tool, given = "edit_file", {"Path": path, "Replacement": piece[1], "Target": piece[0]}
             asked = {"type": "diff", "path": path, "newText": piece[1], "oldText": piece[0]}
         else:
-            tool, given = "write_file", {"Path": path, "Content": new, "Overwrite": True}
+            tool, given = "write_file", {"Path": path, "Content": new, "Overwrite": old is not None}
             asked = {"type": "diff", "path": path, "newText": new}
         call = self.tool(tool, "edit", f"File {os.path.basename(path)}", given, [path])
         if self.fake.folder.conversations()[self.id]["mode"] != "accept-edits":

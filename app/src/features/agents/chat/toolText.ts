@@ -40,13 +40,14 @@ const OWN: Record<string, Partial<ToolText>> = {
     permission: (chat) =>
       locked(chat, {
         folder: "이 폴더의 설정이 승인을 대신할 수 있어 권한을 고를 수 없습니다.",
+        // The daemon tells what holds it in `/etc/opencode` as `command` too.
         command:
-          "프로필의 명령이 OpenCode의 설정을 바꿀 수 있어 권한을 고를 수 없습니다. 무엇을 먼저 물을지는 OpenCode의 설정이 정합니다.",
+          "프로필의 명령이나 이 PC의 OpenCode 설정(/etc/opencode)이 무엇을 먼저 물을지 정할 수 있어 권한을 고를 수 없습니다. 설정의 도구 프로필과 /etc/opencode를 확인해 보세요.",
       }) ?? COMMON.permission(chat),
     asConfigured: (chat) =>
       locked(chat, {
         folder: "이 폴더의 OpenCode 설정에 따라 묻지 않고 실행할 수 있습니다.",
-        command: "프로필의 명령에 적힌 OpenCode 설정에 따라 묻지 않고 실행할 수 있습니다.",
+        command: "프로필의 명령이나 이 PC의 OpenCode 설정(/etc/opencode)에 따라 묻지 않고 실행할 수 있습니다.",
       }),
   },
   antigravity: {

@@ -266,25 +266,32 @@ fn commands_and_files(folders: &Folders, run: &mut Run) {
         assert_eq!(folders.marker("marker").as_deref(), Some("x\n"));
     }
 
-    let (card, events, end) = asked(run, "write: a.txt", ChatChoice::AllowOnce);
-    let ChatAsk::Permission { files, reason, .. } = card.ask else {
-        panic!("{card:?}")
-    };
-    let changes: Vec<&ChatFileChange> = files.iter().map(|file| &file.change).collect();
-    if opencode {
-        assert_eq!(changes, [&ChatFileChange::Add]);
-        assert_eq!(reason, None);
-    } else {
-        assert_eq!(changes, [&ChatFileChange::Write]);
-        let may_replace = "같은 이름의 파일이 있으면 통째로 바꿉니다.";
-        assert_eq!(reason.as_deref(), Some(may_replace));
+    // The second time the file is there.
+    for there in [false, true] {
+        let (card, events, end) = asked(run, "write: a.txt", ChatChoice::AllowOnce);
+        let ChatAsk::Permission { files, reason, .. } = card.ask else {
+            panic!("{card:?}")
+        };
+        let changes: Vec<&ChatFileChange> = files.iter().map(|file| &file.change).collect();
+        // Antigravity's request does not show what was there.
+        let (asks, says) = match (there, opencode) {
+            (false, _) => (ChatFileChange::Add, None),
+            (true, true) => (ChatFileChange::Edit, None),
+            (true, false) => (
+                ChatFileChange::Write,
+                Some("같은 이름의 파일이 있으면 통째로 바꿉니다."),
+            ),
+        };
+        assert_eq!(changes, [&asks]);
+        assert_eq!(reason.as_deref(), says);
+        let written = of_kind(&events, "files");
+        assert_eq!(written.len(), 1, "{written:?}");
+        assert_eq!(written[0]["status"], "done");
+        let wrote = if there { "edit" } else { "add" };
+        assert_eq!(written[0]["files"][0]["change"]["type"], wrote);
+        assert_eq!(folders.marker("a.txt").as_deref(), Some("fake\n"));
+        assert_eq!(end, TurnEnd::Completed);
     }
-    let written = of_kind(&events, "files");
-    assert_eq!(written.len(), 1, "{written:?}");
-    assert_eq!(written[0]["status"], "done");
-    assert_eq!(written[0]["files"][0]["change"]["type"], "add");
-    assert_eq!(folders.marker("a.txt").as_deref(), Some("fake\n"));
-    assert_eq!(end, TurnEnd::Completed);
 }
 
 fn questions(run: &mut Run) {
