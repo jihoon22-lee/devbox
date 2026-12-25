@@ -31,11 +31,17 @@ export function terminalTakesPrompt(profile: ToolProfile, kind: StartDraft["kind
   }
 }
 
-// The app has no shell option parser. Never display assignments or arguments as a program.
+// Read only a literal first word. Never interpret shell expressions or display argument values.
 function program(profile: ToolProfile, mode: AgentMode) {
   if (mode === "chat" && profile.acp?.[0]) return shown(profile.acp[0]);
-  const word = profile.command.trimStart().split(/\s+/, 1)[0];
-  return word && /^[a-zA-Z0-9_./+~][a-zA-Z0-9_./+~-]*$/.test(word) ? word : "실행 프로그램 확인 안 됨";
+  const unknown = "실행 프로그램 확인 안 됨";
+  if (/[\n\r$`|;&<>\\]/.test(profile.command)) return unknown;
+  const assignment = /^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^ \t'"]*)[ \t]+/;
+  let command = profile.command.replace(/^[ \t]+/, "");
+  while (assignment.test(command)) command = command.replace(assignment, "");
+  const word = /^(?:"([^"]+)"|'([^']+)'|([\p{L}\p{M}\p{N}\p{Cf}\p{Zl}\p{Zp}_.+~/-]+))(?=[ \t]|$)/u.exec(command);
+  const path = word?.[1] ?? word?.[2] ?? word?.[3];
+  return path && !/^(?:-|[A-Za-z_]\w*=)/.test(path) ? shown(path) : unknown;
 }
 
 // Shell substitution drops final line feeds. Pi and Antigravity have their own paste conventions.

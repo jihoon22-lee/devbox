@@ -67,7 +67,7 @@ async function masked(wire: Awaited<ReturnType<typeof open>>, secret = "none") {
       wire.deliver({
         type: "response",
         id: request.id,
-        result: { text: text.replaceAll(secret, "[가림]"), count: Number(text.includes(secret)) },
+        result: { text: text.replaceAll(secret, "[REDACTED]"), count: Number(text.includes(secret)) },
       }),
     );
   };
@@ -133,7 +133,7 @@ test("an open conversation stays open and only masked text reaches the other too
 
   await waitFor(() =>
     expect(useAgentsUi.getState().draft).toMatchObject({
-      prompt: expect.stringContaining("[가림]"),
+      prompt: expect.stringContaining("[REDACTED]"),
       profile: "codex",
       kind: "directory",
       path: "/fixture/worktree",

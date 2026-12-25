@@ -39,5 +39,8 @@ export async function maskHandover(
   const text = handoverText({ ...facts, goal, answers, checks }, chosen, await mask(left, NOTE_BYTES)).trimEnd();
   if (!current()) throw new Error("cancelled");
   const result = await client.call("secrets.mask", { text });
-  return { text: result.text, count: count + result.count };
+  // The lookahead and whole answers beyond the shared limit never reach the form.
+  // Count complete daemon markers only, capped by the matches reported by the daemon.
+  const visible = result.text.split("[REDACTED]").length - 1;
+  return { text: result.text, count: Math.min(visible, count + result.count) };
 }

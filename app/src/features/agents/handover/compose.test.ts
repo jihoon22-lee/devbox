@@ -95,12 +95,48 @@ test("ten pages and thirty turns, newest first, leave a note for earlier turns",
   expect(text(facts)).toContain("앞의 회차");
   expect(text(facts)).not.toContain("전체 내용");
 });
+test.each([false, true])("a mask in the goal lookahead is not counted (retained match: %s)", async (retained) => {
+  const secret = "fixture-private";
+  const goal = (retained ? secret : "") + "x".repeat(8300) + secret;
+  const client = mock((_, { text }) => ({
+    text: String(text).replaceAll(secret, "[REDACTED]"),
+    count: String(text).split(secret).length - 1,
+  }));
+  const result = await maskHandover(
+    client,
+    { answers: [], goal, files: [], filesFrom: "git", checks: [], left: "" },
+    [],
+    "",
+    () => true,
+  );
+  expect(result.text).toContain("(뒤를 줄임)");
+  expect(result.count).toBe(Number(retained));
+});
+test("omitted answers do not increase the displayed mask count", async () => {
+  const answers = Array.from({ length: 7 }, (_, position) => ({
+    position,
+    text: position === 6 ? "secret" : "a".repeat(4096),
+  }));
+  const client = mock((_, { text }) => ({
+    text: String(text).replace("secret", "[REDACTED]"),
+    count: Number(String(text).includes("secret")),
+  }));
+  const result = await maskHandover(
+    client,
+    { answers, goal: "", files: [], filesFrom: "git", checks: [], left: "" },
+    answers.map((a) => a.position),
+    "",
+    () => true,
+  );
+  expect(result.text).not.toContain("[REDACTED]");
+  expect(result.count).toBe(0);
+});
 test("the combined decision limit is applied after individual secrets are masked", async () => {
   const secret = "the-private-value-crosses-the-total-budget";
   const answers = Array.from({ length: 6 }, (_, position) => ({ position, text: "a".repeat(4096) }));
   answers[5]!.text = "b".repeat(4050) + secret;
   const client = mock((_, { text }) => ({
-    text: String(text).replace(secret, "[가림]"),
+    text: String(text).replace(secret, "[REDACTED]"),
     count: Number(String(text).includes(secret)),
   }));
   const result = await maskHandover(
@@ -110,7 +146,7 @@ test("the combined decision limit is applied after individual secrets are masked
     "",
     () => true,
   );
-  expect(result.text).toContain("[가림]");
+  expect(result.text).toContain("[REDACTED]");
   expect(result.text).not.toContain("the-private");
   expect(result.count).toBe(1);
 });

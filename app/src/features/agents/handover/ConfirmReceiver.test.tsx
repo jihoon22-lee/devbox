@@ -104,6 +104,21 @@ test("the receiving program and profile are unambiguous without option values", 
   expect(line).not.toHaveTextContent(/hidden|chat-tool/);
 });
 
+test.each([
+  ['"/mnt/c/Program Files/Tools/agent" --prompt hidden', "/mnt/c/Program Files/Tools/agent"],
+  ["'/home/사용자/내 도구 (1)' --key=hidden", "/home/사용자/내 도구 (1)"],
+  ["/home/jihoon/도구/agent --key hidden", "/home/jihoon/도구/agent"],
+  ['KEY="hidden value" /도구/agent\u202e --prompt hidden', "/도구/agent\\u{202e}"],
+  ["$(hidden) --prompt secret", "실행 프로그램 확인 안 됨"],
+  ["first --key hidden | next", "실행 프로그램 확인 안 됨"],
+])("the terminal confirmation identifies only the literal program (#%#)", async (command, expected) => {
+  await openStart(support, { ...filled, profile: custom.id }, true, [{ ...custom, command }]);
+  const line = await screen.findByText(/받는 도구/);
+  fireEvent.click(radio("터미널"));
+  expect(line).toHaveTextContent("my-profile");
+  expect(line).toHaveTextContent(expected);
+  expect(line).not.toHaveTextContent(/hidden|secret|KEY=|--prompt|--key/);
+});
 test("a changed canonical project folder needs fresh consent", async () => {
   const { wire } = await openStart(support, { ...filled, kind: "project", projectId: "a" });
   wire.answers["secrets.mask"] = ({ text }) => ({ result: { text, count: 0 } });
