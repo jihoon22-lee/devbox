@@ -53,6 +53,9 @@ pub struct Run {
     pub attempt_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub graph_fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub agent_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -71,6 +74,13 @@ pub struct StartRun {
     pub id: String,
     #[serde(default)]
     pub worktree: Option<String>,
+}
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UndoStop {
+    pub run_id: String,
+    pub attempt_id: Option<String>,
+    pub graph_fingerprint: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

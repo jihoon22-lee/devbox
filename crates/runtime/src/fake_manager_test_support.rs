@@ -5,15 +5,19 @@ use std::process::{Command, Stdio};
 pub(crate) const FAKE_MANAGER: &str = "DEVBOX_TEST_FAKE_MANAGER";
 /// A command ending in `exit 1` is gone at once; every other one stays active until stopped.
 const SYSTEMD_RUN: &str = r#"#!/bin/sh
+echo submitted >> "$DEVBOX_TEST_FAKE_MANAGER/submissions"
 case "$*" in *"exit 1") ;; *) : > "$DEVBOX_TEST_FAKE_MANAGER/$3" ;; esac
+if [ -e "$DEVBOX_TEST_FAKE_MANAGER/timeout" ]; then exec sleep 30; fi
 "#;
 const SYSTEMCTL: &str = r#"#!/bin/sh
 for unit; do :; done
 at="$DEVBOX_TEST_FAKE_MANAGER/$unit"
+echo "$2" >> "$DEVBOX_TEST_FAKE_MANAGER/calls"
 case "$2" in
 list-units) echo '[]' ;;
 stop) rm "$at" ;;
 show)
+  if [ -e "$DEVBOX_TEST_FAKE_MANAGER/blind" ] || rm "$DEVBOX_TEST_FAKE_MANAGER/miss" 2>/dev/null; then exit 1; fi
   if [ -s "$at" ]; then
     printf 'LoadState=loaded\nActiveState=inactive\nSubState=dead\nResult=success\nNRestarts=0\nMainPID=0\n'
   elif [ -e "$at" ]; then

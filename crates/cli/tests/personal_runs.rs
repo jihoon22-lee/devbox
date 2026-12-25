@@ -43,7 +43,7 @@ async fn define(c: &Client, def: RunDef) {
         project_id: None,
         def,
         save_to: SaveTo::ThisPc,
-        expected: None,
+        expect: None,
     }))
     .await
     .expect("personal definition");

@@ -458,10 +458,10 @@ impl RuntimeService {
                 for (owner, defs) in &wanted {
                     for def in defs.iter() {
                         let key = || (owner.clone(), def.id.clone());
-                        if def.schedule.is_some() {
+                        if let Some((schedule, _)) = &def.schedule {
                             let record = (
                                 schedule_store::state(tx, owner, &def.id)?,
-                                schedule_store::last(tx, owner, &def.id)?,
+                                schedule_store::last(tx, owner, &def.id, &schedule.task)?,
                             );
                             stored.schedules.insert(key(), record);
                         } else if !live.contains(&(owner.project_id(), def.id.as_str()))

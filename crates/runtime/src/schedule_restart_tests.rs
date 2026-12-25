@@ -28,7 +28,7 @@ async fn define(f: &Fixture, owner: RunOwner, def: RunDef) {
             project_id: None,
             def,
             save_to: SaveTo::ThisPc,
-            expected: None,
+            expect: None,
         })
         .await
         .expect("definition");

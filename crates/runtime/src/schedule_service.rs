@@ -235,12 +235,13 @@ impl RuntimeService {
                 let personal = owner == RunOwner::Personal;
                 let owner = owner.clone();
                 let id = def.id.clone();
+                let task = def.task.clone();
                 let (state, last) = self
                     .db
                     .read(move |tx| {
                         Ok((
                             schedule_store::state(tx, &owner, &id)?,
-                            schedule_store::last(tx, &owner, &id)?,
+                            schedule_store::last(tx, &owner, &id, &task)?,
                         ))
                     })
                     .await
@@ -340,7 +341,7 @@ pub(crate) fn schedule_notification(
         id: format!("schedule-{scope}-{}-{}", claim.schedule_id, claim.at),
         project_id: claim.project_id.clone(),
         // A personal schedule is confirmed at its own row, so its notice leads there.
-        task: Some(if unapproved && claim.project_id.is_none() {
+        task: Some(if run_id.is_none() && claim.project_id.is_none() {
             claim.schedule_id.clone()
         } else {
             claim.task.clone()

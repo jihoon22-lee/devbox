@@ -628,7 +628,7 @@ async fn the_day_summary_names_personal_failures() {
             project_id: None,
             def: serde_json::from_value(def).expect("definition"),
             save_to: devbox_runtime::SaveTo::ThisPc,
-            expected: None,
+            expect: None,
         };
         services.runs.define(request).await.expect("saved");
     }

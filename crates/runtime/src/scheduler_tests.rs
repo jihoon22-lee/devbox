@@ -13,6 +13,8 @@ mod notices;
 mod personal;
 #[path = "schedule_queue_tests.rs"]
 mod queue;
+#[path = "schedule_recovery_tests.rs"]
+mod recovery;
 #[path = "schedule_restart_tests.rs"]
 mod restart;
 #[path = "scheduler_retry_tests.rs"]
@@ -97,6 +99,7 @@ fn fake_run(graph: &PreparedGraph, state: RunState) -> Run {
         pid: None,
         port: None,
         attempt_id: None,
+        graph_fingerprint: None,
         agent_id: None,
         windows: None,
     }
@@ -321,19 +324,24 @@ async fn scheduler_terminal_result_survives_late_running_worker_and_notifies_onc
         at: BASE + 60000,
     };
     let mut alerts = h.f.hub.subscribe("notify.raised");
+    let actual: String =
+        h.f.db
+            .read(|tx| {
+                tx.query_row("SELECT run_id FROM runtime_schedule_claims", [], |r| {
+                    r.get(0)
+                })
+            })
+            .await
+            .expect("recorded launch");
     h.f.runs
-        .finish_schedule(
-            claim.clone(),
-            ScheduleOutcome::Failed,
-            Some("actual-run".into()),
-        )
+        .finish_schedule(claim.clone(), ScheduleOutcome::Failed, Some(actual.clone()))
         .await
         .expect("fixture result");
     h.f.runs
         .finish_schedule(
             claim.clone(),
             ScheduleOutcome::Running,
-            Some("actual-run".into()),
+            Some(actual.clone()),
         )
         .await
         .expect("fixture result");
@@ -344,7 +352,7 @@ async fn scheduler_terminal_result_survives_late_running_worker_and_notifies_onc
     assert_eq!(h.outcome().await, Some(ScheduleOutcome::Failed));
     let alert = notification(&mut alerts).await;
     assert!(matches!(alert.reason, NotificationReason::ScheduleFailed));
-    assert_eq!(alert.run_id.as_deref(), Some("actual-run"));
+    assert_eq!(alert.run_id, Some(actual));
     assert!(
         tokio::time::timeout(std::time::Duration::from_millis(10), alerts.recv())
             .await

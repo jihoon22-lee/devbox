@@ -118,17 +118,21 @@ test("this PC start avoids approval and service stop undo restarts the same run 
   wire.selected = { ...runFixture, state: "stopped", pid: null };
   act(() => wire.reply("runtime.stop", wire.selected));
   await userEvent.click(await screen.findByRole("button", { name: "되돌리기" }));
-  await waitFor(() => expect(wire.requests("runtime.restart")).toHaveLength(1));
-  expect(wire.request("runtime.restart").params).toEqual({ runId: "run-1" });
+  await waitFor(() => expect(wire.requests("runtime.undo_stop")).toHaveLength(1));
+  expect(wire.request("runtime.undo_stop").params).toEqual({
+    runId: "run-1",
+    attemptId: runFixture.attemptId,
+    graphFingerprint: null,
+  });
   expect(wire.requests("projects.trust_preview")).toHaveLength(0);
-  act(() => wire.reject("runtime.restart", "projects.trust_required"));
+  act(() => wire.reject("runtime.undo_stop", "projects.trust_required"));
   await waitFor(() => expect(wire.requests("projects.trust_preview")).toHaveLength(1));
   act(() => wire.reply("projects.trust_preview", trustPreview("p", { runDefinitions: [serviceDefinition.def] })));
   await userEvent.click(await screen.findByRole("button", { name: "명령 실행 승인" }));
   await waitFor(() => expect(wire.requests("projects.trust_approve")).toHaveLength(1));
   act(() => wire.reply("projects.trust_approve", { rev: "2" }));
-  await waitFor(() => expect(wire.requests("runtime.restart")).toHaveLength(2));
-  act(() => wire.reply("runtime.restart", runFixture));
+  await waitFor(() => expect(wire.requests("runtime.undo_stop")).toHaveLength(2));
+  act(() => wire.reply("runtime.undo_stop", runFixture));
   expect(await screen.findByText("web 다시 시작됨")).toBeVisible();
 });
 test("a service that undo cannot restart shows what to do next in its toast", async () => {
@@ -141,8 +145,8 @@ test("a service that undo cannot restart shows what to do next in its toast", as
   wire.selected = { ...runFixture, state: "stopped", pid: null };
   act(() => wire.reply("runtime.stop", wire.selected));
   await userEvent.click(await screen.findByRole("button", { name: "되돌리기" }));
-  await waitFor(() => expect(wire.requests("runtime.restart")).toHaveLength(1));
-  act(() => wire.reject("runtime.restart", "runtime.windows_copy_busy"));
+  await waitFor(() => expect(wire.requests("runtime.undo_stop")).toHaveLength(1));
+  act(() => wire.reject("runtime.undo_stop", "runtime.windows_copy_busy"));
   expect(await screen.findByText(/dotnet build-server shutdown/)).toBeVisible();
 });
 test("a service that undo failed to restart unexpectedly shows the diagnostic ID in its toast", async () => {
@@ -155,8 +159,8 @@ test("a service that undo failed to restart unexpectedly shows the diagnostic ID
   wire.selected = { ...runFixture, state: "stopped", pid: null };
   act(() => wire.reply("runtime.stop", wire.selected));
   await userEvent.click(await screen.findByRole("button", { name: "되돌리기" }));
-  await waitFor(() => expect(wire.requests("runtime.restart")).toHaveLength(1));
-  act(() => wire.reject("runtime.restart", "internal", "diag-5"));
+  await waitFor(() => expect(wire.requests("runtime.undo_stop")).toHaveLength(1));
+  act(() => wire.reject("runtime.undo_stop", "internal", "diag-5"));
   expect(await screen.findByText("진단 ID를 복사해 두면 원인을 찾을 수 있습니다. · 진단 diag-5")).toBeVisible();
 });
 test("container stop uses server undo only and restart never creates an undo", async () => {
@@ -225,9 +229,13 @@ test("stop undo survives leaving the runs page and stopped containers cannot be 
     </RpcProvider>,
   );
   await userEvent.click(screen.getByRole("button", { name: "되돌리기" }));
-  await waitFor(() => expect(wire.requests("runtime.restart")).toHaveLength(1));
-  expect(wire.request("runtime.restart").params).toEqual({ runId: "run-1" });
-  act(() => wire.reply("runtime.restart", runFixture));
+  await waitFor(() => expect(wire.requests("runtime.undo_stop")).toHaveLength(1));
+  expect(wire.request("runtime.undo_stop").params).toEqual({
+    runId: "run-1",
+    attemptId: runFixture.attemptId,
+    graphFingerprint: null,
+  });
+  act(() => wire.reply("runtime.undo_stop", runFixture));
   expect(await screen.findByText("web 다시 시작됨")).toBeVisible();
 });
 test("the undo of a stopped personal service restarts that run and asks for no approval", async () => {
@@ -248,15 +256,22 @@ test("the undo of a stopped personal service restarts that run and asks for no a
   show(wire);
   await userEvent.click(await screen.findByRole("button", { name: "web 중지" }));
   await waitFor(() => expect(wire.requests("runtime.stop")).toHaveLength(1));
-  act(() => wire.reply("runtime.stop", { ...mine, state: "stopped" }));
+  act(() =>
+    wire.reply("runtime.stop", { ...mine, state: "stopped", attemptId: "stopped", graphFingerprint: "checked" }),
+  );
   await userEvent.click(await screen.findByRole("button", { name: "되돌리기" }));
-  await waitFor(() => expect(wire.requests("runtime.restart")).toHaveLength(1));
-  expect(wire.request("runtime.restart").params).toEqual({ runId: "mine" });
-  // Even an answer that is only given for projects leads to no approval.
-  act(() => wire.reject("runtime.restart", "projects.trust_required"));
+  await waitFor(() => expect(wire.requests("runtime.undo_stop")).toHaveLength(1));
+  expect(wire.request("runtime.undo_stop").params).toEqual({
+    runId: "mine",
+    attemptId: "stopped",
+    graphFingerprint: "checked",
+  });
+  act(() => wire.reject("runtime.undo_stop", "runtime.state_changed"));
+  expect(await screen.findByText(/목록에서 지금 상태와 명령/)).toBeVisible();
+  expect(wire.requests("runtime.restart")).toHaveLength(0);
   await waitFor(() => expect(useToasts.getState().items.some((toast) => toast.tone === "danger")).toBe(true));
   expect(wire.requests("projects.trust_preview")).toHaveLength(0);
-  expect(wire.requests("runtime.restart")).toHaveLength(1);
+  expect(wire.requests("runtime.undo_stop")).toHaveLength(1);
 });
 test("정의 없는 살아 있는 서비스는 [로그]·[중지]만 보인다", async () => {
   const wire = new RunWire();

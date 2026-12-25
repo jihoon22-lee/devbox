@@ -113,6 +113,7 @@ async fn runs_query_filters_agent_tests_by_agent_id_and_backfills_legacy_worktre
                 pid: None,
                 port: None,
                 attempt_id: None,
+                graph_fingerprint: None,
                 agent_id: agent_id.map(str::to_owned),
                 windows: None,
             },

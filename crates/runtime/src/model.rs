@@ -109,6 +109,8 @@ pub struct RuntimeChange {
 domain_error! {
     pub enum RuntimeError {
         DefinitionExists { id: String } = "runtime.definition_exists",
+        OutcomeUnknown = "runtime.outcome_unknown",
+        StateChanged = "runtime.state_changed",
         DefinitionChanged = "runtime.definition_changed",
         DefInvalid { id: String, reason: String } = "runtime.def_invalid",
         ProjectNotFound { id: String } = "runtime.project_not_found",

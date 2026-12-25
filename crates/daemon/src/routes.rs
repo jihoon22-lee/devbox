@@ -118,6 +118,9 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_runtime::RuntimeStop, _, _>(
             |s, _, p| async move { s.runs.stop(p).await },
         )
+        .register::<devbox_runtime::RuntimeUndoStop, _, _>(|s, _, p| async move {
+            s.runs.undo_stop(p).await
+        })
         .register::<devbox_runtime::RuntimeRestart, _, _>(|s, _, p| async move {
             s.runs.restart(p).await
         })

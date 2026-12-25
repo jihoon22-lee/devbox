@@ -131,6 +131,7 @@ method!(pub RuntimeDefine = "runtime.define", mutation, DefineRun => DefineResul
 method!(pub RuntimeUndefine = "runtime.undefine", mutation(always), UndefineRun => devbox_protocol::Done, RuntimeError);
 method!(pub RuntimeStart = "runtime.start", mutation, StartRun => Run, RuntimeError);
 method!(pub RuntimeStop = "runtime.stop", mutation(reversible), RunId => Run, RuntimeError);
+method!(pub RuntimeUndoStop = "runtime.undo_stop", mutation, UndoStop => Run, RuntimeError);
 method!(pub RuntimeRestart = "runtime.restart", mutation, RunId => Run, RuntimeError);
 method!(pub RuntimeExited = "runtime.exited", mutation(always), exit_record::Exited => devbox_protocol::Done, RuntimeError);
 method!(pub RuntimeGet = "runtime.get", query, RunId => RunDetail, RuntimeError);
@@ -152,6 +153,7 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<ScheduleUseConfirm>();
     x.method::<RuntimeStart>();
     x.method::<RuntimeStop>();
+    x.method::<RuntimeUndoStop>();
     x.method::<RuntimeRestart>();
     x.method::<RuntimeExited>();
     x.method::<RuntimeRuns>();

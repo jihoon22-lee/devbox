@@ -27,6 +27,7 @@ fn recorded(project: &str, index: u64, def: &str, state: RunState) -> StoredRun 
             pid: Some(index as u32 + 10),
             port: None,
             attempt_id: None,
+            graph_fingerprint: None,
             agent_id: None,
             windows: None,
         },
@@ -282,9 +283,7 @@ async fn published_start_has_a_readable_log_before_the_wrapper_and_restart_prese
     );
 }
 
-/// Starts service `api` as a recorded live run, then deletes its definition.
-/// The unit name is unique, so a stop only finds the unit missing. That stop
-/// still asks the user systemd manager, like the CLI runtime fixtures do.
+/// A listed service whose definition was removed. The stop test uses only its fake manager.
 async fn orphaned_api(f: &Fixture) -> StoredRun {
     f.runs
         .define(DefineRun {
@@ -302,10 +301,9 @@ async fn orphaned_api(f: &Fixture) -> StoredRun {
         .await
         .expect("define api");
     let mut run = recorded(&f.project, 1, "api", RunState::Running);
-    run.run.unit = format!(
-        "devbox-test-orphan-{}.service",
-        uuid::Uuid::new_v4().simple()
-    );
+    if let Ok(config) = f.runs.execution() {
+        run.run.unit = launch::unit_name(&run.run.id, &config.paths);
+    }
     f.runs.save_run(&run).await.expect("started api");
     f.runs
         .undefine(UndefineRun {
@@ -464,7 +462,13 @@ async fn a_full_first_page_keeps_the_orphan_and_moves_a_definition_to_the_next()
 
 #[tokio::test]
 async fn stopping_an_orphan_service_by_run_id_clears_live_services() {
-    let f = Fixture::new().await;
+    if !crate::fake_manager_test_support::in_a_fake_manager(
+        module_path!(),
+        "stopping_an_orphan_service_by_run_id_clears_live_services",
+    ) {
+        return;
+    }
+    let f = crate::personal_run_tests::fixture().await;
     orphaned_api(&f).await;
     let remove = || {
         f.projects.remove(RemoveProject {

@@ -376,6 +376,7 @@ async fn a_schedule_whose_folder_is_gone_is_neither_confirmed_nor_started() {
         NotificationReason::ScheduleTrustRequired
     ));
     assert_eq!(alert.task.as_deref(), Some("daily"));
+    assert!(alert.run_id.is_none());
 }
 
 /// The user confirms the change while the scheduler looks at a time that came before.

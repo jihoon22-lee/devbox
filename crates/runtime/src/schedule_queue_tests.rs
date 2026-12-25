@@ -6,7 +6,7 @@ use tokio::sync::Notify;
 pub(super) async fn scheduled(f: &Fixture, id: &str, task: &str) {
     f.runs
         .define(DefineRun {
-            expected: None,
+            expect: None,
             owner: Some(RunOwner::Personal),
             project_id: None,
             save_to: SaveTo::ThisPc,

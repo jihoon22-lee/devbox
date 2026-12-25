@@ -313,3 +313,55 @@ async fn one_personal_row_does_not_fail_what_projects_read() {
     );
     f.runs.pending_schedule_notices().await.expect("notices");
 }
+
+#[tokio::test]
+async fn review_migrated_run_controls_never_follow_a_conflicting_body() {
+    use crate::fake_manager_test_support::{FAKE_MANAGER, in_a_fake_manager};
+    if !in_a_fake_manager(
+        module_path!(),
+        "review_migrated_run_controls_never_follow_a_conflicting_body",
+    ) {
+        return;
+    }
+    let records = Records::load().await;
+    let dir = records.dir.path();
+    rusqlite::Connection::open(dir.join("db")).expect("schema five").execute_batch(
+        "UPDATE runtime_runs SET body=json_remove(body,'$.run.projectId') WHERE id='run-alpha-web';
+         UPDATE runtime_runs SET body=json_set(body,'$.run.unit','foreign.service') WHERE id='run-beta-web';
+         UPDATE runtime_runs SET body=json_set(body,'$.run.id','another') WHERE id='run-alpha-build';
+         UPDATE runtime_runs SET body=json_remove(body,'$.schedule.project_id') WHERE id='run-scheduled-running-1900006260000';"
+    ).expect("damaged rows");
+    let db = open(dir, &migrations(MIGRATIONS)).expect("upgrade");
+    let hub = Arc::new(Hub::new());
+    let projects = Arc::new(ProjectsService::new(
+        db.clone(),
+        hub.clone(),
+        dir.into(),
+        vec![],
+    ));
+    let fixture = crate::personal_run_tests::fixture().await;
+    let config = fixture.runs.execution().expect("fixture").clone();
+    let runs = RuntimeService::new(db, hub, projects).with_execution(config);
+    let manager = std::path::PathBuf::from(std::env::var_os(FAKE_MANAGER).expect("owned"));
+    let mut rejected = true;
+    for id in [
+        "run-alpha-web",
+        "run-alpha-build",
+        "run-beta-web",
+        "run-scheduled-running-1900006260000",
+    ] {
+        let request = || RunId { run_id: id.into() };
+        rejected &= runs.stop(request()).await.is_err();
+        rejected &= runs.restart(request()).await.is_err();
+    }
+    assert!(!manager.join("calls").exists());
+    assert!(rejected);
+    let visible = runs
+        .runs(RunsQuery::default())
+        .await
+        .expect("history")
+        .items;
+    assert!(visible.iter().all(|run| run.project_id.is_some()
+        && run.id != "another"
+        && run.id != "run-scheduled-running-1900006260000"));
+}

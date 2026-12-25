@@ -45,7 +45,37 @@ impl RuntimeService {
     /// going off included, left no more than its files.
     async fn reconcile(&self, id: &str, starting: bool) -> R<Run> {
         let _guard = self.run_lock(id).await;
+        self.observe_locked(id, starting, false).await
+    }
+
+    /// Retry observation alone. systemd may have received the request even
+    /// though its helper never returned. Never submit the command a second time.
+    pub(crate) async fn observe_submission(
+        &self,
+        submitted: &run_store::StoredRun,
+        ambiguous: bool,
+    ) -> R<Run> {
+        for delay in [0, 100, 400] {
+            if delay != 0 {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+            }
+            if let Ok(run) = self
+                .observe_locked(&submitted.run.id, false, ambiguous)
+                .await
+            {
+                return Ok(run);
+            }
+        }
+        // No trustworthy observation. Preserve the unit for Stop and later
+        // reconciliation; the schedule itself must not report a failure.
+        self.save_run_as(submitted, ScheduleOutcome::Unknown)
+            .await?;
+        Err(RuntimeError::OutcomeUnknown.into())
+    }
+
+    async fn observe_locked(&self, id: &str, starting: bool, ambiguous: bool) -> R<Run> {
         let mut value = self.stored(id).await?;
+        self.verify_unit(&value.run)?;
         let before = value.clone();
         let paths = &self.execution()?.paths;
         let store = ExitStore::new(&paths.data_dir.join("runs"), id)
@@ -139,6 +169,9 @@ impl RuntimeService {
                 value.run.state = RunState::Running;
                 value.run.ended_ms = None;
             } else {
+                if ambiguous {
+                    return Err(RuntimeError::OutcomeUnknown.into());
+                }
                 value.run.state = RunState::Failed;
                 value.run.ended_ms.get_or_insert_with(exit_record::now_ms);
                 // The attempt is on the disk before the command starts. Without one the
@@ -206,7 +239,14 @@ impl RuntimeService {
                 .await
                 .internal("read reconcile candidate executions")?;
             for id in ids {
-                self.reconcile(&id, true).await?;
+                match self.reconcile(&id, true).await {
+                    Err(devbox_protocol::Fail::Domain(
+                        RuntimeError::RunNotFound { .. } | RuntimeError::StateChanged,
+                    )) => tracing::warn!("skipping inconsistent execution"),
+                    result => {
+                        result?;
+                    }
+                }
             }
         }
         self.settle_open_claims().await;
@@ -353,6 +393,7 @@ mod tests {
             pid: None,
             port: None,
             attempt_id: None,
+            graph_fingerprint: None,
             agent_id: None,
             windows: None,
         };

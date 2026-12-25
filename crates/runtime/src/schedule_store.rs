@@ -179,8 +179,9 @@ pub(crate) fn last(
     tx: &Transaction<'_>,
     owner: &RunOwner,
     id: &str,
+    task: &str,
 ) -> rusqlite::Result<Option<(i64, ScheduleOutcome, Option<String>)>> {
-    tx.query_row("SELECT at_ms,result,run_id FROM runtime_schedule_claims WHERE owner=?1 AND schedule_id=?2 ORDER BY at_ms DESC LIMIT 1",params![owner.key(),id],|r| {
+    tx.query_row("SELECT at_ms,result,run_id FROM runtime_schedule_claims WHERE owner=?1 AND schedule_id=?2 AND task=?3 ORDER BY at_ms DESC LIMIT 1",params![owner.key(),id,task],|r| {
         let text:String=r.get(1)?;
         let outcome=serde_json::from_str(&text).map_err(|e| rusqlite::Error::FromSqlConversionFailure(1,rusqlite::types::Type::Text,Box::new(e)))?;
         Ok((r.get(0)?,outcome,r.get(2)?))
@@ -195,7 +196,7 @@ pub(crate) fn finish(
     run: Option<&str>,
 ) -> rusqlite::Result<(bool, bool)> {
     let owner = RunOwner::of(claim.project_id.as_deref());
-    let changed=tx.execute("UPDATE runtime_schedule_claims SET result=?1,run_id=COALESCE(?2,run_id) WHERE owner=?3 AND schedule_id=?4 AND at_ms=?5 AND result IN ('\"claimed\"','\"running\"')",params![encode(outcome),run,owner.key(),claim.schedule_id,claim.at])?;
+    let changed=tx.execute("UPDATE runtime_schedule_claims SET result=?1,run_id=COALESCE(?2,run_id) WHERE owner=?3 AND schedule_id=?4 AND at_ms=?5 AND task=?6 AND (run_id IS NULL OR ?2 IS NULL OR run_id=?2) AND result IN ('\"claimed\"','\"running\"')",params![encode(outcome),run,owner.key(),claim.schedule_id,claim.at,claim.task])?;
     if changed == 0 {
         return Ok((false, false));
     }

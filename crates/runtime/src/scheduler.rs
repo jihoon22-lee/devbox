@@ -26,18 +26,20 @@ pub(crate) fn start_runner(runs: Arc<RuntimeService>) -> Runner {
         let runs = runs.clone();
         Box::pin(async move {
             let claim = graph.schedule.clone();
-            let mut started = Vec::new();
-            let result = runs
-                .start_prepared_graph_reporting(graph, &mut started)
-                .await;
+            let mut current = None;
+            let result = runs.start_scheduled(graph, &mut current).await;
             if result.is_err()
                 && !runs.stopping.is_cancelled()
                 && let Some(claim) = claim
             {
                 runs.finish_schedule(
                     claim,
-                    ScheduleOutcome::Failed,
-                    started.last().map(|run| run.id.clone()),
+                    if matches!(&result, Err(Fail::Domain(RuntimeError::OutcomeUnknown))) {
+                        ScheduleOutcome::Unknown
+                    } else {
+                        ScheduleOutcome::Failed
+                    },
+                    current,
                 )
                 .await?;
             }

@@ -87,6 +87,7 @@ pub(crate) fn stored(
             pid: None,
             port: None,
             attempt_id: None,
+            graph_fingerprint: None,
             agent_id: None,
             windows: None,
         },

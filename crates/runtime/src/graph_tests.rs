@@ -189,7 +189,7 @@ async fn a_definition_cannot_name_the_wrappers_folder() {
         let expected = "DEVBOX_RUN_FOLDER is reserved";
         f.runs
             .define(DefineRun {
-                expected: None,
+                expect: None,
                 owner: None,
                 project_id: Some(f.project.clone()),
                 save_to: SaveTo::ThisPc,

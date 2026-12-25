@@ -25,6 +25,7 @@ pub(super) async fn finish(
     }
     let (outcome, run) = match result {
         Ok(run) => (ScheduleOutcome::from_run_state(run.state), Some(run.id)),
+        Err(Fail::Domain(RuntimeError::OutcomeUnknown)) => (ScheduleOutcome::Unknown, None),
         Err(_) => (ScheduleOutcome::Failed, None),
     };
     service.finish_schedule(claim, outcome, run).await

@@ -23,7 +23,7 @@ export function requestRunStopUndo(request: UndoRequest) {
 export function RunStopUndo() {
   const { client, generation, state } = useRpcSession();
   const current = undoRequests((value) => value.queue[0]);
-  const restart = useRpcMutation("runtime.restart");
+  const restart = useRpcMutation("runtime.undo_stop");
   const qc = useQueryClient();
   const trust = useProjectTrust(`run-stop-undo:${current?.run.id ?? ""}`);
   const running = useRef<UndoRequest | undefined>(undefined);
@@ -43,7 +43,12 @@ export function RunStopUndo() {
       finish();
       return;
     }
-    const attempt = () => latest.current.restart.mutateAsync({ runId: current.run.id });
+    const attempt = () =>
+      latest.current.restart.mutateAsync({
+        runId: current.run.id,
+        attemptId: current.run.attemptId,
+        graphFingerprint: current.run.graphFingerprint ?? null,
+      });
     void (async () => {
       try {
         try {

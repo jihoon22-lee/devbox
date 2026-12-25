@@ -24,6 +24,14 @@ export const SYSTEM_MESSAGES: Messages<Domain> = {
         : "같은 이름의 정의가 이미 있습니다.",
     action: "다른 이름을 입력하거나 목록에서 기존 정의를 수정하세요.",
   }),
+  "runtime.outcome_unknown": {
+    title: "실행 결과를 확인할 수 없습니다.",
+    action: "이미 실행됐을 수 있습니다. 다시 시작하기 전에 실행 기록과 로그를 확인해 주세요.",
+  },
+  "runtime.state_changed": {
+    title: "서비스가 바뀌어 중지를 되돌리지 않았습니다.",
+    action: "목록에서 지금 상태와 명령을 확인한 뒤 [시작]을 눌러 주세요.",
+  },
   "runtime.definition_changed": {
     title: "실행 정의가 바뀌었습니다.",
     action: "목록에서 현재 정의를 확인한 뒤 다시 시도해 주세요.",

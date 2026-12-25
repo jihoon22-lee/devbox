@@ -29,6 +29,7 @@ fn stored(id: &str, project: &str, definition: &str, started_ms: u64) -> StoredR
             pid: None,
             port: None,
             attempt_id: None,
+            graph_fingerprint: None,
             agent_id: None,
             windows: None,
         },

@@ -99,8 +99,8 @@ export function RunsRoute() {
         // A schedule starts its task, whose row has the runs.
         const task = row.schedule?.task;
         const previous = task
-          ? (latest.current.rows?.find((other) => ownerKey(other.owner) === ownerKey(row.owner) && other.id === task)
-              ?.run?.run.id ?? row.schedule?.last?.runId)
+          ? latest.current.rows?.find((other) => ownerKey(other.owner) === ownerKey(row.owner) && other.id === task)
+              ?.run?.run.id
           : row.run?.run.id;
         latest.current.actions.start(row.owner, task ?? row.id, previous);
       },
