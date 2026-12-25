@@ -73,7 +73,11 @@ export function useRendering(
     const turn = inTurn(REST_MS, () => {
       const text = read();
       if (text === undefined || text === failed) return undefined;
-      if (last.current?.text === text && last.current.path === path) return undefined;
+      if (last.current?.text === text && last.current.path === path) {
+        // Undo can restore the cached drawing after a different text failed.
+        setShown((before) => (before.error ? { drawing: before.drawing } : before));
+        return undefined;
+      }
       return client.call("notes.render", { path, text }).then(
         (rendered) => {
           // The document can have ended, or another one come, in the meantime.

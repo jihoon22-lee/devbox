@@ -230,3 +230,16 @@ test("a preview refused because notes are off says how to turn them back on", as
   expect(alert).toHaveTextContent("노트 설정을 읽지 못해 노트를 껐습니다.");
   expect(alert).toHaveTextContent("설정 → 앱 진단 → [다시 설정]을 눌러 주세요.");
 });
+
+test("review: undo to the cached preview clears the failure without another render", async () => {
+  await shown();
+  wire.handlers["notes.render"] = () => {
+    throw new RpcError("notes.too_large");
+  };
+  act(() => holdNote("sub/a.md", "B"));
+  expect(await screen.findByRole("alert", {}, { timeout: 5000 })).toBeVisible();
+  act(() => holdNote("sub/a.md", "# a"));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull(), { timeout: 5000 });
+  expect(screen.getByText("hello")).toBeVisible();
+  expect(wire.requests("notes.render")).toHaveLength(2);
+});
