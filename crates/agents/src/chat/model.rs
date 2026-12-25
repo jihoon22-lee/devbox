@@ -403,11 +403,13 @@ pub struct UsedTrust {
 
 impl UsedTrust {
     /// Whether the tool that was opened with `open` finds nothing else. Where the files are left
-    /// out, so is what came since: with one that cannot be, `Without` is no answer.
+    /// out, so is what came since: with one that cannot be, `Without` is no answer. Nor does it
+    /// matter there that they are gone.
     pub(super) fn is_of(&self, open: &Open) -> bool {
-        let known = |file| open.shown.contains(file);
-        self.settings == open.trust
-            && (open.trust == FolderSettings::Without || self.shown.iter().all(known))
+        if open.trust == FolderSettings::Without {
+            return self.settings != FolderSettings::Use;
+        }
+        self.settings == open.trust && self.shown.iter().all(|file| open.shown.contains(file))
     }
 }
 

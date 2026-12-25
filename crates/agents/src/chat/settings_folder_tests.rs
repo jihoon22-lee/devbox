@@ -105,8 +105,9 @@ fn a_tool_finds_what_it_was_opened_with() {
         // The files are gone, or are left out now.
         ((Use, &["a"]), (NotAsked, &[]), false),
         ((Use, &["a"]), (Without, &["a"]), false),
-        // What came since is left out as well.
+        // What came since is left out as well, and there may be nothing left to leave out.
         ((Without, &["a"]), (Without, &["a", "b"]), true),
+        ((Without, &["a"]), (NotAsked, &[]), true),
         ((Without, &["a"]), (Use, &["a"]), false),
     ];
     for ((trust, shown), (now, found), same) in cases {
