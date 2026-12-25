@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { TurnChanges as Page, TurnStep } from "../../../rpc/gen/rpc";
 import { localizedError } from "../../../rpc/messages";
 import { useRpcSession } from "../../../rpc/RpcProvider";
@@ -17,6 +17,13 @@ function Step({ path, step }: { path: string; step: TurnStep }) {
   const files = useTaskFiles();
   const { change, position, atMs, leftOut } = step;
   const current = files.inside(change.type === "move" ? change.to : path);
+  const reasonId = useId();
+  const reason =
+    change.type === "delete"
+      ? "삭제한 파일입니다."
+      : current === undefined
+        ? "작업 폴더 안의 파일인지 확인할 수 없습니다."
+        : undefined;
   const file = { ...step, path, diff: diffText(step.diff) };
   const counts = step.diff && changed([file]);
   const omission = leftOut > 0 ? <p>{missingText(leftOut)}</p> : undefined;
@@ -30,10 +37,20 @@ function Step({ path, step }: { path: string; step: TurnStep }) {
             +{counts.added} −{counts.removed}
           </span>
         )}
-        {!step.diff && current !== undefined && change.type !== "delete" && (
-          <Button size="sm" onClick={() => files.open(current)}>
-            파일 보기
-          </Button>
+        {!step.diff && (
+          <>
+            <Button
+              size="sm"
+              aria-disabled={!!reason}
+              aria-describedby={reason ? reasonId : undefined}
+              onClick={() => {
+                if (!reason && current !== undefined) files.open(current);
+              }}
+            >
+              파일 보기
+            </Button>
+            {reason && <span id={reasonId}>{reason}</span>}
+          </>
         )}
       </div>
       {step.diff ? (
@@ -83,23 +100,12 @@ function useTurn(id: string, turn?: string) {
     // Timeline notices carry no item bodies. The feed resolves them and tells us when rows close.
     const closed = new Set<number>();
     let active = feed.conversation()?.turn;
-    const remember = () => {
+    const rows = feed.onFiles((files) => {
       const before = closed.size;
-      for (const position of feed.positions()) {
-        const row = feed.row(position);
-        if (
-          row?.body.kind === "files" &&
-          !row.open &&
-          row.turn !== null &&
-          row.turn === (turn ?? active?.id ?? running)
-        )
-          closed.add(position);
+      for (const file of files) {
+        if (file.turn === (turn ?? active?.id ?? running)) closed.add(file.position);
       }
-      return closed.size !== before;
-    };
-    remember();
-    const rows = feed.subscribe("rows", () => {
-      if (remember()) read();
+      if (closed.size !== before) read();
     });
     const status = feed.subscribe("conversation", () => {
       const prior = active;
@@ -132,6 +138,7 @@ interface Props {
 
 export function TurnChanges({ id, turn, visit, all }: Props) {
   const { page, error, waiting, retry } = useTurn(id, turn);
+  const stale = waiting || !!error;
   return (
     <div className={s.turnChanges} data-turn={page?.turn ?? undefined}>
       <p>도구가 알린 편집만 보입니다.</p>
@@ -146,6 +153,7 @@ export function TurnChanges({ id, turn, visit, all }: Props) {
       )}
       {page && (
         <OpenedContext.Provider value={openedOf(id)}>
+          {stale && <p>마지막으로 읽은 내용입니다.</p>}
           {page.commands > 0 && <p>{commandsText(page.commands)}</p>}
           {page.more > 0 && <p>{moreText(page.more)}</p>}
           {page.turn !== null && (
@@ -164,7 +172,7 @@ export function TurnChanges({ id, turn, visit, all }: Props) {
               )}
             </div>
           )}
-          {!page.files.length && (
+          {!stale && !page.files.length && (
             <div>
               {!page.more && (
                 <p>{page.turn === null ? "아직 답변이 없습니다." : "이 회차에 도구가 알린 편집이 없습니다."}</p>

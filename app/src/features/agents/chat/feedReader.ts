@@ -13,6 +13,8 @@ const PAGE = 100;
 /** Changes of more pages than this are not read on: the rows are read anew. */
 const CHANGE_PAGES = 5;
 
+export type ClosedFile = { position: number; turn: string };
+
 type Params = Omit<Methods["agents.timeline"]["params"], "id">;
 type Job = { work(): Promise<void>; resolve(done: boolean): void };
 
@@ -24,7 +26,7 @@ const lost = (error: RpcError) => error.code === "connection_lost" || error.code
  * Reads and follows one conversation until `close`. The rows are read one request at a time, what
  * the reader asked for first; the state around them is read beside that, also one at a time.
  */
-export function follow(client: RpcClient, store: Store, publish: () => void) {
+export function follow(client: RpcClient, store: Store, publish: () => void, onFiles: (files: ClosedFile[]) => void) {
   let closed = false;
   const urgent: Job[] = [];
   const waiting: Job[] = [];
@@ -164,6 +166,14 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
     // What was asked while this was read may be older than the rows.
     forget(store);
   };
+  // A reader looking back may never hold the new row. Announce it before trimming the page.
+  const reportFiles = (items: TimelineItem[]) => {
+    const files: ClosedFile[] = [];
+    for (const { position, turn, open, body } of items) {
+      if (!open && turn !== null && body.kind === "files") files.push({ position, turn });
+    }
+    if (files.length) onFiles(files);
+  };
   const newest = async () => {
     if (!store.timeline.items.length) return latest();
     // Taken when whole: rows come in the order of their changes, not of their places, so a part
@@ -173,6 +183,7 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
       const afterChange = next.change;
       const page = await answer({ afterChange, limit: 200 }, afterChange);
       if (!page) return;
+      reportFiles(page.items);
       next = withChanges(next, page);
       if (!page.more || page.change <= afterChange) break;
       if (returning || pages === CHANGE_PAGES) return restart();
@@ -191,8 +202,10 @@ export function follow(client: RpcClient, store: Store, publish: () => void) {
     const page = await answer({ before: position + 1, limit: 1 });
     // A row that is gone is answered with the one before it.
     const item = page?.items.find((row) => row.position === position);
-    if (item)
+    if (item) {
+      reportFiles([item]);
       store.timeline = withChanges(store.timeline, { items: [item], change: store.timeline.change, more: false });
+    }
   };
   const queueReread = (position: number) => {
     let answered: Waiting | undefined;

@@ -1,6 +1,6 @@
 import type { RpcClient, RpcError } from "../../../rpc/client";
 import type { ChatConversation, TimelineItem } from "../../../rpc/gen/rpc";
-import { follow } from "./feedReader";
+import { type ClosedFile, follow } from "./feedReader";
 import { blank, gone, type Store, takeState } from "./feedStore";
 import { around, type Timeline } from "./timeline";
 
@@ -40,6 +40,8 @@ export interface Feed {
   open(): readonly number[];
   /** A number stands for the row at that place. All that is said of the rows together is told as `rows`. */
   subscribe(what: What, run: () => void): () => void;
+  /** Closed edits from changes, even outside the retained window. */
+  onFiles(run: (files: ClosedFile[]) => void): () => void;
   loadOlder(): void;
   loadNewer(): void;
   retry(): void;
@@ -152,6 +154,11 @@ class Held implements Feed {
       if (!set.size && this.listeners.get(what) === set) this.listeners.delete(what);
     };
   };
+  private readonly files = new Set<(files: ClosedFile[]) => void>();
+  onFiles = (run: (files: ClosedFile[]) => void) => {
+    this.files.add(run);
+    return () => this.files.delete(run);
+  };
   loadOlder = () => this.reader?.loadOlder();
   loadNewer = () => this.reader?.loadNewer();
   retry = () => this.reader?.retry();
@@ -188,7 +195,9 @@ class Held implements Feed {
       used.add(this);
       if (!byId.has(this.id)) byId.set(this.id, this);
       evict(this.feeds);
-      this.reader = follow(this.client, this.store, this.publish);
+      this.reader = follow(this.client, this.store, this.publish, (files) => {
+        for (const run of this.files) run(files);
+      });
     }
     let holding = true;
     return () => {
