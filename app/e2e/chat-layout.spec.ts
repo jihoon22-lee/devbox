@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { at, box, expectHit, inside } from "./boxes";
+import { pressAllow } from "./chatScreen";
 import { startChat, useWords } from "./measure";
 import { expect, type Stack, showScale, test } from "./support";
 
@@ -147,9 +148,7 @@ test("a conversation keeps its parts in the smallest window and in half a pane",
   await page.keyboard.press("Tab");
   const allow = card.getByRole("button", { name: "이번만 허용" });
   await expect(allow).toBeFocused();
-  // Held back until it has stood for a while.
-  await expect(allow).not.toHaveAttribute("aria-disabled");
-  await page.keyboard.press("Enter");
+  await pressAllow(allow, () => page.keyboard.press("Enter"));
   await expect.poll(() => existsSync(join(folder, "a.txt"))).toBe(true);
 });
 
@@ -252,7 +251,7 @@ test("in the smallest window at 150% a command and its answers are in view toget
   await expect(held).toBeHidden();
   await expect(allow).not.toHaveAttribute("aria-disabled");
   await inside(allow, longList, "[이번만 허용] after the end of the command");
-  await allow.click();
+  await pressAllow(allow);
   await expect(longCard.getByText("허용함")).toBeVisible();
 });
 

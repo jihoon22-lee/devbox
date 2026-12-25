@@ -10,6 +10,7 @@ import {
   log,
   openChat,
   popOut,
+  pressAllow,
   send,
   taskRow,
   toEnd,
@@ -206,8 +207,7 @@ test("long: a reader keeps the place in a long conversation", async ({ page, con
   };
   await step("unfold a command at the end", async () => {
     await send(page, "run: seq 30");
-    // Not before it takes a press: Playwright scrolls the list for a click it tries again, and the card moves.
-    await list.getByRole("button", { name: "이번만 허용", exact: true, disabled: false }).click();
+    await pressAllow(list.getByRole("button", { name: "이번만 허용", exact: true }));
     await answered(page, "run: seq 30");
     for (const short of ["하나", "둘", "셋"]) {
       await send(page, short);
@@ -275,8 +275,7 @@ for (const tool of CHAT_TOOLS) {
 
     await step("the same press in time", async () => {
       await allow(popup).focus();
-      await expect(allow(popup)).not.toHaveAttribute("aria-disabled", "true");
-      await pressEnter(popup);
+      await pressAllow(allow(popup), () => pressEnter(popup));
       await expect.poll(() => existsSync(join(folder, "b.txt"))).toBe(true);
       expect(answers(received())).toBe(2);
       expect(existsSync(join(folder, "a.txt"))).toBe(false);

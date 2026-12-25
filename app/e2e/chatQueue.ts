@@ -1,6 +1,6 @@
 /** The instructions of a conversation that wait for their turn, as they are on the screen. */
 import type { Page } from "@playwright/test";
-import { composer, log, send } from "./chatScreen";
+import { composer, log, pressAllow, send } from "./chatScreen";
 import { Ime } from "./ime";
 import { expect } from "./support";
 
@@ -36,7 +36,7 @@ export async function watchFor(page: Page, text: string): Promise<() => Promise<
  */
 export async function editWhileSent(page: Page, popup: Page) {
   await send(page, "run: true");
-  const allow = log(page).getByRole("button", { name: "이번만 허용", exact: true, disabled: false });
+  const allow = log(page).getByRole("button", { name: "이번만 허용", exact: true });
   await allow.waitFor();
   for (const text of ["첫 예약", "둘째 예약"]) await reserve(page, text);
   for (const window of [page, popup]) {
@@ -66,7 +66,7 @@ export async function editWhileSent(page: Page, popup: Page) {
   await expect(waitingWith(page, "둘째 고침")).toBeFocused();
   await waitingWith(popup, "둘째 고침").waitFor();
 
-  await allow.click();
+  await pressAllow(allow);
   await expect(queue(popup)).toContainText("그 사이 이 지시를 보냈습니다. 고친 글은 여기에 있습니다.");
   await expect(box(popup)).toHaveValue("첫 예약 고침");
   await expect(button(popup, "취소")).toBeVisible();

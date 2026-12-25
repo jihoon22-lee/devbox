@@ -1,7 +1,7 @@
 /** What the specs of the conversation screen do with it. */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { ChatTool } from "./chatTools";
 import { startChat } from "./measure";
 import type { Stack } from "./support";
@@ -37,6 +37,32 @@ export async function popOut(page: Page): Promise<Page> {
 export async function send(page: Page, text: string) {
   await composer(page).fill(text);
   await composer(page).press("Control+Enter");
+}
+
+/** Resolves once `button` has taken a press for `ms` at one place, and with false if it was drawn anew. */
+const stands = (button: Element, ms: number) =>
+  new Promise<boolean>((done) => {
+    let since = performance.now();
+    let before = button.getBoundingClientRect();
+    const look = () => {
+      if (!button.isConnected) return done(false);
+      const now = button.getBoundingClientRect();
+      const moved = Math.abs(now.x - before.x) >= 1 || Math.abs(now.y - before.y) >= 1;
+      if (moved || button.getAttribute("aria-disabled") === "true") [since, before] = [performance.now(), now];
+      if (performance.now() - since >= ms) return done(true);
+      setTimeout(look, 20);
+    };
+    look();
+  });
+/**
+ * Presses a button that gives a permission, so that the press counts. One that has moved takes none for 500 ms, and
+ * says so up to 100 ms late (`useStillness.ts`): that it is not disabled is not enough.
+ */
+export async function pressAllow(button: Locator, press = () => button.click()) {
+  // A press would scroll it into view, and that is a move.
+  await button.scrollIntoViewIfNeeded();
+  while (!(await button.evaluate(stands, 600)));
+  await press();
 }
 
 /** The row of a task in the list beside the panes. */
