@@ -83,9 +83,11 @@ async fn a_tool_is_asked_without_a_conversation() {
         assert_eq!(starts.len(), 1, "{tool:?}");
         assert_eq!(starts[0]["args"], arguments);
         assert_eq!(starts[0]["cwd"], json!(folder));
-        let own = json!("OMP_DAEMON_DIR");
-        let apart = starts[0]["env"].as_array().expect("names").contains(&own);
-        assert_eq!(apart, tool == OMP);
+        if tool == OMP {
+            // The `omp daemon` it starts is one of this folder, not the user's.
+            let own = json!({"OMP_DAEMON_DIR":folder.join("omp-daemon"),"OMP_DAEMON_TCP":""});
+            assert_eq!(starts[0]["daemon"], own);
+        }
         assert_eq!(rpc.told(), Vec::<String>::new());
         assert!(rpc.conversations().is_empty(), "{tool:?}");
         assert_eq!(rpc.tools(), Vec::<i32>::new());

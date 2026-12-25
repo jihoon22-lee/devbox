@@ -457,11 +457,13 @@ pub async fn version(program: &Path, service_path: &OsStr) -> Option<String> {
         .flatten()
 }
 
-/// `<program> --version` with the start script's `PATH` ([`tool_path`]).
+/// `<program> --version` with the start script's `PATH` ([`tool_path`]). In no folder of the user:
+/// a tool may load files of the one it is started in, and `devbox doctor` runs in any.
 fn version_command(program: &Path, service_path: &OsStr) -> Command {
     let mut command = Command::new(program);
     command
         .arg("--version")
+        .current_dir("/")
         .env("PATH", tool_path(program, service_path))
         .env("NO_COLOR", "1")
         .env("DISABLE_AUTOUPDATER", "1")

@@ -109,6 +109,8 @@ fn column(number: usize) -> impl Iterator<Item = (Tool, bool)> {
     })
 }
 
+/// Only that a test of this name exists. Nothing here shows that it runs with the tool of its row:
+/// whoever adds a row has read the test.
 #[test]
 fn every_test_the_table_names_is_there() {
     for (tool, cells) in TABLE {

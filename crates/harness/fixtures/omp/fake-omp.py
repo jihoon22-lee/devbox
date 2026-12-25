@@ -471,7 +471,8 @@ def serve():
         received.write(json.dumps(entry) + "\n")
         received.flush()
 
-    keep({"args": args, "from": came, "cwd": os.getcwd(), "env": sorted(os.environ)})
+    daemon = {name: value for name, value in os.environ.items() if name.startswith("OMP_DAEMON_")}
+    keep({"args": args, "from": came, "cwd": os.getcwd(), "daemon": daemon})
     if "dies" in script:
         fail_start(script["dies"] + "\n")
     if not script.get("signedIn", True):

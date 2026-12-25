@@ -1,4 +1,16 @@
-use super::version_token;
+use super::{version, version_token};
+use std::{ffi::OsStr, fs, os::unix::fs::PermissionsExt};
+
+/// A tool may load files of the folder it is started in, and `devbox doctor` runs in any.
+#[tokio::test]
+async fn a_tool_is_asked_for_its_version_outside_every_folder_of_the_user() {
+    let folder = tempfile::tempdir().expect("folder");
+    let program = folder.path().join("tool");
+    fs::write(&program, "#!/bin/sh\n[ \"$PWD\" = / ] && echo 1.2.3\n").expect("script");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("mode");
+    let said = version(&program, OsStr::new("/usr/bin:/bin")).await;
+    assert_eq!(said.as_deref(), Some("1.2.3"));
+}
 
 #[test]
 fn a_version_is_read_wherever_a_tool_puts_it() {
