@@ -45,8 +45,10 @@ interface State {
   code: (Fence & { from: number; body: number; info: string }) | null;
   /** Any other fence. It stays in the Markdown, but no line inside it starts anything. */
   fence: (Fence & { base: number; quote: number }) | null;
-  /** The open paragraph, table or quoted paragraph. A table cannot interrupt one that began with a pipe. */
-  /** `mixed`: it stands in a quote and a list item at once, where an underline may be a lazy line. */
+  /**
+   * The open paragraph, table or quoted paragraph. A table cannot interrupt one that began with a pipe. `mixed`: it
+   * stands in a quote and a list item at once, where an underline may be a lazy line.
+   */
   leaf: { pipe: boolean; quote: number; reference: boolean; mixed: boolean } | null;
   table: { piped: boolean; rows: number; whole: boolean } | null;
   /** The line before, if a delimiter line would make it the head of a table. */

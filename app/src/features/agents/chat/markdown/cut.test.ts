@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { type Cut, cut, type Piece, source } from "./cut";
 import { parser } from "./parser";
-import { document, random } from "./random";
 import { read } from "./read";
+import { document, random } from "./test-random";
 
 type Top = [name: string, from: number, to: number];
 

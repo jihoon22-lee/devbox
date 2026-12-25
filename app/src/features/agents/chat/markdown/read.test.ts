@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { parser } from "./parser";
-import { document, random } from "./random";
 import { type Block, type Reading, read, readSlowly } from "./read";
+import { document, random } from "./test-random";
 
 /** Where a block stands and what is in it, without the objects it is made of. */
 function shape(block: Block) {
