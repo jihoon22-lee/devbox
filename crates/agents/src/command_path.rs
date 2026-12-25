@@ -310,51 +310,61 @@ impl LookupCache {
         service_path: &OsStr,
         probe: &impl ShellProbe,
     ) -> Option<ResolvedCommand> {
-        match self.cached(&(program.to_owned(), service_path.to_owned())) {
+        match self
+            .cached(&(program.to_owned(), service_path.to_owned()))
+            .await
+        {
             Some(found) => found,
             None => self.refresh(program, service_path, probe).await,
         }
     }
 
-    /// [`LookupCache::resolve`] without the cache read: looks again and, when the shell answered,
-    /// keeps the result for the next [`LookupCache::resolve`] with the same `service_path`. The
-    /// environment check looks this way, so a CLI installed since the last lookup is used by the
-    /// next task start. Without an answer the kept result stays as it was; the service `PATH`'s
-    /// result is only returned.
+    /// Refresh a name the same way as the doctor, including its fallback to a
+    /// still usable cached answer if the interactive shell cannot reply.
     pub async fn refresh(
         &self,
         program: &str,
         service_path: &OsStr,
         probe: &impl ShellProbe,
     ) -> Option<ResolvedCommand> {
-        let lookup = find(program, service_path, probe).await;
-        if lookup.keep {
+        if program.is_empty() || program.chars().any(char::is_control) {
+            return None;
+        }
+        if program.contains('/') {
+            let path = PathBuf::from(program);
+            let usable = crate::shell_lookup::checked(move || usable(&path))
+                .await
+                .ok()?;
+            let resolved = usable.map(|path| found(path, CommandSource::ServicePath));
             self.remember(
                 (program.to_owned(), service_path.to_owned()),
-                lookup.found.clone(),
+                resolved.clone(),
             );
+            return resolved;
         }
-        lookup.found
+        self.look_all(&[program], service_path, probe)
+            .await
+            .first()?
+            .resolved()
     }
 }
 
-/// The first executable `program` in the absolute folders of `path`, as a shell finds it.
+/// The first executable in the absolute folders of the service PATH.
 pub fn search_path(program: &str, path: &OsStr) -> Option<PathBuf> {
-    if program.is_empty() || program.contains('/') {
-        return None;
-    }
-    std::env::split_paths(path)
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(program))
-        .find(|candidate| executable(candidate))
+    search_checked(program, path).ok().flatten()
 }
 
-/// One lookup's result, and whether it may be kept.
-struct Lookup {
-    found: Option<ResolvedCommand>,
-    /// `false` when the interactive shell gave no answer and the service `PATH` stood in for it:
-    /// that result is for this lookup only.
-    keep: bool,
+pub(crate) fn search_checked(program: &str, path: &OsStr) -> std::io::Result<Option<PathBuf>> {
+    if program.is_empty() || program.contains('/') {
+        return Ok(None);
+    }
+    for dir in std::env::split_paths(path).filter(|dir| dir.is_absolute()) {
+        let candidate = dir.join(program);
+        if executable(&candidate)? {
+            return Ok(Some(candidate));
+        }
+    }
+    Ok(None)
 }
 
 fn found(program: PathBuf, source: CommandSource) -> ResolvedCommand {
@@ -376,48 +386,30 @@ pub(crate) fn preferred(
     }
 }
 
-async fn find(program: &str, service_path: &OsStr, probe: &impl ShellProbe) -> Lookup {
-    if program.is_empty() || program.chars().any(char::is_control) {
-        return Lookup {
-            found: None,
-            keep: true,
-        };
+pub(crate) fn usable(path: &Path) -> std::io::Result<Option<PathBuf>> {
+    if !path.is_absolute()
+        || path
+            .to_str()
+            .is_none_or(|text| text.chars().any(char::is_control))
+    {
+        return Ok(None);
     }
-    if program.contains('/') {
-        return Lookup {
-            found: usable(Path::new(program)).map(|path| found(path, CommandSource::ServicePath)),
-            keep: true,
-        };
+    Ok(executable(path)?.then(|| path.to_path_buf()))
+}
+
+fn executable(path: &Path) -> std::io::Result<bool> {
+    use std::io::ErrorKind;
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => (),
+        Ok(_) => return Ok(false),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
     }
-    let answer = tokio::time::timeout(SHELL_TIMEOUT, probe.command_v(program))
-        .await
-        .unwrap_or(ShellAnswer::NoAnswer);
-    let (shell, keep) = match answer {
-        ShellAnswer::Answered(path) => (path.and_then(|path| usable(&path)), true),
-        ShellAnswer::NoAnswer => (None, false),
-    };
-    let found = preferred(shell, || search_path(program, service_path));
-    Lookup { found, keep }
-}
-
-pub(crate) fn usable(path: &Path) -> Option<PathBuf> {
-    let text = path.to_str()?;
-    (path.is_absolute() && !text.chars().any(char::is_control) && executable(path))
-        .then(|| path.to_path_buf())
-}
-
-fn executable(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|meta| meta.is_file()) && runnable(path)
-}
-
-#[cfg(unix)]
-fn runnable(path: &Path) -> bool {
-    nix::unistd::access(path, nix::unistd::AccessFlags::X_OK).is_ok()
-}
-
-#[cfg(not(unix))]
-fn runnable(_: &Path) -> bool {
-    true
+    #[cfg(unix)]
+    nix::unistd::access(path, nix::unistd::AccessFlags::X_OK)?;
+    Ok(true)
 }
 
 /// Folders that hold many unrelated programs. One of them first on `PATH` would change which
@@ -528,17 +520,26 @@ impl LookupCache {
         }
     }
 
-    fn cached(&self, key: &Key) -> Option<Option<ResolvedCommand>> {
-        let now = self.now();
-        let entries = self.entries.lock().ok()?;
-        let entry = entries.get(key)?;
-        // A file removed since is looked up again instead of being started.
-        let current = entry
-            .found
-            .as_ref()
-            .is_none_or(|found| executable(&found.program));
-        (now.saturating_duration_since(entry.at) < CACHE_FOR && current)
-            .then(|| entry.found.clone())
+    pub(crate) async fn cached(&self, key: &Key) -> Option<Option<ResolvedCommand>> {
+        // Never hold the shared cache lock across a filesystem call.
+        let found = {
+            let entries = self.entries.lock().ok()?;
+            let entry = entries.get(key)?;
+            if self.now().saturating_duration_since(entry.at) >= CACHE_FOR {
+                return None;
+            }
+            entry.found.clone()
+        };
+        if let Some(command) = &found {
+            let program = command.program.clone();
+            if !crate::shell_lookup::checked(move || executable(&program))
+                .await
+                .ok()?
+            {
+                return None;
+            }
+        }
+        Some(found)
     }
 
     pub(crate) fn remember(&self, key: Key, found: Option<ResolvedCommand>) {

@@ -123,6 +123,7 @@ pub struct DockerProbe {
 }
 #[derive(Debug, Clone)]
 pub struct ToolLookup {
+    pub cached: bool,
     pub login: ToolPlace,
     pub interactive: ToolPlace,
     /// Asked for agent CLIs, `git`, `gh` and `node` only.

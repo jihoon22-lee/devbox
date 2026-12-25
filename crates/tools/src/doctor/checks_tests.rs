@@ -426,3 +426,18 @@ fn doctor_warns_on_shell_only_api_keys_in_full_scope_only() {
         );
     }
 }
+
+#[test]
+fn review_every_registered_agent_has_a_row_in_registry_order() {
+    let rows = checks(&Fake::default());
+    let ids = rows
+        .iter()
+        .filter(|row| row.id.starts_with("tool."))
+        .map(|row| row.id.as_str())
+        .collect::<Vec<_>>();
+    let first = ids.iter().position(|id| *id == "tool.git").expect("git") + 1;
+    assert_eq!(
+        &ids[first..first + AgentTool::ALL.len()],
+        AgentTool::ALL.map(|agent| format!("tool.{}", agent.binary()))
+    );
+}

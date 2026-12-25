@@ -265,14 +265,14 @@ fn rows(p: &dyn Probe, scope: Scope, want: &dyn Fn(&str) -> bool) -> Vec<Check> 
             ));
         }
     }
-    let tools: &[&str] = if scope == Scope::Launch {
-        &["git"]
-    } else {
-        &[
-            "git", "claude", "codex", "opencode", "pi", "agy", "gh", "node", "pnpm",
-        ]
-    };
-    for &tool in tools {
+    let tools = std::iter::once("git").chain(
+        AgentTool::ALL
+            .into_iter()
+            .map(AgentTool::binary)
+            .chain(["gh", "node", "pnpm"])
+            .filter(|_| scope != Scope::Launch),
+    );
+    for tool in tools {
         if !want(&format!("tool.{tool}")) {
             continue;
         }
@@ -281,6 +281,9 @@ fn rows(p: &dyn Probe, scope: Scope, want: &dyn Fn(&str) -> bool) -> Vec<Check> 
                 let found = p.agent_command(agent, &path);
                 let lookup = p.tool_lookup(tool, &path);
                 let mut row = super::agent_tools::tool_check(agent, found.clone(), &lookup);
+                if lookup.as_ref().is_ok_and(|l| l.cached) {
+                    row.message.push_str(" (캐시된 조회 결과)");
+                }
                 row.tool = Some(super::tool_row::agent(agent, found, lookup));
                 out.push(row);
             }

@@ -3,7 +3,7 @@ use devbox_agents::command_path::{LookupCache, ShellAnswer};
 use futures::future::BoxFuture;
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
 };
 

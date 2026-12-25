@@ -1,4 +1,4 @@
-//! The environment check's look at the tools: every name is looked up once, the five agent CLIs
+//! The environment check's look at the tools: every name is looked up once, the registered agent CLIs
 //! first, and each agent CLI found is asked for its version.
 use super::{OsProbe, runner};
 use devbox_agents::{
@@ -9,7 +9,7 @@ use devbox_protocol::system::ToolPlace;
 use devbox_tools::doctor::{AgentCommand, AgentTool, ProbeIssue, Probed};
 use std::{
     ffi::{OsStr, OsString},
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 /// The tools of the other `tool.*` rows. Rust is two programs.
@@ -77,7 +77,7 @@ impl OsProbe {
 
     /// The service `PATH`'s and the interactive shell's places of `program`. One file under two
     /// names is written on both sides as the one Devbox runs.
-    pub(super) fn places(&self, program: &str, path: &str) -> Probed<(ToolPlace, ToolPlace)> {
+    pub(super) fn places(&self, program: &str, path: &str) -> Probed<(ToolPlace, ToolPlace, bool)> {
         let index = names()
             .iter()
             .position(|name| *name == program)
@@ -88,10 +88,10 @@ impl OsProbe {
             .get(index)
             .and_then(Option::as_ref)
             .ok_or(ProbeIssue::Unavailable)?;
-        let mut login = found.service.clone().map_err(|_| ProbeIssue::Timeout)?;
+        let mut login = found.service.clone().ok().flatten();
         let mut shell = found.shell.clone();
         if let (Some(service), ShellAnswer::Answered(Some(interactive))) = (&mut login, &mut shell)
-            && same_file(service, interactive)
+            && found.same_file
         {
             if AgentTool::ALL.iter().any(|a| a.binary() == program) {
                 service.clone_from(interactive);
@@ -109,7 +109,12 @@ impl OsProbe {
             ShellAnswer::Answered(path) => place(path),
             ShellAnswer::NoAnswer => ToolPlace::NoAnswer,
         };
-        Ok((place(login), interactive))
+        let login = if found.service.is_err() {
+            ToolPlace::NoAnswer
+        } else {
+            place(login)
+        };
+        Ok((login, interactive, found.cached))
     }
 }
 
@@ -149,21 +154,13 @@ async fn one(places: &BothPlaces, path: &OsStr) -> Option<AgentCommand> {
         .clone()
         .ok()
         .flatten()
-        .filter(|login| !same_file(login, &found.program));
+        .filter(|_| found.source == CommandSource::InteractiveShell && !places.same_file);
     Some(AgentCommand {
         path: found.program.display().to_string(),
         interactive: found.source == CommandSource::InteractiveShell,
         version,
         login_path: login.map(|login| login.display().to_string()),
     })
-}
-
-/// Two names for one installed CLI (a symlink, say) are not two different CLIs.
-fn same_file(a: &Path, b: &Path) -> bool {
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
-    }
 }
 
 #[cfg(test)]

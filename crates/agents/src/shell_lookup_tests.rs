@@ -114,8 +114,15 @@ async fn the_answers_refresh_the_cache_and_silence_keeps_it() {
     let found = cache.look_all(&["fixture-cli"], path, &shell).await;
     assert_eq!(found[0].service, Ok(Some(login.clone())));
     let silent = cache.look_all(&["fixture-cli"], path, &Silent).await;
-    assert_eq!(silent[0].shell, ShellAnswer::NoAnswer);
-    assert_eq!(silent[0].resolved().map(|found| found.program), Some(login));
+    assert!(silent[0].cached);
+    assert_eq!(
+        silent[0].shell,
+        ShellAnswer::Answered(Some(interactive.clone()))
+    );
+    assert_eq!(
+        silent[0].resolved().map(|found| found.program),
+        Some(interactive.clone())
+    );
     // The kept answer is the earlier shell's: `command_v` panics if a shell is asked for it.
     let kept = cache.resolve("fixture-cli", path, &shell).await;
     assert_eq!(kept.map(|found| found.program), Some(interactive));
@@ -162,4 +169,32 @@ async fn a_path_not_searched_in_time_is_not_remembered_as_missing() {
     assert_eq!(found[0].resolved(), None);
     let next = cache.resolve("fixture-cli", path, &Nowhere).await;
     assert_eq!(next.map(|found| found.program), Some(login));
+}
+
+#[tokio::test]
+async fn review_unreadable_paths_are_unknown_and_never_cached_missing() {
+    let root = tempfile::tempdir().expect("fixture");
+    let looped = root.path().join("fixture-cli");
+    std::os::unix::fs::symlink(&looped, &looped).expect("loop");
+    let probe = Counted {
+        started: AtomicUsize::new(0),
+        path: looped.clone(),
+    };
+    let cache = LookupCache::stopped();
+    let path = root.path().as_os_str();
+    let answers = cache
+        .look_all(&["fixture-cli", "other"], path, &probe)
+        .await;
+    assert_eq!(answers[0].service, Err(Unseen));
+    assert_eq!(answers[0].shell, ShellAnswer::NoAnswer);
+    assert_eq!(answers[1].service, Ok(None));
+    std::fs::remove_file(&looped).expect("remove fixture");
+    tool(root.path(), "fixture-cli");
+    struct Empty;
+    impl ShellProbe for Empty {
+        fn command_v<'a>(&'a self, _: &'a str) -> BoxFuture<'a, ShellAnswer> {
+            Box::pin(async { ShellAnswer::Answered(None) })
+        }
+    }
+    assert!(cache.resolve("fixture-cli", path, &Empty).await.is_some());
 }

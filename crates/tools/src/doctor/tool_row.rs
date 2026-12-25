@@ -51,7 +51,9 @@ fn classify(lookup: Probed<ToolLookup>, facts: Facts) -> ToolCheck {
     let wants_version = facts.version.is_some();
     let version = runs.and(facts.version.flatten());
     let mut needs = None;
-    let (result, reason) = if !on_login && interactive == ToolPlace::NoAnswer {
+    let (result, reason) = if login == ToolPlace::NoAnswer && runs.is_none() {
+        (ToolResult::Unknown, Some(UnknownReason::NotChecked))
+    } else if !on_login && interactive == ToolPlace::NoAnswer {
         (ToolResult::Unknown, Some(UnknownReason::ShellNoAnswer))
     } else if !on_login && !on_interactive {
         (ToolResult::Missing, None)
@@ -148,6 +150,7 @@ pub(super) fn rust(p: &dyn Probe, path: &str, versions: Option<&RustVersions>) -
     let lookup = p.tool_lookup("cargo", path).and_then(|cargo| {
         let rustc = p.tool_lookup("rustc", path)?;
         Ok(ToolLookup {
+            cached: false,
             login: both(cargo.login, &rustc.login),
             interactive: both(cargo.interactive, &rustc.interactive),
             version: None,

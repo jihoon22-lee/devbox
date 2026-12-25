@@ -375,10 +375,51 @@ fn one_shell_answers_for_every_tool() {
     assert_eq!(tool(&all, "tool.pnpm").result, ToolResult::Ok);
     assert_eq!(
         *shell.started.lock().expect("owned log"),
-        [[
-            "claude", "codex", "opencode", "pi", "agy", "git", "gh", "node", "pnpm", "tmux",
-            "cargo", "rustc", "docker"
-        ]]
+        [AgentTool::ALL
+            .into_iter()
+            .map(AgentTool::binary)
+            .chain([
+                "git", "gh", "node", "pnpm", "tmux", "cargo", "rustc", "docker"
+            ])
+            .collect::<Vec<_>>()]
     );
     assert!(!pnpm.with_extension("invoked").exists());
+}
+
+#[test]
+fn review_silent_recheck_reports_and_probes_the_cached_cli_and_miss() {
+    let fixture = Fixture::new();
+    let interactive = fixture.says("b", "pi", "pi 1.3.0");
+    fixture.says("a", "pi", "pi 1.2.0");
+    let first = fixture.rows(Arc::new(Shell {
+        finds: vec![("pi", interactive.clone())],
+        ..Default::default()
+    }));
+    checks(&first);
+    fixture.says("a", "codex", "codex 1.4.0");
+    let mut second = fixture.rows(Arc::new(Shell {
+        silent: true,
+        ..Default::default()
+    }));
+    second.os.lookups = first.os.lookups.clone();
+    let rows = checks(&second);
+    let pi = tool(&rows, "tool.pi");
+    assert_eq!(pi.runs, Some(ToolShell::Interactive));
+    assert_eq!(pi.interactive, place(&interactive));
+    assert_eq!(pi.version.as_deref(), Some("1.3.0"));
+    assert_eq!(tool(&rows, "tool.codex").runs, None);
+    for id in ["tool.pi", "tool.codex"] {
+        assert!(row(&rows, id).message.contains("캐시"));
+    }
+}
+
+#[test]
+fn review_one_unreadable_tool_does_not_hide_the_others() {
+    let fixture = Fixture::new();
+    let bad = fixture.root.path().join("a/pi");
+    std::os::unix::fs::symlink(&bad, &bad).expect("loop");
+    fixture.says("a", "codex", "codex 1.4.0");
+    let rows = checks(&fixture.rows(Arc::default()));
+    assert_eq!(tool(&rows, "tool.pi").result, ToolResult::Unknown);
+    assert_eq!(tool(&rows, "tool.codex").version.as_deref(), Some("1.4.0"));
 }

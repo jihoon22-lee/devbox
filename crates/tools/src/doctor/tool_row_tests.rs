@@ -81,6 +81,7 @@ impl Probe for Fake {
                 |(_, login, interactive)| (login.clone(), interactive.clone()),
             );
         Ok(ToolLookup {
+            cached: false,
             login,
             interactive,
             version: Some("v22.1.0 fixture-private".into()),

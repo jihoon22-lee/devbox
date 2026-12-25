@@ -162,7 +162,7 @@ impl Probe for OsProbe {
         }))
     }
     fn tool_lookup(&self, program: &str, path: &str) -> Probed<ToolLookup> {
-        let (login, interactive) = self.places(program, path)?;
+        let (login, interactive, cached) = self.places(program, path)?;
         let version = match program {
             "git" | "gh" | "node" => match &login {
                 ToolPlace::Found { path } => self
@@ -177,6 +177,7 @@ impl Probe for OsProbe {
             },
         };
         Ok(ToolLookup {
+            cached,
             login,
             interactive,
             version,

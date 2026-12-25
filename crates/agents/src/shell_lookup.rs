@@ -1,8 +1,8 @@
 //! Asks about many programs at once: one interactive shell and one walk of the service `PATH`,
 //! answering where each program is on both sides.
 use crate::command_path::{
-    LookupCache, ResolvedCommand, SHELL_TIMEOUT, ShellAnswer, ShellProbe, named_path, preferred,
-    probe_output, search_path, usable,
+    CommandSource, LookupCache, ResolvedCommand, SHELL_TIMEOUT, ShellAnswer, ShellProbe,
+    named_path, preferred, probe_output, search_checked, usable,
 };
 use std::{
     ffi::OsStr,
@@ -28,6 +28,10 @@ pub struct BothPlaces {
     pub service: Result<Option<PathBuf>, Unseen>,
     /// The shell's answer. A path in it can be run.
     pub shell: ShellAnswer,
+    /// The last complete lookup still controls task starts.
+    pub cached: bool,
+    /// Both paths were checked and resolve to one file.
+    pub same_file: bool,
 }
 
 impl BothPlaces {
@@ -51,7 +55,6 @@ impl LookupCache {
         probe: &impl ShellProbe,
     ) -> Vec<BothPlaces> {
         // A search that hangs keeps its slot, so repeated checks cannot pile up stuck threads.
-        static SLOTS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(2)));
         self.look_all_in(SLOTS.clone(), programs, service_path, probe)
             .await
     }
@@ -65,66 +68,92 @@ impl LookupCache {
         probe: &impl ShellProbe,
     ) -> Vec<BothPlaces> {
         let shell = tokio::time::timeout(SHELL_TIMEOUT, probe.command_v_all(programs));
-        let (shell, service) = tokio::join!(shell, search_all(slots, programs, service_path));
+        let service = futures::future::join_all(programs.iter().map(|&program| {
+            let name = program.to_string();
+            let path = service_path.to_owned();
+            check_in(slots.clone(), move || search_checked(&name, &path))
+        }));
+        let (shell, service) = tokio::join!(shell, service);
         let shell = shell
             .ok()
             .filter(|answers| answers.len() == programs.len())
             .unwrap_or_else(|| vec![ShellAnswer::NoAnswer; programs.len()]);
-        programs
-            .iter()
-            .zip(shell)
-            .enumerate()
-            .map(|(index, (program, answer))| {
-                let places = BothPlaces {
-                    service: match &service {
-                        Some(found) => Ok(found[index].clone()),
-                        None => Err(Unseen),
-                    },
-                    shell: match answer {
-                        ShellAnswer::Answered(path) => {
-                            ShellAnswer::Answered(path.and_then(|path| usable(&path)))
-                        }
-                        ShellAnswer::NoAnswer => ShellAnswer::NoAnswer,
-                    },
+        futures::future::join_all(programs.iter().zip(shell).zip(service).map(
+            |((&program, answer), service)| async move {
+                let key = (program.to_owned(), service_path.to_owned());
+                let shell = match answer {
+                    ShellAnswer::Answered(Some(path)) => checked(move || usable(&path))
+                        .await
+                        .map(ShellAnswer::Answered)
+                        .unwrap_or(ShellAnswer::NoAnswer),
+                    other => other,
+                };
+                let mut places = BothPlaces {
+                    service,
+                    shell,
+                    cached: false,
+                    same_file: false,
                 };
                 let complete = matches!(places.shell, ShellAnswer::Answered(Some(_)))
-                    || places.service.is_ok();
-                if complete && places.shell != ShellAnswer::NoAnswer {
-                    self.remember(
-                        ((*program).to_owned(), service_path.to_owned()),
-                        places.resolved(),
-                    );
+                    || (places.shell == ShellAnswer::Answered(None) && places.service.is_ok());
+                if complete {
+                    self.remember(key, places.resolved());
+                } else if let Some(kept) = self.cached(&key).await {
+                    places.cached = true;
+                    match kept {
+                        Some(cmd) if cmd.source == CommandSource::InteractiveShell => {
+                            places.shell = ShellAnswer::Answered(Some(cmd.program));
+                        }
+                        other => {
+                            places.shell = ShellAnswer::Answered(None);
+                            places.service = Ok(other.map(|cmd| cmd.program));
+                        }
+                    }
+                }
+                if let (Ok(Some(a)), ShellAnswer::Answered(Some(b))) =
+                    (&places.service, &places.shell)
+                {
+                    let (a, b) = (a.clone(), b.clone());
+                    match checked(move || {
+                        Ok(a == b || std::fs::canonicalize(a)? == std::fs::canonicalize(b)?)
+                    })
+                    .await
+                    {
+                        Ok(same) => places.same_file = same,
+                        Err(_) => places.service = Err(Unseen),
+                    }
                 }
                 places
-            })
-            .collect()
+            },
+        ))
+        .await
     }
 }
 
-/// [`search_path`] for each program, off the async threads. `None` when it did not finish.
-async fn search_all(
+static SLOTS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(2)));
+
+pub(crate) async fn checked<T: Send + 'static>(
+    work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+) -> Result<T, Unseen> {
+    check_in(SLOTS.clone(), work).await
+}
+
+async fn check_in<T: Send + 'static>(
     slots: Arc<Semaphore>,
-    programs: &[&str],
-    service_path: &OsStr,
-) -> Option<Vec<Option<PathBuf>>> {
-    let programs: Vec<String> = programs
-        .iter()
-        .map(|program| (*program).to_owned())
-        .collect();
-    let path = service_path.to_owned();
-    let search = async {
-        let permit = slots.acquire_owned().await.ok()?;
+    work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+) -> Result<T, Unseen> {
+    let job = async {
+        let permit = slots.acquire_owned().await.map_err(|_| Unseen)?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            programs
-                .iter()
-                .map(|program| search_path(program, &path))
-                .collect()
+            work().map_err(|_| Unseen)
         })
         .await
-        .ok()
+        .map_err(|_| Unseen)?
     };
-    tokio::time::timeout(SEARCH_TIMEOUT, search).await.ok()?
+    tokio::time::timeout(SEARCH_TIMEOUT, job)
+        .await
+        .map_err(|_| Unseen)?
 }
 
 /// `bash -lic '<script>' devbox-probe <program>...`, the shell of
