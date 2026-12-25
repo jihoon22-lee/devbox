@@ -113,7 +113,7 @@ function input(view: EditorView, grid: Grid, box: HTMLElement, userEvent: string
     changes,
     effects: [hold.of({ from, at }), step],
     userEvent,
-    annotations: userEvent === "input.paste" ? isolateHistory.of("full") : undefined,
+    annotations: userEvent === "input.paste.cell" ? isolateHistory.of("full") : undefined,
   });
 }
 /** A whole row or column is one isolated history step. */
@@ -204,7 +204,7 @@ function listen(view: EditorView, grid: Grid) {
       const node = document.createTextNode(text);
       range.insertNode(node);
       selected.collapse(node, text.length);
-      input(view, grid, box, "input.paste");
+      input(view, grid, box, "input.paste.cell");
     }),
     on(view, dom, "focusout", (event) => {
       const box = event.target as HTMLElement;

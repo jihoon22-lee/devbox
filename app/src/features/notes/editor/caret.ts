@@ -195,11 +195,12 @@ const enter: Command = (view) => {
   const { head } = newSelection.main;
   const lower = newDoc.lineAt(head);
   // An empty item can lose a marker or an indentation level without splitting its line.
-  if (lower.number !== line.number + 1 || newDoc.lines !== state.doc.lines + 1) {
+  if (lower.number <= line.number) {
     view.dispatch(made);
     return true;
   }
-  const upper = newDoc.line(lower.number - 1);
+  // In a loose list the continuation leaves a blank line between the two items.
+  const upper = newDoc.line(line.number);
   const below = newDoc.sliceString(lower.from, head).replace(/\[[ xX]\][ \t]+$/, "");
   const put = (made as Transaction).state.changes([
     { from: upper.from, to: upper.to, insert: above + (box && "[ ] ") },
@@ -356,9 +357,13 @@ export const caret: Extension = [
       { key: "Mod-Delete", run: forward(deleteGroupForward) },
     ]),
   ),
-  // A paste brings the room along, and one undo takes both back. A picture finds its place by itself.
+  // Pictures and table cells already have a destination, independent of the outer cursor.
   filter((tr) => {
-    const pasted = tr.docChanged && tr.isUserEvent("input.paste") && !tr.isUserEvent("input.paste.picture");
+    const pasted =
+      tr.docChanged &&
+      tr.isUserEvent("input.paste") &&
+      !tr.isUserEvent("input.paste.picture") &&
+      !tr.isUserEvent("input.paste.cell");
     const gap = pasted ? room(tr.startState) : null;
     if (!gap) return tr;
     // At the cursor, also when CodeMirror puts it at the start of the line: that is where a line copied whole goes.

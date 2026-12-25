@@ -5,6 +5,7 @@ import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { afterEach, expect, test, vi } from "vitest";
 import { codeColors } from "../../../../ui/code/theme";
 import { watchComposition } from "../../../documents/composition";
+import { documentExtensions } from "../../../documents/editorExtensions";
 import { layerSlot, withLayer } from "../../../documents/editorLayer";
 import { bringIn, fullText, outsideText, settled } from "../../../documents/outsideText";
 import { noteLanguage } from "../../markdown/language";
@@ -12,6 +13,7 @@ import { editorPlace, keepPlace } from "../../viewPlace";
 import { blockKeys } from "../blockKeys";
 import { held, hold } from "../held";
 import { editLayer } from "../index";
+import { placed } from "../touch";
 import { editTable } from "./grid";
 import { cellStep, point } from "./history";
 import { caretOf, enterTable, putCaret, tableKeys } from "./keys";
@@ -118,6 +120,52 @@ test.each(["range", "offscreen", "cursor"] as const)("a source %s survives a vie
   expect(view.state.field(held)).toBeNull();
   view.setState(withLayer(view.state, undefined));
   expect(view.state.selection.eq(bare.selection)).toBe(true);
+});
+
+test("the first paste after returning to a held cell stays in the table", async () => {
+  const doc = "| A | B |\n|---|---|\n| C | D |";
+  let stored = doc;
+  const state = EditorState.create({
+    doc,
+    extensions: [
+      documentExtensions(
+        {
+          edit(text) {
+            stored = text;
+          },
+          save() {},
+        },
+        false,
+        "글",
+      ),
+      held,
+      language,
+    ],
+  });
+  view = new EditorView({ parent: document.body, state: withLayer(state, editLayer) });
+  view.dispatch(enterTable(0, { row: 0, column: 0, at: "end" }));
+  await Promise.resolve();
+  expect(current().ariaLabel).toBe("머리글 1열");
+  const away = settled(withLayer(view.state, undefined));
+  view.setState(EditorState.create({ doc: "other tab" }));
+  view.setState(withLayer(away, editLayer));
+  view.focus();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(current().ariaLabel).toBe("머리글 1열");
+  expect(caretOf(current())).toBe(1);
+  expect(view.state.field(placed)).toBe(false);
+  const paste = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(paste, "clipboardData", { value: { getData: () => "yz" } });
+  current().dispatchEvent(paste);
+  expect(stored).toBe(doc.replace("A", "Ayz"));
+  expect(text()).toBe(stored);
+  expect(undo(view)).toBe(true);
+  await Promise.resolve();
+  expect(stored).toBe(doc);
+  expect(text()).toBe(doc);
+  expect(current().ariaLabel).toBe("머리글 1열");
+  expect(caretOf(current())).toBe(1);
 });
 
 test("a paste has its own history step between two keystrokes in the same cell", async () => {
