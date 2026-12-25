@@ -240,3 +240,39 @@ fn a_call_without_a_name_says_its_title_and_where() {
         assert!(!unnamed(call).complete);
     }
 }
+
+#[test]
+fn command_and_title_words_do_not_hide_a_reported_path() {
+    let card = unnamed(json!({
+        "title": "Clean",
+        "rawInput": {"command": "rm -r build", "cwd": "/tmp"},
+        "locations": [{"path": "/w/build"}, {"path": "/w/Clean"}, {"path": "/tmp"},
+                      {"path": "/w/build"}]
+    }));
+    assert!(card.complete);
+    assert_eq!(parts(&card).2, Some("/tmp"));
+    assert_eq!(
+        parts(&card).3,
+        Some("Clean\ncwd: /tmp\n경로: /w/build\n경로: /w/Clean")
+    );
+}
+
+#[test]
+fn many_locations_stop_at_the_reason_limit() {
+    use super::super::items::RESOLUTIONS;
+    let locations: Vec<_> = (0..1000)
+        .map(|i| json!({"path": format!("/{i:0255}")}))
+        .collect();
+    RESOLUTIONS.set(0);
+    let card = unnamed(json!({
+        "title": "Clean", "rawInput": {"command": "clean"}, "locations": locations
+    }));
+    let count = RESOLUTIONS.get();
+    // Stop after the first line that crosses the limit, resolving each place just once.
+    let fitting = (64 * 1024 - "Clean".len()) / ("\n경로: ".len() + 256);
+    assert_eq!(count, fitting + 1, "path resolutions");
+    assert!(!card.complete);
+    assert!(card.options.is_empty());
+    assert_eq!(card.answers, [Refuse]);
+    assert_eq!(parts(&card).3.expect("reason").len(), 64 * 1024);
+}

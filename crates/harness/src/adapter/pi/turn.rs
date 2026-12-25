@@ -120,7 +120,10 @@ impl Session {
             step.events.push(turned_down(instruction, error, &BUSY));
         } else if line.read::<Accepting>().data.disposition == "started" {
             match self.0.talk.turn.as_mut().filter(|_| held.is_some()) {
-                Some(turn) => turn.first = Some(instruction),
+                Some(turn) => {
+                    turn.first = Some(instruction);
+                    turn.first_waiting = true;
+                }
                 None => self.started(step, instruction),
             }
         } else {

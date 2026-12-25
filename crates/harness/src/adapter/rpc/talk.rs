@@ -31,6 +31,8 @@ pub struct Turn {
     pub unstarted: bool,
     /// The instruction that opened it. Taken when the tool says its text.
     pub first: Option<String>,
+    /// A late start confirmed a prompt already reported as waiting in the tool.
+    pub first_waiting: bool,
     /// The number of its latest item.
     items: u64,
 }
@@ -171,6 +173,14 @@ impl Talk {
 
     /// Closes what the turn left open and ends it. Nothing when no turn is open.
     pub fn end(&mut self, step: &mut Step, how: TurnEnd) {
+        // The actor leaves instructions waiting in the tool to us. Settle this one while
+        // its turn is still open so the warning belongs to that turn.
+        if how != TurnEnd::Completed
+            && let Some(turn) = self.turn.as_mut().filter(|turn| turn.first_waiting)
+            && let Some(instruction) = turn.first.take()
+        {
+            self.unsure(step, vec![instruction]);
+        }
         let Some(turn) = self.turn.take() else {
             return;
         };
@@ -184,7 +194,7 @@ impl Talk {
             });
         }
         self.close_retry(step);
-        // One that was stopped or failed may not have arrived, which the actor is left to say.
+        // The actor accounts for ordinary instructions that were stopped or failed.
         if how == TurnEnd::Completed
             && let Some(instruction) = turn.first
         {

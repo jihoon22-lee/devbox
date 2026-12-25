@@ -171,14 +171,20 @@ impl Session {
         }
     }
 
-    /// Whether this `message_start` is the message of the held instruction, which has arrived
-    /// then.
+    /// A known steer takes its echo before a guess about the start of the run.
     pub(super) fn held_said(&mut self, step: &mut Step, line: &Line<'_>) -> bool {
         let Some(held) = &self.0.held else {
             return false;
         };
         let message = line.read::<Messaged>().message;
-        if message.role != "user" || sha256_hex(message.content.as_bytes()) != held.hash {
+        if message.role != "user" {
+            return false;
+        }
+        if let Some(instruction) = self.0.talk.handed.said(&message.content) {
+            step.events.push(Event::Accepted { instruction });
+            return true;
+        }
+        if sha256_hex(message.content.as_bytes()) != held.hash {
             return false;
         }
         if let Some(instruction) = self.let_go() {

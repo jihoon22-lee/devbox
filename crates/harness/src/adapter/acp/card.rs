@@ -4,7 +4,7 @@ use super::Session;
 use super::part::{Call, Holds, Remark};
 use super::wire::{ToolCall, ToolDiff};
 use crate::model::text::visible;
-use crate::model::{ChatAsk, ChatFileChange, ChatItemBody, PermissionAction};
+use crate::model::{ChatAsk, ChatFile, ChatFileChange, ChatItemBody, MAX_OUTPUT, PermissionAction};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::mem::discriminant;
@@ -124,20 +124,6 @@ impl Session {
         reason.extend(texts.iter().map(|text| visible(text)));
         if call.name.is_none() {
             let title = visible(call.title.as_deref().unwrap_or_default());
-            let places = places.iter().map(|place| visible(&self.file_of(place)));
-            for path in places {
-                let line = format!("경로: {path}");
-                let shown = reason
-                    .iter()
-                    .chain([&subject, &title])
-                    .any(|text| self.says(text, &path))
-                    || files.iter().any(|file| self.file_of(&file.path) == path)
-                    || folder.as_ref().is_some_and(|place| *place == path)
-                    || reason.contains(&line);
-                if !shown {
-                    reason.push(line);
-                }
-            }
             // Only where it stands by itself: a word of a command says nothing of the tool.
             let stands = subject == title
                 || subject.starts_with(&format!("{title}\n"))
@@ -147,7 +133,11 @@ impl Session {
                 reason.insert(0, title);
             }
         }
-        let reason = reason.join("\n");
+        let mut reason = reason.join("\n");
+        if call.name.is_none() && !places.is_empty() && reason.len() <= MAX_OUTPUT {
+            self.add_places(&mut reason, input, folder.as_deref(), &files, places);
+        }
+        let shown = shown && reason.len() <= MAX_OUTPUT;
         let ask = ChatAsk::Permission {
             action,
             subject,
@@ -158,6 +148,45 @@ impl Session {
         (ask, shown)
     }
 
+    /// Only paths shown in their own right count. A word in a command may refer to
+    /// something else entirely, especially when the command changes folders.
+    fn add_places(
+        &self,
+        reason: &mut String,
+        input: &Map<String, Value>,
+        folder: Option<&str>,
+        files: &[ChatFile],
+        places: &[String],
+    ) {
+        let mut paths = BTreeSet::new();
+        paths.extend(folder.map(str::to_owned));
+        paths.extend(files.iter().map(|file| file.path.clone()));
+        for (field, value) in input {
+            if (field == "path" || self.part.holds(field) == Some(Holds::Path))
+                && let Some(path) = value.as_str()
+                && !path.is_empty()
+                && (path.starts_with('/') || !input.contains_key("cwd"))
+            {
+                paths.insert(visible(&self.absolute(path.into())));
+            }
+        }
+        for place in places {
+            let path = visible(&self.absolute(place.clone()));
+            if !paths.insert(path.clone()) {
+                continue;
+            }
+            if !reason.is_empty() {
+                reason.push('\n');
+            }
+            reason.push_str("경로: ");
+            reason.push_str(&path);
+            // The common card bound will mark the cut.
+            if reason.len() > MAX_OUTPUT {
+                break;
+            }
+        }
+    }
+
     fn same_files(&self, call: &ToolCall, body: &Call) -> bool {
         let Call::Files(changes) = body else {
             return false;
@@ -166,12 +195,6 @@ impl Session {
         let named: BTreeSet<String> = changes.iter().map(|change| path(&change.path)).collect();
         let diffed: BTreeSet<String> = call.diffs.iter().map(|diff| path(&diff.path)).collect();
         named == diffed
-    }
-
-    /// Whether a word of `text` is this path.
-    fn says(&self, text: &str, path: &str) -> bool {
-        text.split(|c: char| c.is_whitespace() || "\"'`,;:()[]{}".contains(c))
-            .any(|word| !word.is_empty() && self.file_of(word) == path)
     }
 
     /// The file a path means, as far as its text says.
