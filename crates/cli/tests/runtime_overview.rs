@@ -57,6 +57,7 @@ async fn a_command_line_client_reads_definitions_of_every_project() {
     });
     for def in [definition, nightly] {
         bounded(client.call::<RuntimeDefine>(&DefineRun {
+            expected: None,
             owner: None,
             project_id: Some(project.clone()),
             def,

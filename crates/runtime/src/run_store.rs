@@ -36,7 +36,10 @@ pub(crate) fn decode(
     row: &rusqlite::Row<'_>,
 ) -> rusqlite::Result<Option<StoredRun>> {
     let id: String = row.get("id")?;
-    let Ok(text) = row.get::<_,String>("body") else {unreadable(&id); return Ok(None)};
+    let Ok(text) = row.get::<_, String>("body") else {
+        unreadable(&id);
+        return Ok(None);
+    };
     let Ok(mut stored) = serde_json::from_str::<StoredRun>(&text) else {
         unreadable(&id);
         return Ok(None);
@@ -63,7 +66,7 @@ pub(crate) fn decode(
             || stored.run.kind != crate::RunKind::Scheduled
         {
             unreadable(&id);
-        return Ok(None);
+            return Ok(None);
         }
     }
     if stored.run.kind == crate::RunKind::AgentTest && stored.run.agent_id.is_none() {
@@ -117,10 +120,10 @@ pub(crate) fn problem_history(
     owner: &RunOwner,
 ) -> rusqlite::Result<Vec<StoredRun>> {
     tx.prepare(run_index::PROBLEM_HISTORY)?
-    .query_map([owner.key()],|row| decode(tx, row))?
-    .filter_map(Result::transpose)
-    .take(129)
-    .collect()
+        .query_map([owner.key()], |row| decode(tx, row))?
+        .filter_map(Result::transpose)
+        .take(129)
+        .collect()
 }
 
 /// Live service runs of the whole owner, or of one definition identity

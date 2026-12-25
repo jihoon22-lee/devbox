@@ -14,7 +14,9 @@ async fn scheduler_retargeted_schedule_starts_a_new_trust_notice() {
     let first = notification(&mut alerts).await;
     h.f.runs
         .define(DefineRun {
-            owner: None, expect: None,
+            expected: None,
+            owner: None,
+            expect: None,
             project_id: Some(h.f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Schedule(ScheduleDef {
@@ -399,7 +401,9 @@ async fn scheduler_notices_cover_project_dependencies_and_survive_a_cron_only_ed
     h.f.write("[[task]]\nid='dep'\ncommand='echo hidden'\n");
     h.f.runs
         .define(DefineRun {
-            owner: None, expect: None,
+            expected: None,
+            owner: None,
+            expect: None,
             project_id: Some(h.f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Task(TaskDef {

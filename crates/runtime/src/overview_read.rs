@@ -493,7 +493,11 @@ fn cached(
     merged: &MergedDefinitions,
     approval: bool,
 ) -> serde_json::Result<Defs> {
-    let approval = if approval { merged.approval_ids() } else { Default::default() };
+    let approval = if approval {
+        merged.approval_ids()
+    } else {
+        Default::default()
+    };
     let mut defs = Vec::with_capacity(merged.defs.len());
     for definition in &merged.defs {
         let (group, schedule) = match &definition.def {

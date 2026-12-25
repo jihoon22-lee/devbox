@@ -314,12 +314,14 @@ impl RuntimeService {
         let owner = required(p.owner, p.project_id)?;
         validate_definition(&p.def)?;
         let Some(project_id) = owner.project_id() else {
-            let expected = match p.expect {
-                Some(DefineExpectation::Existing(definition)) => Some(*definition),
-                Some(DefineExpectation::Absent) | None => None,
-            };
-            return self.define_personal(p.def, p.save_to, expected).await;
+            if p.expect.is_some() {
+                return Err(RuntimeError::DefinitionChanged.into());
+            }
+            return self.define_personal(p.def, p.save_to, p.expected).await;
         };
+        if p.expected.is_some() {
+            return Err(RuntimeError::DefinitionChanged.into());
+        }
         let _guard = self.owner_lock(&owner).await;
         let state = self
             .projects

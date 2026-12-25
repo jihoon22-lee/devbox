@@ -69,6 +69,10 @@ pub struct DefineRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub expect: Option<DefineExpectation>,
+    /// Personal only. Omitting this creates a new definition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expected: Option<Definition>,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]

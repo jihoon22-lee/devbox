@@ -107,7 +107,9 @@ fn fake_run(graph: &PreparedGraph, state: RunState) -> Run {
 async fn define_schedule(f: &Fixture, cron: &str, missed: MissedPolicy) {
     f.runs
         .define(DefineRun {
-            owner: None, expect: None,
+            expected: None,
+            owner: None,
+            expect: None,
             project_id: Some(f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Schedule(ScheduleDef {
@@ -413,7 +415,9 @@ async fn scheduler_slow_graph_does_not_block_other_schedule_or_shutdown() {
     let h = Harness::new(MissedPolicy::Skip).await;
     h.f.runs
         .define(DefineRun {
-            owner: None, expect: None,
+            expected: None,
+            owner: None,
+            expect: None,
             project_id: Some(h.f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Schedule(ScheduleDef {

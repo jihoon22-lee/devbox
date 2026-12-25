@@ -203,6 +203,7 @@ async fn a_personal_task_reads_secrets_like_a_projects() {
     let cwd = f.daemon.home.path().canonicalize().expect("fixture home");
     for (id, name) in [("lacks", "ABSENT"), ("shows", "TOKEN")] {
         bounded(client.call::<RuntimeDefine>(&DefineRun {
+            expect: None,
             owner: Some(RunOwner::Personal),
             project_id: None,
             def: RunDef::Task(TaskDef {

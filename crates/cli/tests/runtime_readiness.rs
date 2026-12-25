@@ -34,6 +34,7 @@ async fn direct(
 }
 async fn define(runs: &RuntimeService, project: &str, def: RunDef) {
     runs.define(DefineRun {
+        expected: None,
         owner: None,
         project_id: Some(project.into()),
         def,

@@ -533,7 +533,15 @@ async fn schema_5_keeps_every_run_and_an_older_daemon_refuses() {
                 let mut valid = stored("good", "p", "task", 10);
                 valid.run.state = RunState::Running;
                 run_store::put(tx, &valid)?;
-                crate::schedule_store::establish(tx, &RunOwner::of(Some("p")), "nightly", "{}", 10, "stamp", false)?;
+                crate::schedule_store::establish(
+                    tx,
+                    &RunOwner::of(Some("p")),
+                    "nightly",
+                    "{}",
+                    10,
+                    "stamp",
+                    false,
+                )?;
                 Ok(())
             })
             .await
@@ -543,7 +551,10 @@ async fn schema_5_keeps_every_run_and_an_older_daemon_refuses() {
                     run_store::reconcile_candidate_ids(tx, &Default::default())?,
                     ["good"]
                 );
-                assert!(crate::schedule_store::state(tx, &RunOwner::of(Some("p")), "nightly")?.is_some());
+                assert!(
+                    crate::schedule_store::state(tx, &RunOwner::of(Some("p")), "nightly")?
+                        .is_some()
+                );
                 assert_eq!(run_store::live_runs(tx)?.len(), 1);
                 assert!(run_store::problem_history(tx, &RunOwner::of(Some("p")))?.is_empty());
                 Ok(())

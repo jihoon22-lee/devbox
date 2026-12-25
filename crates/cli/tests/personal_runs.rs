@@ -39,6 +39,7 @@ fn service(id: &str, command: &str, cwd: &Path, dependencies: &[&str]) -> RunDef
 
 async fn define(c: &Client, def: RunDef) {
     bounded(c.call::<RuntimeDefine>(&DefineRun {
+        expected: None,
         owner: Some(RunOwner::Personal),
         project_id: None,
         def,

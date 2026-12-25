@@ -69,11 +69,12 @@ mod tests {
         };
         let define = |def, expected: Option<Definition>| {
             f.runs.define(DefineRun {
+                expect: None,
                 owner: Some(RunOwner::Personal),
                 project_id: None,
                 def,
                 save_to: SaveTo::ThisPc,
-                expect: expected.map(Box::new).map(DefineExpectation::Existing),
+                expected,
             })
         };
         define(service("first"), None).await.expect("first");

@@ -40,6 +40,7 @@ async fn runtime_definitions_round_trip_shadow_delete_and_restart() {
     ] {
         let result = client
             .call::<RuntimeDefine>(&DefineRun {
+                expected: None,
                 owner: None,
                 project_id: Some(project.clone()),
                 def: task("build", command),
@@ -113,6 +114,7 @@ async fn run_trust_preview_needs_no_agent_and_lists_approved_snapshot_inputs() {
     assert!(json.contains("echo repository") && json.contains("TOKEN") && json.contains("MODE"));
     client
         .call::<RuntimeDefine>(&DefineRun {
+            expected: None,
             owner: None,
             project_id: Some(project.clone()),
             def: task("local", "true"),
@@ -135,6 +137,7 @@ async fn external_edit_emits_runtime_changed_and_stales_trust() {
     let project = daemon.add_project(&client, &repo).await;
     client
         .call::<RuntimeDefine>(&DefineRun {
+            expected: None,
             owner: None,
             project_id: Some(project.clone()),
             def: task("build", "echo approved"),
@@ -175,6 +178,7 @@ async fn invalid_definitions_fail_without_files_and_rpc_retries_keep_the_same_id
     let project = daemon.add_project(&client, &repo).await;
     let error = client
         .call::<RuntimeDefine>(&DefineRun {
+            expected: None,
             owner: None,
             project_id: Some(project.clone()),
             def: task("bad", ""),

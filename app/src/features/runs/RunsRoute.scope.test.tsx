@@ -478,9 +478,9 @@ test("same-name owners show paths and removal forces a fresh choice", async () =
   }
   await userEvent.click(list().getByRole("button", { name: "작업 추가 ▾" }));
   await userEvent.click(await screen.findByRole("menuitem", { name: "직접 추가" }));
-  const select = await screen.findByRole("combobox", { name: "프로젝트" });
+  const select = await screen.findByRole("combobox", { name: "작업을 둘 곳" });
   expect(select).toHaveTextContent("/fixture/family");
-  await userEvent.selectOptions(select, "b");
+  await userEvent.selectOptions(select, "project:b");
   wire.rev = "2";
   wire.projects = wire.projects!.slice(0, 1);
   act(() => {
@@ -490,7 +490,7 @@ test("same-name owners show paths and removal forces a fresh choice", async () =
   await waitFor(() => expect(select).toHaveValue(""));
   const next = screen.getByRole("button", { name: "계속" });
   expect(next).toBeDisabled();
-  await userEvent.selectOptions(select, "a");
+  await userEvent.selectOptions(select, "project:a");
   expect(next).toBeEnabled();
 });
 

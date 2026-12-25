@@ -372,10 +372,16 @@ async fn review_unreadable_personal_rows_hide_neither_projects_nor_errors() {
     let error = f.runs.local(&RunOwner::Personal).await.expect_err("closed");
     tracing::warn!(?error, "read failed");
     let result = f.runs.overview(all()).await;
-    let run = f.db.read(|tx| {
-        tx.query_row("SELECT ?1 AS body, 'bad' AS id, NULL AS project_id, 'personal' AS owner",
-            [r#"{"restart":"PRIVATE_SENTINEL"}"#], |row| crate::run_store::decode(tx, row))
-    }).await.expect("isolate damaged run");
+    let run =
+        f.db.read(|tx| {
+            tx.query_row(
+                "SELECT ?1 AS body, 'bad' AS id, NULL AS project_id, 'personal' AS owner",
+                [r#"{"restart":"PRIVATE_SENTINEL"}"#],
+                |row| crate::run_store::decode(tx, row),
+            )
+        })
+        .await
+        .expect("isolate damaged run");
     assert!(run.is_none());
     assert!(!log.0.lock().expect("log").contains("PRIVATE_SENTINEL"));
     let list = result.expect("rest of overview");

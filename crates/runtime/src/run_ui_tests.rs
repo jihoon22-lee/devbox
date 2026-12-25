@@ -287,6 +287,7 @@ async fn published_start_has_a_readable_log_before_the_wrapper_and_restart_prese
 async fn orphaned_api(f: &Fixture) -> StoredRun {
     f.runs
         .define(DefineRun {
+            expected: None,
             expect: None,
             owner: None,
             project_id: Some(f.project.clone()),
@@ -295,7 +296,6 @@ async fn orphaned_api(f: &Fixture) -> StoredRun {
                 command: "true".into(),
                 ..Default::default()
             }),
-            expect: None,
             save_to: SaveTo::ThisPc,
         })
         .await

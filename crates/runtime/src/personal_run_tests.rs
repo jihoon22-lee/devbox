@@ -47,6 +47,7 @@ pub(crate) fn folder(f: &Fixture, name: &str) -> String {
 pub(crate) async fn save(f: &Fixture, id: &str, cwd: &str, dependencies: &[&str]) {
     f.runs
         .define(DefineRun {
+            expect: None,
             owner: Some(RunOwner::Personal),
             project_id: None,
             def: RunDef::Task(TaskDef {
@@ -131,6 +132,7 @@ async fn a_personal_start_prepares_in_the_stored_folders() {
     // A schedule has no folder of its own; it is refused as one, like a project's.
     f.runs
         .define(DefineRun {
+            expect: None,
             owner: Some(RunOwner::Personal),
             project_id: None,
             def: RunDef::Schedule(ScheduleDef {

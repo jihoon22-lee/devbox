@@ -39,7 +39,7 @@ export function DefineDialog({
   const locked = useRef(false);
   const mutation = useRpcMutation("runtime.define");
   const listed = { ...ownedBy(owner), cursor: null };
-  // Never from the cache: `runtime.define` replaces a definition of the same ID.
+  // Give early feedback on duplicates. The daemon checks the stored definition under the owner lock.
   const list = useRpcQuery("runtime.list", listed, { staleTime: 0 });
   const unchecked = !editing && !(list.isFetchedAfterMount && list.isSuccess);
   const qc = useQueryClient();
@@ -63,7 +63,12 @@ export function DefineDialog({
     locked.current = true;
     setIdentityLocked(true);
     mutation.mutate(
-      { ...ownedBy(owner), def, saveTo: form.saveTo, expect: stored ? { existing: stored } : "absent" },
+      {
+        ...ownedBy(owner),
+        def,
+        saveTo: form.saveTo,
+        ...(personal ? stored && { expected: stored } : { expect: stored ? { existing: stored } : "absent" }),
+      },
       {
         onSuccess: async (saved) => {
           // Mutation success commits identity even if the following list refresh fails.

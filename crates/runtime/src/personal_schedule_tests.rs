@@ -1,5 +1,4 @@
-//! A personal schedule runs only as the user confirmed it. Its digest is in
-//! `schedule_digest_tests.rs`.
+//! Personal schedules run as confirmed. See `schedule_digest_tests.rs` for digest checks.
 use super::restart::{claims, daemon, raised, until};
 use super::*;
 use crate::{
@@ -45,14 +44,15 @@ async fn save(f: &Fixture, def: RunDef) {
     let expected = stored.into_iter().find(|old| old.id() == def.id());
     f.runs
         .define(DefineRun {
+            expect: None,
             owner: Some(owner),
             project_id: None,
             def,
             save_to: SaveTo::ThisPc,
-            expect: expected.map(|def| Definition {
+            expected: expected.map(|def| Definition {
                 source: DefinitionSource::ThisPc,
                 def,
-            }).map(Box::new).map(DefineExpectation::Existing),
+            }),
         })
         .await
         .expect("saved");

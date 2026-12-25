@@ -68,11 +68,12 @@ async fn save(
 ) -> Result<Definition, RuntimeError> {
     f.runs
         .define(DefineRun {
+            expect: None,
             owner: Some(RunOwner::Personal),
             project_id: None,
             def,
             save_to: SaveTo::ThisPc,
-            expect: expected.cloned().map(Box::new).map(DefineExpectation::Existing),
+            expected: expected.cloned(),
         })
         .await
         .map(|result| result.definition)
@@ -149,6 +150,7 @@ async fn the_same_id_lives_in_personal_and_two_projects() {
     for project in &projects {
         f.runs
             .define(DefineRun {
+                expected: None,
                 owner: None,
                 project_id: Some(project.clone()),
                 def: task("build"),
@@ -255,6 +257,7 @@ async fn a_folder_is_stored_as_its_real_path() {
     // A folder that does not answer holds up its own save only.
     let runs = f.runs.clone();
     let define = DefineRun {
+        expected: None,
         owner: Some(RunOwner::Personal),
         project_id: None,
         def: task_in("silent", "true", &real),
@@ -291,6 +294,7 @@ async fn a_personal_definition_takes_no_project_setting() {
     let to_project = f
         .runs
         .define(DefineRun {
+            expected: None,
             owner: Some(RunOwner::Personal),
             project_id: None,
             def: task_in("t", "true", &work),

@@ -38,7 +38,9 @@ export function projectLabel(
   home?: string,
   alwaysPath = false,
 ) {
-  return alwaysPath || projects.some((other) => other.id !== project.id && other.name === project.name)
+  return alwaysPath ||
+    project.name === "개인" ||
+    projects.some((other) => other.id !== project.id && other.name === project.name)
     ? `${project.name}(${shortFolder(project.path, home)})`
     : project.name;
 }
@@ -74,7 +76,7 @@ export function rowNames(
     for (const row of same) {
       let label = row.id;
       const project = byOwner.get(projectOf(row.owner) ?? "");
-      const name = project ? projectLabel(project, projects, home) : (projectOf(row.owner) ?? "개인");
+      const name = project ? projectLabel(project, projects, home) : ownerName(row.owner, projects);
       if (same.some((other) => ownerKey(other.owner) !== ownerKey(row.owner)) || (project && name !== project.name))
         label += ` · ${name}`;
       if (row.run && same.filter((other) => ownerKey(other.owner) === ownerKey(row.owner)).length > 1)

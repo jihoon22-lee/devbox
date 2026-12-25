@@ -243,7 +243,9 @@ async fn this_pc_only_windows_run_ignores_stale_project_trust() {
     f.write("[[task]]\nid='unused'\ncommand='unapproved replacement'\n");
     f.runs
         .define(DefineRun {
-            owner: None, expect: None,
+            expected: None,
+            owner: None,
+            expect: None,
             project_id: Some(f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Task(TaskDef {
@@ -307,7 +309,9 @@ async fn windows_run_with_project_dependency_requires_current_snapshot_before_sy
     f.write("[[task]]\nid='dependency'\ncommand='unapproved'\n");
     f.runs
         .define(DefineRun {
-            owner: None, expect: None,
+            expected: None,
+            owner: None,
+            expect: None,
             project_id: Some(f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Task(TaskDef {
@@ -374,7 +378,9 @@ async fn windows_cwd_must_remain_under_its_resolved_source() {
     configure(&mut f);
     f.runs
         .define(DefineRun {
-            owner: None, expect: None,
+            expected: None,
+            owner: None,
+            expect: None,
             project_id: Some(f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Task(TaskDef {
@@ -462,7 +468,9 @@ async fn windows_selected_worktree_preview_matches_the_prepared_execution_direct
     });
     f.runs
         .define(DefineRun {
-            owner: None, expect: None,
+            expected: None,
+            owner: None,
+            expect: None,
             project_id: Some(f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: def.clone(),

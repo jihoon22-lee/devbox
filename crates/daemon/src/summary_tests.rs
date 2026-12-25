@@ -630,6 +630,7 @@ async fn the_day_summary_names_personal_failures() {
         serde_json::json!({"kind":"schedule","id":"nightly","task":"report","cron":"0 15 * * *"}),
     ] {
         let request = devbox_runtime::DefineRun {
+            expected: None,
             owner: Some(devbox_runtime::RunOwner::Personal),
             project_id: None,
             def: serde_json::from_value(def).expect("definition"),

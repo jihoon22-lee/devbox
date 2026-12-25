@@ -80,7 +80,8 @@ async fn create_only_rejects_a_second_writer_in_either_store() {
         let before = f
             .runs
             .list(ListRuns {
-                project_id: f.project.clone(),
+                owner: None,
+                project_id: Some(f.project.clone()),
                 cursor: None,
             })
             .await
@@ -114,7 +115,9 @@ async fn editing_requires_the_original_and_never_overwrites_a_shadowed_destinati
         .await
         .definition;
     let edit = |original: &Definition, save_to| crate::DefineRun {
-        project_id: f.project.clone(),
+        expected: None,
+        owner: None,
+        project_id: Some(f.project.clone()),
         def: local.def.clone(),
         save_to,
         expect: Some(crate::DefineExpectation::Existing(Box::new(
@@ -135,4 +138,29 @@ async fn editing_requires_the_original_and_never_overwrites_a_shadowed_destinati
         .await
         .expect("edit the original");
     assert_eq!(effective(&f).await.def, local.def);
+}
+
+#[tokio::test]
+async fn define_never_ignores_another_owners_write_guard() {
+    let f = Fixture::new().await;
+    let first = f
+        .define("web", "echo first", SaveTo::ThisPc)
+        .await
+        .definition;
+    for request in [
+        serde_json::json!({ "projectId": f.project, "expected": first, "saveTo":"thisPc",
+            "def": {"kind":"task","id":"web","command":"echo second"} }),
+        serde_json::json!({ "owner":{"kind":"personal"}, "expect":"absent", "expected": first,
+            "saveTo":"thisPc", "def": first.def }),
+    ] {
+        assert!(matches!(
+            f.runs
+                .define(serde_json::from_value(request).expect("write guards"))
+                .await,
+            Err(devbox_protocol::Fail::Domain(
+                RuntimeError::DefinitionChanged
+            ))
+        ));
+    }
+    assert_eq!(effective(&f).await, first);
 }

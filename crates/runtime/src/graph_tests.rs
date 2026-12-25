@@ -6,7 +6,9 @@ async fn graph_port_selection_preserves_explicit_hints_and_allocates_distinct_de
     f.define("first", "true", SaveTo::ThisPc).await;
     f.runs
         .define(DefineRun {
-            owner: None, expect: None,
+            expected: None,
+            owner: None,
+            expect: None,
             project_id: Some(f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Service(ServiceDef {
@@ -44,7 +46,9 @@ async fn graph_port_selection_preserves_explicit_hints_and_allocates_distinct_de
     assert_ne!(ports[0], ports[1]);
     f.runs
         .define(DefineRun {
-            owner: None, expect: None,
+            expected: None,
+            owner: None,
+            expect: None,
             project_id: Some(f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Service(ServiceDef {
@@ -96,7 +100,9 @@ async fn graph_rejects_windows_command_templates_reserved_env_and_locked_secrets
         let locked = !def.secrets.is_empty();
         f.runs
             .define(DefineRun {
-                owner: None, expect: None,
+                expected: None,
+                owner: None,
+                expect: None,
                 project_id: Some(f.project.clone()),
                 save_to: SaveTo::ThisPc,
                 def: RunDef::Task(def),
@@ -128,7 +134,9 @@ async fn graph_rejects_windows_command_templates_reserved_env_and_locked_secrets
     }
     f.runs
         .define(DefineRun {
-            owner: None, expect: None,
+            expected: None,
+            owner: None,
+            expect: None,
             project_id: Some(f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Task(TaskDef {
@@ -189,6 +197,7 @@ async fn a_definition_cannot_name_the_wrappers_folder() {
         let expected = "DEVBOX_RUN_FOLDER is reserved";
         f.runs
             .define(DefineRun {
+                expected: None,
                 expect: None,
                 owner: None,
                 project_id: Some(f.project.clone()),
@@ -229,7 +238,9 @@ async fn graph_preflights_the_complete_child_argv_before_any_dependency() {
     ] {
         f.runs
             .define(DefineRun {
-                owner: None, expect: None,
+                expected: None,
+                owner: None,
+                expect: None,
                 project_id: Some(f.project.clone()),
                 save_to: SaveTo::ThisPc,
                 def: RunDef::Task(TaskDef {
@@ -307,7 +318,9 @@ async fn graph_uses_the_agent_resolver_directory_and_port() {
     let runs =
         RuntimeService::new(f.db.clone(), f.hub.clone(), f.projects.clone()).with_execution(config);
     runs.define(DefineRun {
-        owner: None, expect: None,
+        expected: None,
+        owner: None,
+        expect: None,
         project_id: Some(f.project.clone()),
         save_to: SaveTo::ThisPc,
         def: RunDef::Task(TaskDef {
@@ -355,7 +368,9 @@ async fn windows_runs_refuse_to_start_while_windows_config_is_invalid() {
     )
     .with_execution(config);
     runs.define(DefineRun {
-        owner: None, expect: None,
+        expected: None,
+        owner: None,
+        expect: None,
         project_id: Some(owned.f.project.clone()),
         save_to: SaveTo::ThisPc,
         def: RunDef::Task(TaskDef {
@@ -393,7 +408,9 @@ async fn windows_service_preflights_the_distinct_listener_set() {
     ] {
         f.runs
             .define(DefineRun {
-                owner: None, expect: None,
+                expected: None,
+                owner: None,
+                expect: None,
                 project_id: Some(f.project.clone()),
                 save_to: SaveTo::ThisPc,
                 def: RunDef::Service(ServiceDef {

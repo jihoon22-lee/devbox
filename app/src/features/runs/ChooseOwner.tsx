@@ -22,14 +22,18 @@ export function ChooseOwner({
 }): ReactNode {
   const list = useProjectList();
   const items = list.data?.items;
-  const [chosen, setChosen] = useState(initial);
+  const [chosen, setChosen] = useState<RunOwner | undefined>(initial);
   const places: { owner: RunOwner; name: string }[] = [
     { owner: PERSONAL, name: "개인 (이 PC에만 저장)" },
-    ...(items ?? []).map((project) => ({ owner: { kind: "project" as const, id: project.id }, name: projectLabel(project, items ?? [], home) })),
+    ...(items ?? []).map((project) => ({
+      owner: { kind: "project" as const, id: project.id },
+      name: projectLabel(project, items ?? [], home),
+    })),
   ];
-  const found = places.find((place) => ownerKey(place.owner) === ownerKey(chosen));
+  const found = chosen && places.find((place) => ownerKey(place.owner) === ownerKey(chosen));
+  if (chosen && items && !found) setChosen(undefined);
   const reading = !items && !list.error;
-  const place = chosen.kind === "project" && list.error ? undefined : found;
+  const place = chosen?.kind === "project" && list.error ? undefined : found;
   return (
     <Dialog
       open
@@ -52,11 +56,13 @@ export function ChooseOwner({
         <select
           aria-label="작업을 둘 곳"
           value={place ? ownerKey(place.owner) : ""}
-          onChange={(event) =>
-            setChosen(places.find((item) => ownerKey(item.owner) === event.target.value)?.owner ?? PERSONAL)
-          }
+          onChange={(event) => setChosen(places.find((item) => ownerKey(item.owner) === event.target.value)?.owner)}
         >
-          {!place && <option value="" disabled>프로젝트를 다시 선택하세요</option>}
+          {!place && (
+            <option value="" disabled>
+              프로젝트를 다시 선택하세요
+            </option>
+          )}
           {places.map((item) => (
             <option key={ownerKey(item.owner)} value={ownerKey(item.owner)}>
               {item.name}

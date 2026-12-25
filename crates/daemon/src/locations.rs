@@ -262,7 +262,9 @@ mod integration_tests {
         services
             .runs
             .define(devbox_runtime::DefineRun {
-                owner: None, expect: None,
+                expected: None,
+                owner: None,
+                expect: None,
                 project_id: Some(project.id),
                 save_to: devbox_runtime::SaveTo::ThisPc,
                 def: devbox_runtime::RunDef::Task(devbox_runtime::TaskDef {

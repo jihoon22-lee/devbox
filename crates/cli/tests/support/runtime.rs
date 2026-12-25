@@ -255,6 +255,7 @@ impl RuntimeFixture {
     }
     pub async fn define(&self, client: &Client, project: &str, def: RunDef, save_to: SaveTo) {
         bounded(client.call::<RuntimeDefine>(&DefineRun {
+            expected: None,
             owner: None,
             project_id: Some(project.into()),
             def,

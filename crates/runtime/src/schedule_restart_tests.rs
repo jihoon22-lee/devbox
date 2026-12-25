@@ -24,6 +24,7 @@ const AT_NOON: &str = "0 12 * * *";
 async fn define(f: &Fixture, owner: RunOwner, def: RunDef) {
     f.runs
         .define(DefineRun {
+            expected: None,
             owner: Some(owner),
             project_id: None,
             def,

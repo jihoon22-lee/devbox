@@ -62,6 +62,7 @@ impl Fixture {
     pub(crate) async fn define(&self, id: &str, command: &str, save_to: SaveTo) -> DefineResult {
         self.runs
             .define(DefineRun {
+                expected: None,
                 owner: None,
                 project_id: Some(self.project.clone()),
                 def: task(id, command),
@@ -184,6 +185,7 @@ async fn invalid_definition_has_no_database_or_file_side_effects() {
         assert!(
             f.runs
                 .define(DefineRun {
+                    expected: None,
                     owner: None,
                     project_id: Some(f.project.clone()),
                     def: task("bad", ""),
@@ -353,6 +355,7 @@ async fn lists_paginate_by_rows_and_json_bytes_without_omitting_shadowed_rows() 
 async fn concurrent_project_defines_are_serialized_and_same_id_is_updated_once() {
     let f = Fixture::new().await;
     let define = |id: &str, command: &str| DefineRun {
+        expected: None,
         owner: None,
         project_id: Some(f.project.clone()),
         def: task(id, command),
@@ -467,7 +470,9 @@ async fn prepared_graph_preflights_every_dependency_before_execution() {
     f.define("first", "true", SaveTo::ThisPc).await;
     f.runs
         .define(DefineRun {
-            owner: None, expect: None,
+            expected: None,
+            owner: None,
+            expect: None,
             project_id: Some(f.project.clone()),
             save_to: SaveTo::ThisPc,
             def: RunDef::Task(TaskDef {

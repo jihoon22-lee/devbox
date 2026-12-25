@@ -382,7 +382,7 @@ test("a personal task is saved with its folder, and the next save expects what t
   await save();
   await waitFor(() => expect(wire.requests("runtime.define")).toHaveLength(1));
   const first = wire.request("runtime.define").params;
-  expect(first).toEqual({ owner: personal, expect: "absent", def: backup.def, saveTo: "thisPc" });
+  expect(first).toEqual({ owner: personal, def: backup.def, saveTo: "thisPc" });
   await act(async () => wire.reply("runtime.define", { rev: "2", definition: backup }));
   expect(await screen.findByRole("heading", { name: "개인 작업 수정" })).toBeVisible();
   expect(screen.getByText("/home/me/notes")).toBeVisible();
@@ -394,7 +394,7 @@ test("a personal task is saved with its folder, and the next save expects what t
     owner: personal,
     def: { ...backup.def, command: "tar cf notes.tar notes -v" },
     saveTo: "thisPc",
-    expect: { existing: backup },
+    expected: backup,
   });
 });
 
@@ -404,11 +404,9 @@ test("an edit expects the definition the window opened with, not the list that c
   await userEvent.type(commandField(), " -v");
   await save();
   await waitFor(() => expect(wire.requests("runtime.define")).toHaveLength(1));
-  expect(wire.request("runtime.define").params).toMatchObject({ expect: { existing: backup } });
+  expect(wire.request("runtime.define").params).toMatchObject({ expected: backup });
   await refuse(wire, "runtime.definition_changed");
-  expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent(
-    "실행 정의가 바뀌었습니다.",
-  );
+  expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent("실행 정의가 바뀌었습니다.");
   expect(commandField()).toHaveValue("tar cf notes.tar notes -v");
 });
 
@@ -436,7 +434,7 @@ test.each([
   await waitFor(() => expect(wire.requests("runtime.define")).toHaveLength(2));
   const again = wire.request("runtime.define", 1).params as DefineRun;
   expect(again.def.id).toBe("backup-2");
-  expect(again.expect).toBe("absent");
+  expect(again).not.toHaveProperty("expected");
 });
 
 test("a save cut off by a disconnect is sent once and what was typed stays", async () => {
@@ -466,7 +464,6 @@ test("a personal schedule picks among the personal tasks and asks for no folder"
   await waitFor(() => expect(wire.requests("runtime.define")).toHaveLength(1));
   expect(wire.request("runtime.define").params).toEqual({
     owner: personal,
-    expect: "absent",
     def: { kind: "schedule", id: "nightly", task: "backup", cron: "0 9 * * *", tz: null, missed: "skip" },
     saveTo: "thisPc",
   });

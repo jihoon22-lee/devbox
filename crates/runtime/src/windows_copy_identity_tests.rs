@@ -64,7 +64,9 @@ async fn separate_same_named_projects_must_not_overwrite_one_windows_copy() {
     for project in [&first.id, &second.id] {
         service
             .define(DefineRun {
-                owner: None, expect: None,
+                expected: None,
+                owner: None,
+                expect: None,
                 project_id: Some(project.clone()),
                 save_to: SaveTo::ThisPc,
                 def: RunDef::Task(TaskDef {
