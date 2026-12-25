@@ -11,7 +11,7 @@ use crate::model::text::mend_surrogates;
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use std::cmp::Reverse;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// How many conversations one answer has.
 const PAGE: usize = 20;
@@ -30,42 +30,24 @@ pub(in crate::adapter) enum Lists {
 }
 
 /// An entry of `session/list`.
-struct Entry {
-    id: String,
-    title: String,
-    folder: Option<PathBuf>,
-    updated_ms: Option<i64>,
-}
-
-impl Entry {
-    fn read(raw: &RawValue) -> Option<Self> {
-        let entry: Fields = wire::read(raw)?;
-        let updated: Option<String> = wire::field(&entry, "updatedAt");
-        Some(Self {
-            id: wire::field(&entry, "sessionId")?,
-            title: one_line(&wire::field::<String>(&entry, "title").unwrap_or_default()),
-            folder: wire::field(&entry, "cwd"),
-            updated_ms: updated.and_then(|updated| millis(&updated)),
-        })
-    }
-
-    fn talk(self, folder: &Path) -> Option<PastTalk> {
-        (self.folder.as_deref() == Some(folder)).then(|| PastTalk {
-            id: self.id,
-            title: self.title,
-            folder: folder.to_owned(),
-            updated_ms: self.updated_ms,
-        })
-    }
+fn entry(raw: &RawValue) -> Option<PastTalk> {
+    let entry: Fields = wire::read(raw)?;
+    let updated: Option<String> = wire::field(&entry, "updatedAt");
+    Some(PastTalk {
+        id: wire::field(&entry, "sessionId")?,
+        title: one_line(&wire::field::<String>(&entry, "title").unwrap_or_default()),
+        folder: wire::field(&entry, "cwd").unwrap_or_default(),
+        updated_ms: updated.and_then(|updated| millis(&updated)),
+    })
 }
 
 /// A page of the tool. `next` is the cursor of the one after it.
-fn page(result: &RawValue) -> Option<(Vec<Entry>, Option<String>)> {
+fn page(result: &RawValue) -> Option<(Vec<PastTalk>, Option<String>)> {
     let fields: Fields = wire::read(result)?;
     let entries: Vec<Box<RawValue>> = wire::field(&fields, "sessions")?;
     // A tool may name one behind every page that has something, also the last.
     let next = wire::field(&fields, "nextCursor").filter(|_| !entries.is_empty());
-    let entries = entries.iter().filter_map(|entry| Entry::read(entry));
+    let entries = entries.iter().filter_map(|raw| entry(raw));
     Some((entries.collect(), next))
 }
 
@@ -150,7 +132,7 @@ impl Reading {
         let result = match wire::parse(&line) {
             Some(Message::Reply { id, result }) if id == self.request => result,
             message => {
-                if let (Asked::Load(_, retold), Some(message)) = (&mut self.asked, message) {
+                if let Asked::Load(_, retold) = &mut self.asked {
                     retold.told(message, &line);
                 }
                 return Ok(PastStep::Write(Vec::new()));
@@ -162,11 +144,12 @@ impl Reading {
         ) {
             (Asked::Initialize, Ok(result)) => self.initialized(&result),
             (Asked::List, Ok(result)) => {
-                let (entries, next) = page(&result).ok_or(PastRefusal::Failed)?;
-                match self.ask.clone() {
-                    PastAsk::List { folder, .. } => self.listed(entries, next, &folder),
-                    PastAsk::One { id, folder } => self.looked_up(entries, next, &id, &folder),
-                }
+                let (mut talks, next) = page(&result).ok_or(PastRefusal::Failed)?;
+                talks.retain(|talk| match &self.ask {
+                    PastAsk::List { .. } => is_id(&talk.id),
+                    PastAsk::One { id, .. } => talk.id == *id,
+                });
+                Ok(PastStep::Check(talks, next))
             }
             (Asked::Load(talk, retold), result) => self.loaded(talk, *retold, result),
             (_, Err(error)) if error.code == SIGN_IN => Err(PastRefusal::SignIn),
@@ -208,12 +191,12 @@ impl Reading {
 
     fn listed(
         &mut self,
-        entries: Vec<Entry>,
+        entries: Vec<PastTalk>,
         next: Option<String>,
         folder: &Path,
     ) -> Result<PastStep, PastRefusal> {
-        let here = entries.into_iter().filter(|entry| is_id(&entry.id));
-        let mut talks: Vec<_> = here.filter_map(|entry| entry.talk(folder)).collect();
+        let mut talks = entries;
+        talks.retain(|talk| talk.folder == folder);
         talks.sort_by_key(|talk| Reverse(talk.updated_ms));
         let next = next.filter(|_| self.lists == Lists::Folder);
         if self.lists == Lists::All {
@@ -243,7 +226,7 @@ impl Reading {
 
     fn looked_up(
         &mut self,
-        entries: Vec<Entry>,
+        entries: Vec<PastTalk>,
         next: Option<String>,
         id: &str,
         folder: &Path,
@@ -254,7 +237,10 @@ impl Reading {
                 None => Err(PastRefusal::NotFound),
             };
         };
-        let talk = entry.talk(folder).ok_or(PastRefusal::OtherFolder)?;
+        if entry.folder != folder {
+            return Err(PastRefusal::OtherFolder);
+        }
+        let talk = entry;
         let folder_text = folder.to_str().ok_or(PastRefusal::Failed)?;
         let params = json!({"sessionId": id, "cwd": folder_text, "mcpServers": []});
         let retold = Box::new(Retold::new(self.part, id, folder));
@@ -291,6 +277,14 @@ impl Reading {
 }
 
 impl PastReader for Reading {
+    fn checked(&mut self, talks: Vec<PastTalk>, next: Option<String>) -> PastStep {
+        let step = match self.ask.clone() {
+            PastAsk::List { folder, .. } => self.listed(talks, next, &folder),
+            PastAsk::One { id, folder } => self.looked_up(talks, next, &id, &folder),
+        };
+        step.unwrap_or_else(|refusal| PastStep::Done(Err(refusal)))
+    }
+
     fn step(&mut self, input: ProbeInput<'_>) -> PastStep {
         let step = match input {
             ProbeInput::Started => self.started(),
@@ -314,7 +308,11 @@ fn millis(text: &str) -> Option<i64> {
         None => {
             let sign = time.rfind(['+', '-'])?;
             let (hours, minutes) = time[sign + 1..].split_once(':')?;
-            let minutes = number(hours)? * 60 + number(minutes)?;
+            let (hours, minutes) = (number(hours)?, number(minutes)?);
+            if hours > 23 || minutes > 59 {
+                return None;
+            }
+            let minutes = hours * 60 + minutes;
             let west = time[sign..].starts_with('-');
             (&time[..sign], if west { -minutes } else { minutes })
         }
@@ -324,8 +322,29 @@ fn millis(text: &str) -> Option<i64> {
     let (time, fraction) = time.split_once('.').unwrap_or((time, "0"));
     let mut time = time.splitn(3, ':').map(number);
     let (hour, minute, second) = (time.next()??, time.next()??, time.next()??);
+    if fraction.is_empty() || !fraction.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
     let fraction = number(format!("{fraction:0<3}").get(..3)?)?;
-    if !(1970..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let last = match month {
+        2 => {
+            if leap {
+                29
+            } else {
+                28
+            }
+        }
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => return None,
+    };
+    if !(1970..=9999).contains(&year)
+        || !(1..=last).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
         return None;
     }
     // The days since 1970, by years that begin in March: the leap day is then the last one.

@@ -369,11 +369,6 @@ impl AgentsService {
         family: Family,
         ask: PastAsk,
     ) -> Result<std::result::Result<PastFound, ImportRefusal>> {
-        if unusable(family, &profile.command).is_some() {
-            return Ok(Err(ImportRefusal::Failed));
-        }
-        let found = self.resolve_chat_tool(profile).await?;
-        // The last thing before the start: what comes into the folder later is not seen.
         let (PastAsk::List { folder, .. } | PastAsk::One { folder, .. }) = &ask;
         let open = ToOpen {
             family,
@@ -387,6 +382,10 @@ impl AgentsService {
         let Some(variables) = self.without_folder(open).await? else {
             return Ok(Err(ImportRefusal::FolderSettings));
         };
+        if unusable(family, &profile.command).is_some() {
+            return Ok(Err(ImportRefusal::Failed));
+        }
+        let found = self.resolve_chat_tool(profile).await?;
         let Some((arguments, reader)) = adapter::tool(family).read_past(ask) else {
             return Ok(Err(ImportRefusal::Failed));
         };
@@ -397,7 +396,7 @@ impl AgentsService {
             let folder = service.paths.data_dir.join("agent-probe");
             let stop = service.stop.cancelled();
             let shell = probe::Shell::of(&line, &folder, variables);
-            probe::read_past(shell, &arguments, reader, probe::READ, stop).await
+            probe::read_past(&service, shell, &arguments, reader, probe::READ, stop).await
         });
         // What a panic said could quote a conversation, so it is not logged.
         let gone = |_| Fail::Internal("read past conversations: the tool gave no answer".into());

@@ -382,6 +382,8 @@ pub(super) struct UserMessage {
 /// A part of a message or of a tool's result. Only the ones with text are shown.
 #[derive(Deserialize)]
 pub(super) struct Content {
+    #[serde(default, rename = "type")]
+    pub kind: String,
     #[serde(default)]
     pub text: Option<String>,
 }

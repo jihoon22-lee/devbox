@@ -171,12 +171,12 @@ async fn a_tool_that_is_not_ready_says_why() {
         let error = json!({"errors":{"initialize":{"code":-32603,"message":said}}});
         let failed = json!({"state":"failed","message":said});
         assert_eq!(answer(&acp, &client, &error).await, failed);
-        // The tool's own words, which name the option.
+        // An unknown option is refused before even a probe.
         acp.set_up(json!({}));
+        let before = acp.starts();
         let failed = ask(&client, "other").await;
         assert_eq!(failed["state"], "failed", "{failed}");
-        let message = failed["message"].as_str().expect("message");
-        assert!(message.contains("--no-such-option"), "{message}");
+        assert_eq!(acp.starts(), before);
         let log = acp.chat.log();
         assert!(!log.contains(said) && !log.contains("no-such"), "{log}");
 

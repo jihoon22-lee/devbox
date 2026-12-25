@@ -209,12 +209,14 @@ const NOTICE: Record<Exclude<NoticeCode, "tool">, string> = {
   interruptFailed: "중단하지 못했습니다",
   compactFailed: "문맥을 압축하지 못했습니다",
   idleStopOff: "이 도구의 대화를 다시 열지 못해, 쉬는 대화의 도구를 자동으로 끝내지 않습니다",
+  importUnreadable: "대화 항목 일부를 읽지 못했습니다",
   importCut: "대화가 길어 앞부분은 가져오지 않았습니다",
 };
 /** The notices whose words of the tool follow ours. */
 const WITH_TEXT = new Set<NoticeCode>(["unknownRequest", "turnFailed", "retrying", "compactFailed"]);
 
 export function noticeText(body: Extract<ChatItemBody, { kind: "notice" }>): string {
+  if (body.code === "importUnreadable" && /^\d+$/.test(body.text)) return `대화 항목 ${body.text}개를 읽지 못했습니다`;
   // A code of a later daemon is not in the table.
   const ours = body.code === "tool" ? undefined : (NOTICE[body.code] as string | undefined);
   if (!ours) return body.text || "알림";

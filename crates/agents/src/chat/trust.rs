@@ -427,8 +427,8 @@ impl AgentsService {
     }
 
     /// The variables of a tool that is started for `open.work` while nobody is asked about its
-    /// settings files: they are left out, as after the answer `Without`. `None`: there are such
-    /// files and the tool cannot surely be kept from them, so it must not be started. An answer
+    /// settings files: they are left out. Files may arrive while the tool is running,
+    /// so even an empty folder needs suppression. An answer
     /// of the user is about conversations that are opened there, and does not count.
     pub(super) async fn without_folder(
         &self,
@@ -436,13 +436,10 @@ impl AgentsService {
     ) -> Result<Option<Vec<(&'static str, String)>>> {
         let tool = adapter::tool(open.family);
         let found = self.settings_files(tool, &open).await?.files;
-        let trust = if found.without {
-            FolderSettings::Without
-        } else if found.files.is_empty() && !found.asks {
-            FolderSettings::NotAsked
-        } else {
+        if !found.without {
             return Ok(None);
-        };
+        }
+        let trust = FolderSettings::Without;
         let (work, home) = (open.work.to_owned(), self.paths.home.clone());
         let command = open.command.to_owned();
         let make = move || {

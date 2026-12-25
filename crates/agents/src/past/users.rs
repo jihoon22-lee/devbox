@@ -78,6 +78,19 @@ impl<'a> Talk<'a> {
     }
 }
 
+/// Whether a task says this ID anywhere, which is told far sooner than who has the conversation:
+/// a page asks for twenty, and most of them were never in Devbox.
+pub(crate) fn mentioned(tx: &Transaction<'_>, tool: &str, id: &str) -> rusqlite::Result<bool> {
+    let talk = Talk::new(tool, id);
+    let Some(id) = talk.mark() else {
+        return Ok(true);
+    };
+    tx.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM agents_chats WHERE instr(body,?1)>0) OR EXISTS(SELECT 1 FROM agents_tasks WHERE instr(body,?1)>0)",
+    )?
+    .query_row([id], |row| row.get(0))
+}
+
 /// What a task says about its conversation.
 #[derive(Clone)]
 struct User {

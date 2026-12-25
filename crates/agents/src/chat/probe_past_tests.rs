@@ -2,6 +2,7 @@
 
 use super::probe::{READ, ReadLimits, Shell, read_past};
 use super::probe_tests::{Owned, gone};
+use super::test_fixture::Fixture;
 use devbox_harness::adapter::*;
 use std::{
     path::Path,
@@ -15,6 +16,9 @@ struct Scripted<F>(F);
 impl<F: FnMut(ProbeInput<'_>) -> PastStep + Send> PastReader for Scripted<F> {
     fn step(&mut self, input: ProbeInput<'_>) -> PastStep {
         (self.0)(input)
+    }
+    fn checked(&mut self, _: Vec<PastTalk>, _: Option<String>) -> PastStep {
+        panic!("no folder check requested")
     }
 }
 
@@ -67,7 +71,15 @@ async fn read(owned: &Owned, limits: ReadLimits) -> (Result<PastFound, PastRefus
     let stop = std::future::pending();
     let folder = owned.folder();
     let shell = shell(owned, &folder);
-    let read = read_past(shell, &[], Box::new(reader), limits, stop).await;
+    let read = read_past(
+        &Fixture::new().svc,
+        shell,
+        &[],
+        Box::new(reader),
+        limits,
+        stop,
+    )
+    .await;
     let sizes = sizes.lock().expect("sizes").clone();
     (read, sizes)
 }
@@ -140,7 +152,15 @@ async fn a_daemon_that_stops_ends_the_tool() {
         let _ = stopped.await;
     };
     let folder = owned.folder();
-    let read = read_past(shell(&owned, &folder), &[], Box::new(reader), READ, stopped).await;
+    let read = read_past(
+        &Fixture::new().svc,
+        shell(&owned, &folder),
+        &[],
+        Box::new(reader),
+        READ,
+        stopped,
+    )
+    .await;
     assert_eq!(read, FAILED);
     gone(&owned.read("self"), Duration::from_millis(500)).await;
 
@@ -149,7 +169,21 @@ async fn a_daemon_that_stops_ends_the_tool() {
     let reader = Box::new(Scripted(|_: ProbeInput<'_>| wait()));
     let now = std::future::ready(());
     let folder = owned.folder();
-    let read = read_past(shell(&owned, &folder), &[], reader, READ, now).await;
+    let read = read_past(
+        &Fixture::new().svc,
+        shell(&owned, &folder),
+        &[],
+        reader,
+        READ,
+        now,
+    )
+    .await;
     assert_eq!(read, FAILED);
     assert!(!owned.dir.path().join("started").exists());
+}
+
+#[tokio::test]
+async fn only_standard_output_counts_against_the_history_limit() {
+    let owned = Owned::script("read -r line\nprintf '%05000d' 0 >&2\necho last\n");
+    assert_eq!(read(&owned, limits(5, 5)).await.0, nothing());
 }

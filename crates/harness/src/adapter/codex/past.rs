@@ -5,7 +5,7 @@ use super::items;
 use super::open::initialize_params;
 use super::wire::{self, Envelope, Initialized};
 use super::{CODEX_MIN_VERSION, codex_version};
-use crate::adapter::importing::{is_id, one_line};
+use crate::adapter::importing::{is_id, omissions, one_line};
 use crate::adapter::{
     PastAsk, PastFound, PastItem, PastReader, PastRefusal, PastStep, PastTalk, ProbeInput, older,
 };
@@ -94,8 +94,12 @@ fn short(preview: &str) -> String {
         return line;
     };
     let cut = &line[..end];
-    let word = if next == ' ' { None } else { cut.rfind(' ') };
-    word.map_or(cut, |word| &cut[..word]).to_owned()
+    if next == ' ' {
+        return cut.to_owned();
+    }
+    cut.rsplit_once(' ')
+        .map_or("", |(whole, _)| whole)
+        .to_owned()
 }
 
 fn entry(raw: &RawValue) -> Option<PastItem> {
@@ -120,6 +124,7 @@ pub(super) struct Reading {
     /// The number of the request that waits for its reply.
     request: u64,
     pages: u32,
+    unreadable: usize,
     /// The newest first, as they come.
     items: Vec<PastItem>,
 }
@@ -131,6 +136,7 @@ impl Reading {
             asked: Asked::Initialize,
             request: 0,
             pages: 0,
+            unreadable: 0,
             items: Vec::new(),
         }
     }
@@ -203,25 +209,17 @@ impl Reading {
 
     fn threads(&self, result: &RawValue) -> Result<PastStep, PastRefusal> {
         let page: Page = wire::read(result).ok_or(PastRefusal::Failed)?;
-        let (PastAsk::List { folder, .. } | PastAsk::One { folder, .. }) = &self.ask;
         let threads = page.data.iter().filter_map(|raw| wire::read::<Thread>(raw));
-        let here = threads.filter(|thread| thread.cwd == *folder && is_id(&thread.id));
-        Ok(PastStep::Done(Ok(PastFound::List {
-            talks: here.map(Thread::talk).collect(),
-            next: page.next_cursor,
-        })))
+        let talks = threads.filter(|thread| is_id(&thread.id)).map(Thread::talk);
+        Ok(PastStep::Check(talks.collect(), page.next_cursor))
     }
 
-    /// Whose thread it is, before anything of it is read.
     fn thread(&mut self, result: &RawValue) -> Result<PastStep, PastRefusal> {
         let ThreadReply { thread } = wire::read(result).ok_or(PastRefusal::Failed)?;
-        match &self.ask {
-            PastAsk::One { id, .. } if *id != thread.id => Err(PastRefusal::NotFound),
-            PastAsk::One { folder, .. } if *folder == thread.cwd => {
-                Ok(self.items(thread.talk(), None))
-            }
-            _ => Err(PastRefusal::OtherFolder),
+        if !matches!(&self.ask, PastAsk::One{id,..} if *id == thread.id) {
+            return Err(PastRefusal::NotFound);
         }
+        Ok(PastStep::Check(vec![thread.talk()], None))
     }
 
     fn items(&mut self, talk: PastTalk, cursor: Option<String>) -> PastStep {
@@ -243,14 +241,19 @@ impl Reading {
 
     fn page(&mut self, talk: PastTalk, result: &RawValue) -> Result<PastStep, PastRefusal> {
         let page: Page = wire::read(result).ok_or(PastRefusal::Failed)?;
-        self.items
-            .extend(page.data.iter().filter_map(|raw| entry(raw)));
+        for raw in &page.data {
+            match entry(raw) {
+                Some(item) => self.items.push(item),
+                None => self.unreadable += 1,
+            }
+        }
         self.pages += 1;
         if self.pages < MAX_PAGES && page.next_cursor.is_some() {
             return Ok(self.items(talk, page.next_cursor));
         }
         let mut items = std::mem::take(&mut self.items);
         items.reverse();
+        omissions(&mut items, self.unreadable);
         Ok(PastStep::Done(Ok(PastFound::One {
             talk,
             items,
@@ -260,6 +263,19 @@ impl Reading {
 }
 
 impl PastReader for Reading {
+    fn checked(&mut self, mut talks: Vec<PastTalk>, next: Option<String>) -> PastStep {
+        match &self.ask {
+            PastAsk::List { folder, .. } => {
+                talks.retain(|talk| talk.folder == *folder);
+                PastStep::Done(Ok(PastFound::List { talks, next }))
+            }
+            PastAsk::One { id, folder } => match talks.pop() {
+                Some(talk) if talk.id == *id && talk.folder == *folder => self.items(talk, None),
+                _ => PastStep::Done(Err(PastRefusal::OtherFolder)),
+            },
+        }
+    }
+
     fn step(&mut self, input: ProbeInput<'_>) -> PastStep {
         match input {
             ProbeInput::Started => {

@@ -68,6 +68,18 @@ impl Outside {
         }
     }
 
+    /// Adjust the replies, leaving the scripted tool's own record and folder checks intact.
+    pub fn edit_replies(&self, edits: &str) {
+        let bin = self.chat().daemon.home.path().join("bin");
+        let program = bin.join(self.profile());
+        let original = bin.join("original");
+        std::fs::rename(&program, &original).expect("owned program");
+        let quoted = devbox_core::sh_quote(original.to_str().expect("UTF-8 path"));
+        let edits = devbox_core::sh_quote(edits);
+        let body = format!("#!/bin/sh\n{quoted} \"$@\" | sed -u {edits}\n");
+        devbox_test_support::write_executable(&program, &body);
+    }
+
     /// Every file of the tool, but for what it was given.
     pub fn record(&self) -> BTreeMap<PathBuf, Vec<u8>> {
         let mut files = BTreeMap::new();

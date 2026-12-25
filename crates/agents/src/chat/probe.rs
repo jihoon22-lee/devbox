@@ -45,7 +45,7 @@ const MAX_OUTPUT: usize = 1024 * 1024;
 /// What reading conversations may take. Beyond it nothing of them is taken over.
 pub(super) struct ReadLimits {
     pub(super) time: Duration,
-    /// Of everything the tool writes.
+    /// Standard output, including line feeds. Standard error keeps only its last 4 KiB.
     pub(super) bytes: usize,
     pub(super) line: usize,
 }
@@ -92,6 +92,7 @@ pub(super) async fn run_until(
 
 /// Reads conversations of a tool. What goes wrong here says nothing about them: `Failed`.
 pub(super) async fn read_past(
+    service: &crate::service::AgentsService,
     shell: Shell<'_>,
     arguments: &[String],
     mut reader: Box<dyn PastReader>,
@@ -106,7 +107,7 @@ pub(super) async fn read_past(
     let tool = shell.begin(arguments, output, stop.as_mut()).await;
     let mut tool = tool.ok_or(PastRefusal::Failed)?;
     let read = tokio::select! {
-        read = tool.read(reader.as_mut(), deadline) => read,
+        read = tool.read(service,reader.as_mut(), deadline) => read,
         () = &mut stop => Err(PastRefusal::Failed),
     };
     tool.end().await;
@@ -444,6 +445,7 @@ impl Running {
 
     async fn read(
         &mut self,
+        service: &crate::service::AgentsService,
         reader: &mut dyn PastReader,
         deadline: Instant,
     ) -> Result<PastFound, PastRefusal> {
@@ -457,6 +459,25 @@ impl Running {
             let lines = match step {
                 PastStep::Done(read) => return read,
                 PastStep::Write(lines) => lines,
+                PastStep::Check(mut talks, next) => {
+                    // A page usually has just one folder. Never reuse a check across replies.
+                    let mut checked = std::collections::HashMap::<PathBuf, PathBuf>::new();
+                    for talk in &mut talks {
+                        if let Some(real) = checked.get(&talk.folder) {
+                            talk.folder.clone_from(real);
+                            continue;
+                        }
+                        let path = talk.folder.to_str().unwrap_or_default();
+                        let real = timeout_at(deadline, service.checked_folder(path))
+                            .await
+                            .map_err(|_| PastRefusal::Failed)?
+                            .unwrap_or_default();
+                        checked.insert(std::mem::replace(&mut talk.folder, real.clone()), real);
+                    }
+                    let _place = place_only();
+                    step = reader.checked(talks, next);
+                    continue;
+                }
             };
             let next = async {
                 self.write(lines).await;
@@ -471,7 +492,7 @@ impl Running {
                 None if self.line.over => return Err(PastRefusal::Failed),
                 None => match step_of(reader, ProbeInput::Ended { stderr: "" }) {
                     PastStep::Done(read) => return read,
-                    PastStep::Write(_) => return Err(PastRefusal::Failed),
+                    PastStep::Write(_) | PastStep::Check(..) => return Err(PastRefusal::Failed),
                 },
             };
         }

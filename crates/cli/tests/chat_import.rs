@@ -14,7 +14,7 @@ use support::{
 };
 
 /// The tools that tell which conversations there are.
-const LISTING: [Tool; 3] = [Tool::Codex, Tool::OpenCode, Tool::Antigravity];
+const LISTING: [Tool; 2] = [Tool::Codex, Tool::OpenCode];
 
 /// All that a tool may be asked for while it is read.
 const READING: [&str; 7] = [
@@ -240,7 +240,7 @@ async fn antigravity_is_read_only_after_a_yes() {
     let (mut other, asked) = one.answering("busy");
     let before = one.record();
     let listed = one.candidates().await;
-    assert_eq!(listed["items"][0]["id"], "busy");
+    assert_eq!(listed, json!({"state":"no","reason":"folderSettings"}));
     let asked_already = one.starts();
     // Also of one that was not picked from the list.
     for id in ["busy", "still"] {
@@ -259,19 +259,19 @@ async fn antigravity_is_read_only_after_a_yes() {
     assert_eq!(one.tasks().await, 0);
 
     other.finishes(&asked);
-    for (count, id) in ["busy", "still"].into_iter().enumerate() {
-        let imported = one.imported(id).await;
-        assert_eq!(one.sent("session/load"), count + 1);
-        let items = items_of(&one, &imported["task"]).await;
-        assert_eq!(items[0]["body"]["text"], format!("{id} 물음"));
-        assert_eq!(items.len(), [6, 3][count], "{items:?}");
+    for id in ["busy", "still"] {
+        assert_eq!(
+            refused(&one.client, "agents.import_session", one.import(id)).await,
+            reason("folderSettings")
+        );
     }
+    assert_eq!((one.starts(), one.sent("session/load")), (asked_already, 0));
     assert!(other.runs());
 }
 
 #[tokio::test]
 async fn our_own_running_conversation_is_not_read_again() {
-    for tool in LISTING {
+    for tool in [Tool::Codex, Tool::OpenCode, Tool::Antigravity] {
         let one = Outside::new(tool, &[]).await;
         let id = start(&one.client, one.scripted.request("run: echo 하나")).await;
         state(&one.client, &id, "waiting").await;
@@ -487,15 +487,68 @@ async fn removing_the_link_keeps_the_original() {
             (&leaves["branch"], &leaves["cleanup"]),
             (&Value::Null, &json!(false))
         );
+        let second = one.import("kept");
+        let replay = || {
+            one.client.raw_call(
+                "agents.import_session",
+                second.clone(),
+                Some("second".into()),
+            )
+        };
+        let existing = replay().await.expect("existing");
+        let starts = one.starts();
         let deleted = call(&one.client, "agents.history_delete", json!({"ids":[id]})).await;
         assert_eq!(deleted, json!({"deleted":[id],"kept":[]}), "{tool:?}");
         assert_eq!(one.record(), before, "{tool:?}");
         assert!(one.chat().folder.is_dir());
         let (code, _) = refused(&one.client, "agents.import_session", request).await;
         assert_eq!(code, "agents.task_deleted");
+        assert_eq!(replay().await.expect("cached"), existing);
+        assert_eq!((one.starts(), one.tasks().await), (starts, 0));
         let again = one.imported("kept").await;
         assert_eq!(again["existing"], json!(false), "{tool:?}");
         assert_ne!(again["task"]["id"], id);
         assert_eq!(items_of(&one, &again["task"]).await.len(), 3);
+    }
+}
+
+#[tokio::test]
+async fn a_tool_folder_is_checked_before_reading_items() {
+    for tool in LISTING {
+        let one = Outside::new(tool, &[]).await;
+        let alias = one.chat().daemon.home.path().join("alias");
+        std::os::unix::fs::symlink(&one.chat().folder, &alias).expect("owned link");
+        let linked = talk("linked", "여기");
+        one.edit_replies(&format!(
+            "s|{}|{}|g",
+            one.chat().folder.display(),
+            alias.display()
+        ));
+        let mut gone = talk("gone", "없음");
+        gone["folder"] = json!(alias.join("missing"));
+        one.set_up(&[linked, gone]);
+        let wrong = refused(&one.client, "agents.import_session", one.import("gone")).await;
+        assert_eq!(wrong, reason("otherFolder"));
+        assert_eq!(one.sent("thread/items/list") + one.sent("session/load"), 0);
+        let listed = one.candidates().await;
+        assert_eq!(listed["items"][0]["id"], "linked", "{tool:?}");
+        let imported = one.imported("linked").await;
+        assert_eq!(imported["task"]["workdir"], json!(one.chat().folder));
+    }
+}
+
+#[tokio::test]
+async fn a_preview_token_is_in_neither_title() {
+    let url = format!(
+        "https://example.org/{}?key=ghp_{}",
+        "x".repeat(48),
+        "a1B2".repeat(9)
+    );
+    let past = json!({"id":"url","title":"","items":[{"user":url}]});
+    let one = Outside::new(Tool::Codex, &[past]).await;
+    let list = one.candidates().await;
+    let imported = one.imported("url").await;
+    for title in [&list["items"][0]["title"], &imported["task"]["title"]] {
+        assert!(!title.as_str().expect("title").contains("ghp_"));
     }
 }

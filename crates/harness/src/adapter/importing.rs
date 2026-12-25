@@ -4,7 +4,7 @@
 
 use super::ProbeInput;
 use crate::model::text::{clean, cut_end};
-use crate::model::{ChatItemBody, ItemStatus};
+use crate::model::{ChatItemBody, ItemStatus, NoticeCode, NoticeLevel};
 use std::path::PathBuf;
 
 /// How the conversations of a tool are taken in.
@@ -30,17 +30,21 @@ pub enum PastAsk {
     One { id: String, folder: PathBuf },
 }
 
-/// `folder` in an ask has its links resolved, and the tools keep such a path too. No link is
-/// followed here: a conversation that has its folder by another path is one of another folder.
+/// The runner checks reported folders before the reader compares them or asks for history.
 pub trait PastReader: Send {
     /// `ProbeInput::Files` and `Ran` are never given.
     fn step(&mut self, input: ProbeInput<'_>) -> PastStep;
+
+    /// The same page with real folder paths. An inaccessible path is empty.
+    fn checked(&mut self, talks: Vec<PastTalk>, next: Option<String>) -> PastStep;
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PastStep {
     /// Lines for the tool. None: wait.
     Write(Vec<String>),
+    /// Resolve the folders of a page, or of the one conversation the user chose.
+    Check(Vec<PastTalk>, Option<String>),
     Done(Result<PastFound, PastRefusal>),
 }
 
@@ -107,6 +111,9 @@ pub(super) fn one_line(text: &str) -> String {
 
 /// An item of a history: what goes on there has no end that anybody will tell.
 pub(super) fn over(mut body: ChatItemBody) -> ChatItemBody {
+    if let ChatItemBody::Answer { questions, .. } = &mut body {
+        questions.clear();
+    }
     let goes_on = matches!(
         body,
         ChatItemBody::Command {
@@ -126,4 +133,27 @@ pub(super) fn over(mut body: ChatItemBody) -> ChatItemBody {
         body.end(ItemStatus::Stopped);
     }
     body
+}
+
+/// A broken entry can occur anywhere, independently of a missing prefix.
+pub(super) fn omissions(items: &mut Vec<PastItem>, unreadable: usize) {
+    if unreadable > 0 {
+        items.push(PastItem {
+            turn: None,
+            at_ms: None,
+            body: ChatItemBody::Notice {
+                level: NoticeLevel::Info,
+                code: NoticeCode::ImportUnreadable,
+                text: unreadable.to_string(),
+            },
+        });
+    }
+}
+
+pub(super) fn placeholder(kind: &str) -> &'static str {
+    match kind {
+        "image" | "localImage" => "[그림 생략]",
+        "audio" => "[소리 생략]",
+        _ => "[첨부 생략]",
+    }
 }

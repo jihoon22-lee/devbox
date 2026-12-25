@@ -16,6 +16,7 @@ fn said(at_ms: Option<i64>, text: impl Into<String>) -> PastItem {
         body: ChatItemBody::User {
             text: text.into(),
             instruction: None,
+            images: vec![],
         },
     }
 }
@@ -377,4 +378,40 @@ async fn a_page_names_the_tasks_that_have_its_conversations() {
     // The same ID of another tool.
     let others = of("opencode").await.expect("read");
     assert!(others.iter().all(|one| one.task.is_none()));
+}
+
+#[tokio::test]
+async fn import_uses_the_terminal_name_of_a_stored_conversation() {
+    let home = Home::new();
+    let profile = crate::profile::resolve(&[], "pi").expect("builtin");
+    let mut talk = PastTalk {
+        id: "terminal-name".into(),
+        title: "제목".into(),
+        folder: home.work.clone(),
+        updated_ms: None,
+    };
+    let new = taken(
+        &profile,
+        "pi",
+        &home.work,
+        None,
+        talk.clone(),
+        (vec![], false),
+    )
+    .expect("taken");
+    let saved = home
+        .f
+        .svc
+        .store_import(new, "one".into(), "hash".into())
+        .await
+        .expect("saved");
+    talk.id = json!({"id":"terminal-name","folder":home.work,"file":"/a"}).to_string();
+    let named = home
+        .f
+        .svc
+        .db
+        .read(move |tx| candidates(tx, "pi", vec![talk]))
+        .await
+        .expect("page");
+    assert_eq!(named[0].task.as_ref().expect("known").id, saved.task.id);
 }

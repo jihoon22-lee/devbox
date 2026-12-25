@@ -70,7 +70,10 @@ impl Read {
 
     fn give(&mut self, line: &Value) -> PastStep {
         let line = line.to_string();
-        self.reader.step(ProbeInput::Line(line.as_bytes()))
+        match self.reader.step(ProbeInput::Line(line.as_bytes())) {
+            PastStep::Check(talks, next) => self.reader.checked(talks, next),
+            other => other,
+        }
     }
 
     /// Answers the last request.
@@ -249,6 +252,7 @@ fn user(text: &str) -> ChatItemBody {
     ChatItemBody::User {
         text: text.into(),
         instruction: None,
+        images: vec![],
     }
 }
 
@@ -344,10 +348,7 @@ fn the_replay_of_opencode_is_its_history() {
     let items = one(read.answer(json!({"configOptions": []})));
     let bodies: Vec<_> = items.iter().map(|item| item.body.clone()).collect();
     let expected = [
-        user("첫째"),
-        ChatItemBody::Hidden {
-            name: "image".into(),
-        },
+        user("첫째\n[그림 생략]"),
         ChatItemBody::Thinking {
             text: "생각".into(),
         },
@@ -359,9 +360,9 @@ fn the_replay_of_opencode_is_its_history() {
     assert_eq!(bodies, expected);
     let turns: Vec<_> = items.iter().map(|item| item.turn.as_deref()).collect();
     assert!(turns[0].is_some());
-    assert_eq!(turns[..5], [turns[0]; 5]);
-    assert_eq!(turns[5..], [turns[5]; 2]);
-    assert_ne!(turns[0], turns[5]);
+    assert_eq!(turns[..4], [turns[0]; 4]);
+    assert_eq!(turns[4..], [turns[4]; 2]);
+    assert_ne!(turns[0], turns[4]);
     // It tells no time of them.
     assert!(items.iter().all(|item| item.at_ms.is_none()));
     let methods = ["initialize", "session/list", "session/list", "session/load"];
@@ -492,6 +493,13 @@ fn the_time_of_a_conversation_is_read() {
         ("2026-12-24T04:30:56.925-01:30", Some(HOUR)),
         ("1970-01-01T00:00:00Z", Some(0)),
         ("2024-02-29T00:00:00Z", Some(1_709_164_800_000)),
+        ("2026-02-30T06:00:56Z", None),
+        ("2100-02-29T06:00:56Z", None),
+        ("2026-12-24T25:00:56Z", None),
+        ("2026-12-24T23:60:56Z", None),
+        ("2026-12-24T23:00:60Z", None),
+        ("2026-12-24T06:00:56+24:00", None),
+        ("2026-12-24T06:00:56-01:60", None),
         ("2026-12-24", None),
         ("2026-13-24T06:00:56Z", None),
         ("2026-12-24T06:00:56", None),
@@ -506,4 +514,31 @@ fn the_time_of_a_conversation_is_read() {
         let (talks, _) = talks(read.answer(json!({"sessions": [entry]})));
         assert_eq!(talks[0].updated_ms, expected, "{told}");
     }
+}
+
+#[test]
+fn only_unreadable_history_counts() {
+    let mut read = Read::one(Family::OpenCode);
+    read.loading();
+    read.told(
+        ID,
+        json!({"sessionUpdate":"user_message_chunk","content":{"type":"image"}}),
+    );
+    read.told(ID, json!({"sessionUpdate":"agent_message_chunk"}));
+    read.told(
+        ID,
+        json!({"sessionUpdate":"user_message_chunk","content":{"type":"text"}}),
+    );
+    read.told(ID, json!({"sessionUpdate":"unknown_item"}));
+    read.told("unrelated", json!({"sessionUpdate":"agent_message_chunk"}));
+    read.give(&json!({"method":"unrelated","params":{}}));
+    read.told(
+        ID,
+        json!({"sessionUpdate":"agent_message_chunk","content":words("답")}),
+    );
+    let items = one(read.answer(json!({})));
+    assert_eq!(items[0].body, user("[그림 생략]"));
+    assert_eq!(items[1].body, answer("답"));
+    assert_eq!(items.len(), 3);
+    assert!(matches!(&items[2].body,ChatItemBody::Notice{text,..} if text.contains('3')));
 }

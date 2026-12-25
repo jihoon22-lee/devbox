@@ -3,7 +3,7 @@
 
 use super::wire::{self, Content, Fields, Message, Update};
 use super::{Part, Phase, Session};
-use crate::adapter::importing::over;
+use crate::adapter::importing::{omissions, over, placeholder};
 use crate::adapter::{Event, Open, PastItem, Step, TurnBy, TurnEnd};
 use crate::model::ChatItemBody;
 use crate::model::text::clean;
@@ -15,6 +15,7 @@ pub(super) struct Retold {
     /// The message of the user that opened the turn, when the tool names it.
     message: Option<String>,
     items: Vec<PastItem>,
+    unreadable: usize,
     /// Where each key of the session is in `items`.
     places: HashMap<String, usize>,
 }
@@ -32,64 +33,89 @@ impl Retold {
             session,
             message: None,
             items: Vec::new(),
+            unreadable: 0,
             places: HashMap::new(),
         }
     }
 
     /// What `line` says before the reply. What the tool asks meanwhile stays without an answer:
     /// nothing here can speak for the user.
-    pub(super) fn told(&mut self, message: Message, line: &[u8]) {
+    pub(super) fn told(&mut self, message: Option<Message>, line: &[u8]) {
         match message {
-            Message::Update { session, update } if self.is_ours(session.as_deref()) => {
+            Some(Message::Update {
+                session: Some(id),
+                mut update,
+            }) => {
+                if id != self.session.state.conversation {
+                    return;
+                }
+                if let Update::Chunk { content, .. } = &mut update {
+                    match shown(content) {
+                        Some(text) => *content = Content::Text(text),
+                        None => {
+                            self.unreadable += 1;
+                            return;
+                        }
+                    }
+                }
                 self.take(|session, step| session.update(step, update));
             }
-            // A live conversation has nothing to do with what the user said: there it is Devbox.
-            Message::Other => {
-                if let Some(said) = Said::read(line)
-                    && self.is_ours(Some(&said.session))
-                {
-                    self.user(said);
-                }
-            }
+            // The live reader skips user messages. Here they belong to the history.
+            Some(Message::Other) => self.other(line),
+            None | Some(Message::Update { session: None, .. }) => self.unreadable += 1,
             _ => {}
         }
     }
 
-    fn is_ours(&self, session: Option<&str>) -> bool {
-        session == Some(self.session.state.conversation.as_str())
+    fn other(&mut self, line: &[u8]) {
+        let Ok(fields) = serde_json::from_slice::<Fields>(line) else {
+            return;
+        };
+        if wire::field::<String>(&fields, "method").as_deref() != Some("session/update") {
+            return;
+        }
+        let params: Fields = wire::field(&fields, "params").unwrap_or_default();
+        if let Some(id) = wire::field::<String>(&params, "sessionId") {
+            if id != self.session.state.conversation {
+                return;
+            }
+            if let Some(said) = Said::read(&params) {
+                self.user(said);
+                return;
+            }
+        }
+        self.unreadable += 1;
     }
 
     fn user(&mut self, said: Said) {
-        if said.message.is_none() || said.message != self.message {
+        let text = clean(&said.text);
+        if said.message.is_some() && said.message == self.message {
+            if let Some(PastItem {
+                body: ChatItemBody::User { text: before, .. },
+                ..
+            }) = self.items.last_mut()
+            {
+                if !before.is_empty() && !text.is_empty() {
+                    before.push('\n');
+                }
+                before.push_str(&text);
+                return;
+            }
+        } else {
             self.take(|session, step| {
                 session.end_turn(step, TurnEnd::Interrupted);
                 session.begin_as(step, TurnBy::User, false);
             });
-            self.message.clone_from(&said.message);
+            self.message = said.message;
         }
-        match said.content {
-            Content::Text(text) => {
-                let text = clean(&text);
-                // An instruction may have been pictures alone.
-                if !text.trim().is_empty() {
-                    let body = ChatItemBody::User {
-                        text,
-                        instruction: None,
-                    };
-                    self.take(|session, step| {
-                        session.item(step, false, body);
-                    });
-                }
-            }
-            content @ Content::Other(_) => {
-                let update = Update::Chunk {
-                    voice: super::turn::Voice::Answer,
-                    message: None,
-                    content,
-                };
-                self.take(|session, step| session.update(step, update));
-            }
-        }
+        let body = ChatItemBody::User {
+            text,
+            instruction: None,
+            images: vec![],
+        };
+        self.take(|session, step| {
+            session.item(step, false, body);
+        });
     }
 
     /// Takes over what one step says of the items.
@@ -132,33 +158,36 @@ impl Retold {
             body: over(item.body),
             ..item
         });
-        items.collect()
+        let mut items = items.collect();
+        omissions(&mut items, self.unreadable);
+        items
     }
 }
 
 /// A `user_message_chunk`. Both tools tell the words of one message in one line, and each of its
 /// files in another.
 struct Said {
-    session: String,
     message: Option<String>,
-    content: Content,
+    text: String,
 }
 
 impl Said {
-    fn read(line: &[u8]) -> Option<Self> {
-        let fields: Fields = serde_json::from_slice(line).ok()?;
-        if wire::field::<String>(&fields, "method")? != "session/update" {
-            return None;
-        }
-        let params: Fields = wire::field(&fields, "params")?;
-        let update: Fields = wire::field(&params, "update")?;
+    fn read(params: &Fields) -> Option<Self> {
+        let update: Fields = wire::field(params, "update")?;
         if wire::field::<String>(&update, "sessionUpdate")? != "user_message_chunk" {
             return None;
         }
         Some(Self {
-            session: wire::field(&params, "sessionId")?,
             message: wire::field(&update, "messageId"),
-            content: Content::read(&update)?,
+            text: shown(&mut Content::read(&update)?)?,
         })
+    }
+}
+
+fn shown(content: &mut Content) -> Option<String> {
+    match content {
+        Content::Text(text) => Some(std::mem::take(text)),
+        Content::Other(kind) if kind.is_empty() => None,
+        Content::Other(kind) => Some(placeholder(kind).into()),
     }
 }

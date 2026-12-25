@@ -4,7 +4,7 @@ use super::requests::shown_changes;
 use super::wire::{self, ToolCall};
 use super::{OpenItem, Session};
 use crate::adapter::diff::whole;
-use crate::adapter::importing::over;
+use crate::adapter::importing::{over, placeholder};
 use crate::adapter::{Event, ItemUpdate, Step};
 use crate::model::text::{Cleaner, clean, patch, short_id, visible};
 use crate::model::{
@@ -187,12 +187,24 @@ pub(super) fn past(raw: &RawValue) -> Option<ChatItemBody> {
     let head: wire::ItemHead = wire::read(raw)?;
     if head.kind == "userMessage" {
         let said: wire::UserMessage = wire::read(raw)?;
+        let parts = said
+            .content
+            .iter()
+            .map(|part| match part.kind.as_str() {
+                "text" | "" => part.text.as_deref(),
+                kind => Some(placeholder(kind)),
+            })
+            .collect::<Option<Vec<_>>>()?;
+        if parts.is_empty() {
+            return None;
+        }
         return Some(ChatItemBody::User {
-            text: clean(&texts(&said.content)),
+            text: clean(&parts.join("\n")),
             instruction: None,
+            images: vec![],
         });
     }
-    let (body, _) = body(&head.kind, raw, true)?;
+    let (body, _) = body(&head.kind, raw, head.kind != "commandExecution")?;
     Some(over(body))
 }
 

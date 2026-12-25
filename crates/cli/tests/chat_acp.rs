@@ -264,6 +264,12 @@ async fn locked_by(tool: Acp, command: &str, files: &[&str]) -> Value {
     let client = acp.chat.daemon.client().await;
     let mut request = acp.request("");
     request["profile"] = json!("other");
+    if command.starts_with("OPENCODE_") {
+        let (code, _) = refused(&client, "agents.start", request).await;
+        assert_eq!(code, "agents.chat_unsupported");
+        assert!(acp.starts().is_empty());
+        return json!("refused");
+    }
     let id = if files.is_empty() {
         start(&client, request).await
     } else {
@@ -300,13 +306,13 @@ async fn what_locks_the_permission_is_told() {
             OPENCODE,
             "OPENCODE_DISABLE_PROJECT_CONFIG=0 opencode",
             &[],
-            json!("command"),
+            json!("refused"),
         ),
         (
             OPENCODE,
             "OPENCODE_CONFIG_CONTENT='{}' opencode",
             &[],
-            json!("command"),
+            json!("refused"),
         ),
         (OPENCODE, "opencode", &["opencode.json"], json!("folder")),
     ];

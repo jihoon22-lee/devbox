@@ -48,6 +48,7 @@ test("a notice without words of the tool ends at ours, and an unknown code is th
   const notice = (code: string, text: string) =>
     noticeText({ kind: "notice", level: "info", code: code as NoticeCode, text });
   expect(notice("turnFailed", "")).toBe("답변을 끝내지 못했습니다");
+  expect(notice("importUnreadable", "3")).toBe("대화 항목 3개를 읽지 못했습니다");
   expect(notice("tool", "")).toBe("알림");
   expect(notice("later", "새 알림")).toBe("새 알림");
   expect(notice("later", "")).toBe("알림");

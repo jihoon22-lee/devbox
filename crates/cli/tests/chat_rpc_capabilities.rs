@@ -189,9 +189,9 @@ async fn a_command_that_leans_on_the_folder_is_refused_before_a_start() {
         if tool == OMP {
             assert_eq!(answer, json!({"state":"terminal","message":said}));
         } else {
-            assert_eq!(answer["state"], "ready", "{answer}");
+            assert_eq!(answer["state"], "failed", "{answer}");
         }
-        assert_eq!(rpc.starts().len(), usize::from(tool != OMP));
+        assert!(rpc.starts().is_empty());
     }
 }
 

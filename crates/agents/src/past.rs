@@ -5,7 +5,7 @@
 mod take_over_tests;
 mod users;
 
-pub(crate) use users::{cli_id, free, holder, last_user};
+pub(crate) use users::{cli_id, free, holder, last_user, mentioned};
 
 use crate::{
     chat::{

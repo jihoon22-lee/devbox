@@ -208,6 +208,8 @@ pub enum NoticeCode {
     IdleStopOff,
     /// Only the end of a conversation that was made outside Devbox was taken over.
     ImportCut,
+    /// The text holds the number of unreadable entries in the imported history.
+    ImportUnreadable,
 }
 
 impl ChatItemBody {

@@ -10,8 +10,9 @@ use support::{
     chat::*,
     claude::Claude,
     codex::Codex,
-    outside::import,
+    outside::{Outside, import},
     rpc::{OMP, PI, RpcChat},
+    scripted::Tool,
 };
 
 /// Hands on a few variables and loses the rest, as `sudo` does.
@@ -83,12 +84,16 @@ async fn a_folder_whose_settings_cannot_be_left_out_is_not_read() {
         let log = acp.chat.log();
         assert!(!log.contains(tool.file), "{log}");
 
-        // It is these files alone: without them the same commands read the conversation.
+        // A checkout may add them while the tool is listing conversations.
         std::fs::remove_file(folder.join(tool.file)).expect("owned file");
         for (at, command) in commands.iter().enumerate() {
             let ask = asked(&format!("p{at}"), &acp.chat);
             let listed = call(&client, "agents.import_candidates", ask).await;
-            assert_eq!(listed["items"][0]["id"], "one", "{command} {listed}");
+            assert_eq!(listed, no, "{command}");
+            let take = one(&format!("p{at}"), &acp.chat);
+            let (_, detail) = refused(&client, "agents.import_session", take).await;
+            assert_eq!(detail, json!({"reason":"folderSettings"}));
+            assert!(acp.starts().is_empty());
         }
     }
 }
@@ -123,11 +128,7 @@ async fn opencode_leaves_out_the_settings_of_the_folder() {
 #[tokio::test]
 async fn codex_opens_nothing_in_the_folder() {
     let mut codex = Codex::new();
-    codex.chat.fake(
-        "loses",
-        "#!/bin/sh\nexec env -i HOME=\"$HOME\" PATH=\"$PATH\" CODEX_HOME=\"$CODEX_HOME\" \"$@\"\n",
-    );
-    let config = profiles("codex", &["loses codex"]);
+    let config = profiles("codex", &["codex --sandbox read-only"]);
     codex.chat.daemon.write_config(&config);
     let folder = codex.chat.folder.clone();
     let talk = json!({"id":"one","title":"하나","folder":folder,"items":[{"user":"물음"}]});
@@ -222,4 +223,83 @@ async fn the_other_tools_are_not_started() {
     let (_, detail) = refused(&client, "agents.import_session", request).await;
     assert_eq!(detail, json!({"reason":"changes"}));
     assert_eq!(goose.starts(), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn a_profile_action_is_never_run_for_a_conversation() {
+    let mut acp = AcpChat::new(OPENCODE);
+    let config = profiles(
+        "opencode",
+        &["opencode run", "opencode hello", "opencode --unknown"],
+    );
+    acp.chat.daemon.write_config(&config);
+    acp.chat.daemon.launch();
+    let client = acp.chat.daemon.client().await;
+    for profile in ["p0", "p1", "p2"] {
+        let listed = call(
+            &client,
+            "agents.import_candidates",
+            asked(profile, &acp.chat),
+        )
+        .await;
+        let take = client
+            .raw_call("agents.import_session", one(profile, &acp.chat), None)
+            .await;
+        let support = call(&client, "agents.capabilities", json!({"profile":profile})).await;
+        let mut start = acp.request("");
+        start["profile"] = json!(profile);
+        let started = client.raw_call("agents.start", start, None).await;
+        assert!(acp.starts().is_empty(), "{profile}");
+        assert_eq!(listed, json!({"state":"no","reason":"failed"}));
+        assert!(take.is_err() && started.is_err());
+        assert_eq!(support["state"], "failed");
+    }
+}
+
+#[tokio::test]
+async fn two_windows_load_only_once_and_ignore_late_settings() {
+    let acp = AcpChat::launched(OPENCODE, json!({}));
+    let folder = &acp.chat.folder;
+    let talk = json!({"id":"one","title":"하나","folder":folder,"items":[{"user":"물음"}]});
+    acp.set_up(json!({"past":[talk],"delays":{"session/list":0.5}}));
+    let left = acp.chat.daemon.client().await;
+    let right = acp.chat.daemon.client().await;
+    let second = async {
+        until("listing", || !acp.got("session/list").is_empty()).await;
+        write(folder, OPENCODE.file);
+        call(&right, "agents.import_session", one("opencode", &acp.chat)).await
+    };
+    let (a, b) = tokio::join!(
+        call(&left, "agents.import_session", one("opencode", &acp.chat)),
+        second
+    );
+    assert_eq!(a["task"], b["task"]);
+    assert_ne!(a["existing"], b["existing"]);
+    assert_eq!(acp.got("session/load").len(), 1);
+    assert_eq!(acp.starts().len(), 1);
+    assert_eq!(
+        acp.starts()[0]["opencode"]["OPENCODE_DISABLE_PROJECT_CONFIG"],
+        "1"
+    );
+}
+
+#[tokio::test]
+async fn saved_commands_and_answers_have_no_unconfirmed_end_or_questions() {
+    let talk = json!({"id":"one","title":"하나","items":[
+        {"command":"first"},{"command":"second"},{"command":"third"},{"answer":"answer"}
+    ]});
+    let one = Outside::new(Tool::Codex, &[talk]).await;
+    one.edit_replies(r#"s/"status": "completed"/"status": "unknown"/1;s/"status": "completed"/"unused": "completed"/1;s/"text": "answer"/"text": "answer", "questions": [{"title":"why"}]/"#);
+    let imported = one.imported("one").await;
+    let saved = items(&one.client, imported["task"]["id"].as_str().expect("id")).await;
+    assert_eq!(saved.len(), 4);
+    for (i, status) in ["done", "stopped", "stopped"].iter().enumerate() {
+        assert_eq!(saved[i]["body"]["status"], *status);
+    }
+    assert_eq!(saved[3]["body"]["text"], "answer");
+    assert!(
+        saved[3]["body"]["questions"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    );
 }

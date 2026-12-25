@@ -31,6 +31,8 @@ pub struct AgentRuntime {
     pub lookups: Arc<crate::command_path::LookupCache>,
     pub conversations: crate::ConversationSettings,
 }
+type ImportLocks = Mutex<HashMap<(String, String), std::sync::Weak<Mutex<()>>>>;
+
 pub struct AgentsService {
     pub(crate) db: Db,
     pub(crate) hub: Arc<Hub>,
@@ -41,6 +43,7 @@ pub struct AgentsService {
     pub(crate) devbox_bin: String,
     pub(crate) use_scope: bool,
     pub(crate) reservations: Mutex<()>,
+    imports: ImportLocks,
     pub(crate) actions: Mutex<()>,
     /// One completed teardown awaiting a fresh, matching discard confirmation.
     pub(crate) discard_retry: Mutex<Option<[u8; 32]>>,
@@ -99,6 +102,28 @@ pub(crate) enum CodexTurnEnd {
     Ready(Box<crate::watch::Snapshot>),
 }
 impl AgentsService {
+    pub(crate) async fn lock_import(
+        &self,
+        tool: &str,
+        id: &str,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        let key = (
+            tool.to_owned(),
+            crate::past::cli_id(tool, id).unwrap_or_else(|| id.to_owned()),
+        );
+        let lock = {
+            let mut imports = self.imports.lock().await;
+            imports.retain(|_, lock| lock.strong_count() > 0);
+            let entry = imports.entry(key).or_default();
+            entry.upgrade().unwrap_or_else(|| {
+                let lock = Arc::new(Mutex::new(()));
+                *entry = Arc::downgrade(&lock);
+                lock
+            })
+        };
+        lock.lock_owned().await
+    }
+
     pub fn new(
         db: Db,
         hub: Arc<Hub>,
@@ -118,6 +143,7 @@ impl AgentsService {
             devbox_bin: runtime.devbox_bin,
             use_scope: runtime.use_scope,
             reservations: Mutex::new(()),
+            imports: Default::default(),
             actions: Mutex::new(()),
             discard_retry: Default::default(),
             cleanup_after_close: runtime.cleanup_after_close,

@@ -153,15 +153,16 @@ async fn an_old_signed_out_or_broken_claude_says_so() {
         ),
         ("claude", json!({"startError":gone}), broken),
         // It ended without its version, which its program tells.
-        ("claude", before.clone(), old("2.1.200")),
-        // What another program tells, or what is not too old, would be a wrong reason.
-        ("wrapped", before, old("")),
+        ("claude", before, old("2.1.200")),
         ("claude", json!({"startError":unknown}), old("")),
     ];
     for (profile, setup, expected) in cases {
         claude.set_up(setup.clone());
         assert_eq!(ask_again(&client, profile).await, expected, "{setup}");
     }
+    let starts = claude.starts();
+    assert_eq!(ask_again(&client, "wrapped").await["state"], "failed");
+    assert_eq!(claude.starts(), starts);
     let log = claude.chat.log();
     assert!(log.contains("asked a tool what it can do"), "{log}");
     assert!(

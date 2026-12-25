@@ -11,7 +11,7 @@ use crate::{
     create::new_id,
     events::changed,
     model::{AgentMode, AgentTask, AgentsError, TaskLocation},
-    past::{TaskRef, holder, last_user},
+    past::{TaskRef, holder, last_user, mentioned},
     profile::{ToolProfile, chat_family},
     reserve::tool_name,
     service::{AgentsService, Result, now_ms},
@@ -97,8 +97,7 @@ pub enum ImportRefusal {
     NotFound,
     /// It was held in another folder than the one asked for.
     OtherFolder,
-    /// The folder has settings files of the tool, which can run programs, and the tool or the
-    /// profile's command does not let them be left out. The tool was not started.
+    /// The tool or profile cannot reliably exclude folder settings, even if none are present.
     FolderSettings,
     SignIn,
     Failed,
@@ -217,26 +216,13 @@ fn known_task(tx: &Transaction<'_>, tool: &str, id: &str) -> rusqlite::Result<Op
     }
 }
 
-/// Whether a task says this ID anywhere, which is told far sooner than who has the conversation:
-/// a page asks for twenty, and most of them were never in Devbox.
-fn mentioned(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<bool> {
-    // JSON writes these two otherwise.
-    if id.contains(['"', '\\']) {
-        return Ok(true);
-    }
-    tx.prepare_cached(
-        "SELECT EXISTS(SELECT 1 FROM agents_chats WHERE instr(body,?1)>0) OR EXISTS(SELECT 1 FROM agents_tasks WHERE instr(body,?1)>0)",
-    )?
-    .query_row([id], |row| row.get(0))
-}
-
 fn candidates(
     tx: &Transaction<'_>,
     tool: &str,
     talks: Vec<PastTalk>,
 ) -> rusqlite::Result<Vec<ImportCandidate>> {
     let candidate = |talk: PastTalk| {
-        let task = if mentioned(tx, &talk.id)? {
+        let task = if mentioned(tx, tool, &talk.id)? {
             known(tx, tool, &talk.id)?
         } else {
             None
@@ -359,8 +345,38 @@ impl AgentsService {
             }
             Importing::ById | Importing::List { .. } => {}
         }
-        let folder = self.checked_folder(&p.folder).await?;
         let tool = tool_name(family, &profile.id);
+        let guard = self.lock_import(&tool, &p.conversation).await;
+        let service = self.clone();
+        // The reader and commit outlive a cancelled waiter. Keep the lock with them.
+        self.background
+            .spawn(async move {
+                let _guard = guard;
+                service
+                    .take_conversation(p, profile, family, tool, hash)
+                    .await
+            })
+            .await
+            .map_err(|_| Fail::Internal("read a conversation".into()))?
+    }
+
+    async fn take_conversation(
+        self: &Arc<Self>,
+        p: ImportSession,
+        profile: ToolProfile,
+        family: Family,
+        tool: String,
+        hash: String,
+    ) -> Result<ImportedSession> {
+        // The first window may have finished the same request while this one waited.
+        if let Some(task) = self.requested(&p.request_id, &hash).await? {
+            return Ok(ImportedSession {
+                task,
+                existing: false,
+            });
+        }
+        let importing = adapter::tool(family).importing();
+        let folder = self.checked_folder(&p.folder).await?;
         // Before anything is asked: a conversation that Devbox has open is not read behind its back.
         let (of, id) = (tool.clone(), p.conversation.clone());
         let known = self.db.read(move |tx| known_task(tx, &of, &id)).await;

@@ -56,8 +56,13 @@ impl Read {
     }
 
     fn give(&mut self, line: &Value) -> PastStep {
-        self.reader
+        match self
+            .reader
             .step(ProbeInput::Line(line.to_string().as_bytes()))
+        {
+            PastStep::Check(talks, next) => self.reader.checked(talks, next),
+            other => other,
+        }
     }
 
     /// Answers the last request.
@@ -139,7 +144,7 @@ fn the_list_is_of_the_folder_and_newest_first() {
     assert_eq!(talks[1].title, ["낱말"; 27].join(" "));
     assert_eq!(talks[2].title, "first line");
     assert_eq!(talks[3].title, "see");
-    assert_eq!(talks[4].title, "y".repeat(80));
+    assert!(talks[4].title.is_empty());
 }
 
 #[test]
@@ -203,8 +208,9 @@ fn a_thread_is_read_from_its_end_and_told_from_its_start() {
     let user = |text: &str| ChatItemBody::User {
         text: text.into(),
         instruction: None,
+        images: vec![],
     };
-    assert_eq!(items[0].body, user("첫째"));
+    assert_eq!(items[0].body, user("첫째\n[그림 생략]"));
     assert_eq!(items[3].body, user("둘째"));
     let status = |at: usize| match &items[at].body {
         ChatItemBody::Command { status, .. } => *status,
@@ -299,4 +305,84 @@ fn what_codex_refuses_or_leaves_out_is_told_apart() {
     read.begun();
     let step = read.reader.step(ProbeInput::Ended { stderr: "gone" });
     assert_eq!(refusal(step), PastRefusal::Failed);
+}
+
+#[test]
+fn a_preview_never_ends_in_part_of_a_token() {
+    let url = format!(
+        "https://example.org/{}?key=ghp_{}",
+        "x".repeat(48),
+        "a1B2".repeat(9)
+    );
+    let t = thread(ID, FOLDER, Value::Null, &url);
+    let mut list = Read::list(None);
+    list.begun();
+    let (talks, _) = talks(list.answer(json!({"data":[t]})));
+    assert!(talks[0].title.is_empty());
+    let mut read = Read::one();
+    read.begun();
+    let step = read.answer(json!({"thread":t}));
+    read.wrote(step);
+    let PastStep::Done(Ok(PastFound::One { talk, .. })) = read.answer(json!({"data":[]})) else {
+        panic!()
+    };
+    assert!(talk.title.is_empty());
+}
+
+fn history(data: Vec<Value>) -> Vec<PastItem> {
+    let mut read = Read::one();
+    read.begun();
+    let step = read.answer(json!({"thread":thread(ID,FOLDER,Value::Null,"")}));
+    read.wrote(step);
+    let PastStep::Done(Ok(PastFound::One { items, cut, .. })) = read.answer(json!({"data":data}))
+    else {
+        panic!()
+    };
+    assert!(!cut);
+    items
+}
+
+#[test]
+fn missing_entries_and_an_image_alone_are_visible() {
+    let picture =
+        json!({"type":"userMessage","id":"u","content":[{"type":"image","url":"hidden"}]});
+    let items = history(vec![
+        entry("t", 3, said("a", "답")),
+        json!({}),
+        entry("t", 2, json!({})),
+        entry("t", 1, picture),
+    ]);
+    assert!(matches!(&items[0].body, ChatItemBody::User{text,..} if text=="[그림 생략]"));
+    assert_eq!(items.len(), 3);
+    assert!(matches!(&items[2].body,ChatItemBody::Notice{text,..} if text.contains('2')));
+}
+
+#[test]
+fn a_command_needs_an_end_and_an_answer_keeps_no_questions() {
+    let mut data = vec![entry(
+        "t",
+        4,
+        json!({"type":"agentMessage","id":"a","text":"답","questions":[{"title":"why"}]}),
+    )];
+    for state in [json!("completed"), json!("future"), Value::Null] {
+        data.push(entry(
+            "t",
+            1,
+            json!({"type":"commandExecution","id":"c","command":"ls","status":state}),
+        ));
+    }
+    let items = history(data);
+    for (i, want) in [ItemStatus::Stopped, ItemStatus::Stopped, ItemStatus::Done]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(
+            matches!(&items[i].body,ChatItemBody::Command{status,..} if *status==want),
+            "{:?}",
+            items[i]
+        );
+    }
+    assert!(
+        matches!(&items[3].body,ChatItemBody::Answer{text,questions} if text=="답" && questions.is_empty())
+    );
 }

@@ -2,9 +2,10 @@
 //! registered it, as a program with arguments that no shell reads.
 
 use crate::{
-    command_path::{ResolvedCommand, tool_path},
+    command_path::{ResolvedCommand, plain_words, program_of, tool_path},
     plan::sh_quote,
     profile::ToolProfile,
+    reserve::program_name,
 };
 use devbox_harness::{
     adapter::{Family, rpc::overrides},
@@ -110,4 +111,55 @@ pub(super) fn prepare_probe(
     line.remove = REDIRECTS;
     line.tool = parsed.probe_prefix(&removed, private)?.into();
     Some(private || omitted || options)
+}
+
+/// Appended protocol arguments must reach the tool, never a subcommand or a prompt.
+/// Accept only known options, consuming exactly the values they take.
+pub(super) fn direct(family: Family, command: &str) -> bool {
+    use Family::*;
+    if matches!(family, Synthetic | Registered) {
+        return true;
+    }
+    let Some(program) = program_of(command) else {
+        return false;
+    };
+    if program.rsplit('/').next() != Some(program_name(family).as_str())
+        || command.contains(['*', '?'])
+    {
+        return false;
+    }
+    let Some(words) = plain_words(command) else {
+        return false;
+    };
+    if words[0] != program {
+        return false;
+    }
+    let mut args = words.iter().skip(1).map(String::as_str);
+    while let Some(word) = args.next() {
+        let (name, inline) = word
+            .split_once('=')
+            .map_or((word, None), |(name, value)| (name, Some(value)));
+        match (family, name) {
+            (Codex, "--no-alt-screen" | "--no-daemon")
+            | (Claude | Pi | Omp, "--verbose")
+            | (
+                Antigravity,
+                "--sandbox" | "--dangerously-skip-permissions" | "--disable-telemetry",
+            ) if inline.is_none() => {}
+            (Codex, "--model" | "--sandbox" | "--ask-for-approval")
+            | (OpenCode, "--log-level")
+            | (Claude, "--model" | "--permission-mode" | "--effort")
+            | (Antigravity, "--mode" | "--model" | "--effort")
+            | (Pi | Omp, "--mode" | "--model") => {
+                if inline
+                    .or_else(|| args.next())
+                    .is_none_or(|value| value.is_empty() || value.starts_with('-'))
+                {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
 }

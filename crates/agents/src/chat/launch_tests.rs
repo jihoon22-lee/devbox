@@ -376,3 +376,23 @@ async fn a_new_generation_forgets_how_the_last_one_was_opened() {
         .await;
     assert_eq!(opened, (FolderSettings::Use, 1, None));
 }
+
+#[test]
+fn capabilities_and_import_refuse_actions_and_free_words() {
+    for (family, command) in [
+        (Family::OpenCode, "opencode run"),
+        (Family::OpenCode, "opencode 'do something'"),
+        (Family::OpenCode, "opencode --unknown"),
+        (Family::Codex, "codex exec"),
+        (Family::Codex, "codex --model model prompt"),
+        (Family::Codex, "codex --model"),
+        (Family::Codex, "codex --"),
+        (Family::Codex, "other codex"),
+        (Family::Claude, "claude -p"),
+        (Family::Antigravity, "agy --prompt=x"),
+        (Family::Pi, "pi prompt"),
+        (Family::Omp, "omp run"),
+    ] {
+        assert!(unusable(family, command).is_some(), "{command}");
+    }
+}
