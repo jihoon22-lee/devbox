@@ -189,13 +189,13 @@ devbox 화면을 처음 쓰는 사람을 위한 안내다. 설치와 첫 실행�
 
 먼저 두 가지를 한다.
 
-- **백업이 있는지 본다.** `~/.local/share/devbox/prod/backups/devbox-pre-<버전>.db`이고, `<버전>`은 1.0.5 다음에 처음 실행한 판의 번호다(1.1.0이면 `devbox-pre-1.1.0.db`). 이 파일이 없으면 1.0.5로 돌아갈 수 없다. 백업은 하나만 두어서, 더 새 판이 데이터베이스를 또 바꾸면 지워진다. 그때 남는 다른 번호의 백업은 1.0.5가 열지 못한다.
+- **백업이 있는지 본다.** `~/.local/share/devbox/prod/backups/devbox-pre-<버전>.db`이고, `<버전>`은 1.0.5 다음에 처음 실행한 판의 번호다(1.1.0이면 `devbox-pre-1.1.0.db`). 이 파일이 없으면 1.0.5로 돌아갈 수 없다. 더 새 판이 데이터베이스를 또 바꾸면 이 백업은 지워진다. 같은 번호로 다시 백업할 때 보관한 `devbox-earlier-…` 파일은 다른 PC나 더 이른 시점의 것일 수 있으므로 이 절차에서 쓰지 않는다. 그때 남는 다른 번호의 백업은 1.0.5가 열지 못한다.
 - **Devbox에서 터미널·서비스·실행 중인 작업을 끝낸다.** 백업 뒤에 시작한 것은 계속 돌면서 포트를 쓰는데 1.0.5의 화면에는 나오지 않는다.
 
 1. 트레이 메뉴의 [종료]로 Devbox를 끝내고 WSL에서 `systemctl --user stop devbox@prod.socket devbox@prod.service`를 실행한다. 이렇게 멈춰도 WSL이 다시 시작하면 새 판의 데몬이 저절로 켜지므로, 1.0.5가 연결될 때까지 이 WSL 창을 열어 둔다.
 2. 남은 에이전트 도구를 `systemctl --user stop 'devbox-prod-agent-*.scope'`로 끝낸다. 터미널로 하던 작업의 도구와, 도구가 띄운 개발 서버도 함께 끝난다.
 3. `~/.local/share/devbox/prod`의 `devbox.db`와, 있으면 `devbox.db-wal`·`devbox.db-shm`을 다른 폴더로 옮긴다. `-wal`이 남으면 되돌린 파일에 업데이트한 뒤의 기록이 다시 들어가 1.0.5가 열지 못하거나 파일이 깨질 수 있다. 새 판에서 한 대화와 기록은 옮긴 파일에 있다. Devbox는 옮긴 파일을 지우지 않으니 필요 없으면 직접 지운다.
-4. 백업 파일을 `~/.local/share/devbox/prod/devbox.db`로 옮긴다. **복사하지 않는다.** 백업이 제자리에 남아 있으면 같은 판으로 다시 업데이트할 때 새로 만들지 않아서, 다음에 또 돌아오면 그 사이 1.0.5에서 한 일이 없다. 옮기면 업데이트할 때 새 백업이 저절로 생긴다.
+4. 백업 파일을 `~/.local/share/devbox/prod/devbox.db`로 옮긴다. 다시 업데이트할 때 그 사이에 한 일이 담긴 백업이 새로 생긴다.
 5. 1.0.5 설치 파일을 실행하고 앱을 연다.
 
 `config.toml`에 `[conversations]`가 있으면 1.0.5는 모르는 영역이라고 알리고 무시한다.
@@ -330,7 +330,7 @@ devbox 화면을 처음 쓰는 사람을 위한 안내다. 설치와 첫 실행�
 1. 새 PC에 옛 PC와 같은 판이나 더 새 판을 설치하고 한 번 연다. 더 옛 판은 이 파일을 열지 못할 수 있다.
 2. 옛 PC에서 비밀을 쓰면 설정 → 비밀의 [복구 문자열 보기]로 복구 문자열을 안전한 곳에 적어 둔다. 터미널·서비스·실행 중인 작업과 에이전트를 끝낸다.
 3. 두 PC 모두에서 트레이 메뉴의 [종료]로 Devbox를 끝내고 WSL에서 `systemctl --user stop devbox@prod.socket devbox@prod.service`를 실행한다. WSL이 다시 시작하면 데몬도 다시 켜지므로 5번이 끝날 때까지 두 PC의 이 WSL 창을 열어 둔다.
-4. 새 PC의 `~/.local/share/devbox/prod`에서 `devbox.db`와, 있으면 `devbox.db-wal`·`devbox.db-shm`을 다른 폴더로 옮긴다.
+4. 새 PC의 `~/.local/share/devbox/prod`에서 `devbox.db`와, 있으면 `devbox.db-wal`·`devbox.db-shm`을 다른 폴더로 옮긴다. 새 PC에 있던 `backups` 폴더도 숨김 파일 `.devbox-backup`을 포함해 통째로 함께 옮긴다.
 5. 옛 PC의 같은 폴더에 있는 `devbox.db`와, 있으면 `devbox.db-wal`·`devbox.db-shm`을 모두 새 PC의 그 폴더에 넣는다.
 6. 새 PC에서 앱을 열고 아래 셋을 확인한다.
 

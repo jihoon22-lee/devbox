@@ -112,9 +112,8 @@ async fn the_moved_backup_is_1_0_5_again_and_the_next_update_makes_a_new_one() {
     assert_eq!(number(&aside, personal), 1);
 }
 
-/// Why it is moved and not copied.
 #[tokio::test]
-async fn a_backup_left_in_its_place_is_not_made_again() {
+async fn a_backup_left_in_its_place_is_refreshed() {
     let it = Install::load().await;
     it.run_new();
     it.put_aside(&["db", "db-wal", "db-shm"]);
@@ -123,7 +122,7 @@ async fn a_backup_left_in_its_place_is_not_made_again() {
     it.write(LATER);
     it.run_new();
     assert_ne!(it.records.rows(), it.before);
-    assert_eq!(it.records.rows_of(&it.backup()), it.before);
+    assert_eq!(it.records.rows_of(&it.backup()), it.records.rows());
 }
 
 /// Why the log moves with the database. It is there after a daemon that did not end in order, and

@@ -129,7 +129,7 @@ accept 채널의 실행 파일은 `~/.local/share/devbox-accept/bin/devbox`이�
 - 설정: `config.toml`을 여러 PC에서 함께 쓰려면 파일을 복사하거나 `~/.config/devbox` 폴더를 Git으로 관리한다. 심볼릭 링크는 쓰지 않는다. `config.toml`이 링크면 앱에서 비밀 값과 활동 기록 규칙을 저장하지 못하고, `~/.config/devbox`나 그 위 폴더가 링크면 WSL 쪽 설정이 실패한다([설정 파일 안내](docs/config.md)). 폴더를 Git으로 관리하면 PC별 설정 `config.local.toml`, 동시 쓰기 잠금 `.config.toml.lock`(지우지 않는다), devbox가 만드는 `prod/` 같은 하위 폴더를 ignore에 넣는다.
 - 노트: vault(기본 `~/notes`)는 Git으로 관리한다.
 - `~/.local/share/devbox/prod/devbox.db`(비밀 값·활동 기록 등)는 PC별 데이터다. 새 PC로 옮기면 개인 작업·서비스·예약도 함께 옮겨지고, 폴더 위치가 다르면 실행 폴더를 다시 골라야 한다. 데몬이 켜진 채로 복사하면 기록이 없어지거나 파일이 깨질 수 있으니 [사용 안내](docs/guide.md#다른-pc로-옮기기)의 순서대로 옮긴다.
-- 백업으로 되돌릴 때는 `devbox-pre-1.1.0.db`를 복사하지 말고 옮긴다. 남아 있으면 다시 업데이트할 때 새 백업을 만들지 않는다. 먼저 앱을 종료하고 `systemctl --user stop devbox@prod.socket devbox@prod.service`로 데몬을 멈춘 뒤, 지금의 `devbox.db`, `devbox.db-wal`, `devbox.db-shm`을 함께 다른 폴더로 옮긴다. `-wal`이 남으면 되돌린 파일에 업데이트한 뒤의 기록이 다시 들어간다. 백업의 위치와 전체 순서는 [사용 안내](docs/guide.md#105로-돌아가기)에 있다.
+- 백업으로 되돌릴 때는 `devbox-pre-1.1.0.db`를 옮긴다. 다시 업데이트하면 백업도 새로 만든다. 먼저 앱을 종료하고 `systemctl --user stop devbox@prod.socket devbox@prod.service`로 데몬을 멈춘 뒤, 지금의 `devbox.db`, `devbox.db-wal`, `devbox.db-shm`을 함께 다른 폴더로 옮긴다. `-wal`이 남으면 되돌린 파일에 업데이트한 뒤의 기록이 다시 들어간다. 백업의 위치와 전체 순서는 [사용 안내](docs/guide.md#105로-돌아가기)에 있다.
 
 ## 앱 업데이트
 

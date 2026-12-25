@@ -144,3 +144,39 @@ fn a_file_of_the_same_name_that_devbox_did_not_make_is_still_refused() {
         b"somebody else's"
     );
 }
+
+#[test]
+fn work_after_publication_before_first_commit_is_backed_up() {
+    let root = tempfile::tempdir().expect("fixture");
+    let db = root.path().join("db");
+    let backups = root.path().join("backups");
+    drop(Db::open(&db, &backups, "1", &[V1]).expect("old"));
+    let broken = Migration {
+        sql: "INVALID SQL",
+        ..V2
+    };
+    assert!(Db::open(&db, &backups, "2", &[V1, broken]).is_err());
+    let old = Db::open(&db, &backups, "1", &[V1]).expect("old again");
+    drop(old);
+    Connection::open(&db).expect("db").execute_batch("INSERT INTO t_items VALUES('later'); UPDATE core_meta SET value=value+1 WHERE key='rev';").expect("work");
+    drop(Db::open(&db, &backups, "2", &[V1, V2]).expect("upgrade"));
+    assert_eq!(items(&backups.join("devbox-pre-2.db")), ["later"]);
+    assert_eq!(names(&backups).len(), 3);
+}
+
+#[test]
+fn another_source_with_the_same_batch_and_revision_has_its_own_backup() {
+    let root = tempfile::tempdir().expect("fixture");
+    let backups = root.path().join("backups");
+    for name in ["one", "two"] {
+        let db = root.path().join(name);
+        drop(Db::open(&db, &backups, "1", &[V1]).expect("old"));
+        Connection::open(&db)
+            .expect("db")
+            .execute("INSERT INTO t_items VALUES(?)", [name])
+            .expect("work");
+        drop(Db::open(&db, &backups, "2", &[V1, V2]).expect("upgrade"));
+        assert_eq!(items(&backups.join("devbox-pre-2.db")), [name]);
+    }
+    assert_eq!(names(&backups).len(), 3);
+}

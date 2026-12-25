@@ -98,10 +98,14 @@ fn sync_directory(dir: &Path) -> Result<(), CoreError> {
 fn sync_directory(_: &Path) -> Result<(), CoreError> {
     Ok(())
 }
+mod receipt;
+use receipt::Source;
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Receipt {
     name: String,
     batch: Vec<(String, u32)>,
+    #[serde(default)]
+    source: Option<Source>,
 }
 /// A stop right after the link leaves `name` without its receipt. The staged receipt
 /// and the staged copy that is the very same file prove Devbox made it; a file of that
@@ -168,7 +172,7 @@ fn backup(
     dir: &Path,
     version: &str,
     migrations: &[Migration],
-) -> Result<(), CoreError> {
+) -> Result<i64, CoreError> {
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let temporary = dir.join(format!(
         ".devbox-backup-{}-{}.tmp",
@@ -183,7 +187,7 @@ fn backup_at(
     version: &str,
     migrations: &[Migration],
     temporary: &Path,
-) -> Result<(), CoreError> {
+) -> Result<i64, CoreError> {
     if std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err(invalid("backups directory must not be a symlink"));
     }
@@ -226,8 +230,14 @@ fn backup_at(
         discard_publication(dir, &name)?;
     }
     let owned_target = previous.as_ref().is_some_and(|r| r.name == name) && target.is_file();
-    if owned_target && previous.as_ref().is_some_and(|r| r.batch == batch) {
-        return Ok(());
+    let source = Source::read(conn)?;
+    let prior_source = previous.as_ref().and_then(|r| r.source.as_ref());
+    if owned_target
+        && previous.as_ref().is_some_and(|r| r.batch == batch)
+        && let Some(prior) = prior_source
+        && source.resumes(conn, prior)?
+    {
+        return Ok(prior.ticket);
     }
     if !owned_target && std::fs::symlink_metadata(&target).is_ok() {
         return Err(invalid(
@@ -267,6 +277,7 @@ fn backup_at(
             let bytes = serde_json::to_vec(&Receipt {
                 name: name.clone(),
                 batch,
+                source: Some(source),
             })
             .map_err(|_| std::io::Error::other("serialize backup receipt"))?;
             std::io::Write::write_all(&mut file, &bytes)?;
@@ -279,6 +290,7 @@ fn backup_at(
         }
         let publish: Result<(), CoreError> = (|| {
             if owned_target {
+                source.archive(&target, dir)?;
                 std::fs::rename(temporary, &target)
                     .map_err(crate::io_err("replace owned backup"))?;
             } else {
@@ -296,11 +308,13 @@ fn backup_at(
         }
         publish?;
         sync_directory(dir)?;
-        if let Some(prior) = previous {
+        if let Some(prior) = previous
+            && prior.source.is_some_and(|old| old.id == source.id)
+        {
             remove_previous(dir, &prior.name, &name)?;
         }
         sync_directory(dir)?;
-        Ok(())
+        Ok(source.ticket)
     })();
     if !unproven {
         let _ = std::fs::remove_file(temporary);
@@ -387,13 +401,17 @@ impl Db {
                 todo.push(m);
             }
         }
-        if existed && !todo.is_empty() {
-            backup(&conn, backups_dir, app_version, migrations)?;
-        }
-        for m in todo {
+        let ticket = (existed && !todo.is_empty())
+            .then(|| backup(&conn, backups_dir, app_version, migrations))
+            .transpose()?;
+        let count = todo.len();
+        for (index, m) in todo.into_iter().enumerate() {
             let tx = conn.transaction()?;
             tx.execute_batch(m.sql)?;
             tx.execute("INSERT INTO schema_versions(domain,version) VALUES (?1,?2) ON CONFLICT(domain) DO UPDATE SET version=excluded.version", rusqlite::params![m.domain,m.version])?;
+            if let Some(ticket) = ticket {
+                receipt::mark(&tx, ticket, index + 1 == count)?;
+            }
             tx.commit()?;
         }
         let rev = Arc::new(AtomicU64::new(revision(&conn)?));
