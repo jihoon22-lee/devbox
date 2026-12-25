@@ -13,6 +13,7 @@ import { QueueList } from "./QueueList";
 import { AnsweringContext } from "./RequestCard";
 import { RequestedLine } from "./RequestedLine";
 import { RequestLine } from "./RequestLine";
+import { Spoken } from "./Spoken";
 import { StatusLine } from "./StatusLine";
 import { StillRunning } from "./StillRunning";
 import { showFocused } from "./showFocused";
@@ -56,44 +57,46 @@ export function ChatTab({
   };
   return (
     <div className={s.chat} data-chat={task.id} onKeyDown={leaveList}>
-      <ListProvider>
-        <ToComposerContext.Provider value={toComposer}>
-          {/* Whatever stands here gives way: the writing box under it is always in view. */}
-          <div className={s.upper}>
-            <ChatHeader feed={feed} task={task} popout={popout} />
-            <RequestedLine feed={feed} />
-            <OpenedContext.Provider value={openedOf(task.id)}>
-              <AnsweringContext.Provider value={answering}>
-                <ChatList key={task.id} feed={feed} task={task} popout={popout} />
-              </AnsweringContext.Provider>
-            </OpenedContext.Provider>
-            <div className={s.foot}>
-              {/* A low pane scrolls these together: the outer box gives way, the inner one is as high as may be. */}
-              <div className={s.between}>
-                <div onFocus={showFocused}>
-                  {/* A closed task answers anything with `bad_state`. */}
-                  {!closed && (
-                    <OpenedContext.Provider value={openedOf(task.id)}>
-                      <StillRunning feed={feed} tool={toolLabel(profiles, task.profile)} />
-                    </OpenedContext.Provider>
-                  )}
-                  <StatusLine task={task} feed={feed} popout={popout} />
-                  {!closed && <QueueList task={task} feed={feed} />}
+      <Spoken>
+        <ListProvider>
+          <ToComposerContext.Provider value={toComposer}>
+            {/* Whatever stands here gives way: the writing box under it is always in view. */}
+            <div className={s.upper}>
+              <ChatHeader feed={feed} task={task} popout={popout} />
+              <RequestedLine feed={feed} />
+              <OpenedContext.Provider value={openedOf(task.id)}>
+                <AnsweringContext.Provider value={answering}>
+                  <ChatList key={task.id} feed={feed} task={task} popout={popout} />
+                </AnsweringContext.Provider>
+              </OpenedContext.Provider>
+              <div className={s.foot}>
+                {/* A low pane scrolls these together: the outer box gives way, the inner one is as high as may be. */}
+                <div className={s.between}>
+                  <div onFocus={showFocused}>
+                    {/* A closed task answers anything with `bad_state`. */}
+                    {!closed && (
+                      <OpenedContext.Provider value={openedOf(task.id)}>
+                        <StillRunning feed={feed} tool={toolLabel(profiles, task.profile)} />
+                      </OpenedContext.Provider>
+                    )}
+                    <StatusLine task={task} feed={feed} popout={popout} />
+                    {!closed && <QueueList task={task} feed={feed} />}
+                  </div>
                 </div>
+                {!closed && <RequestLine task={task} feed={feed} />}
               </div>
-              {!closed && <RequestLine task={task} feed={feed} />}
             </div>
-          </div>
-          {!closed && (
-            <Composer
-              task={task}
-              feed={feed}
-              focusRequest={focusRequest === undefined && !composed ? undefined : (focusRequest ?? 0) + composed}
-              popout={popout}
-            />
-          )}
-        </ToComposerContext.Provider>
-      </ListProvider>
+            {!closed && (
+              <Composer
+                task={task}
+                feed={feed}
+                focusRequest={focusRequest === undefined && !composed ? undefined : (focusRequest ?? 0) + composed}
+                popout={popout}
+              />
+            )}
+          </ToComposerContext.Provider>
+        </ListProvider>
+      </Spoken>
       <Announcer feed={feed} title={task.title} />
     </div>
   );
