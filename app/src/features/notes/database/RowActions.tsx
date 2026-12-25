@@ -75,10 +75,27 @@ export function RowActions({ loaded, blocked, loading, reload, more, select }: P
   const onMade = async (row: RowMade, title: string, here: () => boolean) => {
     const pending = { row, title, here, attached: !!dialog?.attached, view: answer?.view ?? null };
     const fresh = active.current ? await reload() : null;
-    if (!fresh || !active.current || !here()) announce(pending);
+    if (!fresh || !active.current) announce(pending);
     else setPending(pending);
   };
-  const props = dialog && { database: dialog.database, onClose: () => open(undefined), onMade };
+  const refresh = async () => {
+    if (!dialog) return false;
+    const next = (await reload())?.answer;
+    if (
+      !next?.definition ||
+      next.problem ||
+      next.path !== dialog.database.path ||
+      next.id !== dialog.database.id ||
+      next.definition.id !== dialog.database.id
+    )
+      return false;
+    const { fields, fieldsRev } = next.definition;
+    open((current) =>
+      current === dialog ? { ...current, fields, database: { ...current.database, fieldsRev } } : current,
+    );
+    return true;
+  };
+  const props = dialog && { refresh, database: dialog.database, onClose: () => open(undefined), onMade };
   return (
     <>
       <Button size="sm" aria-disabled={locked} onClick={() => start(false)}>

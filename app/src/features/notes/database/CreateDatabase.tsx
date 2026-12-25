@@ -43,7 +43,7 @@ function Folder({ value, locked, choose }: { value: string; locked: boolean; cho
 }
 type Props = { onClose(): void; onOpened?(): void } & (
   | { folder: string; insert?: never; name?: never }
-  | { folder?: never; name: string; insert(id: string): boolean }
+  | { folder?: never; name: string; insert(id: string): boolean | (() => void) }
 );
 
 export function CreateDatabase(props: Props) {
@@ -54,6 +54,7 @@ export function CreateDatabase(props: Props) {
   const [looking, look] = useState(false);
   const checking = useRef(false);
   const opened = useRef<string>(undefined);
+  const enter = useRef<() => void>(undefined);
   const action = useCreation<DatabaseCreated>(
     ({ path }, here) => {
       const front = here();
@@ -76,11 +77,13 @@ export function CreateDatabase(props: Props) {
   const problem = titleProblem(name);
   const locked = action.locked || looking;
   const blocked = locked || action.offline || !!problem || !validId(id) || !!taken;
-  const verify = async () => {
-    const answer = await lookup(client.call("notes.database_view", { at: { by: "id", id }, view: null, cursor: null }));
+  const verify = async (wanted = id) => {
+    const answer = await lookup(
+      client.call("notes.database_view", { at: { by: "id", id: wanted }, view: null, cursor: null }),
+    );
     if (!answer) return null;
-    if (answer.id !== id) throw new RpcError("internal");
-    return { id, path: answer.path };
+    if (answer.id !== wanted) throw new RpcError("internal");
+    return { id: wanted, path: answer.path };
   };
   const submit = async () => {
     if (blocked || checking.current || action.composing.current) return;
@@ -95,9 +98,25 @@ export function CreateDatabase(props: Props) {
     try {
       const answer = await verify();
       if (!action.alive.current) return;
-      if (answer) offer({ path: answer.path, free: nextId(id) });
-      else if (!props.insert(id)) action.tell("그 자리에 넣을 수 없습니다. 창을 닫고 다시 해 주세요.");
-      else props.onClose();
+      if (answer) {
+        const used = new Set([id]);
+        for (let number = 2; action.alive.current; number++) {
+          const free = nextId(id, number);
+          if (used.has(free)) continue;
+          if (!(await verify(free))) {
+            if (action.alive.current) offer({ path: answer.path, free });
+            break;
+          }
+          used.add(free);
+        }
+      } else {
+        const inserted = props.insert(id);
+        if (!inserted) action.tell("그 자리에 넣을 수 없습니다. 창을 닫고 다시 해 주세요.");
+        else {
+          if (typeof inserted === "function") enter.current = inserted;
+          props.onClose();
+        }
+      }
     } catch (error) {
       action.tell(failure(error));
     } finally {
@@ -117,7 +136,11 @@ export function CreateDatabase(props: Props) {
         if (!open && !action.composing.current) props.onClose();
       }}
       onCloseAutoFocus={(event) => {
-        if (opened.current) {
+        if (enter.current) {
+          event.preventDefault();
+          enter.current();
+          enter.current = undefined;
+        } else if (opened.current) {
           event.preventDefault();
           requestFocus(targetKey(noteTarget(opened.current)));
         }

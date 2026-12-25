@@ -44,7 +44,7 @@ test("a slash follows earlier edits and one undo restores the slash and the surr
   const { view, spot } = opened();
   try {
     view.dispatch({ changes: { from: 0, insert: "더 " } });
-    expect(insertDatabase(view, spot, "ops")).toBe(true);
+    expect(insertDatabase(view, spot, "ops")).toBeTypeOf("function");
     expect(view.state.doc.toString()).toBe(
       "더 " + line + "```devbox-db\n" + defaultDefinition("ops").trimEnd() + "\n```\n",
     );
@@ -66,6 +66,27 @@ test.each([
     const before = view.state.doc;
     expect(insertDatabase(view, spot, "ops")).toBe(false);
     expect(view.state.doc).toBe(before);
+  } finally {
+    view.destroy();
+  }
+});
+
+test.each(["  ", "\t"])("trailing whitespace %j still leaves an Escape line and one undo", async (spaces) => {
+  const { view, spot } = opened();
+  try {
+    view.dispatch({ changes: { from: view.state.doc.length, insert: spaces } });
+    const original = view.state.doc.toString();
+    const enter = insertDatabase(view, spot, "ops");
+    if (!enter) throw new Error("missing focus handoff");
+    enter();
+    await Promise.resolve();
+    expect(view.state.doc.toString().endsWith("\n```" + spaces + "\n")).toBe(true);
+    const node = view.contentDOM.querySelector<HTMLElement>(".cm-note-database")!;
+    expect(node.contains(document.activeElement)).toBe(true);
+    node.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(view.state.selection.main.head).toBe(view.state.doc.length);
+    expect(undo(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe(original);
   } finally {
     view.destroy();
   }

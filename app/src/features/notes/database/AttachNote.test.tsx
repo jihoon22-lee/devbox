@@ -3,8 +3,9 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RpcError } from "../../../rpc/client";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { watchInput } from "../../../workbench/input";
-import { NotesWire } from "../test-wire";
+import { databasePage, NotesWire } from "../test-wire";
 import { AttachNote } from "./AttachNote";
+import { DatabaseBlock } from "./DatabaseBlock";
 
 const method = "notes.row_attach";
 const database = { path: "ops.md", id: "ops", fieldsRev: "a" };
@@ -28,7 +29,7 @@ beforeEach(() => {
   });
 });
 afterEach(cleanup);
-async function show(total = 1) {
+async function show(total = 1, multi = false) {
   render(
     <RpcProvider client={wire.client}>
       <AttachNote
@@ -36,7 +37,14 @@ async function show(total = 1) {
         total={total}
         onClose={() => {}}
         onMade={added}
-        fields={[{ key: "status", name: "상태", type: "status", options: [{ value: "doing", name: "진행 중" }] }]}
+        fields={[
+          {
+            key: "status",
+            name: "상태",
+            type: multi ? "multi" : "status",
+            options: [{ value: "doing", name: "진행 중" }],
+          },
+        ]}
         groups={[
           {
             count: 1,
@@ -143,4 +151,111 @@ test("a definitive refusal retries one free ID and a late reply does not claim f
   } finally {
     stop();
   }
+});
+
+test("a restarted daemon scans before confirming a single attachment by path", async () => {
+  wire.handlers[method] = () => wire.close();
+  wire.handlers["notes.row"] = () => {
+    if (wire.requests("notes.row").length === 1) throw new RpcError("notes.scanning");
+    return { database: "ops", row: made };
+  };
+  const button = await show();
+  fireEvent.click(button);
+  await waitFor(() => expect(wire.client.state).not.toBe("ready"));
+  expect(wire.requests("notes.row")).toHaveLength(0);
+  await act(async () => wire.connect());
+  await waitFor(() => expect(wire.requests("notes.row")).toHaveLength(1));
+  fireEvent.click(button);
+  act(() => wire.emit("notes.changed", { rev: "2", paths: [], databases: true }));
+  await waitFor(() => expect(added).toHaveBeenCalledOnce());
+  expect(wire.requests(method)).toHaveLength(1);
+  expect(wire.requests("notes.row")).toEqual([1, 2].map(() => ({ at: { by: "path", path: made.path } })));
+});
+test("every snapshot moves focus to review and rejects a repeated Enter and second click", async () => {
+  wire.handlers[method] = () => {
+    const count = wire.requests(method).length;
+    if (count <= 2) throw new RpcError("notes.row_has_values", { values: [count === 1 ? first : second] });
+    return made;
+  };
+  let submit = await show();
+  for (const n of [1, 2]) {
+    submit.focus();
+    fireEvent.click(submit, { detail: 1 });
+    const review = await screen.findByText(n === 1 ? /상태 · doing/ : /확인 필요/);
+    const next = screen.getByRole("button", { name: "그대로 추가" });
+    expect.soft(review.closest("[tabindex]")).toHaveFocus();
+    expect.soft(next).not.toBe(submit);
+    fireEvent.keyDown(next, { key: "Enter", repeat: true });
+    fireEvent.click(next, { detail: 2 });
+    await act(async () => {});
+    expect(wire.requests(method)).toHaveLength(n);
+    submit = next;
+  }
+  fireEvent.click(submit, { detail: 1 });
+  await waitFor(() => expect(added).toHaveBeenCalledOnce());
+  expect(wire.requests(method).map((p) => p.seen)).toEqual([[], [first], [second]]);
+});
+
+test("reviewing a new definition retains the search but clears old attachment consent", async () => {
+  let rev = "a";
+  wire.handlers["notes.database_view"] = () => {
+    const data = databasePage("ops.md", "all");
+    data.definition!.fieldsRev = rev;
+    data.definition!.fields = [
+      {
+        key: "status",
+        type: "status",
+        name: rev === "a" ? "상태" : "새 상태",
+        options: [{ name: "진행 중", value: "doing" }],
+      },
+    ];
+    return data;
+  };
+  wire.handlers[method] = () => {
+    const count = wire.requests(method).length;
+    if (count === 2) throw new RpcError("notes.state_changed", { what: "definition", current: null });
+    if (count < 4) throw new RpcError("notes.row_has_values", { values: [first] });
+    return made;
+  };
+  render(
+    <RpcProvider client={wire.client}>
+      <DatabaseBlock path="ops.md" text={() => ""} onOpen={vi.fn()} onSource={vi.fn()} />
+    </RpcProvider>,
+  );
+  const trigger = await screen.findByRole("button", { name: "기존 노트 추가…" });
+  await waitFor(() => expect(trigger).toHaveAttribute("aria-disabled", "false"));
+  fireEvent.click(trigger);
+  const query = await screen.findByRole("textbox", { name: "노트 찾기" });
+  fireEvent.change(query, { target: { value: "점검" } });
+  const item = await screen.findByRole("button", { name: /old.md/ });
+  await waitFor(() => expect(item).toHaveAttribute("aria-disabled", "false"));
+  fireEvent.click(item);
+  const press = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }));
+  await press("추가");
+  await press("그대로 추가");
+  await screen.findByText(/새 정의를 확인한 뒤/);
+  rev = "b";
+  await press("새 정의 확인");
+  await waitFor(() => expect(screen.queryByText(/상태 · doing/)).toBeNull());
+  expect(query).toHaveValue("점검");
+  await press("추가");
+  await screen.findByText(/새 상태 · doing/);
+  await press("그대로 추가");
+  await waitFor(() => expect(wire.requests(method)).toHaveLength(4));
+  expect(wire.requests(method).map((p) => p.seen)).toEqual([[], [first], [], [first]]);
+  expect(wire.requests(method).map((p) => (p.database as { fieldsRev: string }).fieldsRev)).toEqual([
+    "a",
+    "a",
+    "b",
+    "b",
+  ]);
+});
+test("a valid multi value displays each name once before the length limit", async () => {
+  const value = Array(600).fill("doing");
+  wire.handlers[method] = () => {
+    throw new RpcError("notes.row_has_values", { values: [{ key: "status", raw: "[doing, …]", value }] });
+  };
+  fireEvent.click(await show(1, true));
+  const label = await screen.findByText(/상태 · \[doing/);
+  expect(label.textContent).toBe("상태 · [doing, …] · 진행 중");
 });

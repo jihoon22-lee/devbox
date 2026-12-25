@@ -34,6 +34,7 @@ export function collision(error: RpcError) {
 export function useCreation<T>(
   done: (result: T, here: () => boolean) => Promise<void> | void,
   refused: (error: RpcError) => void,
+  rowCreation = false,
 ) {
   const { client, state } = useRpcSession();
   const [busy, wait] = useState(false);
@@ -57,6 +58,27 @@ export function useCreation<T>(
       alive.current = false;
     };
   }, []);
+  const [needsReview, requireReview] = useState(false);
+  async function review(refresh: () => Promise<boolean>) {
+    if (sending.current || state !== "ready" || !needsReview) return false;
+    sending.current = true;
+    wait(true);
+    try {
+      if (await refresh()) {
+        requireReview(false);
+        tell("새 정의를 읽었습니다. 값을 확인하고 다시 시도해 주세요.");
+        return true;
+      }
+      tell("같은 데이터베이스의 새 정의를 읽지 못했습니다.");
+      return false;
+    } catch (error) {
+      tell(failure(error));
+      return false;
+    } finally {
+      sending.current = false;
+      wait(false);
+    }
+  }
   const run = async (send?: () => Promise<T>, verify = pending.current) => {
     if (!verify || sending.current || state !== "ready" || !!send === !!pending.current) return;
     const stayed = startedHere();
@@ -69,7 +91,7 @@ export function useCreation<T>(
     tell("");
     try {
       let result = send ? await once(client, send, check) : await checkOnce(client, check);
-      if ("refused" in result && lost.current && collision(result.refused)) {
+      if (rowCreation && "refused" in result && lost.current && collision(result.refused)) {
         const previous = result;
         result = await checkOnce(client, check);
         if ("absent" in result) result = previous;
@@ -81,8 +103,15 @@ export function useCreation<T>(
       } else if ("unsure" in result) {
         pending.current = verify;
         tell(unsureText);
-      } else if ("refused" in result) refused(result.refused);
-      else tell("만들지 못했습니다.");
+      } else if ("refused" in result) {
+        const error = result.refused;
+        if (
+          error.code === "notes.state_changed" &&
+          (error.detail as { what?: string } | undefined)?.what === "definition"
+        )
+          requireReview(true);
+        refused(error);
+      } else tell("만들지 못했습니다.");
     } finally {
       sending.current = false;
       wait(false);
@@ -96,6 +125,8 @@ export function useCreation<T>(
     busy,
     offline: state !== "ready",
     locked: busy || unsure,
+    needsReview,
+    review,
     unsure,
     lost,
     run,

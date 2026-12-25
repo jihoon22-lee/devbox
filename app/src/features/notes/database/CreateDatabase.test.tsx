@@ -141,3 +141,88 @@ test("composition Enter does not submit or discard the name", async () => {
   await waitFor(() => expect(close).toHaveBeenCalledOnce());
   expect(wire.requests(method)).toHaveLength(1);
 });
+
+test("a later refused ID never opens its owner after an earlier lost answer", async () => {
+  wire.handlers[method] = () => {
+    if (wire.requests(method).length === 1) throw new RpcError("internal");
+    throw new RpcError("notes.id_taken", { path: "other.md", free: "other-2" });
+  };
+  wire.handlers["notes.database_view"] = ({ at }) => {
+    if ((at as { id: string }).id === "ops") throw new RpcError("notes.not_found");
+    return { path: "other.md", id: "other" };
+  };
+  const { name, id, submit } = await show();
+  change(name, "점검");
+  change(id, "ops");
+  fireEvent.click(submit);
+  await screen.findByText("만들지 못했습니다.");
+  change(id, "other");
+  fireEvent.click(submit);
+  await screen.findByText(/이미 쓰는 ID입니다: other.md/);
+  expect(open.openTarget).not.toHaveBeenCalled();
+  expect(name).toHaveValue("점검");
+  expect(id).toHaveValue("other");
+  expect(wire.requests("notes.database_view")).toHaveLength(1);
+});
+test("a restarted daemon scans before confirming one created database", async () => {
+  wire.handlers[method] = () => wire.close();
+  wire.handlers["notes.database_view"] = () => {
+    if (wire.requests("notes.database_view").length === 1) throw new RpcError("notes.scanning");
+    return made;
+  };
+  const { name, id, submit } = await show();
+  change(name, "점검");
+  change(id, "ops");
+  fireEvent.click(submit);
+  await waitFor(() => expect(wire.client.state).not.toBe("ready"));
+  expect(wire.requests("notes.database_view")).toHaveLength(0);
+  await act(async () => wire.connect());
+  await waitFor(() => expect(wire.requests("notes.database_view")).toHaveLength(1));
+  fireEvent.click(submit);
+  act(() => wire.emit("notes.changed", { rev: "2", paths: [], databases: true }));
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(open.openTarget).toHaveBeenCalledOnce();
+  expect(wire.requests(method)).toHaveLength(1);
+  expect(wire.requests("notes.database_view")).toEqual(
+    [1, 2].map(() => ({ at: { by: "id", id: "ops" }, view: null, cursor: null })),
+  );
+});
+test("the final slash checks an advancing suffix even when the ID already fills 64 characters", async () => {
+  const base = "a".repeat(62),
+    insert = vi.fn(() => true);
+  const { id, submit } = await show(insert);
+  change(id, base + "-2");
+  wire.handlers["notes.database_view"] = ({ at }) => {
+    const { id } = at as { id: string };
+    if (id === base + "-4") throw new RpcError("notes.not_found");
+    return { path: "other.md", id };
+  };
+  fireEvent.click(submit);
+  fireEvent.click(await screen.findByRole("button", { name: "‘" + base + "-4’ 쓰기" }));
+  fireEvent.click(submit);
+  await waitFor(() => expect(insert).toHaveBeenCalledWith(base + "-4"));
+  expect(wire.requests("notes.database_view").map((p) => p.at)).toEqual(
+    [2, 3, 4, 4].map((n) => ({ by: "id", id: base + "-" + n })),
+  );
+});
+
+test("the slash transfers focus once, after the dialog releases it", async () => {
+  wire.handlers["notes.database_view"] = () => {
+    throw new RpcError("notes.not_found");
+  };
+  const focus = vi.fn(() => {
+    expect(document.querySelector("[data-dialog-content]")).toBeNull();
+  });
+  const view = render(
+    <RpcProvider client={wire.client}>
+      <CreateDatabase name="점검" insert={() => focus} onClose={close} />
+    </RpcProvider>,
+  );
+  const submit = await screen.findByRole("button", { name: "넣기" });
+  await waitFor(() => expect(submit).toHaveAttribute("aria-disabled", "false"));
+  fireEvent.click(submit);
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(focus).not.toHaveBeenCalled();
+  view.unmount();
+  await waitFor(() => expect(focus).toHaveBeenCalledOnce());
+});

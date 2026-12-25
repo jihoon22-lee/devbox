@@ -16,7 +16,7 @@ import type { SyntaxNode } from "../markdown/language";
 import { enterAt } from "./blocks";
 import { textStart } from "./caret";
 import { bodyStart, front } from "./front";
-import { bubble, field, handlers, keys, later, noteHost, on } from "./guard";
+import { bubble, field, handlers, keys, later, noteHost, on, soon } from "./guard";
 import { enterTable } from "./table/keys";
 
 interface Menu {
@@ -223,11 +223,16 @@ export function insertDatabase(view: EditorView, original: Spot, id: string) {
     scrollIntoView: true,
   });
   if (!change.docChanged) return false;
-  later(view, () => {
-    if (view.dom.isConnected && view.state.doc === change.newDoc && quiet(view)) enterAt(view, start, true);
-  });
+  // Radix still owns focus until its close autofocus event. Enter only after it releases the dialog.
+  const enter = () =>
+    soon(view, () => {
+      if (!view.dom.isConnected || view.state.doc !== change.newDoc || !quiet(view)) return;
+      const active = document.activeElement;
+      if (active && active !== document.body && !view.dom.contains(active)) return;
+      if (view.state.selection.main.head === start) enterAt(view, start, true);
+    });
   view.dispatch(change);
-  return true;
+  return enter;
 }
 
 /** Puts in the block that is chosen. While a syllable is open that is ended first. */

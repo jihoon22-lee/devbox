@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { RpcError } from "../../../rpc/client";
 import type { Field, NoteHit, RowMade, SeenValue } from "../../../rpc/gen/rpc";
 import { useRpcQuery } from "../../../rpc/query";
@@ -16,8 +16,8 @@ import type { LoadedGroup } from "./useDatabase";
 function label(field: Field | undefined, { value }: SeenValue) {
   const bad = "확인 필요";
   if (!field || value === null) return bad;
-  const items = Array.isArray(value) ? value : [value];
-  if (items.reduce((n, v) => n + Array.from(v).length, 0) > 1000) return bad;
+  const items = Array.isArray(value) ? [...new Set(value)] : [value];
+  if (field.type !== "multi" && items.reduce((n, v) => n + Array.from(v).length, 0) > 1000) return bad;
   if (field.type === "multi" || field.type === "select" || field.type === "status") {
     if (field.type !== "multi" && Array.isArray(value)) return bad;
     const names = items.map((item) => field.options?.find((o) => o.value === item)?.name);
@@ -41,7 +41,7 @@ function label(field: Field | undefined, { value }: SeenValue) {
   return visible(value);
 }
 type Props = RowActionProps & { fields: Field[]; groups: LoadedGroup[]; total: number };
-export function AttachNote({ database, onMade, onClose, fields, groups, total }: Props) {
+export function AttachNote({ database, onMade, onClose, fields, groups, total, refresh }: Props) {
   const [query, search] = useState("");
   const { items, error, truncated } = useNoteSearch(query);
   const templates = useRpcQuery("notes.templates", {});
@@ -49,6 +49,11 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total }:
   const [chosen, choose] = useState<NoteHit>();
   const [id, setId] = useState("");
   const [seen, show] = useState<SeenValue[]>([]);
+  const [snapshot, advance] = useState(0);
+  const review = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (seen.length) review.current?.focus();
+  }, [seen]);
   const action = useCreation<RowMade>(
     async (row, here) => {
       readAgain(row.path);
@@ -57,6 +62,7 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total }:
     },
     (err) => {
       if (err.code === "notes.row_has_values") {
+        advance((n) => n + 1);
         show((err.detail as { values: SeenValue[] }).values);
         return;
       }
@@ -97,7 +103,13 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total }:
   }, [items, loaded, total, offline, templates.data, folder, client, database]);
   const known = (path: string) => loaded.has(path) || other.has(path);
   const locked =
-    !chosen || !templates.data || template(chosen.path) || known(chosen.path) || action.locked || action.offline;
+    action.needsReview ||
+    !chosen ||
+    !templates.data ||
+    template(chosen.path) ||
+    known(chosen.path) ||
+    action.locked ||
+    action.offline;
   const submit = () => {
     if (action.composing.current || !chosen || locked || !validId(id)) return;
     const { path } = chosen;
@@ -140,9 +152,11 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total }:
       footer={
         <>
           <Button onClick={onClose}>취소</Button>
-          <Button variant="primary" aria-disabled={locked} onClick={submit}>
-            {seen.length ? "그대로 추가" : "추가"}
-          </Button>
+          {!seen.length && (
+            <Button variant="primary" aria-disabled={locked} onClick={submit}>
+              추가
+            </Button>
+          )}
         </>
       }
     >
@@ -187,7 +201,7 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total }:
       {truncated && <p>앞의 50개만 보입니다.</p>}
       {chosen && <p>{visible(chosen.path)}</p>}
       {seen.length > 0 && (
-        <>
+        <div ref={review} key={snapshot} tabIndex={-1} role="group" aria-label="이미 있는 값">
           <p>이 노트에 이미 있는 값입니다. 그대로 행의 값이 됩니다.</p>
           <ul>
             {seen.map((item) => {
@@ -199,7 +213,29 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total }:
               );
             })}
           </ul>
-        </>
+          <Button
+            variant="primary"
+            aria-disabled={locked}
+            onKeyDown={(event) => {
+              if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+            }}
+            onClick={(event) => {
+              if (event.detail <= 1) submit();
+            }}
+          >
+            그대로 추가
+          </Button>
+        </div>
+      )}
+      {action.needsReview && refresh && (
+        <Button
+          aria-disabled={action.busy || action.offline}
+          onClick={async () => {
+            if (await action.review(refresh)) show([]);
+          }}
+        >
+          새 정의 확인
+        </Button>
       )}
       {action.message && <p role="alert">{action.message}</p>}
       {action.unsure && (

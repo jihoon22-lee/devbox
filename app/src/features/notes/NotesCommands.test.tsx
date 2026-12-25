@@ -13,6 +13,11 @@ import { noteSelection } from "./test-selection";
 import { holdNote, NotesWire } from "./test-wire";
 import { listShown, useNoteList } from "./useNoteList";
 
+// Preview dependencies probe canvas on import. These tests exercise DOM controls.
+vi.hoisted(() => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+});
+
 let wire: NotesWire;
 beforeEach(() => {
   resetWorkbench();
@@ -39,7 +44,7 @@ const ready = () => vi.waitFor(() => expect(wire.client.state).toBe("ready"));
 
 test("Ctrl+Alt+D opens today's daily note in the main window", async () => {
   const navigate = show();
-  await ready();
+  await act(ready);
   fireEvent.keyDown(window, { code: "KeyD", ctrlKey: true, altKey: true });
   await waitFor(() => expect(noteSelection().path).toBe("daily/2026-10-24.md"));
   expect(wire.requests("notes.daily")).toEqual([{ date: null }]);
@@ -50,7 +55,7 @@ test("a popout window leaves the daily and new-note shortcuts to the main window
   window.name = "popout-note-61";
   window.history.replaceState(null, "", "/popout/note/a.md");
   const navigate = show();
-  await ready();
+  await act(ready);
   fireEvent.keyDown(window, { code: "KeyD", ctrlKey: true, altKey: true });
   fireEvent.keyDown(window, { code: "KeyN", ctrlKey: true });
   await new Promise((done) => setTimeout(done, 20));
@@ -61,7 +66,7 @@ test("a popout window leaves the daily and new-note shortcuts to the main window
 
 test("Ctrl+N makes a new note only in the notes section", async () => {
   show();
-  await ready();
+  await act(ready);
   window.history.replaceState(null, "", "/agents");
   fireEvent.keyDown(window, { code: "KeyN", ctrlKey: true });
   await new Promise((done) => setTimeout(done, 20));
@@ -76,7 +81,7 @@ test("Ctrl+N beside the list makes the note in the chosen folder", async () => {
   const hide = listShown();
   useNoteList.setState({ folder: "운영" });
   show();
-  await ready();
+  await act(ready);
   fireEvent.keyDown(window, { code: "KeyN", ctrlKey: true });
   await waitFor(() =>
     expect(wire.requests("notes.create")).toEqual([{ folder: "운영", title: "새 노트", template: null }]),
@@ -96,19 +101,24 @@ test("favourites follow what the daemon renamed, also a rename heard before the 
     });
   const favorites = () => JSON.parse(localStorage.getItem("devbox.notes")!).vaults["/v"].favorites;
   show();
-  await ready();
+  await act(ready);
   await waitFor(() => expect(wire.requests("system.info")).toHaveLength(1));
-  wire.emit("documents.moved", { from: { root: "vault", path: "a.md" }, to: { root: "vault", path: "b.md" } });
+  act(() =>
+    wire.emit("documents.moved", { from: { root: "vault", path: "a.md" }, to: { root: "vault", path: "b.md" } }),
+  );
   expect(favorites()).toEqual(["a.md", "c.md"]);
-  answer({ notesVaultReal: "/v" });
+  await act(async () => answer({ notesVaultReal: "/v" }));
   await waitFor(() => expect(favorites()).toEqual(["b.md", "c.md"]));
-  wire.emit("documents.moved", { from: { root: "vault", path: "c.md" }, to: { root: "vault", path: "d.md" } });
+  act(() =>
+    wire.emit("documents.moved", { from: { root: "vault", path: "c.md" }, to: { root: "vault", path: "d.md" } }),
+  );
   expect(favorites()).toEqual(["b.md", "d.md"]);
   localStorage.clear();
 });
 
 test("the palette asks the note pane in front for a sub-page", async () => {
   show();
+  await act(ready);
   const command = () => useCommands.getState().items.get("notes.subPage");
   expect(command()).toBeUndefined();
   holdNote("a.md", "x");
@@ -123,7 +133,7 @@ test("the palette changes the view of the note pane in front, and its width", as
   useNoteViews.setState({ modes: {}, last: "edit", wide: false });
   useToasts.setState({ items: [] });
   show();
-  await ready();
+  await act(ready);
   const run = (id: string) => act(() => useCommands.getState().items.get(id)?.run());
   holdNote("a.md", "x");
   act(() => void openTarget(noteTarget("a.md")));
@@ -171,7 +181,7 @@ test("the view commands leave a temporary tab temporary", async () => {
 test("a new note opens to be written also when notes are read", async () => {
   useNoteViews.setState({ modes: {}, last: "read" });
   show();
-  await ready();
+  await act(ready);
   fireEvent.keyDown(window, { code: "KeyN", ctrlKey: true });
   await waitFor(() => expect(noteSelection().path).toBe("새 노트.md"));
   expect(useNoteViews.getState()).toMatchObject({ modes: { "새 노트.md": "edit" }, last: "read" });
@@ -180,7 +190,7 @@ test("a new note opens to be written also when notes are read", async () => {
 test("a daily note opens to be written when it was just made, and else like any other note", async () => {
   useNoteViews.setState({ modes: {}, last: "read" });
   show();
-  await ready();
+  await act(ready);
   const daily = async (path: string, created: boolean) => {
     wire.handlers["notes.daily"] = () => ({ path, created });
     fireEvent.keyDown(window, { code: "KeyD", ctrlKey: true, altKey: true });
@@ -194,7 +204,7 @@ test("a daily note opens to be written when it was just made, and else like any 
 
 test("the palette opens the creation dialog without making a file", async () => {
   show();
-  await ready();
+  await act(ready);
   const command = useCommands.getState().items.get("notes.newDatabase");
   expect(command?.label).toBe("노트: 새 데이터베이스");
   act(() => command?.run());

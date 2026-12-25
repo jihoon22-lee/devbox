@@ -24,6 +24,11 @@ export function creationId(name: string, fallback: "db" | "row") {
   );
 }
 
-export function nextId(id: string) {
-  return Array.from(id).slice(0, 62).join("") + "-2";
+export function nextId(id: string, number = 2): string {
+  const suffix = "-" + number;
+  const candidate =
+    Array.from(id)
+      .slice(0, 64 - suffix.length)
+      .join("") + suffix;
+  return candidate === id ? nextId(id, number + 1) : candidate;
 }

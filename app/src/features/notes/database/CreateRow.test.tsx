@@ -47,7 +47,9 @@ async function show() {
   const input = dialog.getByRole("textbox", { name: "제목" });
   fireEvent.change(input, { target: { value: "점검" } });
   const submit = dialog.getByRole("button", { name: "만들기" });
-  fireEvent.click(submit);
+  await act(async () => {
+    fireEvent.click(submit);
+  });
   return { dialog, input, submit };
 }
 test("a lost reply and a restarted daemon still leave exactly one row after scanning", async () => {
@@ -55,10 +57,13 @@ test("a lost reply and a restarted daemon still leave exactly one row after scan
     reads = 0;
   wire.handlers[method] = () => {
     files++;
-    return fail("connection_lost");
+    wire.close();
   };
   wire.handlers["notes.row"] = () => (++reads === 1 ? fail("notes.scanning") : answer());
   const { submit } = await show();
+  await waitFor(() => expect(wire.client.state).not.toBe("ready"));
+  expect(reads).toBe(0);
+  await act(async () => wire.connect());
   await waitFor(() => expect(reads).toBe(1));
   expect(submit).toHaveAttribute("aria-disabled", "true");
   fireEvent.click(submit);
@@ -164,6 +169,66 @@ test.each([false, true])("the refreshed title is picked only in the starting tab
     await waitFor(() => expect(selected()).toHaveTextContent(moved ? "기존" : "점검"));
     if (!moved) await waitFor(() => expect(selected()).toHaveFocus());
     expect(writes()).toHaveLength(1);
+  } finally {
+    stop();
+  }
+});
+
+test("a stale revision and a missing page leave the same title for a reviewed retry", async () => {
+  wire.handlers[method] = () =>
+    writes().length === 1 ? fail("notes.state_changed", { what: "definition", current: null }) : made;
+  const { dialog, submit, input } = await show();
+  await dialog.findByText(/새 정의를 확인한 뒤/);
+  wire.handlers["notes.database_view"] = () => fail("notes.not_found");
+  fireEvent.click(dialog.getByRole("button", { name: "새 정의 확인" }));
+  await waitFor(() => expect(wire.requests("notes.database_view")).toHaveLength(2));
+  await waitFor(() =>
+    expect(dialog.getByRole("button", { name: "새 정의 확인" })).toHaveAttribute("aria-disabled", "false"),
+  );
+  expect(input).toHaveValue("점검");
+  wire.handlers["notes.database_view"] = () => {
+    const data = databasePage("ops.md", "all");
+    data.definition!.fieldsRev = "b";
+    return data;
+  };
+  fireEvent.click(dialog.getByRole("button", { name: "새 정의 확인" }));
+  await waitFor(() => expect(submit).toHaveAttribute("aria-disabled", "false"));
+  fireEvent.click(submit);
+  await waitFor(() => expect(writes()).toHaveLength(2));
+  expect(writes().map((p) => p.database)).toEqual(
+    ["a", "b"].map((fieldsRev) => ({ path: "ops.md", id: "ops", fieldsRev })),
+  );
+  expect(writes()[1]?.title).toBe("점검");
+});
+test("a lost automatic retry names the owner of the second ID", async () => {
+  wire.handlers[method] = () => (writes().length === 1 ? taken() : fail("internal"));
+  wire.handlers["notes.row"] = () => ({
+    database: "ops",
+    row: { ...answer("다른 제목").row, path: "b.md", id: "점검-2" },
+  });
+  const { dialog } = await show();
+  expect(await dialog.findByText(/이미 쓰는 ID입니다/)).toHaveTextContent("b.md");
+  expect(writes()).toHaveLength(2);
+});
+test("a conclusive filter miss is announced even when another pane has focus", async () => {
+  const stop = watchInput(window);
+  try {
+    let resolve!: (value: unknown) => void;
+    wire.handlers[method] = () =>
+      new Promise((done) => {
+        resolve = done;
+      });
+    wire.handlers["notes.database_view"] = () => {
+      const data = databasePage("ops.md", "empty");
+      data.definition!.views[1]!.filters = [{ key: "status", op: "filled" }];
+      return data;
+    };
+    const { input } = await show();
+    fireEvent.keyDown(input, { key: "a" });
+    await act(async () => resolve(made));
+    await waitFor(() =>
+      expect(useToasts.getState().items.at(-1)?.title).toContain("이 보기의 필터에 맞지 않아 보이지 않습니다."),
+    );
   } finally {
     stop();
   }

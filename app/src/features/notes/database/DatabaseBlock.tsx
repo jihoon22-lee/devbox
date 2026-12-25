@@ -56,8 +56,8 @@ function Database(props: Props) {
   useLayoutEffect(() => {
     if (views) setPrevious(views);
   }, [views]);
-  if (error?.code === "notes.not_found") return <div>노트가 저장되면 데이터베이스가 보입니다.</div>;
-  const showError = error && state === "ready" && error.code !== "connection_lost";
+  const missing = error?.code === "notes.not_found";
+  const showError = !missing && error && state === "ready" && error.code !== "connection_lost";
   const fields = answer?.definition?.fields ?? [];
   const groupBy = fields.find((field) => field.key === view?.groupBy);
   const loadMore = (option: string | null) => {
@@ -67,7 +67,7 @@ function Database(props: Props) {
   return (
     <div className={s.block} aria-busy={loading}>
       <div className={s.viewLine}>
-        {(view || (!answer && previous.length > 0)) && (
+        {!missing && (view || (!answer && previous.length > 0)) && (
           <ViewTabs
             views={views ?? previous}
             active={view?.id ?? chosen}
@@ -88,6 +88,7 @@ function Database(props: Props) {
           select={select}
         />
       </div>
+      {missing && <div>노트가 저장되면 데이터베이스가 보입니다.</div>}
       {showError && (
         <div role="alert">
           {loaded && <div>최신 내용을 읽지 못했습니다. 앞서 읽은 값을 보입니다.</div>}
@@ -119,7 +120,7 @@ function Database(props: Props) {
         verified={!!answer?.definition && answer.id === answer.definition.id}
         reread={reload}
       />
-      {answer?.problem ? (
+      {missing ? null : answer?.problem ? (
         <ProblemPage {...props} problem={answer.problem} id={answer.id} />
       ) : (
         answer &&

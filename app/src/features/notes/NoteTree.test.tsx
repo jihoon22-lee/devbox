@@ -9,6 +9,11 @@ import { noteKey } from "./notePaths";
 import { NotesWire } from "./test-wire";
 import { useNoteList } from "./useNoteList";
 
+// Preview dependencies probe canvas on import. These tests exercise DOM controls.
+vi.hoisted(() => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+});
+
 beforeEach(() => {
   // jsdom has no layout: give the virtual list a viewport.
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);

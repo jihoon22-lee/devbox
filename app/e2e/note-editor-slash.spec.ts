@@ -49,7 +49,7 @@ test("a database at the last slash leaves a line below and undoes in one step", 
   await dialog.getByRole("button", { name: "취소" }).click();
   await expect(list(editor)).toHaveCount(0);
   expect((await editor.read()).text).toBe("앞\n\n/데이터");
-  await put(editor, "앞⏎⏎¦");
+  await put(editor, "앞⏎⏎¦  ");
   await offer();
   await dialog.getByRole("textbox", { name: "ID", exact: true }).fill("ops");
   const insert = dialog.getByRole("button", { name: "넣기" });
@@ -64,10 +64,10 @@ test("a database at the last slash leaves a line below and undoes in one step", 
   await page.keyboard.press("Escape");
   const inserted = (await editor.read()).text;
   expect(inserted).toContain('"id": "ops"');
-  expect(inserted.endsWith("\n```\n")).toBe(true);
+  expect(inserted.endsWith("\n```  \n")).toBe(true);
   expect(await marked(editor)).toBe(inLine(inserted) + "¦");
   await page.keyboard.press("Control+z");
-  expect((await editor.read()).text).toBe("앞\n\n/데이터");
+  expect((await editor.read()).text).toBe("앞\n\n/데이터  ");
   for (const note of ["- ¦", inLine(inserted) + "¦"]) {
     await put(editor, note);
     await ime.type("/");

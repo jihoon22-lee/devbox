@@ -10,10 +10,11 @@ import { creationId, nextId, validId } from "./defaultDefinition";
 
 export interface RowActionProps {
   database: ShownDatabase;
+  refresh?(): Promise<boolean>;
   onClose(): void;
   onMade(row: RowMade, title: string, here: () => boolean): Promise<void>;
 }
-export function CreateRow({ database, onClose, onMade }: RowActionProps) {
+export function CreateRow({ database, onClose, onMade, refresh }: RowActionProps) {
   const [title, write] = useState("");
   const [id, setId] = useState("");
   const [taken, offer] = useState<Taken>();
@@ -31,10 +32,19 @@ export function CreateRow({ database, onClose, onMade }: RowActionProps) {
       if (conflict) offer(conflict);
       else action.tell(failure(error));
     },
+    true,
   );
   const problem = titleProblem(title);
   const submit = (wanted: string) => {
-    if (action.composing.current || problem || !validId(wanted) || action.locked || action.offline) return;
+    if (
+      action.needsReview ||
+      action.composing.current ||
+      problem ||
+      !validId(wanted) ||
+      action.locked ||
+      action.offline
+    )
+      return;
     offer(undefined);
     const name = title.trim();
     let current = wanted;
@@ -61,6 +71,7 @@ export function CreateRow({ database, onClose, onMade }: RowActionProps) {
         // Only the first definitive refusal authorizes choosing a new ID automatically.
         if (action.lost.current) throw error;
         current = conflict.free;
+        conflict = undefined;
         setId(current);
         return send();
       }
@@ -78,7 +89,7 @@ export function CreateRow({ database, onClose, onMade }: RowActionProps) {
           <Button onClick={onClose}>취소</Button>
           <Button
             variant="primary"
-            aria-disabled={!!problem || !!taken || action.locked || action.offline}
+            aria-disabled={!!problem || !!taken || action.needsReview || action.locked || action.offline}
             onClick={() => {
               if (!taken) submit(id);
             }}
@@ -128,6 +139,11 @@ export function CreateRow({ database, onClose, onMade }: RowActionProps) {
           </div>
         )}
         {action.message && <p role="alert">{action.message}</p>}
+        {action.needsReview && refresh && (
+          <Button aria-disabled={action.busy || action.offline} onClick={() => void action.review(refresh)}>
+            새 정의 확인
+          </Button>
+        )}
         {action.unsure && (
           <Button aria-disabled={action.busy || action.offline} onClick={() => void action.run()}>
             다시 확인

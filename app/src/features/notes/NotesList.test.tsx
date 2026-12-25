@@ -14,6 +14,11 @@ import { showNotes } from "./test-pane";
 import { NotesWire } from "./test-wire";
 import { newNoteFolder, useNoteList } from "./useNoteList";
 
+// Preview dependencies probe canvas on import. These tests exercise DOM controls.
+vi.hoisted(() => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+});
+
 let wire: NotesWire;
 const lists = (favorites: string[], recent: string[] = []) =>
   localStorage.setItem("devbox.notes", JSON.stringify({ version: 1, vaults: { "/v": { favorites, recent } } }));

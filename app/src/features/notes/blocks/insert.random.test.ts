@@ -29,6 +29,7 @@ const written = (word: string): Record<string, Shape[]> => ({
   fold: [["Blockquote", ["Paragraph", `[!NOTE]- ${word}`]]],
   table: [["Table", `| ${word} |  |\n|---|---|\n|  |  |`]],
   code: [["FencedCode", `\`\`\`\n${word}\n\`\`\``]],
+  database: [["FencedCode", "```devbox-db\n" + word + "{}\n```"]],
   rule: [
     ["HorizontalRule", "---"],
     ["Paragraph", word],

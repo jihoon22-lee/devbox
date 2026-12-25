@@ -277,7 +277,11 @@ export function place(state: EditorState, spot: Spot, entry: BlockEntry): Placed
   if (!found) return null;
   const { made } = found;
   let set = found.set;
-  if (entry.id === "database" && placeOf(state, spot).to === state.doc.length && !made.put.endsWith("\n")) {
+  if (
+    entry.id === "database" &&
+    state.doc.lineAt(placeOf(state, spot).to).to === state.doc.length &&
+    !made.put.endsWith("\n")
+  ) {
     set = set.compose(ChangeSet.of({ from: set.newLength, insert: "\n" }, set.newLength));
   }
   const { before, from } = placeOf(state, spot);
