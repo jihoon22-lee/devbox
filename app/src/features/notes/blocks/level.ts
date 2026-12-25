@@ -7,7 +7,7 @@ import { entriesWith, reads } from "./shape";
 import { inside, siblings, span, type Unit } from "./unit";
 
 /** The blanks in front of an item; of one that begins on the line of another item as many as there are columns. */
-function leadOf(doc: Text, unit: Unit): string {
+export function leadOf(doc: Text, unit: Unit): string {
   const lead = markOf(doc, unit)?.lead ?? "";
   return lead.trim() ? " ".repeat(width(lead)) : lead;
 }

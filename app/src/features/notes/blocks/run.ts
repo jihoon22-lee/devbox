@@ -7,6 +7,7 @@ import { noteHost } from "../editor/guard";
 import type { SyntaxNode } from "../markdown/language";
 import { toggleTask } from "../taskBox";
 import { type BlockKind, convert, kindsFor } from "./convert";
+import { blockEntries } from "./entries";
 import { level } from "./level";
 import { duplicate, move, remove } from "./move";
 import { held, type Planned, type Refusal, refusalText } from "./plan";
@@ -91,21 +92,8 @@ export function runBlock(
 /** The box of a task. */
 export const boxOf = (item: SyntaxNode | null) => item?.getChild("Task")?.getChild("TaskMarker");
 
-const KINDS: Record<BlockKind, string> = {
-  text: "본문",
-  h1: "제목 1단계",
-  h2: "제목 2단계",
-  h3: "제목 3단계",
-  h4: "제목 4단계",
-  h5: "제목 5단계",
-  h6: "제목 6단계",
-  bullet: "글머리표",
-  number: "순서 있는 목록",
-  task: "할 일",
-  quote: "인용",
-  callout: "안내",
-  code: "코드",
-};
+/** A kind of block has the name that it has in the list of blocks to put in. */
+const nameOf = (kind: BlockKind) => blockEntries.find(({ id }) => id === kind)?.name ?? kind;
 
 /** The menu of a block. What has nowhere to go is left out; what is refused for another reason says it. */
 export function blockItems(view: EditorView, unit: Unit): MenuItem[] {
@@ -126,7 +114,7 @@ export function blockItems(view: EditorView, unit: Unit): MenuItem[] {
     const spec = box && toggleTask(state, box.from);
     return spec ? { spec } : { refused: "still" };
   };
-  const kinds = kindsFor(state, unit).map((kind) => item(KINDS[kind], (state, unit) => convert(state, unit, kind)));
+  const kinds = kindsFor(state, unit).map((kind) => item(nameOf(kind), (state, unit) => convert(state, unit, kind)));
   return [
     ...(kinds.length ? [{ label: "유형 바꾸기", items: kinds, onSelect() {} }] : []),
     ...going("위로 옮기기", (state, unit) => move(state, unit, -1), ["Alt", "↑"]),

@@ -57,6 +57,13 @@ export function heldSinceComposing(view: EditorView): boolean {
   return watches.get(view)?.pressed !== undefined;
 }
 
+/** Leaves the field with an open syllable and comes back. The browser closes the syllable, and the text keeps it. */
+export function closeSyllable() {
+  const field = document.activeElement as HTMLElement | null;
+  field?.blur();
+  field?.focus({ preventScroll: true });
+}
+
 /** An input method that commits a syllable and begins the next one at once is not interrupted. */
 function startBeat(view: EditorView, watch: Watch) {
   clearTimeout(watch.beat);

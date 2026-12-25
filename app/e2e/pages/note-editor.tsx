@@ -154,6 +154,12 @@ function editor(): EditorView {
   return view;
 }
 
+/** What `[[` finds. */
+const candidates = [
+  { path: "배포 절차.md", title: "배포 절차" },
+  { path: "배포 기록.md", title: "배포 기록" },
+];
+
 /** The body of a note with the buttons of its views. A fake `notes.render` draws what is read. */
 function Views({ path }: { path: string }) {
   const { mode, failed } = useNoteMode(path);
@@ -163,7 +169,7 @@ function Views({ path }: { path: string }) {
         <ViewSwitch mode={mode} off={() => undefined} onChoose={(next) => useNoteViews.getState().choose(path, next)} />
         <NoteBody
           path={path}
-          candidates={[]}
+          candidates={candidates}
           mode={mode}
           failed={failed}
           preview={false}

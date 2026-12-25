@@ -66,7 +66,7 @@ function choices(
 }
 
 /** The items right before and behind a block, also those of a list next to its own. */
-function beside({ doc }: EditorState, unit: Unit, all: Unit[]): { before?: Unit; after?: Unit } {
+export function beside({ doc }: EditorState, unit: Unit, all: Unit[]): { before?: Unit; after?: Unit } {
   const at = all.findIndex(({ from }) => from === unit.from);
   const node = unit.item ? unit.node?.parent : unit.node;
   const items = (list: Unit["node"] | undefined) =>

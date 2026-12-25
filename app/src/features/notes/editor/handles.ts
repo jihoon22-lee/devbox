@@ -1,13 +1,17 @@
-/** The handle on the left of the block under the pointer: a press opens the block's menu, a drag moves the block. */
+/**
+ * On the left of the block under the pointer: a handle, which opens the block's menu when it is pressed and moves the
+ * block when it is dragged, and a [+], which puts a new block under it. On a free blank line there is only the [+].
+ */
 import type { EditorState, Extension } from "@codemirror/state";
 import { BlockType, type EditorView, type PluginValue, type ViewUpdate } from "@codemirror/view";
-import { composing, quiet, whenQuiet } from "../../documents/composition";
+import { closeSyllable, composing, quiet, whenQuiet } from "../../documents/composition";
 import { moveTo } from "../blocks/move";
 import type { Planned } from "../blocks/plan";
 import { blockItems, refused, runBlock, type SeenBlock, seenNow } from "../blocks/run";
 import { siblings, type Unit, unitAt } from "../blocks/unit";
 import { textStart } from "./caret";
 import { later, noteHost, on, plugin } from "./guard";
+import { openInsertAt, spotAt } from "./slash";
 
 /** The handle is 44 px wide and lies in the 48 px left of the text. Right of the text are 24 px. */
 const LEFT = 2;
@@ -31,14 +35,16 @@ export function nearest(count: number, heightOf: (index: number) => number, y: n
 }
 
 const SVG = "http://www.w3.org/2000/svg";
-/** Two columns of three dots. */
-function dots(): SVGElement {
+/** Two columns of three dots, and a plus. */
+const DOTS = "M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01";
+const PLUS = "M12 5v14M5 12h14";
+function drawn(lines: string, width: number): SVGElement {
   const svg = document.createElementNS(SVG, "svg");
   const path = document.createElementNS(SVG, "path");
   svg.setAttribute("viewBox", "0 0 24 24");
-  path.setAttribute("d", "M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01");
+  path.setAttribute("d", lines);
   path.setAttribute("stroke", "currentColor");
-  path.setAttribute("stroke-width", "4");
+  path.setAttribute("stroke-width", String(width));
   path.setAttribute("stroke-linecap", "round");
   svg.append(path);
   return svg;
@@ -49,12 +55,12 @@ function blockAt(state: EditorState, pos: number): Unit | null {
   const unit = state.readOnly ? null : unitAt(state, pos, 0);
   return unit && unit !== "unread" && unit.kind !== "front" ? unit : null;
 }
-
-/** Leaves the field with an open syllable and comes back. The browser closes the syllable, and the text keeps it. */
-function closeSyllable() {
-  const field = document.activeElement as HTMLElement | null;
-  field?.blur();
-  field?.focus({ preventScroll: true });
+/** The block that a new one is put under at `pos`, or the free blank line there. */
+function besideAt(state: EditorState, pos: number): { unit: Unit | null; from: number } | null {
+  const spot = state.readOnly ? "unread" : spotAt(state, pos, 0);
+  if (typeof spot === "string") return null;
+  if (spot.at !== "below") return { unit: null, from: spot.from };
+  return spot.unit.kind === "front" ? null : { unit: spot.unit, from: spot.unit.from };
 }
 
 interface Press {
@@ -79,25 +85,31 @@ interface Press {
 
 class Handle implements PluginValue {
   private readonly dom = document.createElement("div");
+  private readonly plus = document.createElement("button");
   private readonly grip = document.createElement("button");
   private readonly line = document.createElement("div");
   private unit: Unit | null = null;
+  /** Where the block begins, or the free blank line; null when nothing is shown. */
+  private from: number | null = null;
   private top = 0;
   private press: Press | null = null;
 
   constructor(private readonly view: EditorView) {
-    const { dom, grip, line } = this;
+    const { dom, plus, grip, line } = this;
     dom.className = "cm-note-handle";
-    // The menu key does the same for the block with the cursor.
+    // The menu key and the command palette do the same for the block with the cursor.
     dom.setAttribute("aria-hidden", "true");
     dom.hidden = line.hidden = true;
+    plus.className = "cm-note-plus";
     grip.className = "cm-note-grip";
-    grip.type = "button";
-    grip.tabIndex = -1;
+    plus.type = grip.type = "button";
+    plus.tabIndex = grip.tabIndex = -1;
+    plus.title = "블록 넣기";
     grip.title = "누르면 블록 메뉴, 끌면 옮기기";
-    grip.append(dots());
+    plus.append(drawn(PLUS, 2));
+    grip.append(drawn(DOTS, 4));
     line.className = "cm-note-drop";
-    dom.append(grip, line);
+    dom.append(plus, grip, line);
     view.scrollDOM.append(dom);
     on<PointerEvent>(view, view.scrollDOM, "pointermove", (event) => this.hover(event));
     on(view, view.scrollDOM, "pointerleave", () => {
@@ -107,6 +119,7 @@ class Handle implements PluginValue {
     // The selection and the focus stay where they are.
     on(view, dom, "mousedown", (event) => event.preventDefault());
     on<PointerEvent>(view, grip, "pointerdown", (event) => this.take(event));
+    on(view, plus, "click", () => this.add());
   }
 
   update({ docChanged, geometryChanged, viewportChanged, state }: ViewUpdate) {
@@ -125,16 +138,29 @@ class Handle implements PluginValue {
     if (this.press || event.buttons || this.dom.contains(event.target as Node)) return;
     const { view } = this;
     const { from } = view.elementAtHeight(event.clientY - view.documentTop);
-    const unit = blockAt(view.state, from);
-    if (!unit) return this.hide();
-    if (unit.from === this.unit?.from) return;
-    this.unit = unit;
+    const beside = besideAt(view.state, from);
+    if (!beside) return this.hide();
+    if (beside.from === this.from) return;
+    Object.assign(this, beside);
+    this.grip.style.visibility = beside.unit ? "" : "hidden";
     this.place();
   }
 
   private hide() {
-    this.unit = null;
+    this.unit = this.from = null;
     this.dom.hidden = true;
+  }
+
+  /** Opens the list of blocks to put in. An open syllable is closed first. */
+  private add() {
+    const { view, from } = this;
+    const { doc } = view.state;
+    if (from === null) return;
+    const open = () =>
+      view.state.doc.eq(doc) ? openInsertAt(view, spotAt(view.state, from)) : void refused(view, "changed");
+    if (quiet(view)) return open();
+    if (composing(view)) closeSyllable();
+    whenQuiet(view, () => later(view, open));
   }
 
   private take(event: PointerEvent) {
@@ -266,7 +292,7 @@ class Handle implements PluginValue {
 
   /** Puts the handle beside its block and the line to where the block goes. */
   private place() {
-    if (!this.unit) return;
+    if (this.from === null) return;
     this.view.requestMeasure({
       key: this,
       read: () => this.measured(),
@@ -286,18 +312,18 @@ class Handle implements PluginValue {
 
   /** All of it in the pixels of the scrolled element, and `drop` from the top of the handle. */
   private measured(): { left: number; top: number; width: number; drop: number | null } | null {
-    const { view, unit, press } = this;
-    if (!unit) return null;
+    const { view, from, press } = this;
+    if (from === null) return null;
     const { state, scrollDOM, contentDOM, scaleX, scaleY } = view;
     const outer = scrollDOM.getBoundingClientRect();
     const inner = contentDOM.getBoundingClientRect();
     const down = (y: number) => (y - outer.top) / scaleY + scrollDOM.scrollTop;
 
-    const block = view.lineBlockAt(unit.from);
+    const block = view.lineBlockAt(from);
     const types = typeof block.type === "number" ? [block.type] : block.type.map(({ type }) => type);
     let top: number | null = down(view.documentTop + block.top) + 4;
     if (types.includes(BlockType.Text)) {
-      const letter = view.coordsAtPos(textStart(state, unit.from), 1);
+      const letter = view.coordsAtPos(textStart(state, from), 1);
       top = letter && down((letter.top + letter.bottom) / 2) - HEIGHT / 2;
     }
     // Scrolled out of what is drawn: a drag goes on.

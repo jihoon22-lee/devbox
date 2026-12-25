@@ -38,9 +38,11 @@ beforeEach(() => {
 afterEach(cleanup);
 const linked = new Set<string>();
 const menus = new Set<string>();
+const lists = new Set<string>();
 afterAll(() => {
   expect([...linked]).toContain("links.md");
   expect(NOTES.filter((name) => !menus.has(name))).toEqual(["empty.md"]);
+  expect(NOTES.filter((name) => !lists.has(name))).toEqual([]);
 });
 
 const editor = () => screen.getByRole("textbox", { name: "노트 편집기", hidden: true });
@@ -65,6 +67,24 @@ function visitLink(view: EditorView): boolean {
   expect(bubble()).not.toBeNull();
   act(() => view.dispatch({ selection: { anchor: beside } }));
   expect(bubble()).toBeNull();
+  return true;
+}
+
+/** Opens the list of blocks at the first [+], and searches in it. Answers whether there was one to open. */
+async function visitList(view: EditorView): Promise<boolean> {
+  const field = () => screen.queryByRole("combobox", { name: "넣을 블록 찾기" });
+  for (let line = 1; line <= view.state.doc.lines && !field(); line++) {
+    const clientY = view.documentTop + view.lineBlockAt(view.state.doc.line(line).from).top + 1;
+    fireEvent.pointerMove(view.contentDOM, { pointerId: 1, clientY });
+    act(() => screen.getByTitle("블록 넣기").click());
+  }
+  const input = field();
+  if (!input) return false;
+  fireEvent.input(input, { target: { value: "제목" } });
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  expect(screen.getByRole("option", { selected: true })).toHaveTextContent("제목 2단계");
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(field()).toBeNull();
   return true;
 }
 
@@ -112,6 +132,7 @@ test.each(NOTES)("looking at %s writes nothing", async (name) => {
     visitLines(view);
     if (visitLink(view)) linked.add(name);
     if (!round && (await visitBlocks(view))) menus.add(name);
+    if (!round && (await visitList(view))) lists.add(name);
     choose("원문");
     visitLines(view);
     toggle("미리보기 분할");

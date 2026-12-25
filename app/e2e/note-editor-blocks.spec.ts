@@ -134,7 +134,10 @@ test("the menu key moves a block, and a letter typed right then goes into it", a
     expect(Math.abs(x - line.x)).toBeLessThan(3);
     expect(y - line.bottom).toBeGreaterThanOrEqual(-1);
     expect(y - line.bottom).toBeLessThan(12);
-    await press(editor, "ArrowDown Enter");
+    await press(editor, "ArrowDown");
+    // The menu moves its focus a moment after the key.
+    await expect(menu(editor).getByRole("menuitem").nth(1)).toBeFocused();
+    await press(editor, "Enter");
     await ime.type("의");
     expect(await marked(editor), keys).toBe("둘의¦⏎⏎하나⏎⏎셋⏎");
     await expect(menu(editor)).toHaveCount(0);

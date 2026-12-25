@@ -7,6 +7,7 @@ import { links } from "./links";
 import { look } from "./look";
 import { marks } from "./marks";
 import { near } from "./near";
+import { slash } from "./slash";
 
 /** All of the edit view, first the one that wins. */
-export const editLayer: Extension = [guard, blockKeys, caret, marks, links, near, look, handles];
+export const editLayer: Extension = [guard, slash, blockKeys, caret, marks, links, near, look, handles];

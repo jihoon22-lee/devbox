@@ -129,6 +129,12 @@ for (const theme of THEMES)
       const dots = await grip.locator("path").evaluate((node) => getComputedStyle(node).stroke);
       expectVisibleMark(dots, fill, fill, `the handle, ${state}`);
     }
+    const plus = page.getByTitle("블록 넣기");
+    await plus.hover();
+    const under = backdrop((await look(plus)).layers);
+    const lines = await plus.locator("path").evaluate((node) => getComputedStyle(node).stroke);
+    expectVisibleMark(lines, under, under, "[+], hovered");
+    await grip.hover();
     await page.mouse.down();
     await page.mouse.move(x + 60, y - 40, { steps: 4 });
     const drop = page.locator(".cm-note-drop");
@@ -158,6 +164,43 @@ for (const theme of THEMES)
     expectReadable(await look(kind), "a kind of block");
     await page.keyboard.press("Escape");
     await expect(editor).toBeFocused();
+
+    // The list of blocks to put in, also from the palette, and the one behind a slash.
+    const blocks = page.getByRole("listbox", { name: "넣을 블록" });
+    const readList = async (name: string) => {
+      const frame = await look(page.locator(".cm-note-blocks"));
+      const fill = backdrop(frame.layers);
+      expectVisibleMark(frame.border, fill, page0, `the frame of ${name}`);
+      const chosen = blocks.getByRole("option", { selected: true });
+      expectReadable(await look(chosen), `what is chosen in ${name}`);
+      const outline = await chosen.evaluate((node) => getComputedStyle(node).outlineColor);
+      expectVisibleMark(outline, fill, fill, `the mark of it in ${name}`);
+      const other = blocks.getByRole("option").nth(2);
+      expectReadable(await look(other), `a block in ${name}`);
+      await other.hover();
+      expectReadable(await look(other), `a block in ${name}, hovered`);
+    };
+    await page.getByRole("button", { name: "명령 팔레트 열기" }).click();
+    await page.getByRole("combobox", { name: "명령 검색" }).fill("노트: 블록 넣기");
+    await page.keyboard.press("Enter");
+    const search = page.getByRole("combobox", { name: "넣을 블록 찾기" });
+    await expect(blocks).toBeVisible();
+    await expect(search).toBeFocused();
+    await readList("the list of [+]");
+    expectReadable(await look(search), "the field of the list");
+    await search.fill("없는 말");
+    expectReadable(await look(page.getByText("맞는 블록이 없습니다")), "that there is no such block");
+    await page.keyboard.press("Escape");
+    await expect(editor).toBeFocused();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("/");
+    await expect(blocks).toBeVisible();
+    await readList("the list of a slash");
+    await page.keyboard.press("Escape");
+    await expect(blocks).toHaveCount(0);
+    for (let undone = 0; undone < 3; undone++) await page.keyboard.press("Control+z");
 
     await views.getByRole("button", { name: "읽기", exact: true }).click();
     const read = page.getByRole("region", { name: "읽기" });

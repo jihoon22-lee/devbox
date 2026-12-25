@@ -9,7 +9,7 @@ import { activePane } from "../../workbench/layout";
 import { openTarget } from "../../workbench/open";
 import { useWorkbench } from "../../workbench/store";
 import { createNote, openDaily } from "./actions";
-import { askBlockMenu, whyNoBlockMenu } from "./BlockMenu";
+import { askBlockMenu, askInsert, whyNoBlockMenu } from "./BlockMenu";
 import { askRelated } from "./linkRelated";
 import { noteMemory, useVaultNotes } from "./noteMemory";
 import { whyNotView } from "./noteMode";
@@ -83,6 +83,12 @@ function useNoteCommands(): void {
         "노트: 블록 메뉴",
         () => whyNoBlockMenu(note),
         () => askBlockMenu(note),
+      ),
+      command(
+        "notes.insertBlock",
+        "노트: 블록 넣기",
+        () => whyNoBlockMenu(note),
+        () => askInsert(note),
       ),
       ...NOTE_MODES.map((mode) =>
         command(

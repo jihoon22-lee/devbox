@@ -11,6 +11,7 @@ import { inLine, lines } from "../blocks/test-notes";
 import { noteLanguage } from "../markdown/language";
 import { guard, noteHost } from "./guard";
 import { handles, nearest } from "./handles";
+import { slash } from "./slash";
 
 vi.mock("../blocks/move", async (real) => {
   const all = await real<typeof import("../blocks/move")>();
@@ -49,6 +50,7 @@ function mount(note: string, { readOnly = false, parsed = true } = {}) {
         keymap.of([{ key: "Tab", run: tab }, ...defaultKeymap]),
         noteHost.of({ docId: () => docId, leave, follow() {}, say, menu }),
         locked.of(EditorState.readOnly.of(readOnly)),
+        slash,
         handles,
       ],
     }),
@@ -74,7 +76,8 @@ function mount(note: string, { readOnly = false, parsed = true } = {}) {
 type Mounted = ReturnType<typeof mount>;
 
 const handle = (view: EditorView) => view.scrollDOM.querySelector<HTMLElement>(".cm-note-handle") as HTMLElement;
-const grip = (view: EditorView) => handle(view).querySelector("button") as HTMLButtonElement;
+const grip = (view: EditorView) => handle(view).querySelector(".cm-note-grip") as HTMLButtonElement;
+const plus = (view: EditorView) => handle(view).querySelector(".cm-note-plus") as HTMLButtonElement;
 const line = (view: EditorView) => handle(view).querySelector<HTMLElement>(".cm-note-drop") as HTMLElement;
 const shown = async (view: EditorView) => {
   await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -145,7 +148,6 @@ test("typing hides the handle until the pointer moves again", async () => {
 });
 
 test.each([
-  ["on a blank line", "하나⏎⏎둘⏎", "\n둘", {}],
   ["in the front matter", "---⏎title: 가⏎---⏎글⏎", "title", {}],
   ["in a note that is only read", "하나⏎⏎둘⏎", "둘", { readOnly: true }],
   ["where nothing is parsed yet", `${"글⏎⏎".repeat(60_000)}끝⏎`, "끝", { parsed: false }],
@@ -156,6 +158,58 @@ test.each([
   grip(view)?.dispatchEvent(pointer("pointerdown", 0, { buttons: 1 }));
   release();
   expect(menu).not.toHaveBeenCalled();
+});
+
+test("on a free blank line there is only [+], and one in a block is a part of it", async () => {
+  const { view, menu } = mount("하나⏎⏎- 둘⏎⏎- 셋⏎⏎```⏎코드⏎⏎끝⏎```⏎");
+  hover(view, "\n- 둘");
+  // Where a line without a letter is, only a browser knows.
+  expect(grip(view).style.visibility).toBe("hidden");
+  grip(view).dispatchEvent(pointer("pointerdown", heightOf(view, "\n- 둘"), { buttons: 1 }));
+  release();
+  expect(menu).not.toHaveBeenCalled();
+  for (const needle of ["\n- 셋", "\n끝"]) {
+    hover(view, needle);
+    expect(await shown(view)).toBe(true);
+    expect(grip(view).style.visibility).toBe("");
+  }
+});
+
+/** The list of blocks after a press on the [+] beside the line with `needle`. */
+function add({ view }: Mounted, needle: string) {
+  hover(view, needle);
+  plus(view).click();
+  return view.dom.querySelectorAll("[role=option]").length;
+}
+
+test("[+] opens the list and writes nothing, or says why it does not", async () => {
+  const mounted = mount("하나⏎⏎둘⏎");
+  const { view, text, say } = mounted;
+  expect(add(mounted, "하나")).toBe(17);
+  expect(view.dom.querySelector("input")).toBe(document.activeElement);
+  expect(plus(view).title).toBe("블록 넣기");
+  expect(plus(view).tabIndex).toBe(-1);
+  expect(text()).toBe("하나⏎⏎둘⏎");
+  expect(say).not.toHaveBeenCalled();
+
+  const open = mount("하나⏎⏎```⏎코드⏎");
+  expect(add(open, "코드")).toBe(0);
+  expect(open.say.mock.calls).toEqual([[refusalText.openFence, true]]);
+});
+
+test("[+] ends an open syllable first, and does nothing where the text has changed with it", async () => {
+  const mounted = mount("하나⏎⏎둘⏎");
+  const { view, say } = mounted;
+  compose(mounted, true);
+  expect(add(mounted, "둘")).toBe(0);
+  await vi.waitFor(() => expect(view.dom.querySelectorAll("[role=option]")).toHaveLength(17));
+  const other = mount("하나⏎⏎둘⏎");
+  compose(other, true);
+  add(other, "둘");
+  other.view.dispatch({ changes: { from: 0, insert: "글" } });
+  await vi.waitFor(() => expect(other.say.mock.calls).toEqual([[refusalText.changed, false]]));
+  expect(other.view.dom.querySelectorAll("[role=option]")).toHaveLength(0);
+  expect(say).not.toHaveBeenCalled();
 });
 
 test("a press that hardly moves opens the menu of the block and changes nothing", async () => {
