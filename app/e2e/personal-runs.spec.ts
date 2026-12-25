@@ -186,7 +186,7 @@ test("a personal schedule is used once it is confirmed, and again after a step o
   await page.getByRole("menuitem", { name: "수정", exact: true }).click();
   await dialog.getByRole("textbox", { name: "명령", exact: true }).fill("echo prepare more");
   await dialog.getByRole("button", { name: "저장", exact: true }).click();
-  await expect(dialog.getByText("저장했습니다.")).toBeVisible();
+  await expect(dialog).toContainText("이 변경을 확인할 때까지 실행하지 않는 예약: ‘half-yearly’.");
   await dialog.getByRole("button", { name: "닫기", exact: true }).click();
   await expect(schedule).toContainText("개인 · 이 PC · 작업 backup · 내용이 바뀌어 실행하지 않음 · 최근 없음");
   await expect(schedule).not.toContainText(next);
@@ -197,5 +197,12 @@ test("a personal schedule is used once it is confirmed, and again after a step o
   await expect(review).toBeHidden();
   await expect(schedule).toContainText(`개인 · 이 PC · 작업 backup · 다음 ${next} · 최근 없음`);
   await expect(schedule.getByRole("button", { name: "half-yearly 확인하기", exact: true })).toHaveCount(0);
+
+  // What the schedule runs cannot be taken away from under it.
+  await row(page, "personal/task/backup").getByRole("button", { name: "backup 더 보기", exact: true }).click();
+  await page.getByRole("menuitem", { name: "삭제", exact: true }).click();
+  const refused = page.getByRole("dialog", { name: "작업 정의 삭제" });
+  await expect(refused).toContainText("먼저 바꾸거나 삭제해 주세요: 예약 ‘half-yearly’.");
+  await expect(refused.getByRole("button")).toHaveText(["닫기"]);
   expect((await stack.rpc("runtime.runs", { owner: PERSONAL, projectId: null, limit: 10 })).items).toEqual([]);
 });
