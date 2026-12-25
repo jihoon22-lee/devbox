@@ -1,7 +1,7 @@
 /** Blocks as whole lines: what the commands of a note move, copy, delete and change. */
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { EditorState, Text } from "@codemirror/state";
-import { frontEnd } from "../markdown/front";
+import { bodyStart } from "../editor/front";
 import type { SyntaxNode } from "../markdown/language";
 
 /** From the start of its first line to the end of its last one. The front matter is of the kind "front". */
@@ -126,7 +126,7 @@ function itemAt(doc: Text, list: SyntaxNode, at: number): SyntaxNode | null {
  */
 export function unitAt(state: EditorState, pos: number, wait = 200): Unit | null | "unread" {
   const { doc } = state;
-  const body = frontEnd(doc);
+  const body = bodyStart(state);
   if (body) {
     const to = doc.sliceString(body - 1, body) === "\n" ? body - 1 : body;
     if (pos <= to) return { kind: "front", from: 0, to, item: false, node: null };
@@ -155,7 +155,7 @@ export function unitAt(state: EditorState, pos: number, wait = 200): Unit | null
  */
 export function around(state: EditorState, from: number, to: number, more: number, wait = 200): Unit[] | "unread" {
   const { doc } = state;
-  const body = frontEnd(doc);
+  const body = bodyStart(state);
   return asked(state, to, wait, (top, whole) => {
     const near = top.childAfter(from) ?? top.lastChild;
     if (!near) return whole ? [] : undefined;

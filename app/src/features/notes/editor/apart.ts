@@ -6,9 +6,9 @@ import { ensureSyntaxTree } from "@codemirror/language";
 import { type EditorState, type Extension, Prec, type Transaction } from "@codemirror/state";
 import type { Command, EditorView, PluginValue, ViewUpdate } from "@codemirror/view";
 import { whenQuiet } from "../../documents/composition";
-import { frontEnd } from "../markdown/front";
 import { noteParser, type SyntaxNode } from "../markdown/language";
 import { continueList, inCode } from "./caret";
+import { bodyStart, front } from "./front";
 import { keys, plugin, soon } from "./guard";
 
 /** Typed to go on with the quote or the table above. */
@@ -21,11 +21,14 @@ const TAKES = /^(?:BulletList|OrderedList|Blockquote|Table)$/;
 /** So much below is read to tell what the next line is by itself. */
 const READ = 1000;
 
-/** The outermost text that the line at `pos` is in; null for an item, a heading and the like that begins there. */
+/** The text spanning this line. A list marker is outside its paragraph, which can still take the line below. */
 function textAt(tree: { resolveInner(pos: number, side: 1): SyntaxNode }, pos: number): SyntaxNode | null {
   let found: SyntaxNode | null = null;
   for (let node: SyntaxNode | null = tree.resolveInner(pos, 1); node?.parent; node = node.parent) {
-    if (node.name === "ListItem" && node.from >= pos) return null;
+    if (node.name === "ListItem" && node.from === pos) {
+      const content = node.getChild("ListMark")?.nextSibling;
+      return content && TEXT.test(content.name) ? content : null;
+    }
     if (TEXT.test(node.name)) found = node;
   }
   return found;
@@ -43,7 +46,7 @@ export function missing(
 ): { above: number | null; below: number | null } | null {
   const { doc } = state;
   const line = doc.lineAt(pos);
-  if (!/^\S/.test(line.text) || JOINS.test(line.text) || line.from < frontEnd(doc)) return NOTHING;
+  if (!/^\S/.test(line.text) || JOINS.test(line.text) || line.from < bodyStart(state)) return NOTHING;
   if (!left && WAITS.test(line.text)) return null;
   const upper = line.number > 1 ? doc.line(line.number - 1) : null;
   const next = line.number < doc.lines ? doc.line(line.number + 1) : null;
@@ -58,7 +61,7 @@ export function missing(
   const above = upper?.text.trim() && taken ? upper.to : null;
 
   let below: number | null = null;
-  if (next?.text.trim() && own.to > line.to && own.to >= next.from) {
+  if (next?.text.trim() && own.from <= line.to && own.to > line.to && own.to >= next.from) {
     // A text that was there before may go on with this one, and all else may not become a part of it.
     const alone = noteParser.parse(doc.sliceString(next.from, Math.min(doc.length, next.from + READ)));
     const text = alone.topNode.firstChild?.name === "Paragraph" && !/^ {0,3}=+[ \t]*$/.test(next.text);
@@ -74,24 +77,37 @@ class Begun implements PluginValue {
   /** The start of its first line, and a place on its last one. Of what is typed they are on the same line. */
   private text: { from: number; to: number } | null = null;
   /** On the last line of a text that something may have to come below. */
-  private last: number | null = null;
+  private last: { from: number; to: number } | null = null;
   private unwait = () => {};
 
   constructor(private readonly view: EditorView) {}
 
   update({ docChanged, selectionSet, changes, transactions, startState, state }: ViewUpdate) {
     if (!docChanged && !selectionSet) return;
-    // What an undo or somebody else puts in its place is not the text that the user began.
-    if (!transactions.every(typed)) {
-      if (this.text && changes.touchesRange(this.text.from, this.text.to)) this.text = null;
-      if (this.last !== null && changes.touchesRange(this.last)) this.last = null;
+    const block = transactions.some((tr) => tr.isUserEvent("input.block"));
+    const watch = this.text ?? this.last;
+    if (watch && docChanged) {
+      let gone = block || (!transactions.every(typed) && changes.touchesRange(watch.from, watch.to));
+      const end = startState.doc.lineAt(watch.to).to;
+      changes.iterChangedRanges((from, to) => {
+        // Removing either line break joins old text to the watched line.
+        if ((from < watch.from && to >= watch.from) || (from <= end && to > end)) gone = true;
+      });
+      const from = changes.mapPos(watch.from, -1);
+      const to = changes.mapPos(watch.to, 1);
+      if (gone || from === to) this.destroy();
+      else {
+        if (this.text) this.text = { from, to };
+        if (this.last) this.last = { from, to };
+      }
     }
-    if (this.text) this.text = { from: changes.mapPos(this.text.from, -1), to: changes.mapPos(this.text.to, 1) };
-    if (this.last !== null) this.last = changes.mapPos(this.last, 1);
-    if (transactions.some((tr) => tr.isUserEvent("input.block"))) this.text = null;
-    else if (transactions.some((tr) => tr.docChanged && tr.isUserEvent("input")))
+    if (block) return;
+    if (transactions.some((tr) => tr.docChanged && tr.isUserEvent("input")))
       changes.iterChanges((from, to, start, end) => {
-        if (from === to && !startState.doc.lineAt(from).length) this.text = { from: start, to: end };
+        if (from === to && start < end && !startState.doc.lineAt(from).length) {
+          this.destroy();
+          this.text = { from: start, to: end };
+        }
       });
     if (!this.text) return;
     const { head } = state.selection.main;
@@ -110,7 +126,7 @@ class Begun implements PluginValue {
     const need = missing(view.state, text.from, left);
     if (left) this.text = null;
     if (!need) return;
-    this.last = text.to;
+    this.last = text;
     // Also while a syllable is open: it is not on the line that changes, and nothing else is sent then.
     if (need.above !== null) this.part(need.above);
     this.unwait();
@@ -121,7 +137,7 @@ class Begun implements PluginValue {
     const { view, last } = this;
     this.last = null;
     if (last === null || view.state.readOnly) return;
-    const below = missing(view.state, last, true)?.below ?? null;
+    const below = missing(view.state, last.to, true)?.below ?? null;
     if (below !== null) this.part(below);
   }
 
@@ -153,6 +169,7 @@ const breakLine: Command = (view) => {
 };
 
 export const apart: Extension = [
+  front,
   plugin((view) => new Begun(view)),
   Prec.high(keys([{ key: "Enter", run: continueList, shift: breakLine }])),
 ];

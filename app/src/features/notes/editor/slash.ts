@@ -9,10 +9,11 @@ import { insertable, lead, place, type Spot, whyNone } from "../blocks/insert";
 import type { Refusal } from "../blocks/plan";
 import { refused } from "../blocks/run";
 import { searchEntries } from "../blocks/search";
+import { summaryMarks } from "../blocks/summary";
 import { around, unitAt } from "../blocks/unit";
-import { frontEnd } from "../markdown/front";
 import type { SyntaxNode } from "../markdown/language";
 import { textStart } from "./caret";
+import { bodyStart, front } from "./front";
 import { bubble, field, handlers, keys, later, on } from "./guard";
 
 interface Menu {
@@ -64,7 +65,7 @@ function typedAt(state: EditorState, own: number): { from: number; to: number; q
 
 /** Whether a block can begin at `from`: not in code, an address, a table and the like. */
 function begins(state: EditorState, from: number): boolean {
-  if (from < frontEnd(state.doc)) return false;
+  if (from < bodyStart(state)) return false;
   const tree = ensureSyntaxTree(state, state.doc.lineAt(from).to, WAIT) ?? syntaxTree(state);
   for (let node: SyntaxNode | null = tree.resolveInner(from, 1); node; node = node.parent)
     if (NEVER.test(node.name)) return false;
@@ -103,7 +104,9 @@ function opened(state: EditorState, spot: Spot, query: string, wait?: number): M
 function followed(menu: Menu | null, own: number | null, tr: Transaction): Menu | null {
   const { state, changes } = tr;
   const typed = own === null ? null : typedAt(state, own);
-  if (!typed || !(menu || tr.isUserEvent("input.type"))) return null;
+  if (!typed) return null;
+  // A hidden list can return on Backspace, never on a history change, paste or cursor move.
+  if (!menu?.list.length && !tr.isUserEvent("input.type") && !(menu && tr.isUserEvent("delete"))) return null;
   const { from, to, query } = typed;
   const spot: Spot = { at: "slash", from, to };
   if (menu && menu.spot.at === "slash") {
@@ -223,7 +226,8 @@ function drawList(view: EditorView): TooltipView {
   list.setAttribute("aria-label", "넣을 블록");
   nothing.setAttribute("role", "status");
   const first = menuOf(view);
-  const input = first && first.spot.at !== "slash" ? searchInput(view) : null;
+  const off: (() => void)[] = [];
+  const input = first && first.spot.at !== "slash" ? searchInput(view, off) : null;
   dom.append(...(input ? [input] : []), list, nothing);
 
   let drawn: Menu | null = null;
@@ -260,23 +264,26 @@ function drawList(view: EditorView): TooltipView {
   };
   draw();
   // The focus stays where it is, and with it an open syllable.
-  on(view, list, "mousedown", (event) => event.preventDefault());
-  on<MouseEvent>(view, list, "click", ({ target }) =>
-    pick(view, (target as Element).closest<HTMLElement>("li")?.dataset.block),
+  off.push(
+    on(view, list, "mousedown", (event) => event.preventDefault()),
+    on<MouseEvent>(view, list, "click", ({ target }) =>
+      pick(view, (target as Element).closest<HTMLElement>("li")?.dataset.block),
+    ),
   );
   // A press beside the list only closes it: the cursor of the text stays where it was.
-  const unlisten =
-    input &&
-    on<MouseEvent>(
-      view,
-      view.scrollDOM,
-      "mousedown",
-      (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        leave(view);
-      },
-      true,
+  if (input)
+    off.push(
+      on<MouseEvent>(
+        view,
+        view.scrollDOM,
+        "mousedown",
+        (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          leave(view);
+        },
+        true,
+      ),
     );
   return {
     dom,
@@ -287,8 +294,8 @@ function drawList(view: EditorView): TooltipView {
     },
     update: draw,
     destroy() {
-      if (!unlisten) return;
-      unlisten();
+      for (const stop of off) stop();
+      if (!input) return;
       // Nothing else has taken the focus of the field that is gone.
       later(view, () => {
         if (document.activeElement === document.body) view.focus();
@@ -297,7 +304,7 @@ function drawList(view: EditorView): TooltipView {
   };
 }
 
-function searchInput(view: EditorView): HTMLInputElement {
+function searchInput(view: EditorView, off: (() => void)[]): HTMLInputElement {
   const input = document.createElement("input");
   input.setAttribute("role", "combobox");
   input.setAttribute("aria-label", "넣을 블록 찾기");
@@ -305,21 +312,23 @@ function searchInput(view: EditorView): HTMLInputElement {
   input.setAttribute("aria-autocomplete", "list");
   input.autocomplete = "off";
   input.spellcheck = false;
-  on(view, input, "input", () => {
-    if (menuOf(view)) view.dispatch({ effects: search.of(input.value) });
-  });
-  on<KeyboardEvent>(view, input, "keydown", (event) => {
-    // Those that the input method takes are its own.
-    if (event.isComposing || event.keyCode === 229) return;
-    if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || !pressed(view, event.key)) return;
-    event.preventDefault();
-    event.stopPropagation();
-  });
-  on(view, input, "blur", () =>
-    later(view, () => {
-      // It still has it when the focus went to another window.
-      if (document.activeElement !== input && input.isConnected) leave(view);
+  off.push(
+    on(view, input, "input", () => {
+      if (menuOf(view)) view.dispatch({ effects: search.of(input.value) });
     }),
+    on<KeyboardEvent>(view, input, "keydown", (event) => {
+      // Those that the input method takes are its own.
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey || !pressed(view, event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }),
+    on(view, input, "blur", () =>
+      later(view, () => {
+        // It still has it when the focus went to another window.
+        if (document.activeElement !== input && input.isConnected) leave(view);
+      }),
+    ),
   );
   return input;
 }
@@ -334,7 +343,7 @@ export function openInsertAt(view: EditorView, spot: Spot | Refusal) {
 /** The place for a new block at `pos`: a blank line itself, or right below the block that is there. */
 export function spotAt(state: EditorState, pos: number, wait?: number): Spot | Refusal {
   const { doc } = state;
-  if (pos < frontEnd(doc)) return "front";
+  if (pos < bodyStart(state)) return "front";
   let line = doc.lineAt(pos);
   if (!line.text.trim()) {
     const units = around(state, line.from, line.from, 0, wait);
@@ -355,13 +364,15 @@ export function openInsertHere(view: EditorView) {
   const { to, text } = state.doc.lineAt(state.selection.main.head);
   const line: Spot = { at: "line", from: to, to };
   // A blank line in a list is a place of its own, one in code is not.
-  const own = to >= frontEnd(state.doc) && !text.trim() && insertable(state, line).size > 0;
+  const own = to >= bodyStart(state) && !text.trim() && insertable(state, line).size > 0;
   const spot = spotAt(state, to);
   openInsertAt(view, own && typeof spot === "object" && spot.at === "below" ? line : spot);
 }
 
 const listKeys = ["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"];
 export const slash: Extension = [
+  front,
+  summaryMarks,
   slashField,
   Prec.highest(keys(listKeys.map((key) => ({ key, run: (view) => pressed(view, key) })))),
   handlers({

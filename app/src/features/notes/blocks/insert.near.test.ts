@@ -1,12 +1,17 @@
 /** Only what is near is read, and the answer is the same as from the whole note. */
-import { type EditorState, Text } from "@codemirror/state";
-import { expect, test, vi } from "vitest";
+import { type EditorState, StateEffect, Text } from "@codemirror/state";
+import { afterEach, expect, test, vi } from "vitest";
+import { missing } from "../editor/apart";
+import { front } from "../editor/front";
+import { slash } from "../editor/slash";
 import { frontEnd } from "../markdown/front";
 import { noteParser } from "../markdown/language";
 import { blockEntries } from "./entries";
 import { fitting, groundOf, insertable, place, type Spot } from "./insert";
 import { open } from "./test-notes";
 import { dice, randomNote } from "./test-random";
+
+afterEach(() => vi.restoreAllMocks());
 
 const many = (count: number, line: (index: number) => string) => Array.from({ length: count }, (_, i) => line(i));
 /** Blocks of more than 4 KiB. */
@@ -65,15 +70,84 @@ test.each(Array.from({ length: 30 }, (_, seed) => seed))(
   },
 );
 
-test("under a log of 285 KiB little is read", () => {
-  const log = many(4300, (i) => `2026-12-24 14:03:11 서버가 요청 ${i} 하나를 처리했습니다 200 OK`).join("\n");
-  expect(new TextEncoder().encode(log).length).toBeGreaterThan(285 * 1024);
-  const note = `가\n\n\`\`\`text\n${log}\n\`\`\`\n\n/`;
-  const state = open(note);
-  const parse = vi.spyOn(noteParser, "parse");
-  const can = insertable(state, { at: "slash", from: note.length - 1, to: note.length });
-  expect(can.size).toBe(blockEntries.length);
-  const read = parse.mock.calls.reduce((sum, [text]) => sum + (text as string).length, 0);
-  expect(parse).toHaveBeenCalled();
-  expect(read).toBeLessThan(20 * 1024);
+/** Count document reads as well as the parser's input, including iteration on trial documents. */
+function reads(doc: Text) {
+  let count = 0;
+  const slice = vi.spyOn(doc, "sliceString");
+  const line = vi.spyOn(doc, "line");
+  const at = vi.spyOn(doc, "lineAt");
+  const iterate = Text.prototype.iterLines;
+  vi.spyOn(Text.prototype, "iterLines").mockImplementation(function (this: Text, from, to) {
+    const cursor = iterate.call(this, from, to);
+    const next = cursor.next.bind(cursor);
+    cursor.next = () => {
+      const line = next();
+      if (!line.done) count += line.value.length + 1;
+      return line;
+    };
+    return cursor;
+  });
+  return () =>
+    count +
+    [...slice.mock.results, ...line.mock.results, ...at.mock.results].reduce((n, result) => n + result.value.length, 0);
+}
+
+const editing = (note: string) => open(note).update({ effects: StateEffect.appendConfig.of([front, slash]) }).state;
+
+test("a typed slash updates only nearby summary markers and does not scan for a closing delimiter", () => {
+  const state = editing(`---\n${"가\n\n".repeat(8000)}¦`);
+  const read = reads(state.doc);
+  const next = state.update(state.replaceSelection("/"), { userEvent: "input.type" }).state;
+  expect(next.field(front)).toBe(0);
+  expect(read()).toBeLessThan(20 * 1024);
+});
+
+test("an open front delimiter does not make each new line scan the note", () => {
+  const state = editing(`---\n${"글\n\n".repeat(8000)}- 가\n글`);
+  const read = reads(state.doc);
+  expect(missing(state, state.doc.length)?.above).toBe(state.doc.length - 2);
+  expect(read()).toBeLessThan(20 * 1024);
+});
+
+test.each(["가", "---", "<!-- devbox:summary:pc -->\n- 일\n<!-- /devbox:summary -->"])(
+  "under a log of 285 KiB little is read after %s",
+  (start) => {
+    const log = many(4300, (i) => `2026-12-24 14:03:11 서버가 요청 ${i} 하나를 처리했습니다 200 OK`).join("\n");
+    expect(new TextEncoder().encode(log).length).toBeGreaterThan(285 * 1024);
+    const note = `${start}\n\n\`\`\`text\n${log}\n\`\`\`\n\n/`;
+    const state = editing(note);
+    const documentRead = reads(state.doc);
+    const parse = vi.spyOn(noteParser, "parse");
+    const can = insertable(state, { at: "slash", from: note.length - 1, to: note.length });
+    expect(can.size).toBe(blockEntries.length - Number(start === "---"));
+    expect(documentRead()).toBeLessThan(20 * 1024);
+    const read = parse.mock.calls.reduce((sum, [text]) => sum + (text as string).length, 0);
+    expect(parse).toHaveBeenCalled();
+    expect(read).toBeLessThan(20 * 1024);
+  },
+);
+
+test("the protected part follows edits to its markers and the surrounding lines", () => {
+  const start = "<!-- devbox:summary:pc -->";
+  const end = "<!-- /devbox:summary -->";
+  let state = editing(`${start}\n\n/\n\n${end}\n`);
+  const allowed = () => {
+    const from = state.doc.toString().indexOf("/\n");
+    return insertable(state, { at: "slash", from, to: from + 1 }).has("h1");
+  };
+  expect(allowed()).toBe(false);
+  state = state.update({
+    changes: [
+      { from: 0, insert: "위\n" },
+      { from: state.doc.length, insert: "아래" },
+    ],
+  }).state;
+  expect(allowed()).toBe(false);
+  const at = state.doc.toString().indexOf(end);
+  state = state.update({ changes: { from: at, insert: " " } }).state;
+  expect(allowed()).toBe(true);
+  state = state.update({ changes: { from: at, to: at + 1 } }).state;
+  expect(allowed()).toBe(false);
+  state = state.update({ changes: { from: at, insert: `${start}\n` } }).state;
+  expect(allowed()).toBe(true);
 });

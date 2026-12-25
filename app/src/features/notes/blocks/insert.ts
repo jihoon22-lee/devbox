@@ -1,5 +1,6 @@
 /** Putting a new block into a note, only where it reads as that block and all the rest reads as before. */
-import type { ChangeSet, ChangeSpec, EditorState } from "@codemirror/state";
+import type { ChangeSet, ChangeSpec, EditorState, Text } from "@codemirror/state";
+import { bodyStart } from "../editor/front";
 import { frontEnd } from "../markdown/front";
 import type { SyntaxNode } from "../markdown/language";
 import { beside } from "./convert";
@@ -9,7 +10,7 @@ import { leadOf } from "./level";
 import { fixed } from "./move";
 import { checked, type Refusal } from "./plan";
 import { alike, CODE, clashes, joined, type Shape, shape } from "./shape";
-import { keepsSummary } from "./summary";
+import { inSummary } from "./summary";
 import { around, siblings, span, type Unit, unitAt } from "./unit";
 
 /** `/` and a word that the block replaces, a blank line, or right below a block. */
@@ -142,9 +143,11 @@ export function fitting(
 const LONG = 4096;
 const CAN_CUT = /^(?:Paragraph|LinkReference|Table)$/;
 /** The first and the last three lines of a text. */
-function ends(text: string): string {
-  const lines = text.split("\n");
-  return lines.length > 6 ? [...lines.slice(0, 3), ...lines.slice(-3)].join("\n") : text;
+function ends(doc: Text, from: number, to: number): string {
+  const first = doc.lineAt(from).number;
+  const last = doc.lineAt(to).number;
+  if (last - first < 6) return doc.sliceString(from, to);
+  return `${doc.sliceString(from, doc.line(first + 2).to)}\n${doc.sliceString(doc.line(last - 2).from, to)}`;
 }
 
 /** The lines above and below those of the place, as far as two blocks on either side. */
@@ -158,7 +161,7 @@ function near(state: EditorState, from: number, to: number, wait?: number): [abo
     for (const unit of units) {
       const [first, last] = [Math.max(unit.from, start), Math.min(unit.to, end)];
       if (last - first <= LONG || !(CODE.test(unit.kind) || CAN_CUT.test(unit.kind))) continue;
-      text += doc.sliceString(at, first) + ends(doc.sliceString(first, last));
+      text += doc.sliceString(at, first) + ends(doc, first, last);
       at = last;
     }
     return text + doc.sliceString(at, end);
@@ -177,13 +180,11 @@ function placeOf({ doc }: EditorState, spot: Spot): { line: number; before: stri
 }
 
 function groundAt(state: EditorState, spot: Spot, wait?: number): Ground | Refusal | null {
-  const { doc } = state;
   const { line, before, from, to } = placeOf(state, spot);
-  if (from < frontEnd(doc) || (spot.at === "below" && !spot.unit.node)) return "front";
+  if (from < bodyStart(state) || (spot.at === "below" && !spot.unit.node)) return "front";
   // Below a block there is no line yet.
   const own = spot.at === "below" ? "\n" : "";
-  const probe = state.changes({ from, to, insert: `${own}${HERE}` });
-  if (!keepsSummary(doc, probe.apply(doc))) return "summary";
+  if (inSummary(state, from)) return "summary";
   const read = near(state, line, to, wait);
   if (read === "unread") return read;
   return groundOf(read[0] + own, before, read[1]);
@@ -210,10 +211,12 @@ function fit(
     );
   // By itself right below a block, unless it goes on with the list of it.
   const loose = spot.at === "below" && !(spot.unit.item && ITEMS.has(entry.id));
-  const body = frontEnd(doc);
+  const body = bodyStart(state);
   const made = fitting(ground, entry, loose ? [ABOVE, BOTH, NONE, BELOW] : [NONE, ABOVE, BELOW, BOTH], (made) => {
-    const set = change(made);
-    return frontEnd(set.apply(doc)) === (body && set.mapPos(body, -1));
+    // Only a bare rule can introduce a delimiter. Below an unclosed opener it would always close it.
+    if (body || entry.id !== "rule" || before) return true;
+    if (line > 0 || spot.at === "below") return doc.line(1).text !== "---";
+    return frontEnd(change(made).apply(doc)) === 0;
   });
   return made && { set: change(made), made };
 }

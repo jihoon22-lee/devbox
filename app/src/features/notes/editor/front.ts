@@ -1,4 +1,4 @@
-import type { Transaction } from "@codemirror/state";
+import type { EditorState, Transaction } from "@codemirror/state";
 import { frontEnd } from "../markdown/front";
 import { field } from "./guard";
 
@@ -28,3 +28,6 @@ export const front = field<number>({
   empty: 0,
   moved: (value, changes) => changes.mapPos(value),
 });
+
+/** Block commands also run on states without the edit view. */
+export const bodyStart = (state: EditorState) => state.field(front, false) ?? frontEnd(state.doc);

@@ -1,4 +1,4 @@
-import { defaultKeymap } from "@codemirror/commands";
+import { defaultKeymap, history, isolateHistory, undo } from "@codemirror/commands";
 import { forceParsing } from "@codemirror/language";
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
@@ -50,6 +50,7 @@ function mount(note: string, { readOnly = false, parsed = true } = {}) {
         keymap.of([{ key: "Tab", run: tab }, ...defaultKeymap]),
         noteHost.of({ docId: () => docId, leave, follow() {}, say, menu }),
         locked.of(EditorState.readOnly.of(readOnly)),
+        history(),
         slash,
         handles,
       ],
@@ -432,4 +433,33 @@ test("nothing is left of the handle when the edit view goes", () => {
   const { scrollDOM } = view;
   view.setState(EditorState.create({ doc: "하나" }));
   expect(scrollDOM.querySelector(".cm-note-handle")).toBeNull();
+});
+
+test("undo restoring a matching slash word does not reopen the list", () => {
+  const { view, text } = mount("");
+  view.dispatch(view.state.replaceSelection("/h"), { userEvent: "input.type" });
+  expect(view.dom.querySelector("[role=listbox]")).toBeTruthy();
+  view.dispatch(view.state.replaceSelection("z"), {
+    userEvent: "input.type",
+    annotations: isolateHistory.of("before"),
+  });
+  expect(view.dom.querySelector("[role=listbox]")).toBeNull();
+  undo(view);
+  expect(text()).toBe("/h");
+  expect(view.dom.querySelector("[role=listbox]")).toBeNull();
+});
+
+test("closing either block menu removes the listeners from its detached nodes", () => {
+  const mounted = mount("글");
+  const { view } = mounted;
+  add(mounted, "글");
+  const input = view.dom.querySelector("input")!;
+  const off = vi.spyOn(input, "removeEventListener");
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  expect.soft(off.mock.calls.map(([type]) => type).sort()).toEqual(["blur", "input", "keydown"]);
+  view.dispatch({ changes: { from: 0, to: 1, insert: "/" }, selection: { anchor: 1 }, userEvent: "input.type" });
+  const list = view.dom.querySelector("[role=listbox]")!;
+  const stop = vi.spyOn(list, "removeEventListener");
+  view.dispatch({ selection: { anchor: 0 } });
+  expect(stop.mock.calls.map(([type]) => type).sort()).toEqual(["click", "mousedown"]);
 });

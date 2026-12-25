@@ -105,6 +105,7 @@ test("the list follows each jamo without being drawn again, and the composition 
   }));
   await expect(content(editor)).toHaveAttribute("aria-controls", id ?? "");
   expect(active).toBe(first);
+  expect(await editor.read()).toMatchObject({ starts: 2, ends: 1, failed: 0, text: "글\n\n/제목" });
   await editor.ime.commit();
   expect(await editor.read()).toMatchObject({ starts: 2, ends: 2, failed: 0, text: "글\n\n/제목" });
 });
@@ -116,7 +117,9 @@ test("Enter that ends a syllable only does that, and the next one puts the block
     await put(editor, "글⏎⏎¦");
     await ime.type("/표", { finish: false });
     await expect(chosen(editor)).toHaveText("표");
+    expect(await editor.read()).toMatchObject({ starts: 1, ends: 0, failed: 0 });
     await ime.enter(order);
+    expect(await editor.read()).toMatchObject({ starts: 1, ends: 1, failed: 0 });
     if (order !== "after") {
       expect(await marked(editor), order).toBe("글⏎⏎/표¦");
       await expect(chosen(editor)).toHaveText("표");
@@ -178,6 +181,17 @@ test("Esc closes the list for that slash, and a blank or no match only for now",
   await expect(list(editor)).toBeVisible();
   await page.keyboard.type(" ");
   await expect(list(editor)).toHaveCount(0);
+
+  await put(editor, "¦");
+  await ime.type("/h");
+  await expect(list(editor)).toBeVisible();
+  await call(editor, "breakHistory");
+  await ime.type("z");
+  await expect(list(editor)).toHaveCount(0);
+  expect(await call(editor, "undoOnce")).toBe("/h");
+  await expect(list(editor)).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  expect(await marked(editor)).toBe("/h⏎¦");
 });
 
 test("the mouse puts a block in, also in the middle of a syllable, and a press elsewhere closes the list", async ({
@@ -195,8 +209,11 @@ test("the mouse puts a block in, also in the middle of a syllable, and a press e
   await ime.type("/제", { finish: false });
   await list(editor).getByRole("option", { name: "제목 3단계" }).click();
   await expect.poll(() => marked(editor)).toBe("### ¦");
+  expect(await editor.read()).toMatchObject({ starts: 1, ends: 1, failed: 0 });
   await ime.type("글");
   expect(await marked(editor)).toBe("### 글¦");
+  expect(await call(editor, "undoOnce")).toBe("### ");
+  expect(await call(editor, "undoOnce")).toBe("/제");
 
   await put(editor, "¦");
   await ime.type("/");
@@ -257,7 +274,7 @@ test("[+] puts the block that is searched for under its block, in one step", asy
   expect(await marked(editor)).toBe("- 가⏎  - 안⏎- ¦⏎- 나⏎⏎끝⏎");
   await expect(content(editor)).toBeFocused();
   await ime.type("새");
-  await call(editor, "undoOnce");
+  expect(inLine(await call(editor, "undoOnce"))).toBe("- 가⏎  - 안⏎- ⏎- 나⏎⏎끝⏎");
   expect(await call(editor, "undoOnce")).toBe(lines(note).replace("¦", ""));
   expect((await editor.read()).failed).toBe(0);
 });
@@ -297,6 +314,15 @@ test("Esc and a press elsewhere close the list of [+], and the cursor is where i
     await expect(content(editor)).toBeFocused();
     expect(await marked(editor)).toBe(note);
   }
+  await editor.ime.type("글", { finish: false });
+  expect(await editor.read()).toMatchObject({ starts: 1, ends: 0 });
+  await add(editor, 5);
+  await expect(search(editor)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(content(editor)).toBeFocused();
+  expect(await marked(editor)).toBe(note.replace("¦", "글¦"));
+  expect(await editor.read()).toMatchObject({ starts: 1, ends: 1, failed: 0 });
+  await put(editor, note);
   // Text from outside: the place may be another one now.
   await expect.poll(async () => (await editor.read()).saved).toBe(lines(note).replace("¦", ""));
   await add(editor, 5);

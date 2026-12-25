@@ -366,6 +366,9 @@ const noteEditor = {
     daemon.emit("documents.lease_lost", { key, leaseId });
     while (!document.querySelector('.cm-content[aria-readonly="true"]')) await frame();
   },
+  breakHistory() {
+    editor().dispatch({ annotations: isolateHistory.of("full") });
+  },
   undoOnce() {
     const view = editor();
     undo(view);

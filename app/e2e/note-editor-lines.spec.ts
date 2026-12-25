@@ -6,46 +6,61 @@ const lines = (text: string) => text.replaceAll("⏎", "\n");
 const marked = async (editor: EditorPage) => inLine(await call(editor, "marked"));
 const TABLE = "| 이름 | 값 |⏎|---|---|⏎| 서버 | 1 |";
 
-/** `<Key>`, `paste:…`, or text: Korean is composed. */
-async function act({ page, ime }: EditorPage, steps: readonly string[]) {
+type Case = [note: string, steps: string[], want: string];
+type Edit = { before: string; step: string };
+
+/** Record the exact text before each independent edit. Cursor motion stays with the preceding input. */
+async function act(editor: EditorPage, steps: readonly string[], where: string) {
+  const { page, ime } = editor;
+  const edits: Edit[] = [];
+  let syllables = 0;
   for (const step of steps) {
+    if (step !== "<ArrowDown>") {
+      if (edits.length) await call(editor, "breakHistory");
+      edits.push({ before: (await editor.read()).text, step });
+    }
     if (step.startsWith("<")) await page.keyboard.press(step.slice(1, -1));
     else if (step.startsWith("paste:")) {
       await page.evaluate((text) => navigator.clipboard.writeText(text), lines(step.slice(6)));
       await page.keyboard.press("Control+v");
-    } else await ime.type(step);
+    } else {
+      syllables += step.match(/[가-힣]/g)?.length ?? 0;
+      await ime.type(step, { finish: false });
+      if (/[가-힣]$/.test(step))
+        expect(await editor.read(), where).toMatchObject({ starts: syllables, ends: syllables - 1 });
+      await ime.commit();
+    }
+    expect(await editor.read(), where).toMatchObject({ starts: syllables, ends: syllables, failed: 0 });
   }
+  return edits;
 }
-type Case = [note: string, steps: string[], want: string];
-/** The text, as many ends of a composition as starts, and then the note as it was after as few undos as it takes. */
+
 async function tryAll(editor: EditorPage, cases: readonly Case[]) {
   await editor.page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await editor.open("");
   for (const [note, steps, want] of cases) {
     const where = `${steps.join(" ")} in ${note}`;
     await call(editor, "put", lines(note));
-    await act(editor, steps);
+    const edits = await act(editor, steps, where);
     await expect.poll(() => marked(editor), { message: where, timeout: 3000 }).toBe(want);
-    const { starts, ends, failed } = await editor.read();
-    expect.soft({ starts, failed }, where).toEqual({ starts: ends, failed: 0 });
-    const first = lines(note).replace("¦", "");
-    if (steps.some((step) => step.startsWith("<"))) expect.soft(await editor.undoAll(), `undone: ${where}`).toBe(first);
-    else await undone(editor, lines(want).replace("¦", ""), first, /^(?:paste:.*|.)$/.test(steps.join()), where);
+    for (const { before, step } of edits.reverse()) {
+      if (step.length === 1 || step.startsWith("<") || step.startsWith("paste:"))
+        expect(await call(editor, "undoOnce"), `undo ${step}: ${where}`).toBe(before);
+      else await undoWord(editor, before, where);
+    }
   }
 }
+
 const letters = (text: string) => text.replaceAll("\n", "").length;
-/**
- * Takes the text back. `once`: a syllable and a paste are one step. More text is more of them when half a second
- * passes between two keys, as on a busy PC, but a blank line is never taken back by itself.
- */
-async function undone(editor: EditorPage, from: string, first: string, once: boolean, where: string) {
-  let text = from;
-  for (let left = once ? 1 : 20; left && text !== first; left--) {
+/** Slow typing can span several history groups, but a blank line is never taken back by itself. */
+async function undoWord(editor: EditorPage, before: string, where: string) {
+  let text = (await editor.read()).text;
+  for (let left = 20; left && text !== before; left--) {
     const next = await call(editor, "undoOnce");
-    expect.soft(letters(next), `a step of its own: ${where}`).toBeLessThan(letters(text));
+    expect(letters(next), `a step of its own: ${where}`).toBeLessThan(letters(text));
     text = next;
   }
-  expect.soft(text, `undone: ${where}`).toBe(first);
+  expect(text, `undone: ${where}`).toBe(before);
 }
 const TWICE = ["<Enter>", "<Enter>"];
 
@@ -59,6 +74,8 @@ test("text right below a list, a quote or a table is a text of its own", async (
     ["- 가⏎¦⏎다음", ["paste:붙인⏎글"], "- 가⏎⏎붙인⏎글¦⏎다음"],
     ["1. 가⏎¦⏎2. 나", ["paste:붙인⏎글"], "1. 가⏎⏎붙인⏎글¦⏎⏎2. 나"],
     ["- 가⏎¦", ["2026년"], "- 가⏎⏎2026년¦"],
+    ["¦⏎    return 1", ["paste:- a⏎- b"], "- a⏎- b¦⏎⏎    return 1"],
+    ["- 가⏎이어진 글⏎¦", ["2", "<Backspace>", "<Backspace>"], "- 가⏎이어진 글¦"],
     // Taken back and typed again.
     ["- 가⏎¦⏎", ["글", "<Backspace>", "글"], "- 가⏎⏎글¦⏎"],
   ]);
@@ -143,6 +160,10 @@ test("in the source view a line is what is typed", async ({ editor }) => {
   await editor.open("", { views: true });
   await editor.page.getByRole("button", { name: "원문", exact: true }).click();
   await call(editor, "put", lines("- 가⏎¦⏎---"));
-  await editor.ime.type("글");
+  await editor.ime.type("글", { finish: false });
+  expect(await editor.read()).toMatchObject({ starts: 1, ends: 0 });
+  await editor.ime.commit();
+  expect(await editor.read()).toMatchObject({ starts: 1, ends: 1, failed: 0 });
   expect(await marked(editor)).toBe("- 가⏎글¦⏎---");
+  expect(inLine(await call(editor, "undoOnce"))).toBe("- 가⏎⏎---");
 });
