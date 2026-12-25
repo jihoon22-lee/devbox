@@ -15,13 +15,19 @@ impl RuntimeService {
             .read(|tx| {
                 tx.prepare(run_index::LIVE_UNIT_RUNS)?
                     .query_map([], |row| {
-                        Ok(LiveUnitRun {
-                            unit: row.get(0)?,
-                            run_id: row.get(1)?,
+                        let run_id: String = row.get(1)?;
+                        let (Ok(unit), Ok(def_id)) = (row.get(0), row.get(3)) else {
+                            tracing::warn!(%run_id, unreadable=1,"unreadable run unit skipped");
+                            return Ok(None);
+                        };
+                        Ok(Some(LiveUnitRun {
+                            unit,
+                            run_id,
                             project_id: row.get(2)?,
-                            def_id: row.get(3)?,
-                        })
+                            def_id,
+                        }))
                     })?
+                    .filter_map(Result::transpose)
                     .collect()
             })
             .await

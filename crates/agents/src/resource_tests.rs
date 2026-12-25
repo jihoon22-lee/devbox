@@ -40,6 +40,7 @@ async fn list_pages_count_escaped_json_bytes_and_return_every_task() {
         .svc
         .db
         .write(move |tx| {
+            tx.execute("INSERT INTO agents_tasks(id,state,updated_ms,closed_ms,body) VALUES('broken','closed',0,9223372036854775807,'{')",[])?;
             for index in 0..32 {
                 let task: AgentTask = serde_json::from_value(serde_json::json!({
                     "id":format!("fixture-{index:03}"),"projectId":project,

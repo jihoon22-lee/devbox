@@ -488,3 +488,17 @@ async fn a_schedule_of_the_project_file_needs_approval_on_a_local_task() {
     assert!(!needs("local"));
     assert!(!needs("t"));
 }
+
+#[tokio::test]
+async fn review_overview_does_not_rebuild_the_graph_per_definition() {
+    let f = Fixture::new().await;
+    define(
+        &f,
+        &f.project,
+        (0..40).map(|n| task(&format!("task-{n}"))).collect(),
+    )
+    .await;
+    crate::defs::ORDER_CALLS.set(0);
+    assert_eq!(ids(&ask(&f, all()).await).len(), 40);
+    assert_eq!(crate::defs::ORDER_CALLS.get(), 0);
+}

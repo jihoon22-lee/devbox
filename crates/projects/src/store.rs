@@ -163,7 +163,7 @@ pub fn has_dependents(tx: &Transaction, id: &str) -> rusqlite::Result<bool> {
     }
     if has_table("runtime_runs")?
         && tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE project_id=?1 AND json_extract(body,'$.run.state') IN ('starting','running','restarting'))",
+            "SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE project_id=?1 AND CASE WHEN json_valid(body) THEN json_extract(body,'$.run.state') IN ('starting','running','restarting') ELSE 1 END)",
             [id],
             |row| row.get::<_, bool>(0),
         )?
@@ -182,12 +182,12 @@ pub fn has_dependents(tx: &Transaction, id: &str) -> rusqlite::Result<bool> {
     // Closed inline history has no owned Git resources. Planned means the
     // resource reservation was released after both worktree and branch cleanup.
     let resources = if has_table("agents_runtime")? {
-        "NOT EXISTS(SELECT 1 FROM agents_runtime r WHERE r.id=t.id AND json_extract(r.body,'$.resources')='Planned')"
+        "NOT EXISTS(SELECT 1 FROM agents_runtime r WHERE r.id=t.id AND CASE WHEN json_valid(r.body) THEN json_extract(r.body,'$.resources')='Planned' END)"
     } else {
         "1"
     };
     tx.query_row(&format!(
-        "SELECT EXISTS(SELECT 1 FROM agents_tasks t WHERE project_id=?1 AND (state!='closed' OR (json_extract(body,'$.worktreePath') IS NOT NULL AND ({resources}))))"
+        "SELECT EXISTS(SELECT 1 FROM agents_tasks t WHERE project_id=?1 AND (state!='closed' OR CASE WHEN json_valid(body) THEN json_extract(body,'$.worktreePath') IS NOT NULL AND ({resources}) ELSE 1 END))"
     ), [id], |row| row.get(0))
 }
 

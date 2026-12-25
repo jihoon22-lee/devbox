@@ -60,12 +60,34 @@ pub(crate) fn put(tx: &Transaction<'_>, value: &StoredRun) -> rusqlite::Result<(
     Ok(())
 }
 
+/// Isolate a bad body from its neighbours. Never log a decode error: it may quote the body.
+pub(crate) fn readable(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<StoredRun>> {
+    let id: String = row.get("id")?;
+    let run = row
+        .get("body")
+        .and_then(decode)
+        .ok()
+        .filter(|s| s.run.id == id);
+    if run.is_none() {
+        unreadable(&id);
+    }
+    Ok(run)
+}
+fn unreadable(id: &str) {
+    tracing::warn!(run_id = id, unreadable = 1, "unreadable run record skipped");
+}
+
 pub(crate) fn problem_history(
     tx: &Transaction<'_>,
     project: &str,
 ) -> rusqlite::Result<Vec<StoredRun>> {
-    tx.prepare("SELECT body FROM runtime_runs WHERE project_id=?1 AND json_extract(body,'$.run.state') NOT IN ('starting','running','restarting') ORDER BY started_ms DESC,id LIMIT 129")?
-        .query_map([project],|r|decode(r.get(0)?))?.collect()
+    tx.prepare(
+        "SELECT id,body FROM runtime_runs WHERE project_id=?1 AND live=0 ORDER BY started_ms DESC,id",
+    )?
+    .query_map([project],readable)?
+    .filter_map(Result::transpose)
+    .take(129)
+    .collect()
 }
 
 /// Live service runs of the whole project, or of one definition identity
@@ -78,9 +100,8 @@ pub(crate) fn live_services(
 ) -> rusqlite::Result<Vec<StoredRun>> {
     let (worktree, definition) = identity.unzip();
     tx.prepare(run_index::LIVE_SERVICES)?
-        .query_map(params![project, definition, worktree.flatten()], |r| {
-            decode(r.get(0)?)
-        })?
+        .query_map(params![project, definition, worktree.flatten()], readable)?
+        .filter_map(Result::transpose)
         .collect()
 }
 
@@ -112,14 +133,16 @@ fn find(
     definition: &str,
 ) -> rusqlite::Result<Option<StoredRun>> {
     tx.prepare_cached(query)?
-        .query_row(params![project, definition], |row| decode(row.get(0)?))
-        .optional()
+        .query_map(params![project, definition], readable)?
+        .find_map(Result::transpose)
+        .transpose()
 }
 
 /// Every live run of every project, newest first.
 pub(crate) fn live_runs(tx: &Transaction<'_>) -> rusqlite::Result<Vec<StoredRun>> {
     tx.prepare(run_index::LIVE_RUNS)?
-        .query_map([], |row| decode(row.get(0)?))?
+        .query_map([], readable)?
+        .filter_map(Result::transpose)
         .collect()
 }
 
@@ -145,24 +168,29 @@ pub(crate) fn reconcile_candidate_ids(
     loaded_units: &std::collections::HashSet<String>,
 ) -> rusqlite::Result<Vec<String>> {
     let mut stmt = tx.prepare(
-        "SELECT id, json_extract(body,'$.run.state'), json_extract(body,'$.run.unit') FROM runtime_runs ORDER BY started_ms DESC,id",
+        "SELECT id,live,CASE WHEN json_valid(body) THEN json_extract(body,'$.run.unit') END FROM runtime_runs ORDER BY started_ms DESC,id",
     )?;
-    let rows = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, Option<String>>(1)?,
-            row.get::<_, Option<String>>(2)?,
-        ))
-    })?;
+    let mut rows = stmt.query([])?;
     let mut ids = Vec::new();
-    for row in rows {
-        let (id, state, unit) = row?;
-        let live = matches!(
-            state.as_deref(),
-            Some("starting" | "running" | "restarting")
-        );
-        if live || unit.as_deref().is_some_and(|u| loaded_units.contains(u)) {
-            ids.push(id);
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let (Ok(live), Ok(unit)) = (row.get::<_, bool>(1), row.get::<_, String>(2)) else {
+            unreadable(&id);
+            continue;
+        };
+        if live || loaded_units.contains(&unit) {
+            // Decode candidates only, not the entire history. A structurally
+            // incomplete JSON object must not reach reconcile_one either.
+            if tx
+                .query_row(
+                    "SELECT id,body FROM runtime_runs WHERE id=?1",
+                    [&id],
+                    readable,
+                )?
+                .is_some()
+            {
+                ids.push(id);
+            }
         }
     }
     Ok(ids)

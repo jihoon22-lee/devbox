@@ -8,11 +8,40 @@ pub struct MergedDefinitions {
     pub shadowed: Vec<Definition>,
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static ORDER_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl MergedDefinitions {
     pub(crate) fn uses_project_file(&self, order: &[String]) -> bool {
         self.defs.iter().any(|d| {
             d.source == DefinitionSource::ProjectFile && order.iter().any(|id| id == d.def.id())
         })
+    }
+
+    /// Walk from file definitions to all of their dependents once, including schedules.
+    pub(crate) fn approval_ids(&self) -> BTreeSet<&str> {
+        let mut dependents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        let mut pending = Vec::new();
+        for definition in &self.defs {
+            let id = definition.def.id();
+            if definition.source == DefinitionSource::ProjectFile {
+                pending.push(id);
+            }
+            for dep in definition.def.dependencies() {
+                dependents.entry(dep).or_default().push(id);
+            }
+        }
+        let mut needed = BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if needed.insert(id)
+                && let Some(users) = dependents.get(id)
+            {
+                pending.extend_from_slice(users);
+            }
+        }
+        needed
     }
 
     /// A timing edit changes the cursor but keeps the same approval notice.
@@ -38,6 +67,8 @@ impl MergedDefinitions {
 
     /// Validated effective graph in dependency order, preserving configured sibling order.
     pub fn order_for(&self, id: &str) -> Vec<String> {
+        #[cfg(test)]
+        ORDER_CALLS.set(ORDER_CALLS.get() + 1);
         let map: BTreeMap<_, _> = self.defs.iter().map(|d| (d.def.id(), &d.def)).collect();
         let mut seen = BTreeSet::new();
         let mut order = Vec::new();

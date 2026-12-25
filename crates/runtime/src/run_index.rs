@@ -1,5 +1,5 @@
 //! Schema 6 and the run queries that depend on its indexes.
-use crate::run_store::{self, StoredRun};
+use crate::run_store;
 use rusqlite::{ToSql, Transaction};
 use sha2::{Digest, Sha256};
 
@@ -18,16 +18,16 @@ CREATE INDEX runtime_runs_live ON runtime_runs(started_ms DESC, id) WHERE live=1
 // `live=1` stays a literal: SQLite uses a partial index only when the text of the
 // query implies its condition. With a project condition the index is also named,
 // or SQLite reads every run of that project through an index that starts with it.
-pub(crate) const LIVE_SERVICES: &str = "SELECT body FROM runtime_runs INDEXED BY runtime_runs_live WHERE live=1 AND project_id=?1 AND (?2 IS NULL OR (def_id=?2 AND json_extract(body,'$.worktree') IS ?3)) AND json_extract(body,'$.run.kind')='service' ORDER BY json_extract(body,'$.run.ready') DESC,started_ms DESC,id";
-pub(crate) const REPRESENTATIVE_LIVE: &str = "SELECT body FROM runtime_runs INDEXED BY runtime_runs_live WHERE live=1 AND project_id=?1 AND def_id=?2 AND json_extract(body,'$.run.kind')!='agentTest' ORDER BY started_ms DESC,id LIMIT 1";
-pub(crate) const REPRESENTATIVE_NEWEST: &str = "SELECT body FROM runtime_runs WHERE project_id=?1 AND def_id=?2 AND json_extract(body,'$.run.kind')!='agentTest' ORDER BY started_ms DESC,id LIMIT 1";
-pub(crate) const HAS_LIVE_SERVICES: &str = "SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE live=1 AND json_extract(body,'$.run.kind')='service')";
-pub(crate) const LIVE_SERVICE_IDS: &str = "SELECT id FROM runtime_runs WHERE live=1 AND json_extract(body,'$.run.kind')='service' ORDER BY started_ms DESC,id";
+pub(crate) const LIVE_SERVICES: &str = "SELECT id,body FROM runtime_runs INDEXED BY runtime_runs_live WHERE live=1 AND project_id=?1 AND (?2 IS NULL OR (def_id=?2 AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.worktree') IS ?3)) AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')='service' ORDER BY json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.ready') DESC,started_ms DESC,id";
+pub(crate) const REPRESENTATIVE_LIVE: &str = "SELECT id,body FROM runtime_runs INDEXED BY runtime_runs_live WHERE live=1 AND project_id=?1 AND def_id=?2 AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')!='agentTest' ORDER BY started_ms DESC,id";
+pub(crate) const REPRESENTATIVE_NEWEST: &str = "SELECT id,body FROM runtime_runs WHERE project_id=?1 AND def_id=?2 AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')!='agentTest' ORDER BY started_ms DESC,id";
+pub(crate) const HAS_LIVE_SERVICES: &str = "SELECT EXISTS(SELECT 1 FROM runtime_runs WHERE live=1 AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')='service')";
+pub(crate) const LIVE_SERVICE_IDS: &str = "SELECT id FROM runtime_runs WHERE live=1 AND json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')='service' ORDER BY started_ms DESC,id";
 pub(crate) const LIVE_RUNS: &str =
-    "SELECT body FROM runtime_runs WHERE live=1 ORDER BY started_ms DESC,id";
+    "SELECT id,body FROM runtime_runs WHERE live=1 ORDER BY started_ms DESC,id";
 // Ordering by id would make SQLite walk the whole table in primary key order.
-pub(crate) const LIVE_UNIT_RUNS: &str = "SELECT json_extract(body,'$.run.unit'),id,project_id,json_extract(body,'$.run.defId') FROM runtime_runs WHERE live=1 ORDER BY started_ms DESC,id";
-pub(crate) const SUMMARY: &str = "SELECT count(*),count(CASE WHEN json_extract(body,'$.run.kind')='service' THEN 1 END) FROM runtime_runs WHERE live=1";
+pub(crate) const LIVE_UNIT_RUNS: &str = "SELECT json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.unit'),id,project_id,json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.defId') FROM runtime_runs WHERE live=1 ORDER BY started_ms DESC,id";
+pub(crate) const SUMMARY: &str = "SELECT count(*),count(CASE WHEN json_extract(CASE WHEN json_valid(body) THEN body END,'$.run.kind')='service' THEN 1 END) FROM runtime_runs WHERE live=1";
 
 #[derive(Clone, Copy)]
 pub(crate) struct Filters<'a> {
@@ -67,49 +67,61 @@ pub(crate) fn list_sql(project: bool, definition: bool, after: bool) -> String {
     format!(
         "SELECT started_ms,id,body FROM runtime_runs \
          WHERE {project}{definition}{after} \
-           AND (:agent IS NULL OR (json_extract(body,'$.run.kind')='agentTest' AND COALESCE(json_extract(body,'$.run.agentId'), json_extract(body,'$.worktree'))=:agent)) \
+           AND (:agent IS NULL OR CASE WHEN json_valid(body) THEN json_extract(body,'$.run.kind')='agentTest' AND COALESCE(json_extract(body,'$.run.agentId'), json_extract(body,'$.worktree'))=:agent ELSE 1 END) \
          ORDER BY started_ms DESC,id LIMIT :limit"
     )
 }
 
-/// One row of a page: its place in the order, and the run if its body can be read.
-pub(crate) struct Listed {
-    pub started_ms: i64,
-    pub id: String,
-    pub run: Option<StoredRun>,
-}
+type Page = (Vec<crate::Run>, Option<(i64, String)>);
 
-/// Newest first; `after` is the start time and ID of the row before the page.
-pub(crate) fn list(
+/// Keyset seeks pass corrupt records without charging them against the page.
+/// Stay in one snapshot, decoding at most 1024 bodies. Only step over the
+/// lookahead row to check for more history, without decoding or logging it.
+pub(crate) fn page(
     tx: &Transaction<'_>,
     filters: Filters<'_>,
-    after: Option<(i64, &str)>,
+    mut position: Option<(i64, String)>,
     limit: u32,
-) -> rusqlite::Result<Vec<Listed>> {
-    let query = list_sql(
-        filters.project.is_some(),
-        filters.definition.is_some(),
-        after.is_some(),
-    );
-    let mut params: Vec<(&str, &dyn ToSql)> = vec![
-        (":project", &filters.project),
-        (":agent", &filters.agent),
-        (":limit", &limit),
-    ];
-    if let Some(definition) = &filters.definition {
-        params.push((":definition", definition));
+    paged: bool,
+) -> rusqlite::Result<Option<Page>> {
+    const BATCH: u32 = 64;
+    let read = BATCH + 1;
+    let mut items = Vec::new();
+    for _ in 0..(1024 / BATCH) {
+        let after = position.as_ref().map(|(at, id)| (*at, id.as_str()));
+        let query = list_sql(
+            filters.project.is_some(),
+            filters.definition.is_some(),
+            after.is_some(),
+        );
+        let mut params: Vec<(&str, &dyn ToSql)> = vec![
+            (":project", &filters.project),
+            (":agent", &filters.agent),
+            (":limit", &read),
+        ];
+        if let Some(definition) = &filters.definition {
+            params.push((":definition", definition));
+        }
+        if let Some((started, id)) = &after {
+            params.push((":started", started));
+            params.push((":id", id));
+        }
+        let mut statement = tx.prepare_cached(&query)?;
+        let mut rows = statement.query(params.as_slice())?;
+        for _ in 0..BATCH {
+            let Some(row) = rows.next()? else {
+                return Ok(Some((items, None)));
+            };
+            position = Some((row.get(0)?, row.get(1)?));
+            items.extend(run_store::readable(row)?.map(|stored| stored.run));
+            if items.len() == limit as usize {
+                let more = paged && rows.next()?.is_some();
+                return Ok(Some((items, if more { position } else { None })));
+            }
+        }
+        if rows.next()?.is_none() {
+            return Ok(Some((items, None)));
+        }
     }
-    if let Some((started, id)) = &after {
-        params.push((":started", started));
-        params.push((":id", id));
-    }
-    tx.prepare(&query)?
-        .query_map(params.as_slice(), |r| {
-            Ok(Listed {
-                started_ms: r.get(0)?,
-                id: r.get(1)?,
-                run: run_store::decode(r.get(2)?).ok(),
-            })
-        })?
-        .collect()
+    Ok(None)
 }

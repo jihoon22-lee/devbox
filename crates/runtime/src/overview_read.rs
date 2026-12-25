@@ -383,7 +383,11 @@ impl RuntimeService {
             }
             Err(_) => return unavailable(UnavailableReason::Failed, "definitions"),
         };
-        let approval = matches!(state.trust, TrustPreviewStatus::ApprovalRequired);
+        let approval = if matches!(state.trust, TrustPreviewStatus::ApprovalRequired) {
+            merged.approval_ids()
+        } else {
+            Default::default()
+        };
         let mut defs = Vec::with_capacity(merged.defs.len());
         for definition in &merged.defs {
             let (group, schedule) = match &definition.def {
@@ -396,13 +400,11 @@ impl RuntimeService {
                     (OverviewGroup::Schedule, Some((d.clone(), encoded)))
                 }
             };
-            // The order begins with the definition itself, as the scheduler's does.
-            let order = merged.order_for(definition.def.id());
             defs.push(CachedDef {
                 id: definition.def.id().into(),
                 group,
                 source: definition.source,
-                needs_approval: approval && merged.uses_project_file(&order),
+                needs_approval: approval.contains(definition.def.id()),
                 schedule,
             });
         }

@@ -493,6 +493,29 @@ async fn schema_5_keeps_every_run_and_an_older_daemon_refuses() {
             .await
             .expect("summary over a broken body");
         assert_eq!(summary.active, if filled { 3 } else { 0 });
+        if filled {
+            db.write(|tx| {
+                let mut valid = stored("good", "p", "task", 10);
+                valid.run.state = RunState::Running;
+                run_store::put(tx, &valid)?;
+                crate::schedule_store::establish(tx, "p", "nightly", "{}", 10, "stamp", false)?;
+                Ok(())
+            })
+            .await
+            .expect("unrelated run and schedule");
+            db.read(|tx| {
+                assert_eq!(
+                    run_store::reconcile_candidate_ids(tx, &Default::default())?,
+                    ["good"]
+                );
+                assert!(crate::schedule_store::state(tx, "p", "nightly")?.is_some());
+                assert_eq!(run_store::live_runs(tx)?.len(), 1);
+                assert!(run_store::problem_history(tx, "p")?.is_empty());
+                Ok(())
+            })
+            .await
+            .expect("reconcile after migration");
+        }
         drop(db);
 
         let backup =
@@ -509,4 +532,37 @@ async fn schema_5_keeps_every_run_and_an_older_daemon_refuses() {
         assert!(backup.prepare("SELECT live FROM runtime_runs").is_err());
         assert!(Db::open(&file, &backups, "1.0.4", &old_schema).is_err());
     }
+}
+
+#[tokio::test]
+async fn review_history_skips_consecutive_bad_rows_and_reports_a_scan_limit() {
+    let f = Fixture::new().await;
+    let mut row = stored("older", &f.project, "check", 1);
+    row.run.kind = RunKind::AgentTest;
+    row.run.agent_id = Some("agent".into());
+    put(&f.db, vec![row]).await;
+    let project = f.project.clone();
+    f.db.write(move |tx| {
+        for (id, body) in [
+            ("bad", "{"),
+            ("bad2", r#"{"run":{"kind":"agentTest","agentId":"agent"}}"#),
+            ("bad3", "{}"),
+        ] {
+            tx.execute(
+                "INSERT INTO runtime_runs VALUES(?1,?2,2,?3)",
+                (id, &project, body),
+            )?;
+        }
+        Ok(())
+    })
+    .await
+    .expect("rows");
+    for query in [json!({"limit":1}), json!({"limit":1,"agentId":"agent"})] {
+        assert_eq!(ids(&call(&f.runs, query).await.expect("page")), ["older"]);
+    }
+    let project = f.project.clone();
+    f.db.write(move |tx| {
+        tx.execute("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1024) INSERT INTO runtime_runs SELECT 'bad-'||i,?1,3,'{' FROM n",[project])
+    }).await.expect("bad rows");
+    assert!(call(&f.runs, json!({"limit":1})).await.is_err());
 }

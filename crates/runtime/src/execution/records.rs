@@ -134,10 +134,7 @@ impl RuntimeService {
                 Some((started_ms, id))
             }
         };
-        // Rows that cannot be read are passed over, at most a page of them. One row more tells whether
-        // another page exists.
-        let read = 2 * limit + u32::from(paged);
-        let (mut rows, rev) = self
+        let (page, rev) = self
             .db
             .read(move |tx| {
                 let filters = run_index::Filters {
@@ -145,37 +142,21 @@ impl RuntimeService {
                     agent: p.agent_id.as_deref(),
                     definition: p.def_id.as_deref(),
                 };
-                let after = after.as_ref().map(|(at, id)| (*at, id.as_str()));
                 Ok((
-                    run_index::list(tx, filters, after, read)?,
+                    run_index::page(tx, filters, after, limit, paged)?,
                     devbox_core::current_rev(tx)?,
                 ))
             })
             .await
             .internal("list executions")?;
-        let page = limit as usize;
-        let mut items = Vec::new();
-        let mut looked = 0;
-        for row in rows.iter_mut().take(2 * page) {
-            if items.len() == page {
-                break;
-            }
-            looked += 1;
-            items.extend(row.run.take().map(|row| row.run));
-        }
-        // From the sorted columns, so an unreadable row can end a page too.
-        let next_cursor = (paged && looked < rows.len()).then(|| {
-            let last = &rows[looked - 1];
-            RunsCursor::After {
-                started_ms: last.started_ms,
-                id: last.id.clone(),
-                filter,
-            }
+        // The callers already display a read failure and keep their prior list.
+        let (items, next) = page
+            .ok_or_else(|| Fail::Internal("incomplete run history: scan limit reached".into()))?;
+        let next_cursor = next.map(|(started_ms, id)| RunsCursor::After {
+            started_ms,
+            id,
+            filter,
         });
-        let unreadable = looked - items.len();
-        if unreadable > 0 {
-            tracing::warn!(unreadable, "runs with an unreadable record are not listed");
-        }
         Ok(RunsResult {
             rev: rev.to_string(),
             items,
