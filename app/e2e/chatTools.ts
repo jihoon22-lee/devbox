@@ -6,8 +6,14 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Stack } from "./support";
 
+const SETTINGS = ["model", "effort", "permission"] as const;
+type SettingKey = (typeof SETTINGS)[number];
+type Settings = Partial<Record<SettingKey, string>>;
+
 export type Received =
   | { what: "open" | "answer" | "interrupt" }
+  /** Another value than the tool had. It stands before what it came with. */
+  | { what: "setting"; key: SettingKey }
   /** A command is `/<name> <arguments>` whatever the tool writes for it. */
   | { what: "instruct" | "steer"; text: string; command: boolean };
 
@@ -76,17 +82,36 @@ function linesOf<Line extends { folder?: string }>(path: string, folder: string 
 
 interface SyntheticLine {
   folder?: string;
-  open?: object;
-  command?: { type: string; content?: { type: string; text?: string; name?: string; args?: string } };
+  open?: { settings: Settings };
+  command?: {
+    type: string;
+    content?: { type: string; text?: string; name?: string; args?: string };
+    settings?: Settings;
+    key?: SettingKey;
+    value?: string;
+  };
 }
 
-function synthetic({ open, command }: SyntheticLine): Received[] {
-  if (open) return [{ what: "open" }];
-  if (command?.type === "answer" || command?.type === "interrupt") return [{ what: command.type }];
-  if (command?.type !== "instruct" && command?.type !== "steer") return [];
-  const { type, text, name, args } = command.content!;
-  const asked = type === "command";
-  return [{ what: command.type, text: asked ? `/${name} ${args}`.trimEnd() : text!, command: asked }];
+/** Of one conversation: this tool is told all its settings with each instruction. */
+function synthetic(lines: SyntheticLine[]): Received[] {
+  let held: Settings = {};
+  const told = (next: Settings): Received[] => {
+    const changed = SETTINGS.filter((key) => next[key] !== held[key]);
+    held = next;
+    return changed.map((key) => ({ what: "setting", key }));
+  };
+  return lines.flatMap(({ open, command }): Received[] => {
+    if (open) return [...told(open.settings), { what: "open" }];
+    if (command?.type === "answer" || command?.type === "interrupt") return [{ what: command.type }];
+    if (command?.type === "set") return told({ ...held, [command.key!]: command.value });
+    if (command?.type !== "instruct" && command?.type !== "steer") return [];
+    const { type, text, name, args } = command.content!;
+    const asked = type === "command";
+    return [
+      ...told(command.settings ?? held),
+      { what: command.type, text: asked ? `/${name} ${args}`.trimEnd() : text!, command: asked },
+    ];
+  });
 }
 
 interface CodexLine {
@@ -94,7 +119,7 @@ interface CodexLine {
   line?: {
     method?: string;
     result?: object;
-    params?: { input?: { type: string; text?: string }[] };
+    params?: { input?: { type: string; text?: string }[]; model?: string; effort?: string; approvalPolicy?: unknown };
   };
 }
 
@@ -114,7 +139,13 @@ function codex({ line }: CodexLine): Received[] {
       // A command is a skill: its name is written `$<name>`.
       const command = input.some(({ type }) => type === "skill");
       const what = line.method === "turn/start" ? "instruct" : "steer";
-      return [{ what, text: command ? said.replace(/^\$/, "/") : said, command }];
+      const { model, effort, approvalPolicy } = line.params!;
+      // Codex is told only what changes.
+      const told = { model, effort, permission: approvalPolicy };
+      return [
+        ...SETTINGS.filter((key) => told[key] !== undefined).map((key) => ({ what: "setting" as const, key })),
+        { what, text: command ? said.replace(/^\$/, "/") : said, command },
+      ];
     }
   }
   return [];
@@ -136,8 +167,7 @@ export const CHAT_TOOLS: ChatTool[] = [
     },
     prepare: (stack) =>
       writeFileSync(stack.chatScript, JSON.stringify([{ on: "words", commands: COMMANDS, models: SYNTHETIC_MODELS }])),
-    received: (stack, folder) =>
-      linesOf<SyntheticLine>(`${stack.chatScript}.received.jsonl`, folder).flatMap(synthetic),
+    received: (stack, folder) => synthetic(linesOf<SyntheticLine>(`${stack.chatScript}.received.jsonl`, folder)),
   },
   {
     name: "codex",

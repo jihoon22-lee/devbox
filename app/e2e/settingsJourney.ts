@@ -73,7 +73,10 @@ export async function settingsJourney(page: Page, stack: Stack, tool: ChatTool) 
     await expect(question).toHaveCount(0);
     await says(page, "권한", narrow);
     await expect(setting(page, "권한")).toBeFocused();
-    expect(received().length).toBe(before);
+    // A setting may wait for the next instruction.
+    await ask("hello 4");
+    expect(received().slice(before)).toEqual([{ what: "instruct", text: "hello 4", command: false }]);
+    await says(page, "권한", narrow);
   });
   await step("a small window changes something meanwhile", async () => {
     const popup = await popOut(page);
@@ -89,10 +92,12 @@ export async function settingsJourney(page: Page, stack: Stack, tool: ChatTool) 
     await popup.close();
   });
   await step("a wider permission", async () => {
+    const before = received().length;
     await widens();
     await question.getByRole("button", { name: button, exact: true }).click();
     await expect(question).toHaveCount(0);
-    await ask("hello 4");
+    await ask("hello 5");
+    expect(received().slice(before)).toContainEqual({ what: "setting", key: "permission" });
     await says(page, "권한", wide);
     await page.reload();
     await says(page, "권한", wide);
@@ -107,6 +112,9 @@ export async function settingsJourney(page: Page, stack: Stack, tool: ChatTool) 
     await expect(setting(page, key)).toHaveText(now!);
     const before = instructions(received());
     await reserve(page, text);
+    // Said once the daemon has decided about it: from then on it stays where it is.
+    await expect(queue(page)).toContainText("바꾼 설정이 적용되지 않아 보낼 지시를 멈췄습니다");
+    await expect(waitingWith(page, text)).toBeVisible();
     expect(instructions(received())).toEqual(before);
     await page.getByRole("button", { name: "변경 취소", exact: true }).click();
     await answered(page, text);
@@ -137,7 +145,7 @@ export async function settingsJourney(page: Page, stack: Stack, tool: ChatTool) 
     await expect(log(page).getByText("문맥을 압축했습니다", { exact: true })).toHaveCount(1);
     // Codex goes on telling how much there is. This tool knows it only after the next answer.
     if (tool.name === "synthetic") await expect(meter).toHaveCount(0);
-    await ask("hello 5");
+    await ask("hello 6");
     await expect(meter).toHaveText("문맥 12만 / 25.8만");
     await expect(log(page).getByText("문맥을 압축했습니다", { exact: true })).toHaveCount(1);
     await log(page).focus();
