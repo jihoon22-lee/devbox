@@ -14,10 +14,12 @@ export function ChangeNotes({
   id,
   reread,
   shown,
+  verified,
 }: {
   path: string;
   fields: Field[];
   shown: string[];
+  verified: boolean;
   groups?: LoadedGroup[];
   id?: string | null;
   reread: () => Promise<unknown>;
@@ -25,12 +27,13 @@ export function ChangeNotes({
   const { client, state } = useRpcSession();
   const changes = useRowChanges((s) => s.changes);
   const [all, expand] = useState(false);
-  const lines = Object.entries(changes).filter(([, item]) => item.database.path === path && item.state !== "sending");
+  const lines = Object.entries(changes).filter(([, item]) => item.database.id === id && item.state !== "sending");
   useEffect(() => {
-    if (!id || !groups || !Object.keys(changes).length) return;
-    const keys = new Set(shown);
-    for (const group of groups) for (const row of group.rows) reconcileRow(id, row, keys);
-  }, [id, groups, shown, changes]);
+    if (!verified || !groups || state !== "ready") return;
+    for (const [key, item] of Object.entries(changes)) {
+      if (item.database.id === id) void reconcileRow(client, key, item, groups, shown);
+    }
+  }, [verified, id, groups, shown, changes, client, state]);
   if (!lines.length) return null;
   const offline = state !== "ready";
   return (
@@ -42,10 +45,11 @@ export function ChangeNotes({
         const { current } = item;
         const checking = item.state === "checking";
         const unsure = item.state === "unsure";
+        const actionable = verified && (unsure || canRetry(item, fields));
         const label = unsure ? "다시 확인" : current !== undefined ? `‘${next}’으로 바꾸기` : "다시 시도";
         const message =
           current !== undefined
-            ? `‘${title}’의 ${name}가 다른 곳에서 ‘${valueName(item.field, current)}’로 바뀌었습니다.`
+            ? `‘${title}’의 ${name}가 다른 곳에서 ‘${valueName(item.field, current)}’로 바뀌었습니다.${actionable ? "" : " 바꾸려던 값은 ‘" + next + "’입니다."}`
             : checking || unsure
               ? `‘${title}’의 ${name} → ‘${next}’ · ${checking ? "저장됐는지 확인하는 중" : item.text}`
               : `‘${title}’의 ${name}를 ‘${next}’으로 바꾸지 못했습니다.${item.text && item.text !== "바꾸지 못했습니다." ? " " + item.text : ""}`;
@@ -54,12 +58,12 @@ export function ChangeNotes({
             <span>{message}</span>
             {!checking && (
               <>
-                {(unsure || canRetry(item, fields)) && (
+                {actionable && (
                   <Button
                     size="sm"
                     aria-disabled={offline}
                     onClick={() => {
-                      if (!offline) void retryChange(client, key, reread);
+                      if (!offline) void retryChange(client, key, reread, path);
                     }}
                   >
                     {label}

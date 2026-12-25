@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { type RpcClient, RpcError } from "../../../rpc/client";
-import type { CellValue, Field, Row, RowUpdated, ShownDatabase } from "../../../rpc/gen/rpc";
+import type { CellValue, Field, Filter, Row, RowOfNote, RowUpdated, ShownDatabase } from "../../../rpc/gen/rpc";
 import { messageFor } from "../../../rpc/messages";
 import { useToasts } from "../../../ui";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
@@ -24,6 +24,16 @@ type Change = Omit<PendingChange, "state">;
 type Reread = () => Promise<unknown>;
 export const useRowChanges = create<{ changes: Record<string, PendingChange> }>(() => ({ changes: {} }));
 export const changeKey = (path: string, key: string) => JSON.stringify([path, key]);
+export function changeFor(
+  all: Record<string, PendingChange>,
+  database: string,
+  row: Pick<Row, "id" | "path">,
+  key: string,
+) {
+  return Object.values(all).find(
+    (item) => item.database.id === database && item.field.key === key && item.row === row.id && item.path === row.path,
+  );
+}
 const changes = () => useRowChanges.getState().changes;
 const queues = new Map<string, Promise<void>>();
 const unsaved = "이 노트를 편집하는 창이 답하지 않았습니다. 그 창에서 저장한 뒤 다시 시도해 주세요.";
@@ -65,22 +75,76 @@ function matches(change: Change, row: Row): boolean {
   const actual = cell?.value ?? null;
   const wanted = change.value;
   if (Array.isArray(actual) && Array.isArray(wanted))
-    return JSON.stringify(actual.toSorted()) === JSON.stringify(wanted.toSorted());
+    return JSON.stringify([...new Set(actual)].sort()) === JSON.stringify([...new Set(wanted)].sort());
   return actual === wanted;
 }
 
-/** A lease holder may save after the daemon has stopped waiting. */
-export function reconcileRow(database: string, row: Row, shown: Set<string>): void {
-  for (const [key, item] of Object.entries(changes())) {
-    if (
-      item.path === row.path &&
-      item.database.id === database &&
-      item.text === unsaved &&
-      shown.has(item.field.key) &&
-      matches(item, row)
-    )
-      dropChange(key);
+function sameRow(
+  change: Change,
+  answer: RowOfNote,
+): answer is RowOfNote & {
+  row: Row & { id: string };
+  page: NonNullable<RowOfNote["page"]>;
+  definition: NonNullable<RowOfNote["definition"]>;
+} {
+  const { row, database, page, definition, problem } = answer;
+  return (
+    change.row !== null &&
+    !!row &&
+    row.path === change.path &&
+    row.id === change.row &&
+    !row.problem &&
+    database === change.database.id &&
+    !!page &&
+    !problem &&
+    definition?.id === database
+  );
+}
+
+const moved = messageFor("notes.state_changed", { what: "row" }).title;
+const unsure = "저장됐는지 확인하지 못했습니다.";
+const lookup = (client: RpcClient, path: string) => client.call("notes.row", { at: { by: "path", path } });
+
+/** A cached view is only a hint. Only the current file can settle a late save. */
+export async function reconcileRow(
+  client: RpcClient,
+  key: string,
+  item: PendingChange,
+  groups: { rows: Row[] }[],
+  shown: string[],
+) {
+  if (item.text !== unsaved || !item.row || !shown.includes(item.field.key)) return;
+  if (
+    !groups.some((g) => g.rows.some((r) => r.id === item.row && r.path === item.path && !r.problem && matches(item, r)))
+  )
+    return;
+  try {
+    const answer = await lookup(client, item.path);
+    if (changes()[key] !== item || !sameRow(item, answer) || !canRetry(item, answer.definition.fields)) return;
+    if (matches(item, answer.row)) dropChange(key);
+  } catch {
+    // A failed background read cannot resolve a refusal.
   }
+}
+
+function filterText(field: Field, left: Filter) {
+  const name = left.key === field.key ? visible(field.name) : left.key === "title" ? "제목" : visible(left.key);
+  const suffix: Record<Filter["op"], string> = {
+    is: "",
+    before: " 이전",
+    after: " 이후",
+    between: " 사이",
+    contains: " 포함",
+    any: " 중 하나 포함",
+    all: " 모두 포함",
+    empty: "값 없음",
+    filled: "값 있음",
+  };
+  const label =
+    left.value === undefined
+      ? ""
+      : valueName(left.key === field.key ? field : { ...field, options: undefined }, left.value);
+  return name + ": " + label + suffix[left.op];
 }
 
 function refuse(key: string, change: Change, error: unknown) {
@@ -107,9 +171,16 @@ async function saved(key: string, change: Change, answer: RowUpdated, reread: Re
   };
   const fresh = await read();
   // Include changes made against the old list while the refresh was pending.
-  if (change.row === null) {
+  if (change.row === null && answer.path === change.path) {
     for (const [other, item] of Object.entries(changes())) {
-      if (item.path === change.path && item.database.id === change.database.id && item.row === null)
+      if (
+        item.path === change.path &&
+        item.database.id === change.database.id &&
+        item.database.path === change.database.path &&
+        item.database.fieldsRev === change.database.fieldsRev &&
+        item.row === null &&
+        item.state !== "unsure"
+      )
         put(other, { ...item, row: answer.row });
     }
   }
@@ -123,17 +194,9 @@ async function saved(key: string, change: Change, answer: RowUpdated, reread: Re
     });
   if (answer.left) {
     const { field, value } = change;
-    const left = answer.left;
-    const name = left.key === field.key ? visible(field.name) : left.key === "title" ? "제목" : visible(left.key);
-    const label =
-      left.value === undefined
-        ? left.op === "filled"
-          ? "값 있음"
-          : "값 없음"
-        : valueName(left.key === field.key ? field : { ...field, options: undefined }, left.value);
     push({
       tone: "info",
-      title: `‘${visible(change.title)}’을 ‘${valueName(field, value)}’로 옮겼습니다. 이 보기의 필터(${name}: ${label})에 맞지 않아 보이지 않습니다.`,
+      title: `‘${visible(change.title)}’을 ‘${valueName(field, value)}’로 옮겼습니다. 이 보기의 필터(${filterText(field, answer.left)})에 맞지 않아 보이지 않습니다.`,
     });
   }
 }
@@ -142,32 +205,51 @@ async function run(client: RpcClient, key: string, reread: Reread, mode: "send" 
   const item = changes()[key]!;
   const { path, field, value, was, title, view } = item;
   const change: Change = { path, field, value, was, title, view, database: item.database, row: item.row };
-  const lookup = () => client.call("notes.row", { at: { by: "path", path } });
+  let reason = unsure;
+  const uncertain = () => put(key, { ...change, state: "unsure", text: reason });
+  // An unresolved first ID cannot be borrowed from the occupant of this path.
+  if (
+    mode === "send" &&
+    item.row === null &&
+    Object.values(changes()).some(
+      (other) =>
+        other !== item &&
+        other.database.id === item.database.id &&
+        other.path === item.path &&
+        other.row === null &&
+        other.state === "unsure",
+    )
+  )
+    return uncertain();
   if (mode === "retry") {
     try {
-      const { row, definition, database, page } = await lookup();
-      if (!row || !definition || database !== change.database.id || page?.path !== change.database.path)
-        throw new RpcError("notes.state_changed", { what: "row" });
+      const answer = await lookup(client, path);
+      if (!sameRow(change, answer)) {
+        reason = moved;
+        return uncertain();
+      }
+      const { definition, page } = answer;
       if (!canRetry(item, definition.fields)) {
         put(key, { ...change, state: "refused", text: removed });
         return;
       }
-      change.database = { ...change.database, fieldsRev: definition.fieldsRev };
-      change.row = row.id;
+      change.database = { ...change.database, path: page.path, fieldsRev: definition.fieldsRev };
       change.field = definition.fields.find((f) => f.key === field.key)!;
       put(key, { ...change, state: "sending" });
     } catch (error) {
-      refuse(key, change, error);
-      return;
+      if (error instanceof RpcError && error.code === "notes.not_found") reason = moved;
+      return uncertain();
     }
   }
   const check = async (): Promise<RowUpdated | null> => {
-    const { row, database, definition } = await lookup();
-    if (!row || database !== change.database.id) return null;
-    if (!definition?.fields.some((f) => f.key === field.key)) throw new RpcError("internal");
-    if (!matches(change, row)) return null;
-    if (!row.id) throw new RpcError("internal");
-    return { path, row: row.id, value, left: null };
+    const answer = await lookup(client, path);
+    if (!sameRow(change, answer)) {
+      reason = moved;
+      throw new RpcError("internal");
+    }
+    if (!canRetry(item, answer.definition.fields)) throw new RpcError("internal");
+    if (!matches(change, answer.row)) return null;
+    return { path, row: answer.row.id, value, left: null };
   };
   const send = async () => {
     await settleNote(path);
@@ -188,7 +270,7 @@ async function run(client: RpcClient, key: string, reread: Reread, mode: "send" 
   const result = mode === "check" ? await checkOnce(client, check) : await once(client, send, check);
   if ("done" in result) await saved(key, change, result.done, reread);
   else if ("refused" in result) refuse(key, change, result.refused);
-  else if ("unsure" in result) put(key, { ...change, state: "unsure", text: "저장됐는지 확인하지 못했습니다." });
+  else if ("unsure" in result) uncertain();
   else put(key, { ...change, state: "refused", text: "바꾸지 못했습니다." });
 }
 
@@ -212,15 +294,31 @@ async function enqueue(
 }
 
 export async function changeValue(client: RpcClient, change: Change, reread: Reread): Promise<void> {
-  const key = changeKey(change.path, change.field.key);
-  if (changes()[key] || client.state !== "ready") return;
+  if (
+    client.state !== "ready" ||
+    changeFor(changes(), change.database.id, { path: change.path, id: change.row }, change.field.key)
+  )
+    return;
+  // Keep an older occupant's notice reachable even when its path has been reused.
+  let key = changeKey(change.path, change.field.key);
+  while (changes()[key]) key += ".";
   await enqueue(client, key, change, reread, "send");
 }
 
-export async function retryChange(client: RpcClient, key: string, reread: Reread): Promise<void> {
+export async function retryChange(client: RpcClient, key: string, reread: Reread, page?: string): Promise<void> {
   const item = changes()[key];
   if (!item || client.state !== "ready" || (item.state !== "refused" && item.state !== "unsure")) return;
   const { current, text, state, ...change } = item;
   if (current !== undefined) change.was = current;
-  await enqueue(client, key, change, reread, state === "unsure" ? "check" : current !== undefined ? "send" : "retry");
+  await enqueue(
+    client,
+    key,
+    change,
+    reread,
+    state === "unsure"
+      ? "check"
+      : current !== undefined && item.row !== null && (!page || page === item.database.path)
+        ? "send"
+        : "retry",
+  );
 }

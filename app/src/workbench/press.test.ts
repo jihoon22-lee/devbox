@@ -49,3 +49,27 @@ test.each(["click", "drop", "cancel", "blur", "lost", "Escape", "ContextMenu", "
     else expect(press.drop).not.toHaveBeenCalled();
   },
 );
+
+test.each(["left last", "right last", "buttons bit", "secondary up"])(
+  "a mouse chord cancels before contextmenu (%s)",
+  (way) => {
+    const source = document.createElement("button");
+    const press = { move: vi.fn(), drop: vi.fn(), end: vi.fn() };
+    followPress({ ...point, currentTarget: source } as unknown as React.PointerEvent<HTMLElement>, press);
+    fireEvent.pointerMove(window, { ...point, clientX: 10, buttons: 1 });
+    if (way === "buttons bit") fireEvent.pointerMove(window, { ...point, buttons: 3 });
+    if (way.endsWith("last")) {
+      fireEvent.mouseDown(window, { button: 2, buttons: 3 });
+      fireEvent.mouseUp(window, way === "right last" ? { button: 0, buttons: 2 } : { button: 2, buttons: 1 });
+    }
+    fireEvent.pointerUp(window, {
+      ...point,
+      button: way === "right last" || way === "secondary up" ? 2 : 0,
+      buttons: 0,
+    });
+    expect(fireEvent.contextMenu(window)).toBe(false);
+    expect(fireEvent.contextMenu(window)).toBe(true);
+    expect(press.end).toHaveBeenCalledOnce();
+    expect(press.drop).not.toHaveBeenCalled();
+  },
+);

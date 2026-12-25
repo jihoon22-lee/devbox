@@ -41,6 +41,25 @@ function swallowRelease(key: string) {
   window.addEventListener("blur", off);
 }
 
+/** A secondary release can bring a native menu after its press already cancelled the drag. */
+function swallowContextMenu() {
+  const off = () => {
+    window.removeEventListener("contextmenu", swallow, true);
+    window.removeEventListener("pointerdown", off, true);
+    window.removeEventListener("keydown", off, true);
+    window.removeEventListener("blur", off);
+  };
+  const swallow = (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    off();
+  };
+  window.addEventListener("contextmenu", swallow, true);
+  window.addEventListener("pointerdown", off, true);
+  window.addEventListener("keydown", off, true);
+  window.addEventListener("blur", off);
+}
+
 export function followPress(
   event: ReactPointerEvent<HTMLElement>,
   press: {
@@ -59,6 +78,7 @@ export function followPress(
 
   const move = (next: PointerEvent) => {
     if (next.pointerId !== pointerId) return;
+    if (next.buttons & 2) return cancelChord();
     if (!dragging) {
       if (Math.hypot(next.clientX - clientX, next.clientY - clientY) <= SLACK) return;
       dragging = true;
@@ -70,7 +90,8 @@ export function followPress(
   const up = (next: PointerEvent) => {
     if (next.pointerId !== pointerId) return;
     try {
-      if (dragging) press.drop(next.clientX, next.clientY);
+      if (next.button === 2 || next.buttons & 2) cancelChord();
+      else if (dragging && next.button === 0) press.drop(next.clientX, next.clientY);
     } finally {
       stop();
     }
@@ -94,6 +115,13 @@ export function followPress(
     else if (menu || next.key === "Escape") stop();
   };
   // The same for a right press. Before the drag has begun its menu opens.
+  const cancelChord = () => {
+    if (dragging) swallowContextMenu();
+    stop();
+  };
+  const secondary = (next: MouseEvent) => {
+    if (next.button === 2) cancelChord();
+  };
   const other = (next: Event) => (dragging ? end(next) : stop());
   const stop = () => {
     if (ended) return;
@@ -103,6 +131,7 @@ export function followPress(
     window.removeEventListener("pointercancel", lost);
     window.removeEventListener("blur", stop);
     window.removeEventListener("keydown", key, true);
+    window.removeEventListener("mousedown", secondary, true);
     window.removeEventListener("contextmenu", other, true);
     source.removeEventListener("lostpointercapture", lost);
     if (source.hasPointerCapture?.(pointerId)) source.releasePointerCapture?.(pointerId);
@@ -113,6 +142,7 @@ export function followPress(
   window.addEventListener("pointercancel", lost);
   window.addEventListener("blur", stop);
   window.addEventListener("keydown", key, true);
+  window.addEventListener("mousedown", secondary, true);
   window.addEventListener("contextmenu", other, true);
   source.addEventListener("lostpointercapture", lost);
   return stop;

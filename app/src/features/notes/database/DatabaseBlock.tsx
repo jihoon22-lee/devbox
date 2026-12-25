@@ -93,6 +93,7 @@ function Database(props: Props) {
         fields={fields}
         groups={loaded?.groups}
         id={answer?.id}
+        verified={!!answer?.definition && answer.id === answer.definition.id}
         reread={reload}
       />
       {answer?.problem ? (
@@ -103,7 +104,13 @@ function Database(props: Props) {
         (view ? (
           view.type === "board" && groupBy && answer.definition ? (
             <BoardView
-              key={view.id}
+              key={JSON.stringify([
+                view.id,
+                answer.path,
+                answer.definition.id,
+                groupBy.key,
+                answer.definition.fieldsRev,
+              ])}
               view={view.id}
               field={groupBy}
               fields={columns}

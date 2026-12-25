@@ -37,23 +37,53 @@ const start = (title = "점검") => {
   fireEvent.pointerMove(window, at(300));
 };
 let rev = 1;
+let databaseId: string;
+let pagePath: string;
+let groupKey: string;
+let covered: boolean;
+const previousHit = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+beforeAll(() =>
+  Object.defineProperty(document, "elementFromPoint", {
+    configurable: true,
+    value: (x: number, y: number) => {
+      if (covered || y < 0 || y >= 320) return document.body;
+      return document.querySelector('[data-board-column="' + Math.floor(x / 264) + '"]');
+    },
+  }),
+);
+afterAll(() => {
+  if (previousHit) Object.defineProperty(document, "elementFromPoint", previousHit);
+  else Reflect.deleteProperty(document, "elementFromPoint");
+});
+const shown = () => ({ id: databaseId, path: pagePath, fieldsRev: "one" });
+const occupant = (item: Row) => ({
+  database: databaseId,
+  page: { path: pagePath },
+  definition: { id: databaseId, fieldsRev: "one", fields },
+  row: item,
+});
 function refresh() {
   const next = String(++rev);
   act(() => wire.emit("notes.changed", { rev: next, paths: [], databases: true }, next));
 }
 beforeEach(() => {
   wire = new NotesWire();
+  databaseId = "ops";
+  pagePath = "ops.md";
+  groupKey = "state";
+  covered = false;
   groups = before();
   fields = [field, { type: "text", key: "memo", name: "메모" }];
   wire.handlers["notes.database_view"] = () => ({
-    id: "ops",
-    path: "ops.md",
+    rev: String(rev),
+    id: databaseId,
+    path: pagePath,
     view: "board",
     definition: {
-      id: "ops",
+      id: databaseId,
       fieldsRev: "one",
       fields,
-      views: [{ id: "board", name: "보드", type: "board", groupBy: "state", columns: ["memo"], filters: [] }],
+      views: [{ id: "board", name: "보드", type: "board", groupBy: groupKey, columns: ["memo"], filters: [] }],
     },
     total: 1000,
     count: groups.reduce((n, g) => n + g.count, 0),
@@ -73,7 +103,7 @@ afterEach(() => {
 async function show() {
   render(
     <RpcProvider client={wire.client}>
-      <DatabaseBlock path="ops.md" text={() => ""} onSource={vi.fn()} onOpen={open} />
+      <DatabaseBlock path={pagePath} text={() => ""} onSource={vi.fn()} onOpen={open} />
     </RpcProvider>,
   );
   return screen.findByRole("region", { name: "데이터베이스의 보드" });
@@ -204,6 +234,7 @@ test("a late save clears an open_unsaved line and a removed choice hides retry",
   await waitFor(() => expect(screen.queryByText("다시 시도")).toBeNull());
   expect(screen.getByText(/그 창에서 저장한 뒤/)).toBeVisible();
   fields = [field];
+  wire.handlers["notes.row"] = () => occupant(row("점검", "done"));
   groups = [group("doing"), group("done", row("점검", "done")), group(null)];
   refresh();
   await waitFor(() => expect(screen.queryByText("그대로 두기")).toBeNull());
@@ -228,7 +259,7 @@ test("an offscreen refusal remains across remounts, with three lines until expan
         wire.client,
         {
           path: i + ".md",
-          row: null,
+          row: String(i),
           title: "다른" + i,
           field,
           was: null,
@@ -295,4 +326,156 @@ test("a card shows hidden characters and URLs as text", async () => {
   expect(board.querySelector("img,a")).toBeNull();
   expect(within(board).queryByRole("button", { name: "열기" })).toBeNull();
   expect(writes()).toHaveLength(0);
+});
+
+test.each(["drag", "list"])("a grouping change ends a %s with the same options and fields revision", async (way) => {
+  fields = [field, { ...field, key: "other" }];
+  await show();
+  if (way === "drag") start();
+  else {
+    fireEvent.keyDown(card("점검"), { key: "ContextMenu" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "다른 열로 이동…" }));
+    await screen.findByRole("listbox");
+  }
+  groupKey = "other";
+  groups[0] = group("doing", row("점검"));
+  refresh();
+  await screen.findByRole("group", { name: "진행 중 1" });
+  await act(async () => {
+    if (way === "drag") fireEvent.pointerUp(window, at(300));
+    else screen.queryByRole("option", { name: "완료" })?.click();
+  });
+  expect(writes()).toHaveLength(0);
+  expect(screen.queryByRole("listbox")).toBeNull();
+});
+test("a different row under the same path ends a drag", async () => {
+  await show();
+  start();
+  groups[0] = group("doing", { ...row("점검"), id: "B" });
+  refresh();
+  await screen.findByRole("group", { name: "진행 중 1" });
+  await act(async () => {
+    fireEvent.pointerUp(window, at(300));
+  });
+  expect(writes()).toHaveLength(0);
+});
+test("a covered column inside the board bounds is outside", async () => {
+  await show();
+  start();
+  covered = true;
+  await act(async () => {
+    fireEvent.pointerUp(window, at(300));
+  });
+  expect(writes()).toHaveLength(0);
+});
+test("a late refusal ignores a matching cached second view and a replacement occupant", async () => {
+  await show();
+  const other = new NotesWire();
+  other.handlers["notes.database_view"] = () => {
+    const result = wire.handlers["notes.database_view"]!({}) as object;
+    return { ...result, groups: [group("doing"), group("done", row("점검", "done")), group(null)] };
+  };
+  const replacement = { ...row("점검", "done"), id: "B" };
+  other.handlers["notes.row"] = wire.handlers["notes.row"] = () => occupant(replacement);
+  render(
+    <RpcProvider client={other.client}>
+      <DatabaseBlock path="ops.md" text={() => ""} onOpen={open} onSource={vi.fn()} />
+    </RpcProvider>,
+  );
+  await screen.findByRole("group", { name: "진행 중 0" });
+  wire.handlers["notes.row_update"] = () => {
+    throw new RpcError("notes.open_unsaved");
+  };
+  await act(async () =>
+    changeValue(
+      wire.client,
+      { path: "점검.md", row: "점검", title: "점검", field, was: "doing", value: "done", database: shown() },
+      async () => true,
+    ),
+  );
+  expect(screen.getAllByText("그대로 두기")).toHaveLength(2);
+  groups = [group("doing"), group("done", replacement), group(null)];
+  refresh();
+  await waitFor(() => expect(screen.getAllByRole("group", { name: "진행 중 0" })).toHaveLength(2));
+  expect(screen.getAllByText("그대로 두기")).toHaveLength(2);
+});
+test("a refusal follows a renamed definition, never a replacement at its old path", async () => {
+  wire.handlers["notes.row_update"] = () => {
+    throw new RpcError("notes.busy");
+  };
+  await show();
+  start();
+  fireEvent.pointerUp(window, at(300));
+  await screen.findByText("다시 시도");
+  cleanup();
+  databaseId = "different";
+  await show();
+  expect(screen.queryByText("그대로 두기")).toBeNull();
+  expect(screen.queryByText(/위에서 바꾸지/)).toBeNull();
+  cleanup();
+  databaseId = "ops";
+  pagePath = "renamed.md";
+  await show();
+  wire.handlers["notes.row"] = () => occupant(row("점검"));
+  fireEvent.click(await screen.findByText("다시 시도"));
+  await waitFor(() => expect(writes()[1]).toMatchObject({ database: shown(), row: "점검" }));
+});
+test("a removed choice leaves the attempted value in the refusal", async () => {
+  wire.handlers["notes.row_update"] = () => {
+    throw new RpcError("notes.state_changed", { what: "value", current: null });
+  };
+  await show();
+  start();
+  fireEvent.pointerUp(window, at(300));
+  await screen.findByText("‘완료’으로 바꾸기");
+  fields = [{ ...field, options: [] }];
+  refresh();
+  await waitFor(() => expect(screen.queryByText("‘완료’으로 바꾸기")).toBeNull());
+  expect(screen.getByText(/다른 곳에서/)).toHaveTextContent("완료");
+});
+test("a blur to blank space followed by a reorder does not reclaim focus", async () => {
+  await show();
+  const a = card("점검");
+  act(() => a.focus());
+  await act(async () => a.blur());
+  groups[0] = group("doing", row("나"), row("점검"), row("여분"));
+  refresh();
+  await screen.findByRole("group", { name: "진행 중 3" });
+  expect(document.body).toHaveFocus();
+});
+
+test.each(["move", "arrow"])("a %s into the next page keeps the requested focus", async (way) => {
+  const source = Array.from({ length: 18 }, (_, i) => row("원본" + i));
+  const prefix = Array.from({ length: 17 }, (_, i) => row("목적" + i, "done"));
+  const target = way === "move" ? "점검" : "마지막";
+  let partial = way === "arrow";
+  if (partial) groups = [group("doing", ...source), group("done", ...prefix), group(null)];
+  const answer = wire.handlers["notes.database_view"]!;
+  wire.handlers["notes.database_view"] = (params) => {
+    const base = answer(params) as object;
+    if (!partial) return base;
+    const destination = { ...group("done", ...prefix), count: 18, nextCursor: "next" };
+    return {
+      ...base,
+      groups: params.cursor ? [group("done", row(target, "done"))] : [groups[0], destination, group(null)],
+    };
+  };
+  wire.handlers["notes.row_update"] = () => {
+    groups[0] = group("doing", row("나"));
+    partial = true;
+    return { path: "점검.md", row: "점검", value: "done", left: null };
+  };
+  await show();
+  if (way === "move") {
+    start();
+    fireEvent.pointerUp(window, at(300));
+  } else {
+    act(() => card("원본0").focus());
+    for (let i = 0; i < 17; i++) fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+  }
+  await waitFor(() => expect(wire.requests("notes.database_view").some((p) => p.cursor === "next")).toBe(true), {
+    timeout: 4000,
+  });
+  await waitFor(() => expect(card(target)).toHaveFocus(), { timeout: 4000 });
 });

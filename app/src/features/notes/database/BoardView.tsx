@@ -50,26 +50,49 @@ interface Selection {
 }
 const selected = (row: Row, col: number, index: number) => ({ id: rowKey(row), path: row.path, col, index });
 
-function locate(groups: LoadedGroup[], picked?: Selection) {
+type Goal = { option: Option; index: number } | { option: Option; row: Row };
+function locate(
+  groups: LoadedGroup[],
+  picked?: Selection,
+  goal?: Goal,
+): { current?: Selection; load?: LoadedGroup; done?: boolean } {
+  const destination = goal && groups.find((g) => g.option === goal.option);
+  if (goal && destination) {
+    const index =
+      "index" in goal
+        ? Math.min(goal.index, destination.count - 1)
+        : destination.rows.findIndex((r) => (goal.row.id ? rowKey(r) === goal.row.id : r.path === goal.row.path));
+    const row = destination.rows[index];
+    if (row) return { current: selected(row, groups.indexOf(destination), index), done: true };
+  }
   if (picked) {
     for (const [col, g] of groups.entries()) {
-      const index = g.rows.findIndex((r) => rowKey(r) === picked.id || r.path === picked.path);
-      if (index >= 0) return selected(g.rows[index]!, col, index);
+      const index = g.rows.findIndex((r) => rowKey(r) === picked.id);
+      if (index >= 0)
+        return {
+          current: selected(g.rows[index]!, col, index),
+          load: goal && "index" in goal && destination?.more ? destination : undefined,
+        };
     }
   }
+  // Absence in a prefix does not mean the filter removed the moved card.
+  if (destination?.more) return { load: destination };
   const col = groups[picked?.col ?? 0]?.rows.length ? (picked?.col ?? 0) : groups.findIndex((g) => g.rows.length);
   const group = groups[col];
-  if (!group) return;
+  if (!group) return { done: true };
   const index = Math.min(picked?.index ?? 0, group.rows.length - 1);
-  return selected(group.rows[index]!, col, index);
+  return { current: selected(group.rows[index]!, col, index), done: true };
 }
 
 function hit(box: HTMLElement, x: number, y: number): Option | undefined {
-  const inside = (r: DOMRect) => x >= r.left && x < r.right && y >= r.top && y < r.bottom;
-  if (!inside(box.getBoundingClientRect())) return;
-  for (const column of box.querySelectorAll<HTMLElement>("[data-board-column]")) {
-    if (inside(column.getBoundingClientRect())) return column.dataset.option ?? null;
-  }
+  if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight) return;
+  // Pointer capture retargets the event even over a clipped or covered lane.
+  const lane = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-board-column]");
+  if (lane?.closest("[data-board]") === box) return lane.dataset.option ?? null;
+}
+
+function present(groups: LoadedGroup[], held: Row) {
+  return groups.some((g) => g.rows.some((row) => row.path === held.path && row.id === held.id && !row.problem));
 }
 
 function useBoardDrag(groups: LoadedGroup[], offline: boolean, move: (held: Held, to: Option) => void) {
@@ -79,20 +102,22 @@ function useBoardDrag(groups: LoadedGroup[], offline: boolean, move: (held: Held
   const click = useRef<HTMLElement>(undefined);
   const target = useRef<Option | undefined>(undefined);
   const latest = useRef(groups);
-  const heldRow = ghost?.row;
+  const active = useRef<Row>(undefined);
   useLayoutEffect(() => {
     latest.current = groups;
+    const heldRow = active.current;
     if (offline) stop.current?.();
-    else if (heldRow && !groups.some((g) => g.rows.some((row) => row.path === heldRow.path))) {
+    else if (heldRow && !present(groups, heldRow)) {
       stop.current?.();
       useToasts.getState().push({ tone: "warn", title: `‘${titleOf(heldRow)}’이 그사이 목록에서 없어졌습니다.` });
     }
-  }, [groups, offline, heldRow]);
+  }, [groups, offline]);
   useLayoutEffect(() => () => stop.current?.(), []);
   function press(event: PointerEvent<HTMLButtonElement>, held: Held) {
     const box = root.current!;
     stop.current?.();
     // Capture retargets a plain click to the board. Keep the button until a drag starts.
+    active.current = held.row;
     click.current = event.currentTarget;
     event.currentTarget.focus({ preventScroll: true });
     let frame = 0;
@@ -134,6 +159,7 @@ function useBoardDrag(groups: LoadedGroup[], offline: boolean, move: (held: Held
       end() {
         cancelAnimationFrame(frame);
         stop.current = undefined;
+        active.current = undefined;
         draw(undefined);
         setTimeout(() => {
           click.current = undefined;
@@ -150,11 +176,14 @@ export function BoardView({ view, database, field, fields, groups, more, onOpen,
   const [picked, pick] = useState<Selection>();
   const [list, show] = useState<Held & { at: DOMRect }>();
   const focus = useRef(false);
+  const [goal, aim] = useState<Goal>();
+  if (list && (offline || !present(groups, list.row))) show(undefined);
   const saved = useKeptRef("db-scroll:" + view, { left: 0, top: 0 });
   const [area, setArea] = useState({ ...saved.current, width: 800, height: 320 });
   const height = 64 + fields.length * 24;
   const count = Math.max(0, ...groups.map((g) => g.rows.length));
-  const current = useMemo(() => locate(groups, picked), [groups, picked]);
+  const { current, load, done } = useMemo(() => locate(groups, picked, goal), [groups, picked, goal]);
+  if (goal && done) aim(undefined);
   const col = current?.col ?? -1;
   const index = current?.index ?? -1;
   if (
@@ -164,7 +193,8 @@ export function BoardView({ view, database, field, fields, groups, more, onOpen,
     pick(current);
   function move({ row }: Held, value: Option) {
     const was = cellOf(row, field)?.value ?? null;
-    if (was === value || offline) return;
+    if (was === value || offline || !present(groups, row)) return;
+    aim({ option: value, row });
     void changeValue(
       client,
       { database, view, path: row.path, row: row.id, title: row.title, field, was, value },
@@ -178,11 +208,13 @@ export function BoardView({ view, database, field, fields, groups, more, onOpen,
   const left = Math.floor(area.left / WIDTH);
   const right = Math.ceil((area.left + area.width) / WIDTH);
   useEffect(() => {
-    const next = groups.find(
-      (g, i) => g.more && ((i >= left && i < right && last >= g.rows.length - 10) || (!current && g.count)),
-    );
+    const next =
+      load ??
+      groups.find(
+        (g, i) => g.more && ((i >= left && i < right && last >= g.rows.length - 10) || (!current && g.count)),
+      );
     if (next) more(next.option);
-  }, [groups, left, right, last, more, current]);
+  }, [groups, left, right, last, more, current, load]);
   useLayoutEffect(() => {
     const box = root.current!;
     const host = box.closest("[data-database-host]");
@@ -207,7 +239,11 @@ export function BoardView({ view, database, field, fields, groups, more, onOpen,
   }, [root]);
   useLayoutEffect(() => {
     const box = root.current!;
-    if (!focus.current || list || current?.id === undefined) return;
+    if (!focus.current || list) return;
+    if (current?.id === undefined) {
+      if (load && document.activeElement === document.body) box.focus({ preventScroll: true });
+      return;
+    }
     if (document.activeElement === document.body || box.contains(document.activeElement)) restoreFocus();
     if (ghost) return;
     const x = col * WIDTH,
@@ -216,7 +252,7 @@ export function BoardView({ view, database, field, fields, groups, more, onOpen,
     else if (x + WIDTH > box.scrollLeft + box.clientWidth) box.scrollLeft = x + WIDTH - box.clientWidth;
     if (y < box.scrollTop) box.scrollTop = y;
     else if (y + height + HEAD > box.scrollTop + box.clientHeight) box.scrollTop = y + height + HEAD - box.clientHeight;
-  }, [col, index, current?.id, list, height, root, ghost, restoreFocus]);
+  }, [col, index, current?.id, list, height, root, ghost, restoreFocus, load]);
   function navigate(event: KeyboardEvent) {
     if (
       !current ||
@@ -250,14 +286,18 @@ export function BoardView({ view, database, field, fields, groups, more, onOpen,
     if (!group) return;
     i = Math.max(0, Math.min(i, group.count - 1));
     const row = group.rows[i];
-    if (row) pick(selected(row, c, i));
-    else if (group.more) more(group.option);
+    if (row) {
+      aim(undefined);
+      pick(selected(row, c, i));
+    } else if (group.more) aim({ option: group.option, index: i });
   }
   return (
     <>
       {offline && <div role="status">데몬에 연결되면 바꿀 수 있습니다.</div>}
       <div
         role="region"
+        data-board=""
+        tabIndex={!current && load ? 0 : undefined}
         aria-label="데이터베이스의 보드"
         ref={root}
         className={s.board}
@@ -266,7 +306,18 @@ export function BoardView({ view, database, field, fields, groups, more, onOpen,
           focus.current = true;
         }}
         onBlur={(event) => {
-          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) focus.current = false;
+          const box = event.currentTarget;
+          const previous = event.target;
+          const leave = () => {
+            if (box.contains(document.activeElement)) return;
+            focus.current = false;
+            aim(undefined);
+          };
+          if (!event.relatedTarget)
+            queueMicrotask(() => {
+              if (previous.isConnected) leave();
+            });
+          else if (!box.contains(event.relatedTarget)) leave();
         }}
         onClick={(event) => {
           if (event.target === event.currentTarget && event.detail > 0) click.current?.click();
@@ -307,13 +358,17 @@ export function BoardView({ view, database, field, fields, groups, more, onOpen,
                     <BoardCard
                       key={rowKey(row)}
                       row={row}
+                      database={database.id}
                       fields={fields}
                       field={field}
                       top={HEAD + i * height}
                       height={height - 8}
                       offline={offline}
                       selected={c === col && i === index}
-                      onFocus={() => pick(selected(row, c, i))}
+                      onFocus={() => {
+                        if (c !== col || i !== index) aim(undefined);
+                        pick(selected(row, c, i));
+                      }}
                       onPress={(event) => press(event, held)}
                       onOpen={() => onOpen(row.path)}
                       onMove={(at) => show({ ...held, at })}

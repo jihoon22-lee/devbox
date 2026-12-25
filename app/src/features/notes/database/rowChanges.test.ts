@@ -26,6 +26,7 @@ const field: Field = {
 };
 const database = { path: "ops.md", id: "ops", fieldsRev: "1" };
 const change = { database, view: "work", path: "a.md", row: null, title: "점검", field, was: "doing", value: "done" };
+const known = { ...change, row: "new" };
 const updated = { path: change.path, row: "new", value: "done", left: null };
 const read = (value: string | string[] | null, fields = [field]) => ({
   database: "ops",
@@ -108,7 +109,7 @@ test("a changed value waits for explicit consent, including a null current value
   wire.handlers["notes.row_update"] = () => {
     throw new RpcError("notes.state_changed", { what: "value", current: null });
   };
-  await changeValue(wire.client, change, refresh);
+  await changeValue(wire.client, known, refresh);
   expect(first()).toMatchObject({ state: "refused", current: null, value: "done", was: "doing" });
   wire.handlers["notes.row_update"] = () => updated;
   await retryChange(wire.client, key(), refresh);
@@ -126,7 +127,7 @@ test.each([
     wire.handlers["notes.row_update"] = () => {
       throw new RpcError(code);
     };
-    await changeValue(wire.client, change, refresh);
+    await changeValue(wire.client, known, refresh);
     expect(first()?.text).toContain(reason);
     expect(first()?.value).toBe("done");
     wire.handlers["notes.row_update"] = () => updated;
@@ -144,7 +145,7 @@ test("a removed choice prevents retry", async () => {
   wire.handlers["notes.row_update"] = () => {
     throw new RpcError("notes.busy");
   };
-  await changeValue(wire.client, change, refresh);
+  await changeValue(wire.client, known, refresh);
   wire.handlers["notes.row"] = () => read("doing", [{ ...field, options: [] }]);
   await retryChange(wire.client, key(), refresh);
   expect(writes()).toHaveLength(1);
@@ -158,7 +159,7 @@ test.each(["done", "doing"])(
       wire.close();
     };
     wire.handlers["notes.row"] = () => read(value);
-    const pending = changeValue(wire.client, change, refresh);
+    const pending = changeValue(wire.client, known, refresh);
     await vi.waitFor(() => expect(first()?.state).toBe("checking"));
     expect(wire.requests("notes.row")).toHaveLength(0);
     wire.connect();
@@ -177,9 +178,13 @@ test("an unsuccessful check can only check again, and multi ignores order", asyn
   wire.handlers["notes.row"] = () => {
     throw new RpcError("internal");
   };
-  await changeValue(wire.client, { ...change, field: { ...field, type: "multi" }, value: ["done", "doing"] }, refresh);
+  await changeValue(
+    wire.client,
+    { ...known, field: { ...field, type: "multi" }, value: ["done", "doing", "done"] },
+    refresh,
+  );
   expect(first()).toMatchObject({ state: "unsure", text: "저장됐는지 확인하지 못했습니다." });
-  wire.handlers["notes.row"] = () => read(["doing", "done"]);
+  wire.handlers["notes.row"] = () => read(["doing", "done"], [{ ...field, type: "multi" }]);
   await retryChange(wire.client, key(), refresh);
   expect(writes()).toHaveLength(1);
   expect(first()).toBeUndefined();
@@ -249,4 +254,65 @@ test("a failure to save the body never holds the row operation longer than two s
   } finally {
     vi.useRealTimers();
   }
+});
+
+test.each(["other", null])("retry never writes to a replacement row with ID %s", async (id) => {
+  wire.handlers["notes.row_update"] = () => {
+    throw new RpcError("notes.busy");
+  };
+  await changeValue(wire.client, known, refresh);
+  const occupant = read("doing");
+  wire.handlers["notes.row"] = () => ({ ...occupant, row: { ...occupant.row, id } });
+  await retryChange(wire.client, key(), refresh);
+  expect(writes()).toHaveLength(1);
+  expect(first()).toMatchObject({ row: "new", value: "done", state: "unsure" });
+  expect(first()?.text).toContain("이 노트가 옮겨졌거나");
+  await retryChange(wire.client, key(), refresh);
+  expect(writes()).toHaveLength(1);
+});
+test.each(["replacement", "ambiguous", "unassigned", "definition"])(
+  "a lost reply cannot confirm %s or hand its ID to the next field",
+  async (reason) => {
+    const item = reason === "unassigned" ? change : known;
+    const occupant = read("done");
+    wire.handlers["notes.row"] = () => ({
+      ...occupant,
+      definition: { ...occupant.definition, id: reason === "definition" ? "other" : "ops" },
+      row: {
+        ...occupant.row,
+        id: reason === "replacement" ? "B" : "new",
+        problem: reason === "ambiguous" ? { kind: "same_id", paths: ["a.md", "b.md"] } : null,
+      },
+    });
+    wire.handlers["notes.row_update"] = () => {
+      throw new RpcError("internal");
+    };
+    await Promise.all([
+      changeValue(wire.client, item, refresh),
+      changeValue(wire.client, { ...item, field: { ...field, key: "other" } }, refresh),
+    ]);
+    expect(first()).toMatchObject({ state: "unsure", row: item.row, value: "done" });
+    if (item.row === null) expect(writes()).toHaveLength(1);
+    else
+      expect(
+        writes()
+          .slice(1)
+          .every((w) => w.row === item.row),
+      ).toBe(true);
+    expect(refresh).not.toHaveBeenCalled();
+  },
+);
+test("an assigned ID is never inferred for a refused ID-less edit", async () => {
+  wire.handlers["notes.row_update"] = () => {
+    throw new RpcError("notes.busy");
+  };
+  await changeValue(wire.client, change, refresh);
+  await retryChange(wire.client, key(), refresh);
+  expect(writes()).toHaveLength(1);
+  expect(first()).toMatchObject({ state: "unsure", row: null });
+});
+test("the filter notice distinguishes a date before the deadline", async () => {
+  wire.handlers["notes.row_update"] = () => ({ ...updated, left: { key: "due", op: "before", value: "2026-12-30" } });
+  await changeValue(wire.client, known, refresh);
+  expect(useToasts.getState().items.at(-1)?.title).toContain("2026-12-30 이전");
 });

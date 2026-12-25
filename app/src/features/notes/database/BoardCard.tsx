@@ -4,7 +4,7 @@ import { Menu } from "../../../ui";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
 import { CellText } from "./CellText";
 import s from "./database.module.css";
-import { changeKey, useRowChanges, valueName } from "./rowChanges";
+import { changeFor, useRowChanges, valueName } from "./rowChanges";
 import { cellReason, rowReason, shortTitle } from "./texts";
 
 export const titleOf = (row: Row) => visible(row.title || row.path.split("/").at(-1) || row.path);
@@ -41,6 +41,7 @@ export function CardText({ row, fields }: Content) {
 }
 
 interface Props extends Content {
+  database: string;
   field: Field;
   top: number;
   height: number;
@@ -54,6 +55,7 @@ interface Props extends Content {
 }
 
 export function BoardCard({
+  database,
   row,
   fields,
   field,
@@ -69,7 +71,7 @@ export function BoardCard({
 }: Props) {
   const button = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState(false);
-  const change = useRowChanges((state) => state.changes[changeKey(row.path, field.key)]);
+  const change = useRowChanges((state) => changeFor(state.changes, database, row, field.key));
   const cell = cellOf(row, field);
   const issue = cell?.issue;
   const unknown = issue?.kind === "unknown" ? issue : undefined;

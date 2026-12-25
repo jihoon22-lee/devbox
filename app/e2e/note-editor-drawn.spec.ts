@@ -402,5 +402,26 @@ withDaemon("a board drag and a menu move each write once and leave the editor al
   await expect(board.getByRole("group", { name: "진행 중 1" }).getByRole("button", { name: "점검" })).toBeFocused();
   expect(writes).toBe(2);
   expect(await editor.innerText()).toBe(original);
+  // Capture keeps delivering coordinates inside the lane even above the preview's clipping edge.
+  await card.hover();
+  await page.mouse.down();
+  await page.mouse.move(next.x + 12, next.y + 8, { steps: 3 });
+  await expect(board.locator("[data-over]")).toHaveCount(1);
+  const clipped = await board.evaluate((node) => {
+    const body = node.closest<HTMLElement>("[data-preview]")!;
+    const pane = body.parentElement!;
+    body.style.paddingBottom = pane.clientHeight + "px";
+    const edge = pane.getBoundingClientRect().top;
+    pane.scrollTop += node.getBoundingClientRect().top - edge + 24;
+    const rect = node.querySelector('[data-option="step1"]')!.getBoundingClientRect();
+    return { x: rect.left + 24, y: rect.top + 10, edge, bottom: rect.bottom };
+  });
+  expect(clipped.y).toBeLessThan(clipped.edge);
+  expect(clipped.bottom).toBeGreaterThan(clipped.edge);
+  await page.mouse.move(clipped.x, clipped.y);
+  await expect(board.locator("[data-over]")).toHaveCount(0);
+  await page.mouse.up();
+  await expect(board.getByRole("group", { name: "진행 중 1" })).toBeAttached();
+  expect(writes).toBe(2);
   expect(readFileSync(join(folder, "ops.md"), "utf8")).toBe(source);
 });
