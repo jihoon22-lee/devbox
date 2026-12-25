@@ -17,24 +17,9 @@ use std::{
 
 const HOUR: i64 = 3_600_000;
 
-/// The daemon started again on the same databases.
+/// The daemon started again, with its index.
 fn again(f: &Fixture) -> Arc<AgentsService> {
-    let svc = Arc::new(AgentsService::new(
-        f.svc.db.clone(),
-        f.svc.hub.clone(),
-        f.svc.paths.clone(),
-        f.svc.projects.clone(),
-        f.svc.terminal.clone(),
-        vec![],
-        crate::AgentRuntime {
-            devbox_bin: "/owned/devbox".into(),
-            use_scope: false,
-            cleanup_after_close: false,
-            shell: f.svc.shell.clone(),
-            lookups: Arc::new(crate::command_path::LookupCache::stopped()),
-            conversations: Default::default(),
-        },
-    ));
+    let svc = f.again();
     let index = IndexDb::open(&f.svc.paths.index_db_path).expect("index");
     svc.start_history(index).expect("start");
     svc

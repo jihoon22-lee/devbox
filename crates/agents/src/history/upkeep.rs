@@ -42,10 +42,11 @@ impl AgentsService {
     pub(crate) async fn hourly(&self, now_ms: i64) -> Result<()> {
         // Before the index is tidied, so that the words of these go too.
         let deleted = self.delete_old(now_ms, DAILY_DELETE).await;
+        let images = self.remove_unused_images(now_ms).await;
         if let Some(index) = self.history.get() {
             index.tidy(now_ms).await?;
         }
-        deleted
+        deleted.and(images)
     }
 }
 

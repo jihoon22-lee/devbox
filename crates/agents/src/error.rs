@@ -73,6 +73,11 @@ domain_error! {
         // A wider permission that was not confirmed.
         SettingWidens {} = "agents.setting_widens",
         CompactUnavailable {} = "agents.compact_unavailable",
+        ImageRefused { reason: crate::chat::images::ImageRefusal } = "agents.image_refused",
+        // The piece does not go on where the image ends. The next one starts at `received`.
+        ImageOffset { received: u64 } = "agents.image_offset",
+        // The task has no such image, or its file is gone.
+        ImageMissing { id: String } = "agents.image_missing",
         ProjectNotFound { id: String } = "agents.project_not_found",
         ProfileNotFound { id: String } = "agents.profile_not_found",
         BadState { state: String } = "agents.bad_state",

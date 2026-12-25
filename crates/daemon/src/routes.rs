@@ -298,6 +298,15 @@ pub fn router(s: Arc<Services>) -> Router<Services> {
         .register::<devbox_agents::AgentsCapabilities, _, _>(|s, _, p| async move {
             s.agents.capabilities(p).await
         })
+        .register::<devbox_agents::AgentsAttach, _, _>(
+            |s, _, p| async move { s.agents.attach(p).await },
+        )
+        .register::<devbox_agents::AgentsAttachment, _, _>(|s, _, p| async move {
+            s.agents.attachment(p).await
+        })
+        .register::<devbox_agents::AgentsAttachmentRemove, _, _>(|s, _, p| async move {
+            s.agents.remove_attachment(p).await
+        })
         .register::<devbox_agents::AgentsSend, _, _>(
             |s, _, p| async move { s.agents.send(p).await },
         )

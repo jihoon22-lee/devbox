@@ -94,6 +94,27 @@ impl Fixture {
         Self { svc, _root: root }
     }
 
+    /// The daemon started again on the same databases and folders.
+    pub fn again(&self) -> Arc<AgentsService> {
+        let svc = &self.svc;
+        Arc::new(AgentsService::new(
+            svc.db.clone(),
+            svc.hub.clone(),
+            svc.paths.clone(),
+            svc.projects.clone(),
+            svc.terminal.clone(),
+            vec![synth()],
+            crate::AgentRuntime {
+                devbox_bin: "/owned/devbox".into(),
+                use_scope: false,
+                cleanup_after_close: false,
+                shell: svc.shell.clone(),
+                lookups: Arc::new(crate::command_path::LookupCache::stopped()),
+                conversations: Default::default(),
+            },
+        ))
+    }
+
     /// A task in the folder of a project's worktree, with its conversation row in generation 1.
     pub async fn chat(&self, id: &str, state: AgentState) -> AgentTask {
         let task = task(id, "chat", state);

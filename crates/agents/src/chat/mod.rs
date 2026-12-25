@@ -15,6 +15,7 @@ mod compact;
 mod conversation;
 pub mod fault;
 pub mod idle;
+pub(crate) mod images;
 pub(crate) mod launch;
 pub mod live;
 pub mod model;
@@ -39,7 +40,7 @@ pub(crate) use submit::reads_as_command;
 pub use write::ChatWrite;
 
 use crate::{
-    model::{AgentMode, AgentsError},
+    model::{AgentMode, AgentTask, AgentsError},
     service::{AgentsService, Result},
     state::AgentState,
 };
@@ -77,6 +78,21 @@ pub(crate) struct Chats {
     stopped: Mutex<HashSet<String>>,
     /// The tools that could not go on after a rest: none of their conversations is given one.
     restless: Mutex<HashSet<String>>,
+    /// Held while files or rows of images change (see `images`).
+    pub(crate) images: tokio::sync::Mutex<()>,
+}
+
+/// Only a conversation that is not closed takes instructions and what belongs to them.
+fn takes_input(task: &AgentTask) -> std::result::Result<(), AgentsError> {
+    if task.mode != AgentMode::Chat {
+        return Err(AgentsError::NotChat {});
+    }
+    if task.state == AgentState::Closed {
+        return Err(AgentsError::BadState {
+            state: "closed".into(),
+        });
+    }
+    Ok(())
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -98,16 +114,7 @@ impl Chats {
         command: impl FnOnce(oneshot::Sender<Result<T>>) -> ActorMessage,
     ) -> Result<T> {
         let service = self.service()?;
-        let task = service.get(id).await?;
-        if task.mode != AgentMode::Chat {
-            return Err(AgentsError::NotChat {}.into());
-        }
-        if task.state == AgentState::Closed {
-            return Err(AgentsError::BadState {
-                state: "closed".into(),
-            }
-            .into());
-        }
+        takes_input(&service.get(id).await?)?;
         let (reply, answered) = oneshot::channel();
         let message = command(reply);
         {
@@ -227,6 +234,8 @@ mod command_tests;
 mod compact_tests;
 #[cfg(test)]
 mod idle_tests;
+#[cfg(test)]
+mod images_tests;
 #[cfg(test)]
 mod launch_tests;
 #[cfg(test)]

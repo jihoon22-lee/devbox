@@ -177,6 +177,16 @@ pub(crate) fn new_id() -> String {
     format!("a{}", uuid::Uuid::new_v4().simple())
 }
 
+/// Whether `id` has the shape that [`new_id`] gives. Only then may it be part of a path.
+pub(crate) fn is_task_id(id: &str) -> bool {
+    id.strip_prefix('a').is_some_and(|rest| {
+        rest.len() == 32
+            && rest
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
 /// The branch a task starts from: the given one, or the one checked out. It must name a commit.
 pub(crate) async fn base_branch(repo: &Path, given: Option<String>) -> Result<String> {
     let base = match given {

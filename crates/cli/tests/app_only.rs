@@ -155,6 +155,44 @@ async fn only_the_app_searches_and_deletes_past_tasks() {
     }
 }
 
+#[tokio::test]
+async fn only_the_app_hands_over_images() {
+    let d = fixture();
+    let image = "0b8f3c1e-5a52-4c39-9d57-0f4b1f3a7c11";
+    let id = format!("a{}", "0".repeat(32));
+    let named = json!({"id":id,"image":image});
+    let piece = json!({
+        "id":id,"image":image,"name":"a.png","size":8,"sha256":"0".repeat(64),"offset":0,
+        "data":"iVBORw0KGgo="
+    });
+    let methods = [
+        ("agents.attach", &piece, "agents.not_found"),
+        ("agents.attachment", &named, "agents.image_missing"),
+        ("agents.attachment_remove", &named, ""),
+    ];
+    for kind in [ClientKind::Cli, ClientKind::Mcp] {
+        let other = bounded(Client::connect(&d.socket, kind, &d.instance))
+            .await
+            .expect("fixture client");
+        for (method, params, _) in methods {
+            let result = bounded(other.raw_call(method, params, None)).await;
+            assert!(
+                matches!(&result, Err(ClientError::Rpc { code, .. }) if code == "method_not_found"),
+                "{kind:?} {method}: {result:?}"
+            );
+        }
+    }
+    // The app gets an answer. An image that is not there counts as removed.
+    for (method, params, refused) in methods {
+        let reply = renderer(&d, method, params.clone()).await;
+        let ServerMessage::Response { error, .. } = &reply else {
+            panic!("{reply:?}");
+        };
+        let code = error.as_ref().map_or("", |error| error.code.as_str());
+        assert_eq!(code, refused, "{method}");
+    }
+}
+
 /// One Hello and one subscription on `channel`.
 async fn subscribe(d: &TestDaemon, client: ClientKind, channel: u32, topic: &str) -> ServerMessage {
     let stream = tokio::net::UnixStream::connect(&d.socket)

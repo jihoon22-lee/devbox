@@ -9,6 +9,7 @@ use crate::{
     AgentsHistoryDeletedTopic,
     antigravity::{self, Removal},
     chat::model::ChatProcess,
+    create::is_task_id,
     model::{AgentTask, AgentsError},
     prepare::no_symlink_ancestors,
     service::{AgentsService, Result, now_ms},
@@ -113,13 +114,7 @@ fn distinct(ids: Vec<String>, most: usize) -> Result<Vec<String>> {
 /// What Devbox keeps of the task in a folder: scripts, instructions and images. `None` for an ID
 /// that `new_id` does not make, so that no row leads elsewhere.
 fn own_folder(data: &Path, id: &str) -> Option<PathBuf> {
-    let made = id.strip_prefix('a').is_some_and(|rest| {
-        rest.len() == 32
-            && rest
-                .bytes()
-                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-    });
-    made.then(|| data.join("agents").join(id))
+    is_task_id(id).then(|| data.join("agents").join(id))
 }
 
 /// Whether nothing is where it was `looked` for. What cannot be looked at may be there.
@@ -285,6 +280,8 @@ impl AgentsService {
             return;
         };
         let data = self.paths.data_dir.clone();
+        // A piece of an image that is being written would make its folder again.
+        let _images = self.chats.images.lock().await;
         let removed = tokio::task::spawn_blocking(move || {
             for (id, work) in deleted {
                 // A row that no version of Devbox wrote leads nowhere.

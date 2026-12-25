@@ -19,6 +19,9 @@ mod title;
 pub mod tracker;
 pub use actions::AgentTestSpec;
 pub use chat::idle::ConversationSettings;
+pub use chat::images::{
+    AttachPiece, AttachState, AttachmentData, ChatImage, GetAttachment, ImageRefusal,
+};
 pub use chat::model::*;
 pub use chat::wire::*;
 pub use close::CloseAgent;
@@ -115,6 +118,9 @@ method!(pub AgentsConversation = "agents.conversation", query, GetAgent => ChatC
 method!(pub AgentsConfigure = "agents.configure", mutation, ConfigureChat => ChatConversation, AgentsError);
 method!(pub AgentsCompact = "agents.compact", mutation, CompactChat => devbox_protocol::Done, AgentsError);
 method!(pub AgentsCapabilities = "agents.capabilities", query, GetCapabilities => ChatSupport, AgentsError);
+method!(pub AgentsAttach = "agents.attach", mutation, AttachPiece => AttachState, AgentsError);
+method!(pub AgentsAttachment = "agents.attachment", query, GetAttachment => AttachmentData, AgentsError);
+method!(pub AgentsAttachmentRemove = "agents.attachment_remove", mutation, GetAttachment => devbox_protocol::Done, AgentsError);
 topic!(pub AgentsTimelineChangedTopic = "agents.timeline_changed", TimelineChanged);
 topic!(pub AgentsHistoryDeletedTopic = "agents.history_deleted", DeletedIds);
 topic!(pub AgentsChangedTopic = "agents.changed", AgentsChanged);
@@ -166,6 +172,9 @@ pub fn export<X: Exporter>(e: &mut X) {
     e.method::<AgentsConfigure>();
     e.method::<AgentsCompact>();
     e.method::<AgentsCapabilities>();
+    e.method::<AgentsAttach>();
+    e.method::<AgentsAttachment>();
+    e.method::<AgentsAttachmentRemove>();
     e.topic::<AgentsChangedTopic>();
     e.topic::<AgentsAttentionTopic>();
     e.topic::<AgentsTimelineChangedTopic>();

@@ -62,6 +62,17 @@ test("a prompt a tool could read as an option says why it is not passed and whic
   expect(messageFor("agents.prompt_option").title).toContain("이 도구가 옵션으로");
 });
 
+test("a refused image says what is wrong with it", () => {
+  for (const [reason, title, action] of [
+    ["type", "PNG, JPEG, GIF, WebP 그림만 보낼 수 있습니다", "다른 형식으로 바꿔 다시 넣으세요."],
+    ["size", "그림은 모두 합쳐 10 MiB까지 보낼 수 있습니다", "크기를 줄이거나 몇 개를 빼세요."],
+    ["count", "한 지시에 그림을 8개까지 넣을 수 있습니다", "몇 개를 빼세요."],
+    ["hash", "올리는 동안 그림이 바뀌었습니다", "다시 넣으세요."],
+  ]) {
+    expect(messageFor("agents.image_refused", { reason })).toEqual({ title, action });
+  }
+});
+
 test("a leftover hooks folder beside the work folder is named, with what to do about it", () => {
   const path = "/home/u/projects/web-agents/fix.agy-hooks";
   expect(messageFor("agents.hooks_folder_exists", { path })).toEqual({
