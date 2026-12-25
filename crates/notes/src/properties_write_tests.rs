@@ -232,6 +232,7 @@ fn an_edit_changes_only_its_value() {
             &["b: |", "  a: 0", "a: v"],
         ),
         (&["b: |", "  a: 0"], t("v"), &["b: |", "  a: 0", "a: v"]),
+        (&["b:", "  k: 1"], t("v"), &["b:", "  k: 1", "a: v"]),
         (&["b: 1", "{b: 1}"], t("v"), &["b: 1", "{b: 1}", "a: v"]),
         // A key that is there is changed where none could be added.
         (&["{b: 1}", "a: x"], t("v"), &["{b: 1}", "a: v"]),
@@ -260,7 +261,7 @@ fn what_is_not_certain_is_refused() {
         // A new key would stand in the open value above it, for us or for YAML.
         (&["b: \"x"], not_properties(2)),
         (&["c: 1", "b: [", "  x", "]", "# c"], not_properties(3)),
-        (&["b:", "  - c: 1"], not_properties(2)),
+        (&["b:", "  - c: [1"], not_properties(2)),
         (&["c: 1", "# x\rb: 1"], not_properties(3)),
         // The document ends here, or YAML may read a key `a` here that we do not.
         (&["b: 1", "... # c", "c: 1"], not_properties(3)),
@@ -397,7 +398,7 @@ const ODD: [&[&str]; 3] = [&["이름 없는 글"], &["{a: 1}"], &["  들여: 1"]
 const BARRING: [&[&str]; 10] = [
     &["? status", ": 1"],
     &["..."],
-    &["겹친:", "  k: 1"],
+    &["겹친:", "  k: [1"],
     &["열린: \"x"],
     &["열린: [x,", "y]"],
     &["# c\u{2028}status: 1"],

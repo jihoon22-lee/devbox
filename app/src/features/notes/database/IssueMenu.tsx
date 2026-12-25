@@ -37,7 +37,13 @@ async function openSource({ client, row, field, cell, onOpen }: Props) {
   const end = lines.findIndex((line, i) => i > 0 && line.trimEnd() === "---");
   const atProperty = (line: string) => property !== undefined && propertyKey(line) === property;
   const suggested =
-    problem?.kind === "twice" ? problem.second : cell?.issue?.kind === "unread" ? cell.issue.line : undefined;
+    problem?.kind === "uncertain"
+      ? problem.line
+      : problem?.kind === "twice"
+        ? problem.second
+        : cell?.issue?.kind === "unread"
+          ? cell.issue.line
+          : undefined;
   const index = suggested ? suggested - 1 : lines.slice(0, Math.max(0, end)).findIndex((line) => !!atProperty(line));
   useNoteViews.getState().choose(path, "source");
   if (lines[0]?.trimEnd() === "---" && index > 0 && index < end && atProperty(lines[index]!)) {

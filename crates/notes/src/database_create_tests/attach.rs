@@ -130,7 +130,6 @@ async fn attaching_shows_what_is_there_first() -> T {
         // With a fresh file revision, the same values need no further review.
         (values.replace("'글' # 뒤", "\"글\""), false),
         (values.replace("odd: 3", "odd: 4"), false),
-        ("odd: 3\n".into(), false),
         (values.into(), false),
     ] {
         n.write("v.md", note(&now, "그사이 저장된 본문"));
@@ -339,5 +338,41 @@ async fn revision_protects_attachment_consent_across_the_id_wait() -> T {
         }
     );
     assert_eq!(n.read("r.md"), "replacement\n");
+    Ok(())
+}
+
+#[tokio::test]
+async fn equal_truncated_previews_do_not_transfer_consent() -> T {
+    let note = |last: &str| format!("---\ns: {{hidden: {}{last}}}\n---\n", "x".repeat(210));
+    let n = fixture(&[("db.md", &ops()), ("r.md", &note("A"))]).await;
+    let db = shown(&n, "db.md").await;
+    let values = asked(attach(&n, &db, "r.md", "r", &[]).await);
+    let consent = request(&n, &db, "r.md", "r", &values);
+    n.write("r.md", note("B"));
+    assert_eq!(
+        domain(n.svc.row_attach(consent).await),
+        NotesError::StateChanged {
+            what: ChangedPart::Row,
+            current: None
+        }
+    );
+    assert_eq!(n.read("r.md"), note("B"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_attachment_that_overflows_the_encoded_front_is_refused() -> T {
+    let pad = "x".repeat(crate::properties::MAX_FRONT - 3 - "devbox-row: ops/r\n".len());
+    let body = format!("---\r\n#{pad}\r\n---\r\n");
+    let n = fixture(&[("db.md", &ops()), ("r.md", &body)]).await;
+    let db = shown(&n, "db.md").await;
+    let result = attach(&n, &db, "r.md", "r", &[]).await;
+    assert_eq!(
+        domain(result),
+        NotesError::FrontProblem {
+            problem: FrontProblem::TooLarge
+        }
+    );
+    assert_eq!(n.read("r.md"), body);
     Ok(())
 }

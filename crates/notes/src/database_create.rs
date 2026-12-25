@@ -84,8 +84,13 @@ impl NotesService {
             seen: &p.seen,
         };
         let edit = |text: Option<&str>| wanted.edit(text);
-        self.edit_shown(&p.path, Some(&p.rev), edit, |saved| wanted.is_in(saved))
-            .await?;
+        self.edit_shown(
+            &p.path,
+            crate::daily_ops::DatabaseEdit::Attach(&p),
+            edit,
+            |saved| wanted.is_in(saved),
+        )
+        .await?;
         let (path, id) = (p.path, p.id);
         Ok(RowMade { path, id })
     }
@@ -93,7 +98,7 @@ impl NotesService {
     /// Nobody else takes an ID until the guard is gone, and the index has every file an
     /// earlier request wrote, also one before a restart. A note that cannot be read stops
     /// nobody.
-    async fn choosing(&self) -> R<MutexGuard<'_, ()>> {
+    pub(crate) async fn choosing(&self) -> R<MutexGuard<'_, ()>> {
         if !self.s.first_scan_ended.load(Ordering::SeqCst) {
             return Err(NotesError::Scanning.into());
         }
@@ -169,7 +174,10 @@ impl Attached<'_> {
         // Before the values are shown: nobody is asked about a note that cannot be one.
         let new = set(text, ROW_KEY, &row_name(&self.definition.id, self.id)).map_err(refused)?;
         let values = self.values(&front);
-        if !values.is_empty() && !same(&values, self.seen) {
+        if values.is_empty() && !self.seen.is_empty() {
+            return Err(crate::row_ops::changed(ChangedPart::Row));
+        }
+        if !same(&values, self.seen) {
             return Err(NotesError::RowHasValues { values }.into());
         }
         Ok(new)

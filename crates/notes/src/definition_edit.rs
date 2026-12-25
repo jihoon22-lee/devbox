@@ -2,7 +2,6 @@
 //! is read, compared and changed inside `edit_note`, on its newest text. Only what is
 //! between the two fences changes, and what this app does not know there stays.
 
-use devbox_documents::DocKind;
 use devbox_protocol::Fail;
 use serde::Serialize;
 
@@ -24,12 +23,23 @@ impl NotesService {
         if !vault::valid_note_path(&p.path) {
             return Err(NotesError::OutOfVault.into());
         }
-        if self.template(&p.path) {
+        if self.template(&p.path)
+            || self
+                .indexed_pages(&p.id)
+                .await?
+                .iter()
+                .any(|other| *other != p.path)
+        {
             return Err(changed(ChangedPart::Definition));
         }
         let done = |saved: &str| edit(&p, Some(saved)).is_ok_and(|text| text == saved);
         let text = self
-            .edit_shown(&p.path, None, |text| edit(&p, text), done)
+            .edit_shown(
+                &p.path,
+                crate::daily_ops::DatabaseEdit::Definition,
+                |text| edit(&p, text),
+                done,
+            )
             .await;
         let text = match text {
             // The page is as it was shown, so only a window's unsaved text is not. Reading
@@ -48,8 +58,8 @@ impl NotesService {
     /// Whether the file has the definition that was shown.
     async fn is_shown(&self, p: &UpdateDatabase) -> bool {
         let key = self.key(&p.path);
-        let disk = self.s.docs.read_disk(&key, DocKind::Note).await;
-        let text = disk.ok().and_then(|disk| disk.text);
+        let disk = self.s.docs.read_exact_note(&key).await;
+        let text = disk.ok().and_then(|(disk, _)| disk.text);
         text.is_some_and(|text| match read_page(&text) {
             Page::Ready { definition, .. } => definition.id == p.id && definition.rev == p.rev,
             _ => false,

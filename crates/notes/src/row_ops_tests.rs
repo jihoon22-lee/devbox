@@ -11,6 +11,7 @@ use crate::fixture::*;
 use crate::*;
 
 mod ids;
+mod review;
 mod shown;
 pub(crate) mod window;
 

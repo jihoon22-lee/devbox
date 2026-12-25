@@ -128,6 +128,9 @@ impl NotesService {
             .map_err(|_| NotesError::OutOfVault)?;
         for n in 1..=MAX_TRIES {
             let (path, text) = candidate(n)?;
+            if !vault::valid_note_path(&path) {
+                return Err(NotesError::InvalidName.into());
+            }
             match self
                 .s
                 .docs

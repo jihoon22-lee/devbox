@@ -86,7 +86,15 @@ export function RowPanel({ answer, front, reload, onOpen, onSource }: Props) {
     return cell?.value != null ? [visible(field.name) + " " + valueName(field, cell.value)] : [];
   });
   const source = () =>
-    onSource(row.problem?.kind === "twice" ? row.problem.second : row.problem ? propertyLine(front, "devbox-row") : 1);
+    onSource(
+      row.problem?.kind === "uncertain"
+        ? row.problem.line
+        : row.problem?.kind === "twice"
+          ? row.problem.second
+          : row.problem
+            ? propertyLine(front, "devbox-row")
+            : 1,
+    );
   return (
     <section className={s.rowPanel} aria-label="행 속성">
       <button

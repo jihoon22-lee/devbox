@@ -130,6 +130,7 @@ pub fn analyze(path: &str, hash: String, text: Option<&str>) -> Analyzed {
     let mut tags = meta.tags;
     tags.sort();
     tags.dedup();
+    let (row, uncertain) = database_index::indexed_row_record(text);
     Analyzed {
         keys: note_link_keys(path, &title),
         path: path.into(),
@@ -137,9 +138,9 @@ pub fn analyze(path: &str, hash: String, text: Option<&str>) -> Analyzed {
         title,
         links,
         tags,
-        unread,
+        unread: unread || uncertain,
         database: database_index::read_database(text),
-        row: database_index::read_row(text),
+        row,
     }
 }
 

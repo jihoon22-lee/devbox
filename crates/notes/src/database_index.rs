@@ -92,6 +92,9 @@ pub enum RowProblem {
         first: u32,
         second: u32,
     },
+    Uncertain {
+        line: u32,
+    },
     BadRowId,
     /// Notes of one database with one row ID.
     SameId {
@@ -116,9 +119,21 @@ pub(crate) fn read_database(text: &str) -> Option<DatabaseRecord> {
 
 /// The row a note is: a closed front matter whose `devbox-row` is one line of text.
 pub(crate) fn read_row(text: &str) -> Option<RowRecord> {
+    indexed_row_record(text).0
+}
+
+/// The second result flags a possible marker hidden by an uncertain value.
+pub(crate) fn indexed_row_record(text: &str) -> (Option<RowRecord>, bool) {
     let Front::Closed(block) = read_front(text) else {
-        return None;
+        return (None, false);
     };
+    let uncertain = block
+        .get(ROW_KEY)
+        .is_some_and(|named| named.form == Form::Unsupported);
+    (row_of_block(&block), uncertain)
+}
+
+fn row_of_block(block: &crate::properties::Block<'_>) -> Option<RowRecord> {
     let named = block.get(ROW_KEY)?;
     if !matches!(named.form, Form::Plain | Form::Double | Form::Single) {
         return None;
@@ -137,6 +152,9 @@ pub(crate) fn read_row(text: &str) -> Option<RowRecord> {
             first,
             second,
         }),
+        None if block.uncertain_key.is_some() => block
+            .uncertain_key
+            .map(|line| RowProblem::Uncertain { line }),
         None => (row.is_none() && !id.is_empty()).then_some(RowProblem::BadRowId),
     };
     let mut values: Vec<(String, StoredValue)> = Vec::new();

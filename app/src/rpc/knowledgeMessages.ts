@@ -34,6 +34,8 @@ const rowProblem = (detail: unknown): Message => {
   switch (problem?.kind) {
     case "twice":
       return { title: twice(problem.key, problem.first, problem.second), action: fixInSource };
+    case "uncertain":
+      return { title: `속성 이름을 확인할 수 없습니다(${problem.line}번째 줄).`, action: fixInSource };
     case "bad_row_id":
       return { title: "행 ID에 쓸 수 없는 글자가 있습니다.", action: fixInSource };
     default:

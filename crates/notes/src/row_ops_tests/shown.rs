@@ -139,7 +139,7 @@ async fn what_was_shown_must_still_be_there() -> T {
             FrontProblem::NotProperties { line: 4 },
         ),
         (
-            row("ops/r1", "s: todo\nx:\n  - b: 1\n"),
+            row("ops/r1", "s: todo\nx:\n  - b: [1\n"),
             memo(),
             FrontProblem::NotProperties { line: 4 },
         ),

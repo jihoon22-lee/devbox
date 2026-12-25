@@ -266,6 +266,7 @@ async fn a_folder_copied_inside_the_vault_is_a_named_problem() -> T {
     let first = told(&n, &["운영/점검표.md"]).await;
     let ops = shown(&n, "운영/점검표.md").await;
 
+    let original = definition(&n, "운영/점검표.md").await;
     copy(&n.vault().join("운영"), &n.vault().join("운영 사본"));
     n.svc.rescan().await.expect("scan");
     let files = hashes(&n.vault());
@@ -277,6 +278,26 @@ async fn a_folder_copied_inside_the_vault_is_a_named_problem() -> T {
         assert_eq!(problem.paths, both);
         assert_eq!((answer.definition, answer.groups), (None, Vec::new()));
     }
+    let update = n
+        .svc
+        .database_update(UpdateDatabase {
+            path: both[1].into(),
+            id: original.id,
+            rev: original.rev,
+            change: DatabaseChange::RenameField {
+                key: "s".into(),
+                name: "다른 이름".into(),
+            },
+        })
+        .await;
+    assert_eq!(
+        domain(update),
+        NotesError::StateChanged {
+            what: ChangedPart::Definition,
+            current: None
+        }
+    );
+    assert_eq!(hashes(&n.vault()), files);
     // Nobody knows which of the two is meant, so nothing is changed or made.
     for path in ["운영/a.md", "운영 사본/a.md"] {
         for page in both {

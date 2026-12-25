@@ -21,6 +21,8 @@
 //! 7. A plain value on the key line. Its deeper lines hold no `: ` and none ends
 //!    in `:`; a quote, a bracket or `#` in them opens nothing.
 //!
+//! 8. Indented mappings and lists of mappings whose values close on their own lines.
+//!
 //! Lines under no key are certain when none of them leaves anything open.
 
 use super::open::{Open, leaves_open};
@@ -40,7 +42,9 @@ pub(super) fn key_is_certain(key_line: &str, value: &str, body: &[&str]) -> bool
             };
             let line = body[at];
             let text = line.trim_start_matches([' ', '\t']);
-            if is_item(line.trim_start_matches(' ')) {
+            if nested_mapping(&body[at..]) {
+                true
+            } else if is_item(line.trim_start_matches(' ')) {
                 block_list(&body[at..])
             } else if indented(line) && text.starts_with(['[', '{']) {
                 closes(text, &body[at + 1..], 0)
@@ -201,4 +205,63 @@ fn plain_lines(lines: &[&str]) -> bool {
     lines.iter().all(|line| {
         aside(line) || (goes_on(line) && !line.contains(['"', '\'', '[', ']', '{', '}', '#']))
     })
+}
+
+/// A mapping below an empty key can end by dedenting. Only recognize lines
+/// whose own nodes close. A stray continuation or an open quote/flow keeps
+/// subsequent top-level names uncertain. Never interpret the nested keys.
+fn nested_mapping(lines: &[&str]) -> bool {
+    let mut mapping = false;
+    for line in lines.iter().copied().filter(|line| !aside(line)) {
+        let item = line.trim_start_matches(' ');
+        let text = if is_item(item) {
+            item[1..].trim_start_matches(' ')
+        } else if item.len() < line.len() {
+            item
+        } else {
+            return false;
+        };
+        if let Some((_, after)) = key_line(text) {
+            let value = text[after..].trim_start_matches(' ');
+            if value.starts_with('\t') || leaves_open(value).is_some() {
+                return false;
+            }
+            mapping = true;
+        } else if !mapping || !is_item(item) || leaves_open(text).is_some() {
+            return false;
+        }
+    }
+    mapping
+}
+
+/// The name of a key line and where the text after its colon starts.
+pub(super) fn key_line(content: &str) -> Option<(String, usize)> {
+    let first = content.chars().next()?;
+    let (name, colon) = if matches!(first, '"' | '\'') {
+        let (name, length) = super::quoted(content)?;
+        let rest = content[length..].trim_start_matches([' ', '\t']);
+        rest.starts_with(':')
+            .then(|| (name, content.len() - rest.len()))?
+    } else {
+        let spaced = matches!(
+            content[first.len_utf8()..].chars().next(),
+            None | Some(' ' | '\t')
+        );
+        if super::is_marker(content)
+            || ",[]{}#&*!|>%@`".contains(first)
+            || (matches!(first, '-' | '?') && spaced)
+        {
+            return None;
+        }
+        let colon = content.find(':')?;
+        // A tab here marks the entry bad; it is no part of the name.
+        let name = content[..colon].trim_end_matches([' ', '\t']);
+        if name.is_empty() || name.contains('#') {
+            return None;
+        }
+        (name.to_owned(), colon)
+    };
+    let after = colon + 1;
+    let rest = &content[after..];
+    (rest.is_empty() || rest.starts_with([' ', '\t'])).then_some((name, after))
 }

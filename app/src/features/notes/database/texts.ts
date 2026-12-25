@@ -29,6 +29,8 @@ export function rowReason(problem: RowProblem, path: string): string {
   switch (problem.kind) {
     case "twice":
       return `\`${visible(problem.key)}\` 속성이 두 번 있습니다(${problem.first}, ${problem.second}번째 줄).`;
+    case "uncertain":
+      return `속성 이름을 확인할 수 없습니다(${problem.line}번째 줄).`;
     case "bad_row_id":
       return "행 ID에 쓸 수 없는 글자가 있습니다.";
     case "same_id":

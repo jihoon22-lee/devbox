@@ -330,3 +330,48 @@ async fn a_repeated_create_scans_again_when_the_last_scan_failed() -> T {
     assert_eq!(view(&n, "db.md", None).await.total, 2);
     Ok(())
 }
+
+#[tokio::test]
+async fn review_links_are_occupied_and_parents_are_exact() -> T {
+    use std::os::unix::fs::symlink;
+    let n = fixture(&[("db.md", &ops()), ("templates/base.md", "unchanged")]).await;
+    symlink("templates/new.md", n.vault().join("new.md"))?;
+    let db = shown(&n, "db.md").await;
+    let made = new_row(&n, &db, "new", "new").await.expect("other name");
+    assert_eq!(made.path, "new 2.md");
+    assert!(!n.vault().join("templates/new.md").exists());
+    symlink("templates", n.vault().join("alias"))?;
+    assert!(database(&n, "alias/new", "book", "another").await.is_err());
+    assert!(!n.vault().join("templates/new").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_complete_paths_including_collision_suffix_fit() -> T {
+    let n = fixture(&[]).await;
+    let folder = vec!["a".repeat(179); 5].join("/");
+    let title = "가".repeat(40);
+    assert_eq!(
+        domain(database(&n, &folder, &"가".repeat(50), "long").await),
+        NotesError::InvalidName
+    );
+    let made = database(&n, &folder, &title, "one").await.expect("fits");
+    assert!(crate::vault::valid_note_path(&made.path));
+    assert_eq!(
+        domain(database(&n, &folder, &title, "two").await),
+        NotesError::InvalidName
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_an_occupied_name_needs_no_read_permission() -> T {
+    let n = fixture(&[("db.md", &ops()), ("secret.md", "other")]).await;
+    let db = shown(&n, "db.md").await;
+    mode(&n, "secret.md", 0);
+    let made = new_row(&n, &db, "test", "secret").await;
+    mode(&n, "secret.md", 0o644);
+    assert_eq!(made.expect("suffix").path, "secret 2.md");
+    assert_eq!(n.read("secret.md"), "other");
+    Ok(())
+}

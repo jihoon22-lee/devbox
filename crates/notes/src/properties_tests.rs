@@ -164,6 +164,9 @@ fn other_lines_do_not_leak_into_a_value() {
     }
     // Other shapes that are certain: the keys after them are read.
     for certain in [
+        &["m:", "  k: 1"][..],
+        &["people:", "  - name: x"],
+        &["m:", "  - \"x\": y"],
         &["m: |-", "  \"open", "  [x: y"][..],
         &["m: >2 # note:", "  text:"],
         &["m: first", "  second ? line", "", "  - third"],
@@ -200,11 +203,9 @@ fn other_lines_do_not_leak_into_a_value() {
         assert_eq!(value_of(&lines, "status"), text("todo"), "{titled:?}");
         assert!(unreadable(&lines, key), "{titled:?}");
     }
-    // Everything else leaves the later keys unread, a nested mapping too.
+    // An unclosed or unrecognized shape still leaves later keys unread.
     for uncertain in [
-        &["m:", "  k: 1"][..],
-        &["people:", "  - name: x"],
-        &["m: first", "- second"],
+        &["m: first", "- second"][..],
         &["m: first", "  it's: x"],
         &["m: first", "  more:"],
         &["m:", "  - first", "    it's: x"],
@@ -212,7 +213,6 @@ fn other_lines_do_not_leak_into_a_value() {
         // A colon after the closer makes it a name.
         &["m: \"x\" : y"],
         &["m: [x]:y"],
-        &["m:", "  - \"x\": y"],
         &["m: \"x\"", "  y"],
         &["m: &n |", "  x"],
         &["m:", "  -", "   b"],

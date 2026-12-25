@@ -23,6 +23,7 @@ test("every cell and row issue has a reason", () => {
     expect(cellReason({ kind: "invalid" }, type as FieldType)).toContain(word);
   const rows: Record<RowProblem["kind"], [RowProblem, string]> = {
     twice: [{ kind: "twice", key: "status", first: 3, second: 7 }, "`status` 속성이 두 번 있습니다(3, 7번째 줄)."],
+    uncertain: [{ kind: "uncertain", line: 5 }, "속성 이름을 확인할 수 없습니다(5번째 줄)."],
     bad_row_id: [{ kind: "bad_row_id" }, "행 ID에 쓸 수 없는 글자가 있습니다."],
     same_id: [
       { kind: "same_id", paths: ["a.md", "운영/점검 2.md"] },

@@ -11,7 +11,7 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use self::shape::{aside, key_is_certain, loose_is_certain};
+use self::shape::{aside, key_is_certain, key_line, loose_is_certain};
 
 /// A value as it travels between the screen and the daemon. No value is null.
 /// No type is decided here.
@@ -48,6 +48,8 @@ pub(crate) struct Block<'a> {
     /// The line because of which a new key before the closing fence would not be
     /// certain, would name a key twice for YAML or would make it refuse the text.
     pub no_new_key: Option<u32>,
+    /// Explicit, anchored, aliased or tagged declarations may name any existing key.
+    pub uncertain_key: Option<u32>,
     entries: Vec<Entry>,
     twice: Option<(usize, u32)>,
 }
@@ -162,6 +164,7 @@ fn read_block(text: &str, lines: Vec<Line>, close: usize) -> Block<'_> {
     // The first line that is not `name: value` and may hold, for some reader, the
     // start of a mapping or a list, a key or the end of the document.
     let mut foreign = None;
+    let mut uncertain_key = None;
     // The first line of the key or the stray line that the lines below go with.
     let mut head = contents.iter().position(|line| !aside(line)).unwrap_or(0);
     let mut head_is_key = false;
@@ -197,6 +200,12 @@ fn read_block(text: &str, lines: Vec<Line>, close: usize) -> Block<'_> {
         head = index;
         let key = key_line(content);
         head_is_key = key.is_some();
+        if (key.is_none() && content.starts_with(['?', '&', '*', '!']))
+            || content.starts_with("<<:")
+        {
+            uncertain_key.get_or_insert(index);
+            foreign.get_or_insert(index);
+        }
         if let Some((key, after)) = key {
             let value = content[after..].trim_start_matches(' ');
             let end = lines[index].end;
@@ -209,8 +218,12 @@ fn read_block(text: &str, lines: Vec<Line>, close: usize) -> Block<'_> {
                 bad: open.is_some() || has_bad_char(content) || content[..after].contains('\t'),
             });
         } else if let Some(draft) = drafts.last_mut() {
-            draft.bad = true;
-            draft.last = index;
+            // An alternate declaration makes the whole row read-only. Keep
+            // its visible marker so the user can find the offending line.
+            if uncertain_key.is_none() || draft.key != crate::database_index::ROW_KEY {
+                draft.bad = true;
+                draft.last = index;
+            }
             if broken || is_marker(content) || content.starts_with(['?', '&', '*', '!']) {
                 foreign.get_or_insert(index);
             }
@@ -261,6 +274,7 @@ fn read_block(text: &str, lines: Vec<Line>, close: usize) -> Block<'_> {
         lines,
         close,
         no_new_key: first.map(number),
+        uncertain_key: uncertain_key.map(number),
         entries,
         twice,
     }
@@ -323,38 +337,6 @@ fn is_marker(line: &str) -> bool {
         line.strip_prefix(marker)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
     })
-}
-
-/// The name of a key line and where the text after its colon starts.
-fn key_line(content: &str) -> Option<(String, usize)> {
-    let first = content.chars().next()?;
-    let (name, colon) = if matches!(first, '"' | '\'') {
-        let (name, length) = quoted(content)?;
-        let rest = content[length..].trim_start_matches([' ', '\t']);
-        rest.starts_with(':')
-            .then(|| (name, content.len() - rest.len()))?
-    } else {
-        let spaced = matches!(
-            content[first.len_utf8()..].chars().next(),
-            None | Some(' ' | '\t')
-        );
-        if is_marker(content)
-            || ",[]{}#&*!|>%@`".contains(first)
-            || (matches!(first, '-' | '?') && spaced)
-        {
-            return None;
-        }
-        let colon = content.find(':')?;
-        // A tab here marks the entry bad; it is no part of the name.
-        let name = content[..colon].trim_end_matches([' ', '\t']);
-        if name.is_empty() || name.contains('#') {
-            return None;
-        }
-        (name.to_owned(), colon)
-    };
-    let after = colon + 1;
-    let rest = &content[after..];
-    (rest.is_empty() || rest.starts_with([' ', '\t'])).then_some((name, after))
 }
 
 struct Read {

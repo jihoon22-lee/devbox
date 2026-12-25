@@ -78,6 +78,9 @@ fn change(block: &Block, key: &str, put: &Put) -> Result<String, Refused> {
             second,
         });
     }
+    if let Some(line) = block.uncertain_key {
+        return Err(Refused::NotProperties { line });
+    }
     let Some(entry) = block.get(key) else {
         let Some(value) = put.on_one_line() else {
             return Ok(text.to_owned());

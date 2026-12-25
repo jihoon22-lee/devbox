@@ -9,6 +9,7 @@ use std::sync::atomic::Ordering;
 use devbox_protocol::Fail;
 
 use crate::cell_types::{accept, typed};
+use crate::daily_ops::DatabaseEdit;
 use crate::database_index::{IndexedRow, ROW_KEY, RowProblem, RowRecord, StoredValue, read_row};
 use crate::database_model::*;
 use crate::database_query::passes;
@@ -61,7 +62,7 @@ impl NotesService {
         // not while the first scan runs: then there is no new ID.
         let chooses = kept.is_none() && scanned;
         let _ids = match chooses {
-            true => Some(self.s.ids.lock().await),
+            true => Some(self.choosing().await?),
             false => None,
         };
         let definition = self.shown_definition(&p.database).await?;
@@ -79,7 +80,6 @@ impl NotesService {
         }
         let (shown, mut id) = (p.row.as_deref(), kept);
         if chooses {
-            self.catch_up().await?;
             // Every row of the database, so only when an ID is chosen.
             let rows = self.rows(&definition.id).await?;
             id = Some(unused(&rows, &p.path, shown));
@@ -93,7 +93,9 @@ impl NotesService {
         };
         let edit = |text: Option<&str>| wanted.edit(text);
         let done = |saved: &str| wanted.is_saved(saved);
-        let text = self.edit_shown(&p.path, rev, edit, done).await?;
+        let text = self
+            .edit_shown(&p.path, DatabaseEdit::Row(rev), edit, done)
+            .await?;
         let view = p.view.as_deref();
         let view = view.and_then(|id| definition.views.iter().find(|view| view.id == id));
         wanted.answer(&definition, view, p.path, &text)
@@ -104,7 +106,7 @@ impl NotesService {
     pub(crate) async fn edit_shown(
         &self,
         path: &str,
-        rev: Option<&str>,
+        database: DatabaseEdit<'_>,
         edit: impl Fn(Option<&str>) -> R<String>,
         done: impl Fn(&str) -> bool,
     ) -> R<String> {
@@ -115,7 +117,7 @@ impl NotesService {
         };
         self.edit_database_note(
             path,
-            rev,
+            database,
             |text| {
                 let new = edit(text)?;
                 keep(&new, text == Some(new.as_str()));
@@ -180,6 +182,9 @@ impl Wanted<'_> {
         match row.problem {
             Some(RowProblem::Twice { key, first, second }) => {
                 Err(front(FrontProblem::Twice { key, first, second }))
+            }
+            Some(RowProblem::Uncertain { line }) => {
+                Err(front(FrontProblem::NotProperties { line }))
             }
             _ => Ok(row),
         }
