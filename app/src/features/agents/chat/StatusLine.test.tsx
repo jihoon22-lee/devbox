@@ -50,30 +50,53 @@ const failed = (over: Partial<AgentTask> = {}): AgentTask => ({
   ...over,
 });
 
-test.each<[string, number, () => Partial<ChatConversation>]>([
-  ["stopping", 10_000, () => ({ stopping: Date.now(), turn })],
-  ["sending without a turn", 30_000, () => ({ sending: Date.now() })],
-  ["compacting without a turn", 30_000, () => ({ compacting: Date.now() })],
-  ["a setting not answered", 30_000, () => ({ pending: asked(Date.now()) })],
-])("[재연결] is offered once %s has taken too long", async (_name, limit, state) => {
-  vi.useFakeTimers();
-  const wire = await mount(state());
-  act(() => void vi.advanceTimersByTime(limit - 1000));
-  expect(button("재연결")).toBeNull();
-  act(() => void vi.advanceTimersByTime(2000));
-  expect(button("재연결")).toBeInTheDocument();
-  await act(async () => fireEvent.click(button("재연결")!));
-  expect(wire.request("agents.reopen", -1).params).toEqual({ id: "c", generation: 1 });
-  expect(wire.requests("agents.submit")).toHaveLength(0);
+/** How far the daemon's clock is from the one of this window. */
+const CLOCKS = { "the same": 0, "a minute behind": -60_000, "a minute ahead": 60_000 };
+describe.each(Object.entries(CLOCKS))("the clock of the daemon is %s", (_, ahead) => {
+  test.each<[string, number, (at: number) => Partial<ChatConversation>]>([
+    ["stopping", 10_000, (at) => ({ stopping: at, turn })],
+    ["sending without a turn", 30_000, (at) => ({ sending: at })],
+    ["compacting without a turn", 30_000, (at) => ({ compacting: at })],
+    ["a setting not answered", 30_000, (at) => ({ pending: asked(at) })],
+  ])("[재연결] is offered once %s has taken too long", async (_name, limit, state) => {
+    vi.useFakeTimers();
+    const wire = await mount(state(Date.now() + ahead));
+    act(() => void vi.advanceTimersByTime(limit - 1000));
+    expect(button("재연결")).toBeNull();
+    act(() => void vi.advanceTimersByTime(2000));
+    expect(button("재연결")).toBeInTheDocument();
+    await act(async () => fireEvent.click(button("재연결")!));
+    expect(wire.request("agents.reopen", -1).params).toEqual({ id: "c", generation: 1 });
+    expect(wire.requests("agents.submit")).toHaveLength(0);
+  });
 });
 
 test("a tool that does not answer a stop is said to", async () => {
-  await mount({ stopping: Date.now() - 11_000, turn });
+  vi.useFakeTimers();
+  await mount({ stopping: Date.now(), turn });
+  act(() => void vi.advanceTimersByTime(11_000));
   expect(screen.getByRole("status")).toHaveTextContent("도구가 중단에 답하지 않습니다.");
 });
 
+test("a look at another tab does not begin the count again", () => {
+  vi.useFakeTimers();
+  const wire = new ProjectWire();
+  const feed = feedOf(wire.client, "c");
+  act(() => feed.accept(conversation("c", { stopping: 1, turn })));
+  const task = chatTask("c");
+  const draw = () => renderHook(() => useChatStatus(feed, task), { wrapper: rpcWrapper(wire) });
+  const before = draw();
+  act(() => void vi.advanceTimersByTime(8_000));
+  before.unmount();
+  expect(draw().result.current.row).toBe(9);
+  act(() => void vi.advanceTimersByTime(3_000));
+  expect(draw().result.current.row).toBe(8);
+});
+
 test("a compaction inside a turn offers nothing", async () => {
-  await mount({ compacting: Date.now() - 31_000, turn: { ...turn, startedMs: Date.now() - 31_000 } });
+  vi.useFakeTimers();
+  await mount({ compacting: Date.now(), turn });
+  act(() => void vi.advanceTimersByTime(31_000));
   expect(button("재연결")).toBeNull();
 });
 

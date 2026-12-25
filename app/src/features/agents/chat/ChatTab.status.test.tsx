@@ -10,7 +10,7 @@ import { ChatTab } from "./ChatTab";
 import { forgetWindow } from "./submission";
 import { row as instruction } from "./test-composer";
 import { fakeLayout } from "./test-layout";
-import { history, line, long, mountTab as mount, said } from "./test-tab";
+import { history, line, mountTab as mount, said, silence } from "./test-tab";
 import { boxText, pressKey, requestRow, sizedList, typeText } from "./testing";
 import { forgetChanges } from "./useConfigure";
 
@@ -25,8 +25,8 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const turn = { id: "t1", by: "user" as const, startedMs: 1 };
-const setting = (state: ChatPending["state"], atMs = Date.now()): Partial<ChatConversation> => ({
-  pending: [{ key: "model", value: "m", state, message: null, atMs }],
+const setting = (state: ChatPending["state"]): Partial<ChatConversation> => ({
+  pending: [{ key: "model", value: "m", state, message: null, atMs: 1 }],
 });
 const paused = (reason: "trust" | "user"): Partial<ChatConversation> => ({
   queue: { paused: reason, direct: null, items: reason === "user" ? [instruction("w", { state: "queued" })] : [] },
@@ -37,35 +37,37 @@ const primaries = () =>
 
 describe("one button is the way forward", () => {
   beforeEach(() => void fakeLayout());
-  test.each<[number, string, Partial<ChatConversation>, AgentTask?]>([
+  test.each<[number, string, Partial<ChatConversation>, (AgentTask | "silent")?]>([
     [4, "같은 지시로 새 작업", { generation: 0, process: "off" }, failed],
     [5, "재연결", { process: "off", failure: { type: "lost" } }, failed],
     [5, "터미널에서 새로 시작", { process: "off", failure: { type: "open", why: { type: "gone" } } }, failed],
     [6, "재연결", { process: "unknown" }],
     [7, "전송 예약", { process: "starting" }],
-    [8, "재연결", { turn, stopping: Date.now() - 11_000 }],
-    [9, "전송 예약", { turn, stopping: Date.now() }],
+    [8, "재연결", { turn, stopping: 1 }, "silent"],
+    [9, "전송 예약", { turn, stopping: 1 }],
     [10, "전송 예약", { turn, compacting: 1, requests: [1] }],
     [11, "요청 보기", { turn, requests: [1] }],
     [12, "전송 예약", { turn }],
     [12, "계속", { turn, ...paused("user") }],
-    [13, "전송 예약", { compacting: Date.now() }],
-    [13, "재연결", { compacting: long() }],
-    [14, "전송 예약", { sending: Date.now() }],
-    [14, "재연결", { sending: long() }],
+    [13, "전송 예약", { compacting: 1 }],
+    [13, "재연결", { compacting: 1 }, "silent"],
+    [14, "전송 예약", { sending: 1 }],
+    [14, "재연결", { sending: 1 }, "silent"],
     [15, "요청 보기", { requests: [1] }],
     [16, "변경 취소", { ...setting("refused"), ...paused("user") }],
     [17, "확인하고 바꾸기", setting("confirm")],
     [18, "계속", { ...setting("waiting"), ...paused("trust") }],
-    [19, "재연결", setting("asked", long())],
+    [19, "재연결", setting("asked"), "silent"],
     [20, "보내기", setting("asked")],
     [21, "보내기", { process: "off" }],
     [22, "보내기", {}],
     [22, "계속", paused("user")],
-  ])("row %i: [%s]", async (row, name, state, task) => {
+  ])("row %i: [%s]", async (row, name, state, given) => {
     const asks = row === 10 || row === 11 || row === 15;
     const items = asks ? [...history.items, requestRow(2)] : history.items;
+    const task = given === "silent" ? undefined : given;
     await mount({ ...state, requests: asks ? [2] : [] }, task, { ...history, items });
+    if (given === "silent") silence();
     if (asks) expect(screen.getByRole("button", { name: "이번만 허용" })).toBeInTheDocument();
     expect(primaries()).toEqual([expect.stringMatching(`^${name}`)]);
   });

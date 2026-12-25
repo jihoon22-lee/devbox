@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { ChatConversation, ChatTimeline } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { ProjectWire } from "../../projects/test-wire";
+import { useDrafts } from "../detail/drafts";
 import type { AgentTask } from "../model";
 import { chatTask, conversation, profiles } from "../test-fixtures";
 import { ChatTab } from "./ChatTab";
@@ -17,8 +18,12 @@ export const history: ChatTimeline = {
   more: false,
 };
 
-/** Since when a tool that is asked for something has been silent for too long. */
-export const long = () => Date.now() - 31_000;
+/** The tool has given no sign for too long: only the clock of the screen went on. */
+export function silence() {
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31_000);
+  // As the next second does.
+  act(() => useDrafts.setState({}));
+}
 
 /** The tab of an open conversation in the state `state`. */
 export async function mountTab(

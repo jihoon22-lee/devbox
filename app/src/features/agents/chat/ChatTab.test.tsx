@@ -21,7 +21,7 @@ import { askForRequest } from "./requested";
 import { forgetWindow } from "./submission";
 import { row as instruction } from "./test-composer";
 import { fakeLayout } from "./test-layout";
-import { history, line, long, mountTab as mount, said } from "./test-tab";
+import { history, line, mountTab as mount, said, silence } from "./test-tab";
 import { boxText, requestRow, sizedList, typeText } from "./testing";
 
 // A conversation shows no terminal; xterm would only complain about jsdom.
@@ -40,37 +40,37 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-test.each<[string, Partial<ChatConversation>, string]>([
+const answers = { id: "t", by: "user" as const, startedMs: 1 };
+/** `true`: and the tool gives no sign for a while. */
+test.each<[string, Partial<ChatConversation>, string, boolean?]>([
   ["starting", { process: "starting" }, "대화를 여는 중…"],
-  ["a turn", { turn: { id: "t", by: "user", startedMs: Date.now() - 65_000 } }, "답변 중"],
-  ["sending", { sending: Date.now() }, "지시를 보내는 중…"],
-  ["sending with no sign", { sending: long() }, "도구가 지시를 받았다는 표시가 없습니다."],
-  ["compacting", { compacting: Date.now() }, "문맥을 압축하는 중…"],
-  ["compacting with no sign", { compacting: long() }, "도구가 압축을 시작했다는 표시가 없습니다."],
-  [
-    "compacting in a turn",
-    { compacting: long(), turn: { id: "t", by: "user", startedMs: long() } },
-    "문맥을 압축하는 중…",
-  ],
+  ["a turn", { turn: answers }, "답변 중"],
+  ["sending", { sending: 1 }, "지시를 보내는 중…"],
+  ["sending with no sign", { sending: 1 }, "도구가 지시를 받았다는 표시가 없습니다.", true],
+  ["compacting", { compacting: 1 }, "문맥을 압축하는 중…"],
+  ["compacting with no sign", { compacting: 1 }, "도구가 압축을 시작했다는 표시가 없습니다.", true],
+  ["compacting in a turn", { compacting: 1, turn: answers }, "문맥을 압축하는 중…", true],
   [
     "a setting not answered",
-    { pending: [{ key: "model", value: "m", state: "asked", message: null, atMs: long() }] },
+    { pending: [{ key: "model", value: "m", state: "asked", message: null, atMs: 1 }] },
     "도구가 바꾼 설정에 답하지 않습니다.",
+    true,
   ],
   [
     "a setting on its way",
-    { pending: [{ key: "model", value: "m", state: "asked", message: null, atMs: Date.now() }] },
+    { pending: [{ key: "model", value: "m", state: "asked", message: null, atMs: 1 }] },
     "바꾼 설정을 확인하는 중…",
   ],
-  ["stopping", { stopping: Date.now(), turn: { id: "t", by: "user", startedMs: long() } }, "중단하는 중…"],
+  ["stopping", { stopping: 1, turn: answers }, "중단하는 중…"],
   ["off", { process: "off" }, "도구를 꺼 두었습니다. 지시를 보내면 이 대화를 이어서 엽니다."],
   [
     "unknown",
     { process: "unknown" },
     "Devbox가 이 대화의 도구와 통신하지 못합니다. 내용은 볼 수 있습니다. [재연결]하면 그 도구를 끝내고 이 대화를 이어서 엽니다.",
   ],
-])("the process line: %s", async (_name, state, text) => {
+])("the process line: %s", async (_name, state, text, silent) => {
   await mount(state);
+  if (silent) silence();
   expect(line()).toBe(text);
 });
 

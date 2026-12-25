@@ -23,7 +23,7 @@ const at = (chat?: Partial<ChatConversation>, over: Partial<StatusInput> = {}): 
   failed: false,
   read: "ready",
   chat: chat && conversation("c", chat),
-  now: NOW,
+  waited: (sinceMs) => NOW - sinceMs,
   text: false,
   command: false,
   ...over,

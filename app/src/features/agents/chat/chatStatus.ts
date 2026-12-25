@@ -13,7 +13,8 @@ export interface StatusInput {
   /** `error`: only while there is nothing at all to show. */
   read: "loading" | "error" | "ready";
   chat?: ChatConversation;
-  now: number;
+  /** How many ms the screen has known a state by now that began at `sinceMs`, a time of the daemon. */
+  waited(sinceMs: number): number;
   /** Something is written, and it is marked as a command. */
   text: boolean;
   command: boolean;
@@ -53,7 +54,7 @@ export function resumable({ queue }: ChatConversation, failed: boolean): boolean
  * What an open conversation is doing and what can be done with it now. The status line, the queue, the
  * requests and the composer all draw this answer: none of them decides for itself.
  */
-export function chatStatus({ closed, failed, read, chat, now, text, command }: StatusInput): ChatStatus {
+export function chatStatus({ closed, failed, read, chat, waited, text, command }: StatusInput): ChatStatus {
   if (closed) return { row: 1, actions: [], compose: { state: "none", how: "send" }, primary: null };
   const locked = (row: number, ...actions: StatusAction[]): ChatStatus => ({
     row,
@@ -81,7 +82,7 @@ export function chatStatus({ closed, failed, read, chat, now, text, command }: S
     compose: Partial<ChatStatus["compose"]> = {},
   ): ChatStatus => ({ row, actions, compose: { state: "open", how: "queue", ...compose }, primary });
   /** The tool gives no sign: opening it again is what helps. */
-  const quiet = (since: number) => now - since > QUIET_MS;
+  const quiet = (since: number) => waited(since) > QUIET_MS;
   const waits = (row: number, since: number) => (quiet(since) ? open(row, ["reopen"], "status") : open(row));
 
   if (process === "starting") return open(7);
@@ -89,7 +90,7 @@ export function chatStatus({ closed, failed, read, chat, now, text, command }: S
     if (chat.stopping !== null) {
       // Only an answer asked for the stop: the tool may go on, so the turn can still be interrupted.
       const stop: StatusAction[] = chat.interrupting ? [] : ["stop"];
-      return now - chat.stopping > STOP_MS ? open(8, ["reopen", ...stop], "status") : open(9, stop);
+      return waited(chat.stopping) > STOP_MS ? open(8, ["reopen", ...stop], "status") : open(9, stop);
     }
     if (compacting !== null) return open(10, ["stop"]);
     const joins = {
