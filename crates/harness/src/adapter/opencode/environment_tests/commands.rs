@@ -1,7 +1,7 @@
 //! What the profile's command leaves of what Devbox could give.
 
 use super::super::environment::environment_in;
-use super::super::trust::{COMMAND, EMPTY};
+use super::super::trust::{COMMAND, EMPTY, OWN_VARIABLE};
 use super::super::{ASK, permissions_in, trust_files};
 use super::{CONTENT, OWN, RULED, policies, root, run, write};
 use crate::adapter::{FolderSettings, Open, Place, TrustFiles};
@@ -196,6 +196,40 @@ fn any_other_command_gets_only_the_policies_and_no_choice() {
             "{command}"
         );
         assert_eq!(told(&root, command).as_deref(), Some(COMMAND), "{command}");
+    }
+}
+
+/// What the settings allow is not asked for there: with the content set by the command nothing of
+/// ours counts, and with the project left out by it only where the settings say nothing.
+#[test]
+fn a_command_that_sets_our_variables_promises_no_more_asking() {
+    assert_ne!(OWN_VARIABLE, COMMAND);
+    for stated in [false, true] {
+        let (_keep, root) = root();
+        if stated {
+            write(&root, OWN, RULED);
+        }
+        for (command, content) in [
+            ("OPENCODE_CONFIG_CONTENT={} opencode", true),
+            // What is quoted ends the look at the command.
+            (
+                "OPENCODE_CONFIG_CONTENT='{\"model\": \"m\"}' opencode",
+                true,
+            ),
+            ("export OPENCODE_CONFIG_CONTENT={}; opencode", true),
+            ("OPENCODE_CONFIG_CONTENT={} sudo -E opencode", true),
+            ("OPENCODE_DISABLE_PROJECT_CONFIG=1 opencode", false),
+            ("OPENCODE_CONFIG_PROJECT_DISABLE='1' opencode", false),
+        ] {
+            let told = told(&root, command);
+            assert_eq!(told.as_deref(), Some(OWN_VARIABLE), "{command}");
+            let given = run(&root, command, None, FolderSettings::NotAsked, None).expect("holds");
+            if content {
+                assert_eq!(given, [], "{command}");
+            }
+        }
+        let emptied = told(&root, "env -i OPENCODE_CONFIG_CONTENT={} opencode");
+        assert_eq!(emptied.as_deref(), Some(EMPTY));
     }
 }
 

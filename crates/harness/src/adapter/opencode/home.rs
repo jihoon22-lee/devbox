@@ -5,8 +5,17 @@ use super::own::{agent_files, below_home, read};
 use crate::adapter::Place;
 use serde_json::value::RawValue;
 
-/// What they say may switch off servers and providers of the user's other files.
-const SWITCHES: [&str; 3] = ["mcp", "disabled_providers", "enabled_providers"];
+/// What they say here may switch off something that the user's other files switch on.
+const SWITCHES: [&str; 8] = [
+    "mcp",
+    "disabled_providers",
+    "enabled_providers",
+    "automations",
+    "formatter",
+    "lsp",
+    "plugins",
+    "share",
+];
 
 #[derive(Default)]
 pub(super) struct Dropped {
@@ -15,8 +24,8 @@ pub(super) struct Dropped {
     pub(super) policies: Vec<Box<RawValue>>,
     /// Rights that cannot be said again: an agent file, or an agent of the user's own.
     pub(super) agents: bool,
-    /// Something of them cannot be said again or is not known: `agents`, a server or a provider
-    /// they switch, a file that cannot be read.
+    /// Something of them cannot be said again or is not known: `agents`, one of [`SWITCHES`], a
+    /// file that cannot be read.
     pub(super) lost: bool,
 }
 

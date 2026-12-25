@@ -76,6 +76,16 @@ fn reading_is_asked_beside_a_file_for_one_of_its_agents() {
         ("modes/general.md", ""),
         ("agents/mine.md", "---\nname: build\n---\n"),
         ("agents/team/mine.md", "---\n\"name\" : 'plan'\n---\n"),
+        // YAML allows more than a word behind the colon, which is not read.
+        ("agents/mine.md", "---\nname: >-\n  build\n---\n"),
+        ("agents/mine.md", "---\r\nname: |\r\n  build\r\n---\r\n"),
+        ("agents/mine.md", "---\nname:\n  build\n---\n"),
+        ("agents/mine.md", "---\n? name\n: build\n---\n"),
+        ("agents/mine.md", "---\nname: \"b\\u0075ild\"\n---\n"),
+        ("agents/mine.md", "---\nname: \"\\\n  build\"\n---\n"),
+        ("agents/mine.md", "---\nname: *other\n---\n"),
+        ("agents/mine.md", "---\nname: build # mine\n---\n"),
+        ("agents/mine.md", "---\n{name: build}\n---\n"),
     ] {
         assert!(asked(Some((file, text))), "{file}: {text}");
     }
@@ -83,6 +93,10 @@ fn reading_is_asked_beside_a_file_for_one_of_its_agents() {
         (
             "agents/mine.md",
             "---\nname: code-explore\n---\nPlan, then build.",
+        ),
+        (
+            "agents/mine.md",
+            "---\nname: \"my build-helper\"\n---\nThe\nname of it: build",
         ),
         // Its name is `team/build`.
         ("agents/team/build.md", ""),
@@ -167,13 +181,6 @@ fn what_cannot_be_said_again_keeps_the_project_in() {
             r#"{"agent": {"mine": {"permission": {"bash": "deny"}}}}"#.into(),
         ),
         (own, r#"{"mode": {"mine": {"tools": {}}}}"#.into()),
-        // A server or a provider of the user's other files may be switched off here.
-        (own, r#"{"mcp": {"x": {"enabled": false}}}"#.into()),
-        (
-            "home/opencode.json",
-            r#"{"disabled_providers": ["x"]}"#.into(),
-        ),
-        (own, r#"{"enabled_providers": ["x"]}"#.into()),
         // What such a file forbids is not known.
         (own, "{".into()),
     ] {
@@ -188,10 +195,7 @@ fn what_cannot_be_said_again_keeps_the_project_in() {
         let asked = given(&root, "home/p", None, FolderSettings::NotAsked, Some(ASK));
         match asked {
             // An agent may have been forbidden to read: then that is asked too.
-            Ok(value) => {
-                let rights = !text.contains("mcp") && !text.contains("providers");
-                assert_eq!(asks_to_read(&value), rights, "{file}: {text}");
-            }
+            Ok(value) => assert!(asks_to_read(&value), "{file}: {text}"),
             Err(error) => assert_eq!((text.as_str(), error.kind()), ("{", ErrorKind::InvalidData)),
         }
     }
@@ -203,6 +207,35 @@ fn what_cannot_be_said_again_keeps_the_project_in() {
     without().expect("nothing is forbidden");
     std::os::unix::fs::symlink("gone", root.join("home/.opencode/modes")).expect("link");
     without().expect_err("cannot be looked at");
+}
+
+/// What the user's other files switch on may be off in the files below home, which are left out with
+/// the project.
+#[test]
+fn what_may_switch_something_off_below_home_keeps_the_project_in() {
+    for setting in [
+        r#"{"mcp": {"x": {"enabled": false}}}"#,
+        r#"{"disabled_providers": ["x"]}"#,
+        r#"{"enabled_providers": ["x"]}"#,
+        r#"{"automations": false}"#,
+        r#"{"formatter": false}"#,
+        r#"{"lsp": false}"#,
+        r#"{"plugins": {"x": false}}"#,
+        r#"{"share": "disabled"}"#,
+    ] {
+        for file in ["home/opencode.json", "home/.opencode/opencode.jsonc"] {
+            let (_keep, root) = root();
+            write(&root, OWN, RULED);
+            write(&root, file, setting);
+            let without = |folder: &str| given(&root, folder, None, FolderSettings::Without, None);
+            let error = without("home/p").expect_err("may come back");
+            assert_eq!(error.kind(), ErrorKind::InvalidInput, "{file}: {setting}");
+            without("up/p").expect("not read from there");
+            // That is no right of an agent: asking holds, and reading stays unasked.
+            let asked = given(&root, "home/p", None, FolderSettings::NotAsked, Some(ASK));
+            assert!(!asks_to_read(&asked.expect("holds")), "{file}: {setting}");
+        }
+    }
 }
 
 /// An agent that was switched off below home does not come back.

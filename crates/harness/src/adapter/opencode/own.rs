@@ -209,6 +209,31 @@ pub(super) fn built_in_files(place: &Place<'_>) -> bool {
     folders.any(|folder| for_built_in(&folder, 0).unwrap_or(true))
 }
 
+/// The line names an agent like one of [`AGENTS`], or has no plain name: YAML allows it on the next
+/// line and in other forms, which are not read.
+fn may_name_ours(line: &str) -> bool {
+    let quotes = ['"', '\''];
+    let line = line.trim_start_matches(|c: char| !c.is_alphanumeric() && !"-_/".contains(c));
+    let Some(rest) = line.strip_prefix("name") else {
+        return false;
+    };
+    let rest = rest.trim_start_matches(quotes).trim();
+    let Some(value) = rest.strip_prefix(':') else {
+        // `? name` has its value on the next line.
+        return rest.is_empty();
+    };
+    let value = value.trim();
+    let name = quotes
+        .iter()
+        .find_map(|quote| value.strip_prefix(*quote)?.strip_suffix(*quote))
+        .unwrap_or(value);
+    let plain = name.starts_with(char::is_alphanumeric)
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || " -_/.".contains(c));
+    !plain || name.split(' ').any(|word| AGENTS.contains(&word))
+}
+
 /// How deep a folder of agent files is searched.
 const DEEPEST: usize = 8;
 
@@ -219,19 +244,14 @@ fn for_built_in(folder: &Path, depth: usize) -> io::Result<bool> {
         Seen::There if depth < DEEPEST => {}
         Seen::There | Seen::Unsure => return Ok(true),
     }
-    let ours = |word: &str| AGENTS.contains(&word);
     for entry in fs::read_dir(folder)? {
         let path = entry?.path();
         let found = if fs::metadata(&path)?.is_dir() {
             for_built_in(&path, depth + 1)?
         } else if path.extension() == Some(OsStr::new("md")) {
             let stem = path.file_stem().and_then(OsStr::to_str);
-            depth == 0 && stem.is_some_and(ours)
-                || small(&path)?.lines().any(|line| {
-                    let mut words =
-                        line.split(|c: char| !c.is_alphanumeric() && !"-_/".contains(c));
-                    words.find(|word| !word.is_empty()) == Some("name") && words.any(ours)
-                })
+            depth == 0 && stem.is_some_and(|stem| AGENTS.contains(&stem))
+                || small(&path)?.lines().any(may_name_ours)
         } else {
             false
         };
