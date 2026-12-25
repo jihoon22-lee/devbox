@@ -24,13 +24,33 @@ function entriesIn(saved: unknown): Record<string, string> {
   );
 }
 
-function latest() {
+function latest(): Record<string, string> {
   try {
     const saved = JSON.parse(localStorage.getItem(NAME) ?? "null");
     return entriesIn(saved?.state);
   } catch {
-    return useSeen.getState().entries;
+    return { ...useSeen.getState().entries };
   }
+}
+
+// Failed writes belong to this window only. Never copy them over another window's newer marks.
+const unsaved = new Map<string, string | undefined>();
+
+function apply(entries: Record<string, string>, entry: string, sig?: string) {
+  if (sig === undefined) delete entries[entry];
+  else entries[entry] = sig;
+}
+
+function change(entries: Record<string, string>, keys: string[], sig?: string) {
+  for (const entry of keys) apply(entries, entry, sig);
+  try {
+    localStorage.setItem(NAME, JSON.stringify({ state: { entries }, version: 0 }));
+    for (const entry of keys) unsaved.delete(entry);
+  } catch {
+    for (const entry of keys) unsaved.set(entry, sig);
+  }
+  for (const [entry, local] of unsaved) apply(entries, entry, local);
+  return { entries };
 }
 
 export const useSeen = create<{
@@ -42,19 +62,14 @@ export const useSeen = create<{
   persist(
     (set, get) => ({
       entries: {},
-      mark: (id, path, sig) => set({ entries: { ...get().entries, [key(id, path)]: sig } }),
-      unmark: (id, path) =>
-        set((state) => {
-          const entries = { ...state.entries };
-          delete entries[key(id, path)];
-          return { entries };
-        }),
+      mark: (id, path, sig) => set(change(latest(), [key(id, path)], sig)),
+      unmark: (id, path) => set(change(latest(), [key(id, path)])),
       isSeen: (id, path, sig) => get().entries[key(id, path)] === sig,
     }),
     {
       name: NAME,
-      storage: safeStorage,
-      partialize: (state) => ({ entries: state.entries }),
+      // Only change writes, before unsaved marks are applied.
+      storage: { ...safeStorage!, setItem: () => {} },
       merge: (saved, current) => ({
         ...current,
         entries: entriesIn(saved),
@@ -68,10 +83,8 @@ export const seenTasks = (): string[] =>
 /** Takes away the marks of these tasks, which name their files. Their records were deleted. */
 export function dropSeen(tasks: ReadonlySet<string>): void {
   // Another window may have changed the marks since this one opened.
-  const all = Object.entries(latest());
-  const removed = (entry: string) => tasks.has(taskOf(entry));
-  const others = all.filter(([entry]) => !removed(entry));
-  if (others.length < all.length || Object.keys(useSeen.getState().entries).some(removed)) {
-    useSeen.setState({ entries: Object.fromEntries(others) });
-  }
+  const stored = latest();
+  const keys = new Set([...Object.keys(stored), ...Object.keys(useSeen.getState().entries), ...unsaved.keys()]);
+  const removed = [...keys].filter((entry) => tasks.has(taskOf(entry)));
+  if (removed.length) useSeen.setState(change(stored, removed));
 }

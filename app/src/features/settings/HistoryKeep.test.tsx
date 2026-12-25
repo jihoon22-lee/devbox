@@ -46,6 +46,7 @@ test("a_shorter_time_shows_the_number_first", async () => {
     "90일",
     "180일",
   ]);
+  expect(section().getByText(/작업 폴더나 브랜치가 남은 기록은 정리된 뒤에 지웁니다\./)).toBeInTheDocument();
   expect(section().getByText(/이 PC의 Devbox에만 적용됩니다\./)).toBeInTheDocument();
   await choose("30일");
   // Asked at once: a question that comes with the number would come in the middle of something else.
@@ -62,7 +63,11 @@ test("a_shorter_time_shows_the_number_first", async () => {
       "끝난 지 30일이 지난 기록 12개를 지우고, 앞으로 매일 확인해 지웁니다. 되돌릴 수 없습니다.",
     ),
   ).toBeInTheDocument();
-  expect(dialog().getByText("작업 폴더나 브랜치가 남은 3개는 지우지 않습니다.")).toBeInTheDocument();
+  expect(
+    dialog().getByText(
+      "작업 폴더나 브랜치가 남은 3개는 지금 지우지 않습니다. 폴더와 브랜치가 정리되면 그 기록도 지웁니다.",
+    ),
+  ).toBeInTheDocument();
   expect(dialog().getByText("앞서 만든 Devbox 백업에는 이 기록이 그대로 있습니다.")).toBeInTheDocument();
   expect(shown()).toBe("직접 지울 때까지");
   expect(wire.requests(SET)).toHaveLength(0);
@@ -178,7 +183,9 @@ test("a higher count asks again with the new numbers", async () => {
   await asked(1, SET);
   await reply(SET, keep(180, 3, 1));
   expect(await dialog().findByText(/기록 3개를 지우고/)).toBeInTheDocument();
-  expect(dialog().getByText(/브랜치가 남은 1개/)).toBeInTheDocument();
+  expect(
+    dialog().getByText(/브랜치가 남은 1개는 지금 지우지 않습니다\. 폴더와 브랜치가 정리되면 그 기록도 지웁니다\./),
+  ).toBeInTheDocument();
   expect(shown()).toBe("180일");
   expect(wire.requests(SET)).toHaveLength(1);
   fireEvent.click(confirm());

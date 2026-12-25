@@ -74,7 +74,12 @@ function AskShorter({
           <p aria-live="polite">
             끝난 지 {days}일이 지난 기록 {counted.count}개를 지우고, 앞으로 매일 확인해 지웁니다. 되돌릴 수 없습니다.
           </p>
-          {counted.skipped > 0 && <p>작업 폴더나 브랜치가 남은 {counted.skipped}개는 지우지 않습니다.</p>}
+          {counted.skipped > 0 && (
+            <p>
+              작업 폴더나 브랜치가 남은 {counted.skipped}개는 지금 지우지 않습니다. 폴더와 브랜치가 정리되면 그 기록도
+              지웁니다.
+            </p>
+          )}
         </>
       )}
       <p>{IN_BACKUPS}</p>
@@ -184,7 +189,7 @@ export function HistoryKeep() {
             : notice}
       </p>
       <p id={`${id}-where`}>
-        작업이 끝난 뒤 이 기간이 지나면 기록을 지웁니다. 작업 폴더나 브랜치가 남은 기록은 지우지 않습니다. 이 PC의
+        작업이 끝난 뒤 이 기간이 지나면 기록을 지웁니다. 작업 폴더나 브랜치가 남은 기록은 정리된 뒤에 지웁니다. 이 PC의
         Devbox에만 적용됩니다.
       </p>
       {failed && (
