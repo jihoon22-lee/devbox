@@ -140,9 +140,10 @@ function useActions(feed: Feed, task: AgentTask, popout: boolean | undefined, ac
   return {
     buttons,
     said,
-    /** Presses are ignored, of all of them or of [중단] alone. */
-    off: state !== "ready" || reopen.isPending || configure.busy || ask.asking,
-    stopping: !!turn && stopping === turn,
+    /** Whether its presses are ignored. [중단] waits for nothing else that is on its way. */
+    off: (action: StatusAction) =>
+      state !== "ready" ||
+      (action === "stop" ? !!turn && stopping === turn : reopen.isPending || configure.busy || ask.asking),
     dialogs: (
       <>
         {ask.dialogs}
@@ -162,7 +163,7 @@ export function StatusLine({ task, feed, popout }: { task: AgentTask; feed: Feed
   const chat = useConversation(feed);
   const preparing = usePreparing(feed);
   const profiles = useRpcQuery("agents.profiles", {}).data?.items;
-  const { buttons, said, off, stopping, dialogs } = useActions(feed, task, popout, actions);
+  const { buttons, said, off, dialogs } = useActions(feed, task, popout, actions);
   const words = statusText(status, {
     chat,
     reason: task.reason,
@@ -187,7 +188,7 @@ export function StatusLine({ task, feed, popout }: { task: AgentTask; feed: Feed
             key={action}
             size="sm"
             variant={primary === "status" && index === 0 ? "primary" : undefined}
-            off={off || (action === "stop" && stopping)}
+            off={off(action)}
             onClick={() => void buttons[action].press()}
           >
             {buttons[action].name}

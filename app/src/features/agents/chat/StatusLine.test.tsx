@@ -489,6 +489,16 @@ test("an instruction that waits behind a changed setting is explained", async ()
   expect(button("변경 취소")).toBeInTheDocument();
 });
 
+test("[중단] does not wait for a setting that is on its way", async () => {
+  const wire = await mount({ pending: [change({ state: "confirm" })] });
+  fireEvent.click(button("변경 취소")!);
+  await waitFor(() => expect(wire.requests("agents.configure")).toHaveLength(1));
+  wire.show({ turn });
+  expect(button("중단")).not.toHaveAttribute("aria-disabled");
+  fireEvent.click(button("중단")!);
+  await waitFor(() => expect(wire.requests("agents.interrupt")).toHaveLength(1));
+});
+
 test("without a connection every button is locked", async () => {
   const wire = await mount({ turn });
   await act(async () => wire.close());
