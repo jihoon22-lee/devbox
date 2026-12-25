@@ -1,7 +1,7 @@
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RpcClient } from "../../../rpc/client";
-import type { CellValue, Field, FieldType, Row, ShownDatabase } from "../../../rpc/gen/rpc";
+import type { Cell, CellValue, Field, FieldType, Row, ShownDatabase } from "../../../rpc/gen/rpc";
 import { useKeptRef } from "../../../workbench/kept";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
 import { CellEditor } from "./CellEditor";
@@ -49,6 +49,7 @@ interface Editing {
   reread(): Promise<unknown>;
 }
 interface Session {
+  cell: Cell | undefined;
   index: number;
   key: string;
   mode: "issue" | "edit" | "empty";
@@ -290,11 +291,11 @@ export function TableView({ view, fields, groups, more, onOpen, edit }: Props) {
                     selected={selected}
                     edit={edit}
                     session={session?.index === item.index && session.key === name ? session : undefined}
-                    begin={(mode, active) => {
+                    begin={(mode, active, cell) => {
                       const evidence =
                         active.evidence ??
                         (row.id === null ? beginRow(active.client, active.database.id, row.path) : undefined);
-                      setSession({ index: item.index, key: name, mode, edit: { ...active, evidence } });
+                      setSession({ index: item.index, key: name, mode, cell, edit: { ...active, evidence } });
                     }}
                     select={() => {
                       if (!selected) pick({ id: identity, index: item.index, key: name });
@@ -330,7 +331,7 @@ interface GridCellProps {
   selected: boolean;
   edit?: Editing;
   session?: Session;
-  begin(mode: Session["mode"], active: Editing): void;
+  begin(mode: Session["mode"], active: Editing, cell: Cell | undefined): void;
   select(): void;
   finish(then: "stay" | "next" | "previous"): void;
   onOpen(path: string): void;
@@ -357,12 +358,14 @@ function GridCell({
   useEffect(() => {
     if (confirmed && stamp > confirmed.at) forgetConfirmed(identity, stamp);
   }, [identity, stamp, confirmed]);
-  const cell =
+  const current =
     confirmed && stamp <= confirmed.at
       ? { value: confirmed.value, issue: null }
       : field && Object.hasOwn(row.cells, field.key)
         ? row.cells[field.key]
         : undefined;
+  // A different grid may retire a confirmation while this input still shows it.
+  const cell = session ? session.cell : current;
   const was = cell?.value ?? null;
   const key = row.problem ? idField.key : (field?.key ?? "title");
   const pending = useRowChanges((state) => edit && changeFor(state.changes, edit.database.id, row, key));
@@ -387,7 +390,7 @@ function GridCell({
   function start() {
     if (session || useRowChanges.getState().frozen) return;
     if (issue && active) {
-      begin("issue", active);
+      begin("issue", active, cell);
       return;
     }
     if (!field) {
@@ -396,7 +399,7 @@ function GridCell({
     }
     if (locked || !active) return;
     if (field.type === "checkbox") save(was === "true" ? "false" : "true");
-    else begin("edit", active);
+    else begin("edit", active, cell);
   }
   const shown = sending && !pending.newId ? { value: pending.value, issue: null } : cell;
   return (
@@ -447,7 +450,7 @@ function GridCell({
             offline={locked}
             onOpen={onOpen}
             onClose={() => finish("stay")}
-            onEdit={(empty) => begin(empty ? "empty" : "edit", active)}
+            onEdit={(empty) => begin(empty ? "empty" : "edit", active, cell)}
             onFix={save}
             onNewId={() => {
               finish("stay");

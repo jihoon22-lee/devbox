@@ -21,7 +21,7 @@ const row = (id: number) => ({
 });
 const key = (key: string, ctrlKey = false) => fireEvent.keyDown(document.activeElement!, { key, ctrlKey });
 const cell = () => screen.getAllByRole("gridcell")[1]!;
-async function show(type = "number", pages = false) {
+async function show(type = "number", pages = false, twoGrids = false) {
   wire = new NotesWire();
   fresh = false;
   wire.handlers["notes.database_view"] = ({ cursor }) => ({
@@ -49,9 +49,10 @@ async function show(type = "number", pages = false) {
   const ui = render(
     <RpcProvider client={wire.client}>
       <DatabaseBlock path="ops.md" text={() => ""} onOpen={vi.fn()} onSource={vi.fn()} />
+      {twoGrids && <DatabaseBlock path="ops.md" text={() => ""} onOpen={vi.fn()} onSource={vi.fn()} />}
     </RpcProvider>,
   );
-  await screen.findByRole("grid");
+  await waitFor(() => expect(screen.getAllByRole("grid")).toHaveLength(twoGrids ? 2 : 1));
   act(() => cell().focus());
   return ui;
 }
@@ -188,4 +189,38 @@ test("a partial date can be repaired with the exact typed segments after blur", 
   fireEvent.click(screen.getByText("다시 고치기"));
   expect(screen.getByRole("textbox")).toHaveValue("2028-02-");
   expect(writes()).toHaveLength(0);
+});
+
+test.each(["15", null])("another grid refreshing cannot replace the open editor's was (%s)", async (current) => {
+  await show("number", false, true);
+  let disk: string | null = current;
+  wire.handlers["notes.row_update"] = ({ change }) => {
+    const { was, value } = change as { was: string | null; value: string };
+    if (was !== disk) throw new RpcError("notes.state_changed", { what: "value", current: disk });
+    disk = value;
+    return { path: "0.md", row: "0", value, left: null };
+  };
+  key("Enter");
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "16" } });
+  await act(async () => key("Enter"));
+  expect(writes()).toHaveLength(1);
+  fireEvent.click(screen.getAllByText("그대로 두기")[0]!);
+  act(() => cell().focus());
+  key("Enter");
+  const input = screen.getByRole("textbox");
+  expect(input).toHaveValue(current ?? "");
+  fireEvent.change(input, { target: { value: "17" } });
+  disk = "12";
+  act(() => wire.emit("notes.changed", { rev: "2", databases: true, paths: [] }));
+  await waitFor(() => expect(Object.keys(useRowChanges.getState().confirmed)).toHaveLength(0));
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue("17");
+  await act(async () => key("Enter"));
+  expect(writes().slice(1)).toEqual([
+    expect.objectContaining({ change: { kind: "set", key: "data", was: current, value: "17" } }),
+  ]);
+  expect(disk).toBe("12");
+  expect(Object.values(useRowChanges.getState().changes)).toMatchObject([
+    { state: "refused", value: "17", current: "12" },
+  ]);
 });
