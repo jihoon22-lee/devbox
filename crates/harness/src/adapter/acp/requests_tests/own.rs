@@ -148,3 +148,31 @@ fn our_refusal_is_for_this_once_whatever_the_tool_calls_its_own() {
         assert_eq!(sent(&talk.feed(answer(&card.id, Refuse))), [sends]);
     }
 }
+
+/// The card of a call as the protocol has it: it knows no `name`.
+fn unnamed(mut call: Value) -> ChatRequest {
+    call["toolCallId"] = json!("c");
+    let yes = json!([{"optionId": "yes", "kind": "allow_once", "name": "Yes"}]);
+    let mut talk = asked(&Registered);
+    card(&talk.line(&permission(json!(7), call, yes)).events)
+}
+
+#[test]
+fn a_title_alone_can_only_be_refused() {
+    let diff = json!([{"type": "diff", "path": "/a", "newText": "x"}]);
+    let bare = json!({"title": "Deploy"});
+    let empty = json!({"title": "Deploy", "rawInput": {}});
+    for call in [bare, empty.clone()] {
+        let card = unnamed(call.clone());
+        let expected = (PermissionAction::Tool, "Deploy", None, None);
+        assert_eq!(parts(&card), expected);
+        assert!(!card.complete, "{call}");
+        assert_eq!((card.options.len(), &card.answers[..]), (0, &[Refuse][..]));
+    }
+    // A name says what is called, and a diff what is changed.
+    for (field, value) in [("name", json!("deploy")), ("content", diff)] {
+        let mut call = empty.clone();
+        call[field] = value;
+        assert!(unnamed(call).complete, "{field}");
+    }
+}

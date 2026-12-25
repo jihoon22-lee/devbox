@@ -19,7 +19,9 @@ impl Session {
         let mut folder = None;
         let mut files = Vec::new();
         let mut reason = Vec::new();
-        let shown = if call.input.is_none() && call.diffs.is_empty() {
+        // Without a name an empty input says as little as none.
+        let bare = input.is_empty() && (call.input.is_none() || call.name.is_none());
+        let shown = if bare && call.diffs.is_empty() {
             let title = call.title.as_ref().or(call.name.as_ref());
             subject = title.map_or_else(String::new, |title| visible(title));
             false
