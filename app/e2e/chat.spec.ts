@@ -362,7 +362,7 @@ for (const tool of CHAT_TOOLS) {
 
     await step("an instruction that goes while it is edited", async () => {
       const removed = await watchFor(popup, "지웠습니다");
-      await editWhileSent(page, popup);
+      await editWhileSent(page, popup, tool);
       expect(await composerText(popup)).toBe("첫 예약 고침");
       await answered(page, "둘째 고침");
       asked.push("run: true", "첫 예약", "둘째 고침");

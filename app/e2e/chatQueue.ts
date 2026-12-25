@@ -1,6 +1,7 @@
 /** The instructions of a conversation that wait for their turn, as they are on the screen. */
 import type { Page } from "@playwright/test";
 import { composer, log, pressAllow, send } from "./chatScreen";
+import type { ChatTool } from "./chatTools";
 import { Ime } from "./ime";
 import { expect } from "./support";
 
@@ -34,9 +35,9 @@ export async function watchFor(page: Page, text: string): Promise<() => Promise<
  * Two instructions wait behind a request. `popup` writes in the box of the first, and in the middle of a syllable
  * `page` changes the second and lets both go. What was written goes into the draft of `popup`.
  */
-export async function editWhileSent(page: Page, popup: Page) {
+export async function editWhileSent(page: Page, popup: Page, tool: ChatTool) {
   await send(page, "run: true");
-  const allow = log(page).getByRole("button", { name: "이번만 허용", exact: true });
+  const allow = log(page).getByRole("button", { name: tool.card.allow, exact: true });
   await allow.waitFor();
   for (const text of ["첫 예약", "둘째 예약"]) await reserve(page, text);
   for (const window of [page, popup]) {

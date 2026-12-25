@@ -33,14 +33,16 @@ export interface ChatTool {
     /** Its own model, and another one. */
     first: string;
     second: string;
+    /** Clearing the override asks the tool for its current model. */
+    keepsCurrentModel?: boolean;
     refused: string;
     /** Whether it refuses `refused` with the instruction, or as soon as it is chosen. */
     refusedBy: "instruction" | "setting";
     /** A reasoning of the models that it refuses as soon as it is chosen. */
     refusedEffort?: string;
     /** The permission it opens with, and one that allows more. */
-    narrow: string;
-    wide: string;
+    narrow?: string;
+    wide?: string;
     /** The button that confirms `wide`. Without it [권한 넓히기]. */
     button?: "권한 바꾸기";
   };
@@ -90,6 +92,14 @@ const CODEX_MODELS = MODELS.map(({ value, label, isDefault }) => ({
 }));
 /** This tool names a model by its value. The first one is its own. */
 const CLAUDE_MODELS = ["opus", "sonnet", REFUSES] as const;
+const RPC_SETTINGS = {
+  first: "mock-a",
+  second: "mock-b",
+  keepsCurrentModel: true,
+  refused: REFUSES,
+  refusedBy: "setting",
+} as const;
+const RPC_MODELS = [RPC_SETTINGS.first, RPC_SETTINGS.second, REFUSES].map((id) => ({ provider: "mock", id }));
 
 const press = (within: Locator, name: string) => within.getByRole("button", { name, exact: true }).click();
 const refuse = (page: Page) => press(log(page), "거절");
@@ -255,8 +265,8 @@ interface AcpLine {
   line?: { method?: string; result?: object; params?: { configId?: string; prompt?: { text: string }[] } };
 }
 
-const writeWords = (folder: string, commands: typeof COMMANDS) =>
-  writeFileSync(join(folder, "fake.json"), JSON.stringify({ words: true, commands }));
+const writeWords = (folder: string, commands: typeof COMMANDS, models?: typeof RPC_MODELS) =>
+  writeFileSync(join(folder, "fake.json"), JSON.stringify({ words: true, commands, models }));
 
 /** OpenCode and Antigravity. What goes into an answer of Antigravity is a prompt like any other. */
 function acp({ arguments: args, opencode, line }: AcpLine): Received[] {
@@ -305,8 +315,17 @@ interface RpcLine {
 
 /** Pi and omp. */
 function rpc({ args, type, message, streamingBehavior }: RpcLine): Received[] {
-  if (args) return [{ what: "open" }];
+  if (args) {
+    // omp receives a wider permission only when it reopens.
+    const mode = args.lastIndexOf("--approval-mode");
+    if (mode >= 0 && args[mode + 1] === "yolo") return [{ what: "setting", key: "permission" }, { what: "open" }];
+    return [{ what: "open" }];
+  }
   switch (type) {
+    case "set_model":
+      return [{ what: "setting", key: "model" }];
+    case "set_thinking_level":
+      return [{ what: "setting", key: "effort" }];
     case "extension_ui_response":
       return [{ what: "answer" }];
     case "abort":
@@ -429,7 +448,8 @@ export const CHAT_TOOLS: ChatTool[] = [
     slashText: true,
     commands: COMMANDS,
     card: CONFIRM,
-    prepare: (stack) => writeWords(stack.piHome, COMMANDS),
+    settings: RPC_SETTINGS,
+    prepare: (stack) => writeWords(stack.piHome, COMMANDS, RPC_MODELS),
     refuse,
     received: (stack, folder) => linesOf<RpcLine>(join(stack.piHome, "fake-received.jsonl"), folder).flatMap(rpc),
   },
@@ -439,7 +459,8 @@ export const CHAT_TOOLS: ChatTool[] = [
     slashText: true,
     commands: OMP,
     card: APPROVAL,
-    prepare: (stack) => writeWords(stack.ompHome, OMP),
+    settings: { ...RPC_SETTINGS, narrow: "실행 전에 묻기", wide: "묻지 않고 실행" },
+    prepare: (stack) => writeWords(stack.ompHome, OMP, RPC_MODELS),
     refuse,
     received: (stack, folder) => linesOf<RpcLine>(join(stack.ompHome, "fake-received.jsonl"), folder).flatMap(rpc),
   },
