@@ -8,16 +8,17 @@ import { useRpc } from "../../../rpc/RpcProvider";
 
 type Busy = "all" | "refresh" | ReadonlySet<string> | null;
 /**
- * Failed checks by card, or "all" for a full one. `at`: when the full answer that stayed on the screen
+ * Latest checks by card, or "all" for a full one. `at`: when the full answer that stayed on the screen
  * was read; a newer one ends the failure.
  */
-type Failed = Partial<Record<string, { error: RpcError; at: number }>>;
+type CardRead = { at: number; readMs: number; error?: RpcError };
+type Results = Partial<Record<string, CardRead>>;
 const KEY = ["system.doctor", {}] as const;
 
 /** One for every place that shows the check, so that all of them say the same. */
-const useChecking = create<{ busy: Busy; failed: Failed; notice: string }>(() => ({
+const useChecking = create<{ busy: Busy; results: Results; notice: string }>(() => ({
   busy: null,
-  failed: {},
+  results: {},
   notice: "",
 }));
 let screens = 0;
@@ -30,7 +31,12 @@ const failure = (error: unknown): RpcError | null => {
 
 const fail = (key: string, cause: unknown, at: number) => {
   const error = failure(cause);
-  if (error) useChecking.setState(({ failed }) => ({ failed: { ...failed, [key]: { error, at } } }));
+  if (error)
+    useChecking.setState(({ results }) => {
+      const previous = results[key];
+      const readMs = previous?.at === at ? previous.readMs : at;
+      return { results: { ...results, [key]: { at, readMs, error } } };
+    });
 };
 
 /** What the last [셸 환경 다시 읽기] said. */
@@ -38,6 +44,7 @@ export const useRefreshNotice = () => useChecking((state) => state.notice);
 
 export function useDoctor(): {
   report?: DoctorReport;
+  failedAt(key: string): number | undefined;
   readMs?: number;
   error: RpcError | null;
   busy: Busy;
@@ -48,13 +55,13 @@ export function useDoctor(): {
   const qc = useQueryClient();
   const query = useRpcQuery("system.doctor", {});
   const reread = useRpcMutation("system.refresh_env");
-  const { busy, failed } = useChecking();
+  const { busy, results } = useChecking();
   useEffect(() => {
     screens += 1;
     return () => {
       screens -= 1;
-      // What was said about an earlier visit is not said again on the next one.
-      if (!screens) useChecking.setState({ failed: {}, notice: "" });
+      // The cached report outlives the screen. Keep its per-card checks for the same lifetime.
+      if (!screens) useChecking.setState({ notice: "" });
     };
   }, []);
 
@@ -68,7 +75,7 @@ export function useDoctor(): {
       const report = await client.call("system.doctor", ids ? { only: ids } : {});
       if (!ids) {
         qc.setQueryData<DoctorReport>(KEY, report);
-        useChecking.setState({ failed: {} });
+        useChecking.setState({ results: {} });
         return true;
       }
       const state = qc.getQueryState(KEY);
@@ -80,7 +87,9 @@ export function useDoctor(): {
         // The other rows are as old as they were.
         { updatedAt: state?.dataUpdatedAt },
       );
-      useChecking.setState(({ failed: { [key]: _, ...failed } }) => ({ failed }));
+      useChecking.setState(({ results }) => ({
+        results: { ...results, [key]: { at: state?.dataUpdatedAt ?? 0, readMs: Date.now() } },
+      }));
       return true;
     } catch (cause) {
       fail(key, cause, qc.getQueryState(KEY)?.dataUpdatedAt ?? 0);
@@ -92,11 +101,12 @@ export function useDoctor(): {
     }
   };
 
-  const kept = Object.values(failed).find((held) => held?.at === query.dataUpdatedAt);
+  const current = (key: string) => (results[key]?.at === query.dataUpdatedAt ? results[key] : undefined);
   return {
     report: query.data,
     readMs: query.dataUpdatedAt || undefined,
-    error: kept?.error ?? (query.error ? failure(query.error) : null),
+    failedAt: (key) => (current(key)?.error ? current(key)?.readMs : undefined),
+    error: current("all")?.error ?? (query.error ? failure(query.error) : null),
     // A full check that runs by itself (after a reconnect, or a stale answer) is one too.
     busy: busy !== "refresh" && query.data && query.isFetching ? "all" : busy,
     async recheck(ids) {

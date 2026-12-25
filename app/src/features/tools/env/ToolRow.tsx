@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { SignIn, ToolResult } from "../../../rpc/gen/rpc";
 import { useRpcQuery } from "../../../rpc/query";
 import { Button, StatusDot } from "../../../ui";
+import { clockText } from "../../runs/runPresentation";
 import { useFavouriteTools } from "./favourites";
 import { InstallResult } from "./InstallResult";
 import { ToolDetail, useChatCheck } from "./ToolDetail";
@@ -26,11 +27,13 @@ const SIGN_IN_NEEDED: Partial<Record<SignIn, string>> = {
 /** One tool's card: what was found, what to do next, and the rest when it is opened. */
 export function ToolRow({
   card,
+  failedAt,
   profile,
   busy,
   onRecheck,
 }: {
   card: ToolCard;
+  failedAt?: number;
   profile: { id: string; label: string } | undefined;
   busy: "checking" | "reading" | null;
   onRecheck: () => void;
@@ -78,6 +81,7 @@ export function ToolRow({
           즐겨찾기
         </Button>
       </div>
+      {failedAt !== undefined && <p role="status">다시 점검하지 못했습니다. {clockText(failedAt)}의 결과입니다.</p>}
       {busy && <p role="status">{busy === "reading" ? "셸 환경을 읽는 중…" : "점검 중…"}</p>}
       {tool.result === "old" && <p>{tool.needs} 이상이 필요합니다.</p>}
       {tool.result === "unknown" && tool.reason && <p>{UNKNOWN_TEXT[tool.reason]}</p>}

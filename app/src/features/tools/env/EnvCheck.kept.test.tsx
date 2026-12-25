@@ -1,5 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
+import { RpcProvider } from "../../../rpc/RpcProvider";
+import { EnvCheck } from "./EnvCheck";
 import { useFavouriteTools } from "./favourites";
 import { card, inCard, plainRow, showEnv, toolRow } from "./test-env";
 
@@ -108,4 +110,29 @@ it("keeps the focus on [즐겨찾기] when the card moves", async () => {
 it("reads the state once", async () => {
   await showEnv([toolRow("git")]);
   expect(within(card("Git")).queryByRole("img")).not.toBeInTheDocument();
+});
+
+it("keeps each tool's last success and its warning on quick remount", async () => {
+  const now = vi.spyOn(Date, "now").mockReturnValue(new Date(2026, 11, 26, 12, 0, 50).getTime());
+  const { wire, view, user, answer } = await showEnv(two());
+  for (const [name, id, minute, second] of [
+    ["Git", "git", 0, 55],
+    ["Node.js", "node", 1, 1],
+  ] as const) {
+    now.mockReturnValue(new Date(2026, 11, 26, 12, minute, second).getTime());
+    await user.click(press(name, "다시 점검"));
+    await answer("system.doctor", { checks: [toolRow(id)] });
+    await user.click(press(name, "다시 점검"));
+    await act(async () => wire.refuse("system.doctor", "internal"));
+  }
+
+  view.rerender(<RpcProvider client={wire.client}>{null}</RpcProvider>);
+  view.rerender(
+    <RpcProvider client={wire.client}>
+      <EnvCheck />
+    </RpcProvider>,
+  );
+  expect(card("Git")).toHaveTextContent("12:00");
+  expect(card("Node.js")).toHaveTextContent("12:01");
+  expect(wire.requests("system.doctor")).toHaveLength(5);
 });

@@ -9,7 +9,7 @@ import { useDoctor, useRefreshNotice } from "./useDoctor";
 
 /** The environment check: favourites, development tools, agent tools and the other checks. */
 export function ToolList() {
-  const { report, readMs, error, busy, recheck, refresh } = useDoctor();
+  const { report, readMs, failedAt, error, busy, recheck, refresh } = useDoctor();
   const profiles = useRpcQuery("agents.profiles", {}).data?.items;
   const favourites = useFavouriteTools((state) => state.ids);
   const notice = useRefreshNotice();
@@ -41,6 +41,7 @@ export function ToolList() {
             <ToolRow
               key={card.id}
               card={card}
+              failedAt={failedAt(card.ids[0]!)}
               profile={profileOf(card)}
               busy={stateOf(card)}
               onRecheck={() => void recheck(card.ids)}
