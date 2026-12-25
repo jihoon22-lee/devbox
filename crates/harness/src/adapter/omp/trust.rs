@@ -3,8 +3,11 @@
 //! for: omp reads the text of a folder in a terminal too.
 
 use crate::adapter::checkout::{Seen, seen, through_proc};
-use crate::adapter::rpc::folder::found;
-use crate::adapter::{Place, TrustFiles};
+use crate::adapter::rpc::{
+    folder::{found, uncertain},
+    overrides,
+};
+use crate::adapter::{Family, Place, TrustFiles};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
@@ -60,7 +63,7 @@ const SERVERS: &str = "omp는 폴더에 있는 언어 서버도 실행합니다.
 pub fn files(place: &Place<'_>) -> io::Result<TrustFiles> {
     let folder = place.folder;
     let settings = found(folder, &SETTINGS, &[])?;
-    let without = settings.is_empty();
+    let no_settings = settings.is_empty();
     let mut all: BTreeSet<PathBuf> = settings.into_iter().collect();
     let commands = folder.join(COMMANDS);
     for path in found(folder, &EACH, &[])? {
@@ -76,18 +79,24 @@ pub fn files(place: &Place<'_>) -> io::Result<TrustFiles> {
     }
     // Variables that load extensions and end approvals. Alone it asks nothing: such a
     // conversation is started in an empty folder, where omp does not read it.
+    let redirected = overrides::inventory(Family::Omp, place, &mut all)?;
+    let selectable = super::launch::selectable(place.command);
+    let without = no_settings && selectable && !redirected;
     let dotenv = folder.join(".env");
     if !all.is_empty() && found(folder, &[".env"], &[])?.contains(&dotenv) {
         all.insert(dotenv);
     }
     let note = match (all.is_empty(), without) {
         (true, _) => None,
+        (false, _) if redirected || !selectable => Some(
+            "프로필의 명령이나 환경 변수 때문에 폴더 설정을 빼고 열 수 없습니다. 폴더에 있는 언어 서버도 실행합니다.",
+        ),
         (false, true) => Some(BOTH),
         (false, false) => Some(SERVERS),
     };
     Ok(TrustFiles {
         unresolved: Vec::new(),
-        ask_each_time: false,
+        ask_each_time: uncertain(&all)?,
         files: all.into_iter().collect(),
         asks: false,
         without,

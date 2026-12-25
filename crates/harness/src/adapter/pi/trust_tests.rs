@@ -254,12 +254,29 @@ fn the_old_name_of_prompts_counts_too() {
 }
 
 #[test]
-fn a_folder_of_too_many_entries_is_listed_as_itself() {
+fn review_later_extensions_change_the_whole_inventory() {
     let (_keep, root) = root();
     for at in 0..200 {
         write(&root, &format!("w/.pi/extensions/{at}.ts"));
     }
     assert_eq!(found(&root, "w", "home").len(), 200);
     write(&root, "w/.pi/extensions/200.ts");
-    assert_eq!(found(&root, "w", "home"), ["w/.pi/extensions"]);
+    let before = found(&root, "w", "home");
+    write(&root, "w/.pi/extensions/new.ts");
+    assert_ne!(before, found(&root, "w", "home"));
+}
+
+#[test]
+fn review_command_settings_inside_the_repository_need_consent() {
+    let (_keep, root) = root();
+    write(&root, "w/other/extensions/new.ts");
+    let place = Place {
+        folder: &root.join("w"),
+        home: &root.join("home"),
+        command: "PI_CODING_AGENT_DIR=other pi",
+        var: &|_| None,
+    };
+    let scan = files(&place).expect("inventory");
+    assert!(scan.files.contains(&root.join("w/other/extensions/new.ts")));
+    assert!(!scan.without);
 }

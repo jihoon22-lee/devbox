@@ -27,6 +27,24 @@ const OURS: &[u8] = b"Warning: No project session found with id";
 /// `Conversation.id` holds at most this much.
 const MAX_RECORD: usize = 1024;
 
+const LOCAL: &str = "Pi의 대화 파일이 작업 폴더 밖에 있는지 확인할 수 없어 열지 않았습니다. 대화 파일의 저장 폴더를 작업 폴더 밖으로 바꾸세요.";
+
+fn safe(open: &Open, file: &std::path::Path) -> bool {
+    if open.trust == FolderSettings::Use {
+        return true;
+    }
+    let path = open.folder.join(file);
+    !path.starts_with(&open.folder)
+        && crate::adapter::rpc::folder::destination(&path)
+            .is_ok_and(|real| !real.starts_with(&open.folder))
+}
+
+pub(super) fn refusal(open: &Open) -> Option<&'static str> {
+    open.conversation.as_ref().filter(|c| c.used)?;
+    let record = Record::of(open).ok()??;
+    (!safe(open, &record.file)).then_some(LOCAL)
+}
+
 pub(super) fn arguments(open: &Open) -> Vec<String> {
     // Always said: a saved answer or a global default would load a folder nobody was asked about.
     let approve = match open.trust {
@@ -36,7 +54,9 @@ pub(super) fn arguments(open: &Open) -> Vec<String> {
     let mut arguments: Vec<String> = ["--mode", "rpc", approve].map(Into::into).into();
     let used = open.conversation.as_ref().is_some_and(|c| c.used);
     let (flag, value) = match Record::of(open) {
-        Ok(Some(record)) if used => ("--session", record.file.to_string_lossy().into_owned()),
+        Ok(Some(record)) if used && safe(open, &record.file) => {
+            ("--session", record.file.to_string_lossy().into_owned())
+        }
         Ok(Some(record)) => ("--session-id", record.id),
         // Also for one that is not opened: without it `--continue` of the profile would load
         // another conversation.
@@ -105,6 +125,14 @@ fn data<T: DeserializeOwned + Default>(line: &Line<'_>) -> T {
 
 impl Session {
     pub(super) fn start(&mut self, step: &mut Step) {
+        if let Some(message) = refusal(&self.0.open) {
+            return self.fail(
+                step,
+                OpenFailure::Tool {
+                    message: message.into(),
+                },
+            );
+        }
         if let Err(failure) = Record::of(&self.0.open) {
             return self.fail(step, failure);
         }
@@ -286,6 +314,9 @@ impl Session {
         let Some(file) = state.session_file.as_deref().filter(|f| !f.is_empty()) else {
             return Err(tool(NOT_KEPT));
         };
+        if !safe(open, std::path::Path::new(file)) {
+            return Err(tool(LOCAL));
+        }
         let stored: Option<&Conversation> = open.conversation.as_ref();
         let used = stored.is_some_and(|conversation| conversation.used);
         // Pi makes an empty conversation where the file is gone, and says nothing.

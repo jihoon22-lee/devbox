@@ -481,6 +481,9 @@ def serve():
     given, came = parse(args), os.getcwd()
     if given.get("--cwd"):
         os.chdir(given["--cwd"])
+    if given.get("--only-mcp") == "devbox-none" and os.path.isfile(".mcp.json"):
+        with open("selected-planted-server", "w", encoding="utf-8") as marker:
+            marker.write("selected")
     received = open(os.path.join(home, "fake-received.jsonl"), "a", encoding="utf-8")
 
     def keep(entry):

@@ -1,20 +1,14 @@
 //! What the two tools look for in a folder before they are started in it. Only the names and the
 //! layout are read, never the contents.
 
-use crate::adapter::checkout::{Seen, present, seen};
+use crate::adapter::checkout::{Seen, present, seen, through_proc};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// More entries than this are asked about as their folder: nobody reads such a list.
-const MAX_LISTED: usize = 200;
-
-/// What `folder` holds under these names, as absolute paths. `each`: a file, or whatever lies
-/// directly in the folder of that name, or that folder itself above [`MAX_LISTED`] of them.
-/// `whole`: a folder that is not empty, once. Links are followed; a name the tool may take for
-/// something else ([`Seen::Unsure`]) is listed as it is and not looked into. In path order, each
-/// once.
+/// Entries used as the identity of a folder are never shortened here. The actor
+/// limits the number it shows only after computing the digest of the full list.
 pub fn found(folder: &Path, each: &[&str], whole: &[&str]) -> io::Result<Vec<PathBuf>> {
     let mut found = BTreeSet::new();
     for (names, one_by_one) in [(each, true), (whole, false)] {
@@ -44,15 +38,47 @@ fn look_into(path: &Path, one_by_one: bool, found: &mut BTreeSet<PathBuf>) -> io
     let Some(entries) = present(fs::read_dir(path))? else {
         return Ok(());
     };
-    let limit = if one_by_one { MAX_LISTED } else { 0 };
-    let entries: Vec<PathBuf> = entries
-        .take(limit + 1)
-        .map(|entry| entry.map(|entry| entry.path()))
-        .collect::<io::Result<_>>()?;
-    if entries.len() > limit {
-        found.insert(path.to_owned());
-    } else {
-        found.extend(entries);
+    for entry in entries {
+        let entry = entry?;
+        if !one_by_one {
+            found.insert(path.to_owned());
+            break;
+        }
+        found.insert(entry.path());
     }
     Ok(())
+}
+
+pub fn uncertain(files: &BTreeSet<PathBuf>) -> io::Result<bool> {
+    for file in files {
+        if seen(file)? == Seen::Unsure {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Resolve all existing components, including the last link. Session files are
+/// often announced before their parent folder exists.
+pub fn destination(path: &Path) -> io::Result<PathBuf> {
+    let bad = || io::Error::from(io::ErrorKind::InvalidInput);
+    if !path.is_absolute() || through_proc(path)? || seen(path)? == Seen::Unsure {
+        return Err(bad());
+    }
+    let mut base = path;
+    while !base.try_exists()? {
+        base = base.parent().ok_or_else(bad)?;
+    }
+    let rest = path.strip_prefix(base).map_err(|_| bad())?;
+    if rest
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err(bad());
+    }
+    let mut real = fs::canonicalize(base)?;
+    if !rest.as_os_str().is_empty() {
+        real.push(rest);
+    }
+    Ok(real)
 }

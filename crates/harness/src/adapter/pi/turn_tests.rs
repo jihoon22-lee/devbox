@@ -22,7 +22,7 @@ pub(super) fn recorded(name: &str, line: usize) -> Value {
 /// An adapter with an open conversation in the folder `/w`.
 pub(super) fn chat() -> Drive {
     let mut drive = Drive::new(open());
-    drive.told(state(FRESH, "/w/s.jsonl", 0));
+    drive.told(state(FRESH, "/sessions/s.jsonl", 0));
     drive
 }
 
@@ -183,7 +183,15 @@ fn like(text: &str, pattern: &str) -> bool {
 
 /// Each listed line says exactly these events. With `only`, no other line says any.
 pub(super) fn reads(name: &str, only: bool, table: &[(usize, &[&str])]) -> Replay {
-    let replay = replay(Family::Pi, name, &Play::default());
+    // This trace asks Pi to write its transcript inside the checkout. For
+    // its tool items, replay it only with explicit folder consent.
+    let mut play = Play::default();
+    if name == "trust_default" {
+        let mut open = crate::adapter::rpc::replay::default_open(Family::Pi, name, 1);
+        open.trust = FolderSettings::Use;
+        play.open = Some(open);
+    }
+    let replay = replay(Family::Pi, name, &play);
     let mut keys = HashMap::new();
     let mut listed = Vec::new();
     for (line, expected) in table {

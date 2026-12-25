@@ -93,6 +93,11 @@ const OVERRIDDEN: [&str; 7] = [
 
 pub struct Pi;
 
+/// Checked before launching the tool, before it can load a stored record.
+pub fn refused_resume(open: &Open) -> Option<&'static str> {
+    open::refusal(open)
+}
+
 impl Tool for Pi {
     fn support(&self) -> &'static [(SupportItem, Support)] {
         &SUPPORT

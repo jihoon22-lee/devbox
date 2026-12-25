@@ -51,9 +51,9 @@ fn every_recorded_run_keeps_the_contract() {
 fn a_saved_state_without_a_later_field_still_loads() {
     let before = Drive::new(open());
     let mut after = Drive::new(open());
-    after.told(state(FRESH, "/w/s.jsonl", 0));
+    after.told(state(FRESH, "/sessions/s.jsonl", 0));
     let mut waiting = Drive::new(open());
-    waiting.told(state(FRESH, "/w/s.jsonl", 0));
+    waiting.told(state(FRESH, "/sessions/s.jsonl", 0));
     waiting.step(Input::Do(Command::Set {
         key: SettingKey::Model,
         value: Some("mock/mock-b".into()),
@@ -126,12 +126,12 @@ fn another_version_is_not_loaded() {
 fn an_empty_conversation_that_never_had_a_token_goes_on_anew() {
     for tokens in [None, Some(TokenCount::default())] {
         let mut given = open();
-        stored(&mut given, "/w/s.jsonl", "/w", true);
+        stored(&mut given, "/sessions/s.jsonl", "/w", true);
         given.tokens = tokens;
-        let step = Drive::new(given).told(state(FRESH, "/w/new.jsonl", 0));
+        let step = Drive::new(given).told(state(FRESH, "/sessions/new.jsonl", 0));
         let record = Record {
             id: FRESH.into(),
-            file: "/w/new.jsonl".into(),
+            file: "/sessions/new.jsonl".into(),
             folder: "/w".into(),
         };
         let expected = Event::Opened {
@@ -142,19 +142,19 @@ fn an_empty_conversation_that_never_had_a_token_goes_on_anew() {
         assert_eq!(step.events.first(), Some(&expected));
     }
     let mut given = open();
-    stored(&mut given, "/w/s.jsonl", "/w", true);
+    stored(&mut given, "/sessions/s.jsonl", "/w", true);
     given.tokens = Some(TokenCount {
         input: 1,
         ..TokenCount::default()
     });
-    let step = Drive::new(given).told(state(STORED, "/w/s.jsonl", 0));
+    let step = Drive::new(given).told(state(STORED, "/sessions/s.jsonl", 0));
     assert_eq!(*failed(&step), OpenFailure::Gone);
 }
 
 #[test]
 fn a_change_that_was_not_written_is_refused_once() {
     let mut drive = Drive::new(open());
-    drive.told(state(FRESH, "/w/s.jsonl", 0));
+    drive.told(state(FRESH, "/sessions/s.jsonl", 0));
     let set = drive.step(Input::Do(Command::Set {
         key: SettingKey::Model,
         value: Some("mock/mock-b".into()),
@@ -171,7 +171,7 @@ fn a_change_that_was_not_written_is_refused_once() {
     // Nothing waits any more: what Pi holds is reported as it is.
     let asked = drive.line(Stream::Out, json!({"type": "thinking_level_changed"}));
     let line: Value = serde_json::from_slice(&asked.writes[0].bytes).expect("JSON");
-    let mut data = state(FRESH, "/w/s.jsonl", 0);
+    let mut data = state(FRESH, "/sessions/s.jsonl", 0);
     data["model"]["id"] = "mock-c".into();
     let answer = json!({"type": "response", "id": line["id"], "command": "get_state",
         "success": true, "data": data});
@@ -182,4 +182,23 @@ fn a_change_that_was_not_written_is_refused_once() {
         permission: None,
     };
     assert_eq!(step.events, [Event::Reported(now)]);
+}
+
+#[test]
+fn review_a_redirected_session_is_not_given_back_to_pi() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let mut given = open();
+    given.trust = FolderSettings::Without;
+    given.folder = tmp.path().join("work");
+    std::fs::create_dir(&given.folder).expect("work folder");
+    let link = tmp.path().join("link");
+    std::os::unix::fs::symlink(&given.folder, &link).expect("redirect");
+    let file = link.join("secret.jsonl");
+    let file = file.to_str().expect("UTF-8");
+    let step = Drive::new(given.clone()).told(state(FRESH, file, 0));
+    assert!(matches!(failed(&step), OpenFailure::Tool { .. }));
+    let folder = given.folder.clone();
+    stored(&mut given, file, folder.to_str().expect("UTF-8"), true);
+    assert!(crate::adapter::pi::refused_resume(&given).is_some());
+    assert!(!Pi.arguments(&given).iter().any(|arg| arg == file));
 }

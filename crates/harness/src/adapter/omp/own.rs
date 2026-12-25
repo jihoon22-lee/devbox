@@ -57,7 +57,7 @@ pub(super) fn named(args: &[String]) -> Option<&'static str> {
 fn redirects(line: &Invocation<'_>) -> bool {
     line.assignments
         .iter()
-        .any(|name| name == "HOME" || name.starts_with("PI_") || name.starts_with("OMP_"))
+        .any(|(name, _)| name == "HOME" || name.starts_with("PI_") || name.starts_with("OMP_"))
         || line.words[1..]
             .iter()
             .any(|word| is_flag(word, "--profile") || is_flag(word, "--config"))

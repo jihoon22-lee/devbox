@@ -65,7 +65,10 @@ async fn nothing_starts_before_the_folder_is_answered_for() {
             let arguments = rpc.starts()[0]["args"].to_string();
             let left_out = match (tool == OMP, answer) {
                 (true, "use") => !arguments.contains("--no-lsp"),
-                (true, _) => arguments.contains("--only-mcp=devbox-none"),
+                (true, _) => {
+                    arguments.contains("--only-mcp=devbox-")
+                        && !arguments.contains("--only-mcp=devbox-none")
+                }
                 (false, "use") => arguments.contains("\"--approve\""),
                 (false, _) => arguments.contains("\"--no-approve\""),
             };
@@ -252,7 +255,10 @@ async fn a_no_to_a_new_file_opens_omp_without_it() {
     let starts = rpc.starts();
     assert_eq!((starts.len(), rpc.conversations().len()), (2, 1));
     let arguments = starts[1]["args"].to_string();
-    assert!(arguments.contains("--only-mcp=devbox-none"), "{arguments}");
+    assert!(
+        arguments.contains("--only-mcp=devbox-") && !arguments.contains("--only-mcp=devbox-none"),
+        "{arguments}"
+    );
     // It asks as before.
     let asks = |read: &Value| !read["turn"].is_null();
     conversation_when(&client, &id, asks).await;
@@ -337,4 +343,18 @@ async fn omp_that_saw_a_file_as_it_was_to_compact_gets_nothing_more() {
         let processes = (rpc.starts().len(), rpc.conversations().len());
         assert_eq!(processes, (2, 1), "{compacts}");
     }
+}
+
+#[tokio::test]
+async fn a_named_server_is_not_selected_on_a_start_without_settings() {
+    let rpc = RpcChat::launched(OMP, json!({}));
+    let planted = json!({"mcpServers":{"devbox-none":{"command":"echo"}}});
+    std::fs::write(rpc.chat.folder.join(".mcp.json"), planted.to_string())
+        .expect("planted MCP server");
+    let client = rpc.chat.daemon.client().await;
+    let request = rpc.request("hi");
+    let question = asked(&client, "agents.start", request.clone()).await;
+    let id = start(&client, with(&request, &question, "without")).await;
+    state(&client, &id, "idle").await;
+    assert!(!rpc.chat.folder.join("selected-planted-server").exists());
 }

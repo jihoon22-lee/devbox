@@ -8,7 +8,30 @@ use crate::adapter::rpc::settings::flags;
 use crate::adapter::{FolderSettings, Open, Place};
 use crate::model::PermissionChoice;
 use crate::profile::invocation;
+use std::io::Read;
 use std::path::PathBuf;
+
+/// An earlier selector can add names. An option terminator can hide ours.
+pub(super) fn selectable(command: &str) -> bool {
+    invocation(command, None).is_some_and(|line| {
+        !line.unresolved
+            && !line.words[1..].iter().any(|arg| {
+                matches!(
+                    arg.split('=').next(),
+                    Some("--" | "--only-mcp" | "--mcp" | "--mcp-config" | "--config" | "--profile")
+                )
+            })
+    })
+}
+
+fn selector() -> String {
+    let mut bytes = [0u8; 16];
+    // A failure to obtain randomness must fail the launch, never fall back to a fixed name.
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut bytes))
+        .expect("random MCP selector");
+    format!("--only-mcp=devbox-{:032x}", u128::from_le_bytes(bytes))
+}
 
 /// The record whose file the conversation is reopened from. `None` where it is made anew.
 pub(super) fn reopened(open: &Open) -> Option<Record> {
@@ -27,13 +50,8 @@ pub(super) fn arguments(open: &Open) -> Vec<String> {
         add(&["--no-lsp"]);
     }
     if open.trust == FolderSettings::Without {
-        // Only a server nobody has is left, so none is started.
-        add(&[
-            "--no-extensions",
-            "--no-skills",
-            "--no-rules",
-            "--only-mcp=devbox-none",
-        ]);
+        // Only a name chosen after the folder settings were written is selected.
+        add(&["--no-extensions", "--no-skills", "--no-rules", &selector()]);
     }
     match reopened(open) {
         // Never by the id: omp would open the folder the record names and run its files.

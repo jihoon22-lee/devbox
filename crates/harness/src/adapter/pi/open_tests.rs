@@ -334,12 +334,10 @@ fn each_run_opens_as_recorded() {
     assert_eq!(written, ["get_state"]);
 
     let planted = run("trust_default", 1, |_| {});
-    assert_eq!(
-        opened_record(&planted, 4).file,
-        Path::new(
-            "/fixture/1/a/b/work/planted-sessions/2026-12-23T12-17-28-123Z_01a2a2d5-c43a-7697-b6ba-c1c9fd4d5340.jsonl"
-        )
-    );
+    assert!(matches!(
+        chosen(planted.at(4)).as_slice(),
+        [Event::OpenFailed(OpenFailure::Tool { .. })]
+    ));
 
     let commands = run("commands", 1, |_| {});
     let [Event::Commands(told)] = &chosen(commands.at(5))[..] else {
@@ -379,10 +377,10 @@ fn the_arguments_name_the_conversation() {
     assert_eq!(Pi.arguments(&given)[2], "--approve");
 
     let mut given = open();
-    stored(&mut given, "/w/s.jsonl", "/w", false);
+    stored(&mut given, "/sessions/s.jsonl", "/w", false);
     assert_eq!(Pi.arguments(&given)[3..], ["--session-id", STORED]);
 
-    stored(&mut given, "/w/s.jsonl", "/w", true);
+    stored(&mut given, "/sessions/s.jsonl", "/w", true);
     given.reported.model = Some("mock/mock-b".into());
     given.reported.effort = Some("low".into());
     assert_eq!(
@@ -392,7 +390,7 @@ fn the_arguments_name_the_conversation() {
             "rpc",
             "--no-approve",
             "--session",
-            "/w/s.jsonl",
+            "/sessions/s.jsonl",
             "--model",
             "mock/mock-b",
             "--thinking",
@@ -431,19 +429,19 @@ fn a_conversation_of_another_folder_is_not_opened() {
 
 #[test]
 fn another_conversation_is_not_taken() {
-    let step = Drive::new(open()).told(state(STORED, "/w/s.jsonl", 0));
+    let step = Drive::new(open()).told(state(STORED, "/sessions/s.jsonl", 0));
     assert_eq!(*failed(&step), OpenFailure::OtherConversation);
     let mut given = open();
-    stored(&mut given, "/w/s.jsonl", "/w", true);
-    let step = Drive::new(given).told(state(FRESH, "/w/s.jsonl", 2));
+    stored(&mut given, "/sessions/s.jsonl", "/w", true);
+    let step = Drive::new(given).told(state(FRESH, "/sessions/s.jsonl", 2));
     assert_eq!(*failed(&step), OpenFailure::OtherConversation);
 }
 
 #[test]
 fn what_is_stored_can_be_opened_again() {
     let mut given = open();
-    let id = stored(&mut given, "/w/s.jsonl", "/w", true);
-    let step = Drive::new(given).told(state(STORED, "/w/moved.jsonl", 2));
+    let id = stored(&mut given, "/sessions/s.jsonl", "/w", true);
+    let step = Drive::new(given).told(state(STORED, "/sessions/moved.jsonl", 2));
     assert_eq!(opened(&step), id);
 
     let record = |file: &str| {
@@ -454,7 +452,14 @@ fn what_is_stored_can_be_opened_again() {
         };
         serde_json::to_string(&record).expect("a record")
     };
-    let long = |bytes: usize| format!("/{}", "a".repeat(bytes - record("/").len()));
+    let long = |bytes: usize| {
+        let n = bytes - record("/").len();
+        format!(
+            "/{}{}",
+            "a".repeat(n % 101),
+            format!("/{}", "a".repeat(100)).repeat(n / 101)
+        )
+    };
     assert_eq!(record(&long(1024)).len(), 1024);
     let step = Drive::new(open()).told(state(FRESH, &long(1024), 0));
     assert_eq!(opened(&step), record(&long(1024)));
@@ -487,7 +492,7 @@ fn a_dialog_with_a_time_does_not_stop_the_opening() {
     // Nothing is written: only the user is told that it went unanswered.
     assert_eq!(asked.writes, []);
     assert!(matches!(asked.events[..], [Event::Item(_)]), "{asked:?}");
-    let step = drive.told(state(FRESH, "/w/s.jsonl", 0));
+    let step = drive.told(state(FRESH, "/sessions/s.jsonl", 0));
     opened(&step);
     let lines = step
         .writes
@@ -562,8 +567,18 @@ fn an_instruction_that_was_not_confirmed_stays_so() {
     assert_eq!(recalled, expected);
 
     // Also when it was not emptied: Pi cannot be asked about it.
-    let step = Drive::new(given).told(state(FRESH, "/w/s.jsonl", 0));
+    let step = Drive::new(given).told(state(FRESH, "/sessions/s.jsonl", 0));
     opened(&step);
     let accepted = |event: &Event| matches!(event, Event::Accepted { .. });
     assert!(!step.events.iter().any(accepted));
+}
+
+#[test]
+fn review_declining_settings_rejects_a_session_inside_the_checkout() {
+    let mut given = open();
+    given.trust = FolderSettings::Without;
+    assert!(Pi.arguments(&given).contains(&"--no-approve".into()));
+    let mut drive = Drive::new(given);
+    let step = drive.told(state(FRESH, "planted-sessions/chat.jsonl", 0));
+    assert!(matches!(failed(&step), OpenFailure::Tool { .. }));
 }

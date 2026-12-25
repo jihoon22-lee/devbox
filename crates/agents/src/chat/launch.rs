@@ -1,6 +1,8 @@
 //! Opening a generation: the stored values, the values the tool is opened with, the start file
 //! and the host.
 
+mod guard;
+
 use super::{
     apart, capabilities,
     command::tool_line,
@@ -105,6 +107,7 @@ pub(crate) fn unusable(family: Family, command: &str) -> Option<&'static str> {
         return Some(CHAINED);
     }
     apart::misplaced(family, command)
+        .or_else(|| adapter::rpc::overrides::terminal(family, command, &variable))
 }
 
 /// Said of a command that [`ends_elsewhere`].
@@ -395,6 +398,13 @@ impl AgentsService {
         if let Some(kind) = problem {
             tracing::warn!(agent = %id, generation, kind, "the tool's record was not read");
         }
+        if family == Family::Pi
+            && let Some(reason) = adapter::pi::refused_resume(&open)
+        {
+            return Err(LaunchError::Refused {
+                text: reason.into(),
+            });
+        }
         let kept = open.clone();
         // Looked up once: a login shell that gives no answer is not asked twice.
         let found = match admitted {
@@ -402,7 +412,10 @@ impl AgentsService {
             None => self.resolve_chat_tool(&profile).await,
         };
         let seen = found.as_ref().ok().cloned().flatten();
-        let (features, version) = self.starting_tool(id, &profile, seen, family).await;
+        let (features, mut version) = self.starting_tool(id, &profile, seen.clone(), family).await;
+        if family == Family::Omp && open.trust == adapter::FolderSettings::Without {
+            version = guard::selector(seen, version).await?;
+        }
         let stored = self
             .chat_write(id, generation, move |_, chat, _| {
                 opened_with(&mut chat.record, kept);

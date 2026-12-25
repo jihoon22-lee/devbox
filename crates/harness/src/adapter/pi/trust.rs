@@ -3,8 +3,11 @@
 //! folders alone: git is not called.
 
 use crate::adapter::checkout::{repository_root, through_proc};
-use crate::adapter::rpc::folder::found;
-use crate::adapter::{Place, TrustFiles};
+use crate::adapter::rpc::{
+    folder::{found, uncertain},
+    overrides,
+};
+use crate::adapter::{Family, Place, TrustFiles};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
@@ -38,13 +41,17 @@ pub fn files(place: &Place<'_>) -> io::Result<TrustFiles> {
             all.extend(found(above, &[], &[SKILLS])?);
         }
     }
+    let local = overrides::inventory(Family::Pi, place, &mut all)?;
     Ok(TrustFiles {
         unresolved: Vec::new(),
-        ask_each_time: false,
+        ask_each_time: uncertain(&all)?,
         files: all.into_iter().collect(),
         asks: false,
-        without: true,
-        note: None,
+        without: !local,
+        note: local.then(|| {
+            "프로필의 명령이나 환경 변수가 이 폴더의 설정을 가리켜 설정을 빼고 열 수 없습니다."
+                .into()
+        }),
     })
 }
 

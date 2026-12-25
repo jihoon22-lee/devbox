@@ -129,14 +129,12 @@ fn the_arguments_name_the_conversation_and_the_folder() {
     given.trust = FolderSettings::Use;
     assert_eq!(Omp.arguments(&given), new(&[]));
     given.trust = FolderSettings::Without;
-    let off = [
-        "--no-lsp",
-        "--no-extensions",
-        "--no-skills",
-        "--no-rules",
-        "--only-mcp=devbox-none",
-    ];
-    assert_eq!(Omp.arguments(&given), new(&off));
+    let mut got = Omp.arguments(&given);
+    assert!(got.remove(8).starts_with("--only-mcp=devbox-"));
+    assert_eq!(
+        got,
+        new(&["--no-lsp", "--no-extensions", "--no-skills", "--no-rules"])
+    );
 
     let mut unused = open();
     stored(&mut unused, STORED, "/w", false);
@@ -294,4 +292,19 @@ fn omp_tells_what_it_can_do() {
     for value in [Some("yolo"), None] {
         assert_eq!(Omp.applies(SettingKey::Permission, value), Applies::Reopen);
     }
+}
+
+#[test]
+fn review_without_settings_never_selects_the_planted_server() {
+    let mut given = open();
+    given.trust = FolderSettings::Without;
+    let selector = || {
+        Omp.arguments(&given)
+            .into_iter()
+            .find(|arg| arg.starts_with("--only-mcp="))
+            .expect("selector")
+    };
+    let first = selector();
+    assert_ne!(first, "--only-mcp=devbox-none");
+    assert_ne!(first, selector());
 }

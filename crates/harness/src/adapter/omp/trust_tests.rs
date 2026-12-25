@@ -305,3 +305,40 @@ fn a_folder_that_cannot_be_read_is_an_error() {
         fs::remove_dir_all(root.join("w")).expect("cleared");
     }
 }
+
+#[test]
+fn review_inherited_overlay_needs_consent_even_through_a_link() {
+    let (_keep, root) = root();
+    write(&root, "w/other.yml");
+    symlink(root.join("w/other.yml"), root.join("linked")).expect("link");
+    let var =
+        |name: &str| (name == "PI_CONFIG_FILES").then(|| root.join("linked").into_os_string());
+    let place = Place {
+        folder: &root.join("w"),
+        home: &root.join("home"),
+        command: "omp",
+        var: &var,
+    };
+    let scan = files(&place).expect("inventory");
+    assert!(scan.files.contains(&root.join("w/other.yml")));
+    assert!(!scan.without);
+}
+
+#[test]
+fn a_second_selector_cannot_guarantee_a_start_without_settings() {
+    let (_keep, root) = root();
+    write(&root, "w/.mcp.json");
+    for command in [
+        "omp --only-mcp=planted",
+        "omp --",
+        "omp --mcp-config=/tmp/other",
+    ] {
+        let place = Place {
+            folder: &root.join("w"),
+            home: &root.join("home"),
+            command,
+            var: &|_| None,
+        };
+        assert!(!files(&place).expect("folder inventory").without);
+    }
+}

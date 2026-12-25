@@ -101,7 +101,7 @@ fn what_a_wrapper_says_first_leaves_a_changed_steer_ours() {
         let lost = first.is_some();
         noise(&mut drive);
         first.map(|first| drive.step(first));
-        drive.told(state(FRESH, "/w/s.jsonl", 0));
+        drive.told(state(FRESH, "/sessions/s.jsonl", 0));
         begun(&mut drive, "i1", "go");
         fed(&mut drive, json!({"type": "agent_start"}));
         let said = |text: &str| json!({"type": "message_start", "message": {"role": "user", "content": text}});
