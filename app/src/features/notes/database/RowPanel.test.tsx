@@ -429,3 +429,67 @@ test("a pending value names this row's field and other rows' drafts stay out of 
   expect(region).toHaveTextContent("저장하는 중");
   expect(region).not.toHaveTextContent("다른 행");
 });
+
+test("a warm row reopens after the document text arrives under a covering subscription", async () => {
+  function Table() {
+    useTopicInvalidation("notes.changed", [["notes.row"]]);
+    return null;
+  }
+  function Prime() {
+    const { row } = useRow(path, true);
+    return <span>{row?.row?.title}</span>;
+  }
+  const journal = memoryJournal();
+  wire.docs.write(key, note);
+  const ui = (reopen: boolean) => (
+    <TooltipProvider>
+      <RpcProvider client={wire.client}>
+        <NotesSession journal={journal} windowId="main" />
+        <Table />
+        {reopen ? <NoteView path={path} onOpen={opened} /> : <Prime />}
+      </RpcProvider>
+    </TooltipProvider>
+  );
+  const { rerender } = render(ui(false));
+  await screen.findByText("점검");
+  const earlier = wire.requests("notes.row").length;
+  expect(docs().find(key)).toBeUndefined();
+  rerender(ui(true));
+  await waitFor(() => expect(editor().state.readOnly).toBe(false));
+  await waitFor(() => expect(wire.requests("notes.row").length).toBeGreaterThan(earlier));
+  expect(await ready()).toHaveTextContent("진행 중");
+  await waitFor(() => expect(editor().dom.querySelector(".cm-note-properties")).toBeNull());
+});
+test("a renamed row keeps its invalid draft and its replacement never inherits it", async () => {
+  const item = {
+    field: answer.definition!.fields[1]!,
+    path,
+    row: "a",
+    title: "점검",
+    database: { path: "ops.md", id: "ops", fieldsRev: "b" },
+    was: "2026-12-30",
+    value: null,
+    typed: "not-a-day",
+    state: "invalid" as const,
+  };
+  useRowChanges.setState({ changes: { draft: item } });
+  const ui = (id: string, file: string) => (
+    <RpcProvider client={wire.client}>
+      <RowPanel
+        answer={{ ...answer, row: { ...answer.row!, id, path: file } }}
+        front={prefix}
+        reload={async () => answer}
+        onOpen={opened}
+        onSource={vi.fn()}
+      />
+    </RpcProvider>
+  );
+  const { rerender } = render(ui("a", "moved.md"));
+  expect.soft(screen.queryByText(/not-a-day/)).toBeInTheDocument();
+  expect.soft(screen.queryByRole("button", { name: "다시 고치기" })).toBeInTheDocument();
+  expect.soft(screen.queryByRole("button", { name: "버리기" })).toBeInTheDocument();
+  rerender(ui("b", path));
+  expect(screen.queryByText(/not-a-day/)).toBeNull();
+  expect(changes()[0]).toBe(item);
+  expect(writes()).toHaveLength(0);
+});

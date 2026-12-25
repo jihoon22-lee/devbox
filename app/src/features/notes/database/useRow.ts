@@ -25,7 +25,9 @@ export function useRow(
   const read = useQuery<RowOfNote, RpcError>({
     queryKey: key,
     enabled: ready,
-    refetchOnMount: "always",
+    // The observer can mount disabled while a document opens. Enabling it must
+    // also read through the cache when another pane covers this subscription.
+    staleTime: 0,
     retry: false,
     networkMode: "always",
     meta: { generation },

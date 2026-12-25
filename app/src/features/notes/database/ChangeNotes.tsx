@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import type { Field } from "../../../rpc/gen/rpc";
+import type { Field, Row } from "../../../rpc/gen/rpc";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button } from "../../../ui";
 import { visibleTrustText as visible } from "../../projects/visibleTrustText";
 import { CellEditor } from "./CellEditor";
 import s from "./database.module.css";
 import {
+  belongsTo,
   canRetry,
   dropChange,
   keepInvalid,
@@ -31,7 +32,7 @@ export function ChangeNotes({
   fields: Field[];
   shown: string[];
   verified: boolean;
-  onlyRow?: string;
+  onlyRow?: Pick<Row, "id" | "path">;
   groups?: LoadedGroup[];
   id?: string | null;
   reread: () => Promise<unknown>;
@@ -42,12 +43,12 @@ export function ChangeNotes({
   const [repair, edit] = useState<string>();
   const [all, expand] = useState(false);
   const lines = Object.entries(changes).filter(
-    ([, item]) => item.database.id === id && (!onlyRow || item.path === onlyRow) && item.state !== "sending",
+    ([, item]) => item.database.id === id && (!onlyRow || belongsTo(item, onlyRow)) && item.state !== "sending",
   );
   useEffect(() => {
     if (!verified || !groups || state !== "ready") return;
     for (const [key, item] of Object.entries(changes)) {
-      if (item.database.id === id && (!onlyRow || item.path === onlyRow))
+      if (item.database.id === id && (!onlyRow || belongsTo(item, onlyRow)))
         void reconcileRow(client, key, item, groups, shown);
     }
   }, [verified, id, onlyRow, groups, shown, changes, client, state]);

@@ -64,6 +64,9 @@ export function forgetConfirmed(key: string, at: number) {
   useRowChanges.setState({ confirmed });
 }
 export const changeKey = (path: string, key: string) => JSON.stringify([path, key]);
+export function belongsTo(item: PendingChange, row: Pick<Row, "id" | "path">) {
+  return item.row === row.id && ((!!row.id && !item.newId) || item.path === row.path);
+}
 export function changeFor(
   all: Record<string, PendingChange>,
   database: string,
@@ -71,11 +74,7 @@ export function changeFor(
   key: string,
 ) {
   return Object.values(all).find(
-    (item) =>
-      item.database.id === database &&
-      item.field.key === key &&
-      item.row === row.id &&
-      ((!!row.id && !item.newId) || item.path === row.path),
+    (item) => item.database.id === database && item.field.key === key && belongsTo(item, row),
   );
 }
 const changes = () => useRowChanges.getState().changes;
