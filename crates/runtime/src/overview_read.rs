@@ -374,7 +374,21 @@ impl RuntimeService {
 
     /// Straight from the database: no folder can make it wait.
     async fn read_personal(&self) -> R<Result<Defs, UnavailableReason>> {
-        let (local, _) = self.local(&RunOwner::Personal).await?;
+        let local = match self
+            .db
+            .read(|tx| store::definitions(tx, &RunOwner::Personal))
+            .await
+        {
+            Ok(defs) => defs,
+            Err(devbox_core::CoreError::Db(
+                rusqlite::Error::FromSqlConversionFailure(..)
+                | rusqlite::Error::InvalidColumnType(..),
+            )) => {
+                tracing::warn!("unreadable personal definitions");
+                return Ok(Err(UnavailableReason::Failed));
+            }
+            Err(error) => return Err(error).internal("read personal definitions"),
+        };
         Ok(match merge(Vec::new(), local) {
             Ok(merged) => {
                 let personal = &RunOwner::Personal;

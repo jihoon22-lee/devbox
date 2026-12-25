@@ -426,7 +426,7 @@ impl Db {
         F: FnOnce(&Transaction<'_>) -> rusqlite::Result<T> + Send + 'static,
     {
         let committed = self
-            .send_write::<T, std::convert::Infallible, _, _>(
+            .write_checked_with_durability::<T, std::convert::Infallible, _, _>(
                 true,
                 move |tx| f(tx).map(Ok),
                 |_, _| {},
@@ -461,9 +461,11 @@ impl Db {
         F: FnOnce(&Transaction<'_>) -> rusqlite::Result<Result<T, E>> + Send + 'static,
         C: FnOnce(&T, u64) + Send + 'static,
     {
-        self.send_write(false, f, committed).await
+        self.write_checked_with_durability(false, f, committed)
+            .await
     }
-    async fn send_write<T, E, F, C>(
+    /// Like write_checked_with_commit, with FULL sync before publishing a durable change.
+    pub async fn write_checked_with_durability<T, E, F, C>(
         &self,
         durable: bool,
         f: F,

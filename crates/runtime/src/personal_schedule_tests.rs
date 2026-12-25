@@ -587,3 +587,6 @@ async fn a_schedule_shows_its_consent_and_a_next_time_only_in_use() {
     save(&h.f, step(&h.f, "first", "echo b", &[])).await;
     assert_eq!(shown().await, (ScheduleUse::Changed, false));
 }
+
+#[path = "consent_review_tests.rs"]
+mod review;

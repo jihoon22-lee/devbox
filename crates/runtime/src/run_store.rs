@@ -30,9 +30,8 @@ pub(crate) struct StoredRun {
 }
 
 pub(crate) fn decode(text: String) -> rusqlite::Result<StoredRun> {
-    let mut stored: StoredRun = serde_json::from_str(&text).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
-    })?;
+    let mut stored: StoredRun =
+        serde_json::from_str(&text).map_err(|_| crate::store::unreadable("invalid stored run"))?;
     if stored.run.kind == crate::RunKind::AgentTest && stored.run.agent_id.is_none() {
         stored.run.agent_id = stored.worktree.clone();
     }

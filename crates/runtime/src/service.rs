@@ -275,7 +275,8 @@ impl RuntimeService {
         let changed = owner.clone();
         let (_, rev) = self
             .db
-            .write_checked_with_commit(
+            .write_checked_with_durability(
+                *owner == RunOwner::Personal,
                 move |tx| {
                     store::define(tx, &stored, &def)?;
                     Ok(Ok::<_, RuntimeError>(()))
@@ -294,7 +295,8 @@ impl RuntimeService {
         let changed = owner.clone();
         let (_, rev) = self
             .db
-            .write_checked_with_commit(
+            .write_checked_with_durability(
+                *owner == RunOwner::Personal,
                 move |tx| {
                     store::undefine(tx, &stored, &id)?;
                     // With what is kept of a schedule: the same one again starts anew.

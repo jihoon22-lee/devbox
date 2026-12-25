@@ -354,3 +354,37 @@ async fn a_call_with_an_older_list_does_not_forget_a_read_under_way() {
     second.await.expect("second");
     assert_eq!(gate.reads(&f.project), 1);
 }
+
+#[tokio::test]
+async fn review_unreadable_personal_rows_hide_neither_projects_nor_errors() {
+    let log = Log::default();
+    let _capture = tracing::subscriber::set_default(log.clone());
+    let f = Fixture::new().await;
+    define(&f, &f.project, vec![task("readable")]).await;
+    f.db.write(|tx| {
+        tx.execute(
+            "INSERT INTO runtime_definitions(owner,id,body) VALUES('personal','bad',?1)",
+            [r#"{"kind":"PRIVATE_SENTINEL"}"#],
+        )
+    })
+    .await
+    .expect("damaged row");
+    let error = f.runs.local(&RunOwner::Personal).await.expect_err("closed");
+    tracing::warn!(?error, "read failed");
+    let result = f.runs.overview(all()).await;
+    let run =
+        crate::run_store::decode(r#"{"restart":"PRIVATE_SENTINEL"}"#.into()).expect_err("bad run");
+    tracing::warn!(?run, "run failed");
+    assert!(!log.0.lock().expect("log").contains("PRIVATE_SENTINEL"));
+    let list = result.expect("rest of overview");
+    assert_eq!(rows_of(&list, &f.project).len(), 1);
+    assert_eq!(list.unavailable.len(), 1);
+    assert_eq!(list.unavailable[0].owner, RunOwner::Personal);
+    let start = StartRun {
+        owner: Some(RunOwner::Personal),
+        project_id: None,
+        id: "bad".into(),
+        worktree: None,
+    };
+    assert!(f.runs.authorize_run_graph(&start).await.is_err());
+}

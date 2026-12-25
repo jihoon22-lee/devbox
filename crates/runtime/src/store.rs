@@ -15,13 +15,7 @@ pub(crate) fn definitions(tx: &Transaction<'_>, owner: &RunOwner) -> rusqlite::R
     query
         .query_map([owner.key()], |row| {
             let body: String = row.get(0)?;
-            serde_json::from_str(&body).map_err(|e| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    0,
-                    rusqlite::types::Type::Text,
-                    Box::new(e),
-                )
-            })
+            serde_json::from_str(&body).map_err(|_| unreadable("invalid stored definition"))
         })?
         .collect()
 }
@@ -42,4 +36,8 @@ pub(crate) fn undefine(tx: &Transaction<'_>, owner: &RunOwner, id: &str) -> rusq
         params![owner.key(), id],
     )?;
     Ok(())
+}
+
+pub(crate) fn unreadable(message: &'static str) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, message.into())
 }
