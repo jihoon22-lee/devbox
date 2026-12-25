@@ -227,6 +227,34 @@ async fn an_ordinary_cut_text_stays_as_it_is() {
 }
 
 #[tokio::test]
+async fn a_short_value_counts_in_a_name_only_as_a_whole_part_of_it() {
+    // In a name: `hunter2`, `pass-12`, `ab-1`, `ab1` and `a`.
+    let store = store(&["Hunter2", "Pass_12!", "Ab+1", "Ab1", "비밀 A!"]).await;
+    let known = store.open.known().await.expect("stored values");
+    for (name, held) in [
+        ("agent/log-in-with-hunter2-now", true),
+        ("agent/hunter2", true),
+        ("agent/hunter2-2", true),
+        ("hunter2/fix", true),
+        ("hunter2", true),
+        ("agent/log-in-with-pass-12", true),
+        ("agent/ab-1-again", true),
+        ("agent/chunter2x", false),
+        ("agent/log-in-with-hunter22", false),
+        ("agent/my-xhunter2", false),
+        ("agent/bypass-12", false),
+        ("agent/pass/12", false),
+        // Not the whole value.
+        ("agent/log-in-with-hunter", false),
+        // Three letters and fewer.
+        ("agent/ab1", false),
+        ("agent/a-plan", false),
+    ] {
+        assert_eq!(known.in_name(name), held, "{name}");
+    }
+}
+
+#[tokio::test]
 async fn a_masked_text_stays_as_it_is() {
     let jwt = "aaaaaaaaaa.bbbbbbbbbb.cccccccccc";
     // Parts of the mask itself, one that ends at its edge, and values that touch or cut a token.

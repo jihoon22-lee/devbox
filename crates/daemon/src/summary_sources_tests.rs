@@ -206,7 +206,15 @@ async fn a_branch_that_holds_a_stored_value_does_not_reach_the_note() {
     use crate::insert_note_tests::fixture;
     use devbox_agents::plan::{MAX_SLUG_BYTES, branch_for, slug, unique_slug};
     // Of the last two a branch name could hold nothing, or one letter.
-    let (_home, s) = fixture(&["Owned_Value!9", "hunter2", "비밀번호", "비밀 A!"]).await;
+    let values = [
+        "Owned_Value!9",
+        "key.4",
+        "Hunter2",
+        "Pass_12!",
+        "비밀번호",
+        "비밀 A!",
+    ];
+    let (_home, s) = fixture(&values).await;
     let made = |title: &str| branch_for(&slug(title, 0)).expect("branch");
     let crossing = "restart the test gateway with Owned_Value!9 now";
     let cut = slug(crossing, 0);
@@ -218,7 +226,10 @@ async fn a_branch_that_holds_a_stored_value_does_not_reach_the_note() {
     assert!(numbered.ends_with("-owned-va-2"), "{numbered}");
     let rows = [
         ("made", made("log in with Owned_Value!9 now")),
-        ("given", "agent/try-hunter2".into()),
+        ("given", "agent/try-key.4".into()),
+        ("short", made("log in with Hunter2 now")),
+        ("dashed", made("log in with Pass_12!")),
+        ("inside", made("the cHunter2x of bypass_12!")),
         ("cut", made(crossing)),
         ("numbered", branch_for(&numbered).expect("branch")),
         ("other", made("log in with another value")),
@@ -238,6 +249,9 @@ async fn a_branch_that_holds_a_stored_value_does_not_reach_the_note() {
     for (id, branch) in [
         ("made", "[REDACTED]"),
         ("given", "[REDACTED]"),
+        ("short", "[REDACTED]"),
+        ("dashed", "[REDACTED]"),
+        ("inside", "agent/the-chunter2x-of-bypass-12"),
         ("cut", "[REDACTED]"),
         ("numbered", "[REDACTED]"),
         ("other", "agent/log-in-with-another-value"),

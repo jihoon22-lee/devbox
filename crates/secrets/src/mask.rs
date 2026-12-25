@@ -15,6 +15,8 @@ use zeroize::Zeroizing;
 const MAX_VALUES: usize = 1024 * 1024;
 /// A shorter line or beginning of a value is too often an ordinary word.
 const MIN_PART: usize = 8;
+/// Most names hold the one to three letters that are left of some values.
+const MIN_WORD: usize = 4;
 /// What stands for the rest at the end of a text that was cut, as the title of a task is.
 pub const CUT: char = '…';
 const LINE_BREAKS: [char; 2] = ['\n', '\r'];
@@ -32,6 +34,8 @@ pub struct Known {
     values: Matcher,
     /// The values as a name made from a text has them: see `dashed`.
     names: Matcher,
+    /// Those shorter than `MIN_PART`, with a dash on both sides: only a whole part of a name counts.
+    words: Matcher,
 }
 
 impl SecretsService {
@@ -128,7 +132,10 @@ impl Known {
         let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
         let base = base.strip_suffix('-').unwrap_or(name);
         let cut = |end: &str| self.names.begun(end.as_bytes()).len() >= MIN_PART;
+        // Two dashes, so that no value goes on behind a `/`.
+        let words = format!("-{}-", name.replace('/', "--"));
         self.names.contains(name.as_bytes())
+            || self.words.contains(words.as_bytes())
             || cut(name)
             || cut(base)
             || !self.find(name).is_empty()
@@ -198,13 +205,18 @@ fn matchers(values: &[Zeroizing<Vec<u8>>]) -> Option<Known> {
             names.push(dashed(line));
         }
     }
-    // One letter is left of some values, and most names have it.
-    names.retain(|name| name.len() >= MIN_PART);
+    names.retain(|name| name.len() >= MIN_WORD);
+    let (names, words): (Vec<_>, Vec<_>) =
+        names.into_iter().partition(|name| name.len() >= MIN_PART);
+    let words = words
+        .iter()
+        .map(|word| Zeroizing::new(["-", word.as_str(), "-"].concat()));
     patterns.sort_unstable_by(|a, b| a.as_slice().cmp(b.as_slice()));
     patterns.dedup();
     Some(Known {
         values: Matcher::compile(&patterns)?,
         names: Matcher::compile(&names)?,
+        words: Matcher::compile(&words.collect::<Vec<_>>())?,
     })
 }
 
