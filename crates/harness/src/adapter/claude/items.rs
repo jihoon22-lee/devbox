@@ -483,10 +483,9 @@ impl Session {
         if name == "ExitPlanMode" {
             return self.plan_item(step, turn, &short_id(&id), key, &input);
         }
-        let Some(mut body) = body(&name, &input) else {
+        let Some(body) = body(&name, &input) else {
             return;
         };
-        delegate::pending(&self.0.open, &mut body);
         let key = self.new_key(key);
         self.0.items.push(OpenItem {
             key: key.clone(),
@@ -534,7 +533,8 @@ impl Session {
             if *input != hash(asked)
                 && let Some(mut body) = body(tool, asked)
             {
-                delegate::pending(&self.0.open, &mut body);
+                // A hook's changed input must not restore a rejected server.
+                delegate::unclaim(&self.0.open, &mut body);
                 **stored = kept(&body, again);
                 *input = hash(asked);
                 step.events.push(Event::Item(ItemUpdate {

@@ -1,4 +1,4 @@
-//! A tool_use precedes the request that identifies its MCP server.
+//! A tool_use can run without a permission request. Only conflicting metadata revokes ownership.
 use super::{Session, items::Held, wire};
 use crate::adapter::{Event, ItemUpdate, Open, Step};
 use crate::delegate::own_tool;
@@ -9,7 +9,7 @@ pub(super) fn mcp(name: &str) -> Option<(&str, &str)> {
 }
 
 /// Keep the full name visible, without claiming ownership from a name alone.
-pub(super) fn pending(open: &Open, body: &mut ChatItemBody) {
+pub(super) fn unclaim(open: &Open, body: &mut ChatItemBody) {
     if let ChatItemBody::Tool { server, name, .. } = body
         && own_tool(server.as_deref(), name, open).is_some()
         && let Some(prefix) = server.take()
@@ -49,26 +49,19 @@ impl Session {
         else {
             return false;
         };
-        if held.is_none() && tool == raw {
-            if !ours {
-                return false;
-            }
-            *held = Some(server.to_owned());
-            *tool = name.to_owned();
-        } else if held.as_deref() == Some(server) && tool == name {
-            if ours {
-                return true;
-            }
-            pending(&self.0.open, body);
-        } else {
+        if held.as_deref() != Some(server) || tool != name {
             return false;
         }
+        if ours {
+            return true;
+        }
+        unclaim(&self.0.open, body);
         step.events.push(Event::Item(ItemUpdate {
             key: item.key.clone(),
             turn: item.turn.clone(),
             open: true,
             body: (**body).clone(),
         }));
-        ours
+        false
     }
 }

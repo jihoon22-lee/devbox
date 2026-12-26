@@ -127,10 +127,10 @@ fn a_subagent_uses_the_same_server() {
     let input = json!({"target": "t1", "instruction": "hi"});
     let mut usage = uses("toolu_1_0", START, input.clone());
     usage["parent_tool_use_id"] = json!("inner");
-    let pending = drive.line(&usage);
-    assert!(pending.events.iter().any(|event| matches!(event,
-        Event::Item(ItemUpdate { body: ChatItemBody::Tool { server: None, name, .. }, .. })
-            if name == START
+    let initial = drive.line(&usage);
+    assert!(initial.events.iter().any(|event| matches!(event,
+        Event::Item(ItemUpdate { body: ChatItemBody::Tool { server, name, .. }, .. })
+            if own_tool(server.as_deref(), name, &open) == Some("start_child")
     )));
     let step = drive.line(&asks(
         "a",
@@ -138,10 +138,7 @@ fn a_subagent_uses_the_same_server() {
         input.clone(),
         json!({"agent_id": "inner", "tool_use_id":"toolu_1_0"}),
     ));
-    assert!(step.events.iter().any(|event| matches!(event,
-        Event::Item(ItemUpdate { body: ChatItemBody::Tool { server, name, .. }, .. })
-            if own_tool(server.as_deref(), name, &open) == Some("start_child")
-    )));
+    assert!(step.events.is_empty());
     assert_eq!(
         sent(&step),
         [responds(
@@ -168,6 +165,49 @@ fn delegation_is_told_as_it_is() {
     );
 }
 
+fn call_without_a_request(drive: &mut Drive, input: Value) -> String {
+    drive.line(&json!({"type":"system","subtype":"status","status":"requesting","session_id":ID}));
+    let initial = drive.line(&uses("use", START, input));
+    initial
+        .events
+        .iter()
+        .find_map(|event| match event {
+            Event::Item(ItemUpdate {
+                key,
+                body:
+                    ChatItemBody::Tool {
+                        server: Some(server),
+                        name,
+                        ..
+                    },
+                ..
+            }) if server == SERVER && name == "start_child" => Some(key.clone()),
+            _ => None,
+        })
+        .expect("the call has its server before any request")
+}
+
+#[test]
+fn a_call_without_a_request_keeps_its_server() {
+    let mut drive = Drive::opened(delegated());
+    let key = call_without_a_request(&mut drive, json!({"target":"t1","instruction":"hi"}));
+    let result = drive.line(&json!({"type":"user", "session_id":ID, "message":{
+        "role":"user", "content":[{"type":"tool_result","tool_use_id":"use","content":"done"}]
+    }}));
+    assert!(
+        result
+            .events
+            .iter()
+            .any(|e| matches!(e, Event::Closed {key: closed, ..} if closed == &key))
+    );
+    assert!(
+        !result
+            .events
+            .iter()
+            .any(|e| matches!(e, Event::Item(item) if item.key == key))
+    );
+}
+
 #[test]
 fn conflicting_mcp_identity_gets_a_card_and_no_ownership() {
     for metadata in [
@@ -179,11 +219,11 @@ fn conflicting_mcp_identity_gets_a_card_and_no_ownership() {
     ] {
         let open = delegated();
         let mut drive = Drive::opened(open.clone());
-        drive.line(
-            &json!({"type":"system","subtype":"status","status":"requesting","session_id":ID}),
-        );
-        let input = json!({"target":"t1","instruction":"hi"});
-        drive.line(&uses("use", START, input.clone()));
+        let mut input = json!({"target":"t1","instruction":"hi"});
+        let key = call_without_a_request(&mut drive, input.clone());
+        if metadata["source"] == "user" {
+            input["instruction"] = json!("changed");
+        }
         let line = asks(
             "id",
             START,
@@ -192,8 +232,8 @@ fn conflicting_mcp_identity_gets_a_card_and_no_ownership() {
         );
         let step = drive.line(&line);
         assert!(step.writes.is_empty());
-        let key = card(&step).about.expect("the call");
-        let update = drive
+        assert_eq!(card(&step).about.as_ref(), Some(&key));
+        let update = step
             .events
             .iter()
             .rev()
