@@ -286,6 +286,26 @@ fn every_tool_calls_its_own_server_alike() {
 }
 
 #[test]
+fn a_missing_server_leaves_the_conversation_open() {
+    let place = Place::new(Family::Synthetic);
+    let missing = place.home.path().join("missing");
+    let hook = Hook {
+        sent: Some(Box::new(move |line: &mut Value| {
+            if !line["open"].is_object() {
+                return false;
+            }
+            line["open"]["delegate"] = json!({"server":NAME,"program":missing,"arguments":[]});
+            true
+        })),
+        ..Hook::default()
+    };
+    let mut live = Live::hooked(&place, "f-1", None, hook);
+    live.opened();
+    assert_eq!(answers(&mut live, "call: ping {}"), ["결과: 없음"]);
+    assert_eq!(answers(&mut live, "hello"), ["echo: hello"]);
+}
+
+#[test]
 fn a_tool_that_was_given_no_server_has_no_tools() {
     for family in ALL {
         let place = Place::new(family);

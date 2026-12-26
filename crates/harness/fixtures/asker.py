@@ -40,15 +40,20 @@ def start(shape, argv, env=None, cwd=None):
         process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, **options)
         return process, process.stdin, process.stdout, process.stdin.close
     ours, theirs = socket.socketpair()
-    with theirs:
-        process = subprocess.Popen(argv, stdin=theirs, stdout=theirs, **options)
+    try:
+        with theirs:
+            process = subprocess.Popen(argv, stdin=theirs, stdout=theirs, **options)
+    except OSError:
+        ours.close()
+        raise
     return process, ours.makefile("wb"), ours.makefile("rb"), lambda: ours.shutdown(socket.SHUT_WR)
 
 
 class Server:
     """One started server. It is greeted beside the tool, which does not wait for it."""
 
-    def __init__(self, shape, command, arguments, env, cwd, codex):
+    def __init__(self, shape, command, arguments, env, cwd, codex, observe=None):
+        self.observe = observe
         argv = [command, *arguments]
         if shape == "child":
             argv = [sys.executable, os.path.realpath(__file__), "serve", *argv]
@@ -104,6 +109,8 @@ class Server:
                     number = message.get("id")
                     if type(number) is not int:
                         raise ValueError
+                    if self.observe and number > 2:
+                        self.observe(number, text_of(message))
                     with self.lock:
                         waiting = self.waiting.pop(number, None)
                     if waiting:
@@ -151,7 +158,7 @@ class Injected:
     def __init__(self, shape, codex=False):
         self.shape, self.codex, self.server = shape, codex, None
 
-    def take(self, servers, cwd=None, base=None):
+    def take(self, servers, cwd=None, base=None, observe=None):
         """`servers` is {name: {"command", "args", "env"}}, what the tool was just opened with: without ours it has
         none, also when it had one before. `base` are the only variables it hands on."""
         self.close()
@@ -159,7 +166,7 @@ class Injected:
             if name.startswith(OURS):
                 kept = os.environ if base is None else {key: os.environ[key] for key in base if key in os.environ}
                 env = {**kept, **(entry.get("env") or {})}
-                self.server = Server(self.shape, entry["command"], entry.get("args", []), env, cwd, self.codex)
+                self.server = Server(self.shape, entry["command"], entry.get("args", []), env, cwd, self.codex, observe)
 
     def names(self):
         server = self.server

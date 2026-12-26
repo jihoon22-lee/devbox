@@ -142,6 +142,12 @@ impl Chats {
         signal
     }
 
+    pub(crate) fn grant(&self, parent: &str, version: u32) {
+        if let Some(actor) = locked(&self.actors).get(parent) {
+            let _ = actor.send(ActorMessage::Grant(version));
+        }
+    }
+
     // A disconnected parent will pick up its answered rows when it attaches.
     pub(crate) fn tell(&self, parent: &str, calls: Vec<String>) {
         if calls.is_empty() {

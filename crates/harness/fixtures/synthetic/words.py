@@ -57,7 +57,17 @@ class Words:
         servers = {given["server"]: {"command": given["program"], "args": given["arguments"]}} if given else {}
         self.servers = servers
         if not (self.words or {}).get("late"):
-            self.asker.take(servers, cwd=self.folder)
+            self.start_server(servers)
+
+    def start_server(self, servers):
+        def observe(number, text):
+            self.record(json.dumps({"reply": number, "text": text}))
+
+        try:
+            self.asker.take(servers, cwd=self.folder, observe=observe if (self.words or {}).get("replies") else None)
+        except OSError:
+            self.servers = {}
+            self.record(json.dumps({"serverMissing": True}))
 
     def asked_word(self, turn, verb, rest):
         """A word of `asker.py`: its answer is the answer of the turn."""
@@ -68,9 +78,20 @@ class Words:
             self.write(json.dumps({"waitForTurn": turn}))
             if not self.listen(turn, done=lambda: self.seen_turn == turn):
                 return
+        gate = self.words.get("callsGate")
+        if verb == "calls" and gate:
+            with open(gate + ".ready", "w"):
+                pass
+            if not self.listen(turn, done=lambda: os.path.exists(gate)):
+                return
+        # A second test conversation can be given the same entry as the first.
+        other = self.words.get("otherServer")
+        if other and verb == "call" and not self.servers:
+            with open(other, encoding="utf-8") as entry:
+                self.start_server(json.load(entry))
         server = self.asker.server
         if verb != "shell" and self.servers and (not server or server.process.poll() is not None):
-            self.asker.take(self.servers, cwd=self.folder)
+            self.start_server(self.servers)
         work = asker.Work(self.asker, verb, rest, self.folder)
         if self.listen(turn, done=work.done.is_set):
             if verb == "call" and self.servers and self.words.get("items"):
@@ -285,7 +306,7 @@ class Words:
         """Tells of the commands that ended by themselves."""
         gate = self.words.get("late")
         if gate and self.servers and not self.asker.server and os.path.exists(gate):
-            self.asker.take(self.servers, cwd=self.folder)
+            self.start_server(self.servers)
         ended = [process for process, stay in self.stays.items() if stay["child"].poll() is not None]
         for process in ended:
             stay = self.stays.pop(process)

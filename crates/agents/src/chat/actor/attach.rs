@@ -172,6 +172,7 @@ impl Actor {
 
     /// Looks at the host of the stored generation and does what the table says.
     pub(super) async fn attach(&mut self, scopes: &Scopes) {
+        self.svc.at(crate::chat::fault::Fault::HostReattach).await;
         self.watch = None;
         let (chat, task) = match self.stored_chat().await {
             Ok((ReadChat::Found(chat), task)) => (*chat, task),
@@ -219,6 +220,23 @@ impl Actor {
             Then::GoOn => {
                 if let (Ok((client, hello)), Some(tool), Some(adapter)) = (connected, tool, loaded)
                 {
+                    // Only a grant read *before* this greeting may use its host cursor.
+                    if let Some(crate::delegation::calls::Grant::Waiting(v)) = chat.record.grant {
+                        let first = hello.next_seq;
+                        let saved = self
+                            .svc
+                            .chat_write(&self.id, generation, move |_, chat, _| {
+                                use crate::delegation::calls::Grant;
+                                if chat.record.grant == Some(Grant::Waiting(v)) {
+                                    chat.record.grant = Some(Grant::From(first));
+                                }
+                                Ok(())
+                            })
+                            .await;
+                        if !matches!(saved, Ok(ChatWrite::Done(()))) {
+                            return self.again();
+                        }
+                    }
                     self.go_on((client, process), &hello, chat, &task, tool, adapter)
                         .await;
                 }
@@ -377,10 +395,11 @@ impl Actor {
         let Some(link) = &mut self.link else {
             return;
         };
+        let child = link.child && !link.over;
         let held = link.replay.take().map(|replay| replay.held);
         self.send_writes(held.unwrap_or_default()).await;
         self.tell_calls(None).await;
-        if self.holds_back() {
+        if self.holds_back() || (child && self.link.is_some()) {
             self.commit(true).await;
         }
     }
@@ -390,9 +409,14 @@ impl Actor {
     /// the next greeting says what arrived, and the adapter is told of the rest.
     pub(super) async fn send_writes(&mut self, writes: Vec<Write>) {
         let writes = self.allowed(writes).await;
-        let Some(link) = &self.link else {
+        let Some(link) = &mut self.link else {
             return;
         };
+        if let Some(id) = link.parent_instruction.take()
+            && writes.iter().any(|w| link.instructions.contains(&w.id))
+        {
+            return self.write_parent(id, writes).await;
+        }
         let taken = writes.into_iter().all(|write| {
             let message = ToHost::Write { id: write.id };
             // One that is gone shows at the next read; the records come again.

@@ -170,7 +170,7 @@ async fn stopping_a_parent_reaches_every_child() {
         .conversation(crate::GetAgent { id: preparing })
         .await
         .expect("prepared");
-    assert_eq!(view.queue.items[0].state, InstructionState::Queued);
+    assert_eq!(view.queue.items[0].state, InstructionState::Refused);
     assert_eq!(f.svc.halt("idle").await.expect("rest"), Halted::Resting);
     assert_eq!(
         f.svc.halt("terminal").await.expect("terminal"),

@@ -220,7 +220,16 @@ impl Applying<'_, '_> {
             )?;
             self.stop_over()?;
         }
-        crate::delegation::calls::opened_turn(self.tx, &self.chat.id, self.chat.generation, &id)?;
+        if by == TurnBy::User {
+            crate::delegation::calls::opened_turn(self.tx, self.chat, &id)?;
+            self.chat.record.lost_turn = false;
+        } else if self.chat.record.awaiting_turn.is_some() {
+            crate::delegation::calls::end_turn(
+                self.tx,
+                self.chat,
+                crate::delegation::calls::Why::NoTurn,
+            )?;
+        }
         self.chat.record.child_answer = None;
         if !quiet {
             self.chat.record.last_child_turn = None;
@@ -435,6 +444,7 @@ impl Applying<'_, '_> {
             _ => false,
         };
         if !finished && comes && turn.is_none() {
+            self.chat.record.lost_turn = false;
             self.chat.record.awaiting_turn = Some(id.to_owned());
         }
         if let Some(stored) = stored {

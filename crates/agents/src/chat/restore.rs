@@ -188,19 +188,16 @@ impl AgentsService {
     /// Before the daemon serves requests: stops what waits to be sent and gives each
     /// conversation that may have a host its actor, without waiting for it.
     pub async fn restore_chats(self: &Arc<Self>) -> Result<()> {
-        let (reads, _) = self
-            .db
+        self.db
             .write(|tx| {
-                let reads = crate::delegation::calls::restore(tx)?;
+                crate::delegation::calls::restore(tx)?;
                 crate::delegation::seats::restore(tx)?;
-                Ok(reads)
+                Ok(())
             })
             .await
             .internal("settle delegation calls")?;
         self.chats.connect(self);
-        for from in reads {
-            self.background.spawn(self.clone().run_call(from));
-        }
+        // Open reads resume only after their host's replay.
         let tasks = self
             .db
             .read(|tx| store::list(tx, 0))

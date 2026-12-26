@@ -52,6 +52,7 @@ pub(crate) fn settled(tx: &Transaction<'_>, task: &AgentTask) -> rusqlite::Resul
 }
 
 fn mark(tx: &Transaction<'_>, child: &str, at_ms: i64) -> rusqlite::Result<bool> {
+    super::send::withhold(tx, None, Some(child))?;
     if !seats::busy(tx, child)? {
         return Ok(false);
     }

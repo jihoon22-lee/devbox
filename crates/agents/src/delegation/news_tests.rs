@@ -405,3 +405,39 @@ async fn a_quiet_compaction_preserves_the_answer() {
         Some((1, "first".to_owned()))
     );
 }
+
+#[tokio::test]
+async fn an_unreadable_reply_never_takes_news_or_blocks_its_neighbors() {
+    for receipt_first in [false, true] {
+        let f = family().await;
+        finish(&f, "b", "answer").await;
+        f.apply("p", vec![started("parent")]).await;
+        assert!(status(&f, "bad").await.contains("the answer"));
+        let good = status(&f, "good").await;
+        f.write("p", move |tx, chat, _| {
+            tx.execute("UPDATE agents_calls SET body='broken' WHERE call='bad'", [])?;
+            if !receipt_first {
+                let reply = calls::pending(tx, "p", 1, "bad")?.expect("settled");
+                assert!(reply.error && reply.text.contains("uncertain"));
+                assert!(reply.gave.is_none());
+                let body: String =
+                    tx.query_row("SELECT body FROM agents_calls WHERE call='bad'", [], |r| {
+                        r.get(0)
+                    })?;
+                assert!(body.contains("uncertain"));
+            }
+            calls::told(tx, chat, 1, "bad")?;
+            assert!(calls::pending(tx, "p", 1, "bad")?.is_none());
+            assert_eq!(
+                calls::pending(tx, "p", 1, "good")?.expect("other").text,
+                good
+            );
+            Ok(())
+        })
+        .await;
+        f.apply("p", vec![completed("parent")]).await;
+        assert_eq!(news(&f).await.len(), 1);
+        told(&f, "good").await;
+        assert!(news(&f).await.is_empty());
+    }
+}

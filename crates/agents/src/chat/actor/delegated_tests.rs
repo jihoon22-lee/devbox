@@ -321,3 +321,168 @@ async fn a_changed_file_that_prevents_opening_also_settles_the_send() {
     let reply = status(&f, "status").await;
     assert!(reply.contains("not sent") && reply.contains("settings"));
 }
+
+#[tokio::test]
+async fn a_replaying_child_does_not_buffer_a_parent_instruction() {
+    let f = child("default").await;
+    f.write("a", |_, chat, _| {
+        chat.record.process = ChatProcess::Off;
+        Ok(())
+    })
+    .await;
+    let opened = f.svc.gate.stop(Fault::ReopenStored);
+    assert_eq!(send(&f, "1").await, "Sent.");
+    opened.reached().await;
+    let id = f.row("a").await.record.direct.expect("parent instruction");
+    let (mut actor, mut commands) = recording(&f).await;
+    let link = actor.link.as_mut().expect("connected");
+    link.replay = Some(super::link::Replay {
+        next_seq: 4,
+        last_write: 0,
+        sent: 0,
+        held: vec![],
+    });
+    link.changes = vec![
+        event(Event::Opened {
+            conversation: "c".into(),
+            version: Some("2.1.357".into()),
+            replaced: false,
+        }),
+        reported("default"),
+    ];
+    actor
+        .transact::<()>(true, None)
+        .await
+        .expect("partial replay");
+    assert!(
+        commands.try_recv().is_err(),
+        "an Instruct was prepared during replay"
+    );
+    f.write("p", |tx, chat, _| {
+        crate::delegation::stop::stop_with_children(tx, chat, crate::service::now_ms())?;
+        Ok(())
+    })
+    .await;
+    actor.link.as_mut().expect("connected").reached.seq = 3;
+    actor.caught_up().await;
+    assert!(
+        commands.try_recv().is_err(),
+        "a stopped instruction was sent"
+    );
+    assert_eq!(f.instruction(&id).await.state, InstructionState::Refused);
+}
+
+#[tokio::test]
+async fn split_replay_waits_for_the_last_record_and_recovers_after_disconnect() {
+    use crate::chat::{
+        apply_fixture::{completed, record},
+        calls_tests,
+    };
+    use devbox_harness::{
+        delegate::Delegate,
+        wire::{AskerState, Entry},
+    };
+    for ending in ["cancel", "death", "turn", "survive"] {
+        let f = calls_tests::setup().await;
+        let (_, messages) = mpsc::unbounded_channel();
+        let mut actor = Actor::new(f.svc.clone(), "p".into(), messages);
+        let row = f.row("p").await;
+        let target = actor.target(1);
+        let _host = idle_tests::host(&target, true);
+        let (client, _) = HostClient::connect(&target, 0).await.expect("connected");
+        let open = Open {
+            generation: 1,
+            delegate: Some(Delegate {
+                server: "mine".into(),
+                program: "fixture".into(),
+                arguments: vec![],
+            }),
+            ..Default::default()
+        };
+        let mut link = Link::new(
+            (client, None),
+            &row,
+            1,
+            false,
+            adapter::tool(Family::Synthetic),
+            open.clone(),
+        );
+        link.replay = Some(super::link::Replay {
+            next_seq: 4,
+            last_write: 0,
+            sent: 0,
+            held: vec![],
+        });
+        actor.link = Some(Box::new(link));
+        f.write("p", move |_, chat, _| {
+            chat.record.open = Some(open);
+            chat.record.delegate = crate::delegation::settings::DelegateLink::On;
+            Ok(())
+        })
+        .await;
+        let link = actor.link.as_mut().expect("link");
+        link.changes.push(Change::Entry(record(
+            1,
+            Entry::Asked {
+                call: "one".into(),
+                name: "start_child".into(),
+            },
+            r#"{"target":"t1","instruction":"inspect"}"#,
+        )));
+        link.reached.seq = 1;
+        let dispatched = f.svc.gate.stop(Fault::CallsStored);
+        tokio::select! {
+            result=actor.transact::<()>(true,None)=>{result.expect("first batch");},
+            _=dispatched.reached()=>panic!("a worker started in a partial replay"),
+        }
+        dispatched.release();
+        // Drop all in-memory handoff state between the batches.
+        let mut link = actor.link.take().expect("connected");
+        let (_, messages) = mpsc::unbounded_channel();
+        let mut actor = Actor::new(f.svc.clone(), "p".into(), messages);
+        link.replay = Some(super::link::Replay {
+            next_seq: 4,
+            last_write: 0,
+            sent: 0,
+            held: vec![],
+        });
+        let turn = row.record.turn.expect("turn").id;
+        if ending == "cancel" || ending == "death" {
+            link.changes.push(Change::Entry(record(
+                2,
+                Entry::AskOver { call: "one".into() },
+                "",
+            )));
+        }
+        if ending == "death" {
+            link.changes.push(Change::Entry(record(
+                3,
+                Entry::Asker {
+                    state: AskerState::Left,
+                },
+                "",
+            )));
+        }
+        if ending == "turn" {
+            link.changes.push(completed(&turn));
+        }
+        let gate = f.svc.gate.stop(Fault::SeatHeld);
+        link.reached.seq = 3;
+        actor.link = Some(link);
+        actor.caught_up().await;
+        if ending == "survive" {
+            gate.reached().await;
+            gate.release();
+        } else {
+            f.write("p", |tx, _, _| {
+                assert!(
+                    !tx.prepare("SELECT 1 FROM agents_calls WHERE state='asked'")?
+                        .exists([])?
+                );
+                assert!(!tx.prepare("SELECT 1 FROM agents_children")?.exists([])?);
+                Ok(())
+            })
+            .await;
+        }
+    }
+}

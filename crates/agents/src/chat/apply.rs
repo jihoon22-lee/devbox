@@ -449,6 +449,14 @@ impl<'a, 't> Applying<'a, 't> {
                 }
             }
             Entry::Lost { .. } => {
+                if self.chat.record.awaiting_turn.is_some() && self.chat.record.turn.is_none() {
+                    self.chat.record.lost_turn = true;
+                    crate::delegation::calls::end_turn(
+                        self.tx,
+                        self.chat,
+                        crate::delegation::calls::Why::NoTurn,
+                    )?;
+                }
                 let turn = self.open_turn();
                 let code = NoticeCode::OutputLost;
                 self.notice(at_ms, turn, NoticeLevel::Warning, code, "")?;

@@ -82,7 +82,7 @@ pub struct TimelineItem {
     /// Of an open request only: names what is shown here. An answer gives it back as it is.
     pub shown: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[ts(as = "Option<bool>", optional)]
+    #[ts(optional = nullable, type = "true")]
     pub own: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
@@ -378,6 +378,8 @@ pub struct ChatRecord {
     pub started: bool,
     /// An accepted instruction whose turn is not open yet. It counts as being sent.
     pub awaiting_turn: Option<String>,
+    pub(crate) lost_turn: bool,
+    pub(crate) grant: Option<crate::delegation::calls::Grant>,
     /// What this generation is opened with, corrected by `Tool::recall`. The tool's arguments,
     /// variables and `Tool::open` all use this one.
     pub open: Option<Open>,

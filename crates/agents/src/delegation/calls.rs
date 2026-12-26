@@ -4,6 +4,7 @@ use super::{
     text,
 };
 use crate::chat::store::{self as chats, ChatRow, ReadChat};
+use crate::service::now_ms;
 use devbox_harness::delegate::Asked;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -58,19 +59,68 @@ pub(crate) fn pending(
 ) -> rusqlite::Result<Option<Reply>> {
     let sql = "SELECT body FROM agents_calls
                WHERE parent=?1 AND generation=?2 AND call=?3 AND state='answered'";
-    tx.query_row(sql, params![parent, generation, call], |row| {
-        let body: String = row.get(0)?;
-        serde_json::from_str(&body).map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+    let body = tx
+        .query_row(sql, params![parent, generation, call], |row| {
+            Ok(row
+                .get_ref(0)?
+                .as_bytes()
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Reply>(b).ok()))
         })
-    })
-    .optional()
+        .optional()?;
+    let Some(body) = body else { return Ok(None) };
+    if body.is_some() {
+        return Ok(body);
+    }
+    // Keep the key and digest. Neither a receipt nor a retry can now consume news.
+    let reply = Reply {
+        text: "The stored answer could not be read. The outcome is uncertain.".into(),
+        error: true,
+        gave: None,
+        status: None,
+    };
+    tx.execute("UPDATE agents_calls SET body=?4 WHERE parent=?1 AND generation=?2 AND call=?3 AND state='answered'",params![parent,generation,call,encode(&reply)?])?;
+    Ok(Some(reply))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Grant {
+    Waiting(u32),
+    From(u64),
+}
+
+pub(super) fn renew(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    version: u32,
+) -> rusqlite::Result<()> {
+    if chat
+        .record
+        .open
+        .as_ref()
+        .is_some_and(|o| o.delegate.is_some())
+    {
+        end_turn(tx, chat, Why::Off)?;
+        chat.record.grant = Some(Grant::Waiting(version));
+    }
+    chat.record.announce = true;
+    Ok(())
+}
+
+#[cfg(test)]
 pub(crate) fn asked(
     tx: &Transaction<'_>,
     parent: &ChatRow,
     asked: &Asked,
+) -> rusqlite::Result<AskedAs> {
+    asked_at(tx, parent, asked, 0)
+}
+
+pub(crate) fn asked_at(
+    tx: &Transaction<'_>,
+    parent: &ChatRow,
+    asked: &Asked,
+    seq: u64,
 ) -> rusqlite::Result<AskedAs> {
     let id = &parent.id;
     let generation = parent.generation;
@@ -98,7 +148,7 @@ pub(crate) fn asked(
     // Host numbers need not sort in receipt order (in particular, omp's).
     tx.execute(
         "INSERT INTO agents_calls(parent,generation,call,turn,hash,state,body)
-        SELECT ?1,?2,?3,?4,?5,'asked',json_object('name',?6,'arguments',?7,'serial',
+        SELECT ?1,?2,?3,?4,?5,'asked',json_object('name',?6,'arguments',?7,'turnUntil',?8,'serial',
           coalesce(max(json_extract(body,'$.serial')),0)+1)
         FROM agents_calls WHERE parent=?1 AND generation=?2 AND state='asked'",
         params![
@@ -108,7 +158,9 @@ pub(crate) fn asked(
             turn,
             hash,
             asked.name,
-            asked.arguments
+            asked.arguments,
+            turn.is_none()
+                .then(|| now_ms() + super::CONNECT.as_millis() as i64)
         ],
     )?;
     let from = Caller {
@@ -117,19 +169,33 @@ pub(crate) fn asked(
         call: call.clone(),
         turn: turn.cloned().unwrap_or_default(),
     };
-    let why = if parent.record.stopping.is_some() {
-        Why::Stopped
-    } else if turn.is_none() && parent.record.awaiting_turn.is_none() {
-        Why::NoTurn
-    } else if matches!(
+    let changes = matches!(
         asked.name.as_str(),
         "start_child" | "send_child" | "stop_child"
-    ) && !tx
-        .prepare_cached("SELECT 1 FROM agents_delegation WHERE parent=?1 AND enabled=1")?
-        .exists([id])?
+    );
+    let why = if parent.record.stopping.is_some() {
+        Why::Stopped
+    } else if turn.is_none() && (parent.record.awaiting_turn.is_none() || parent.record.lost_turn) {
+        Why::NoTurn
+    } else if changes
+        && !tx
+            .prepare_cached("SELECT 1 FROM agents_delegation WHERE parent=?1 AND enabled=1")?
+            .exists([id])?
     {
         // A call received while off cannot wait for the next grant.
         Why::Off
+    } else if changes
+        && parent.record.grant.is_some_and(|g| match g {
+            Grant::Waiting(_) => true,
+            Grant::From(first) => seq < first,
+        })
+    {
+        refuse(
+            tx,
+            &from,
+            "Delegation is not ready yet. Nothing was done. Try again.",
+        )?;
+        return Ok(AskedAs::Again(pending(tx, id, generation, call)?));
     } else {
         return Ok(AskedAs::New(from));
     };
@@ -139,10 +205,30 @@ pub(crate) fn asked(
 
 pub(crate) fn opened_turn(
     tx: &Transaction<'_>,
-    parent: &str,
-    generation: u32,
+    chat: &mut ChatRow,
     turn: &str,
 ) -> rusqlite::Result<()> {
+    let parent = &chat.id;
+    let generation = chat.generation;
+    let expired = tx
+        .prepare(
+            "SELECT call FROM agents_calls WHERE parent=?1 AND generation=?2
+        AND turn IS NULL AND state='asked' AND coalesce(json_extract(body,'$.turnUntil'),0)<=?3",
+        )?
+        .query_map(params![parent, generation, now_ms()], |r| {
+            r.get::<_, String>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for call in expired {
+        let from = Caller {
+            parent: parent.clone(),
+            generation,
+            call,
+            turn: String::new(),
+        };
+        refuse(tx, &from, text::NO_TURN)?;
+        chat.record.tells.push(from.call);
+    }
     tx.execute(
         "UPDATE agents_calls SET turn=?3 WHERE parent=?1 AND generation=?2
         AND turn IS NULL AND state='asked'",
@@ -153,13 +239,15 @@ pub(crate) fn opened_turn(
 
 pub(crate) enum Claim {
     Wait,
+    WaitTurn(std::time::Duration),
+    Expired,
     Done,
     Ready(Asked),
 }
 
 pub(crate) fn claim(tx: &Transaction<'_>, from: &mut Caller) -> rusqlite::Result<Claim> {
     let sql="SELECT turn,json_extract(body,'$.name'),json_extract(body,'$.arguments'),
-        json_extract(body,'$.serial') FROM agents_calls WHERE parent=?1 AND generation=?2 AND call=?3
+        json_extract(body,'$.serial'),coalesce(json_extract(body,'$.turnUntil'),0) FROM agents_calls WHERE parent=?1 AND generation=?2 AND call=?3
         AND state='asked' AND json_extract(body,'$.claimed') IS NULL
         AND json_extract(body,'$.deferred') IS NULL";
     let row = tx
@@ -169,14 +257,22 @@ pub(crate) fn claim(tx: &Transaction<'_>, from: &mut Caller) -> rusqlite::Result
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
             ))
         })
         .optional()?;
-    let Some((turn, name, arguments, serial)) = row else {
+    let Some((turn, name, arguments, serial, until)) = row else {
         return Ok(Claim::Done);
     };
     let Some(turn) = turn else {
-        return Ok(Claim::Wait);
+        let left = until.saturating_sub(now_ms());
+        if left <= 0 {
+            refuse(tx, from, text::NO_TURN)?;
+            return Ok(Claim::Expired);
+        }
+        return Ok(Claim::WaitTurn(
+            std::time::Duration::from_millis(left as u64).min(super::CONNECT),
+        ));
     };
     let before = "SELECT 1 FROM agents_calls WHERE parent=?1 AND generation=?2 AND state='asked'
         AND json_extract(body,'$.name') IN ('start_child','send_child','stop_child')

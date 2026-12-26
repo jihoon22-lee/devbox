@@ -25,7 +25,7 @@ use devbox_harness::{
     settings_hash,
 };
 use devbox_protocol::Fail;
-use rusqlite::Transaction;
+use rusqlite::{OptionalExtension, Transaction, params};
 use std::{path::Path, sync::Arc};
 use tokio::sync::oneshot;
 
@@ -404,6 +404,7 @@ impl Check {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum NotSent {
+    Stopped,
     Off,
     Target,
     Settings,
@@ -414,6 +415,7 @@ pub(crate) enum NotSent {
 impl NotSent {
     pub(super) fn reason(self) -> &'static str {
         match self {
+            Self::Stopped => "The instruction was not sent because work was stopped.",
             Self::Off => "The instruction was not sent because delegation is switched off.",
             Self::Target => {
                 "The instruction was not sent because the target is no longer available. Call list_targets."
@@ -440,6 +442,7 @@ pub(crate) fn not_sent(
 ) -> rusqlite::Result<()> {
     let at_ms = now_ms();
     let (reason, message) = match no {
+        No::Stopping => (NotSent::Stopped, "작업을 멈춰 지시를 보내지 않았습니다."),
         No::Off => (NotSent::Off, "작업 위임이 꺼져 지시를 보내지 않았습니다."),
         No::ChildSettings => {
             crate::chat::trust::stop_for_trust(chat, task, at_ms);
@@ -470,4 +473,72 @@ pub(crate) fn not_sent(
     chat.record.last_child_turn = None;
     chat.record.child_not_sent = Some(reason);
     chats::put_instruction(tx, chat, &row)
+}
+
+// A child can have only one direct parent instruction. Remember its identity
+// through re-enabling, halt delivery and a reconnect with an unwritten send.
+// A Sending row is not refused until the adapter confirms non-delivery.
+pub(super) fn withhold(
+    tx: &Transaction<'_>,
+    parent: Option<&str>,
+    child: Option<&str>,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "UPDATE agents_children AS c
+        SET body=json_set(c.body,'$.withheld',i.id,'$.stopped',?3)
+        FROM agents_instructions AS i
+        WHERE c.state='bound' AND json_valid(c.body)
+        AND (c.parent=?1 OR c.task=?2) AND i.chat=c.task
+        AND i.state IN ('queued','sending') AND json_valid(i.body)
+        AND json_extract(i.body,'$.byParent')=1",
+        params![parent, child, child.is_some()],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn withheld(
+    tx: &Transaction<'_>,
+    child: &str,
+    id: &str,
+) -> rusqlite::Result<Option<No>> {
+    tx.query_row(
+        "SELECT json_extract(body,'$.stopped') FROM agents_children WHERE task=?1 AND state='bound'
+        AND json_extract(body,'$.withheld')=?2",
+        params![child, id],
+        |r| {
+            Ok(if r.get::<_, bool>(0)? {
+                No::Stopping
+            } else {
+                No::Off
+            })
+        },
+    )
+    .optional()
+}
+
+pub(crate) fn settle_withheld(
+    tx: &Transaction<'_>,
+    chat: &mut ChatRow,
+    task: &mut AgentTask,
+) -> rusqlite::Result<()> {
+    if task.delegated_by.is_none() {
+        return Ok(());
+    }
+    let id = tx
+        .query_row(
+            "SELECT i.id FROM agents_children c JOIN agents_instructions i ON i.chat=c.task
+        WHERE c.task=?1 AND c.state='bound' AND i.state='queued' AND json_valid(c.body)
+        AND json_extract(c.body,'$.withheld')=i.id",
+            [&chat.id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?;
+    if let Some(id) = id
+        && let Some((_, row)) = chats::instruction(tx, &id)?
+        && row.stored.as_ref().is_some_and(|stored| stored.by_parent)
+        && let Some(no) = withheld(tx, &chat.id, &id)?
+    {
+        not_sent(tx, chat, task, row, no)?;
+    }
+    Ok(())
 }

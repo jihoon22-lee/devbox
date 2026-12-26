@@ -83,6 +83,7 @@ const OPEN_WAITING: Duration = Duration::from_secs(180);
 const END: Duration = Duration::from_secs(10);
 
 pub(crate) enum ActorMessage {
+    Grant(u32),
     Tell {
         call: String,
     },
@@ -338,6 +339,7 @@ impl Actor {
     // operation, and keep its future out of the actor loop's stack frame.
     fn for_message(&mut self, message: ActorMessage) -> futures::future::BoxFuture<'_, ()> {
         match message {
+            ActorMessage::Grant(version) => Box::pin(self.refresh_grant(version)),
             ActorMessage::Tell { call } => Box::pin(self.tell_calls(Some(call))),
             ActorMessage::Delegate { ask, reply } => Box::pin(self.ask_to_send(*ask, reply)),
             ActorMessage::Launch { reply, once, tool } => Box::pin(async move {

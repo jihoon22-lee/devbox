@@ -488,3 +488,52 @@ async fn shared_refusal_names_the_real_folder_and_trust_names_its_tool() {
     };
     assert_eq!(folder.as_deref(), dir.to_str());
 }
+
+#[tokio::test]
+async fn a_new_grant_must_hear_from_the_host_before_admitting_buffered_changes() {
+    use super::{calls, settings::DelegateLink};
+    use devbox_harness::{
+        adapter::Open,
+        delegate::{Asked, Delegate},
+    };
+    let (f, dir) = parent("wide").await;
+    let mut on = request(vec![choice(&dir, "claude", "default")]);
+    let grant = f.svc.set_delegation(on.clone()).await.expect("first grant");
+    f.write("p", |_, chat, _| {
+        chat.record.process = ChatProcess::On;
+        chat.record.turn = Some(turn());
+        chat.record.delegate = DelegateLink::On;
+        chat.record.open = Some(Open {
+            generation: 1,
+            delegate: Some(Delegate {
+                server: "mine".into(),
+                program: "fixture".into(),
+                arguments: vec![],
+            }),
+            ..Default::default()
+        });
+        Ok(())
+    })
+    .await;
+    let mut off = request(vec![]);
+    off.version = grant.version;
+    off.enabled = false;
+    on.version = f.svc.set_delegation(off).await.expect("off").version;
+    on.pairs[0].id = Some(grant.pairs[0].pair.id.clone());
+    f.svc.set_delegation(on).await.expect("new grant");
+    f.write("p", |tx, chat, _| {
+        for name in ["start_child", "send_child"] {
+            let asked = Asked {
+                call: name.into(),
+                name: name.into(),
+                arguments: "{}".into(),
+            };
+            let calls::AskedAs::Again(Some(r)) = calls::asked(tx, chat, &asked)? else {
+                panic!("admitted an old {name}")
+            };
+            assert!(r.error && r.text.contains("not ready"));
+        }
+        Ok(())
+    })
+    .await;
+}

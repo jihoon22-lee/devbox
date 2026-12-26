@@ -1,19 +1,59 @@
 //! A worker can outlive a connection. The database decides what can still go out.
 use super::Actor;
-use crate::{chat::asker::Action, delegation::calls};
+use crate::{
+    chat::asker::Action,
+    delegation::{calls, seats::Caller},
+};
 use devbox_harness::wire::ToHost;
-use rusqlite::params;
+use rusqlite::{Transaction, params};
+
+// Rebuild the handoff even when a previous connection was lost just
+// after committing the last batch. Claim checks the same conditions.
+fn unclaimed(tx: &Transaction<'_>, parent: &str, generation: u32) -> rusqlite::Result<Vec<Action>> {
+    let sql = "SELECT call,turn FROM agents_calls
+        WHERE parent=?1 AND generation=?2 AND state='asked'
+        AND json_extract(body,'$.claimed') IS NULL AND json_extract(body,'$.deferred') IS NULL";
+    tx.prepare(sql)?
+        .query_map(params![parent, generation], |r| {
+            Ok(Action::Run(Caller {
+                parent: parent.into(),
+                generation,
+                call: r.get(0)?,
+                turn: r.get::<_, Option<_>>(1)?.unwrap_or_default(),
+            }))
+        })?
+        .collect()
+}
 
 impl Actor {
+    // Reconnect the daemon to the same live host for its next sequence number.
+    pub(super) async fn refresh_grant(&mut self, version: u32) {
+        if self.link.is_none()
+            || self
+                .row()
+                .await
+                .is_ok_and(|(chat, _)| chat.record.grant != Some(calls::Grant::Waiting(version)))
+        {
+            return;
+        }
+        self.release().await;
+        self.attach(&crate::chat::restore::Scopes::NotAsked).await;
+    }
+
     pub(super) fn dispatch(&mut self, actions: Vec<Action>) -> bool {
-        let acted = !actions.is_empty();
+        let replay = self.link.as_ref().is_some_and(|link| link.replay.is_some());
+        let mut acted = false;
         for action in actions {
             match action {
+                Action::Run(_) if replay => {
+                    continue;
+                }
                 Action::Run(from) => {
                     self.svc.background.spawn(self.svc.clone().run_call(from));
                 }
                 Action::Refuse(call, text) => self.reply_call(call, true, text.as_bytes().to_vec()),
             }
+            acted = true;
         }
         acted
     }
@@ -40,11 +80,13 @@ impl Actor {
         }
         let generation = link.generation;
         let parent = self.id.clone();
-        let pending = self.svc.db.read(move |tx| {
+        let pending = self.svc.db.write(move |tx| {
+            let mut resume = Vec::new();
             let mut answers = Vec::new();
             let ids = if let Some(call) = call {
                 vec![call]
             } else {
+                resume = unclaimed(tx,&parent,generation)?;
                 tx.prepare("SELECT call FROM agents_calls WHERE parent=?1 AND generation=?2 AND state='answered'")?
                     .query_map(params![parent, generation], |r| r.get::<_,String>(0))?
                     .collect::<rusqlite::Result<Vec<_>>>()?
@@ -54,10 +96,11 @@ impl Actor {
                     answers.push((id, reply));
                 }
             }
-            Ok(answers)
+            Ok((answers, resume))
         }).await;
         match pending {
-            Ok(answers) => {
+            Ok(((answers, resume), _)) => {
+                self.dispatch(resume);
                 for (id, reply) in answers {
                     self.reply_call(id, reply.error, reply.text.into_bytes());
                 }

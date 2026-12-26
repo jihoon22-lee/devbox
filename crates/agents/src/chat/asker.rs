@@ -35,6 +35,8 @@ pub(super) fn reset(record: &mut ChatRecord) {
     set(record, DelegateLink::Off);
     record.opened_ms = None;
     record.delegate_again = false;
+    record.grant = None;
+    record.lost_turn = false;
 }
 
 pub(super) fn opening(record: &mut ChatRecord, attached: bool, way: DelegateWay) {
@@ -124,7 +126,7 @@ pub(super) fn entry(
                 name,
                 arguments,
             };
-            match calls::asked(tx, chat, &ask)? {
+            match calls::asked_at(tx, chat, &ask, received.seq)? {
                 AskedAs::New(from) => chat.record.dispatch.push(Action::Run(from)),
                 AskedAs::Again(Some(_)) => chat.record.tells.push(ask.call),
                 AskedAs::Again(None) => {}
@@ -319,5 +321,83 @@ mod tests {
         f.svc.remove_stale_askers().await;
         assert!(!socket.exists() && !file.exists());
         assert!(link.is_symlink() && regular.exists() && other.exists());
+    }
+}
+
+#[cfg(test)]
+mod lost_tests {
+    use crate::chat::{
+        apply::Change,
+        apply_fixture::{record, started},
+        calls_tests::{setup, start},
+    };
+    use crate::delegation::{calls, text};
+    use devbox_harness::wire::Entry;
+
+    #[tokio::test]
+    async fn losing_the_turn_start_does_not_lend_work_to_a_later_turn() {
+        let f = setup().await;
+        f.write("p", |_, chat, _| {
+            chat.record.turn = None;
+            chat.record.awaiting_turn = Some("accepted".into());
+            Ok(())
+        })
+        .await;
+        start(&f, "before").await;
+        f.apply(
+            "p",
+            vec![Change::Entry(record(3, Entry::Lost { from: 1, to: 2 }, ""))],
+        )
+        .await;
+        f.write("p", |tx, chat, _| {
+            let after = devbox_harness::delegate::Asked {
+                call: "after".into(),
+                name: "start_child".into(),
+                arguments: "{}".into(),
+            };
+            calls::asked(tx, chat, &after)?;
+            Ok(())
+        })
+        .await;
+        f.apply("p", vec![started("later")]).await;
+        f.write("p", |tx, _, _| {
+            for id in ["before", "after"] {
+                assert_eq!(
+                    calls::pending(tx, "p", 1, id)?.expect("refusal").text,
+                    text::NO_TURN
+                );
+            }
+            Ok(())
+        })
+        .await;
+    }
+    #[tokio::test]
+    async fn an_expired_turn_wait_survives_a_reconnect() {
+        let f = setup().await;
+        f.write("p", |_, chat, _| {
+            chat.record.turn = None;
+            chat.record.awaiting_turn = Some("unconfirmed".into());
+            Ok(())
+        })
+        .await;
+        let from = start(&f, "waiting").await;
+        f.write("p", |tx, _, _| {
+            tx.execute_batch("UPDATE agents_calls SET body=json_set(body,'$.turnUntil',1)")
+        })
+        .await;
+        tokio::time::timeout(std::time::Duration::from_secs(2), f.again().run_call(from))
+            .await
+            .expect("bounded wait");
+        f.apply("p", vec![started("later")]).await;
+        f.write("p", |tx, _, _| {
+            assert_eq!(
+                calls::pending(tx, "p", 1, "waiting")?
+                    .expect("refusal")
+                    .text,
+                text::NO_TURN
+            );
+            Ok(())
+        })
+        .await;
     }
 }

@@ -30,9 +30,15 @@ impl AgentsService {
             return Ok(None);
         };
         if stored.by_parent {
-            let allowed = match inspected {
-                Ok(check) => check.allowed(tx, chat, task)?,
-                Err(no) => Err(no),
+            if link.replay.is_some() {
+                return Ok(None);
+            }
+            let allowed = match crate::delegation::send::withheld(tx, &chat.id, &row.id)? {
+                Some(no) => Err(no),
+                None => match inspected {
+                    Ok(check) => check.allowed(tx, chat, task)?,
+                    Err(no) => Err(no),
+                },
             };
             if let Err(no) = allowed {
                 crate::delegation::send::not_sent(tx, chat, task, row, no)?;
@@ -55,6 +61,7 @@ impl AgentsService {
                 return Ok(None);
             }
         };
+        link.parent_instruction = stored.by_parent.then(|| row.id.clone());
         stored.sent_with = Some((chat.generation, settings::sent(&mut chat.record)));
         mark_sending(tx, chat, &mut row)?;
         Ok(Some(Command::Instruct {
@@ -94,5 +101,50 @@ impl Actor {
         };
         // Without an answer the write will hardly be stored either.
         read.is_ok_and(|(on, waits)| (on || link.changes.iter().any(opens)) && (sends || waits))
+    }
+}
+
+impl Actor {
+    /// Order the last check and the nonblocking host enqueue on the same
+    /// writer as a parent's stop or withdrawal. No file or socket I/O there.
+    pub(super) async fn write_parent(
+        &mut self,
+        id: String,
+        writes: Vec<devbox_harness::adapter::Write>,
+    ) {
+        use devbox_harness::wire::ToHost;
+        use std::cell::Cell;
+        let Some(link) = self.link.take() else {
+            return;
+        };
+        let child = self.id.clone();
+        self.svc.at(crate::chat::fault::Fault::ChildWrite).await;
+        let outcome = self
+            .svc
+            .db
+            .write_checked_with_commit(
+                move |tx| {
+                    if crate::delegation::send::withheld(tx, &child, &id)?.is_some()
+                        || crate::delegation::stop::pending(tx, &child)?
+                    {
+                        return Ok(Err(()));
+                    }
+                    Ok(Ok((link, Cell::new(false))))
+                },
+                move |(link, taken), _| {
+                    taken.set(writes.into_iter().all(|write| {
+                        link.client
+                            .send(ToHost::Write { id: write.id }, write.bytes)
+                            .is_ok()
+                    }));
+                },
+            )
+            .await;
+        match outcome {
+            Ok(Ok(((link, taken), _))) if taken.get() => self.link = Some(link),
+            // Let the greeting settle every missing write, even if only
+            // part of the batch could be queued before the host went away.
+            _ => self.again(),
+        }
     }
 }

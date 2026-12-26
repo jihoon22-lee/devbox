@@ -115,3 +115,67 @@ s.recv(128)"#;
     assert_eq!(children(&app, &id).await["used"], 1);
     assert_eq!(notices(&items(&app, &id).await, "askerRefused").len(), 3);
 }
+
+#[tokio::test]
+async fn a_free_socket_rejects_each_foreign_caller_with_normal_input() {
+    for who in ["other", "child", "shell"] {
+        let mut chat = configured();
+        let entry = chat.folder.join("entry.json");
+        let late = chat.folder.join("later");
+        chat.write_script(
+            json!([{"on":"words","sync":true,"child":true,"late":late,"otherServer":entry}]),
+        );
+        let (app, id) = open(&mut chat, "ready").await;
+        state(&app, &id, "idle").await;
+        fs::write(&entry,json!({"devbox_delegate_test":{"command":env!("CARGO_BIN_EXE_devbox"),"args":["agent-tools",socket(&chat,&id)]}}).to_string()).expect("server entry");
+        let used = usize::from(who == "child");
+        let caller = match who {
+            "other" => chat.start(&app, "ready").await,
+            "child" => {
+                fs::write(&late, "").expect("start legitimate server");
+                link(&app, &id, "on").await;
+                assert!(
+                    word(&app, &id, &begin("ready"))
+                        .await
+                        .contains("Started child-1")
+                );
+                let child = child(&app, &id, 1).await;
+                state(&app, &child, "idle").await;
+                calls(&chat, "told", 1).await;
+                let mut events = app.subscribe("agents.changed").await.expect("left");
+                kill(chat.processes("agent-tools"));
+                changed(&mut events, &id).await;
+                child
+            }
+            _ => id.clone(),
+        };
+        state(&app, &caller, "idle").await;
+        assert!(chat.processes("agent-tools").is_empty());
+        if who == "shell" {
+            let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"start_child","arguments":{"target":"t1","instruction":"never"}}});
+            let cmd = format!(
+                "shell: exec python3 -c {} {}",
+                devbox_core::sh_quote(&format!(
+                    "import socket, subprocess, sys\na,b=socket.socketpair()\np=subprocess.Popen(sys.argv[1:],stdin=b,stdout=b)\nb.close()\na.sendall(b'{request}\\n')\na.shutdown(socket.SHUT_WR)\nprint(a.recv(4096))\np.wait()"
+                )),
+                server(&chat, &id)
+            );
+            assert!(word(&app, &id, &cmd).await.contains("switched off"));
+        } else {
+            assert_eq!(word(&app, &caller, &begin("never")).await, "결과: 없음");
+        }
+        refused_by_host(&app, &id, 1).await;
+        assert_eq!(
+            chat.query("SELECT call FROM agents_calls").await.len(),
+            used
+        );
+        assert_eq!(children(&app, &id).await["used"], used);
+        fs::write(late, "").expect("legitimate server");
+        assert!(
+            word(&app, &id, "call: list_targets {}")
+                .await
+                .contains("startsLeft")
+        );
+        calls(&chat, "told", used + 1).await;
+    }
+}

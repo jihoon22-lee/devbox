@@ -204,6 +204,7 @@ async fn four_calls_and_a_cut_connection() {
         wire::Entry,
     };
     let mut chat = configured();
+    chat.write_script(json!([{"on":"words","child":true,"sync":true,"replies":true}]));
     let seat = Gate::new(&mut chat, "seat.bound");
     let ack = Gate::new(&mut chat, "calls.stored");
     let (app, id) = open(&mut chat, &starts(4)).await;
@@ -246,6 +247,7 @@ async fn four_calls_and_a_cut_connection() {
         "{results}"
     );
     calls(&chat, "told", 4).await;
+    check_replies(&chat, 2, "2 children are running");
     budget(&chat, &app, &id, 2).await;
     assert_eq!(
         chat.query("SELECT state FROM agents_children").await.len(),
@@ -257,6 +259,7 @@ async fn four_calls_and_a_cut_connection() {
 async fn a_daemon_killed_with_four_calls() {
     for (point, n) in [("seat.held", 0), ("seat.bound", 1)] {
         let mut chat = configured();
+        chat.write_script(json!([{"on":"words","child":true,"sync":true,"replies":true}]));
         let seat = Gate::new(&mut chat, point);
         chat.daemon
             .extra_env
@@ -282,6 +285,7 @@ async fn a_daemon_killed_with_four_calls() {
             "{results}"
         );
         calls(&chat, "told", 4).await;
+        check_replies(&chat, n, "Devbox was restarted");
         budget(&chat, &app, &id, n).await;
     }
 }
@@ -369,9 +373,12 @@ async fn a_screen_hears_of_the_connection() {
     assert_eq!(children(&app, &id).await["link"], "waiting");
     changed(&mut events, &id).await;
     assert_eq!(children(&app, &id).await["link"], "missing");
+    no_more_changes(&mut events, &chat, &app, &id).await;
+    let mut events = app.subscribe("agents.changed").await.expect("come");
     fs::write(gate, "").expect("launch server");
     changed(&mut events, &id).await;
     assert_eq!(children(&app, &id).await["link"], "on");
+    no_more_changes(&mut events, &chat, &app, &id).await;
     let other = chat.start(&app, "ready").await;
     state(&app, &other, "idle").await;
     let mut events = app
@@ -395,6 +402,7 @@ async fn a_screen_hears_of_the_connection() {
     })
     .await
     .expect("refusal announced");
+    no_more_changes(&mut events, &chat, &app, &id).await;
     assert_eq!(notices(&items(&app, &id).await, "askerRefused").len(), 1);
     assert_eq!(children(&app, &id).await["link"], "on");
 }
@@ -495,4 +503,49 @@ async fn delegation_logs_do_not_name_the_socket_or_the_work() {
     }
     assert!(!log.contains("private-fixture-instruction"));
     assert!(!log.contains("Started child-1"));
+}
+
+fn check_replies(chat: &Chat, started: usize, refusal: &str) {
+    let mut replies = chat
+        .received()
+        .into_iter()
+        .filter(|v| v["reply"].is_number())
+        .collect::<Vec<_>>();
+    replies.sort_by_key(|v| v["reply"].as_u64());
+    assert_eq!(replies.len(), 4, "{replies:?}");
+    for (i, reply) in replies.iter().enumerate() {
+        assert_eq!(reply["reply"], i + 3);
+        let wanted = if i < started {
+            format!("Started child-{} ", i + 1)
+        } else {
+            refusal.into()
+        };
+        assert!(
+            reply["text"].as_str().expect("reply").contains(&wanted),
+            "{reply}"
+        );
+    }
+}
+
+// After the transition's first event, count until an independent task
+// fences the subscription. No quiet interval can prove absence.
+async fn no_more_changes(events: &mut Subscription, chat: &Chat, app: &Client, id: &str) {
+    let marker = chat.start(app, "marker").await;
+    timeout(PATIENCE, async {
+        let mut count = 1;
+        loop {
+            let event = events.next_event().await.expect("event");
+            let task: Value = serde_json::from_str(&event.payload).expect("task");
+            if task["id"] == id {
+                count += 1;
+            }
+            if task["id"] == marker {
+                break;
+            }
+        }
+        assert_eq!(count, 1);
+    })
+    .await
+    .expect("marker");
+    state(app, &marker, "idle").await;
 }

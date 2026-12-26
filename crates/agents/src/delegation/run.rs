@@ -148,6 +148,13 @@ impl AgentsService {
             };
             failures = 0;
             match claim {
+                Claim::Expired => {
+                    self.chats.tell(&from.parent, vec![from.call.clone()]);
+                    return None;
+                }
+                Claim::WaitTurn(left) => {
+                    tokio::select! {_=tokio::time::sleep(left)=>{},_=notified=>{},_=self.stop.cancelled()=>return None}
+                }
                 Claim::Done => return None,
                 Claim::Ready(asked) => {
                     from.turn = turn;

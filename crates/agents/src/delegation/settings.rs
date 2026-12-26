@@ -121,11 +121,13 @@ pub(crate) fn new_line(tx: &Transaction<'_>, id: &str, stored: &Stored) -> rusql
 
 pub(crate) fn disable(tx: &Transaction<'_>, chat: &mut ChatRow) -> rusqlite::Result<()> {
     chat.record.announce |= switch_off(tx, &chat.id)?;
+    chat.record.grant = None;
     // Close the old grant's calls even if the same targets are enabled again.
     super::calls::end_turn(tx, chat, super::calls::Why::Off)
 }
 
 pub(super) fn switch_off(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result<bool> {
+    super::send::withhold(tx, Some(parent), None)?;
     let changed = tx.execute(
         "UPDATE agents_delegation SET enabled=0,version=version+1 WHERE parent=?1",
         [parent],
@@ -538,6 +540,7 @@ impl AgentsService {
                 if now.busy || now.reopen && !held {
                     return Err(AgentsError::TurnRunning {}.into());
                 }
+                let version = p.version.checked_add(1).ok_or(AgentsError::InvalidInput)?;
                 if let Some(Inspected {
                     folder,
                     step,
@@ -559,17 +562,20 @@ impl AgentsService {
                     } else {
                         new_line(tx, &chat.id, &stored).internal("create delegation")?;
                     }
-                    chat.record.announce = true;
+                    super::calls::renew(tx, chat, version).internal("renew delegation")?;
                 } else {
                     disable(tx, chat).internal("disable delegation")?;
                 }
-                Ok(now
-                    .reopen
-                    .then_some(p.version.checked_add(1).ok_or(AgentsError::InvalidInput)?))
+                Ok((now.reopen.then_some(version), chat.record.grant))
             })
             .await?;
         match written {
-            ChatWrite::Done(reopen) => Ok(reopen),
+            ChatWrite::Done((reopen, grant)) => {
+                if let Some(super::calls::Grant::Waiting(v)) = grant {
+                    self.chats.grant(&id, v);
+                }
+                Ok(reopen)
+            }
             ChatWrite::Unreadable => Err(AgentsError::ChatUnreadable {}.into()),
             ChatWrite::Over => {
                 let current = self.get(&id).await?;

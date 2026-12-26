@@ -122,6 +122,7 @@ fn write<T>(
         Ok(Err(error)) => return Ok(Err(Stop::Failed(error))),
         Err(_) => return Ok(Err(Stop::Panicked)),
     };
+    crate::delegation::send::settle_withheld(tx, &mut chat, &mut task)?;
     if before.record.turn.is_some() != chat.record.turn.is_some() {
         chat.record.announce |= news::pending(tx, id)?;
     }
