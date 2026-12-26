@@ -523,3 +523,16 @@ fn a_quoted_approval_row_does_not_refuse_a_followup() {
         },
     );
 }
+
+#[test]
+fn bare_plain_prompt_accepts_a_send() {
+    with_fake_tmux("idle_pane::bare_plain_prompt_accepts_a_send", || async {
+        let f = idle_showing("fixture\n---\n›\n  ? for shortcuts").await;
+        let sent = f.send().await;
+        assert_eq!(
+            sent.follow_ups[0].delivery,
+            Some(InstructionDelivery::Delivered)
+        );
+        f.close().await;
+    });
+}

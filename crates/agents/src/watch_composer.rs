@@ -165,7 +165,10 @@ pub(crate) fn codex_composer(capture: &str) -> Option<CodexComposer> {
         {
             return None;
         }
-        (rows[input].strip_prefix("› ")?, shows_prompt(capture))
+        (
+            rows[input].strip_prefix("› ").unwrap_or_default(),
+            shows_prompt(capture),
+        )
     };
     let leading = draft.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
     (!leading.starts_with(['!', '/', '@', '?'])).then(|| CodexComposer {

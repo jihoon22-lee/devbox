@@ -179,3 +179,17 @@ async fn ordinary_drafts_allow_quiet_completion_but_an_approval_still_waits() {
         assert!(watched.binding().await.codex_ready.is_some());
     }
 }
+
+#[tokio::test]
+async fn bare_plain_prompt_after_resume_still_requires_shortcuts() {
+    let mut watched = fixture::Watched::new(true, None).await;
+    let start = Instant::now();
+    for (capture, state) in [
+        ("›", AgentState::Running),
+        ("›\n  ? for shortcuts", AgentState::Idle),
+    ] {
+        watched.read(capture, start).await;
+        watched.read(capture, start + QUIET).await;
+        assert_eq!(watched.task().await.state, state);
+    }
+}

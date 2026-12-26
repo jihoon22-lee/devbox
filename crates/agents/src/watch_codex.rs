@@ -35,7 +35,10 @@ pub(crate) fn idle_after(capture: &str, sent: Option<&str>) -> bool {
 /// Its own text can quote the status verbatim (codex-0.167.0/resume-ready.txt).
 pub(crate) fn shows_prompt(capture: &str) -> bool {
     let rows = last_rows(capture);
-    let Some(input) = rows.iter().rposition(|row| row.starts_with("› ")) else {
+    let Some(input) = rows
+        .iter()
+        .rposition(|row| *row == "›" || row.starts_with("› "))
+    else {
         return false;
     };
     let footer = &rows[input + 1..];
