@@ -579,3 +579,22 @@ test.each(["drag", "list"])("anonymous %s never moves a replacement after refres
   expect(writes()).toHaveLength(0);
   expect(Object.values(useRowChanges.getState().changes)[0]).toMatchObject({ state: "unsure", value: "done" });
 });
+
+test("an override waits for a second press when the option was renamed", async () => {
+  wire.handlers["notes.row_update"] = () => {
+    throw new RpcError("notes.state_changed", { what: "value", current: null });
+  };
+  await show();
+  start();
+  fireEvent.pointerUp(window, at(300));
+  fields = [{ ...field, options: [{ value: "done", name: "취소" }] }];
+  fieldsRev = "two";
+  const answer = occupant(row("점검", null));
+  answer.definition.fieldsRev = fieldsRev;
+  wire.handlers["notes.row"] = () => answer;
+  fireEvent.click(await screen.findByText("‘완료’으로 바꾸기"));
+  await screen.findByText("‘취소’으로 바꾸기");
+  expect(writes()).toHaveLength(1);
+  fireEvent.click(screen.getByText("‘취소’으로 바꾸기"));
+  await waitFor(() => expect(writes()[1]).toMatchObject({ database: { fieldsRev }, change: { value: "done" } }));
+});

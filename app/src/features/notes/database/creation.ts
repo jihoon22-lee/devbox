@@ -31,6 +31,8 @@ export function collision(error: RpcError) {
   return error.detail as Taken;
 }
 
+type RowIntent = { key: string; name: string; id: string };
+
 /** Keep the exact check that belongs to a lost answer. Rechecking never repeats a write. */
 export function useCreation<T>(
   done: (result: T, here: () => boolean) => Promise<void> | void,
@@ -55,7 +57,7 @@ export function useCreation<T>(
   const alive = useRef(true);
   const sending = useRef(false);
   // The only ambiguous operation is the exact submission whose answer was lost.
-  const lost = useRef<string | undefined>(undefined);
+  const lost = useRef<RowIntent>(undefined);
   useLayoutEffect(() => {
     alive.current = true;
     return () => {
@@ -83,7 +85,7 @@ export function useCreation<T>(
       wait(false);
     }
   }
-  const run = async (send?: () => Promise<T>, verify = pending.current, intent?: () => string) => {
+  const run = async (send?: () => Promise<T>, verify = pending.current, intent?: () => RowIntent) => {
     if (closingDatabase() || !verify || sending.current || state !== "ready" || !!send === !!pending.current) return;
     const stayed = startedHere();
     const check = () => {
@@ -95,7 +97,13 @@ export function useCreation<T>(
     tell("");
     try {
       let result = send ? await once(client, send, check) : await checkOnce(client, check);
-      if (rowCreation && "refused" in result && intent && lost.current === intent() && collision(result.refused)) {
+      if (
+        rowCreation &&
+        "refused" in result &&
+        intent &&
+        lost.current?.key === intent().key &&
+        collision(result.refused)
+      ) {
         const previous = result;
         result = await checkOnce(client, check);
         if ("absent" in result) result = previous;

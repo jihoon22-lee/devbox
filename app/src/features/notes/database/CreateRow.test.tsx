@@ -35,7 +35,7 @@ afterEach(() => {
   useToasts.setState({ items: [] });
 });
 const openRow = vi.fn();
-async function show() {
+async function show(title = "점검") {
   render(
     <RpcProvider client={wire.client}>
       <DatabaseBlock path="ops.md" text={() => ""} onOpen={openRow} onSource={vi.fn()} />
@@ -46,7 +46,7 @@ async function show() {
   fireEvent.click(trigger);
   const dialog = within(await screen.findByRole("dialog", { name: "새 행" }));
   const input = dialog.getByRole("textbox", { name: "제목" });
-  fireEvent.change(input, { target: { value: "점검" } });
+  fireEvent.change(input, { target: { value: title } });
   const submit = dialog.getByRole("button", { name: "만들기" });
   await act(async () => {
     fireEvent.click(submit);
@@ -257,4 +257,28 @@ test("a changed title never inherits the check for an earlier lost answer", asyn
   expect(screen.getByRole("dialog")).toBeVisible();
   expect(useToasts.getState().items).toHaveLength(0);
   expect(wire.requests("notes.row")).toHaveLength(1);
+});
+
+test.each(["점검", "점검-2"])("normalizing the title keeps the lost request for %s", async (id) => {
+  const files = new Set<string>();
+  wire.handlers[method] = (request) => {
+    if (request.id === "점검" && id !== "점검") return taken();
+    if (files.has(String(request.id))) return fail("notes.id_taken", { path: made.path, free: "점검-3" });
+    files.add(String(request.id));
+    return fail("internal");
+  };
+  wire.handlers["notes.row"] = () => ({ ...answer(), row: { ...answer().row, id } });
+  const { input, submit } = await show("점검 ");
+  await screen.findByText(/이 요청으로 만들었는지/);
+  fireEvent.change(input, { target: { value: "점" } });
+  fireEvent.change(input, { target: { value: "점검" } });
+  await act(async () => {
+    fireEvent.click(submit);
+  });
+  expect([...files]).toEqual([id]);
+  expect(
+    writes()
+      .slice(-2)
+      .map((p) => p.id),
+  ).toEqual([id, id]);
 });

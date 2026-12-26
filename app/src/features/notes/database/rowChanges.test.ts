@@ -129,7 +129,11 @@ test("a changed value waits for explicit consent, including a null current value
   await changeValue(wire.client, known, refresh);
   expect(first()).toMatchObject({ state: "refused", current: null, value: "done", was: "doing" });
   wire.handlers["notes.row_update"] = () => updated;
-  wire.handlers["notes.row"] = () => read(null);
+  wire.handlers["notes.row"] = () => {
+    const same = read(null);
+    same.definition.fieldsRev = database.fieldsRev;
+    return same;
+  };
   await retryChange(wire.client, key(), refresh);
   expect(wire.requests("notes.row")).toEqual([{ at: { by: "id", database: "ops", id: "new" } }]);
   expect(writes()[1]).toMatchObject({ change: { was: null, value: "done" } });
@@ -344,6 +348,7 @@ test.each(["busy", "override", "changed body", "missing revision"])(
     if (scenario !== "missing revision") change.evidence.revision = wire.docs.write(note, document).hash;
     else wire.docs.files.clear();
     const unassigned = read(current);
+    if (scenario === "override") unassigned.definition.fieldsRev = database.fieldsRev;
     wire.handlers["notes.row"] = () => ({
       ...unassigned,
       row: { ...unassigned.row, id: null, rev: revOf(document).hash },

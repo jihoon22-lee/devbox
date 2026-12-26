@@ -60,7 +60,17 @@ export function ChangeNotes({
         const duplicate = lines.some(
           ([other, entry]) => other !== key && entry.title === item.title && entry.field.name === item.field.name,
         );
-        const detail = duplicate ? visible(item.path) + " · " + visible(item.field.key) : "";
+        const reused =
+          item.row &&
+          lines.some(
+            ([other, entry]) => other !== key && entry.path === item.path && entry.field.key === item.field.key,
+          );
+        const detail =
+          duplicate || reused
+            ? [item.path, item.field.key, ...(reused && item.row ? [item.row] : [])]
+                .map((part) => visible(part))
+                .join(" · ")
+            : "";
         const action = (label: string) => ({
           "aria-describedby": notice,
           "aria-label": detail ? label + " · " + detail : undefined,

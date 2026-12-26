@@ -285,4 +285,10 @@ test("same labels distinguish each notice and name the field and file", async ()
     const action = screen.getByRole("button", { name: new RegExp("버리기.*" + file + ".*data") });
     expect(action).toHaveAccessibleDescription(/bad/);
   }
+  act(() => useRowChanges.setState({ changes: { a: draft, b: { ...draft, row: "b" } } }));
+  for (const id of ["a", "b"]) {
+    for (const verb of ["버리기", "다시 고치기"]) {
+      expect(screen.getByRole("button", { name: verb + " · a.md · data · " + id })).toHaveAccessibleDescription(/bad/);
+    }
+  }
 });

@@ -391,9 +391,12 @@ async function run(
       change.database = { ...change.database, path: page.path, fieldsRev: definition.fieldsRev };
       if (!item.newId) {
         change.field = definition.fields.find((f) => f.key === field.key)!;
-        if (!matches({ ...change, value: was }, answer.row)) {
+        // A conflict button names a choice from the displayed definition.
+        // Show the new label and value before accepting an override under a new revision.
+        const changedMeaning = item.current !== undefined && item.database.fieldsRev !== definition.fieldsRev;
+        if (changedMeaning || !matches({ ...change, value: was }, answer.row)) {
           const cell = answer.row.cells[field.key];
-          if (change.row === null || cell?.issue) return unverified();
+          if ((!changedMeaning && change.row === null) || cell?.issue) return unverified();
           return refuse(
             key,
             change,
@@ -464,8 +467,13 @@ async function run(
   )
     return uncertain();
   if ("done" in result) await saved(key, change, result.done, reread);
-  else if ("refused" in result) refuse(key, change, result.refused);
-  else if ("unsure" in result) uncertain();
+  else if ("refused" in result) {
+    // If the definition changed between lookup and write, retain the override guard.
+    const error = result.refused;
+    if (error.code === "notes.state_changed" && (error.detail as { what?: string })?.what === "definition")
+      change.current = item.current;
+    refuse(key, change, error);
+  } else if ("unsure" in result) uncertain();
   else put(key, { ...change, state: "refused", text: "바꾸지 못했습니다." });
 }
 
@@ -527,6 +535,9 @@ export async function retryChange(client: RpcClient, key: string, reread: Reread
   const item = changes()[key];
   if (owners.size || !item || client.state !== "ready" || (item.state !== "refused" && item.state !== "unsure")) return;
   const { current, text, state, needsRead, ...change } = item;
-  if (current !== undefined) change.was = current;
+  if (current !== undefined) {
+    change.was = current;
+    change.current = current;
+  }
   await enqueue(client, key, change, reread, needsRead ? "read" : state === "unsure" ? "check" : "retry");
 }

@@ -56,7 +56,7 @@ export function CreateRow({ database, onClose, onMade, refresh }: RowActionProps
     const name = title.trim();
     let current = wanted;
     let conflict: Taken | undefined;
-    const intent = () => JSON.stringify([database.id, database.path, database.fieldsRev, name, current]);
+    const intent = () => ({ name, id: current, key: JSON.stringify([database.id, name, current]) });
     const check = async () => {
       const found = await lookup(
         action.client.call("notes.row", { at: { by: "id", database: database.id, id: current } }),
@@ -79,7 +79,7 @@ export function CreateRow({ database, onClose, onMade, refresh }: RowActionProps
           conflict = collision(error);
           if (!conflict || !validId(conflict.free)) throw error;
           // Only the first definitive refusal authorizes choosing a new ID automatically.
-          if (action.lost.current === intent()) throw error;
+          if (action.lost.current?.key === intent().key) throw error;
           current = conflict.free;
           conflict = undefined;
           setId(current);
@@ -127,9 +127,9 @@ export function CreateRow({ database, onClose, onMade, refresh }: RowActionProps
             readOnly={action.locked}
             onChange={(e) => {
               const text = e.target.value;
-              action.lost.current = undefined;
               write(text);
-              setId(creationId(text, "row"));
+              const checked = action.lost.current;
+              setId(checked?.name === text.trim() ? checked.id : creationId(text, "row"));
               offer(undefined);
               action.tell("");
             }}
