@@ -283,7 +283,18 @@ impl RuntimeService {
         claim: ScheduleClaim,
         stamp: String,
     ) -> Result<(), ScheduleFailure> {
-        self.record_schedule_result(claim, ScheduleOutcome::SkippedTrust, None, Some(stamp))
+        // A delayed write still settles this claim, but may only publish against
+        // the definition and consent in place when the rejection was observed.
+        let owner = RunOwner::of(claim.project_id.as_deref());
+        let id = claim.schedule_id.clone();
+        let rejection = self
+            .db
+            .read(move |tx| schedule_store::state(tx, &owner, &id))
+            .await
+            .ok()
+            .flatten()
+            .map(|expected| schedule_store::Rejection { stamp, expected });
+        self.record_schedule_result(claim, ScheduleOutcome::SkippedTrust, None, rejection)
             .await
     }
 
@@ -292,10 +303,10 @@ impl RuntimeService {
         claim: ScheduleClaim,
         outcome: ScheduleOutcome,
         run: Option<String>,
-        rejected_stamp: Option<String>,
+        rejection: Option<schedule_store::Rejection>,
     ) -> Result<(), ScheduleFailure> {
         let result = self
-            .persist_schedule_result(claim.clone(), outcome, run.clone(), rejected_stamp.clone())
+            .persist_schedule_result(claim.clone(), outcome, run.clone(), rejection.clone())
             .await;
         if result.is_err() {
             self.schedule_results.defer(
@@ -303,7 +314,7 @@ impl RuntimeService {
                 crate::schedule_results::ResultWrite::Claim {
                     outcome,
                     run,
-                    rejected_stamp,
+                    rejection,
                 },
             );
         }
@@ -315,7 +326,7 @@ impl RuntimeService {
         claim: ScheduleClaim,
         outcome: ScheduleOutcome,
         run: Option<String>,
-        rejected_stamp: Option<String>,
+        rejection: Option<schedule_store::Rejection>,
     ) -> Result<(), ScheduleFailure> {
         let event_claim = claim.clone();
         let event_run = run.clone();
@@ -326,8 +337,8 @@ impl RuntimeService {
                 move |tx| {
                     let (changed, mut alert) =
                         schedule_store::finish(tx, &claim, outcome, run.as_deref())?;
-                    if changed && let Some(stamp) = rejected_stamp {
-                        alert = schedule_store::mark_trust_notice(tx, &claim, &stamp)?;
+                    if changed && let Some(rejection) = rejection {
+                        alert = schedule_store::mark_trust_notice(tx, &claim, &rejection)?;
                     }
                     Ok(Ok::<_, RuntimeError>((changed, alert)))
                 },

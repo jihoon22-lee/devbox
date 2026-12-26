@@ -24,6 +24,8 @@ pub(crate) struct Retry {
     pub at: Instant,
     seconds: u64,
     pub startup: Option<i64>,
+    /// The outage continues until the project can be read and its cursor saved.
+    pub unread: bool,
 }
 
 impl Retry {
@@ -33,6 +35,7 @@ impl Retry {
             at: Instant::now() + Duration::from_secs(seconds),
             seconds,
             startup,
+            unread: previous.is_some_and(|retry| retry.unread),
         }
     }
     /// Nothing failed; the owner only has to be looked at once more.
@@ -41,33 +44,42 @@ impl Retry {
             at: Instant::now(),
             seconds: 0,
             startup,
+            unread: false,
         }
     }
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum Pending {
-    Occurrence(i64),
+    /// A clock correction may put a missed occurrence back in the future.
+    Occurrence(i64, Option<i64>),
     Retry(Retry),
-    /// The owner's definitions could not be read, and only a change can tell when they can.
-    /// The first successful read ends the outage.
-    Unread,
 }
 
 impl Pending {
+    pub fn unread(previous: Option<Retry>, cutoff: Option<i64>, now: i64) -> Self {
+        // The cutoff is exclusive. A deadline at the failed read itself was missed too.
+        let mut retry = Retry::after(previous, cutoff.max(Some(now.saturating_add(1))));
+        retry.unread = true;
+        Self::Retry(retry)
+    }
+
+    pub fn occurrence(at: i64, cutoff: Option<i64>) -> Self {
+        Self::Occurrence(at, cutoff.filter(|end| at < *end))
+    }
+
     pub fn ready(self, now: i64, instant: Instant) -> bool {
         match self {
-            Self::Occurrence(at) => at <= now,
+            Self::Occurrence(at, _) => at <= now,
             Self::Retry(retry) => retry.at <= instant,
-            Self::Unread => false,
         }
     }
     /// The startup boundary the next scan of the owner still has to use.
     pub fn startup(self, now: i64) -> Option<i64> {
         match self {
-            Self::Occurrence(_) => None,
+            Self::Occurrence(_, cutoff) => cutoff,
+            Self::Retry(retry) if retry.unread => retry.startup.max(Some(now)),
             Self::Retry(retry) => retry.startup,
-            Self::Unread => Some(now),
         }
     }
 }
@@ -81,11 +93,18 @@ pub(crate) struct Timers {
 }
 
 impl Timers {
-    /// Explicit scans ignore backoff but must remember an unreadable project.
+    /// An explicit check bypasses only the wait, never an outstanding cutoff.
     pub fn reset_for_tick(&mut self) {
         self.clock = None;
-        self.discovery = None;
-        self.owners.retain(|_, p| matches!(p, Pending::Unread));
+        let now = Instant::now();
+        if let Some(retry) = &mut self.discovery {
+            retry.at = now;
+        }
+        for pending in self.owners.values_mut() {
+            if let Pending::Retry(retry) = pending {
+                retry.at = now;
+            }
+        }
     }
 
     /// Whether Devbox stood still since the last scan. Then `now` is the startup boundary of
@@ -100,20 +119,18 @@ impl Timers {
         }
         for timer in self.owners.values_mut() {
             *timer = match *timer {
-                Pending::Occurrence(_) => Pending::Retry(Retry {
+                Pending::Occurrence(_, cutoff) => Pending::Retry(Retry {
                     at: instant,
-                    seconds: 0,
-                    startup: Some(now),
+                    ..Retry::at_once(cutoff.max(Some(now)))
                 }),
                 Pending::Retry(retry) => Pending::Retry(Retry {
-                    startup: Some(now),
+                    startup: retry.startup.max(Some(now)),
                     ..retry
                 }),
-                Pending::Unread => Pending::Unread,
             };
         }
         if let Some(retry) = &mut self.discovery {
-            retry.startup = Some(now);
+            retry.startup = retry.startup.max(Some(now));
         }
         true
     }
@@ -123,12 +140,11 @@ impl Timers {
         let deadline = self
             .owners
             .values()
-            .filter_map(|item| match item {
-                Pending::Occurrence(at) => {
-                    Some(instant + Duration::from_millis(at.saturating_sub(now).max(0) as u64))
+            .map(|item| match item {
+                Pending::Occurrence(at, _) => {
+                    instant + Duration::from_millis(at.saturating_sub(now).max(0) as u64)
                 }
-                Pending::Retry(retry) => Some(retry.at),
-                Pending::Unread => None,
+                Pending::Retry(retry) => retry.at,
             })
             .chain(self.discovery.map(|retry| retry.at))
             .min();

@@ -530,3 +530,6 @@ async fn a_claim_is_on_the_disk_before_anything_starts() {
 
 #[path = "schedule_result_tests.rs"]
 mod results;
+
+#[path = "schedule_outage_tests.rs"]
+mod outage;

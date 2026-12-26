@@ -105,8 +105,8 @@ impl Scheduler {
             .owners
             .values()
             .filter_map(|timer| match timer {
-                Pending::Occurrence(at) => Some(*at),
-                Pending::Retry(_) | Pending::Unread => None,
+                Pending::Occurrence(at, _) => Some(*at),
+                Pending::Retry(_) => None,
             })
             .min())
     }
@@ -146,7 +146,7 @@ impl Scheduler {
                     if retry.at > instant {
                         return batch.result();
                     }
-                    startup = retry.startup;
+                    startup = startup.max(retry.startup);
                 }
                 let projects = match self.service.projects.list(ListProjects {}).await {
                     Ok(list) => list.items,
@@ -222,7 +222,7 @@ impl Scheduler {
                     state.approval_stamp.unwrap_or_default(),
                 ),
                 // Never authorize cached definitions.
-                Err(Fail::Domain(_)) => return Ok(Some(Pending::Unread)),
+                Err(Fail::Domain(_)) => return Ok(Some(Pending::unread(retry, startup, now))),
                 Err(error) => return Err(project_error(error).into()),
             },
             None => (Vec::new(), TrustPreviewStatus::NotRequired, String::new()),
@@ -230,7 +230,7 @@ impl Scheduler {
         let (local, _) = self.service.local(owner).await?;
         let merged = match merge(file, local) {
             Ok(merged) => merged,
-            Err(_) => return Ok(Some(Pending::Unread)),
+            Err(_) => return Ok(Some(Pending::unread(retry, startup, now))),
         };
         let stored = owner.clone();
         let known = self
@@ -459,7 +459,7 @@ impl Scheduler {
                 earliest = Some(earliest.map_or(next, |prior: i64| prior.min(next)));
             }
         }
-        Ok(earliest.map(Pending::Occurrence))
+        Ok(earliest.map(|at| Pending::occurrence(at, startup)))
     }
     pub(crate) async fn stop(&self) {
         let mut workers = self.workers.lock().await;

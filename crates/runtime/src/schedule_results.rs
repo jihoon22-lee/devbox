@@ -11,7 +11,7 @@ pub(crate) enum ResultWrite {
     Claim {
         outcome: ScheduleOutcome,
         run: Option<String>,
-        rejected_stamp: Option<String>,
+        rejection: Option<crate::schedule_store::Rejection>,
     },
     // Keep no command or environment. Reload the rest under the run lock.
     Ended(Box<Run>, ScheduleOutcome),
@@ -63,13 +63,13 @@ impl RuntimeService {
                 ResultWrite::Claim {
                     outcome,
                     run,
-                    rejected_stamp,
+                    rejection,
                 } => self
                     .persist_schedule_result(
                         claim.clone(),
                         *outcome,
                         run.clone(),
-                        rejected_stamp.clone(),
+                        rejection.clone(),
                     )
                     .await
                     .is_ok(),

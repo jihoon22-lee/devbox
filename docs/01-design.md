@@ -347,7 +347,8 @@ set -sq extended-keys-format csi-u
 | `devbox.db` | 프로젝트·에이전트 작업과 대화·실행 기록·예약·웹훅 규칙·활동·설정 중 DB 항목·암호화한 비밀 | 마이그레이션 전 `VACUUM INTO backups/devbox-pre-<버전>.db` 1개 보관 |
 | `index.db` | 노트·지난 대화 FTS5, 파일 이름·API 기록 색인 | 백업·마이그레이션 없음. 도메인(`notes`·`search`·`api`·`history`)마다 버전을 두고, 버전이 바뀐 도메인의 테이블만 지우고 다시 만든다(`IndexDb::ensure_domain`, S2 Task 15b) |
 | `agents/<작업 ID>/images/<그림 ID>` | 지시에 넣은 그림 사본. 폴더 0700, 파일 0600 | DB 백업에 들어가지 않는다. 기록을 지울 때 작업별 폴더도 지운다 |
-| `runs/`, `api-history/`, `webhooks/` | 실행 로그, API·웹훅 본문 파일 | 보관 기한(기본 30일)으로 정리 |
+| `runs/` | 실행 로그·종료 기록 | 로그마다 64 MiB에 이르면 오래된 내용부터 덜어 낸다. 끝난 실행의 DB 행과 파일은 기간이 지나도 지우지 않는다. |
+| `api-history/`, `webhooks/` | API·웹훅 본문 파일 | 보관 기한(기본 30일)으로 정리 |
 
 - `rusqlite`(bundled), WAL. DB 파일마다 쓰기 전용 연결 1개(전용 스레드) + 읽기 연결 풀.
 - 마이그레이션 버전은 도메인별로 둔다(`schema_versions(domain, version)`). 여러 worktree에서 병렬로 개발해도 번호가 충돌하지 않는다. 백업 소유 receipt는 전체 `(domain, version)` 묶음을 기록하여 같은 앱 버전의 새 묶음은 새 snapshot을 만들고, 부분 실패한 같은 묶음의 재시도는 원본을 보존한다. 새 snapshot·receipt를 동기화한 뒤 게시하고 이전 소유 백업만 정리한다.

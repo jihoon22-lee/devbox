@@ -131,11 +131,12 @@ impl Scheduler {
         for owner in owners {
             let waited = timers.owners.get(&owner).copied();
             let previous = match waited {
-                Some(Pending::Retry(retry)) if retry.at > instant => continue,
+                // A watcher event can reveal a repair before the next probe.
+                Some(Pending::Retry(retry)) if !retry.unread && retry.at > instant => continue,
                 Some(Pending::Retry(retry)) => Some(retry),
                 _ => None,
             };
-            let cutoff = waited.and_then(|p| p.startup(now)).or(startup);
+            let cutoff = waited.and_then(|p| p.startup(now)).max(startup);
             if !batch.writer_busy {
                 let mut due = Vec::new();
                 let result = {
