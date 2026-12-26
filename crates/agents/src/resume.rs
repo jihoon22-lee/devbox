@@ -307,7 +307,7 @@ impl AgentsService {
             generation: scope_generation,
             port: task.port,
         };
-        crate::start::write_start_script(&script, &plan).internal("resume script")?;
+        let policy = crate::start::write_start_script(&script, &plan).internal("resume script")?;
         // Preserve the ended launch's evidence until its holder is gone. A
         // failed close must leave a subsequent resume able to identify it.
         if let Some(old) = &task.terminal_id {
@@ -464,6 +464,7 @@ impl AgentsService {
                 )));
             }
         };
+        policy.launched();
         let persisted = self
             .update(id, move |current| {
                 current.terminal_id = Some(session.id);

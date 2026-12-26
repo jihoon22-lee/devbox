@@ -70,9 +70,27 @@ fn policy_path(p: &StartPlan) -> String {
 
 // A handover policy already includes the user's settings. Neither form belongs in start.sh.
 // Only the tool gets the plugin. The version check gets the policy alone.
-pub(super) fn write_policy(p: &StartPlan) -> std::io::Result<()> {
+#[must_use]
+pub(crate) struct PolicyFile(Option<String>);
+
+impl PolicyFile {
+    // The script owns removal from this point on.
+    pub(crate) fn launched(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for PolicyFile {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+pub(super) fn write_policy(p: &StartPlan) -> std::io::Result<PolicyFile> {
     let Some(content) = policy(p) else {
-        return Ok(());
+        return Ok(PolicyFile(None));
     };
     let mut before = content.to_owned();
     let mut config = String::new();
@@ -89,18 +107,18 @@ pub(super) fn write_policy(p: &StartPlan) -> std::io::Result<()> {
             config = with_plugin(&before, &url).ok_or(std::io::ErrorKind::InvalidData)?;
         }
     }
-    crate::prepare::private_file(
-        Path::new(&policy_path(p)),
-        &format!("{before}\0{config}\0"),
-        false,
-    )
+    let path = policy_path(p);
+    crate::prepare::private_file(Path::new(&path), &format!("{before}\0{config}\0"), false)?;
+    Ok(PolicyFile(Some(path)))
 }
 
 pub(super) fn load_policy(p: &StartPlan) -> String {
     let path = sh_quote(&policy_path(p));
     format!(
-        r#"{{ IFS= read -r -d '' devbox_before && IFS= read -r -d '' devbox_policy; }} < {path} || exit 1
+        r#"{{ IFS= read -r -d '' devbox_before && IFS= read -r -d '' devbox_policy; }} < {path}
+read_status=$?
 /bin/rm -f -- {path}
+[ "$read_status" = 0 ] || exit 1
 "#
     )
 }

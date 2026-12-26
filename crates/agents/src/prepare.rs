@@ -335,7 +335,7 @@ impl AgentsService {
             session_id: task.session_id.clone(),
             use_scope: self.use_scope,
         };
-        crate::start::write_start_script(&script, &plan)
+        let policy = crate::start::write_start_script(&script, &plan)
             .map_err(|e| internal("agent start script", e))?;
         let env = vec![
             ("DEVBOX_BIN".into(), self.devbox_bin.clone()),
@@ -369,6 +369,7 @@ impl AgentsService {
         let error = match launched {
             Err(error) => internal("agent terminal", format!("{error:?}")),
             Ok(session) => {
+                policy.launched();
                 let key = task.id.clone();
                 let generation = launch_id.to_owned();
                 let hub = self.hub.clone();

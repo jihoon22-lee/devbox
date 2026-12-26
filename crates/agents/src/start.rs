@@ -43,7 +43,7 @@ pub struct StartPlan {
 pub(crate) fn write_start_script(
     script: &std::path::Path,
     plan: &StartPlan,
-) -> std::io::Result<()> {
+) -> std::io::Result<opencode::PolicyFile> {
     crate::prepare::private_file(script, &render_start_script(plan), true)?;
     opencode::write_policy(plan)
 }
