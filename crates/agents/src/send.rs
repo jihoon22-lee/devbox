@@ -377,6 +377,7 @@ impl AgentsService {
                             &reservation.instruction,
                             delivery,
                             untouched,
+                            now_ms(),
                         )
                     });
                     if codex.is_some()

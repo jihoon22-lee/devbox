@@ -532,6 +532,7 @@ impl AgentsService {
                                 candidate,
                                 from_launch,
                                 instruction,
+                                now_ms(),
                             ) else {
                                 return Ok(Err(None));
                             };

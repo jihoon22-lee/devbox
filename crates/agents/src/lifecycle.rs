@@ -29,6 +29,13 @@ impl AgentTask {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Switch {
+    Never,
+    ByClock { now_ms: i64 },
+    Proven { checked_ms: i64 },
+}
+
 impl Binding {
     /// Bound the persisted history just as the rollout read is bounded. Repeated lifecycle
     /// records for the last 64 handled turns cannot reopen them or replace newer input.
@@ -57,29 +64,56 @@ impl Binding {
         false
     }
 
-    /// Merge only fields the rollout owns into the binding read by the writer. The launch,
-    /// resources and readiness may have changed since the metadata read. A second read of
-    /// the same turn cannot erase its completion, even when its timestamp differs.
-    pub(crate) fn observe_turn(&self, seen: Binding, allow_switch: bool) -> Option<Self> {
-        if self.launch_ms != seen.launch_ms || self.launch_id != seen.launch_id {
+    pub(crate) fn accepts_turn(&self, seen: &Binding) -> bool {
+        self.launch_ms == seen.launch_ms
+            && self.launch_id == seen.launch_id
+            && !self.handled_turns.as_ref().is_some_and(|handled| {
+                handled
+                    .iter()
+                    .any(|(thread, turn)| seen.matches(thread, turn))
+            })
+    }
+
+    pub(crate) fn polled(&self, seen: Binding, now_ms: i64) -> Option<Self> {
+        if self.precedes_delivery(&seen, now_ms)
+            || self
+                .codex_send
+                .as_ref()
+                .is_some_and(|pending| pending.precedes_at(&seen, now_ms))
+        {
             return None;
         }
-        if self.handled_turns.as_ref().is_some_and(|handled| {
-            handled
-                .iter()
-                .any(|(thread, turn)| seen.matches(thread, turn))
-        }) {
+        self.observe_turn(seen, Switch::Never)
+    }
+
+    /// Merge only fields the rollout owns into the binding read by the writer.
+    /// A poll cannot move the task to another conversation.
+    pub(crate) fn observe_turn(&self, seen: Binding, switch: Switch) -> Option<Self> {
+        if !self.accepts_turn(&seen) {
             return None;
         }
-        let switched = self.thread_id.is_some() && self.thread_id != seen.thread_id;
-        if switched && (!allow_switch || self.turn_started_ms >= seen.turn_started_ms) {
-            return None;
-        }
+        let different = self.thread_id != seen.thread_id;
+        let switched = self.thread_id.is_some() && different;
+        let floor = match switch {
+            Switch::Never if switched => return None,
+            Switch::ByClock { now_ms }
+                if (switched && self.turn_started_ms >= seen.turn_started_ms)
+                    || (different
+                        && self.turn_started_ms.is_some()
+                        && seen.turn_started_ms > Some(now_ms)) =>
+            {
+                return None;
+            }
+            Switch::Proven { checked_ms } => Some(checked_ms),
+            _ => None,
+        };
         if self.thread_id == seen.thread_id
             && self.turn_id.is_some()
             && self.turn_id == seen.turn_id
         {
-            return Some(self.clone());
+            let mut next = self.clone();
+            next.turn_started_ms = next.turn_started_ms.max(floor);
+            return Some(next);
         }
         // Append order outranks the CLI clock only within one verified rollout.
         // Legacy rows without a file identity retain their timestamp and tie checks.
@@ -94,7 +128,8 @@ impl Binding {
             if same_file && let (Some(old), Some(new)) = (self.turn_offset, seen.turn_offset) {
                 new > old
             } else {
-                self.turn_started_ms.is_none()
+                floor.is_some()
+                    || self.turn_started_ms.is_none()
                     || seen.turn_started_ms > self.turn_started_ms
                     || (seen.turn_started_ms == self.turn_started_ms
                         && seen.turn_offset > self.turn_offset
@@ -109,7 +144,7 @@ impl Binding {
         next.rollout = seen.rollout;
         next.rollout_stamp = seen.rollout_stamp;
         next.turn_id = seen.turn_id;
-        next.turn_started_ms = seen.turn_started_ms;
+        next.turn_started_ms = seen.turn_started_ms.max(floor);
         next.turn_offset = seen.turn_offset;
         if next.turn_id.is_some() {
             next.handled_turns.get_or_insert_default();
@@ -287,15 +322,7 @@ impl AgentsService {
                     let mut stored = store::binding(tx, &id)?
                         .unwrap_or_else(|| Binding::new(current.created_ms));
                     stored.remember_legacy_turn(&current);
-                    if stored.precedes_delivery(&saved)
-                        || stored
-                            .codex_send
-                            .as_ref()
-                            .is_some_and(|pending| pending.precedes_send(&saved))
-                    {
-                        return Ok(Err(()));
-                    }
-                    let Some(saved) = stored.observe_turn(saved, false) else {
+                    let Some(saved) = stored.polled(saved, now_ms()) else {
                         return Ok(Err(()));
                     };
                     if stored == saved && current.session_id == saved.thread_id {

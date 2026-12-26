@@ -7,6 +7,13 @@ use devbox_core::{Db, Hub, HubReceiver, Instance, Migration, Paths, paths::Env};
 use devbox_protocol::Topic;
 use std::{fs, path::PathBuf};
 
+fn typed(turn: &str) -> &'static str {
+    match turn {
+        "new" | "fast" | "fresh" | "new-instruction" => "owned next instruction",
+        _ => "owned earlier input",
+    }
+}
+
 struct Home(PathBuf);
 impl Env for Home {
     fn var(&self, key: &str) -> Option<String> {

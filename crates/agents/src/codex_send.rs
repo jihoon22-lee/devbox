@@ -2,6 +2,7 @@
 //! for tmux, which can itself be waiting for the hook to return.
 use crate::{
     hooks::CodexCompletionCandidate,
+    lifecycle::Switch,
     model::{AgentTask, InstructionDelivery},
     service::{AgentsService, apply_event, now_ms},
     state::{AgentEvent, AgentState},
@@ -9,6 +10,10 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+
+#[path = "codex_evidence.rs"]
+mod evidence;
+use evidence::{Side, sent_since};
 
 type Turn = (String, String);
 
@@ -41,48 +46,17 @@ struct BoundFile {
     end: Option<u64>,
 }
 
-impl Ready {
-    fn precedes_send(&self, seen: &Binding) -> bool {
-        let Some(stamp) = seen.rollout_stamp.as_deref() else {
-            return false;
-        };
-        let bound = self
-            .file
-            .as_ref()
-            .filter(|b| seen.thread_id.as_ref() == Some(&b.thread) && stamp.file.matches(&b.file));
-        let Some(offset) = seen.turn_offset else {
-            return false;
-        };
-        if let Some(end) = bound.and_then(|b| b.end) {
-            return stamp.len >= end && offset < end;
-        }
-        // Later usage records change both clocks. A verified start at or beyond
-        // the saved end still belongs to the new turn even on a clock reversal.
-        if let Some(prior) = self.samples.includes_start(stamp, offset) {
-            return prior;
-        }
-        let now = now_ms();
-        let Some(modified) = stamp.modified_ms else {
-            return false;
-        };
-        if now < self.checked_ms || modified > now {
-            return false;
-        }
-        if modified < self.checked_ms {
-            // Restoring an mtime on an unfamiliar file still changes ctime.
-            // Renaming a previously known file back also changes ctime.
-            #[cfg(unix)]
-            if bound.is_none() && stamp.changed_ms >= self.checked_ms {
-                return false;
+impl Switch {
+    fn report(from_launch: bool, ready: Option<&Ready>, now_ms: i64) -> Self {
+        if !from_launch {
+            Self::Never
+        } else if let Some(ready) = ready {
+            Self::Proven {
+                checked_ms: ready.checked_ms,
             }
-            return true;
+        } else {
+            Self::ByClock { now_ms }
         }
-        // Outside the sample, the CLI time alone cannot retire a turn. Require
-        // an older file, its verified earlier start and a later usage record
-        // that can account for the new write. Ties stay eligible.
-        stamp.usage_after_start
-            && stamp.file.existed_before(self.checked_ms)
-            && seen.turn_started_ms.is_some_and(|at| at < self.checked_ms)
     }
 }
 
@@ -164,6 +138,36 @@ struct Held {
 }
 
 impl Held {
+    fn verified(
+        seen: Binding,
+        candidate: CodexCompletionCandidate,
+        from_launch: bool,
+        unproven: bool,
+        now_ms: i64,
+    ) -> Self {
+        // Retain no input text. Only a failed paste may need the bounded reply.
+        let written_ms = seen
+            .rollout_stamp
+            .as_ref()
+            .and_then(|s| s.modified_ms)
+            .filter(|&at| at <= now_ms);
+        Self {
+            thread: candidate.thread_id,
+            turn: candidate.turn_id,
+            started_ms: seen.turn_started_ms,
+            offset: seen.turn_offset,
+            rollout: seen.rollout,
+            stamp: seen.rollout_stamp,
+            from_launch,
+            unproven,
+            written_ms,
+            message: candidate
+                .message
+                .as_deref()
+                .map(crate::limits::attention_message),
+        }
+    }
+
     fn bind(&mut self, binding: &mut Binding) {
         binding.thread_id = Some(self.thread.clone());
         binding.turn_id = Some(self.turn.clone());
@@ -174,7 +178,10 @@ impl Held {
 }
 
 impl BeforeSend {
-    pub(crate) fn reserve(self, instruction: String) -> Box<PendingSend> {
+    pub(crate) fn reserve(mut self, instruction: String) -> Box<PendingSend> {
+        if let Some(ready) = &mut self.ready {
+            ready.instruction.clone_from(&instruction);
+        }
         Box::new(PendingSend {
             instruction,
             before: self.before,
@@ -185,7 +192,7 @@ impl BeforeSend {
 }
 
 impl PendingSend {
-    pub(crate) fn precedes_send(&self, seen: &Binding) -> bool {
+    fn known(&self, seen: &Binding) -> bool {
         self.before
             .as_ref()
             .is_some_and(|(thread, turn)| seen.matches(thread, turn))
@@ -193,10 +200,14 @@ impl PendingSend {
                 .held
                 .as_ref()
                 .is_some_and(|held| seen.matches(&held.thread, &held.turn))
+    }
+
+    pub(crate) fn precedes_at(&self, seen: &Binding, now_ms: i64) -> bool {
+        self.known(seen)
             || self
                 .ready
                 .as_ref()
-                .is_some_and(|ready| ready.precedes_send(seen))
+                .is_some_and(|r| r.precedes_at(seen, now_ms))
     }
 
     fn retire(self, binding: &mut Binding) {
@@ -249,10 +260,10 @@ impl Binding {
         true
     }
 
-    pub(crate) fn precedes_delivery(&self, seen: &Binding) -> bool {
+    pub(crate) fn precedes_delivery(&self, seen: &Binding, now_ms: i64) -> bool {
         self.codex_ready
             .as_ref()
-            .is_some_and(|ready| ready.precedes_send(seen))
+            .is_some_and(|ready| ready.precedes_at(seen, now_ms))
     }
 
     /// None rejects the report without a write. Some(false) stores only correlation state.
@@ -263,20 +274,25 @@ impl Binding {
         candidate: CodexCompletionCandidate,
         from_launch: bool,
         instruction: (usize, Option<String>),
+        now_ms: i64,
     ) -> Option<bool> {
         if !verified.matches(&candidate.thread_id, &candidate.turn_id)
             || candidate.cwd != task.workdir
+            || (!from_launch && self.thread_id.is_some() && self.thread_id != verified.thread_id)
         {
             return None;
         }
         self.remember_legacy_turn(task);
-        let previous = self.precedes_delivery(&verified);
-        let before_send = self
-            .codex_send
-            .as_ref()
-            .is_some_and(|p| p.precedes_send(&verified));
-        let next = self.observe_turn(verified, from_launch)?;
-        if previous {
+        if !self.accepts_turn(&verified) {
+            return None;
+        }
+
+        let judge = |ready: &Ready| {
+            let own = sent_since(task, &ready.instruction, candidate.last_input.as_deref());
+            ready.side(&verified, own, now_ms)
+        };
+        let earlier = self.codex_ready.as_deref().map(judge);
+        if earlier == Some(Side::Before) {
             self.remember_turn(&candidate.thread_id, &candidate.turn_id);
             return Some(false);
         }
@@ -284,36 +300,42 @@ impl Binding {
         // A shorter list is a rolled-back reservation. A replacement in the same slot
         // is a different instruction even when both reservations have the same timestamp.
         let newer = current.0 >= instruction.0 && current != instruction;
-        if let Some(pending) = &mut self.codex_send
-            && current.1.as_ref() == Some(&pending.instruction)
-            && (newer || before_send)
-        {
-            if pending.held.is_some() {
-                return None;
-            }
-            // Keep only the verified metadata needed to recheck the turn and the same
-            // bounded text the attention would hold. No payload, cwd or instruction text.
-            pending.held = Some(Held {
-                thread: candidate.thread_id,
-                turn: candidate.turn_id,
-                started_ms: next.turn_started_ms,
-                offset: next.turn_offset,
-                rollout: next.rollout,
-                stamp: next.rollout_stamp,
+        let mut pending = self
+            .codex_send
+            .as_deref_mut()
+            .filter(|p| current.1.as_ref() == Some(&p.instruction));
+        let before = newer || pending.as_deref().is_some_and(|p| p.known(&verified));
+        let ready = pending.as_deref_mut().and_then(|p| p.ready.as_deref_mut());
+        let side = if before {
+            Some(Side::Before)
+        } else {
+            ready.as_deref().map(judge).or(earlier)
+        };
+        let boundary = ready.or(self.codex_ready.as_deref_mut());
+        if matches!(side, Some(Side::Before | Side::Unknown)) {
+            let report = Held::verified(
+                verified,
+                candidate,
                 from_launch,
-                unproven: false,
-                written_ms: None,
-                message: candidate
-                    .message
-                    .as_deref()
-                    .map(crate::limits::attention_message),
-            });
+                earlier == Some(Side::Unknown),
+                now_ms,
+            );
+            let marked = side == Some(Side::Unknown)
+                && boundary.is_some_and(|r| r.keep_end(report.clone(), now_ms));
+            if let Some(p) = pending {
+                if p.held.is_some() {
+                    return marked.then_some(false);
+                }
+                if p.ready.is_some() || newer {
+                    p.held = Some(report);
+                    return Some(false);
+                }
+            }
+            self.remember_turn(&report.thread, &report.turn);
             return Some(false);
         }
-        if newer {
-            self.remember_turn(&candidate.thread_id, &candidate.turn_id);
-            return Some(false);
-        }
+        let switch = Switch::report(from_launch, boundary.as_deref(), now_ms);
+        let next = self.observe_turn(verified, switch)?;
         self.apply_report(
             task,
             next,
@@ -332,6 +354,7 @@ impl Binding {
         instruction: &str,
         delivery: Option<InstructionDelivery>,
         unchanged: bool,
+        now_ms: i64,
     ) -> Option<bool> {
         let mut pending = self.codex_send.take_if(|p| p.instruction == instruction)?;
         if delivery.is_some() {
@@ -344,10 +367,18 @@ impl Binding {
         let Some(mut held) = pending.held.filter(|_| unchanged) else {
             return Some(false);
         };
+        if held.unproven {
+            self.remember_turn(&held.thread, &held.turn);
+            if let Some(ready) = &mut self.codex_ready {
+                ready.keep_end(held, now_ms);
+            }
+            return Some(false);
+        }
         let mut seen = self.clone();
         held.bind(&mut seen);
         seen.turn_started_ms = held.started_ms;
-        let Some(next) = self.observe_turn(seen, held.from_launch) else {
+        let switch = Switch::report(held.from_launch, self.codex_ready.as_deref(), now_ms);
+        let Some(next) = self.observe_turn(seen, switch) else {
             return Some(false);
         };
         Some(self.apply_report(task, next, held.thread, held.turn, held.message))
@@ -431,3 +462,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "codex_order_matrix_tests.rs"]
+mod order_matrix;

@@ -43,7 +43,7 @@ impl Pane {
             source: HookSource::Codex,
             launch_id: self.binding.launch_id.clone(),
             payload: serde_json::json!({"type":"agent-turn-complete","thread-id":"primary",
-                "turn-id":turn,"cwd":self.idle.workdir,"last-assistant-message":turn})
+                "turn-id":turn,"cwd":self.idle.workdir,"last-assistant-message":turn,"input-messages":["owned prompt",typed(turn)]})
             .to_string(),
             code: None,
         }

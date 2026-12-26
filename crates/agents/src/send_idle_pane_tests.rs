@@ -42,6 +42,7 @@ pub(super) async fn idle_showing(shown: &str) -> Ended {
         turn_id: "owned-turn".into(),
         cwd: f.task().await.workdir,
         message: Some("Paused.".into()),
+        last_input: None,
     };
     f.svc
         .complete_codex(
@@ -483,6 +484,7 @@ fn legacy_codex_notice_survives_a_send_until_the_new_turn_begins() {
                 turn_id: "owned-turn".into(),
                 cwd: sent.workdir.clone(),
                 message: Some("late".into()),
+                last_input: None,
             };
             f.svc
                 .complete_codex(
