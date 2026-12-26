@@ -837,6 +837,7 @@ name = "devbox-core"
 version = "1.0.5"
 dependencies = [
  "devbox-protocol",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",
