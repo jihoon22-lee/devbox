@@ -222,7 +222,7 @@ impl Status {
         Ok(Some(result))
     }
 
-    async fn reply(self, svc: &AgentsService) -> Reply {
+    async fn reply(self, svc: &AgentsService, number: u32) -> Reply {
         let mut text = format!("{}: {}", self.name, self.state.label());
         let info = match self.state {
             ChildState::Waiting => {
@@ -268,15 +268,12 @@ impl Status {
             text,
             error: false,
             gave,
+            status: Some((number, self.state)),
         }
     }
 }
 
-pub(super) async fn status(
-    svc: &AgentsService,
-    from: &Caller,
-    n: u32,
-) -> Result<(Reply, ChildState), No> {
+pub(super) async fn status(svc: &AgentsService, from: &Caller, n: u32) -> Result<Reply, No> {
     let mut events = svc.hub.subscribe("agents.changed");
     let signal = svc.chats.call_signal(&from.parent);
     let until = Instant::now() + super::HOLD;
@@ -302,8 +299,9 @@ pub(super) async fn status(
             || status.last.as_deref() != Some(state.label())
             || Instant::now() >= until
         {
-            return Ok((status.reply(svc).await, state));
+            return Ok(status.reply(svc, n).await);
         }
+        svc.at(crate::chat::fault::Fault::StatusHolding).await;
         loop {
             tokio::select! {
                 _=svc.stop.cancelled()=>return Err(No::Stopping),

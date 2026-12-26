@@ -195,6 +195,7 @@ impl Actor {
     async fn open_for_stored(&mut self) -> Result<()> {
         let (chat, _) = self.row().await?;
         let ask = Ask {
+            delegated: None,
             act: Box::new(|_, _, _, _| Ok(None)),
             answer: Arc::new(|_, _| Ok(())),
             // It was answered: nobody is there to ask.

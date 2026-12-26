@@ -126,7 +126,7 @@ fn permission_error() -> Fail<AgentsError> {
     .into()
 }
 
-async fn identity(folder: &Path) -> Option<String> {
+pub(super) async fn identity(folder: &Path) -> Option<String> {
     let path = folder.to_owned();
     tokio::task::spawn_blocking(move || FolderId::of(&path).ok().map(|id| id.to_string()))
         .await

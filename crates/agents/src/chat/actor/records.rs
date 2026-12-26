@@ -11,7 +11,7 @@ use crate::{
         apply::{Change, apply_then},
         fault::Fault,
         idle::unrested,
-        model::{ChatProcess, InstructionState},
+        model::ChatProcess,
         procs::since_tool,
         queue::{Decided, decide},
         settings,
@@ -25,7 +25,7 @@ use crate::{
 };
 use devbox_core::log::place_only;
 use devbox_harness::{
-    adapter::{Command, Event, ProcessStep},
+    adapter::{Command, ProcessStep},
     client::Received,
     model::text::clean,
     wire::{Entry, ToHost},
@@ -52,6 +52,7 @@ pub(super) type Answered<T> =
 
 /// Something the app asks of a conversation.
 pub(crate) struct Ask<T> {
+    pub(in crate::chat) delegated: Option<crate::delegation::send::SendChild>,
     pub(in crate::chat) act: Box<Act>,
     /// Read again where something else is stored before it is sent.
     pub answer: Arc<Answered<T>>,
@@ -340,6 +341,10 @@ impl Actor {
         let svc = self.svc.clone();
         let id = self.id.clone();
         let runtime = tokio::runtime::Handle::current();
+        let inspected = match ask.as_ref().and_then(|ask| ask.delegated.as_ref()) {
+            Some(guard) => guard.inspect(&svc).await,
+            None => Ok(()),
+        };
         let stored = self
             .svc
             .chat_write(&self.id, generation, move |tx, chat, task| {
@@ -348,6 +353,11 @@ impl Actor {
                 let mut answer = None;
                 let mut went = Went::default();
                 if let Some(ask) = ask {
+                    if let Some(guard) = ask.delegated
+                        && let Err(error) = guard.check(tx, chat, task, inspected)
+                    {
+                        return Ok((link, Err(Fail::Domain(error)), None));
+                    }
                     match (ask.act)(tx, chat, task, linked) {
                         Ok(steer) => command = steer,
                         Err(Refusal::Domain(error)) => {
@@ -496,35 +506,6 @@ impl Actor {
         }
         self.tell_host(send).await;
         Ok(answer)
-    }
-
-    /// Whether the next write can give an open tool its first instruction. `sends`: it stores one.
-    async fn may_instruct(&mut self, link: &mut Link, sends: bool) -> bool {
-        if link.instructed || !link.takes_instructions() {
-            return false;
-        }
-        let id = self.id.clone();
-        let read = self
-            .svc
-            .db
-            .read(move |tx| {
-                let on = matches!(chats::read(tx, &id)?, ReadChat::Found(chat)
-                    if chat.record.process == ChatProcess::On);
-                let queued = |row: &chats::InstructionRow| row.state == InstructionState::Queued;
-                Ok((on, chats::unfinished(tx, &id)?.iter().any(queued)))
-            })
-            .await;
-        let opens = |change: &Change| {
-            matches!(
-                change,
-                Change::Event {
-                    event: Event::Opened { .. },
-                    ..
-                }
-            )
-        };
-        // Without an answer the write will hardly be stored either.
-        read.is_ok_and(|(on, waits)| (on || link.changes.iter().any(opens)) && (sends || waits))
     }
 
     /// What the stored write said to send, confirm and end.

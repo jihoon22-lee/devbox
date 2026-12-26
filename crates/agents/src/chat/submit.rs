@@ -295,10 +295,12 @@ impl Ask<QueuedInstruction> {
         features: ChatFeatures,
         paths: Paths,
         ended: bool,
-        guard: Option<crate::delegation::run::SendChild>,
+        guard: Option<crate::delegation::send::SendChild>,
     ) -> Self {
         let request = p.request_id.clone();
+        let by_parent = guard.is_some();
         Ask {
+            delegated: guard,
             sends: match p.how {
                 SubmitHow::Send => Sends::Now,
                 SubmitHow::Queue => Sends::Reserved,
@@ -312,8 +314,7 @@ impl Ask<QueuedInstruction> {
                 if ended && p.generation == chat.generation && same(tx, &p)?.is_none() {
                     return Err(AgentsError::TurnOver {}.into());
                 }
-                if let Some(guard) = guard {
-                    guard.check(tx, chat, task).map_err(Refusal::from)?;
+                if by_parent {
                     store_send(tx, chat, task, &p, features, &paths, Origin::Parent)
                 } else {
                     submit(tx, chat, task, &p, features, &paths, linked)
@@ -333,7 +334,7 @@ impl AgentsService {
         &self,
         request: SubmitInstruction,
         features: ChatFeatures,
-        guard: crate::delegation::run::SendChild,
+        guard: crate::delegation::send::SendChild,
     ) -> Result<QueuedInstruction> {
         limits::identity(&request.request_id)?;
         let id = request.id.clone();

@@ -10,6 +10,7 @@ pub(crate) mod result;
 pub(crate) mod run;
 pub(crate) mod seats;
 mod selection;
+pub(crate) mod send;
 pub(crate) mod settings;
 pub(crate) mod settings_hash;
 pub(crate) mod start;
@@ -130,4 +131,20 @@ pub enum RefusedWhy {
     Confirm { recheck: Recheck },
     Permission {},
     Shared { task: TaskRef },
+}
+
+#[cfg(test)]
+pub(crate) async fn selected(
+    f: &crate::chat::test_fixture::Fixture,
+    folder: &std::path::Path,
+    mode: &str,
+) -> store::StoredPair {
+    std::fs::create_dir_all(folder).expect("folder");
+    let choice = pairs_tests::choice(folder, "claude", mode);
+    let mut stored = f
+        .svc
+        .prepare_targets(&[choice], None, Rights::Edits, None, None)
+        .await
+        .expect("selection");
+    stored.pairs.remove(0)
 }

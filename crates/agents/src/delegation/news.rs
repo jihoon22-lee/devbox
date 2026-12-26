@@ -108,9 +108,13 @@ pub(super) fn visible(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result<Ve
 
 /// The receipt hook only knows the call key. Detect a change even when no
 /// other property of the parent's chat changed in that write.
-pub(crate) fn pending(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result<u64> {
-    tx.prepare_cached("SELECT count(*) FROM agents_news WHERE parent=?1 AND taken=0")?
-        .query_row([parent], |r| r.get(0))
+/// Changes to unread news and to held seats both affect the parent's screen.
+pub(crate) fn pending(tx: &Transaction<'_>, parent: &str) -> rusqlite::Result<(u64, u64)> {
+    tx.prepare_cached(
+        "SELECT (SELECT count(*) FROM agents_news WHERE parent=?1 AND taken=0),
+        (SELECT count(*) FROM agents_children WHERE parent=?1 AND state='held')",
+    )?
+    .query_row([parent], |r| Ok((r.get(0)?, r.get(1)?)))
 }
 
 pub(super) fn take(tx: &Transaction<'_>, parent: &str, id: i64) -> rusqlite::Result<()> {

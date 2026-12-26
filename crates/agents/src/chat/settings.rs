@@ -507,6 +507,7 @@ impl Ask<bool> {
         let version = p.version;
         let (SettingChange::Set { key, .. } | SettingChange::Cancel { key }) = p.change;
         Ask {
+            delegated: None,
             sends: Sends::Nothing,
             generation: p.generation,
             trust: None,

@@ -255,8 +255,8 @@ pub(super) use terminal_files::terminal_files;
 /// The daemon would open the tool by itself for an instruction and nobody has answered for its
 /// folder: the queue stops, also with nothing in it, until the user goes on. Told once. A stop with
 /// an earlier reason stays as it is and is not told of: what waits there did not go on anyway.
-/// The tool is off, so nothing in the same write changes the task's state and takes the alert away.
-pub(super) fn stop_for_trust(chat: &mut ChatRow, task: &mut AgentTask, at_ms: i64) {
+/// The write must leave the alert in place even for a live child refusing a delegated send.
+pub(crate) fn stop_for_trust(chat: &mut ChatRow, task: &mut AgentTask, at_ms: i64) {
     let before = chat.record.paused;
     stop(&mut chat.record, PauseReason::Trust);
     if chat.record.paused != before {
@@ -399,13 +399,35 @@ impl AgentsService {
         family: Family,
         command: &str,
     ) -> std::result::Result<Option<ChildCheck>, LaunchError> {
-        if chat.generation != 1 || task.delegated_by.is_none() {
+        if task.delegated_by.is_none() {
             return Ok(None);
         }
         let id = task.id.clone();
         let changed = || LaunchError::Refused {
             text: CHANGED_FOLDER.into(),
         };
+        // A later automatic reopening for a parent instruction still uses
+        // the bound confirmation. The user's own sends follow normal trust.
+        if chat.generation != 1 {
+            let Some(direct) = chat.record.direct.clone() else {
+                return Ok(None);
+            };
+            let child = id.clone();
+            let delegated = self
+                .db
+                .read(move |tx| {
+                    let (_, row) = chats::instruction(tx, &direct)?
+                        .filter(|(owner, _)| owner == &child)
+                        .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                    let stored = row.stored.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                    Ok(stored.by_parent)
+                })
+                .await
+                .map_err(|_| changed())?;
+            if !delegated {
+                return Ok(None);
+            }
+        }
         if !matches!(
             task.location,
             TaskLocation::Directory | TaskLocation::Worktree

@@ -121,10 +121,10 @@ fn write<T>(
         Ok(Err(error)) => return Ok(Err(Stop::Failed(error))),
         Err(_) => return Ok(Err(Stop::Panicked)),
     };
-    if pending > 0 {
+    if pending != (0, 0) {
         let hidden = |r: &ChatRecord| r.turn.is_some() || r.awaiting_turn.is_some();
-        chat.record.announce |=
-            hidden(&before.record) != hidden(&chat.record) || pending != news::pending(tx, id)?;
+        chat.record.announce |= (pending.0 > 0 && hidden(&before.record) != hidden(&chat.record))
+            || pending != news::pending(tx, id)?;
     }
     let mut reported = std::mem::take(&mut chat.record.new_child_news);
     if task.state != before_task.state || chat.generation != before.generation {

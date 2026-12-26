@@ -9,12 +9,14 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Reply {
     pub text: String,
     pub error: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gave: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<(u32, super::result::ChildState)>,
 }
 
 pub(crate) enum AskedAs {
@@ -147,7 +149,8 @@ pub(crate) enum Claim {
 pub(crate) fn claim(tx: &Transaction<'_>, from: &mut Caller) -> rusqlite::Result<Claim> {
     let sql="SELECT turn,json_extract(body,'$.name'),json_extract(body,'$.arguments'),
         json_extract(body,'$.serial') FROM agents_calls WHERE parent=?1 AND generation=?2 AND call=?3
-        AND state='asked' AND json_extract(body,'$.claimed') IS NULL";
+        AND state='asked' AND json_extract(body,'$.claimed') IS NULL
+        AND json_extract(body,'$.deferred') IS NULL";
     let row = tx
         .query_row(sql, params![from.parent, from.generation, from.call], |r| {
             Ok((
@@ -166,7 +169,7 @@ pub(crate) fn claim(tx: &Transaction<'_>, from: &mut Caller) -> rusqlite::Result
     };
     let before = "SELECT 1 FROM agents_calls WHERE parent=?1 AND generation=?2 AND state='asked'
         AND json_extract(body,'$.name') IN ('start_child','send_child','stop_child')
-        AND json_extract(body,'$.serial')<?3";
+        AND json_extract(body,'$.deferred') IS NULL AND json_extract(body,'$.serial')<?3";
     if matches!(name.as_str(), "start_child" | "stop_child" | "send_child")
         && tx
             .prepare(before)?
@@ -185,8 +188,44 @@ pub(crate) fn claim(tx: &Transaction<'_>, from: &mut Caller) -> rusqlite::Result
 }
 
 pub(crate) fn waiting(tx: &Transaction<'_>, from: &Caller) -> rusqlite::Result<bool> {
-    tx.prepare("SELECT 1 FROM agents_calls WHERE parent=?1 AND generation=?2 AND call=?3 AND state='asked'")?
-        .exists(params![from.parent,from.generation,from.call])
+    tx.prepare(
+        "SELECT 1 FROM agents_calls WHERE parent=?1 AND generation=?2 AND call=?3 AND state='asked'
+         AND json_extract(body,'$.deferred') IS NULL",
+    )?
+    .exists(params![from.parent, from.generation, from.call])
+}
+
+/// A failed claim has no effect to recover. A competing claimant, if any,
+/// owns both the effect and the answer.
+pub(super) fn fail_unclaimed(tx: &Transaction<'_>, from: &Caller) -> rusqlite::Result<bool> {
+    let free = tx
+        .prepare(
+            "SELECT 1 FROM agents_calls WHERE parent=?1 AND generation=?2
+        AND call=?3 AND state='asked' AND json_extract(body,'$.claimed') IS NULL
+        AND json_extract(body,'$.deferred') IS NULL",
+        )?
+        .exists(params![from.parent, from.generation, from.call])?;
+    if !free {
+        return Ok(false);
+    }
+    refuse(tx, from, text::NOT_STARTED)
+}
+
+/// An answer the database kept refusing must not block later writes. Keep
+/// the call key and arguments so startup can settle it from the effect.
+pub(super) fn defer(tx: &Transaction<'_>, from: &Caller, claimed: bool) -> rusqlite::Result<()> {
+    let changed = tx.execute(
+        "UPDATE agents_calls SET body=json_set(body,'$.deferred',1)
+         WHERE parent=?1 AND generation=?2 AND call=?3 AND state='asked'
+         AND (json_extract(body,'$.claimed') IS NOT NULL)=?4",
+        params![from.parent, from.generation, from.call, claimed],
+    )?;
+    if changed != 0 {
+        for number in held(tx, &from.parent, from.generation, Some(&from.call))? {
+            seats::give_back(tx, &from.parent, Some(number))?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn request_id(from: &Caller) -> String {
@@ -201,8 +240,13 @@ pub(crate) fn request_id(from: &Caller) -> String {
 pub(crate) fn answered(
     tx: &Transaction<'_>,
     from: &Caller,
-    reply: Reply,
+    mut reply: Reply,
 ) -> rusqlite::Result<bool> {
+    if reply.error {
+        reply
+            .text
+            .truncate(reply.text.floor_char_boundary(super::RESULT));
+    }
     Ok(tx.execute(
         "UPDATE agents_calls SET state='answered',body=?4
         WHERE parent=?1 AND generation=?2 AND call=?3 AND state='asked'",
@@ -218,6 +262,7 @@ pub(crate) fn answer(tx: &Transaction<'_>, from: &Caller, text: &str) -> rusqlit
             text: text.into(),
             error: false,
             gave: None,
+            status: None,
         },
     )
 }
@@ -230,6 +275,7 @@ fn refuse(tx: &Transaction<'_>, from: &Caller, text: &str) -> rusqlite::Result<b
             text: text.into(),
             error: true,
             gave: None,
+            status: None,
         },
     )
 }
@@ -270,10 +316,18 @@ pub(crate) fn told(
     generation: u32,
     call: &str,
 ) -> rusqlite::Result<()> {
-    if let Some(reply) = pending(tx, parent, generation, call)?
-        && let Some(id) = reply.gave
-    {
+    let Some(reply) = pending(tx, parent, generation, call)? else {
+        return Ok(());
+    };
+    if let Some(id) = reply.gave {
         super::news::take(tx, parent, id)?;
+    }
+    if let Some((number, state)) = reply.status {
+        tx.execute(
+            "UPDATE agents_children SET body=json_set(body,'$.told',?3)
+             WHERE parent=?1 AND number=?2 AND state<>'returned'",
+            params![parent, number, state.label()],
+        )?;
     }
     tx.execute(
         "UPDATE agents_calls SET state='told',body='{}'
@@ -283,7 +337,7 @@ pub(crate) fn told(
     Ok(())
 }
 
-fn effect(
+pub(super) fn effect(
     tx: &Transaction<'_>,
     from: &Caller,
     name: &str,
@@ -331,10 +385,11 @@ pub(crate) fn settle(
     let mut tells = vec![];
     let sql = "SELECT call,turn,coalesce(json_extract(body,'$.name'),''),
         coalesce(json_extract(body,'$.arguments'),'') FROM agents_calls
-        WHERE parent=?1 AND generation=?2 AND state='asked'";
+        WHERE parent=?1 AND generation=?2 AND state='asked'
+        AND (?3 OR json_extract(body,'$.deferred') IS NULL)";
     let rows = tx
         .prepare(sql)?
-        .query_map(params![parent, generation], |r| {
+        .query_map(params![parent, generation, why == Why::Restarted], |r| {
             let from = Caller {
                 parent: parent.into(),
                 generation,
@@ -346,7 +401,7 @@ pub(crate) fn settle(
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (from, name, arguments) in rows {
         if why == Why::Restarted && matches!(name.as_str(), "list_targets" | "child_status") {
-            tx.execute("UPDATE agents_calls SET body=json_remove(body,'$.claimed') WHERE parent=?1 AND generation=?2 AND call=?3",
+            tx.execute("UPDATE agents_calls SET body=json_remove(body,'$.claimed','$.deferred') WHERE parent=?1 AND generation=?2 AND call=?3",
                 params![parent,generation,from.call])?;
             continue;
         }

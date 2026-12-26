@@ -338,6 +338,7 @@ impl AgentsService {
 impl Ask<()> {
     pub(super) fn halt() -> Self {
         Ask {
+            delegated: None,
             sends: Sends::Nothing,
             // An internal stop follows the child across generations.
             generation: 0,
@@ -350,6 +351,7 @@ impl Ask<()> {
 
     pub(super) fn respond(p: RespondRequest) -> Self {
         Ask {
+            delegated: None,
             sends: Sends::Nothing,
             generation: p.generation,
             trust: None,
@@ -361,6 +363,7 @@ impl Ask<()> {
 
     pub(super) fn interrupt(p: InterruptChat) -> Self {
         Ask {
+            delegated: None,
             sends: Sends::Nothing,
             generation: p.generation,
             trust: None,

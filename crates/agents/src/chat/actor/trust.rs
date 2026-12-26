@@ -112,7 +112,26 @@ impl Actor {
             || Self::looks_first(ask.sends, &record);
         let mut changed = false;
         if opens || stopped {
-            let used = self.trusted(ask.trust.take(), false).await?;
+            // A delegated content check can reject files whose names still
+            // match an older answer. The child must ask the user again.
+            let ask_again = child && record.paused == Some(PauseReason::Trust);
+            let used = match self.trusted(ask.trust.take(), ask_again).await {
+                Ok(used) => used,
+                Err(error) => {
+                    if needs_answer(&error)
+                        && let Some(guard) = ask.delegated.take()
+                    {
+                        self.svc
+                            .chat_write(&self.id, ask.generation, move |tx, chat, task| {
+                                let changed = Err(crate::delegation::seats::No::ChildSettings);
+                                let _ = guard.check(tx, chat, task, changed);
+                                Ok(())
+                            })
+                            .await?;
+                    }
+                    return Err(error);
+                }
+            };
             changed = folder::changed(&record, &used);
             if changed {
                 let task = self.svc.get(&self.id).await?;

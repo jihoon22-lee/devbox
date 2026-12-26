@@ -42,6 +42,7 @@ pub(super) fn compact(
 impl Ask<()> {
     pub(super) fn compact(p: CompactChat) -> Self {
         Ask {
+            delegated: None,
             sends: Sends::Nothing,
             generation: p.generation,
             trust: None,

@@ -462,6 +462,7 @@ impl AgentsService {
 impl Ask<ChatQueue> {
     pub(super) fn change(mut p: ChangeQueue, features: ChatFeatures, paths: Paths) -> Self {
         Ask {
+            delegated: None,
             sends: match p.change {
                 QueueChange::Resume => Sends::Waiting,
                 QueueChange::Settle { .. } => Sends::Settled,

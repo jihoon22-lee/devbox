@@ -21,7 +21,7 @@ use std::path::Path;
 
 pub(crate) use Refusal as No;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Refusal {
     Off,
     Version,
@@ -117,7 +117,7 @@ pub(crate) fn may(tx: &Transaction<'_>, from: &Caller) -> rusqlite::Result<Resul
         || !tx
             .prepare(
                 "SELECT 1 FROM agents_calls WHERE parent=?1 AND generation=?2
-             AND call=?3 AND state='asked' AND turn=?4",
+             AND call=?3 AND state='asked' AND turn=?4 AND json_extract(body,'$.deferred') IS NULL",
             )?
             .exists(params![id, from.generation, from.call, from.turn])?
     {

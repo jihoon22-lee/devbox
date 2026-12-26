@@ -19,6 +19,7 @@ use std::sync::Arc;
 pub(crate) struct Started {
     pub number: u32,
     pub task: String,
+    pub reply: String,
 }
 
 pub(crate) fn framed(instruction: &str) -> std::result::Result<String, No> {
@@ -105,12 +106,14 @@ impl AgentsService {
         };
         self.at(Fault::SeatHeld).await;
         let number = seat.number;
+        let reply = super::text::started(number, &target.pair.name, agent);
         let result = self.admit_child(seat, target, instruction, prompt).await;
         if let Ok(Ok(task)) = result {
             self.at(Fault::SeatBound).await;
             return Ok(Ok(Started {
                 number,
                 task: task.id,
+                reply,
             }));
         }
         self.return_seat(from, number).await?;
@@ -119,9 +122,7 @@ impl AgentsService {
             Err(Fail::Domain(AgentsError::FolderTrust { .. })) => {
                 Ok(Err(No::Confirm(Recheck::Settings)))
             }
-            Err(Fail::Domain(error)) => Ok(Err(No::Failed(format!(
-                "The task could not be started: {error}. Nothing was started."
-            )))),
+            Err(Fail::Domain(error)) => Ok(Err(No::Failed(super::text::start_failure(&error)))),
             Err(error) => Err(error),
             Ok(Ok(_)) => unreachable!(),
         }

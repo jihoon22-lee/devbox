@@ -15,6 +15,8 @@ use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub(super) const NOT_STARTED: &str =
+    "The task could not be started: Devbox could not complete the request. Nothing was started.";
 pub(crate) const UNREADABLE: &str = "The call could not be read.";
 pub(crate) const STOPPED: &str = "The user stopped this conversation. Nothing was done.";
 pub(crate) const NO_TURN: &str = "This conversation has no open turn. Nothing was done.";
@@ -51,6 +53,10 @@ pub(crate) fn number(child: &str) -> Option<u32> {
     (n != 0 && format!("child-{n}") == child).then_some(n)
 }
 
+fn echo(name: &str) -> &str {
+    &name[..name.floor_char_boundary(200)]
+}
+
 pub(crate) fn parse(name: &str, arguments: &str) -> Result<Args, String> {
     let tool = TOOLS
         .iter()
@@ -59,6 +65,7 @@ pub(crate) fn parse(name: &str, arguments: &str) -> Result<Args, String> {
     let fields: BTreeMap<String, serde::de::IgnoredAny> =
         serde_json::from_str(arguments).map_err(|_| UNREADABLE.to_owned())?;
     if let Some(extra) = fields.keys().find(|f| !tool.fields.contains(&f.as_str())) {
+        let extra = echo(extra);
         return Err(format!("Unknown field \"{extra}\"."));
     }
     if let Some(missing) = tool.fields.iter().find(|&&f| !fields.contains_key(f)) {
@@ -74,13 +81,14 @@ pub(crate) fn refused(
     args: &Args,
     name: &str,
 ) -> rusqlite::Result<String> {
-    let child = &args.child;
+    let child = echo(&args.child);
+    let name = echo(name);
     let reply: String = match no {
         No::Off | No::Child => "Delegation is switched off for this conversation. Do not try again; tell the user.".into(),
         No::Version => "Devbox could not confirm the version of this tool. Nothing was done. Do not try again; tell the user.".into(),
         No::Stopping => STOPPED.into(),
         No::NoTurn => NO_TURN.into(),
-        No::UnknownTarget => format!("There is no target \"{}\". Call list_targets.", args.target),
+        No::UnknownTarget => format!("There is no target \"{}\". Call list_targets.", echo(&args.target)),
         No::UnknownChild => format!("There is no child \"{child}\" in this conversation."),
         No::ChildSettings => format!("The tool settings in the folder of {child} changed. Only the user can instruct it now."),
         No::NotResting => format!("{child} has not stopped yet. Wait with child_status or stop it first."),
@@ -216,4 +224,18 @@ pub(crate) async fn list(svc: &AgentsService, parent: String) -> Option<String> 
         });
     }
     serde_json::to_string(&list).ok()
+}
+
+pub(crate) fn start_failure(error: &crate::AgentsError) -> String {
+    use crate::AgentsError::*;
+    let reason = match error {
+        FolderInvalid { .. } => "Devbox could not open the folder",
+        FolderPrivate { .. } => "the folder is reserved for Devbox",
+        ProjectNotFound { .. } => "the project is no longer available",
+        ProfileNotFound { .. } | ChatUnsupported { .. } => "the profile is unavailable",
+        NotRepo | NoBaseBranch | BaseNotCheckedOut { .. } => "the base branch is unavailable",
+        SettingUnknown { .. } => "the tool cannot use the chosen settings",
+        _ => "Devbox could not complete the request",
+    };
+    format!("The task could not be started: {reason}. Nothing was started.")
 }

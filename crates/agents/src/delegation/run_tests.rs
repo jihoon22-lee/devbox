@@ -18,10 +18,10 @@ use devbox_harness::{
 };
 use devbox_protocol::Fail;
 use serde_json::json;
-use std::{sync::Arc, time::Duration};
-use tokio::time::{Instant, timeout};
+use std::sync::Arc;
+use tokio::time::{Instant, timeout_at};
 
-async fn child(mode: &str) -> Fixture {
+pub(super) async fn child(mode: &str) -> Fixture {
     let mut f = Fixture::new();
     // No host in this fixture. The masking callback is the same boundary the daemon uses.
     let svc = Arc::get_mut(&mut f.svc).expect("unique service");
@@ -32,7 +32,7 @@ async fn child(mode: &str) -> Fixture {
         })
     });
     let folder = f.svc.paths.home.join("target");
-    let pair = seats_tests::folder(&f, &folder, mode).await;
+    let pair = crate::delegation::selected(&f, &folder, mode).await;
     seats_tests::parent(&f, "p", pair).await;
     f.chat("a", AgentState::Idle).await;
     let mode = mode.to_owned();
@@ -59,10 +59,10 @@ async fn child(mode: &str) -> Fixture {
     f
 }
 
-async fn status(f: &Fixture, id: &str) -> String {
+pub(super) async fn status(f: &Fixture, id: &str) -> String {
     run(f, id, "child_status", json!({"child":"child-1"})).await
 }
-async fn send(f: &Fixture, id: &str) -> String {
+pub(super) async fn send(f: &Fixture, id: &str) -> String {
     run(
         f,
         id,
@@ -180,12 +180,8 @@ async fn a_locked_store_holds_the_answer_back() {
 async fn a_parent_sees_only_its_own() {
     let f = child("default").await;
     f.chat("second", AgentState::Idle).await;
+    super::send_tests::foreign_child(&f).await;
     f.write("a", |tx, chat, _| {
-        tx.execute(
-            "INSERT INTO agents_children(parent,number,line,state,task,request,body)
-            VALUES('second',2,'p','bound',NULL,'other','{}')",
-            [],
-        )?;
         let mut hidden = super::test_fixture::answer("숨은참새둥지");
         hidden.turn = Some("previous".into());
         super::store::put_item(tx, chat, "older", false, &hidden)?;
@@ -225,6 +221,7 @@ async fn a_parent_sees_only_its_own() {
             !reply.contains("숨은참새둥지")
                 && !reply.contains("/target")
                 && !reply.contains("first")
+                && !reply.contains("foreign")
         );
     }
 }
@@ -233,6 +230,7 @@ async fn running() -> Fixture {
     let f = child("default").await;
     f.apply("a", vec![started("work")]).await;
     assert!(status(&f, "1").await.contains("running"));
+    super::send_tests::delivered(&f, "1").await;
     f
 }
 
@@ -240,12 +238,13 @@ async fn running() -> Fixture {
 async fn a_held_answer_ends_when_the_child_does() {
     let f = running().await;
     let from = ask(&f, "2", "child_status", json!({"child":"child-1"})).await;
+    let waiting = f.svc.gate.stop(Fault::StatusHolding);
+    let deadline = Instant::now() + HOLD;
     let job = tokio::spawn(f.svc.clone().run_call(from));
-    timeout(Duration::from_secs(2), async {
-        while f.svc.hub.subscriber_count("agents.changed") == 0 {
-            tokio::task::yield_now().await;
-        }
-        f.apply("a", vec![completed("work")]).await;
+    waiting.reached().await;
+    f.apply("a", vec![completed("work")]).await;
+    waiting.release();
+    timeout_at(deadline, async {
         job.await.expect("done");
     })
     .await
@@ -268,6 +267,7 @@ async fn a_waiting_child_is_told_at_once_and_then_held() {
         .await;
     let text = status(&f, "2").await;
     assert!(text.contains("waiting_for_user\nThe user must answer in Devbox."));
+    super::send_tests::delivered(&f, "2").await;
     let now = Instant::now();
     assert_eq!(status(&f, "3").await, text);
     assert!(now.elapsed() >= HOLD);
@@ -288,7 +288,7 @@ async fn a_cancelled_status_has_no_late_answer() {
     );
 }
 
-async fn instructions(f: &Fixture) -> u32 {
+pub(super) async fn instructions(f: &Fixture) -> u32 {
     f.svc
         .db
         .read(|tx| {
@@ -526,7 +526,8 @@ async fn only_one_of_four_wakes_a_child() {
         2
     );
     // Let the other actor make both decisions while the winner still owns the seat.
-    let (window, button, direct) = if f.row("a").await.generation == 2 {
+    let a_won = f.row("a").await.generation == 2;
+    let (window, button, direct) = if a_won {
         let (window, button) = tokio::join!(window, button);
         gate.release();
         job.await.expect("parent");
@@ -539,15 +540,13 @@ async fn only_one_of_four_wakes_a_child() {
     };
     let parent = answer(&f, "1").await;
     let mut won = usize::from(parent == "Sent.");
-    assert!(won == 1 || parent.contains("2 children") || parent.contains("not stopped"));
-    for job in [window, button, direct] {
+    assert!(won == 1 || parent.contains("2 children") || (a_won && parent.contains("not stopped")));
+    for (job, same) in [(window, !a_won), (button, !a_won), (direct, a_won)] {
         match job.expect("answered") {
             Ok(()) => won += 1,
-            Err(Fail::Domain(
-                AgentsError::SeatsFull { .. }
-                | AgentsError::ChatChanged { .. }
-                | AgentsError::TurnRunning {},
-            )) => {}
+            Err(Fail::Domain(AgentsError::SeatsFull { .. })) => {}
+            Err(Fail::Domain(AgentsError::ChatChanged { .. } | AgentsError::TurnRunning {}))
+                if same => {}
             other => panic!("{other:?}"),
         }
     }

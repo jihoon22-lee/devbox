@@ -1,12 +1,13 @@
 //! The instruction that goes out next, as the adapter gets it.
 
-use super::link::Link;
+use super::{Actor, link::Link};
 use crate::{
     chat::{
         apply::Change,
+        model::{ChatProcess, InstructionState},
         queue::mark_sending,
         send_images, settings,
-        store::{ChatRow, InstructionRow},
+        store::{self as chats, ChatRow, InstructionRow, ReadChat},
     },
     service::{AgentsService, now_ms},
 };
@@ -50,5 +51,36 @@ impl AgentsService {
             settings: settings::carried_by(&chat.record, link.tool, &link.open.settings),
             images,
         }))
+    }
+}
+
+impl Actor {
+    /// Whether the next write can give an open tool its first instruction. `sends`: it stores one.
+    pub(super) async fn may_instruct(&mut self, link: &mut Link, sends: bool) -> bool {
+        if link.instructed || !link.takes_instructions() {
+            return false;
+        }
+        let id = self.id.clone();
+        let read = self
+            .svc
+            .db
+            .read(move |tx| {
+                let on = matches!(chats::read(tx, &id)?, ReadChat::Found(chat)
+                    if chat.record.process == ChatProcess::On);
+                let queued = |row: &chats::InstructionRow| row.state == InstructionState::Queued;
+                Ok((on, chats::unfinished(tx, &id)?.iter().any(queued)))
+            })
+            .await;
+        let opens = |change: &Change| {
+            matches!(
+                change,
+                Change::Event {
+                    event: Event::Opened { .. },
+                    ..
+                }
+            )
+        };
+        // Without an answer the write will hardly be stored either.
+        read.is_ok_and(|(on, waits)| (on || link.changes.iter().any(opens)) && (sends || waits))
     }
 }

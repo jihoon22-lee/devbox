@@ -316,6 +316,9 @@ mod run_tests;
 #[cfg(test)]
 mod send_images_tests;
 #[cfg(test)]
+#[path = "../delegation/send_tests.rs"]
+mod send_tests;
+#[cfg(test)]
 mod settings_folder_tests;
 #[cfg(test)]
 mod settings_tests;

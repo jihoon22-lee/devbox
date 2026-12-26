@@ -419,7 +419,6 @@ async fn each_waiting_call_is_settled_by_what_exists() {
 
 #[tokio::test]
 async fn a_refusal_is_told_to_the_parents_screen() {
-    use futures::FutureExt;
     let f = setup().await;
     let folder = f.svc.paths.home.join("target/.claude");
     std::fs::create_dir_all(&folder).expect("settings");
@@ -445,8 +444,7 @@ async fn a_refusal_is_told_to_the_parents_screen() {
             recheck: crate::delegation::Recheck::Settings
         }
     ));
-    assert!(changes.recv().now_or_never().is_some());
-    assert!(changes.recv().now_or_never().is_none());
+    assert_eq!(parent_events(&mut changes), 1);
     std::fs::remove_file(file).expect("restore");
     let _gate = f.svc.gate.stop(Fault::ChildPrepare);
     f.svc.clone().run_call(start(&f, "2").await).await;
@@ -459,7 +457,25 @@ async fn a_refusal_is_told_to_the_parents_screen() {
             .await
             .is_none()
     );
-    assert!(changes.recv().now_or_never().is_some());
+    // A held seat, the binding, then the cleared refusal.
+    assert_eq!(parent_events(&mut changes), 3);
+}
+
+fn parent_events(changes: &mut devbox_core::HubReceiver) -> usize {
+    use futures::FutureExt;
+    let mut count = 0;
+    while let Some(Some(devbox_core::HubMessage::Event { payload, .. })) =
+        changes.recv().now_or_never()
+    {
+        if serde_json::from_str::<crate::AgentsChanged>(&payload)
+            .expect("change")
+            .id
+            == "p"
+        {
+            count += 1;
+        }
+    }
+    count
 }
 
 #[tokio::test]
