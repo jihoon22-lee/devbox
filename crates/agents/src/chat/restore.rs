@@ -189,11 +189,14 @@ impl AgentsService {
     /// conversation that may have a host its actor, without waiting for it.
     pub async fn restore_chats(self: &Arc<Self>) -> Result<()> {
         // An empty recovery must leave the shared revision for the first real write.
-        // Count changes across both repairs on the same writer, including earlier statements.
+        let available = self.delegation_available;
         let _ = self
             .db
-            .write_checked(|tx| {
+            .write_checked(move |tx| {
                 let before = tx.total_changes();
+                if !available {
+                    crate::delegation::switch_off_all(tx)?;
+                }
                 crate::delegation::calls::restore(tx)?;
                 crate::delegation::seats::restore(tx)?;
                 if tx.total_changes() == before {

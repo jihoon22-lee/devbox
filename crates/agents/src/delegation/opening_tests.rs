@@ -388,6 +388,25 @@ async fn off_returns_only_held_seats_and_on_reuses_the_opening() {
     let (f, dir) = parent("narrow").await;
     switch(&f, &dir, true).await;
     assert!(opened(&f, "original", "1.0.0").await.is_empty());
+    two_seats(&f).await;
+    let mut p = request(vec![]);
+    p.enabled = false;
+    p.version = 1;
+    let off = f.svc.set_delegation(p).await.expect("off");
+    assert_eq!(off.used, 1);
+    assert!(!off.enabled);
+    bound_survives(&f).await;
+    denied(&f.svc, "p").await;
+    let mut p = request(vec![choice(&dir, "claude", "default")]);
+    p.version = 2;
+    let on = f.svc.set_delegation(p).await.expect("on");
+    bound_survives(&f).await;
+    assert_eq!(on.used, 1);
+    assert!(on.enabled);
+    assert_eq!(f.row("p").await.generation, 1);
+}
+
+async fn two_seats(f: &Fixture) {
     f.chat("bound", AgentState::Running).await;
     f.write("bound", |_, chat, task| {
         task.delegated_by = Some("p".into());
@@ -407,21 +426,61 @@ async fn off_returns_only_held_seats_and_on_reuses_the_opening() {
         Ok(())
     })
     .await;
-    let mut p = request(vec![]);
-    p.enabled = false;
-    p.version = 1;
-    let off = f.svc.set_delegation(p).await.expect("off");
-    assert_eq!(off.used, 1);
-    assert!(!off.enabled);
-    bound_survives(&f).await;
+}
+
+#[tokio::test]
+async fn switched_off_by_the_build() {
+    use crate::delegation::stop;
+    use std::sync::Arc;
+
+    let (mut f, dir) = parent("narrow").await;
+    switch(&f, &dir, true).await;
+    two_seats(&f).await;
+    // Keep the open turn in the database without starting a host in this fixture.
+    f.write("bound", |_, chat, _| {
+        chat.record.process = ChatProcess::Off;
+        Ok(())
+    })
+    .await;
+    f.write("p", |_, chat, _| {
+        chat.record.turn = None;
+        Ok(())
+    })
+    .await;
+
+    f.svc = f.again();
+    Arc::get_mut(&mut f.svc)
+        .expect("new service")
+        .delegation_available = false;
+    f.svc.restore_chats().await.expect("disabled build");
+    let saved = read(&f).await;
+    assert!(!saved.enabled);
+    assert_eq!(saved.pairs.len(), 1);
+    let mut edit = request(vec![choice(&dir, "claude", "default")]);
+    edit.version = saved.version;
+    assert!(matches!(
+        refused(&f, edit).await,
+        AgentsError::DelegationUnavailable { .. }
+    ));
     denied(&f.svc, "p").await;
-    let mut p = request(vec![choice(&dir, "claude", "default")]);
-    p.version = 2;
-    let on = f.svc.set_delegation(p).await.expect("on");
     bound_survives(&f).await;
-    assert_eq!(on.used, 1);
-    assert!(on.enabled);
-    assert_eq!(f.row("p").await.generation, 1);
+    let list = f
+        .svc
+        .children(GetAgent { id: "p".into() })
+        .await
+        .expect("strip");
+    assert!(!list.enabled);
+    assert_eq!((list.used, list.running, list.children.len()), (1, 1, 1));
+    assert_eq!(list.children[0].task.as_deref(), Some("bound"));
+    let stopped = f
+        .write("p", |tx, chat, _| stop::stop_with_children(tx, chat, 7))
+        .await;
+    assert_eq!(stopped, ["bound"]);
+    assert!(reopen(&f, 1).await.delegate.is_none());
+
+    f.svc = f.again();
+    f.svc.restore_chats().await.expect("available build");
+    assert!(!read(&f).await.enabled);
 }
 
 async fn bound_survives(f: &Fixture) {

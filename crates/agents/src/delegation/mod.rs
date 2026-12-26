@@ -40,6 +40,18 @@ use ts_rs::TS;
 use opening::supported;
 pub const AVAILABLE: bool = true;
 
+/// Revoke saved grants before any host can replay its calls.
+pub(crate) fn switch_off_all(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+    let enabled = tx
+        .prepare("SELECT parent FROM agents_delegation WHERE enabled=1")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for parent in enabled {
+        settings::switch_off(tx, &parent)?;
+    }
+    Ok(())
+}
+
 fn is_child(tx: &rusqlite::Transaction<'_>, task: &crate::AgentTask) -> rusqlite::Result<bool> {
     Ok(task.delegated_by.is_some()
         || tx
