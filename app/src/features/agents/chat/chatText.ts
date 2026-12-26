@@ -334,7 +334,8 @@ const ROW: Record<Exclude<ChatItemBody["kind"], "answer" | "request">, string> =
 };
 
 /** What a row is called. `tool`: the label of the tool that answers. */
-export function rowName(body: ChatItemBody, tool: string): string {
+export function rowName(body: ChatItemBody, tool: string, byParent = false): string {
+  if (body.kind === "user" && byParent) return "맡긴 대화의 지시";
   if (body.kind === "answer") return tool;
   if (body.kind === "request") return body.ask.type === "permission" ? "승인 요청" : "질문";
   return ROW[body.kind];

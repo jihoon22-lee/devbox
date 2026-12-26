@@ -272,7 +272,7 @@ test("a newly available cleanup needs a warning before retry", async () => {
   expect(sent()[1]!.params).toEqual({ ids: ["a"], confirmedCleanup: ["a"] });
 });
 
-test("deletion explains a running child and a result still owed to its parent", async () => {
+test("a_kept_record_says_why", async () => {
   const { wire, sent } = await ask([entry("parent"), entry("child")]);
   fireEvent.click(button("기록 2개 지우기"));
   await waitFor(() => expect(sent()).toHaveLength(1));

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { RpcClient } from "../../../rpc/client";
+import type { Seats } from "../delegation/SeatsDialog";
 import { markSending, useSending } from "../detail/drafts";
 import { contentKey } from "./content";
 import type { Feed } from "./feed";
@@ -15,6 +16,7 @@ interface Run {
   running: boolean;
   /** Why the last one did not send. */
   message?: string;
+  seats?: Seats;
   /** The request that `message` is about, which may still have arrived. */
   requestId?: string;
   /** The instruction was taken and goes to the tool now. */
@@ -87,7 +89,11 @@ export async function stopAndSend(
       );
       if (done && "notice" in done) {
         const { notice } = done;
-        last = { running: false, message: unsentText(notice), requestId: notice.requestId };
+        const { why } = notice;
+        last =
+          typeof why !== "string" && why.code === "agents.seats_full" && why.detail
+            ? { running: false, seats: why.detail as Seats }
+            : { running: false, message: unsentText(notice), requestId: notice.requestId };
       } else last = { running: false, sent: !!done && done.how !== "queue" };
     }
   } catch {

@@ -465,7 +465,9 @@ export async function post(
       if (
         sentParts &&
         error instanceof RpcError &&
-        (error.code === "agents.folder_trust" || error.code === "agents.work_running")
+        (error.code === "agents.folder_trust" ||
+          error.code === "agents.work_running" ||
+          error.code === "agents.seats_full")
       )
         finish("cancel");
       throw error;

@@ -75,11 +75,12 @@ function watch(): () => void {
  * The notice of a task was pressed, and the task opened. To be called at once after that: a screen that
  * is drawn in between gives its composer the focus.
  */
-export function askForRequest(task: string): void {
+export function askForRequest(task: string, position?: number): void {
   const notice = useNotifications.getState().items.find((item) => item.key === `agent:${task}`);
   // Refused by a limit, the task has no tab: a later look at it by hand is no way to this request.
   const open = isOpen(useWorkbench.getState().layout, task);
-  set(task, open && notice?.request !== undefined ? { position: notice.request, version: ++version } : undefined);
+  const row = position ?? notice?.request;
+  set(task, open && row !== undefined ? { position: row, version: ++version } : undefined);
 }
 
 export const useRequested = (task: string): Requested | undefined => useStore(({ byTask }) => byTask[task]);

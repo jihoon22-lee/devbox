@@ -43,6 +43,8 @@ function sourceOf(source: QuoteSource): QuoteSource {
       const { path, root, from, to, startColumn, endColumn } = source;
       return { kind, path, root, from, to, startColumn, endColumn };
     }
+    case "child":
+      return { kind, title: source.title, number: source.number };
     case "terminal":
     case "log":
       return { kind, title: source.title };
@@ -138,6 +140,9 @@ export async function addQuote(
     const quote = await prepareQuote(client, from);
     if (typeof quote === "string") return quote;
     if (replace && !replace.active()) return "closed";
+    // Serialize the shared draft read and write, even in separate webviews.
+    if (quote.source.kind === "child" && navigator.locks)
+      return await navigator.locks.request("devbox.childQuote", () => putQuote(task, quote));
     return putQuote(task, quote, replace?.id);
   } finally {
     pending(-1);
@@ -176,6 +181,14 @@ export function putQuote(task: AgentTask, quote: Quote, replaceId?: string): Quo
   // Nobody is asked for a task whose record was deleted meanwhile.
   let answer: QuoteAnswer = "closed";
   useParts.getState().change(task.id, (now) => {
+    const source = quote.source;
+    if (
+      source.kind === "child" &&
+      now.quotes.some((q) => q.source.kind === "child" && q.source.number === source.number && q.text === quote.text)
+    ) {
+      answer = "added";
+      return now;
+    }
     const replace = now.quotes.find((q) => q.id === replaceId && sameFile(q.source, quote.source));
     if (replaceId !== undefined && !replace) return now;
     const quotes = replace

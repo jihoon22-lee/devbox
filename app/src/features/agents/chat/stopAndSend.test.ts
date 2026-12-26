@@ -1,6 +1,7 @@
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
 import type { ChatConversation, SubmitInstruction } from "../../../rpc/gen/rpc";
 import { ProjectWire } from "../../projects/test-wire";
+import { child, group } from "../delegation/test-children";
 import { draftOf, useDrafts, useSending } from "../detail/drafts";
 import { conversation } from "../test-fixtures";
 import { feedOf } from "./feed";
@@ -8,7 +9,8 @@ import { partsOf, useParts } from "./parts/parts";
 import { forgetMessage, lastRun, stopAndSend } from "./stopAndSend";
 import { forgetWindow, intoDraft, returned, returns, submission } from "./submission";
 import { row, turn } from "./test-composer";
-import { rpcWrapper } from "./testing";
+import { mountTab } from "./test-tab";
+import { rpcWrapper, sizedList, typeText } from "./testing";
 import { useFeed } from "./useFeed";
 
 const UNCONFIRMED = "중단을 확인하지 못해 보내지 않았습니다. 지금 상태를 보고 다시 보내세요.";
@@ -397,4 +399,31 @@ test("while one runs another press does nothing", async () => {
   expect(chat.sent()).toEqual(["agents.interrupt"]);
   await chat.refuse("agents.interrupt", "agents.turn_over");
   await chat.done;
+});
+
+test("it_names_what_stops_too", async () => {
+  sizedList({ width: 800, height: 600, row: 100 });
+  const wire = await mountTab({ turn, delegates: true });
+  await waitFor(() => expect(wire.requests("agents.children")).toHaveLength(1));
+  await act(async () => wire.reply("agents.children", group(child(), child("waiting", 2), child("inTerminal", 3))));
+  await screen.findByRole("button", { name: /^맡긴 작업 3/ });
+  expect(screen.getByTitle("맡긴 작업 2개도 함께 멈춥니다")).toHaveTextContent("중단");
+  act(() => typeText("바꿀 지시"));
+  fireEvent.click(screen.getByRole("button", { name: "중단하고 보내기" }));
+  const dialog = screen.getByRole("dialog");
+  expect(dialog).toHaveTextContent("맡긴 작업 2개도 함께 멈춥니다: 검토, 시험");
+  expect(dialog).not.toHaveTextContent("문서");
+  fireEvent.click(within(dialog).getByRole("button", { name: "취소" }));
+  expect(wire.requests("agents.interrupt")).toHaveLength(0);
+  act(() => {
+    for (const sub of wire.sent.filter((m) => m.topic === "agents.changed"))
+      wire.deliver({ type: "event", subId: sub.id, rev: "2", payload: { id: "c", rev: "2" } });
+  });
+  await waitFor(() => expect(wire.requests("agents.children")).toHaveLength(2));
+  await act(async () => wire.reply("agents.children", group()));
+  await waitFor(() => expect(screen.queryByRole("button", { name: /^맡긴 작업 3/ })).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "중단하고 보내기" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(wire.requests("agents.interrupt")).toHaveLength(1));
+  await act(async () => wire.fail("agents.interrupt"));
 });

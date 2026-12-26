@@ -1,5 +1,6 @@
-import type { ChatConversation } from "../../../rpc/gen/rpc";
+import type { AgentChild, ChatConversation } from "../../../rpc/gen/rpc";
 import { inRegion } from "../../../workbench/regions";
+import { shown } from "./unseen";
 
 let offered: (() => void) | undefined;
 
@@ -21,9 +22,27 @@ export function stopHere(): boolean {
 }
 
 /** What else a stop will end, only while the tool says such work is running. */
-export function stopHint(chat: ChatConversation | undefined): string | undefined {
+function childStopHint(active: AgentChild[], names = false) {
+  if (!active.length) return;
+  return (
+    "맡긴 작업 " +
+    active.length +
+    "개도 함께 멈춥니다" +
+    (names ? ": " + active.map((c) => shown(c.name)).join(", ") : "")
+  );
+}
+
+export function stopHint(
+  chat: ChatConversation | undefined,
+  active: AgentChild[] = [],
+  names = false,
+): string | undefined {
+  const children = childStopHint(active, names);
   if (chat?.features.stopsSubagents && chat.work?.some((work) => work.subagent)) {
-    return "답변을 중단하면 도구가 따로 실행 중인 에이전트도 끝납니다. 따로 실행 중인 명령은 계속됩니다.";
+    return (
+      "답변을 중단하면 도구가 따로 실행 중인 에이전트도 끝납니다. 따로 실행 중인 명령은 계속됩니다." +
+      (children ? " " + children : "")
+    );
   }
-  return undefined;
+  return children;
 }

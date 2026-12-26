@@ -78,6 +78,8 @@ function isSource(value: unknown): value is QuoteSource {
       );
     case "note":
       return texts(value, "root", "path") && numbers(value, "from", "to", ...given(value, "startColumn", "endColumn"));
+    case "child":
+      return texts(value, "title") && numbers(value, "number");
     case "terminal":
     case "log":
       return texts(value, "title");

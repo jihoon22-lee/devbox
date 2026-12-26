@@ -42,7 +42,7 @@ type Request =
   | (typeof views)[number]
   | `go.${string}`
   | `settings.tab.${SettingsTab}`
-  | { agent: string }
+  | { agent: string; request?: number }
   | { newTerminal: StartSource | null }
   | { newAgent: StartSource | null }
   | { text: string; source: HandoffSource };
@@ -118,12 +118,12 @@ const unkeptInput = () =>
 const liveWork = () => !!document.querySelector("[data-live]");
 
 /** `look`: as asked for in the main window itself. The next one may take its tab, and it leads to the request. */
-function agentRequest(id: string, label: string, look = false): Action | undefined {
+function agentRequest(id: string, label: string, look = false, position?: number): Action | undefined {
   const link = readLink("/agents", { id });
   if (!link) return;
   const open = (outside: boolean) => {
     applyLink(link, { outside });
-    if (look) askForRequest(id);
+    if (look) askForRequest(id, position);
   };
   return {
     label,
@@ -152,8 +152,11 @@ function navigation(value: unknown, showAgents: () => void, listEdited: () => bo
     return { label: command.label, loses, run: command.run };
   }
   if (!value || typeof value !== "object") return;
-  if ("agent" in value && typeof value.agent === "string" && AGENT_ID.test(value.agent))
-    return agentRequest(value.agent, "에이전트 작업 열기");
+  if ("agent" in value && typeof value.agent === "string" && AGENT_ID.test(value.agent)) {
+    const row = "request" in value ? value.request : undefined;
+    const position = typeof row === "number" && Number.isSafeInteger(row) && row > 0 ? row : undefined;
+    return agentRequest(value.agent, "에이전트 작업 열기", position !== undefined, position);
+  }
   if ("newTerminal" in value) {
     const source = parseStartSource(value.newTerminal);
     if (source === undefined) return;

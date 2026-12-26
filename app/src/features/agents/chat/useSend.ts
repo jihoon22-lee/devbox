@@ -1,7 +1,8 @@
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { createElement, type ReactNode, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import type { ChatQueue } from "../../../rpc/gen/rpc";
 import { useRpc } from "../../../rpc/RpcProvider";
 import { useKept } from "../../../workbench/kept";
+import { SeatsDialog } from "../delegation/SeatsDialog";
 import { markSending, takeSent, useSending } from "../detail/drafts";
 import { type AgentTask, ownWorktree } from "../model";
 import { useQuoteCheck } from "../quotes/useQuoteCheck";
@@ -96,7 +97,7 @@ export function useSend(
   // Outside this screen: after a look at another tab the same text is not offered again.
   const busy = useSending(({ keys }) => !!keys[id]);
   const [sending, setSending] = useKept<SendHow | undefined>(`chat.sending:${id}`, undefined);
-  const { message } = useStopAndSend(id);
+  const { message, seats } = useStopAndSend(id);
   useArrived(id, queue, delivered, busy, setNotice);
   const uncertain = useUncertain(feed);
   /** The task on screen, which may be another one by the time of an answer. */
@@ -163,6 +164,10 @@ export function useSend(
     sending,
     uncertain,
     refusal: review.error ?? (notice ? unsentText(notice) : message),
-    dialogs: review.question ? null : ask.dialogs,
+    dialogs: review.question
+      ? null
+      : seats
+        ? createElement(SeatsDialog, { detail: seats, onClose: () => forgetMessage(id) })
+        : ask.dialogs,
   };
 }

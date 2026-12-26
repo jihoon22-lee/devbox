@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { useRpcQuery } from "../../../rpc/query";
 import { Button } from "../../../ui";
+import { openConversation } from "../delegation/childActions";
 import { DelegationDialog } from "../delegation/DelegationDialog";
 import { delegationState } from "../delegation/delegationText";
 import { supportsDelegation } from "../delegation/pairs";
@@ -13,6 +14,7 @@ import { FolderLine } from "./FolderLine";
 import type { Feed } from "./feed";
 import { SettingPicker } from "./SettingPicker";
 import { showFocused } from "./showFocused";
+import { shown } from "./unseen";
 import { useConfigure } from "./useConfigure";
 import { useConversation } from "./useFeed";
 
@@ -31,11 +33,23 @@ export function ChatHeader({
   onMoved?: () => void;
 }): ReactNode {
   const known = useConversation(feed, () => true);
+  const parent = useConversation(feed, (chat) => chat.delegatedBy);
   const { refusal } = useConfigure(feed, task);
   if (!known) return null;
   return (
     <>
       <div className={s.top} onFocus={showFocused}>
+        {parent && (
+          <div className={s.settings}>
+            <span>
+              맡긴 대화: {shown(parent.title)}
+              {parent.closed ? " (끝냄)" : ""}
+            </span>
+            <Button size="sm" onClick={() => openConversation(parent.id)}>
+              열기
+            </Button>
+          </div>
+        )}
         <div role="group" aria-label="대화 설정" className={s.settings}>
           <SettingPicker feed={feed} task={task} setting="model" />
           <SettingPicker feed={feed} task={task} setting="effort" />

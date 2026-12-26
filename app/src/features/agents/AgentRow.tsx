@@ -178,6 +178,7 @@ export function AgentRow({
         >
           <span className={s.title}>
             <strong>{task.title}</strong>
+            {task.delegatedBy && <span>맡긴 작업</span>}
             <TaskAge createdMs={task.createdMs} baseNow={now} />
           </span>
           <span className={s.muted} title={task.workdir}>

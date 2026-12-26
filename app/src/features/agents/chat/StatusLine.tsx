@@ -8,6 +8,8 @@ import { openMain } from "../../../shell/openMain";
 import { useVisibleClock } from "../../../shell/visibility";
 import { useKept } from "../../../workbench/kept";
 import { usePane } from "../../../workbench/pane";
+import { activeChildren } from "../delegation/childText";
+import { useChildren } from "../delegation/useChildren";
 import { useAgentResult } from "../detail/data";
 import { type AgentTask, elapsed, ownWorktree, toolLabel } from "../model";
 import { repeatDraft, useAgentsUi } from "../ui";
@@ -162,6 +164,7 @@ export function StatusLine({ task, feed, popout }: { task: AgentTask; feed: Feed
   const { row, actions, primary } = status;
   const chat = useConversation(feed);
   const preparing = usePreparing(feed);
+  const children = useChildren(task.id, !!chat?.delegates && actions.includes("stop"));
   const profiles = useRpcQuery("agents.profiles", {}).data?.items;
   const { buttons, said, off, dialogs } = useActions(feed, task, popout, actions);
   const words = statusText(status, {
@@ -188,7 +191,7 @@ export function StatusLine({ task, feed, popout }: { task: AgentTask; feed: Feed
             key={action}
             size="sm"
             variant={primary === "status" && index === 0 ? "primary" : undefined}
-            title={action === "stop" ? stopHint(chat) : undefined}
+            title={action === "stop" ? stopHint(chat, activeChildren(children)) : undefined}
             off={off(action)}
             onClick={() => void buttons[action].press()}
           >

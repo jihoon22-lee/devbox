@@ -472,6 +472,8 @@ test("the next waiting task asked for by a popout leads to its request, another 
     openMainEvent({ agent: "w2" });
     expect(requested("w1")).toBe(7);
     expect(requested("w2")).toBeUndefined();
+    openMainEvent({ agent: "w2", request: 9 });
+    expect(requested("w2")).toBe(9);
   } finally {
     remove();
     stop();

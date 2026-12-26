@@ -1,5 +1,9 @@
 import { type KeyboardEvent, type ReactNode, useCallback, useMemo, useState } from "react";
 import { useRpcQuery } from "../../../rpc/query";
+import { ChildrenStrip } from "../delegation/ChildrenStrip";
+import { DelegationDialog } from "../delegation/DelegationDialog";
+import { NewsLine } from "../delegation/NewsLine";
+import { useChildren } from "../delegation/useChildren";
 import { putLast } from "../detail/drafts";
 import { type AgentTask, isChat, toolLabel } from "../model";
 import { Announcer } from "./Announcer";
@@ -23,7 +27,7 @@ import { StillRunning } from "./StillRunning";
 import { showFocused } from "./showFocused";
 import { ToComposerContext } from "./toComposer";
 import { shown } from "./unseen";
-import { useFeed } from "./useFeed";
+import { useConversation, useFeed } from "./useFeed";
 import { useJumpTo } from "./useJumpTo";
 
 /** In a `ListProvider`. */
@@ -100,6 +104,7 @@ export function ChatTab({
                     )}
                     <StatusLine task={task} feed={feed} popout={popout} />
                     {!closed && <QueueList task={task} feed={feed} />}
+                    {!closed && <DelegatedTasks key={task.id} task={task} feed={feed} />}
                   </div>
                 </div>
                 {!closed && <RequestLine task={task} feed={feed} />}
@@ -123,5 +128,23 @@ export function ChatTab({
       </Spoken>
       <Announcer feed={feed} title={task.title} />
     </div>
+  );
+}
+
+/** Keep child updates local so the timeline and writing box keep their place. */
+function DelegatedTasks({ task, feed }: { task: AgentTask; feed: Feed }) {
+  const [open, setOpen] = useState(false);
+  const delegates = useConversation(feed, (chat) => chat.delegates);
+  const data = useChildren(task.id, !!delegates);
+  const chat = useConversation(feed, (chat) => (open ? chat : undefined));
+  if (!data) return null;
+  return (
+    <>
+      <ChildrenStrip task={task} onSettings={() => setOpen(true)}>
+        {data}
+      </ChildrenStrip>
+      <NewsLine task={task}>{data}</NewsLine>
+      {chat && <DelegationDialog of={{ task, chat }} onClose={() => setOpen(false)} />}
+    </>
   );
 }

@@ -4,6 +4,8 @@ import { useRpc } from "../../../rpc/RpcProvider";
 import { ConfirmDialog } from "../../../ui";
 import { usePane } from "../../../workbench/pane";
 import { usePreferences } from "../../settings/preferences";
+import { activeChildren } from "../delegation/childText";
+import { useChildren } from "../delegation/useChildren";
 import { isModifier, keysText } from "../detail/composeKey";
 import detail from "../detail/Detail.module.css";
 import { useDrafts } from "../detail/drafts";
@@ -65,7 +67,11 @@ export function Composer({
   const enterSends = usePreferences((preferences) => preferences.enterSends);
   const { names, suggest } = useCommands(feed, client, id);
   const tool = useConversation(feed, (now) => now.tool) ?? "";
-  const stopNote = useConversation(feed, stopHint);
+  const delegates = useConversation(feed, (chat) => chat.delegates);
+  const children = useChildren(id, !!delegates);
+  const active = activeChildren(children);
+  const stops = JSON.stringify(active.map((c) => [c.task, c.generation, c.name]));
+  const stopNote = useConversation(feed, (chat) => stopHint(chat, active, true));
   const [suggesting, setSuggesting] = useState<SuggestNow>();
   const outAsText = useDrafts(() => isOutAsText(id));
   const editor = useRef<ChatEditorHandle>(null);
@@ -123,6 +129,7 @@ export function Composer({
   const picks = usePicks(id);
   const question = (turn: string) => ({
     task: id,
+    stops,
     turn,
     generation: feed.conversation()?.generation,
     revision: useDrafts.getState().revisions[id],
@@ -134,6 +141,7 @@ export function Composer({
   if (
     asked &&
     (asked.task !== id ||
+      asked.stops !== stops ||
       asked.generation !== generation ||
       asked.turn !== turnId ||
       asked.revision !== revision ||
@@ -195,7 +203,12 @@ export function Composer({
           sending={sending}
           checkingQuotes={review.reading}
           onSteer={(turn) => pressSend(() => sendAs({ steer: turn }))}
-          onInstead={(turn) => press(() => setAsked(question(turn)))}
+          onInstead={(turn) =>
+            press(() => {
+              if (children && !active.length) agreed(turn);
+              else setAsked(question(turn));
+            })
+          }
         />
         {compose.reason && <p>{compose.reason}</p>}
         {uncertain && (
