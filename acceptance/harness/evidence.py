@@ -31,7 +31,7 @@ NOT_RUN = TEXT['notRun']
 STATUSES = ('PASS', 'FAIL', 'NOT_RUN')
 
 # Case lists per flow (changes §8.0), in run order.
-PF_CASES = ('firstView',)
+PF_CASES = ('firstView', 'idle16')
 FLOWS = {
     'wsl-fresh': ['CS3', 'CS4', 'SV1', 'NT1', 'H3', 'H3X-CONFIG', 'H3X-ENV', 'H3X-REPORT', 'H3X-NEST', 'H3X-SHELL', 'H3X-EXIT', 'SN1',
                   'H4', 'K1X-SEND', 'H1X-TRUST', 'H2X-TRUST', 'H1', 'H1X-SHELL', 'H1X-HELP', 'P1', 'H2', 'H2X-RESUME', 'H2X-RESUME1S',

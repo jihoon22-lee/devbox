@@ -78,7 +78,9 @@ def p_win_toml(service_command=W1_TASKS[-1][2]):
     return ''.join("[[%s]]\nid = '%s'\ntarget = 'windows'\ncommand = '''%s'''\n" % row for row in rows)
 
 
-def project_names(mode, upgrade):
+def project_names(mode, upgrade, pf_case=None):
+    if pf_case == 'idle16':
+        return ['P-IDLE-%02d' % n for n in range(16)]
     names = ['P-TOOLS', 'P-CL', 'P-SUB', 'sub-src', 'P-SV']
     if mode == 'windows':
         names += ['P-WIN', 'P-A4']
@@ -262,7 +264,7 @@ DRAFT_NOTE = 's7-draft.md'
 DRAFT_TEXT = 's7-draft-fixture'
 
 
-def fixture_plan(sha, token, mode, windows_root=None, home=HOME, upgrade=False):
+def fixture_plan(sha, token, mode, windows_root=None, home=HOME, upgrade=False, pf_case=None):
     if not re.fullmatch('[0-9a-f]{40}', sha) or not TOKEN.fullmatch(token):
         raise ValueError('Exact source SHA and owned nonce required')
     if mode not in MODES:
@@ -277,8 +279,8 @@ def fixture_plan(sha, token, mode, windows_root=None, home=HOME, upgrade=False):
               '[projects]\nroots = ' + json.dumps([str(root)]) + '\n[agents]\ncleanup_after_close = true\n'
               '[[agents.profiles]]\nid = "s7-shell"\nlabel = "s7 shell"\ncommand = "bash"\nhooks = "none"\n')
     local = None if mode == 'wsl' else '[windows]\nroot = ' + json.dumps(windows_root) + '\n'
-    names = project_names(mode, upgrade)
-    return {'schema': 2, 'sourceSha': sha, 'channel': 'accept', 'mode': mode, 'upgrade': bool(upgrade), 'token': token, 'nonce': token[6:],
+    names = project_names(mode, upgrade, pf_case)
+    return {'schema': 2, **({'pfCase': pf_case} if pf_case else {}), 'sourceSha': sha, 'channel': 'accept', 'mode': mode, 'upgrade': bool(upgrade), 'token': token, 'nonce': token[6:],
             'fixtureRoot': str(root), 'vaultPath': str(vault), 'markerPath': 's7-vault-' + token + '.md', 'markerText': token + '\n' + sha + '\n',
             'projectPaths': {name: str(root / name) for name in names},
             'configPath': str(Path(home) / '.config/devbox-accept/config.toml'), 'configText': config,
@@ -301,6 +303,9 @@ def validate_plan(m):
     if 'draftProbe' in m and (m['draftProbe'] is not True or m['mode'] != 'windows' or m.get('flow') != 'fresh'
                               or m.get('upgrade') is not False or m.get('answers', {}).get('Q0') is not True):
         raise ValueError('Draft probe needs an approved fresh Windows fixture')
+    if 'pfCase' in m and (m['pfCase'] != 'idle16' or 'draftProbe' in m or m['mode'] != 'windows' or m.get('flow') != 'fresh'
+                          or m.get('upgrade') is not False or m.get('answers', {}).get('Q0') is not True):
+        raise ValueError('Performance case requires an approved fresh Windows fixture')
     config = tomllib.loads(m['configText'])
     if (config.get('notes') != {'vault': m['vaultPath']} or 'windows' in config or config.get('mcp', {}).get('write') is not True
             or config.get('agents', {}).get('cleanup_after_close') is not True or config.get('agents', {}).get('profiles') != [PROFILE]
@@ -313,7 +318,7 @@ def validate_plan(m):
             raise ValueError('config.local.toml may carry only the owned Windows root')
     elif m.get('configLocalText') is not None or m.get('windowsRoot') is not None:
         raise ValueError('The WSL fixture has no config.local.toml and no Windows root')
-    expected = {name: str(root / name) for name in project_names(m['mode'], m.get('upgrade'))}
+    expected = {name: str(root / name) for name in project_names(m['mode'], m.get('upgrade'), m.get('pfCase'))}
     if m.get('projectPaths') != expected:
         raise ValueError('Fixture projects must be the fixed names directly under the fixture root')
 
@@ -382,7 +387,7 @@ def stage(sha, evidence, mode, proof, root=None, upgrade=False, extra=None):
     else:
         raise ValueError('Fixture mode is windows or wsl')
     token = 'owned-' + uuid.uuid4().hex[:12]
-    m = fixture_plan(sha, token, mode, windows_root, upgrade=upgrade)
+    m = fixture_plan(sha, token, mode, windows_root, upgrade=upgrade, pf_case=(extra or {}).get('pfCase'))
     m.update(**(extra or {}))
     root = Path(m['fixtureRoot'])
     if root.exists() or root.is_symlink():

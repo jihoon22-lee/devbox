@@ -100,3 +100,70 @@ class FirstView(unittest.TestCase):
         self.win.sc2.side_effect = slow
         self.run_flow()
         self.assertEqual(self.session.case_result.call_args.args[:2], ('firstView', 'FAIL'))
+
+
+class Idle(unittest.TestCase):
+    def test_only_dedicated_run_can_register_sixteen(self):
+        import fixture
+        cases = 'A1,A2,idle16,A6,A7,M4'
+        self.assertEqual(driver_support.selected_cases('fresh', cases), cases.split(','))
+        self.assertNotIn('idle16', driver_support.selected_cases('fresh'))
+        with self.assertRaises(ValueError):
+            driver_support.selected_cases('fresh', 'A1,A2,idle16')
+        args = ('a' * 40, 'owned-0123456789ab', 'windows', r'C:\dev\devbox-s7-accept-test')
+        normal = fixture.fixture_plan(*args)
+        plan = fixture.fixture_plan(*args, pf_case='idle16')
+        plan.update(flow='fresh', answers={'Q0': True})
+        fixture.validate_plan(plan)
+        self.assertEqual(len(plan['projectPaths']), 16)
+        for change in (dict(flow='update'), dict(answers={'Q0': False}), dict(upgrade=True), dict(pfCase='other'),
+                       dict(projectPaths=normal['projectPaths']), dict(projectPaths={**plan['projectPaths'], 'other': '/tmp'})):
+            with self.assertRaises(ValueError):
+                fixture.validate_plan({**plan, **change})
+
+    def test_stat_start_time_and_pid_are_part_of_each_read(self):
+        import pf_windows as pf
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / '31'
+            folder.mkdir()
+            # utime, stime, child ticks, starttime and rss in pages.
+            fields = [0] * 22
+            fields[11:15] = [51, 23, 10000, 20000]
+            fields[19:] = [123, 0, 42]
+            (folder / 'stat').write_text('31 (daemon (x)) ' + ' '.join(map(str, fields)))
+            self.assertEqual(pf.read_process(Path(tmp), dict(pid=31, start=123), 4096), (74, 42 * 4096))
+            with self.assertRaisesRegex(ValueError, 'changed'):
+                pf.read_process(Path(tmp), dict(pid=31, start=124), 4096)
+
+    def test_six_hundred_seconds_peak_and_one_core(self):
+        import pf_windows as pf
+        from test_s7_support import FakeClock
+        clock = FakeClock()
+        readings = iter((index // 2, 59000000 if index == 340 else 30000000) for index in range(601))
+        check = Mock()
+        report = pf.sample_idle(lambda: next(readings), check, 100, clock)
+        self.assertEqual((report['cpuPercent'], report['peakBytes'], report['elapsed']), (0.5, 59000000, 600))
+        self.assertEqual(len(report['samples']), 600)
+        self.assertGreaterEqual(check.call_count, 600)
+        with self.assertRaises(ValueError):
+            pf.sample_idle(Mock(side_effect=[(4, 42), (3, 42)]), check, 100, clock)
+        with self.assertRaises(ValueError):
+            pf.sample_idle(lambda: (4, 42), lambda: clock.sleep(2), 100, clock)
+
+    def test_rejects_activity_and_project_substitution(self):
+        import pf_windows as pf
+        def rpc(method, params=None):
+            return {'items': replies[method]}
+        replies = {'agents.list': [], 'projects.list': [{'id': 'i', 'path': '/owned'}], 'runtime.runs': []}
+        pf.quiet_projects(rpc, {'i': '/owned'})
+        for key in replies:
+            with patch.dict(replies, {key: [{'id': 'other', 'path': '/owned'}]}), self.assertRaises(ValueError):
+                pf.quiet_projects(rpc, {'i': '/owned'})
+
+    def test_rejects_lost_or_visible_window(self):
+        import pf_windows as pf
+        hidden = dict(pid=31, visible=False)
+        for state in (None, dict(event='expired'), dict(event='state', state=hidden, why='gone'),
+                      dict(event='state', state=dict(hidden, visible=True)), dict(event='state', state=dict(hidden, pid=32))):
+            with self.assertRaises(ValueError):
+                pf.tray_state(state, 31)

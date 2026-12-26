@@ -356,7 +356,7 @@ class NativeOps:
         """A8: the long-lived owned window agent (native-window.ps1): one command per stdin line, one JSON line back."""
         from common import LineProcess
         params = {'Ownership': self.s.windows(self.s.ownership), 'WaitSeconds': seconds}
-        return LineProcess(native_command(self.s.windows, 'native-window.ps1', params), limit=64)
+        return LineProcess(native_command(self.s.windows, 'native-window.ps1', params), limit=700 if seconds == 800 else 64)
 
     def console_windows(self, nonce, marker, seconds):
         return self.s.native('native-observe.ps1', timeout=seconds + 10, Action='console-windows', Nonce=nonce,
