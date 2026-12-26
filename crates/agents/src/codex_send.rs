@@ -27,6 +27,10 @@ pub(crate) struct Ready {
     file: Option<BoundFile>,
     #[serde(default, skip_serializing_if = "Samples::is_empty")]
     samples: Samples,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    instruction: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ended: Option<Box<Held>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +129,8 @@ impl AgentsService {
                 checked_ms: now_ms(),
                 file,
                 samples,
+                instruction: String::new(),
+                ended: None,
             })),
         }
     }
@@ -151,6 +157,20 @@ struct Held {
     stamp: Option<Box<Stamp>>,
     from_launch: bool,
     message: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unproven: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    written_ms: Option<i64>,
+}
+
+impl Held {
+    fn bind(&mut self, binding: &mut Binding) {
+        binding.thread_id = Some(self.thread.clone());
+        binding.turn_id = Some(self.turn.clone());
+        binding.turn_offset = self.offset;
+        binding.rollout = self.rollout.take();
+        binding.rollout_stamp = self.stamp.take();
+    }
 }
 
 impl BeforeSend {
@@ -190,6 +210,45 @@ impl PendingSend {
 }
 
 impl Binding {
+    pub(crate) fn unproven_end(&self, task: &AgentTask) -> bool {
+        self.codex_ready.as_ref().is_some_and(|r| r.ended.is_some())
+            && self.codex_send.is_none()
+            && task.state == AgentState::Running
+            && task.attention.is_none()
+    }
+
+    /// Consume the evidence once, after the writer rechecked the pane's snapshot.
+    pub(crate) fn quiet_end(&mut self, task: &mut AgentTask) -> bool {
+        if self.awaits_first_instruction(task) {
+            self.resumed_session = false;
+            return true;
+        }
+        if !self.unproven_end(task) {
+            return false;
+        }
+        let Some(ready) = self.codex_ready.take() else {
+            return false;
+        };
+        let Some(mut ended) = ready.ended else {
+            return false;
+        };
+        if self.thread_id.as_ref().is_some_and(|t| t != &ended.thread) {
+            task.tokens = None;
+            task.tokens_truncated = false;
+        }
+        ended.bind(self);
+        // The report's start clock is untrusted, even if it is far in the future.
+        self.turn_started_ms = self.turn_started_ms.max(Some(ready.checked_ms));
+        apply_event(
+            task,
+            &AgentEvent::SessionStarted {
+                session_id: ended.thread,
+            },
+            now_ms(),
+        );
+        true
+    }
+
     pub(crate) fn precedes_delivery(&self, seen: &Binding) -> bool {
         self.codex_ready
             .as_ref()
@@ -242,6 +301,8 @@ impl Binding {
                 rollout: next.rollout,
                 stamp: next.rollout_stamp,
                 from_launch,
+                unproven: false,
+                written_ms: None,
                 message: candidate
                     .message
                     .as_deref()
@@ -280,16 +341,12 @@ impl Binding {
             pending.retire(self);
             return Some(false);
         }
-        let Some(held) = pending.held.filter(|_| unchanged) else {
+        let Some(mut held) = pending.held.filter(|_| unchanged) else {
             return Some(false);
         };
         let mut seen = self.clone();
-        seen.thread_id = Some(held.thread.clone());
-        seen.turn_id = Some(held.turn.clone());
+        held.bind(&mut seen);
         seen.turn_started_ms = held.started_ms;
-        seen.turn_offset = held.offset;
-        seen.rollout = held.rollout;
-        seen.rollout_stamp = held.stamp;
         let Some(next) = self.observe_turn(seen, held.from_launch) else {
             return Some(false);
         };
@@ -363,6 +420,8 @@ mod tests {
             checked_ms,
             file: None,
             samples: Samples::default(),
+            instruction: String::new(),
+            ended: None,
         };
         assert!(!ready.precedes_send(&seen), "same millisecond");
         ready.checked_ms += 60_000;

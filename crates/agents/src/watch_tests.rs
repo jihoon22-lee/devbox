@@ -541,3 +541,6 @@ mod prompts;
 
 #[path = "watch_set_tests.rs"]
 mod watch_set_tests;
+
+#[path = "watch_quiet_end_tests.rs"]
+mod quiet_end;

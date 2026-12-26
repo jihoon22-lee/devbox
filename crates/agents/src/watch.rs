@@ -311,7 +311,9 @@ impl Watcher {
             .into_iter()
             .filter_map(|p| {
                 let shows: fn(&str) -> bool = match p.hooks {
-                    profile::Hooks::Codex => shows_prompt,
+                    profile::Hooks::Codex => {
+                        |capture| codex_composer(capture).is_some_and(|c| c.ready)
+                    }
                     profile::Hooks::Antigravity => crate::antigravity::shows_prompt,
                     _ => return None,
                 };
@@ -393,14 +395,15 @@ impl Watcher {
         // Codex and agy report only turns, and a launch that got no instruction has none until
         // the user gives one: a resumed session, and any launch of agy.
         if waiting.is_none()
-            && snapshot
-                .binding
-                .as_ref()
-                .is_some_and(|binding| binding.awaits_first_instruction(&snapshot.task))
-            && self
-                .ready
-                .get(&snapshot.task.profile)
-                .is_some_and(|shows_prompt| shows_prompt(&observation.tail))
+            && (observation.quiet_turn(now)
+                || (snapshot
+                    .binding
+                    .as_ref()
+                    .is_some_and(|binding| binding.awaits_first_instruction(&snapshot.task))
+                    && self
+                        .ready
+                        .get(&snapshot.task.profile)
+                        .is_some_and(|shows_prompt| shows_prompt(&observation.tail))))
         {
             let id = snapshot.task.id.clone();
             // agy's prompt, held until now, goes in as the launch's first instruction.

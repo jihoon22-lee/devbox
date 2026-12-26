@@ -540,17 +540,17 @@ impl AgentsService {
                                 return Ok(Ok(None));
                             }
                         }
-                        // Judged once: the launch no longer waits for its first instruction.
+                        // Consume the same evidence that the watcher judged.
                         CodexTurnEnd::Ready(seen) => {
                             if !seen.current(&task, &binding) || !crate::watch::eligible(&task) {
                                 return Ok(Err(None));
                             }
-                            let Some(mut binding) =
-                                binding.filter(|b| b.awaits_first_instruction(&task))
-                            else {
+                            let Some(mut binding) = binding else {
                                 return Ok(Err(None));
                             };
-                            binding.resumed_session = false;
+                            if !binding.quiet_end(&mut task) {
+                                return Ok(Err(None));
+                            }
                             store::put_binding(tx, &id, &binding)?;
                             if !apply_event(
                                 &mut task,
