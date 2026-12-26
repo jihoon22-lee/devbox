@@ -221,7 +221,7 @@ test("a row that is not changed says why, in the note's own lines", () => {
     action: "지금 값을 확인한 뒤 다시 시도해 주세요.",
   });
   expect(messageFor("notes.state_changed", { what: "row", current: null }).title).toContain(
-    "더는 이 데이터베이스의 행이",
+    "내용이 바뀌어 같은 행인지 확인하지 못했습니다",
   );
   expect(messageFor("notes.state_changed", { what: "definition", current: null }).title).toContain("속성이나 선택지가");
   expect(title("notes.front_problem", { kind: "open" })).toBe("맨 앞의 `---`가 닫히지 않아 속성을 고칠 수 없습니다.");
@@ -234,13 +234,14 @@ test("a row that is not changed says why, in the note's own lines", () => {
   );
   // Also for nested and unclosed values.
   expect(title("notes.front_problem", { kind: "not_properties", line: 3 })).toBe(
-    "맨 앞 `---` 사이에 `이름: 값`이 아닌 줄이나 겹친 구조가 있어 속성을 더할 수 없습니다(3번째 줄).",
+    "맨 앞 `---` 사이에서 속성 이름이나 값의 범위를 확인할 수 없어 고치지 않았습니다(3번째 줄).",
   );
   expect(messageFor("notes.front_problem", { problem: { kind: "open" } }).action).toBe("원문에서 고쳐 주세요.");
   expect(messageFor("notes.row_problem", { problem: { kind: "same_id", paths: ["a.md", "b.md"] } })).toEqual({
     title: "같은 행 ID를 쓰는 노트가 또 있습니다.",
     action: "[새 행으로 만들기]로 하나에 새 ID를 붙여 주세요.",
   });
+  expect(title("notes.row_problem", { kind: "uncertain", line: 4 })).toBe("속성 이름을 확인할 수 없습니다(4번째 줄).");
   expect(title("notes.row_problem", { kind: "bad_row_id" })).toBe("행 ID에 쓸 수 없는 글자가 있습니다.");
   const values = [
     [{ kind: "number" }, "숫자만 적을 수 있습니다. 예: 12, -3.5"],

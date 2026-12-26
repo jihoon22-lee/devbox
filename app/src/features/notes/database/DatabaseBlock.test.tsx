@@ -159,7 +159,7 @@ test("the selected view, filtered count and partial answers follow the daemon", 
   expect(screen.getByText("필터에 맞는 행이 없습니다. 전체 40개.")).toBeVisible();
   expect(screen.getByText(/노트를 읽는 중입니다/)).toBeVisible();
   expect(screen.getByText(/2만 개/)).toBeVisible();
-  expect(screen.getByText(/글로 읽지 못한 노트 7개/)).toBeVisible();
+  expect(screen.getByText(/노트 7개에서 행 정보를 확인하지 못했습니다/)).toBeVisible();
   expect(screen.getByText("e")).toBeVisible();
   expect(screen.queryByText("f")).toBeNull();
   missing = true;

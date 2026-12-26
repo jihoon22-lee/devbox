@@ -35,7 +35,11 @@ async function openSource({ client, row, field, cell, onOpen }: Props) {
   const lines = text.split("\n");
   const property = problem?.kind === "twice" ? problem.key : problem ? "devbox-row" : field?.key;
   const end = lines.findIndex((line, i) => i > 0 && line.trimEnd() === "---");
-  const atProperty = (line: string) => property !== undefined && propertyKey(line) === property;
+  // The daemon marks the alternate declaration itself, which can have no ordinary key.
+  const atProperty = (line: string) =>
+    problem?.kind === "uncertain"
+      ? /^(?:[!&*]|\?(?:[ \t]|$)|<<:)/.test(line)
+      : property !== undefined && propertyKey(line) === property;
   const suggested =
     problem?.kind === "uncertain"
       ? problem.line

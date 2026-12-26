@@ -191,6 +191,32 @@ test("a suggested multi repair only replaces its matching unknown item", async (
     expect(writes()[0]).toMatchObject({ change: { was: ["todo", "완료", "other"], value: ["todo", "done", "other"] } }),
   );
 });
+test.each(["? devbox-row", "!!str data: 5", "&key data: 5", "*key : 5", "<<: *defaults"])(
+  "an uncertain declaration %s opens the flagged line and stays read-only",
+  async (declaration) => {
+    const { wire, writes } = await editable("text", { kind: "uncertain", line: 4 });
+    const before = "---\ndevbox-row: ops/0\ndata: text\n";
+    const { usePlaces, forgetPlace } = await import("../notePlace");
+    forgetPlace("0.md");
+    wire.docs.write({ root: "vault", path: "0.md" }, before + declaration + "\n---\n");
+    key("Enter");
+    expect(screen.queryByText("다른 값으로 고치기")).toBeNull();
+    expect(screen.queryByText("새 행으로 만들기")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "원문에서 열기" }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith("0.md"));
+    expect(usePlaces.getState().places["0.md"]).toEqual({ at: before.length });
+    expect(writes()).toHaveLength(0);
+  },
+);
+test("a stale declaration line does not jump to an unrelated property", async () => {
+  const { wire } = await editable("text", { kind: "uncertain", line: 3 });
+  wire.docs.write({ root: "vault", path: "0.md" }, "---\ndevbox-row: ops/0\nother: text\n---\n");
+  key("Enter");
+  fireEvent.click(screen.getByRole("button", { name: "원문에서 열기" }));
+  await waitFor(() => expect(open).toHaveBeenCalledWith("0.md"));
+  const { usePlaces } = await import("../notePlace");
+  expect(usePlaces.getState().places["0.md"]).toBeUndefined();
+});
 test("unread cells show their raw value and only open the corresponding line in source", async () => {
   const { wire, writes } = await editable("text", null, {
     value: null,

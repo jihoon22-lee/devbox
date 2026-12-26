@@ -14,7 +14,7 @@ const stateChanged = (detail: unknown): Message => {
       };
     case "row":
       return {
-        title: "이 노트가 옮겨졌거나 더는 이 데이터베이스의 행이 아닙니다.",
+        title: "이 노트가 옮겨졌거나 내용이 바뀌어 같은 행인지 확인하지 못했습니다.",
         action: "목록을 확인한 뒤 다시 시도해 주세요.",
       };
     case "value":
@@ -56,7 +56,7 @@ const frontTitle = (problem: FrontProblem | undefined): string => {
     case "unread":
       return `이 값은 여기서 고칠 수 없는 모양입니다(${problem.line}번째 줄).`;
     case "not_properties":
-      return `맨 앞 \`---\` 사이에 \`이름: 값\`이 아닌 줄이나 겹친 구조가 있어 속성을 더할 수 없습니다(${problem.line}번째 줄).`;
+      return `맨 앞 \`---\` 사이에서 속성 이름이나 값의 범위를 확인할 수 없어 고치지 않았습니다(${problem.line}번째 줄).`;
     default:
       return "이 노트의 속성은 여기서 고칠 수 없습니다.";
   }

@@ -30,7 +30,7 @@ function Warnings({ incomplete }: { incomplete: Incomplete }) {
       {failed && <div>읽지 못한 폴더나 노트가 있거나 노트가 2만 개를 넘어 빠진 행이 있을 수 있습니다.</div>}
       {unread > 0 && (
         <>
-          <div>글로 읽지 못한 노트 {unread}개는 확인하지 못했습니다.</div>
+          <div>노트 {unread}개에서 행 정보를 확인하지 못했습니다.</div>
           {unreadPaths.slice(0, 5).map((path) => (
             <div key={path}>{visible(path)}</div>
           ))}
