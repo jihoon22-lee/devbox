@@ -66,6 +66,10 @@ TOOL_PATHS = ('.claude.json', '.codex/config.toml', '~/.claude', '.config/openco
 # Path parts that name the same tool configs when joined with a home directory.
 TOOL_PARTS = ('.claude', '.codex', '.pi', '.config/opencode', '.bashrc')
 TRUST_PROBE = ('agent_pane.py', 'trust_probe')
+# The separate real-use run binds existing tool state and starts its own foreground tmux.
+# Pin the entire supervisor, including the mount arguments, private instance and socket checks.
+CONVERSATION_BOX = 'conversation_box.py'
+CONVERSATION_BOX_SHA256 = 'a5021b9d824251cd1b814c825de6838855abaa0b77c4247e8179782ad1e21b7e'
 WRITES = {'write_text', 'write_bytes', 'unlink', 'rmtree', 'rename', 'replace', 'touch', 'symlink_to', 'chmod', 'mkdir', 'copyfile', 'copy', 'move'}
 TMUX_SUBCOMMANDS = {'capture-pane', 'has-session', 'list-buffers', 'display-message', 'show-options',
                     'send-keys', 'set-buffer', 'paste-buffer', 'resize-window', 'delete-buffer'}
@@ -226,12 +230,20 @@ def _inside(node, function):
     return function.lineno <= node.lineno <= function.end_lineno
 
 
+def pinned_box(name, text):
+    return name == CONVERSATION_BOX and hashlib.sha256(text.encode()).hexdigest() == CONVERSATION_BOX_SHA256
+
+
 def scan_tool_paths(sources):
-    """Tool-config names occur only inside agents_live.trust_probe, which opens them 'rb' and writes nothing."""
+    """Only the pinned box mounts and the read-only trust_probe may name tool state."""
     findings = []
     for name, text in sources.items():
         if name.endswith('.ps1'):
             findings += ['%s: %s' % (name, needle) for needle in TOOL_PATHS if needle in text]
+            continue
+        if name == CONVERSATION_BOX:
+            if not pinned_box(name, text):
+                findings.append('%s: tool state mounts or supervisor differ from the pinned source' % name)
             continue
         tree = ast.parse(text)
         probe = next((f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) and (name, f.name) == TRUST_PROBE), None)
@@ -284,7 +296,7 @@ def scan_allowlists(sources, allowed_rpc, tmux_allowed=TMUX_SUBCOMMANDS, mcp_all
             continue
         tree = ast.parse(text)
         for line, value in constants(tree):
-            if (value == '/usr/bin/tmux' and name != 'agent_inputs.py') or (value == 'tmux' and name not in AGENT_MODULES):
+            if (value == '/usr/bin/tmux' and name != 'agent_inputs.py') or (value == 'tmux' and name not in AGENT_MODULES and not pinned_box(name, text)):
                 findings.append('%s:%d: tmux outside agents_live.Pane' % (name, line))
         comparisons = {operand for test in ast.walk(tree) if isinstance(test, ast.Compare) for operand in test.comparators}
         for item in ast.walk(tree):
@@ -443,7 +455,8 @@ def main(argv=None):
     report = {'status': 'PASS', 'scope': 'static/pure preparation only (no install/launch/WSL units)',
               'PowerShellParse': 'NOT_RUN: needs interop; run with --powershell-parse in a Windows flow',
               'lockFile': 'present' if lock.is_file() else 'absent (created by verify-resources.py --lock windows-acceptance)',
-              'forbidden': 'none', 'toolConfigPaths': 'trust_probe only', 'allowlists': 'consistent', 'wslPurity': 'PASS',
+              'forbidden': 'none', 'toolConfigPaths': 'trust_probe and pinned conversation_box mounts',
+              'allowlists': 'consistent', 'wslPurity': 'PASS',
               'ps1Encoding': 'ASCII or UTF-8 BOM', 'ps1Launch': 'no Start-Process with redirection',
               'windowPosts': WINDOW_POST_FILE + ': WM_CLOSE, SC_MINIMIZE and SC_RESTORE only, called from its own Post-Command',
               'user32': 'read-only window reads, GetLastInputInfo and the three posts',
