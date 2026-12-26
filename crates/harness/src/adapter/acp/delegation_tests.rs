@@ -186,11 +186,17 @@ mod opencode {
 
     #[test]
     fn delegation_is_told_as_it_is() {
-        assert_eq!(OpenCode.delegates(), DelegateWay::No);
+        assert_eq!(
+            OpenCode.delegates(),
+            DelegateWay::Server {
+                parent: crate::delegate::ServerParent::ToolsChild,
+                again: true,
+            }
+        );
         assert!(
             OpenCode
                 .support()
-                .contains(&(SupportItem::Delegation, Support::Unknown))
+                .contains(&(SupportItem::Delegation, Support::Yes))
         );
     }
 

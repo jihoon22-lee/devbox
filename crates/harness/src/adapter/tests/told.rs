@@ -64,6 +64,11 @@ fn every_tool_tells_each_item_once() {
     let delegation = [(SupportItem::Delegation, Support::Unknown)];
     assert!(unknown(Family::Codex).is_empty());
     assert!(unknown(Family::Claude).is_empty());
+    assert!(
+        tool(Family::OpenCode)
+            .support()
+            .contains(&(SupportItem::Delegation, Support::Yes))
+    );
     assert_eq!(unknown(Family::Synthetic), delegation);
     assert_eq!(tool(Family::Codex).resume_proven(), None);
     assert_eq!(tool(Family::Claude).resume_proven(), None);

@@ -104,7 +104,7 @@ const SUPPORT: [(SupportItem, Support); 11] = {
     ]
 };
 
-const DELEGATION_VERIFIED: bool = false;
+const DELEGATION_VERIFIED: bool = true;
 
 pub struct OpenCode;
 
