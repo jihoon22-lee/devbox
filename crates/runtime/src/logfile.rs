@@ -139,9 +139,10 @@ impl Writer {
             };
             let marker = record(Stream::System, &rotation.text());
             let overhead = attempt.as_ref().map_or(0, |(_, s)| s.len() as u64);
-            let budget = self
-                .limit
-                .saturating_sub(incoming + marker.len() as u64 + overhead);
+            // Keep at most half the usable space. The notice and restored
+            // attempt can otherwise force another rotation on the next line.
+            let usable = self.limit.saturating_sub(marker.len() as u64 + overhead);
+            let budget = (usable / 2).min(usable.saturating_sub(incoming));
             let next = next_line_boundary(
                 &mut source,
                 start.max(length.saturating_sub(budget)),
