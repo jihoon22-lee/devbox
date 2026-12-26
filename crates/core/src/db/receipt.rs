@@ -57,3 +57,21 @@ pub(super) fn mark(tx: &Transaction<'_>, ticket: i64, done: bool) -> rusqlite::R
     }
     Ok(())
 }
+
+// An old receipt is the only authority for which backup to tighten.
+pub(crate) fn owned_backup(receipt: &Path) -> Option<String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    const O_NOATIME: i32 = 0o1000000;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NOATIME)
+        .open(receipt)
+        .ok()?;
+    let prior = serde_json::from_reader::<_, Receipt>(std::io::BufReader::new(file)).ok()?;
+    prior
+        .name
+        .strip_prefix("devbox-pre-")?
+        .strip_suffix(".db")
+        .filter(|s| valid_version(s))
+        .map(|_| prior.name.clone())
+}

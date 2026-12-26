@@ -6,6 +6,7 @@ pub mod input;
 pub mod log;
 pub mod notify;
 pub mod paths;
+mod permissions;
 pub mod project_root;
 #[cfg(unix)]
 pub mod systemd;

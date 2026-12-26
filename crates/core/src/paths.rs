@@ -130,15 +130,18 @@ impl Paths {
     }
 
     pub fn ensure_dirs(&self) -> Result<(), CoreError> {
-        for d in [
-            &self.data_dir,
-            &self.state_dir,
-            &self.log_dir,
-            &self.backups_dir,
-            &self.instance_config_dir,
+        for (d, kind) in [
+            (&self.data_dir, "data"),
+            (&self.state_dir, "state"),
+            (&self.log_dir, "logs"),
+            (&self.backups_dir, "backups"),
         ] {
-            std::fs::create_dir_all(d).map_err(crate::io_err(format!("create {}", d.display())))?;
+            crate::permissions::directory(d, kind)
+                .map_err(crate::io_err(format!("create {}", d.display())))?;
         }
+        std::fs::create_dir_all(&self.instance_config_dir)
+            .map_err(crate::io_err("create instance config"))?;
+        crate::permissions::existing(self);
         Ok(())
     }
 

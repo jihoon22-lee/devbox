@@ -11,6 +11,7 @@ pub struct IndexDb {
 
 impl IndexDb {
     pub fn open(path: &Path) -> Result<Self, CoreError> {
+        crate::permissions::prepare_database(path).map_err(crate::io_err("prepare index"))?;
         let conn = Connection::open(path)?;
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA cache_size=-1024; PRAGMA secure_delete=FAST; CREATE TABLE IF NOT EXISTS index_schema (domain TEXT PRIMARY KEY, version INTEGER NOT NULL);")?;
         Ok(Self {

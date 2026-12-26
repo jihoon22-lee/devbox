@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
 use std::os::fd::FromRawFd;
-use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use tokio::net::UnixListener;
 
@@ -197,7 +197,10 @@ pub fn notify_ready() -> io::Result<()> {
 
 /// Serializes the DB instance even when callers choose different runtime dirs.
 pub(super) fn database_lease(data_dir: &Path) -> anyhow::Result<File> {
-    std::fs::create_dir_all(data_dir)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(data_dir)?;
     let path = data_dir.join(".daemon.lock");
     let mut opts = OpenOptions::new();
     opts.read(true)

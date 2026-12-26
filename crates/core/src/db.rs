@@ -98,7 +98,7 @@ fn sync_directory(dir: &Path) -> Result<(), CoreError> {
 fn sync_directory(_: &Path) -> Result<(), CoreError> {
     Ok(())
 }
-mod receipt;
+pub(crate) mod receipt;
 use receipt::Source;
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Receipt {
@@ -191,7 +191,7 @@ fn backup_at(
     if std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err(invalid("backups directory must not be a symlink"));
     }
-    std::fs::create_dir_all(dir).map_err(crate::io_err("create backups dir"))?;
+    crate::permissions::directory(dir, "backups").map_err(crate::io_err("create backups dir"))?;
     let name = format!("devbox-pre-{version}.db");
     let target = dir.join(&name);
     // The ownership receipt prevents deleting unrelated prefix matches and identifies
@@ -244,11 +244,8 @@ fn backup_at(
             "backup destination already exists without ownership receipt",
         ));
     }
-    let reserved = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(temporary)
-        .map_err(crate::io_err("reserve backup"))?;
+    let reserved =
+        crate::permissions::reserve(temporary).map_err(crate::io_err("reserve backup"))?;
     drop(reserved);
     // The new name is linked but has no receipt: the staged files are its only proof.
     let mut unproven = false;
@@ -268,10 +265,7 @@ fn backup_at(
             .map_err(crate::io_err("sync backup"))?;
         let receipt_temp = temporary.with_extension("receipt");
         // Only clean up staging files after successful create_new ownership.
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&receipt_temp)
+        let mut file = crate::permissions::reserve(&receipt_temp)
             .map_err(crate::io_err("reserve backup receipt"))?;
         let receipt_result = (|| {
             let bytes = serde_json::to_vec(&Receipt {
@@ -378,6 +372,7 @@ impl Db {
             versions.insert(m.domain, m.version);
         }
         let existed = path.exists();
+        crate::permissions::prepare_database(path).map_err(crate::io_err("prepare database"))?;
         let mut conn = Connection::open(path)?;
         // A rejected connection may be the last WAL reader after a crash. Its
         // close must not checkpoint newer data into the database or remove WAL.
