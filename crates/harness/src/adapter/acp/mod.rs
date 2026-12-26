@@ -6,7 +6,9 @@ mod compact;
 mod control;
 mod form;
 mod items;
+mod json;
 mod open;
+mod options;
 mod part;
 mod probe;
 mod quiet;
@@ -49,7 +51,8 @@ mod work_tests;
 
 pub(in crate::adapter) use open::recall;
 pub(in crate::adapter) use part::{
-    Asked, Call, Change, Child, Holds, News, NotTaken, Part, Remark, Retry, Steering, StepState,
+    Asked, Call, Change, Child, Holds, News, NotTaken, Part, Remark, Reopening, Retry, Steering,
+    StepState,
 };
 pub(in crate::adapter) use probe::{Probing, listed_model};
 pub(in crate::adapter) use wire::{
@@ -96,6 +99,7 @@ enum Pending {
     Initialize,
     List,
     Resume,
+    Load,
     New,
     Set {
         #[serde(default = "model_key")]
@@ -354,7 +358,7 @@ impl Session {
                 && !(self.part.steering() == Steering::Prompt
                     && (self.asking() || self.tool_turn()))
                 && !(self.compacting() && self.state.turns.turn.is_some()),
-            compact: self.state.compact.unwrap_or(known.compact),
+            compact: known.compact && self.state.compact.unwrap_or(true),
             work: self.state.works,
             ..known
         };

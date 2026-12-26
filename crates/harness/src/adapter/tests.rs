@@ -2,6 +2,7 @@
 //! those of `Writes` are beside it.
 
 mod answers;
+mod guide;
 mod told;
 mod traces;
 mod writes;
@@ -109,6 +110,9 @@ fn written_out(body: &ChatItemBody) -> Vec<&str> {
             }
         },
         _ => {}
+    }
+    if let ChatItemBody::Request(request) = body {
+        texts.extend(request.options.iter().map(|own| own.label.as_str()));
     }
     texts
 }
@@ -219,11 +223,13 @@ impl Contract {
             Input::Ended { .. } => {
                 self.ended = true;
                 if self.opened.is_none() {
+                    // A tool may end with words that say why: signed out, or no such conversation.
+                    use OpenFailure::{Gone, SignIn, Tool};
                     let failed =
-                        |e: &Event| matches!(e, Event::OpenFailed(OpenFailure::Tool { .. }));
+                        |e: &Event| matches!(e, Event::OpenFailed(Tool { .. } | SignIn | Gone));
                     hold(
                         step.events.iter().any(failed),
-                        "Ended before Opened is OpenFailed(Tool)",
+                        "Ended before Opened is OpenFailed(Tool, SignIn or Gone)",
                     )?;
                 } else {
                     hold(step.events.is_empty(), "Ended after Opened has no events")?;
@@ -286,6 +292,7 @@ impl Contract {
             Event::TurnStarted { .. }
                 | Event::TurnEnded { .. }
                 | Event::Waiting { .. }
+                | Event::Unconfirmed { .. }
                 | Event::Accepted { .. }
                 | Event::Refused { .. }
                 | Event::Returned { .. }
@@ -297,6 +304,7 @@ impl Contract {
             )?;
         }
         if let Event::Waiting { instruction }
+        | Event::Unconfirmed { instruction }
         | Event::Accepted { instruction }
         | Event::Refused { instruction, .. }
         | Event::Returned { instruction }
@@ -373,6 +381,9 @@ impl Contract {
                     "Accepted comes before the first item of the answer",
                 )?;
                 instruction.owes_turn = (!instruction.steer || between) && !instruction.has_turn;
+            }
+            Event::Unconfirmed { instruction } => {
+                self.end(instruction)?;
             }
             Event::Refused { instruction, .. } | Event::Returned { instruction } => {
                 let instruction = self.end(instruction)?;

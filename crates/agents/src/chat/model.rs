@@ -301,10 +301,14 @@ pub struct ChatRecord {
     /// How this generation was opened with the settings files of its folder. `None` before the
     /// last look at them.
     pub trust: Option<UsedTrust>,
+    /// An answer for uncertain settings, scoped to this generation only.
+    pub generation_trust: Option<TrustAnswer>,
     /// The files of the folder are others than the open tool was opened with, and the user has
     /// answered for them: it is opened again before anything else goes out. Not whether they also
     /// said yes to the end of what still runs, which holds for the moment it was given alone.
     pub folder_changed: bool,
+    /// The open tool was not given something for the files of the folder ([`Self::hold_folder`]).
+    pub folder_held: bool,
     /// How the generation before was opened when its tool read settings that nobody could find.
     pub unfound: Option<UsedTrust>,
     /// `failure` was told in place of a `FolderFiles`.
@@ -376,6 +380,12 @@ impl ChatRecord {
         self.stop_answers.clear();
     }
 
+    /// Other files were there than the open tool was opened with, and it may have taken them. One
+    /// that has ended meanwhile says nothing about the next.
+    pub(super) fn hold_folder(&mut self) {
+        self.folder_held = self.process != ChatProcess::Off;
+    }
+
     /// Takes the stop back once nothing that asked for it is left.
     pub(super) fn settle_stop(&mut self) {
         if !self.interrupting && self.stop_answers.is_empty() {
@@ -394,8 +404,13 @@ pub struct UsedTrust {
 }
 
 impl UsedTrust {
-    /// Whether the tool that was opened with `open` finds nothing else.
+    /// Whether the tool that was opened with `open` finds nothing else. Where the files are left
+    /// out, so is what came since: with one that cannot be, `Without` is no answer. Nor does it
+    /// matter there that they are gone.
     pub(super) fn is_of(&self, open: &Open) -> bool {
+        if open.trust == FolderSettings::Without {
+            return self.settings != FolderSettings::Use;
+        }
         self.settings == open.trust && self.shown.iter().all(|file| open.shown.contains(file))
     }
 }

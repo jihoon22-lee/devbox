@@ -4,23 +4,35 @@ use super::Session;
 use super::part::{Call, Holds, Remark};
 use super::wire::{ToolCall, ToolDiff};
 use crate::model::text::visible;
-use crate::model::{ChatAsk, ChatFileChange, ChatItemBody, PermissionAction};
+use crate::model::{ChatAsk, ChatFileChange, ChatItemBody, MAX_OUTPUT, PermissionAction};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::mem::discriminant;
 
 impl Session {
     /// What the card asks, from this request alone, and whether that is all of it.
-    pub(super) fn approval(&self, call: &ToolCall, texts: &[String]) -> (ChatAsk, bool) {
+    pub(super) fn approval(
+        &self,
+        call: &ToolCall,
+        texts: &[String],
+        places: &[String],
+    ) -> (ChatAsk, bool) {
         let empty = Map::new();
         let input = call.input.as_ref().unwrap_or(&empty);
         let mut action = PermissionAction::Tool;
         let mut subject = String::new();
         let mut folder = None;
         let mut files = Vec::new();
+        let mut paths = BTreeSet::new();
         let mut reason = Vec::new();
-        let shown = if call.input.is_none() && call.diffs.is_empty() {
-            let title = call.title.as_ref().or(call.name.as_ref());
+        // Without a name an empty input says as little as none.
+        let bare = input.is_empty() && (call.input.is_none() || call.name.is_none());
+        let shown = if bare && call.diffs.is_empty() {
+            let title = if self.part.own_options() {
+                call.name.as_ref().or(call.title.as_ref())
+            } else {
+                call.title.as_ref().or(call.name.as_ref())
+            };
             subject = title.map_or_else(String::new, |title| visible(title));
             false
         } else {
@@ -52,7 +64,20 @@ impl Session {
                 _ => None,
             };
             reason = self.remarks(call, own, &chosen, lost, whole, from_diffs);
+            // Keep the original names before the folder and file rows are escaped.
+            if let Call::Command {
+                folder: Some(path), ..
+            } = &chosen
+                && !path.is_empty()
+            {
+                paths.insert(self.absolute(path.clone()));
+            }
             if let Call::Files(changes) = &chosen {
+                paths.extend(
+                    changes
+                        .iter()
+                        .map(|change| self.absolute(change.path.clone())),
+                );
                 if let Some(name) = name.filter(|name| !self.part.edits_files(name)) {
                     reason.insert(0, visible(&format!("도구: {name}")));
                 }
@@ -84,7 +109,10 @@ impl Session {
                         folder: place,
                         ..
                     } => {
-                        action = PermissionAction::Command;
+                        // A tool without a name may run it anywhere, not in a shell of this PC.
+                        if name.is_some() {
+                            action = PermissionAction::Command;
+                        }
                         folder = place;
                         subject = command;
                         !subject.is_empty()
@@ -112,7 +140,27 @@ impl Session {
             all && stands && (name.is_none() || call.input.is_some())
         };
         reason.extend(texts.iter().map(|text| visible(text)));
-        let reason = reason.join("\n");
+        let show_target = call.name.is_none() || self.part.own_options();
+        if show_target {
+            let title = visible(call.title.as_deref().unwrap_or_default());
+            // Only where it stands by itself: a word of a command says nothing of the tool.
+            let stands = subject == title
+                || subject.starts_with(&format!("{title}\n"))
+                || reason.contains(&title)
+                || files.iter().any(|file| file.path == self.file_of(&title));
+            if !title.trim().is_empty() && !stands {
+                reason.insert(0, title);
+            }
+        }
+        let mut reason = reason.join("\n");
+        if show_target && reason.len() <= MAX_OUTPUT {
+            self.add_places(&mut reason, input, &mut paths, places);
+        }
+        // A literal escape and an invisible character can give distinct names the same label.
+        let mut labels = BTreeSet::new();
+        let shown = shown
+            && reason.len() <= MAX_OUTPUT
+            && paths.iter().all(|path| labels.insert(visible(path)));
         let ask = ChatAsk::Permission {
             action,
             subject,
@@ -121,6 +169,41 @@ impl Session {
             reason: (!reason.is_empty()).then_some(reason),
         };
         (ask, shown)
+    }
+
+    /// Only paths shown in their own right count. A word in a command may refer to
+    /// something else entirely, especially when the command changes folders.
+    fn add_places(
+        &self,
+        reason: &mut String,
+        input: &Map<String, Value>,
+        paths: &mut BTreeSet<String>,
+        places: &[String],
+    ) {
+        for (field, value) in input {
+            if (field == "path" || self.part.holds(field) == Some(Holds::Path))
+                && let Some(path) = value.as_str()
+                && !path.is_empty()
+                && (path.starts_with('/') || !input.contains_key("cwd"))
+            {
+                paths.insert(self.absolute(path.into()));
+            }
+        }
+        for place in places {
+            let path = self.absolute(place.clone());
+            if !paths.insert(path.clone()) {
+                continue;
+            }
+            if !reason.is_empty() {
+                reason.push('\n');
+            }
+            reason.push_str("경로: ");
+            reason.push_str(&visible(&path));
+            // The common card bound will mark the cut.
+            if reason.len() > MAX_OUTPUT {
+                break;
+            }
+        }
     }
 
     fn same_files(&self, call: &ToolCall, body: &Call) -> bool {

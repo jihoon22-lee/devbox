@@ -444,6 +444,7 @@ fn open_of(args: &[String], lines: &[(usize, Value)]) -> Open {
         unsettled: Vec::new(),
         ignored: Vec::new(),
         client: "0.0.0".into(),
+        ..Open::default()
     }
 }
 

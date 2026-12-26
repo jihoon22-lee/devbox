@@ -297,11 +297,11 @@ fn what_the_tool_keeps_for_itself_is_not_work() {
     let hub = helper("tool-hub", true, Some("runner"));
     let named = left(&procs, &own(&[pty, hub]));
     assert_eq!(named, [31, 32, 43, 44, 45, 50, 60]);
-    // What ran before the first instruction stays the tool's own there too.
+    // A recognized service may belong to another conversation.
     let helpers = [pty, hub];
     let mut own = own(&helpers);
     own.baseline = &[(43, 4300)];
-    assert_eq!(left(&procs, &own), [31, 32, 44, 45, 50, 60]);
+    assert_eq!(left(&procs, &own), [31, 32, 43, 44, 45, 50, 60]);
 }
 
 #[test]
@@ -320,4 +320,28 @@ fn a_command_line_is_shown_without_its_token_and_with_what_hides() {
     let shown = line(&format!("curl -H {token} x"));
     assert!(!shown.contains("ghp_a1B2") && shown.starts_with("curl -H "));
     assert_eq!(line(&"가".repeat(300)), "가".repeat(200));
+}
+
+#[test]
+fn review_shared_services_are_work_even_before_the_first_prompt() {
+    let tree = hosted();
+    tree.process(30, 20, "omp daemon", "omp daemon");
+    tree.process(31, 30, "omp", "omp service");
+    tree.process(32, 31, "node", "node server.js");
+    tree.process(33, 32, "sleep", "sleep 10");
+    tree.holds("", &[10, 20, 30, 31, 32, 33]);
+    let procs = tree.read();
+    let now: Vec<_> = procs.iter().map(Proc::id).collect();
+    let helpers = devbox_harness::adapter::tool(devbox_harness::adapter::Family::Omp).helpers();
+    for stored in [None, Some(now.clone())] {
+        let record = ChatRecord {
+            process: ChatProcess::On,
+            tool_process: Some((20, 2000)),
+            baseline: stored,
+            ..Default::default()
+        };
+        let mut own = own(helpers);
+        own.baseline = baseline(&record, &now);
+        assert_eq!(left(&procs, &own), [31, 32, 33]);
+    }
 }

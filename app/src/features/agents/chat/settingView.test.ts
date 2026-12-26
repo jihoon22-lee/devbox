@@ -216,6 +216,18 @@ describe("what can be chosen", () => {
     expect(first).toEqual({ value: null, label: SET, note: AS_CONFIGURED, mark: "다시 열어 적용" });
   });
 
+  test("what was chosen here is not told as a setting of omp", () => {
+    const yolo = { reported: { permission: { value: "yolo", detail: "yolo" } }, applies: by("reopen") };
+    const omp = (over: State) => view("permission", { ...yolo, ...over }, toolText("omp"));
+    const configured = omp({ carried: {} });
+    expect(configured.choices[0]!.note).toBe("omp 설정대로 묻지 않고 실행합니다.");
+    expect(configured.below).toBe("omp 설정대로 묻지 않고 실행합니다.");
+    const chosen = { permission: "yolo" };
+    const here = omp({ chosen, carried: chosen });
+    expect(here.choices[0]!.note).toBe("도구 설정에 적힌 권한을 씁니다.");
+    expect(here.below).toBeUndefined();
+  });
+
   const only = { permissions: [PERMISSIONS[1]!], applies: { ...by("reopen")!, permission: ["reopen" as const] } };
   const told = { reported: { permission: { value: "all", detail: "yolo" } } };
   test.each<[string, SettingKey, State, string]>([
@@ -333,4 +345,14 @@ test.each([
   ["constructor", "constructor"],
 ])("the effort %j is called %s", (value, text) => {
   expect(effortText(value)).toBe(text);
+});
+
+test("a tool the user registered decides its permissions itself, and its record is not looked into", () => {
+  const goose = toolText("registered:goose");
+  expect(view("permission", { permissions: [] }, goose).message).toBe(
+    "이 도구의 권한은 도구 자신의 설정을 따릅니다. Devbox는 도구가 묻는 것만 보입니다.",
+  );
+  expect(goose.history).toBe(false);
+  // The id of a profile may be that of a known tool.
+  expect(toolText("registered:claude")).toEqual(goose);
 });

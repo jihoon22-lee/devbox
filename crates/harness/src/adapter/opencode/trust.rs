@@ -51,6 +51,7 @@ pub fn files(place: &Place<'_>) -> io::Result<TrustFiles> {
         unresolved: Vec::new(),
         ask_each_time: false,
         files: found.into_files(),
+        asks: false,
         without: note.is_none(),
         note: note.map(str::to_owned),
     })

@@ -15,12 +15,33 @@ pub struct StartFile {
     pub folder: PathBuf,
     /// Shell lines that run before the tool, with the meaning they have in a start script.
     pub prepare: Vec<String>,
-    /// The tool as one shell line.
-    pub tool: String,
+    pub tool: ToolCommand,
     /// `PATH` for the tool only. `None` leaves the inherited one.
     pub path: Option<String>,
     /// Variables for the tool only.
     pub environment: Vec<(String, String)>,
+}
+
+/// How the tool is started.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ToolCommand {
+    /// One shell line, as the user wrote it.
+    Line(String),
+    /// A program and its arguments. No shell reads any of them.
+    Program(String, Vec<String>),
+}
+
+impl From<String> for ToolCommand {
+    fn from(line: String) -> Self {
+        Self::Line(line)
+    }
+}
+
+impl From<&str> for ToolCommand {
+    fn from(line: &str) -> Self {
+        Self::Line(line.to_owned())
+    }
 }
 
 pub fn write(path: &Path, start: &StartFile) -> io::Result<()> {
@@ -39,4 +60,34 @@ pub fn take(path: &Path) -> io::Result<StartFile> {
     fs::remove_file(path)?;
     // Not serde's message: it can quote what the file says.
     serde_json::from_slice(&text).map_err(|_| io::ErrorKind::InvalidData.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_is_written_as_before_and_a_program_is_told_apart() {
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("start.json");
+        let program = ToolCommand::Program("/bin/goose".into(), vec!["$HOME".into()]);
+        for (tool, written) in [
+            (ToolCommand::from("claude $X"), r#""claude $X""#),
+            (program, r#"["/bin/goose",["$HOME"]]"#),
+        ] {
+            let start = StartFile {
+                protocol: 1,
+                socket: "/s".into(),
+                folder: "/w".into(),
+                prepare: Vec::new(),
+                tool,
+                path: None,
+                environment: Vec::new(),
+            };
+            write(&path, &start).expect("write");
+            let text = fs::read_to_string(&path).expect("read");
+            assert!(text.contains(&format!(r#""tool":{written},"#)), "{text}");
+            assert_eq!(take(&path).expect("take"), start);
+        }
+    }
 }

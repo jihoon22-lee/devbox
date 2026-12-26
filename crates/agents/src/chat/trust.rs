@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     model::{AgentTask, AgentsError, TaskLocation},
-    reserve::tool_name,
+    reserve::{is_registered, tool_name},
     service::{AgentsService, Result},
 };
 use devbox_harness::{
@@ -34,6 +34,8 @@ use std::{
 use tokio::time::Instant;
 
 const QUESTION: &str = "폴더의 도구 설정을 확인해야 이어 갑니다";
+/// The same of a tool the user registered: nobody knows what it reads in a folder.
+const WHETHER: &str = "이 폴더에서 이 도구를 쓸지 확인해야 이어 갑니다";
 /// How many files a question names.
 const NAMED: usize = 50;
 
@@ -58,6 +60,8 @@ pub(crate) struct AskTrust {
     pub digest: String,
     pub without: bool,
     pub note: Option<String>,
+    /// The normalized words hashed by answered_for, only for the app confirmation.
+    pub acp: Option<Box<[String]>>,
 }
 
 impl Trust {
@@ -76,6 +80,7 @@ impl Trust {
                 digest: ask.digest,
                 without: ask.without,
                 note: ask.note,
+                acp: ask.acp,
             }),
             Trust::NotKept => Err(AgentsError::SettingUnknown {
                 key: SettingKey::Permission,
@@ -119,10 +124,27 @@ impl fmt::Display for FolderId {
 /// is the profile's, and `permission` the one the tool would be opened with.
 pub(crate) struct ToOpen<'a> {
     pub family: Family,
+    /// The id of the profile, and what it starts in place of `command`.
+    pub profile: &'a str,
+    pub acp: Option<&'a [String]>,
     pub work: &'a Path,
     pub owner: &'a Path,
     pub command: &'a str,
     pub permission: Option<&'a str>,
+}
+
+impl ToOpen<'_> {
+    /// Which tool an answer is stored for. One the user registered is the program its profile
+    /// starts: written anew it is another tool, which nobody has answered for. A digest, because
+    /// the texts are the user's.
+    fn answered_for(&self) -> Result<String> {
+        let name = tool_name(self.family, self.profile);
+        let Some(acp) = self.acp else {
+            return Ok(name);
+        };
+        let texts = serde_json::to_vec(acp).internal("encode a tool's command")?;
+        Ok(format!("{name}:{:x}", Sha256::digest(texts)))
+    }
 }
 
 /// What is in the folders right now.
@@ -133,6 +155,7 @@ struct Found {
     files: TrustFiles,
     /// The same files as they are compared, stored and shown.
     names: BTreeSet<String>,
+    links: std::collections::BTreeMap<PathBuf, Vec<u8>>,
 }
 
 /// The folder that could not be read, and why.
@@ -164,10 +187,23 @@ impl Found {
         let path = kept.to_str().ok_or_else(odd).map_err(of(owner))?.to_owned();
         let looked = tool.trust_files(&place(&real, home, command));
         let files = looked.map_err(of(work))?;
+        // The name of a dangling link stays the same when its target changes.
+        let mut links = std::collections::BTreeMap::new();
+        if files.ask_each_time {
+            for path in files.files.iter().flat_map(|p| p.ancestors()) {
+                if let Ok(target) = fs::read_link(path) {
+                    links.insert(
+                        path.to_owned(),
+                        target.as_os_str().as_encoded_bytes().to_vec(),
+                    );
+                }
+            }
+        }
         let named = files.files.iter().map(|file| name(file, &real, &kept));
         let names = named.collect::<Option<_>>().ok_or_else(odd);
         Ok(Self {
             owner: path,
+            links,
             id,
             names: names.map_err(of(work))?,
             files,
@@ -177,7 +213,9 @@ impl Found {
     fn digest(&self, tool: &str) -> Result<String> {
         let folder = (tool, &self.owner, &self.id, &self.names);
         // Unresolved words have their own identity, independent of the prospective work folder.
-        let shown = if self.files.unresolved.is_empty() {
+        let shown = if !self.links.is_empty() {
+            serde_json::to_vec(&(folder, &self.files.unresolved, &self.links))
+        } else if self.files.unresolved.is_empty() {
             serde_json::to_vec(&folder)
         } else {
             serde_json::to_vec(&(folder, &self.files.unresolved))
@@ -206,6 +244,7 @@ impl Found {
             digest,
             without: self.files.without,
             note: self.files.note,
+            acp: None,
         }
     }
 }
@@ -228,7 +267,7 @@ pub(super) fn stop_for_trust(chat: &mut ChatRow, task: &mut AgentTask, at_ms: i6
     let before = chat.record.paused;
     stop(&mut chat.record, PauseReason::Trust);
     if chat.record.paused != before {
-        tell_question(task, at_ms);
+        tell_question(chat, task, at_ms);
     }
 }
 
@@ -248,23 +287,29 @@ pub(super) fn hold_for_trust(
     }
     // The end of the turn is told first: the notice left is the one that needs the user.
     apply(tx, chat, task, Vec::new())?;
-    tell_question(task, at_ms);
+    tell_question(chat, task, at_ms);
     Ok(())
 }
 
-pub(super) fn tell_question(task: &mut AgentTask, at_ms: i64) {
-    alert(task, "idle", QUESTION, at_ms);
+pub(super) fn tell_question(chat: &ChatRow, task: &mut AgentTask, at_ms: i64) {
+    let words = if is_registered(&chat.record.tool) {
+        WHETHER
+    } else {
+        QUESTION
+    };
+    alert(task, "idle", words, at_ms);
 }
 
 /// The user has answered, or nothing waits for the answer any more. Another alert stays.
 pub(super) fn end_question(task: &mut AgentTask) {
-    task.attention.take_if(|told| told.message == QUESTION);
+    let asks = |message: &str| message == QUESTION || message == WHETHER;
+    task.attention.take_if(|told| asks(&told.message));
 }
 
 impl AgentsService {
     /// Whether the tool can be opened as `open` says. An `answer` counts when its digest is that
     /// of what is found now, and is stored only when the tool can be opened with it. `ask_again`
-    /// passes over the stored one.
+    /// passes over the stored one, and takes it back where the tool is only used or not.
     pub(crate) async fn folder_trust(
         &self,
         open: ToOpen<'_>,
@@ -285,10 +330,13 @@ impl AgentsService {
         ask_again: bool,
     ) -> Result<Trust> {
         let tool = adapter::tool(open.family);
-        let name = tool_name(open.family);
+        let name = open.answered_for()?;
         let mut given = None;
         let mut once = None;
-        let settings = if found.names.is_empty() && found.files.unresolved.is_empty() {
+        let settings = if found.names.is_empty()
+            && !found.files.asks
+            && found.files.unresolved.is_empty()
+        {
             FolderSettings::NotAsked
         } else {
             let digest = found.digest(&name)?;
@@ -306,7 +354,19 @@ impl AgentsService {
                     }
                     Some(choice)
                 }
-                None if ask_again || found.files.ask_each_time => None,
+                None if found.files.ask_each_time => None,
+                None if ask_again => {
+                    // A still-open conversation may have used an earlier command of this profile.
+                    if open.family == Family::Registered {
+                        let profile = tool_name(open.family, open.profile);
+                        let owner = found.owner.clone();
+                        self.db
+                            .write(move |tx| chats::drop_registered_answers(tx, &profile, &owner))
+                            .await
+                            .internal("take a folder's answer back")?;
+                    }
+                    None
+                }
                 None => {
                     let (name, owner) = (name.clone(), found.owner.clone());
                     let stored = self
@@ -320,7 +380,20 @@ impl AgentsService {
             match choice {
                 Some(TrustChoice::Use) => FolderSettings::Use,
                 Some(TrustChoice::Without) => FolderSettings::Without,
-                None => return Ok(Trust::Ask(found.question(digest))),
+                None => {
+                    let mut question = found.question(digest);
+                    question.acp = open.acp.map(Box::from);
+                    if let Some([program, ..]) = open.acp
+                        && Path::new(program)
+                            .file_name()
+                            .is_some_and(|name| name == "npx")
+                    {
+                        question.note.get_or_insert_default().push_str(
+                            " npx로 시작합니다. 작업 폴더에 같은 이름의 프로그램이 있으면 그것이 실행됩니다.",
+                        );
+                    }
+                    return Ok(Trust::Ask(question));
+                }
             }
         };
         let shown = found.files.files;
@@ -388,7 +461,7 @@ impl AgentsService {
     ) -> Result<Trust> {
         let (profile, family) = self.chat_profile(task, original)?;
         // A changed profile must not cost the user a running conversation.
-        if super::launch::ends_elsewhere(family, &profile.command) {
+        if super::launch::unusable(family, &profile.command).is_some() {
             return Err(AgentsError::ChatUnsupported {
                 tool: profile.label,
             }
@@ -409,6 +482,8 @@ impl AgentsService {
         };
         let open = ToOpen {
             family,
+            profile: &profile.id,
+            acp: profile.acp.as_deref(),
             work,
             owner: &owner,
             command: &profile.command,
@@ -453,10 +528,13 @@ impl AgentsService {
             .await;
         let why = match trust.map_err(failed)? {
             Trust::Ready {
-                settings, shown, ..
+                settings,
+                shown,
+                once,
             } => {
                 let stored = self
                     .chat_write(&task.id, chat.generation, move |_, chat, _| {
+                        chat.record.generation_trust = once;
                         chat.record.trust = Some(UsedTrust { settings, shown });
                         Ok(chat.clone())
                     })

@@ -145,6 +145,7 @@ impl AgentsService {
                 items.push(profile)
             }
         }
+        items.sort_by_key(|profile| profile.acp.is_some());
         AgentProfiles { items }
     }
     pub fn cleanup_after_close_enabled(&self) -> bool {

@@ -117,6 +117,7 @@ fn answer(line: &[u8]) -> Option<Probed> {
     Some(match (answer.subtype.as_deref(), body) {
         (Some("success"), Some(said)) => match judge(&said) {
             Ok(()) => Probed::Ready {
+                name: None,
                 version: said.claude_code_version.as_deref().map(message),
                 models: Some(models(&said)),
                 support: Claude.support().to_vec(),

@@ -1,0 +1,62 @@
+{"dir":"signal","ms":61,"msg":{"spawn":{"args":["--mode","rpc","--session-id","a1111111-2222-4333-8444-555555555555"],"cwd":"/fixture/1/a/b/work"}},"proc":"a"}
+{"dir":"out","ms":94,"msg":{"id":"a1","type":"prompt","message":"one @@[{\"text\": \"Answer one.\"}]@@"},"proc":"a"}
+{"dir":"in","ms":1867,"msg":{"id":"a1","type":"response","command":"prompt","success":true,"data":{"disposition":"started"}},"proc":"a"}
+{"dir":"in","ms":1868,"msg":{"type":"agent_start"},"proc":"a"}
+{"dir":"in","ms":1868,"msg":{"type":"turn_start"},"proc":"a"}
+{"dir":"in","ms":1868,"msg":{"type":"message_start","message":{"role":"system","content":""}},"proc":"a"}
+{"dir":"in","ms":1869,"msg":{"type":"message_end","message":{"role":"system","content":""}},"proc":"a"}
+{"dir":"in","ms":1869,"msg":{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"one @@[{\"text\": \"Answer one.\"}]@@"}],"timestamp":1798054560100}},"proc":"a"}
+{"dir":"in","ms":1870,"msg":{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"one @@[{\"text\": \"Answer one.\"}]@@"}],"timestamp":1798054560100}},"proc":"a"}
+{"dir":"in","ms":2313,"msg":{"type":"message_start","message":{"role":"assistant","content":[],"api":"openai-completions","provider":"mock","model":"mock-a","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"pending","timestamp":1798054560323}},"proc":"a"}
+{"dir":"in","ms":2316,"msg":{"type":"message_update","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"assistantMessageEvent":{"type":"text_start","contentIndex":0}},"proc":"a"}
+{"dir":"in","ms":2317,"msg":{"type":"message_update","usage":{"input":1000,"output":40,"cacheRead":0,"cacheWrite":0,"reasoning":0,"totalTokens":1040,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0,"totalFromProvider":false}},"assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"Answer one."}},"proc":"a"}
+{"dir":"in","ms":2318,"msg":{"type":"message_update","usage":{"input":1000,"output":40,"cacheRead":0,"cacheWrite":0,"reasoning":0,"totalTokens":1040,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0,"totalFromProvider":false}},"assistantMessageEvent":{"type":"text_end","contentIndex":0,"content":"Answer one."}},"proc":"a"}
+{"dir":"in","ms":2318,"msg":{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Answer one."}],"api":"openai-completions","provider":"mock","model":"mock-a","usage":{"input":1000,"output":40,"cacheRead":0,"cacheWrite":0,"reasoning":0,"totalTokens":1040,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0,"totalFromProvider":false}},"stopReason":"stop","timestamp":1798054560323,"responseId":"chatcmpl-1","rawStopReason":"stop","durationMs":234,"thinkingLevel":"medium"}},"proc":"a"}
+{"dir":"in","ms":2320,"msg":{"type":"turn_end","message":{"role":"assistant","stopReason":"stop"},"toolResults":[]},"proc":"a"}
+{"dir":"in","ms":2321,"msg":{"type":"agent_end","messages":[],"willRetry":false},"proc":"a"}
+{"dir":"in","ms":2323,"msg":{"type":"agent_settled","aborted":false},"proc":"a"}
+{"dir":"out","ms":2323,"msg":{"id":"a2","type":"get_state"},"proc":"a"}
+{"dir":"in","ms":2327,"msg":{"id":"a2","type":"response","command":"get_state","success":true,"data":{"model":{"id":"mock-a","name":"mock-a","api":"openai-completions","provider":"mock","baseUrl":"http://127.0.0.1:1/v1","reasoning":true,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":32000,"maxTokens":4000,"compat":{}},"thinkingLevel":"medium","isStreaming":false,"isCompacting":false,"steeringMode":"one-at-a-time","followUpMode":"one-at-a-time","sessionFile":"/fixture/1/user/.pi/agent/sessions/--fixture-1-a-b-work--/2026-12-23T19-35-59-950Z_a1111111-2222-4333-8444-555555555555.jsonl","sessionId":"a1111111-2222-4333-8444-555555555555","autoCompactionEnabled":true,"messageCount":3,"pendingMessageCount":0}},"proc":"a"}
+{"dir":"signal","ms":2328,"msg":{"stdin":"EOF"},"proc":"a"}
+{"dir":"signal","ms":2445,"msg":{"exit":0,"stderr":"Warning: No project session found with id 'a1111111-2222-4333-8444-555555555555'; creating a new session with that id."},"proc":"a"}
+{"dir":"signal","ms":2445,"msg":{"spawn":{"args":["--continue","--mode","rpc","--session-id","b1111111-2222-4333-8444-555555555555"],"cwd":"/fixture/1/a/b/work"}},"proc":"b"}
+{"dir":"out","ms":2461,"msg":{"id":"b1","type":"get_state"},"proc":"b"}
+{"dir":"signal","ms":4056,"msg":{"exit":1,"stderr":"Error: --session-id cannot be combined with --continue"},"proc":"b"}
+{"dir":"signal","ms":4056,"msg":{"stdin":"EOF"},"proc":"b"}
+{"dir":"signal","ms":4056,"msg":{},"proc":"b"}
+{"dir":"signal","ms":4057,"msg":{"spawn":{"args":["--session","/fixture/1/user/.pi/agent/sessions/--fixture-1-a-b-work--/2026-12-23T19-35-59-950Z_a1111111-2222-4333-8444-555555555555.jsonl","--mode","rpc","--session-id","b1111111-2222-4333-8444-555555555555"],"cwd":"/fixture/1/a/b/work"}},"proc":"c"}
+{"dir":"out","ms":4062,"msg":{"id":"c1","type":"get_state"},"proc":"c"}
+{"dir":"signal","ms":5249,"msg":{"exit":1,"stderr":"Error: --session-id cannot be combined with --session"},"proc":"c"}
+{"dir":"signal","ms":5249,"msg":{"stdin":"EOF"},"proc":"c"}
+{"dir":"signal","ms":5249,"msg":{},"proc":"c"}
+{"dir":"signal","ms":5249,"msg":{"spawn":{"args":["--no-session","--mode","rpc","--session-id","b1111111-2222-4333-8444-555555555555"],"cwd":"/fixture/1/a/b/work"}},"proc":"d"}
+{"dir":"out","ms":5258,"msg":{"id":"d1","type":"get_state"},"proc":"d"}
+{"dir":"in","ms":7030,"msg":{"id":"d1","type":"response","command":"get_state","success":true,"data":{"model":{"id":"mock-a","name":"mock-a","api":"openai-completions","provider":"mock","baseUrl":"http://127.0.0.1:1/v1","reasoning":true,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":32000,"maxTokens":4000,"compat":{}},"thinkingLevel":"medium","isStreaming":false,"isCompacting":false,"steeringMode":"one-at-a-time","followUpMode":"one-at-a-time","sessionId":"b1111111-2222-4333-8444-555555555555","autoCompactionEnabled":true,"messageCount":0,"pendingMessageCount":0}},"proc":"d"}
+{"dir":"signal","ms":7030,"msg":{"stdin":"EOF"},"proc":"d"}
+{"dir":"signal","ms":7104,"msg":{"exit":0},"proc":"d"}
+{"dir":"signal","ms":7105,"msg":{"spawn":{"args":["--session-id","a1111111-2222-4333-8444-555555555555","--mode","rpc","--session-id","b1111111-2222-4333-8444-555555555555"],"cwd":"/fixture/1/a/b/work"}},"proc":"e"}
+{"dir":"out","ms":7106,"msg":{"id":"e1","type":"get_state"},"proc":"e"}
+{"dir":"in","ms":8613,"msg":{"id":"e1","type":"response","command":"get_state","success":true,"data":{"model":{"id":"mock-a","name":"mock-a","api":"openai-completions","provider":"mock","baseUrl":"http://127.0.0.1:1/v1","reasoning":true,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":32000,"maxTokens":4000,"compat":{}},"thinkingLevel":"medium","isStreaming":false,"isCompacting":false,"steeringMode":"one-at-a-time","followUpMode":"one-at-a-time","sessionFile":"/fixture/1/user/.pi/agent/sessions/--fixture-1-a-b-work--/2026-12-23T19-36-06-443Z_b1111111-2222-4333-8444-555555555555.jsonl","sessionId":"b1111111-2222-4333-8444-555555555555","autoCompactionEnabled":true,"messageCount":0,"pendingMessageCount":0}},"proc":"e"}
+{"dir":"signal","ms":8613,"msg":{"stdin":"EOF"},"proc":"e"}
+{"dir":"signal","ms":8645,"msg":{"exit":0,"stderr":"Warning: No project session found with id 'b1111111-2222-4333-8444-555555555555'; creating a new session with that id."},"proc":"e"}
+{"dir":"signal","ms":8646,"msg":{"spawn":{"args":["--resume","--mode","rpc","--session-id","b1111111-2222-4333-8444-555555555555"],"cwd":"/fixture/1/a/b/work"}},"proc":"f"}
+{"dir":"out","ms":8651,"msg":{"id":"f1","type":"get_state"},"proc":"f"}
+{"dir":"signal","ms":9683,"msg":{"exit":1,"stderr":"Error: --session-id cannot be combined with --resume"},"proc":"f"}
+{"dir":"signal","ms":9683,"msg":{"stdin":"EOF"},"proc":"f"}
+{"dir":"signal","ms":9683,"msg":{},"proc":"f"}
+{"dir":"signal","ms":9684,"msg":{"spawn":{"args":["--continue","--mode","rpc","--session","/fixture/1/user/.pi/agent/sessions/--fixture-1-a-b-work--/2026-12-23T19-35-59-950Z_a1111111-2222-4333-8444-555555555555.jsonl"],"cwd":"/fixture/1/a/b/work"}},"proc":"g"}
+{"dir":"out","ms":9687,"msg":{"id":"g1","type":"get_state"},"proc":"g"}
+{"dir":"in","ms":10671,"msg":{"id":"g1","type":"response","command":"get_state","success":true,"data":{"model":{"id":"mock-a","name":"mock-a","api":"openai-completions","provider":"mock","baseUrl":"http://127.0.0.1:1/v1","reasoning":true,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":32000,"maxTokens":4000,"compat":{}},"thinkingLevel":"medium","isStreaming":false,"isCompacting":false,"steeringMode":"one-at-a-time","followUpMode":"one-at-a-time","sessionFile":"/fixture/1/user/.pi/agent/sessions/--fixture-1-a-b-work--/2026-12-23T19-35-59-950Z_a1111111-2222-4333-8444-555555555555.jsonl","sessionId":"a1111111-2222-4333-8444-555555555555","autoCompactionEnabled":true,"messageCount":3,"pendingMessageCount":0}},"proc":"g"}
+{"dir":"signal","ms":10671,"msg":{"stdin":"EOF"},"proc":"g"}
+{"dir":"signal","ms":10687,"msg":{"exit":0},"proc":"g"}
+{"dir":"signal","ms":10687,"msg":{"spawn":{"args":["--resume","--mode","rpc","--session","/fixture/1/user/.pi/agent/sessions/--fixture-1-a-b-work--/2026-12-23T19-35-59-950Z_a1111111-2222-4333-8444-555555555555.jsonl"],"cwd":"/fixture/1/a/b/work"}},"proc":"h"}
+{"dir":"out","ms":10688,"msg":{"id":"h1","type":"get_state"},"proc":"h"}
+{"dir":"in","ms":12007,"msg":{"id":"h1","type":"response","command":"get_state","success":true,"data":{"model":{"id":"mock-a","name":"mock-a","api":"openai-completions","provider":"mock","baseUrl":"http://127.0.0.1:1/v1","reasoning":true,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":32000,"maxTokens":4000,"compat":{}},"thinkingLevel":"medium","isStreaming":false,"isCompacting":false,"steeringMode":"one-at-a-time","followUpMode":"one-at-a-time","sessionFile":"/fixture/1/user/.pi/agent/sessions/--fixture-1-a-b-work--/2026-12-23T19-35-59-950Z_a1111111-2222-4333-8444-555555555555.jsonl","sessionId":"a1111111-2222-4333-8444-555555555555","autoCompactionEnabled":true,"messageCount":3,"pendingMessageCount":0}},"proc":"h"}
+{"dir":"signal","ms":12007,"msg":{"stdin":"EOF"},"proc":"h"}
+{"dir":"signal","ms":12041,"msg":{"exit":0},"proc":"h"}
+{"dir":"signal","ms":12041,"msg":{"spawn":{"args":["--session-dir","/fixture/1/mine","--mode","rpc","--session-id","c1111111-2222-4333-8444-555555555555"],"cwd":"/fixture/1/a/b/work"}},"proc":"i"}
+{"dir":"out","ms":12046,"msg":{"id":"i1","type":"get_state"},"proc":"i"}
+{"dir":"in","ms":13255,"msg":{"id":"i1","type":"response","command":"get_state","success":true,"data":{"model":{"id":"mock-a","name":"mock-a","api":"openai-completions","provider":"mock","baseUrl":"http://127.0.0.1:1/v1","reasoning":true,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":32000,"maxTokens":4000,"compat":{}},"thinkingLevel":"medium","isStreaming":false,"isCompacting":false,"steeringMode":"one-at-a-time","followUpMode":"one-at-a-time","sessionFile":"/fixture/1/mine/2026-12-23T19-36-11-133Z_c1111111-2222-4333-8444-555555555555.jsonl","sessionId":"c1111111-2222-4333-8444-555555555555","autoCompactionEnabled":true,"messageCount":0,"pendingMessageCount":0}},"proc":"i"}
+{"dir":"signal","ms":13266,"msg":{"stdin":"EOF"},"proc":"i"}
+{"dir":"signal","ms":13396,"msg":{"exit":0,"stderr":"Warning: No project session found with id 'c1111111-2222-4333-8444-555555555555'; creating a new session with that id."},"proc":"i"}
+{"dir":"signal","ms":13396,"msg":{}}

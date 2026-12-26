@@ -247,8 +247,8 @@ mod tests {
         assert_eq!(result, Err(ProbeIssue::Timeout));
         assert!(start.elapsed() < Duration::from_secs(4));
     }
-    #[test]
-    fn doctor_timeout_terminates_only_its_owned_child_group() {
+    /// Runs a command past the deadline. Its process number.
+    fn overtime() -> u32 {
         let temp = tempfile::tempdir().expect("owned fixture");
         let pid_file = temp.path().join("child.pid");
         let result = run(command(
@@ -262,25 +262,41 @@ mod tests {
             false,
         ));
         assert!(matches!(result, Err(ProbeIssue::Timeout)));
-        let pid: u32 = std::fs::read_to_string(pid_file)
+        std::fs::read_to_string(pid_file)
             .expect("owned pid")
             .trim()
             .parse()
-            .expect("pid number");
-        // Outside a Tokio runtime nothing is left to reap the killed child: a zombie has ended too.
-        let ended = || match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-            Ok(stat) => stat
-                .rsplit_once(") ")
-                .is_some_and(|(_, state)| state.starts_with('Z')),
-            Err(_) => true,
-        };
+            .expect("pid number")
+    }
+    /// The state letter of the process, or `None` once it is reaped.
+    fn state(pid: u32) -> Option<char> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        stat.rsplit_once(") ")?.1.chars().next()
+    }
+    /// Dead is enough here. Only outside of Tokio, as in this test, the probe has a runtime of its
+    /// own, and a child that is still dying when that ends is reaped after this process alone.
+    #[test]
+    fn doctor_timeout_terminates_only_its_owned_child_group() {
+        let pid = overtime();
         for _ in 0..100 {
-            if ended() {
+            if matches!(state(pid), None | Some('Z')) {
                 return;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        panic!("owned probe child is still running");
+        panic!("owned probe child still runs");
+    }
+    /// The daemon asks from its own runtime, which reaps what died late.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn doctor_timeout_leaves_no_dead_child_in_the_daemon() {
+        let pid = tokio::task::spawn_blocking(overtime).await.expect("probe");
+        for _ in 0..100 {
+            if state(pid).is_none() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("owned probe child was not reaped");
     }
     #[test]
     fn doctor_probe_limits_output_and_discards_status_output() {

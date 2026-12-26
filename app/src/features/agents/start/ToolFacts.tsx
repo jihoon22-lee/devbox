@@ -15,15 +15,28 @@ const NAMES: Record<SupportItem, string> = {
   delegation: "위임",
 };
 
-/** What a conversation with this tool cannot do or has not been seen to do. It blocks nothing. */
-export function ToolFacts({ support }: { support: Extract<ChatSupport, { state: "ready" }> }) {
+/**
+ * What a conversation with this tool cannot do or has not been seen to do. It blocks nothing. A tool the user
+ * registered is known only from what it told: its name, its version and what it can do.
+ */
+export function ToolFacts({
+  support,
+  registered = false,
+}: {
+  support: Extract<ChatSupport, { state: "ready" }>;
+  registered?: boolean;
+}) {
   const named = (value: Support) => support.support.filter(([, has]) => has === value).map(([item]) => NAMES[item]);
+  const yes = named("yes");
   const no = named("no");
   const unknown = named("unknown");
   if (!support.models) unknown.push("모델 목록");
-  const { version, worked } = support;
+  const { name, version, worked } = support;
   return (
     <div className={s.facts}>
+      {registered && name && <p>도구가 밝힌 이름과 버전: {version ? `${name} ${version}` : name}</p>}
+      {registered && !name && version && <p>도구가 밝힌 버전: {version}</p>}
+      {registered && yes.length > 0 && <p>도구가 밝힌 기능: {yes.join(", ")}</p>}
       {no.length > 0 && <p>안 되는 것: {no.join(", ")}</p>}
       {unknown.length > 0 && <p>확인 필요: {unknown.join(", ")}</p>}
       <p>

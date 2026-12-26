@@ -972,6 +972,7 @@ dependencies = [
 name = "devbox-harness"
 version = "1.0.5"
 dependencies = [
+ "html5ever",
  "rustix",
  "serde",
  "serde_json",

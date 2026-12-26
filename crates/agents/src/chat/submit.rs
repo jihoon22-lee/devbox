@@ -231,7 +231,17 @@ impl AgentsService {
 }
 
 impl Ask<QueuedInstruction> {
-    pub(super) fn submit(mut p: SubmitInstruction, features: ChatFeatures) -> Self {
+    pub(super) fn submit(p: SubmitInstruction, features: ChatFeatures) -> Self {
+        Self::submit_to(p, features, None)
+    }
+
+    pub(super) fn submit_to(
+        mut p: SubmitInstruction,
+        features: ChatFeatures,
+        adapter: Option<&dyn devbox_harness::adapter::Adapter>,
+    ) -> Self {
+        let ended =
+            matches!(&p.how, SubmitHow::Steer{turn} if adapter.is_some_and(|a|!a.can_steer(turn)));
         let request = p.request_id.clone();
         Ask {
             sends: match p.how {
@@ -243,6 +253,10 @@ impl Ask<QueuedInstruction> {
             trust: p.trust.take(),
             ends: p.confirmed.take().filter(|_| p.stop_running),
             act: Box::new(move |tx, chat, task, linked| {
+                // Already stored requests keep their original answer.
+                if ended && p.generation == chat.generation && same(tx, &p)?.is_none() {
+                    return Err(AgentsError::TurnOver {}.into());
+                }
                 submit(tx, chat, task, &p, features, linked)
             }),
             answer: Arc::new(move |tx, _| {

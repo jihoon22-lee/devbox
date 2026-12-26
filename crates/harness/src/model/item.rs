@@ -7,7 +7,7 @@ use ts_rs::TS;
 
 const MAX_TEXT: usize = 1024 * 1024;
 /// Also for a command line, and for the subject and question of a request.
-pub(super) const MAX_OUTPUT: usize = 64 * 1024;
+pub(crate) const MAX_OUTPUT: usize = 64 * 1024;
 /// Names, paths and the text of a notice, refusal or failure.
 pub(super) const MAX_NAME: usize = 4 * 1024;
 const MAX_DIFF: usize = 256 * 1024;

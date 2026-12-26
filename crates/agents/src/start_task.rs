@@ -148,6 +148,7 @@ impl AgentsService {
             .map_err(project_trust_failure)?;
         let profile = crate::profile::resolve(&self.profiles, &start.profile_id);
         let tool = match &profile {
+            Some(profile) if start.chat.is_some() => self.resolve_chat_tool(profile).await,
             Some(profile) => self.resolve_tool(profile).await,
             None => Ok(None),
         };
@@ -212,6 +213,7 @@ impl AgentsService {
     ) -> Result<AgentTask> {
         let profile = crate::profile::resolve(&self.profiles, &start.profile_id);
         let tool = match &profile {
+            Some(profile) if start.chat.is_some() => self.resolve_chat_tool(profile).await,
             Some(profile) => self.resolve_tool(profile).await,
             None => Ok(None),
         };
@@ -303,6 +305,8 @@ impl AgentsService {
         };
         let open = ToOpen {
             family,
+            profile: &profile.id,
+            acp: profile.acp.as_deref(),
             work: folder,
             owner: folder,
             command: &profile.command,

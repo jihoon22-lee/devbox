@@ -320,8 +320,13 @@ pub(crate) fn tokens_for(
     binding: Option<&Binding>,
 ) -> AgentUsage {
     let (path, session) = match hooks {
-        // Read by their own modules (`metrics::read_usage`).
-        Hooks::None | Hooks::Synthetic | Hooks::Opencode | Hooks::Pi | Hooks::Antigravity => {
+        // Read by their own modules (`metrics::read_usage`), or not at all.
+        Hooks::Omp
+        | Hooks::None
+        | Hooks::Synthetic
+        | Hooks::Opencode
+        | Hooks::Pi
+        | Hooks::Antigravity => {
             return empty(false);
         }
         Hooks::Claude => {
@@ -370,9 +375,12 @@ pub(crate) fn tokens_for(
     match hooks {
         Hooks::Claude => claude_read(BufReader::new(file), session, &task.workdir),
         Hooks::Codex => codex_read(BufReader::new(file), session, &task.workdir),
-        Hooks::None | Hooks::Synthetic | Hooks::Opencode | Hooks::Pi | Hooks::Antigravity => {
-            empty(false)
-        }
+        Hooks::Omp
+        | Hooks::None
+        | Hooks::Synthetic
+        | Hooks::Opencode
+        | Hooks::Pi
+        | Hooks::Antigravity => empty(false),
     }
 }
 #[cfg(test)]

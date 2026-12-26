@@ -1,6 +1,7 @@
 //! One fake tool as a real process behind its own adapter.
 
 mod acp;
+mod rpc;
 
 use devbox_harness::adapter::*;
 use devbox_harness::model::*;
@@ -18,12 +19,14 @@ pub const PATIENCE: Duration = Duration::from_secs(20);
 /// How long a tool that was asked to end has before it is killed.
 const END: Duration = Duration::from_secs(5);
 pub const BOTH: [Family; 2] = [Family::Synthetic, Family::Codex];
-pub const ALL: [Family; 5] = [
+pub const ALL: [Family; 7] = [
     Family::Synthetic,
     Family::Codex,
     Family::Claude,
     Family::OpenCode,
     Family::Antigravity,
+    Family::Pi,
+    Family::Omp,
 ];
 
 pub fn fixtures() -> PathBuf {
@@ -70,8 +73,9 @@ impl Place {
     pub fn record(&self) -> Vec<Value> {
         let name = match self.family {
             Family::Synthetic => "script.json.received.jsonl",
-            Family::Codex | Family::Claude => "fake-received.jsonl",
+            Family::Codex | Family::Claude | Family::Pi | Family::Omp => "fake-received.jsonl",
             Family::OpenCode | Family::Antigravity => "received.jsonl",
+            Family::Registered => unreachable!("it speaks no words"),
         };
         std::fs::read_to_string(self.home.path().join(name))
             .expect("record")
@@ -89,13 +93,17 @@ pub struct Live {
     pub lines: Receiver<String>,
     pub events: VecDeque<Event>,
     pub sent: u32,
+    /// Whether it ends what it started at the end of its input, and leaves it on a signal.
+    by_input: bool,
 }
 
 impl Drop for Live {
     fn drop(&mut self) {
         // The tool ends what it started when it is asked to end.
-        let pid = rustix::process::Pid::from_child(&self.child);
-        let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+        if !self.by_input {
+            let pid = rustix::process::Pid::from_child(&self.child);
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+        }
         // One that missed that still sees the end of its input, and one that stays is killed:
         // a test must not wait for a tool without end.
         self.stdin = None;
@@ -126,6 +134,9 @@ impl Live {
             shown: Vec::new(),
             unsettled: Vec::new(),
             ignored: Vec::new(),
+            program: String::new(),
+            unsure: false,
+            pi_home: None,
             client: "0.0.0".into(),
         };
         let mut process = Process::new("python3");
@@ -148,6 +159,15 @@ impl Live {
                 process = acp::process(place, adapter_of, &mut open);
                 &mut process
             }
+            Family::Pi | Family::Omp => process
+                .arg("-B")
+                .arg(fixtures().join(match place.family {
+                    Family::Pi => "pi/fake-pi.py",
+                    _ => "omp/fake-omp.py",
+                }))
+                .args(adapter_of.arguments(&open))
+                .env("PI_CODING_AGENT_DIR", place.home.path()),
+            Family::Registered => unreachable!("it speaks no words"),
         };
         let mut child = process
             .current_dir(place.folder())
@@ -171,6 +191,7 @@ impl Live {
             lines,
             events: VecDeque::new(),
             sent: 0,
+            by_input: matches!(place.family, Family::Pi | Family::Omp),
         };
         live.step(Input::Started);
         live

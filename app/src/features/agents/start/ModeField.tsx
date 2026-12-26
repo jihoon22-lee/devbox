@@ -7,12 +7,15 @@ import { useRpcQuery } from "../../../rpc/query";
 import { useRpc } from "../../../rpc/RpcProvider";
 import { Button } from "../../../ui";
 import s from "../Agents.module.css";
+import { AcpCommand } from "../chat/AcpCommand";
+import { PI_UNASKED } from "../chat/toolText";
 import { blocksStart, firstMode, type Ready, rightsText } from "./chatMode";
 import type { StartDraft } from "./startDraft";
 import { ToolFacts } from "./ToolFacts";
 
 /** How the chosen tool is run: what it answered about conversations, and the way that follows from it. */
-export function useStartMode(profile: string | undefined, draft: StartDraft) {
+export function useStartMode(tool: ToolProfile | undefined, draft: StartDraft) {
+  const profile = tool?.id;
   // A request on its way to the daemon stays as it was, whatever the tool answers now.
   const sent = draft.profile === profile ? draft.sent : undefined;
   const picked = draft.mode;
@@ -25,13 +28,30 @@ export function useStartMode(profile: string | undefined, draft: StartDraft) {
   const mode = sent ?? (support?.state === "terminal" ? "cli" : (picked ?? firstMode(support, failed)));
   // A terminal that was filled needs no answer of the tool's.
   const chosen = !!picked && !(draft.modeFilled && picked === "chat");
+  // Pi cannot ask for approval. Give its warning and the fresh answer time on screen together,
+  // including when the user picked Chat by hand while the connection was being checked.
+  const pi = tool?.hooks === "pi" && !sent && mode === "chat";
+  const answer = pi && !query.isFetching && support?.state === "ready" ? support : undefined;
+  const [seen, setSeen] = useState<ChatSupport>();
+  useEffect(() => {
+    setSeen(undefined);
+    if (!answer) return;
+    let timer: number;
+    const frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(() => setSeen(answer), 500);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [answer]);
   return {
     support,
     error: query.error,
     mode,
     blocked: !sent && !!mode && blocksStart(mode, support),
     /** A start without a choice of the user's waits for the answer. */
-    asking: !mode || (!sent && !chosen && query.isFetching),
+    asking: !mode || (!sent && !chosen && query.isFetching) || (pi && (query.isFetching || seen !== answer)),
     checking: query.isFetching,
     failed,
     /** Asks the tool again; the answer takes the place of the remembered one. */
@@ -82,7 +102,7 @@ function Dropped({ support, profile }: { support: Ready; profile: ToolProfile })
     <>
       {!ignored && <p>명령에서 쓰이지 않는 선택지를 알아내지 못했습니다.</p>}
       {!!ignored?.length && <p>명령의 {ignored.map((option) => option.name).join(", ")}은 대화에서 쓰이지 않습니다.</p>}
-      {rights && <p>{rights}</p>}
+      {profile.hooks !== "pi" && rights && <p>{rights}</p>}
     </>
   );
 }
@@ -168,6 +188,16 @@ export function ModeField({
         ))}
       </div>
       <div className={s.muted} role="status">
+        {profile.hooks === "pi" && <p>{PI_UNASKED}</p>}
+        {profile.acp && (
+          <>
+            <AcpCommand words={profile.acp} />
+            <p>폴더에서 쓸지 묻기 전에 빈 폴더에서 이 명령으로 연결 시험을 합니다.</p>
+          </>
+        )}
+        {profile.hooks === "omp" && mode === "cli" && profile.promptArg == null && (
+          <p>지시문은 omp에 보내지 않습니다. 시작한 뒤 첫 지시를 터미널에 직접 입력하세요.</p>
+        )}
         <Answer support={support} error={error} mode={mode} profile={profile} />
       </div>
       {again && (
@@ -177,7 +207,10 @@ export function ModeField({
           </Button>
         </div>
       )}
-      {mode === "chat" && support?.state === "ready" && <ToolFacts support={support} />}
+      {mode === "chat" && support?.state === "ready" && (
+        // A conversation with such a profile is one with the tool that its `acp` starts.
+        <ToolFacts support={support} registered={profile.hooks === "none"} />
+      )}
     </fieldset>
   );
 }

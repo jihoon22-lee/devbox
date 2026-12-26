@@ -313,8 +313,9 @@ fn another_tools_command_is_not_a_shell_command() {
     let mut talk = asked(&Plain);
     let call = json!({"toolCallId": "c", "rawInput": input});
     let unnamed = card(&ask(&mut talk, 0, call).events);
-    assert_eq!(parts(&unnamed).0, PermissionAction::Command);
-    assert_eq!(parts(&unnamed).3, None);
+    // What such a tool runs its commands in is not known.
+    let expected = (PermissionAction::Tool, "rm -rf /", None, None);
+    assert_eq!(parts(&unnamed), expected);
 }
 
 #[test]

@@ -16,17 +16,23 @@ mod checkout_tests;
 pub mod claude;
 pub mod codex;
 mod diff;
+mod event;
 mod family;
 mod features;
 mod found;
+pub mod omp;
 pub mod opencode;
+pub mod pi;
 mod probe;
+pub mod registered;
+pub mod rpc;
 pub mod synthetic;
 #[cfg(test)]
 pub(crate) mod tests;
 mod writes;
 
 pub use crate::wire::Stream;
+pub use event::*;
 pub use family::*;
 pub use features::{ChatFeatures, ChatWork};
 pub use probe::*;
@@ -60,11 +66,11 @@ pub trait Tool: Sync {
     /// it was used) and which of the unsettled instructions arrived. One that is found stays in
     /// `unsettled`, and the adapter says `Accepted` for it after `Opened`. One that is not found
     /// stays unconfirmed: a tool that cannot be asked through the pipes takes it out here, also
-    /// before it returns an error, because its adapter takes what is left as found. A setting the
-    /// profile's command has already decided may be written into `settings`, for a tool that does
-    /// not say so itself. Changes nothing else. Called right before `environment` and
-    /// `arguments`, for a new start and for every reopening. `open` can be used even after an
-    /// error, and the error never quotes the tool's record.
+    /// before it returns an error, because its adapter takes what is left as found. `settings` may
+    /// get what the profile's command or the user's settings file decided, or the value the tool
+    /// opens with, when the tool does not say so itself; `program` and `unsure` too. Changes
+    /// nothing else. Called right before `environment` and `arguments`, for every opening. `open`
+    /// can be used even after an error, and the error never quotes the tool's record.
     fn recall(&self, _open: &mut Open, _place: &Place<'_>) -> io::Result<()> {
         Ok(())
     }
@@ -88,6 +94,10 @@ pub trait Tool: Sync {
     /// say. The daemon looks at them once more before everything it writes that makes the tool
     /// work.
     fn reads_folder_again(&self, _open: &Open) -> bool {
+        false
+    }
+    /// What it has read there may stay with it when the files are gone again.
+    fn keeps_folder(&self) -> bool {
         false
     }
     /// Two processes that open a data folder nobody has opened before can end each other.
@@ -179,6 +189,8 @@ pub struct IgnoredOption {
 pub struct TrustFiles {
     /// Settings files of the folder the tool may run or take permissions from. Absolute paths.
     pub files: Vec<PathBuf>,
+    /// The user is asked also when no file is named: nobody knows which ones the tool reads.
+    pub asks: bool,
     /// The tool can be opened without them.
     pub without: bool,
     /// Command words whose paths could not be resolved. They are not files in the work folder.
@@ -241,6 +253,13 @@ pub struct Open {
     pub ignored: Vec<String>,
     /// Devbox's version.
     pub client: String,
+    /// The command's program, for a text that says what to type. Only from [`Tool::recall`].
+    pub program: String,
+    /// The command holds words that may change the mode. Only from [`Tool::recall`].
+    pub unsure: bool,
+    /// Real home only for Pi's default storage when the work folder contains it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pi_home: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -265,6 +284,11 @@ pub enum FolderSettings {
 }
 
 pub trait Adapter: Send {
+    /// The actor may still show a turn whose end awaits a session check.
+    fn can_steer(&self, _turn: &str) -> bool {
+        true
+    }
+
     /// One step. The same input in the same state gives the same answer.
     fn step(&mut self, input: Input<'_>) -> Step;
     /// How long without any input before `Wake` is wanted. Asked after every step and after a
@@ -390,193 +414,4 @@ pub enum Command {
 pub enum ChatContent {
     Text { text: String },
     Command { name: String, args: String },
-}
-
-/// The actor applies these in order.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(
-    tag = "type",
-    content = "value",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum Event {
-    Opened {
-        conversation: String,
-        /// The version the tool said it is.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        version: Option<String>,
-        /// A conversation that never got an instruction was made anew.
-        replaced: bool,
-    },
-    /// No instruction was sent. The actor ends the tool.
-    OpenFailed(OpenFailure),
-    /// A `None` field was not said: the earlier value stays.
-    Reported(ReportedSettings),
-    /// The waiting `Set` of `key` ends without the value. Only while one waits.
-    SettingRefused {
-        key: SettingKey,
-        message: String,
-    },
-    TurnStarted {
-        turn: String,
-        by: TurnBy,
-        /// Ends without a notification.
-        quiet: bool,
-    },
-    TurnEnded {
-        turn: String,
-        end: TurnEnd,
-    },
-    /// The tool queued it. Not in the conversation yet, and it can be taken back.
-    Waiting {
-        instruction: String,
-    },
-    /// In the conversation, by the tool's own sign.
-    Accepted {
-        instruction: String,
-    },
-    /// The tool turned it down; it did not run.
-    Refused {
-        instruction: String,
-        message: String,
-    },
-    /// Did not arrive or was given back; it will not run.
-    Returned {
-        instruction: String,
-    },
-    /// Done without a turn.
-    Finished {
-        instruction: String,
-    },
-    /// A new item, or all of the one with the same key.
-    Item(ItemUpdate),
-    /// Added to the text of an answer, thinking or plan, or the output of a command or tool.
-    Append {
-        key: String,
-        text: String,
-    },
-    /// Closes an open item without sending its text again. An unknown key is ignored.
-    Closed {
-        key: String,
-        status: ItemStatus,
-    },
-    RequestClosed {
-        request: String,
-    },
-    /// The response did not arrive; the request opens again.
-    AnswerFailed {
-        request: String,
-    },
-    CardStopFailed {
-        turn: String,
-        request: String,
-    },
-    InterruptFailed {
-        turn: String,
-    },
-    /// No turn was started.
-    CompactFailed {
-        message: String,
-    },
-    /// A user answer changed this setting. `None` means the tool's default. Only `Reported`
-    /// can settle a pending `Set` or tell what the tool changed by itself.
-    Chose {
-        key: SettingKey,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        value: Option<String>,
-    },
-    Context {
-        /// `None`: not known until the next answer, as right after a compaction; the earlier
-        /// number is dropped.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        used: Option<u64>,
-        /// `None`: not said, the earlier one stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        size: Option<u64>,
-    },
-    /// The total of this conversation.
-    Tokens(TokenCount),
-    Commands(Vec<ChatCommand>),
-    /// All background work the tool told of. `None` when it was asked and cannot be known.
-    Work(Option<Vec<ChatWork>>),
-    /// What the tool said it can do. It replaces all that was known. Told when known, also before
-    /// `Opened`, and again in full when it changes.
-    Features(ChatFeatures),
-    /// Every model that can be chosen; it replaces the earlier list. Told as `Features` is.
-    Models(Vec<ChatModel>),
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ItemUpdate {
-    /// One within a conversation.
-    pub key: String,
-    /// `None` only for work that belongs to no turn, such as that of a subagent: it does not
-    /// count as the answer to an instruction.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub turn: Option<String>,
-    pub open: bool,
-    pub body: ChatItemBody,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub enum TurnBy {
-    User,
-    Tool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum TurnEnd {
-    Completed,
-    Interrupted,
-    Failed {
-        reason: FailReason,
-        message: String,
-    },
-    /// Closed after going silent without an end sign.
-    Quiet,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum FailReason {
-    ContextFull,
-    UsageLimit,
-    SignIn,
-    Network,
-    Server,
-    Other,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum OpenFailure {
-    SignIn,
-    Gone,
-    InUse,
-    OtherConversation,
-    OtherSettings,
-    FolderFiles { files: Vec<PathBuf> },
-    TooOld { version: String },
-    Tool { message: String },
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(default, rename_all = "camelCase")]
-pub struct TokenCount {
-    /// All input, including what was read from and written to a cache.
-    pub input: u64,
-    pub output: u64,
-    pub cache_read: u64,
-    pub cache_write: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatCommand {
-    pub name: String,
-    pub description: String,
 }

@@ -61,6 +61,7 @@ pub fn files(place: &Place<'_>) -> io::Result<TrustFiles> {
     Ok(TrustFiles {
         unresolved: Vec::new(),
         ask_each_time: false,
+        asks: false,
         without: false,
         note: (!files.is_empty()).then(|| NOTE.to_owned()),
         files,

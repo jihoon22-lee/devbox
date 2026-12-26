@@ -121,6 +121,11 @@ pub(super) fn is_file(path: &Path) -> io::Result<bool> {
 /// All of a small file that a repository wrote: `None` when not there, an error for anything but
 /// a regular file of at most 64 KiB. A FIFO would hang and a device would never end.
 pub(super) fn small_file(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    file_within(path, MAX_TEXT)
+}
+
+/// [`small_file`] with another limit.
+pub(super) fn file_within(path: &Path, max: u64) -> io::Result<Option<Vec<u8>>> {
     // Looked at after it is opened, so that nothing can be exchanged in between.
     let flags = (OFlags::NONBLOCK | OFlags::NOCTTY).bits().cast_signed();
     let opened = OpenOptions::new().read(true).custom_flags(flags).open(path);
@@ -131,8 +136,8 @@ pub(super) fn small_file(path: &Path) -> io::Result<Option<Vec<u8>>> {
         return Err(io::Error::other("not a regular file"));
     }
     let mut bytes = Vec::new();
-    file.take(MAX_TEXT + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_TEXT {
+    file.take(max + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max {
         return Err(io::Error::other("too large a file"));
     }
     Ok(Some(bytes))

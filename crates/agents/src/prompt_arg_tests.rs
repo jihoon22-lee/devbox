@@ -1,4 +1,5 @@
 use super::*;
+use crate::profile::Hooks;
 use crate::start::{StartPlan, render_start_script};
 
 fn profile(hooks: Hooks, prompt_arg: Option<&str>) -> ToolProfile {
@@ -9,6 +10,7 @@ fn profile(hooks: Hooks, prompt_arg: Option<&str>) -> ToolProfile {
         hooks,
         waiting_patterns: vec![],
         prompt_arg: prompt_arg.map(str::to_owned),
+        acp: None,
     }
 }
 
@@ -86,7 +88,13 @@ fn the_flag_is_one_plain_option_or_the_empty_string_or_two_dashes() {
 }
 
 #[test]
-fn only_a_none_profile_takes_the_key() {
+fn only_a_profile_without_hooks_takes_the_key() {
+    for hooks in [Hooks::None, Hooks::Omp] {
+        assert!(
+            check(&profile(hooks, Some("--prompt"))).is_ok(),
+            "{hooks:?}"
+        );
+    }
     for hooks in [
         Hooks::Claude,
         Hooks::Codex,

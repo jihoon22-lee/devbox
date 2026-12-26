@@ -11,6 +11,13 @@ use std::{
 /// Far above what anything here takes, so that a loaded machine does not fail a test.
 pub const PATIENCE: Duration = Duration::from_secs(30);
 
+/// Every probe has its own working folder. Its owner removes it before answering.
+pub fn check_probe_folder(cwd: &Value, root: &Path) {
+    let path = Path::new(cwd.as_str().expect("probe working folder"));
+    assert_eq!(path.parent(), Some(root));
+    assert!(!path.exists());
+}
+
 pub struct Chat {
     pub daemon: TestDaemon,
     /// The folder of a task in a folder of the user's own.
@@ -198,6 +205,16 @@ impl Chat {
             assert!(Instant::now() < deadline, "the daemon does not end in time");
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+    }
+
+    /// Has the daemon look for programs in the folder of the fakes and the system's alone: an
+    /// installed tool may be on the `PATH` of this test.
+    pub fn without_installed_tools(&mut self) {
+        let user = self.daemon.home.path();
+        let path = format!("{}:/usr/bin:/bin", user.join("bin").display());
+        // The login shell that looks a tool up sets `PATH` anew.
+        std::fs::write(user.join(".profile"), format!("PATH=\"{path}\"\n")).expect("profile");
+        self.daemon.extra_env.push(("PATH".into(), path));
     }
 
     /// Puts a fake program ahead of the real ones for the daemon.

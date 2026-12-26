@@ -1,15 +1,18 @@
 //! Opening a generation: the stored values, the values the tool is opened with, the start file
 //! and the host.
 
+mod guard;
+
 use super::{
     apart, capabilities,
+    command::tool_line,
     fault::Fault,
     model::*,
     store::{self as chats, ChatRow, ReadChat},
     write::ChatWrite,
 };
 use crate::{
-    command_path::{ResolvedCommand, end_reaches, tool_path},
+    command_path::{ResolvedCommand, end_reaches},
     model::AgentTask,
     profile::ToolProfile,
     reserve::program_name,
@@ -19,7 +22,7 @@ use devbox_core::{agent_scope::AgentScope, log::place_only};
 use devbox_harness::{
     adapter::{self, Family, Open, OpenFailure, Place, Tool},
     client::HostTarget,
-    host::start::{self, StartFile},
+    host::start::{self, StartFile, ToolCommand},
     model::text::clean,
     wire::PROTOCOL,
 };
@@ -73,6 +76,10 @@ pub(super) fn open_of(chat: &ChatRow, unsettled: Vec<String>, ignored: Vec<Strin
         unsettled,
         ignored,
         client: env!("CARGO_PKG_VERSION").to_owned(),
+        // `Tool::recall` writes these.
+        program: String::new(),
+        unsure: false,
+        pi_home: None,
     }
 }
 
@@ -91,10 +98,17 @@ pub(super) fn place<'a>(folder: &'a Path, home: &'a Path, command: &'a str) -> P
     }
 }
 
-/// The tool as one shell line and its `PATH`.
-pub(super) struct ToolLine {
-    pub tool: String,
-    pub path: Option<String>,
+/// Why no conversation can be opened with `command`, as the sentence for the screen.
+pub(crate) fn unusable(family: Family, command: &str) -> Option<&'static str> {
+    // It is what a terminal runs. A conversation starts the profile's `acp`.
+    if family == Family::Registered {
+        return None;
+    }
+    if ends_elsewhere(family, command) {
+        return Some(CHAINED);
+    }
+    apart::misplaced(family, command)
+        .or_else(|| adapter::rpc::overrides::terminal(family, command, &variable))
 }
 
 /// Said of a command that [`ends_elsewhere`].
@@ -102,27 +116,8 @@ pub(super) const CHAINED: &str =
     "대화로 열려면 프로필의 명령에 설치한 도구의 실행 파일을 직접 지정하세요.";
 
 /// The command might run something else or start outside the checked folder.
-pub(crate) fn ends_elsewhere(family: Family, command: &str) -> bool {
+pub(super) fn ends_elsewhere(family: Family, command: &str) -> bool {
     !end_reaches(command, &program_name(family))
-}
-
-/// `found` is the program the lookup gave for the profile's command.
-pub(super) fn tool_line(
-    profile: &ToolProfile,
-    found: Option<ResolvedCommand>,
-    arguments: &[String],
-) -> ToolLine {
-    let mut tool = profile.command.clone();
-    for argument in arguments {
-        tool.push(' ');
-        tool.push_str(&crate::plan::sh_quote(argument));
-    }
-    // A command whose program cannot be told keeps the inherited `PATH`.
-    let path = found.and_then(|found| {
-        let service = std::env::var_os("PATH").unwrap_or_default();
-        tool_path(&found.program, &service).into_string().ok()
-    });
-    ToolLine { tool, path }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,6 +235,7 @@ pub(super) fn raise_generation(chat: &mut ChatRow, folder: String, fresh: String
     record.sent_write = 0;
     record.written = 0;
     record.process = ChatProcess::Starting;
+    record.generation_trust = None;
     let trust = record.trust.take();
     let failure = record.failure.take();
     let unshown = failure.is_some_and(|why| why.unshown());
@@ -372,8 +368,8 @@ impl AgentsService {
             .chat_profile(task, &chat.record.tool)
             .map_err(|_| LaunchError::refused())?;
         // The profile may have changed since the start was admitted.
-        if ends_elsewhere(family, &profile.command) {
-            let text = CHAINED.to_owned();
+        if let Some(text) = unusable(family, &profile.command) {
+            let text = text.to_owned();
             return Err(LaunchError::Refused { text });
         }
         let tool = adapter::tool(family);
@@ -404,14 +400,26 @@ impl AgentsService {
         if let Some(kind) = problem {
             tracing::warn!(agent = %id, generation, kind, "the tool's record was not read");
         }
+        if family == Family::Pi
+            && let Some(reason) = adapter::pi::refused_resume(&open)
+        {
+            return Err(LaunchError::Refused {
+                text: reason.into(),
+            });
+        }
         let kept = open.clone();
         // Looked up once: a login shell that gives no answer is not asked twice.
         let found = match admitted {
             Some(tool) => Ok(Some(tool)),
-            None => self.resolve_tool(&profile).await,
+            None => self.resolve_chat_tool(&profile).await,
         };
         let seen = found.as_ref().ok().cloned().flatten();
-        let (features, version) = self.starting_tool(id, &profile, seen, family).await;
+        let (features, mut version) = self.starting_tool(id, &profile, seen.clone(), family).await;
+        if family == Family::Omp && open.trust == adapter::FolderSettings::Without {
+            version = guard::selector(&profile, seen, version, &self.paths.data_dir, &home, until)
+                .await?;
+            self.chats.probes.guarded(id, &version);
+        }
         let stored = self
             .chat_write(id, generation, move |_, chat, _| {
                 opened_with(&mut chat.record, kept);
@@ -444,10 +452,10 @@ impl AgentsService {
         let found = found.map_err(|_| LaunchError::refused())?;
         let mut line = tool_line(&profile, found, &arguments);
         // Right before the start file is written.
-        if apart {
+        if let (true, ToolCommand::Line(tool)) = (apart, &line.tool) {
             let empty =
                 apart::ready(&self.paths.data_dir).map_err(|text| LaunchError::Refused { text })?;
-            line.tool = apart::line(&empty, &line.tool);
+            line.tool = apart::line(&empty, tool).into();
         }
         Ok(StartFile {
             protocol: PROTOCOL,

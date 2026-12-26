@@ -494,3 +494,17 @@ pub(super) fn put_folder_answer(
     )?;
     Ok(())
 }
+
+/// Compare the whole registered profile name, excluding only the colon and SHA-256 digest.
+pub(super) fn drop_registered_answers(
+    tx: &Transaction<'_>,
+    profile: &str,
+    path: &str,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM agents_folder_trust
+         WHERE path=?2 AND substr(tool, 1, length(tool) - 64) = ?1 || ':'",
+        [profile, path],
+    )?;
+    Ok(())
+}

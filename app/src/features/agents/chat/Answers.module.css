@@ -1,0 +1,6 @@
+/* Around the tool's buttons only, so that ours below are seen to be others. The margins inside it add to the padding. */
+.own {
+  padding: var(--space-1) var(--space-2) 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}

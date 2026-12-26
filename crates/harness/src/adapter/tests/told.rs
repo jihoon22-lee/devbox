@@ -13,7 +13,10 @@ fn families() -> impl Iterator<Item = Family> {
         Family::Claude => Some(Family::Synthetic),
         Family::Synthetic => Some(Family::Antigravity),
         Family::Antigravity => Some(Family::OpenCode),
-        Family::OpenCode => None,
+        Family::OpenCode => Some(Family::Pi),
+        Family::Pi => Some(Family::Omp),
+        Family::Omp => Some(Family::Registered),
+        Family::Registered => None,
     })
 }
 

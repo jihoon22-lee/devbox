@@ -197,8 +197,8 @@ export function StatusLine({ task, feed, popout }: { task: AgentTask; feed: Feed
         ))}
         {actions.includes("inTerminal") && !popout && (
           <p className={s.note}>
-            [재연결]은 이 대화를 이어 엽니다. [터미널에서 새로 시작]은 같은 지시로 새 작업을 만들며 이 대화의 내용은
-            이어지지 않습니다.
+            {actions.includes("reopen") && "[재연결]은 이 대화를 이어 엽니다. "}
+            [터미널에서 새로 시작]은 같은 지시로 새 작업을 만들며 이 대화의 내용은 이어지지 않습니다.
           </p>
         )}
       </div>

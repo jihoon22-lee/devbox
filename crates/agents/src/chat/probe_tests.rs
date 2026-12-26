@@ -1,10 +1,11 @@
 //! The runner against owned scripts and the two scripted tools.
 
-use super::launch::ToolLine;
+use super::command::ToolLine;
 use super::probe::{Shell, run, run_until};
 use crate::plan::sh_quote;
 use devbox_harness::adapter::{self, *};
 use std::{
+    ffi::OsString,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -31,7 +32,11 @@ impl Owned {
         let tool = sh_quote(&program.display().to_string());
         Self {
             dir,
-            line: ToolLine { tool, path: None },
+            line: ToolLine {
+                tool: tool.into(),
+                path: None,
+                remove: &[],
+            },
         }
     }
 
@@ -164,14 +169,19 @@ async fn an_ended_tool_with_a_child_holding_its_pipes_ends_the_probe() {
 
 #[tokio::test]
 async fn the_tool_is_asked_in_an_empty_private_folder() {
-    let owned = Owned::script("pwd -P > \"$here/cwd\"\necho ready\n");
+    let owned =
+        Owned::script("pwd -P > \"$here/cwd\"\nstat -c %a . > \"$here/mode\"\necho ready\n");
     let probe = Scripted(|input: ProbeInput<'_>| match input {
         ProbeInput::Line(_) => ProbeStep::Done(finished()),
         _ => wait(),
     });
     assert_eq!(owned.ask(probe, PLENTY).await, finished());
     let folder = owned.folder().canonicalize().expect("folder");
-    assert_eq!(owned.read("cwd").trim(), folder.display().to_string());
+    assert_eq!(
+        Path::new(owned.read("cwd").trim()).parent(),
+        Some(folder.as_path())
+    );
+    assert_eq!(owned.read("mode").trim(), "700");
     let mode = std::fs::metadata(&folder).expect("folder").permissions();
     assert_eq!(mode.mode() & 0o777, 0o700);
     assert_eq!(std::fs::read_dir(&folder).expect("folder").count(), 0);
@@ -218,7 +228,7 @@ fn answers_at_once() -> impl Probe {
 }
 
 #[tokio::test]
-async fn folders_left_by_an_earlier_daemon_are_removed_once() {
+async fn other_probes_folders_are_never_removed() {
     let owned = Owned::script("echo ready\n");
     let folder = owned.folder();
     std::fs::create_dir_all(folder.join("files-left/deep")).expect("left");
@@ -226,7 +236,7 @@ async fn folders_left_by_an_earlier_daemon_are_removed_once() {
     let open = std::fs::Permissions::from_mode(0o755);
     std::fs::set_permissions(&folder, open).expect("mode");
     assert_eq!(owned.ask(answers_at_once(), PLENTY).await, finished());
-    assert!(!folder.join("files-left").exists());
+    assert!(folder.join("files-left").exists());
     assert!(folder.join("other").exists());
     let mode = std::fs::metadata(&folder).expect("folder").permissions();
     assert_eq!(mode.mode() & 0o777, 0o700);
@@ -261,6 +271,7 @@ fn the_tool_is_asked_without_what_a_conversation_is_started_without() {
     let shell = Shell {
         line: &owned.line,
         folder: &folder,
+        variables: Vec::new(),
     };
     let command = shell.command(&[]);
     let removed: Vec<_> = command
@@ -276,6 +287,48 @@ fn the_tool_is_asked_without_what_a_conversation_is_started_without() {
     ] {
         assert!(removed.iter().any(|removed| removed == key), "{key}");
     }
+}
+
+/// A probe of a tool that is given a place of its own.
+struct Placed<P>(P);
+
+impl<P: Probe> Probe for Placed<P> {
+    fn step(&mut self, input: ProbeInput<'_>) -> ProbeStep {
+        self.0.step(input)
+    }
+
+    fn variables(&self, folder: &Path) -> Vec<(&'static str, OsString)> {
+        vec![
+            ("PLACE", folder.join("own").into()),
+            ("ELSEWHERE", "".into()),
+        ]
+    }
+}
+
+#[tokio::test]
+async fn each_process_of_a_probe_gets_its_variables() {
+    let owned = Owned::script(
+        "echo \"$1 $PLACE ${ELSEWHERE-unset}.\" >> \"$here/told\"\n\
+         case \"$1\" in\n\
+         files) : > \"$2/one\" ;;\n\
+         \"\") read -r line; echo ready; cat > /dev/null ;;\n\
+         esac\n",
+    );
+    let probe = Placed(Scripted(|input: ProbeInput<'_>| match input {
+        ProbeInput::Started => say("a"),
+        ProbeInput::Line(_) => ProbeStep::Files {
+            arguments: vec!["files".into()],
+            names: vec!["one".into()],
+        },
+        ProbeInput::Files(_) => ProbeStep::Run {
+            arguments: vec!["again".into()],
+        },
+        _ => ProbeStep::Done(finished()),
+    }));
+    assert_eq!(owned.ask(probe, PLENTY).await, finished());
+    let place = owned.folder().join("own");
+    let expected = ["", "files", "again"].map(|name| format!("{name} {} .\n", place.display()));
+    assert_eq!(owned.read("told"), expected.concat());
 }
 
 /// Runs `arguments` once beside the first tool and keeps how it ended. Unless `stop`, the first
@@ -400,8 +453,10 @@ async fn codex(setup: &str, before: &str) -> (Probed, TempDir) {
             "CODEX_HOME={} python3 -I {} {before}",
             quoted(dir.path()),
             quoted(&fake)
-        ),
+        )
+        .into(),
         path: None,
+        remove: &[],
     };
     let codex = adapter::tool(Family::Codex);
     let (arguments, probe) = codex.probe("0.0.0");
@@ -472,8 +527,9 @@ async fn synthetic(script: &str) -> Probed {
     let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../harness/fixtures/synthetic/tool.py");
     let quoted = |path: &Path| sh_quote(&path.display().to_string());
     let line = ToolLine {
-        tool: format!("python3 {} {}", quoted(&tool), quoted(&path)),
+        tool: format!("python3 {} {}", quoted(&tool), quoted(&path)).into(),
         path: None,
+        remove: &[],
     };
     let (arguments, probe) = adapter::tool(Family::Synthetic).probe("0.0.0");
     let folder = dir.path().join("agent-probe");
@@ -487,6 +543,7 @@ async fn the_synthetic_tool_answers_as_its_script_says() {
         version,
         models,
         support,
+        ..
     } = probed
     else {
         panic!("not ready: {probed:?}");
@@ -519,4 +576,24 @@ async fn a_probe_that_is_given_up_before_it_starts_starts_nothing() {
     let given_up = std::future::ready(());
     run_until(&owned.line, &[], &folder, probe, PLENTY, given_up).await;
     assert!(!owned.dir.path().join("started").exists());
+}
+
+#[tokio::test]
+async fn review_two_profiles_cannot_share_probe_settings() {
+    let first = Owned::script(": > .env\npwd > \"$here/cwd\"\necho ready\n");
+    let second = Owned::script("pwd > \"$here/cwd\"\ntest -e .env || echo ready\n");
+    let folder = first.folder();
+    for tool in [&first, &second] {
+        let answer = run(
+            &tool.line,
+            &[],
+            &folder,
+            Box::new(answers_at_once()),
+            PLENTY,
+        )
+        .await;
+        assert_eq!(answer, finished());
+    }
+    assert_ne!(first.read("cwd"), second.read("cwd"));
+    assert_eq!(std::fs::read_dir(folder).expect("probe root").count(), 0);
 }

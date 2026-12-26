@@ -86,6 +86,7 @@ fn each_check_asks_the_clis_for_their_versions_again() {
     );
     tool(&service, "codex", "#!/bin/sh\necho 'no version here'\n");
     tool(&service, "pi", "#!/bin/sh\necho 'pi 1.2.0'\n");
+    tool(&service, "omp", "#!/bin/sh\necho 'omp/19.8.0'\n");
     let shell = Shell {
         answers: vec![("opencode", opencode)],
         ..Shell::default()
@@ -102,6 +103,13 @@ fn each_check_asks_the_clis_for_their_versions_again() {
     assert_eq!(
         at(&found, AgentTool::Codex).expect("codex found").version,
         None
+    );
+    assert_eq!(
+        at(&found, AgentTool::Omp)
+            .expect("omp found")
+            .version
+            .as_deref(),
+        Some("19.8.0")
     );
     let version = |found: &[Option<AgentCommand>]| {
         at(found, AgentTool::Pi).expect("pi found").version.clone()

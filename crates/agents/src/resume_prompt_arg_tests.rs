@@ -16,6 +16,7 @@ fn a_resume_never_passes_the_prompt_again() {
                     hooks: crate::profile::Hooks::None,
                     waiting_patterns: vec![],
                     prompt_arg: Some("--prompt".into()),
+                    acp: None,
                 }];
             assert_eq!(f.task().await.prompt, "owned prompt");
             f.svc.resume("a").await.expect("resume");

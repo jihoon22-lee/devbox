@@ -9,7 +9,7 @@
 - 프로젝트를 고르지 않고 “새 에이전트 작업”에서 도구와 지시를 골라 시작한다. 대화에서 답변·도구 실행·입력 요청·종료를 확인하고 이어서 보낸다.
 - Codex, Claude Code, Antigravity CLI(`agy`), OpenCode, Pi, Oh My Pi(`omp`) 모두 통합 대화를 목표로 한다. 각 CLI의 대화형 화면도 따로 열 수 있다.
 - 실행 방식은 시작 시 정한다. 통합 대화가 끊겨도 지시를 CLI에 다시 붙여 넣지 않는다. 복구가 어려우면 [재연결]과 [터미널에서 새로 시작]의 차이를 알린다.
-- **설계 기본값**  처음 만드는 작업은 통합 대화로 연다. 기존 작업은 지금의 실행 방식과 프로필을 유지한다. 별도 지정이 없는 모델·추론 수준·권한은 하네스 설정을 따른다.
+- **설계 기본값**  처음 만드는 작업은 통합 대화로 연다. 기존 작업은 지금의 실행 방식과 프로필을 유지한다. 별도 지정이 없는 모델·추론 수준·권한은 사용자가 하네스에 적은 설정을 따른다. 적은 권한이 없으면 실행 전에 묻는 방식 가운데 가장 좁은 것으로 연다. 묻지 않는 것이 도구의 처음 값이어도 사용자가 고른 것으로 보지 않는다. 묻는 방식이 없는 도구(Pi)는 그 사실을 보인다.
 
 ## AG-01 · PR05 · 공통 실행과 Codex
 
@@ -43,7 +43,7 @@
    - **프로세스를 끝내기 전.** 프로세스를 끝내면 도구 안의 배경 작업이 함께 끝나고, 확인받아 범위까지 정리하면 대화가 띄운 개발 서버도 끝난다. 설정 변경, 위임 추가, 통신 버전 교체, [CLI로 전환](05-agent-experience.md), 작업 끝내기처럼 사용자의 동작으로 끝낼 때는 먼저 아래 [남은 일 확인]을 한다. 남은 일이 있거나 알 수 없으면 무엇이 끝날 수 있는지 보이고, 확인받거나 그 일이 끝날 때까지 미룬다. [중단]은 묻지 않는다. 배경 명령이 있는 OpenCode가 스스로 시작한 턴처럼 그 턴만 멈출 길이 없으면 프로세스를 끝내고 그 사실을 대화에 적는다. 하네스만 비정상 종료하고 서버가 남았으면 서버는 그대로 두고 새 범위에서 연다.
    - 마지막 모델·추론 수준·권한은 작업에 저장하고 다시 열 때마다 넘긴다. 도구가 되살린다고 가정하지 않는다. Claude Code의 `-p --resume`은 계획 모드를 빼면 이전 권한 모드를 [되살리지 않는다](https://code.claude.com/docs/en/sessions#permission-mode-on-resume).
    - **쉬는 프로세스 끄기.** 마지막 활동 뒤 60분(설계 기본값)이 지난 통합 대화의 프로세스만 끈다. 진행 중인 턴, 답하지 않은 승인·질문, 남은 전송 예약, 전달을 확인하지 못한 지시, 실행 중인 부모·자식 작업(이 관계는 [PR11](06-agent-orchestration.md)에서 생기므로 그때 연결한다), 아래에서 찾은 남은 일이 있으면 끄지 않는다. 대화·초안·설정은 남고 목록에는 프로세스가 꺼졌다고 표시한다.
-   - **남은 일 확인.** 그 작업의 모든 범위를 본다. 이번 실행이 첫 턴 전에 띄운 프로세스를 뺀 나머지는 앞선 실행이 남긴 것까지 개발 서버 같은 배경 작업으로 본다. 도구 안에서 도는 작업과 일정은 프로세스로 보이지 않으므로 도구에서 확인한다. Claude Code는 배경 작업이 바뀔 때마다 `background_tasks_changed`로 전체 목록을 알린다. 일정은 거기에 없어 열 때와 턴이 끝날 때마다 `initialize`의 답에서 확인한다. 폴더의 `.claude/scheduled_tasks.json`에 저장된 일정은 남은 일로 세지 않고 다음에 열 때 [폴더 신뢰]에서 묻는다. Oh My Pi는 `get_state`의 `isSettled`로 알린다. Codex에는 실험 기능인 `thread/backgroundTerminals/list`가 있다. OpenCode는 배경 하위 작업의 시작과 끝을 알린다(`opencode/session/child_update`). Antigravity는 목록을 주지 않아, 답이 끝난 뒤에도 열려 있는 `schedule` 호출을 남은 예약으로 본다. 두 도구의 배경 명령은 프로세스로 보인다. 나머지 도구는 구현할 때 방법을 찾는다. 알 수 없으면 남은 일이 있는 것으로 보고 끄지 않는다. 첫 턴보다 늦게 뜬 MCP 서버도 배경 작업으로 보일 수 있다. 끄지 않는 쪽으로 틀리는 것이라 그대로 둔다.
+   - **남은 일 확인.** 그 작업의 모든 범위를 본다. 이번 실행이 첫 턴 전에 띄운 프로세스와 도구가 스스로 띄워 두는 보조 프로세스(Oh My Pi의 `omp daemon`과 그 MCP 서버)를 뺀 나머지는 앞선 실행이 남긴 것까지 개발 서버 같은 배경 작업으로 본다. 도구 안에서 도는 작업과 일정은 프로세스로 보이지 않으므로 도구에서 확인한다. Claude Code는 배경 작업이 바뀔 때마다 `background_tasks_changed`로 전체 목록을 알린다. 일정은 거기에 없어 열 때와 턴이 끝날 때마다 `initialize`의 답에서 확인한다. 폴더의 `.claude/scheduled_tasks.json`에 저장된 일정은 남은 일로 세지 않고 다음에 열 때 [폴더 신뢰]에서 묻는다. Oh My Pi는 도구 결과의 `details.async`로 알린다(`isSettled`는 `cmd &`로 남긴 프로세스를 말하지 않는다). Codex에는 실험 기능인 `thread/backgroundTerminals/list`가 있다. OpenCode는 배경 하위 작업의 시작과 끝을 알린다(`opencode/session/child_update`). Antigravity는 목록을 주지 않아, 답이 끝난 뒤에도 열려 있는 `schedule` 호출을 남은 예약으로 본다. 두 도구의 배경 명령은 프로세스로 보인다. 나머지 도구는 구현할 때 방법을 찾는다. 알 수 없으면 남은 일이 있는 것으로 보고 끄지 않는다. 첫 턴보다 늦게 뜬 MCP 서버도 배경 작업으로 보일 수 있다. 끄지 않는 쪽으로 틀리는 것이라 그대로 둔다.
    - **끄는 순서.** 새 지시를 먼저 붙잡고 조건을 다시 확인한 뒤 끈다. 그사이 들어온 지시는 [같은 대화로 다시 열기]로 넘긴다. 끄지 않게 되면 붙잡은 지시를 지금 프로세스에 보낸다.
    - 대화 ID와 도구의 기록이 남아 있고 재개를 확인한 도구에만 적용한다. 각 도구에 실제 재개를 확인한 가장 낮은 버전을 적어 두고 그보다 낮으면 쓰지 않는다. 확인은 PR17의 [실제 재개](12-acceptance-release.md)에서 하므로 그 전까지는 모든 도구에서 꺼 두고, 확인한 도구만 PR17에서 켠다. 새 버전에서 재개가 실패하면 그 도구의 자동 종료를 멈추고 알린다.
    - 시간은 `config.toml`의 새 영역 `[conversations]`의 `idle_stop_minutes`에 둔다. 0이거나 이 영역을 읽지 못하면 프로세스를 자동으로 끄지 않는다. `[agents]`에 새 키를 넣으면 1.0.5가 그 영역 전체를 읽지 못하지만, [모르는 영역은 알리고 무시한다](../../../config.md#병합-규칙).
@@ -101,11 +101,16 @@
 
 **처음 실패시킬 시험**  첫 지시 수락 뒤 재시도와 후속 실행을 거쳐 끝나는 Pi 기록, 수락 후 실패하는 OMP 기록을 재생한다. 마지막 결과 전에는 완료 알림이 없어야 한다.
 
-1. [Pi RPC](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md)의 `pi --mode rpc`를 연결한다. 명령 ID로 응답을 대조한다. 로컬에서 처리돼 모델 실행이 없는 `handled` 응답을 구분하고, 실행이 시작됐다면 `agent_settled`로 자동 후속 실행까지 끝났는지 확인한다. [Pi의 신뢰 동작](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md)에 따라 RPC에서 대화형 신뢰 질문을 기대하지 않는다.
-2. [Oh My Pi RPC](https://github.com/can1357/oh-my-pi/blob/main/docs/rpc.md)의 `omp --mode rpc-ui`는 별도 처리한다. `rpc`에는 사용자에게 묻는 `ask` 도구가 없다(19.8.0에서 두 방식의 도구 목록을 비교했다). `ready`, 버전별 전송 한도, 지시별 `prompt_result`와 `sessionSettled`, 확장 질문과 취소를 확인한다. 모델 복원 실패 시 다른 모델로 이력을 넘기지 않는다.
-   - `ask`의 질문은 HTML 양식 하나로 온다. 앱은 이 HTML을 그대로 그리지 않고 허용한 입력 요소만 읽어 질문 카드로 바꾼다. 해석하지 못하면 취소로 답하고 이유를 보인다. `approval: true`인 선택 요청은 `toolCallId`가 있으면 도구 승인, `planFilePath`가 있으면 계획 승인이다. 둘 다 없으면 확장의 요청으로 표시한다.
+1. [Pi RPC](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md)의 `pi --mode rpc`를 연결한다. 명령 ID로 응답을 대조한다. 로컬에서 처리돼 모델 실행이 없는 `handled` 응답을 구분하고, 실행이 시작됐다면 `agent_settled`에서 자동 후속 실행까지 끝난 것으로 본다. 성공했는지는 마지막 답의 `stopReason`이 말한다. [Pi의 신뢰 동작](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md)에 따라 RPC는 신뢰를 묻지 않으므로 열 때마다 `--approve`나 `--no-approve`를 넘긴다. 기록된 모델이 없으면 Pi는 말없이 다른 모델을 쓰므로 여는 답의 모델을 견주고, 다르면 아무것도 보내지 않는다. 중단은 `clear_queue` 다음에 `abort`다.
+2. [Oh My Pi RPC](https://github.com/can1357/oh-my-pi/blob/main/docs/rpc.md)의 `omp --mode rpc-ui`는 별도 처리한다. `rpc`에는 사용자에게 묻는 `ask` 도구가 없다(19.8.0에서 두 방식의 도구 목록을 비교했다). `ready`에서 프로토콜 버전을 확인한다(프로그램의 버전은 `--version`만 말한다). 지시가 연 턴은 `prompt_result`에서, 스스로 이어 간 턴은 `agent_end`의 `yielded`에서 끝난다. `session_settled`는 늦게도 오므로 끝으로 쓰지 않는다. 바쁠 때 보낸 지시에는 답이 둘 온다. 중단은 `abort_and_restore_queue`다. 모델을 복원하지 못하면 omp가 스스로 끝난다.
+   - 폴더의 설정을 쓰겠다는 답이 없으면 빈 폴더에서 `--cwd`로 띄운다. 그래야 폴더의 `.env`를 읽지 않는다. `.omp/config.yml`과 `.omp/settings.json`은 뺄 수 없으므로, 있으면 쓰거나 취소하는 길뿐이다.
+   - `ask`의 질문은 HTML 양식 하나로 온다. 앱은 이 HTML을 그대로 그리지 않고 허용한 입력 요소만 읽어 질문 카드로 바꾼다. 해석하지 못하면 이유를 보이고 거절만 할 수 있는 카드로 둔다. 취소는 질문이 아니라 답 전체를 멈추므로 스스로 답하지 않는다. `approval: true`인 선택 요청은 `toolCallId`가 있으면 도구 승인이고, 없으면 확장의 요청으로 표시한다. 계획 승인(`planFilePath`)은 19.8.0에서 묻게 할 길을 찾지 못했다.
 3. 프로필과 환경 점검의 `AgentTool`에 OMP를 추가한다. 기존 사용자 명령은 `cli`로 유지한다. 사용자가 명시적으로 등록한 ACP 명령은 실행 파일과 인자를 분리하고 테스트 연결에서 확인한 기능만 표시한다. 임의 명령을 자동 탐색·실행하지 않는다.
 4. 잘린 JSON, 여러 줄 한글, 응답 순서 뒤바뀜, 크기 제한, 모르는 버전, 확장 질문 취소, 같은 ID의 사용자 프로필을 시험한다. CLI와 통합 대화 각각에서 표시한 지원 범위를 대조한다.
+
+### 상세화 (2026-12-24)
+
+[과제 9.0~9.11](tasks/pr09-ag-04.md). 설치본과 가짜 모델로 만든 추적 108개에 대어 썼고, 구현 전 독립 검토의 10건을 반영했다. part 1(9.0~9.8)은 `crates/harness` 안에서 끝난다. part 2(9.9~9.11)는 두 도구를 켜고, 화면에 잇고, 직접 등록한 ACP 도구를 더한다.
 
 ## 대화 중 조작의 도구별 연결
 
@@ -117,10 +122,10 @@
 | Claude Code | `initialize`의 답과 `commands_changed`. 첫 지시 전에도 온다. | `set_model`, `apply_flag_settings`(추론 수준), `set_permission_mode`. 전체 허용과 도구 설정대로만 [같은 대화로 다시 열기]로 바꾼다. | `get_context_usage`의 `totalTokens`와 `maxTokens`. `modelUsage`의 `contextWindow`는 압축의 기준과 달라 쓰지 않는다. | `/compact`. `compact_boundary`가 오지 않으면 압축하지 않은 것이다. |
 | Antigravity | `available_commands_update`. 첫 지시 전에도 온다. | 선택 항목 `model`·`thought_level`·`mode`. `mode`가 승인 방식이다. `plan`도 읽기 전용은 아니다. | `usage_update`의 `used`와 `size` | `/compact`. 명령 목록에 있을 때만. 시작과 끝을 따로 알리지 않아 그 지시의 답으로 끝을 안다. 그때 오는 크기는 압축 전의 것이라 쓰지 않는다. |
 | OpenCode | `available_commands_update`. 목록에 없는 `/` 글은 보통 지시로 받는다. | 선택 항목 `model`·`effort`. `mode`는 권한이 아니라 주 에이전트를 고른다. 권한은 도구를 띄울 때의 환경 변수로만 정해지므로 [같은 대화로 다시 열기]로 바꾼다. | `usage_update`의 `used`와 `size` | `/compact`. `session.compaction`(Preview)을 알리면 `compaction_update`로, 아니면 `_meta`의 표식으로 진행을 알린다. |
-| Pi | `get_commands`. 터미널 화면용 내장 명령은 빠진다. | `set_model`·`set_thinking_level`. 대화별 권한 모드는 찾지 못했다. | `get_session_stats`의 `contextUsage`. 압축 직후에는 비어 있다. | `compact` |
-| Oh My Pi | `get_available_commands`와 `available_commands_update` | `set_model`·`set_thinking_level`. 승인 방식을 바꾸는 RPC는 찾지 못했다. 다시 열 때 `--approval-mode`로 넘긴다. | `get_state`의 `contextUsage` | `compact`. 진행 중인 턴을 끊으므로 쉬는 중에만 보낸다. |
+| Pi | `get_commands`. 터미널 화면용 내장 명령은 빠진다. | `set_model`·`set_thinking_level`. 실행 전에 묻는 방식이 없다. | `get_session_stats`의 `contextUsage`. 압축 직후에는 비어 있다. | `compact`. 진행 중인 턴을 끊으므로 쉬는 중에만 보낸다. |
+| Oh My Pi | `get_available_commands`와 `available_commands_update` | `set_model`·`set_thinking_level`. 승인 방식은 여는 순간에만 정해진다. 열 때마다 `--approval-mode`를 넘기고, 바꾸면 다시 연다. | `get_session_stats`의 `contextUsage` | `compact`. 진행 중인 턴을 끊으므로 쉬는 중에만 보낸다. |
 
-Pi는 `--session-id`로 없는 대화를 열면 새 대화를 만든다. 다시 열 때는 기록이 있는지 먼저 확인하고 `--session`으로 연다.
+Pi와 Oh My Pi의 대화는 ID가 아니라 기록 파일로 다시 연다(`--session <파일>`, `--resume <파일>`). ID로 열면 Pi는 말없이 빈 대화를 만들 수 있고, Oh My Pi는 기록에 적힌 다른 폴더에서 열려 그 폴더의 확장을 묻지 않고 실행한다. Pi는 없는 파일에도 빈 대화를 만들므로 여는 답의 ID와 메시지 수를 확인한다.
 
 ## 공통 수용과 복구
 

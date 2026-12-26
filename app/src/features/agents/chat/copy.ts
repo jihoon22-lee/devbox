@@ -53,7 +53,7 @@ export function rowText(body: ChatItemBody, whole: boolean, before?: ChatItemBod
       return lines(...fileLines(body.files, whole), body.more > 0 ? `외 ${body.more}개` : undefined);
     case "request": {
       const refused = body.state.type === "open" && !isWhole(body);
-      return lines(askLines(body, whole, before), stateLine(body.state), refused ? INCOMPLETE : undefined);
+      return lines(askLines(body, whole, before), stateLine(body), refused ? INCOMPLETE : undefined);
     }
     case "compaction":
       return COMPACTION[body.status];

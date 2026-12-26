@@ -151,3 +151,9 @@ pub async fn accepted_as(chat: &Chat, instruction: &str) {
     let row = format!("{instruction}:accepted");
     chat.rows_when(|rows| rows.contains(&row)).await;
 }
+
+/// [계속] in the present generation.
+pub async fn resuming(client: &Client, id: &str) -> Value {
+    let generation = conversation(client, id).await["generation"].clone();
+    json!({"id":id,"generation":generation,"change":{"type":"resume"}})
+}

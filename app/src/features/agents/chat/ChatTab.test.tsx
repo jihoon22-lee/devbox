@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ChatConversation, ChatFailure, ChatTimeline, TimelineItem } from "../../../rpc/gen/rpc";
+import type { ChatConversation, ChatTimeline, TimelineItem } from "../../../rpc/gen/rpc";
 import { RpcProvider } from "../../../rpc/RpcProvider";
 import { TooltipProvider } from "../../../ui";
 import { openTarget } from "../../../workbench/open";
@@ -96,75 +96,6 @@ test("a preparation that runs is named while starting", async () => {
 test("at rest there is no line", async () => {
   await mount();
   expect(said()).toEqual([]);
-});
-
-test.each<[ChatFailure, string, string, string?]>([
-  [{ type: "start", text: "spawn failed" }, "대화를 시작하지 못했습니다", "[재연결]을 누르세요.", "spawn failed"],
-  [
-    { type: "prepare", code: 2 },
-    "준비 명령이 실패했습니다(종료 코드 2)",
-    "대화의 출력을 보고 고친 뒤 [재연결]을 누르세요.",
-  ],
-  [
-    { type: "lost" },
-    "답변 중에 도구가 종료되었습니다",
-    "[재연결]하면 이 대화를 이어서 엽니다. 지시는 저절로 보내지 않습니다.",
-  ],
-  [
-    { type: "open", why: { type: "signIn" } },
-    "Claude Code에 로그인하지 않았습니다",
-    "새 터미널에서 로그인한 뒤 [재연결]을 누르세요.",
-  ],
-  [
-    { type: "open", why: { type: "gone" } },
-    "도구에 이 대화의 기록이 없습니다",
-    "[터미널에서 새로 시작]을 누르거나 [같은 지시로 새 작업]으로 다시 시작하세요.",
-  ],
-  [
-    { type: "open", why: { type: "inUse" } },
-    "다른 프로그램이 이 대화를 쓰고 있습니다",
-    "그 프로그램을 끝낸 뒤 [재연결]을 누르세요.",
-  ],
-  [
-    { type: "open", why: { type: "otherConversation" } },
-    "도구가 다른 대화를 열어 아무것도 보내지 않았습니다",
-    "[재연결]을 누르세요. 다시 같으면 [터미널에서 새로 시작]을 누르세요.",
-  ],
-  [
-    { type: "open", why: { type: "otherSettings" } },
-    "도구가 고른 모델이나 권한을 쓰지 않아 멈췄습니다",
-    "모델이나 권한을 다시 고른 뒤 [재연결]을 누르세요.",
-  ],
-  [
-    { type: "open", why: { type: "folderFiles", files: [".codex/config.toml"] } },
-    "작업 폴더에 확인하지 않은 도구 설정이 있습니다",
-    "[재연결]을 누르면 설정을 쓸지 묻습니다.",
-  ],
-  [
-    { type: "open", why: { type: "tooOld", version: "0.1" } },
-    "도구 버전(0.1)이 낮아 대화를 열 수 없습니다",
-    "도구를 업데이트한 뒤 [재연결]을 누르거나 [터미널에서 새로 시작]을 누르세요.",
-  ],
-  [
-    { type: "open", why: { type: "tool", message: "<b>bad</b>" } },
-    "도구가 대화를 열지 못했습니다",
-    "내용을 확인하고 [재연결]을 누르세요.",
-    "<b>bad</b>",
-  ],
-])("a failure %o says what to do", async (failure, title, next, words) => {
-  await mount({ process: "off", failure }, chatTask("c", "failed"));
-  await screen.findByText(title);
-  const status = said()[0]!;
-  expect(within(status).getByText(next)).toBeInTheDocument();
-  if (words) expect(within(status).getByText(words)).toBeInTheDocument();
-  expect(status.textContent).toBe(title + next + (words ?? ""));
-});
-
-test("a failure before the first tool is the task's own", async () => {
-  await mount({ process: "off", generation: 0 }, { ...chatTask("c", "failed"), reason: "branch_exists" });
-  const status = said()[0]!;
-  expect(within(status).getByText("에이전트 작업이 실패했습니다")).toBeInTheDocument();
-  expect(within(status).getByText("[같은 지시로 새 작업]으로 다시 시작하세요.")).toBeInTheDocument();
 });
 
 test("a closed conversation has its items and no line", async () => {

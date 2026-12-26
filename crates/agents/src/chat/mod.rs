@@ -10,6 +10,7 @@ mod alone;
 mod apart;
 pub mod apply;
 mod capabilities;
+mod command;
 mod compact;
 mod conversation;
 pub mod fault;
@@ -221,6 +222,8 @@ mod apply_tests;
 #[cfg(test)]
 mod claude_card_tests;
 #[cfg(test)]
+mod command_tests;
+#[cfg(test)]
 mod compact_tests;
 #[cfg(test)]
 mod idle_tests;
@@ -258,6 +261,8 @@ mod store_tests;
 mod test_fixture;
 #[cfg(test)]
 mod timeline_tests;
+#[cfg(test)]
+mod trust_registered_tests;
 #[cfg(test)]
 mod trust_tests;
 #[cfg(test)]

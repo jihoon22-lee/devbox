@@ -179,6 +179,30 @@ fn split(command: &str) -> Option<Vec<Word>> {
     quote.is_none().then_some(words)
 }
 
+/// A registered command is an argv, so do not consume prefixes or expand arguments.
+pub fn registered_words(command: &str) -> Option<Vec<String>> {
+    if command.contains(['\r', '\n']) {
+        return None;
+    }
+    let words = split(command)?;
+    if words.first()?.assignment {
+        return None;
+    }
+    words
+        .into_iter()
+        .enumerate()
+        .map(|(at, word)| {
+            if word.variable
+                || !word.paths.is_empty()
+                || !word.homes.is_empty() && (at != 0 || !word.text.starts_with("~/"))
+            {
+                return None;
+            }
+            Some(word.text)
+        })
+        .collect()
+}
+
 pub struct Invocation<'a> {
     /// The original command through its program, with quoting and assignments intact.
     pub prefix: &'a str,
@@ -186,6 +210,33 @@ pub struct Invocation<'a> {
     pub assignments: Vec<(String, String)>,
     pub words: Vec<String>,
     pub unresolved: bool,
+}
+
+impl Invocation<'_> {
+    /// Drop selected assignments without changing quoting, wrappers or expansions.
+    pub fn probe_prefix(&self, names: &[&str], private_home: bool) -> Option<String> {
+        let mut line = String::new();
+        let mut start = 0;
+        for word in split(self.prefix)? {
+            let raw = &self.prefix[start..word.end];
+            start = word.end;
+            if word.end != self.prefix.len()
+                && word
+                    .text
+                    .split_once('=')
+                    .is_some_and(|(key, _)| names.contains(&key))
+            {
+                continue;
+            }
+            // Set HOME only for the program. The shell must still expand
+            // e.g. ~/bin/omp and PATH against the original home.
+            if private_home && word.end == self.prefix.len() {
+                line.push_str(" /usr/bin/env HOME=\"$PWD\" ");
+            }
+            line.push_str(raw);
+        }
+        Some(line)
+    }
 }
 
 /// Read past shell assignments, optionless env, exec, and nice with an optional adjustment.

@@ -261,7 +261,7 @@ fn rows(p: &dyn Probe, scope: Scope, want: &dyn Fn(&str) -> bool) -> Vec<Check> 
                     "로그인 셸에만 설정된 API 키 환경 변수({})는 에이전트 작업에 전달되지 않습니다",
                     keys.join(", ")
                 ),
-                Some("각 에이전트 CLI 로그인(claude, codex, opencode, pi, agy)을 사용하세요"),
+                Some("각 에이전트 CLI 로그인(claude, codex, opencode, pi, agy, omp)을 사용하세요"),
             ));
         }
     }

@@ -1,5 +1,17 @@
 import type { ChatFileChange, ChatItemBody, NoticeCode } from "../../../rpc/gen/rpc";
-import { changeText, failureText, noticeText, openTail, rowName, startAgain, TAIL } from "./chatText";
+import { conversation } from "../test-fixtures";
+import {
+  changeText,
+  failureText,
+  noticeText,
+  openTail,
+  pausedText,
+  rowName,
+  startAgain,
+  stateLine,
+  statusText,
+  TAIL,
+} from "./chatText";
 
 test.each<[ChatFileChange, string]>([
   [{ type: "add" }, "추가"],
@@ -99,4 +111,51 @@ test("settings the tool did not take can be chosen anew, also in a popout", () =
   const next = "모델이나 권한을 다시 고른 뒤 [재연결]을 누르세요.";
   for (const popout of [false, true]) expect(failureText(failure, "Codex", popout).next).toBe(next);
   expect(startAgain(failure)).toBe(true);
+});
+
+test.each([
+  [
+    "a tool's option that allows and is called like our refusal",
+    "0",
+    "도구의 단추로 답함: 거절 (거절이라고 밝히지 않은 답)",
+  ],
+  ["a tool's option that refuses", "1", "도구의 단추로 거절함: Never"],
+  ["ours", undefined, "거절함"],
+])("whose button answered is told: %s", (_, value, line) => {
+  const body: Extract<ChatItemBody, { kind: "request" }> = {
+    kind: "request",
+    id: "q",
+    ask: { type: "permission", action: "command", subject: "ls", files: [] },
+    answers: ["refuse"],
+    options: [
+      { value: "0", label: "거절", refuses: false },
+      { value: "1", label: "Never", refuses: true },
+    ],
+    complete: true,
+    state: {
+      type: "answered",
+      answer: value
+        ? { type: "fields", fields: [{ name: "option", values: [value] }] }
+        : { type: "choice", choice: "refuse" },
+    },
+  };
+  expect(stateLine(body)).toBe(line);
+});
+
+test("of a tool the user registered the folder waits, not settings nobody knows of", () => {
+  expect(pausedText("trust", "registered:goose")).toBe("이 폴더에서 이 도구를 쓸지 확인해야 이어 갑니다");
+  expect(pausedText("trust", "codex")).toBe("폴더의 도구 설정을 확인해야 이어 갑니다");
+});
+
+test("who is not signed in to a tool the user registered is told in words that fit any tool", () => {
+  const failed = (tool: string) => {
+    const chat = conversation("c", { tool, failure: { type: "open", why: { type: "signIn" } } });
+    const status = { row: 5, actions: [], primary: undefined } as unknown as Parameters<typeof statusText>[0];
+    return statusText(status, { chat, reason: null, tool: "Goose", preparing: false });
+  };
+  expect(failed("registered:goose")).toEqual({
+    title: "Goose에 로그인하지 않았습니다",
+    next: "터미널에서 이 도구에 로그인한 뒤 다시 시도해 주세요.",
+  });
+  expect(failed("codex")!.next).toBe("새 터미널에서 로그인한 뒤 [재연결]을 누르세요.");
 });

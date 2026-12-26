@@ -83,9 +83,8 @@ pub(super) fn respond(
         ChatAnswer::Choice { choice } => Some(choice),
         ChatAnswer::Fields { .. } => None,
     };
-    let refuses = matches!(choice, Some(ChatChoice::Refuse | ChatChoice::RefuseAndStop));
     // While a stop is out nothing is allowed, a subagent's request neither.
-    if !refuses && chat.record.stopping.is_some() {
+    if !request.refused_by(&p.answer) && chat.record.stopping.is_some() {
         return Err(closed());
     }
     if p.shown != request.shown() {

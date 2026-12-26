@@ -1,15 +1,17 @@
-//! Conversations whose `opencode` or `agy` is the scripted one (`fake-acp.py`). No installed tool
-//! is on the `PATH` of this daemon.
+//! Conversations whose `opencode`, `agy` or registered `goose` is the scripted one
+//! (`fake-acp.py`). No installed tool is on the `PATH` of this daemon.
 
 use super::chat::{Chat, request};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-/// One of the two tools, with what the tests need to know of it.
+/// A tool, with what the tests need to know of it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Acp {
-    /// The profile it comes with, which is also its name in the store and for the scripted tool.
+    /// The profile it comes with, which is also its name in the store. The user registered `goose`.
     pub profile: &'static str,
+    /// What the scripted tool calls it.
+    pub plays: &'static str,
     pub program: &'static str,
     /// A settings file of a folder that can run commands and approve in the user's place.
     pub file: &'static str,
@@ -19,17 +21,30 @@ pub struct Acp {
 
 pub const OPENCODE: Acp = Acp {
     profile: "opencode",
+    plays: "opencode",
     program: "opencode",
     file: "opencode.json",
     asks: Some("ask"),
 };
 pub const ANTIGRAVITY: Acp = Acp {
     profile: "antigravity",
+    plays: "antigravity",
     program: "agy",
     file: ".agents/hooks.json",
     asks: Some("default"),
 };
 pub const BOTH: [Acp; 2] = [OPENCODE, ANTIGRAVITY];
+/// Any tool that speaks the protocol. It has no settings file and no permission that is known.
+pub const REGISTERED: Acp = Acp {
+    profile: "goose",
+    plays: "plain",
+    program: "goose",
+    file: "",
+    asks: None,
+};
+/// The profile of [`REGISTERED`]. What a terminal runs is another command.
+pub const GOOSE: &str = "[[agents.profiles]]\nid='goose'\nlabel='Goose'\ncommand='goose --tui'\n\
+                     hooks='none'\nacp=['goose','acp','$HOME','a  *']\n";
 
 pub struct AcpChat {
     pub chat: Chat,
@@ -42,25 +57,23 @@ impl AcpChat {
     /// A daemon that is not launched yet.
     pub fn new(tool: Acp) -> Self {
         let mut chat = Chat::new();
-        let user = chat.daemon.home.path().to_path_buf();
-        let dir = user.join("scripted");
+        let dir = chat.daemon.home.path().join("scripted");
         std::fs::create_dir(&dir).expect("folder of the scripted tool");
-        // Not the `PATH` of this test: an installed tool may be on it.
-        let path = format!("{}:/usr/bin:/bin", user.join("bin").display());
-        // The login shell that looks a tool up sets `PATH` anew.
-        std::fs::write(user.join(".profile"), format!("PATH=\"{path}\"\n")).expect("profile");
-        chat.daemon.extra_env.push(("PATH".into(), path));
+        chat.without_installed_tools();
         let fake = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../harness/fixtures/acp/fake-acp.py")
             .canonicalize()
             .expect("scripted tool");
         let quoted = |path: &Path| devbox_core::sh_quote(path.to_str().expect("UTF-8 path"));
-        let (fake, name) = (quoted(&fake), tool.profile);
+        let (fake, name) = (quoted(&fake), tool.plays);
         let line = format!(
             "exec python3 -B {fake} --as {name} --dir {} \"$@\"",
             quoted(&dir)
         );
         chat.fake(tool.program, &format!("#!/bin/sh\n{line}\n"));
+        if tool == REGISTERED {
+            chat.daemon.write_config(GOOSE);
+        }
         let acp = Self { chat, tool, dir };
         acp.set_up(json!({}));
         acp

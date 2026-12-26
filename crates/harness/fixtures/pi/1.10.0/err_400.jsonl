@@ -1,0 +1,37 @@
+{"dir":"signal","ms":0,"msg":{"spawn":{"args":["--mode","rpc"],"cwd":"/fixture/1/a/b/work"}}}
+{"dir":"out","ms":1,"msg":{"id":"c1","type":"get_state"}}
+{"dir":"in","ms":745,"msg":{"id":"c1","type":"response","command":"get_state","success":true,"data":{"model":{"id":"mock-a","name":"mock-a","api":"openai-completions","provider":"mock","baseUrl":"http://127.0.0.1:1/v1","reasoning":true,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":32000,"maxTokens":4000,"compat":{}},"thinkingLevel":"medium","isStreaming":false,"isCompacting":false,"steeringMode":"one-at-a-time","followUpMode":"one-at-a-time","sessionFile":"/fixture/1/user/.pi/agent/sessions/--fixture-1-a-b-work--/2026-12-23T12-23-22-016Z_01a2a2db-2aa0-70bd-be98-99ea54187eff.jsonl","sessionId":"01a2a2db-2aa0-70bd-be98-99ea54187eff","autoCompactionEnabled":true,"messageCount":0,"pendingMessageCount":0}}}
+{"dir":"out","ms":745,"msg":{"id":"c2","type":"prompt","message":"err @@[{\"http\": 400, \"message\": \"bad request scripted\"}]@@"}}
+{"dir":"in","ms":753,"msg":{"id":"c2","type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}}
+{"dir":"in","ms":759,"msg":{"type":"agent_start"}}
+{"dir":"in","ms":759,"msg":{"type":"turn_start"}}
+{"dir":"in","ms":759,"msg":{"type":"message_start","message":{"role":"system","content":""}}}
+{"dir":"in","ms":759,"msg":{"type":"message_end","message":{"role":"system","content":""}}}
+{"dir":"in","ms":759,"msg":{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"err @@[{\"http\": 400, \"message\": \"bad request scripted\"}]@@"}],"timestamp":1798028602213}}}
+{"dir":"in","ms":759,"msg":{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"err @@[{\"http\": 400, \"message\": \"bad request scripted\"}]@@"}],"timestamp":1798028602213}}}
+{"dir":"in","ms":823,"msg":{"type":"message_start","message":{"role":"assistant","content":[],"api":"openai-completions","provider":"mock","model":"mock-a","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"error","timestamp":1798028602247,"errorMessage":"400: {\"message\":\"bad request scripted\",\"type\":\"mock_error\"}","durationMs":33,"thinkingLevel":"medium"}}}
+{"dir":"in","ms":834,"msg":{"type":"message_end","message":{"role":"assistant","content":[],"api":"openai-completions","provider":"mock","model":"mock-a","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"error","timestamp":1798028602247,"errorMessage":"400: {\"message\":\"bad request scripted\",\"type\":\"mock_error\"}","durationMs":33,"thinkingLevel":"medium"}}}
+{"dir":"in","ms":835,"msg":{"type":"turn_end","message":{"role":"assistant","stopReason":"error"},"toolResults":[]}}
+{"dir":"in","ms":838,"msg":{"type":"agent_end","messages":[],"willRetry":false}}
+{"dir":"in","ms":846,"msg":{"type":"agent_settled","aborted":false}}
+{"dir":"out","ms":2346,"msg":{"id":"c3","type":"get_state"}}
+{"dir":"in","ms":2347,"msg":{"id":"c3","type":"response","command":"get_state","success":true,"data":{"model":{"id":"mock-a","name":"mock-a","api":"openai-completions","provider":"mock","baseUrl":"http://127.0.0.1:1/v1","reasoning":true,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":32000,"maxTokens":4000,"compat":{}},"thinkingLevel":"medium","isStreaming":false,"isCompacting":false,"steeringMode":"one-at-a-time","followUpMode":"one-at-a-time","sessionFile":"/fixture/1/user/.pi/agent/sessions/--fixture-1-a-b-work--/2026-12-23T12-23-22-016Z_01a2a2db-2aa0-70bd-be98-99ea54187eff.jsonl","sessionId":"01a2a2db-2aa0-70bd-be98-99ea54187eff","autoCompactionEnabled":true,"messageCount":3,"pendingMessageCount":0}}}
+{"dir":"out","ms":2347,"msg":{"id":"c4","type":"get_last_assistant_text"}}
+{"dir":"in","ms":2349,"msg":{"id":"c4","type":"response","command":"get_last_assistant_text","success":true,"data":{}}}
+{"dir":"out","ms":2349,"msg":{"id":"c5","type":"prompt","message":"after @@[{\"text\": \"still alive\"}]@@"}}
+{"dir":"in","ms":2352,"msg":{"id":"c5","type":"response","command":"prompt","success":true,"data":{"disposition":"started"}}}
+{"dir":"in","ms":2352,"msg":{"type":"agent_start"}}
+{"dir":"in","ms":2352,"msg":{"type":"turn_start"}}
+{"dir":"in","ms":2352,"msg":{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"after @@[{\"text\": \"still alive\"}]@@"}],"timestamp":1798028603815}}}
+{"dir":"in","ms":2355,"msg":{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"after @@[{\"text\": \"still alive\"}]@@"}],"timestamp":1798028603815}}}
+{"dir":"in","ms":2360,"msg":{"type":"message_start","message":{"role":"assistant","content":[],"api":"openai-completions","provider":"mock","model":"mock-a","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"pending","timestamp":1798028603817}}}
+{"dir":"in","ms":2363,"msg":{"type":"message_update","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"assistantMessageEvent":{"type":"text_start","contentIndex":0}}}
+{"dir":"in","ms":2363,"msg":{"type":"message_update","usage":{"input":1000,"output":40,"cacheRead":0,"cacheWrite":0,"reasoning":0,"totalTokens":1040,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0,"totalFromProvider":false}},"assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"still alive"}}}
+{"dir":"in","ms":2363,"msg":{"type":"message_update","usage":{"input":1000,"output":40,"cacheRead":0,"cacheWrite":0,"reasoning":0,"totalTokens":1040,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0,"totalFromProvider":false}},"assistantMessageEvent":{"type":"text_end","contentIndex":0,"content":"still alive"}}}
+{"dir":"in","ms":2364,"msg":{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"still alive"}],"api":"openai-completions","provider":"mock","model":"mock-a","usage":{"input":1000,"output":40,"cacheRead":0,"cacheWrite":0,"reasoning":0,"totalTokens":1040,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0,"totalFromProvider":false}},"stopReason":"stop","timestamp":1798028603817,"responseId":"chatcmpl-2","rawStopReason":"stop","durationMs":8,"thinkingLevel":"medium"}}}
+{"dir":"in","ms":2364,"msg":{"type":"turn_end","message":{"role":"assistant","stopReason":"stop"},"toolResults":[]}}
+{"dir":"in","ms":2364,"msg":{"type":"agent_end","messages":[],"willRetry":false}}
+{"dir":"in","ms":2364,"msg":{"type":"agent_settled","aborted":false}}
+{"dir":"signal","ms":2364,"msg":{"stdin":"EOF"}}
+{"dir":"signal","ms":2380,"msg":{"exit":0}}
+{"dir":"signal","ms":2380,"msg":{}}

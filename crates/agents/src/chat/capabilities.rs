@@ -1,13 +1,9 @@
 //! `agents.capabilities`, and what the daemon remembers of the tools it asked. A tool is asked
 //! without a conversation; one question runs at a time for one command and program file.
 
-use super::{
-    launch::{CHAINED, ends_elsewhere, tool_line},
-    probe, store as chats,
-    wire::*,
-};
+use super::{command::tool_line, launch::unusable, probe, store as chats, wire::*};
 use crate::{
-    command_path::{ResolvedCommand, plain_words, program_of, version},
+    command_path::{ResolvedCommand, plain_words, program_of},
     model::AgentsError,
     profile::{ToolProfile, chat_family},
     reserve::{program_name, tool_name},
@@ -68,6 +64,7 @@ struct Told {
 #[derive(Clone)]
 struct Launched {
     key: Key,
+    family: Family,
     version: Option<String>,
 }
 
@@ -83,6 +80,14 @@ impl Probes {
             .entry(key.clone())
             .or_default()
             .clone()
+    }
+
+    /// The guard verified this launch after the initial cache lookup.
+    /// Keep that evidence on the task, never in the shared probe slot.
+    pub(super) fn guarded(&self, task: &str, version: &Option<String>) {
+        if let Some(launch) = super::locked(&self.launched).get_mut(task) {
+            launch.version.clone_from(version);
+        }
     }
 
     fn forget(&self, family: &str) {
@@ -122,12 +127,18 @@ fn starts_the_tool(family: Family, command: &str) -> bool {
     name.is_some_and(|name| match family {
         // The scripted tool is run by an interpreter.
         Family::Synthetic => name != "env",
+        // Nobody knows what its program is, nor whether it takes `--version`.
+        Family::Registered => false,
         family => name == program_name(family).as_str(),
     })
 }
 
 /// What a conversation drops of the profile's command. `None` when it cannot be read as words.
 pub(super) fn ignored(family: Family, command: &str) -> Option<Vec<IgnoredOption>> {
+    // It starts what the profile's `acp` says, all of it.
+    if family == Family::Registered {
+        return Some(Vec::new());
+    }
     let words = plain_words(command)?;
     let name = program_name(family);
     let tool = |word: &String| word.rsplit('/').next() == Some(name.as_str());
@@ -164,8 +175,11 @@ async fn key_of(profile: &ToolProfile, family: Family, found: Option<ResolvedCom
         None => None,
     };
     Key {
-        family: tool_name(family),
-        command: profile.command.clone(),
+        family: tool_name(family, &profile.id),
+        command: match &profile.acp {
+            Some(texts) => format!("{texts:?}"),
+            None => profile.command.clone(),
+        },
         program,
     }
 }
@@ -180,8 +194,8 @@ impl AgentsService {
         let Some(family) = chat_family(&profile) else {
             return Ok(ChatSupport::Unsupported);
         };
-        if ends_elsewhere(family, &profile.command) {
-            let message = CHAINED.to_owned();
+        if let Some(message) = unusable(family, &profile.command) {
+            let message = message.to_owned();
             return Ok(ChatSupport::Terminal { message });
         }
         if family == Family::OpenCode {
@@ -201,7 +215,7 @@ impl AgentsService {
                 });
             }
         }
-        let found = match self.resolve_tool_with(&profile, p.fresh).await {
+        let found = match self.resolve_chat_tool_with(&profile, p.fresh).await {
             Ok(found) => found,
             Err(Fail::Domain(AgentsError::ToolMissing { command })) => {
                 return Ok(ChatSupport::Missing { command });
@@ -218,20 +232,22 @@ impl AgentsService {
         // What a panic said could quote the tool, so it is not logged.
         let gone = |_| Fail::Internal("ask a tool: the question was not answered".into());
         let probed = asked.await.map_err(gone)??;
-        let (version, models, support) = match probed {
+        let (told_name, version, models, support) = match probed {
             Probed::Ready {
+                name,
                 version,
                 models,
                 support,
-            } => (version, models, support),
+            } => (name, version, models, support),
             Probed::SignIn => return Ok(ChatSupport::SignIn),
             Probed::Old { version, needs } => return Ok(ChatSupport::Old { version, needs }),
             Probed::Failed { message } => return Ok(ChatSupport::Failed { message }),
         };
         let tool = adapter::tool(family);
-        let name = tool_name(family);
+        let name = tool_name(family, &profile.id);
         let worked = self.db.read(move |c| chats::worked(c, &name)).await;
         Ok(ChatSupport::Ready {
+            name: told_name,
             version,
             worked: worked.internal("read the version that worked")?,
             models,
@@ -271,32 +287,27 @@ impl AgentsService {
         } else {
             None
         };
+        let rpc = matches!(family, Family::Pi | Family::Omp);
         super::locked(&slot.told).answer = None;
         let started = Instant::now();
         let mut line = tool_line(profile, found, &[]);
-        // No profile options before consent. Keep the actual program and its environment.
-        let mut deferred = false;
-        if family == Family::Claude {
-            let Some(parsed) = devbox_harness::profile::invocation(&profile.command, None) else {
-                return Ok(Probed::Failed {
-                    message: CHAINED.to_owned(),
-                });
-            };
-            deferred = parsed
-                .words
-                .iter()
-                .skip(1)
-                .any(|arg| arg.split('=').next() == Some("--settings"));
-            line.tool = parsed.prefix.to_owned();
-        }
+        // The probe runs before folder consent. Options may load settings or extensions.
+        let Some(deferred) =
+            super::command::prepare_probe(&mut line, profile, family, &self.paths.home)
+        else {
+            return Ok(Probed::Failed {
+                message: super::launch::CHAINED.into(),
+            });
+        };
         let (arguments, asking) = tool.probe(env!("CARGO_PKG_VERSION"));
         let folder = self.paths.data_dir.join("agent-probe");
         let limit = tool.probe_limit();
         let stop = self.stop.cancelled();
         let mut probed = probe::run_until(&line, &arguments, &folder, asking, limit, stop).await;
         if deferred && matches!(probed, Probed::SignIn) {
-            // The omitted settings may be the user's only source of credentials.
+            // Credentials may come from the omitted file. The actual opening decides.
             probed = Probed::Ready {
+                name: None,
                 version: None,
                 models: None,
                 support: tool.support().to_vec(),
@@ -306,7 +317,7 @@ impl AgentsService {
         if let Some(program) = &key.program {
             let read = async {
                 tokio::select! {
-                    read = read_version(&program.found) => read,
+                    read = probe::read_version(family,&program.found,&folder) => read,
                     () = self.stop.cancelled() => None,
                 }
             };
@@ -338,7 +349,11 @@ impl AgentsService {
         let mut told = super::locked(&slot.told);
         told.count += 1;
         told.answer = Some((probed.clone(), Instant::now()));
-        told.version = told_version.or(told.version.take());
+        // Pi and omp name their version in the probe answer. It must expire
+        // with that answer, including when another probe fails.
+        if !rpc {
+            told.version = told_version.or(told.version.take());
+        }
         Ok(probed)
     }
 
@@ -352,25 +367,33 @@ impl AgentsService {
         family: Family,
     ) -> (Option<ChatFeatures>, Option<String>) {
         let key = key_of(profile, family, found).await;
+        let rpc = matches!(family, Family::Pi | Family::Omp);
         let (features, version) = {
             let slot = super::locked(&self.chats.probes.slots).get(&key).cloned();
             match slot {
                 Some(slot) => {
                     let told = super::locked(&slot.told);
                     let current = |at: &Instant| key.program.is_some() || at.elapsed() < UNTOLD_FOR;
-                    let features = match &told.answer {
-                        Some((Probed::Ready { support, .. }, at)) if current(at) => {
-                            Some(features_with(adapter::tool(family), support))
+                    let fallback = if rpc { None } else { told.version.clone() };
+                    match &told.answer {
+                        Some((
+                            Probed::Ready {
+                                support, version, ..
+                            },
+                            at,
+                        )) if current(at) => {
+                            let features = features_with(adapter::tool(family), support);
+                            (Some(features), if rpc { version.clone() } else { fallback })
                         }
-                        _ => None,
-                    };
-                    (features, told.version.clone())
+                        _ => (None, fallback),
+                    }
                 }
                 None => (None, None),
             }
         };
         let launched = Launched {
             key,
+            family,
             version: version.clone(),
         };
         super::locked(&self.chats.probes.launched).insert(task.to_owned(), launched);
@@ -390,15 +413,18 @@ impl AgentsService {
         let service = self.chats.service().ok()?;
         let task = task.to_owned();
         self.background.spawn(async move {
+            let folder = service.paths.data_dir.join("agent-probe");
             let read = tokio::select! {
-                read = read_version(&program.found) => read,
+                read = probe::read_version(launched.family,&program.found,&folder) => read,
                 () = service.stop.cancelled() => return,
             };
             let Some(read) = read else {
                 return;
             };
-            let slot = service.chats.probes.slot(&launched.key);
-            super::locked(&slot.told).version = Some(read.clone());
+            if !matches!(launched.family, Family::Pi | Family::Omp) {
+                let slot = service.chats.probes.slot(&launched.key);
+                super::locked(&slot.told).version = Some(read.clone());
+            }
             // The opening may not be stored yet, which would take the version off again.
             for _ in 0..100 {
                 let read = read.clone();
@@ -432,10 +458,6 @@ fn stopping() -> Fail<AgentsError> {
     Fail::Internal("ask a tool: the daemon is stopping".into())
 }
 
-async fn read_version(program: &Path) -> Option<String> {
-    version(program, &std::env::var_os("PATH").unwrap_or_default()).await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -443,8 +465,8 @@ mod tests {
     #[test]
     fn what_follows_the_tools_own_word_is_looked_at() {
         const PROMPTS: &str = "--permission-prompt-tool";
-        use Family::{Antigravity, Claude, Codex, OpenCode};
-        let cases: [(Family, &str, Option<&[&str]>); 27] = [
+        use Family::{Antigravity, Claude, Codex, OpenCode, Registered};
+        let cases: [(Family, &str, Option<&[&str]>); 28] = [
             (Claude, "claude hi", Some(&["hi"])),
             (Claude, "/opt/claude 'fix it' --verbose", Some(&["fix it"])),
             (Claude, "~/.local/bin/claude 'fix it'", Some(&["fix it"])),
@@ -499,6 +521,7 @@ mod tests {
                 Some(&["--mode"]),
             ),
             (OpenCode, "opencode --model x", Some(&[])),
+            (Registered, "goose --mode \"$X\"", Some(&[])),
         ];
         for (family, command, expected) in cases {
             let found = ignored(family, command);
@@ -544,6 +567,12 @@ mod tests {
             (Family::Antigravity, "npx agy", false),
             (Family::OpenCode, "/usr/bin/opencode", true),
             (Family::OpenCode, "env opencode", false),
+            (Family::Pi, "pi --offline", true),
+            (Family::Pi, "npx pi", false),
+            (Family::Omp, "/usr/bin/omp", true),
+            (Family::Omp, "env omp", false),
+            (Family::Omp, "npx omp", false),
+            (Family::Registered, "goose", false),
         ];
         for (family, command, told) in cases {
             let profile: ToolProfile = serde_json::from_value(serde_json::json!({

@@ -77,6 +77,20 @@ const table: [string, ChatItemBody, folded: string, whole: string][] = [
     "명령을 실행하려고 합니다\nrm -rf build\n수정 src/a.ts\n@@ -1 +1 @@\n-x\n+y\n폴더: /w\n정리\n거절함",
   ],
   [
+    "request answered with a button of the tool",
+    {
+      kind: "request",
+      id: "q",
+      ask: { type: "permission", action: "command", subject: "ls", files: [] },
+      answers: ["refuse"],
+      options: [{ value: "0", label: "거절", refuses: false }],
+      complete: true,
+      state: { type: "answered", answer: { type: "fields", fields: [{ name: "option", values: ["0"] }] } },
+    },
+    "명령을 실행하려고 합니다\nls\n도구의 단추로 답함: 거절 (거절이라고 밝히지 않은 답)",
+    "명령을 실행하려고 합니다\nls\n도구의 단추로 답함: 거절 (거절이라고 밝히지 않은 답)",
+  ],
+  [
     "request of an answer",
     {
       kind: "request",

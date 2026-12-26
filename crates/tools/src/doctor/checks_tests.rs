@@ -180,7 +180,7 @@ fn agent_checks_use_daemon_path_even_without_saved_environment() {
 }
 
 #[test]
-fn reports_all_five_agent_tools_with_versions() {
+fn reports_all_six_agent_tools_with_versions() {
     let checks = checks(&Fake {
         available: true,
         env_path_valid: true,
@@ -210,6 +210,10 @@ fn reports_all_five_agent_tools_with_versions() {
                 AgentTool::Antigravity,
                 found("/home/u/.local/bin/agy", false, "1.5.17", None),
             ),
+            (
+                AgentTool::Omp,
+                found("/home/u/.bun/bin/omp", true, "19.8.0", None),
+            ),
         ],
         ..Fake::default()
     });
@@ -234,6 +238,7 @@ fn reports_all_five_agent_tools_with_versions() {
         ),
         ("tool.pi", "1.3.0", "/home/u/.npm/bin/pi", "대화형 셸"),
         ("tool.agy", "1.5.17", "/home/u/.local/bin/agy", "로그인 셸"),
+        ("tool.omp", "19.8.0", "/home/u/.bun/bin/omp", "대화형 셸"),
     ] {
         let found = check(&checks, id);
         assert_eq!(found.status, Status::Ok, "{id}");
@@ -254,7 +259,8 @@ fn reports_all_five_agent_tools_with_versions() {
     assert!(at("tool.codex") < at("tool.opencode"));
     assert!(at("tool.opencode") < at("tool.pi"));
     assert!(at("tool.pi") < at("tool.agy"));
-    assert!(at("tool.agy") < at("tool.gh"));
+    assert!(at("tool.agy") < at("tool.omp"));
+    assert!(at("tool.omp") < at("tool.gh"));
     // The Antigravity CLI's row is named after its executable, and has no sign-in row.
     assert_eq!(
         check(&checks, "tool.agy").message,
@@ -282,6 +288,7 @@ fn low_opencode_or_pi_version_warns() {
         (AgentTool::Antigravity, "1.5.16", true),
         (AgentTool::Antigravity, "1.5.17", false),
         (AgentTool::Antigravity, "1.10.0", false),
+        (AgentTool::Omp, "0.1.0", false),
     ] {
         let checks = checks(&Fake {
             available: true,
@@ -333,6 +340,7 @@ fn the_startup_check_leaves_out_only_the_rows_that_look_up_an_agent_cli() {
         "tool.opencode",
         "tool.pi",
         "tool.agy",
+        "tool.omp",
         "auth.claude",
         "auth.codex",
     ];

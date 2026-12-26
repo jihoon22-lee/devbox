@@ -104,6 +104,17 @@ pub(in crate::adapter) enum Steering {
     Request(&'static str),
 }
 
+/// How an earlier conversation is opened again.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::adapter) enum Reopening {
+    /// `session/resume`: nothing of it is told again.
+    Resume,
+    /// `session/load`: all of it is told again before the reply. None of that is new.
+    Load,
+    /// The tool did not say that it can.
+    Not,
+}
+
 /// What a notification of the tool's own says about a subagent.
 pub(in crate::adapter) struct Child {
     /// The conversation the subagent belongs to.
@@ -130,7 +141,11 @@ pub(in crate::adapter) trait Part: Tool {
     fn announce(&self) -> Map<String, Value> {
         Map::new()
     }
-    /// The arguments of a run that lists the models, for the probe.
+    /// What the tool calls itself, of one Devbox has no name for.
+    fn named<'a>(&self, _told: &'a Initialized) -> Option<&'a str> {
+        None
+    }
+    /// The arguments of a run that lists the models, for the probe. Empty: there is none.
     fn listing(&self) -> &'static [&'static str] {
         &[]
     }
@@ -188,6 +203,10 @@ pub(in crate::adapter) trait Part: Tool {
     /// The tool tells which background work it has.
     fn works(&self, _told: &Initialized) -> bool {
         false
+    }
+    /// How this tool opens a conversation again.
+    fn reopening(&self, _told: &Initialized) -> Reopening {
+        Reopening::Resume
     }
     /// The folder of a conversation is looked up before it is resumed.
     fn lists_first(&self) -> bool {
@@ -290,6 +309,11 @@ pub(in crate::adapter) trait Part: Tool {
     /// How the card of an approval tells an input field beside its command, files or tool input.
     fn remark(&self, _name: &str, _field: &str, _value: &Value) -> Remark {
         Remark::Listed
+    }
+    /// An approval is answered with the options under the names the tool gave them. Otherwise
+    /// with ours: once, or not.
+    fn own_options(&self) -> bool {
+        false
     }
     /// `field` takes the typed answer of the field with this name.
     fn typed<'a>(&self, _field: &'a str) -> Option<&'a str> {

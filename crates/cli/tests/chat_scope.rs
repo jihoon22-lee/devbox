@@ -308,7 +308,7 @@ async fn old_host(chat: &Chat, id: &str, generation: u32, deaf: bool) -> (ChildG
         socket: chat.daemon.paths.agent_socket(id, generation),
         folder: chat.folder.clone(),
         prepare: Vec::new(),
-        tool,
+        tool: tool.into(),
         path: None,
         environment: Vec::new(),
     };

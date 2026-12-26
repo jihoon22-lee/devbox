@@ -1,9 +1,10 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ChatSupport } from "../../../rpc/gen/rpc";
 import { messageText } from "../../../rpc/messages";
-import { chatReady } from "../test-fixtures";
+import { chatReady, profiles } from "../test-fixtures";
 import { useAgentsUi } from "../ui";
+import { ModeField } from "./ModeField";
 import { emptyForm, openStart, pickTool, radio, startButton } from "./start-chat";
 import { useStartDraft } from "./startDraft";
 
@@ -131,6 +132,16 @@ test("[다시 확인] asks the tool afresh and its answer takes the old one's pl
   expect(startButton()).toBeEnabled();
 });
 
+test.each(["none", "codex"] as const)("what a registered tool says it can do is told: %s", (hooks) => {
+  const support = chatReady({ version: "1.2.0", support: [["resume", "yes"]] });
+  const rest = { blocked: false, asking: false, checking: false, failed: false, recheck: vi.fn() };
+  const state = { support, error: null, mode: "chat" as const, ...rest };
+  const profile = { ...profiles[1]!, id: "goose", label: "Goose", hooks };
+  render(<ModeField state={state} profile={profile} disabled={false} onPick={vi.fn()} />);
+  for (const text of ["도구가 밝힌 버전: 1.2.0", "도구가 밝힌 기능: 재개"])
+    expect(screen.queryByText(text) !== null).toBe(hooks === "none");
+});
+
 test("another tool is asked about itself, and the former tool's late answer changes nothing", async () => {
   const { wire } = await openStart(null, { prompt: "p", profile: "codex" });
   await pickTool("Claude Code");
@@ -162,4 +173,57 @@ test("only a way chosen by hand is kept in the draft, and another tool drops it"
   await pickTool("Codex");
   await waitFor(() => expect(radio("대화")).toBeChecked());
   expect(JSON.parse(localStorage.getItem("devbox.startDraft")!).state.draft).not.toHaveProperty("mode");
+});
+
+test("review: the registered connection test shows the exact command during the probe", async () => {
+  const tool = { ...profiles[0]!, hooks: "none" as const, acp: ["goose", "a  b", "x\u202e", 'a"b', ""] };
+  await openStart(null, undefined, true, [tool]);
+  expect(screen.getByText(/연결 시험/)).toBeVisible();
+  expect(screen.getByText("이 대화의 명령").parentElement?.textContent).toContain(
+    '"goose"\n"a  b"\n"x\\u{202e}"\n"a\\"b"\n""',
+  );
+});
+
+test.each([false, true])(
+  "review: Pi warns during a delayed probe and waits for a visible answer, chosen=%s",
+  async (chosen) => {
+    const pi = { ...profiles[0]!, id: "pi", hooks: "pi" as const, label: "Pi" };
+    const { wire } = await openStart(null, { prompt: "hi", profile: "pi" }, true, [pi]);
+    const warning = /Pi에는 실행 전에 묻는 방식이 없습니다/;
+    expect(screen.getByText(warning)).toBeVisible();
+    if (chosen) await userEvent.click(radio("대화"));
+    await userEvent.click(startButton());
+    expect(wire.starts()).toHaveLength(0);
+    await act(async () => wire.reply("agents.capabilities", chatReady()));
+    expect(await screen.findByText(CHAT)).toBeVisible();
+    expect(screen.getByText(warning)).toBeVisible();
+    expect(wire.starts()).toHaveLength(0);
+    await waitFor(() => expect(wire.starts()).toHaveLength(1), { timeout: 3000 });
+    expect(wire.starts()[0]).toMatchObject({ mode: "chat", prompt: "hi" });
+  },
+);
+
+test.each([null, "--"])("review: terminal omp explains manual input only without promptArg %s", async (promptArg) => {
+  const omp = { ...profiles[0]!, id: "omp", hooks: "omp" as const, label: "omp", promptArg };
+  await openStart(chatReady(), { prompt: "hi", profile: "omp" }, true, [omp]);
+  await waitFor(() => expect(radio("대화")).toBeChecked());
+  const warning = /첫 지시를 터미널에 직접 입력/;
+  expect(screen.queryByText(warning)).toBeNull();
+  await userEvent.click(radio("터미널"));
+  expect(!!screen.queryByText(warning)).toBe(promptArg === null);
+});
+
+test.each(["pi", "omp"] as const)("a deferred model check allows a %s chat to reach folder consent", async (hooks) => {
+  const tool = { ...profiles[0]!, id: hooks, hooks, label: hooks, command: "env PI_CODING_AGENT_DIR=/other " + hooks };
+  const { wire } = await openStart(
+    chatReady({ models: null, version: null, worked: null }),
+    { prompt: "configured", profile: hooks },
+    true,
+    [tool],
+  );
+  await waitFor(() => expect(radio("대화")).toBeChecked());
+  await waitFor(() => expect(startButton()).toBeEnabled(), { timeout: 3000 });
+  await userEvent.click(startButton());
+  await waitFor(() => expect(wire.starts()).toHaveLength(1), { timeout: 3000 });
+  expect(wire.starts()[0]).toMatchObject({ mode: "chat", profile: hooks, prompt: "configured" });
 });

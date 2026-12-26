@@ -1,0 +1,11 @@
+{"dir":"signal","ms":4,"msg":{"spawn":{"args":["--mode","rpc"],"cwd":"/fixture/1/a/b/work"}}}
+{"dir":"out","ms":11,"msg":{"id":"c1","type":"get_state"}}
+{"dir":"in","ms":1526,"msg":{"type":"extension_ui_request","id":"f8eba8d2-0d1a-4615-8c14-ff165cf0774b","method":"confirm","title":"Start?","message":"asked at session_start"}}
+{"dir":"out","ms":1529,"msg":{"type":"extension_ui_response","id":"f8eba8d2-0d1a-4615-8c14-ff165cf0774b","confirmed":true}}
+{"dir":"signal","ms":1567,"msg":{"exit":0}}
+{"dir":"out","ms":1567,"msg":{"id":"c2","type":"prompt","message":"one @@[{\"text\": \"Answer one.\"}]@@"}}
+{"dir":"signal","ms":1568,"msg":{}}
+{"dir":"signal","ms":1568,"msg":{}}
+{"dir":"signal","ms":1568,"msg":{"stdin":"EOF"}}
+{"dir":"signal","ms":1568,"msg":{}}
+{"dir":"signal","ms":1568,"msg":{}}

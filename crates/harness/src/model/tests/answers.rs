@@ -36,6 +36,76 @@ fn shown_follows_what_was_asked_and_not_the_state() {
     }
 }
 
+/// Existing cards keep the name of what they showed: an answer on its way still fits.
+#[test]
+fn a_card_without_options_of_the_tool_is_named_as_before() {
+    let request = permission(Vec::new());
+    let parts = (&request.about, &request.ask, &request.answers, true);
+    let before = serde_json::to_vec(&parts).expect("JSON");
+    assert_eq!(request.shown(), crate::model::text::sha256_hex(&before));
+    let stored = serde_json::to_string(&request).expect("JSON");
+    assert!(!stored.contains("options"), "{stored}");
+
+    let own = own_options(&[("0", "Yes", false), ("1", "No", true)]);
+    let mut names = vec![request.shown(), own.shown()];
+    let changed = [
+        own_options(&[("0", "Yes!", false), ("1", "No", true)]),
+        own_options(&[("0", "Yes", false), ("1", "No", false)]),
+        own_options(&[("0", "Yes", false)]),
+    ];
+    names.extend(changed.iter().map(ChatRequest::shown));
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), 5);
+}
+
+/// An approval with these options of the tool: value, label and whether it refuses.
+fn own_options(options: &[(&str, &str, bool)]) -> ChatRequest {
+    let options = options.iter().map(|(value, label, refuses)| ToolOption {
+        value: (*value).into(),
+        label: (*label).into(),
+        refuses: *refuses,
+    });
+    ChatRequest {
+        answers: vec![ChatChoice::Refuse],
+        options: options.collect(),
+        ..permission(Vec::new())
+    }
+}
+
+#[test]
+fn an_option_of_the_tool_is_picked_by_its_value() {
+    let own = own_options(&[("0", "Yes", false), ("1", "No", true)]);
+    for value in ["0", "1"] {
+        assert_eq!(check_answer(&own, &fields(&[(OPTION, &[value])])), Ok(()));
+    }
+    assert_eq!(check_answer(&own, &choice(ChatChoice::Refuse)), Ok(()));
+    type Given<'a> = &'a [(&'a str, &'a [&'a str])];
+    let wrong: [(Given<'_>, &str); 6] = [
+        (&[], OPTION),
+        (&[(OPTION, &[])], OPTION),
+        (&[(OPTION, &["2"])], OPTION),
+        (&[(OPTION, &["0", "1"])], OPTION),
+        (&[(OPTION, &["0"]), (OPTION, &["1"])], OPTION),
+        (&[("other", &["0"])], "other"),
+    ];
+    for (given, field) in wrong {
+        let said = check_answer(&own, &fields(given));
+        assert_eq!(said, Err(field.into()), "{given:?}");
+    }
+    let once = check_answer(&own, &choice(ChatChoice::AllowOnce));
+    assert_eq!(once, Err("choice".into()));
+    // Only what the card shows can be picked.
+    let cut = ChatRequest {
+        complete: false,
+        ..own
+    };
+    let said = check_answer(&cut, &fields(&[(OPTION, &["1"])]));
+    assert_eq!(said, Err("fields".into()));
+    let none = check_answer(&permission(Vec::new()), &fields(&[(OPTION, &["0"])]));
+    assert_eq!(none, Err("fields".into()));
+}
+
 fn fields(values: &[(&str, &[&str])]) -> ChatAnswer {
     let fields = values
         .iter()

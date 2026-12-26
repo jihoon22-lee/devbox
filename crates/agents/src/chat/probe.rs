@@ -1,9 +1,9 @@
-//! Asks one installed tool what it can do. Nothing the tool writes is logged, and nothing that
-//! was started for it is left.
+//! Asks one installed tool what it can do. Nothing the tool writes is logged, and nothing of its
+//! process group is left. What it started in a session of its own ends by itself: the daemon of
+//! omp about three seconds later, apart from the one of the user's conversations.
 
-use super::launch::ToolLine;
+use super::command::{ToolLine, with};
 use crate::bounded::{self, Group};
-use crate::plan::sh_quote;
 use devbox_core::log::place_only;
 use devbox_harness::{
     adapter::{Probe, ProbeInput, ProbeStep, Probed},
@@ -12,11 +12,11 @@ use devbox_harness::{
     model::text::clean,
 };
 use std::{
-    collections::BTreeSet,
+    ffi::OsString,
     fs,
     io::ErrorKind,
     os::unix::fs::{MetadataExt, PermissionsExt},
-    path::{Path, PathBuf},
+    path::Path,
     process::Stdio,
     sync::{Arc, Mutex},
     time::Duration,
@@ -39,7 +39,7 @@ const FILES_OUTPUT: usize = 64 * 1024;
 const MAX_FILE: u64 = 8 * 1024 * 1024;
 const MAX_OUTPUT: usize = 1024 * 1024;
 
-/// One probe within `limit`. `line` is the profile's command without arguments, since what a
+/// One probe within `limit`. `line` is the profile's tool without our arguments, since what a
 /// probe runs a second time takes others than the `arguments` of the first. `folder` is Devbox's
 /// own one for this and is made when it is not there.
 /// Once `stop` is done the probe is given up, and the tool ends as after any other.
@@ -53,16 +53,22 @@ pub(super) async fn run_until(
 ) -> Probed {
     let mut stop = std::pin::pin!(stop);
     let deadline = Instant::now() + limit;
-    let shell = Shell { line, folder };
     // A stop that came already starts nothing.
     tokio::select! {
         biased;
         () = &mut stop => return failed(String::new()),
         () = std::future::ready(()) => {}
     }
-    let tool = prepare(folder)
-        .ok()
-        .and_then(|()| Running::start(shell.command(arguments)));
+    let Ok(cwd) = prepare(folder) else {
+        return failed(String::new());
+    };
+    let shell = Shell {
+        line,
+        folder: cwd.path(),
+        // The probe's daemon can outlive the tool. Its address stays outside the temporary cwd.
+        variables: probe.variables(folder),
+    };
+    let tool = Running::start(shell.command(arguments));
     let Some(mut tool) = tool else {
         return failed(String::new());
     };
@@ -96,8 +102,8 @@ fn failed(message: String) -> Probed {
     Probed::Failed { message }
 }
 
-/// The folder as a private one of this user, without what an earlier daemon left in it.
-fn prepare(folder: &Path) -> std::io::Result<()> {
+/// A new empty folder for just this probe, owned until its processes have ended.
+fn prepare(folder: &Path) -> std::io::Result<tempfile::TempDir> {
     match crate::folder::create_private(folder) {
         Err(error) if error.kind() != ErrorKind::AlreadyExists => return Err(error),
         _ => {}
@@ -107,42 +113,88 @@ fn prepare(folder: &Path) -> std::io::Result<()> {
         return Err(ErrorKind::PermissionDenied.into());
     }
     fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
-    sweep(folder);
-    Ok(())
+    tempfile::Builder::new()
+        .prefix("probe-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(folder)
 }
 
-/// Removes the folders of `Shell::files` that a daemon that died could not. Only at the first use
-/// of a folder, when no probe of this process has made one; the lock keeps others waiting.
-fn sweep(folder: &Path) {
-    static SWEPT: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
-    let mut swept = SWEPT.lock().unwrap_or_else(|poison| poison.into_inner());
-    if !swept.insert(folder.to_owned()) {
-        return;
+/// Version for the resolved executable after opening, or for an old tool
+/// which quit before the probe could issue its version query.
+pub(super) async fn read_version(
+    family: devbox_harness::adapter::Family,
+    program: &Path,
+    folder: &Path,
+) -> Option<String> {
+    use devbox_harness::adapter::Family;
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    if !matches!(family, Family::Pi | Family::Omp) {
+        return crate::command_path::version(program, &path).await;
     }
-    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-        let ours = entry.file_name().to_string_lossy().starts_with("files-");
-        if ours && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            // One that cannot be removed only takes space.
-            let _ = fs::remove_dir_all(entry.path());
-        }
+    let line = ToolLine {
+        tool: host::start::ToolCommand::Program(program.to_str()?.to_owned(), vec![]),
+        path: crate::command_path::tool_path(program, &path)
+            .into_string()
+            .ok(),
+        remove: super::command::REDIRECTS,
+    };
+    rpc_version(
+        family,
+        &line,
+        folder,
+        Instant::now() + Duration::from_secs(5),
+    )
+    .await
+}
+
+/// Ask the admitted command with the same isolation as the capability probe.
+pub(super) async fn rpc_version(
+    family: devbox_harness::adapter::Family,
+    line: &ToolLine,
+    folder: &Path,
+    until: Instant,
+) -> Option<String> {
+    use devbox_harness::adapter::{self, Family};
+    let cwd = prepare(folder).ok()?;
+    let (_, probe) = adapter::tool(family).probe(env!("CARGO_PKG_VERSION"));
+    let mut variables = probe.variables(folder);
+    if family == Family::Omp && matches!(line.tool, host::start::ToolCommand::Program(..)) {
+        variables.push(("HOME", cwd.path().as_os_str().to_owned()));
     }
+    let shell = Shell {
+        line,
+        folder: cwd.path(),
+        variables,
+    };
+    let deadline = until.min(Instant::now() + Duration::from_secs(5));
+    let ProbeInput::Ran { code, out, err } = shell.once(&["--version".into()], deadline).await
+    else {
+        return None;
+    };
+    let needs = if family == Family::Omp {
+        adapter::omp::OMP_MIN_VERSION
+    } else {
+        adapter::pi::PI_MIN_VERSION
+    };
+    adapter::rpc::probe::version_of(code, &out, &err, needs)
 }
 
 /// How each process of one probe is started.
 pub(super) struct Shell<'a> {
     pub(super) line: &'a ToolLine,
     pub(super) folder: &'a Path,
+    /// Of the probe, for each process alike.
+    pub(super) variables: Vec<(&'static str, OsString)>,
 }
 
 impl Shell<'_> {
     pub(super) fn command(&self, arguments: &[String]) -> Command {
-        let mut script = self.line.tool.clone();
-        for argument in arguments {
-            script.push(' ');
-            script.push_str(&sh_quote(argument));
-        }
-        let mut command = host::shell(&script);
+        let mut command = host::command(&with(&self.line.tool, arguments));
         command.current_dir(self.folder);
+        for name in self.line.remove {
+            command.env_remove(name);
+        }
+        command.envs(self.variables.iter().map(|(name, value)| (name, value)));
         if let Some(path) = &self.line.path {
             command.env("PATH", path);
         }

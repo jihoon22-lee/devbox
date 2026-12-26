@@ -12,16 +12,16 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 /// A service, and folders apart from its home.
-struct Here {
+pub(super) struct Here {
     f: Fixture,
     root: PathBuf,
     _keep: TempDir,
 }
 
-type Asked = Result<Trust, Fail<AgentsError>>;
+pub(super) type Asked = Result<Trust, Fail<AgentsError>>;
 
 impl Here {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let keep = tempfile::tempdir().expect("folder");
         Self {
             f: Fixture::new(),
@@ -30,14 +30,14 @@ impl Here {
         }
     }
 
-    fn write(&self, file: &str, text: &str) -> PathBuf {
+    pub(super) fn write(&self, file: &str, text: &str) -> PathBuf {
         let path = self.root.join(file);
         fs::create_dir_all(path.parent().expect("parent")).expect("folders");
         fs::write(&path, text).expect("file");
         path
     }
 
-    fn at(&self, folder: &str) -> PathBuf {
+    pub(super) fn at(&self, folder: &str) -> PathBuf {
         self.root.join(folder)
     }
 
@@ -51,7 +51,12 @@ impl Here {
         self.apart(folder, folder, answer).await
     }
 
-    async fn ask(&self, open: ToOpen<'_>, answer: Option<TrustAnswer>, again: bool) -> Asked {
+    pub(super) async fn ask(
+        &self,
+        open: ToOpen<'_>,
+        answer: Option<TrustAnswer>,
+        again: bool,
+    ) -> Asked {
         self.f.svc.folder_trust(open, answer, again).await
     }
 
@@ -62,7 +67,7 @@ impl Here {
     }
 
     /// `(tool, path, inode, answer, files)` of every stored answer.
-    async fn rows(&self) -> Vec<[String; 5]> {
+    pub(super) async fn rows(&self) -> Vec<[String; 5]> {
         self.f
             .svc
             .db
@@ -91,9 +96,16 @@ impl Here {
     }
 }
 
-fn to_open<'a>(family: Family, work: &'a Path, owner: &'a Path, command: &'a str) -> ToOpen<'a> {
+pub(super) fn to_open<'a>(
+    family: Family,
+    work: &'a Path,
+    owner: &'a Path,
+    command: &'a str,
+) -> ToOpen<'a> {
     ToOpen {
         family,
+        profile: "mine",
+        acp: None,
         work,
         owner,
         command,
@@ -105,7 +117,7 @@ fn codex<'a>(work: &'a Path, owner: &'a Path) -> ToOpen<'a> {
     to_open(Family::Codex, work, owner, "codex")
 }
 
-fn answer(question: &AskTrust, answer: TrustChoice) -> Option<TrustAnswer> {
+pub(super) fn answer(question: &AskTrust, answer: TrustChoice) -> Option<TrustAnswer> {
     Some(TrustAnswer {
         digest: question.digest.clone(),
         answer,
@@ -113,7 +125,7 @@ fn answer(question: &AskTrust, answer: TrustChoice) -> Option<TrustAnswer> {
 }
 
 #[track_caller]
-fn asks(asked: Asked) -> AskTrust {
+pub(super) fn asks(asked: Asked) -> AskTrust {
     match asked.expect("looked") {
         Trust::Ask(question) => question,
         other => panic!("not asked: {other:?}"),
@@ -121,7 +133,7 @@ fn asks(asked: Asked) -> AskTrust {
 }
 
 #[track_caller]
-fn ready(asked: Asked) -> (FolderSettings, Vec<PathBuf>) {
+pub(super) fn ready(asked: Asked) -> (FolderSettings, Vec<PathBuf>) {
     match asked.expect("looked") {
         Trust::Ready {
             settings, shown, ..

@@ -70,14 +70,17 @@ pub enum AgentTool {
     Pi,
     /// The Antigravity CLI, `agy`.
     Antigravity,
+    /// Oh My Pi.
+    Omp,
 }
 impl AgentTool {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Claude,
         Self::Codex,
         Self::Opencode,
         Self::Pi,
         Self::Antigravity,
+        Self::Omp,
     ];
     pub fn binary(self) -> &'static str {
         match self {
@@ -86,13 +89,15 @@ impl AgentTool {
             Self::Opencode => "opencode",
             Self::Pi => "pi",
             Self::Antigravity => "agy",
+            Self::Omp => "omp",
         }
     }
     /// The earliest version checked for compatibility with this tool’s hook, plugin or extension format.
     pub fn verified_minimum(self) -> Option<&'static str> {
         match self {
             Self::Claude => Some("2.1.300"),
-            Self::Codex => None,
+            // Nothing is connected to omp in a terminal.
+            Self::Codex | Self::Omp => None,
             Self::Opencode => Some("1.19.3"),
             Self::Pi => Some("1.3.0"),
             Self::Antigravity => Some("1.5.17"),

@@ -1,17 +1,17 @@
 //! The lines of the Agent Client Protocol, as far as they are read, and those written. Every field
 //! is read on its own: one that is missing or of another type is not there, and the rest counts.
 
+use super::json::Ordered;
+use super::options::Options;
 use super::part::StepState;
 use super::turn::Voice;
-use serde::de::{Deserialize, DeserializeOwned, Deserializer, MapAccess, Visitor};
+use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-use std::fmt::{self, Formatter};
-use std::marker::PhantomData;
 
 /// The longest request id that is sent back.
-const MAX_REQUEST_ID: usize = 256;
+pub(super) const MAX_REQUEST_ID: usize = 256;
 /// A request that is told apart from an unknown one even when its id is too long.
 pub(super) const PERMISSION: &str = "session/request_permission";
 /// Likewise, a question.
@@ -21,12 +21,15 @@ pub(in crate::adapter) const SIGN_IN: i64 = -32000;
 /// Said of a reply that has neither an error nor a result that can be read.
 pub(in crate::adapter) const UNREADABLE: &str = "도구의 답을 읽지 못했습니다.";
 
-type Fields = BTreeMap<String, Box<RawValue>>;
+pub(super) type Fields = BTreeMap<String, Box<RawValue>>;
 
 pub(in crate::adapter) struct ErrorReply {
     pub code: i64,
     pub message: String,
     pub data: Option<Box<RawValue>>,
+    /// The result is `null`, which is all some tools say when they opened a conversation again:
+    /// every field of that reply may be left out.
+    pub empty: bool,
 }
 
 impl ErrorReply {
@@ -35,6 +38,7 @@ impl ErrorReply {
             code: 0,
             message: UNREADABLE.into(),
             data: None,
+            empty: false,
         }
     }
 }
@@ -232,11 +236,11 @@ fn update(mut fields: Fields) -> Option<Update> {
     }
 }
 
-fn read<T: DeserializeOwned>(raw: &RawValue) -> Option<T> {
+pub(super) fn read<T: DeserializeOwned>(raw: &RawValue) -> Option<T> {
     serde_json::from_str(raw.get()).ok()
 }
 
-fn field<T: DeserializeOwned>(fields: &Fields, name: &str) -> Option<T> {
+pub(super) fn field<T: DeserializeOwned>(fields: &Fields, name: &str) -> Option<T> {
     fields.get(name).and_then(|raw| read(raw))
 }
 
@@ -291,12 +295,16 @@ fn known(mut fields: Fields) -> Option<Message> {
                 code: field(&error, "code").unwrap_or_default(),
                 message: field(&error, "message").unwrap_or_default(),
                 data: error.get("data").cloned(),
+                empty: false,
             }),
         ),
-        None => fields
-            .remove("result")
-            .filter(|raw| raw.get().starts_with('{'))
-            .ok_or_else(ErrorReply::unreadable),
+        None => match fields.remove("result") {
+            Some(raw) if raw.get().starts_with('{') => Ok(raw),
+            raw => Err(ErrorReply {
+                empty: raw.is_some_and(|raw| raw.get() == "null"),
+                ..ErrorReply::unreadable()
+            }),
+        },
     };
     Some(Message::Reply { id, result })
 }
@@ -309,11 +317,11 @@ pub(super) struct PermissionRequest {
     pub unreadable: bool,
     /// The texts of its `content`.
     pub texts: Vec<String>,
+    /// The paths of its `locations` for registered tools and unnamed calls.
+    pub places: Vec<String>,
     /// The `_meta` of its `toolCall`.
     pub meta: Option<Box<RawValue>>,
-    /// The `optionId` of each option that allows once. `None`: one that cannot be sent back.
-    pub allow: Vec<Option<String>>,
-    pub reject: Option<String>,
+    pub options: Options,
 }
 
 /// A field that may be left out. One of another type says that not everything was read.
@@ -324,7 +332,7 @@ fn optional<T: DeserializeOwned>(fields: &Fields, name: &str, unreadable: &mut b
     read
 }
 
-pub(super) fn permission(params: Option<&RawValue>) -> PermissionRequest {
+pub(super) fn permission(params: Option<&RawValue>, registered: bool) -> PermissionRequest {
     let params: Fields = params.and_then(read).unwrap_or_default();
     let mut unreadable = false;
     let tool: Option<Fields> = optional(&params, "toolCall", &mut unreadable);
@@ -363,58 +371,22 @@ pub(super) fn permission(params: Option<&RawValue>) -> PermissionRequest {
             _ => unreadable = true,
         }
     }
-    let options: Vec<Box<RawValue>> = field(&params, "options").unwrap_or_default();
-    let options: Vec<Fields> = options.iter().filter_map(|option| read(option)).collect();
-    let kind = |option: &Fields| field::<String>(option, "kind").unwrap_or_default();
-    let named = |option: &Fields| field::<String>(option, "optionId");
-    let ids = |wanted: &'static str| {
-        let matching = options.iter().filter(move |option| kind(option) == wanted);
-        matching.map(move |option| named(option).filter(|id| id.len() <= MAX_REQUEST_ID))
+    // A registered tool's name does not tell us where it will act.
+    let places = if registered || call.name.is_none() {
+        optional::<Vec<Fields>>(&tool, "locations", &mut unreadable).unwrap_or_default()
+    } else {
+        Vec::new()
     };
-    // An id that means two things may be taken for either.
-    let only = |id: &String| {
-        let same = options
-            .iter()
-            .filter(|option| named(option).as_ref() == Some(id));
-        same.count() == 1
-    };
-    let allows = |id: &String| {
-        options
-            .iter()
-            .any(|option| kind(option).starts_with("allow") && named(option).as_ref() == Some(id))
-    };
+    let path = |p: &Fields| field::<String>(p, "path").filter(|path| !path.trim().is_empty());
+    let places: Vec<_> = places.iter().map(path).collect();
+    unreadable |= places.contains(&None);
     PermissionRequest {
-        allow: ids("allow_once").map(|id| id.filter(only)).collect(),
-        reject: ids("reject_once").flatten().find(|id| !allows(id)),
+        options: Options::read(&params),
         call,
         unreadable,
         texts,
+        places: places.into_iter().flatten().collect(),
         meta: tool.get("_meta").cloned(),
-    }
-}
-
-/// A JSON object in the order it was written.
-pub struct Ordered<T>(pub Vec<(String, T)>);
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Ordered<T> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Entries<T>(PhantomData<T>);
-        impl<'de, T: Deserialize<'de>> Visitor<'de> for Entries<T> {
-            type Value = Ordered<T>;
-
-            fn expecting(&self, formatter: &mut Formatter) -> fmt::Result {
-                formatter.write_str("an object")
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Ordered<T>, A::Error> {
-                let mut entries = Vec::new();
-                while let Some(entry) = map.next_entry()? {
-                    entries.push(entry);
-                }
-                Ok(Ordered(entries))
-            }
-        }
-        deserializer.deserialize_map(Entries(PhantomData))
     }
 }
 
@@ -462,8 +434,14 @@ pub(super) fn session_of(params: Option<&RawValue>) -> Option<String> {
 
 /// The reply to `initialize`.
 pub(in crate::adapter) struct Initialized {
+    /// Its title, or its name when it has none.
+    pub name: Option<String>,
     pub version: Option<String>,
     pub protocol: Option<u64>,
+    /// It takes `session/load`.
+    pub loads: bool,
+    /// It takes `session/resume`.
+    pub resumes: bool,
     pub meta: Option<Box<RawValue>>,
     pub agent_meta: Option<Box<RawValue>>,
 }
@@ -472,16 +450,24 @@ impl Initialized {
     pub(super) fn read(result: &RawValue) -> Self {
         let mut fields: Fields = read(result).unwrap_or_default();
         let mut capabilities = object(&fields, "agentCapabilities");
+        let agent = object(&fields, "agentInfo");
+        let named =
+            |field_name| field::<String>(&agent, field_name).filter(|name| !name.trim().is_empty());
+        let session = object(&capabilities, "sessionCapabilities");
         Self {
-            version: field(&object(&fields, "agentInfo"), "version"),
+            name: named("title").or_else(|| named("name")),
+            version: field(&agent, "version"),
             protocol: field(&fields, "protocolVersion"),
+            loads: field(&capabilities, "loadSession").unwrap_or_default(),
+            resumes: field::<Fields>(&session, "resume").is_some(),
             meta: fields.remove("_meta"),
             agent_meta: capabilities.remove("_meta"),
         }
     }
 }
 
-/// The reply to `session/new` or `session/resume`.
+/// The reply to `session/new`, `session/resume` or `session/load`.
+#[derive(Default)]
 pub(in crate::adapter) struct SessionReply {
     pub session_id: Option<String>,
     pub config_options: Option<Vec<Box<RawValue>>>,

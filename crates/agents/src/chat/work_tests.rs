@@ -489,7 +489,7 @@ async fn old_features_keep_current_static_rules_for_new_work() {
 
 #[test]
 fn an_old_probe_cannot_turn_on_a_subagent_warning_for_acp() {
-    for tool in ["opencode", "antigravity"] {
+    for tool in ["opencode", "antigravity", "pi", "omp", "registered:mine"] {
         let record = super::model::ChatRecord {
             tool: tool.into(),
             features: Some(devbox_harness::adapter::ChatFeatures {

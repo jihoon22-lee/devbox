@@ -52,6 +52,7 @@ async fn held_fixture() -> (Fixture, Arc<Held>) {
         hooks: crate::profile::Hooks::None,
         waiting_patterns: vec![],
         prompt_arg: None,
+        acp: None,
     }];
     (f, held.expect("held probe"))
 }
@@ -186,6 +187,7 @@ async fn round2_indeterminate_tool_is_not_missing_at_preparation() {
         hooks: crate::profile::Hooks::None,
         waiting_patterns: vec![],
         prompt_arg: None,
+        acp: None,
     };
     let result = f.svc.resolve_tool(&profile).await;
     let Err(Fail::Domain(error)) = result else {

@@ -93,8 +93,22 @@ impl Actor {
             ask.sends = Sends::Nothing;
             return Ok(ask);
         }
+        // A plain resume of this live generation can reuse the one-time
+        // answer. An actual opening always asks for its own decision.
+        if !opens
+            && record.paused == Some(PauseReason::User)
+            && ask.trust.is_none()
+            && record.generation_trust.is_some()
+            && Self::looks_first(ask.sends, &record)
+            && !settings::asks_trust(&record)
+            && let Some(open) = &record.open
+            && self.finds_the_same(open).await
+        {
+            return Ok(ask);
+        }
         let stopped = record.paused == Some(PauseReason::Trust)
             || settings::asks_trust(&record)
+            || folder::keeps(&record)
             || Self::looks_first(ask.sends, &record);
         let mut changed = false;
         if opens || stopped {

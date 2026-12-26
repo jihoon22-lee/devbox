@@ -1,5 +1,6 @@
-//! `promptArg`: how a `hooks = "none"` profile gets the task's prompt as an argument. The other
-//! families pass the prompt their own fixed way (`start::render_start_script`).
+//! `promptArg`: how a profile with `hooks = "none"` or `"omp"` gets the task's prompt as an
+//! argument. The other families pass the prompt their own fixed way
+//! (`start::render_start_script`).
 //!
 //! | `promptArg` | appended to the command |
 //! |---|---|
@@ -8,7 +9,7 @@
 //! | `"--"` | ` -- "<prompt>"` |
 //! | `""` | ` "<prompt>"` (the prompt alone) |
 use crate::plan::sh_quote;
-use crate::profile::{Hooks, ProfileError, ToolProfile};
+use crate::profile::{ProfileError, ToolProfile};
 
 /// The longest flag accepted.
 const MAX_FLAG_BYTES: usize = 64;
@@ -31,14 +32,14 @@ fn valid(flag: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// A profile's `promptArg` is one of the accepted forms, and only a `hooks = "none"` profile has
-/// one: the tool families pass the prompt their own way.
+/// A profile's `promptArg` is one of the accepted forms, and only a profile nothing is connected
+/// to has one: the other tool families pass the prompt their own way.
 pub(crate) fn check(profile: &ToolProfile) -> Result<(), ProfileError> {
     let Some(flag) = &profile.prompt_arg else {
         return Ok(());
     };
-    let reason = if profile.hooks != Hooks::None {
-        "only a profile with hooks = \"none\" takes it"
+    let reason = if !profile.hooks.plain() {
+        "only a profile with hooks = \"none\" or \"omp\" takes it"
     } else if !valid(flag) {
         "must be \"\", \"--\" or one option such as \"--prompt\", \"-p\" or \"--prompt=\""
     } else {
@@ -51,9 +52,9 @@ pub(crate) fn check(profile: &ToolProfile) -> Result<(), ProfileError> {
 }
 
 /// The `promptArg` a launch of `profile` uses for `prompt`: none for an empty prompt, so nothing is
-/// appended, and none for a tool family.
+/// appended, and none for a tool family that passes it its own way.
 pub(crate) fn for_launch(profile: &ToolProfile, prompt: &str) -> Option<String> {
-    (profile.hooks == Hooks::None && !prompt.trim().is_empty())
+    (profile.hooks.plain() && !prompt.trim().is_empty())
         .then(|| profile.prompt_arg.clone())
         .flatten()
 }

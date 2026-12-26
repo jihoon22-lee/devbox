@@ -1,6 +1,6 @@
 //! The processes a host starts: the preparation commands and the tool, their pipes and groups.
 
-use crate::host::start::StartFile;
+use crate::host::start::{StartFile, ToolCommand};
 use crate::wire::{MAX_BODY, Stream};
 use rustix::process::{Pid, Signal, kill_process_group};
 use std::io;
@@ -12,9 +12,11 @@ use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
-/// What systemd and tmux put into an environment, and what makes Claude Code carry on by itself
-/// with an interrupted turn when a conversation is only opened again.
-const REMOVED: [&str; 19] = [
+/// What systemd and tmux put into an environment, what makes Claude Code carry on by itself with an
+/// interrupted turn when a conversation is only opened again, and the folder of the daemon: a tool
+/// may take `PWD` for the folder it was started in.
+const REMOVED: [&str; 20] = [
+    "PWD",
     "INVOCATION_ID",
     "JOURNAL_STREAM",
     "NOTIFY_SOCKET",
@@ -244,18 +246,28 @@ fn bash() -> PathBuf {
         .unwrap_or_else(|| "/bin/bash".into())
 }
 
-/// `line` run by the shell a tool is started with, without the variables a tool must not get.
-pub fn shell(line: &str) -> Command {
-    let mut command = Command::new(bash());
-    command.arg("-c").arg(line);
+/// The tool's process, without the variables a tool must not get.
+pub fn command(tool: &ToolCommand) -> Command {
+    let mut command = match tool {
+        ToolCommand::Line(line) => {
+            let mut command = Command::new(bash());
+            command.arg("-c").arg(line);
+            command
+        }
+        ToolCommand::Program(program, arguments) => {
+            let mut command = Command::new(program);
+            command.args(arguments);
+            command
+        }
+    };
     for key in REMOVED {
         command.env_remove(key);
     }
     command
 }
 
-fn command(start: &StartFile, line: &str) -> Command {
-    let mut command = shell(line);
+fn started(start: &StartFile, tool: &ToolCommand) -> Command {
+    let mut command = command(tool);
     command
         .current_dir(&start.folder)
         .process_group(0)
@@ -271,7 +283,7 @@ pub fn prepare(start: &StartFile) -> io::Result<Proc> {
         script.push_str(&format!("  {line}\n"));
     }
     script.push_str(")\n");
-    let child = command(start, &script)
+    let child = started(start, &script.into())
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
@@ -279,7 +291,7 @@ pub fn prepare(start: &StartFile) -> io::Result<Proc> {
 }
 
 pub fn tool(start: &StartFile) -> io::Result<(Proc, ChildStdin)> {
-    let mut command = command(start, &start.tool);
+    let mut command = started(start, &start.tool);
     command
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())

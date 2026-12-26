@@ -10,6 +10,10 @@ export interface ToolText {
   history: boolean;
   /** What to know before an instruction whose delivery is not confirmed is sent again. */
   resend?: string;
+  /** What to do about a tool that is not signed in. */
+  signIn: string;
+  /** Whether it is known which settings of a folder the tool reads, so that they can be spoken of. */
+  folder: boolean;
   /** Why no permission can be chosen. One tool may have more than one reason. */
   permission(chat: ChatConversation): string;
   /** What has to be known while no permission is chosen: that the tool runs without asking. */
@@ -20,6 +24,8 @@ const COMMON: ToolText = {
   terminal: "로그인처럼 터미널 화면이 필요한 명령은 여기에 없습니다.",
   steer: "지금 답변에 이 지시를 보탭니다.",
   history: true,
+  signIn: "새 터미널에서 로그인한 뒤 [재연결]을 누르세요.",
+  folder: true,
   permission: () => "이 대화에서는 권한을 바꿀 수 없습니다. 도구 설정대로 실행합니다.",
   asConfigured: () => undefined,
 };
@@ -27,6 +33,8 @@ const READ_AFTER = "쓰던 글이나 도는 명령이 끝나면 이 지시를 �
 /** By what keeps a permission from being chosen. Nothing where one can be. */
 const locked = ({ permissionLockedBy }: ChatConversation, words: Record<PermissionLock, string>) =>
   permissionLockedBy ? words[permissionLockedBy] : undefined;
+/** Said of a conversation, and before one is started. */
+export const PI_UNASKED = "Pi에는 실행 전에 묻는 방식이 없습니다. 이 PC의 파일과 네트워크를 묻지 않고 씁니다.";
 /** Only what differs. */
 const OWN: Record<string, Partial<ToolText>> = {
   claude: {
@@ -64,7 +72,37 @@ const OWN: Record<string, Partial<ToolText>> = {
         command: "프로필의 명령에 적힌 대로 묻지 않고 실행합니다.",
       }),
   },
+  pi: {
+    steer: "도는 도구가 끝나면 이 지시를 보탭니다.",
+    history: false,
+    asConfigured: () => PI_UNASKED,
+  },
+  omp: {
+    steer: "바로 보탭니다. 도는 명령은 멈추지 않고 배경에서 이어집니다.",
+    history: false,
+    asConfigured: ({ reported: { permission }, chosen, carried }) => {
+      // Not told yet.
+      if (!permission) return undefined;
+      if (!permission.value) return "이 폴더의 omp 설정이나 프로필의 명령에 따라 묻지 않고 실행할 수 있습니다.";
+      // What was chosen here is no setting of omp, also while omp still runs with a choice that was taken back.
+      if (chosen.permission || carried?.permission) return undefined;
+      return permission.value === "yolo" ? "omp 설정대로 묻지 않고 실행합니다." : undefined;
+    },
+  },
+};
+
+/** Of a tool the user registered, whose permissions nobody can name. */
+export const OWN_RIGHTS = "이 도구의 권한은 도구 자신의 설정을 따릅니다. Devbox는 도구가 묻는 것만 보입니다.";
+/** Only what holds for any tool: none of them has been looked at. */
+const REGISTERED: Partial<ToolText> = {
+  history: false,
+  signIn: "터미널에서 이 도구에 로그인한 뒤 다시 시도해 주세요.",
+  folder: false,
+  permission: () => OWN_RIGHTS,
 };
 
 /** `tool` is the conversation's (`ChatConversation.tool`). */
-export const toolText = (tool: string): ToolText => ({ ...COMMON, ...OWN[tool] });
+export const toolText = (tool: string): ToolText => ({
+  ...COMMON,
+  ...(tool.startsWith("registered:") ? REGISTERED : OWN[tool]),
+});

@@ -105,9 +105,10 @@ export function nextWaiting(groups: ReturnType<typeof groupByUrgency>, current?:
 export function attentionCount(tasks: AgentTask[]) {
   return tasks.filter((t) => t.state === "waiting" || t.state === "idle" || t.state === "failed").length;
 }
-/** An Antigravity task without a work folder: devbox keeps its hooks beside one, so it has none. */
+/** A task that reports nothing: of omp, which has no hooks in a terminal, or an Antigravity one without a work
+ * folder, since devbox keeps its hooks beside one. */
 export function hookless(kind: ToolProfile["hooks"] | undefined, task: AgentTask) {
-  return kind === "antigravity" && task.worktreePath === null;
+  return kind === "omp" || (kind === "antigravity" && task.worktreePath === null);
 }
 /** A task of a profile devbox connects to that reported no session in its first 90 seconds (for
  * Antigravity, in the 90 seconds after its first instruction was delivered), or a pi launch that

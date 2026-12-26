@@ -126,10 +126,10 @@ fn transcript(family: Family) -> Vec<(&'static str, Vec<String>)> {
     std::fs::write(place.folder().join("say.json"), say.to_string()).expect("say");
     let mut live = Live::open(&place, "f-1", None);
     live.opened();
-    let question = if family == Family::OpenCode {
-        "q0"
-    } else {
-        "q1"
+    let question = match family {
+        Family::OpenCode => "q0",
+        Family::Pi => "value",
+        _ => "q1",
     };
     let fields = ChatAnswer::Fields {
         fields: vec![FieldAnswer {
@@ -137,18 +137,22 @@ fn transcript(family: Family) -> Vec<(&'static str, Vec<String>)> {
             values: vec!["빨강".into()],
         }],
     };
-    let refuse = match family {
+    let (allow, refuse) = match family {
         // A refusal ends their turn, and is offered as what it does.
-        Family::OpenCode | Family::Antigravity => ChatChoice::RefuseAndStop,
-        _ => ChatChoice::Refuse,
+        Family::OpenCode | Family::Antigravity => {
+            (ChatChoice::AllowOnce, ChatChoice::RefuseAndStop)
+        }
+        // Pi has no approval: an extension asks whether to go on.
+        Family::Pi => (ChatChoice::Accept, ChatChoice::Refuse),
+        _ => (ChatChoice::AllowOnce, ChatChoice::Refuse),
     };
     let words = [
-        ("run: echo hi", Some(choice(ChatChoice::AllowOnce))),
-        ("run: echo no; exit 3", Some(choice(ChatChoice::AllowOnce))),
+        ("run: echo hi", Some(choice(allow))),
+        ("run: echo no; exit 3", Some(choice(allow))),
         ("run: touch refused", Some(choice(refuse))),
-        ("patch: a.txt", Some(choice(ChatChoice::AllowOnce))),
+        ("patch: a.txt", Some(choice(allow))),
         ("patch: a.txt", Some(choice(refuse))),
-        ("patch: a.txt", Some(choice(ChatChoice::AllowOnce))),
+        ("patch: a.txt", Some(choice(allow))),
         ("ask", Some(fields)),
         ("slow: 0.6", None),
         ("fail: 망가졌습니다", None),
@@ -172,6 +176,11 @@ fn transcript(family: Family) -> Vec<(&'static str, Vec<String>)> {
                     Family::Claude => &[true],
                     // The same, but it can go without an answer.
                     Family::OpenCode | Family::Antigravity => &[false],
+                    // An extension of Pi asks, and one dialog is one question.
+                    Family::Pi => &[true],
+                    // omp sends a form off with whatever is filled in.
+                    Family::Omp => &[false, false],
+                    Family::Registered => unreachable!("it speaks no words"),
                 };
                 assert_eq!(required(&before), wanted, "{family:?}");
             }
@@ -279,8 +288,8 @@ fn a_word_listens_while_it_works() {
                 "{family:?} {word}: {ended:?}"
             );
         }
-        // Claude Code answers in a turn of its own: see its own tests. OpenCode and Antigravity
-        // answer once they have said what they were saying: see `acp.rs`.
+        // Claude Code answers in a turn of its own: see its own tests. The others answer once
+        // they have said what they were saying: see `acp.rs` and `rpc.rs`.
         if !BOTH.contains(&family) {
             continue;
         }
@@ -485,7 +494,8 @@ fn spawned(place: &Place) -> Option<u64> {
 
 #[test]
 fn a_command_that_stays_is_one_piece_of_work_until_it_is_ended() {
-    for family in ALL {
+    // Pi does not tell of what it left: see `rpc.rs`.
+    for family in ALL.into_iter().filter(|family| *family != Family::Pi) {
         let place = Place::new(family);
         let mut live = Live::open(&place, "f-1", None);
         live.opened();

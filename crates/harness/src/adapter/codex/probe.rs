@@ -190,6 +190,7 @@ impl Probing {
 
     fn ready(&mut self, support: Vec<(SupportItem, Support)>) -> ProbeStep {
         ProbeStep::Done(Probed::Ready {
+            name: None,
             version: self.version.clone(),
             models: self.models.take().flatten(),
             support,

@@ -32,6 +32,7 @@ macro_rules! plain {
                     unresolved: Vec::new(),
                     ask_each_time: false,
                     files: Vec::new(),
+                    asks: false,
                     without: false,
                     note: None,
                 })

@@ -11,12 +11,6 @@ use support::{acp::*, chat::*, settings::*, shown::*, trust::*};
 
 const QUESTION: &str = "폴더의 도구 설정을 확인해야 이어 갑니다";
 
-/// [계속] in the present generation, with the user's answers.
-async fn resuming(client: &Client, id: &str) -> Value {
-    let generation = conversation(client, id).await["generation"].clone();
-    json!({"id":id,"generation":generation,"change":{"type":"resume"}})
-}
-
 /// A conversation that has answered `prompt`, in a folder that got a settings file since.
 async fn open_beside_a_file(acp: &AcpChat, client: &Client, prompt: &str) -> String {
     let id = start(client, acp.request(prompt)).await;

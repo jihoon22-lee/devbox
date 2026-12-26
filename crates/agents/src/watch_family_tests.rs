@@ -10,6 +10,7 @@ fn every_profile_of_a_tool_family_keeps_its_patterns_and_adds_its_own() {
         hooks,
         waiting_patterns: patterns.iter().map(|&p| p.to_owned()).collect(),
         prompt_arg: None,
+        acp: None,
     };
     let compiled = profile::compiled(&crate::AgentProfiles {
         items: vec![
@@ -100,6 +101,7 @@ fn builtin_waiting_patterns_report_specific_korean_reasons_while_custom_patterns
             hooks: profile::Hooks::None,
             waiting_patterns: vec!["CUSTOM_PROMPT".into()],
             prompt_arg: None,
+            acp: None,
         }],
     })
     .expect("custom");

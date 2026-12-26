@@ -21,7 +21,7 @@ export type Received =
   | { what: "instruct" | "steer"; text: string; command: boolean };
 
 export interface ChatTool {
-  name: "synthetic" | "codex" | "claude" | "antigravity" | "opencode";
+  name: "synthetic" | "codex" | "claude" | "antigravity" | "opencode" | "pi" | "omp";
   /** As the start form names it. */
   profile: string;
   /** Whether it may take a text that begins with `/` for a command, so that the daemon does not send one. */
@@ -33,17 +33,21 @@ export interface ChatTool {
     /** Its own model, and another one. */
     first: string;
     second: string;
+    /** Clearing the override asks the tool for its current model. */
+    keepsCurrentModel?: boolean;
     refused: string;
     /** Whether it refuses `refused` with the instruction, or as soon as it is chosen. */
     refusedBy: "instruction" | "setting";
     /** A reasoning of the models that it refuses as soon as it is chosen. */
     refusedEffort?: string;
     /** The permission it opens with, and one that allows more. */
-    narrow: string;
-    wide: string;
+    narrow?: string;
+    wide?: string;
     /** The button that confirms `wide`. Without it [권한 넓히기]. */
     button?: "권한 바꾸기";
   };
+  /** What its cards say: the button that lets a command run, what is said after it, and the fields of `ask`. */
+  card: typeof APPROVAL;
   /** Writes the script of the tool, before it is started. */
   prepare(stack: Stack): void;
   /** Refuses the open approval. What is reserved goes on after it. */
@@ -61,6 +65,12 @@ const COMMANDS = described("review", "rename");
 /** Of the names these two really have. OpenCode's `review` needs a terminal and is not offered. */
 const OPENCODE = described("report", "browser");
 const ANTIGRAVITY = described("plan", "schedule");
+/** Of omp, `jobs` is the one that ends background work: without it no such work can be ended. */
+const OMP = described("jobs", "rename");
+
+const APPROVAL = { allow: "이번만 허용", allowed: "허용함", question: /색/ };
+/** Pi asks for no approval. One of its extensions does, with a yes or no question. */
+const CONFIRM = { allow: "확인", allowed: "답함", question: /고르기/ };
 
 const [FIRST, SECOND, REFUSED] = ["Alpha", "Beta", "Gamma"] as const;
 /** The value that the fake tools refuse. */
@@ -82,6 +92,14 @@ const CODEX_MODELS = MODELS.map(({ value, label, isDefault }) => ({
 }));
 /** This tool names a model by its value. The first one is its own. */
 const CLAUDE_MODELS = ["opus", "sonnet", REFUSES] as const;
+const RPC_SETTINGS = {
+  first: "mock-a",
+  second: "mock-b",
+  keepsCurrentModel: true,
+  refused: REFUSES,
+  refusedBy: "setting",
+} as const;
+const RPC_MODELS = [RPC_SETTINGS.first, RPC_SETTINGS.second, REFUSES].map((id) => ({ provider: "mock", id }));
 
 const press = (within: Locator, name: string) => within.getByRole("button", { name, exact: true }).click();
 const refuse = (page: Page) => press(log(page), "거절");
@@ -247,8 +265,8 @@ interface AcpLine {
   line?: { method?: string; result?: object; params?: { configId?: string; prompt?: { text: string }[] } };
 }
 
-const writeWords = (folder: string, commands: typeof COMMANDS) =>
-  writeFileSync(join(folder, "fake.json"), JSON.stringify({ words: true, commands }));
+const writeWords = (folder: string, commands: typeof COMMANDS, models?: typeof RPC_MODELS) =>
+  writeFileSync(join(folder, "fake.json"), JSON.stringify({ words: true, commands, models }));
 
 /** OpenCode and Antigravity. What goes into an answer of Antigravity is a prompt like any other. */
 function acp({ arguments: args, opencode, line }: AcpLine): Received[] {
@@ -287,12 +305,50 @@ function acp({ arguments: args, opencode, line }: AcpLine): Received[] {
   return [];
 }
 
+interface RpcLine {
+  folder?: string;
+  args?: string[];
+  type?: string;
+  message?: string;
+  streamingBehavior?: "steer";
+}
+
+/** Pi and omp. */
+function rpc({ args, type, message, streamingBehavior }: RpcLine): Received[] {
+  if (args) {
+    // omp receives a wider permission only when it reopens.
+    const mode = args.lastIndexOf("--approval-mode");
+    if (mode >= 0 && args[mode + 1] === "yolo") return [{ what: "setting", key: "permission" }, { what: "open" }];
+    return [{ what: "open" }];
+  }
+  switch (type) {
+    case "set_model":
+      return [{ what: "setting", key: "model" }];
+    case "set_thinking_level":
+      return [{ what: "setting", key: "effort" }];
+    case "extension_ui_response":
+      return [{ what: "answer" }];
+    case "abort":
+    case "abort_and_restore_queue":
+      return [{ what: "interrupt" }];
+    case "prompt": {
+      const text = message!;
+      // Not an instruction: Devbox ends background work of omp with it.
+      if (text.startsWith("/jobs kill ")) return [];
+      // A text that begins with `/` is never sent as one.
+      return [{ what: streamingBehavior ? "steer" : "instruct", text, command: text.startsWith("/") }];
+    }
+  }
+  return [];
+}
+
 export const CHAT_TOOLS: ChatTool[] = [
   {
     name: "synthetic",
     profile: "Chat Fake",
     slashText: true,
     commands: COMMANDS,
+    card: APPROVAL,
     settings: {
       first: FIRST,
       second: SECOND,
@@ -312,6 +368,7 @@ export const CHAT_TOOLS: ChatTool[] = [
     profile: "Codex Fake",
     slashText: false,
     commands: COMMANDS,
+    card: APPROVAL,
     settings: {
       first: FIRST,
       second: SECOND,
@@ -331,6 +388,7 @@ export const CHAT_TOOLS: ChatTool[] = [
     profile: "Claude Fake",
     slashText: true,
     commands: COMMANDS,
+    card: APPROVAL,
     settings: {
       first: CLAUDE_MODELS[0],
       second: CLAUDE_MODELS[1],
@@ -352,6 +410,7 @@ export const CHAT_TOOLS: ChatTool[] = [
     profile: "Antigravity Fake",
     slashText: true,
     commands: ANTIGRAVITY,
+    card: APPROVAL,
     settings: {
       first: "Gemini 4 Neon",
       second: "Gemini 4 Carbon",
@@ -369,6 +428,7 @@ export const CHAT_TOOLS: ChatTool[] = [
     profile: "OpenCode Fake",
     slashText: true,
     commands: OPENCODE,
+    card: APPROVAL,
     settings: {
       first: "Mock / Mock One",
       second: "Mock / Mock Two",
@@ -381,6 +441,28 @@ export const CHAT_TOOLS: ChatTool[] = [
     prepare: (stack) => writeWords(stack.opencodeHome, OPENCODE),
     refuse: refuseAndStop,
     received: (stack, folder) => linesOf<AcpLine>(join(stack.opencodeHome, "received.jsonl"), folder).flatMap(acp),
+  },
+  {
+    name: "pi",
+    profile: "Pi Fake",
+    slashText: true,
+    commands: COMMANDS,
+    card: CONFIRM,
+    settings: RPC_SETTINGS,
+    prepare: (stack) => writeWords(stack.piHome, COMMANDS, RPC_MODELS),
+    refuse,
+    received: (stack, folder) => linesOf<RpcLine>(join(stack.piHome, "fake-received.jsonl"), folder).flatMap(rpc),
+  },
+  {
+    name: "omp",
+    profile: "Omp Fake",
+    slashText: true,
+    commands: OMP,
+    card: APPROVAL,
+    settings: { ...RPC_SETTINGS, narrow: "실행 전에 묻기", wide: "묻지 않고 실행" },
+    prepare: (stack) => writeWords(stack.ompHome, OMP, RPC_MODELS),
+    refuse,
+    received: (stack, folder) => linesOf<RpcLine>(join(stack.ompHome, "fake-received.jsonl"), folder).flatMap(rpc),
   },
 ];
 

@@ -56,14 +56,21 @@ pub(crate) struct NewBranch {
     pub taken: HashSet<String>,
 }
 
-/// How a tool is named in the store.
-pub(crate) fn tool_name(family: Family) -> String {
+/// In front of the id of its profile: the name of a tool the user registered. No name of a known
+/// tool starts like this, so a profile called `claude` shares nothing with Claude.
+const REGISTERED: &str = "registered:";
+
+/// How a tool is named in the store. Only one the user registered goes by its profile.
+pub(crate) fn tool_name(family: Family, profile: &str) -> String {
     match family {
         Family::Codex => "codex".into(),
         Family::Claude => "claude".into(),
         Family::Synthetic => "synthetic".into(),
         Family::Antigravity => "antigravity".into(),
         Family::OpenCode => "opencode".into(),
+        Family::Pi => "pi".into(),
+        Family::Omp => "omp".into(),
+        Family::Registered => format!("{REGISTERED}{profile}"),
     }
 }
 
@@ -71,21 +78,31 @@ pub(crate) fn tool_name(family: Family) -> String {
 pub(crate) fn program_name(family: Family) -> String {
     match family {
         Family::Antigravity => "agy".into(),
-        family => tool_name(family),
+        family => tool_name(family, ""),
     }
+}
+
+/// Whether a stored [`tool_name`] is that of a tool the user registered.
+pub(crate) fn is_registered(name: &str) -> bool {
+    name.starts_with(REGISTERED)
 }
 
 /// The tool that a stored [`tool_name`] stands for.
 pub(crate) fn named_tool(name: &str) -> Option<&'static dyn Tool> {
-    // Every family there is.
+    if is_registered(name) {
+        return Some(adapter::tool(Family::Registered));
+    }
+    // Every other family there is.
     let families = [
         Family::Codex,
         Family::Claude,
         Family::Synthetic,
         Family::Antigravity,
         Family::OpenCode,
+        Family::Pi,
+        Family::Omp,
     ];
-    let family = families.into_iter().find(|of| tool_name(*of) == name)?;
+    let family = families.into_iter().find(|of| tool_name(*of, "") == name)?;
     Some(adapter::tool(family))
 }
 
@@ -151,7 +168,7 @@ impl AgentsService {
         // What a conversation is stored with: its preparation commands are fixed now.
         let record = chat.map(|chosen| ChatRecord {
             tool: crate::profile::chat_family(&profile)
-                .map(tool_name)
+                .map(|family| tool_name(family, &profile.id))
                 .unwrap_or_default(),
             process: ChatProcess::Starting,
             chosen,
@@ -372,7 +389,10 @@ mod tests {
             Some(Family::Claude) => Some(Family::Synthetic),
             Some(Family::Synthetic) => Some(Family::Antigravity),
             Some(Family::Antigravity) => Some(Family::OpenCode),
-            Some(Family::OpenCode) => None,
+            Some(Family::OpenCode) => Some(Family::Pi),
+            Some(Family::Pi) => Some(Family::Omp),
+            Some(Family::Omp) => Some(Family::Registered),
+            Some(Family::Registered) => None,
         }
     }
 
@@ -380,11 +400,12 @@ mod tests {
     fn every_tool_is_found_by_its_name() {
         let mut names = HashSet::new();
         for family in std::iter::successors(next(None), |family| next(Some(*family))) {
-            let name = tool_name(family);
+            let name = tool_name(family, "claude");
             assert!(named_tool(&name).is_some(), "{name} is not in the list");
             assert!(names.insert(name), "{family:?} has the name of another");
         }
         assert!(named_tool("other").is_none());
+        assert_eq!(tool_name(Family::Claude, "mine"), "claude");
     }
 
     #[test]

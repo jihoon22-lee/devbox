@@ -1,0 +1,17 @@
+{"dir":"signal","ms":1,"msg":{"spawn":{"args":["--mode","rpc-ui"],"cwd":"/fixture/1/a/b/work"}}}
+{"dir":"signal","ms":2061,"msg":{"exit":1,"stderr":"No default model selected. Use /login, set an API key environment variable, or select a local model with /model or --model.\n\nSet an API key environment variable:\n  ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, etc.\n\nOr create /fixture/1/user/.omp/agent/models.yml"}}
+{"dir":"out","ms":2061,"msg":{"id":"c1","type":"get_state"}}
+{"dir":"signal","ms":2061,"msg":{}}
+{"dir":"signal","ms":2062,"msg":{}}
+{"dir":"out","ms":2062,"msg":{"id":"c2","type":"get_available_models"}}
+{"dir":"signal","ms":2062,"msg":{}}
+{"dir":"signal","ms":2062,"msg":{}}
+{"dir":"out","ms":2062,"msg":{"id":"c3","type":"prompt","message":"hello"}}
+{"dir":"signal","ms":2062,"msg":{}}
+{"dir":"signal","ms":2062,"msg":{}}
+{"dir":"out","ms":2062,"msg":{"id":"c4","type":"get_state"}}
+{"dir":"signal","ms":2062,"msg":{}}
+{"dir":"signal","ms":2062,"msg":{}}
+{"dir":"signal","ms":2062,"msg":{"stdin":"EOF"}}
+{"dir":"signal","ms":2062,"msg":{}}
+{"dir":"signal","ms":2062,"msg":{}}

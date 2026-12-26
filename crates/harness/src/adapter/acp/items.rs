@@ -11,6 +11,11 @@ use crate::model::{ChatFile, ChatFileChange, ChatItemBody, ChatOutput, ItemStatu
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static RESOLUTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// How many calls are followed at once.
 const MAX_CALLS: usize = 200;
 /// The limit of a name in an item, kept for the saved name and title too.
@@ -372,6 +377,8 @@ impl Session {
 
     /// Relative to the conversation's folder. The tool reads `~` as the home folder.
     pub(super) fn absolute(&self, path: String) -> String {
+        #[cfg(test)]
+        RESOLUTIONS.set(RESOLUTIONS.get() + 1);
         if path.starts_with('~') {
             return path;
         }

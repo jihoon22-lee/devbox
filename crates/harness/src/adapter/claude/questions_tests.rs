@@ -126,6 +126,7 @@ fn an_answer_goes_back_under_its_question() {
         required: true,
         other: true,
         secret: false,
+        multiline: false,
     };
     assert_eq!(fields[0], first);
     assert_eq!(

@@ -1,6 +1,7 @@
 //! Openings that fail, and what is made anew.
 
 use super::*;
+use crate::adapter::registered::Registered;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -95,6 +96,46 @@ fn an_answer_that_cannot_be_read_ends_the_opening() {
 }
 
 #[test]
+fn an_empty_reply_opens_a_conversation_again() {
+    let plain = |abilities: Value| {
+        let mut told = initialized(json!("9.0.0"));
+        told["agentCapabilities"] = abilities;
+        told
+    };
+    let rows: [(&'static dyn Part, Value, &str); 4] = [
+        (
+            &Registered,
+            plain(json!({"loadSession": true})),
+            "session/load",
+        ),
+        (
+            &Registered,
+            plain(json!({"sessionCapabilities": {"resume": {}}})),
+            "session/resume",
+        ),
+        (TOOLS[0], initialized(json!("9.0.0")), "session/resume"),
+        (TOOLS[1], initialized(json!("9.0.0")), "session/resume"),
+    ];
+    for (part, told, method) in rows {
+        for used in [true, false] {
+            let mut talk = Talk::start(part, resuming(used));
+            talk.reply(told.clone());
+            if talk.asked() == "session/list" {
+                talk.reply(json!({"sessions": []}));
+            }
+            assert_eq!(talk.asked(), method);
+            talk.reply(Value::Null);
+            assert_eq!(
+                talk.events.first(),
+                Some(&opened("c1", "9.0.0")),
+                "{method}"
+            );
+            assert!(!talk.methods().contains(&"session/new"));
+        }
+    }
+}
+
+#[test]
 fn an_error_of_the_tool_is_told_in_its_words() {
     let mut talk = Talk::start(&OpenCode, opening());
     talk.error(-32603, "\n\u{1b}[1mbroke\u{1b}[0m\n");
@@ -103,6 +144,10 @@ fn an_error_of_the_tool_is_told_in_its_words() {
     talk.error(-32603, "no session");
     assert_eq!(talk.failure(), &tool_said("no session"));
     let mut talk = answered(&Antigravity, opening());
+    talk.error(-32000, "Authentication required");
+    assert_eq!(talk.failure(), &OpenFailure::SignIn);
+    // Also one that asks for it before anything else.
+    let mut talk = Talk::start(&Registered, opening());
     talk.error(-32000, "Authentication required");
     assert_eq!(talk.failure(), &OpenFailure::SignIn);
 }

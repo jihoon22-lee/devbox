@@ -218,10 +218,11 @@ enum Below<'a> {
 }
 
 /// The processes that are work: neither the host, its shells and the tool, nor what the tool
-/// keeps for itself, nor what it had started before the first instruction.
+/// keeps for itself, nor what it had started before the first instruction. A shared daemon may
+/// already run services for another conversation, so a recognized service always counts.
 pub(crate) fn work<'p>(procs: &'p [Proc], own: &Own<'_>) -> Vec<&'p Proc> {
     let by_pid: HashMap<i32, &Proc> = procs.iter().map(|proc| (proc.pid, proc)).collect();
-    let is_own = |proc: &'p Proc| {
+    let is_work = |proc: &'p Proc| {
         // From the topmost one down to `proc`. Numbers read at different moments could name each
         // other, so a line longer than the list is cut.
         let above = std::iter::successors(Some(proc), |below| by_pid.get(&below.ppid).copied());
@@ -247,12 +248,9 @@ pub(crate) fn work<'p>(procs: &'p [Proc], own: &Own<'_>) -> Vec<&'p Proc> {
                 },
             };
         }
-        own_one
+        matches!(below, Below::Work) || (!own_one && !own.baseline.contains(&proc.id()))
     };
-    procs
-        .iter()
-        .filter(|proc| !own.baseline.contains(&proc.id()) && !is_own(proc))
-        .collect()
+    procs.iter().filter(|proc| is_work(proc)).collect()
 }
 
 /// What the tool had started before the first instruction. As long as the open tool was given none

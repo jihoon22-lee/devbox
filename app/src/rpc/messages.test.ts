@@ -34,6 +34,16 @@ test("agent errors use actual generated file details and terminal codes", () => 
   }
 });
 
+test("a folder is told of settings files only where there are any", () => {
+  expect(messageFor("agents.folder_trust", { files: [".codex/config.toml"] }).title).toBe(
+    "이 폴더에 도구 설정 파일이 있습니다",
+  );
+  expect(messageFor("agents.folder_trust", { files: [] })).toEqual({
+    title: "이 폴더에서 이 도구를 쓸지 확인하지 않았습니다",
+    action: "이 폴더에서 쓸지 고른 뒤 다시 시작하세요.",
+  });
+});
+
 test("a first instruction the tool would run as a command says why it is not sent and what to do", () => {
   expect(messageFor("agents.first_instruction_command", { tool: "Antigravity" })).toEqual({
     title:

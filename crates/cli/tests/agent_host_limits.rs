@@ -261,7 +261,7 @@ async fn a_preparation_that_ended_well_does_not_start_a_closed_tool() {
     let mut hosted = Hosted::new(": > started");
     // It fills the buffer, so its end is not taken up before something is confirmed.
     let flood = format!("{WAIT}; {}", FLOOD.replace("seq 40", "seq 32"));
-    hosted.start.prepare = vec![flood, ": > prepared".into()];
+    hosted.start.prepare = vec![flood, "echo $$ > preparing; : > prepared".into()];
     let host = hosted.launch();
     let (mut client, _) = host.connect(0).await;
     touch(hosted.file("go"));
@@ -270,6 +270,10 @@ async fn a_preparation_that_ended_well_does_not_start_a_closed_tool() {
         seq = next(&mut client).await.seq;
     }
     appears(hosted.file("prepared")).await;
+    // The marker precedes the exit of the parent shell. Close only once
+    // it has exited, while the full buffer still holds back its exit record.
+    let pid = std::fs::read_to_string(hosted.file("preparing")).expect("preparation shell");
+    support::hosts::gone(pid.trim().parse().expect("shell pid")).await;
     send(&client, ToHost::CloseInput, Vec::new());
     send(&client, ToHost::Ack { seq }, Vec::new());
     let seen = until_end(&mut client).await;

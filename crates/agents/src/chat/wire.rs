@@ -224,6 +224,10 @@ pub enum ChatSupport {
         message: String,
     },
     Ready {
+        /// What a tool the user registered calls itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        name: Option<String>,
         version: Option<String>,
         /// The last version with which a real conversation went through on this PC.
         worked: Option<String>,

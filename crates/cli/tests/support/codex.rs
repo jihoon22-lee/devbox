@@ -29,12 +29,7 @@ impl Codex {
             .canonicalize()
             .expect("scripted Codex");
         let fake = devbox_core::sh_quote(fake.to_str().expect("UTF-8 path"));
-        // Not the `PATH` of this test: an installed Codex may be on it.
-        let bin = user.join("bin");
-        let path = format!("{}:/usr/bin:/bin", bin.display());
-        // The login shell that looks a tool up sets `PATH` anew.
-        std::fs::write(user.join(".profile"), format!("PATH=\"{path}\"\n")).expect("profile");
-        chat.daemon.extra_env.push(("PATH".into(), path));
+        chat.without_installed_tools();
         chat.daemon
             .extra_env
             .push(("CODEX_HOME".into(), home.display().to_string()));
@@ -94,6 +89,22 @@ impl Codex {
             .filter(|line| line["line"]["method"] == method);
         requests
             .map(|line| line["line"]["params"].clone())
+            .collect()
+    }
+
+    /// The text of each instruction, in their order.
+    pub fn told(&self) -> Vec<String> {
+        let instructs = |line: &Value| {
+            let method = line["line"]["method"].as_str().unwrap_or_default();
+            ["turn/start", "turn/steer"].contains(&method)
+        };
+        let received = self.received().into_iter();
+        received
+            .filter(instructs)
+            .filter_map(|line| {
+                let text = &line["line"]["params"]["input"][0]["text"];
+                text.as_str().map(str::to_owned)
+            })
             .collect()
     }
 

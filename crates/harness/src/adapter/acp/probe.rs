@@ -4,7 +4,7 @@
 use super::open::{handshake, judge};
 use super::settings::{MAX_EFFORTS, MAX_VALUES, choosable};
 use super::wire::{self, Initialized, Message};
-use super::{Part, message};
+use super::{Part, Reopening, message};
 use crate::adapter::{OpenFailure, Probe, ProbeInput, ProbeStep, Probed, Support, SupportItem};
 use crate::model::ChatModel;
 use crate::model::text::mend_surrogates;
@@ -45,6 +45,7 @@ impl Probing {
         }
         let told = match result {
             Ok(result) => Initialized::read(&result),
+            Err(error) if error.code == wire::SIGN_IN => return ProbeStep::Done(Probed::SignIn),
             Err(error) => return failed(&error.message),
         };
         match judge(self.part, &told) {
@@ -59,6 +60,9 @@ impl Probing {
             Err(_) => return failed(""),
         }
         self.told = Some(told);
+        if self.part.listing().is_empty() {
+            return self.ready(None);
+        }
         self.list()
     }
 
@@ -71,9 +75,9 @@ impl Probing {
 
     /// The list of models came, or did not: the tool works either way.
     fn listed(&mut self, code: Option<i32>, out: &[u8], err: &[u8]) -> ProbeStep {
-        let Some(told) = &self.told else {
+        if self.told.is_none() {
             return ProbeStep::Write(Vec::new());
-        };
+        }
         if code.is_some_and(|code| code != 0) {
             if self.part.signed_out(&String::from_utf8_lossy(err)) {
                 return ProbeStep::Done(Probed::SignIn);
@@ -95,9 +99,17 @@ impl Probing {
             }
             models
         });
+        self.ready(models.filter(|models| !models.is_empty()))
+    }
+
+    fn ready(&self, models: Option<Vec<ChatModel>>) -> ProbeStep {
+        let Some(told) = &self.told else {
+            return ProbeStep::Write(Vec::new());
+        };
         ProbeStep::Done(Probed::Ready {
+            name: self.part.named(told).map(message),
             version: told.version.as_deref().map(message),
-            models: models.filter(|models| !models.is_empty()),
+            models,
             support: self.support(told),
         })
     }
@@ -108,6 +120,13 @@ impl Probing {
             let lacks = match item {
                 SupportItem::Steer => !self.part.steers(told),
                 SupportItem::Work => !self.part.works(told),
+                SupportItem::Resume => {
+                    let not = self.part.reopening(told) == Reopening::Not;
+                    if !not && *support == Support::Unknown {
+                        *support = Support::Yes;
+                    }
+                    not
+                }
                 _ => false,
             };
             if lacks {

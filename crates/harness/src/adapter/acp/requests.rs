@@ -1,6 +1,8 @@
 //! What the tool asks of the user, and the one reply each request gets.
 
 use super::form::{self, Slot};
+use super::json::request_id;
+use super::options::{self, Own};
 use super::part::Asked;
 use super::wire::{self, FormRequest, PermissionRequest};
 use super::{Session, message};
@@ -8,6 +10,7 @@ use crate::adapter::{Event, ItemUpdate, Step, WriteKind};
 use crate::model::text::{short_id, visible};
 use crate::model::{
     ChatAnswer, ChatAsk, ChatChoice, ChatItemBody, ChatRequest, NoticeCode, RequestState,
+    ToolOption,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -30,7 +33,8 @@ impl UserRequest {
                 permission.unreadable = true;
                 // The tool's own id may be another one.
                 let own = |id: &String| !id.contains(char::REPLACEMENT_CHARACTER);
-                permission.reject = permission.reject.take().filter(own);
+                let options = &mut permission.options;
+                options.reject = options.reject.take().filter(own);
             }
             Self::Question(form) => form.unreadable = true,
         }
@@ -74,6 +78,9 @@ enum Kind {
         allow: Option<String>,
         #[serde(default)]
         refuse: Option<String>,
+        /// Every option, for a card that offers them under the tool's names.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        own: Vec<Own>,
     },
     Question {
         #[serde(default)]
@@ -86,6 +93,29 @@ impl Default for Kind {
         Self::Permission {
             allow: None,
             refuse: None,
+            own: Vec::new(),
+        }
+    }
+}
+
+impl Kind {
+    /// More than a refusal can be sent.
+    fn whole(&self) -> bool {
+        match self {
+            Self::Permission { allow, own, .. } => allow.is_some() || !own.is_empty(),
+            Self::Question { fields } => fields.is_some(),
+        }
+    }
+
+    /// What is left of it on a card that does not show everything.
+    fn refusable(self) -> Self {
+        match self {
+            Self::Permission { refuse, .. } => Self::Permission {
+                allow: None,
+                refuse,
+                own: Vec::new(),
+            },
+            Self::Question { .. } => Self::Question { fields: None },
         }
     }
 }
@@ -134,7 +164,7 @@ impl Session {
             };
             UserRequest::Question(form)
         } else {
-            UserRequest::Approval(Box::new(wire::permission(params)))
+            UserRequest::Approval(Box::new(wire::permission(params, self.part.own_options())))
         };
         if mended {
             request.doubt();
@@ -188,14 +218,11 @@ impl Session {
         } else {
             ChatChoice::Refuse
         };
+        let mut own = Vec::new();
         let (ask, offered, kind) = match request {
-            UserRequest::Approval(permission) => self.permission_card(*permission),
+            UserRequest::Approval(permission) => self.permission_card(*permission, &mut own),
             UserRequest::Question(form) => self.question_card(&form),
         };
-        let complete = !matches!(
-            kind,
-            Kind::Permission { allow: None, .. } | Kind::Question { fields: None }
-        );
         let answers = offered.into_iter().chain([refusal]).collect();
         self.state.requests.last += 1;
         let generation = self.state.open.generation;
@@ -205,20 +232,13 @@ impl Session {
             about: self.key_of(&call),
             ask,
             answers,
-            complete,
+            options: own,
+            complete: kind.whole(),
             state: RequestState::Open,
         });
         body.bound();
         let kept = matches!(&body, ChatItemBody::Request(card) if card.complete);
-        let kind = match kind {
-            Kind::Permission { allow, refuse } => Kind::Permission {
-                allow: allow.filter(|_| kept),
-                refuse,
-            },
-            Kind::Question { fields } => Kind::Question {
-                fields: fields.filter(|_| kept),
-            },
-        };
+        let kind = if kept { kind } else { kind.refusable() };
         let turn = self.state.turns.turn.clone().filter(|_| child.is_none());
         self.state.requests.open.push(Card {
             id: request.clone(),
@@ -246,27 +266,41 @@ impl Session {
     }
 
     /// The card of an approval: what it asks, what it offers beside refusing and what is kept.
+    /// `own` gets the options a tool words itself.
     fn permission_card(
         &self,
         permission: PermissionRequest,
+        own: &mut Vec<ToolOption>,
     ) -> (ChatAsk, Option<ChatChoice>, Kind) {
         let PermissionRequest {
             call,
             unreadable,
             texts,
-            allow,
-            reject,
+            places,
+            options,
             ..
         } = permission;
-        let (ask, shown) = self.approval(&call, &texts);
-        let allow = match allow.as_slice() {
-            [Some(one)] if shown && !unreadable => Some(one.clone()),
+        let (ask, shown) = self.approval(&call, &texts, &places);
+        let whole = shown && !unreadable;
+        if self.part.own_options() {
+            let offered = options.own.filter(|_| whole).unwrap_or_default();
+            *own = options::shown(&offered);
+            let kind = Kind::Permission {
+                allow: None,
+                refuse: options.reject,
+                own: offered.into_iter().map(|(own, _)| own).collect(),
+            };
+            return (ask, None, kind);
+        }
+        let allow = match options.allow.as_slice() {
+            [Some(one)] if whole => Some(one.clone()),
             _ => None,
         };
         let offered = allow.is_some().then_some(ChatChoice::AllowOnce);
         let kind = Kind::Permission {
             allow,
-            refuse: reject,
+            refuse: options.reject,
+            own: Vec::new(),
         };
         (ask, offered, kind)
     }
@@ -502,6 +536,10 @@ fn reply(card: &Kind, answer: &ChatAnswer) -> Option<(Value, bool)> {
             .as_ref()
             .map_or_else(|| outcome(json!({"outcome": "cancelled"})), selected),
         (Kind::Question { .. }, _) if refuses => json!({"action": "decline"}),
+        (Kind::Permission { own, .. }, ChatAnswer::Fields { fields }) => {
+            let own = options::picked(own, fields)?;
+            return Some((selected(&own.id), own.refuses));
+        }
         (
             Kind::Permission { allow, .. },
             ChatAnswer::Choice {
@@ -525,48 +563,4 @@ fn reply(card: &Kind, answer: &ChatAnswer) -> Option<(Value, bool)> {
         _ => return None,
     };
     Some((result, refuses))
-}
-
-/// Keep the original JSON for responses. Compare strings after unescaping, and numbers
-/// as exact decimals so neighbouring large integers cannot become the same approval.
-#[derive(PartialEq)]
-enum RequestId {
-    Text(String),
-    Number {
-        negative: bool,
-        digits: String,
-        exponent: i64,
-    },
-}
-
-fn request_id(raw: &str) -> Option<RequestId> {
-    if raw.starts_with('"') {
-        return serde_json::from_str(raw).ok().map(RequestId::Text);
-    }
-    let negative = raw.starts_with('-');
-    let number = raw.strip_prefix('-').unwrap_or(raw);
-    let (mantissa, exponent) = number.split_once(['e', 'E']).unwrap_or((number, "0"));
-    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    if whole.is_empty() || !whole.bytes().all(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    let digits = format!("{whole}{fraction}");
-    let significant = digits.trim_start_matches('0');
-    if significant.is_empty() {
-        return Some(RequestId::Number {
-            negative: false,
-            digits: "0".into(),
-            exponent: 0,
-        });
-    }
-    let trimmed = significant.trim_end_matches('0');
-    let power = exponent.parse::<i64>().ok()?.checked_add(
-        i64::try_from(significant.len() - trimmed.len()).ok()?
-            - i64::try_from(fraction.len()).ok()?,
-    )?;
-    Some(RequestId::Number {
-        negative,
-        digits: trimmed.to_owned(),
-        exponent: power,
-    })
 }

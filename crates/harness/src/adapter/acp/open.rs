@@ -1,7 +1,7 @@
 //! Opening: the handshake, then the conversation that is resumed or made anew.
 
 use super::wire::{ErrorReply, Initialized, Listed, SIGN_IN, SessionReply, UNREADABLE};
-use super::{Part, Pending, Phase, Session, message};
+use super::{Part, Pending, Phase, Reopening, Session, message};
 use crate::adapter::{Event, Open, OpenFailure, Step, older};
 use serde_json::value::RawValue;
 use serde_json::{Value, json};
@@ -75,16 +75,21 @@ impl Session {
         }
         match (pending, reply) {
             (Pending::Initialize, Ok(result)) => self.initialized(step, &result),
-            (Pending::Initialize, Err(error)) => self.refused_opening(step, &error),
             (Pending::List, reply) => self.listed(step, reply.ok().as_deref()),
-            (Pending::New | Pending::Resume, Ok(result)) => {
+            (Pending::New | Pending::Resume | Pending::Load, Ok(result)) => {
                 self.opened(step, &SessionReply::read(&result));
             }
-            (Pending::New | Pending::Resume, Err(error)) if error.code == SIGN_IN => {
+            // Neither has to say anything. Only a new conversation has to have an id.
+            (Pending::Resume | Pending::Load, Err(error)) if error.empty => {
+                self.opened(step, &SessionReply::default());
+            }
+            (Pending::Initialize | Pending::New | Pending::Resume | Pending::Load, Err(error))
+                if error.code == SIGN_IN =>
+            {
                 self.fail(step, OpenFailure::SignIn);
             }
-            (Pending::New, Err(error)) => self.refused_opening(step, &error),
-            (Pending::Resume, Err(error)) => self.not_resumed(step, &error),
+            (Pending::Initialize | Pending::New, Err(error)) => self.refused_opening(step, &error),
+            (Pending::Resume | Pending::Load, Err(error)) => self.not_resumed(step, &error),
             (Pending::Set { key, value }, reply) => self.set_answered(step, key, &value, reply),
             // Not of the opening.
             (Pending::Change, _) => {}
@@ -111,7 +116,11 @@ impl Session {
             // Without a folder: a conversation of another folder has to show too.
             self.request(step, Pending::List, "session/list", json!({}));
         } else {
-            self.resume(step);
+            match self.part.reopening(&told) {
+                Reopening::Resume => self.resume(step),
+                Reopening::Load => self.reopen(step, Pending::Load, "session/load"),
+                Reopening::Not => self.not_reopened(step),
+            }
         }
     }
 
@@ -131,12 +140,16 @@ impl Session {
     }
 
     fn resume(&mut self, step: &mut Step) {
+        self.reopen(step, Pending::Resume, "session/resume");
+    }
+
+    fn reopen(&mut self, step: &mut Step, pending: Pending, method: &str) {
         let params = json!({
             "sessionId": self.saved_id(),
             "cwd": self.folder(),
             "mcpServers": [],
         });
-        self.request(step, Pending::Resume, "session/resume", params);
+        self.request(step, pending, method, params);
     }
 
     /// An error proves nothing either way, so the conversation is resumed all the same.
@@ -174,13 +187,29 @@ impl Session {
         self.resume(step);
     }
 
-    fn not_resumed(&mut self, step: &mut Step, error: &ErrorReply) {
+    /// Makes the conversation anew. `false` for one that may hold an instruction: that one is
+    /// never replaced.
+    fn replace(&mut self, step: &mut Step) -> bool {
         let conversation = self.state.open.conversation.as_ref();
-        // A conversation that may hold an instruction is never replaced.
-        if conversation.is_some_and(|conversation| !conversation.used) {
-            self.state.replaced = true;
-            self.start(step);
-        } else if self.state.unlisted || self.part.gone(error) {
+        if conversation.is_none_or(|conversation| conversation.used) {
+            return false;
+        }
+        self.state.replaced = true;
+        self.start(step);
+        true
+    }
+
+    fn not_reopened(&mut self, step: &mut Step) {
+        if !self.replace(step) {
+            self.fail(step, OpenFailure::NotReopened);
+        }
+    }
+
+    fn not_resumed(&mut self, step: &mut Step, error: &ErrorReply) {
+        if self.replace(step) {
+            return;
+        }
+        if self.state.unlisted || self.part.gone(error) {
             self.fail(step, OpenFailure::Gone);
         } else {
             self.refused_opening(step, error);

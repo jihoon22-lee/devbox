@@ -25,7 +25,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
-pub use tool::shell;
+pub use tool::command;
 
 #[derive(Debug)]
 pub struct HostArgs {

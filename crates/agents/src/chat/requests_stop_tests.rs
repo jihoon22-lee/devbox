@@ -10,7 +10,8 @@ use crate::model::AgentsError;
 use devbox_harness::{
     adapter::{Command, Event, FailReason, TurnEnd},
     model::{
-        ChatAsk, ChatChoice, ChatItemBody, ChatRequest, NoticeCode, PermissionAction, RequestState,
+        ChatAnswer, ChatAsk, ChatChoice, ChatItemBody, ChatRequest, FieldAnswer, NoticeCode,
+        OPTION, PermissionAction, RequestState, ToolOption,
     },
 };
 
@@ -252,6 +253,48 @@ async fn a_stop_answer_that_did_not_arrive_takes_back_only_its_own_stop() {
     assert!(f.row("card").await.record.stopping.is_some());
     let said = answer(&f, "card", "s", choice(ChatChoice::AllowOnce)).await;
     assert_eq!(said, Err(AgentsError::RequestClosed {}));
+}
+
+#[tokio::test]
+async fn a_refusal_in_the_tools_own_words_still_goes_out_during_a_stop() {
+    let f = Fixture::new();
+    f.running("a").await;
+    let own = |value: &str, refuses| ToolOption {
+        value: value.into(),
+        label: value.into(),
+        refuses,
+    };
+    let card = ChatRequest {
+        id: "r".into(),
+        ask: ChatAsk::Permission {
+            action: PermissionAction::Command,
+            subject: "ls".into(),
+            folder: None,
+            reason: None,
+            files: vec![],
+        },
+        answers: vec![ChatChoice::Refuse],
+        options: vec![own("yes", false), own("no", true)],
+        complete: true,
+        state: RequestState::Open,
+        ..Default::default()
+    };
+    let card = item("r", Some("t1"), true, ChatItemBody::Request(card));
+    f.apply("a", vec![started("t1"), card]).await;
+    stop(&f, "a", turn("t1")).await.expect("stop");
+    let pick = |value: &str| ChatAnswer::Fields {
+        fields: vec![FieldAnswer {
+            name: OPTION.into(),
+            values: vec![value.into()],
+        }],
+    };
+    let said = answer(&f, "a", "r", pick("yes")).await;
+    assert_eq!(said, Err(AgentsError::RequestClosed {}));
+    let sent = Command::Answer {
+        request: "r".into(),
+        answer: pick("no"),
+    };
+    assert_eq!(answer(&f, "a", "r", pick("no")).await, Ok(Some(sent)));
 }
 
 #[tokio::test]

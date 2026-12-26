@@ -171,9 +171,10 @@ fn the_new_errors_carry_their_fields() {
             digest: "d".into(),
             without: true,
             note: None,
+            acp: None,
         }),
         json!({"code":"agents.folder_trust","detail":{"folder":"/f",
-            "files":[".codex/config.toml"],"more":0,"digest":"d","without":true,"note":null}})
+            "files":[".codex/config.toml"],"more":0,"digest":"d","without":true,"note":null,"acp":null}})
     );
     assert_eq!(
         written(AgentsError::SettingUnknown {

@@ -394,6 +394,8 @@ async fn a_conversation_that_waits_for_its_turn_can_be_ended() {
     let (acp, client, first) = an_opening_without_an_end().await;
     let ended = waiting_for_first(&acp, &client).await;
     let last = start(&client, acp.asking("three")).await;
+    // The start answers before the conversation has a tool that can be ended.
+    conversation_when(&client, &ended, |read| read["generation"] == 1).await;
     ends(&client, "agents.close", &ended, false).await;
     assert_eq!(get(&client, &ended).await["state"], "closed");
     assert_eq!(acp.starts().len(), 1);

@@ -1,4 +1,5 @@
-use super::apart::{line, ready};
+use super::apart::{MISPLACED, line, misplaced, ready};
+use devbox_harness::adapter::Family;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 
 fn mode(path: &Path) -> u32 {
@@ -83,4 +84,118 @@ fn the_line_runs_in_the_folder_or_not_at_all() {
     let said = run(line(&folder, "true; echo ran"));
     assert!(said.stdout.is_empty(), "ran outside the folder");
     assert!(!said.status.success());
+}
+
+#[test]
+fn a_command_that_names_the_folder_it_starts_in_is_seen() {
+    let leaning = [
+        "./omp",
+        "../bin/omp",
+        "bin/omp --verbose",
+        "'my tools/omp'",
+        "A=1 bin/omp",
+        "env A=1 exec bin/omp",
+        "omp --extension ./mine.ts",
+        "omp --extension '../mine.ts'",
+        "omp --config ..",
+        "direnv exec . omp",
+        "direnv exec \".\" omp",
+        "bin/omp --x \"$HOME/y\"",
+        "nice bin/omp",
+        "env -u X bin/omp",
+        "omp --append-system-prompt \"$(cat x)\" ./notes.md",
+        ". ./env.sh; exec omp",
+    ];
+    for command in leaning {
+        let why = misplaced(Family::Omp, command);
+        assert_eq!(why, Some(MISPLACED), "{command:?}");
+        // The others start in the work folder, where the words mean what they do in a terminal.
+        for family in [Family::Pi, Family::Claude, Family::Antigravity] {
+            assert_eq!(misplaced(family, command), None, "{family:?} {command:?}");
+        }
+    }
+    let whole = [
+        "omp",
+        "/opt/omp/bin/omp --verbose",
+        "~/.local/bin/omp",
+        "$HOME/bin/omp",
+        "PI_CODING_AGENT_DIR=~/.config/omp omp",
+        "env PI_CONFIG_DIR=~/.config/omp omp",
+        "nice /opt/omp",
+        "nice omp --extension /srv/mine.ts",
+        "omp --model openai/gpt-5 --theme .dark",
+        "omp --append-system-prompt 'say it . or not'",
+        "omp ...",
+    ];
+    for command in whole {
+        assert_eq!(misplaced(Family::Omp, command), None, "{command:?}");
+    }
+}
+
+/// No shell profile may move to another folder after the trust question.
+#[test]
+fn a_command_that_starts_the_tool_somewhere_else_is_seen() {
+    let of = |family, command: &str, name: &str| {
+        super::launch::unusable(family, &command.replace("TOOL", name))
+    };
+    let moving = [
+        "npx TOOL",
+        "timeout 30 TOOL",
+        "env PATH=.:/bin TOOL",
+        "nice -n 5 ./TOOL",
+        "TOOL --cwd=elsewhere",
+        "TOOL --worktree other",
+        "cd sub && TOOL",
+        "cd ./x && TOOL",
+        "cd /srv/app; exec TOOL --verbose",
+        "command -p cd sub && TOOL",
+        "time -p cd sub; TOOL",
+        "cd \"$HOME/src\" && TOOL",
+        "true && 'cd' sub && TOOL",
+        "A=1 command cd sub && TOOL",
+        "if [ -d sub ]; then cd sub; fi; TOOL",
+        "pushd sub > /dev/null; TOOL",
+        "(cd sub; make); TOOL",
+        "env -C sub TOOL",
+        "env -Csub TOOL",
+        "/usr/bin/env -iC sub TOOL",
+        "nice env -u X --unset Y -C sub TOOL",
+        "env --chdir sub TOOL",
+        "env -i --chdir=sub A=1 TOOL",
+        "env --ch=sub TOOL",
+        "env --argv0 x -C sub TOOL",
+        "env --uns X -C sub TOOL",
+    ];
+    // The old folder check alone passed these, but they are not simple tool invocations.
+    let uncertain = [
+        ". ~/.nvm/nvm.sh; exec TOOL",
+        "true && . ~/.nvm/nvm.sh && TOOL",
+        "\"${HOME:-/a;b}/bin/TOOL\"",
+        "env -u cd TOOL",
+        "env -uC TOOL -C",
+        "env --unset=C TOOL",
+        "env --argv0=x -- TOOL -C",
+        "env A=1 TOOL --chdir",
+        "echo 'cd sub' && TOOL",
+        "make -C /srv/app && TOOL",
+        "zoxide add cd; TOOL",
+    ];
+    for (family, program) in [
+        (Family::Codex, "codex"),
+        (Family::Claude, "claude"),
+        (Family::Antigravity, "agy"),
+        (Family::OpenCode, "opencode"),
+        (Family::Pi, "pi"),
+        (Family::Omp, "omp"),
+    ] {
+        for command in moving.into_iter().chain(uncertain) {
+            assert!(
+                of(family, command, program).is_some(),
+                "{family:?} {command}"
+            );
+        }
+        for command in ["TOOL", "A=cd TOOL --verbose", "env A=1 TOOL"] {
+            assert_eq!(of(family, command, program), None, "{family:?} {command}");
+        }
+    }
 }

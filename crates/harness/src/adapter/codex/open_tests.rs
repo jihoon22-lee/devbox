@@ -39,6 +39,9 @@ pub(super) fn open_of(folder: &str) -> Open {
         unsettled: Vec::new(),
         ignored: Vec::new(),
         client: "1.2.3".into(),
+        program: String::new(),
+        unsure: false,
+        pi_home: None,
     }
 }
 

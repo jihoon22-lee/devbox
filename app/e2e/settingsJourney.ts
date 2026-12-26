@@ -34,7 +34,7 @@ export async function settingsJourney(page: Page, stack: Stack, tool: ChatTool) 
     await openChat(page, stack, id);
     await answered(page, "hello");
     await says(page, "모델", first);
-    await says(page, "권한", narrow);
+    if (narrow) await says(page, "권한", narrow);
   });
 
   await step("another model while an answer runs", async () => {
@@ -56,53 +56,63 @@ export async function settingsJourney(page: Page, stack: Stack, tool: ChatTool) 
     await expect(stop).toHaveCount(0);
     await ask("hello 2");
     await says(page, "모델", second);
+    const before = received().length;
     await choose(page, "모델", AS_SET);
     await ask("hello 3");
-    await says(page, "모델", first);
+    await says(page, "모델", tool.settings.keepsCurrentModel ? second : first);
+    if (tool.settings.keepsCurrentModel)
+      expect(received().slice(before)).not.toContainEqual({ what: "setting", key: "model" });
   });
 
-  const question = page.getByRole("dialog", { name: /^권한을 (넓힐|바꿀)까요\?$/ });
-  const widens = async () => {
-    await choose(page, "권한", wide);
-    await expect(question.getByRole("button", { name: "취소", exact: true })).toBeFocused();
-  };
-  await step("a wider permission, not confirmed", async () => {
-    const before = received().length;
-    await widens();
-    await page.keyboard.press("Enter");
-    await expect(question).toHaveCount(0);
-    await says(page, "권한", narrow);
-    await expect(setting(page, "권한")).toBeFocused();
-    // A setting may wait for the next instruction.
-    await ask("hello 4");
-    expect(received().slice(before)).toEqual([{ what: "instruct", text: "hello 4", command: false }]);
-    await says(page, "권한", narrow);
-  });
-  await step("a small window changes something meanwhile", async () => {
-    const popup = await popOut(page);
-    await popup.setViewportSize({ width: 320, height: 480 });
-    await expect(setting(popup, "권한")).toBeVisible();
-    for (const part of [head(popup), popup.locator("html")])
-      expect(await part.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
-    await widens();
-    await choose(popup, "모델", first);
-    await question.getByRole("button", { name: button, exact: true }).click();
-    await expect(page.getByRole("alert")).toContainText("그 사이 설정이 바뀌었습니다");
-    await says(page, "권한", narrow);
-    await popup.close();
-  });
-  await step("a wider permission", async () => {
-    const before = received().length;
-    await widens();
-    await question.getByRole("button", { name: button, exact: true }).click();
-    await expect(question).toHaveCount(0);
-    await ask("hello 5");
-    expect(received().slice(before)).toContainEqual({ what: "setting", key: "permission" });
-    await says(page, "권한", wide);
-    await page.reload();
-    await says(page, "권한", wide);
-    await says(page, "모델", first);
-  });
+  if (narrow === undefined && wide === undefined) {
+    await step("permission changes omitted because the tool has only one permission", async () => {
+      await expect(setting(page, "권한")).toBeVisible();
+    });
+  } else {
+    if (!narrow || !wide) throw new Error("A permission change needs both choices");
+    const question = page.getByRole("dialog", { name: /^권한을 (넓힐|바꿀)까요\?$/ });
+    const widens = async () => {
+      await choose(page, "권한", wide);
+      await expect(question.getByRole("button", { name: "취소", exact: true })).toBeFocused();
+    };
+    await step("a wider permission, not confirmed", async () => {
+      const before = received().length;
+      await widens();
+      await page.keyboard.press("Enter");
+      await expect(question).toHaveCount(0);
+      await says(page, "권한", narrow);
+      await expect(setting(page, "권한")).toBeFocused();
+      // A setting may wait for the next instruction.
+      await ask("hello 4");
+      expect(received().slice(before)).toEqual([{ what: "instruct", text: "hello 4", command: false }]);
+      await says(page, "권한", narrow);
+    });
+    await step("a small window changes something meanwhile", async () => {
+      const popup = await popOut(page);
+      await popup.setViewportSize({ width: 320, height: 480 });
+      await expect(setting(popup, "권한")).toBeVisible();
+      for (const part of [head(popup), popup.locator("html")])
+        expect(await part.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      await widens();
+      await choose(popup, "모델", first);
+      await question.getByRole("button", { name: button, exact: true }).click();
+      await expect(page.getByRole("alert")).toContainText("그 사이 설정이 바뀌었습니다");
+      await says(page, "권한", narrow);
+      await popup.close();
+    });
+    await step("a wider permission", async () => {
+      const before = received().length;
+      await widens();
+      await question.getByRole("button", { name: button, exact: true }).click();
+      await expect(question).toHaveCount(0);
+      await ask("hello 5");
+      expect(received().slice(before)).toContainEqual({ what: "setting", key: "permission" });
+      await says(page, "권한", wide);
+      await page.reload();
+      await says(page, "권한", wide);
+      await says(page, "모델", first);
+    });
+  }
 
   /** The tool refuses a value as it is chosen: what is sent next waits until that is taken back. */
   const isRefused = async (key: Setting, value: string, text: string) => {

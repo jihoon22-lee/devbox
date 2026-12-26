@@ -182,6 +182,7 @@ async fn a_retry_needs_no_project_trust_or_profile() {
         hooks: Hooks::None,
         waiting_patterns: vec![],
         prompt_arg: None,
+        acp: None,
     };
     f.svc = restarted(&f, vec![custom]);
     let request = StartAgentTask {

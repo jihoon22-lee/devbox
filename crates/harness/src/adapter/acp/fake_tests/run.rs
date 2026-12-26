@@ -38,6 +38,7 @@ impl Folders {
     fn program(&self) -> PathBuf {
         let name = match self.family {
             Family::OpenCode => "opencode",
+            Family::Registered => "goose",
             _ => "agy",
         };
         self.root.path().join("bin").join(name)
@@ -47,6 +48,7 @@ impl Folders {
     fn words(&self) -> Vec<String> {
         let tool = match self.family {
             Family::OpenCode => "opencode",
+            Family::Registered => "plain",
             _ => "antigravity",
         };
         let dir = self.root.path().join("fake");
@@ -141,6 +143,19 @@ impl Folders {
                 std::fs::read_link(format!("/proc/{pid}/cwd")).is_ok_and(|cwd| cwd == work)
             })
             .collect()
+    }
+
+    /// The same once no more than `left` of them run, or after two seconds: one that was killed
+    /// is still there for a moment.
+    pub fn processes_left(&self, left: usize) -> Vec<u32> {
+        let limit = Instant::now() + Duration::from_secs(2);
+        loop {
+            let found = self.processes();
+            if found.len() <= left || Instant::now() >= limit {
+                return found;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 
