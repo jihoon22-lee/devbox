@@ -29,6 +29,7 @@ describe("TableBlock", () => {
       ["", "2", ""],
       ["1", "2", "3"],
     ]);
+    expect(view.container.querySelector("table")!.firstChild).toBe(view.container.querySelector("thead"));
     const heads = [...view.container.querySelectorAll<HTMLElement>('thead th[scope="col"]')];
     expect(heads.map((head) => head.textContent)).toEqual(["a", "b", "c"]);
     expect(heads.map((head) => head.style.textAlign)).toEqual(["left", "center", "right"]);

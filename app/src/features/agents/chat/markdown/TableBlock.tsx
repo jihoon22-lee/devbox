@@ -109,7 +109,6 @@ const FirstRows = memo(function FirstRows({
   for (let at = 0; at < rows.length; at += GROUP) groups.push(rows.slice(at, at + GROUP));
   return (
     <>
-      {" "}
       <thead>
         <tr>
           {aligns.map((align, column) => {
