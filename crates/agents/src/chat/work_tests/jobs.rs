@@ -125,6 +125,41 @@ async fn a_job_can_replace_workers_but_an_independent_job_needs_consent() {
 }
 
 #[tokio::test]
+async fn a_pending_send_does_not_cover_a_later_manual_compaction() {
+    let f = conversations().await;
+    let task = f.task("a").await;
+    f.write("a", |_, chat, _| {
+        chat.record.sends = 1;
+        chat.record.awaiting_turn = Some("instruction".into());
+        Ok(())
+    })
+    .await;
+    let sent = shown(&f, "a").await;
+    f.write("a", |_, chat, _| {
+        chat.record.awaiting_turn = None;
+        chat.record.compacting = Some(42);
+        Ok(())
+    })
+    .await;
+    let pending = f.svc.check_work(&task, Some(&sent)).await;
+    f.write("a", |_, chat, _| {
+        chat.record.turn = turn(TurnBy::User);
+        chat.record.turn.as_mut().expect("compaction").quiet = true;
+        Ok(())
+    })
+    .await;
+    let active = f.svc.check_work(&task, Some(&sent)).await;
+    assert!(matches!(
+        active,
+        Err(Fail::Domain(AgentsError::WorkRunning { .. }))
+    ));
+    assert!(matches!(
+        pending,
+        Err(Fail::Domain(AgentsError::WorkRunning { .. }))
+    ));
+}
+
+#[tokio::test]
 async fn closing_covers_a_finished_turn_but_not_its_successor() {
     use super::super::apply_fixture::{closed_request, completed};
     let f = conversations().await;

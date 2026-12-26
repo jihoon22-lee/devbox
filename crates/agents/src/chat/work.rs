@@ -290,6 +290,7 @@ impl AgentsService {
                 r.sends,
                 &r.turn,
                 &r.awaiting_turn,
+                r.compacting,
                 &r.work,
                 r.tool_process,
                 &r.baseline,
@@ -338,11 +339,14 @@ impl AgentsService {
             };
             if let Some(turn) = &record.turn {
                 let id = digest(("turn", turn.by, &turn.id, turn.started_ms));
-                if turn.by == TurnBy::User {
+                if turn.by == TurnBy::User && !turn.quiet {
                     consent.user_turn = Some(id);
                 } else {
                     consent.work.insert(id);
                 }
+            }
+            if let Some(since) = record.compacting {
+                consent.work.insert(digest(("compact", since)));
             }
             for request in &stored.requests {
                 consent.work.insert(digest(("request", request)));
@@ -363,6 +367,7 @@ impl AgentsService {
         StillRunning {
             state,
             turn: record.turn.is_some()
+                || record.compacting.is_some()
                 || record.awaiting_turn.is_some()
                 || sending
                 || !stored.requests.is_empty(),
