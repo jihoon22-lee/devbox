@@ -1,6 +1,6 @@
 // Turns an answer into the blocks to draw, parsing again only what a growing text changed.
 import { type SyntaxNode, Tree, TreeFragment } from "@lezer/common";
-import { type Cut, cut, type Piece, source } from "./cut";
+import { type Cut, cut, finishedPieces, type Piece, source } from "./cut";
 import { hold } from "./hold";
 import { own } from "./own";
 import { parser } from "./parser";
@@ -307,12 +307,15 @@ const samePairs = (a: [string, string][], b: [string, string][]) =>
   a.length === b.length && a.every(([key, url], i) => b[i]?.[0] === key && b[i]?.[1] === url);
 
 /** The first definition of a name holds, across the pieces. The map is the old one while it says the same. */
-function refsOf(parts: Part[], state: State | undefined): Refs {
+function refsOf(parts: Part[], state: State | undefined, start: number): Refs {
   const before = state?.parts ?? [];
   const stale =
     !state ||
     before.slice(parts.length).some((old) => old.defines.length > 0) ||
-    parts.some((now, i) => now !== before[i] && !samePairs(now.defines, before[i]?.defines ?? []));
+    parts.slice(start).some((now, i) => {
+      const old = before[start + i];
+      return now !== old && !samePairs(now.defines, old?.defines ?? []);
+    });
   if (!stale) return state.refs;
   const refs = new Map<string, string>();
   for (const { defines } of parts) for (const [key, url] of defines) if (!refs.has(key)) refs.set(key, url);
@@ -325,9 +328,10 @@ function refsOf(parts: Part[], state: State | undefined): Refs {
  * Gives new blocks their map. Tables may look up names later, when expanded. Only the parts
  * that changed are walked, and those that look names up when the definitions changed.
  */
-function resolve(parts: Part[], refs: Refs, state: State | undefined) {
-  parts.forEach((now, index) => {
-    if (now === state?.parts[index] && (refs === state.refs || !now.named)) return;
+function resolve(parts: Part[], refs: Refs, state: State | undefined, start: number) {
+  for (let index = start; index < parts.length; index++) {
+    const now = parts[index]!;
+    if (now === state?.parts[index] && (refs === state.refs || !now.named)) continue;
     let changed: Entry[] | undefined;
     now.entries.forEach((found, at) => {
       const { block } = found;
@@ -343,12 +347,11 @@ function resolve(parts: Part[], refs: Refs, state: State | undefined) {
       }
     });
     if (changed) parts[index] = { ...now, entries: changed };
-  });
+  }
 }
 
 /** The blocks of the parts. Those of the parts that stayed are copied as they are, without a look at them. */
-function blocksOf(parts: Part[], state: State | undefined, old: Reading | undefined) {
-  let start = 0;
+function blocksOf(parts: Part[], state: State | undefined, old: Reading | undefined, start: number) {
   while (start < parts.length && parts[start] === state?.parts[start]) start++;
   // Rows lengthen the table of the part before them.
   while (start > 0 && (parts[start]?.piece.kind === "rows" || state?.parts[start]?.piece.kind === "rows")) start--;
@@ -402,9 +405,12 @@ export function* readSlowly(text: string, open: boolean, before?: Reading, long?
   const old = before && text.startsWith(before.text) ? before : undefined;
   const state = old && kept.get(old);
   const pieces = cut(text, state?.cut, long);
-  const known = new Map(state?.parts.map((found) => [found.piece.from, found]));
-  const parts: Part[] = [];
-  for (const [index, piece] of pieces.pieces.entries()) {
+  // A final fence can already be complete but still be the held end of an open answer.
+  const finished = state ? Math.min(finishedPieces(state.cut), Math.max(0, state.parts.length - 1)) : 0;
+  const known = new Map(state?.parts.slice(finished).map((found) => [found.piece.from, found]));
+  const parts = state?.parts.slice(0, finished) ?? [];
+  for (let index = finished; index < pieces.pieces.length; index++) {
+    const piece = pieces.pieces[index]!;
     const held = open && index === pieces.pieces.length - 1;
     const found = known.get(piece.from);
     const prior = found?.piece.kind === piece.kind ? found : undefined;
@@ -419,9 +425,11 @@ export function* readSlowly(text: string, open: boolean, before?: Reading, long?
     yield;
   }
 
-  const refs = refsOf(parts, state);
-  resolve(parts, refs, state);
-  const { blocks, ends, stayed } = blocksOf(parts, state, old);
+  const refs = refsOf(parts, state, finished);
+  // A late definition can affect links even in the very first piece.
+  const start = refs === state?.refs ? finished : 0;
+  resolve(parts, refs, state, start);
+  const { blocks, ends, stayed } = blocksOf(parts, state, old, start);
   const { chunks, chunkEnds } = chunksOf(blocks, stayed, state, old);
   const reading = { text, blocks, chunks };
   kept.set(reading, { cut: pieces, parts, ends, chunkEnds, refs });

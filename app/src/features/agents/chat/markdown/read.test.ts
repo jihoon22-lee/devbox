@@ -242,6 +242,23 @@ describe("read", () => {
     }
   });
 
+  it("skips finished pieces while stepping through a mixed answer", () => {
+    const text = "[처음][ref]\n\n" + "문단\n\n```\nx\n```\n\n".repeat(500) + "끝";
+    const before = read(text, true);
+    const steps = readSlowly(text + "에 더", true, before);
+    let step = steps.next();
+    let visits = 0;
+    while (!step.done) {
+      visits++;
+      step = steps.next();
+    }
+    expect(visits).toBeLessThan(5);
+    expect(step.value.chunks[0]).toBe(before.chunks[0]);
+    const { now } = grow(step.value, step.value.text + "\n\n[ref]: https://example.org\n");
+    const first = now.blocks[0];
+    expect(first?.kind === "node" && first.refs.get("ref")).toBe("https://example.org");
+  });
+
   it("does not parse finished pieces again", () => {
     const text = "문단 하나 **굵게** 입니다.\n\n".repeat(20_000);
     const before = read(text, true);

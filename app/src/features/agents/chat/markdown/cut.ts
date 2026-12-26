@@ -76,6 +76,9 @@ const noList = { width: 0, bare: 0, inner: 0 };
 const noKinds = { bullet: false, ordered: false };
 const committed = new WeakMap<Cut, { state: State; at: number }>();
 
+/** These pieces are final even if the unfinished line changes meaning on the next append. */
+export const finishedPieces = (cut: Cut) => committed.get(cut)?.state.done.length ?? 0;
+
 const start = (): State => ({
   done: [],
   segment: { kind: "markdown", from: 0, count: 0 },
@@ -457,6 +460,7 @@ export function cut(text: string, before?: Cut, long = LONG): Cut {
   const old = before && text.startsWith(before.text) ? before : undefined;
   const resume = old && committed.get(old);
   let state = resume ? copy(resume.state) : start();
+  const finished = state.done.length;
   let at = resume ? resume.at : 0;
   for (let end = text.indexOf("\n", at); end >= 0; end = text.indexOf("\n", at)) {
     read(state, text, at, end, long);
@@ -482,10 +486,11 @@ export function cut(text: string, before?: Cut, long = LONG): Cut {
       closed: false,
     });
   } else segment(state, "markdown", text.length);
-  const pieces = state.done.map((piece, index) => {
+  const pieces = state.done;
+  for (let index = finished; index < pieces.length; index++) {
     const known = old?.pieces[index];
-    return known && (piece === known || same(piece, known)) ? known : piece;
-  });
+    if (known && same(pieces[index]!, known)) pieces[index] = known;
+  }
   // The same objects from now on, so that they are not compared again with every piece of text.
   kept.state.done = pieces.slice(0, whole);
   const result = { text, pieces };
