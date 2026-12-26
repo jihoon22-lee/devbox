@@ -3,7 +3,7 @@ use super::{Actor, ActorMessage, Ask, idle_tests::hosted};
 use crate::{
     AgentsError, TaskLocation,
     chat::{
-        again_tests::{counts, editing, family, rest, send, submit},
+        again_tests::{counts, editing, family, folder_seat, rest, send, submit},
         apply_fixture::{event, over, started},
         fault::Fault,
         model::*,
@@ -24,11 +24,14 @@ use tokio::sync::{mpsc, oneshot};
 pub(super) async fn child(f: &Fixture, process: ChatProcess) -> Actor {
     let dir = f.svc.paths.home.join("a");
     std::fs::create_dir_all(&dir).expect("folder");
-    f.write("a", move |_, chat, task| {
+    f.write("a", move |tx, chat, task| {
         task.workdir = dir.display().to_string();
+        let seat = folder_seat(task.workdir.clone());
+        tx.execute(
+            "UPDATE agents_children SET body=?1 WHERE task='a'",
+            [serde_json::to_string(&seat).expect("seat")],
+        )?;
         task.location = TaskLocation::Directory;
-        task.project_id = None;
-        task.worktree_path = None;
         task.profile = "synth".into();
         chat.record = settings_tests::running();
         chat.record.process = process;

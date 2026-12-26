@@ -381,6 +381,37 @@ async fn a_resting_child_waits_for_the_folder() {
     check_folder(f).await;
 }
 
+pub(super) fn folder_seat(folder: String) -> seats::Body {
+    let pair = StoredPair::new(
+        DelegationPair {
+            id: "t1".into(),
+            name: "edit".into(),
+            profile: "synth".into(),
+            settings: Default::default(),
+            place: PairPlace::Folder {
+                path: folder.clone(),
+            },
+            shared: false,
+            step: Rights::Edits,
+            cap: Rights::Edits,
+        },
+        Seen {
+            profile: "synth".into(),
+            folder,
+            folder_id: "folder".into(),
+            settings: Default::default(),
+            files: vec![],
+        },
+    );
+    seats::Body {
+        call: "1".into(),
+        turn: "turn".into(),
+        generation: 1,
+        pair: "t1".into(),
+        confirmed: pair,
+    }
+}
+
 pub(super) async fn editing(f: &Fixture) {
     // Other workers need distinct, resolvable folders for an identity check.
     for id in ["a", "b", "c", "p"] {
@@ -397,37 +428,10 @@ pub(super) async fn editing(f: &Fixture) {
         .await;
     }
     let folder = f.task("a").await.workdir;
-    let pair = StoredPair::new(
-        DelegationPair {
-            id: "t1".into(),
-            name: "edit".into(),
-            profile: "synth".into(),
-            settings: Default::default(),
-            place: PairPlace::Folder {
-                path: folder.clone(),
-            },
-            shared: false,
-            step: Rights::Edits,
-            cap: Rights::Edits,
-        },
-        Seen {
-            profile: "synth".into(),
-            folder: folder.clone(),
-            folder_id: "folder".into(),
-            settings: Default::default(),
-            files: vec![],
-        },
-    );
-    let body = seats::Body {
-        call: "1".into(),
-        turn: "turn".into(),
-        generation: 1,
-        pair: "t1".into(),
-        confirmed: pair.clone(),
-    };
+    let body = folder_seat(folder.clone());
     let stored = Stored {
         next: 2,
-        pairs: vec![pair],
+        pairs: vec![body.confirmed.clone()],
         refused: None,
     };
     f.write("p", move |tx, _, _| {
