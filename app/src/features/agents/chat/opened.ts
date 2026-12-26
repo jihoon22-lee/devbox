@@ -1,6 +1,8 @@
 // What a row keeps after it leaves the DOM: one map for each task, in this window's memory only.
 import { createContext, useCallback, useContext, useReducer } from "react";
 
+import { type Layout, targetsIn } from "../../../workbench/layout";
+import { useWorkbench } from "../../../workbench/store";
 import type { Reading } from "./markdown/read";
 
 type Opened = Map<string, unknown>;
@@ -32,11 +34,29 @@ export function openedOf(task: string): Map<string, unknown> {
   return opened;
 }
 
+export function dropReadings(id: string) {
+  const opened = tasks.get(id);
+  for (let i = recent.length - 1; i >= 0; i--) if (recent[i]?.opened === opened) recent.splice(i, 1);
+}
+
+const conversations = (layout: Layout) =>
+  new Set(
+    layout.tabs.flatMap(({ root }) =>
+      targetsIn(root).flatMap((target) => (target.kind === "agent" ? [target.id] : [])),
+    ),
+  );
+
+// Hidden tabs have no mounted row to clean up when their last pane closes.
+useWorkbench.subscribe(({ layout }, before) => {
+  if (layout === before.layout || !recent.length) return;
+  const remaining = conversations(layout);
+  for (const id of conversations(before.layout)) if (!remaining.has(id)) dropReadings(id);
+});
+
 /** For tasks whose records were deleted. */
 export function dropOpened(ids: ReadonlySet<string>): void {
   for (const id of ids) {
-    const opened = tasks.get(id);
-    for (let i = recent.length - 1; i >= 0; i--) if (recent[i]?.opened === opened) recent.splice(i, 1);
+    dropReadings(id);
     tasks.delete(id);
   }
 }
