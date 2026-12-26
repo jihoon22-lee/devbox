@@ -235,6 +235,8 @@ class DraftProbe(unittest.TestCase):
 
     def test_native_action_limits_and_fixed_sequence(self):
         source = (evidence.BASE / 'native-cdp.ps1').read_text(encoding='ascii')
+        script = (evidence.BASE / 'draft-steps.js').read_text()
+        source += '\n' + script
         for check in (validate.scan_forbidden, validate.scan_user32, validate.scan_window_posts):
             self.assertEqual(check({'native-cdp.ps1': source}), [])
         self.assertIn("'draft'", source.splitlines()[1])
@@ -246,8 +248,9 @@ class DraftProbe(unittest.TestCase):
         for forbidden in ('quit_app', 'quit_prepared', 'quit_window_ready', 'notes.append', 'Input.dispatch',
                           'capture_open', 'SendKeys', 'Browser.close', 'sessionStorage.setItem', 'sessionStorage.removeItem'):
             self.assertNotIn(forbidden, source)
-        self.assertEqual(source.count('.click()'), 2)  # previous confirmation once, then cancel
-        self.assertEqual(source.count('new KeyboardEvent('), 1)
+        draft = script.partition('} else if(capture){')[2]
+        self.assertEqual(draft.count('.click()'), 2)  # previous confirmation once, then cancel
+        self.assertEqual(draft.count('new KeyboardEvent('), 1)
 
     def test_native_diagnostic_codes_are_closed_and_include_transport_and_targets(self):
         import draft_probe
@@ -260,7 +263,7 @@ class DraftProbe(unittest.TestCase):
         page = set(re.findall(r"'(\w+)'", reasons))
         self.assertEqual(native | page, draft_probe.REASONS)
         self.assertIn('[string]::Equals($answer,$code,[StringComparison]::Ordinal)', source)
-        draft = source.partition('$draftScript=@')[2].partition('\n$pages=@(Read-Pages)')[0]
+        draft = source.partition('$draftScript=[Text.Encoding]')[2].partition('\n$pages=@(Read-Pages)')[0]
         for unsafe in ('$_.Exception', '$reply.', '$failure.reason=$answer', 'Write-', 'Out-File'):
             self.assertNotIn(unsafe, draft)
 
@@ -397,7 +400,7 @@ $results | ConvertTo-Json -Depth 4 -Compress
                     self.assertEqual((row['lists'], row['reads']), (2, 1))
 
     def test_main_still_on_agents_before_ctrl_6_reaches_the_focused_note_editor(self):
-        source = (evidence.BASE / 'native-cdp.ps1').read_text(encoding='ascii')
+        source = (evidence.BASE / 'draft-steps.js').read_text()
         main = source.partition('else if(step==="mainAgents"){')[2].partition('} else if')[0]
         self.assertIn('await revision(3)', main)
         self.assertIn('location.pathname==="/agents"', main)

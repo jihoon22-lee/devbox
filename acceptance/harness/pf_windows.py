@@ -1,12 +1,18 @@
 """Dedicated fresh runs. A2 owns the initial launch and the usual A6/A7/M4 teardown owns the last."""
 import json
 import os
+import re
 import time
+from pathlib import Path
+
+import fixture
+from update_fixture import debug_port
+from view_fixture import VIEWS, run_definitions
 
 import a8_window as window
 from evidence import Unavailable
 
-from common import dump, require_lock
+from common import dump, require_lock, update_manifest
 
 
 def dedicated(session, case):
@@ -146,3 +152,105 @@ def idle16(session, win, sc2, proof, unit_state):
     ok = cpu <= 0.5 and mb <= 60
     session.case_result('idle16', 'PASS' if ok else 'FAIL', [path], None if ok else 'Idle CPU or RSS over budget',
                         surface='installed-native', cpuPercent=cpu, peakBytes=report['peakBytes'])
+
+
+def tray_return(win, launch):
+    """A8's gated close and second start hand over to the original process."""
+    agent = window.Agent(win.window_agent(window.AGENT_SECONDS))
+    gate = window.Gate(agent, time, time.monotonic())
+    try:
+        ready = agent.reply(20, 'ready')
+        if window.ready_problem(ready, launch):
+            raise ValueError('Owned chat window required')
+        for command in ('close', 'launch'):
+            if gate.wait('chatView', command):
+                raise Unavailable('No idle window for chat handover')
+            _, answer, _ = agent.ask(command, window.TIMEOUTS[command])
+            if window.step_problem(command, answer, ready):
+                raise ValueError('Chat tray handover failed')
+    finally:
+        try:
+            agent.ask('end', 3)
+        finally:
+            agent.process.close(window.CLOSE_SECONDS)
+
+
+def record_chat(session, project):
+    """Only the single synthetic project task just opened by the view belongs in ordinary teardown."""
+    tasks = session.rpc('agents.list')['items']
+    if not tasks:
+        return None
+    if len(tasks) != 1:
+        raise ValueError('Unexpected task count')
+    task = tasks[0]
+    if (not re.fullmatch('a[0-9a-f]{32}', task['id']) or task['profile'] != 's7-chat' or task['mode'] != 'chat'
+            or task['projectId'] != project['id'] or task['workdir'] != project['path'] or task['location'] != 'project'
+            or task['worktreePath'] is not None or task['prompt'] != 's7-instruction'):
+        raise ValueError('Unexpected chat identity')
+
+    def record(owned):
+        if (owned.get('pfCase') != 'chatView' or owned['projectIdByName'].get('P-TOOLS') != project['id']
+                or owned['projectPaths']['P-TOOLS'] != project['path'] or owned['agentIds']):
+            raise ValueError('Unexpected chat ownership')
+        owned['agentIds'].append(task['id'])
+    update_manifest(session.ownership, record)
+    return task
+
+
+def view(session, win, case, trace):
+    if case not in VIEWS:
+        raise ValueError('Unknown view')
+    launch = dedicated(session, case)
+    m = session.load()
+    port = debug_port(session.token)
+    pid = launch['pid']
+    paint = trace.get('firstDataPainted')
+    if (m.get('pfCase') != case or type(pid) is not int or pid <= 0 or launch['cdpPort'] != port or launch['updateFixture']
+            or not isinstance(paint, list) or len(paint) != 1 or paint[0].get('visible') != 'true' or paint[0].get('run') != str(pid)):
+        raise ValueError('Expected the visible dedicated view launch')
+    fixture.verify_staged(m)
+    if case in ('chatView', 'runView'):
+        quiet_projects(session.rpc, {})
+        path = m['projectPaths']['P-TOOLS']
+        project = session.rpc('projects.add', {'path': path})
+        quiet_projects(session.rpc, {project['id']: path})
+    if case == 'runView':
+        for params in run_definitions(m):
+            session.rpc('runtime.define', params)
+
+    def check(expected):
+        try:
+            row = session.native('native-cdp.ps1', Action='draft', Port=port, Ownership=session.windows(session.ownership), timeout=100)
+        except Exception:
+            raise RuntimeError('View transport failed') from None
+        if (row != dict(appPid=pid, port=port, case=expected, checked=True) or row['checked'] is not True
+                or type(row['appPid']) is not int or type(row['port']) is not int):
+            raise ValueError('Guarded view could not confirm ' + expected)
+
+    try:
+        check(case)
+    finally:
+        if case == 'chatView':
+            task = record_chat(session, project)
+    result = dict(case=case, checked=True, appPid=pid, port=port)
+    if case == 'chatView':
+        if not task or task['state'] != 'idle' or (task.get('chat') or {}).get('waiting') != 1:
+            raise ValueError('Expected the completed chat with one queued instruction')
+        tray_return(win, launch)
+        check('chatReturn')
+        log = Path(m['fixtureRoot']) / 'sent'
+        if log.is_symlink() or not log.is_file() or log.stat().st_size > 1000:
+            raise ValueError('Expected a bounded instruction count')
+        sent = log.read_bytes()
+        result.update(instructions=sent.count(b'I'), refusals=sent.count(b'R'), missingRows=0, paused=True,
+                      positionWithinOnePixel=True, trayHandover=True, coldRestart='NOT_RUN')
+        if sent != b'IR':
+            raise ValueError('Expected one instruction followed by one refusal')
+    elif case == 'noteView':
+        result.update(scales=[100, 125, 150], dateEditor=True, menuFocus=True, tableBodyRoundTrip=True)
+    else:
+        result.update(sameNameOwners=True, missedPolicy='skip', noticeTarget='personal/task/s7-same', windowsBanner='NOT_RUN')
+    fixture.verify_staged(m)
+    name = 'cases/' + case + '.json'
+    dump(session.evidence / name, result)
+    session.case_result(case, 'PASS', [name], surface='installed-native', checks=result)

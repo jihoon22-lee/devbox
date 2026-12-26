@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 import time
 
+from view_fixture import VIEWS
+
 BASE = Path(__file__).resolve().parent
 REPO = 'jihoon22-lee/devbox'
 # The default branch of each side's windows.yml dispatch (S8-5, Ruling 146: the candidate is built on main). 1.0.1 (D1): a
@@ -31,7 +33,7 @@ NOT_RUN = TEXT['notRun']
 STATUSES = ('PASS', 'FAIL', 'NOT_RUN')
 
 # Case lists per flow (changes §8.0), in run order.
-PF_CASES = ('firstView', 'idle16')
+PF_CASES = ('firstView', 'idle16', *VIEWS)
 FLOWS = {
     'wsl-fresh': ['CS3', 'CS4', 'SV1', 'NT1', 'H3', 'H3X-CONFIG', 'H3X-ENV', 'H3X-REPORT', 'H3X-NEST', 'H3X-SHELL', 'H3X-EXIT', 'SN1',
                   'H4', 'K1X-SEND', 'H1X-TRUST', 'H2X-TRUST', 'H1', 'H1X-SHELL', 'H1X-HELP', 'P1', 'H2', 'H2X-RESUME', 'H2X-RESUME1S',
@@ -332,7 +334,7 @@ def artifact_digest(artifact_dir):
 
 # Code only: data the approval binds separately (answers, source binding, test binding) stays out,
 # so a new candidate, run or answer changes only the approval's `binding` part (changes §1.3).
-HELPER_DATA = ('matrix-text.json',)
+HELPER_DATA = ('matrix-text.json', 'draft-steps.js')
 
 
 def helper_hashes(base):

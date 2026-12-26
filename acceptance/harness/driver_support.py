@@ -310,7 +310,7 @@ def native_command(windows, script, params):
     execution policy is never set, overridden or bypassed by flag."""
     quote = lambda value: "'" + str(value).replace("'", "''") + "'"
     parts = ['& ([ScriptBlock]::Create([IO.File]::ReadAllText(' + quote(windows(BASE / script)) + ')))']
-    for key, value in {**params, **({'HelperRoot': windows(BASE)} if script in ('native-lifecycle.ps1', 'native-window.ps1') else {})}.items():
+    for key, value in {**params, **({'HelperRoot': windows(BASE)} if script in ('native-lifecycle.ps1', 'native-window.ps1', 'native-cdp.ps1') else {})}.items():
         if not re.fullmatch('[A-Za-z0-9]+', key):
             raise ValueError('Invalid helper parameter name')
         parts.append('-' + key + ' ' + quote(value))

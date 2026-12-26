@@ -13,6 +13,7 @@ import re
 import stat
 import subprocess
 import uuid
+import view_fixture
 
 from common import BASE, dump, evidence_root, git, redact_text, require_lock, process_start, run_checked
 
@@ -278,9 +279,12 @@ def fixture_plan(sha, token, mode, windows_root=None, home=HOME, upgrade=False, 
     config = ('[notes]\nvault = ' + json.dumps(str(vault)) + '\n[pc]\nname = "s7-accept-fixture"\n[mcp]\nwrite = true\n'
               '[projects]\nroots = ' + json.dumps([str(root)]) + '\n[agents]\ncleanup_after_close = true\n'
               '[[agents.profiles]]\nid = "s7-shell"\nlabel = "s7 shell"\ncommand = "bash"\nhooks = "none"\n')
+    if pf_case == 'chatView':
+        config += '[[agents.profiles]]\n' + ''.join(k + ' = ' + json.dumps(v) + '\n' for k, v in view_fixture.chat_profile(root).items())
     local = None if mode == 'wsl' else '[windows]\nroot = ' + json.dumps(windows_root) + '\n'
     names = project_names(mode, upgrade, pf_case)
-    return {'schema': 2, **({'pfCase': pf_case} if pf_case else {}), 'sourceSha': sha, 'channel': 'accept', 'mode': mode, 'upgrade': bool(upgrade), 'token': token, 'nonce': token[6:],
+    return {'schema': 2, **({'pfCase': pf_case} if pf_case else {}),
+            **({'viewFiles': view_fixture.pins(root, vault, pf_case)} if pf_case in view_fixture.VIEWS else {}), 'sourceSha': sha, 'channel': 'accept', 'mode': mode, 'upgrade': bool(upgrade), 'token': token, 'nonce': token[6:],
             'fixtureRoot': str(root), 'vaultPath': str(vault), 'markerPath': 's7-vault-' + token + '.md', 'markerText': token + '\n' + sha + '\n',
             'projectPaths': {name: str(root / name) for name in names},
             'configPath': str(Path(home) / '.config/devbox-accept/config.toml'), 'configText': config,
@@ -303,12 +307,22 @@ def validate_plan(m):
     if 'draftProbe' in m and (m['draftProbe'] is not True or m['mode'] != 'windows' or m.get('flow') != 'fresh'
                               or m.get('upgrade') is not False or m.get('answers', {}).get('Q0') is not True):
         raise ValueError('Draft probe needs an approved fresh Windows fixture')
-    if 'pfCase' in m and (m['pfCase'] != 'idle16' or 'draftProbe' in m or m['mode'] != 'windows' or m.get('flow') != 'fresh'
+    if 'pfCase' in m and (m['pfCase'] not in ('idle16', *view_fixture.VIEWS) or 'draftProbe' in m or m['mode'] != 'windows' or m.get('flow') != 'fresh'
                           or m.get('upgrade') is not False or m.get('answers', {}).get('Q0') is not True):
         raise ValueError('Performance case requires an approved fresh Windows fixture')
+    case = m.get('pfCase')
+    profiles = [PROFILE]
+    if case == 'chatView':
+        profiles.append(view_fixture.chat_profile(root))
+    if case in view_fixture.VIEWS:
+        if (Path(m['vaultPath']) != root / ('custom-vault-' + token[6:]) or
+                m.get('viewFiles') != view_fixture.pins(root, m['vaultPath'], case)):
+            raise ValueError('Changed view fixture')
+    elif 'viewFiles' in m:
+        raise ValueError('Unexpected view fixture')
     config = tomllib.loads(m['configText'])
     if (config.get('notes') != {'vault': m['vaultPath']} or 'windows' in config or config.get('mcp', {}).get('write') is not True
-            or config.get('agents', {}).get('cleanup_after_close') is not True or config.get('agents', {}).get('profiles') != [PROFILE]
+            or config.get('agents', {}).get('cleanup_after_close') is not True or config.get('agents', {}).get('profiles') != profiles
             or config.get('projects') != {'roots': [str(root)]} or config.get('pc') != {'name': 's7-accept-fixture'}
             or set(config) != {'notes', 'pc', 'mcp', 'projects', 'agents'} or set(config['agents']) != {'cleanup_after_close', 'profiles'}):
         raise ValueError('Invalid scoped S7 fixture TOML')
@@ -332,6 +346,11 @@ def verify_staged(m):
     owned = [(config, 0o600), (vault, 0o700), (marker, 0o600)] + ([(local, 0o600)] if m['mode'] == 'windows' else [])
     if m.get('draftProbe'):
         owned.append((vault / DRAFT_NOTE, 0o600))
+    for pin in m.get('viewFiles', {}).values():
+        path = Path(pin['path'])
+        if not stat.S_ISREG(path.lstat().st_mode) or path.stat().st_size > 16384 or hashlib.sha256(path.read_bytes()).hexdigest() != pin['sha256']:
+            raise ValueError('Changed view fixture bytes')
+        owned.append((path, 0o600))
     for path, mode in owned:
         st = path.lstat()
         if path.is_symlink() or st.st_uid != os.getuid() or st.st_mode & 0o777 != mode:
@@ -422,6 +441,8 @@ def stage(sha, evidence, mode, proof, root=None, upgrade=False, extra=None):
     write_owned(vault / m['markerPath'], m['markerText'])
     if m.get('draftProbe'):
         write_owned(vault / DRAFT_NOTE, DRAFT_TEXT)
+    for name, text in view_fixture.files(m.get('pfCase')).items():
+        write_owned(Path(m['viewFiles'][name]['path']), text)
     config = Path(m['configPath'])
     owned_dir(config.parent)
     write_owned(config, m['configText'])
@@ -431,7 +452,10 @@ def stage(sha, evidence, mode, proof, root=None, upgrade=False, extra=None):
     m['createdFiles'].append({'path': '/tmp/devbox-s7-p1x-' + m['nonce'], 'sha256': hashlib.sha256(b'').hexdigest(), 'optional': True})
     dump(manifest, m)
     for name, path in m['projectPaths'].items():
-        make_project(path, project_files(name))
+        files = project_files(name)
+        if m.get('pfCase') == 'runView' and name == 'P-TOOLS':
+            files['.devbox/devbox.toml'] = '[[task]]\nid = "s7-same"\ncommand = "true"\n'
+        make_project(path, files)
     cpus = ' '.join(str(x) for x in sorted(os.sched_getaffinity(0))[:4])
     for unit in ['devbox-accept@accept.service', 'devbox-accept-tmux@accept.service', 'devbox-accept-run-.service', 'devbox-accept-agent-.scope']:
         item = UNIT / (unit + '.d') / '90-s7-owned-resources.conf'

@@ -371,12 +371,13 @@ if ($Action -eq 'upgrade') {
 }
 if ($Action -eq 'launch') {
   $launchArgs=''
-  if ($m.PSObject.Properties['draftProbe']) {
+  $view=if ($m.pfCase -cin @('chatView','noteView','runView')) {$m.pfCase} else {$null}
+  if ($view -or $m.PSObject.Properties['draftProbe']) {
     # The candidate phase is recorded only after this first launch. No other launch is instrumented.
     $review=Get-Content -LiteralPath (Join-Path (Split-Path $Ownership) 'review-approval-used.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     # The run directory identifies the session. The separate m.token owns files and processes.
     $runToken=Split-Path -Leaf (Split-Path -Parent $Ownership)
-    if ($m.draftProbe -isnot [bool] -or !$m.draftProbe -or $m.mode -cne 'windows' -or $m.flow -cne 'fresh' -or
+    if ((!$view -and ($m.draftProbe -isnot [bool] -or !$m.draftProbe)) -or $m.mode -cne 'windows' -or $m.flow -cne 'fresh' -or
         $m.answers.Q0 -isnot [bool] -or !$m.answers.Q0 -or $m.upgrade -or $m.baselineSha -or $m.phase -or $m.phaseSha -or
         $m.sourceSha -isnot [string] -or $m.sourceSha -cnotmatch '\A[0-9a-f]{40}\z' -or
         $runToken -cnotmatch '\A[0-9a-f]{8}-[0-9a-f]{8}\z' -or $runToken.Substring(0,8) -cne $m.sourceSha.Substring(0,8) -or
@@ -385,7 +386,8 @@ if ($Action -eq 'launch') {
         $m.nativePreflight.windowsRoot -cne $root -or $native.windowsRoot -cne $root -or
         $review.status -cne 'APPROVE' -or $review.binding.flow -cne 'fresh' -or $review.binding.baseline -or
         $review.binding.candidate.sha -cne $m.sourceSha -or $review.binding.cases.Count -ne 6 -or
-        ($review.binding.cases -join ',') -cne 'A1,A2,DRAFT,A6,A7,M4' -or
+        ($view -and ($m.PSObject.Properties['draftProbe'] -or ($review.binding.cases -join ',') -cne ('A1,A2,'+$view+',A6,A7,M4'))) -or
+      (!$view -and ($m.pfCase -or ($review.binding.cases -join ',') -cne 'A1,A2,DRAFT,A6,A7,M4')) -or
         $native.channel -cne 'accept' -or $native.token -cne $m.token -or $native.sourceSha -cne $m.sourceSha -or
         $native.installedSelfCheck -cne 'PASS' -or $native.install -ine $install -or $native.state -cne 'installed' -or
         $native.update -or $native.autoStarted.Count -or @($native.processes | Where-Object {$_.cdpPort -or $_.stdout}).Count -or
@@ -394,7 +396,7 @@ if ($Action -eq 'launch') {
     }
     Check-Owner $data
     Check-Owner $roaming
-    foreach ($helper in @('native-lifecycle.ps1','native-cdp.ps1','process-launch.ps1')) {
+    foreach ($helper in @('native-lifecycle.ps1','native-cdp.ps1','process-launch.ps1','draft-steps.js')) {
       $digest=(Get-FileHash -LiteralPath (Join-Path $HelperRoot $helper) -Algorithm SHA256).Hash.ToLowerInvariant()
       if ($digest -cne $review.helperSha256.$helper) { throw 'Draft helper approval mismatch' }
     }

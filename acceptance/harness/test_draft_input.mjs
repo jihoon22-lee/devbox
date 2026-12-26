@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createContext, runInContext } from "node:vm";
 
-const file = new URL("./native-cdp.ps1", import.meta.url);
-const probe = readFileSync(file, "ascii").split("$draftScript=@'\n")[1].split("\n'@")[0];
+const file = new URL("./draft-steps.js", import.meta.url);
+const probe = readFileSync(file, "utf8");
 const origin = "http://tauri.localhost";
 const binding = "a".repeat(40) + ":39001:31";
 const capture = "popout-capture-main";
@@ -385,4 +385,123 @@ for (const change of [
   change(note);
   note.complete();
   assert.equal(await main.env.__s7DraftInput.peers(binding, "main", true), false);
+}
+
+for (const step of ["chatStart", "chatReserve", "chatEnd", "chatReturn", "note100", "note125", "note150", "runView"]) {
+  const make = profile(), main = make("main"), hidden = make(capture);
+  main.env.location.href = origin + "/other";
+  assert.equal(await main.call(step), "route");
+  main.env.location.href = origin + "/agents";
+  hidden.fire("keydown");
+  assert.equal(await main.call(step), "interrupted");
+}
+{
+  const make = profile(), main = make("main");
+  make(capture);
+  make(noteLabel);
+  assert.equal(await main.call("runView"), "window");
+}
+
+function viewFixture() {
+  const make = profile(), main = make("main"), captureWindow = make(capture);
+  const { env } = main, doc = env.document;
+  const entries = new Map();
+  const put = (selector, el) => { entries.set(selector, el); return el };
+  function element(textContent = "", click = () => {}) {
+    return {
+      isConnected: true, closest: () => null, getClientRects: () => [1], textContent, click,
+      querySelector: selector => entries.get(selector),
+      querySelectorAll: selector => entries.get(selector) ?? [],
+      focus() { doc.activeElement = this },
+    };
+  }
+  Object.assign(doc, element());
+  env.KeyboardEvent = class { constructor(type, fields) { Object.assign(this, fields, { type }) } };
+  const section = (name, path) => put('nav button[aria-label="' + name + '"]', element(name, () => {
+    env.location.href = origin + path;
+  }));
+  return { main, captureWindow, doc, env, element, section, put, entries };
+}
+{
+  const { main, doc, env, element, section, put } = viewFixture();
+  doc.documentElement.style = { zoom: "1" };
+  section("설정", "/settings");
+  section("노트", "/notes");
+  const scale = Object.assign(Object.create({ set value(n) { this.n = n } }), element(), {
+    dispatchEvent() {}, blur() { doc.documentElement.style.zoom = String(Number(this.n)/100) },
+  });
+  env.Event = class {};
+  put('section[aria-label="일반 설정"] input[type="number"][max="150"]', scale);
+  put('button[data-note="s7-table.md"]', element());
+  put('[data-pane-target*="s7-table.md"]', element());
+  const cell = element("2026-12-26", () => cell.focus());
+  put('[role="gridcell"]', [cell]);
+  const selector = '[data-editing] input[type="text"]';
+  cell.dispatchEvent = event => {
+    assert.equal(event.key, "Enter");
+    const date = put(selector, Object.assign(element(), { value: cell.textContent }));
+    date.focus();
+    date.dispatchEvent = e => { assert.equal(e.key,"Escape"); cell.focus() };
+  };
+  put('button[aria-label="달력 열기"]', element());
+  put('[role="textbox"][contenteditable="true"][aria-readonly="false"]', element("s7-body"));
+  const menu = put('button[aria-label="전체 메뉴"]', element());
+  put('[role="menu"]', Object.assign(element(), {dispatchEvent() { menu.focus() }}));
+  for (const n of [100,125,150]) {
+    assert.equal(await main.call("note"+n), "checked");
+    assert.equal(doc.documentElement.style.zoom, String(n/100));
+  }
+  assert.equal(await main.call("note150"), "state");
+}
+{
+  const { main, element, section, put } = viewFixture();
+  section("실행", "/runs");
+  put('[data-run-row="personal/task/s7-same"]', element("개인 · 이 PC"));
+  put('[data-run-row^="project:"][data-run-row$="/task/s7-same"]', element("P-TOOLS · 프로젝트 파일"));
+  for(const label of ["s7-same · 개인 시작", "s7-same · P-TOOLS 시작", "s7-skip 더 보기"]) {
+    put('button[aria-label="'+label+'"]', element());
+  }
+  put('[data-run-row="personal/schedule/s7-skip"]', element("사용 안 함"));
+  put('[role="menuitem"]', [element("예약 사용…")]);
+  put('[role="dialog"]', element("s7-same"));
+  put("dt", [Object.assign(element("놓친 예약"), { nextElementSibling: element("건너뛰기 설명") })]);
+  put("button", [element("닫기")]);
+  const invoke = main.t.invoke;
+  main.t.invoke = async (name, params) => {
+    if(name!=="plugin:event|emit_to") return invoke(name);
+    assert.equal(params.event,"devbox://navigate");
+    assert.equal(params.payload.search.owner,"personal");
+    assert.equal(params.payload.search.task,"s7-same");
+    put('[data-run-row="personal/task/s7-same"] [aria-current="true"]', element());
+  };
+  assert.equal(await main.call("runView"), "checked");
+}
+{
+  const { main, doc, env, element, put } = viewFixture();
+  const form = put('[role="dialog"]', element());
+  env.dispatchEvent = e => {assert.equal(e.code,"KeyN")};
+  env.Event = class {};
+  put('[role="combobox"][aria-label="도구"]', Object.assign(element(), { title:"s7 chat" }));
+  put('[role="combobox"][aria-label="프로젝트"]', Object.assign(element(), { title:"P-TOOLS" }));
+  put("label", [element("프로젝트"),element("대화")]);
+  put('input[type="radio"]', Object.assign(element(), {checked:true}));
+  const prompt = Object.assign(Object.create({get value(){return this.n??""},set value(n){this.n=n}}), element(), {dispatchEvent(){}});
+  put('textarea[id$="-prompt"]', prompt);
+  const log = put('[role="log"][aria-label="대화"]', Object.assign(element("s7-never-run"), {scrollTop:42}));
+  const queue = Object.assign(element("전송 예약 1개"), { hasAttribute:()=>false });
+  const editor = put('[contenteditable="true"][aria-label="에이전트에게 보낼 지시"]', element());
+  doc.execCommand = (command,ui,value) => { editor.textContent=value; return true };
+  put('button[type="submit"]', [element("전송 예약 Ctrl+Enter",()=>put("[data-queue]",queue))]);
+  let refusals = 0;
+  put("button", [element("시작"),element("거절",()=>{
+    refusals++;
+    log.textContent=Array.from({length:6},(_,i)=>"s7-answer-0"+i).join(" ");
+  }),element("예약 멈추기",()=>{queue.textContent+=" 보낼 지시를 멈췄습니다"})]);
+  for(const step of ["chatStart","chatReserve","chatEnd","chatReturn"]) assert.equal(await main.call(step),"checked",step);
+  assert.equal(refusals,1);
+  log.scrollTop+=2;
+  assert.equal(await main.call("chatReturn"),"state");
+  log.scrollTop=42;
+  log.textContent=log.textContent.slice(0,-1);
+  assert.equal(await main.call("chatReturn"),"state");
 }

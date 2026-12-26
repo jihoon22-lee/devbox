@@ -62,6 +62,12 @@ def authorize(m, method, params):
         _exact(params, ('runId',), method)
         if params['runId'] not in runs:
             raise ValueError('runtime.get limited to owned runs')
+    elif method == 'runtime.define':
+        from fixture import validate_plan
+        from view_fixture import run_definitions
+        validate_plan(m)
+        if m.get('pfCase') != 'runView' or params not in run_definitions(m):
+            raise ValueError('Only fixed runView definitions may be saved')
     elif method == 'runtime.runs':
         limit = params.get('limit', 100)
         if set(params) - {'projectId', 'limit'} or params.get('projectId') not in projects or not _int(limit, 1, 100):

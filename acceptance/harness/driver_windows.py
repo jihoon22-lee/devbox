@@ -152,7 +152,8 @@ class WindowsFlows:
             return
         launch_params = {}
         draft = tuple(self.cases) == ev.DRAFT_CASES
-        if 'SC10' in self.cases or draft:
+        view = next((name for name in ev.VIEWS if name in self.cases), None)
+        if 'SC10' in self.cases or draft or view:
             from update_fixture import debug_port
             launch_params['CdpPort'] = debug_port(self.token)
         proof, sc2 = self.launch_and_prove('candidate', **launch_params)
@@ -165,6 +166,11 @@ class WindowsFlows:
                          measurement={'firstDataPainted': first, 'startPhases': sc2['startPhases'], 'instrumented': 'CdpPort' in launch_params,
                                       'condition': 'cold app process, WSL running, accept daemon first start after setup'})
         self.sc2 = (self.binding['candidate']['version'], first)
+        if view:
+            import pf_windows
+            if first:
+                self.run_case(view, lambda: pf_windows.view(self, NativeOps(self), view, sc2))
+            return
         if 'idle16' in self.cases:
             import pf_windows
             if first:

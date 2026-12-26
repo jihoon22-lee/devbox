@@ -277,7 +277,8 @@ def rpc_methods(sources):
 
 
 def scan_allowlists(sources, allowed_rpc, tmux_allowed=TMUX_SUBCOMMANDS, mcp_allowed=MCP_TOOLS):
-    findings = ['%s:%d: RPC method %s not in READ_ONLY/OWNED_MUTATIONS' % row for row in rpc_methods(sources) if row[2] not in allowed_rpc]
+    findings = ['%s:%d: RPC method %s not in READ_ONLY/OWNED_MUTATIONS' % row for row in rpc_methods(sources) if row[2] not in allowed_rpc
+                and (row[0], row[2]) != ('pf_windows.py', 'runtime.define')]
     for name, text in sources.items():
         if not name.endswith('.py'):
             continue
@@ -380,6 +381,9 @@ def check_fixture():
             if mode == 'wsl' and (plan['configLocalText'] is not None or plan['windowsRoot'] is not None):
                 raise ValueError('The WSL fixture must have no config.local.toml')
             rows['%s%s' % (mode, '-upgrade' if upgrade else '')] = sorted(plan['projectPaths'])
+    for case in ('idle16', 'chatView', 'noteView', 'runView'):
+        plan = fixture_plan('a' * 40, 'owned-123456abcdef', 'windows', r'C:\dev\devbox-s7-accept-test', pf_case=case)
+        validate_plan(dict(plan, flow='fresh', answers={'Q0': True}))
     if fixture_root('owned-123456abcdef').exists():
         raise ValueError('fixture_plan wrote to disk')
     return rows
@@ -421,7 +425,8 @@ def main(argv=None):
     wsl_owned = load_wsl_owned()
     import agents_live
     import mcp_stdio
-    findings = (scan_forbidden(sources) + scan_window_posts(sources) + scan_user32(sources) + scan_gh(sources) + scan_tool_paths(sources)
+    scripts = {**sources, 'draft-steps.js': (BASE / 'draft-steps.js').read_text()}
+    findings = (scan_forbidden(scripts) + scan_window_posts(scripts) + scan_user32(scripts) + scan_gh(sources) + scan_tool_paths(sources)
                 + scan_allowlists(sources, wsl_owned.READ_ONLY | wsl_owned.OWNED_MUTATIONS) + scan_wsl_modules(sources)
                 + scan_ps1_encoding() + scan_ps1_launch(sources))
     driver_findings, wsl_methods = scan_driver_wsl_paths('\n'.join(sources[name] for name in DRIVER_MODULES))
