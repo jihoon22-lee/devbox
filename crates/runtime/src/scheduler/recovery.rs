@@ -46,6 +46,10 @@ impl Due {
 }
 
 impl Batch {
+    pub(super) fn result(self) -> R<()> {
+        self.failure.map_or(Ok(()), Err)
+    }
+
     pub(super) async fn flush(&mut self, scheduler: &Scheduler, timers: &mut Timers) {
         for rows in std::mem::take(&mut self.recovery).chunks(LIMIT) {
             if scheduler.service.stopping.is_cancelled() {

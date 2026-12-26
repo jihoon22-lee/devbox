@@ -286,6 +286,41 @@ pub(crate) fn mark_trust_notice(
     .map(|n| n != 0)
 }
 
+pub(crate) fn pending_personal(
+    tx: &Transaction<'_>,
+    claim: &ScheduleClaim,
+) -> rusqlite::Result<bool> {
+    tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM runtime_schedule_claims
+         WHERE owner='personal' AND schedule_id=?1 AND task=?2 AND at_ms=?3
+           AND result=?4 AND run_id IS NULL)",
+        params![
+            claim.schedule_id,
+            claim.task,
+            claim.at,
+            encode(ScheduleOutcome::Claimed)
+        ],
+        |row| row.get(0),
+    )
+}
+
+/// A successful comparison ends just the outage that preceded this occurrence.
+pub(crate) fn clear_restored(
+    tx: &Transaction<'_>,
+    id: &str,
+    stamp: &str,
+    notice: i64,
+    digest: &str,
+    through: i64,
+) -> rusqlite::Result<bool> {
+    tx.execute(
+        "UPDATE runtime_schedule_state SET trust_notice_at_ms=NULL,legacy_notice_until_ms=NULL,approval_stamp=?4
+         WHERE owner='personal' AND id=?1 AND approval_stamp=?2 AND trust_notice_at_ms=?3
+           AND confirmed_digest=?4 AND cursor_ms=?5",
+        params![id,stamp,notice,digest,through],
+    ).map(|n| n != 0)
+}
+
 pub(crate) fn clear_notice(
     tx: &Transaction<'_>,
     owner: &RunOwner,

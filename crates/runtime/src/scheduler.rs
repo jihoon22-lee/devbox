@@ -74,11 +74,6 @@ struct Batch {
     writer_busy: bool,
     recovery: Vec<recovery::Due>,
 }
-impl Batch {
-    fn result(self) -> R<()> {
-        self.failure.map_or(Ok(()), Err)
-    }
-}
 impl Scheduler {
     pub fn new(service: Arc<RuntimeService>) -> Self {
         let runner = start_runner(service.clone());
@@ -463,7 +458,12 @@ impl Scheduler {
                                 #[cfg(test)]
                                 let gate = personal_schedule::COMPARED.try_with(Arc::clone).ok();
                                 self.workers.lock().await.spawn(async move {
-                                    let prepare = service.authorize_confirmed(&definition, held);
+                                    let prepare = service.authorize_confirmed(
+                                        &definition,
+                                        held,
+                                        &claim,
+                                        through,
+                                    );
                                     #[cfg(test)]
                                     let prepare = async {
                                         match gate {

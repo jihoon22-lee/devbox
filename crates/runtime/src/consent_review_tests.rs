@@ -128,6 +128,32 @@ async fn review_a_legacy_conflicting_step_is_visible_but_cannot_be_enabled() {
     ));
 }
 
+async fn claim_daily(h: &Harness, definition: &Definition) -> crate::schedule_model::ScheduleClaim {
+    let claim = crate::schedule_model::ScheduleClaim {
+        schedule_id: "daily".into(),
+        project_id: None,
+        task: "task".into(),
+        at: BASE + MINUTE,
+    };
+    let stored = claim.clone();
+    let encoded = serde_json::to_string(definition).expect("schedule");
+    assert!(
+        h.f.db
+            .write_durable(move |tx| crate::schedule_store::claim(
+                tx,
+                &stored,
+                &encoded,
+                BASE,
+                stored.at,
+                ScheduleOutcome::Claimed
+            ))
+            .await
+            .expect("claim")
+            .0
+    );
+    claim
+}
+
 #[tokio::test]
 async fn review_prepared_attempt_rechecks_its_directory() {
     if !crate::fake_manager_test_support::in_a_fake_manager(
@@ -144,7 +170,12 @@ async fn review_prepared_attempt_rechecks_its_directory() {
         source: DefinitionSource::ThisPc,
     };
     let graph = runs
-        .authorize_confirmed(&expected, runs.owner_lock(&RunOwner::Personal).await)
+        .authorize_confirmed(
+            &expected,
+            runs.owner_lock(&RunOwner::Personal).await,
+            &claim_daily(&h, &expected).await,
+            BASE + MINUTE,
+        )
         .await
         .expect("authorized");
     let work = folder(&h.f, "work");
@@ -187,11 +218,62 @@ async fn reviewed_port_is_the_one_passed_to_the_child() {
     };
     let runs = &h.f.runs;
     let graph = runs
-        .authorize_confirmed(&expected, runs.owner_lock(&RunOwner::Personal).await)
+        .authorize_confirmed(
+            &expected,
+            runs.owner_lock(&RunOwner::Personal).await,
+            &claim_daily(&h, &expected).await,
+            BASE + MINUTE,
+        )
         .await
         .expect("authorized");
     assert!(
         crate::launch::child_args(&graph.nodes[0])
             .contains(&format!("DEVBOX_PORT={}", first.env["DEVBOX_PORT"]))
     );
+}
+
+#[tokio::test]
+async fn look_deletion_during_a_folder_probe_prevents_the_start() {
+    let h = every_minute(MissedPolicy::Skip).await;
+    confirm(&h.f, "daily", BASE).await;
+    let gate = crate::folder_identity::probes::Gate::new(folder(&h.f, "work").into());
+    h.advance(1);
+    h.scheduler.tick(false).await.expect("claimed");
+    gate.entered().await;
+    tokio::time::timeout(
+        Duration::from_secs(3),
+        h.f.runs.undefine(UndefineRun {
+            owner: Some(RunOwner::Personal),
+            project_id: None,
+            id: "daily".into(),
+            expected: None,
+        }),
+    )
+    .await
+    .expect("unlocked")
+    .expect("deleted");
+    drop(gate);
+    h.scheduler.drain().await;
+    assert_eq!(h.count(), 0);
+}
+
+#[tokio::test]
+async fn look_restored_folder_rearms_the_next_outage() {
+    let h = every_minute(MissedPolicy::Skip).await;
+    confirm(&h.f, "daily", BASE).await;
+    let dir = folder(&h.f, "work");
+    let mut alerts = h.f.hub.subscribe("notify.raised");
+    let mut previous = None;
+    for minute in [1, 4] {
+        std::fs::rename(&dir, format!("{dir}-away")).expect("offline");
+        h.look(minute).await;
+        h.look(minute + 1).await;
+        assert_eq!(raised(&mut alerts).await, 1);
+        let notice = h.notices().await.remove(0);
+        assert_ne!(previous.as_ref(), Some(&notice));
+        previous = Some(notice);
+        std::fs::rename(format!("{dir}-away"), &dir).expect("online");
+        h.look(minute + 2).await;
+    }
+    assert_eq!(h.count(), 2);
 }

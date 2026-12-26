@@ -264,21 +264,62 @@ impl RuntimeService {
         &self,
         expected: &Definition,
         held: OwnedMutexGuard<()>,
+        claim: &ScheduleClaim,
+        through: i64,
     ) -> Result<PreparedGraph, GraphFailure> {
         let stored = self.stored_schedules().await?;
         drop(held);
         // A deleted one has no digest, and no row that a notice could be kept in.
-        let found = stored
+        let seen = stored
             .schedule(expected.def.id())
             .ok_or_else(|| GraphFailure::ApprovalRequired(String::new()))?;
-        let folders = self.folder_ids(found.steps.iter()).await;
+        let folders = self.folder_ids(seen.steps.iter()).await;
+
+        // Saving or deleting a definition can finish while a mount is answering.
+        // Compare again under the same lock, then release it before preflight.
+        let guard = self.owner_lock(&RunOwner::Personal).await;
+        let current = self.stored_schedules().await?;
+        let found = current
+            .schedule(expected.def.id())
+            .ok_or_else(|| GraphFailure::ApprovalRequired(String::new()))?;
         let digest = found.bound(&folders);
         if found.definition != expected
+            || found.digest != seen.digest
             || found.validate(&folders).is_err()
+            || ScheduleUse::of(seen.state, &digest) != ScheduleUse::On
             || ScheduleUse::of(found.state, &digest) != ScheduleUse::On
+            || found.state.is_none_or(|s| s.cursor != through)
+            || found.schedule.task != claim.task
+            || found.schedule.id != claim.schedule_id
         {
             return Err(GraphFailure::ApprovalRequired(digest));
         }
+        let occurrence = claim.clone();
+        let pending = self
+            .db
+            .read(move |tx| schedule_store::pending_personal(tx, &occurrence))
+            .await
+            .internal("check personal occurrence")?;
+        if !pending {
+            return Err(GraphFailure::ApprovalRequired(digest));
+        }
+        if let Some(state) = found.state
+            && let Some(notice) = state.notice_at.filter(|at| *at < claim.at)
+        {
+            let stamp = state.approval_stamp.clone();
+            let id = claim.schedule_id.clone();
+            let (cleared, rev) = self
+                .db
+                .write(move |tx| {
+                    schedule_store::clear_restored(tx, &id, &stamp, notice, &digest, through)
+                })
+                .await
+                .internal("clear restored schedule notice")?;
+            if cleared {
+                self.changed(&RunOwner::Personal, rev);
+            }
+        }
+        drop(guard);
         #[cfg(test)]
         if let Ok(gate) = COMPARED.try_with(std::sync::Arc::clone) {
             gate[0].notify_one();
