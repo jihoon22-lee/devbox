@@ -236,6 +236,7 @@ domain_error! {
         StaleCursor = "notes.stale_cursor",
         // The first scan has not ended, so what was not found may still be there.
         Scanning = "notes.scanning",
+        NoteLimit = "notes.note_limit",
         // What a row's change was based on is not there any more. `current` is of `value` only.
         StateChanged { what: ChangedPart, current: Option<CellValue> } = "notes.state_changed",
         RowProblem { problem: RowProblem } = "notes.row_problem",

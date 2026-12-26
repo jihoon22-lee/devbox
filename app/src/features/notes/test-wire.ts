@@ -85,6 +85,11 @@ export class NotesWire implements Transport {
     "notes.backlinks": () => ({ rev: "1", items: [], truncated: false }),
     "notes.render": () => ({ html: "", mermaid: [] }),
     "notes.templates": () => ({ items: [] }),
+    "notes.row_preview": async ({ path }) => {
+      const disk = await this.docs.call("documents.read", { key: noteKey(String(path)) });
+      if (!disk.rev || disk.text === null) throw new RpcError("notes.not_found");
+      return { path, title: String(path), rev: disk.rev.hash, values: [] };
+    },
   };
   client = new RpcClient(this, { version: "1.0.0-dev", instance: "notes-test", client: "test" });
   private frames = new Set<(frame: Uint8Array) => void>();

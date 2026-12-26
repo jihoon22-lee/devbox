@@ -278,10 +278,8 @@ impl NotesService {
                 let Some(lease_id) = state.lease_id else {
                     return Err(NotesError::OpenUnsaved.into());
                 };
-                // A disk hash proves the complete value, including what was cut
-                // from its preview. It cannot prove an unread value in another draft.
-                if let Some(DatabaseEdit::Attach(p)) = at.database
-                    && p.seen.iter().any(|value| value.value.is_none())
+                // Only the saved snapshot can supply or confirm an attachment preview.
+                if let Some(DatabaseEdit::Attach(_)) = at.database
                     && disk.text.as_deref() != Some(draft.as_str())
                 {
                     return Err(NotesError::OpenUnsaved.into());

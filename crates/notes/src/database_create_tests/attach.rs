@@ -270,8 +270,8 @@ async fn two_notes_attached_at_once_do_not_get_one_id() -> T {
 
 #[tokio::test]
 async fn an_open_note_is_attached_by_its_window() -> T {
-    let disk = "---\nw: 글\n---\n본문\n";
     let draft = "---\nw: 새 글\n---\n본문\n쓰던 글 🚀";
+    let disk = draft;
     let n = fixture(&[("db.md", &ops()), ("r.md", disk)]).await;
     let ops = shown(&n, "db.md").await;
     let open = n.open_note("r.md", "w1", Some((1, draft))).await;
@@ -299,7 +299,7 @@ async fn an_open_note_is_attached_by_its_window() -> T {
 #[tokio::test]
 async fn a_window_that_saves_no_row_has_attached_nothing() -> T {
     let draft = "본문\n쓰던 글";
-    let n = fixture(&[("db.md", &ops()), ("r.md", "본문\n")]).await;
+    let n = fixture(&[("db.md", &ops()), ("r.md", draft)]).await;
     let ops = shown(&n, "db.md").await;
     let open = n.open_note("r.md", "w1", Some((1, draft))).await;
     let mut rx = n.hub.subscribe("notes.rewrite_request");
@@ -389,6 +389,70 @@ async fn look_plain_merge_is_ambiguous_even_with_spaces() -> T {
         } else {
             result.expect("literal name");
         }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn look_different_draft_never_supplies_a_preview() -> T {
+    let note = |last: &str| format!("---\ns: {{hidden: {}{last}}}\n---\n", "x".repeat(210));
+    let n = fixture(&[("db.md", &ops()), ("r.md", &note("disk"))]).await;
+    let db = shown(&n, "db.md").await;
+    let open = n.open_note("r.md", "w1", Some((1, &note("draft")))).await;
+    assert_eq!(
+        domain(attach(&n, &db, "r.md", "r", &[]).await),
+        NotesError::OpenUnsaved
+    );
+    let preview = PreviewRow {
+        path: "r.md".into(),
+        database: Some(db),
+    };
+    assert_eq!(
+        domain(n.svc.row_preview(preview.clone()).await),
+        NotesError::OpenUnsaved
+    );
+    n.docs
+        .journal_drop(devbox_documents::DropJournal {
+            key: vault_key("r.md"),
+            upto_seq: 1,
+            lease_id: open.lease_id,
+            origin: None,
+            pending_origin: None,
+        })
+        .await
+        .expect("discard");
+    let disk = n.svc.row_preview(preview).await.expect("fresh choice");
+    assert_eq!(disk.rev, n.file_rev("r.md"));
+    assert_eq!(disk.values.len(), 1);
+    assert_eq!(n.read("r.md"), note("disk"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn look_preview_binds_title_values_and_bounded_revision() -> T {
+    let body = "---\ntitle: seen\ns: a\n---\n";
+    let n = fixture(&[("db.md", &ops()), ("r.md", body)]).await;
+    let db = shown(&n, "db.md").await;
+    let mut p = PreviewRow {
+        path: "r.md".into(),
+        database: Some(db),
+    };
+    let shown = n.svc.row_preview(p.clone()).await.expect("preview");
+    assert_eq!(shown.title, "seen");
+    assert_eq!(shown.path, p.path);
+    assert_eq!(shown.rev, n.file_rev("r.md"));
+    assert_eq!(shown.values, [seen("s", text("a"), "a")]);
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(n.vault().join("r.md"))?;
+    let limit = devbox_documents::NOTE_LIMIT;
+    file.set_len(limit * 8)?;
+    for _ in 0..2 {
+        assert_eq!(
+            domain(n.svc.row_preview(p.clone()).await),
+            NotesError::TooLarge { limit }
+        );
+        p.database = None;
     }
     Ok(())
 }

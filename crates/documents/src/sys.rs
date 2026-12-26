@@ -110,8 +110,12 @@ fn read_file(
         Err(Errno::LOOP) => return Err(SysError::Link),
         Err(e) => return Err(SysError::Io(e)),
     };
-    if FileType::from_raw_mode(fstat(&fd)?.st_mode) != FileType::RegularFile {
+    let before = fstat(&fd)?;
+    if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile {
         return Err(SysError::NotFile);
+    }
+    if bounded && before.st_size as u64 > limit {
+        return Err(SysError::NoteTooLarge);
     }
     let mut file = File::from(fd);
     let (mut hasher, mut kept, mut total) = (Sha256::new(), Vec::new(), 0_u64);

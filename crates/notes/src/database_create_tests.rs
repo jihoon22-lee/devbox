@@ -377,6 +377,36 @@ async fn review_an_occupied_name_needs_no_read_permission() -> T {
 }
 
 #[tokio::test]
+async fn look_limit_refuses_both_creates_before_writing() -> T {
+    let n = fixture(&[("db.md", &ops()), ("private.md", "private")]).await;
+    mode(&n, "private.md", 0o000);
+    rescan(&n).await;
+    let db = shown(&n, "db.md").await;
+    new_row(&n, &db, "first", "first")
+        .await
+        .expect("other unreadable note");
+    let index = n.svc.s.index.bound_db().await?;
+    index.write(|tx| {
+        tx.execute("WITH RECURSIVE files(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM files WHERE i+1 <= ?1 - (SELECT count(*) FROM notes_files))
+            INSERT INTO notes_files(path,title,hash,unread) SELECT i || '.md','t','hash',0 FROM files",[crate::vault::MAX_NOTES])
+    }).await?;
+    let before = files(&n);
+    for _ in 0..2 {
+        assert_eq!(
+            domain(new_row(&n, &db, "check", "check").await),
+            NotesError::NoteLimit
+        );
+    }
+    assert_eq!(
+        domain(database(&n, "", "another", "another").await),
+        NotesError::NoteLimit
+    );
+    assert_eq!(files(&n), before);
+    mode(&n, "private.md", 0o644);
+    Ok(())
+}
+
+#[tokio::test]
 async fn look_vault_is_rechecked_after_waiting_to_allocate_an_id() -> T {
     let n = fixture(&[("db.md", &ops())]).await;
     let held = n.svc.s.ids.lock().await;

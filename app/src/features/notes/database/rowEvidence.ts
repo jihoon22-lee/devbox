@@ -1,14 +1,12 @@
 import type { RpcClient } from "../../../rpc/client";
 import type { Row } from "../../../rpc/gen/rpc";
 import { useDocuments } from "../../documents/store";
-import { noteKey } from "../notePaths";
 
 // A document read may reject the gesture. Only the displayed row supplies its initial proof.
 export async function fileRevision(client: RpcClient, path: string) {
-  const key = noteKey(path);
   try {
-    const disk = await client.call("documents.read", { key });
-    if (disk.key.root === key.root && disk.key.path === path && disk.text !== null) return disk.rev?.hash;
+    const disk = await client.call("notes.row_preview", { path, database: null });
+    if (disk.path === path) return disk.rev;
   } catch {
     // A failed read cannot authorize a change.
   }

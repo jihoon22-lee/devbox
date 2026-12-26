@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { RpcError } from "../../../rpc/client";
-import type { Field, NoteHit, RowMade, SeenValue } from "../../../rpc/gen/rpc";
+import type { Field, NoteHit, RowMade, RowPreview, SeenValue } from "../../../rpc/gen/rpc";
 import { useRpcQuery } from "../../../rpc/query";
 import { useRpcSession } from "../../../rpc/RpcProvider";
 import { Button, Dialog } from "../../../ui";
@@ -42,6 +42,12 @@ function label(field: Field | undefined, { value }: SeenValue) {
   if (field.type === "checkbox" && value !== "true" && value !== "false") return bad;
   return visible(value);
 }
+function attachmentError(error: unknown) {
+  return error instanceof RpcError && error.code === "notes.open_unsaved"
+    ? "노트에 저장하지 않은 편집이 있습니다. 그 노트를 저장한 뒤 다시 시도해 주세요."
+    : failure(error);
+}
+
 type Props = RowActionProps & { fields: Field[]; groups: LoadedGroup[]; total: number };
 export function AttachNote({ database, onMade, onClose, fields, groups, total, refresh }: Props) {
   const [query, search] = useState("");
@@ -49,28 +55,36 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total, r
   const templates = useRpcQuery("notes.templates", {});
   const folder = templates.data?.folder;
   const [chosen, choose] = useState<NoteHit>();
-  const selected = useRef<Promise<string | undefined>>(undefined);
+  const [preview, display] = useState<RowPreview & { database: Props["database"] }>();
+  const shown =
+    preview &&
+    preview.path === chosen?.path &&
+    preview.database.fieldsRev === database.fieldsRev &&
+    preview.database.path === database.path &&
+    preview.database.id === database.id
+      ? preview
+      : undefined;
   const { qc } = useRpcSession();
   const [refreshing, wait] = useState(false);
   const [id, setId] = useState("");
-  const [seen, show] = useState<SeenValue[]>([]);
+  const seen = shown?.values ?? [];
   const [snapshot, advance] = useState(0);
   const review = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (seen.length) review.current?.focus();
-  }, [seen]);
+    if (shown?.values.length) review.current?.focus();
+  }, [shown]);
   const action = useCreation<RowMade>(
     async (row, here) => {
       readAgain(row.path);
       if (action.alive.current) onClose();
-      await onMade(row, chosen?.title || stem(row.path), here);
+      await onMade(row, shown?.title || stem(row.path), here);
     },
     (err) => {
       if (err.code === "notes.state_changed" && (err.detail as { what?: string } | undefined)?.what === "row")
         return changed();
       if (err.code === "notes.row_has_values") {
         advance((n) => n + 1);
-        show((err.detail as { values: SeenValue[] }).values);
+        if (shown) display({ ...shown, values: (err.detail as { values: SeenValue[] }).values });
         return;
       }
       if (err.code === "notes.already_row") {
@@ -80,15 +94,14 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total, r
           return;
         }
       }
-      action.tell(failure(err));
+      action.tell(attachmentError(err));
     },
     !!query || !!chosen,
   );
   const { tell } = action;
   const changed = useCallback(() => {
-    selected.current = undefined;
+    display(undefined);
     choose(undefined);
-    show([]);
     setId("");
     tell("노트가 바뀌었습니다. 목록에서 다시 골라 주세요.");
     wait(true);
@@ -124,7 +137,30 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total, r
   useEffect(() => {
     if (missing && !action.locked) changed();
   }, [missing, action.locked, changed]);
+  const { id: databaseId, path: page, fieldsRev } = database;
+  const { requireReview } = action;
+  useEffect(() => {
+    if (!chosen) return;
+    const controller = new AbortController();
+    const { path } = chosen;
+    const database = { id: databaseId, path: page, fieldsRev };
+    void client.call("notes.row_preview", { path, database }, { signal: controller.signal }).then(
+      (note) => {
+        if (controller.signal.aborted) return;
+        if (!note.rev || note.path !== path) return changed();
+        display({ ...note, database });
+        setId(creationId(note.title || stem(path), "row"));
+      },
+      (error) => {
+        if (controller.signal.aborted) return;
+        if (error instanceof RpcError && error.code === "notes.state_changed") requireReview(true);
+        tell(attachmentError(error));
+      },
+    );
+    return () => controller.abort();
+  }, [chosen, client, databaseId, page, fieldsRev, changed, tell, requireReview]);
   const locked =
+    !shown ||
     missing ||
     refreshing ||
     action.needsReview ||
@@ -135,14 +171,11 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total, r
     action.locked ||
     action.offline;
   const submit = () => {
-    if (action.composing.current || !chosen || locked || !validId(id)) return;
-    const { path } = chosen;
+    if (action.composing.current || !shown || locked || !validId(id)) return;
+    const { path, rev } = shown;
     let current = id;
-    const revision = selected.current;
     const send = async () => {
-      const rev = await revision;
-      if (!rev || selected.current !== revision || (await fileRevision(client, path)) !== rev)
-        throw new RpcError("notes.state_changed", { what: "row" });
+      if ((await fileRevision(client, path)) !== rev) throw new RpcError("notes.state_changed", { what: "row" });
       return client.call("notes.row_attach", { path, id: current, database, seen, rev }, requestId());
     };
     void action.run(
@@ -161,8 +194,7 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total, r
       async () => {
         const answer = await lookup(action.client.call("notes.row", { at: { by: "path", path } }));
         if (!answer?.row && !answer?.database && !answer?.problem) {
-          const rev = await revision;
-          if (rev && rev === (await fileRevision(client, path))) return null;
+          if (rev === (await fileRevision(client, path))) return null;
           throw new RpcError("internal");
         }
         if (
@@ -179,10 +211,9 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total, r
   };
   const select = (next?: NoteHit) => {
     if (action.locked) return;
-    choose(next);
-    selected.current = next ? fileRevision(client, next.path) : undefined;
-    setId(next ? creationId(next.title || stem(next.path), "row") : "");
-    show([]);
+    choose(next && { ...next });
+    display(undefined);
+    setId("");
     action.tell("");
   };
   return (
@@ -242,7 +273,11 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total, r
           })}
       </ul>
       {truncated && <p>앞의 50개만 보입니다.</p>}
-      {chosen && <p>{visible(chosen.path)}</p>}
+      {shown && (
+        <p role="status" style={{ overflowWrap: "anywhere" }}>
+          {visible(shown.title)} · {visible(shown.path)} · {shown.rev}
+        </p>
+      )}
       {seen.length > 0 && (
         <div ref={review} key={snapshot} tabIndex={-1} role="group" aria-label="이미 있는 값">
           <p>이 노트에 이미 있는 값입니다. 그대로 행의 값이 됩니다.</p>
@@ -274,7 +309,7 @@ export function AttachNote({ database, onMade, onClose, fields, groups, total, r
         <Button
           aria-disabled={action.busy || action.offline}
           onClick={async () => {
-            if (await action.review(refresh)) show([]);
+            if (await action.review(refresh)) select(chosen);
           }}
         >
           새 정의 확인

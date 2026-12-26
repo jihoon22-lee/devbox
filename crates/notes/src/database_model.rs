@@ -313,13 +313,30 @@ pub struct CreateRow {
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
+pub struct PreviewRow {
+    pub path: String,
+    // None for a revision check without a field preview.
+    pub database: Option<ShownDatabase>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct RowPreview {
+    pub path: String,
+    pub title: String,
+    pub rev: String,
+    pub values: Vec<SeenValue>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
 pub struct AttachRow {
     /// DiskRev.hash of the selected note.
     pub rev: String,
     pub database: ShownDatabase,
     pub path: String,
     pub id: String,
-    /// The values of the note that were shown to the user. Empty at first.
+    /// The values of the note that were shown to the user.
     pub seen: Vec<SeenValue>,
 }
 

@@ -18,6 +18,8 @@ beforeEach(() => {
   added.mockClear();
   wire = new NotesWire();
   wire.docs.write({ root: "vault", path: "old.md" }, "original");
+  const preview = wire.handlers["notes.row_preview"]!;
+  wire.handlers["notes.row_preview"] = async (params) => ({ ...((await preview(params)) as object), title: "점검" });
   wire.handlers[method] = () => made;
   wire.handlers["notes.templates"] = () => ({ items: [], folder: "서식" });
   wire.handlers["search.notes"] = () => ({
@@ -30,7 +32,7 @@ beforeEach(() => {
   });
 });
 afterEach(cleanup);
-async function show(total = 1, multi = false) {
+async function show(total = 1, multi = false, delayed = false) {
   render(
     <RpcProvider client={wire.client}>
       <AttachNote
@@ -61,7 +63,9 @@ async function show(total = 1, multi = false) {
   const old = await screen.findByRole("button", { name: /old.md/ });
   if (total === 1) await waitFor(() => expect(old).toHaveAttribute("aria-disabled", "false"));
   fireEvent.click(old);
-  return screen.getByRole("button", { name: "추가" });
+  const add = screen.getByRole("button", { name: "추가" });
+  if (!delayed && total === 1) await waitFor(() => expect(add).toHaveAttribute("aria-disabled", "false"));
+  return add;
 }
 test("templates and known rows are locked and an empty note is attached once", async () => {
   const add = await show();
@@ -231,7 +235,11 @@ test("reviewing a new definition retains the search but clears old attachment co
   const item = await screen.findByRole("button", { name: /old.md/ });
   await waitFor(() => expect(item).toHaveAttribute("aria-disabled", "false"));
   fireEvent.click(item);
-  const press = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }));
+  const press = async (name: string) => {
+    const button = await screen.findByRole("button", { name });
+    await waitFor(() => expect(button).toHaveAttribute("aria-disabled", "false"));
+    fireEvent.click(button);
+  };
   await press("추가");
   await press("그대로 추가");
   await screen.findByText(/새 정의를 확인한 뒤/);
@@ -331,9 +339,51 @@ test("changing the file while the first ID refusal is delayed revokes consent to
   wire.handlers[method] = () => made;
   await waitFor(() => expect(screen.getByRole("button", { name: /old.md/ })).toHaveAttribute("aria-disabled", "false"));
   fireEvent.click(screen.getByRole("button", { name: /old.md/ }));
+  await waitFor(() => expect(add).toHaveAttribute("aria-disabled", "false"));
   fireEvent.click(add);
   await waitFor(() => expect(added).toHaveBeenCalledOnce());
   const [first, second] = wire.requests(method);
   expect(first?.rev).not.toBe(second?.rev);
   expect(second?.seen).toEqual([]);
+});
+
+test.each([false, true])(
+  "a delayed first read requires new consent with a stale hit, fields present %s",
+  async (hasValues) => {
+    const values = hasValues ? [first] : [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    wire.handlers["notes.row_preview"] = async () => {
+      await held;
+      return { path: made.path, title: "점검", rev: "replacement", values };
+    };
+    const submit = await show(1, false, true);
+    expect(submit).toHaveAttribute("aria-disabled", "true");
+    wire.handlers["search.notes"] = () => new Promise(() => {});
+    act(() => wire.emit("search.changed", { rev: "2" }));
+    wire.docs.write({ root: "vault", path: "old.md" }, "replacement");
+    fireEvent.click(submit);
+    await act(async () => release());
+    expect(wire.requests(method)).toHaveLength(0);
+    expect(screen.getByText(/점검 · old.md · replacement/)).toBeVisible();
+    expect(wire.requests("notes.row_preview")).toEqual([{ path: made.path, database }]);
+    if (hasValues) expect(screen.getByText(/상태 · doing/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: hasValues ? "그대로 추가" : "추가" }));
+    await waitFor(() =>
+      expect(wire.requests(method)).toEqual([{ ...made, database, rev: "replacement", seen: values }]),
+    );
+  },
+);
+
+test("a preview from a different unsaved draft cannot authorize an attachment", async () => {
+  wire.handlers["notes.row_preview"] = () => {
+    throw new RpcError("notes.open_unsaved");
+  };
+  const add = await show(1, false, true);
+  expect(await screen.findByRole("alert")).toHaveTextContent("저장한 뒤 다시");
+  expect(add).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(add);
+  expect(wire.requests(method)).toHaveLength(0);
 });

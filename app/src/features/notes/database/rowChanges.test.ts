@@ -84,10 +84,12 @@ test("one press saves the latest typing, writes once and reads the open note bef
   const waiting = pending<void>();
   const task = changeValue(wire.client, change, () => waiting.promise);
   await changeValue(wire.client, change, refresh);
-  await vi.waitFor(() => expect(wire.requests("documents.read")).toHaveLength(2));
+  await vi.waitFor(() => expect(wire.requests("documents.read")).toHaveLength(1));
   expect(
-    wire.sent.map((m) => m.method).filter((m) => ["documents.save", "notes.row_update", "documents.read"].includes(m)),
-  ).toEqual(["documents.save", "documents.read", "notes.row_update", "documents.read"]);
+    wire.sent
+      .map((m) => m.method)
+      .filter((m) => ["documents.save", "notes.row_preview", "notes.row_update", "documents.read"].includes(m)),
+  ).toEqual(["documents.save", "notes.row_preview", "notes.row_update", "documents.read"]);
   expect(first()?.state).toBe("sending");
   waiting.resolve();
   await task;

@@ -126,6 +126,18 @@ impl NotesService {
             .vault_identity()
             .await
             .map_err(|_| NotesError::OutOfVault)?;
+        self.ensure_vault().await?;
+        // Hold the last available slot through publication and its index update.
+        let mut partial = self.s.update.lock().await;
+        if self
+            .s
+            .index
+            .at_capacity()
+            .await
+            .internal("read note index")?
+        {
+            return Err(NotesError::NoteLimit.into());
+        }
         for n in 1..=MAX_TRIES {
             let (path, text) = candidate(n)?;
             if !vault::valid_note_path(&path) {
@@ -138,7 +150,8 @@ impl NotesService {
                 .await
             {
                 Ok(rev) => {
-                    self.refresh(vec![path.clone()]).await?;
+                    self.refresh_locked(vec![path.clone()], &mut partial)
+                        .await?;
                     return Ok(CreatedNote { path, rev });
                 }
                 Err(Fail::Domain(DocumentsError::Exists)) => continue,

@@ -99,6 +99,10 @@ pub(super) fn register(router: Router<Services>) -> Router<Services> {
             notes_on(&s)?;
             s.notes.row_create(p).await
         })
+        .register::<notes::NotesRowPreview, _, _>(|s, _, p| async move {
+            notes_on(&s)?;
+            s.notes.row_preview(p).await
+        })
         .register::<notes::NotesRowAttach, _, _>(|s, _, p| async move {
             notes_on(&s)?;
             s.notes.row_attach(p).await

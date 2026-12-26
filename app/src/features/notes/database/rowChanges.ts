@@ -534,10 +534,7 @@ export async function repairChange(client: RpcClient, key: string, value: CellVa
 export async function retryChange(client: RpcClient, key: string, reread: Reread): Promise<void> {
   const item = changes()[key];
   if (owners.size || !item || client.state !== "ready" || (item.state !== "refused" && item.state !== "unsure")) return;
-  const { current, text, state, needsRead, ...change } = item;
-  if (current !== undefined) {
-    change.was = current;
-    change.current = current;
-  }
+  const { text, state, needsRead, ...change } = item;
+  if (change.current !== undefined) change.was = change.current;
   await enqueue(client, key, change, reread, needsRead ? "read" : state === "unsure" ? "check" : "retry");
 }

@@ -138,6 +138,7 @@ export function useCreation<T>(
     offline: state !== "ready",
     locked: frozen || busy || unsure,
     needsReview,
+    requireReview,
     review,
     unsure,
     lost,

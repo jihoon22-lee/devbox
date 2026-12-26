@@ -67,6 +67,48 @@ impl NotesService {
         Ok(RowMade { path, id: p.id })
     }
 
+    /// A search result identifies a path only. Title, values and revision come
+    /// from one exact read. A journal cannot stand in for the selected bytes.
+    pub async fn row_preview(&self, p: PreviewRow) -> R<RowPreview> {
+        if !vault::valid_note_path(&p.path) {
+            return Err(NotesError::OutOfVault.into());
+        }
+        let key = self.key(&p.path);
+        let docs = &self.s.docs;
+        let (disk, _) = docs
+            .read_exact_note(&key)
+            .await
+            .map_err(crate::service::docs_fail)?;
+        let rev = disk.rev.ok_or(NotesError::NotFound)?.hash;
+        let text = disk.text.ok_or(NotesError::InvalidInput)?;
+        let values = if let Some(shown) = p.database {
+            if shown.path == p.path || self.template(&p.path) {
+                return Err(NotesError::InvalidInput.into());
+            }
+            let state = docs
+                .exact_note_state(&key)
+                .await
+                .map_err(crate::service::docs_fail)?;
+            if let Some((_, draft)) = state.journal
+                && draft != text
+            {
+                return Err(NotesError::OpenUnsaved.into());
+            }
+            let definition = self.shown_definition(&shown).await?;
+            existing_values(&definition, &read_front(&text))
+        } else {
+            Vec::new()
+        };
+        let (meta, _) = crate::frontmatter::parse(&text);
+        let title = crate::index::title_of(&meta, &p.path);
+        Ok(RowPreview {
+            path: p.path,
+            title,
+            rev,
+            values,
+        })
+    }
+
     pub async fn row_attach(&self, p: AttachRow) -> R<RowMade> {
         if !vault::valid_note_path(&p.path) {
             return Err(NotesError::OutOfVault.into());
@@ -174,7 +216,7 @@ impl Attached<'_> {
         }
         // Before the values are shown: nobody is asked about a note that cannot be one.
         let new = set(text, ROW_KEY, &row_name(&self.definition.id, self.id)).map_err(refused)?;
-        let values = self.values(&front);
+        let values = existing_values(self.definition, &front);
         if values.is_empty() && !self.seen.is_empty() {
             return Err(crate::row_ops::changed(ChangedPart::Row));
         }
@@ -192,25 +234,25 @@ impl Attached<'_> {
                 && row.row.as_deref() == Some(self.id)
         })
     }
+}
 
-    /// What the note has for the properties of the definition, in their order. An empty
-    /// value is none, as in a view.
-    fn values(&self, front: &Front) -> Vec<SeenValue> {
-        let Front::Closed(block) = front else {
-            return Vec::new();
-        };
-        let fields = self.definition.fields.iter();
-        let values = fields.filter_map(|field| {
-            let entry = block.get(&field.key)?;
-            let (cell, _) = typed(field, &StoredValue::of(entry));
-            (cell.value.is_some() || cell.issue.is_some()).then(|| SeenValue {
-                key: field.key.clone(),
-                value: entry.value.clone(),
-                raw: entry.raw.clone(),
-            })
-        });
-        values.collect()
-    }
+/// What the note has for the properties of the definition, in their order. An empty
+/// value is none, as in a view.
+fn existing_values(definition: &Definition, front: &Front) -> Vec<SeenValue> {
+    let Front::Closed(block) = front else {
+        return Vec::new();
+    };
+    let fields = definition.fields.iter();
+    let values = fields.filter_map(|field| {
+        let entry = block.get(&field.key)?;
+        let (cell, _) = typed(field, &StoredValue::of(entry));
+        (cell.value.is_some() || cell.issue.is_some()).then(|| SeenValue {
+            key: field.key.clone(),
+            value: entry.value.clone(),
+            raw: entry.raw.clone(),
+        })
+    });
+    values.collect()
 }
 
 /// How a value is written counts only where it is not read.

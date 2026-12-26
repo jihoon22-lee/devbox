@@ -77,6 +77,7 @@ method!(pub NotesRowUpdate = "notes.row_update", mutation, UpdateRow => RowUpdat
 method!(pub NotesDatabaseUpdate = "notes.database_update", mutation, UpdateDatabase => DatabaseUpdated, NotesError);
 method!(pub NotesDatabaseCreate = "notes.database_create", mutation, CreateDatabase => DatabaseCreated, NotesError);
 method!(pub NotesRowCreate = "notes.row_create", mutation, CreateRow => RowMade, NotesError);
+method!(pub NotesRowPreview = "notes.row_preview", query, PreviewRow => RowPreview, NotesError);
 method!(pub NotesRowAttach = "notes.row_attach", mutation, AttachRow => RowMade, NotesError);
 method!(pub NotesTree = "notes.tree", query, TreeParams => NoteTree, NotesError);
 method!(pub NotesCreate = "notes.create", mutation, CreateNote => CreatedNote, NotesError);
@@ -111,6 +112,7 @@ pub fn export<X: Exporter>(x: &mut X) {
     x.method::<NotesDatabaseUpdate>();
     x.method::<NotesDatabaseCreate>();
     x.method::<NotesRowCreate>();
+    x.method::<NotesRowPreview>();
     x.method::<NotesRowAttach>();
     x.method::<NotesSelectResponseTarget>();
     x.method::<NotesAppendResponse>();
