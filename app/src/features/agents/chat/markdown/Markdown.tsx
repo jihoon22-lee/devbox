@@ -125,7 +125,7 @@ export function Markdown({
   /** The height measured before, held while a long text is read for the first time. */
   height?: number;
 }): ReactNode {
-  const reading = useReading(text, open);
+  const reading = useReading(text, open, keep);
   const place = useContext(ReadingPlace);
   const [initial] = useState(() => {
     if (!open) return;

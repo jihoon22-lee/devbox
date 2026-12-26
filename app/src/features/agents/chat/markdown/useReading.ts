@@ -1,24 +1,35 @@
-import { startTransition, useEffect, useRef, useState } from "react";
+import { startTransition, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { OpenedContext, previousReading, rememberReading } from "../opened";
 import { type Reading, read, readSlowly } from "./read";
 
-/** A closed text longer than this is first read in slices. */
+/** A large unread portion is read in slices, even if the answer is still open. */
 const LONG = 256 * 1024;
 const SLICE = 8;
 
-/** Undefined while a long closed text is read for the first time. The reading lives only as long as the caller. */
-export function useReading(text: string, open: boolean): Reading | undefined {
-  const last = useRef<{ text: string; open: boolean; reading: Reading }>(undefined);
-  const latest = useRef(text);
-  latest.current = text;
-  const [slow, setSlow] = useState<{ reading?: Reading; failed?: { error: unknown } }>({});
+interface Last {
+  reading: Reading;
+  open: boolean;
+}
+
+/** A returning row resumes the most recent parse for the same task and position. */
+export function useReading(text: string, open: boolean, keep: string): Reading | undefined {
+  const opened = useContext(OpenedContext);
+  const last = useRef<Last>(undefined);
+  const [slow, setSlow] = useState<{ done?: Last; failed?: { error: unknown } }>({});
   // Thrown while drawing, where the boundary of the row can catch it.
   if (slow.failed) throw slow.failed.error;
-  const before = last.current?.reading ?? slow.reading;
-  const waiting = !before && !open && text.length > LONG;
+  const cached = !last.current && !slow.done && text.length >= 64 * 1024 ? previousReading(opened, keep) : undefined;
+  const prior = slow.done ?? last.current ?? (cached && { reading: cached, open: true });
+  const before = prior?.reading;
+  const waiting =
+    text.length > LONG && (!before || text.length - before.text.length > LONG || !text.startsWith(before.text));
+  const latest = useRef({ text, open });
+  latest.current = { text, open };
 
   useEffect(() => {
     if (!waiting) return;
-    const steps = readSlowly(latest.current, false);
+    const { text, open } = latest.current;
+    const steps = readSlowly(text, open, before);
     const turn = () => {
       try {
         const until = performance.now() + SLICE;
@@ -27,7 +38,7 @@ export function useReading(text: string, open: boolean): Reading | undefined {
         if (step.done) {
           const reading = step.value;
           // React rests between the chunks while it draws them.
-          startTransition(() => setSlow({ reading }));
+          startTransition(() => setSlow({ done: { reading, open } }));
         } else timer = setTimeout(turn, 0);
       } catch (error) {
         setSlow({ failed: { error } });
@@ -35,11 +46,18 @@ export function useReading(text: string, open: boolean): Reading | undefined {
     };
     let timer = setTimeout(turn, 0);
     return () => clearTimeout(timer);
-  }, [waiting]);
+  }, [waiting, before]);
 
-  if (waiting) return undefined;
-  if (last.current?.text !== text || last.current.open !== open)
-    // What grew in the meantime is read on top of what is done.
-    last.current = { text, open, reading: read(text, open, before) };
-  return last.current.reading;
+  const reading = waiting
+    ? undefined
+    : prior && prior.reading.text === text && prior.open === open
+      ? prior.reading
+      : read(text, open, before);
+  useLayoutEffect(() => {
+    if (!reading) return;
+    last.current = { reading, open };
+    if (slow.done) setSlow({});
+    rememberReading(opened, keep, open && text.length >= 64 * 1024 ? reading : undefined);
+  }, [reading, open, opened, keep, slow.done, text.length]);
+  return reading;
 }
