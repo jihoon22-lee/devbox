@@ -72,6 +72,9 @@ pub(crate) struct Binding {
     pub codex_send: Option<Box<crate::codex_send::PendingSend>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_ready: Option<Box<crate::codex_send::Ready>>,
+    /// A verified change of conversation can outlive the send that heard it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_switch: Option<Box<crate::codex_send::Held>>,
     /// The transcript file agy's hooks named for the task's conversation (see `usage_antigravity`).
     #[serde(default)]
     pub transcript: Option<PathBuf>,
@@ -124,6 +127,7 @@ impl Binding {
             handled_turns: None,
             codex_send: None,
             codex_ready: None,
+            codex_switch: None,
             transcript: None,
             claude_transcript: None,
             unconfirmed_session: false,
@@ -380,6 +384,7 @@ fn read(
     current.handled_turns = None;
     current.codex_send = None;
     current.codex_ready = None;
+    current.codex_switch = None;
     current.rollout_stamp = None;
     if need == Need::Session {
         return Ok(Some(current));

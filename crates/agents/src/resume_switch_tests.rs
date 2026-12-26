@@ -225,3 +225,82 @@ fn confirmed_exit_switch_rechecks_the_turn_and_changes_no_completion() {
         },
     );
 }
+
+#[test]
+fn a_quick_followup_retires_completion_but_not_the_switch_after_restart() {
+    with_fake_tmux(
+        "resume_switch_tests::a_quick_followup_retires_completion_but_not_the_switch_after_restart",
+        || async {
+            let mut f = switched(true, false).await;
+            let mut task = f.svc.get("a").await.expect("running");
+            let mut binding = f.svc.launch_binding("a").await.expect("held");
+            assert!(binding.unproven_end(&task));
+            let before = f
+                .svc
+                .codex_before_send(&task, &binding, Default::default())
+                .await;
+            binding.codex_send = Some(before.reserve("quick".into()));
+            task.follow_ups.push(FollowUp {
+                at_ms: now_ms(),
+                text: "quick follow-up".into(),
+                instruction_id: Some("quick".into()),
+                delivery: Some(InstructionDelivery::Delivered),
+            });
+            binding.settle_codex_send(
+                &mut task,
+                "quick",
+                Some(InstructionDelivery::Delivered),
+                true,
+                now_ms(),
+            );
+            assert!(!binding.quiet_end(&mut task));
+            assert_eq!(task.state, AgentState::Running);
+            f.svc
+                .db
+                .write(move |tx| {
+                    store::put_binding(tx, "a", &binding)?;
+                    store::put(tx, &task)
+                })
+                .await
+                .expect("second send");
+            // Interrupted before another completion or quiet check.
+            exit_tool(&f, "first").await;
+            let profiles = f.svc.profiles.clone();
+            f.svc = Fixture::service(f.svc.paths.clone());
+            Arc::get_mut(&mut f.svc).expect("service").profiles = profiles;
+            assert!(matches!(
+                f.svc.resume("a").await,
+                Err(Fail::Domain(AgentsError::SessionMetadata {
+                    diagnostic: Diagnostic::Ambiguous
+                }))
+            ));
+            assert!(resume_files(&f).is_empty());
+            let plan = f
+                .svc
+                .terminal_plan(GetAgent { id: "a".into() })
+                .await
+                .expect("ask");
+            assert!(plan.needs_confirmation);
+            assert_eq!(plan.session.as_deref(), Some("second"));
+            let resumed = f
+                .svc
+                .resume_confirmed("a", Some(plan.plan))
+                .await
+                .expect("choice");
+            assert_eq!(resumed.session_id.as_deref(), Some("second"));
+            assert!(
+                f.svc
+                    .launch_binding("a")
+                    .await
+                    .expect("new launch")
+                    .pending_switch()
+                    .is_none()
+            );
+            f.svc
+                .terminal
+                .close_internal(resumed.terminal_id.as_deref().expect("terminal"))
+                .await
+                .expect("close fake");
+        },
+    );
+}

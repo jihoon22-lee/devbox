@@ -121,7 +121,7 @@ pub(crate) struct PendingSend {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Held {
+pub(crate) struct Held {
     thread: String,
     turn: String,
     started_ms: Option<i64>,
@@ -140,6 +140,10 @@ struct Held {
 }
 
 impl Held {
+    fn conflicts_with(&self, thread: Option<&str>) -> bool {
+        self.from_launch && thread.is_some_and(|t| t != self.thread)
+    }
+
     fn verified(
         seen: Binding,
         candidate: CodexCompletionCandidate,
@@ -332,6 +336,11 @@ impl Binding {
             );
             let marked = side == Some(Side::Unknown)
                 && boundary.is_some_and(|r| r.keep_end(report.clone(), now_ms));
+            if marked && report.conflicts_with(self.thread_id.as_deref()) {
+                let mut switch = report.clone();
+                switch.message = None;
+                self.codex_switch = Some(Box::new(switch));
+            }
             if let Some(p) = pending {
                 if p.held.is_some() {
                     return marked.then_some(false);
@@ -370,6 +379,14 @@ impl Binding {
         let mut pending = self.codex_send.take_if(|p| p.instruction == instruction)?;
         if delivery.is_some() {
             if let Some(ready) = pending.ready.take() {
+                // Older bindings have the evidence only on the retiring boundary.
+                if self.codex_switch.is_none() {
+                    self.codex_switch = self
+                        .codex_ready
+                        .take()
+                        .and_then(|r| r.ended)
+                        .filter(|h| h.conflicts_with(self.thread_id.as_deref()));
+                }
                 self.codex_ready = Some(ready);
             }
             pending.retire(self);
@@ -421,6 +438,7 @@ impl Binding {
             now,
         );
         if from_launch {
+            self.codex_switch = None;
             self.record_switch(task, previous);
         }
     }
@@ -432,11 +450,8 @@ impl Binding {
             .into_iter()
             .chain(self.codex_ready.as_deref())
             .filter_map(|r| r.ended.as_deref())
-            .find(|h| {
-                h.from_launch
-                    && self.launch_id.is_some()
-                    && self.thread_id.as_ref().is_some_and(|t| t != &h.thread)
-            })?;
+            .chain(self.codex_switch.as_deref())
+            .find(|h| self.launch_id.is_some() && h.conflicts_with(self.thread_id.as_deref()))?;
         let mut candidate = self.clone();
         end.clone().bind(&mut candidate);
         Some(candidate)
