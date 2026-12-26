@@ -1,7 +1,7 @@
 import type { LanguageSupport } from "@codemirror/language";
 import { Compartment, EditorState, type Extension, type StateEffect, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import type { DocKey } from "../../rpc/gen/rpc";
 import { codeColors } from "../../ui/code/theme";
 import { whenQuiet } from "./composition";
@@ -54,6 +54,7 @@ export interface EditorHostProps {
 }
 
 const extraSlot = new Compartment();
+const none: Extension = [];
 export const EDITABLE: ReadonlySet<DocState> = new Set<DocState>(["Clean", "Dirty", "Saving", "Conflict", "Orphaned"]);
 
 /**
@@ -68,7 +69,7 @@ export function EditorHost({
   readOnly = false,
   onSave,
   ariaLabel = "문서 편집기",
-  extensions,
+  extensions = none,
   onView,
   layer,
   place,
@@ -95,7 +96,8 @@ export function EditorHost({
   const closing = useDocuments((s) => !!(id && s.closingDocs[id]));
   const locked = readOnly || windowClosing || closing || !state || !EDITABLE.has(state);
 
-  const lockedNow = useRef(locked);
+  const access = useMemo(() => editing(locked, ariaLabel), [locked, ariaLabel]);
+  const accessNow = useRef(access);
 
   useLayoutEffect(() => {
     save.current = onSave;
@@ -103,8 +105,8 @@ export function EditorHost({
     first.current = start;
     wantedLayer.current = layer;
     tellFailed.current = onLayerFailed;
-    lockedNow.current = locked;
-  }, [onSave, extensions, start, layer, onLayerFailed, locked]);
+    accessNow.current = access;
+  }, [onSave, extensions, start, layer, onLayerFailed, access]);
 
   const reportFailure = useCallback((error: unknown) => {
     const shown = active.current;
@@ -204,10 +206,7 @@ export function EditorHost({
     );
     // A kept state has no layer and the other slots as it left with them: all are matched before it is shown.
     next = next.update({
-      effects: [
-        extraSlot.reconfigure(extra.current ?? []),
-        editingSlot.reconfigure(editing(lockedNow.current, ariaLabel)),
-      ],
+      effects: [extraSlot.reconfigure(extra.current), editingSlot.reconfigure(accessNow.current)],
     }).state;
     try {
       next = withLayer(next, failedLayers.has(doc.id) ? undefined : wantedLayer.current);
@@ -217,6 +216,8 @@ export function EditorHost({
       reportFailure(error);
     }
     setStateSafely(current, next, reportFailure);
+    // The matching slots below need no dispatch on return, so publish the installed state here.
+    cacheEditor(doc.id, current.state);
     const scroll = editorScrolls.get(doc.id);
     restoring.current = !!scroll;
     if (scroll) {
@@ -253,7 +254,7 @@ export function EditorHost({
   useLayoutEffect(() => {
     const current = view.current;
     if (!current || !loaded || !id || active.current !== id) return;
-    current.dispatch({ effects: extraSlot.reconfigure(extensions ?? []) });
+    if (extraSlot.get(current.state) !== extensions) current.dispatch({ effects: extraSlot.reconfigure(extensions) });
     onView?.(current);
     return () => onView?.(null);
   }, [id, loaded, extensions, onView]);
@@ -263,8 +264,8 @@ export function EditorHost({
     if (!current || !loaded || !id || active.current !== id) return;
     // The lock breaks off a composition, so what waits for its end goes in first.
     if (locked) flushOutside(current);
-    current.dispatch({ effects: editingSlot.reconfigure(editing(locked, ariaLabel)) });
-  }, [id, loaded, locked, ariaLabel]);
+    if (editingSlot.get(current.state) !== access) current.dispatch({ effects: editingSlot.reconfigure(access) });
+  }, [id, loaded, locked, access]);
 
   useLayoutEffect(() => {
     const target = id;
@@ -273,9 +274,12 @@ export function EditorHost({
     void (languageSupport?.() ?? languageFor(language)).then(
       (support) => {
         if (cancelled) return;
-        const spec = { effects: languageSlot.reconfigure(support ?? []) };
-        if (active.current === target) view.current?.dispatch(spec);
-        else {
+        const wanted = support ?? none;
+        const spec = { effects: languageSlot.reconfigure(wanted) };
+        if (active.current === target) {
+          const editor = view.current;
+          if (editor && languageSlot.get(editor.state) !== wanted) editor.dispatch(spec);
+        } else {
           const stored = states.current.get(target);
           if (stored) states.current.set(target, stored.update(spec).state);
         }

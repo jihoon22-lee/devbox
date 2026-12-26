@@ -74,6 +74,33 @@ const undo = (content: HTMLElement) =>
     fireEvent.keyDown(content, { key: "z", code: "KeyZ", keyCode: 90, ctrlKey: true });
   });
 
+test("a returning editor does not dispatch the extensions, lock and language already installed", async () => {
+  const support = await noteLanguage();
+  const extension = EditorView.contentAttributes.of({ "data-current": "yes" });
+  const note = (readOnly = false) => (
+    <EditorHost
+      docKey={a}
+      languageSupport={noteLanguage}
+      extensions={extension}
+      layer={editLayer}
+      readOnly={readOnly}
+    />
+  );
+  const first = render(note());
+  await vi.waitFor(() => expect(editor().view.state.facet(language)).toBe(support.language));
+  first.unmount();
+  const updates = vi.spyOn(EditorView.prototype, "update");
+  const shown = render(note());
+  await act(async () => {});
+  expect(editor().content).toHaveAttribute("data-current", "yes");
+  const repeated = updates.mock.calls.flatMap(([changes]) => changes).filter((tr) => tr.reconfigured);
+  expect(repeated.length).toBe(0);
+  shown.rerender(note(true));
+  expect(editor().view.state.readOnly).toBe(true);
+  shown.rerender(note());
+  expect(editor().view.state.readOnly).toBe(false);
+});
+
 test("each document keeps its own undo history across switches (AU-K1)", () => {
   const rendered = render(<EditorHost docKey={a} />);
   const first = editor();
