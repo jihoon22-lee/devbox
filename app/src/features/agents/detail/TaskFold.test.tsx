@@ -46,3 +46,12 @@ test("a focus that leaves what is still drawn is left alone", () => {
   fireEvent.focusOut(button("더 보기"), { relatedTarget: button("제목 고치기") });
   expect(button("작업 정보")).not.toHaveFocus();
 });
+
+test("task notices share one scroll region above the conversation", () => {
+  render(<Screen />);
+  const region = screen.getByRole("region", { name: "작업 정보와 알림" });
+  expect(button("작업 정보")).toHaveAttribute("aria-controls", region.id);
+  expect(region).toContainElement(button("더 보기"));
+  fireEvent.click(button("작업 정보"));
+  expect(region).toHaveAttribute("data-open");
+});
