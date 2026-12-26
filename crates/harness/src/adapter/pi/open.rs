@@ -29,14 +29,68 @@ const MAX_RECORD: usize = 1024;
 
 const LOCAL: &str = "Pi의 대화 파일이 작업 폴더 밖에 있는지 확인할 수 없어 열지 않았습니다. 대화 파일의 저장 폴더를 작업 폴더 밖으로 바꾸세요.";
 
+pub(super) fn default_home(place: &crate::adapter::Place<'_>) -> Option<std::path::PathBuf> {
+    let home = place.home.canonicalize().ok()?;
+    if home != place.home || !home.starts_with(place.folder) {
+        return None;
+    }
+    let line = crate::profile::invocation(place.command, Some(place.home))?;
+    if line
+        .assignments
+        .iter()
+        .any(|k| k == "HOME" || k == "PI_CODING_AGENT_DIR" || k == "PI_SESSION_DIR")
+        || ["PI_CODING_AGENT_DIR", "PI_SESSION_DIR"]
+            .iter()
+            .any(|k| (place.var)(k).is_some())
+        || line
+            .words
+            .iter()
+            .any(|w| w.split('=').next() == Some("--session-dir"))
+    {
+        return None;
+    }
+    Some(home)
+}
+
+/// A session may not exist until the first message. Every component that
+/// does exist, from the real home on down, must belong to this user.
+fn ordinary(home: &std::path::Path, path: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let root = home.join(".pi/agent/sessions");
+    if !path.starts_with(&root)
+        || path == root
+        || path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+    {
+        return false;
+    }
+    path.ancestors()
+        .take_while(|p| p.starts_with(home))
+        .all(|p| match p.symlink_metadata() {
+            Ok(meta) => {
+                meta.uid() == crate::client::own_uid()
+                    && if p == path {
+                        meta.is_file()
+                    } else {
+                        meta.is_dir()
+                    }
+            }
+            Err(err) => p != home && err.kind() == std::io::ErrorKind::NotFound,
+        })
+}
+
 fn safe(open: &Open, file: &std::path::Path) -> bool {
     if open.trust == FolderSettings::Use {
         return true;
     }
     let path = open.folder.join(file);
-    !path.starts_with(&open.folder)
-        && crate::adapter::rpc::folder::destination(&path)
-            .is_ok_and(|real| !real.starts_with(&open.folder))
+    open.pi_home
+        .as_deref()
+        .is_some_and(|home| ordinary(home, &path))
+        || !path.starts_with(&open.folder)
+            && crate::adapter::rpc::folder::destination(&path)
+                .is_ok_and(|real| !real.starts_with(&open.folder))
 }
 
 pub(super) fn refusal(open: &Open) -> Option<&'static str> {

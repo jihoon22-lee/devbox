@@ -26,6 +26,7 @@ pub(super) fn open(folder: &Path) -> Open {
         client: "0.0.0".into(),
         program: String::new(),
         unsure: false,
+        pi_home: None,
     }
 }
 

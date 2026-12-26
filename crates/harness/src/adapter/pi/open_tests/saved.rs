@@ -202,3 +202,45 @@ fn review_a_redirected_session_is_not_given_back_to_pi() {
     assert!(crate::adapter::pi::refused_resume(&given).is_some());
     assert!(!Pi.arguments(&given).iter().any(|arg| arg == file));
 }
+
+#[test]
+fn look_default_storage_in_the_real_home_allows_start_and_resume() {
+    let temp = tempfile::tempdir().expect("home");
+    let home = temp.path().canonicalize().expect("real");
+    let sessions = home.join(".pi/agent/sessions");
+    std::fs::create_dir_all(&sessions).expect("sessions");
+    let path = sessions.join("ordinary.jsonl");
+    let file = path.to_str().expect("UTF-8");
+    let place = Place {
+        folder: &home,
+        home: &home,
+        command: "pi",
+        var: &|_| None,
+    };
+    let mut given = open();
+    given.folder = home.clone();
+    Pi.recall(&mut given, &place).expect("recall");
+    let first = Drive::new(given.clone()).told(state(FRESH, file, 0));
+    assert!(
+        matches!(first.events.first(), Some(Event::Opened { .. })),
+        "{first:?}"
+    );
+    std::fs::write(&path, "").expect("stored");
+    stored(&mut given, file, home.to_str().expect("UTF-8"), true);
+    Pi.recall(&mut given, &place).expect("recall");
+    assert!(crate::adapter::pi::refused_resume(&given).is_none());
+    assert!(Pi.arguments(&given).iter().any(|arg| arg == file));
+    let again = Drive::new(given.clone()).told(state(STORED, file, 1));
+    assert!(matches!(again.events.first(), Some(Event::Opened { .. })));
+    let linked = sessions.join("linked.jsonl");
+    std::os::unix::fs::symlink(&path, &linked).expect("own link");
+    let redirected =
+        Drive::new(given.clone()).told(state(STORED, linked.to_str().expect("path"), 1));
+    assert!(matches!(failed(&redirected), OpenFailure::Tool { .. }));
+    let moved = Place {
+        command: "PI_CODING_AGENT_DIR=.pi/agent pi",
+        ..place
+    };
+    Pi.recall(&mut given, &moved).expect("recall");
+    assert!(crate::adapter::pi::refused_resume(&given).is_some());
+}

@@ -282,6 +282,7 @@ pub(super) fn replay(name: &str, play: &Play<'_>) -> Replay {
         client: "0.0.0".into(),
         program: String::new(),
         unsure: false,
+        pi_home: None,
     };
     let ahead = lines
         .iter()

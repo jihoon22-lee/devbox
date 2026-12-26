@@ -257,6 +257,9 @@ pub struct Open {
     pub program: String,
     /// The command holds words that may change the mode. Only from [`Tool::recall`].
     pub unsure: bool,
+    /// Real home only for Pi's default storage when the work folder contains it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pi_home: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

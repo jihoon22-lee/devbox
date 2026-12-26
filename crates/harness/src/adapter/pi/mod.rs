@@ -115,7 +115,8 @@ impl Tool for Pi {
 
     /// Pi's record has no id of our instructions, so none can be found, and what is left here
     /// would be taken as found.
-    fn recall(&self, open: &mut Open, _place: &Place<'_>) -> io::Result<()> {
+    fn recall(&self, open: &mut Open, place: &Place<'_>) -> io::Result<()> {
+        open.pi_home = open::default_home(place);
         open.unsettled.clear();
         Ok(())
     }

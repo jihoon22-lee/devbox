@@ -136,6 +136,7 @@ impl Live {
             ignored: Vec::new(),
             program: String::new(),
             unsure: false,
+            pi_home: None,
             client: "0.0.0".into(),
         };
         let mut process = Process::new("python3");

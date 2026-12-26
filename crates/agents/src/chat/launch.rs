@@ -79,6 +79,7 @@ pub(super) fn open_of(chat: &ChatRow, unsettled: Vec<String>, ignored: Vec<Strin
         // `Tool::recall` writes these.
         program: String::new(),
         unsure: false,
+        pi_home: None,
     }
 }
 
