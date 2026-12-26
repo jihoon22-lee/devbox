@@ -2,12 +2,15 @@
 from collections import Counter
 import json
 import os
+import sqlite3
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import conversation_box as boxes
 import conversation_use as use
+from conversation_fixtures import ScriptedClaude, ScriptedDelegation
 
 
 class Checks(unittest.TestCase):
@@ -72,7 +75,7 @@ class Checks(unittest.TestCase):
                 self.assertFalse(self.box.rpc.called)
                 self.assertFalse(chat.failed)
 
-    def delegated(self, starts, uncertain=False, failure=False):
+    def delegated(self, starts, uncertain=False, failure=False, queued=False):
         chat = self.chat
         chat.number, chat.task = 4, 'parent'
         off = False
@@ -83,7 +86,6 @@ class Checks(unittest.TestCase):
         chat.open = Mock()
         chat.verify = Mock()
         chat.snapshot = Mock(return_value=dict(generation=2, turn=None, sending=None, pending=[], queue=dict(items=[])))
-        chat.items = Mock(side_effect=[[], [dict(kind='user'), dict(kind='answer', text='5')]])
         def rpc(method, **kw):
             nonlocal off
             events.append(method)
@@ -94,7 +96,9 @@ class Checks(unittest.TestCase):
                     raise AssertionError('not prepaid')
                 if failure:
                     raise RuntimeError('private')
-                return dict(state='accepted')
+                return dict(id='i', state='accepted')
+            if method == 'timeline':
+                return timeline(USER, answer('5')) if chat.expected else timeline()
             if method == 'set_delegation':
                 if off or kw['enabled'] or kw['generation'] != 2 or kw['version'] != 1:
                     raise AssertionError('wrong switch')
@@ -112,10 +116,24 @@ class Checks(unittest.TestCase):
             raise AssertionError('unexpected RPC')
         self.box.rpc.side_effect = rpc
         self.box.stored.return_value = ('private', 1, 1)
+        if queued:
+            rows[0]['state'] = 'preparing'
+            def stored(task):
+                if events.count('children') < 3:
+                    return None, 0, 1
+                if events.count('children') >= 4:
+                    rows[0]['state'] = 'finished'
+                return 'private', 1, 1
+            self.box.stored.side_effect = stored
+            self.box.dispatched.side_effect = [False, True]
         row = chat.step(4)
-        self.assertTrue(off, events)
-        self.assertEqual(events.count('set_delegation'), 1)
+        self.assertEqual((off, events.count('set_delegation')), (not failure, int(not failure)))
         return row, events
+
+    def test_parent_finished_before_child_dispatch(self):
+        row, events = self.delegated(1, queued=True)
+        self.assertEqual(row['verdict'], 'PASS')
+        self.assertEqual(events[:events.index('set_delegation')].count('children'), 4)
 
     def test_switch_off_and_refund(self):
         row, events = self.delegated(1)
@@ -126,18 +144,18 @@ class Checks(unittest.TestCase):
     def test_second_child_bound_while_switching_off_is_counted(self):
         row, _ = self.delegated(2)
         self.assertEqual((row['verdict'], row['reason'], row['childrenStarted']), ('FAIL', 'child-count', 2))
-        self.assertEqual(row['counts'], {'claude': 1, 'codex': 2})
+        self.assertEqual(row['counts'], {'claude': 1, 'codex': 3})
 
     def test_no_refund_without_proof(self):
         row, _ = self.delegated(1, uncertain=True)
         self.assertEqual(row['verdict'], 'FAIL')
         self.assertEqual(row['counts'], {'claude': 1, 'codex': 3})
 
-    def test_failed_submit_is_charged_but_confirmed_unused_children_are_returned(self):
+    def test_failed_submit_keeps_all_reservations(self):
         row, _ = self.delegated(0, failure=True)
         self.assertEqual(row['verdict'], 'FAIL')
-        self.assertEqual(row['counts'], {'claude': 1})
-        self.assertEqual(row['childrenStarted'], 0)
+        self.assertEqual(row['counts'], {'claude': 1, 'codex': 3})
+        self.assertIsNone(row['childrenStarted'])
 
     def test_one_eight_and_both_tens_have_room_for_the_terminal(self):
         for profile in ('codex', 'claude', 'opencode'):
@@ -151,10 +169,11 @@ class Checks(unittest.TestCase):
             journey.snapshot = Mock(return_value={'generation': 2})
             item = dict(task='one', state='finished', profile=child, answer='5',
                         folder=str(journey.work.with_name('child')))
+            disabled = dict(children=[item], used=1, enabled=False)
             self.box.rpc.side_effect = [
-                dict(enabled=True, limit=3, used=0, version=1), dict(children=[item]),
-                dict(enabled=False), dict(children=[item], used=1, enabled=False),
-                dict(children=[item]), dict(delegatedBy='parent'), dict(state='closed'),
+                timeline(), dict(enabled=True, limit=3, used=0, version=1), dict(children=[item], used=1),
+                dict(enabled=False), disabled, timeline(USER, answer('5')), disabled, timeline(USER, answer('5')),
+                dict(delegatedBy='parent'), dict(state='closed'),
             ]
             self.box.stored.return_value = ('test', 1, 1)
             def submit(action, prompt, watch):
@@ -211,10 +230,10 @@ class Checks(unittest.TestCase):
 
     def test_foreign_unit_and_replaced_folder_are_preserved(self):
         box = use.Box(self.root / 'test-12345678')
-        with patch.object(use, 'units', return_value=['foreign']), self.assertRaisesRegex(use.Stop, 'running'):
+        with patch.object(boxes, 'units', return_value=['foreign']), self.assertRaisesRegex(use.Stop, 'running'):
             box.prepare()
         self.assertFalse(box.root.exists())
-        with patch.object(use, 'units', return_value=[]):
+        with patch.object(boxes, 'units', return_value=[]):
             box.prepare()
             box.root.rename(self.root / 'moved')
             box.root.mkdir()
@@ -229,7 +248,7 @@ class Checks(unittest.TestCase):
             chat.reserve('first')
             raise KeyboardInterrupt
         box.sha = 'c' * 40
-        with patch.object(use, 'new_box', return_value=box), patch.object(use, 'units', return_value=[]), \
+        with patch.object(use, 'new_box', return_value=box), patch.object(boxes, 'units', return_value=[]), \
                 patch.object(box, 'start'), patch.object(use.Journey, 'first', abort), \
                 patch('builtins.input', return_value='pi 1'), patch('builtins.print', wraps=print), \
                 patch('sys.stdout'):
@@ -248,12 +267,14 @@ class Checks(unittest.TestCase):
         task = dict(workdir=str(chat.work), mode='cli', sessionId=chat.cid, state='idle', followUps=[],
                     id=chat.task, profile='claude', toolExited=False)
         plan = dict(used=True, rightsKnown=True, rights=[], chosenPermission='plan', currentPermission='plan',
-                    generation=1, plan='private')
+                    folderSettings='allow', carriedPermission='plan', generation=1, plan='private')
         def answer(method, **params):
+            if method == 'timeline':
+                return timeline()
             if method == 'terminal_plan':
                 return plan
             if method == 'to_terminal':
-                return dict(task=task, withdrawn=[])
+                return dict(task=task, withdrawn=[], carriedPermission='plan')
             if method == 'get':
                 return task
             self.fail('unexpected call')
@@ -267,19 +288,19 @@ class Checks(unittest.TestCase):
     def test_only_own_task_scopes_and_matching_process_start(self):
         box = use.Box(self.root / 'test-12345678')
         name = f'devbox-{box.name}-agent-task-1.scope'
-        with patch.object(use, 'units', return_value=[name, name + '.other', name.replace('task', 'different')]):
+        with patch.object(boxes, 'units', return_value=[name, name + '.other', name.replace('task', 'different')]):
             self.assertEqual(box.scopes('task'), [name])
         process = Mock(pid=1234)
         process.poll.return_value = None
         box.children.append((process, 'original'))
-        with patch.object(use, 'units', return_value=[]), patch.object(use, 'process_start', return_value='reused'), \
+        with patch.object(boxes, 'units', return_value=[]), patch.object(boxes, 'process_start', return_value='reused'), \
                 self.assertRaisesRegex(use.Stop, 'cleanup'):
             box.stop()
         process.terminate.assert_not_called()
         process.kill.assert_not_called()
 
     def test_protect_other_resources(self):
-        with patch.object(use, 'units', return_value=[]):
+        with patch.object(boxes, 'units', return_value=[]):
             box = use.Box(self.root / 'test-12345678')
             box.prepare()
             work = use.Journey(box, 'claude', Counter()).work
@@ -296,198 +317,284 @@ class Checks(unittest.TestCase):
             self.assertTrue(other.exists())
             self.assertFalse(box.root.exists())
 
-
-@unittest.skipUnless(os.environ.get('CONVERSATION_TEST_BIN'), 'local fixture daemon not built')
-class ScriptedClaude(unittest.TestCase):
-    def test_fake_login_then_synthetic_turn(self):
-        box = use.Box(Path(tempfile.gettempdir()) / use.new_box().name)
-        with patch.object(use, 'units', return_value=[]), patch.object(box, 'scopes', side_effect=lambda task:
-                [] if box.rpc('get', id=task)['state'] == 'closed' else ['fake']):
-            try:
-                box.prepare()
-                home = box.root / 'fake'
-                home.mkdir()
-                # Private home and an absolute profile. No search for a personal installation.
-                fake = use.REPO / 'crates/harness/fixtures/claude/fake-claude.py'
-                script = home / 'claude'
-                script.write_text(f'#!/bin/sh\nexport CLAUDE_CONFIG_DIR={home}\nexec /usr/bin/python3 -B "{fake}" "$@"\n')
-                script.chmod(0o700)
-                config = box.root / 'config/devbox/config.toml'
-                with config.open('a') as f:
-                    print(f'[[agents.profiles]]\nid="claude"\nlabel="Fake"\nhooks="claude"\ncommand="{script}"', file=f)
-                box.env = {k: v for k, v in box.env.items() if k.startswith('XDG_') or k == 'DEVBOX_INSTANCE'}
-                box.env.update(HOME=str(home), CLAUDE_CONFIG_DIR=str(home), PATH=f'{home}:/usr/bin:/bin', DEVBOX_NO_SCOPE='1',
-                               DEVBOX_TEST_OWNER=str(os.getpid()), SHELL='/bin/bash', LANG='C.UTF-8')
-                box.start(Path(os.environ['CONVERSATION_TEST_BIN']).resolve())
-                setup = home / 'fake.json'
-                setup.write_text('{"signedIn":false}')
-                stopped = use.Journey(box, 'claude', Counter()).step(1)
-                self.assertEqual(stopped['reason'], 'login', stopped)
-                setup.write_text('{}')
-                chat = use.Journey(box, 'claude', Counter())
-                first = chat.step(1)
-                self.assertEqual(first['verdict'], 'PASS', first)
-                self.assertEqual(first['counts'], {'claude': 1})
-                for value in (chat.cid, chat.task, chat.marker, str(home), '표식'):
-                    self.assertNotIn(value, json.dumps(first, ensure_ascii=False))
-                self.assertTrue((home / 'fake-received.jsonl').exists())
-                # The fake echoes each prompt. Supply its answer where the user of a real
-                # tool would ask it for the colour, leaving the attachment and RPC intact.
-                send = chat.send
-                def echo(action, text, images=None):
-                    self.assertEqual(len(images), 1)
-                    return send(action, f'red {chat.marker}', images)
-                with patch.object(chat, 'send', side_effect=echo):
-                    picture = chat.step(2)
-                self.assertEqual(picture['verdict'], 'PASS', picture)
-                before = chat.task
-                resumed = chat.step(3)
-                # The fake provides no earlier answers and echoes the marker-free
-                # recall question. An old answer in the original DB cannot pass it.
-                self.assertEqual(resumed['reason'], 'marker', resumed)
-                self.assertEqual(resumed['counts'], {'claude': 1})
-                self.assertNotEqual(chat.task, before)
-                self.assertEqual(box.stored(before), (chat.cid, 2, 2))
-                self.assertEqual(box.stored(chat.task), (chat.cid, 1, 1))
-                box.rpc('close', id=chat.task, stopRunning=False)
-            finally:
-                box.finish()
+def timeline(*items):
+    return dict(more=False, items=[dict(turn='t', open=False, body=body) for body in items])
 
 
-# Substitute just the decisions of the two fake models. The injected server,
-# agent hosts, both adapters and the switch all belong to the fixture daemon.
-FAKE_PARENT = """
-import json, os, runpy, sys
-from pathlib import Path
-fixture = Path(sys.argv.pop(1))
-sys.path.insert(0, str(fixture.parent))
-import fake_words
-from fake_words import asker
-play = fake_words.Words.play
-
-def delegate(self, turn, text):
-    if not text.startswith('등록한 대상'):
-        return play(self, turn, text)
-    def call(name, data):
-        work = asker.Work(self.asker, 'call', name + ' ' + json.dumps(data))
-        assert work.done.wait(30)
-        return work.text.removeprefix('결과: ')
-    targets = json.loads(call('list_targets', {}))['targets']
-    body = {'target': targets[0]['target'], 'instruction': '둘 더하기 셋의 답만 말하세요.'}
-    first = call('start_child', body)
-    second = call('start_child', body) if os.getenv('DOUBLE') else ''
-    Path(self.home, 'calls.json').write_text(json.dumps([first, second]))
-    # Keep the parent turn open until the RPC has actually switched delegation off.
-    import time
-    for _ in range(1000):
-        if Path(self.home, 'off').exists():
-            return self.answer(turn, '5')
-        time.sleep(.01)
-    self.answer(turn, 'timeout')
-
-fake_words.Words.play = delegate
-runpy.run_path(str(fixture), run_name='__main__')
-"""
-
-FAKE_CHILD = """
-import runpy, sys
-from pathlib import Path
-fixture = Path(sys.argv.pop(1))
-sys.path.insert(0, str(fixture.parent))
-import codex_words
-
-def answer(self, turn, params):
-    self.said(turn, params)
-    self.answer(turn, '5')
-    return 'completed'
-
-codex_words.Words.act = answer
-runpy.run_path(str(fixture), run_name='__main__')
-"""
+def answer(text, **kwargs):
+    return dict(kind='answer', text=text, **kwargs)
 
 
-@unittest.skipUnless(os.environ.get('CONVERSATION_TEST_BIN'), 'local fixture daemon not built')
-class ScriptedDelegation(unittest.TestCase):
-    def fixture(self, double):
-        box = use.Box(Path(tempfile.gettempdir()) / use.new_box().name)
-        self.addCleanup(box.finish)
-        box.prepare()
-        home = box.root / 'fixture'
-        home.mkdir()
-        for name, body in [('claude', FAKE_PARENT), ('codex', FAKE_CHILD)]:
-            fake = use.REPO / f'crates/harness/fixtures/{name}/fake-{name}.py'
-            program = home / name
-            launcher = program.with_suffix('.py')
-            launcher.write_text(body)
-            program.write_text(f'#!/bin/sh\nexec /usr/bin/python3 -B "{launcher}" "{fake}" "$@"\n')
-            program.chmod(0o700)
-            with (box.root / 'config/devbox/config.toml').open('a') as f:
-                print(f'[[agents.profiles]]\nid="{name}"\nlabel="Fake"\nhooks="{name}"\ncommand="{program}"', file=f)
-        settings = home / 'settings'
-        settings.mkdir()
-        (settings / 'fake.json').write_text('{"words":true}')
-        codex = home / 'child'
-        codex.mkdir()
-        ready = home / 'ready'
-        box.env = {k: v for k, v in box.env.items() if k.startswith('XDG_') or k == 'DEVBOX_INSTANCE'}
-        box.env.update(HOME=str(home), CLAUDE_CONFIG_DIR=str(settings), CODEX_HOME=str(codex),
-                       PATH=f'{home}:/usr/bin:/bin', DEVBOX_NO_SCOPE='1', DEVBOX_TEST_OWNER=str(os.getpid()),
-                       DEVBOX_FAKE_TURN_READY=str(ready), DOUBLE='1' if double else '', SHELL='/bin/bash', LANG='C.UTF-8')
-        box.start(Path(os.environ['CONVERSATION_TEST_BIN']).resolve())
-        rpc = box.rpc
-        events = []
-        def observe(method, **params):
-            events.append(method)
-            reply = rpc(method, **params)
-            if method == 'set_delegation' and not reply['enabled']:
-                (settings / 'off').touch()
-            if method == 'conversation' and reply['turn'] and 'delegation' in events:
-                ready.touch()
-            return reply
-        box.rpc = observe
-        box.scopes = lambda task: [] if rpc('get', id=task)['state'] == 'closed' else ['fake']
-        chat = use.Journey(box, 'claude', Counter())
-        chat.first()
-        chat.close()
-        chat.number = 4
-        return chat, settings, events
+USER = dict(kind='user', instruction='i', text='test')
+RETRY = dict(kind='notice', code='retrying', text='private (2/3)')
 
+
+class Guards(unittest.TestCase):
     def setUp(self):
-        units = patch.object(use, 'units', return_value=[])
-        units.start()
-        self.addCleanup(units.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.box = Mock(root=self.root, sha='b' * 40)
+        self.chat = c = use.Journey(self.box, 'claude', Counter())
+        c.task = 'p'
+        c.work.mkdir(parents=True)
+        self.idle = dict(generation=2, turn=None, sending=None, pending=[], queue=dict(items=[]),
+                         features=dict(images=True))
+        self.plan = dict(used=True, rightsKnown=True, rights=[], chosenPermission='plan', currentPermission='plan',
+                         carriedPermission='plan', folderSettings='exclude', generation=2, plan='private')
 
-    def test_one_child(self):
-        chat, settings, events = self.fixture(False)
-        row = chat.step(4)
-        self.assertEqual(row['verdict'], 'PASS', (row, events[-12:]))
-        self.assertEqual(row['childrenStarted'], 1)
-        self.assertEqual(row['counts'], {'claude': 1, 'codex': 1})
-        self.assertEqual(chat.call('children')['used'], 1)
-        self.assertFalse(chat.call('children')['enabled'])
-        self.assertIn('Started child-1', json.loads((settings / 'calls.json').read_text())[0])
-        self.assertEqual(events.count('set_delegation'), 1)
+    def test_refuse_before_any_terminal_move(self):
+        c = self.chat
+        c.sent.add('delegate')
+        c.snapshot, c.verify = Mock(), Mock()
+        for reason, field, value in [
+            ('trust', 'folderSettings', 'confirm'), ('trust', 'folderSettings', 'unknown'),
+            ('trust', 'folderSettings', None), ('permission', 'carriedPermission', None),
+            ('permission', 'currentPermission', None), ('permission', 'uncarriedPermission', 'plan'),
+        ]:
+            plan = self.plan | {field: value}
+            if value is None:
+                del plan[field]
+            if field == 'carriedPermission':
+                plan['uncarriedPermission'] = 'plan'
+            with self.subTest(field=field, value=value):
+                def read(method, **kw):
+                    if method == 'timeline':
+                        return timeline()
+                    self.assertEqual(method, 'terminal_plan')
+                    return plan
+                c.call = Mock(side_effect=read)
+                with self.assertRaisesRegex(use.Stop, reason):
+                    c.terminal()
+                self.assertNotIn('to_terminal', [x.args[0] for x in c.call.call_args_list])
 
-    def test_immediate_second_request(self):
-        chat, settings, events = self.fixture(True)
-        row = chat.step(4)
-        self.assertIn(row['childrenStarted'], (1, 2), (row, events[-12:]))
-        first, second = json.loads((settings / 'calls.json').read_text())
-        self.assertIn('Started child-1', first)
-        if row['childrenStarted'] == 1:
-            self.assertIn('off', second.lower())
-            self.assertEqual(row['verdict'], 'PASS', row)
-        else:
-            self.assertEqual((row['verdict'], row['reason']), ('FAIL', 'child-count'))
-        self.assertEqual(row['counts']['codex'], row['childrenStarted'])
-        self.assertEqual(events.count('set_delegation'), 1)
-        self.assertFalse(chat.call('children')['enabled'])
+    def test_snapshot_requires_both_permission_reports(self):
+        for carried, reported in [(None, {'permission': {'value': 'plan'}}), ({}, {'permission': {'value': 'plan'}}),
+                                  ({'permission': 'plan'}, {})]:
+            self.box.rpc.return_value = self.idle | dict(tool='claude', id='p', process='on', requests=[],
+                failure=None, chosen=self.chat.settings, carried=carried, reported=reported, queue={'paused': None, 'items': []})
+            with self.subTest(carried=carried), self.assertRaisesRegex(use.Stop, 'permission'):
+                self.chat.snapshot()
 
-    def test_no_parent_or_child_when_short(self):
-        chat, settings, events = self.fixture(False)
-        chat.counts['codex'] = 8
-        events.clear()
-        row = chat.step(4)
-        self.assertEqual((row['verdict'], row['reason']), ('NOT_RUN', 'budget'))
-        self.assertFalse(events)
-        self.assertFalse((settings / 'calls.json').exists())
+    def test_unknown_queued_delivery_stops_immediately(self):
+        for pause, items in [('unknown', []), (None, [dict(state='unknown')])]:
+            self.box.rpc.return_value = self.idle | dict(tool='claude', id='p', process='on', requests=[],
+                failure=None, chosen=self.chat.settings, carried=self.chat.settings, reported={'permission': {'value': 'plan'}},
+                queue=dict(paused=pause, items=items))
+            with self.subTest(pause=pause), self.assertRaisesRegex(use.Stop, 'delivery'):
+                self.chat.snapshot(False)
+
+    def test_changed_history_before_close_cannot_lead_to_recall(self):
+        c = self.chat
+        c.snapshot, c.verify, c.close, c.open = Mock(), Mock(), Mock(), Mock()
+        self.box.rpc.side_effect = [timeline(answer('late', questions=[{}])), timeline()]
+        with self.assertRaisesRegex(use.Stop, 'question'):
+            c.resume()
+        c.open.assert_not_called()
+
+    def test_no_marker_plus_question_or_wrong_colour(self):
+        c = self.chat
+        c.open, c.snapshot, c.verify = Mock(), Mock(return_value=self.idle), Mock()
+        self.box.rpc.return_value = dict(state='ready', version='1.2.3', permissions=[dict(value='plan')])
+        c.send = Mock(return_value=c.marker + ' permission?')
+        with self.subTest(case='marker'), self.assertRaisesRegex(use.Stop, 'marker'):
+            c.first()
+        (self.root / 'red.png').write_bytes(b'red')
+        c.call = lambda method, **p: dict(done=dict(id=p['image']), received=3)
+        for prefix in ('not red', 'blue red', 'red\n', '빨간색 아닌 파랑'):
+            c.send.return_value = prefix + ' ' + c.marker
+            with self.subTest(prefix=prefix), self.assertRaisesRegex(use.Stop, 'image'):
+                c.picture()
+
+    def test_unexpected_history_before_send(self):
+        c = self.chat
+        c.snapshot, c.verify = Mock(return_value=self.idle), Mock()
+        for bad in (answer('test', questions=[{}]), answer('surprise'), dict(kind='request', state='closed'),
+                    dict(kind='command'), dict(kind='tool', name='start_child'), dict(kind='files')):
+            with self.subTest(bad=bad):
+                def read(method, **kw):
+                    self.assertEqual(method, 'timeline')
+                    return timeline(bad)
+                c.call = Mock(side_effect=read)
+                with self.assertRaises(use.Stop):
+                    c.send('first', 'test')
+                self.assertNotIn('submit', [x.args[0] for x in c.call.call_args_list])
+
+    def test_only_one_answer_to_the_submitted_turn(self):
+        for case in ('two', 'turn', 'question', 'instruction'):
+            c = use.Journey(self.box, 'claude', Counter())
+            c.snapshot, c.verify = Mock(return_value=self.idle), Mock()
+            page = timeline(USER, answer('test'))
+            if case == 'two':
+                page = timeline(USER, answer('wrong'), answer('test'))
+            if case == 'turn':
+                page['items'][-1]['turn'] = 'other'
+            if case == 'question':
+                page['items'][-1]['body']['questions'] = [{}]
+            if case == 'instruction':
+                page['items'][0]['body'] = USER | dict(instruction='other')
+            c.call = Mock(side_effect=[timeline(), dict(id='i', state='accepted'), page])
+            with self.subTest(case=case), self.assertRaises(use.Stop):
+                c.send('first', 'test')
+
+    def test_open_requires_its_own_version_even_on_next(self):
+        c = self.chat
+        c.version = '1.2.3'
+        c.verify, c.snapshot = Mock(), Mock(return_value=self.idle)
+        task = dict(id='new', workdir=str(c.work), profile='claude', mode='chat')
+        self.box.scopes.return_value = []
+        for version in ('1.2.4', None):
+            self.box.opened_version.return_value = version
+            self.box.rpc.side_effect = [dict(carryOn=dict(state='ready', alone=False)), task | dict(continues=c.task),
+                                         timeline()]
+            with self.subTest(version=version), self.assertRaisesRegex(use.Stop, 'version'):
+                c.open(True)
+
+    def test_incomplete_and_contradictory_replays_never_prompt(self):
+        c = self.chat
+        c.answers = [c.marker, 'red ' + c.marker]
+        c.snapshot, c.verify, c.close, c.open = Mock(), Mock(), Mock(), Mock()
+        c.send = Mock(return_value=c.marker)
+        for history in ([answer(c.marker)], [answer('other')], [USER], [answer(c.marker), answer(c.marker)],
+                        [USER, answer(c.marker), USER, answer(c.answers[1]), USER]):
+            self.box.rpc.side_effect = [timeline(), timeline(*history)]
+            with self.subTest(history=history), self.assertRaisesRegex(use.Stop, 'marker'):
+                c.resume()
+        c.send.assert_not_called()
+
+    def test_import_requires_tail_after_terminal_even_when_cut(self):
+        c = self.chat
+        c.second, c.answers = 'last', ['first', 'last', '1\n2']
+        c.stop_text, c.stop_answers = 'count', ['1\n2']
+        for cut in ([], [dict(kind='notice', code='importCut', text='')]):
+            self.box.rpc.return_value = timeline(*cut, answer('first'), answer('last'))
+            with self.subTest(cut=cut), self.assertRaisesRegex(use.Stop, 'marker'):
+                c.check_history(importing=True)
+        self.box.rpc.return_value = timeline(*cut, answer('last'), USER | dict(text='count'), answer('1\n2'))
+        c.check_history(importing=True)
+
+    def test_import_rejects_a_repeated_stop_instruction(self):
+        c = self.chat
+        c.answers, c.stop_text, c.stop_answers = ['last'], 'count', []
+        stop = USER | dict(text='count')
+        self.box.rpc.return_value = timeline(USER, answer('last'), stop, stop)
+        with self.assertRaisesRegex(use.Stop, 'marker'):
+            c.check_history(importing=True)
+
+    def test_checkout_is_not_a_verified_build_receipt(self):
+        self.chat.first = Mock()
+        row = self.chat.step(1)
+        self.assertFalse(row['sourceVerified'])
+        self.assertEqual(row['source'], self.box.sha)
+
+    def run_until_failure(self, step):
+        c = self.chat
+        c.number = step
+        report = self.root / f'report-{id(c)}'
+        commands = (['next'] if step == 4 else []) + [f'claude {step}', 'finish']
+        journey = use.Journey
+        with patch.object(use, 'new_box', return_value=self.box), patch('sys.stdout'), \
+             patch.object(use, 'Journey', side_effect=lambda b, k, n: c if k == c.tool else journey(b, k, n)), \
+             patch('builtins.input', side_effect=commands) as read:
+            use.run(None, report, False)
+        self.box.finish.assert_called_once()
+        rows = list(map(json.loads, report.read_text().splitlines()))
+        self.assertEqual(rows[0]['verdict'], 'FAIL', rows[0])
+        self.assertEqual(read.call_count, len(commands) - 1)
+        self.assertTrue(all(r['verdict'] == 'NOT_RUN' for r in rows[1:]))
+        self.assertTrue(all(r['sourceVerified'] is False for r in rows))
+        return rows[0]
+
+    def test_live_retry_charged_before_next_poll_and_finishes(self):
+        c = self.chat
+        c.first = lambda: c.send('first', 'test')
+        c.verify = Mock()
+        c.snapshot = Mock(side_effect=[self.idle, self.idle | dict(turn=dict(id='t', by='user'))])
+        c.call = Mock(side_effect=[timeline(), dict(id='i', state='accepted'), timeline(USER, RETRY)])
+        row = self.run_until_failure(1)
+        self.assertEqual(row['counts'], dict(claude=3))
+        self.assertNotIn('private', json.dumps(row))
+
+    def test_timeout_and_uncertain_delivery_finish(self):
+        for failure in (use.Stop('timeout'), dict(state='unknown')):
+            with self.subTest(failure=failure):
+                self.box.reset_mock()
+                c = self.chat = use.Journey(self.box, 'claude', Counter())
+                c.first = lambda: c.send('first', 'test')
+                c.verify, c.snapshot = Mock(), Mock(return_value=self.idle)
+                c.call = Mock(side_effect=[timeline(), failure])
+                row = self.run_until_failure(1)
+                self.assertEqual(row['counts'], dict(claude=1))
+
+    def delegation_fault(self, fault):
+        c = self.chat
+        c.open, c.verify, c.snapshot = Mock(), Mock(), Mock(return_value=self.idle)
+        now = 0
+        off = False
+        child = dict(task='one', profile='codex', folder=str(c.work.with_name('child')), state='finished', answer='5')
+        if fault == 'pending-send':
+            box = use.Box(self.root / 'test-12345678')
+            box.db = self.root / 'calls.db'
+            with sqlite3.connect(box.db) as db:
+                db.execute('CREATE TABLE agents_calls(parent TEXT, state TEXT, body TEXT)')
+                db.execute('INSERT INTO agents_calls VALUES(?,?,?)', ('p', 'asked', json.dumps(dict(name='send_child'))))
+            db.close()
+            self.box.check_calls = box.check_calls
+        if fault == 'child-retry':
+            child['state'] = 'running'
+        def rpc(method, **kw):
+            nonlocal now, off
+            if method == 'delegation':
+                return dict(enabled=True, limit=3, used=0, version=1)
+            if method == 'timeline':
+                if kw['id'] == 'one':
+                    return timeline(USER, RETRY if fault == 'child-retry' else answer('5'))
+                if not c.expected:
+                    return timeline()
+                extra = [dict(kind='tool', name='send_child')] if fault == 'send_child' else []
+                return timeline(USER, *extra, answer('5'))
+            if method == 'submit':
+                return dict(id='i', state='accepted')
+            if method == 'children':
+                if fault == 'stall':
+                    now += 6
+                tasks = [child, child | dict(task='two')] if fault == 'second' and off else [child]
+                return dict(enabled=not off, used=len(tasks), children=tasks)
+            if method == 'set_delegation':
+                off = True
+                if fault == 'late':
+                    now += 6
+                if fault == 'failed':
+                    raise use.Stop('rpc')
+                return dict(enabled=False)
+            return dict(state='closed', delegatedBy='p')
+        self.box.rpc.side_effect = rpc
+        self.box.stored.return_value = ('private', 1, 1)
+        with patch.object(use.time, 'monotonic', side_effect=lambda: now):
+            row = self.run_until_failure(4)
+        self.assertEqual(row['counts']['claude'], 1)
+        if fault in ('late', 'stall'):
+            self.assertEqual(self.box.rpc.call_args.args[0], 'children' if fault == 'stall' else 'set_delegation')
+        return row
+
+    def test_failed_off_finishes(self):
+        self.assertEqual(self.delegation_fault('failed')['reason'], 'rpc')
+
+    def test_late_off_finishes(self):
+        self.assertEqual(self.delegation_fault('late')['reason'], 'timeout')
+
+    def test_stalled_poll_finishes(self):
+        self.assertEqual(self.delegation_fault('stall')['reason'], 'timeout')
+
+    def test_send_child_finishes(self):
+        self.assertEqual(self.delegation_fault('send_child')['reason'], 'child-count')
+
+    def test_pending_send_child_before_timeline_finishes(self):
+        self.assertEqual(self.delegation_fault('pending-send')['reason'], 'child-count')
+
+    def test_second_start_finishes(self):
+        self.assertEqual(self.delegation_fault('second')['reason'], 'child-count')
+
+    def test_child_retry_charged_and_finishes(self):
+        row = self.delegation_fault('child-retry')
+        self.assertEqual((row['reason'], row['counts']['codex']), ('retry', 4))
