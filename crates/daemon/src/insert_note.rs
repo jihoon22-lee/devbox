@@ -12,13 +12,17 @@ use std::sync::Arc;
 
 /// The values stored now. Refused while they cannot be read: no text passes as searched.
 pub(super) async fn known(s: &Services) -> Result<Known, Fail<NotesError>> {
-    s.secrets.known().await.map_err(|error| match error {
-        Fail::Domain(SecretsError::Locked | SecretsError::KeyMismatch) => {
-            NotesError::SecretsLocked.into()
-        }
-        Fail::Domain(_) => Fail::Internal("read stored secrets".into()),
-        Fail::Internal(error) => Fail::Internal(error),
-    })
+    s.secrets
+        .known()
+        .await
+        .map(Known::with_cut_titles)
+        .map_err(|error| match error {
+            Fail::Domain(SecretsError::Locked | SecretsError::KeyMismatch) => {
+                NotesError::SecretsLocked.into()
+            }
+            Fail::Domain(_) => Fail::Internal("read stored secrets".into()),
+            Fail::Internal(error) => Fail::Internal(error),
+        })
 }
 
 /// Sanitizing a filename, rendering a template or decoding a title may join fragments of a value.

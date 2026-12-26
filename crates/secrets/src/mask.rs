@@ -32,6 +32,7 @@ pub struct Masked {
 /// so it lives no longer than the request it is for.
 pub struct Known {
     values: Matcher,
+    cut_titles: bool,
     /// The values as a name made from a text has them: see `dashed`.
     names: Matcher,
     /// Those shorter than `MIN_PART`, with a dash on both sides: only a whole part of a name counts.
@@ -67,11 +68,19 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Option<T> + Send + '
 }
 
 impl Known {
+    /// Note sources can include task titles deliberately shortened with an ellipsis.
+    /// An ellipsis in an ordinary log does not have that meaning.
+    #[must_use]
+    pub fn with_cut_titles(mut self) -> Self {
+        self.cut_titles = true;
+        self
+    }
+
     /// Where stored values and known tokens are, in order, apart from each other and around whole
     /// escapes. A value is found as it is, in its `forms`, and with any of its letters written as
     /// JSON or a URL escapes them. A NUL, a colour code or another control character inside a value
     /// hides it: the caller removes or refuses them first. Only matches wholly inside an existing marker are ignored.
-    /// Before a `CUT` at the end the beginning of a value is enough.
+    /// With `with_cut_titles`, a long enough prefix before a final `CUT` also counts.
     pub fn find(&self, text: &str) -> Vec<Range<usize>> {
         let blank = |out: &mut String, len| out.extend(std::iter::repeat_n('\0', len));
         // No value, no token and no edge of a key has a NUL in it: what is blank is never part of a
@@ -118,6 +127,9 @@ impl Known {
     }
 
     fn cut_value(&self, text: &[u8]) -> Option<Range<usize>> {
+        if !self.cut_titles {
+            return None;
+        }
         let kept = text.strip_suffix(CUT.encode_utf8(&mut [0; 4]).as_bytes())?;
         // The cut may have left an escape open, or the value itself has what looks like one there.
         let begun = [kept, closed(kept)].map(|text| self.values.begun(text));
@@ -215,6 +227,7 @@ fn matchers(values: &[Zeroizing<Vec<u8>>]) -> Option<Known> {
     patterns.dedup();
     Some(Known {
         values: Matcher::compile(&patterns)?,
+        cut_titles: false,
         names: Matcher::compile(&names)?,
         words: Matcher::compile(&words.collect::<Vec<_>>())?,
     })

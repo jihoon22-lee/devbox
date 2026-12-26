@@ -167,8 +167,26 @@ async fn an_empty_value_and_a_name_without_one_are_passed_over() {
 }
 
 #[tokio::test]
+async fn a_log_ellipsis_does_not_turn_a_prefix_into_a_stored_value() {
+    let store = store(&["owned stored value", "left[REDACTED]right"]).await;
+    let known = store.open.known().await.expect("stored values");
+    let text = "left[REDACTED]right owned st…";
+    assert_eq!(known.find(text).as_slice(), std::slice::from_ref(&(0..19)));
+    let masked = known.mask(text);
+    assert_eq!(masked.text, "[REDACTED] owned st…");
+    assert_eq!(masked.count, 1);
+    assert_eq!(known.with_cut_titles().find(text), [0..19, 20..28]);
+}
+
+#[tokio::test]
 async fn a_value_cut_in_its_middle_is_masked_before_the_sign_of_the_cut() {
     let store = store(&["owned stored value", "k\"ey of/the vault\nsecond line"]).await;
+    let known = store
+        .open
+        .known()
+        .await
+        .expect("stored values")
+        .with_cut_titles();
     for (text, expected) in [
         ("log in with owned stored v…", "log in with [REDACTED]…"),
         ("log in with owned st…", "log in with [REDACTED]…"),
@@ -178,15 +196,22 @@ async fn a_value_cut_in_its_middle_is_masked_before_the_sign_of_the_cut() {
         (r#"{"t":"k\"ey of\/the…"#, r#"{"t":"[REDACTED]…"#),
         ("then second li…", "then [REDACTED]…"),
     ] {
-        assert_eq!(mask(&store.open, text).await, (expected.into(), 1));
-        assert_eq!(mask(&store.open, expected).await, (expected.into(), 0));
+        let masked = known.mask(text);
+        assert_eq!((masked.text, masked.count), (expected.into(), 1));
+        let again = known.mask(expected);
+        assert_eq!((again.text, again.count), (expected.into(), 0));
     }
 }
 
 #[tokio::test]
 async fn a_value_cut_inside_an_escape_is_masked_up_to_the_sign_of_the_cut() {
     let store = store(&["pass \"word\"/한🔑 end"]).await;
-    let known = store.open.known().await.expect("stored values");
+    let known = store
+        .open
+        .known()
+        .await
+        .expect("stored values")
+        .with_cut_titles();
     // Letter by letter, as three writers escape the value.
     for letters in [
         r#"p a s s \u0020 \" w o r d \" \/ \ud55c \ud83d\udd11 \u0020 e \u006e d"#,
@@ -212,6 +237,12 @@ async fn a_value_cut_inside_an_escape_is_masked_up_to_the_sign_of_the_cut() {
 #[tokio::test]
 async fn an_ordinary_cut_text_stays_as_it_is() {
     let store = store(&["owned stored value", "hunter2"]).await;
+    let known = store
+        .open
+        .known()
+        .await
+        .expect("stored values")
+        .with_cut_titles();
     for text in [
         "fix the storage of the vault that is owned by the other te…",
         // Seven letters and fewer are too often an ordinary word.
@@ -222,7 +253,8 @@ async fn an_ordinary_cut_text_stays_as_it_is() {
         "log in with owned stored v… and more",
         "…",
     ] {
-        assert_eq!(mask(&store.open, text).await, (text.into(), 0));
+        let masked = known.mask(text);
+        assert_eq!((masked.text, masked.count), (text.into(), 0));
     }
 }
 
