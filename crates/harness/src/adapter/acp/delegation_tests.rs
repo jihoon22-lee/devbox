@@ -207,3 +207,93 @@ mod opencode {
         card(&Registered, call(SERVER, "list_targets"), "once");
     }
 }
+
+// agy-basic-2, agy-die-1 and agy-cancel-1 use the structured identity in rawInput.
+mod antigravity {
+    use super::super::Session;
+    use super::*;
+    use crate::adapter::antigravity::Antigravity;
+
+    fn call(server: &str, tool: &str) -> Value {
+        json!({
+            "sessionUpdate":"tool_call", "toolCallId":"c", "name":"call_mcp_tool",
+            "title":format!("MCP Tool {tool}"), "kind":"execute", "status":"pending",
+            "rawInput":{"ServerName":server,"ToolName":tool,"Arguments":{}}
+        })
+    }
+
+    #[test]
+    fn new_and_resumed_conversations_get_only_their_server() {
+        openings(&Antigravity);
+    }
+
+    #[test]
+    fn a_quiet_reopening_keeps_the_tools() {
+        // Antigravity normally stops with session/cancel. Exercise the shared close
+        // and resume path directly without changing that policy.
+        let mut session = Session::new(&Antigravity, opening());
+        session.state.conversation = "n1".into();
+        let mut step = Step::default();
+        session.close_to_stop(&mut step, "g1-t1".into());
+        let id = written(&step)[0]["id"].as_u64().expect("close");
+        let result = serde_json::value::to_raw_value(&json!({})).expect("reply");
+        let mut step = Step::default();
+        assert!(session.reopened(&mut step, id, &Ok(result)));
+        let sent = written(&step);
+        assert_eq!(sent[0]["method"], "session/resume");
+        assert_eq!(sent[0]["params"]["mcpServers"], servers());
+    }
+
+    #[test]
+    fn only_the_exact_name_is_answered() {
+        for tool in TOOLS {
+            replay_call(
+                &Antigravity,
+                call(SERVER, tool.name),
+                "allow",
+                tool.name,
+                ItemStatus::Done,
+            );
+        }
+        let mut other = call(SERVER, "list_targets");
+        other["name"] = json!("run_command");
+        card(&Antigravity, other, "allow");
+        let mut other = call("user", "list_targets");
+        other["args"] = call(SERVER, "list_targets")["rawInput"].clone();
+        card(&Antigravity, other, "allow");
+        card(&Antigravity, call(SERVER, "list_targets_x"), "allow");
+        card(&Antigravity, call(SERVER, "list_targets"), "once");
+    }
+
+    #[test]
+    fn the_name_of_an_earlier_generation_is_asked() {
+        card(
+            &Antigravity,
+            call("devbox_delegate_1a2b3c40", "start_child"),
+            "allow",
+        );
+    }
+
+    #[test]
+    fn server_death_and_cancellation_end_the_call() {
+        for status in [ItemStatus::Failed, ItemStatus::Stopped] {
+            replay_call(
+                &Antigravity,
+                call(SERVER, "start_child"),
+                "allow",
+                "start_child",
+                status,
+            );
+        }
+    }
+
+    #[test]
+    fn delegation_is_told_as_it_is() {
+        assert_eq!(Antigravity.delegates(), DelegateWay::No);
+        assert!(
+            Antigravity
+                .support()
+                .contains(&(SupportItem::Delegation, Support::Unknown))
+        );
+    }
+}

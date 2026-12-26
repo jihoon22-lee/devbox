@@ -81,7 +81,7 @@ class Words:
     def asked_word(self, verb, rest):
         """A word of `asker.py`: its answer is the answer of the turn."""
         call = None
-        if verb == "call" and self.server_name and self.SERVER == "child":
+        if verb == "call" and self.server_name:
             name, _, arguments = rest.partition(" ")
             if name in ("list_targets", "start_child", "child_status", "send_child", "stop_child"):
                 call = self.delegation(name, json.loads(arguments or "{}"))
@@ -196,6 +196,15 @@ class AntigravityWords(Words, AntigravityTalk):
     SERVER = "pipe"
     SHELL = {"terminal": True}
     QUESTION = ("색", ["빨강", "파랑"])
+
+    def delegation(self, name, arguments):
+        given = {"ServerName": self.server_name, "ToolName": name, "Arguments": arguments}
+        call = self.tool("call_mcp_tool", "execute", f"MCP Tool {name}", given, status="pending")
+        self.permit(call)
+        return call
+
+    def delegation_done(self, call, text):
+        self.update("tool_call_update", **call, status="completed", content=words(text))
 
     def change(self, path, old, new, piece, asks):
         if piece:

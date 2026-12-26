@@ -536,3 +536,8 @@ fn acp_approval(family: Family, option: &str) {
 fn opencode_asks_once_for_our_tool() {
     acp_approval(Family::OpenCode, "once");
 }
+
+#[test]
+fn antigravity_asks_to_allow_our_tool() {
+    acp_approval(Family::Antigravity, "allow");
+}
