@@ -1,4 +1,5 @@
 //! How a conversation can be given Devbox's delegation tools.
+use crate::adapter::Open;
 use serde::{Deserialize, Serialize};
 use std::{fs::File, io::Read};
 
@@ -69,3 +70,51 @@ pub const TOOLS: [ToolText; 5] = [
 ];
 
 pub const INSTRUCTIONS: &str = "Hand separate tasks to other coding agents the user allowed for this conversation. Start with list_targets.";
+
+/// Match only the server supplied for this opening and its exact tool names.
+pub fn own_tool(server: Option<&str>, name: &str, open: &Open) -> Option<&'static str> {
+    let delegate = open.delegate.as_ref()?;
+    if server? != delegate.server {
+        return None;
+    }
+    TOOLS
+        .iter()
+        .find(|tool| tool.name == name)
+        .map(|tool| tool.name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn own_tool_requires_this_generations_server_and_an_exact_tool_name() {
+        let server = "devbox_delegate_1a2b3c4d";
+        let mut open = Open::default();
+        assert_eq!(own_tool(Some(server), "start_child", &open), None);
+        open.delegate = Some(Delegate {
+            server: server.into(),
+            program: "devbox".into(),
+            arguments: vec![],
+        });
+        for tool in TOOLS {
+            assert_eq!(own_tool(Some(server), tool.name, &open), Some(tool.name));
+        }
+        for other in [
+            None,
+            Some("devbox"),
+            Some("devbox_delegate_1a2b3c4e"),
+            Some("DEVBOX_delegate_1a2b3c4d"),
+        ] {
+            assert_eq!(own_tool(other, "start_child", &open), None);
+        }
+        for name in [
+            "start_child_x",
+            "START_CHILD",
+            " start_child",
+            "mcp__devbox_delegate_1a2b3c4d__start_child",
+        ] {
+            assert_eq!(own_tool(Some(server), name, &open), None);
+        }
+    }
+}
