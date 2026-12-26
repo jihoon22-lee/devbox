@@ -217,7 +217,7 @@ impl AgentsService {
         let Some(workdir) = task.worktree_path.as_deref() else {
             return;
         };
-        match antigravity::remove_hooks_dir(workdir, &task.id) {
+        match antigravity::remove_hooks_dir(workdir, &task.id, &self.devbox_bin) {
             Ok(antigravity::Removal::Kept) => tracing::warn!(
                 agent = %task.id,
                 "agent hooks folder kept: it holds files devbox did not write"

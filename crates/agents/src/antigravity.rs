@@ -411,22 +411,15 @@ pub(crate) enum Removal {
     Kept,
 }
 
-/// Whether `dir` holds only real files named in `files` and real folders named in `dirs`, each
-/// of which passes `inside`. Nothing is followed: a symlink is never one of them.
-fn holds_only(
-    dir: &Path,
-    files: &[&str],
-    dirs: &[&str],
-    inside: impl Fn(&Path) -> std::io::Result<bool>,
-) -> std::io::Result<bool> {
+/// Only these names and kinds count as ours. Symlinks match neither.
+fn holds_only(dir: &Path, file: &str, folder: Option<&str>) -> std::io::Result<bool> {
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let kind = entry.file_type()?;
         let name = entry.file_name();
-        let named = |names: &[&str]| names.iter().any(|known| name == **known);
-        let devbox = (kind.is_file() && named(files))
-            || (kind.is_dir() && named(dirs) && inside(&entry.path())?);
-        if !devbox {
+        if !(kind.is_file() && name == file
+            || kind.is_dir() && folder.is_some_and(|folder| name == folder))
+        {
             return Ok(false);
         }
     }
@@ -438,25 +431,78 @@ fn holds_only(
 /// after a write that stopped midway). A folder with anything else in it, a symlink included,
 /// stays whole, and any other folder of that name stays. Each name is removed alone, never a
 /// tree, so what appears meanwhile stops the removal instead of going with it.
-pub(crate) fn remove_hooks_dir(workdir: &str, agent: &str) -> std::io::Result<Removal> {
-    let dir = hooks_dir(workdir);
-    if !owned_by(&dir, agent) {
+pub(crate) fn remove_hooks_dir(
+    workdir: &str,
+    agent: &str,
+    devbox: &str,
+) -> std::io::Result<Removal> {
+    use nix::{
+        errno::Errno,
+        fcntl::{AT_FDCWD, AtFlags, OFlag, OpenHow, ResolveFlag, openat, openat2},
+        sys::stat::{Mode, fstatat},
+        unistd::{
+            UnlinkatFlags::{NoRemoveDir, RemoveDir},
+            unlinkat,
+        },
+    };
+    use std::{fs::File, io::Read, os::fd::AsRawFd};
+
+    let path = hooks_dir(workdir);
+    let Some((parent, name)) = path.parent().zip(path.file_name()) else {
+        return Ok(Removal::NotOwned);
+    };
+    let flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC;
+    let how = OpenHow::new()
+        .flags(flags)
+        .resolve(ResolveFlag::RESOLVE_NO_SYMLINKS);
+    let parent = match openat2(AT_FDCWD, parent, how) {
+        Ok(parent) => parent,
+        Err(Errno::ENOENT | Errno::ELOOP | Errno::ENOTDIR) => return Ok(Removal::NotOwned),
+        Err(e) => return Err(e.into()),
+    };
+    let flags = flags | OFlag::O_NOFOLLOW;
+    let dir = match openat(&parent, name, flags, Mode::empty()) {
+        Ok(dir) => dir,
+        Err(Errno::ENOENT | Errno::ELOOP | Errno::ENOTDIR) => return Ok(Removal::NotOwned),
+        Err(e) => return Err(e.into()),
+    };
+    let held =
+        |dir: &std::os::fd::OwnedFd| PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
+    let matches = |dir: &std::os::fd::OwnedFd, name: &str, want: &str| -> std::io::Result<bool> {
+        let flags = OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC | OFlag::O_RDONLY;
+        let file = File::from(openat(dir, name, flags, Mode::empty())?);
+        if !file.metadata()?.is_file() {
+            return Ok(false);
+        }
+        let mut bytes = Vec::new();
+        file.take(want.len() as u64 + 1).read_to_end(&mut bytes)?;
+        Ok(bytes == want.as_bytes())
+    };
+    if agent.len() > 256 || !matches(&dir, OWNER_FILE, agent).unwrap_or(false) {
         return Ok(Removal::NotOwned);
     }
-    let agents = dir.join(".agents");
-    let hooks_only = |agents: &Path| holds_only(agents, &["hooks.json"], &[], |_| Ok(false));
-    if !holds_only(&dir, &[OWNER_FILE], &[".agents"], hooks_only)? {
+    if !holds_only(&held(&dir), OWNER_FILE, Some(".agents"))? {
         return Ok(Removal::Kept);
     }
-    if real_dir(&agents)? {
-        let file = agents.join("hooks.json");
-        if found(&file)?.is_some() {
-            std::fs::remove_file(&file)?;
+    match openat(&dir, ".agents", flags, Mode::empty()) {
+        Ok(agents) => {
+            if !holds_only(&held(&agents), "hooks.json", None)? {
+                return Ok(Removal::Kept);
+            }
+            match fstatat(&agents, "hooks.json", AtFlags::AT_SYMLINK_NOFOLLOW) {
+                Err(Errno::ENOENT) => {}
+                Ok(_) if matches(&agents, "hooks.json", &hooks_json(devbox)).unwrap_or(false) => {
+                    unlinkat(&agents, "hooks.json", NoRemoveDir)?;
+                }
+                _ => return Ok(Removal::Kept),
+            }
+            unlinkat(&dir, ".agents", RemoveDir)?;
         }
-        std::fs::remove_dir(&agents)?;
+        Err(Errno::ENOENT) => {}
+        Err(e) => return Err(e.into()),
     }
-    std::fs::remove_file(dir.join(OWNER_FILE))?;
-    std::fs::remove_dir(&dir)?;
+    unlinkat(&dir, OWNER_FILE, NoRemoveDir)?;
+    unlinkat(&parent, name, RemoveDir)?;
     Ok(Removal::Removed)
 }
 

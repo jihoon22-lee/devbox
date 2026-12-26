@@ -293,7 +293,7 @@ pub(super) async fn project(f: &Fixture, name: &str) -> (String, PathBuf) {
 #[tokio::test]
 async fn a_deleted_branch_name_is_not_used_again() {
     let f = service().await;
-    let (project, _) = project(&f, "project").await;
+    let (project, repo) = project(&f, "project").await;
     // The work folder and the branch are cleaned up already: only the record knows the name.
     let mut ids = vec![];
     for (owner, branch) in [
@@ -303,7 +303,12 @@ async fn a_deleted_branch_name_is_not_used_again() {
         let mut task = terminal(&new_id(), "owned", now_ms());
         task.project_id = Some(owner.into());
         task.branch = Some(branch.into());
-        task.worktree_path = Some("/owned/gone".into());
+        task.worktree_path = Some(
+            crate::plan::worktree_dir(&repo, branch.trim_start_matches("agent/"))
+                .expect("path")
+                .display()
+                .to_string(),
+        );
         ids.push(task.id.clone());
         put(&f.svc.db, task, None).await;
     }
@@ -316,11 +321,19 @@ async fn a_deleted_branch_name_is_not_used_again() {
         base_branch: Some("main".into()),
         branch: None,
     };
+    let mut explicit = again.clone();
+    if let StartTarget::Worktree { branch, .. } = &mut explicit.target {
+        *branch = Some("owned-2".into());
+    }
+    assert!(matches!(
+        f.svc.start(explicit).await,
+        Err(Fail::Domain(AgentsError::BranchExists { .. }))
+    ));
     let started = f.svc.start(again).await.expect("start");
     soon(f.svc.shutdown()).await;
-    assert_eq!(started.branch.as_deref(), Some("agent/owned-2"));
+    assert_eq!(started.branch.as_deref(), Some("agent/owned-3"));
     let work = started.worktree_path.expect("work folder");
-    assert!(work.ends_with("-2"), "{work}");
+    assert!(work.ends_with("-3"), "{work}");
 }
 
 /// Stores a task that has no conversation of its own. Its ID.

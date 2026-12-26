@@ -489,6 +489,7 @@ impl AgentsService {
     pub(crate) async fn cleanup_available(&self, task: &AgentTask) -> bool {
         task.state == AgentState::Closed
             && task.closed_how != Some(CloseHow::Archived)
-            && self.owned_worktree(task).await.is_ok()
+            && (self.owned_worktree(task).await.is_ok()
+                || self.owned_absent_branch(task).await.is_ok())
     }
 }

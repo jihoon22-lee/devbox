@@ -91,8 +91,12 @@ fn symlinks_are_never_followed() {
     }
     assert_eq!(fs::read_dir(&elsewhere).expect("target").count(), 0);
     assert_eq!(
-        remove_hooks_dir(root.path().join("fix").to_str().expect("UTF-8"), "a1")
-            .expect("not removed"),
+        remove_hooks_dir(
+            root.path().join("fix").to_str().expect("UTF-8"),
+            "a1",
+            "/b/devbox"
+        )
+        .expect("not removed"),
         Removal::NotOwned
     );
     assert!(elsewhere.is_dir());
@@ -132,7 +136,7 @@ fn a_file_in_a_folders_place_and_a_changed_owner_file_are_refused() {
         );
     }
     assert_eq!(
-        remove_hooks_dir(workdir, "a1").expect("not a folder"),
+        remove_hooks_dir(workdir, "a1", "/b/devbox").expect("not a folder"),
         Removal::NotOwned
     );
     assert_eq!(fs::read_to_string(&dir).expect("file"), "user file");
@@ -150,7 +154,7 @@ fn a_file_in_a_folders_place_and_a_changed_owner_file_are_refused() {
     for changed in ["a1\n", "a10", "", "a"] {
         fs::write(dir.join(OWNER_FILE), changed).expect("owned file");
         assert_eq!(
-            remove_hooks_dir(workdir, "a1").expect("kept"),
+            remove_hooks_dir(workdir, "a1", "/b/devbox").expect("kept"),
             Removal::NotOwned,
             "{changed:?}"
         );
@@ -161,7 +165,7 @@ fn a_file_in_a_folders_place_and_a_changed_owner_file_are_refused() {
     }
     fs::write(dir.join(OWNER_FILE), "x".repeat(300)).expect("owned file");
     assert_eq!(
-        remove_hooks_dir(workdir, &"x".repeat(300)).expect("kept"),
+        remove_hooks_dir(workdir, &"x".repeat(300), "/b/devbox").expect("kept"),
         Removal::NotOwned
     );
     assert!(dir.is_dir());
@@ -175,18 +179,18 @@ fn the_tasks_folder_goes_when_it_holds_only_what_devbox_wrote() {
     let dir = hooks_dir(workdir);
     // Nothing there.
     assert_eq!(
-        remove_hooks_dir(workdir, "a1").expect("absent"),
+        remove_hooks_dir(workdir, "a1", "/b/devbox").expect("absent"),
         Removal::NotOwned
     );
     write_hooks_dir(&dir, "/b/devbox", "a1", true).expect("first launch");
     write_hooks_dir(&dir, "/new/devbox", "a1", false).expect("resume");
     assert_eq!(
-        remove_hooks_dir(workdir, "a2").expect("another task"),
+        remove_hooks_dir(workdir, "a2", "/b/devbox").expect("another task"),
         Removal::NotOwned
     );
     assert!(dir.join(".agents/hooks.json").is_file());
     assert_eq!(
-        remove_hooks_dir(workdir, "a1").expect("own folder"),
+        remove_hooks_dir(workdir, "a1", "/new/devbox").expect("own folder"),
         Removal::Removed
     );
     assert!(fs::symlink_metadata(&dir).is_err());
@@ -198,7 +202,7 @@ fn the_tasks_folder_goes_when_it_holds_only_what_devbox_wrote() {
             fs::remove_dir(dir.join(".agents")).expect("owned folder");
         }
         assert_eq!(
-            remove_hooks_dir(workdir, "a1").expect("own folder"),
+            remove_hooks_dir(workdir, "a1", "/b/devbox").expect("own folder"),
             Removal::Removed,
             "{without_agents}"
         );
@@ -208,7 +212,7 @@ fn the_tasks_folder_goes_when_it_holds_only_what_devbox_wrote() {
     fs::create_dir(&dir).expect("foreign folder");
     fs::write(dir.join("keep.txt"), "user file").expect("owned file");
     assert_eq!(
-        remove_hooks_dir(workdir, "a1").expect("foreign"),
+        remove_hooks_dir(workdir, "a1", "/b/devbox").expect("foreign"),
         Removal::NotOwned
     );
     assert!(dir.join("keep.txt").is_file());
@@ -267,7 +271,7 @@ fn the_tasks_folder_stays_whole_when_it_holds_anything_else() {
             _ => fs::write(&kept, "agent notes").expect("owned file"),
         }
         assert_eq!(
-            remove_hooks_dir(workdir, "a1").expect("kept"),
+            remove_hooks_dir(workdir, "a1", "/b/devbox").expect("kept"),
             Removal::Kept,
             "{extra}"
         );
@@ -285,16 +289,25 @@ fn the_tasks_folder_stays_whole_when_it_holds_anything_else() {
         // Removing a symlink never follows it.
         fs::remove_dir_all(&dir).expect("owned folder");
     }
+    write_hooks_dir(&dir, "/b/devbox", "a1", true).expect("launch");
+    let edited = dir.join(".agents/hooks.json");
+    fs::write(&edited, "custom").expect("user edit");
+    assert_eq!(
+        remove_hooks_dir(workdir, "a1", "/b/devbox").expect("preserve"),
+        Removal::Kept
+    );
+    assert_eq!(fs::read_to_string(edited).expect("preserved"), "custom");
+    fs::remove_dir_all(&dir).expect("fixture folder");
     // Once only devbox's files are left, the folder goes.
     write_hooks_dir(&dir, "/b/devbox", "a1", true).expect("first launch");
     fs::write(dir.join("notes.md"), "agent notes").expect("owned file");
     assert_eq!(
-        remove_hooks_dir(workdir, "a1").expect("kept"),
+        remove_hooks_dir(workdir, "a1", "/b/devbox").expect("kept"),
         Removal::Kept
     );
     fs::remove_file(dir.join("notes.md")).expect("owned file");
     assert_eq!(
-        remove_hooks_dir(workdir, "a1").expect("own folder"),
+        remove_hooks_dir(workdir, "a1", "/b/devbox").expect("own folder"),
         Removal::Removed
     );
     assert!(fs::symlink_metadata(&dir).is_err());

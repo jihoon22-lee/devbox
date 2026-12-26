@@ -227,6 +227,17 @@ impl AgentsService {
                             // A name of a deleted task stays taken: its work folder had a path
                             // that a tool may still trust.
                             let deleted = store::deleted_branches(tx, &project.id)?;
+                            // Registration can change the project ID while keeping the repository path.
+                            let repo = Path::new(&project.path);
+                            let mut paths = tx.prepare_cached("SELECT worktree_path FROM agents_deleted WHERE worktree_path IS NOT NULL")?;
+                            for path in paths.query_map([], |row| row.get::<_,String>(0))? {
+                                let path = PathBuf::from(path?);
+                                if let Some(slug) = path.file_name().and_then(|s| s.to_str())
+                                    && crate::plan::worktree_dir(repo, slug).is_ok_and(|dir| dir == path)
+                                {
+                                    taken.insert(slug.to_owned());
+                                }
+                            }
                             let stored = existing
                                 .iter()
                                 .filter(|task| {

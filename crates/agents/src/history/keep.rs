@@ -73,12 +73,12 @@ pub struct SetKeep {
 /// The row of `agents_keep` as it is: the days, and when the daily deletion was last done for
 /// them, or 0 and less when it was not. `None` before the first choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Stored(Option<(Option<i64>, i64)>);
+struct Stored(Option<(Option<i64>, i64, i64)>);
 
 impl Stored {
     fn read(tx: &Transaction<'_>) -> rusqlite::Result<Self> {
-        tx.query_row("SELECT days,ran_ms FROM agents_keep", [], |row| {
-            Ok((row.get(0)?, row.get(1)?))
+        tx.query_row("SELECT days,ran_ms,chosen_ms FROM agents_keep", [], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })
         .optional()
         .map(Self)
@@ -86,11 +86,15 @@ impl Stored {
 
     /// Days that this version does not offer are no choice: nothing is deleted for them.
     fn chosen(self) -> Option<Chosen> {
-        let (stored, ran_ms) = self.0?;
+        let (stored, ran_ms, chosen_ms) = self.0?;
         let days = DAYS
             .into_iter()
             .find(|days| stored == Some((*days).into()))?;
-        Some(Chosen { days, ran_ms })
+        Some(Chosen {
+            days,
+            ran_ms,
+            chosen_ms,
+        })
     }
 }
 
@@ -99,6 +103,7 @@ impl Stored {
 struct Chosen {
     days: u32,
     ran_ms: i64,
+    chosen_ms: i64,
 }
 
 impl Chosen {
@@ -110,8 +115,8 @@ impl Chosen {
     /// are told from the choice of before.
     fn store(tx: &Transaction<'_>, days: Option<u32>) -> rusqlite::Result<()> {
         tx.execute(
-            "INSERT INTO agents_keep(one,days,ran_ms) VALUES(1,?1,0) ON CONFLICT(one) DO UPDATE SET days=excluded.days,ran_ms=min(ran_ms,0)-1",
-            [days],
+            "INSERT INTO agents_keep(one,days,ran_ms,chosen_ms) VALUES(1,?1,0,?2) ON CONFLICT(one) DO UPDATE SET days=excluded.days,ran_ms=min(ran_ms,0)-1,chosen_ms=excluded.chosen_ms",
+            params![days,now_ms()],
         )?;
         Ok(())
     }
@@ -119,7 +124,7 @@ impl Chosen {
 
 /// Tasks that were closed before this time are old.
 fn limit(days: u32, now_ms: i64) -> i64 {
-    now_ms - i64::from(days) * DAY_MS
+    now_ms.saturating_sub(i64::from(days) * DAY_MS)
 }
 
 /// One that was closed before it was made was closed while the clock was behind: when that was is
@@ -140,6 +145,7 @@ struct Old {
 /// What has to be gone before the record of an old task goes.
 struct Left {
     id: String,
+    was_chat: bool,
     folder: Option<String>,
     /// The project and the name.
     branch: Option<(String, String)>,
@@ -270,10 +276,10 @@ impl AgentsService {
                     let Ok(task) = store::decode(row) else {
                         return Ok(None);
                     };
-                    // Whether a terminal still runs is asked when it is deleted.
-                    let goes =
+                    let goes = (task.branch.is_none() || task.project_id.is_some()) &&
                         is_old(&task, limit_ms) && blocked(tx, &task, false, false, false)?.is_none();
                     Ok(goes.then_some(Left {
+                        was_chat: task.was_chat,
                         id: task.id,
                         folder: task.worktree_path,
                         branch: task.project_id.zip(task.branch),
@@ -298,6 +304,16 @@ impl AgentsService {
         let mut projects: HashMap<String, Option<HashSet<String>>> = HashMap::new();
         let mut go = vec![];
         for task in without_folder {
+            // Do not hold every moved task's prompt in memory during a sweep.
+            if task.was_chat {
+                let Ok(terminal) = self.get(&task.id).await else {
+                    continue;
+                };
+                if self.terminal_runs(&terminal).await {
+                    continue;
+                }
+            }
+
             if let Some((project, branch)) = task.branch {
                 if !projects.contains_key(&project) {
                     let branches = self.branches(&project).await;
@@ -350,13 +366,19 @@ impl AgentsService {
             let Some(chosen) = Chosen::read(tx)? else {
                 return Ok(None);
             };
-            if (0..DAY_MS).contains(&(now_ms - chosen.ran_ms)) {
+            if (0..DAY_MS).contains(&now_ms.saturating_sub(chosen.ran_ms)) {
                 return Ok(None);
             }
             let ahead =
                 "SELECT EXISTS(SELECT 1 FROM agents_tasks WHERE state='closed' AND closed_ms>?1)";
             let closed_ahead: bool = tx.query_row(ahead, [now_ms], |row| row.get(0))?;
-            Ok(Some((chosen, doubt(chosen.ran_ms, now_ms, closed_ahead))))
+            let wait = doubt(chosen.ran_ms, now_ms, closed_ahead).or_else(|| {
+                // A choice is due immediately. Its timestamp is still a clock reference
+                // until we have a first run. A correction backwards cannot add age.
+                (chosen.ran_ms <= 0 && now_ms.saturating_sub(chosen.chosen_ms) > LONG_MS)
+                    .then_some(("the choice is long ago", SHORT_MS))
+            });
+            Ok(Some((chosen, wait)))
         });
         let read = read.await.internal("read how long past tasks are kept")?;
         let Some((chosen, doubt)) = read else {
@@ -369,7 +391,8 @@ impl AgentsService {
                 "old past tasks stay for now"
             );
             // A time after which it is due again when the wait is over.
-            self.done_for(chosen, now_ms - DAY_MS + wait_ms).await?;
+            self.done_for(chosen, now_ms.saturating_sub(DAY_MS - wait_ms))
+                .await?;
             return Ok(None);
         }
         Ok(Some(chosen))
@@ -389,7 +412,10 @@ impl AgentsService {
                     (!is_old(task, limit_ms)).then_some(Spared::Kept)
                 })
             };
-            match self.delete_unless(&id, false, spared).await {
+            match self
+                .delete_unless(&id, super::delete::Deletion::Daily, spared)
+                .await
+            {
                 Ok(Ok(())) => deleted.push(id),
                 Ok(Err(Spared::Kept)) => {}
                 Ok(Err(Spared::ChosenAnew)) => break,
@@ -418,8 +444,8 @@ impl AgentsService {
     async fn done_for(&self, chosen: Chosen, ran_ms: i64) -> Result<()> {
         let write = self.db.write(move |tx| {
             tx.execute(
-                "UPDATE agents_keep SET ran_ms=?1 WHERE days=?2 AND ran_ms=?3",
-                params![ran_ms, chosen.days, chosen.ran_ms],
+                "UPDATE agents_keep SET ran_ms=?1 WHERE days=?2 AND ran_ms=?3 AND chosen_ms=?4",
+                params![ran_ms, chosen.days, chosen.ran_ms, chosen.chosen_ms],
             )
         });
         write

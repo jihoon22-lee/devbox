@@ -79,11 +79,12 @@ pub fn fts_matches(marks: &RegexMatcher, body: &str) -> Vec<Range<usize>> {
         let Some(first) = body[m.start()..m.end()].chars().next() else {
             break;
         };
-        // Preserve the previous Unicode `\b` check, adding only the break
+        // unicode61 splits at underscores. Also allow the break
         // immediately after a Hangul syllable.
         let prev = body[..m.start()].chars().next_back();
         let word = is_word_character(first);
         if prefix_char(first)
+            && prev != Some('_')
             && !prev.is_some_and(hangul)
             && prev.is_some_and(is_word_character) == word
         {

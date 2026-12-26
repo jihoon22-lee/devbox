@@ -102,13 +102,11 @@ fn one(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<Option<(String, Strin
 
 /// The closed task, unless this version cannot read it.
 pub(super) fn task(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<Option<AgentTask>> {
-    let body: Option<Vec<u8>> = tx
-        .prepare_cached(
-            "SELECT CAST(body AS BLOB) FROM agents_tasks WHERE id=?1 AND state='closed'",
-        )?
-        .query_row([id], |row| row.get(0))
+    let task = tx
+        .prepare_cached("SELECT body,id FROM agents_tasks WHERE id=?1 AND state='closed'")?
+        .query_row([id], |row| Ok(crate::store::decode(row).ok()))
         .optional()?;
-    Ok(body.and_then(|body| serde_json::from_slice(&body).ok()))
+    Ok(task.flatten())
 }
 
 /// What the task itself holds. The first instruction of a conversation is one of its items, if it

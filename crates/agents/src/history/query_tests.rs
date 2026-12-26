@@ -71,7 +71,7 @@ async fn yesterdays_task_is_found_by_a_word_of_its_answer() {
 async fn an_excerpt_starts_near_the_match() {
     const LONGEST: usize = 1024 * 1024;
     let mut text = "😀".repeat(LONGEST / 8);
-    text.push_str(" 바늘 뒤 ");
+    text.push_str(" 바늘 뒤 check_auth ");
     text.extend(std::iter::repeat_n('x', LONGEST - text.len()));
     let mut body = ChatItemBody::Answer {
         text: text.clone(),
@@ -92,6 +92,8 @@ async fn an_excerpt_starts_near_the_match() {
     assert_eq!(marked(&found), ["바늘"]);
     // 39 faces of two units and the space.
     assert_eq!(found.ranges[0], (79, 81));
+    let found = past.only("auth").await.found.expect("auth");
+    assert_eq!(marked(&found), ["auth"]);
 }
 
 #[tokio::test]

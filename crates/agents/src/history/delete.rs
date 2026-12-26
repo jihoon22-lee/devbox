@@ -85,6 +85,12 @@ pub struct DeletedIds {
     pub ids: Vec<String>,
 }
 
+/// Daily cleanup must keep even resources that Devbox cannot remove manually.
+pub(super) enum Deletion {
+    Daily,
+    Manual { confirmed: bool },
+}
+
 /// Why a task's record stays. The only place that knows a reason. [`AgentsService::delete_one`]
 /// asks in the write that deletes, so nothing comes between. `runs`: the terminal of one that was
 /// a conversation, whose record is what keeps the tool from being opened beside it.
@@ -135,14 +141,14 @@ pub(super) fn is_gone(looked: std::io::Result<Metadata>) -> bool {
 
 /// Removes the hooks folder of the deleted task `id` beside its work folder `work`, once that is
 /// gone. As long as it is there, all beside it stays too.
-fn remove_hooks_folder(work: &str, id: &str) {
+fn remove_hooks_folder(work: &str, id: &str, devbox: &str) {
     let hooks = antigravity::hooks_dir(work);
     // Devbox writes none below a link.
     let reached = hooks.parent().map(no_symlink_ancestors);
     if !is_gone(std::fs::symlink_metadata(work)) || !matches!(reached, Some(Ok(()))) {
         return;
     }
-    match antigravity::remove_hooks_dir(work, id) {
+    match antigravity::remove_hooks_dir(work, id, devbox) {
         // Said again at each start.
         Ok(Removal::Kept) => tracing::debug!(
             agent = %id,
@@ -223,8 +229,14 @@ impl AgentsService {
         id: &str,
         confirmed_cleanup: bool,
     ) -> Result<std::result::Result<(), KeptReason>> {
-        self.delete_unless(id, confirmed_cleanup, |_, _| Ok(None))
-            .await
+        self.delete_unless(
+            id,
+            Deletion::Manual {
+                confirmed: confirmed_cleanup,
+            },
+            |_, _| Ok(None),
+        )
+        .await
     }
 
     /// The same, but the caller may have a reason of its own to keep the task. It is asked for in
@@ -232,7 +244,7 @@ impl AgentsService {
     pub(super) async fn delete_unless<R: From<KeptReason> + Send + 'static>(
         &self,
         id: &str,
-        confirmed_cleanup: bool,
+        mode: Deletion,
         kept: impl FnOnce(&Transaction<'_>, &AgentTask) -> rusqlite::Result<Option<R>> + Send + 'static,
     ) -> Result<std::result::Result<(), R>> {
         // Not while its folder is cleaned up, it is reviewed or closed.
@@ -249,16 +261,33 @@ impl AgentsService {
             }
             _ => false,
         };
+        let daily = matches!(mode, Deletion::Daily);
         let cleanup_unconfirmed = match &task {
-            Some(task) if !confirmed_cleanup && task.worktree_path.is_some() => {
+            Some(task) if daily => {
+                // A scan is only a shortlist. A returned branch or an uncertain answer
+                // keeps its record even when manual cleanup could not remove it.
+                match (&task.project_id, &task.branch) {
+                    (Some(project), Some(branch)) => self
+                        .branches(project)
+                        .await
+                        .is_none_or(|refs| refs.contains(&format!("refs/heads/{branch}"))),
+                    (None, Some(_)) => true,
+                    _ => false,
+                }
+            }
+            Some(task)
+                if matches!(mode, Deletion::Manual { confirmed: false })
+                    && task.worktree_path.is_some() =>
+            {
                 self.cleanup_available(task).await
             }
             _ => false,
         };
-        let folder_left = match task.and_then(|task| task.worktree_path) {
+        let folder_left = match task.as_ref().and_then(|task| task.worktree_path.as_ref()) {
             Some(path) => !is_gone(tokio::fs::symlink_metadata(path).await),
             None => false,
         };
+        let checked = task;
         let (asked, now, stops) = (id.to_owned(), now_ms(), self.stops_at_deletion());
         let written = self
             .db
@@ -268,6 +297,17 @@ impl AgentsService {
                         let before = store::is_deleted(tx, &asked)?;
                         return Ok(Err((!before).then_some(KeptReason::Missing.into())));
                     };
+                    if daily
+                        && (folder_left
+                            || checked.as_ref().is_none_or(|prior| {
+                                prior.worktree_path != task.worktree_path
+                                    || prior.project_id != task.project_id
+                                    || prior.branch != task.branch
+                                    || prior.was_chat != task.was_chat
+                            }))
+                    {
+                        return Ok(Err(Some(KeptReason::Cleaning.into())));
+                    }
                     let reason = match blocked(tx, &task, folder_left, runs, cleanup_unconfirmed)? {
                         Some(reason) => Some(reason.into()),
                         None => kept(tx, &task)?,
@@ -310,6 +350,7 @@ impl AgentsService {
             return;
         };
         let data = self.paths.data_dir.clone();
+        let devbox = self.devbox_bin.clone();
         // A piece of an image that is being written would make its folder again.
         let _images = self.chats.images.lock().await;
         let removed = tokio::task::spawn_blocking(move || {
@@ -320,7 +361,7 @@ impl AgentsService {
                 };
                 remove_own_folder(&data, &own, &id);
                 if let Some(work) = work {
-                    remove_hooks_folder(&work, &id);
+                    remove_hooks_folder(&work, &id, &devbox);
                 }
             }
         });

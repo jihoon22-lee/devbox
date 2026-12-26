@@ -532,3 +532,6 @@ async fn only_what_is_offered_can_be_chosen() {
     }
     assert_eq!(left(&f).await.len(), 1);
 }
+
+#[path = "retention_tests.rs"]
+mod regressions;

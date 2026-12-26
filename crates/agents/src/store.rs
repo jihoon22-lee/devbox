@@ -84,7 +84,7 @@ CREATE TABLE agents_images (
   at_ms INTEGER NOT NULL) WITHOUT ROWID;
 CREATE INDEX agents_images_chat ON agents_images(chat);
 CREATE TABLE agents_images_upkeep (one INTEGER PRIMARY KEY CHECK (one = 1), ran_ms INTEGER NOT NULL);
-CREATE TABLE agents_keep (one INTEGER PRIMARY KEY CHECK (one = 1), days INTEGER, ran_ms INTEGER NOT NULL);";
+CREATE TABLE agents_keep (one INTEGER PRIMARY KEY CHECK (one = 1), days INTEGER, ran_ms INTEGER NOT NULL, chosen_ms INTEGER NOT NULL);";
 
 pub fn put(tx: &Transaction<'_>, task: &AgentTask) -> rusqlite::Result<()> {
     let body = serde_json::to_string(task)
@@ -142,6 +142,9 @@ pub(crate) fn delete(
     task: &AgentTask,
     now: i64,
 ) -> rusqlite::Result<()> {
+    if task.id != id {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
     let directory = (task.location == TaskLocation::Directory).then_some(&task.workdir);
     tx.execute(
         "INSERT INTO agents_deleted(id,request_id,project_id,branch,worktree_path,directory,deleted_ms)
@@ -227,11 +230,16 @@ pub(crate) fn set_request(
 /// title or an instruction and errors are logged, so only the row and the column are named.
 pub(crate) fn decode(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentTask> {
     let body: String = row.get(0)?;
-    serde_json::from_str(&body).map_err(|_| {
-        let id = row.get::<_, String>("id").unwrap_or_default();
-        let error = std::io::Error::other(format!("unreadable body of agent task {id}"));
+    let id: String = row.get("id")?;
+    let task: AgentTask = serde_json::from_str(&body).map_err(|_| {
+        let error = std::io::Error::other("unreadable agent task");
         rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(error))
-    })
+    })?;
+    if task.id != id {
+        tracing::warn!("agent task skipped because its key and body disagree");
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    Ok(task)
 }
 
 pub fn get(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<Option<AgentTask>> {
