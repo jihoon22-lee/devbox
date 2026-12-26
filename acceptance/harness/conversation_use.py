@@ -124,18 +124,17 @@ class Journey:
         require(cid == self.cid and (cid or not self.expected), 'session')
         require(bool(self.box.scopes(self.task)) != resting, 'running')
 
-    def items(self):
+    def timeline(self):
         page = self.call('timeline', limit=100)
         require(not page['more'], 'delivery')
-        rows = []
-        for row in page['items']:
-            item = row['body']
+        return [dict(r['body'], turn=r['turn'], open=r['open']) for r in page['items']]
+
+    def items(self, rows=None):
+        if rows is None:
+            rows = self.timeline()
+        for item in rows:
             kind, code = item['kind'], item.get('code')
-            if code == 'retrying':
-                attempt = re.search(r'\((\d{1,10})/\d+\)$', item['text']) if self.tool == 'claude' else None
-                self.counts[self.tool] += max(1, int(attempt[1]) if attempt else 1)
-                self.sync()
-                raise Stop('retry')
+            require(code != 'retrying', 'retry')
             require(not item.get('questions') and kind != 'request', 'question')
             require(kind in ('answer', 'user', 'thinking', 'notice'), 'delivery')
             require(item.get('level') != 'error' and code not in (
@@ -143,8 +142,27 @@ class Journey:
             if kind in ('answer', 'notice'):
                 require(not re.search(r'sign ?in|log ?in|/login|로그인|인증 필요', item['text'], re.I), 'login')
                 require(not re.search(r'trust this|폴더를 신뢰', item['text'], re.I), 'trust')
-            rows.append(dict(item, turn=row['turn'], open=row['open']))
         return rows
+
+    def reconcile(self, rows, before):
+        # One reservation per instruction. A failed snapshot can precede the
+        # timeline read, and a retry can follow an error in the same page.
+        try:
+            if rows is None:
+                rows = self.timeline()
+            require(rows[:len(before)] == before, 'delivery')
+            extra = 0
+            for item in rows[len(before):]:
+                if item.get('code') == 'retrying':
+                    attempt = re.search(r'\((\d{1,10})/\d+\)$', item['text']) if self.tool == 'claude' else None
+                    extra += max(1, int(attempt[1]) if attempt else 1)
+        except (Exception, KeyboardInterrupt, SystemExit):
+            self.counts[self.tool] = LIMIT[self.tool]
+            self.sync()
+            raise
+        if extra:
+            self.counts[self.tool] += extra
+            self.sync()
 
     def check_history(self, importing=False):
         rows = self.items()
@@ -212,16 +230,12 @@ class Journey:
             self.verify(resting=True)
         self.verify_timeline()
         self.reserve(action)
+        before, last = self.visible, None
         submitted, opened = time.monotonic(), None
-        response = self.call('submit', generation=chat['generation'], requestId=uuid.uuid4().hex,
-                             how=dict(type='send'), content=dict(type='text', text=text, images=images or []))
-        require(response['state'] in ('queued', 'sending', 'accepted') and response.get('id'), 'delivery')
-        self.changing = False
-        self.expected += 1
         interrupted, active = False, None
 
         def done():
-            nonlocal interrupted, active, opened
+            nonlocal interrupted, active, opened, last
             now = self.snapshot(False, allow_off=wake is not None and opened is None)
             if wake is not None and now:
                 if now['process'] == 'off':
@@ -229,8 +243,10 @@ class Journey:
                 elif opened is None:
                     opened = time.monotonic()
                     wake['openMs'] = round((opened - submitted) * 1000)
-            items = self.items()
-            require(items[:len(self.visible)] == self.visible, 'delivery')
+            last = self.timeline()
+            items = self.items(last)
+            require(items[:len(before)] == before, 'delivery')
+            last = None  # A timeout or an interrupt RPC failure needs a fresh read.
             if not now:
                 return False
             if turn := now['turn']:
@@ -246,10 +262,11 @@ class Journey:
                         interrupted = None
             if turn or now['sending'] is not None or now['queue']['items']:
                 return False
+            last = items
             if wake is not None:
                 wake['answerMs'] = round((time.monotonic() - opened) * 1000)
             self.verify()
-            rows = items[len(self.visible):]
+            rows = items[len(before):]
             answers = turn_replies(rows, response['id'], active)
             require(not now['pending'], 'delivery')
             self.visible = items
@@ -262,7 +279,15 @@ class Journey:
                 return 'ok' if stopped else 'ended'
             require(answers and answers[0], 'delivery')
             return answers[-1]
-        return until(done)
+        try:
+            response = self.call('submit', generation=chat['generation'], requestId=uuid.uuid4().hex,
+                                 how=dict(type='send'), content=dict(type='text', text=text, images=images or []))
+            require(response['state'] in ('queued', 'sending', 'accepted') and response.get('id'), 'delivery')
+            self.changing = False
+            self.expected += 1
+            return until(done)
+        finally:
+            self.reconcile(last, before)
 
     def first(self, *model):
         require(not any(self.work.iterdir()), 'folder')

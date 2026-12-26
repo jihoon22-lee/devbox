@@ -386,6 +386,27 @@ class Guards(unittest.TestCase):
         self.assertEqual(row['counts'], dict(claude=3))
         self.assertNotIn('private', json.dumps(row))
 
+    def test_retry_and_terminal_failure_in_one_poll(self):
+        c = self.chat
+        c.first = lambda: c.send('first', 'test')
+        c.verify = Mock()
+        c.snapshot = Mock(side_effect=[self.idle, use.Stop('failure')])
+        failed = dict(kind='notice', code='turnFailed', text='private')
+        c.call = Mock(side_effect=[timeline(), dict(id='i', state='accepted'), timeline(USER, failed, RETRY)])
+        c.sync = Mock()
+        row = self.run_until_failure()
+        self.assertEqual((row['reason'], row['counts']), ('failure', dict(claude=3)))
+        self.assertEqual(c.sync.call_count, 2)
+        self.assertNotIn('private', json.dumps(row))
+
+    def test_uncertain_submit_with_a_readable_retry(self):
+        c = self.chat
+        c.verify, c.snapshot = Mock(), Mock(return_value=self.idle)
+        c.call = Mock(side_effect=[timeline(), use.Stop('timeout'), timeline(USER, RETRY)])
+        with self.assertRaisesRegex(use.Stop, 'timeout'):
+            c.send('first', 'test')
+        self.assertEqual(c.counts, dict(claude=3))
+
     def test_timeout_and_uncertain_delivery_finish(self):
         for failure in (use.Stop('timeout'), dict(state='unknown')):
             with self.subTest(failure=failure):
@@ -393,6 +414,10 @@ class Guards(unittest.TestCase):
                 c = self.chat = use.Journey(self.box, 'claude', Counter())
                 c.first = lambda: c.send('first', 'test')
                 c.verify, c.snapshot = Mock(), Mock(return_value=self.idle)
-                c.call = Mock(side_effect=[timeline(), failure])
-                row = self.run_until_failure()
-                self.assertEqual(row['counts'], dict(claude=1))
+                c.call = Mock(side_effect=[timeline(), failure, use.Stop('rpc')])
+                path = self.root / f'held-{id(c)}'
+                with use.ledger(path) as (c.counts, c.sync):
+                    row = self.run_until_failure()
+                self.assertEqual(row['counts'], dict(claude=use.LIMIT['claude']))
+                with use.ledger(path) as (counts, _):
+                    self.assertEqual(counts, row['counts'])
